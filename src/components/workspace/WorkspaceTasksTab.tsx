@@ -10,6 +10,7 @@ import type {
 } from '../../types/domain';
 import { formatDifficultyLabel, formatRelativeDate } from '../../lib/format';
 import { canDeleteTask, canEditTask } from '../../lib/permissions';
+import { DEFAULT_TASK_TEMPLATES } from '../../lib/phase3';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/StateViews';
 import {
@@ -288,6 +289,30 @@ export function WorkspaceTasksTab({
       {/* Add task form */}
       {isActiveMember && createOpen ? (
         <form onSubmit={handleSubmitCreate} className="border border-line bg-surface rounded-lg p-5 space-y-3.5">
+          <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-line">
+            <span className="text-xs text-ink-muted">Quick template:</span>
+            <select
+              defaultValue=""
+              aria-label="Apply task template"
+              onChange={(e) => {
+                const tpl = DEFAULT_TASK_TEMPLATES.find((t) => t.id === e.target.value);
+                if (!tpl) return;
+                setTaskTitle(tpl.titlePrefix);
+                setTaskDescription(tpl.defaultDescription);
+                setTaskDifficulty(tpl.defaultDifficulty);
+                setTaskPriority(tpl.defaultPriority);
+                setTaskLabelsRaw(tpl.defaultLabels.join(', '));
+              }}
+              className="rounded-md border border-line bg-canvas px-2.5 py-1 text-xs text-ink"
+            >
+              <option value="">Choose a template…</option>
+              {DEFAULT_TASK_TEMPLATES.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {tpl.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <h3 className="text-sm font-semibold text-ink">Create a task</h3>
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
             <input

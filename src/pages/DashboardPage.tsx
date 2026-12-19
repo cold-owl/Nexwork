@@ -17,6 +17,7 @@ import {
 } from '../lib/format';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
+import { PendingInvitationsCard } from '../components/settings/Phase26AppPanels';
 
 interface DashboardResponse {
   user: PublicUser;
@@ -541,6 +542,19 @@ export default function DashboardPage() {
               </ul>
             </section>
           ) : null}
+
+          <PendingInvitationsCard onChanged={load} />
+
+          <section className="border-t border-line pt-4 space-y-2">
+            <h3 className="text-xs font-semibold text-ink">Draftwork Network</h3>
+            <ul className="space-y-1.5 text-xs">
+              <li><Link to="/network?tab=discover" className="text-ink-secondary hover:text-accent">Discover compatible developers</Link></li>
+              <li><Link to="/network?tab=messages" className="text-ink-secondary hover:text-accent">Direct &amp; group messages</Link></li>
+              <li><Link to="/network?tab=spaces" className="text-ink-secondary hover:text-accent">Community Spaces &amp; channels</Link></li>
+              <li><Link to="/network?tab=events" className="text-ink-secondary hover:text-accent">Upcoming networking events</Link></li>
+              <li><Link to="/opportunities" className="text-ink-secondary hover:text-accent">Opportunities &amp; open roles</Link></li>
+            </ul>
+          </section>
 
           <section className="border-t border-line pt-4">
             <h3 className="text-xs font-semibold text-ink">Recent contributions</h3>

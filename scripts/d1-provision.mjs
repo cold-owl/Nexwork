@@ -5,6 +5,7 @@
  * Modes (--mode=<mode>):
  *   inspect      (default, read-only)  List migrations + inspect remote tables & row counts.
  *   verify       (read-only)           Verify all 19 tables, 32 FKs, 59 indexes, 23 triggers & FK integrity.
+ *   verify-v3    (read-only)           Verify full additive 0001-0010 Draftwork 3.x schema & FK integrity.
  *   verify-seed  (read-only)           Verify demo row counts, is_demo safety invariants & FK integrity.
  *   migrate      (requires approval)   Pre-flight inspect -> apply pending migrations -> verify schema.
  *   seed         (requires approval)   Verify schema -> skip if already seeded -> run seed.sql -> verify-seed.
@@ -194,6 +195,157 @@ export const EXPECTED_DEMO_COUNTS = Object.freeze({
   community_post_comments: 1,
   project_activity: 5,
 });
+
+export const ALL_MIGRATIONS_V3 = Object.freeze([
+  ...EXPECTED_MIGRATIONS,
+  '0005_phase2_collaboration.sql',
+  '0006_phase3_knowledge.sql',
+  '0007_phase4_5_6_platform.sql',
+  '0008_v3_community_mentorship.sql',
+  '0009_v3_orgs_opportunities.sql',
+  '0010_v3_ai_automation_admin.sql',
+]);
+
+export const EXPECTED_V3_TABLES = Object.freeze([
+  ...EXPECTED_TABLES,
+  // 0005_phase2_collaboration.sql (8)
+  'project_invitations',
+  'task_dependencies',
+  'task_watchers',
+  'task_assignment_history',
+  'discussion_reactions',
+  'onboarding_items',
+  'onboarding_progress',
+  'contribution_review_history',
+  // 0006_phase3_knowledge.sql (6)
+  'project_documents',
+  'project_adrs',
+  'project_rfcs',
+  'project_changelog',
+  'task_templates',
+  'project_attachments',
+  // 0007_phase4_5_6_platform.sql (11)
+  'oauth_states',
+  'oauth_identities',
+  'github_repositories',
+  'github_links',
+  'github_webhook_deliveries',
+  'email_verification_tokens',
+  'audit_logs',
+  'notification_preferences',
+  'user_coordination_preferences',
+  'async_team_updates',
+  'external_webhooks',
+  // 0008_v3_community_mentorship.sql (11)
+  'community_post_revisions',
+  'community_bookmarks',
+  'community_topic_subscriptions',
+  'community_accepted_answers',
+  'community_post_tags',
+  'mentorship_profiles',
+  'mentorship_requests',
+  'mentorship_goals',
+  'mentorship_sessions',
+  'learning_plans',
+  'learning_resources',
+  // 0009_v3_orgs_opportunities.sql (8)
+  'organizations',
+  'organization_members',
+  'organization_teams',
+  'organization_announcements',
+  'organization_projects',
+  'opportunities',
+  'opportunity_applications',
+  'talent_discovery_opt_in',
+  // 0010_v3_ai_automation_admin.sql (7)
+  'ai_usage_logs',
+  'project_automations',
+  'automation_executions',
+  'api_keys',
+  'platform_notices',
+  'account_restrictions',
+  'search_analytics_events',
+]);
+
+export function validateMigrationFileSequence(dirPath = path.resolve(process.cwd(), MIGRATIONS_DIR)) {
+  const files = fs
+    .readdirSync(dirPath)
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
+  const seenPrefixes = new Set();
+  const duplicatePrefixes = [];
+  const destructiveHits = [];
+  const missingFromDir = ALL_MIGRATIONS_V3.filter((name) => !files.includes(name));
+
+  for (const file of files) {
+    const match = file.match(/^(\d{4})_/);
+    if (match) {
+      const prefix = match[1];
+      if (seenPrefixes.has(prefix)) {
+        duplicatePrefixes.push(prefix);
+      }
+      seenPrefixes.add(prefix);
+    }
+    const num = match ? Number(match[1]) : 0;
+    if (num >= 5) {
+      const content = fs.readFileSync(path.join(dirPath, file), 'utf8');
+      const stripped = content
+        .replace(/--.*$/gm, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '');
+      if (/\bDROP\s+TABLE\b/i.test(stripped) || /\bDROP\s+COLUMN\b/i.test(stripped)) {
+        destructiveHits.push(file);
+      }
+    }
+  }
+
+  return {
+    ok: missingFromDir.length === 0 && duplicatePrefixes.length === 0 && destructiveHits.length === 0,
+    files,
+    missingFromDir,
+    duplicatePrefixes,
+    destructiveHits,
+  };
+}
+
+export function evaluateV3SchemaVerification(objects, fkViolations = [], migrationNames = null) {
+  const tableNames = objects
+    .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
+    .map((o) => String(o.name))
+    .sort();
+  const expectedSet = new Set(EXPECTED_V3_TABLES);
+  const missingTables = EXPECTED_V3_TABLES.filter((name) => !tableNames.includes(name));
+  const unexpectedTables = tableNames.filter((name) => !expectedSet.has(name));
+
+  const missingMigrations =
+    migrationNames === null
+      ? []
+      : ALL_MIGRATIONS_V3.filter((name) => !migrationNames.includes(name));
+  const unexpectedMigrations =
+    migrationNames === null
+      ? []
+      : migrationNames.filter((name) => !ALL_MIGRATIONS_V3.includes(name));
+  const migrationsOk =
+    migrationNames === null ||
+    (missingMigrations.length === 0 && unexpectedMigrations.length === 0);
+
+  return {
+    ok:
+      missingTables.length === 0 &&
+      unexpectedTables.length === 0 &&
+      migrationsOk &&
+      fkViolations.length === 0,
+    tableCount: tableNames.length,
+    expectedTableCount: EXPECTED_V3_TABLES.length,
+    missingTables,
+    unexpectedTables,
+    migrationsChecked: migrationNames !== null,
+    migrationCount: migrationNames === null ? null : migrationNames.length,
+    expectedMigrationCount: ALL_MIGRATIONS_V3.length,
+    missingMigrations,
+    unexpectedMigrations,
+    fkViolations,
+  };
+}
 
 const INTERNAL_TABLE_PREFIXES = ['sqlite_', '_cf_'];
 const SYSTEM_TABLE_NAMES = new Set(['d1_migrations']);
@@ -774,9 +926,31 @@ function parseCliArgs(argv) {
   return args;
 }
 
+function runVerifyV3(targetFlag) {
+  console.log(`\n=== Draftwork D1 Full V3 Schema Verification (${DATABASE_NAME} / ${targetFlag}) ===`);
+  const seq = validateMigrationFileSequence();
+  if (!seq.ok) {
+    console.error('Migration sequence check FAILED:', JSON.stringify(seq));
+  }
+  const objects = collectRemoteObjects(targetFlag);
+  const migrationNames = collectMigrationNames(objects, targetFlag);
+  const violations = executeSqlJson('PRAGMA foreign_key_check;', targetFlag);
+  const report = evaluateV3SchemaVerification(objects, violations, migrationNames);
+
+  console.log(`Tables:         ${report.tableCount}/${report.expectedTableCount}`);
+  console.log(`Migrations:     ${report.migrationCount ?? 0}/${report.expectedMigrationCount}`);
+  console.log(`FK violations:  ${report.fkViolations.length}`);
+  if (report.missingTables.length > 0) console.error(`Missing V3 tables: ${report.missingTables.join(', ')}`);
+  if (report.unexpectedTables.length > 0) console.error(`Unexpected tables: ${report.unexpectedTables.join(', ')}`);
+  if (report.missingMigrations.length > 0) console.error(`Pending migrations: ${report.missingMigrations.join(', ')}`);
+  if (report.unexpectedMigrations.length > 0) console.error(`Unexpected migrations: ${report.unexpectedMigrations.join(', ')}`);
+  if (report.fkViolations.length > 0) console.error(`FK violations detected: ${JSON.stringify(report.fkViolations)}`);
+  return { ...report, ok: report.ok && seq.ok };
+}
+
 function main() {
   const { mode, target, approve } = parseCliArgs(process.argv.slice(2));
-  const validModes = new Set(['inspect', 'verify', 'verify-seed', 'migrate', 'seed']);
+  const validModes = new Set(['inspect', 'verify', 'verify-v3', 'verify-seed', 'migrate', 'seed']);
   if (!validModes.has(mode)) {
     throw new Error(`Unsupported mode "${mode}". Allowed: ${[...validModes].join(', ')}`);
   }
@@ -813,6 +987,13 @@ function main() {
     const report = runVerify(targetFlag);
     if (!report.ok) process.exit(1);
     console.log('\nSchema verification PASSED.');
+    return;
+  }
+
+  if (mode === 'verify-v3') {
+    const report = runVerifyV3(targetFlag);
+    if (!report.ok) process.exit(1);
+    console.log('\nFull Draftwork V3 schema verification PASSED.');
     return;
   }
 

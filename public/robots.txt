@@ -1,0 +1,14 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /settings
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /notifications
+Disallow: /login
+Disallow: /register
+Disallow: /forgot-password
+Disallow: /verify-email
+Disallow: /assistant
+
+Sitemap: https://draftwork-ewr.pages.dev/sitemap.xml

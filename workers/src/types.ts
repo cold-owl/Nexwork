@@ -12,7 +12,13 @@ export interface Env {
   TURNSTILE_SECRET_KEY?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  GITHUB_WEBHOOK_SECRET?: string;
   RESEND_API_KEY?: string;
+  AI_PROVIDER?: string;
+  AI_API_KEY?: string;
+  AI_MODEL?: string;
+  // Optional Cloudflare R2 binding (unconfigured in current phase)
+  R2_BUCKET?: unknown;
 }
 
 export interface D1Result<T = unknown> {

@@ -7,6 +7,7 @@ import { COMMUNITY_CATEGORIES, type CommunityCategory, type CommunityPost, type 
 import { formatRelativeDate } from '../lib/format';
 import { Button } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
+import { CommunityTopicBar } from '../components/community/Community20Panels';
 
 export default function CommunityPage() {
   const { user } = useAuth();
@@ -248,6 +249,10 @@ export default function CommunityPage() {
         <Button onClick={openComposer}>
           {composerOpen ? 'Close editor' : 'New post'}
         </Button>
+      </div>
+
+      <div className="pt-6">
+        <CommunityTopicBar signedIn={Boolean(user)} />
       </div>
 
       {/* Category tabs + search */}

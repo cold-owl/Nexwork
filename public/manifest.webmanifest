@@ -1,0 +1,10 @@
+{
+  "name": "Draftwork",
+  "short_name": "Draftwork",
+  "description": "Collaborative developer ecosystem for projects, teams, mentorship, organizations, and verifiable contributions.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#101318",
+  "theme_color": "#101318",
+  "icons": []
+}

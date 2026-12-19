@@ -19,15 +19,23 @@ export function SiteFooter() {
             <h3 className="text-xs font-semibold text-ink">Platform</h3>
             <ul className="mt-3 space-y-2.5 text-sm text-ink-secondary">
               <li><Link to="/discover" className="hover:text-ink transition-colors">Discover projects</Link></li>
+              <li><Link to="/network" className="hover:text-ink transition-colors">Draftwork Network</Link></li>
+              <li><Link to="/network?tab=spaces" className="hover:text-ink transition-colors">Community Spaces</Link></li>
+              <li><Link to="/network?tab=events" className="hover:text-ink transition-colors">Networking events</Link></li>
               <li><Link to="/projects/create" className="hover:text-ink transition-colors">Start a project</Link></li>
               <li><Link to="/community" className="hover:text-ink transition-colors">Community</Link></li>
+              <li><Link to="/assistant" className="hover:text-ink transition-colors">AI Assistant</Link></li>
               <li><Link to="/about" className="hover:text-ink transition-colors">About</Link></li>
             </ul>
           </div>
 
           <div className="md:col-span-3">
-            <h3 className="text-xs font-semibold text-ink">Governance</h3>
+            <h3 className="text-xs font-semibold text-ink">Ecosystem &amp; Governance</h3>
             <ul className="mt-3 space-y-2.5 text-sm text-ink-secondary">
+              <li><Link to="/mentorship" className="hover:text-ink transition-colors">Mentorship</Link></li>
+              <li><Link to="/organizations" className="hover:text-ink transition-colors">Organizations</Link></li>
+              <li><Link to="/opportunities" className="hover:text-ink transition-colors">Opportunities</Link></li>
+              <li><Link to="/admin" className="hover:text-ink transition-colors">Admin &amp; operations</Link></li>
               <li><Link to="/guidelines" className="hover:text-ink transition-colors">Community guidelines</Link></li>
               <li><Link to="/privacy" className="hover:text-ink transition-colors">Privacy policy</Link></li>
               <li><Link to="/terms" className="hover:text-ink transition-colors">Terms of use</Link></li>

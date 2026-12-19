@@ -1622,4 +1622,151 @@ export class PreviewStore {
       createdAt: new Date().toISOString(),
     });
   }
+
+  // --- Phase 2–6 modular helpers ---
+  searchActiveUsers(query: string): PublicUser[] {
+    const q = query.trim().toLowerCase();
+    return this.db.users
+      .filter((u) => !u.deactivatedAt)
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          u.username.toLowerCase().includes(q) ||
+          u.displayName.toLowerCase().includes(q) ||
+          u.skills.some((s) => s.toLowerCase().includes(q))
+        );
+      })
+      .slice(0, 12)
+      .map((u) => this.toPublicUser(u));
+  }
+
+  getProjectMetaBySlug(slug: string) {
+    const project = this.findProjectBySlug(slug);
+    if (!project) return null;
+    const tasks = this.db.tasks.filter((t) => t.projectId === project.id);
+    const milestones = this.db.milestones.filter((m) => m.projectId === project.id);
+    const discussions = this.db.discussions.filter((d) => d.projectId === project.id);
+    const members = this.db.members.filter((m) => m.projectId === project.id);
+    return { project, tasks, milestones, discussions, members };
+  }
+
+  getUserRoleInProject(projectId: string, userId: string): MemberRole | null {
+    const project = this.findProjectById(projectId);
+    if (!project) return null;
+    if (project.ownerId === userId) return 'owner';
+    const membership = this.db.members.find(
+      (m) => m.projectId === projectId && m.userId === userId && m.membershipStatus === 'active'
+    );
+    return membership?.role ?? null;
+  }
+
+  addActiveMemberFromInvite(projectId: string, userId: string, role: MemberRole): void {
+    const existing = this.db.members.find((m) => m.projectId === projectId && m.userId === userId);
+    if (existing) {
+      existing.membershipStatus = 'active';
+      existing.role = role;
+      return;
+    }
+    this.db.members.push({
+      id: `mem-${crypto.randomUUID()}`,
+      projectId,
+      userId,
+      role,
+      membershipStatus: 'active',
+      joinedAt: new Date().toISOString(),
+    });
+  }
+
+  pushNotification(userId: string, type: NotificationItem['type'], content: string, linkPath?: string): void {
+    this.db.notifications.unshift({
+      id: `notif-${crypto.randomUUID()}`,
+      userId,
+      type,
+      content,
+      linkPath: linkPath ?? null,
+      readAt: null,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  listModerationReports() {
+    return this.db.reports.map((r) => {
+      const reporter = this.findUserById(r.reporterId);
+      return {
+        ...r,
+        reporterUsername: reporter?.username ?? 'unknown',
+      };
+    });
+  }
+
+  updateModerationReportStatus(
+    reportId: string,
+    status: 'open' | 'reviewing' | 'resolved' | 'dismissed'
+  ) {
+    const report = this.db.reports.find((r) => r.id === reportId);
+    if (!report) return null;
+    report.status = status;
+    return report;
+  }
+
+  buildSafeUserExport(userId: string) {
+    const user = this.findUserById(userId);
+    if (!user) return null;
+    return {
+      exportedAt: new Date().toISOString(),
+      account: this.toPublicUser(user),
+      memberships: this.db.members.filter((m) => m.userId === userId),
+      contributions: this.db.contributions.filter((c) => c.userId === userId),
+      bookmarks: this.db.bookmarks.filter((b) => b.userId === userId),
+      notificationsCount: this.db.notifications.filter((n) => n.userId === userId).length,
+      note: 'Sensitive authentication credentials (password hashes and session tokens) are strictly excluded.',
+    };
+  }
+
+  getV3AggregateStats() {
+    const activeUsers = this.db.users.filter((u) => !u.deactivatedAt);
+    const activeProjects = this.db.projects.filter((p) => !p.archivedAt);
+    return {
+      users: activeUsers.length,
+      projects: activeProjects.length,
+      communityPosts: this.db.communityPosts.length,
+      openReports: this.db.reports.filter((r) => r.status === 'open' || r.status === 'reviewing').length,
+      maturityBreakdown: {
+        idea: activeProjects.filter((p) => p.maturityLevel === 'idea').length,
+        active: activeProjects.filter((p) => p.maturityLevel === 'active').length,
+        established: activeProjects.filter((p) => p.maturityLevel === 'established').length,
+      },
+      verificationBreakdown: {
+        maintainerApproved: this.db.contributions.filter((c) => c.verificationStatus === 'maintainer_approved').length,
+        automaticallyVerified: this.db.contributions.filter((c) => c.verificationStatus === 'automatically_verified').length,
+        selfReported: this.db.contributions.filter((c) => c.verificationStatus === 'self_reported').length,
+      },
+      sampleUsers: activeUsers.slice(0, 50).map((u) => ({
+        id: u.id,
+        username: u.username,
+        displayName: u.displayName,
+        platformRole: u.platformRole,
+        skills: u.skills,
+        availability: u.availability,
+        isDemo: u.isDemo,
+        createdAt: u.createdAt,
+      })),
+    };
+  }
+
+  getUserContributionCounts(userId: string) {
+    const contribs = this.db.contributions.filter((c) => c.userId === userId);
+    const posts = this.db.communityPosts.filter((p) => p.userId === userId);
+    return {
+      maintainerApproved: contribs.filter((c) => c.verificationStatus === 'maintainer_approved').length,
+      selfReported: contribs.filter((c) => c.verificationStatus === 'self_reported').length,
+      publishedPosts: posts.length,
+    };
+  }
+
+  findCommunityPostMeta(postId: string) {
+    const post = this.db.communityPosts.find((p) => p.id === postId);
+    if (!post) return null;
+    return { id: post.id, userId: post.userId, title: post.title, content: post.content, category: post.category };
+  }
 }

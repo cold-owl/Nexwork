@@ -20,6 +20,11 @@ import {
   formatContributionTypeLabel,
   getRoleResponsibilityHint,
 } from './workspaceTypes';
+import {
+  AsyncUpdatesPanel,
+  OnboardingChecklistPanel,
+  ProjectInvitationsPanel,
+} from './WorkspaceCollabPanels';
 
 interface WorkspaceTeamTabProps {
   project: ProjectDetail;
@@ -545,6 +550,20 @@ export function WorkspaceTeamTab({
             })
           )}
         </div>
+      </div>
+
+      {/* Phase 2 & 6: Invitations, Onboarding Checklist & Async Team Updates */}
+      <div className="space-y-4 pt-2">
+        <ProjectInvitationsPanel projectSlug={project.slug} isMaintainer={isMaintainer} />
+        <OnboardingChecklistPanel
+          projectSlug={project.slug}
+          canToggle={Boolean(currentUserId)}
+          isMaintainer={isMaintainer}
+        />
+        <AsyncUpdatesPanel
+          projectSlug={project.slug}
+          canPost={activeMembers.some((m) => m.userId === currentUserId)}
+        />
       </div>
     </div>
   );

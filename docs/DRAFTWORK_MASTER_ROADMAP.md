@@ -210,29 +210,117 @@ Status legend: **Not started** · **Existing** · **Partially implemented** · *
 
 ---
 
-## 3. Proposed Future Additive D1 Migrations (Not Yet Created/Applied)
+## 3. Additive D1 Migrations (Created & Tested Locally — Awaiting Production Approval)
 
-Because `scripts/d1-provision.mjs` verifies the exact production 19-table / 4-migration schema (`0001`–`0004`), database changes are intentionally batched for explicit approval:
-- **`0005_phase1_saved_searches_and_project_fields.sql` (proposed):**
-  - `saved_searches` table (`id`, `user_id`, `label`, `query_params_json`, `created_at`) for server-persisted discovery searches (#7)
-  - Optional nullable `projects.problem_statement` and `projects.proposed_solution` columns (currently structured cleanly inside `full_description`)
-- **`0006_phase2_collaboration.sql` (proposed):**
-  - `project_invitations`, `task_dependencies`, `task_watchers`, `discussion_reactions`, `audit_logs`
-- **`0007_phase3_knowledge.sql` (proposed):**
-  - `project_documents`, `project_adrs`, `project_rfcs`, `project_releases`
+Applied production baseline `0001`–`0004` (19 tables) remains untouched and `scripts/d1-provision.test.mjs` passes 11/11. Three new additive migrations were created and verified in isolated SQLite (`scripts/migrations-2-6.test.mjs`, 3/3 passing):
+- **`database/migrations/0005_phase2_collaboration.sql`:**
+  - `project_invitations` (token_hash, role, status, expiry, partial unique active index)
+  - `task_dependencies` (self-edge CHECK, same-project trigger), `task_watchers`, `task_assignment_history`
+  - `discussion_reactions`, `onboarding_items`, `onboarding_progress`, `contribution_review_history`
+- **`database/migrations/0006_phase3_knowledge.sql`:**
+  - `project_documents`, `project_adrs`, `project_rfcs`, `project_changelog` (`manual` vs `github_release`), `task_templates`, `project_attachments` (R2 metadata only)
+- **`database/migrations/0007_phase4_5_6_platform.sql`:**
+  - `oauth_states`, `oauth_identities`, `github_repositories`, `github_links`, `github_webhook_deliveries`
+  - `email_verification_tokens`, `audit_logs`
+  - `notification_preferences` (`security_alerts` locked `CHECK (security_alerts IN (1))`), `user_coordination_preferences`, `async_team_updates`, `external_webhooks`
 
-## 4. Synchronization Checklist (`cold-owl/Nexwork`)
-- Sync `src/pages/ProjectDetailPage.tsx` and `src/components/workspace/*` (prior Workspace Upgrade + Phase 1 readiness checklist in `WorkspaceOverviewTab.tsx`).
-- Sync Phase 1 files:
-  - `docs/DRAFTWORK_MASTER_ROADMAP.md`
-  - `src/lib/filters.ts`
-  - `src/lib/projectTemplates.ts`
-  - `src/lib/readiness.ts`
-  - `src/lib/phase1.test.ts`
-  - `src/components/projects/ProjectCard.tsx`
-  - `src/pages/DiscoverPage.tsx`
-  - `src/pages/CreateProjectPage.tsx`
-  - `src/pages/ProfilePage.tsx`
-  - `src/pages/DashboardPage.tsx`
-- Keep `vite.config.ts`, `.env.example`, and `wrangler.toml` `ALLOWED_ORIGINS` aligned with production.
-- No production D1 mutations, reseeds, or deployments have been executed.
+## 4. Phase 2–6 Implementation Status Summary
+- **Phase 2 (Collaboration Infrastructure):** **Tested locally (Express) / Awaiting production approval (D1 `0005`)** — Project invitations (search, role, accept/decline/withdraw, expiry, dup prevention), task cycle detection & blocking helper, watchers, onboarding checklists, safe Markdown AST renderer + editor (`@username` mentions, zero `dangerouslySetInnerHTML`), discussion reactions.
+- **Phase 3 (Engineering Knowledge & Docs):** **Tested locally (Express) / Awaiting production approval (D1 `0006`)** — Project Knowledge tab (`Docs`, `Architecture` Mermaid validator, `ADRs`, `RFCs`, `Changelog`, `Calendar` real-dates only, `Attachments` R2-ready validation), task template quick-fill, global `Cmd/Ctrl+K` Command Palette.
+- **Phase 4 (GitHub Integration & Verification):** **Implemented / Blocked on credentials** — PKCE `S256` OAuth URL builder, repository URL parser/linking, HMAC-SHA256 constant-time webhook verification & delivery dedupe, honest contribution verification (pasted URLs never auto-verify). Live OAuth/API sync requires `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_WEBHOOK_SECRET`.
+- **Phase 5 (Trust, Security & Safety):** **Implemented / Tested locally** — Server-side RBAC on moderation reports & audit logs (`moderator`/`admin`), single-use hashed token metadata, non-enumerating password reset copy, safe JSON user export (strips password hashes/tokens), coordination & privacy controls. Email delivery requires `RESEND_API_KEY`; bot protection requires `TURNSTILE_SECRET_KEY`.
+- **Phase 6 (Notifications & Team Coordination):** **Implemented / Tested locally** — Grouped notification view toggle, notification preferences (essential security alerts locked ON), timezone-aware formatting (`Intl.DateTimeFormat`, UTC preserved), async team updates, external webhook payload builders (Discord/Slack), 60s active-tab polling architecture note.
+
+## 5. External Configuration Blockers (Not Configured Yet)
+- `GITHUB_CLIENT_ID` & `GITHUB_CLIENT_SECRET` (live GitHub OAuth & PR/issue/CI sync)
+- `GITHUB_WEBHOOK_SECRET` (live GitHub webhook ingestion)
+- `RESEND_API_KEY` (email verification, password recovery, email digests)
+- `TURNSTILE_SECRET_KEY` / `TURNSTILE_SITE_KEY` (bot protection)
+- Cloudflare R2 bucket binding `R2_BUCKET` (binary project attachments)
+
+## 6. Synchronization Checklist (`cold-owl/Nexwork`)
+- **Migrations & tests:** `database/migrations/0005_phase2_collaboration.sql`, `0006_phase3_knowledge.sql`, `0007_phase4_5_6_platform.sql`, `scripts/migrations-2-6.test.mjs`
+- **Shared logic:** `src/lib/phase2.ts`–`phase6.ts`, `src/lib/phase26.test.ts` (plus Phase 1 `filters.ts`, `projectTemplates.ts`, `readiness.ts`, `phase1.test.ts`)
+- **Backends:** `server/phase26Store.ts`, `server/store.ts`, `server.ts`, `workers/src/phase26.ts`, `workers/src/types.ts`, `workers/src/index.ts`, `.env.example`
+- **UI:** `src/components/ui/SafeMarkdown.tsx`, `src/components/ui/CommandPalette.tsx`, `src/components/layout/AppLayout.tsx`, `src/components/workspace/workspaceTypes.tsx`, `WorkspaceCollabPanels.tsx`, `WorkspaceKnowledgeTab.tsx`, `WorkspaceTeamTab.tsx`, `WorkspaceDiscussionsTab.tsx`, `WorkspaceTasksTab.tsx`, `src/components/settings/Phase26AppPanels.tsx`, `src/pages/ProjectDetailPage.tsx`, `DashboardPage.tsx`, `NotificationsPage.tsx`, `SettingsPage.tsx`
+- **Verification before deploy:** Apply `0005`–`0007` only after explicit approval & backup; run manual browser checks on desktop + 375px mobile, light/dark themes, and keyboard navigation (`Cmd/Ctrl+K`, tabs, Escape).
+- No production D1 mutations, reseeds, deployments, or GitHub pushes have been executed.
+
+---
+
+## 7. Draftwork 3.0 Expansion — Workstreams 1–8 (Added 2026-12-19)
+
+**Architecture & safety preserved:** Production D1 baseline (`0001`–`0004`, 19 tables) remains untouched. All new backend persistence is implemented for local Express (`server/v3Store.ts`) and paired with Cloudflare Worker routes (`workers/src/v3.ts`) that query real baseline D1 counts where available and honestly return `501 migration_pending` until migrations `0008`–`0010` are applied, or `501 unconfigured` when external provider credentials are absent.
+
+### Workstream Status Summary
+| Workstream | Status | Key Capabilities Added |
+|---|---|---|
+| 1. Community 2.0 | Implemented (Express tested / Worker `501` pending `0008`) | Engineering topic channels, subscriptions (`CommunityTopicBar`), bookmarks, accepted answers (post author/admin enforced), revision history, tags, attributable reputation summary. |
+| 2. Mentorship & Learning Ecosystem | Implemented (Express tested / Worker `501` pending `0008`) | `/mentorship` page — mentor/learner profiles, discovery, mentorship requests/acceptance, goals, structured learning plans & resources, privacy controls. |
+| 3. Organizations & Team Ecosystem | Implemented (Express tested / Worker `501` pending `0009`) | `/organizations` & `/organizations/:slug` — discovery, creation, public/private visibility, RBAC (`owner`/`admin`/`member`), teams, announcements, project portfolios. |
+| 4. Opportunities & Recruitment | Implemented (Express tested / Worker `501` pending `0009`) | `/opportunities` — transparent compensation labels, status lifecycle, applications, consent-based talent discovery opt-in with transparent skill match explanations. |
+| 5. AI-Assisted Engineering | Implemented / **Blocked on credentials** (`501 unconfigured`) | `/assistant` — provider-independent architecture, 20 capability definitions, privacy authorization opt-in, rate limits, review-before-publish workflow. Never fabricates AI output; requires `AI_PROVIDER` + `AI_API_KEY`. |
+| 6. Automation & Integrations | Implemented (Express tested / Worker `501` pending `0010`) | Project automation rules + dry-run simulation, scoped SHA-256 hashed API keys (plaintext returned once on creation) in `SettingsPage`, integration health matrix, webhook backoff helper. |
+| 7. Administration, Analytics & Governance | Implemented (Worker reads baseline D1 counts; `0010` tables pending) | `/admin` — server-protected admin overview (`platformRole === 'admin'`), privacy-conscious aggregate metrics, account restrictions, platform notices, CSP/security header assessment. |
+| 8. Engineering, Design & Performance Overhaul | Completed | Updated 5-link `SiteHeader`, expanded `SiteFooter` & `CommandPalette`, `ApiError.requestId` (`X-Request-Id` header) + in-flight `GET` deduplication, SEO (`og:site_name`, Twitter meta, `WebApplication` JSON-LD, `robots.txt`, `sitemap.xml`), offline fallback (`manifest.webmanifest`, `offline.html`, safe `/sw.js` that never caches `/api/*`), i18n foundation (`src/lib/i18n.ts`), and `docs/OPERATIONS_AND_BACKUP.md`. |
+
+### New Additive Migration Files (`0008`–`0010`, verified locally in SQLite)
+- `database/migrations/0008_v3_community_mentorship.sql`
+- `database/migrations/0009_v3_orgs_opportunities.sql`
+- `database/migrations/0010_v3_ai_automation_admin.sql`
+- Verification test: `scripts/migrations-3-0.test.mjs`
+
+### External Blockers (Unchanged + AI)
+- `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` (live AI capability execution on `/api/ai/execute`)
+- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET`
+- `RESEND_API_KEY`
+- `TURNSTILE_SECRET_KEY` / `TURNSTILE_SITE_KEY`
+- Cloudflare R2 binding `R2_BUCKET`
+- Discord / Slack / Calendar external webhooks (live delivery)
+
+### Draftwork 3.0 Synchronization Checklist (`cold-owl/Nexwork`)
+- **Migrations & tests:** `database/migrations/0008_v3_community_mentorship.sql`, `0009_v3_orgs_opportunities.sql`, `0010_v3_ai_automation_admin.sql`, `scripts/migrations-3-0.test.mjs`
+- **Shared logic:** `src/lib/v3CommunityMentorship.ts`, `src/lib/v3OrgsOpportunities.ts`, `src/lib/v3AiAutomation.ts`, `src/lib/v3AdminPlatform.ts`, `src/lib/seo.ts`, `src/lib/i18n.ts`, `src/lib/v3.test.ts`
+- **Backends & tests:** `server/v3Store.ts`, `server/v3.test.ts`, `server/store.ts`, `server.ts`, `workers/src/v3.ts`, `workers/src/types.ts`, `workers/src/index.ts`, `.env.example`
+- **Frontend & public assets:** `src/pages/MentorshipPage.tsx`, `OrganizationsPage.tsx`, `OpportunitiesPage.tsx`, `AssistantPage.tsx`, `AdminPage.tsx`, `src/components/community/Community20Panels.tsx`, `src/components/settings/ApiKeysAndAutomationPanel.tsx`, `src/App.tsx`, `SiteHeader.tsx`, `SiteFooter.tsx`, `CommandPalette.tsx`, `CommunityPage.tsx`, `SettingsPage.tsx`, `src/services/api.ts`, `index.html`, `public/robots.txt`, `public/sitemap.xml`, `public/manifest.webmanifest`, `public/offline.html`, `public/sw.js`
+- **Docs:** `docs/OPERATIONS_AND_BACKUP.md`, `docs/DRAFTWORK_MASTER_ROADMAP.md`
+
+---
+
+## 5. Draftwork Network (v5) — Social Discovery, Explainable Matching & Realtime Communities
+
+**Status:** Implemented & verified locally (Express preview + Worker parity + isolated SQLite `0001`–`0012` migrations). **Not deployed** to Cloudflare; production D1 remains untouched on migrations `0001`–`0004`.
+
+### Capabilities Built
+- **Shared Taxonomy & Matching Engine (`src/lib/ecoNetwork.ts`):**
+  - Technical interests, personal/creative interests, 12 networking goals, 8 networking modes, 8 Space types, 10 channel categories, 10 event types.
+  - Transparent multi-dimensional matching (`interestSimilarity`, `skillComplementarity`, `projectRelevance`, `goalCompatibility`, `collaborationFit`) with human-readable match reasons and optional template-based conversation starters — zero opaque single compatibility score.
+  - Deterministic natural-language interest extractor converting freeform descriptions into editable tags and preferences without hidden profiling or sensitive-trait inference.
+  - Minor-safety direct-messaging guardrails restricting unsolicited adult-to-minor direct messaging unless an approved connection exists, and coercing `minor` accounts away from `everyone` DM permissions.
+  - Honest WebRTC/Durable Objects voice & video provider abstraction (`getRealtimeVoiceStatus`) reporting `unconfigured` until real transport infrastructure (Cloudflare Calls or LiveKit + Durable Objects) is provisioned.
+- **Additive D1 Migration (`database/migrations/0012_v5_draftwork_network.sql`):**
+  - Strictly additive (zero `DROP TABLE` / `DROP COLUMN`). Covers `network_profiles`, `network_hidden_recommendations`, `network_match_feedback`, `network_connections`, `network_follows`, `network_blocks`, `dm_conversations`, `dm_participants`, `dm_messages` (with unique deduplication index on `client_message_id`), `dm_reactions`, `network_spaces`, `network_space_members`, `network_space_invites`, `network_channels`, `network_channel_messages`, `network_channel_reactions`, `network_events`, `network_event_registrations`, and `network_reports`.
+- **Express Backend (`server/networkStore.ts`) & Cloudflare Worker Parity (`workers/src/network.ts`):**
+  - Full RBAC, anti-spam rate limiting, message deduplication, threads, reactions, pins, edit/delete, mute/archive, safe `http(s)` meeting URL validation, private channel access checks, block enforcement, and admin-only safety reports queue.
+  - Worker serves stateless `/api/network/meta`, `/api/network/voice/status`, and authenticated `/api/network/parse-interests`; enforces `401`/`403` before returning `501 migration_pending` for `0012`-backed routes.
+- **Frontend Integration:**
+  - Dedicated `/network` hub (`src/pages/NetworkPage.tsx`) with sub-navigation: Network Home, Discover People, My Network (connections/follows/blocks), Messages (1:1 & group DMs), Community Spaces (Discord-style channels & threads), Events (RSVP & timezone), and Networking Preferences.
+  - Integrated into `SiteHeader` (clean 5-link bar), `SiteFooter`, `CommandPalette`, `DashboardPage`, `ProfilePage` (`NetworkProfileSection`), `ProjectDetailPage` (`ProjectCollaboratorsPanel`), and `AdminPage` (Network safety reports queue).
+- **Also Wired:** `server/v4Store.ts` and `workers/src/v4.ts` (additive migration `0011_v4_professional_marketplace.sql`) are wired into `server.ts` and `workers/src/index.ts`.
+
+### External Infrastructure Needed Before Enabling Live Capabilities
+- **Voice, Video & Ephemeral Presence:** Provision Cloudflare Calls or LiveKit plus Cloudflare Durable Objects (to avoid D1 heartbeat writes and simulated audio).
+- **Message Attachments:** Bind Cloudflare R2 (`R2_BUCKET`).
+- **Production D1 Migrations:** Obtain explicit approval before applying `0005`–`0012` sequentially against production D1.
+
+### Verification Snapshot
+- `compile_applet` (Vite production build): Passed.
+- `lint_applet` (`tsc --noEmit`): Passed (0 errors).
+- `scripts/migrations-2-6.test.mjs`: 3/3 passed.
+- `scripts/migrations-3-0.test.mjs`: 5/5 passed.
+- `scripts/migrations-4-0.test.mjs`: 2/2 passed.
+- `scripts/migrations-5-0.test.mjs`: 2/2 passed.
+- `server/v5-network.test.ts` & `workers/src/v5-network-worker.test.ts`: Passed.
+- `server/v3.test.ts` & `workers/src/v3-worker.test.ts`: Passed (also fixed `maturity` → `maturity_level` column name in `workers/src/v3.ts`).
+
+

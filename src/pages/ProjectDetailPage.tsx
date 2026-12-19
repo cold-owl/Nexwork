@@ -20,6 +20,7 @@ import {
   canManageMilestones,
 } from '../lib/permissions';
 import { isSafeHttpUrl } from '../lib/validation';
+import { updatePageSeo } from '../lib/seo';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/StateViews';
 import { WorkspaceHeader } from '../components/workspace/WorkspaceHeader';
@@ -28,8 +29,10 @@ import { WorkspaceOverviewTab } from '../components/workspace/WorkspaceOverviewT
 import { WorkspaceTasksTab } from '../components/workspace/WorkspaceTasksTab';
 import { WorkspaceDiscussionsTab } from '../components/workspace/WorkspaceDiscussionsTab';
 import { WorkspaceTeamTab } from '../components/workspace/WorkspaceTeamTab';
+import { ProjectCollaboratorsPanel } from '../components/network/ProjectCollaboratorsPanel';
 import { WorkspaceRoadmapTab } from '../components/workspace/WorkspaceRoadmapTab';
 import { WorkspaceActivityTab } from '../components/workspace/WorkspaceActivityTab';
+import { WorkspaceKnowledgeTab } from '../components/workspace/WorkspaceKnowledgeTab';
 import {
   WorkspaceSettingsTab,
   type ProjectSettingsPayload,
@@ -44,6 +47,7 @@ const BASE_TABS: Array<{ id: WorkspaceTabId; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'tasks', label: 'Tasks' },
   { id: 'discussions', label: 'Discussions' },
+  { id: 'knowledge', label: 'Knowledge' },
   { id: 'team', label: 'Team' },
   { id: 'roadmap', label: 'Roadmap' },
   { id: 'activity', label: 'Activity' },
@@ -117,6 +121,16 @@ export default function ProjectDetailPage() {
   useEffect(() => {
     loadProject(true);
   }, [loadProject, user]);
+
+  useEffect(() => {
+    if (!project) return;
+    updatePageSeo({
+      title: project.name,
+      description: project.shortDescription || `Explore ${project.name} on Draftwork.`,
+      path: `/projects/${project.slug}`,
+      robots: project.archivedAt ? 'noindex,nofollow' : 'index,follow',
+    });
+  }, [project]);
 
   const platformRole = user?.platformRole ?? 'user';
   const canEdit = project ? canEditProject(project.viewerMembership, platformRole) : false;
@@ -856,20 +870,31 @@ export default function ProjectDetailPage() {
           />
         ) : null}
 
-        {activeTab === 'team' ? (
-          <WorkspaceTeamTab
+        {activeTab === 'knowledge' ? (
+          <WorkspaceKnowledgeTab
             project={project}
-            activeMembers={activeMembers}
-            currentUserId={user?.id ?? null}
-            platformRole={platformRole}
+            isActiveMember={Boolean(isActiveMember)}
             isMaintainer={isMaintainer}
-            busyAction={busyAction}
-            onUpdateMember={handleMemberUpdate}
-            onRemoveMember={handleRemoveMember}
-            onSubmitContribution={handleSubmitContribution}
-            onReviewContribution={handleReviewContribution}
-            onRequireSignIn={requireSignIn}
           />
+        ) : null}
+
+        {activeTab === 'team' ? (
+          <div className="space-y-6">
+            <WorkspaceTeamTab
+              project={project}
+              activeMembers={activeMembers}
+              currentUserId={user?.id ?? null}
+              platformRole={platformRole}
+              isMaintainer={isMaintainer}
+              busyAction={busyAction}
+              onUpdateMember={handleMemberUpdate}
+              onRemoveMember={handleRemoveMember}
+              onSubmitContribution={handleSubmitContribution}
+              onReviewContribution={handleReviewContribution}
+              onRequireSignIn={requireSignIn}
+            />
+            <ProjectCollaboratorsPanel projectSlug={project.slug} />
+          </div>
         ) : null}
 
         {activeTab === 'roadmap' ? (

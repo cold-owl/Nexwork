@@ -14,6 +14,7 @@ export type WorkspaceTabId =
   | 'overview'
   | 'tasks'
   | 'discussions'
+  | 'knowledge'
   | 'team'
   | 'roadmap'
   | 'activity'
@@ -33,6 +34,7 @@ export function normalizeWorkspaceTab(raw: string | null, canEdit: boolean): Wor
     raw === 'overview' ||
     raw === 'tasks' ||
     raw === 'discussions' ||
+    raw === 'knowledge' ||
     raw === 'team' ||
     raw === 'roadmap' ||
     raw === 'activity'

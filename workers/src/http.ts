@@ -39,6 +39,14 @@ export function getAllowedOrigin(request: Request, env: Pick<Env, 'ALLOWED_ORIGI
   return allowlist.includes(origin) ? origin : null;
 }
 
+function resolveRequestId(request: Request): string {
+  const incoming = request.headers.get('x-request-id')?.trim();
+  if (incoming && /^[a-zA-Z0-9._:-]{8,128}$/.test(incoming)) {
+    return incoming;
+  }
+  return crypto.randomUUID();
+}
+
 export function applySecurityAndCorsHeaders(
   headers: Headers,
   request: Request,
@@ -47,6 +55,9 @@ export function applySecurityAndCorsHeaders(
 ): void {
   headers.set('x-content-type-options', 'nosniff');
   headers.set('referrer-policy', 'strict-origin-when-cross-origin');
+  if (!headers.has('x-request-id')) {
+    headers.set('x-request-id', resolveRequestId(request));
+  }
   if (noStore) {
     headers.set('cache-control', 'no-store');
   }
@@ -61,8 +72,9 @@ export function applySecurityAndCorsHeaders(
     headers.set('access-control-allow-methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
     headers.set(
       'access-control-allow-headers',
-      'Content-Type, Authorization, X-Requested-With',
+      'Content-Type, Authorization, X-Requested-With, X-Request-Id',
     );
+    headers.set('access-control-expose-headers', 'X-Request-Id');
     headers.set('access-control-max-age', '600');
   }
 }

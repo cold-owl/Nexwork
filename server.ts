@@ -4,7 +4,12 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
+import crypto from 'node:crypto';
 import { PreviewStore } from './server/store.ts';
+import { registerPhase26Routes } from './server/phase26Store.ts';
+import { registerV3Routes, type V3Handle } from './server/v3Store.ts';
+import { registerV4Routes } from './server/v4Store.ts';
+import { registerNetworkRoutes } from './server/networkStore.ts';
 import {
   canApproveContribution,
   canArchiveProject,
@@ -82,11 +87,49 @@ function requireAuth(
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    })
+  );
 
-  app.use((_req, res, next) => {
+  let v3Handle: V3Handle | null = null;
+
+  app.use((req, res, next) => {
+    const incomingId = req.header('x-request-id');
+    const requestId =
+      incomingId && /^[a-zA-Z0-9._-]{1,64}$/.test(incomingId) ? incomingId : crypto.randomUUID();
+    res.setHeader('X-Request-Id', requestId);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    // Defense-in-depth Origin check for mutating API requests when Origin header is sent
+    const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+    const origin = req.header('origin');
+    if (isMutating && origin && req.path.startsWith('/api/') && req.path !== '/api/webhooks/github') {
+      try {
+        const parsedOrigin = new URL(origin);
+        const host = (req.header('host') ?? '').toLowerCase();
+        const originHost = parsedOrigin.host.toLowerCase();
+        const originHostname = parsedOrigin.hostname.toLowerCase();
+        const allowed =
+          originHost === host ||
+          originHostname === 'localhost' ||
+          originHostname === '127.0.0.1' ||
+          originHostname === 'draftwork-ewr.pages.dev' ||
+          originHostname.endsWith('.run.app');
+        if (!allowed) {
+          res.status(403).json({ error: 'Cross-origin request rejected.' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ error: 'Invalid Origin header.' });
+        return;
+      }
+    }
     next();
   });
 
@@ -763,6 +806,7 @@ async function startServer() {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid post update.' });
       return;
     }
+    v3Handle?.recordPostRevision(existing.id, existing.title, existing.content, user.username);
     const post = store.updateCommunityPost(existing.id, user.id, parsed.data);
     res.json({ post });
   });
@@ -908,6 +952,20 @@ async function startServer() {
       error: 'GitHub OAuth callback exchange is not implemented yet in this release.',
       status: 'not_implemented',
     });
+  });
+
+  // Draftwork 2.0 Phases 2–6 modular routes
+  const phase26 = registerPhase26Routes(app, store, requireAuth);
+  // Draftwork 3.0 Workstreams 1–8 modular routes
+  v3Handle = registerV3Routes(app, store, requireAuth, { logAudit: phase26.logAudit });
+  // Draftwork 4.0 Professional Identity, Talent Marketplace & Freelance Economy routes
+  registerV4Routes(app, store, requireAuth, { logAudit: phase26.logAudit });
+  // Draftwork Network Social Discovery, Explainable Matching & Spaces/DM routes
+  registerNetworkRoutes(app, store, requireAuth, {
+    logAudit: (actorId, action, targetType, targetId) => {
+      const actorUser = store.findUserById(actorId);
+      phase26.logAudit(actorUser ? store.toPublicUser(actorUser) : null, null, action, targetType, targetId);
+    },
   });
 
   // Vite dev middleware or static dist serve

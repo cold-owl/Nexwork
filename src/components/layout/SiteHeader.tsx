@@ -8,9 +8,10 @@ import { LinkButton } from '../ui/Button';
 
 const NAV_ITEMS = [
   { to: '/discover', label: 'Discover' },
-  { to: '/projects/create', label: 'Start a project' },
+  { to: '/network', label: 'Network' },
   { to: '/community', label: 'Community' },
-  { to: '/about', label: 'About' },
+  { to: '/mentorship', label: 'Mentorship' },
+  { to: '/organizations', label: 'Organizations' },
 ];
 
 export function SiteHeader() {
@@ -37,7 +38,7 @@ export function SiteHeader() {
         </Link>
 
         {/* Zone 2: Clean single-line navigation links */}
-        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
+        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-5">
           {NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}

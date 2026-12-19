@@ -1,11 +1,14 @@
-import { type FormEvent, useMemo, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Flag, MessageSquare, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { DiscussionKind, ProjectDetail } from '../../types/domain';
+import { apiRequest } from '../../services/api';
 import { formatRelativeDate } from '../../lib/format';
 import { canEditContent } from '../../lib/permissions';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/StateViews';
+import { RichMarkdownEditor, SafeMarkdown } from '../ui/SafeMarkdown';
+import { DiscussionReactionsBar } from './WorkspaceCollabPanels';
 import { MemberAvatar, formatDiscussionKindLabel } from './workspaceTypes';
 
 interface WorkspaceDiscussionsTabProps {
@@ -66,6 +69,24 @@ export function WorkspaceDiscussionsTab({
   const [reportingDiscId, setReportingDiscId] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [reactionsByDisc, setReactionsByDisc] = useState<
+    Record<string, Record<string, { count: number; mine: boolean }>>
+  >({});
+
+  const loadReactions = useCallback(async () => {
+    try {
+      const res = await apiRequest<{
+        reactions: Record<string, Record<string, { count: number; mine: boolean }>>;
+      }>(`/api/projects/${project.slug}/discussions/reactions`);
+      setReactionsByDisc(res.reactions);
+    } catch {
+      // reactions unavailable when additive migration is pending
+    }
+  }, [project.slug]);
+
+  useEffect(() => {
+    loadReactions();
+  }, [loadReactions]);
 
   const filteredDiscussions = useMemo(
     () =>
@@ -167,16 +188,11 @@ export function WorkspaceDiscussionsTab({
               <option value="announcement">Announcement</option>
             </select>
           </div>
-          <textarea
-            required
-            minLength={10}
-            maxLength={3000}
+          <RichMarkdownEditor
             value={discContent}
-            onChange={(e) => setDiscContent(e.target.value)}
-            placeholder="Share context, trade-offs, and what feedback would help most..."
-            aria-label="Discussion message"
+            onChange={setDiscContent}
+            placeholder="Share context, trade-offs, and @username mentions..."
             rows={4}
-            className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
           />
           <div className="flex items-center justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={() => setComposeOpen(false)}>
@@ -391,9 +407,16 @@ export function WorkspaceDiscussionsTab({
                     <h3 className="mt-4 text-base font-semibold tracking-tight text-ink">
                       {disc.title}
                     </h3>
-                    <p className="mt-2 text-sm leading-relaxed text-ink-secondary whitespace-pre-line max-w-[72ch]">
-                      {disc.content}
-                    </p>
+                    <div className="mt-2 max-w-[72ch]">
+                      <SafeMarkdown content={disc.content} />
+                    </div>
+                    <DiscussionReactionsBar
+                      projectSlug={project.slug}
+                      discussionId={disc.id}
+                      initial={reactionsByDisc[disc.id] ?? {}}
+                      canReact={Boolean(currentUserId)}
+                      onUpdated={loadReactions}
+                    />
                   </>
                 )}
 

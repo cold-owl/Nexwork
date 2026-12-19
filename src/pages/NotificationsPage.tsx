@@ -4,8 +4,10 @@ import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import type { NotificationItem } from '../types/domain';
 import { formatRelativeDate } from '../lib/format';
+import { formatZonedDateTime, groupNotifications } from '../lib/phase6';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
+import { NotificationPreferencesPanel } from '../components/settings/Phase26AppPanels';
 
 type NotificationFilter = 'all' | 'unread';
 
@@ -16,6 +18,7 @@ export default function NotificationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [filter, setFilter] = useState<NotificationFilter>('all');
+  const [grouped, setGrouped] = useState(false);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -108,6 +111,13 @@ export default function NotificationsPage() {
               {tab.label} <span className="font-mono text-ink-muted ml-1">{tab.count}</span>
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setGrouped((g) => !g)}
+            className="ml-auto px-3 py-1.5 text-xs font-medium rounded-md border border-line text-ink-secondary hover:text-ink cursor-pointer"
+          >
+            {grouped ? 'Flat list' : 'Group by type'}
+          </button>
         </div>
       ) : null}
 
@@ -179,6 +189,29 @@ export default function NotificationsPage() {
           ))}
         </div>
       )}
+
+      {grouped && visibleItems.length > 0 ? (
+        <div className="mt-6 space-y-3 rounded-lg border border-line bg-surface p-4">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Grouped summary</h2>
+          <ul className="divide-y divide-line">
+            {groupNotifications(visibleItems).map((bucket) => (
+              <li key={bucket.key} className="py-2 flex items-center justify-between text-sm">
+                <span className="font-medium text-ink">{bucket.label}</span>
+                <span className="font-mono text-xs text-ink-muted tabular-nums">
+                  {bucket.items.length} total · {bucket.unreadCount} unread
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      <div className="mt-8">
+        <NotificationPreferencesPanel />
+        <p className="mt-2 text-[11px] font-mono text-ink-muted">
+          Timestamps formatted in local timezone ({Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'}) · e.g. {formatZonedDateTime(new Date().toISOString(), Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')}
+        </p>
+      </div>
     </div>
   );
 }

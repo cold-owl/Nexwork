@@ -21,6 +21,7 @@ import { formatRoleLabel } from '../lib/permissions';
 import { isSafeHttpUrl } from '../lib/validation';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
+import { NetworkProfileSection } from '../components/network/NetworkProfileSection';
 
 interface ProfileResponse {
   user: PublicUser;
@@ -643,6 +644,8 @@ export default function ProfilePage() {
           </section>
         </aside>
       </div>
+
+      <NetworkProfileSection username={profile.user.username} displayName={profile.user.displayName} />
     </div>
   );
 }

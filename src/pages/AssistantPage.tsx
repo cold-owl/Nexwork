@@ -1,0 +1,151 @@
+import { useEffect, useState } from 'react';
+import { apiRequest } from '../services/api';
+import { useAuth } from '../app/AuthContext';
+import { AI_CAPABILITY_REGISTRY, AI_SAFEGUARDS, type AiCapabilitySpec } from '../lib/v3AiAutomation';
+import { updatePageSeo } from '../lib/seo';
+import { Button } from '../components/ui/Button';
+
+interface AiStatusResponse {
+  configured: boolean;
+  provider: string | null;
+  model: string | null;
+  message: string;
+}
+
+export default function AssistantPage() {
+  const { user } = useAuth();
+  const [status, setStatus] = useState<AiStatusResponse | null>(null);
+  const [selected, setSelected] = useState<AiCapabilitySpec>(AI_CAPABILITY_REGISTRY[0]);
+  const [promptText, setPromptText] = useState('');
+  const [includePrivate, setIncludePrivate] = useState(false);
+  const [authorized, setAuthorized] = useState(false);
+  const [resultMessage, setResultMessage] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    updatePageSeo({
+      title: 'AI Engineering Assistant',
+      description: 'Optional, provider-independent engineering assistance with privacy guardrails and human review.',
+    });
+    apiRequest<AiStatusResponse>('/api/ai/status').then(setStatus).catch(() => null);
+  }, []);
+
+  const groups = ['Project Planning', 'Documentation & Decisions', 'Discovery & Onboarding', 'Review & Summaries'] as const;
+
+  const handleRun = async () => {
+    if (!user) {
+      setResultMessage('Sign in to invoke AI capabilities.');
+      return;
+    }
+    setRunning(true);
+    setResultMessage(null);
+    try {
+      await apiRequest('/api/ai/execute', {
+        method: 'POST',
+        body: JSON.stringify({
+          taskId: selected.id,
+          prompt: promptText,
+          includePrivateContext: includePrivate,
+          authorizedByUser: authorized,
+        }),
+      });
+      setResultMessage('Request completed.');
+    } catch (err) {
+      setResultMessage(err instanceof Error ? err.message : 'AI provider is not configured.');
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div className="max-w-[1160px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-8">
+      <div className="pb-6 border-b border-line space-y-2">
+        <h1 className="text-3xl font-semibold tracking-tight text-ink">AI Engineering Assistant</h1>
+        <p className="text-sm text-ink-secondary max-w-2xl">
+          Optional provider-independent workspace covering 20 engineering workflows. All drafts require human review and no responses are fabricated when a provider is unconfigured.
+        </p>
+        <p className="font-mono text-xs text-ink-muted">
+          Status: {status?.configured ? `Configured (${status.provider})` : 'Not configured'} — {status?.message ?? 'Checking server configuration…'}
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-5 space-y-4">
+          {groups.map((group) => (
+            <section key={group} className="space-y-1.5">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">{group}</h2>
+              <div className="rounded-lg border border-line bg-surface divide-y divide-line">
+                {AI_CAPABILITY_REGISTRY.filter((c) => c.group === group).map((cap) => (
+                  <button
+                    key={cap.id}
+                    type="button"
+                    onClick={() => {
+                      setSelected(cap);
+                      setResultMessage(null);
+                    }}
+                    className={`w-full px-3.5 py-2.5 text-left transition-colors ${
+                      selected.id === cap.id ? 'bg-canvas-subtle' : 'hover:bg-canvas-subtle'
+                    }`}
+                  >
+                    <p className="text-sm font-medium text-ink">{cap.label}</p>
+                    <p className="text-xs text-ink-muted">{cap.description}</p>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+
+        <div className="lg:col-span-7 space-y-5">
+          <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold text-ink">{selected.label}</h2>
+              <p className="text-xs text-ink-secondary">{selected.description}</p>
+              <p className="font-mono text-[11px] text-ink-muted">
+                Rate limit: {selected.maxRequestsPerHour}/hr · Human review required before publish
+              </p>
+            </div>
+            <textarea
+              rows={5}
+              value={promptText}
+              onChange={(e) => setPromptText(e.target.value)}
+              placeholder="Describe your goal, draft text, or question for review…"
+              className="w-full rounded-md border border-line bg-canvas p-3 text-sm text-ink placeholder:text-ink-muted"
+            />
+            {selected.requiresProjectContext ? (
+              <div className="space-y-2 text-xs text-ink-secondary">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={includePrivate} onChange={(e) => setIncludePrivate(e.target.checked)} className="accent-ink" />
+                  Include authorized project documentation context
+                </label>
+                {includePrivate ? (
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)} className="accent-ink" />
+                    I authorize sending selected context to the configured server-side AI provider
+                  </label>
+                ) : null}
+              </div>
+            ) : null}
+            <Button type="button" variant="primary" size="sm" disabled={running} onClick={handleRun}>
+              {running ? 'Checking provider…' : 'Run capability'}
+            </Button>
+            {resultMessage ? (
+              <div role="status" className="rounded-md border border-line bg-canvas-subtle p-3 text-xs font-mono text-ink-secondary">
+                {resultMessage}
+              </div>
+            ) : null}
+          </section>
+
+          <section className="rounded-lg border border-line bg-surface p-4 space-y-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Mandatory Safeguards</h2>
+            <ul className="space-y-1.5 text-xs text-ink-secondary">
+              {AI_SAFEGUARDS.map((rule) => (
+                <li key={rule}>• {rule}</li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

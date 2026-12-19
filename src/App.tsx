@@ -18,6 +18,12 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
 const SearchPage = lazy(() => import('./pages/SearchPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const MentorshipPage = lazy(() => import('./pages/MentorshipPage'));
+const OrganizationsPage = lazy(() => import('./pages/OrganizationsPage'));
+const OpportunitiesPage = lazy(() => import('./pages/OpportunitiesPage'));
+const AssistantPage = lazy(() => import('./pages/AssistantPage'));
+const AdminPage = lazy(() => import('./pages/AdminPage'));
+const NetworkPage = lazy(() => import('./pages/NetworkPage'));
 const LoginPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.LoginPage })));
 const RegisterPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.RegisterPage })));
 const ForgotPasswordPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })));
@@ -70,6 +76,13 @@ export default function App() {
                     <Route path="/dashboard" element={<DashboardPage />} />
                     <Route path="/notifications" element={<NotificationsPage />} />
                     <Route path="/settings" element={<SettingsPage />} />
+                    <Route path="/mentorship" element={<MentorshipPage />} />
+                    <Route path="/organizations" element={<OrganizationsPage />} />
+                    <Route path="/organizations/:slug" element={<OrganizationsPage />} />
+                    <Route path="/opportunities" element={<OpportunitiesPage />} />
+                    <Route path="/assistant" element={<AssistantPage />} />
+                    <Route path="/admin" element={<AdminPage />} />
+                    <Route path="/network" element={<NetworkPage />} />
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />

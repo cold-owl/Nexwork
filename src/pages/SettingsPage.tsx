@@ -4,6 +4,11 @@ import { AlertTriangle, CheckCircle2, Github, KeyRound, LogOut, Mail, ShieldChec
 import { useAuth } from '../app/AuthContext';
 import { apiRequest, setAuthToken } from '../services/api';
 import { Button, LinkButton } from '../components/ui/Button';
+import {
+  CoordinationAndPrivacyPanel,
+  ModerationDashboardPanel,
+} from '../components/settings/Phase26AppPanels';
+import { ApiKeysAndAutomationPanel } from '../components/settings/ApiKeysAndAutomationPanel';
 import type { IntegrationStatus } from '../types/domain';
 
 export default function SettingsPage() {
@@ -403,6 +408,10 @@ export default function SettingsPage() {
             </form>
           )}
         </section>
+
+        <CoordinationAndPrivacyPanel />
+        <ModerationDashboardPanel platformRole={user.platformRole} />
+        <ApiKeysAndAutomationPanel />
       </div>
     </div>
   );

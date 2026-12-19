@@ -114,6 +114,10 @@ import {
   updateUserProfile,
   withdrawJoinRequest,
 } from './repository.ts';
+import { handlePhase26WorkerRoute } from './phase26.ts';
+import { handleV3WorkerRoute } from './v3.ts';
+import { handleV4WorkerRoute } from './v4.ts';
+import { handleNetworkWorkerRoute } from './network.ts';
 import type { Env } from './types.ts';
 
 function getIntegrationStatus(env: Env): IntegrationStatus {
@@ -1216,6 +1220,18 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       { noStore: true },
     );
   }
+
+  const phase26Response = await handlePhase26WorkerRoute(request, env, pathname, method, requireAuth);
+  if (phase26Response) return phase26Response;
+
+  const v3Response = await handleV3WorkerRoute(request, env, pathname, method, requireAuth);
+  if (v3Response) return v3Response;
+
+  const v4Response = await handleV4WorkerRoute(request, env, pathname, method, requireAuth);
+  if (v4Response) return v4Response;
+
+  const networkResponse = await handleNetworkWorkerRoute(request, env, pathname, method, requireAuth);
+  if (networkResponse) return networkResponse;
 
   return jsonResponse({ error: 'Not found', path: pathname }, 404, request, env);
 }
