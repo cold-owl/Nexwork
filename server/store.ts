@@ -2,15 +2,21 @@ import crypto from 'node:crypto';
 import type {
   CommunityPost,
   ContributionRecord,
+  ContributionReviewStatus,
+  MemberRole,
   MembershipStatus,
+  MilestoneStatus,
   NotificationItem,
   ProjectDetail,
   ProjectDiscussion,
   ProjectMember,
+  ProjectMilestone,
   ProjectSummary,
   ProjectTask,
   PublicUser,
+  ReportTargetType,
   SearchResults,
+  TaskComment,
 } from '../src/types/domain.ts';
 import { evaluateMaturityLevel } from '../src/lib/permissions.ts';
 import { slugifyProjectName } from '../src/lib/validation.ts';
@@ -65,7 +71,8 @@ export class PreviewStore {
       platformRole: user.platformRole,
       skills: user.skills,
       interests: user.interests,
-      emailVerified: user.emailVerified,
+      // Defense-in-depth: demo accounts can never surface as email-verified
+      emailVerified: !user.isDemo && user.emailVerified,
       isDemo: user.isDemo,
       createdAt: user.createdAt,
     };
@@ -77,7 +84,7 @@ export class PreviewStore {
 
   findUserByUsername(username: string): StoredUser | undefined {
     const normalized = username.toLowerCase();
-    return this.db.users.find((u) => u.username.toLowerCase() === normalized);
+    return this.db.users.find((u) => u.username.toLowerCase() === normalized && !u.deactivatedAt);
   }
 
   findUserByEmail(email: string): StoredUser | undefined {
@@ -95,7 +102,7 @@ export class PreviewStore {
     if (this.findUserByEmail(input.email)) {
       return { error: 'An account with this email already exists.', status: 409 };
     }
-    if (this.findUserByUsername(input.username)) {
+    if (this.db.users.some((u) => u.username.toLowerCase() === input.username.toLowerCase())) {
       return { error: 'That username is already taken.', status: 409 };
     }
 
@@ -117,6 +124,7 @@ export class PreviewStore {
       interests: [],
       emailVerified: false,
       isDemo: false,
+      deactivatedAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -138,11 +146,56 @@ export class PreviewStore {
 
   authenticateUser(email: string, password: string): { user: PublicUser; token: string } | null {
     const user = this.findUserByEmail(email);
-    if (!user || !this.verifyPassword(password, user.passwordHash)) {
+    if (!user || user.isDemo || user.deactivatedAt || !this.verifyPassword(password, user.passwordHash)) {
       return null;
     }
     const token = this.createSession(user.id);
     return { user: this.toPublicUser(user), token };
+  }
+
+  changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+    keepToken?: string,
+  ): { ok: true } | { error: string; status: number } {
+    const user = this.findUserById(userId);
+    if (!user || user.isDemo || user.deactivatedAt) {
+      return { error: 'Account cannot change password.', status: 403 };
+    }
+    if (!this.verifyPassword(currentPassword, user.passwordHash)) {
+      return { error: 'Current password is incorrect.', status: 401 };
+    }
+    user.passwordHash = this.hashPassword(newPassword);
+    user.updatedAt = new Date().toISOString();
+    // Revoke other active sessions after credential change
+    const keepHash = keepToken ? this.hashToken(keepToken) : null;
+    this.db.sessions = this.db.sessions.filter(
+      (s) => s.userId !== userId || (keepHash !== null && s.tokenHash === keepHash),
+    );
+    return { ok: true };
+  }
+
+  revokeAllSessions(userId: string): void {
+    this.db.sessions = this.db.sessions.filter((s) => s.userId !== userId);
+  }
+
+  deactivateAccount(
+    userId: string,
+    password: string,
+  ): { ok: true } | { error: string; status: number } {
+    const user = this.findUserById(userId);
+    if (!user || user.isDemo) {
+      return { error: 'This account cannot be deactivated.', status: 403 };
+    }
+    if (!this.verifyPassword(password, user.passwordHash)) {
+      return { error: 'Password is incorrect.', status: 401 };
+    }
+    const now = new Date().toISOString();
+    user.deactivatedAt = now;
+    user.updatedAt = now;
+    this.revokeAllSessions(userId);
+    return { ok: true };
   }
 
   createSession(userId: string): string {
@@ -167,7 +220,12 @@ export class PreviewStore {
       this.db.sessions = this.db.sessions.filter((s) => s.id !== session.id);
       return null;
     }
-    return this.findUserById(session.userId) ?? null;
+    const user = this.findUserById(session.userId);
+    if (!user || user.deactivatedAt) {
+      this.db.sessions = this.db.sessions.filter((s) => s.id !== session.id);
+      return null;
+    }
+    return user;
   }
 
   revokeSession(token: string | undefined): void {
@@ -188,7 +246,7 @@ export class PreviewStore {
     },
   ): PublicUser | null {
     const user = this.findUserById(userId);
-    if (!user) return null;
+    if (!user || user.deactivatedAt) return null;
     user.displayName = patch.displayName;
     user.bio = patch.bio;
     user.location = patch.location;
@@ -254,6 +312,7 @@ export class PreviewStore {
       bannerUrl: project.bannerUrl,
       isDraft: project.isDraft,
       isDemo: project.isDemo,
+      archivedAt: project.archivedAt ?? null,
       isBookmarked,
       lastActivityAt: project.lastActivityAt,
       createdAt: project.createdAt,
@@ -262,7 +321,12 @@ export class PreviewStore {
 
   listProjects(viewerId?: string | null, includeDraftsForOwner = false): ProjectSummary[] {
     return this.db.projects
-      .filter((p) => !p.isDraft || (includeDraftsForOwner && viewerId && p.ownerId === viewerId))
+      .filter((p) => {
+        if (p.archivedAt) return false;
+        if (p.visibility !== 'public') return false;
+        if (!p.isDraft) return true;
+        return Boolean(includeDraftsForOwner && viewerId && p.ownerId === viewerId);
+      })
       .map((p) => this.toProjectSummary(p, viewerId))
       .sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt));
   }
@@ -271,6 +335,7 @@ export class PreviewStore {
     const project = this.db.projects.find((p) => p.slug.toLowerCase() === slug.toLowerCase());
     if (!project) return null;
     if (project.isDraft && project.ownerId !== viewerId) return null;
+    if (project.archivedAt && project.ownerId !== viewerId) return null;
 
     const summary = this.toProjectSummary(project, viewerId);
     const members: ProjectMember[] = this.db.members
@@ -286,31 +351,15 @@ export class PreviewStore {
           skills: user?.skills ?? [],
           role: m.role,
           membershipStatus: m.membershipStatus,
+          requestMessage: m.requestMessage ?? '',
+          requestSkills: m.requestSkills ?? '',
           joinedAt: m.joinedAt,
         };
       });
 
     const tasks: ProjectTask[] = this.db.tasks
       .filter((t) => t.projectId === project.id)
-      .map((t) => {
-        const assignee = t.assignedUserId ? this.findUserById(t.assignedUserId) : undefined;
-        return {
-          id: t.id,
-          projectId: t.projectId,
-          creatorId: t.creatorId,
-          assignedUserId: t.assignedUserId,
-          assignedUserName: assignee?.displayName ?? null,
-          assignedUsername: assignee?.username ?? null,
-          title: t.title,
-          description: t.description,
-          difficulty: t.difficulty,
-          status: t.status,
-          priority: t.priority,
-          labels: t.labels,
-          createdAt: t.createdAt,
-          updatedAt: t.updatedAt,
-        };
-      })
+      .map((t) => this.mapTask(t))
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 
     const discussions: ProjectDiscussion[] = this.db.discussions
@@ -389,6 +438,43 @@ export class PreviewStore {
     };
   }
 
+  private mapTask(t: SeedDatabase['tasks'][number]): ProjectTask {
+    const assignee = t.assignedUserId ? this.findUserById(t.assignedUserId) : undefined;
+    const comments: TaskComment[] = this.db.taskComments
+      .filter((c) => c.taskId === t.id)
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      .map((c) => {
+        const author = this.findUserById(c.userId);
+        return {
+          id: c.id,
+          taskId: c.taskId,
+          userId: c.userId,
+          username: author?.username ?? 'unknown',
+          displayName: author?.displayName ?? 'Unknown',
+          content: c.content,
+          createdAt: c.createdAt,
+        };
+      });
+    return {
+      id: t.id,
+      projectId: t.projectId,
+      creatorId: t.creatorId,
+      assignedUserId: t.assignedUserId,
+      assignedUserName: assignee?.displayName ?? null,
+      assignedUsername: assignee?.username ?? null,
+      milestoneId: t.milestoneId ?? null,
+      title: t.title,
+      description: t.description,
+      difficulty: t.difficulty,
+      status: t.status,
+      priority: t.priority,
+      labels: t.labels,
+      comments,
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt,
+    };
+  }
+
   private toContributionRecord(c: StoredContribution): ContributionRecord {
     const project = this.db.projects.find((p) => p.id === c.projectId);
     const author = this.findUserById(c.userId);
@@ -404,8 +490,11 @@ export class PreviewStore {
       contributionType: c.contributionType,
       description: c.description,
       evidenceUrl: c.evidenceUrl,
-      verificationStatus: c.verificationStatus,
-      reviewedByName: reviewer?.displayName ?? null,
+      verificationStatus: c.isDemo ? 'self_reported' : c.verificationStatus,
+      reviewStatus: c.isDemo ? 'pending' : (c.reviewStatus ?? (c.verificationStatus === 'maintainer_approved' ? 'approved' : 'pending')),
+      reviewNote: c.isDemo ? '' : (c.reviewNote ?? ''),
+      reviewedAt: c.isDemo ? null : (c.reviewedAt ?? null),
+      reviewedByName: c.isDemo ? null : (reviewer?.displayName ?? null),
       isDemo: c.isDemo,
       createdAt: c.createdAt,
     };
@@ -433,6 +522,8 @@ export class PreviewStore {
       skills: user?.skills ?? [],
       role: m.role,
       membershipStatus: m.membershipStatus,
+      requestMessage: m.requestMessage ?? '',
+      requestSkills: m.requestSkills ?? '',
       joinedAt: m.joinedAt,
     };
   }
@@ -495,6 +586,7 @@ export class PreviewStore {
       requiredRoles: input.requiredRoles,
       isDraft: input.isDraft,
       isDemo: false,
+      archivedAt: null,
       lastActivityAt: now,
       createdAt: now,
       updatedAt: now,
@@ -506,12 +598,16 @@ export class PreviewStore {
       userId: ownerId,
       role: 'owner',
       membershipStatus: 'active',
+      requestMessage: '',
+      requestSkills: '',
       joinedAt: now,
     });
 
+    let initialMilestoneId: string | null = null;
     if (input.initialMilestoneTitle?.trim()) {
+      initialMilestoneId = `ms-${crypto.randomUUID()}`;
       this.db.milestones.push({
-        id: `ms-${crypto.randomUUID()}`,
+        id: initialMilestoneId,
         projectId: project.id,
         title: input.initialMilestoneTitle.trim(),
         description: 'Initial project milestone defined at creation.',
@@ -526,6 +622,7 @@ export class PreviewStore {
         projectId: project.id,
         creatorId: ownerId,
         assignedUserId: null,
+        milestoneId: initialMilestoneId,
         title: input.initialTaskTitle.trim(),
         description: 'Starter task created with the project.',
         difficulty: input.beginnersWelcome ? 'beginner' : input.difficulty,
@@ -542,9 +639,80 @@ export class PreviewStore {
     return this.getProjectDetail(project.slug, ownerId)!;
   }
 
-  requestToJoin(projectId: string, userId: string): { status: MembershipStatus } | { error: string; statusCode: number } {
+  updateProject(
+    projectId: string,
+    actorId: string,
+    patch: Partial<{
+      name: string;
+      shortDescription: string;
+      fullDescription: string;
+      category: StoredProject['category'];
+      projectType: StoredProject['projectType'];
+      difficulty: StoredProject['difficulty'];
+      technologies: string[];
+      requiredRoles: string[];
+      collaboratorsSought: number;
+      beginnersWelcome: boolean;
+      acceptingContributors: boolean;
+      repositoryUrl: string | null;
+      goals: string[];
+      gettingStarted: string;
+      visibility: 'public' | 'unlisted';
+      license: string;
+      contributionGuidelines: string;
+      codeOfConduct: string;
+      isDraft: boolean;
+    }>,
+  ): ProjectDetail | null {
+    const project = this.findProjectById(projectId);
+    if (!project) return null;
+    if (patch.name !== undefined) project.name = patch.name;
+    if (patch.shortDescription !== undefined) project.shortDescription = patch.shortDescription;
+    if (patch.fullDescription !== undefined) project.fullDescription = patch.fullDescription;
+    if (patch.category !== undefined) project.category = patch.category;
+    if (patch.projectType !== undefined) project.projectType = patch.projectType;
+    if (patch.difficulty !== undefined) project.difficulty = patch.difficulty;
+    if (patch.technologies !== undefined) project.technologies = patch.technologies;
+    if (patch.requiredRoles !== undefined) project.requiredRoles = patch.requiredRoles;
+    if (patch.collaboratorsSought !== undefined) project.collaboratorsSought = patch.collaboratorsSought;
+    if (patch.beginnersWelcome !== undefined) project.beginnersWelcome = patch.beginnersWelcome;
+    if (patch.acceptingContributors !== undefined) project.acceptingContributors = patch.acceptingContributors;
+    if (patch.repositoryUrl !== undefined) project.repositoryUrl = patch.repositoryUrl;
+    if (patch.goals !== undefined) project.goals = patch.goals;
+    if (patch.gettingStarted !== undefined) project.gettingStarted = patch.gettingStarted;
+    if (patch.visibility !== undefined) project.visibility = patch.visibility;
+    if (patch.license !== undefined) project.license = patch.license;
+    if (patch.contributionGuidelines !== undefined) project.contributionGuidelines = patch.contributionGuidelines;
+    if (patch.codeOfConduct !== undefined) project.codeOfConduct = patch.codeOfConduct;
+    if (patch.isDraft !== undefined) project.isDraft = patch.isDraft;
+
+    const now = new Date().toISOString();
+    project.updatedAt = now;
+    project.lastActivityAt = now;
+    this.recomputeProjectMaturity(project);
+    this.addActivity(project.id, actorId, 'updated', 'Updated project settings and details');
+    return this.getProjectDetail(project.slug, actorId);
+  }
+
+  toggleArchiveProject(projectId: string, actorId: string, archive: boolean): ProjectDetail | null {
+    const project = this.findProjectById(projectId);
+    if (!project) return null;
+    const now = new Date().toISOString();
+    project.archivedAt = archive ? now : null;
+    project.updatedAt = now;
+    project.lastActivityAt = now;
+    this.addActivity(project.id, actorId, archive ? 'archived' : 'restored', archive ? 'Archived project' : 'Restored project');
+    return this.getProjectDetail(project.slug, actorId);
+  }
+
+  requestToJoin(
+    projectId: string,
+    userId: string,
+    note?: { message?: string; skills?: string },
+  ): { status: MembershipStatus } | { error: string; statusCode: number } {
     const project = this.findProjectById(projectId);
     if (!project) return { error: 'Project not found.', statusCode: 404 };
+    if (project.archivedAt) return { error: 'This project is archived.', statusCode: 400 };
     const existing = this.db.members.find((m) => m.projectId === projectId && m.userId === userId);
     if (existing) {
       return { status: existing.membershipStatus };
@@ -556,32 +724,55 @@ export class PreviewStore {
       userId,
       role: 'contributor',
       membershipStatus: 'pending',
+      requestMessage: note?.message ?? '',
+      requestSkills: note?.skills ?? '',
       joinedAt: now,
     });
     const applicant = this.findUserById(userId);
-    this.db.notifications.unshift({
-      id: `n-${crypto.randomUUID()}`,
-      userId: project.ownerId,
-      type: 'invitation',
-      content: `${applicant?.displayName ?? 'A developer'} requested to join ${project.name}.`,
-      linkPath: `/projects/${project.slug}`,
-      readAt: null,
-      createdAt: now,
-    });
+    const maintainers = this.db.members.filter(
+      (m) =>
+        m.projectId === projectId &&
+        m.membershipStatus === 'active' &&
+        (m.role === 'owner' || m.role === 'maintainer'),
+    );
+    for (const m of maintainers) {
+      this.db.notifications.unshift({
+        id: `n-${crypto.randomUUID()}`,
+        userId: m.userId,
+        type: 'invitation',
+        content: `${applicant?.displayName ?? 'A developer'} requested to join ${project.name}.`,
+        linkPath: `/projects/${project.slug}`,
+        readAt: null,
+        createdAt: now,
+      });
+    }
     this.addActivity(projectId, userId, 'requested', 'Requested to join the project team');
     return { status: 'pending' };
   }
 
-  updateMemberStatus(
+  withdrawJoinRequest(projectId: string, userId: string): boolean {
+    const idx = this.db.members.findIndex(
+      (m) => m.projectId === projectId && m.userId === userId && m.membershipStatus === 'pending',
+    );
+    if (idx === -1) return false;
+    this.db.members.splice(idx, 1);
+    return true;
+  }
+
+  updateMember(
     projectId: string,
     targetUserId: string,
-    status: MembershipStatus,
+    patch: { status?: MembershipStatus; role?: Exclude<MemberRole, 'owner'> },
     actorId: string,
-  ): ProjectMember | null {
+  ): ProjectMember | { error: string; status: number } | null {
     const project = this.findProjectById(projectId);
     const member = this.db.members.find((m) => m.projectId === projectId && m.userId === targetUserId);
     if (!project || !member) return null;
-    member.membershipStatus = status;
+    if (member.role === 'owner' && (patch.role || patch.status === 'declined')) {
+      return { error: 'The project owner role cannot be modified or declined.', status: 400 };
+    }
+    if (patch.status) member.membershipStatus = patch.status;
+    if (patch.role) member.role = patch.role;
     const now = new Date().toISOString();
     project.lastActivityAt = now;
     this.recomputeProjectMaturity(project);
@@ -590,30 +781,68 @@ export class PreviewStore {
       userId: targetUserId,
       type: 'invitation',
       content:
-        status === 'active'
+        patch.status === 'active'
           ? `Your request to join ${project.name} was approved.`
-          : `Your membership status in ${project.name} changed to ${status}.`,
+          : patch.role
+            ? `Your role in ${project.name} is now ${patch.role}.`
+            : `Your membership status in ${project.name} changed to ${member.membershipStatus}.`,
       linkPath: `/projects/${project.slug}`,
       readAt: null,
       createdAt: now,
     });
-    this.addActivity(projectId, actorId, 'membership', `Updated collaborator status to ${status}`);
+    this.addActivity(
+      projectId,
+      actorId,
+      'membership',
+      patch.role && patch.status
+        ? `Updated collaborator to ${patch.status} (${patch.role})`
+        : patch.role
+          ? `Changed collaborator role to ${patch.role}`
+          : `Updated collaborator status to ${member.membershipStatus}`,
+    );
     return this.getMembership(projectId, targetUserId);
+  }
+
+  removeMember(projectId: string, targetUserId: string, actorId: string): boolean | { error: string; status: number } {
+    const project = this.findProjectById(projectId);
+    const idx = this.db.members.findIndex((m) => m.projectId === projectId && m.userId === targetUserId);
+    if (!project || idx === -1) return false;
+    if (this.db.members[idx].role === 'owner') {
+      return { error: 'The project owner cannot be removed.', status: 400 };
+    }
+    this.db.members.splice(idx, 1);
+    const now = new Date().toISOString();
+    project.lastActivityAt = now;
+    this.recomputeProjectMaturity(project);
+    this.addActivity(projectId, actorId, 'membership', 'Removed a team member');
+    return true;
   }
 
   createTask(
     projectId: string,
     creatorId: string,
-    input: { title: string; description: string; difficulty: ProjectTask['difficulty']; priority: ProjectTask['priority']; labels: string[] },
-  ): ProjectTask | null {
+    input: {
+      title: string;
+      description: string;
+      difficulty: ProjectTask['difficulty'];
+      priority: ProjectTask['priority'];
+      labels: string[];
+      milestoneId?: string | null;
+    },
+  ): ProjectTask | { error: string; status: number } | null {
     const project = this.findProjectById(projectId);
     if (!project) return null;
+    if (input.milestoneId) {
+      const ms = this.db.milestones.find((m) => m.id === input.milestoneId && m.projectId === projectId);
+      if (!ms) return { error: 'Selected milestone does not belong to this project.', status: 400 };
+    }
     const now = new Date().toISOString();
     const task = {
       id: `t-${crypto.randomUUID()}`,
       projectId,
       creatorId,
       assignedUserId: null,
+      milestoneId: input.milestoneId ?? null,
       title: input.title,
       description: input.description,
       difficulty: input.difficulty,
@@ -627,24 +856,44 @@ export class PreviewStore {
     project.lastActivityAt = now;
     this.recomputeProjectMaturity(project);
     this.addActivity(projectId, creatorId, 'task_created', `Added task "${task.title}"`);
-    return {
-      ...task,
-      assignedUserName: null,
-      assignedUsername: null,
-    };
+    return this.mapTask(task);
   }
 
   updateTask(
     projectId: string,
     taskId: string,
     actorId: string,
-    patch: { status: ProjectTask['status']; assignedUserId?: string | null },
-  ): ProjectTask | null {
+    patch: {
+      status?: ProjectTask['status'];
+      assignedUserId?: string | null;
+      title?: string;
+      description?: string;
+      difficulty?: ProjectTask['difficulty'];
+      priority?: ProjectTask['priority'];
+      labels?: string[];
+      milestoneId?: string | null;
+    },
+  ): ProjectTask | { error: string; status: number } | null {
     const project = this.findProjectById(projectId);
     const task = this.db.tasks.find((t) => t.id === taskId && t.projectId === projectId);
     if (!project || !task) return null;
+    if (patch.assignedUserId) {
+      const assigneeExists = this.findUserById(patch.assignedUserId);
+      if (!assigneeExists) return { error: 'Assigned user does not exist.', status: 400 };
+    }
+    if (patch.milestoneId) {
+      const msExists = this.db.milestones.some((m) => m.id === patch.milestoneId && m.projectId === projectId);
+      if (!msExists) return { error: 'Selected milestone does not belong to this project.', status: 400 };
+    }
+
     const now = new Date().toISOString();
-    task.status = patch.status;
+    if (patch.status !== undefined) task.status = patch.status;
+    if (patch.title !== undefined) task.title = patch.title;
+    if (patch.description !== undefined) task.description = patch.description;
+    if (patch.difficulty !== undefined) task.difficulty = patch.difficulty;
+    if (patch.priority !== undefined) task.priority = patch.priority;
+    if (patch.labels !== undefined) task.labels = patch.labels;
+    if (patch.milestoneId !== undefined) task.milestoneId = patch.milestoneId;
     if (patch.assignedUserId !== undefined) {
       task.assignedUserId = patch.assignedUserId;
       if (patch.assignedUserId && patch.assignedUserId !== actorId) {
@@ -661,13 +910,118 @@ export class PreviewStore {
     }
     task.updatedAt = now;
     project.lastActivityAt = now;
-    this.addActivity(projectId, actorId, 'task_updated', `Moved "${task.title}" to ${task.status.replace('_', ' ')}`);
-    const assignee = task.assignedUserId ? this.findUserById(task.assignedUserId) : undefined;
-    return {
-      ...task,
-      assignedUserName: assignee?.displayName ?? null,
-      assignedUsername: assignee?.username ?? null,
+    this.addActivity(projectId, actorId, 'task_updated', `Updated task "${task.title}" (${task.status.replace('_', ' ')})`);
+    return this.mapTask(task);
+  }
+
+  deleteTask(projectId: string, taskId: string, actorId: string): boolean {
+    const idx = this.db.tasks.findIndex((t) => t.id === taskId && t.projectId === projectId);
+    if (idx === -1) return false;
+    const [removed] = this.db.tasks.splice(idx, 1);
+    this.db.taskComments = this.db.taskComments.filter((c) => c.taskId !== taskId);
+    const project = this.findProjectById(projectId);
+    if (project) {
+      project.lastActivityAt = new Date().toISOString();
+      this.recomputeProjectMaturity(project);
+      this.addActivity(projectId, actorId, 'task_deleted', `Deleted task "${removed.title}"`);
+    }
+    return true;
+  }
+
+  addTaskComment(projectId: string, taskId: string, userId: string, content: string): TaskComment | null {
+    const task = this.db.tasks.find((t) => t.id === taskId && t.projectId === projectId);
+    const project = this.findProjectById(projectId);
+    if (!task || !project) return null;
+    const now = new Date().toISOString();
+    const record = {
+      id: `tc-${crypto.randomUUID()}`,
+      taskId,
+      userId,
+      content,
+      createdAt: now,
     };
+    this.db.taskComments.push(record);
+    task.updatedAt = now;
+    project.lastActivityAt = now;
+    const author = this.findUserById(userId);
+    const notifyUserId = task.assignedUserId && task.assignedUserId !== userId
+      ? task.assignedUserId
+      : task.creatorId !== userId
+        ? task.creatorId
+        : null;
+    if (notifyUserId) {
+      this.db.notifications.unshift({
+        id: `n-${crypto.randomUUID()}`,
+        userId: notifyUserId,
+        type: 'discussion_reply',
+        content: `${author?.displayName ?? 'Someone'} commented on task "${task.title}".`,
+        linkPath: `/projects/${project.slug}`,
+        readAt: null,
+        createdAt: now,
+      });
+    }
+    return {
+      ...record,
+      username: author?.username ?? 'unknown',
+      displayName: author?.displayName ?? 'Unknown',
+    };
+  }
+
+  createMilestone(
+    projectId: string,
+    actorId: string,
+    input: { title: string; description: string; dueDate?: string | null; status: MilestoneStatus },
+  ): ProjectMilestone | null {
+    const project = this.findProjectById(projectId);
+    if (!project) return null;
+    const record: ProjectMilestone = {
+      id: `ms-${crypto.randomUUID()}`,
+      projectId,
+      title: input.title,
+      description: input.description,
+      dueDate: input.dueDate ?? null,
+      status: input.status,
+    };
+    this.db.milestones.push(record);
+    project.lastActivityAt = new Date().toISOString();
+    this.recomputeProjectMaturity(project);
+    this.addActivity(projectId, actorId, 'milestone', `Added milestone "${record.title}"`);
+    return record;
+  }
+
+  updateMilestone(
+    projectId: string,
+    milestoneId: string,
+    actorId: string,
+    patch: Partial<{ title: string; description: string; dueDate: string | null; status: MilestoneStatus }>,
+  ): ProjectMilestone | null {
+    const project = this.findProjectById(projectId);
+    const ms = this.db.milestones.find((m) => m.id === milestoneId && m.projectId === projectId);
+    if (!project || !ms) return null;
+    if (patch.title !== undefined) ms.title = patch.title;
+    if (patch.description !== undefined) ms.description = patch.description;
+    if (patch.dueDate !== undefined) ms.dueDate = patch.dueDate;
+    if (patch.status !== undefined) ms.status = patch.status;
+    project.lastActivityAt = new Date().toISOString();
+    this.recomputeProjectMaturity(project);
+    this.addActivity(projectId, actorId, 'milestone', `Updated milestone "${ms.title}" (${ms.status.replace('_', ' ')})`);
+    return ms;
+  }
+
+  deleteMilestone(projectId: string, milestoneId: string, actorId: string): boolean {
+    const idx = this.db.milestones.findIndex((m) => m.id === milestoneId && m.projectId === projectId);
+    if (idx === -1) return false;
+    const [removed] = this.db.milestones.splice(idx, 1);
+    for (const t of this.db.tasks) {
+      if (t.milestoneId === milestoneId) t.milestoneId = null;
+    }
+    const project = this.findProjectById(projectId);
+    if (project) {
+      project.lastActivityAt = new Date().toISOString();
+      this.recomputeProjectMaturity(project);
+      this.addActivity(projectId, actorId, 'milestone', `Removed milestone "${removed.title}"`);
+    }
+    return true;
   }
 
   createDiscussion(
@@ -698,6 +1052,49 @@ export class PreviewStore {
       displayName: author?.displayName ?? 'Unknown',
       comments: [],
     };
+  }
+
+  updateDiscussion(
+    projectId: string,
+    discussionId: string,
+    patch: Partial<{ title: string; content: string; kind: ProjectDiscussion['kind'] }>,
+  ): ProjectDiscussion | null {
+    const disc = this.db.discussions.find((d) => d.id === discussionId && d.projectId === projectId);
+    if (!disc) return null;
+    if (patch.title !== undefined) disc.title = patch.title;
+    if (patch.content !== undefined) disc.content = patch.content;
+    if (patch.kind !== undefined) disc.kind = patch.kind;
+    disc.updatedAt = new Date().toISOString();
+    const author = this.findUserById(disc.userId);
+    const comments = this.db.comments
+      .filter((c) => c.discussionId === disc.id)
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      .map((c) => {
+        const commenter = this.findUserById(c.userId);
+        return {
+          id: c.id,
+          discussionId: c.discussionId,
+          userId: c.userId,
+          username: commenter?.username ?? 'unknown',
+          displayName: commenter?.displayName ?? 'Unknown',
+          content: c.content,
+          createdAt: c.createdAt,
+        };
+      });
+    return {
+      ...disc,
+      username: author?.username ?? 'unknown',
+      displayName: author?.displayName ?? 'Unknown',
+      comments,
+    };
+  }
+
+  deleteDiscussion(projectId: string, discussionId: string): boolean {
+    const idx = this.db.discussions.findIndex((d) => d.id === discussionId && d.projectId === projectId);
+    if (idx === -1) return false;
+    this.db.discussions.splice(idx, 1);
+    this.db.comments = this.db.comments.filter((c) => c.discussionId !== discussionId);
+    return true;
   }
 
   addDiscussionComment(
@@ -740,6 +1137,21 @@ export class PreviewStore {
     };
   }
 
+  deleteDiscussionComment(projectId: string, discussionId: string, commentId: string): { deleted: boolean; ownerId?: string } {
+    const discussion = this.db.discussions.find((d) => d.id === discussionId && d.projectId === projectId);
+    if (!discussion) return { deleted: false };
+    const idx = this.db.comments.findIndex((c) => c.id === commentId && c.discussionId === discussionId);
+    if (idx === -1) return { deleted: false };
+    const [removed] = this.db.comments.splice(idx, 1);
+    return { deleted: true, ownerId: removed.userId };
+  }
+
+  findDiscussionComment(projectId: string, discussionId: string, commentId: string) {
+    const discussion = this.db.discussions.find((d) => d.id === discussionId && d.projectId === projectId);
+    if (!discussion) return null;
+    return this.db.comments.find((c) => c.id === commentId && c.discussionId === discussionId) ?? null;
+  }
+
   submitContribution(
     projectId: string,
     userId: string,
@@ -755,9 +1167,11 @@ export class PreviewStore {
       contributionType: input.contributionType,
       description: input.description,
       evidenceUrl: input.evidenceUrl ?? null,
-      // Server-enforced: user-submitted records always start as self_reported
       verificationStatus: 'self_reported',
       reviewedByUserId: null,
+      reviewStatus: 'pending',
+      reviewNote: '',
+      reviewedAt: null,
       isDemo: false,
       createdAt: now,
     };
@@ -767,27 +1181,56 @@ export class PreviewStore {
     return this.toContributionRecord(record);
   }
 
-  approveContribution(contributionId: string, reviewerId: string): ContributionRecord | null {
+  reviewContribution(
+    contributionId: string,
+    reviewerId: string,
+    decision: Exclude<ContributionReviewStatus, 'pending'>,
+    reviewNote = '',
+  ): ContributionRecord | { error: string; status: number } | null {
     const record = this.db.contributions.find((c) => c.id === contributionId);
     if (!record) return null;
-    record.verificationStatus = 'maintainer_approved';
-    record.reviewedByUserId = reviewerId;
-    const project = this.findProjectById(record.projectId);
+    if (record.isDemo) {
+      return { error: 'Demo contribution records cannot be approved or rejected.', status: 403 };
+    }
     const now = new Date().toISOString();
+    record.reviewStatus = decision;
+    record.reviewNote = reviewNote;
+    record.reviewedAt = now;
+    record.reviewedByUserId = reviewerId;
+    if (decision === 'approved') {
+      record.verificationStatus = 'maintainer_approved';
+    } else {
+      record.verificationStatus = 'self_reported';
+    }
+    const project = this.findProjectById(record.projectId);
     if (project) {
       project.lastActivityAt = now;
-      this.addActivity(project.id, reviewerId, 'approved', 'Approved a contributor record');
+      this.addActivity(
+        project.id,
+        reviewerId,
+        decision === 'approved' ? 'approved' : 'reviewed',
+        decision === 'approved' ? 'Approved a contributor record' : 'Requested revision on a contributor record',
+      );
     }
     this.db.notifications.unshift({
       id: `n-${crypto.randomUUID()}`,
       userId: record.userId,
       type: 'contribution_approval',
-      content: `Your contribution in ${project?.name ?? 'a project'} was approved by a maintainer.`,
+      content:
+        decision === 'approved'
+          ? `Your contribution in ${project?.name ?? 'a project'} was approved by a maintainer.`
+          : `A maintainer reviewed your contribution in ${project?.name ?? 'a project'} and requested revisions.`,
       linkPath: project ? `/projects/${project.slug}` : '/dashboard',
       readAt: null,
       createdAt: now,
     });
     return this.toContributionRecord(record);
+  }
+
+  approveContribution(contributionId: string, reviewerId: string): ContributionRecord | null {
+    const result = this.reviewContribution(contributionId, reviewerId, 'approved', '');
+    if (!result || 'error' in result) return null;
+    return result;
   }
 
   toggleBookmark(userId: string, projectId: string): boolean | null {
@@ -812,14 +1255,15 @@ export class PreviewStore {
       .map((post) => {
         const author = this.findUserById(post.userId);
         const project = post.projectId ? this.findProjectById(post.projectId) : undefined;
+        const safeProject = project && !project.isDraft && !project.archivedAt && project.visibility === 'public' ? project : undefined;
         return {
           id: post.id,
           userId: post.userId,
           username: author?.username ?? 'unknown',
           displayName: author?.displayName ?? 'Unknown',
-          projectId: post.projectId,
-          projectSlug: project?.slug ?? null,
-          projectName: project?.name ?? null,
+          projectId: safeProject?.id ?? null,
+          projectSlug: safeProject?.slug ?? null,
+          projectName: safeProject?.name ?? null,
           category: post.category,
           title: post.title,
           content: post.content,
@@ -843,10 +1287,18 @@ export class PreviewStore {
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   }
 
+  findCommunityPost(postId: string) {
+    return this.db.communityPosts.find((p) => p.id === postId) ?? null;
+  }
+
   createCommunityPost(
     userId: string,
     input: { title: string; content: string; category: CommunityPost['category']; projectId?: string | null },
-  ): CommunityPost {
+  ): CommunityPost | { error: string; status: number } {
+    if (input.projectId) {
+      const proj = this.findProjectById(input.projectId);
+      if (!proj) return { error: 'Referenced project not found.', status: 400 };
+    }
     const now = new Date().toISOString();
     const record = {
       id: `cp-${crypto.randomUUID()}`,
@@ -864,8 +1316,28 @@ export class PreviewStore {
     return this.listCommunityPosts(userId).find((p) => p.id === record.id)!;
   }
 
+  updateCommunityPost(
+    postId: string,
+    actorId: string,
+    patch: Partial<{ title: string; content: string; category: CommunityPost['category'] }>,
+  ): CommunityPost | null {
+    const post = this.findCommunityPost(postId);
+    if (!post) return null;
+    if (patch.title !== undefined) post.title = patch.title;
+    if (patch.content !== undefined) post.content = patch.content;
+    if (patch.category !== undefined) post.category = patch.category;
+    return this.listCommunityPosts(actorId).find((p) => p.id === postId) ?? null;
+  }
+
+  deleteCommunityPost(postId: string): boolean {
+    const idx = this.db.communityPosts.findIndex((p) => p.id === postId);
+    if (idx === -1) return false;
+    this.db.communityPosts.splice(idx, 1);
+    return true;
+  }
+
   toggleCommunityReaction(postId: string, userId: string): CommunityPost | null {
-    const post = this.db.communityPosts.find((p) => p.id === postId);
+    const post = this.findCommunityPost(postId);
     if (!post) return null;
     if (post.reactedUserIds.includes(userId)) {
       post.reactedUserIds = post.reactedUserIds.filter((id) => id !== userId);
@@ -876,39 +1348,85 @@ export class PreviewStore {
   }
 
   addCommunityComment(postId: string, userId: string, content: string): CommunityPost | null {
-    const post = this.db.communityPosts.find((p) => p.id === postId);
+    const post = this.findCommunityPost(postId);
     if (!post) return null;
+    const now = new Date().toISOString();
     post.comments.push({
       id: `cpc-${crypto.randomUUID()}`,
       userId,
       content,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     });
+    if (post.userId !== userId) {
+      const author = this.findUserById(userId);
+      this.db.notifications.unshift({
+        id: `n-${crypto.randomUUID()}`,
+        userId: post.userId,
+        type: 'discussion_reply',
+        content: `${author?.displayName ?? 'Someone'} replied to your community post "${post.title}".`,
+        linkPath: '/community',
+        readAt: null,
+        createdAt: now,
+      });
+    }
     return this.listCommunityPosts(userId).find((p) => p.id === postId) ?? null;
+  }
+
+  deleteCommunityComment(postId: string, commentId: string, viewerId: string): CommunityPost | null {
+    const post = this.findCommunityPost(postId);
+    if (!post) return null;
+    post.comments = post.comments.filter((c) => c.id !== commentId);
+    return this.listCommunityPosts(viewerId).find((p) => p.id === postId) ?? null;
+  }
+
+  createReport(
+    reporterId: string,
+    input: { targetType: ReportTargetType; targetId: string; reason: string },
+  ): { id: string; status: string } | { error: string; status: number } {
+    const duplicate = this.db.reports.find(
+      (r) => r.reporterId === reporterId && r.targetType === input.targetType && r.targetId === input.targetId && r.status === 'open',
+    );
+    if (duplicate) {
+      return { error: 'You already submitted an open report for this item.', status: 409 };
+    }
+    const record = {
+      id: `rep-${crypto.randomUUID()}`,
+      reporterId,
+      targetType: input.targetType,
+      targetId: input.targetId,
+      reason: input.reason,
+      status: 'open' as const,
+      createdAt: new Date().toISOString(),
+    };
+    this.db.reports.push(record);
+    return { id: record.id, status: record.status };
   }
 
   getUserProfileData(username: string) {
     const user = this.findUserByUsername(username);
     if (!user) return null;
+    const isPublicProject = (p: StoredProject | undefined): p is StoredProject =>
+      Boolean(p && !p.isDraft && !p.archivedAt && p.visibility === 'public');
+
     const memberProjectIds = new Set(
       this.db.members
         .filter((m) => m.userId === user.id && m.membershipStatus === 'active')
         .map((m) => m.projectId),
     );
     const projects = this.db.projects
-      .filter((p) => !p.isDraft && (p.ownerId === user.id || memberProjectIds.has(p.id)))
+      .filter((p) => isPublicProject(p) && (p.ownerId === user.id || memberProjectIds.has(p.id)))
       .map((p) => this.toProjectSummary(p, null));
     const contributions = this.db.contributions
-      .filter((c) => c.userId === user.id)
+      .filter((c) => c.userId === user.id && isPublicProject(this.findProjectById(c.projectId)))
       .map((c) => this.toContributionRecord(c))
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     const roles = this.db.members
-      .filter((m) => m.userId === user.id && m.membershipStatus === 'active')
+      .filter((m) => m.userId === user.id && m.membershipStatus === 'active' && isPublicProject(this.findProjectById(m.projectId)))
       .map((m) => {
-        const project = this.findProjectById(m.projectId);
+        const project = this.findProjectById(m.projectId)!;
         return {
-          projectName: project?.name ?? 'Unknown',
-          projectSlug: project?.slug ?? '',
+          projectName: project.name,
+          projectSlug: project.slug,
           role: m.role,
           joinedAt: m.joinedAt,
         };
@@ -934,7 +1452,7 @@ export class PreviewStore {
         .map((m) => m.projectId),
     );
     const joinedProjects = this.db.projects
-      .filter((p) => p.ownerId !== userId && joinedProjectIds.has(p.id))
+      .filter((p) => p.ownerId !== userId && joinedProjectIds.has(p.id) && !p.archivedAt)
       .map((p) => this.toProjectSummary(p, userId));
     const assignedTasks = this.db.tasks
       .filter((t) => t.assignedUserId === userId)
@@ -942,6 +1460,7 @@ export class PreviewStore {
         const project = this.findProjectById(t.projectId);
         return {
           ...t,
+          milestoneId: t.milestoneId ?? null,
           projectName: project?.name ?? 'Unknown',
           projectSlug: project?.slug ?? '',
         };
@@ -950,7 +1469,7 @@ export class PreviewStore {
       this.db.bookmarks.filter((b) => b.userId === userId).map((b) => b.projectId),
     );
     const bookmarkedProjects = this.db.projects
-      .filter((p) => bookmarkedIds.has(p.id))
+      .filter((p) => bookmarkedIds.has(p.id) && !p.archivedAt)
       .map((p) => this.toProjectSummary(p, userId));
     const notifications = this.listNotifications(userId);
     const contributions = this.db.contributions
@@ -958,9 +1477,14 @@ export class PreviewStore {
       .map((c) => this.toContributionRecord(c))
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
-    const ownedProjectIds = new Set(createdProjects.map((p) => p.id));
+    const maintainedProjectIds = new Set([
+      ...createdProjects.map((p) => p.id),
+      ...this.db.members
+        .filter((m) => m.userId === userId && m.membershipStatus === 'active' && (m.role === 'owner' || m.role === 'maintainer'))
+        .map((m) => m.projectId),
+    ]);
     const pendingRequests = this.db.members
-      .filter((m) => m.membershipStatus === 'pending' && ownedProjectIds.has(m.projectId))
+      .filter((m) => m.membershipStatus === 'pending' && maintainedProjectIds.has(m.projectId))
       .map((m) => {
         const project = this.findProjectById(m.projectId);
         const applicant = this.findUserById(m.userId);
@@ -973,8 +1497,25 @@ export class PreviewStore {
           displayName: applicant?.displayName ?? 'Unknown',
           username: applicant?.username ?? 'unknown',
           skills: applicant?.skills ?? [],
+          requestMessage: m.requestMessage ?? '',
         };
       });
+
+    const activeProjectIds = new Set([
+      ...createdProjects.filter((p) => !p.archivedAt).map((p) => p.id),
+      ...joinedProjects.map((p) => p.id),
+    ]);
+    const upcomingMilestones = this.db.milestones
+      .filter((ms) => activeProjectIds.has(ms.projectId) && ms.status !== 'completed')
+      .map((ms) => {
+        const project = this.findProjectById(ms.projectId);
+        return {
+          ...ms,
+          projectName: project?.name ?? 'Unknown',
+          projectSlug: project?.slug ?? '',
+        };
+      })
+      .slice(0, 6);
 
     return {
       user: this.toPublicUser(user),
@@ -985,6 +1526,7 @@ export class PreviewStore {
       notifications,
       contributions,
       pendingRequests,
+      upcomingMilestones,
     };
   }
 
@@ -1013,7 +1555,7 @@ export class PreviewStore {
   search(rawQuery: string, viewerId?: string | null): SearchResults {
     const q = rawQuery.trim().toLowerCase();
     if (!q) {
-      return { projects: [], users: [], discussions: [] };
+      return { projects: [], users: [], discussions: [], communityPosts: [] };
     }
     const projects = this.listProjects(viewerId)
       .filter((p) =>
@@ -1024,30 +1566,50 @@ export class PreviewStore {
       )
       .slice(0, 8);
     const users = this.db.users
-      .filter((u) =>
-        [u.displayName, u.username, u.bio, ...u.skills, ...u.interests]
-          .join(' ')
-          .toLowerCase()
-          .includes(q),
+      .filter(
+        (u) =>
+          !u.deactivatedAt &&
+          [u.displayName, u.username, u.bio, ...u.skills, ...u.interests]
+            .join(' ')
+            .toLowerCase()
+            .includes(q),
       )
       .map((u) => this.toPublicUser(u))
       .slice(0, 6);
     const discussions = this.db.discussions
-      .filter((d) => `${d.title} ${d.content}`.toLowerCase().includes(q))
+      .filter((d) => {
+        const proj = this.findProjectById(d.projectId);
+        if (!proj || proj.isDraft || proj.archivedAt || proj.visibility !== 'public') return false;
+        return `${d.title} ${d.content}`.toLowerCase().includes(q);
+      })
       .map((d) => {
-        const project = this.findProjectById(d.projectId);
+        const project = this.findProjectById(d.projectId)!;
         return {
           id: d.id,
-          projectSlug: project?.slug ?? '',
-          projectName: project?.name ?? 'Unknown',
+          projectSlug: project.slug,
+          projectName: project.name,
           title: d.title,
           kind: d.kind,
           createdAt: d.createdAt,
         };
       })
       .slice(0, 6);
+    const communityPosts = this.db.communityPosts
+      .filter((p) => `${p.title} ${p.content}`.toLowerCase().includes(q))
+      .map((p) => {
+        const author = this.findUserById(p.userId);
+        return {
+          id: p.id,
+          title: p.title,
+          category: p.category,
+          displayName: author?.displayName ?? 'Unknown',
+          username: author?.username ?? 'unknown',
+          createdAt: p.createdAt,
+        };
+      })
+      .slice(0, 6);
 
-    return { projects, users, discussions };
+    return { projects, users, discussions, communityPosts };
   }
 
   private addActivity(projectId: string, actorId: string, action: string, summary: string): void {

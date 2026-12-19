@@ -5,18 +5,39 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import { PreviewStore } from './server/store.ts';
-import { canApproveContribution, canEditTask, canManageMembers } from './src/lib/permissions.ts';
 import {
+  canApproveContribution,
+  canArchiveProject,
+  canDeleteTask,
+  canEditContent,
+  canEditProject,
+  canEditTask,
+  canManageMembers,
+  canManageMilestones,
+  canRemoveMember,
+} from './src/lib/permissions.ts';
+import {
+  changePasswordSchema,
   createCommentSchema,
   createCommunityPostSchema,
   createContributionSchema,
   createDiscussionSchema,
+  createMilestoneSchema,
   createProjectSchema,
+  createReportSchema,
   createTaskSchema,
+  deactivateAccountSchema,
   forgotPasswordSchema,
+  joinRequestSchema,
   loginSchema,
   registerSchema,
+  reviewContributionSchema,
+  updateCommunityPostSchema,
+  updateDiscussionSchema,
+  updateMemberSchema,
+  updateMilestoneSchema,
   updateProfileSchema,
+  updateProjectSchema,
   updateTaskStatusSchema,
 } from './src/lib/validation.ts';
 import type { IntegrationStatus } from './src/types/domain.ts';
@@ -78,7 +99,7 @@ async function startServer() {
     res.json(getIntegrationStatus());
   });
 
-  // Authentication
+  // Authentication & account security
   app.post('/api/auth/register', (req, res) => {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -110,6 +131,50 @@ async function startServer() {
   app.post('/api/auth/logout', (req, res) => {
     store.revokeSession(extractBearerToken(req));
     res.json({ ok: true });
+  });
+
+  app.post('/api/auth/logout-all', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    store.revokeAllSessions(user.id);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/auth/change-password', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const parsed = changePasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid password change request.' });
+      return;
+    }
+    const result = store.changePassword(
+      user.id,
+      parsed.data.currentPassword,
+      parsed.data.newPassword,
+      extractBearerToken(req),
+    );
+    if ('error' in result) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/auth/deactivate', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const parsed = deactivateAccountSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Type DEACTIVATE and enter your password.' });
+      return;
+    }
+    const result = store.deactivateAccount(user.id, parsed.data.password);
+    if ('error' in result) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
   });
 
   app.get('/api/auth/me', (req, res) => {
@@ -172,6 +237,45 @@ async function startServer() {
     res.json({ project: detail });
   });
 
+  app.patch('/api/projects/:slug', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const membership = store.getMembership(project.id, user.id);
+    if (!canEditProject(membership, user.platformRole)) {
+      res.status(403).json({ error: 'Only project owners or maintainers can edit project settings.' });
+      return;
+    }
+    const parsed = updateProjectSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid project update.' });
+      return;
+    }
+    const updated = store.updateProject(project.id, user.id, parsed.data);
+    res.json({ project: updated });
+  });
+
+  app.post('/api/projects/:slug/archive', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    if (!canArchiveProject(project.ownerId, user.id, user.platformRole)) {
+      res.status(403).json({ error: 'Only the project owner can archive or restore this project.' });
+      return;
+    }
+    const archive = typeof req.body?.archived === 'boolean' ? req.body.archived : true;
+    const updated = store.toggleArchiveProject(project.id, user.id, archive);
+    res.json({ project: updated });
+  });
+
   app.post('/api/projects/:slug/bookmark', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -192,12 +296,33 @@ async function startServer() {
       res.status(404).json({ error: 'Project not found.' });
       return;
     }
-    const result = store.requestToJoin(project.id, user.id);
+    const parsed = joinRequestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid join request.' });
+      return;
+    }
+    const result = store.requestToJoin(project.id, user.id, parsed.data);
     if ('error' in result) {
       res.status(result.statusCode).json({ error: result.error });
       return;
     }
     res.status(201).json(result);
+  });
+
+  app.delete('/api/projects/:slug/join', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const removed = store.withdrawJoinRequest(project.id, user.id);
+    if (!removed) {
+      res.status(404).json({ error: 'No pending join request found.' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   app.patch('/api/projects/:slug/contributors/:memberUserId', (req, res) => {
@@ -213,17 +338,47 @@ async function startServer() {
       res.status(403).json({ error: 'Only project owners or maintainers can update membership.' });
       return;
     }
-    const nextStatus = req.body?.status;
-    if (nextStatus !== 'active' && nextStatus !== 'declined') {
-      res.status(400).json({ error: 'Status must be active or declined.' });
+    const parsed = updateMemberSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid member update.' });
       return;
     }
-    const updated = store.updateMemberStatus(project.id, req.params.memberUserId, nextStatus, user.id);
+    const updated = store.updateMember(project.id, req.params.memberUserId, parsed.data, user.id);
     if (!updated) {
       res.status(404).json({ error: 'Member not found.' });
       return;
     }
+    if ('error' in updated) {
+      res.status(updated.status).json({ error: updated.error });
+      return;
+    }
     res.json({ member: updated });
+  });
+
+  app.delete('/api/projects/:slug/contributors/:memberUserId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const targetMember = store.getMembership(project.id, req.params.memberUserId);
+    if (!targetMember) {
+      res.status(404).json({ error: 'Member not found.' });
+      return;
+    }
+    const actorMembership = store.getMembership(project.id, user.id);
+    if (!canRemoveMember(actorMembership, targetMember.role, user.platformRole)) {
+      res.status(403).json({ error: 'Only maintainers can remove non-owner members.' });
+      return;
+    }
+    const result = store.removeMember(project.id, req.params.memberUserId, user.id);
+    if (typeof result === 'object' && 'error' in result) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   // Tasks
@@ -246,6 +401,10 @@ async function startServer() {
       return;
     }
     const task = store.createTask(project.id, user.id, parsed.data);
+    if (task && 'error' in task) {
+      res.status(task.status).json({ error: task.error });
+      return;
+    }
     res.status(201).json({ task });
   });
 
@@ -270,11 +429,129 @@ async function startServer() {
     }
     const parsed = updateTaskStatusSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid status update.' });
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid task update.' });
       return;
     }
     const updated = store.updateTask(project.id, req.params.taskId, user.id, parsed.data);
+    if (updated && 'error' in updated) {
+      res.status(updated.status).json({ error: updated.error });
+      return;
+    }
     res.json({ task: updated });
+  });
+
+  app.delete('/api/projects/:slug/tasks/:taskId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const detail = store.getProjectDetail(project.slug, user.id);
+    const existingTask = detail?.tasks.find((t) => t.id === req.params.taskId);
+    if (!existingTask) {
+      res.status(404).json({ error: 'Task not found.' });
+      return;
+    }
+    const membership = store.getMembership(project.id, user.id);
+    if (!canDeleteTask(membership, user.id, existingTask.creatorId, user.platformRole)) {
+      res.status(403).json({ error: 'Only maintainers or the task creator can delete this task.' });
+      return;
+    }
+    store.deleteTask(project.id, req.params.taskId, user.id);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/projects/:slug/tasks/:taskId/comments', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const parsed = createCommentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid comment.' });
+      return;
+    }
+    const comment = store.addTaskComment(project.id, req.params.taskId, user.id, parsed.data.content);
+    if (!comment) {
+      res.status(404).json({ error: 'Task not found.' });
+      return;
+    }
+    res.status(201).json({ comment });
+  });
+
+  // Milestones
+  app.post('/api/projects/:slug/milestones', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const membership = store.getMembership(project.id, user.id);
+    if (!canManageMilestones(membership, user.platformRole)) {
+      res.status(403).json({ error: 'Only maintainers can create milestones.' });
+      return;
+    }
+    const parsed = createMilestoneSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid milestone.' });
+      return;
+    }
+    const milestone = store.createMilestone(project.id, user.id, parsed.data);
+    res.status(201).json({ milestone });
+  });
+
+  app.patch('/api/projects/:slug/milestones/:milestoneId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const membership = store.getMembership(project.id, user.id);
+    if (!canManageMilestones(membership, user.platformRole)) {
+      res.status(403).json({ error: 'Only maintainers can update milestones.' });
+      return;
+    }
+    const parsed = updateMilestoneSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid milestone update.' });
+      return;
+    }
+    const milestone = store.updateMilestone(project.id, req.params.milestoneId, user.id, parsed.data);
+    if (!milestone) {
+      res.status(404).json({ error: 'Milestone not found.' });
+      return;
+    }
+    res.json({ milestone });
+  });
+
+  app.delete('/api/projects/:slug/milestones/:milestoneId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const membership = store.getMembership(project.id, user.id);
+    if (!canManageMilestones(membership, user.platformRole)) {
+      res.status(403).json({ error: 'Only maintainers can delete milestones.' });
+      return;
+    }
+    const ok = store.deleteMilestone(project.id, req.params.milestoneId, user.id);
+    if (!ok) {
+      res.status(404).json({ error: 'Milestone not found.' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   // Discussions
@@ -293,6 +570,49 @@ async function startServer() {
     }
     const discussion = store.createDiscussion(project.id, user.id, parsed.data);
     res.status(201).json({ discussion });
+  });
+
+  app.patch('/api/projects/:slug/discussions/:discussionId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    const detail = project ? store.getProjectDetail(project.slug, user.id) : null;
+    const existing = detail?.discussions.find((d) => d.id === req.params.discussionId);
+    if (!project || !existing) {
+      res.status(404).json({ error: 'Discussion not found.' });
+      return;
+    }
+    const membership = store.getMembership(project.id, user.id);
+    if (!canEditContent(existing.userId, user.id, membership, user.platformRole)) {
+      res.status(403).json({ error: 'You cannot edit this discussion.' });
+      return;
+    }
+    const parsed = updateDiscussionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid discussion update.' });
+      return;
+    }
+    const discussion = store.updateDiscussion(project.id, existing.id, parsed.data);
+    res.json({ discussion });
+  });
+
+  app.delete('/api/projects/:slug/discussions/:discussionId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    const detail = project ? store.getProjectDetail(project.slug, user.id) : null;
+    const existing = detail?.discussions.find((d) => d.id === req.params.discussionId);
+    if (!project || !existing) {
+      res.status(404).json({ error: 'Discussion not found.' });
+      return;
+    }
+    const membership = store.getMembership(project.id, user.id);
+    if (!canEditContent(existing.userId, user.id, membership, user.platformRole)) {
+      res.status(403).json({ error: 'You cannot delete this discussion.' });
+      return;
+    }
+    store.deleteDiscussion(project.id, existing.id);
+    res.json({ ok: true });
   });
 
   app.post('/api/projects/:slug/discussions/:discussionId/comments', (req, res) => {
@@ -316,6 +636,28 @@ async function startServer() {
     res.status(201).json({ comment });
   });
 
+  app.delete('/api/projects/:slug/discussions/:discussionId/comments/:commentId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const project = store.findProjectBySlug(req.params.slug);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const existing = store.findDiscussionComment(project.id, req.params.discussionId, req.params.commentId);
+    if (!existing) {
+      res.status(404).json({ error: 'Comment not found.' });
+      return;
+    }
+    const membership = store.getMembership(project.id, user.id);
+    if (!canEditContent(existing.userId, user.id, membership, user.platformRole)) {
+      res.status(403).json({ error: 'You cannot delete this reply.' });
+      return;
+    }
+    store.deleteDiscussionComment(project.id, req.params.discussionId, req.params.commentId);
+    res.json({ ok: true });
+  });
+
   // Contributions
   app.post('/api/projects/:slug/contributions', (req, res) => {
     const user = requireAuth(req, res);
@@ -334,6 +676,32 @@ async function startServer() {
     res.status(201).json({ contribution });
   });
 
+  app.post('/api/contributions/:id/review', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const parsed = reviewContributionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid review payload.' });
+      return;
+    }
+    const detail = store.getProjectDetail(parsed.data.projectSlug, user.id);
+    const target = detail?.contributions.find((c) => c.id === req.params.id);
+    if (!detail || !target) {
+      res.status(404).json({ error: 'Contribution record not found.' });
+      return;
+    }
+    if (!canApproveContribution(detail.viewerMembership, user.id, target.userId, user.platformRole)) {
+      res.status(403).json({ error: 'Only a different project maintainer can review this contribution.' });
+      return;
+    }
+    const reviewed = store.reviewContribution(target.id, user.id, parsed.data.decision, parsed.data.reviewNote);
+    if (reviewed && 'error' in reviewed) {
+      res.status(reviewed.status).json({ error: reviewed.error });
+      return;
+    }
+    res.json({ contribution: reviewed });
+  });
+
   app.post('/api/contributions/:id/approve', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -348,8 +716,12 @@ async function startServer() {
       res.status(403).json({ error: 'Only a different project maintainer can approve this contribution.' });
       return;
     }
-    const approved = store.approveContribution(target.id, user.id);
-    res.json({ contribution: approved });
+    const reviewed = store.reviewContribution(target.id, user.id, 'approved', '');
+    if (reviewed && 'error' in reviewed) {
+      res.status(reviewed.status).json({ error: reviewed.error });
+      return;
+    }
+    res.json({ contribution: reviewed });
   });
 
   // Community
@@ -367,7 +739,48 @@ async function startServer() {
       return;
     }
     const post = store.createCommunityPost(user.id, parsed.data);
+    if ('error' in post) {
+      res.status(post.status).json({ error: post.error });
+      return;
+    }
     res.status(201).json({ post });
+  });
+
+  app.patch('/api/community/:id', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const existing = store.findCommunityPost(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Post not found.' });
+      return;
+    }
+    if (!canEditContent(existing.userId, user.id, null, user.platformRole)) {
+      res.status(403).json({ error: 'You cannot edit this post.' });
+      return;
+    }
+    const parsed = updateCommunityPostSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid post update.' });
+      return;
+    }
+    const post = store.updateCommunityPost(existing.id, user.id, parsed.data);
+    res.json({ post });
+  });
+
+  app.delete('/api/community/:id', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const existing = store.findCommunityPost(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Post not found.' });
+      return;
+    }
+    if (!canEditContent(existing.userId, user.id, null, user.platformRole)) {
+      res.status(403).json({ error: 'You cannot delete this post.' });
+      return;
+    }
+    store.deleteCommunityPost(existing.id);
+    res.json({ ok: true });
   });
 
   app.post('/api/community/:id/react', (req, res) => {
@@ -395,6 +808,40 @@ async function startServer() {
       return;
     }
     res.json({ post });
+  });
+
+  app.delete('/api/community/:id/comments/:commentId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const existing = store.findCommunityPost(req.params.id);
+    const comment = existing?.comments.find((c) => c.id === req.params.commentId);
+    if (!existing || !comment) {
+      res.status(404).json({ error: 'Comment not found.' });
+      return;
+    }
+    if (!canEditContent(comment.userId, user.id, null, user.platformRole)) {
+      res.status(403).json({ error: 'You cannot delete this reply.' });
+      return;
+    }
+    const post = store.deleteCommunityComment(existing.id, comment.id, user.id);
+    res.json({ post });
+  });
+
+  // Moderation reports
+  app.post('/api/reports', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const parsed = createReportSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid report payload.' });
+      return;
+    }
+    const result = store.createReport(user.id, parsed.data);
+    if ('error' in result) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ report: result });
   });
 
   // Users, Dashboard, Notifications
@@ -451,8 +898,15 @@ async function startServer() {
     res.json({
       configured,
       message: configured
-        ? 'GitHub OAuth credentials detected.'
+        ? 'GitHub OAuth credentials detected. Callback exchange handler is not yet implemented on this server.'
         : 'GitHub OAuth is not configured yet. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in server environment secrets to link repositories.',
+    });
+  });
+
+  app.get('/api/github/callback', (_req, res) => {
+    res.status(501).json({
+      error: 'GitHub OAuth callback exchange is not implemented yet in this release.',
+      status: 'not_implemented',
     });
   });
 

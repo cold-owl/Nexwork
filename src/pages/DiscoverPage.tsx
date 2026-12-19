@@ -55,6 +55,8 @@ export default function DiscoverPage() {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [criteria, setCriteria] = useState<ProjectFilterCriteria>(() => readInitialCriteria(searchParams));
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 12;
 
   const loadProjects = useCallback(async () => {
     setLoading(true);
@@ -95,6 +97,16 @@ export default function DiscoverPage() {
     [projects, criteria],
   );
   const activeFilterCount = countActiveProjectFilters(criteria);
+  const totalPages = Math.max(1, Math.ceil(filteredProjects.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedProjects = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredProjects.slice(start, start + PAGE_SIZE);
+  }, [filteredProjects, safePage]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [criteria]);
 
   const handleToggleBookmark = async (slug: string) => {
     if (!user) {
@@ -457,7 +469,7 @@ export default function DiscoverPage() {
         />
       ) : layout === 'grid' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mt-2">
-          {filteredProjects.map((project) => (
+          {paginatedProjects.map((project) => (
             <ProjectCard
               key={project.id}
               project={project}
@@ -468,7 +480,7 @@ export default function DiscoverPage() {
         </div>
       ) : (
         <div className="mt-2 border-t border-line">
-          {filteredProjects.map((project) => (
+          {paginatedProjects.map((project) => (
             <ProjectCard
               key={project.id}
               project={project}
@@ -478,6 +490,45 @@ export default function DiscoverPage() {
           ))}
         </div>
       )}
+
+      {!loading && !error && totalPages > 1 ? (
+        <nav
+          aria-label="Project list pagination"
+          className="mt-10 pt-6 border-t border-line flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-ink-muted tabular-nums"
+        >
+          <span>
+            Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredProjects.length)} of{' '}
+            {filteredProjects.length} projects
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={safePage <= 1}
+              onClick={() => {
+                setPage((p) => Math.max(1, p - 1));
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            >
+              Previous
+            </Button>
+            <span className="font-mono text-ink-secondary px-2">
+              Page {safePage} of {totalPages}
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={safePage >= totalPages}
+              onClick={() => {
+                setPage((p) => Math.min(totalPages, p + 1));
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            >
+              Next
+            </Button>
+          </div>
+        </nav>
+      ) : null}
     </div>
   );
 }

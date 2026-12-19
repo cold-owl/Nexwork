@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Menu, Moon, Sun, X } from 'lucide-react';
+import { Menu, Moon, Search, Sun, X } from 'lucide-react';
 import { BRAND_CONFIG } from '../../config/brand';
 import { useTheme } from '../../app/ThemeContext';
 import { useAuth } from '../../app/AuthContext';
@@ -60,8 +60,15 @@ export function SiteHeader() {
           ))}
         </nav>
 
-        {/* Zone 3: Theme + Auth actions */}
-        <div className="hidden md:flex items-center gap-3 shrink-0">
+        {/* Zone 3: Search + Theme + Auth actions */}
+        <div className="hidden md:flex items-center gap-2 shrink-0">
+          <Link
+            to="/search"
+            aria-label="Search Draftwork"
+            className="w-8 h-8 rounded-md flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-hover transition-colors"
+          >
+            <Search className="w-4 h-4" />
+          </Link>
           <button
             type="button"
             onClick={toggleTheme}
@@ -99,7 +106,14 @@ export function SiteHeader() {
         </div>
 
         {/* Mobile menu control */}
-        <div className="flex md:hidden items-center gap-2">
+        <div className="flex md:hidden items-center gap-1">
+          <Link
+            to="/search"
+            aria-label="Search Draftwork"
+            className="w-10 h-10 rounded-md flex items-center justify-center text-ink-secondary hover:text-ink"
+          >
+            <Search className="w-4 h-4" />
+          </Link>
           <button
             type="button"
             onClick={toggleTheme}
@@ -153,6 +167,13 @@ export function SiteHeader() {
                   className="py-2.5 px-2 text-sm font-medium text-ink-secondary"
                 >
                   Notifications
+                </Link>
+                <Link
+                  to="/settings"
+                  onClick={() => setMobileOpen(false)}
+                  className="py-2.5 px-2 text-sm font-medium text-ink-secondary"
+                >
+                  Settings
                 </Link>
                 <button
                   type="button"

@@ -11,6 +11,7 @@ import {
   EXPECTED_MIGRATIONS,
   EXPECTED_TABLES,
   EXPECTED_TRIGGERS,
+  PRE_0004_TABLES,
   buildDemoCountQuery,
   buildTableCountQuery,
   checkApprovalGate,
@@ -33,6 +34,7 @@ function loadLocalMigratedDb({ withSeed = false } = {}) {
   db.exec(fs.readFileSync(path.join(migrationsDir, '0001_initial_schema.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(migrationsDir, '0002_schema_parity.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(migrationsDir, '0003_schema_hardening.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(migrationsDir, '0004_v1_completion.sql'), 'utf8'));
   if (withSeed) {
     db.exec(fs.readFileSync(path.resolve(process.cwd(), 'database/seed.sql'), 'utf8'));
   }
@@ -101,16 +103,24 @@ test('evaluateRemoteState distinguishes empty, inconsistent, unexpected, partial
   assert.equal(partial.status, 'ALREADY_PARTIAL_SCHEMA');
   assert.equal(partial.safeToMigrate, false);
 
+  const pre0004 = evaluateRemoteState(
+    PRE_0004_TABLES.map((name) => ({ name, type: 'table' })),
+    ['0001_initial_schema.sql', '0002_schema_parity.sql', '0003_schema_hardening.sql'],
+    {},
+  );
+  assert.equal(pre0004.status, 'READY_INCREMENTAL_MIGRATION');
+  assert.equal(pre0004.safeToMigrate, true);
+
   const full = evaluateRemoteState(
     EXPECTED_TABLES.map((name) => ({ name, type: 'table' })),
-    ['0001_initial_schema.sql', '0002_schema_parity.sql', '0003_schema_hardening.sql'],
+    ['0001_initial_schema.sql', '0002_schema_parity.sql', '0003_schema_hardening.sql', '0004_v1_completion.sql'],
     {},
   );
   assert.equal(full.status, 'FULL_SCHEMA_PRESENT');
   assert.equal(full.safeToMigrate, false);
 });
 
-test('schema verification passes on real 0001-0003 SQLite DB with exact counts', () => {
+test('schema verification passes on real 0001-0004 SQLite DB with exact counts', () => {
   const db = loadLocalMigratedDb({ withSeed: false });
   try {
     const objects = db
@@ -129,8 +139,8 @@ test('schema verification passes on real 0001-0003 SQLite DB with exact counts',
     );
 
     assert.equal(report.ok, true, JSON.stringify(report));
-    assert.equal(report.tableCount, 18);
-    assert.equal(report.migrationCount, 3);
+    assert.equal(report.tableCount, 19);
+    assert.equal(report.migrationCount, 4);
     assert.equal(report.missingMigrations.length, 0);
     assert.equal(report.fkCount, EXPECTED_FK_COUNT);
     assert.equal(report.indexCount, EXPECTED_INDEXES.length);
@@ -142,10 +152,10 @@ test('schema verification passes on real 0001-0003 SQLite DB with exact counts',
       objects,
       fkCount,
       violations,
-      ['0001_initial_schema.sql', '0002_schema_parity.sql'],
+      ['0001_initial_schema.sql', '0002_schema_parity.sql', '0003_schema_hardening.sql'],
     );
     assert.equal(missingMig.ok, false);
-    assert.deepEqual(missingMig.missingMigrations, ['0003_schema_hardening.sql']);
+    assert.deepEqual(missingMig.missingMigrations, ['0004_v1_completion.sql']);
 
     // Unexpected migration in d1_migrations must fail verification
     const unexpectedMig = evaluateSchemaVerification(
@@ -178,11 +188,12 @@ test('row-count and demo-count collectors issue separate COUNT(*) queries with z
     };
 
     const counts = collectRowCounts(EXPECTED_TABLES, '--local', runner);
-    assert.equal(seenQueries.length, 18);
+    assert.equal(seenQueries.length, 19);
     assert.equal(counts.users, 6);
     assert.equal(counts.projects, 6);
     assert.equal(counts.project_skills, 40);
     assert.equal(counts.sessions, 0);
+    assert.equal(counts.task_comments, 0);
 
     seenQueries.length = 0;
     const { demoCounts, realCounts } = collectDemoAndRealCounts('--local', runner);
@@ -261,6 +272,27 @@ test('seed verification passes on seeded DB and catches count mismatches or safe
     assert.equal(badReport.mismatches.length, 1);
     assert.equal(badReport.safetyFailures.length, 1);
     assert.equal(badReport.realRowTables.length, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test('0004 demo triggers protect contributions.review_status and task_comments.is_demo', () => {
+  const db = loadLocalMigratedDb({ withSeed: true });
+  try {
+    assert.throws(() => {
+      db.prepare("UPDATE contributions SET review_status = 'approved' WHERE id = 'con-1'").run();
+    });
+    assert.throws(() => {
+      db.prepare("UPDATE contributions SET review_status = 'rejected' WHERE id = 'con-1'").run();
+    });
+    db.prepare(
+      `INSERT INTO task_comments (id, task_id, user_id, content, is_demo, created_at)
+       VALUES ('tc-demo', 't-1', 'u-elena', 'Initial task note', 1, '2026-12-18T00:00:00Z')`,
+    ).run();
+    assert.throws(() => {
+      db.prepare("UPDATE task_comments SET is_demo = 0 WHERE id = 'tc-demo'").run();
+    });
   } finally {
     db.close();
   }

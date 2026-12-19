@@ -4,7 +4,7 @@
  *
  * Modes (--mode=<mode>):
  *   inspect      (default, read-only)  List migrations + inspect remote tables & row counts.
- *   verify       (read-only)           Verify all 18 tables, 29 FKs, 53 indexes, 21 triggers & FK integrity.
+ *   verify       (read-only)           Verify all 19 tables, 32 FKs, 59 indexes, 23 triggers & FK integrity.
  *   verify-seed  (read-only)           Verify demo row counts, is_demo safety invariants & FK integrity.
  *   migrate      (requires approval)   Pre-flight inspect -> apply pending migrations -> verify schema.
  *   seed         (requires approval)   Verify schema -> skip if already seeded -> run seed.sql -> verify-seed.
@@ -36,6 +36,28 @@ export const EXPECTED_MIGRATIONS = Object.freeze([
   '0001_initial_schema.sql',
   '0002_schema_parity.sql',
   '0003_schema_hardening.sql',
+  '0004_v1_completion.sql',
+]);
+
+export const PRE_0004_TABLES = Object.freeze([
+  'bookmarks',
+  'community_post_comments',
+  'community_post_reactions',
+  'community_posts',
+  'contributions',
+  'discussion_comments',
+  'notifications',
+  'password_reset_tokens',
+  'project_activity',
+  'project_discussions',
+  'project_members',
+  'project_milestones',
+  'project_skills',
+  'project_tasks',
+  'projects',
+  'reports',
+  'sessions',
+  'users',
 ]);
 
 export const EXPECTED_TABLES = Object.freeze([
@@ -56,6 +78,7 @@ export const EXPECTED_TABLES = Object.freeze([
   'projects',
   'reports',
   'sessions',
+  'task_comments',
   'users',
 ]);
 
@@ -116,6 +139,13 @@ export const EXPECTED_INDEXES = Object.freeze([
   'idx_contributions_user_created',
   'idx_project_tasks_project_updated',
   'idx_project_tasks_assignee_updated',
+  // 0004_v1_completion.sql (6)
+  'idx_task_comments_task_created',
+  'idx_task_comments_user',
+  'idx_project_tasks_milestone',
+  'idx_projects_archived',
+  'idx_users_deactivated',
+  'idx_reports_reporter_target',
 ]);
 
 export const EXPECTED_TRIGGERS = Object.freeze([
@@ -142,9 +172,12 @@ export const EXPECTED_TRIGGERS = Object.freeze([
   'trg_project_activity_demo_no_flip',
   'trg_community_post_reactions_demo_no_flip',
   'trg_community_post_comments_demo_no_flip',
+  // 0004_v1_completion.sql (2)
+  'trg_task_comments_demo_no_flip',
+  'trg_contributions_demo_no_review_update',
 ]);
 
-export const EXPECTED_FK_COUNT = 29;
+export const EXPECTED_FK_COUNT = 32;
 
 export const EXPECTED_DEMO_COUNTS = Object.freeze({
   users: 6,
@@ -343,6 +376,30 @@ export function evaluateRemoteState(objects, migrationNames = [], tableRowCounts
     };
   }
 
+  const pre0004Applied =
+    migrationNames.length === 3 &&
+    migrationNames[0] === '0001_initial_schema.sql' &&
+    migrationNames[1] === '0002_schema_parity.sql' &&
+    migrationNames[2] === '0003_schema_hardening.sql';
+  const hasExactPre0004Tables =
+    tableNames.length === PRE_0004_TABLES.length &&
+    PRE_0004_TABLES.every((name) => tableNames.includes(name));
+
+  if (pre0004Applied && hasExactPre0004Tables && unexpectedMigrations.length === 0) {
+    return {
+      status: 'READY_INCREMENTAL_MIGRATION',
+      safeToMigrate: true,
+      reasons: ['Migrations 0001-0003 are applied cleanly; 0004_v1_completion.sql is pending.'],
+      tableNames,
+      matchedTables,
+      missingTables,
+      unexpectedTables,
+      hasMigrationsTable,
+      appliedMigrations: migrationNames,
+      nonEmptyTables,
+    };
+  }
+
   if (missingTables.length > 0 || unexpectedMigrations.length > 0) {
     if (missingTables.length > 0) {
       reasons.push(`Partial schema detected; missing ${missingTables.length} expected table(s): ${missingTables.join(', ')}`);
@@ -365,7 +422,7 @@ export function evaluateRemoteState(objects, migrationNames = [], tableRowCounts
     status: 'FULL_SCHEMA_PRESENT',
     safeToMigrate: false,
     reasons: [
-      'All 18 Draftwork tables already exist. Review migration ledger and row counts before making changes.',
+      `All ${EXPECTED_TABLES.length} Draftwork tables already exist. Review migration ledger and row counts before making changes.`,
     ],
     tableNames,
     matchedTables,

@@ -4,12 +4,14 @@ import type {
   CommunityCategory,
   CommunityPost,
   ContributionRecord,
+  ContributionReviewStatus,
   ContributionType,
   DifficultyLevel,
   DiscussionComment,
   DiscussionKind,
   MemberRole,
   MembershipStatus,
+  MilestoneStatus,
   NotificationItem,
   NotificationType,
   ProjectCategory,
@@ -21,7 +23,9 @@ import type {
   ProjectTask,
   ProjectType,
   PublicUser,
+  ReportTargetType,
   SearchResults,
+  TaskComment,
   TaskPriority,
   TaskStatus,
 } from '../../src/types/domain.ts';
@@ -50,6 +54,7 @@ import {
   type ProjectRow,
   type ProjectSkillRow,
   type ProjectTaskRow,
+  type TaskCommentRow,
   type UserRow,
 } from './mappers.ts';
 import type { D1Database, D1PreparedStatement } from './types.ts';
@@ -77,6 +82,9 @@ function mapContributionRow(row: ContributionRow): ContributionRecord {
     evidenceUrl: row.evidence_url,
     // Defense-in-depth: demo rows never expose verified status
     verificationStatus: isDemo ? 'self_reported' : row.verification_status,
+    reviewStatus: isDemo ? 'pending' : (row.review_status ?? (row.verification_status === 'maintainer_approved' ? 'approved' : 'pending')),
+    reviewNote: isDemo ? '' : (row.review_note ?? ''),
+    reviewedAt: isDemo ? null : (row.reviewed_at ?? null),
     reviewedByName: isDemo ? null : row.reviewed_by_name,
     isDemo,
     createdAt: row.created_at,
@@ -93,11 +101,13 @@ function mapMemberRow(row: ProjectMemberRow): ProjectMember {
     skills: parseStringArray(row.skills_json),
     role: row.role,
     membershipStatus: row.membership_status,
+    requestMessage: row.request_message ?? '',
+    requestSkills: row.request_skills ?? '',
     joinedAt: row.joined_at,
   };
 }
 
-function mapTaskRow(row: ProjectTaskRow): ProjectTask {
+function mapTaskRow(row: ProjectTaskRow, comments: TaskComment[] = []): ProjectTask {
   return {
     id: row.id,
     projectId: row.project_id,
@@ -105,12 +115,14 @@ function mapTaskRow(row: ProjectTaskRow): ProjectTask {
     assignedUserId: row.assigned_user_id,
     assignedUserName: row.assigned_user_name,
     assignedUsername: row.assigned_username,
+    milestoneId: row.milestone_id ?? null,
     title: row.title,
     description: row.description,
     difficulty: row.difficulty,
     status: row.status,
     priority: row.priority,
     labels: parseStringArray(row.labels_json),
+    comments,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -198,7 +210,7 @@ export async function resolveSessionUser(
     .bind(session.user_id)
     .first<UserRow>();
 
-  if (!user || user.is_demo === 1) {
+  if (!user || user.is_demo === 1 || user.deactivated_at) {
     await db.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run();
     return null;
   }
@@ -216,6 +228,10 @@ export async function revokeSession(db: D1Database, token: string | undefined): 
   if (!token) return;
   const tokenHash = await sha256Hex(token);
   await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
+}
+
+export async function revokeAllSessions(db: D1Database, userId: string): Promise<void> {
+  await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId).run();
 }
 
 export async function registerUser(
@@ -286,7 +302,7 @@ export async function authenticateUser(
     .bind(email.toLowerCase())
     .first<UserRow>();
 
-  if (!user || user.is_demo === 1 || !user.password_hash) {
+  if (!user || user.is_demo === 1 || user.deactivated_at || !user.password_hash) {
     return null;
   }
 
@@ -303,6 +319,57 @@ export async function authenticateUser(
 
   const token = await createSession(db, user.id);
   return { user: toPublicUser(user), token };
+}
+
+export async function changePassword(
+  db: D1Database,
+  user: UserRow,
+  currentPassword: string,
+  newPassword: string,
+  keepToken?: string,
+): Promise<{ ok: true } | { error: string; status: number }> {
+  if (user.is_demo === 1 || user.deactivated_at || !user.password_hash) {
+    return { error: 'Account cannot change password.', status: 403 };
+  }
+  const valid = await verifyPassword(currentPassword, user.password_hash);
+  if (!valid) {
+    return { error: 'Current password is incorrect.', status: 401 };
+  }
+  const nextHash = await hashPassword(newPassword);
+  const now = new Date().toISOString();
+  const keepHash = keepToken ? await sha256Hex(keepToken) : null;
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ? AND is_demo = 0')
+      .bind(nextHash, now, user.id),
+    keepHash
+      ? db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').bind(user.id, keepHash)
+      : db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+  ];
+  await db.batch(statements);
+  return { ok: true };
+}
+
+export async function deactivateAccount(
+  db: D1Database,
+  user: UserRow,
+  password: string,
+): Promise<{ ok: true } | { error: string; status: number }> {
+  if (user.is_demo === 1 || !user.password_hash) {
+    return { error: 'This account cannot be deactivated.', status: 403 };
+  }
+  const valid = await verifyPassword(password, user.password_hash);
+  if (!valid) {
+    return { error: 'Password is incorrect.', status: 401 };
+  }
+  const now = new Date().toISOString();
+  await db.batch([
+    db
+      .prepare('UPDATE users SET deactivated_at = ?, updated_at = ? WHERE id = ? AND is_demo = 0')
+      .bind(now, now, user.id),
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+  ]);
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -389,6 +456,7 @@ async function hydrateProjectSummaries(
     bannerUrl: row.banner_url,
     isDraft: row.is_draft === 1,
     isDemo: row.is_demo === 1,
+    archivedAt: row.archived_at ?? null,
     isBookmarked: viewerId ? bookmarkedSet.has(row.id) : false,
     lastActivityAt: row.last_activity_at,
     createdAt: row.created_at,
@@ -451,7 +519,7 @@ export async function listProjects(
     `SELECT p.*, u.display_name AS owner_name, u.username AS owner_username
      FROM projects p
      JOIN users u ON u.id = p.owner_id
-     WHERE p.is_draft = 0 AND p.visibility = 'public'`,
+     WHERE p.is_draft = 0 AND p.visibility = 'public' AND p.archived_at IS NULL`,
   ];
   const params: unknown[] = [];
 
@@ -502,7 +570,7 @@ export async function getMembership(
   const row = await db
     .prepare(
       `SELECT pm.id, pm.project_id, pm.user_id, u.username, u.display_name, u.skills_json,
-              pm.role, pm.membership_status, pm.joined_at
+              pm.role, pm.membership_status, pm.request_message, pm.request_skills, pm.joined_at
        FROM project_members pm
        JOIN users u ON u.id = pm.user_id
        WHERE pm.project_id = ? AND pm.user_id = ? LIMIT 1`,
@@ -520,6 +588,7 @@ export async function getProjectDetail(
   const row = await findProjectBySlug(db, slug);
   if (!row) return null;
   if (row.is_draft === 1 && row.owner_id !== viewerId) return null;
+  if (row.archived_at && row.owner_id !== viewerId) return null;
 
   const [summary] = await hydrateProjectSummaries(db, [row], viewerId);
   const [membersRes, tasksRes, milestonesRes, discussionsRes, contributionsRes, activityRes] =
@@ -527,7 +596,7 @@ export async function getProjectDetail(
       db
         .prepare(
           `SELECT pm.id, pm.project_id, pm.user_id, u.username, u.display_name, u.skills_json,
-                  pm.role, pm.membership_status, pm.joined_at
+                  pm.role, pm.membership_status, pm.request_message, pm.request_skills, pm.joined_at
            FROM project_members pm
            JOIN users u ON u.id = pm.user_id
            WHERE pm.project_id = ?
@@ -614,6 +683,34 @@ export async function getProjectDetail(
     }
   }
 
+  const taskIds = tasksRes.results.map((t) => t.id);
+  const taskCommentsByTask = new Map<string, TaskComment[]>();
+  if (taskIds.length > 0) {
+    const tcRes = await db
+      .prepare(
+        `SELECT tc.id, tc.task_id, tc.user_id, u.username, u.display_name, tc.content, tc.created_at
+         FROM task_comments tc
+         JOIN users u ON u.id = tc.user_id
+         WHERE tc.task_id IN (${placeholderList(taskIds.length)})
+         ORDER BY tc.created_at ASC`,
+      )
+      .bind(...taskIds)
+      .all<TaskCommentRow>();
+    for (const c of tcRes.results) {
+      const list = taskCommentsByTask.get(c.task_id) ?? [];
+      list.push({
+        id: c.id,
+        taskId: c.task_id,
+        userId: c.user_id,
+        username: c.username,
+        displayName: c.display_name,
+        content: c.content,
+        createdAt: c.created_at,
+      });
+      taskCommentsByTask.set(c.task_id, list);
+    }
+  }
+
   const members = membersRes.results.map(mapMemberRow);
   const milestones: ProjectMilestone[] = milestonesRes.results.map((m) => ({
     id: m.id,
@@ -648,7 +745,7 @@ export async function getProjectDetail(
     codeOfConduct: row.code_of_conduct,
     visibility: row.visibility,
     members,
-    tasks: tasksRes.results.map(mapTaskRow),
+    tasks: tasksRes.results.map((t) => mapTaskRow(t, taskCommentsByTask.get(t.id) ?? [])),
     milestones,
     discussions,
     contributions: contributionsRes.results.map(mapContributionRow),
@@ -781,14 +878,16 @@ export async function createProject(
     );
   }
 
+  let initialMilestoneId: string | null = null;
   if (input.initialMilestoneTitle?.trim()) {
+    initialMilestoneId = randomId('ms');
     statements.push(
       db
         .prepare(
           `INSERT INTO project_milestones (id, project_id, title, description, due_date, status, is_demo)
            VALUES (?, ?, ?, 'Initial project milestone defined at creation.', NULL, 'planned', 0)`,
         )
-        .bind(randomId('ms'), projectId, input.initialMilestoneTitle.trim()),
+        .bind(initialMilestoneId, projectId, input.initialMilestoneTitle.trim()),
     );
   }
 
@@ -797,14 +896,15 @@ export async function createProject(
       db
         .prepare(
           `INSERT INTO project_tasks (
-            id, project_id, creator_id, assigned_user_id, title, description,
+            id, project_id, creator_id, assigned_user_id, milestone_id, title, description,
             difficulty, status, priority, labels_json, is_demo, created_at, updated_at
-          ) VALUES (?, ?, ?, NULL, ?, 'Starter task created with the project.', ?, 'open', 'medium', ?, 0, ?, ?)`,
+          ) VALUES (?, ?, ?, NULL, ?, ?, 'Starter task created with the project.', ?, 'open', 'medium', ?, 0, ?, ?)`,
         )
         .bind(
           randomId('t'),
           projectId,
           ownerId,
+          initialMilestoneId,
           input.initialTaskTitle.trim(),
           input.beginnersWelcome ? 'beginner' : input.difficulty,
           JSON.stringify(input.beginnersWelcome ? ['good-first-task'] : []),
@@ -817,6 +917,118 @@ export async function createProject(
   await db.batch(statements);
   await recomputeProjectMaturity(db, projectId);
   return (await getProjectDetail(db, slug, ownerId))!;
+}
+
+export async function updateProject(
+  db: D1Database,
+  project: ProjectRow,
+  actorId: string,
+  patch: Partial<{
+    name: string;
+    shortDescription: string;
+    fullDescription: string;
+    category: ProjectCategory;
+    projectType: ProjectType;
+    difficulty: DifficultyLevel;
+    technologies: string[];
+    requiredRoles: string[];
+    collaboratorsSought: number;
+    beginnersWelcome: boolean;
+    acceptingContributors: boolean;
+    repositoryUrl: string | null;
+    goals: string[];
+    gettingStarted: string;
+    visibility: 'public' | 'unlisted';
+    license: string;
+    contributionGuidelines: string;
+    codeOfConduct: string;
+    isDraft: boolean;
+  }>,
+): Promise<ProjectDetail | null> {
+  const now = new Date().toISOString();
+  const sets: string[] = ['updated_at = ?', 'last_activity_at = ?'];
+  const values: unknown[] = [now, now];
+
+  const fieldMap: Array<[string, unknown]> = [
+    ['name', patch.name],
+    ['short_description', patch.shortDescription],
+    ['full_description', patch.fullDescription],
+    ['category', patch.category],
+    ['project_type', patch.projectType],
+    ['difficulty', patch.difficulty],
+    ['collaborators_sought', patch.collaboratorsSought],
+    ['beginners_welcome', patch.beginnersWelcome === undefined ? undefined : patch.beginnersWelcome ? 1 : 0],
+    ['accepting_contributors', patch.acceptingContributors === undefined ? undefined : patch.acceptingContributors ? 1 : 0],
+    ['repository_url', patch.repositoryUrl],
+    ['goals_json', patch.goals === undefined ? undefined : JSON.stringify(patch.goals)],
+    ['getting_started', patch.gettingStarted],
+    ['visibility', patch.visibility],
+    ['license', patch.license],
+    ['contribution_guidelines', patch.contributionGuidelines],
+    ['code_of_conduct', patch.codeOfConduct],
+    ['is_draft', patch.isDraft === undefined ? undefined : patch.isDraft ? 1 : 0],
+  ];
+
+  for (const [col, val] of fieldMap) {
+    if (val !== undefined) {
+      sets.push(`${col} = ?`);
+      values.push(val);
+    }
+  }
+  values.push(project.id);
+
+  const statements: D1PreparedStatement[] = [
+    db.prepare(`UPDATE projects SET ${sets.join(', ')} WHERE id = ?`).bind(...values),
+    await addActivityStatement(db, project.id, actorId, 'updated', 'Updated project settings and details', now),
+  ];
+
+  if (patch.technologies !== undefined) {
+    statements.push(db.prepare(`DELETE FROM project_skills WHERE project_id = ? AND kind = 'technology'`).bind(project.id));
+    for (const tech of [...new Set(patch.technologies.map((s) => s.trim()).filter(Boolean))]) {
+      statements.push(
+        db
+          .prepare(`INSERT OR IGNORE INTO project_skills (id, project_id, skill_name, kind, is_demo) VALUES (?, ?, ?, 'technology', 0)`)
+          .bind(randomId('ps'), project.id, tech),
+      );
+    }
+  }
+  if (patch.requiredRoles !== undefined) {
+    statements.push(db.prepare(`DELETE FROM project_skills WHERE project_id = ? AND kind = 'role'`).bind(project.id));
+    for (const role of [...new Set(patch.requiredRoles.map((s) => s.trim()).filter(Boolean))]) {
+      statements.push(
+        db
+          .prepare(`INSERT OR IGNORE INTO project_skills (id, project_id, skill_name, kind, is_demo) VALUES (?, ?, ?, 'role', 0)`)
+          .bind(randomId('ps'), project.id, role),
+      );
+    }
+  }
+
+  await db.batch(statements);
+  await recomputeProjectMaturity(db, project.id);
+  return getProjectDetail(db, project.slug, actorId);
+}
+
+export async function toggleArchiveProject(
+  db: D1Database,
+  project: ProjectRow,
+  actorId: string,
+  archive: boolean,
+): Promise<ProjectDetail | null> {
+  const now = new Date().toISOString();
+  await db.batch([
+    db
+      .prepare('UPDATE projects SET archived_at = ?, updated_at = ?, last_activity_at = ? WHERE id = ?')
+      .bind(archive ? now : null, now, now, project.id),
+    await addActivityStatement(
+      db,
+      project.id,
+      actorId,
+      archive ? 'archived' : 'restored',
+      archive ? 'Archived project' : 'Restored project',
+      now,
+    ),
+  ]);
+  return getProjectDetail(db, project.slug, actorId);
 }
 
 export async function toggleBookmark(
@@ -845,7 +1057,11 @@ export async function requestToJoin(
   db: D1Database,
   project: ProjectRow,
   applicant: UserRow,
-): Promise<{ status: MembershipStatus }> {
+  note?: { message?: string; skills?: string },
+): Promise<{ status: MembershipStatus } | { error: string; statusCode: number }> {
+  if (project.archived_at) {
+    return { error: 'This project is archived.', statusCode: 400 };
+  }
   const existing = await db
     .prepare('SELECT membership_status FROM project_members WHERE project_id = ? AND user_id = ? LIMIT 1')
     .bind(project.id, applicant.id)
@@ -856,45 +1072,77 @@ export async function requestToJoin(
   }
 
   const now = new Date().toISOString();
-  await db.batch([
+  const maintainers = await db
+    .prepare(
+      `SELECT user_id FROM project_members
+       WHERE project_id = ? AND membership_status = 'active' AND role IN ('owner', 'maintainer')`,
+    )
+    .bind(project.id)
+    .all<{ user_id: string }>();
+
+  const recipientIds = new Set([project.owner_id, ...maintainers.results.map((m) => m.user_id)]);
+  const statements: D1PreparedStatement[] = [
     db
       .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role, membership_status, is_demo, joined_at)
-         VALUES (?, ?, ?, 'contributor', 'pending', 0, ?)`,
+        `INSERT INTO project_members (id, project_id, user_id, role, membership_status, request_message, request_skills, is_demo, joined_at)
+         VALUES (?, ?, ?, 'contributor', 'pending', ?, ?, 0, ?)`,
       )
-      .bind(randomId('m'), project.id, applicant.id, now),
-    createNotificationStatement(
-      db,
-      project.owner_id,
-      'invitation',
-      `${applicant.display_name} requested to join ${project.name}.`,
-      `/projects/${project.slug}`,
-      now,
-    ),
+      .bind(randomId('m'), project.id, applicant.id, note?.message ?? '', note?.skills ?? '', now),
     await addActivityStatement(db, project.id, applicant.id, 'requested', 'Requested to join the project team', now),
-  ]);
-
+  ];
+  for (const uid of recipientIds) {
+    statements.push(
+      createNotificationStatement(
+        db,
+        uid,
+        'invitation',
+        `${applicant.display_name} requested to join ${project.name}.`,
+        `/projects/${project.slug}`,
+        now,
+      ),
+    );
+  }
+  await db.batch(statements);
   return { status: 'pending' };
+}
+
+export async function withdrawJoinRequest(
+  db: D1Database,
+  projectId: string,
+  userId: string,
+): Promise<boolean> {
+  const existing = await db
+    .prepare(`SELECT id FROM project_members WHERE project_id = ? AND user_id = ? AND membership_status = 'pending' LIMIT 1`)
+    .bind(projectId, userId)
+    .first<{ id: string }>();
+  if (!existing) return false;
+  await db.prepare('DELETE FROM project_members WHERE id = ?').bind(existing.id).run();
+  return true;
 }
 
 export async function updateMemberStatus(
   db: D1Database,
   project: ProjectRow,
   targetUserId: string,
-  status: 'active' | 'declined',
+  patch: { status?: 'active' | 'declined'; role?: Exclude<MemberRole, 'owner'> },
   actorId: string,
-): Promise<ProjectMember | null> {
+): Promise<ProjectMember | { error: string; status: number } | null> {
   const existing = await db
-    .prepare('SELECT id FROM project_members WHERE project_id = ? AND user_id = ? LIMIT 1')
+    .prepare('SELECT id, role, membership_status FROM project_members WHERE project_id = ? AND user_id = ? LIMIT 1')
     .bind(project.id, targetUserId)
-    .first<{ id: string }>();
+    .first<{ id: string; role: MemberRole; membership_status: MembershipStatus }>();
   if (!existing) return null;
+  if (existing.role === 'owner' && (patch.role || patch.status === 'declined')) {
+    return { error: 'The project owner role cannot be modified or declined.', status: 400 };
+  }
 
+  const nextStatus = patch.status ?? existing.membership_status;
+  const nextRole = patch.role ?? existing.role;
   const now = new Date().toISOString();
   await db.batch([
     db
-      .prepare('UPDATE project_members SET membership_status = ? WHERE id = ?')
-      .bind(status, existing.id),
+      .prepare('UPDATE project_members SET membership_status = ?, role = ? WHERE id = ?')
+      .bind(nextStatus, nextRole, existing.id),
     db
       .prepare('UPDATE projects SET last_activity_at = ?, updated_at = ? WHERE id = ?')
       .bind(now, now, project.id),
@@ -902,17 +1150,54 @@ export async function updateMemberStatus(
       db,
       targetUserId,
       'invitation',
-      status === 'active'
+      patch.status === 'active'
         ? `Your request to join ${project.name} was approved.`
-        : `Your membership status in ${project.name} changed to ${status}.`,
+        : patch.role
+          ? `Your role in ${project.name} is now ${patch.role}.`
+          : `Your membership status in ${project.name} changed to ${nextStatus}.`,
       `/projects/${project.slug}`,
       now,
     ),
-    await addActivityStatement(db, project.id, actorId, 'membership', `Updated collaborator status to ${status}`, now),
+    await addActivityStatement(
+      db,
+      project.id,
+      actorId,
+      'membership',
+      patch.role && patch.status
+        ? `Updated collaborator to ${nextStatus} (${nextRole})`
+        : patch.role
+          ? `Changed collaborator role to ${nextRole}`
+          : `Updated collaborator status to ${nextStatus}`,
+      now,
+    ),
   ]);
 
   await recomputeProjectMaturity(db, project.id);
   return getMembership(db, project.id, targetUserId);
+}
+
+export async function removeMember(
+  db: D1Database,
+  project: ProjectRow,
+  targetUserId: string,
+  actorId: string,
+): Promise<boolean | { error: string; status: number }> {
+  const existing = await db
+    .prepare('SELECT id, role FROM project_members WHERE project_id = ? AND user_id = ? LIMIT 1')
+    .bind(project.id, targetUserId)
+    .first<{ id: string; role: MemberRole }>();
+  if (!existing) return false;
+  if (existing.role === 'owner') {
+    return { error: 'The project owner cannot be removed.', status: 400 };
+  }
+  const now = new Date().toISOString();
+  await db.batch([
+    db.prepare('DELETE FROM project_members WHERE id = ?').bind(existing.id),
+    db.prepare('UPDATE projects SET last_activity_at = ?, updated_at = ? WHERE id = ?').bind(now, now, project.id),
+    await addActivityStatement(db, project.id, actorId, 'membership', 'Removed a team member', now),
+  ]);
+  await recomputeProjectMaturity(db, project.id);
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -929,8 +1214,18 @@ export async function createTask(
     difficulty: DifficultyLevel;
     priority: TaskPriority;
     labels: string[];
+    milestoneId?: string | null;
   },
-): Promise<ProjectTask> {
+): Promise<ProjectTask | { error: string; status: number }> {
+  if (input.milestoneId) {
+    const ms = await db
+      .prepare('SELECT id FROM project_milestones WHERE id = ? AND project_id = ? LIMIT 1')
+      .bind(input.milestoneId, project.id)
+      .first<{ id: string }>();
+    if (!ms) {
+      return { error: 'Selected milestone does not belong to this project.', status: 400 };
+    }
+  }
   const now = new Date().toISOString();
   const id = randomId('t');
 
@@ -938,14 +1233,15 @@ export async function createTask(
     db
       .prepare(
         `INSERT INTO project_tasks (
-          id, project_id, creator_id, assigned_user_id, title, description,
+          id, project_id, creator_id, assigned_user_id, milestone_id, title, description,
           difficulty, status, priority, labels_json, is_demo, created_at, updated_at
-        ) VALUES (?, ?, ?, NULL, ?, ?, ?, 'open', ?, ?, 0, ?, ?)`,
+        ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 'open', ?, ?, 0, ?, ?)`,
       )
       .bind(
         id,
         project.id,
         creatorId,
+        input.milestoneId ?? null,
         input.title,
         input.description,
         input.difficulty,
@@ -968,12 +1264,14 @@ export async function createTask(
     assignedUserId: null,
     assignedUserName: null,
     assignedUsername: null,
+    milestoneId: input.milestoneId ?? null,
     title: input.title,
     description: input.description,
     difficulty: input.difficulty,
     status: 'open',
     priority: input.priority,
     labels: input.labels,
+    comments: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -993,7 +1291,29 @@ export async function getTaskInProject(
     )
     .bind(taskId, projectId)
     .first<ProjectTaskRow>();
-  return row ? mapTaskRow(row) : null;
+  if (!row) return null;
+  const tcRes = await db
+    .prepare(
+      `SELECT tc.id, tc.task_id, tc.user_id, u.username, u.display_name, tc.content, tc.created_at
+       FROM task_comments tc
+       JOIN users u ON u.id = tc.user_id
+       WHERE tc.task_id = ?
+       ORDER BY tc.created_at ASC`,
+    )
+    .bind(taskId)
+    .all<TaskCommentRow>();
+  return mapTaskRow(
+    row,
+    tcRes.results.map((c) => ({
+      id: c.id,
+      taskId: c.task_id,
+      userId: c.user_id,
+      username: c.username,
+      displayName: c.display_name,
+      content: c.content,
+      createdAt: c.created_at,
+    })),
+  );
 }
 
 export async function updateTask(
@@ -1001,7 +1321,16 @@ export async function updateTask(
   project: ProjectRow,
   existingTask: ProjectTask,
   actorId: string,
-  patch: { status: TaskStatus; assignedUserId?: string | null },
+  patch: {
+    status?: TaskStatus;
+    assignedUserId?: string | null;
+    title?: string;
+    description?: string;
+    difficulty?: DifficultyLevel;
+    priority?: TaskPriority;
+    labels?: string[];
+    milestoneId?: string | null;
+  },
 ): Promise<ProjectTask | { error: string; status: number }> {
   let nextAssignee = existingTask.assignedUserId;
   if (patch.assignedUserId !== undefined) {
@@ -1017,11 +1346,49 @@ export async function updateTask(
     nextAssignee = patch.assignedUserId;
   }
 
+  let nextMilestone = existingTask.milestoneId;
+  if (patch.milestoneId !== undefined) {
+    if (patch.milestoneId !== null) {
+      const ms = await db
+        .prepare('SELECT id FROM project_milestones WHERE id = ? AND project_id = ? LIMIT 1')
+        .bind(patch.milestoneId, project.id)
+        .first<{ id: string }>();
+      if (!ms) {
+        return { error: 'Selected milestone does not belong to this project.', status: 400 };
+      }
+    }
+    nextMilestone = patch.milestoneId;
+  }
+
+  const nextStatus = patch.status ?? existingTask.status;
+  const nextTitle = patch.title ?? existingTask.title;
+  const nextDesc = patch.description ?? existingTask.description;
+  const nextDiff = patch.difficulty ?? existingTask.difficulty;
+  const nextPriority = patch.priority ?? existingTask.priority;
+  const nextLabels = patch.labels ?? existingTask.labels;
+
   const now = new Date().toISOString();
   const statements: D1PreparedStatement[] = [
     db
-      .prepare('UPDATE project_tasks SET status = ?, assigned_user_id = ?, updated_at = ? WHERE id = ? AND project_id = ?')
-      .bind(patch.status, nextAssignee, now, existingTask.id, project.id),
+      .prepare(
+        `UPDATE project_tasks
+         SET status = ?, assigned_user_id = ?, milestone_id = ?, title = ?, description = ?,
+             difficulty = ?, priority = ?, labels_json = ?, updated_at = ?
+         WHERE id = ? AND project_id = ?`,
+      )
+      .bind(
+        nextStatus,
+        nextAssignee,
+        nextMilestone,
+        nextTitle,
+        nextDesc,
+        nextDiff,
+        nextPriority,
+        JSON.stringify(nextLabels),
+        now,
+        existingTask.id,
+        project.id,
+      ),
     db
       .prepare('UPDATE projects SET last_activity_at = ?, updated_at = ? WHERE id = ?')
       .bind(now, now, project.id),
@@ -1030,7 +1397,7 @@ export async function updateTask(
       project.id,
       actorId,
       'task_updated',
-      `Moved "${existingTask.title}" to ${patch.status.replace('_', ' ')}`,
+      `Updated task "${nextTitle}" (${nextStatus.replace('_', ' ')})`,
       now,
     ),
   ];
@@ -1041,7 +1408,7 @@ export async function updateTask(
         db,
         patch.assignedUserId,
         'task_assignment',
-        `You were assigned "${existingTask.title}" in ${project.name}.`,
+        `You were assigned "${nextTitle}" in ${project.name}.`,
         `/projects/${project.slug}`,
         now,
       ),
@@ -1050,6 +1417,154 @@ export async function updateTask(
 
   await db.batch(statements);
   return (await getTaskInProject(db, project.id, existingTask.id))!;
+}
+
+export async function deleteTask(
+  db: D1Database,
+  project: ProjectRow,
+  taskId: string,
+  title: string,
+  actorId: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  await db.batch([
+    db.prepare('DELETE FROM project_tasks WHERE id = ? AND project_id = ?').bind(taskId, project.id),
+    db.prepare('UPDATE projects SET last_activity_at = ?, updated_at = ? WHERE id = ?').bind(now, now, project.id),
+    await addActivityStatement(db, project.id, actorId, 'task_deleted', `Deleted task "${title}"`, now),
+  ]);
+  await recomputeProjectMaturity(db, project.id);
+}
+
+export async function addTaskComment(
+  db: D1Database,
+  project: ProjectRow,
+  task: ProjectTask,
+  author: UserRow,
+  content: string,
+): Promise<TaskComment> {
+  const now = new Date().toISOString();
+  const id = randomId('tc');
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT INTO task_comments (id, task_id, user_id, content, is_demo, created_at)
+         VALUES (?, ?, ?, ?, 0, ?)`,
+      )
+      .bind(id, task.id, author.id, content, now),
+    db.prepare('UPDATE project_tasks SET updated_at = ? WHERE id = ?').bind(now, task.id),
+    db.prepare('UPDATE projects SET last_activity_at = ?, updated_at = ? WHERE id = ?').bind(now, now, project.id),
+  ];
+  const notifyId =
+    task.assignedUserId && task.assignedUserId !== author.id
+      ? task.assignedUserId
+      : task.creatorId !== author.id
+        ? task.creatorId
+        : null;
+  if (notifyId) {
+    statements.push(
+      createNotificationStatement(
+        db,
+        notifyId,
+        'discussion_reply',
+        `${author.display_name} commented on task "${task.title}".`,
+        `/projects/${project.slug}`,
+        now,
+      ),
+    );
+  }
+  await db.batch(statements);
+  return {
+    id,
+    taskId: task.id,
+    userId: author.id,
+    username: author.username,
+    displayName: author.display_name,
+    content,
+    createdAt: now,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Milestones
+// ---------------------------------------------------------------------------
+
+export async function createMilestone(
+  db: D1Database,
+  project: ProjectRow,
+  actorId: string,
+  input: { title: string; description: string; dueDate?: string | null; status: MilestoneStatus },
+): Promise<ProjectMilestone> {
+  const id = randomId('ms');
+  const now = new Date().toISOString();
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO project_milestones (id, project_id, title, description, due_date, status, is_demo)
+         VALUES (?, ?, ?, ?, ?, ?, 0)`,
+      )
+      .bind(id, project.id, input.title, input.description, input.dueDate ?? null, input.status),
+    db.prepare('UPDATE projects SET last_activity_at = ?, updated_at = ? WHERE id = ?').bind(now, now, project.id),
+    await addActivityStatement(db, project.id, actorId, 'milestone', `Added milestone "${input.title}"`, now),
+  ]);
+  await recomputeProjectMaturity(db, project.id);
+  return {
+    id,
+    projectId: project.id,
+    title: input.title,
+    description: input.description,
+    dueDate: input.dueDate ?? null,
+    status: input.status,
+  };
+}
+
+export async function updateMilestone(
+  db: D1Database,
+  project: ProjectRow,
+  milestoneId: string,
+  actorId: string,
+  patch: Partial<{ title: string; description: string; dueDate: string | null; status: MilestoneStatus }>,
+): Promise<ProjectMilestone | null> {
+  const existing = await db
+    .prepare('SELECT id, project_id, title, description, due_date, status FROM project_milestones WHERE id = ? AND project_id = ? LIMIT 1')
+    .bind(milestoneId, project.id)
+    .first<ProjectMilestoneRow>();
+  if (!existing) return null;
+
+  const nextTitle = patch.title ?? existing.title;
+  const nextDesc = patch.description ?? existing.description;
+  const nextDue = patch.dueDate === undefined ? existing.due_date : patch.dueDate;
+  const nextStatus = patch.status ?? existing.status;
+  const now = new Date().toISOString();
+  await db.batch([
+    db
+      .prepare('UPDATE project_milestones SET title = ?, description = ?, due_date = ?, status = ? WHERE id = ? AND project_id = ?')
+      .bind(nextTitle, nextDesc, nextDue, nextStatus, milestoneId, project.id),
+    db.prepare('UPDATE projects SET last_activity_at = ?, updated_at = ? WHERE id = ?').bind(now, now, project.id),
+    await addActivityStatement(db, project.id, actorId, 'milestone', `Updated milestone "${nextTitle}" (${nextStatus.replace('_', ' ')})`, now),
+  ]);
+  await recomputeProjectMaturity(db, project.id);
+  return { id: milestoneId, projectId: project.id, title: nextTitle, description: nextDesc, dueDate: nextDue, status: nextStatus };
+}
+
+export async function deleteMilestone(
+  db: D1Database,
+  project: ProjectRow,
+  milestoneId: string,
+  actorId: string,
+): Promise<boolean> {
+  const existing = await db
+    .prepare('SELECT id, title FROM project_milestones WHERE id = ? AND project_id = ? LIMIT 1')
+    .bind(milestoneId, project.id)
+    .first<{ id: string; title: string }>();
+  if (!existing) return false;
+  const now = new Date().toISOString();
+  await db.batch([
+    db.prepare('DELETE FROM project_milestones WHERE id = ? AND project_id = ?').bind(milestoneId, project.id),
+    db.prepare('UPDATE projects SET last_activity_at = ?, updated_at = ? WHERE id = ?').bind(now, now, project.id),
+    await addActivityStatement(db, project.id, actorId, 'milestone', `Removed milestone "${existing.title}"`, now),
+  ]);
+  await recomputeProjectMaturity(db, project.id);
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1150,6 +1665,97 @@ export async function addDiscussionComment(
   };
 }
 
+export async function getDiscussionInProject(
+  db: D1Database,
+  projectId: string,
+  discussionId: string,
+): Promise<DiscussionRow | null> {
+  return db
+    .prepare(
+      `SELECT pd.*, u.username, u.display_name
+       FROM project_discussions pd
+       JOIN users u ON u.id = pd.user_id
+       WHERE pd.id = ? AND pd.project_id = ? LIMIT 1`,
+    )
+    .bind(discussionId, projectId)
+    .first<DiscussionRow>();
+}
+
+export async function updateDiscussion(
+  db: D1Database,
+  projectId: string,
+  discussion: DiscussionRow,
+  patch: Partial<{ title: string; content: string; kind: DiscussionKind }>,
+): Promise<ProjectDiscussion> {
+  const nextTitle = patch.title ?? discussion.title;
+  const nextContent = patch.content ?? discussion.content;
+  const nextKind = patch.kind ?? discussion.kind;
+  const now = new Date().toISOString();
+  await db
+    .prepare('UPDATE project_discussions SET title = ?, content = ?, kind = ?, updated_at = ? WHERE id = ? AND project_id = ?')
+    .bind(nextTitle, nextContent, nextKind, now, discussion.id, projectId)
+    .run();
+  const commentRes = await db
+    .prepare(
+      `SELECT dc.id, dc.discussion_id, dc.user_id, u.username, u.display_name, dc.content, dc.created_at
+       FROM discussion_comments dc
+       JOIN users u ON u.id = dc.user_id
+       WHERE dc.discussion_id = ?
+       ORDER BY dc.created_at ASC`,
+    )
+    .bind(discussion.id)
+    .all<DiscussionCommentRow>();
+  return {
+    id: discussion.id,
+    projectId,
+    userId: discussion.user_id,
+    username: discussion.username,
+    displayName: discussion.display_name,
+    title: nextTitle,
+    content: nextContent,
+    kind: nextKind,
+    comments: commentRes.results.map((c) => ({
+      id: c.id,
+      discussionId: c.discussion_id,
+      userId: c.user_id,
+      username: c.username,
+      displayName: c.display_name,
+      content: c.content,
+      createdAt: c.created_at,
+    })),
+    createdAt: discussion.created_at,
+    updatedAt: now,
+  };
+}
+
+export async function deleteDiscussion(db: D1Database, projectId: string, discussionId: string): Promise<void> {
+  await db
+    .prepare('DELETE FROM project_discussions WHERE id = ? AND project_id = ?')
+    .bind(discussionId, projectId)
+    .run();
+}
+
+export async function getDiscussionComment(
+  db: D1Database,
+  projectId: string,
+  discussionId: string,
+  commentId: string,
+): Promise<{ id: string; user_id: string } | null> {
+  return db
+    .prepare(
+      `SELECT dc.id, dc.user_id
+       FROM discussion_comments dc
+       JOIN project_discussions pd ON pd.id = dc.discussion_id
+       WHERE dc.id = ? AND dc.discussion_id = ? AND pd.project_id = ? LIMIT 1`,
+    )
+    .bind(commentId, discussionId, projectId)
+    .first<{ id: string; user_id: string }>();
+}
+
+export async function deleteDiscussionComment(db: D1Database, commentId: string): Promise<void> {
+  await db.prepare('DELETE FROM discussion_comments WHERE id = ?').bind(commentId).run();
+}
+
 // ---------------------------------------------------------------------------
 // Contributions
 // ---------------------------------------------------------------------------
@@ -1190,6 +1796,9 @@ export async function submitContribution(
     description: input.description,
     evidenceUrl: input.evidenceUrl ?? null,
     verificationStatus: 'self_reported',
+    reviewStatus: 'pending',
+    reviewNote: '',
+    reviewedAt: null,
     reviewedByName: null,
     isDemo: false,
     createdAt: now,
@@ -1215,44 +1824,56 @@ export async function getContributionInProject(
     .first<ContributionRow>();
 }
 
-export async function approveContribution(
+export async function reviewContribution(
   db: D1Database,
   project: ProjectRow,
   target: ContributionRow,
   reviewerId: string,
+  decision: Exclude<ContributionReviewStatus, 'pending'>,
+  reviewNote = '',
 ): Promise<{ contribution: ContributionRecord } | { error: string; status: number }> {
   if (target.is_demo === 1) {
-    return { error: 'Demo contributions cannot receive real maintainer approval.', status: 403 };
+    return { error: 'Demo contributions cannot receive real maintainer approval or rejection.', status: 403 };
   }
   const authorRow = await db
     .prepare('SELECT is_demo FROM users WHERE id = ? LIMIT 1')
     .bind(target.user_id)
     .first<{ is_demo: number }>();
   if (authorRow?.is_demo === 1) {
-    return { error: 'Contributions from demo accounts cannot receive real maintainer approval.', status: 403 };
+    return { error: 'Contributions from demo accounts cannot receive real maintainer review.', status: 403 };
   }
   if (reviewerId === target.user_id) {
-    return { error: 'Only a different project maintainer can approve this contribution.', status: 403 };
+    return { error: 'Only a different project maintainer can review this contribution.', status: 403 };
   }
 
   const now = new Date().toISOString();
+  const nextVerification = decision === 'approved' ? 'maintainer_approved' : 'self_reported';
   await db.batch([
     db
       .prepare(
         `UPDATE contributions
-         SET verification_status = 'maintainer_approved', reviewed_by_user_id = ?
+         SET verification_status = ?, review_status = ?, review_note = ?, reviewed_at = ?, reviewed_by_user_id = ?
          WHERE id = ? AND is_demo = 0`,
       )
-      .bind(reviewerId, target.id),
+      .bind(nextVerification, decision, reviewNote, now, reviewerId, target.id),
     db
       .prepare('UPDATE projects SET last_activity_at = ?, updated_at = ? WHERE id = ?')
       .bind(now, now, project.id),
-    await addActivityStatement(db, project.id, reviewerId, 'approved', 'Approved a contributor record', now),
+    await addActivityStatement(
+      db,
+      project.id,
+      reviewerId,
+      decision === 'approved' ? 'approved' : 'reviewed',
+      decision === 'approved' ? 'Approved a contributor record' : 'Requested revision on a contributor record',
+      now,
+    ),
     createNotificationStatement(
       db,
       target.user_id,
       'contribution_approval',
-      `Your contribution in ${project.name} was approved by a maintainer.`,
+      decision === 'approved'
+        ? `Your contribution in ${project.name} was approved by a maintainer.`
+        : `A maintainer reviewed your contribution in ${project.name} and requested revisions.`,
       `/projects/${project.slug}`,
       now,
     ),
@@ -1260,6 +1881,15 @@ export async function approveContribution(
 
   const updated = await getContributionInProject(db, target.id, project.id);
   return { contribution: mapContributionRow(updated!) };
+}
+
+export async function approveContribution(
+  db: D1Database,
+  project: ProjectRow,
+  target: ContributionRow,
+  reviewerId: string,
+): Promise<{ contribution: ContributionRecord } | { error: string; status: number }> {
+  return reviewContribution(db, project, target, reviewerId, 'approved', '');
 }
 
 // ---------------------------------------------------------------------------
@@ -1345,8 +1975,10 @@ export async function listCommunityPosts(
 ): Promise<CommunityPost[]> {
   const res = await db
     .prepare(
-      `SELECT cp.id, cp.user_id, u.username, u.display_name, cp.project_id,
-              p.slug AS project_slug, p.name AS project_name,
+      `SELECT cp.id, cp.user_id, u.username, u.display_name,
+              CASE WHEN p.is_draft = 0 AND p.visibility = 'public' AND p.archived_at IS NULL THEN cp.project_id ELSE NULL END AS project_id,
+              CASE WHEN p.is_draft = 0 AND p.visibility = 'public' AND p.archived_at IS NULL THEN p.slug ELSE NULL END AS project_slug,
+              CASE WHEN p.is_draft = 0 AND p.visibility = 'public' AND p.archived_at IS NULL THEN p.name ELSE NULL END AS project_name,
               cp.category, cp.title, cp.content, cp.is_demo, cp.created_at
        FROM community_posts cp
        JOIN users u ON u.id = cp.user_id
@@ -1460,24 +2092,123 @@ export async function addCommunityComment(
   postId: string,
   userId: string,
   content: string,
+  authorDisplayName?: string,
 ): Promise<CommunityPost | null> {
-  const exists = await db
-    .prepare('SELECT id FROM community_posts WHERE id = ? LIMIT 1')
+  const post = await db
+    .prepare('SELECT id, user_id, title FROM community_posts WHERE id = ? LIMIT 1')
     .bind(postId)
-    .first<{ id: string }>();
-  if (!exists) return null;
+    .first<{ id: string; user_id: string; title: string }>();
+  if (!post) return null;
 
   const now = new Date().toISOString();
-  await db.batch([
+  const statements: D1PreparedStatement[] = [
     db
       .prepare(
         'INSERT INTO community_post_comments (id, post_id, user_id, content, is_demo, created_at) VALUES (?, ?, ?, ?, 0, ?)',
       )
       .bind(randomId('cpc'), postId, userId, content, now),
     db.prepare('UPDATE community_posts SET updated_at = ? WHERE id = ?').bind(now, postId),
-  ]);
+  ];
+  if (post.user_id !== userId) {
+    statements.push(
+      createNotificationStatement(
+        db,
+        post.user_id,
+        'discussion_reply',
+        `${authorDisplayName ?? 'Someone'} replied to your community post "${post.title}".`,
+        '/community',
+        now,
+      ),
+    );
+  }
+  await db.batch(statements);
 
   return getCommunityPostById(db, postId, userId);
+}
+
+export async function getRawCommunityPost(
+  db: D1Database,
+  postId: string,
+): Promise<{ id: string; user_id: string; title: string; content: string; category: CommunityCategory } | null> {
+  return db
+    .prepare('SELECT id, user_id, title, content, category FROM community_posts WHERE id = ? LIMIT 1')
+    .bind(postId)
+    .first();
+}
+
+export async function updateCommunityPost(
+  db: D1Database,
+  postId: string,
+  viewerId: string,
+  patch: Partial<{ title: string; content: string; category: CommunityCategory }>,
+): Promise<CommunityPost | null> {
+  const existing = await getRawCommunityPost(db, postId);
+  if (!existing) return null;
+  await db
+    .prepare('UPDATE community_posts SET title = ?, content = ?, category = ?, updated_at = ? WHERE id = ?')
+    .bind(
+      patch.title ?? existing.title,
+      patch.content ?? existing.content,
+      patch.category ?? existing.category,
+      new Date().toISOString(),
+      postId,
+    )
+    .run();
+  return getCommunityPostById(db, postId, viewerId);
+}
+
+export async function deleteCommunityPost(db: D1Database, postId: string): Promise<void> {
+  await db.prepare('DELETE FROM community_posts WHERE id = ?').bind(postId).run();
+}
+
+export async function getCommunityComment(
+  db: D1Database,
+  postId: string,
+  commentId: string,
+): Promise<{ id: string; user_id: string } | null> {
+  return db
+    .prepare('SELECT id, user_id FROM community_post_comments WHERE id = ? AND post_id = ? LIMIT 1')
+    .bind(commentId, postId)
+    .first<{ id: string; user_id: string }>();
+}
+
+export async function deleteCommunityComment(
+  db: D1Database,
+  postId: string,
+  commentId: string,
+  viewerId: string,
+): Promise<CommunityPost | null> {
+  await db.prepare('DELETE FROM community_post_comments WHERE id = ? AND post_id = ?').bind(commentId, postId).run();
+  return getCommunityPostById(db, postId, viewerId);
+}
+
+// ---------------------------------------------------------------------------
+// Reports
+// ---------------------------------------------------------------------------
+
+export async function createReport(
+  db: D1Database,
+  reporterId: string,
+  input: { targetType: ReportTargetType; targetId: string; reason: string },
+): Promise<{ id: string; status: string } | { error: string; status: number }> {
+  const existing = await db
+    .prepare(
+      `SELECT id FROM reports WHERE reporter_id = ? AND reported_type = ? AND reported_id = ? AND status = 'open' LIMIT 1`,
+    )
+    .bind(reporterId, input.targetType, input.targetId)
+    .first<{ id: string }>();
+  if (existing) {
+    return { error: 'You already submitted an open report for this item.', status: 409 };
+  }
+  const id = randomId('rep');
+  await db
+    .prepare(
+      `INSERT INTO reports (id, reporter_id, reported_type, reported_id, reason, status, created_at)
+       VALUES (?, ?, ?, ?, ?, 'open', ?)`,
+    )
+    .bind(id, reporterId, input.targetType, input.targetId, input.reason, new Date().toISOString())
+    .run();
+  return { id, status: 'open' };
 }
 
 // ---------------------------------------------------------------------------
@@ -1486,7 +2217,7 @@ export async function addCommunityComment(
 
 export async function getUserProfileData(db: D1Database, username: string) {
   const user = await db
-    .prepare('SELECT * FROM users WHERE username = ? LIMIT 1')
+    .prepare('SELECT * FROM users WHERE username = ? AND deactivated_at IS NULL LIMIT 1')
     .bind(username)
     .first<UserRow>();
   if (!user) return null;
@@ -1498,7 +2229,7 @@ export async function getUserProfileData(db: D1Database, username: string) {
          FROM projects p
          JOIN users ou ON ou.id = p.owner_id
          LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ? AND pm.membership_status = 'active'
-         WHERE p.is_draft = 0 AND p.visibility = 'public' AND (p.owner_id = ? OR pm.id IS NOT NULL)
+         WHERE p.is_draft = 0 AND p.visibility = 'public' AND p.archived_at IS NULL AND (p.owner_id = ? OR pm.id IS NOT NULL)
          ORDER BY p.last_activity_at DESC`,
       )
       .bind(user.id, user.id)
@@ -1511,7 +2242,7 @@ export async function getUserProfileData(db: D1Database, username: string) {
          JOIN projects p ON p.id = c.project_id
          JOIN users au ON au.id = c.user_id
          LEFT JOIN users ru ON ru.id = c.reviewed_by_user_id
-         WHERE c.user_id = ?
+         WHERE c.user_id = ? AND p.is_draft = 0 AND p.visibility = 'public' AND p.archived_at IS NULL
          ORDER BY c.created_at DESC`,
       )
       .bind(user.id)
@@ -1521,7 +2252,7 @@ export async function getUserProfileData(db: D1Database, username: string) {
         `SELECT p.name AS project_name, p.slug AS project_slug, pm.role, pm.joined_at
          FROM project_members pm
          JOIN projects p ON p.id = pm.project_id
-         WHERE pm.user_id = ? AND pm.membership_status = 'active' AND p.is_draft = 0 AND p.visibility = 'public'
+         WHERE pm.user_id = ? AND pm.membership_status = 'active' AND p.is_draft = 0 AND p.visibility = 'public' AND p.archived_at IS NULL
          ORDER BY pm.joined_at DESC`,
       )
       .bind(user.id)
@@ -1691,14 +2422,21 @@ export async function getDashboardData(db: D1Database, user: UserRow) {
     db
       .prepare(
         `SELECT pm.id, pm.project_id, p.name AS project_name, p.slug AS project_slug,
-                pm.user_id, u.display_name, u.username, u.skills_json
+                pm.user_id, u.display_name, u.username, u.skills_json, pm.request_message
          FROM project_members pm
          JOIN projects p ON p.id = pm.project_id
          JOIN users u ON u.id = pm.user_id
-         WHERE pm.membership_status = 'pending' AND p.owner_id = ?
+         WHERE pm.membership_status = 'pending'
+           AND (
+             p.owner_id = ?
+             OR EXISTS (
+               SELECT 1 FROM project_members mm
+               WHERE mm.project_id = p.id AND mm.user_id = ? AND mm.membership_status = 'active' AND mm.role IN ('owner', 'maintainer')
+             )
+           )
          ORDER BY pm.joined_at ASC`,
       )
-      .bind(user.id)
+      .bind(user.id, user.id)
       .all<{
         id: string;
         project_id: string;
@@ -1708,6 +2446,7 @@ export async function getDashboardData(db: D1Database, user: UserRow) {
         display_name: string;
         username: string;
         skills_json: string;
+        request_message: string;
       }>(),
   ]);
 
@@ -1716,6 +2455,36 @@ export async function getDashboardData(db: D1Database, user: UserRow) {
     hydrateProjectSummaries(db, joinedRes.results, user.id),
     hydrateProjectSummaries(db, bookmarkedRes.results, user.id),
   ]);
+
+  const activeProjectIds = [
+    ...createdProjects.filter((p) => !p.archivedAt).map((p) => p.id),
+    ...joinedProjects.filter((p) => !p.archivedAt).map((p) => p.id),
+  ];
+  let upcomingMilestones: Array<ProjectMilestone & { projectName: string; projectSlug: string }> = [];
+  if (activeProjectIds.length > 0) {
+    const msRes = await db
+      .prepare(
+        `SELECT ms.id, ms.project_id, ms.title, ms.description, ms.due_date, ms.status,
+                p.name AS project_name, p.slug AS project_slug
+         FROM project_milestones ms
+         JOIN projects p ON p.id = ms.project_id
+         WHERE ms.project_id IN (${placeholderList(activeProjectIds.length)}) AND ms.status != 'completed'
+         ORDER BY CASE WHEN ms.due_date IS NULL THEN 1 ELSE 0 END, ms.due_date ASC
+         LIMIT 6`,
+      )
+      .bind(...activeProjectIds)
+      .all<ProjectMilestoneRow & { project_name: string; project_slug: string }>();
+    upcomingMilestones = msRes.results.map((ms) => ({
+      id: ms.id,
+      projectId: ms.project_id,
+      title: ms.title,
+      description: ms.description,
+      dueDate: ms.due_date,
+      status: ms.status,
+      projectName: ms.project_name,
+      projectSlug: ms.project_slug,
+    }));
+  }
 
   return {
     user: toPublicUser(user),
@@ -1749,7 +2518,9 @@ export async function getDashboardData(db: D1Database, user: UserRow) {
       displayName: r.display_name,
       username: r.username,
       skills: parseStringArray(r.skills_json),
+      requestMessage: r.request_message ?? '',
     })),
+    upcomingMilestones,
   };
 }
 
@@ -1760,17 +2531,17 @@ export async function searchAll(
 ): Promise<SearchResults> {
   const trimmed = rawQuery.trim();
   if (!trimmed) {
-    return { projects: [], users: [], discussions: [] };
+    return { projects: [], users: [], discussions: [], communityPosts: [] };
   }
 
   const like = `%${escapeLike(trimmed)}%`;
-  const [projectsRes, usersRes, discussionsRes] = await Promise.all([
+  const [projectsRes, usersRes, discussionsRes, communityRes] = await Promise.all([
     db
       .prepare(
         `SELECT p.*, u.display_name AS owner_name, u.username AS owner_username
          FROM projects p
          JOIN users u ON u.id = p.owner_id
-         WHERE p.is_draft = 0 AND p.visibility = 'public'
+         WHERE p.is_draft = 0 AND p.visibility = 'public' AND p.archived_at IS NULL
            AND (
              p.name LIKE ? ESCAPE '\\'
              OR p.short_description LIKE ? ESCAPE '\\'
@@ -1787,11 +2558,14 @@ export async function searchAll(
     db
       .prepare(
         `SELECT * FROM users
-         WHERE display_name LIKE ? ESCAPE '\\'
-            OR username LIKE ? ESCAPE '\\'
-            OR bio LIKE ? ESCAPE '\\'
-            OR skills_json LIKE ? ESCAPE '\\'
-            OR interests_json LIKE ? ESCAPE '\\'
+         WHERE deactivated_at IS NULL
+           AND (
+             display_name LIKE ? ESCAPE '\\'
+             OR username LIKE ? ESCAPE '\\'
+             OR bio LIKE ? ESCAPE '\\'
+             OR skills_json LIKE ? ESCAPE '\\'
+             OR interests_json LIKE ? ESCAPE '\\'
+           )
          LIMIT 6`,
       )
       .bind(like, like, like, like, like)
@@ -1801,7 +2575,7 @@ export async function searchAll(
         `SELECT pd.id, p.slug AS project_slug, p.name AS project_name, pd.title, pd.kind, pd.created_at
          FROM project_discussions pd
          JOIN projects p ON p.id = pd.project_id
-         WHERE p.is_draft = 0 AND p.visibility = 'public'
+         WHERE p.is_draft = 0 AND p.visibility = 'public' AND p.archived_at IS NULL
            AND (pd.title LIKE ? ESCAPE '\\' OR pd.content LIKE ? ESCAPE '\\')
          ORDER BY pd.updated_at DESC
          LIMIT 6`,
@@ -1813,6 +2587,24 @@ export async function searchAll(
         project_name: string;
         title: string;
         kind: DiscussionKind;
+        created_at: string;
+      }>(),
+    db
+      .prepare(
+        `SELECT cp.id, cp.title, cp.category, u.display_name, u.username, cp.created_at
+         FROM community_posts cp
+         JOIN users u ON u.id = cp.user_id
+         WHERE cp.title LIKE ? ESCAPE '\\' OR cp.content LIKE ? ESCAPE '\\'
+         ORDER BY cp.created_at DESC
+         LIMIT 6`,
+      )
+      .bind(like, like)
+      .all<{
+        id: string;
+        title: string;
+        category: CommunityCategory;
+        display_name: string;
+        username: string;
         created_at: string;
       }>(),
   ]);
@@ -1829,6 +2621,14 @@ export async function searchAll(
       title: d.title,
       kind: d.kind,
       createdAt: d.created_at,
+    })),
+    communityPosts: communityRes.results.map((p) => ({
+      id: p.id,
+      title: p.title,
+      category: p.category,
+      displayName: p.display_name,
+      username: p.username,
+      createdAt: p.created_at,
     })),
   };
 }

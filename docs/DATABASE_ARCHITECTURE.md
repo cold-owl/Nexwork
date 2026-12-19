@@ -13,7 +13,7 @@ This document defines the authoritative relational schema, integrity controls, m
 
 ---
 
-## 1. Table Inventory (18 Tables)
+## 1. Table Inventory (19 Tables)
 
 ### From `0001_initial_schema.sql` (14 tables)
 
@@ -42,6 +42,14 @@ This document defines the authoritative relational schema, integrity controls, m
 | `community_post_reactions` | Per-user toggleable reactions backing `community_posts.reactions_count`. | `id` PK; `post_id` FK -> `community_posts(id)` ON DELETE CASCADE; `user_id` FK -> `users(id)` ON DELETE CASCADE; UNIQUE (`post_id`, `user_id`). | Yes (`0002`) |
 | `community_post_comments` | Replies on community posts. | `id` PK; `post_id` FK -> `community_posts(id)` ON DELETE CASCADE; `user_id` FK -> `users(id)` ON DELETE CASCADE; `content`. | Yes (`0002`) |
 | `password_reset_tokens` | Single-use hashed recovery tokens (prepared for transactional email via `RESEND_API_KEY`). | `id` PK; `user_id` FK -> `users(id)` ON DELETE CASCADE; `token_hash` UNIQUE; `expires_at`; `used_at`. | No |
+
+### From `0004_v1_completion.sql` (1 new table + additive columns)
+
+| Table | Purpose | Key Columns & Constraints | `is_demo` |
+| --- | --- | --- | --- |
+| `task_comments` | Threaded status updates and notes on project tasks. | `id` PK; `task_id` FK -> `project_tasks(id)` ON DELETE CASCADE; `user_id` FK -> `users(id)` ON DELETE CASCADE; `content`; `created_at`. | Yes (`0004`) |
+
+Additive columns added in `0004`: `users.deactivated_at`, `projects.archived_at`, `project_members.request_message`, `project_members.request_skills`, `project_tasks.milestone_id` (`REFERENCES project_milestones(id) ON DELETE SET NULL`), `contributions.review_status` (`pending`/`approved`/`rejected`), `contributions.review_note`, `contributions.reviewed_at`.
 
 ---
 
@@ -90,6 +98,9 @@ Foreign keys are enabled via `PRAGMA foreign_keys = ON` in `0001_initial_schema.
 - **FK coverage indexes (10)**: `idx_project_tasks_creator`, `idx_project_discussions_user`, `idx_discussion_comments_user`, `idx_community_posts_user`, `idx_community_posts_project`, `idx_community_post_comments_user`, `idx_contributions_reviewer`, `idx_bookmarks_project`, `idx_project_activity_actor`, `idx_reports_reporter`.
 - **Composite hot-path indexes (6)**: `idx_notifications_user_read`, `idx_projects_public_category_activity`, `idx_contributions_project_created`, `idx_contributions_user_created`, `idx_project_tasks_project_updated`, `idx_project_tasks_assignee_updated`.
 
+### `0004_v1_completion.sql`
+- **Additive v1.0 indexes (6)**: `idx_task_comments_task_created`, `idx_task_comments_user`, `idx_project_tasks_milestone`, `idx_projects_archived`, `idx_users_deactivated`, `idx_reports_reporter_target`.
+
 ---
 
 ## 4. Migration History
@@ -99,6 +110,7 @@ Migrations are strictly **additive and forward-only**. Applied migrations are ne
 1. **`0001_initial_schema.sql`** — Core 14 tables, `CHECK` constraints, `UNIQUE` constraints (`COLLATE NOCASE` on `username`, `email`, `slug`), foreign keys, and baseline indexes.
 2. **`0002_schema_parity.sql`** — Adds 4 parity tables (`project_activity`, `community_post_reactions`, `community_post_comments`, `password_reset_tokens`), consistent `is_demo` columns across dependent tables, `sessions.last_seen_at`, composite indexes, self-approval triggers, demo account lock triggers, `contributions` UPDATE verification guard, and `is_demo` immutability triggers on `users`, `projects`, and `contributions`.
 3. **`0003_schema_hardening.sql`** — Adds 10 missing FK indexes, 6 composite query/sort indexes, `trg_contributions_demo_no_real_verify_insert` (blocking verified demo contribution inserts), and `is_demo` immutability triggers across all 10 remaining `is_demo` tables.
+4. **`0004_v1_completion.sql`** — Adds `task_comments`, non-destructive account deactivation (`users.deactivated_at`), project archiving (`projects.archived_at`), join request notes/skills, task-to-milestone linking (`project_tasks.milestone_id`), contribution review decision metadata (`review_status`, `review_note`, `reviewed_at`), 6 indexes, and 2 triggers (`trg_task_comments_demo_no_flip`, `trg_contributions_demo_no_review_update`).
 
 ---
 
@@ -162,13 +174,13 @@ npx wrangler d1 execute draftwork-db --local --file=database/seed.sql
 # 1. Confirm pending migrations before applying
 npx wrangler d1 migrations list draftwork-db --remote
 
-# 2. Apply additive migrations in order (0001 -> 0002 -> 0003)
+# 2. Apply additive migrations in order (0001 -> 0002 -> 0003 -> 0004)
 npx wrangler d1 migrations apply draftwork-db --remote
 
 # 3. Load idempotent demo dataset (all rows is_demo = 1)
 npx wrangler d1 execute draftwork-db --remote --file=database/seed.sql
 
-# 4. Verify all 18 tables, 3 migrations, 29 foreign keys, 53 indexes, and 21 triggers (uses separate COUNT(*) queries; avoids D1's 5-term UNION ALL limit)
+# 4. Verify all 19 tables, 4 migrations, 32 foreign keys, 59 indexes, and 23 triggers (uses separate COUNT(*) queries; avoids D1's 5-term UNION ALL limit)
 node scripts/d1-provision.mjs --remote --mode=verify
 npx wrangler d1 execute draftwork-db --remote --command="SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations' ORDER BY name;"
 npx wrangler d1 execute draftwork-db --remote --command="SELECT name FROM d1_migrations ORDER BY id ASC;"
@@ -184,4 +196,4 @@ npx wrangler d1 execute draftwork-db --remote --command="SELECT name FROM d1_mig
   ```bash
   npx wrangler d1 export draftwork-db --remote --output=backup-$(date +%Y%m%d-%H%M%S).sql
   ```
-- Never run `DROP TABLE` or rewrite applied migrations in production. Always add a new numbered migration (`0004_*.sql`), verify locally against seeded data, export a snapshot, and then apply remotely.
+- Never run `DROP TABLE` or rewrite applied migrations in production. Always add a new numbered migration (`0005_*.sql`), verify locally against seeded data, export a snapshot, and then apply remotely.

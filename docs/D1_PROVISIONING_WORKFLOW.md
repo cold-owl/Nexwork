@@ -6,7 +6,7 @@ This guide defines the **safe, manual, one-time provisioning workflow** for Draf
 - **Database name**: `draftwork-db`
 - **Database ID**: `9cc4c558-81e7-4e24-bd7c-67262d55850f`
 - **D1 binding**: `DB`
-- **Migrations**: `database/migrations/` (`0001_initial_schema.sql`, `0002_schema_parity.sql`, `0003_schema_hardening.sql`)
+- **Migrations**: `database/migrations/` (`0001_initial_schema.sql`, `0002_schema_parity.sql`, `0003_schema_hardening.sql`, `0004_v1_completion.sql`)
 - **Demo seed**: `database/seed.sql` (one-time only, all rows `is_demo = 1`)
 - **Worker name**: `draftwork-api`
 - **Normal Worker deploy command**: `npx wrangler deploy` (unchanged)
@@ -59,7 +59,7 @@ What it does:
    - `INCONSISTENT_STATE` (`d1_migrations` has entries while 0 tables exist)
    - `ALREADY_PARTIAL_SCHEMA` (only some Draftwork tables exist or unexpected migration names)
 
-**Review Gate 1**: Do **not** proceed to Step B unless Step A reports `READY_EMPTY` or `READY_MIGRATIONS_ONLY` with `Safe to migrate now: YES`.
+**Review Gate 1**: Do **not** proceed to Step B unless Step A reports `READY_EMPTY`, `READY_MIGRATIONS_ONLY`, or `READY_INCREMENTAL_MIGRATION` (when `0001`–`0003` are already applied and `0004_v1_completion.sql` is pending) with `Safe to migrate now: YES`.
 
 ### Step B — Apply Migrations & Verify Schema (only after explicit approval)
 - `mode`: **`migrate`**
@@ -67,12 +67,12 @@ What it does:
 
 What it does:
 1. Re-runs Step A inspection and refuses to proceed unless `safeToMigrate === true`.
-2. Executes `npx --yes wrangler d1 migrations apply draftwork-db --remote` (`0001` -> `0002` -> `0003`).
+2. Executes `npx --yes wrangler d1 migrations apply draftwork-db --remote` (`0001` -> `0002` -> `0003` -> `0004`, or just pending `0004` if `0001`–`0003` are already applied).
 3. Immediately runs full schema verification checking:
-   - **18/18** expected tables
-   - **29/29** foreign-key constraints
-   - **53/53** named indexes
-   - **21/21** integrity triggers
+   - **19/19** expected tables
+   - **32/32** foreign-key constraints
+   - **59/59** named indexes
+   - **23/23** integrity triggers
    - **0** `PRAGMA foreign_key_check` violations
 
 ### Step C — One-Time Demo Seed & Integrity Verification (only after explicit approval)
@@ -104,4 +104,4 @@ Keep Cloudflare Workers Builds configured normally:
 - **Worker name**: `draftwork-api`
 - **Deploy command**: `npx wrangler deploy`
 - **Do NOT** add `database/seed.sql` or `d1 migrations apply` to ordinary deploy runs.
-- Once one-time provisioning succeeds, you may optionally delete the temporary `CLOUDFLARE_API_TOKEN` secret and revoke the token in Cloudflare until the next future migration (`0004_*.sql`).
+- Once one-time provisioning succeeds, you may optionally delete the temporary `CLOUDFLARE_API_TOKEN` secret and revoke the token in Cloudflare until the next future migration (`0005_*.sql`).

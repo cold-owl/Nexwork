@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import type { ContributionRecord, NotificationItem, ProjectSummary, PublicUser } from '../types/domain';
-import { formatRelativeDate, formatVerificationLabel } from '../lib/format';
+import { formatRelativeDate, formatShortDate, formatVerificationLabel } from '../lib/format';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
 
@@ -24,6 +24,16 @@ interface DashboardResponse {
     displayName: string;
     username: string;
     skills: string[];
+    requestMessage?: string | null;
+    requestSkills?: string | null;
+  }>;
+  upcomingMilestones?: Array<{
+    id: string;
+    title: string;
+    status: string;
+    dueDate: string | null;
+    projectName: string;
+    projectSlug: string;
   }>;
 }
 
@@ -130,6 +140,9 @@ export default function DashboardPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <LinkButton to="/settings" variant="secondary" size="sm">
+            Settings
+          </LinkButton>
           <LinkButton to="/discover" variant="secondary" size="sm">
             Find a project
           </LinkButton>
@@ -188,9 +201,14 @@ export default function DashboardPage() {
                   <Link to={`/projects/${req.projectSlug}`} className="font-medium text-ink hover:text-accent">
                     {req.projectName}
                   </Link>
-                  {req.skills.length > 0 ? (
+                  {req.requestMessage ? (
+                    <p className="mt-1 text-xs text-ink-secondary leading-relaxed max-w-xl">
+                      “{req.requestMessage}”
+                    </p>
+                  ) : null}
+                  {(req.requestSkills || req.skills.length > 0) ? (
                     <span className="block font-mono text-xs text-ink-muted mt-0.5">
-                      {req.skills.slice(0, 4).join(' / ')}
+                      {req.requestSkills || req.skills.slice(0, 4).join(' / ')}
                     </span>
                   ) : null}
                 </div>
@@ -307,6 +325,25 @@ export default function DashboardPage() {
               </ul>
             )}
           </section>
+
+          {data.upcomingMilestones && data.upcomingMilestones.length > 0 ? (
+            <section className="border-t border-line pt-4">
+              <h3 className="text-xs font-semibold text-ink">Upcoming milestones</h3>
+              <ul className="mt-3 space-y-2.5 text-xs">
+                {data.upcomingMilestones.slice(0, 5).map((ms) => (
+                  <li key={ms.id}>
+                    <Link to={`/projects/${ms.projectSlug}`} className="font-medium text-ink hover:text-accent">
+                      {ms.title}
+                    </Link>
+                    <div className="text-ink-muted font-mono mt-0.5">
+                      {ms.projectName}
+                      {ms.dueDate ? ` · Due ${formatShortDate(ms.dueDate)}` : ''}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           <section className="border-t border-line pt-4">
             <h3 className="text-xs font-semibold text-ink">Recent contributions</h3>

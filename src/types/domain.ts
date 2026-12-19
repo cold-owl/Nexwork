@@ -69,6 +69,10 @@ export type VerificationStatus =
   | 'automatically_verified'
   | 'maintainer_approved';
 
+export type ContributionReviewStatus = 'pending' | 'approved' | 'rejected';
+
+export type ReportTargetType = 'project' | 'user' | 'discussion' | 'post' | 'comment';
+
 export type NotificationType =
   | 'invitation'
   | 'task_assignment'
@@ -119,6 +123,7 @@ export interface ProjectSummary {
   bannerUrl: string | null;
   isDraft: boolean;
   isDemo: boolean;
+  archivedAt?: string | null;
   isBookmarked?: boolean;
   lastActivityAt: string;
   createdAt: string;
@@ -133,7 +138,19 @@ export interface ProjectMember {
   skills: string[];
   role: MemberRole;
   membershipStatus: MembershipStatus;
+  requestMessage?: string;
+  requestSkills?: string;
   joinedAt: string;
+}
+
+export interface TaskComment {
+  id: string;
+  taskId: string;
+  userId: string;
+  username: string;
+  displayName: string;
+  content: string;
+  createdAt: string;
 }
 
 export interface ProjectTask {
@@ -143,12 +160,14 @@ export interface ProjectTask {
   assignedUserId: string | null;
   assignedUserName: string | null;
   assignedUsername: string | null;
+  milestoneId: string | null;
   title: string;
   description: string;
   difficulty: DifficultyLevel;
   status: TaskStatus;
   priority: TaskPriority;
   labels: string[];
+  comments?: TaskComment[];
   createdAt: string;
   updatedAt: string;
 }
@@ -198,6 +217,9 @@ export interface ContributionRecord {
   description: string;
   evidenceUrl: string | null;
   verificationStatus: VerificationStatus;
+  reviewStatus: ContributionReviewStatus;
+  reviewNote: string;
+  reviewedAt: string | null;
   reviewedByName: string | null;
   isDemo: boolean;
   createdAt: string;
@@ -283,6 +305,14 @@ export interface SearchResults {
     projectName: string;
     title: string;
     kind: DiscussionKind;
+    createdAt: string;
+  }>;
+  communityPosts?: Array<{
+    id: string;
+    title: string;
+    category: CommunityCategory;
+    displayName: string;
+    username: string;
     createdAt: string;
   }>;
 }

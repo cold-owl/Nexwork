@@ -1,7 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, FileCheck2, GitBranch, ShieldCheck } from 'lucide-react';
-import { motion } from 'motion/react';
 import { useTheme } from '../app/ThemeContext';
 import { apiRequest } from '../services/api';
 import type { CommunityPost, ProjectSummary } from '../types/domain';
@@ -199,16 +198,8 @@ export default function LandingPage() {
           />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {projects.map((project, idx) => (
-              <motion.div
-                key={project.id}
-                initial={{ opacity: 0, y: 12 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.2 }}
-                transition={{ duration: 0.3, delay: idx * 0.05 }}
-              >
-                <ProjectCard project={project} layout="grid" />
-              </motion.div>
+            {projects.map((project) => (
+              <ProjectCard key={project.id} project={project} layout="grid" />
             ))}
           </div>
         )}

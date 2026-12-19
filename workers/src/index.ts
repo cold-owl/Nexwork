@@ -1,24 +1,45 @@
 /**
  * Draftwork Cloudflare Workers + D1 API entry point.
  *
- * Implements parity with all 31 Express preview routes in /server.ts plus an explicit
+ * Implements full v1.0 parity with Express preview routes in /server.ts plus an explicit
  * 501 response on /api/github/callback until GitHub OAuth is implemented.
  *
  * Active infrastructure in this phase: Cloudflare Workers + D1 only.
  * Deferred: R2, KV, Durable Objects.
  */
-import { canApproveContribution, canEditTask, canManageMembers } from '../../src/lib/permissions.ts';
 import {
+  canApproveContribution,
+  canArchiveProject,
+  canDeleteTask,
+  canEditContent,
+  canEditProject,
+  canEditTask,
+  canManageMembers,
+  canManageMilestones,
+  canRemoveMember,
+} from '../../src/lib/permissions.ts';
+import {
+  changePasswordSchema,
   createCommentSchema,
   createCommunityPostSchema,
   createContributionSchema,
   createDiscussionSchema,
+  createMilestoneSchema,
   createProjectSchema,
+  createReportSchema,
   createTaskSchema,
+  deactivateAccountSchema,
   forgotPasswordSchema,
+  joinRequestSchema,
   loginSchema,
   registerSchema,
+  reviewContributionSchema,
+  updateCommunityPostSchema,
+  updateDiscussionSchema,
+  updateMemberSchema,
+  updateMilestoneSchema,
   updateProfileSchema,
+  updateProjectSchema,
   updateTaskStatusSchema,
 } from '../../src/lib/validation.ts';
 import type { IntegrationStatus } from '../../src/types/domain.ts';
@@ -38,17 +59,32 @@ import { checkRateLimit, RATE_LIMIT_POLICIES } from './rateLimit.ts';
 import {
   addCommunityComment,
   addDiscussionComment,
+  addTaskComment,
   approveContribution,
   authenticateUser,
+  changePassword,
   createCommunityPost,
   createDiscussion,
+  createMilestone,
   createProject,
+  createReport,
   createTask,
+  deactivateAccount,
+  deleteCommunityComment,
+  deleteCommunityPost,
+  deleteDiscussion,
+  deleteDiscussionComment,
+  deleteMilestone,
+  deleteTask,
   findProjectBySlug,
+  getCommunityComment,
   getContributionInProject,
   getDashboardData,
+  getDiscussionComment,
+  getDiscussionInProject,
   getMembership,
   getProjectDetail,
+  getRawCommunityPost,
   getTaskInProject,
   getUserProfileData,
   listCommunityPosts,
@@ -58,16 +94,25 @@ import {
   markNotificationRead,
   pingDatabase,
   registerUser,
+  removeMember,
   requestToJoin,
   resolveSessionUser,
+  reviewContribution,
+  revokeAllSessions,
   revokeSession,
   searchAll,
   submitContribution,
+  toggleArchiveProject,
   toggleBookmark,
   toggleCommunityReaction,
+  updateCommunityPost,
+  updateDiscussion,
   updateMemberStatus,
+  updateMilestone,
+  updateProject,
   updateTask,
   updateUserProfile,
+  withdrawJoinRequest,
 } from './repository.ts';
 import type { Env } from './types.ts';
 
@@ -111,7 +156,9 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   const isAuthEndpoint =
     pathname === '/api/auth/login' ||
     pathname === '/api/auth/register' ||
-    pathname === '/api/auth/forgot-password';
+    pathname === '/api/auth/forgot-password' ||
+    pathname === '/api/auth/change-password' ||
+    pathname === '/api/auth/deactivate';
   if (isAuthEndpoint && method === 'POST') {
     const rl = await checkRateLimit(request, RATE_LIMIT_POLICIES.auth);
     if (!rl.allowed) {
@@ -135,6 +182,20 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       );
     }
   }
+
+  // Helper to resolve required auth for protected routes
+  const requireAuth = async () => {
+    const user = await resolveSessionUser(env.DB, token);
+    if (!user) {
+      return {
+        user: null,
+        response: jsonResponse({ error: 'Sign in required for this action.' }, 401, request, env, {
+          noStore: true,
+        }),
+      };
+    }
+    return { user, response: null };
+  };
 
   // -------------------------------------------------------------------------
   // Health & Config
@@ -169,7 +230,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   }
 
   // -------------------------------------------------------------------------
-  // Auth
+  // Auth & Account Security
   // -------------------------------------------------------------------------
   if (pathname === '/api/auth/register' && method === 'POST') {
     const body = await readJsonBody(request);
@@ -221,6 +282,59 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     return jsonResponse({ ok: true }, 200, request, env, { noStore: true, setCookie });
   }
 
+  if (pathname === '/api/auth/logout-all' && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    await revokeAllSessions(env.DB, auth.user.id);
+    const setCookie = transport === 'bearer' ? undefined : buildClearSessionCookie(env);
+    return jsonResponse({ ok: true }, 200, request, env, { noStore: true, setCookie });
+  }
+
+  if (pathname === '/api/auth/change-password' && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const body = await readJsonBody(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const parsed = changePasswordSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid password change request.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const result = await changePassword(env.DB, auth.user, parsed.data.currentPassword, parsed.data.newPassword, token);
+    if ('error' in result) {
+      return jsonResponse({ error: result.error }, result.status, request, env, { noStore: true });
+    }
+    return jsonResponse(result, 200, request, env, { noStore: true });
+  }
+
+  if (pathname === '/api/auth/deactivate' && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const body = await readJsonBody(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const parsed = deactivateAccountSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        { error: parsed.error.issues[0]?.message ?? 'Type DEACTIVATE and enter your password.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const result = await deactivateAccount(env.DB, auth.user, parsed.data.password);
+    if ('error' in result) {
+      return jsonResponse({ error: result.error }, result.status, request, env, { noStore: true });
+    }
+    const setCookie = transport === 'bearer' ? undefined : buildClearSessionCookie(env);
+    return jsonResponse(result, 200, request, env, { noStore: true, setCookie });
+  }
+
   if (pathname === '/api/auth/me' && method === 'GET') {
     const user = await resolveSessionUser(env.DB, token);
     return jsonResponse({ user: user ? toPublicUser(user) : null }, 200, request, env, { noStore: true });
@@ -254,20 +368,6 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       { noStore: true },
     );
   }
-
-  // Helper to resolve required auth for protected routes
-  const requireAuth = async () => {
-    const user = await resolveSessionUser(env.DB, token);
-    if (!user) {
-      return {
-        user: null,
-        response: jsonResponse({ error: 'Sign in required for this action.' }, 401, request, env, {
-          noStore: true,
-        }),
-      };
-    }
-    return { user, response: null };
-  };
 
   // -------------------------------------------------------------------------
   // Search
@@ -310,6 +410,27 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   }
 
   // Nested project routes (match before generic /api/projects/:slug)
+  const archiveMatch = matchPath(pathname, /^\/api\/projects\/([^/]+)\/archive$/);
+  if (archiveMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, archiveMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    if (!canArchiveProject(project.owner_id, auth.user.id, auth.user.platform_role)) {
+      return jsonResponse(
+        { error: 'Only the project owner can archive or restore this project.' },
+        403,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const body = await readJsonBody<{ archived?: unknown }>(request);
+    const archive = body.ok && typeof body.data.archived === 'boolean' ? body.data.archived : true;
+    const updated = await toggleArchiveProject(env.DB, project, auth.user.id, archive);
+    return jsonResponse({ project: updated }, 200, request, env, { noStore: true });
+  }
+
   const bookmarkMatch = matchPath(pathname, /^\/api\/projects\/([^/]+)\/bookmark$/);
   if (bookmarkMatch && method === 'POST') {
     const auth = await requireAuth();
@@ -326,8 +447,36 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     if (!auth.user) return auth.response;
     const project = await findProjectBySlug(env.DB, joinMatch[0]);
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
-    const result = await requestToJoin(env.DB, project, auth.user);
+    let note: { message?: string; skills?: string } = {};
+    const body = await readJsonBody(request);
+    if (body.ok && body.data) {
+      const parsed = joinRequestSchema.safeParse(body.data);
+      if (!parsed.success) {
+        return jsonResponse(
+          { error: parsed.error.issues[0]?.message ?? 'Invalid join request.' },
+          400,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
+      note = parsed.data;
+    }
+    const result = await requestToJoin(env.DB, project, auth.user, note);
+    if ('error' in result) {
+      return jsonResponse({ error: result.error }, result.statusCode, request, env, { noStore: true });
+    }
     return jsonResponse(result, 201, request, env, { noStore: true });
+  }
+
+  if (joinMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, joinMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const removed = await withdrawJoinRequest(env.DB, project.id, auth.user.id);
+    if (!removed) return jsonResponse({ error: 'No pending join request found.' }, 404, request, env, { noStore: true });
+    return jsonResponse({ ok: true }, 200, request, env, { noStore: true });
   }
 
   const contributorMatch = matchPath(pathname, /^\/api\/projects\/([^/]+)\/contributors\/([^/]+)$/);
@@ -346,15 +495,72 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         { noStore: true },
       );
     }
-    const body = await readJsonBody<{ status?: unknown }>(request);
+    const body = await readJsonBody(request);
     if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
-    const nextStatus = body.data.status;
-    if (nextStatus !== 'active' && nextStatus !== 'declined') {
-      return jsonResponse({ error: 'Status must be active or declined.' }, 400, request, env, { noStore: true });
+    const parsed = updateMemberSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid member update.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
     }
-    const updated = await updateMemberStatus(env.DB, project, contributorMatch[1], nextStatus, auth.user.id);
+    const updated = await updateMemberStatus(env.DB, project, contributorMatch[1], parsed.data, auth.user.id);
     if (!updated) return jsonResponse({ error: 'Member not found.' }, 404, request, env, { noStore: true });
+    if ('error' in updated) {
+      return jsonResponse({ error: updated.error }, updated.status, request, env, { noStore: true });
+    }
     return jsonResponse({ member: updated }, 200, request, env, { noStore: true });
+  }
+
+  if (contributorMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, contributorMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const targetMember = await getMembership(env.DB, project.id, contributorMatch[1]);
+    if (!targetMember) return jsonResponse({ error: 'Member not found.' }, 404, request, env, { noStore: true });
+    const actorMembership = await getMembership(env.DB, project.id, auth.user.id);
+    if (!canRemoveMember(actorMembership, targetMember.role, auth.user.platform_role)) {
+      return jsonResponse(
+        { error: 'Only maintainers can remove non-owner members.' },
+        403,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const result = await removeMember(env.DB, project, contributorMatch[1], auth.user.id);
+    if (typeof result === 'object' && 'error' in result) {
+      return jsonResponse({ error: result.error }, result.status, request, env, { noStore: true });
+    }
+    return jsonResponse({ ok: true }, 200, request, env, { noStore: true });
+  }
+
+  const taskCommentsMatch = matchPath(pathname, /^\/api\/projects\/([^/]+)\/tasks\/([^/]+)\/comments$/);
+  if (taskCommentsMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, taskCommentsMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const existingTask = await getTaskInProject(env.DB, project.id, taskCommentsMatch[1]);
+    if (!existingTask) return jsonResponse({ error: 'Task not found.' }, 404, request, env, { noStore: true });
+    const body = await readJsonBody(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const parsed = createCommentSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid comment.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const comment = await addTaskComment(env.DB, project, existingTask, auth.user, parsed.data.content);
+    return jsonResponse({ comment }, 201, request, env, { noStore: true });
   }
 
   const tasksMatch = matchPath(pathname, /^\/api\/projects\/([^/]+)\/tasks$/);
@@ -382,6 +588,9 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       );
     }
     const task = await createTask(env.DB, project, auth.user.id, parsed.data);
+    if ('error' in task) {
+      return jsonResponse({ error: task.error }, task.status, request, env, { noStore: true });
+    }
     return jsonResponse({ task }, 201, request, env, { noStore: true });
   }
 
@@ -408,7 +617,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     const parsed = updateTaskStatusSchema.safeParse(body.data);
     if (!parsed.success) {
       return jsonResponse(
-        { error: parsed.error.issues[0]?.message ?? 'Invalid status update.' },
+        { error: parsed.error.issues[0]?.message ?? 'Invalid task update.' },
         400,
         request,
         env,
@@ -420,6 +629,118 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       return jsonResponse({ error: updated.error }, updated.status, request, env, { noStore: true });
     }
     return jsonResponse({ task: updated }, 200, request, env, { noStore: true });
+  }
+
+  if (taskItemMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, taskItemMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const existingTask = await getTaskInProject(env.DB, project.id, taskItemMatch[1]);
+    if (!existingTask) return jsonResponse({ error: 'Task not found.' }, 404, request, env, { noStore: true });
+    const membership = await getMembership(env.DB, project.id, auth.user.id);
+    if (!canDeleteTask(membership, auth.user.id, existingTask.creatorId, auth.user.platform_role)) {
+      return jsonResponse(
+        { error: 'Only maintainers or the task creator can delete this task.' },
+        403,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    await deleteTask(env.DB, project, existingTask.id, existingTask.title, auth.user.id);
+    return jsonResponse({ ok: true }, 200, request, env, { noStore: true });
+  }
+
+  const milestonesMatch = matchPath(pathname, /^\/api\/projects\/([^/]+)\/milestones$/);
+  if (milestonesMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, milestonesMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const membership = await getMembership(env.DB, project.id, auth.user.id);
+    if (!canManageMilestones(membership, auth.user.platform_role)) {
+      return jsonResponse({ error: 'Only maintainers can create milestones.' }, 403, request, env, { noStore: true });
+    }
+    const body = await readJsonBody(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const parsed = createMilestoneSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid milestone.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const milestone = await createMilestone(env.DB, project, auth.user.id, parsed.data);
+    return jsonResponse({ milestone }, 201, request, env, { noStore: true });
+  }
+
+  const milestoneItemMatch = matchPath(pathname, /^\/api\/projects\/([^/]+)\/milestones\/([^/]+)$/);
+  if (milestoneItemMatch && method === 'PATCH') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, milestoneItemMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const membership = await getMembership(env.DB, project.id, auth.user.id);
+    if (!canManageMilestones(membership, auth.user.platform_role)) {
+      return jsonResponse({ error: 'Only maintainers can update milestones.' }, 403, request, env, { noStore: true });
+    }
+    const body = await readJsonBody(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const parsed = updateMilestoneSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid milestone update.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const milestone = await updateMilestone(env.DB, project, milestoneItemMatch[1], auth.user.id, parsed.data);
+    if (!milestone) return jsonResponse({ error: 'Milestone not found.' }, 404, request, env, { noStore: true });
+    return jsonResponse({ milestone }, 200, request, env, { noStore: true });
+  }
+
+  if (milestoneItemMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, milestoneItemMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const membership = await getMembership(env.DB, project.id, auth.user.id);
+    if (!canManageMilestones(membership, auth.user.platform_role)) {
+      return jsonResponse({ error: 'Only maintainers can delete milestones.' }, 403, request, env, { noStore: true });
+    }
+    const ok = await deleteMilestone(env.DB, project, milestoneItemMatch[1], auth.user.id);
+    if (!ok) return jsonResponse({ error: 'Milestone not found.' }, 404, request, env, { noStore: true });
+    return jsonResponse({ ok: true }, 200, request, env, { noStore: true });
+  }
+
+  const discussionCommentItemMatch = matchPath(
+    pathname,
+    /^\/api\/projects\/([^/]+)\/discussions\/([^/]+)\/comments\/([^/]+)$/,
+  );
+  if (discussionCommentItemMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, discussionCommentItemMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const existing = await getDiscussionComment(
+      env.DB,
+      project.id,
+      discussionCommentItemMatch[1],
+      discussionCommentItemMatch[2],
+    );
+    if (!existing) return jsonResponse({ error: 'Comment not found.' }, 404, request, env, { noStore: true });
+    const membership = await getMembership(env.DB, project.id, auth.user.id);
+    if (!canEditContent(existing.user_id, auth.user.id, membership, auth.user.platform_role)) {
+      return jsonResponse({ error: 'You cannot delete this reply.' }, 403, request, env, { noStore: true });
+    }
+    await deleteDiscussionComment(env.DB, existing.id);
+    return jsonResponse({ ok: true }, 200, request, env, { noStore: true });
   }
 
   const discussionCommentMatch = matchPath(pathname, /^\/api\/projects\/([^/]+)\/discussions\/([^/]+)\/comments$/);
@@ -449,6 +770,49 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     );
     if (!comment) return jsonResponse({ error: 'Discussion not found.' }, 404, request, env, { noStore: true });
     return jsonResponse({ comment }, 201, request, env, { noStore: true });
+  }
+
+  const discussionItemMatch = matchPath(pathname, /^\/api\/projects\/([^/]+)\/discussions\/([^/]+)$/);
+  if (discussionItemMatch && method === 'PATCH') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, discussionItemMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const existing = await getDiscussionInProject(env.DB, project.id, discussionItemMatch[1]);
+    if (!existing) return jsonResponse({ error: 'Discussion not found.' }, 404, request, env, { noStore: true });
+    const membership = await getMembership(env.DB, project.id, auth.user.id);
+    if (!canEditContent(existing.user_id, auth.user.id, membership, auth.user.platform_role)) {
+      return jsonResponse({ error: 'You cannot edit this discussion.' }, 403, request, env, { noStore: true });
+    }
+    const body = await readJsonBody(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const parsed = updateDiscussionSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid discussion update.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const discussion = await updateDiscussion(env.DB, project.id, existing, parsed.data);
+    return jsonResponse({ discussion }, 200, request, env, { noStore: true });
+  }
+
+  if (discussionItemMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, discussionItemMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const existing = await getDiscussionInProject(env.DB, project.id, discussionItemMatch[1]);
+    if (!existing) return jsonResponse({ error: 'Discussion not found.' }, 404, request, env, { noStore: true });
+    const membership = await getMembership(env.DB, project.id, auth.user.id);
+    if (!canEditContent(existing.user_id, auth.user.id, membership, auth.user.platform_role)) {
+      return jsonResponse({ error: 'You cannot delete this discussion.' }, 403, request, env, { noStore: true });
+    }
+    await deleteDiscussion(env.DB, project.id, existing.id);
+    return jsonResponse({ ok: true }, 200, request, env, { noStore: true });
   }
 
   const discussionsMatch = matchPath(pathname, /^\/api\/projects\/([^/]+)\/discussions$/);
@@ -503,9 +867,85 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     return jsonResponse({ project }, 200, request, env);
   }
 
+  if (projectSlugMatch && method === 'PATCH') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await findProjectBySlug(env.DB, projectSlugMatch[0]);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const membership = await getMembership(env.DB, project.id, auth.user.id);
+    if (!canEditProject(membership, auth.user.platform_role)) {
+      return jsonResponse(
+        { error: 'Only project owners or maintainers can edit project settings.' },
+        403,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const body = await readJsonBody(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const parsed = updateProjectSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid project update.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const updated = await updateProject(env.DB, project, auth.user.id, parsed.data);
+    return jsonResponse({ project: updated }, 200, request, env, { noStore: true });
+  }
+
   // -------------------------------------------------------------------------
-  // Contributions approval
+  // Contributions review & approval
   // -------------------------------------------------------------------------
+  const reviewMatch = matchPath(pathname, /^\/api\/contributions\/([^/]+)\/review$/);
+  if (reviewMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const body = await readJsonBody(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const parsed = reviewContributionSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid review payload.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const project = await findProjectBySlug(env.DB, parsed.data.projectSlug);
+    const target = project ? await getContributionInProject(env.DB, reviewMatch[0], project.id) : null;
+    if (!project || !target) {
+      return jsonResponse({ error: 'Contribution record not found.' }, 404, request, env, { noStore: true });
+    }
+    const reviewerMembership = await getMembership(env.DB, project.id, auth.user.id);
+    if (!canApproveContribution(reviewerMembership, auth.user.id, target.user_id, auth.user.platform_role)) {
+      return jsonResponse(
+        { error: 'Only a different project maintainer can review this contribution.' },
+        403,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const result = await reviewContribution(
+      env.DB,
+      project,
+      target,
+      auth.user.id,
+      parsed.data.decision,
+      parsed.data.reviewNote,
+    );
+    if ('error' in result) {
+      return jsonResponse({ error: result.error }, result.status, request, env, { noStore: true });
+    }
+    return jsonResponse(result, 200, request, env, { noStore: true });
+  }
+
   const approveMatch = matchPath(pathname, /^\/api\/contributions\/([^/]+)\/approve$/);
   if (approveMatch && method === 'POST') {
     const auth = await requireAuth();
@@ -575,6 +1015,24 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     return jsonResponse({ post }, 200, request, env, { noStore: true });
   }
 
+  const communityCommentItemMatch = matchPath(pathname, /^\/api\/community\/([^/]+)\/comments\/([^/]+)$/);
+  if (communityCommentItemMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const existing = await getCommunityComment(env.DB, communityCommentItemMatch[0], communityCommentItemMatch[1]);
+    if (!existing) return jsonResponse({ error: 'Comment not found.' }, 404, request, env, { noStore: true });
+    if (!canEditContent(existing.user_id, auth.user.id, null, auth.user.platform_role)) {
+      return jsonResponse({ error: 'You cannot delete this reply.' }, 403, request, env, { noStore: true });
+    }
+    const post = await deleteCommunityComment(
+      env.DB,
+      communityCommentItemMatch[0],
+      communityCommentItemMatch[1],
+      auth.user.id,
+    );
+    return jsonResponse({ post }, 200, request, env, { noStore: true });
+  }
+
   const communityCommentMatch = matchPath(pathname, /^\/api\/community\/([^/]+)\/comments$/);
   if (communityCommentMatch && method === 'POST') {
     const auth = await requireAuth();
@@ -591,9 +1049,77 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         { noStore: true },
       );
     }
-    const post = await addCommunityComment(env.DB, communityCommentMatch[0], auth.user.id, parsed.data.content);
+    const post = await addCommunityComment(
+      env.DB,
+      communityCommentMatch[0],
+      auth.user.id,
+      parsed.data.content,
+      auth.user.display_name,
+    );
     if (!post) return jsonResponse({ error: 'Post not found.' }, 404, request, env, { noStore: true });
     return jsonResponse({ post }, 200, request, env, { noStore: true });
+  }
+
+  const communityPostItemMatch = matchPath(pathname, /^\/api\/community\/([^/]+)$/);
+  if (communityPostItemMatch && method === 'PATCH') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const existing = await getRawCommunityPost(env.DB, communityPostItemMatch[0]);
+    if (!existing) return jsonResponse({ error: 'Post not found.' }, 404, request, env, { noStore: true });
+    if (!canEditContent(existing.user_id, auth.user.id, null, auth.user.platform_role)) {
+      return jsonResponse({ error: 'You cannot edit this post.' }, 403, request, env, { noStore: true });
+    }
+    const body = await readJsonBody(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const parsed = updateCommunityPostSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid post update.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const post = await updateCommunityPost(env.DB, existing.id, auth.user.id, parsed.data);
+    return jsonResponse({ post }, 200, request, env, { noStore: true });
+  }
+
+  if (communityPostItemMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const existing = await getRawCommunityPost(env.DB, communityPostItemMatch[0]);
+    if (!existing) return jsonResponse({ error: 'Post not found.' }, 404, request, env, { noStore: true });
+    if (!canEditContent(existing.user_id, auth.user.id, null, auth.user.platform_role)) {
+      return jsonResponse({ error: 'You cannot delete this post.' }, 403, request, env, { noStore: true });
+    }
+    await deleteCommunityPost(env.DB, existing.id);
+    return jsonResponse({ ok: true }, 200, request, env, { noStore: true });
+  }
+
+  // -------------------------------------------------------------------------
+  // Moderation Reports
+  // -------------------------------------------------------------------------
+  if (pathname === '/api/reports' && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const body = await readJsonBody(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const parsed = createReportSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid report payload.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const result = await createReport(env.DB, auth.user.id, parsed.data);
+    if ('error' in result) {
+      return jsonResponse({ error: result.error }, result.status, request, env, { noStore: true });
+    }
+    return jsonResponse({ report: result }, 201, request, env, { noStore: true });
   }
 
   // -------------------------------------------------------------------------

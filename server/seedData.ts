@@ -1,5 +1,6 @@
 import type {
   CommunityCategory,
+  ContributionReviewStatus,
   ContributionType,
   DifficultyLevel,
   DiscussionKind,
@@ -11,6 +12,7 @@ import type {
   PlatformRole,
   ProjectCategory,
   ProjectType,
+  ReportTargetType,
   TaskPriority,
   TaskStatus,
   VerificationStatus,
@@ -33,6 +35,7 @@ export interface StoredUser {
   interests: string[];
   emailVerified: boolean;
   isDemo: boolean;
+  deactivatedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -71,6 +74,7 @@ export interface StoredProject {
   requiredRoles: string[];
   isDraft: boolean;
   isDemo: boolean;
+  archivedAt?: string | null;
   lastActivityAt: string;
   createdAt: string;
   updatedAt: string;
@@ -82,6 +86,8 @@ export interface StoredMember {
   userId: string;
   role: MemberRole;
   membershipStatus: MembershipStatus;
+  requestMessage?: string;
+  requestSkills?: string;
   joinedAt: string;
 }
 
@@ -90,6 +96,7 @@ export interface StoredTask {
   projectId: string;
   creatorId: string;
   assignedUserId: string | null;
+  milestoneId?: string | null;
   title: string;
   description: string;
   difficulty: DifficultyLevel;
@@ -98,6 +105,24 @@ export interface StoredTask {
   labels: string[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface StoredTaskComment {
+  id: string;
+  taskId: string;
+  userId: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface StoredReport {
+  id: string;
+  reporterId: string;
+  targetType: ReportTargetType;
+  targetId: string;
+  reason: string;
+  status: 'open' | 'reviewing' | 'resolved' | 'dismissed';
+  createdAt: string;
 }
 
 export interface StoredMilestone {
@@ -137,6 +162,9 @@ export interface StoredContribution {
   evidenceUrl: string | null;
   verificationStatus: VerificationStatus;
   reviewedByUserId: string | null;
+  reviewStatus?: ContributionReviewStatus;
+  reviewNote?: string;
+  reviewedAt?: string | null;
   isDemo: boolean;
   createdAt: string;
 }
@@ -191,6 +219,7 @@ export interface SeedDatabase {
   projects: StoredProject[];
   members: StoredMember[];
   tasks: StoredTask[];
+  taskComments: StoredTaskComment[];
   milestones: StoredMilestone[];
   discussions: StoredDiscussion[];
   comments: StoredComment[];
@@ -198,6 +227,7 @@ export interface SeedDatabase {
   communityPosts: StoredCommunityPost[];
   notifications: StoredNotification[];
   bookmarks: StoredBookmark[];
+  reports: StoredReport[];
   activity: StoredActivity[];
 }
 
@@ -855,6 +885,8 @@ export function createSeedDatabase(): SeedDatabase {
     ],
     notifications: [],
     bookmarks: [],
+    taskComments: [],
+    reports: [],
     activity: [
       { id: 'act-1', projectId: 'p-kestrel-engine', actorId: 'u-marcus', action: 'reviewed', summary: 'Reviewed replay checksum verification edge cases', createdAt: '2026-12-17T18:00:00Z' },
       { id: 'act-2', projectId: 'p-kestrel-engine', actorId: 'u-elena', action: 'approved', summary: 'Approved testing benchmark contribution by Tomas Lind', createdAt: '2026-12-16T17:20:00Z' },

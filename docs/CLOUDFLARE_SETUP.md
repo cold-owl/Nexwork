@@ -4,7 +4,7 @@ The approved initial Cloudflare deployment uses **Cloudflare Workers + D1 only**
 
 In the AI Studio preview environment, `server.ts` runs an Express API on port 3000 as a fallback with matching route contracts and server-side validation.
 
-See `docs/DATABASE_ARCHITECTURE.md` for the full 18-table inventory, foreign keys, indexes, triggers, demo-data rules, and backup/recovery procedures.
+See `docs/DATABASE_ARCHITECTURE.md` for the full 19-table inventory, foreign keys, indexes, triggers, demo-data rules, and backup/recovery procedures.
 
 For the safe, manual-only, approval-gated remote provisioning workflow (without modifying ordinary `npx wrangler deploy` builds), see `docs/D1_PROVISIONING_WORKFLOW.md`.
 
@@ -23,7 +23,7 @@ For the safe, manual-only, approval-gated remote provisioning workflow (without 
 
 ## 2. Apply schema migrations and demo seed
 
-Three additive migrations must be applied in order (`0001_initial_schema.sql`, `0002_schema_parity.sql`, `0003_schema_hardening.sql`), followed by the idempotent `is_demo = 1` dataset:
+Four additive migrations must be applied in order (`0001_initial_schema.sql`, `0002_schema_parity.sql`, `0003_schema_hardening.sql`, `0004_v1_completion.sql`), followed by the idempotent `is_demo = 1` dataset:
 
 ### Local D1 verification
 ```bash
@@ -39,7 +39,7 @@ npx wrangler d1 migrations list draftwork-db --remote
 # Export a safety snapshot if production data already exists
 npx wrangler d1 export draftwork-db --remote --output=backup-$(date +%Y%m%d-%H%M%S).sql
 
-# Apply 0001 -> 0002 -> 0003
+# Apply 0001 -> 0002 -> 0003 -> 0004
 npx wrangler d1 migrations apply draftwork-db --remote
 
 # Seed idempotent demo records (all marked is_demo = 1)
@@ -48,8 +48,8 @@ npx wrangler d1 execute draftwork-db --remote --file=database/seed.sql
 
 ### Verify remote schema & row counts
 ```bash
-npx wrangler d1 execute draftwork-db --remote --command="SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations' ORDER BY name;"
-npx wrangler d1 execute draftwork-db --remote --command="SELECT 'users' AS tbl, COUNT(*) AS cnt FROM users WHERE is_demo = 1 UNION ALL SELECT 'projects', COUNT(*) FROM projects WHERE is_demo = 1 UNION ALL SELECT 'contributions', COUNT(*) FROM contributions WHERE is_demo = 1 UNION ALL SELECT 'community_posts', COUNT(*) FROM community_posts WHERE is_demo = 1;"
+node scripts/d1-provision.mjs --remote --mode=verify
+node scripts/d1-provision.mjs --remote --mode=verify-seed
 ```
 
 ## 3. Configure optional server-side secrets

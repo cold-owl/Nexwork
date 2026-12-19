@@ -6,6 +6,7 @@ import { AuthProvider } from './app/AuthContext';
 import { AppLayout } from './components/layout/AppLayout';
 import LandingPage from './pages/LandingPage';
 import { LinkButton } from './components/ui/Button';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { BRAND_CONFIG } from './config/brand';
 
 const DiscoverPage = lazy(() => import('./pages/DiscoverPage'));
@@ -15,6 +16,8 @@ const CommunityPage = lazy(() => import('./pages/CommunityPage'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
+const SearchPage = lazy(() => import('./pages/SearchPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const LoginPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.LoginPage })));
 const RegisterPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.RegisterPage })));
 const ForgotPasswordPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })));
@@ -54,16 +57,19 @@ export default function App() {
         <AuthProvider>
           <BrowserRouter>
             <AppLayout>
-              <Suspense fallback={<RouteFallback />}>
-                <Routes>
-                  <Route path="/" element={<LandingPage />} />
-                  <Route path="/discover" element={<DiscoverPage />} />
-                  <Route path="/projects/create" element={<CreateProjectPage />} />
-                  <Route path="/projects/:slug" element={<ProjectDetailPage />} />
-                  <Route path="/community" element={<CommunityPage />} />
-                  <Route path="/u/:username" element={<ProfilePage />} />
-                  <Route path="/dashboard" element={<DashboardPage />} />
-                  <Route path="/notifications" element={<NotificationsPage />} />
+              <ErrorBoundary>
+                <Suspense fallback={<RouteFallback />}>
+                  <Routes>
+                    <Route path="/" element={<LandingPage />} />
+                    <Route path="/discover" element={<DiscoverPage />} />
+                    <Route path="/search" element={<SearchPage />} />
+                    <Route path="/projects/create" element={<CreateProjectPage />} />
+                    <Route path="/projects/:slug" element={<ProjectDetailPage />} />
+                    <Route path="/community" element={<CommunityPage />} />
+                    <Route path="/u/:username" element={<ProfilePage />} />
+                    <Route path="/dashboard" element={<DashboardPage />} />
+                    <Route path="/notifications" element={<NotificationsPage />} />
+                    <Route path="/settings" element={<SettingsPage />} />
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -152,6 +158,7 @@ export default function App() {
                   <Route path="*" element={<NotFoundPage />} />
                 </Routes>
               </Suspense>
+              </ErrorBoundary>
             </AppLayout>
           </BrowserRouter>
         </AuthProvider>

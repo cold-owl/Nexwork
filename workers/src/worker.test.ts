@@ -31,9 +31,11 @@ class SqliteD1Adapter implements D1Database {
     const migration001 = fs.readFileSync(path.join(migrationsDir, '0001_initial_schema.sql'), 'utf8');
     const migration002 = fs.readFileSync(path.join(migrationsDir, '0002_schema_parity.sql'), 'utf8');
     const migration003 = fs.readFileSync(path.join(migrationsDir, '0003_schema_hardening.sql'), 'utf8');
+    const migration004 = fs.readFileSync(path.join(migrationsDir, '0004_v1_completion.sql'), 'utf8');
     this.raw.exec(migration001);
     this.raw.exec(migration002);
     this.raw.exec(migration003);
+    this.raw.exec(migration004);
   }
 
   prepare(query: string): D1PreparedStatement {
@@ -176,7 +178,7 @@ test('D1 migrations 0001-0003 and idempotent demo seed enforce schema, FKs, uniq
     const fkPragma = db.raw.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number };
     assert.equal(fkPragma.foreign_keys, 1);
 
-    // Verify all 18 tables exist
+    // Verify all 19 tables exist
     const expectedTables = [
       'users',
       'sessions',
@@ -184,6 +186,7 @@ test('D1 migrations 0001-0003 and idempotent demo seed enforce schema, FKs, uniq
       'project_skills',
       'project_members',
       'project_tasks',
+      'task_comments',
       'project_milestones',
       'project_discussions',
       'discussion_comments',
@@ -856,6 +859,326 @@ test('Worker API covers auth, CORS, CSRF, sessions, projects, collaboration, com
       lastStatus = attempt.status;
     }
     assert.equal(lastStatus, 429);
+  } finally {
+    db.close();
+  }
+});
+
+test('Worker API v1.0 covers lifecycle, privacy, collaboration, reports, and account management', async () => {
+  resetRateLimiterForTests();
+  const db = new SqliteD1Adapter();
+  db.loadSeedTwice();
+  const env = createEnv(db);
+  const origin = 'https://ais-pre.example.run.app';
+
+  try {
+    const regOwner = await callWorker(env, '/api/auth/register', {
+      method: 'POST',
+      origin,
+      ip: '10.1.0.1',
+      body: {
+        displayName: 'Owner One',
+        username: 'owner-one',
+        email: 'owner1@example.org',
+        password: 'InitialPassword1!',
+        skills: ['TypeScript'],
+      },
+    });
+    assert.equal(regOwner.status, 201);
+    const ownerToken1 = regOwner.json.token as string;
+    const ownerId = (regOwner.json.user as { id: string }).id;
+
+    // Create second session for owner
+    const loginOwner2 = await callWorker(env, '/api/auth/login', {
+      method: 'POST',
+      origin,
+      ip: '10.1.0.2',
+      body: { email: 'owner1@example.org', password: 'InitialPassword1!' },
+    });
+    assert.equal(loginOwner2.status, 200);
+    const ownerToken2 = loginOwner2.json.token as string;
+
+    // Change password revokes other sessions while keeping current
+    const badPw = await callWorker(env, '/api/auth/change-password', {
+      method: 'POST',
+      token: ownerToken1,
+      ip: '10.1.0.3',
+      body: { currentPassword: 'WrongPassword1!', newPassword: 'NewPassword22!' },
+    });
+    assert.equal(badPw.status, 401);
+
+    const changePw = await callWorker(env, '/api/auth/change-password', {
+      method: 'POST',
+      token: ownerToken1,
+      ip: '10.1.0.3',
+      body: { currentPassword: 'InitialPassword1!', newPassword: 'NewPassword22!' },
+    });
+    assert.equal(changePw.status, 200);
+    assert.equal((await callWorker(env, '/api/auth/me', { token: ownerToken2 })).json.user, null);
+    assert.equal(((await callWorker(env, '/api/auth/me', { token: ownerToken1 })).json.user as { id: string }).id, ownerId);
+
+    // Register collaborator + third user
+    const regCollab = await callWorker(env, '/api/auth/register', {
+      method: 'POST',
+      origin,
+      ip: '10.1.0.4',
+      body: {
+        displayName: 'Collab Two',
+        username: 'collab-two',
+        email: 'collab2@example.org',
+        password: 'CollabPassword2!',
+        skills: ['Docs'],
+      },
+    });
+    const collabToken = regCollab.json.token as string;
+    const collabId = (regCollab.json.user as { id: string }).id;
+
+    const regGuest = await callWorker(env, '/api/auth/register', {
+      method: 'POST',
+      origin,
+      ip: '10.1.0.5',
+      body: {
+        displayName: 'Guest Three',
+        username: 'guest-three',
+        email: 'guest3@example.org',
+        password: 'GuestPassword3!',
+        skills: ['Testing'],
+      },
+    });
+    const guestToken = regGuest.json.token as string;
+    const guestId = (regGuest.json.user as { id: string }).id;
+
+    // Create project & edit it
+    const createRes = await callWorker(env, '/api/projects', {
+      method: 'POST',
+      token: ownerToken1,
+      body: {
+        name: 'Mesh Protocol Notes',
+        shortDescription: 'Open specification notes for local-first mesh sync.',
+        fullDescription: 'Exploring deterministic CRDT conflict resolution without central coordination.',
+        category: 'Developer tools',
+        projectType: 'new_idea',
+        difficulty: 'intermediate',
+        technologies: ['Rust'],
+        requiredRoles: ['Reviewer'],
+        collaboratorsSought: 3,
+        beginnersWelcome: true,
+        acceptingContributors: true,
+        goals: ['Draft initial spec'],
+        gettingStarted: 'Read the open questions.',
+        visibility: 'public',
+        license: 'MIT',
+        contributionGuidelines: '',
+        codeOfConduct: '',
+        isDraft: false,
+      },
+    });
+    assert.equal(createRes.status, 201);
+    const slug = (createRes.json.project as { slug: string }).slug;
+    const projId = (createRes.json.project as { id: string }).id;
+
+    const editProj = await callWorker(env, `/api/projects/${slug}`, {
+      method: 'PATCH',
+      token: ownerToken1,
+      body: { repositoryUrl: 'https://github.com/example/mesh-notes', license: 'Apache-2.0' },
+    });
+    assert.equal(editProj.status, 200);
+    assert.equal((editProj.json.project as { repositoryUrl: string }).repositoryUrl, 'https://github.com/example/mesh-notes');
+
+    // Join request with note + withdraw
+    const joinNote = await callWorker(env, `/api/projects/${slug}/join`, {
+      method: 'POST',
+      token: guestToken,
+      body: { message: 'Interested in fuzzing the merge algorithm.', skills: 'Rust, fuzzing' },
+    });
+    assert.equal(joinNote.status, 201);
+    const withdraw = await callWorker(env, `/api/projects/${slug}/join`, {
+      method: 'DELETE',
+      token: guestToken,
+    });
+    assert.equal(withdraw.status, 200);
+
+    // Collab joins with note, owner approves & promotes to maintainer
+    await callWorker(env, `/api/projects/${slug}/join`, {
+      method: 'POST',
+      token: collabToken,
+      body: { message: 'Happy to help write spec examples.', skills: 'Technical writing' },
+    });
+    await callWorker(env, `/api/projects/${slug}/contributors/${collabId}`, {
+      method: 'PATCH',
+      token: ownerToken1,
+      body: { status: 'active', role: 'maintainer' },
+    });
+
+    // Guest re-requests -> maintainer sees it in dashboard pendingRequests
+    await callWorker(env, `/api/projects/${slug}/join`, {
+      method: 'POST',
+      token: guestToken,
+      body: { message: 'Back to help review!', skills: 'QA' },
+    });
+    const collabDash = await callWorker(env, '/api/dashboard', { token: collabToken });
+    assert.equal(collabDash.status, 200);
+    assert.equal((collabDash.json.pendingRequests as Array<{ userId: string }>).some((r) => r.userId === guestId), true);
+
+    // Milestone CRUD + task linked to milestone + task comment + task delete
+    const msCreate = await callWorker(env, `/api/projects/${slug}/milestones`, {
+      method: 'POST',
+      token: ownerToken1,
+      body: { title: 'Spec v0.1', description: 'Initial draft ready for review.', dueDate: '2027-02-01' },
+    });
+    assert.equal(msCreate.status, 201);
+    const msId = (msCreate.json.milestone as { id: string }).id;
+    const msPatch = await callWorker(env, `/api/projects/${slug}/milestones/${msId}`, {
+      method: 'PATCH',
+      token: collabToken,
+      body: { status: 'in_progress' },
+    });
+    assert.equal(msPatch.status, 200);
+
+    const taskCreate = await callWorker(env, `/api/projects/${slug}/tasks`, {
+      method: 'POST',
+      token: ownerToken1,
+      body: { title: 'Write wire format doc', description: 'Document framing.', difficulty: 'beginner', priority: 'high', milestoneId: msId, labels: [] },
+    });
+    assert.equal(taskCreate.status, 201);
+    const taskId = (taskCreate.json.task as { id: string }).id;
+
+    const taskComment = await callWorker(env, `/api/projects/${slug}/tasks/${taskId}/comments`, {
+      method: 'POST',
+      token: collabToken,
+      body: { content: 'Starting with section 2 packet framing.' },
+    });
+    assert.equal(taskComment.status, 201);
+
+    const taskEdit = await callWorker(env, `/api/projects/${slug}/tasks/${taskId}`, {
+      method: 'PATCH',
+      token: ownerToken1,
+      body: { title: 'Write wire format v1 doc', status: 'completed' },
+    });
+    assert.equal(taskEdit.status, 200);
+
+    const projAfterTask = await callWorker(env, `/api/projects/${slug}`, { token: ownerToken1 });
+    const foundTask = (projAfterTask.json.project as { tasks: Array<{ id: string; title: string; milestoneId: string; comments: unknown[] }> }).tasks.find((t) => t.id === taskId)!;
+    assert.equal(foundTask.title, 'Write wire format v1 doc');
+    assert.equal(foundTask.milestoneId, msId);
+    assert.equal(foundTask.comments.length, 1);
+
+    assert.equal((await callWorker(env, `/api/projects/${slug}/tasks/${taskId}`, { method: 'DELETE', token: ownerToken1 })).status, 200);
+    assert.equal((await callWorker(env, `/api/projects/${slug}/milestones/${msId}`, { method: 'DELETE', token: ownerToken1 })).status, 200);
+
+    // Discussion edit/delete & comment delete
+    const discCreate = await callWorker(env, `/api/projects/${slug}/discussions`, {
+      method: 'POST',
+      token: collabToken,
+      body: { title: 'State vector size', content: 'How should we compress sparse actor maps?', kind: 'question' },
+    });
+    const discId = (discCreate.json.discussion as { id: string }).id;
+    assert.equal((await callWorker(env, `/api/projects/${slug}/discussions/${discId}`, { method: 'PATCH', token: collabToken, body: { title: 'Compact state vectors' } })).status, 200);
+    const discReply = await callWorker(env, `/api/projects/${slug}/discussions/${discId}/comments`, {
+      method: 'POST',
+      token: ownerToken1,
+      body: { content: 'Run-length encoding works well.' },
+    });
+    const replyId = (discReply.json.comment as { id: string }).id;
+    assert.equal((await callWorker(env, `/api/projects/${slug}/discussions/${discId}/comments/${replyId}`, { method: 'DELETE', token: ownerToken1 })).status, 200);
+    assert.equal((await callWorker(env, `/api/projects/${slug}/discussions/${discId}`, { method: 'DELETE', token: collabToken })).status, 200);
+
+    // Contribution reject with note
+    const contribRes = await callWorker(env, `/api/projects/${slug}/contributions`, {
+      method: 'POST',
+      token: collabToken,
+      body: { contributionType: 'documentation', description: 'Drafted glossary terms.' },
+    });
+    const contribId = (contribRes.json.contribution as { id: string }).id;
+    const rejectRes = await callWorker(env, `/api/contributions/${contribId}/review`, {
+      method: 'POST',
+      token: ownerToken1,
+      body: { projectSlug: slug, decision: 'rejected', reviewNote: 'Needs citations for CRDT terms.' },
+    });
+    assert.equal(rejectRes.status, 200);
+    assert.equal((rejectRes.json.contribution as { reviewStatus: string; reviewNote: string }).reviewStatus, 'rejected');
+
+    // Community post linked to project -> edit -> report duplicate check -> archive privacy check
+    const postRes = await callWorker(env, '/api/community', {
+      method: 'POST',
+      token: ownerToken1,
+      body: { title: 'Mesh protocol notes live', content: 'Looking for early peer reviewers on framing.', category: 'show_and_tell', projectId: projId },
+    });
+    assert.equal(postRes.status, 201);
+    const postId = (postRes.json.post as { id: string }).id;
+    assert.equal((await callWorker(env, `/api/community/${postId}`, { method: 'PATCH', token: ownerToken1, body: { title: 'Mesh protocol v0.1 live' } })).status, 200);
+
+    const searchCommunity = await callWorker(env, '/api/search?q=Mesh%20protocol');
+    assert.equal((searchCommunity.json.communityPosts as unknown[]).length, 1);
+
+    const rep1 = await callWorker(env, '/api/reports', {
+      method: 'POST',
+      token: guestToken,
+      body: { targetType: 'post', targetId: postId, reason: 'Checking duplicate moderation report handling.' },
+    });
+    assert.equal(rep1.status, 201);
+    const rep2 = await callWorker(env, '/api/reports', {
+      method: 'POST',
+      token: guestToken,
+      body: { targetType: 'post', targetId: postId, reason: 'Checking duplicate moderation report handling.' },
+    });
+    assert.equal(rep2.status, 409);
+
+    // Owner cannot be removed
+    const remOwner = await callWorker(env, `/api/projects/${slug}/contributors/${ownerId}`, {
+      method: 'DELETE',
+      token: collabToken,
+    });
+    assert.equal(remOwner.status, 403);
+
+    // Archive hides project from non-owners, search, public profile contributions, and community post link
+    assert.equal((await callWorker(env, `/api/projects/${slug}/archive`, { method: 'POST', token: ownerToken1, body: { archived: true } })).status, 200);
+    assert.equal((await callWorker(env, `/api/projects/${slug}`, { token: guestToken })).status, 404);
+    assert.equal((await callWorker(env, `/api/projects/${slug}`, { token: ownerToken1 })).status, 200);
+    const collabProfile = await callWorker(env, '/api/users/collab-two');
+    assert.equal((collabProfile.json.contributions as Array<{ projectSlug: string }>).some((c) => c.projectSlug === slug), false);
+    const commList = await callWorker(env, '/api/community');
+    const linkedPost = (commList.json.posts as Array<{ id: string; projectSlug: string | null }>).find((p) => p.id === postId)!;
+    assert.equal(linkedPost.projectSlug, null);
+
+    // Delete community post
+    assert.equal((await callWorker(env, `/api/community/${postId}`, { method: 'DELETE', token: ownerToken1 })).status, 200);
+
+    // Remove collaborator cleanly
+    assert.equal((await callWorker(env, `/api/projects/${slug}/contributors/${collabId}`, { method: 'DELETE', token: ownerToken1 })).status, 200);
+
+    // Logout all revokes remaining sessions
+    assert.equal((await callWorker(env, '/api/auth/logout-all', { method: 'POST', token: collabToken })).status, 200);
+    assert.equal((await callWorker(env, '/api/auth/me', { token: collabToken })).json.user, null);
+
+    // Deactivate account blocks login, session, and public profile
+    const deactBad = await callWorker(env, '/api/auth/deactivate', {
+      method: 'POST',
+      token: guestToken,
+      ip: '10.1.0.9',
+      body: { password: 'WrongPassword!', confirmation: 'DEACTIVATE' },
+    });
+    assert.equal(deactBad.status, 401);
+    const deactOk = await callWorker(env, '/api/auth/deactivate', {
+      method: 'POST',
+      token: guestToken,
+      ip: '10.1.0.9',
+      body: { password: 'GuestPassword3!', confirmation: 'DEACTIVATE' },
+    });
+    assert.equal(deactOk.status, 200);
+    assert.equal((await callWorker(env, '/api/auth/me', { token: guestToken })).json.user, null);
+    assert.equal((await callWorker(env, '/api/users/guest-three')).status, 404);
+    assert.equal(
+      (
+        await callWorker(env, '/api/auth/login', {
+          method: 'POST',
+          origin,
+          ip: '10.1.0.10',
+          body: { email: 'guest3@example.org', password: 'GuestPassword3!' },
+        })
+      ).status,
+      401,
+    );
   } finally {
     db.close();
   }

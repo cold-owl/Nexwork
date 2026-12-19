@@ -1,14 +1,17 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { BRAND_CONFIG } from '../config/brand';
 import { useAuth } from '../app/AuthContext';
 import { apiRequest } from '../services/api';
+import { sanitizeRedirectPath } from '../lib/validation';
 import { Button, LinkButton } from '../components/ui/Button';
 
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const nextPath = sanitizeRedirectPath(searchParams.get('next'), '/dashboard');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -21,7 +24,7 @@ export function LoginPage() {
     setLoading(true);
     try {
       await login(email, password);
-      navigate('/dashboard');
+      navigate(nextPath);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
@@ -99,7 +102,10 @@ export function LoginPage() {
 
       <p className="mt-6 text-center text-sm text-ink-secondary">
         New here?{' '}
-        <Link to="/register" className="text-accent font-medium hover:underline">
+        <Link
+          to={nextPath !== '/dashboard' ? `/register?next=${encodeURIComponent(nextPath)}` : '/register'}
+          className="text-accent font-medium hover:underline"
+        >
           Create an account
         </Link>
       </p>
@@ -110,6 +116,8 @@ export function LoginPage() {
 export function RegisterPage() {
   const { register } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const nextPath = sanitizeRedirectPath(searchParams.get('next'), '/dashboard');
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -131,7 +139,7 @@ export function RegisterPage() {
         password,
         skills: skillsInput.split(',').map((s) => s.trim()).filter(Boolean),
       });
-      navigate('/dashboard');
+      navigate(nextPath);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create account.');
     } finally {
@@ -247,7 +255,10 @@ export function RegisterPage() {
 
       <p className="mt-6 text-center text-sm text-ink-secondary">
         Already have an account?{' '}
-        <Link to="/login" className="text-accent font-medium hover:underline">
+        <Link
+          to={nextPath !== '/dashboard' ? `/login?next=${encodeURIComponent(nextPath)}` : '/login'}
+          className="text-accent font-medium hover:underline"
+        >
           Sign in
         </Link>
       </p>

@@ -16,6 +16,49 @@ export function canManageMembers(
   return isProjectMaintainer(member, platformRole);
 }
 
+export function canEditProject(
+  member: Pick<ProjectMember, 'role' | 'membershipStatus'> | null,
+  platformRole: PlatformRole = 'user',
+): boolean {
+  return isProjectMaintainer(member, platformRole);
+}
+
+export function canArchiveProject(
+  ownerId: string,
+  viewerUserId: string,
+  platformRole: PlatformRole = 'user',
+): boolean {
+  if (platformRole === 'admin') return true;
+  return ownerId === viewerUserId;
+}
+
+export function canManageMilestones(
+  member: Pick<ProjectMember, 'role' | 'membershipStatus'> | null,
+  platformRole: PlatformRole = 'user',
+): boolean {
+  return isProjectMaintainer(member, platformRole);
+}
+
+export function canRemoveMember(
+  actorMember: Pick<ProjectMember, 'role' | 'membershipStatus'> | null,
+  targetRole: MemberRole,
+  platformRole: PlatformRole = 'user',
+): boolean {
+  if (targetRole === 'owner') return false;
+  return isProjectMaintainer(actorMember, platformRole);
+}
+
+export function canEditContent(
+  authorId: string,
+  viewerUserId: string,
+  member: Pick<ProjectMember, 'role' | 'membershipStatus'> | null = null,
+  platformRole: PlatformRole = 'user',
+): boolean {
+  if (platformRole === 'admin' || platformRole === 'moderator') return true;
+  if (authorId === viewerUserId) return true;
+  return isProjectMaintainer(member, platformRole);
+}
+
 export function canApproveContribution(
   reviewerMember: Pick<ProjectMember, 'role' | 'membershipStatus'> | null,
   reviewerUserId: string,
@@ -35,6 +78,16 @@ export function canEditTask(
   if (isProjectMaintainer(member, platformRole)) return true;
   if (member?.membershipStatus === 'active' && assignedUserId === viewerUserId) return true;
   return false;
+}
+
+export function canDeleteTask(
+  member: Pick<ProjectMember, 'role' | 'membershipStatus'> | null,
+  viewerUserId: string,
+  creatorId: string,
+  platformRole: PlatformRole = 'user',
+): boolean {
+  if (isProjectMaintainer(member, platformRole)) return true;
+  return member?.membershipStatus === 'active' && creatorId === viewerUserId;
 }
 
 export interface MaturityCriteriaInput {

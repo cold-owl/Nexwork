@@ -1,5 +1,6 @@
 import type {
   CommunityCategory,
+  ContributionReviewStatus,
   ContributionType,
   DifficultyLevel,
   DiscussionKind,
@@ -35,6 +36,7 @@ export interface UserRow {
   skills_json: string;
   interests_json: string;
   is_demo: number;
+  deactivated_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -65,6 +67,7 @@ export interface ProjectRow {
   banner_url: string | null;
   is_draft: number;
   is_demo: number;
+  archived_at: string | null;
   last_activity_at: string;
   created_at: string;
   updated_at: string;
@@ -85,6 +88,8 @@ export interface ProjectMemberRow {
   skills_json: string;
   role: MemberRole;
   membership_status: MembershipStatus;
+  request_message: string;
+  request_skills: string;
   joined_at: string;
 }
 
@@ -95,6 +100,7 @@ export interface ProjectTaskRow {
   assigned_user_id: string | null;
   assigned_user_name: string | null;
   assigned_username: string | null;
+  milestone_id: string | null;
   title: string;
   description: string;
   difficulty: DifficultyLevel;
@@ -103,6 +109,16 @@ export interface ProjectTaskRow {
   labels_json: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface TaskCommentRow {
+  id: string;
+  task_id: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  content: string;
+  created_at: string;
 }
 
 export interface ProjectMilestoneRow {
@@ -149,6 +165,9 @@ export interface ContributionRow {
   description: string;
   evidence_url: string | null;
   verification_status: VerificationStatus;
+  review_status: ContributionReviewStatus;
+  review_note: string;
+  reviewed_at: string | null;
   reviewed_by_user_id: string | null;
   reviewed_by_name: string | null;
   is_demo: number;

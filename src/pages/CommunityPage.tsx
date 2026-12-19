@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { MessageSquare, ThumbsUp } from 'lucide-react';
+import { Flag, MessageSquare, Pencil, Search, ThumbsUp, Trash2 } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import { COMMUNITY_CATEGORIES, type CommunityCategory, type CommunityPost, type ProjectSummary } from '../types/domain';
@@ -27,6 +27,18 @@ export default function CommunityPage() {
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editContent, setEditContent] = useState('');
+  const [editCategory, setEditCategory] = useState<CommunityCategory>('technical');
+  const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
+  const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState<string | null>(null);
+
+  const [reportingPostId, setReportingPostId] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState('');
 
   const loadPosts = useCallback(async () => {
     setLoading(true);
@@ -54,8 +66,17 @@ export default function CommunityPage() {
       });
   }, [composerOpen, projects.length]);
 
-  const visiblePosts =
-    activeCategory === 'all' ? posts : posts.filter((p) => p.category === activeCategory);
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visiblePosts = posts.filter((p) => {
+    if (activeCategory !== 'all' && p.category !== activeCategory) return false;
+    if (!normalizedQuery) return true;
+    return (
+      p.title.toLowerCase().includes(normalizedQuery) ||
+      p.content.toLowerCase().includes(normalizedQuery) ||
+      p.displayName.toLowerCase().includes(normalizedQuery) ||
+      (p.projectName?.toLowerCase().includes(normalizedQuery) ?? false)
+    );
+  });
 
   const handlePublish = async (e: FormEvent) => {
     e.preventDefault();
@@ -127,8 +148,92 @@ export default function CommunityPage() {
   };
 
   const openComposer = () => {
-    if (!user) navigate('/login');
+    if (!user) navigate('/login?next=/community');
     else setComposerOpen((v) => !v);
+  };
+
+  const flashStatus = (msg: string) => {
+    setStatusNotice(msg);
+    window.setTimeout(() => setStatusNotice((cur) => (cur === msg ? null : cur)), 4000);
+  };
+
+  const startEditPost = (post: CommunityPost) => {
+    setEditingPostId(post.id);
+    setEditTitle(post.title);
+    setEditContent(post.content);
+    setEditCategory(post.category);
+    setActionError(null);
+  };
+
+  const handleSavePostEdit = async (e: FormEvent, postId: string) => {
+    e.preventDefault();
+    setActionError(null);
+    try {
+      const res = await apiRequest<{ post: CommunityPost }>(`/api/community/${postId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: editTitle,
+          content: editContent,
+          category: editCategory,
+        }),
+      });
+      setPosts((prev) => prev.map((p) => (p.id === postId ? res.post : p)));
+      setEditingPostId(null);
+      flashStatus('Post updated.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not update post.');
+    }
+  };
+
+  const handleDeletePost = async (postId: string) => {
+    setActionError(null);
+    try {
+      await apiRequest(`/api/community/${postId}`, { method: 'DELETE' });
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+      setConfirmDeletePostId(null);
+      flashStatus('Post deleted.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not delete post.');
+    }
+  };
+
+  const handleDeleteComment = async (postId: string, commentId: string) => {
+    setActionError(null);
+    try {
+      await apiRequest(`/api/community/${postId}/comments/${commentId}`, { method: 'DELETE' });
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === postId ? { ...p, comments: p.comments.filter((c) => c.id !== commentId) } : p,
+        ),
+      );
+      setConfirmDeleteCommentId(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not delete reply.');
+    }
+  };
+
+  const handleSubmitReport = async (e: FormEvent, postId: string) => {
+    e.preventDefault();
+    if (!user) {
+      navigate('/login?next=/community');
+      return;
+    }
+    setActionError(null);
+    try {
+      await apiRequest('/api/reports', {
+        method: 'POST',
+        body: JSON.stringify({
+          targetType: 'post',
+          targetId: postId,
+          reason: reportReason.trim(),
+        }),
+      });
+      setReportingPostId(null);
+      setReportReason('');
+      flashStatus('Report submitted for moderation review.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not submit report.');
+    }
   };
 
   return (
@@ -145,40 +250,62 @@ export default function CommunityPage() {
         </Button>
       </div>
 
-      {/* Category tabs */}
-      <div className="py-4 border-b border-line overflow-x-auto">
-        <div className="flex items-center gap-1 min-w-max">
-          <button
-            type="button"
-            onClick={() => setActiveCategory('all')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer tabular-nums ${
-              activeCategory === 'all'
-                ? 'bg-surface text-ink border border-line'
-                : 'text-ink-secondary hover:text-ink border border-transparent'
-            }`}
-          >
-            All <span className="font-mono text-ink-muted ml-1">{posts.length}</span>
-          </button>
-          {COMMUNITY_CATEGORIES.map((cat) => {
-            const count = posts.filter((p) => p.category === cat.id).length;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setActiveCategory(cat.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer tabular-nums ${
-                  activeCategory === cat.id
-                    ? 'bg-surface text-ink border border-line'
-                    : 'text-ink-secondary hover:text-ink border border-transparent'
-                }`}
-              >
-                {cat.label}
-                {count > 0 ? <span className="font-mono text-ink-muted ml-1">{count}</span> : null}
-              </button>
-            );
-          })}
+      {/* Category tabs + search */}
+      <div className="py-4 border-b border-line flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="overflow-x-auto">
+          <div className="flex items-center gap-1 min-w-max">
+            <button
+              type="button"
+              onClick={() => setActiveCategory('all')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer tabular-nums ${
+                activeCategory === 'all'
+                  ? 'bg-surface text-ink border border-line'
+                  : 'text-ink-secondary hover:text-ink border border-transparent'
+              }`}
+            >
+              All <span className="font-mono text-ink-muted ml-1">{posts.length}</span>
+            </button>
+            {COMMUNITY_CATEGORIES.map((cat) => {
+              const count = posts.filter((p) => p.category === cat.id).length;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer tabular-nums ${
+                    activeCategory === cat.id
+                      ? 'bg-surface text-ink border border-line'
+                      : 'text-ink-secondary hover:text-ink border border-transparent'
+                  }`}
+                >
+                  {cat.label}
+                  {count > 0 ? <span className="font-mono text-ink-muted ml-1">{count}</span> : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="relative w-full sm:w-56 shrink-0">
+          <label htmlFor="community-search" className="sr-only">
+            Search community posts
+          </label>
+          <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+          <input
+            id="community-search"
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter posts..."
+            className="w-full h-9 pl-8 pr-3 text-xs bg-surface border border-line rounded-md text-ink placeholder:text-ink-muted"
+          />
         </div>
       </div>
+
+      {statusNotice ? (
+        <div role="status" className="mt-4 px-4 py-2.5 border border-line-strong bg-surface rounded-md text-xs text-ink">
+          {statusNotice}
+        </div>
+      ) : null}
 
       {actionError ? (
         <div role="alert" className="mt-4 px-4 py-2.5 border border-danger/50 bg-surface rounded-md text-xs text-danger">
@@ -279,28 +406,116 @@ export default function CommunityPage() {
         </div>
       ) : (
         <div className="divide-y divide-line">
-          {visiblePosts.map((post) => (
+          {visiblePosts.map((post) => {
+            const isAuthorOrAdmin = user && (user.id === post.userId || user.platformRole === 'admin');
+            const isEditing = editingPostId === post.id;
+            return (
             <article key={post.id} className="py-7">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted font-mono">
-                <span>{COMMUNITY_CATEGORIES.find((c) => c.id === post.category)?.label ?? post.category}</span>
-                <span>&middot;</span>
-                <Link to={`/u/${post.username}`} className="text-ink-secondary hover:text-ink font-sans font-medium">
-                  {post.displayName}
-                </Link>
-                <span>&middot;</span>
-                <span>{formatRelativeDate(post.createdAt)}</span>
-                {post.isDemo ? (
-                  <>
-                    <span>&middot;</span>
-                    <span>Sample data</span>
-                  </>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted font-mono">
+                  <span>{COMMUNITY_CATEGORIES.find((c) => c.id === post.category)?.label ?? post.category}</span>
+                  <span>&middot;</span>
+                  <Link to={`/u/${post.username}`} className="text-ink-secondary hover:text-ink font-sans font-medium">
+                    {post.displayName}
+                  </Link>
+                  <span>&middot;</span>
+                  <span>{formatRelativeDate(post.createdAt)}</span>
+                  {post.isDemo ? (
+                    <>
+                      <span>&middot;</span>
+                      <span>Sample data</span>
+                    </>
+                  ) : null}
+                </div>
+                {isAuthorOrAdmin && !isEditing ? (
+                  <div className="flex items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => startEditPost(post)}
+                      className="inline-flex items-center gap-1 text-ink-muted hover:text-ink cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" aria-hidden="true" />
+                      Edit
+                    </button>
+                    {confirmDeletePostId === post.id ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePost(post.id)}
+                          className="text-danger font-medium cursor-pointer"
+                        >
+                          Confirm delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePostId(null)}
+                          className="text-ink-muted hover:text-ink cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeletePostId(post.id)}
+                        className="inline-flex items-center gap-1 text-ink-muted hover:text-danger cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" aria-hidden="true" />
+                        Delete
+                      </button>
+                    )}
+                  </div>
                 ) : null}
               </div>
 
-              <h2 className="mt-2 text-lg font-semibold tracking-tight text-ink">{post.title}</h2>
-              <p className="mt-2 text-sm leading-relaxed text-ink-secondary whitespace-pre-line">
-                {post.content}
-              </p>
+              {isEditing ? (
+                <form onSubmit={(e) => handleSavePostEdit(e, post.id)} className="mt-3 space-y-3 border border-line bg-surface rounded-lg p-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <input
+                      required
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      aria-label="Edit post title"
+                      className="sm:col-span-8 h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                    />
+                    <select
+                      value={editCategory}
+                      onChange={(e) => setEditCategory(e.target.value as CommunityCategory)}
+                      aria-label="Edit post category"
+                      className="sm:col-span-4 h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink"
+                    >
+                      {COMMUNITY_CATEGORIES.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <textarea
+                    required
+                    rows={3}
+                    value={editContent}
+                    onChange={(e) => setEditContent(e.target.value)}
+                    aria-label="Edit post content"
+                    className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button variant="secondary" size="sm" onClick={() => setEditingPostId(null)}>
+                      Cancel
+                    </Button>
+                    <Button type="submit" size="sm">
+                      Save changes
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <h2 className="mt-2 text-lg font-semibold tracking-tight text-ink">{post.title}</h2>
+                  <p className="mt-2 text-sm leading-relaxed text-ink-secondary whitespace-pre-line">
+                    {post.content}
+                  </p>
+                </>
+              )}
 
               <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-ink-muted">
                 <button
@@ -325,21 +540,94 @@ export default function CommunityPage() {
                     {post.projectName}
                   </Link>
                 ) : null}
+                {user && user.id !== post.userId ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportingPostId((cur) => (cur === post.id ? null : post.id));
+                      setReportReason('');
+                    }}
+                    className="inline-flex items-center gap-1 text-ink-muted hover:text-ink cursor-pointer"
+                  >
+                    <Flag className="w-3 h-3" aria-hidden="true" />
+                    Report
+                  </button>
+                ) : null}
               </div>
+
+              {reportingPostId === post.id ? (
+                <form
+                  onSubmit={(e) => handleSubmitReport(e, post.id)}
+                  className="mt-3 max-w-xl border border-line bg-surface rounded-md p-3 flex flex-col sm:flex-row gap-2"
+                >
+                  <input
+                    required
+                    minLength={10}
+                    value={reportReason}
+                    onChange={(e) => setReportReason(e.target.value)}
+                    placeholder="Briefly describe the issue (min. 10 characters)..."
+                    aria-label="Report reason"
+                    className="flex-1 h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink"
+                  />
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button type="submit" size="sm">
+                      Submit report
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => setReportingPostId(null)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </form>
+              ) : null}
 
               {(post.comments.length > 0 || user) ? (
                 <div className="mt-5 pl-4 border-l border-line space-y-3">
-                  {post.comments.map((c) => (
+                  {post.comments.map((c) => {
+                    const canDelComment = user && (user.id === c.userId || user.platformRole === 'admin');
+                    return (
                     <div key={c.id} className="text-sm">
-                      <Link to={`/u/${c.username}`} className="font-medium text-ink hover:text-accent">
-                        {c.displayName}
-                      </Link>
-                      <span className="ml-2 font-mono text-xs text-ink-muted">
-                        {formatRelativeDate(c.createdAt)}
-                      </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <Link to={`/u/${c.username}`} className="font-medium text-ink hover:text-accent">
+                            {c.displayName}
+                          </Link>
+                          <span className="ml-2 font-mono text-xs text-ink-muted">
+                            {formatRelativeDate(c.createdAt)}
+                          </span>
+                        </div>
+                        {canDelComment ? (
+                          confirmDeleteCommentId === c.id ? (
+                            <span className="text-xs flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteComment(post.id, c.id)}
+                                className="text-danger cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCommentId(null)}
+                                className="text-ink-muted cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteCommentId(c.id)}
+                              className="text-xs text-ink-muted hover:text-danger cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          )
+                        ) : null}
+                      </div>
                       <p className="mt-0.5 text-ink-secondary">{c.content}</p>
                     </div>
-                  ))}
+                    );
+                  })}
                   {user ? (
                     <form
                       onSubmit={(e) => {
@@ -365,7 +653,8 @@ export default function CommunityPage() {
                 </div>
               ) : null}
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
