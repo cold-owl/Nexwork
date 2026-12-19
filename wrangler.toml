@@ -1,0 +1,44 @@
+name = "draftwork-api"
+main = "workers/src/index.ts"
+compatibility_date = "2026-01-15"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+APP_NAME = "Draftwork"
+ENVIRONMENT = "production"
+
+# Cloudflare D1 primary relational database
+# Run: wrangler d1 create draftwork-db
+[[d1_databases]]
+binding = "DB"
+database_name = "draftwork-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "database/migrations"
+
+# Cloudflare R2 object storage for avatars, banners, and attachments
+# Run: wrangler r2 bucket create draftwork-assets
+[[r2_buckets]]
+binding = "ASSETS"
+bucket_name = "draftwork-assets"
+
+# Cloudflare KV for public project cache, search suggestions, and rate limits
+# Run: wrangler kv namespace create CACHE
+[[kv_namespaces]]
+binding = "CACHE"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+# Cloudflare Durable Objects (Phase 5 real-time collaboration foundation)
+[[durable_objects.bindings]]
+name = "PROJECT_PRESENCE"
+class_name = "ProjectPresenceDO"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["ProjectPresenceDO"]
+
+# Secrets (configure via `wrangler secret put <NAME>`, never commit values):
+# - SESSION_SECRET
+# - TURNSTILE_SECRET_KEY
+# - GITHUB_CLIENT_ID
+# - GITHUB_CLIENT_SECRET
+# - RESEND_API_KEY (or transactional email provider for verification/recovery)

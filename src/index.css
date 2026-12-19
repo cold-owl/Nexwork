@@ -1,0 +1,105 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--bg);
+  --color-canvas-subtle: var(--bg-secondary);
+  --color-surface: var(--surface);
+  --color-surface-hover: var(--surface-hover);
+  --color-ink: var(--text);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--success);
+  --color-warn: var(--warning);
+  --color-danger: var(--error);
+}
+
+:root {
+  color-scheme: light;
+  --bg: #f6f5f2;
+  --bg-secondary: #eeede9;
+  --surface: #ffffff;
+  --surface-hover: #f9f8f5;
+  --text: #16181d;
+  --text-secondary: #4a5260;
+  --text-muted: #687180;
+  --border: rgba(22, 24, 29, 0.1);
+  --border-strong: rgba(22, 24, 29, 0.18);
+  --accent: #2f5eba;
+  --accent-hover: #244c9a;
+  --accent-soft: rgba(47, 94, 186, 0.09);
+  --success: #2b7555;
+  --warning: #926318;
+  --error: #a83a3a;
+  --grid-dot: rgba(22, 24, 29, 0.08);
+}
+
+.dark {
+  color-scheme: dark;
+  --bg: #101216;
+  --bg-secondary: #171a20;
+  --surface: #1d222a;
+  --surface-hover: #232933;
+  --text: #f1f3f5;
+  --text-secondary: #a1a8b3;
+  --text-muted: #7c8594;
+  --border: rgba(241, 243, 245, 0.09);
+  --border-strong: rgba(241, 243, 245, 0.16);
+  --accent: #5b8def;
+  --accent-hover: #709cf2;
+  --accent-soft: rgba(91, 141, 239, 0.12);
+  --success: #64b58e;
+  --warning: #d4a657;
+  --error: #d47272;
+  --grid-dot: rgba(241, 243, 245, 0.06);
+}
+
+html {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  overflow-x: hidden;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+/* Subtle architectural drafting grid backdrop */
+.draft-grid {
+  background-image: radial-gradient(circle, var(--grid-dot) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

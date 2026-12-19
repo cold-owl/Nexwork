@@ -1,0 +1,78 @@
+import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { apiRequest, setAuthToken } from '../services/api';
+import type { PublicUser } from '../types/domain';
+
+interface AuthContextValue {
+  user: PublicUser | null;
+  login: (email: string, password: string) => Promise<PublicUser>;
+  register: (payload: {
+    displayName: string;
+    username: string;
+    email: string;
+    password: string;
+    skills: string[];
+  }) => Promise<PublicUser>;
+  logout: () => Promise<void>;
+  refreshUser: (nextUser: PublicUser) => void;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<PublicUser | null>(null);
+
+  const login = useCallback(async (email: string, password: string) => {
+    const res = await apiRequest<{ user: PublicUser; token: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    setAuthToken(res.token);
+    setUser(res.user);
+    return res.user;
+  }, []);
+
+  const register = useCallback(
+    async (payload: {
+      displayName: string;
+      username: string;
+      email: string;
+      password: string;
+      skills: string[];
+    }) => {
+      const res = await apiRequest<{ user: PublicUser; token: string }>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setAuthToken(res.token);
+      setUser(res.user);
+      return res.user;
+    },
+    [],
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Clear local session regardless of network error
+    }
+    setAuthToken(null);
+    setUser(null);
+  }, []);
+
+  const refreshUser = useCallback((nextUser: PublicUser) => {
+    setUser(nextUser);
+  }, []);
+
+  return (
+    <AuthContext.Provider value={{ user, login, register, logout, refreshUser }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within AuthProvider');
+  return ctx;
+}

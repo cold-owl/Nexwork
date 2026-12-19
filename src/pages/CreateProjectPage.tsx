@@ -1,0 +1,514 @@
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
+import { apiRequest } from '../services/api';
+import { useAuth } from '../app/AuthContext';
+import {
+  PROJECT_CATEGORIES,
+  type DifficultyLevel,
+  type ProjectCategory,
+  type ProjectDetail,
+  type ProjectType,
+} from '../types/domain';
+import { createProjectSchema } from '../lib/validation';
+import { Button, LinkButton } from '../components/ui/Button';
+
+const STEPS = [
+  { id: 1, label: 'Basics' },
+  { id: 2, label: 'Type' },
+  { id: 3, label: 'Stack' },
+  { id: 4, label: 'Team' },
+  { id: 5, label: 'Plan' },
+  { id: 6, label: 'Settings' },
+];
+
+export default function CreateProjectPage() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  const [step, setStep] = useState(1);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Form state
+  const [name, setName] = useState('');
+  const [shortDescription, setShortDescription] = useState('');
+  const [fullDescription, setFullDescription] = useState('');
+  const [category, setCategory] = useState<ProjectCategory>('Developer tools');
+  const [projectType, setProjectType] = useState<ProjectType>('new_idea');
+  const [repositoryUrl, setRepositoryUrl] = useState('');
+  const [techInput, setTechInput] = useState('TypeScript, SQLite');
+  const [rolesInput, setRolesInput] = useState('Backend Engineer, Designer');
+  const [collaboratorsSought, setCollaboratorsSought] = useState(3);
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>('intermediate');
+  const [beginnersWelcome, setBeginnersWelcome] = useState(true);
+  const [acceptingContributors, setAcceptingContributors] = useState(true);
+  const [goalsInput, setGoalsInput] = useState('');
+  const [initialMilestoneTitle, setInitialMilestoneTitle] = useState('');
+  const [initialTaskTitle, setInitialTaskTitle] = useState('');
+  const [gettingStarted, setGettingStarted] = useState('');
+  const [visibility, setVisibility] = useState<'public' | 'unlisted'>('public');
+  const [license, setLicense] = useState('MIT');
+  const [contributionGuidelines, setContributionGuidelines] = useState('');
+  const [codeOfConduct, setCodeOfConduct] = useState('');
+
+  const splitList = (value: string) =>
+    value
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const handlePublish = async (isDraft: boolean) => {
+    setError(null);
+    const payload = {
+      name,
+      shortDescription,
+      fullDescription,
+      category,
+      projectType,
+      difficulty,
+      technologies: splitList(techInput),
+      requiredRoles: splitList(rolesInput),
+      collaboratorsSought: Number(collaboratorsSought) || 3,
+      beginnersWelcome,
+      acceptingContributors,
+      repositoryUrl: repositoryUrl.trim() || undefined,
+      goals: goalsInput
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      initialMilestoneTitle: initialMilestoneTitle.trim() || undefined,
+      initialTaskTitle: initialTaskTitle.trim() || undefined,
+      gettingStarted,
+      visibility,
+      license,
+      contributionGuidelines,
+      codeOfConduct,
+      isDraft,
+    };
+
+    const parsed = createProjectSchema.safeParse(payload);
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Please review required project fields.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await apiRequest<{ project: ProjectDetail }>('/api/projects', {
+        method: 'POST',
+        body: JSON.stringify(parsed.data),
+      });
+      navigate(isDraft ? '/dashboard' : `/projects/${res.project.slug}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not publish project.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!user) {
+    return (
+      <div className="max-w-[720px] mx-auto px-5 md:px-8 py-20 text-center">
+        <h1 className="text-3xl font-semibold tracking-tight text-ink">Start a new project</h1>
+        <p className="mt-3 text-sm md:text-base text-ink-secondary">
+          Sign in or create an account to publish an idea, save drafts, and recruit collaborators. No existing GitHub repository is required.
+        </p>
+        <div className="mt-8 flex items-center justify-center gap-3">
+          <LinkButton to="/register" variant="primary" size="lg">
+            Create account
+          </LinkButton>
+          <LinkButton to="/login" variant="secondary" size="lg">
+            Sign in
+          </LinkButton>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-[820px] mx-auto px-5 md:px-8 py-12 lg:py-16">
+      <div className="mb-8">
+        <Link to="/discover" className="text-xs text-ink-muted hover:text-ink inline-flex items-center gap-1">
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back to discover
+        </Link>
+        <h1 className="mt-3 text-3xl font-semibold tracking-tight text-ink">Create a project</h1>
+        <p className="mt-2 text-sm text-ink-secondary">
+          Start with nothing but an idea or connect an existing repository later.
+        </p>
+      </div>
+
+      {/* Stepper */}
+      <nav aria-label="Creation steps" className="mb-8 border-b border-line overflow-x-auto">
+        <ol className="flex items-center gap-6 min-w-max">
+          {STEPS.map((s) => {
+            const active = s.id === step;
+            const done = s.id < step;
+            return (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  onClick={() => setStep(s.id)}
+                  className={`relative py-3 text-xs font-medium inline-flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+                    active ? 'text-ink' : done ? 'text-ink-secondary' : 'text-ink-muted'
+                  }`}
+                >
+                  <span className="font-mono tabular-nums">
+                    {done ? <Check className="w-3.5 h-3.5 text-ok" /> : `0${s.id}`}
+                  </span>
+                  {s.label}
+                  {active ? <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-accent" /> : null}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      </nav>
+
+      <div className="border border-line bg-surface rounded-lg p-6 md:p-8 space-y-6">
+        {step === 1 ? (
+          <div className="space-y-5">
+            <div>
+              <label htmlFor="proj-name" className="block text-sm font-medium text-ink mb-1.5">
+                Project name
+              </label>
+              <input
+                id="proj-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Open Wind Tunnel"
+                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              />
+            </div>
+            <div>
+              <label htmlFor="proj-short" className="block text-sm font-medium text-ink mb-1.5">
+                Short description
+              </label>
+              <input
+                id="proj-short"
+                value={shortDescription}
+                onChange={(e) => setShortDescription(e.target.value)}
+                placeholder="One concise sentence explaining what the project builds."
+                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              />
+            </div>
+            <div>
+              <label htmlFor="proj-full" className="block text-sm font-medium text-ink mb-1.5">
+                Full description
+              </label>
+              <textarea
+                id="proj-full"
+                rows={5}
+                value={fullDescription}
+                onChange={(e) => setFullDescription(e.target.value)}
+                placeholder="Describe the problem, proposed approach, and what kind of collaboration you are looking for."
+                className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {step === 2 ? (
+          <div className="space-y-5">
+            <fieldset>
+              <legend className="text-sm font-medium text-ink mb-3">Project type</legend>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {[
+                  { id: 'new_idea', title: 'New idea', desc: 'Forming a founding team before creating a repo.' },
+                  { id: 'existing_repo', title: 'Existing repository', desc: 'Active codebase looking for contributors.' },
+                  { id: 'research', title: 'Research project', desc: 'Open inquiry, benchmarks, or scientific tools.' },
+                  { id: 'experimental', title: 'Experimental', desc: 'Prototype exploring a new technical direction.' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setProjectType(opt.id as ProjectType)}
+                    className={`p-4 text-left border rounded-md transition-colors cursor-pointer ${
+                      projectType === opt.id
+                        ? 'border-accent bg-accent-soft'
+                        : 'border-line bg-canvas hover:border-line-strong'
+                    }`}
+                  >
+                    <div className="text-sm font-semibold text-ink">{opt.title}</div>
+                    <div className="mt-1 text-xs text-ink-secondary">{opt.desc}</div>
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+
+            <div>
+              <label htmlFor="proj-repo" className="block text-sm font-medium text-ink mb-1.5">
+                Repository URL (optional)
+              </label>
+              <input
+                id="proj-repo"
+                value={repositoryUrl}
+                onChange={(e) => setRepositoryUrl(e.target.value)}
+                placeholder="https://github.com/org/repo"
+                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              />
+              <p className="mt-1.5 text-xs text-ink-muted">
+                Leave blank if you have not created a repository yet.
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        {step === 3 ? (
+          <div className="space-y-5">
+            <div>
+              <label htmlFor="proj-category" className="block text-sm font-medium text-ink mb-1.5">
+                Primary category
+              </label>
+              <select
+                id="proj-category"
+                value={category}
+                onChange={(e) => setCategory(e.target.value as ProjectCategory)}
+                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              >
+                {PROJECT_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="proj-tech" className="block text-sm font-medium text-ink mb-1.5">
+                Languages, frameworks, and tools
+              </label>
+              <input
+                id="proj-tech"
+                value={techInput}
+                onChange={(e) => setTechInput(e.target.value)}
+                placeholder="Rust, TypeScript, SQLite, KiCad"
+                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              />
+              <p className="mt-1.5 text-xs text-ink-muted">Separate multiple technologies with commas.</p>
+            </div>
+          </div>
+        ) : null}
+
+        {step === 4 ? (
+          <div className="space-y-5">
+            <div>
+              <label htmlFor="proj-roles" className="block text-sm font-medium text-ink mb-1.5">
+                Required roles
+              </label>
+              <input
+                id="proj-roles"
+                value={rolesInput}
+                onChange={(e) => setRolesInput(e.target.value)}
+                placeholder="Frontend Engineer, Firmware Developer, Technical Writer"
+                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="proj-count" className="block text-sm font-medium text-ink mb-1.5">
+                  Collaborators sought
+                </label>
+                <input
+                  id="proj-count"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={collaboratorsSought}
+                  onChange={(e) => setCollaboratorsSought(Number(e.target.value))}
+                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink tabular-nums"
+                />
+              </div>
+              <div>
+                <label htmlFor="proj-diff" className="block text-sm font-medium text-ink mb-1.5">
+                  Difficulty level
+                </label>
+                <select
+                  id="proj-diff"
+                  value={difficulty}
+                  onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
+                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                >
+                  <option value="beginner">Beginner</option>
+                  <option value="intermediate">Intermediate</option>
+                  <option value="advanced">Advanced</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-1">
+              <label className="flex items-center gap-2.5 text-sm text-ink-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={beginnersWelcome}
+                  onChange={(e) => setBeginnersWelcome(e.target.checked)}
+                  className="accent-accent"
+                />
+                Beginners welcome
+              </label>
+              <label className="flex items-center gap-2.5 text-sm text-ink-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={acceptingContributors}
+                  onChange={(e) => setAcceptingContributors(e.target.checked)}
+                  className="accent-accent"
+                />
+                Currently accepting contributors
+              </label>
+            </div>
+          </div>
+        ) : null}
+
+        {step === 5 ? (
+          <div className="space-y-5">
+            <div>
+              <label htmlFor="proj-goals" className="block text-sm font-medium text-ink mb-1.5">
+                Initial goals (one per line)
+              </label>
+              <textarea
+                id="proj-goals"
+                rows={4}
+                value={goalsInput}
+                onChange={(e) => setGoalsInput(e.target.value)}
+                placeholder={'Finalize technical RFC\nBuild first working prototype\nWrite contributor onboarding guide'}
+                className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="proj-ms" className="block text-sm font-medium text-ink mb-1.5">
+                  First milestone (optional)
+                </label>
+                <input
+                  id="proj-ms"
+                  value={initialMilestoneTitle}
+                  onChange={(e) => setInitialMilestoneTitle(e.target.value)}
+                  placeholder="Architecture RFC & founding team"
+                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                />
+              </div>
+              <div>
+                <label htmlFor="proj-task" className="block text-sm font-medium text-ink mb-1.5">
+                  Starter task (optional)
+                </label>
+                <input
+                  id="proj-task"
+                  value={initialTaskTitle}
+                  onChange={(e) => setInitialTaskTitle(e.target.value)}
+                  placeholder="Draft initial scope document"
+                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="proj-start" className="block text-sm font-medium text-ink mb-1.5">
+                Getting started note
+              </label>
+              <textarea
+                id="proj-start"
+                rows={2}
+                value={gettingStarted}
+                onChange={(e) => setGettingStarted(e.target.value)}
+                placeholder="How should a new collaborator jump in?"
+                className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {step === 6 ? (
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="proj-vis" className="block text-sm font-medium text-ink mb-1.5">
+                  Visibility
+                </label>
+                <select
+                  id="proj-vis"
+                  value={visibility}
+                  onChange={(e) => setVisibility(e.target.value as 'public' | 'unlisted')}
+                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                >
+                  <option value="public">Public (listed in Discover)</option>
+                  <option value="unlisted">Unlisted (direct link only)</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="proj-lic" className="block text-sm font-medium text-ink mb-1.5">
+                  License
+                </label>
+                <input
+                  id="proj-lic"
+                  value={license}
+                  onChange={(e) => setLicense(e.target.value)}
+                  placeholder="MIT, Apache-2.0, GPL-3.0"
+                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="proj-guide" className="block text-sm font-medium text-ink mb-1.5">
+                Contribution guidelines (optional)
+              </label>
+              <textarea
+                id="proj-guide"
+                rows={2}
+                value={contributionGuidelines}
+                onChange={(e) => setContributionGuidelines(e.target.value)}
+                placeholder="Review expectations, testing criteria, and commit style."
+                className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+              />
+            </div>
+            <div>
+              <label htmlFor="proj-coc" className="block text-sm font-medium text-ink mb-1.5">
+                Code of conduct (optional)
+              </label>
+              <textarea
+                id="proj-coc"
+                rows={2}
+                value={codeOfConduct}
+                onChange={(e) => setCodeOfConduct(e.target.value)}
+                placeholder="Expectations for constructive and respectful collaboration."
+                className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {error ? (
+          <p role="alert" className="text-sm text-danger">
+            {error}
+          </p>
+        ) : null}
+
+        <div className="pt-4 border-t border-line flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            {step > 1 ? (
+              <Button variant="secondary" onClick={() => setStep((s) => s - 1)}>
+                <ArrowLeft className="w-4 h-4" />
+                Back
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" disabled={submitting} onClick={() => handlePublish(true)}>
+              Save draft
+            </Button>
+            {step < 6 ? (
+              <Button onClick={() => setStep((s) => s + 1)}>
+                Continue
+                <ArrowRight className="w-4 h-4" />
+              </Button>
+            ) : (
+              <Button disabled={submitting} onClick={() => handlePublish(false)}>
+                {submitting ? 'Publishing...' : 'Publish project'}
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

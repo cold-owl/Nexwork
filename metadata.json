@@ -1,0 +1,6 @@
+{
+  "name": "Draftwork — Collaborative Developer Ecosystem",
+  "description": "Discover engineering projects, form teams around new ideas, organize tasks and discussions, and build a verifiable record of technical contributions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
