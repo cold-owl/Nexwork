@@ -241,7 +241,7 @@ export function RegisterPage() {
         </Button>
 
         <p className="text-xs text-ink-muted leading-relaxed">
-          Passwords are hashed on the server using scrypt. Cloudflare Turnstile protection activates automatically when keys are configured.
+          Passwords are salted and hashed server-side before storage. Cloudflare Turnstile protection activates automatically when keys are configured.
         </p>
       </form>
 

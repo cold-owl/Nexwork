@@ -8,7 +8,7 @@ import { LinkButton } from '../ui/Button';
 
 const NAV_ITEMS = [
   { to: '/discover', label: 'Discover' },
-  { to: '/projects/create', label: 'Projects' },
+  { to: '/projects/create', label: 'Start a project' },
   { to: '/community', label: 'Community' },
   { to: '/about', label: 'About' },
 ];

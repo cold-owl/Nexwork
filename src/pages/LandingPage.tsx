@@ -1,14 +1,14 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, FileCheck2, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, FileCheck2, GitBranch, ShieldCheck } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTheme } from '../app/ThemeContext';
 import { apiRequest } from '../services/api';
 import type { CommunityPost, ProjectSummary } from '../types/domain';
-import { LinkButton } from '../components/ui/Button';
+import { Button, LinkButton } from '../components/ui/Button';
 import { ProjectCard } from '../components/projects/ProjectCard';
 import { formatRelativeDate } from '../lib/format';
-import { SkeletonRow } from '../components/ui/StateViews';
+import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
 
 const HeroNetworkScene = lazy(() => import('../components/three/HeroNetworkScene'));
 
@@ -63,39 +63,57 @@ const DISCIPLINE_ROWS = [
   },
 ];
 
+const MATURITY_PREVIEW = [
+  {
+    level: 'Level 1',
+    stage: 'Idea',
+    note: 'No repository required. Problem scope, starter roles, and initial questions are enough to open a project.',
+  },
+  {
+    level: 'Level 2',
+    stage: 'Active',
+    note: 'Two or more contributors collaborating around assigned tasks, milestones, and active technical discussions.',
+  },
+  {
+    level: 'Level 3',
+    stage: 'Established',
+    note: 'Structured governance, clear license, contribution guidelines, code of conduct, and reviewed history.',
+  },
+];
+
 export default function LandingPage() {
   const { theme } = useTheme();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const loadPreviewData = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [projRes, postRes] = await Promise.all([
+        apiRequest<{ projects: ProjectSummary[] }>('/api/projects'),
+        apiRequest<{ posts: CommunityPost[] }>('/api/community'),
+      ]);
+      setProjects(projRes.projects.slice(0, 4));
+      setPosts(postRes.posts.slice(0, 3));
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to reach the project feed right now.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([
-      apiRequest<{ projects: ProjectSummary[] }>('/api/projects'),
-      apiRequest<{ posts: CommunityPost[] }>('/api/community'),
-    ])
-      .then(([projRes, postRes]) => {
-        if (!active) return;
-        setProjects(projRes.projects.slice(0, 4));
-        setPosts(postRes.posts.slice(0, 3));
-      })
-      .catch(() => {
-        // Keep page usable if preview API briefly unavailable
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    loadPreviewData();
+  }, [loadPreviewData]);
 
   return (
     <div>
       {/* Hero Section with lazy-loaded Three.js engineering structure */}
       <section className="relative overflow-hidden border-b border-line draft-grid">
-        <div className="max-w-[1240px] mx-auto px-5 md:px-8 grid grid-cols-1 lg:grid-cols-12 items-center min-h-[580px] lg:min-h-[640px] gap-8 py-14 lg:py-0">
+        <div className="max-w-[1240px] mx-auto px-5 md:px-8 grid grid-cols-1 lg:grid-cols-12 items-center min-h-[560px] lg:min-h-[620px] gap-8 py-14 lg:py-0">
           <div className="lg:col-span-6 relative z-10 max-w-xl">
             <p className="text-xs font-mono text-ink-muted mb-5">
               Open engineering collaboration platform
@@ -115,12 +133,13 @@ export default function LandingPage() {
                 Start a project
               </LinkButton>
             </div>
-            <p className="mt-7 text-xs text-ink-muted">
-              No existing GitHub repository required to publish an idea or recruit a founding team.
+            <p className="mt-7 flex items-center gap-2 text-xs text-ink-muted">
+              <GitBranch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>No existing GitHub repository required to publish an idea or recruit a founding team.</span>
             </p>
           </div>
 
-          <div className="lg:col-span-6 relative h-[320px] sm:h-[400px] lg:h-[580px] w-full">
+          <div className="lg:col-span-6 relative h-[300px] sm:h-[380px] lg:h-[560px] w-full">
             <Suspense
               fallback={
                 <div className="w-full h-full flex items-center justify-center">
@@ -162,6 +181,22 @@ export default function LandingPage() {
               </div>
             ))}
           </div>
+        ) : loadError ? (
+          <EmptyState
+            title="Could not load featured projects"
+            description={loadError}
+            action={
+              <Button variant="secondary" onClick={loadPreviewData}>
+                Retry
+              </Button>
+            }
+          />
+        ) : projects.length === 0 ? (
+          <EmptyState
+            title="No published projects yet"
+            description="Be the first to publish an early idea or bring an existing repository looking for contributors."
+            action={<LinkButton to="/projects/create">Start a project</LinkButton>}
+          />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {projects.map((project, idx) => (
@@ -177,20 +212,86 @@ export default function LandingPage() {
             ))}
           </div>
         )}
-        <p className="mt-4 text-xs text-ink-muted">
-          Featured entries above are labeled sample data illustrating active, established, and idea-stage projects.
-        </p>
+        {projects.some((p) => p.isDemo) ? (
+          <p className="mt-4 text-xs text-ink-muted">
+            Sample entries are clearly labeled to illustrate idea-stage, active, and established workspaces.
+          </p>
+        ) : null}
       </section>
 
-      {/* Section 2 — From idea to reality */}
+      {/* Section 2 — From idea to reality + Workspace preview */}
       <section className="border-y border-line bg-canvas-subtle">
         <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-20 lg:py-24">
-          <p className="text-xs font-mono text-ink-muted mb-2">02. From idea to reality</p>
-          <h2 className="text-2xl md:text-3xl font-semibold tracking-tight text-ink max-w-2xl">
-            One workspace from first concept through maintained release
-          </h2>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+            <div className="lg:col-span-7">
+              <p className="text-xs font-mono text-ink-muted mb-2">02. From idea to reality</p>
+              <h2 className="text-2xl md:text-3xl font-semibold tracking-tight text-ink max-w-2xl">
+                One workspace from first concept through maintained release
+              </h2>
+              <p className="mt-4 text-sm md:text-[15px] leading-relaxed text-ink-secondary max-w-xl">
+                Maturity levels reflect real engineering readiness — clear scope, active collaboration, and governance — never popularity or follower counts.
+              </p>
 
-          <div className="mt-12 grid grid-cols-1 md:grid-cols-5 border-t border-line">
+              <div className="mt-8 border-t border-line divide-y divide-line">
+                {MATURITY_PREVIEW.map((item) => (
+                  <div key={item.level} className="py-4 grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4">
+                    <div className="sm:col-span-3 font-mono text-xs text-ink-muted tabular-nums">
+                      <span className="text-accent font-medium">{item.level}</span>
+                      <span className="mx-1.5">&middot;</span>
+                      <span>{item.stage}</span>
+                    </div>
+                    <p className="sm:col-span-9 text-sm text-ink-secondary leading-relaxed">
+                      {item.note}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Illustrative Workspace Preview Panel */}
+            <div className="lg:col-span-5 border border-line bg-surface rounded-lg overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-line flex items-center justify-between gap-2 bg-canvas/60">
+                <span className="font-mono text-xs text-ink-secondary">Workspace preview</span>
+                <span className="font-mono text-[11px] text-ink-muted">Illustrative layout</span>
+              </div>
+              <div className="p-5 space-y-5">
+                <div>
+                  <p className="font-mono text-[11px] text-ink-muted">Level 1 · Idea · No repo yet</p>
+                  <p className="mt-1 text-base font-semibold text-ink">Local-first Field Sensor Logger</p>
+                  <p className="mt-1 text-xs text-ink-secondary leading-relaxed">
+                    Open specification seeking firmware and web visualization contributors before initializing the repository.
+                  </p>
+                </div>
+
+                <div className="border-t border-line pt-4 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ink font-medium">Draft binary packet specification</span>
+                    <span className="font-mono text-accent shrink-0">in review</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ink-secondary">Define beginner CSV export task</span>
+                    <span className="font-mono text-ink-muted shrink-0">open</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ink-secondary">Publish contribution guidelines</span>
+                    <span className="font-mono text-ok shrink-0">completed</span>
+                  </div>
+                </div>
+
+                <div className="border-t border-line pt-4 flex items-start gap-2.5 text-xs">
+                  <CheckCircle2 className="w-4 h-4 text-accent shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <p className="text-ink font-medium">Maintainer-approved record</p>
+                    <p className="text-ink-muted mt-0.5">
+                      Reviewed work stays distinct from self-reported entries and future GitHub-verified commits.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-14 grid grid-cols-1 md:grid-cols-5 border-t border-line">
             {PROGRESSION_STAGES.map((stage) => (
               <div
                 key={stage.index}
@@ -255,7 +356,7 @@ export default function LandingPage() {
 
           <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="border border-line bg-surface rounded-lg p-6">
-              <FileCheck2 className="w-5 h-5 text-ink-muted" />
+              <FileCheck2 className="w-5 h-5 text-ink-muted" aria-hidden="true" />
               <h3 className="mt-4 text-base font-semibold text-ink">Self-reported</h3>
               <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
                 Logged directly by a contributor with a description and optional link to design notes, research, or documentation.
@@ -264,7 +365,7 @@ export default function LandingPage() {
             </div>
 
             <div className="border border-line bg-surface rounded-lg p-6">
-              <CheckCircle2 className="w-5 h-5 text-accent" />
+              <CheckCircle2 className="w-5 h-5 text-accent" aria-hidden="true" />
               <h3 className="mt-4 text-base font-semibold text-ink">Maintainer-approved</h3>
               <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
                 Confirmed by a different active project owner or maintainer after reviewing the work. Self-approval is blocked by the server.
@@ -273,7 +374,7 @@ export default function LandingPage() {
             </div>
 
             <div className="border border-line bg-surface rounded-lg p-6">
-              <ShieldCheck className="w-5 h-5 text-ok" />
+              <ShieldCheck className="w-5 h-5 text-ok" aria-hidden="true" />
               <h3 className="mt-4 text-base font-semibold text-ink">Automatically verified</h3>
               <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
                 Reserved for merged pull requests and commits fetched directly from connected GitHub repositories once OAuth is configured.
@@ -302,45 +403,59 @@ export default function LandingPage() {
           </Link>
         </div>
 
-        <div className="border-t border-line">
-          {posts.map((post) => (
-            <article
-              key={post.id}
-              className="py-6 border-b border-line grid grid-cols-1 md:grid-cols-12 gap-4 items-start"
-            >
-              <div className="md:col-span-3 text-xs text-ink-muted font-mono">
-                <span>{post.category.replaceAll('_', ' ')}</span>
-                <span className="mx-2">&middot;</span>
-                <span>{formatRelativeDate(post.createdAt)}</span>
-                {post.isDemo ? <div className="mt-1">Sample data</div> : null}
-              </div>
-              <div className="md:col-span-9">
-                <Link
-                  to="/community"
-                  className="text-base font-semibold text-ink hover:text-accent transition-colors"
-                >
-                  {post.title}
-                </Link>
-                <p className="mt-1.5 text-sm text-ink-secondary line-clamp-2 max-w-3xl">
-                  {post.content}
-                </p>
-                <div className="mt-3 text-xs text-ink-muted">
-                  <Link to={`/u/${post.username}`} className="text-ink-secondary hover:text-ink">
-                    {post.displayName}
-                  </Link>
-                  {post.projectName && post.projectSlug ? (
-                    <>
-                      <span className="mx-2">&middot;</span>
-                      <Link to={`/projects/${post.projectSlug}`} className="hover:text-ink">
-                        {post.projectName}
-                      </Link>
-                    </>
-                  ) : null}
+        {loading ? (
+          <div className="border-t border-line py-6 space-y-4">
+            {[1, 2, 3].map((i) => (
+              <SkeletonRow key={i} className="h-16 w-full" />
+            ))}
+          </div>
+        ) : posts.length === 0 ? (
+          <EmptyState
+            title="No community posts yet"
+            description="Share an engineering question, research note, or early project proposal to start the conversation."
+            action={<LinkButton to="/community" variant="secondary">Open community</LinkButton>}
+          />
+        ) : (
+          <div className="border-t border-line">
+            {posts.map((post) => (
+              <article
+                key={post.id}
+                className="py-6 border-b border-line grid grid-cols-1 md:grid-cols-12 gap-4 items-start"
+              >
+                <div className="md:col-span-3 text-xs text-ink-muted font-mono">
+                  <span>{post.category.replaceAll('_', ' ')}</span>
+                  <span className="mx-2">&middot;</span>
+                  <span>{formatRelativeDate(post.createdAt)}</span>
+                  {post.isDemo ? <div className="mt-1">Sample data</div> : null}
                 </div>
-              </div>
-            </article>
-          ))}
-        </div>
+                <div className="md:col-span-9">
+                  <Link
+                    to="/community"
+                    className="text-base font-semibold text-ink hover:text-accent transition-colors"
+                  >
+                    {post.title}
+                  </Link>
+                  <p className="mt-1.5 text-sm text-ink-secondary line-clamp-2 max-w-3xl">
+                    {post.content}
+                  </p>
+                  <div className="mt-3 text-xs text-ink-muted">
+                    <Link to={`/u/${post.username}`} className="text-ink-secondary hover:text-ink">
+                      {post.displayName}
+                    </Link>
+                    {post.projectName && post.projectSlug ? (
+                      <>
+                        <span className="mx-2">&middot;</span>
+                        <Link to={`/projects/${post.projectSlug}`} className="hover:text-ink">
+                          {post.projectName}
+                        </Link>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Section 6 — Final CTA */}

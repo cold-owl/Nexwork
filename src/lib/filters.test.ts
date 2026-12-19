@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractAvailableTechnologies, filterAndSortProjects, DEFAULT_PROJECT_FILTERS } from './filters';
+import {
+  countActiveProjectFilters,
+  extractAvailableRoles,
+  extractAvailableTechnologies,
+  filterAndSortProjects,
+  DEFAULT_PROJECT_FILTERS,
+} from './filters';
 import type { ProjectSummary } from '../types/domain';
 
 const sampleProjects: ProjectSummary[] = [
@@ -18,9 +24,9 @@ const sampleProjects: ProjectSummary[] = [
     difficulty: 'intermediate',
     license: 'MIT',
     acceptingContributors: true,
-    beginnersWelcome: true,
+    beginnersWelcome: false,
     collaboratorsSought: 3,
-    repositoryUrl: null,
+    repositoryUrl: 'https://github.com/example/kestrel',
     technologies: ['Rust', 'WebGPU'],
     requiredRoles: ['Graphics Engineer'],
     contributorCount: 4,
@@ -51,7 +57,7 @@ const sampleProjects: ProjectSummary[] = [
     technologies: ['Three.js', 'Rust'],
     requiredRoles: ['Designer'],
     contributorCount: 1,
-    openTaskCount: 1,
+    openTaskCount: 5,
     bannerUrl: null,
     isDraft: false,
     isDemo: true,
@@ -76,7 +82,7 @@ const sampleProjects: ProjectSummary[] = [
     collaboratorsSought: 1,
     repositoryUrl: null,
     technologies: ['Python'],
-    requiredRoles: [],
+    requiredRoles: ['Secret Role'],
     contributorCount: 1,
     openTaskCount: 0,
     bannerUrl: null,
@@ -102,16 +108,57 @@ test('filters by category, technology, and search query', () => {
   assert.deepEqual(result.map((p) => p.slug), ['beta']);
 });
 
-test('sorts by newest and most contributors accurately', () => {
+test('filters by role, beginnersWelcomeOnly, and noRepoOnly', () => {
+  const byRole = filterAndSortProjects(sampleProjects, {
+    ...DEFAULT_PROJECT_FILTERS,
+    role: 'designer',
+  });
+  assert.deepEqual(byRole.map((p) => p.slug), ['beta']);
+
+  const beginners = filterAndSortProjects(sampleProjects, {
+    ...DEFAULT_PROJECT_FILTERS,
+    beginnersWelcomeOnly: true,
+  });
+  assert.deepEqual(beginners.map((p) => p.slug), ['beta']);
+
+  const ideasNoRepo = filterAndSortProjects(sampleProjects, {
+    ...DEFAULT_PROJECT_FILTERS,
+    noRepoOnly: true,
+  });
+  assert.deepEqual(ideasNoRepo.map((p) => p.slug), ['beta']);
+});
+
+test('sorts by newest, most contributors, and open tasks accurately', () => {
   const byNewest = filterAndSortProjects(sampleProjects, { ...DEFAULT_PROJECT_FILTERS, sortBy: 'newest' });
   assert.deepEqual(byNewest.map((p) => p.slug), ['beta', 'alpha']);
 
   const byContrib = filterAndSortProjects(sampleProjects, { ...DEFAULT_PROJECT_FILTERS, sortBy: 'contributors' });
   assert.deepEqual(byContrib.map((p) => p.slug), ['alpha', 'beta']);
+
+  const byOpenTasks = filterAndSortProjects(sampleProjects, { ...DEFAULT_PROJECT_FILTERS, sortBy: 'open_tasks' });
+  assert.deepEqual(byOpenTasks.map((p) => p.slug), ['beta', 'alpha']);
 });
 
-test('extracts technology facets sorted by frequency across published projects', () => {
+test('extracts technology and role facets sorted by frequency across published projects', () => {
   const techs = extractAvailableTechnologies(sampleProjects);
   assert.equal(techs[0], 'Rust');
   assert.equal(techs.includes('Python'), false);
+
+  const roles = extractAvailableRoles(sampleProjects);
+  assert.deepEqual(roles, ['Designer', 'Graphics Engineer']);
+  assert.equal(roles.includes('Secret Role'), false);
+});
+
+test('counts active filters accurately', () => {
+  assert.equal(countActiveProjectFilters(DEFAULT_PROJECT_FILTERS), 0);
+  assert.equal(
+    countActiveProjectFilters({
+      ...DEFAULT_PROJECT_FILTERS,
+      query: '  rust ',
+      role: 'Designer',
+      beginnersWelcomeOnly: true,
+      noRepoOnly: true,
+    }),
+    4,
+  );
 });

@@ -4,14 +4,17 @@ import {
   Bookmark,
   CheckCircle2,
   ExternalLink,
+  FileCheck2,
   GitBranch,
   Share2,
+  ShieldCheck,
   UserPlus,
 } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import type {
   ContributionType,
+  DifficultyLevel,
   DiscussionKind,
   ProjectDetail,
   TaskPriority,
@@ -26,6 +29,7 @@ import {
   formatVerificationLabel,
 } from '../lib/format';
 import { canApproveContribution, canEditTask, canManageMembers, formatRoleLabel } from '../lib/permissions';
+import { isSafeHttpUrl } from '../lib/validation';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
 import { ProjectArtwork } from '../components/ui/ProjectArtwork';
@@ -41,6 +45,24 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'activity', label: 'Activity' },
 ];
 
+const TASK_FILTERS: Array<{ id: TaskStatus | 'all'; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'open', label: 'Open' },
+  { id: 'in_progress', label: 'In progress' },
+  { id: 'in_review', label: 'In review' },
+  { id: 'completed', label: 'Completed' },
+];
+
+function VerificationIcon({ status }: { status: string }) {
+  if (status === 'automatically_verified') {
+    return <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />;
+  }
+  if (status === 'maintainer_approved') {
+    return <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />;
+  }
+  return <FileCheck2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />;
+}
+
 export default function ProjectDetailPage() {
   const { slug } = useParams<{ slug: string }>();
   const { user } = useAuth();
@@ -50,12 +72,14 @@ export default function ProjectDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('overview');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'status' | 'error'; text: string } | null>(null);
 
-  // Task creation state
+  // Task state
+  const [taskFilter, setTaskFilter] = useState<TaskStatus | 'all'>('all');
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDescription, setTaskDescription] = useState('');
   const [taskPriority, setTaskPriority] = useState<TaskPriority>('medium');
+  const [taskDifficulty, setTaskDifficulty] = useState<DifficultyLevel>('intermediate');
 
   // Discussion creation state
   const [discTitle, setDiscTitle] = useState('');
@@ -74,6 +98,7 @@ export default function ProjectDetailPage() {
       const res = await apiRequest<{ project: ProjectDetail }>(`/api/projects/${slug}`);
       setProject(res.project);
       setError(null);
+      setTaskDifficulty(res.project.beginnersWelcome ? 'beginner' : 'intermediate');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Project could not be loaded.');
     } finally {
@@ -86,9 +111,9 @@ export default function ProjectDetailPage() {
     loadProject();
   }, [loadProject, user]);
 
-  const showNotice = (msg: string) => {
-    setFeedback(msg);
-    window.setTimeout(() => setFeedback((cur) => (cur === msg ? null : cur)), 4000);
+  const showNotice = (text: string, kind: 'status' | 'error' = 'status') => {
+    setNotice({ kind, text });
+    window.setTimeout(() => setNotice((cur) => (cur?.text === text ? null : cur)), 4500);
   };
 
   const handleBookmark = async () => {
@@ -103,7 +128,7 @@ export default function ProjectDetailPage() {
       });
       setProject((prev) => (prev ? { ...prev, isBookmarked: res.bookmarked } : prev));
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : 'Could not update bookmark.');
+      showNotice(err instanceof Error ? err.message : 'Could not update bookmark.', 'error');
     }
   };
 
@@ -124,7 +149,7 @@ export default function ProjectDetailPage() {
       );
       await loadProject();
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : 'Could not send join request.');
+      showNotice(err instanceof Error ? err.message : 'Could not send join request.', 'error');
     }
   };
 
@@ -147,7 +172,7 @@ export default function ProjectDetailPage() {
       showNotice(status === 'active' ? 'Collaborator approved.' : 'Request declined.');
       await loadProject();
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : 'Could not update membership.');
+      showNotice(err instanceof Error ? err.message : 'Could not update membership.', 'error');
     }
   };
 
@@ -160,7 +185,7 @@ export default function ProjectDetailPage() {
         body: JSON.stringify({
           title: taskTitle,
           description: taskDescription,
-          difficulty: project.beginnersWelcome ? 'beginner' : 'intermediate',
+          difficulty: taskDifficulty,
           priority: taskPriority,
           labels: [],
         }),
@@ -170,20 +195,22 @@ export default function ProjectDetailPage() {
       showNotice('Task created.');
       await loadProject();
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : 'Failed to create task.');
+      showNotice(err instanceof Error ? err.message : 'Failed to create task.', 'error');
     }
   };
 
-  const handleTaskStatus = async (taskId: string, status: TaskStatus) => {
+  const handleTaskUpdate = async (taskId: string, status: TaskStatus, assignedUserId?: string | null) => {
     if (!project || !user) return;
     try {
+      const payload: { status: TaskStatus; assignedUserId?: string | null } = { status };
+      if (assignedUserId !== undefined) payload.assignedUserId = assignedUserId;
       await apiRequest(`/api/projects/${project.slug}/tasks/${taskId}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status }),
+        body: JSON.stringify(payload),
       });
       await loadProject();
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : 'Could not update task status.');
+      showNotice(err instanceof Error ? err.message : 'Could not update task.', 'error');
     }
   };
 
@@ -200,14 +227,17 @@ export default function ProjectDetailPage() {
       showNotice('Discussion posted.');
       await loadProject();
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : 'Could not post discussion.');
+      showNotice(err instanceof Error ? err.message : 'Could not post discussion.', 'error');
     }
   };
 
   const handleReply = async (discussionId: string) => {
     if (!project || !user) return;
     const content = (replyDrafts[discussionId] ?? '').trim();
-    if (!content) return;
+    if (content.length < 2) {
+      showNotice('Enter at least 2 characters before replying.', 'error');
+      return;
+    }
     try {
       await apiRequest(`/api/projects/${project.slug}/discussions/${discussionId}/comments`, {
         method: 'POST',
@@ -216,20 +246,24 @@ export default function ProjectDetailPage() {
       setReplyDrafts((prev) => ({ ...prev, [discussionId]: '' }));
       await loadProject();
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : 'Could not post reply.');
+      showNotice(err instanceof Error ? err.message : 'Could not post reply.', 'error');
     }
   };
 
   const handleSubmitContribution = async (e: FormEvent) => {
     e.preventDefault();
     if (!project || !user) return;
+    if (contribEvidence.trim() && !isSafeHttpUrl(contribEvidence)) {
+      showNotice('Evidence URL must start with http:// or https://.', 'error');
+      return;
+    }
     try {
       await apiRequest(`/api/projects/${project.slug}/contributions`, {
         method: 'POST',
         body: JSON.stringify({
           contributionType: contribType,
           description: contribDesc,
-          evidenceUrl: contribEvidence || undefined,
+          evidenceUrl: contribEvidence.trim() || undefined,
         }),
       });
       setContribDesc('');
@@ -237,7 +271,7 @@ export default function ProjectDetailPage() {
       showNotice('Contribution logged as self-reported pending maintainer review.');
       await loadProject();
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : 'Could not log contribution.');
+      showNotice(err instanceof Error ? err.message : 'Could not log contribution.', 'error');
     }
   };
 
@@ -251,7 +285,7 @@ export default function ProjectDetailPage() {
       showNotice('Contribution marked as maintainer-approved.');
       await loadProject();
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : 'Could not approve contribution.');
+      showNotice(err instanceof Error ? err.message : 'Could not approve contribution.', 'error');
     }
   };
 
@@ -279,6 +313,9 @@ export default function ProjectDetailPage() {
 
   const isMaintainer = canManageMembers(project.viewerMembership, user?.platformRole ?? 'user');
   const isActiveMember = project.viewerMembership?.membershipStatus === 'active';
+  const activeMembers = project.members.filter((m) => m.membershipStatus === 'active');
+  const visibleTasks =
+    taskFilter === 'all' ? project.tasks : project.tasks.filter((t) => t.status === taskFilter);
   const joinLabel =
     project.viewerMembership?.membershipStatus === 'active'
       ? `Member (${formatRoleLabel(project.viewerMembership.role)})`
@@ -329,23 +366,23 @@ export default function ProjectDetailPage() {
                 {project.ownerName}
               </Link>
             </span>
-            <span className="font-mono tabular-nums">{project.contributorCount} contributors</span>
+            <span className="font-mono tabular-nums">{project.contributorCount}/{project.collaboratorsSought} team</span>
             <span className="font-mono tabular-nums">{project.openTaskCount} open tasks</span>
             <span className="font-mono">Updated {formatRelativeDate(project.lastActivityAt)}</span>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {project.repositoryUrl ? (
+          {project.repositoryUrl && isSafeHttpUrl(project.repositoryUrl) ? (
             <a
               href={project.repositoryUrl}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium border border-line-strong rounded-md text-ink hover:bg-surface-hover transition-colors"
             >
-              <GitBranch className="w-4 h-4" />
+              <GitBranch className="w-4 h-4" aria-hidden="true" />
               Repository
-              <ExternalLink className="w-3.5 h-3.5 text-ink-muted" />
+              <ExternalLink className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
             </a>
           ) : null}
           <Button variant="secondary" onClick={handleBookmark} aria-pressed={Boolean(project.isBookmarked)}>
@@ -367,9 +404,14 @@ export default function ProjectDetailPage() {
         </div>
       </div>
 
-      {feedback ? (
-        <div role="status" className="mt-4 px-4 py-2.5 border border-line-strong bg-surface rounded-md text-sm text-ink">
-          {feedback}
+      {notice ? (
+        <div
+          role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={`mt-4 px-4 py-2.5 border bg-surface rounded-md text-sm ${
+            notice.kind === 'error' ? 'border-danger/50 text-danger' : 'border-line-strong text-ink'
+          }`}
+        >
+          {notice.text}
         </div>
       ) : null}
 
@@ -383,7 +425,7 @@ export default function ProjectDetailPage() {
                 : tab.id === 'discussions'
                   ? project.discussions.length
                   : tab.id === 'contributors'
-                    ? project.members.filter((m) => m.membershipStatus === 'active').length
+                    ? activeMembers.length
                     : null;
             const selected = activeTab === tab.id;
             return (
@@ -450,20 +492,33 @@ export default function ProjectDetailPage() {
               {project.gettingStarted ? (
                 <div>
                   <h2 className="text-lg font-semibold text-ink">Getting started</h2>
-                  <p className="mt-2.5 text-sm leading-relaxed text-ink-secondary">
+                  <p className="mt-2.5 text-sm leading-relaxed text-ink-secondary whitespace-pre-line">
                     {project.gettingStarted}
                   </p>
                 </div>
               ) : null}
 
-              {!project.repositoryUrl ? (
-                <div className="border border-line bg-canvas-subtle rounded-lg p-5">
-                  <h3 className="text-sm font-semibold text-ink">External repository</h3>
-                  <p className="mt-1.5 text-sm text-ink-secondary">
-                    No GitHub repository is linked yet. Projects can collaborate here on specs, discussions, tasks, and milestones before connecting external source control.
+              <div className="border border-line bg-canvas-subtle rounded-lg p-5 space-y-2">
+                <h3 className="text-sm font-semibold text-ink">Repository &amp; GitHub integration</h3>
+                {project.repositoryUrl && isSafeHttpUrl(project.repositoryUrl) ? (
+                  <p className="text-sm text-ink-secondary">
+                    Source code is hosted at{' '}
+                    <a
+                      href={project.repositoryUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-accent hover:underline break-all"
+                    >
+                      {project.repositoryUrl}
+                    </a>
+                    . Automatic commit and pull-request verification activates once GitHub OAuth credentials are configured on the backend.
                   </p>
-                </div>
-              ) : null}
+                ) : (
+                  <p className="text-sm text-ink-secondary">
+                    No GitHub repository is linked yet. Teams can coordinate specifications, discussions, tasks, and milestones here before connecting external source control.
+                  </p>
+                )}
+              </div>
             </div>
 
             <aside className="lg:col-span-4 space-y-8">
@@ -485,24 +540,61 @@ export default function ProjectDetailPage() {
                 </p>
               </div>
 
-              <div className="border-t border-line pt-4">
+              <div className="border-t border-line pt-4 space-y-2">
                 <h3 className="text-xs font-semibold text-ink">Difficulty &amp; maturity</h3>
-                <p className="mt-2 text-sm text-ink-secondary">
+                <p className="text-sm text-ink-secondary">
                   {formatDifficultyLabel(project.difficulty)} &middot; {formatMaturityLabel(project.maturityLevel)}
                 </p>
-                <p className="mt-1.5 text-xs text-ink-muted">
-                  Maturity reflects governance, milestones, and active maintenance practices rather than raw popularity.
-                </p>
+                <ul className="space-y-1 text-xs text-ink-muted">
+                  <li className={project.maturityLevel === 'idea' ? 'text-ink font-medium' : ''}>
+                    Level 1 (Idea): Concept open, no repo required
+                  </li>
+                  <li className={project.maturityLevel === 'active' ? 'text-ink font-medium' : ''}>
+                    Level 2 (Active): Multiple contributors &amp; active tasks
+                  </li>
+                  <li className={project.maturityLevel === 'established' ? 'text-ink font-medium' : ''}>
+                    Level 3 (Established): Governance, guidelines &amp; history
+                  </li>
+                </ul>
               </div>
 
               {project.contributionGuidelines ? (
                 <div className="border-t border-line pt-4">
                   <h3 className="text-xs font-semibold text-ink">Contribution guidelines</h3>
-                  <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
+                  <p className="mt-2 text-xs leading-relaxed text-ink-secondary whitespace-pre-line">
                     {project.contributionGuidelines}
                   </p>
                 </div>
               ) : null}
+
+              {project.codeOfConduct ? (
+                <div className="border-t border-line pt-4">
+                  <h3 className="text-xs font-semibold text-ink">Code of conduct</h3>
+                  <p className="mt-2 text-xs leading-relaxed text-ink-secondary whitespace-pre-line">
+                    {project.codeOfConduct}
+                  </p>
+                </div>
+              ) : null}
+
+              <div className="border-t border-line pt-4">
+                <h3 className="text-xs font-semibold text-ink">Governance</h3>
+                <dl className="mt-2 space-y-1.5 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-ink-muted">Visibility</dt>
+                    <dd className="font-mono text-ink-secondary">{project.visibility}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-ink-muted">License</dt>
+                    <dd className="font-mono text-ink-secondary">{project.license}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-ink-muted">Accepting team</dt>
+                    <dd className="font-mono text-ink-secondary">
+                      {project.acceptingContributors ? 'Yes' : 'Paused'}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
             </aside>
           </div>
         ) : null}
@@ -519,17 +611,27 @@ export default function ProjectDetailPage() {
                     onChange={(e) => setTaskTitle(e.target.value)}
                     placeholder="Concise task title..."
                     aria-label="Task title"
-                    className="md:col-span-6 h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                    className="md:col-span-5 h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
                   />
+                  <select
+                    value={taskDifficulty}
+                    onChange={(e) => setTaskDifficulty(e.target.value as DifficultyLevel)}
+                    aria-label="Task difficulty"
+                    className="md:col-span-2 h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                  >
+                    <option value="beginner">Beginner</option>
+                    <option value="intermediate">Intermediate</option>
+                    <option value="advanced">Advanced</option>
+                  </select>
                   <select
                     value={taskPriority}
                     onChange={(e) => setTaskPriority(e.target.value as TaskPriority)}
                     aria-label="Task priority"
-                    className="md:col-span-3 h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                    className="md:col-span-2 h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
                   >
-                    <option value="low">Low priority</option>
-                    <option value="medium">Medium priority</option>
-                    <option value="high">High priority</option>
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
                   </select>
                   <Button type="submit" className="md:col-span-3 h-10">
                     Create task
@@ -551,11 +653,48 @@ export default function ProjectDetailPage() {
               </p>
             )}
 
+            {/* Task status filters */}
+            {project.tasks.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-line pb-3">
+                {TASK_FILTERS.map((f) => {
+                  const count =
+                    f.id === 'all'
+                      ? project.tasks.length
+                      : project.tasks.filter((t) => t.status === f.id).length;
+                  const active = taskFilter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setTaskFilter(f.id)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors tabular-nums ${
+                        active
+                          ? 'bg-surface text-ink border border-line'
+                          : 'text-ink-secondary hover:text-ink border border-transparent'
+                      }`}
+                    >
+                      {f.label} <span className="font-mono text-ink-muted ml-1">{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
             {project.tasks.length === 0 ? (
               <EmptyState title="No tasks yet" description="Create the first task to outline concrete work." />
+            ) : visibleTasks.length === 0 ? (
+              <EmptyState
+                title="No tasks in this status"
+                description="Switch to another status filter to see remaining work."
+                action={
+                  <Button variant="secondary" size="sm" onClick={() => setTaskFilter('all')}>
+                    Show all tasks
+                  </Button>
+                }
+              />
             ) : (
               <div className="border-t border-line">
-                {project.tasks.map((task) => {
+                {visibleTasks.map((task) => {
                   const editable = user
                     ? canEditTask(project.viewerMembership, user.id, task.assignedUserId, user.platformRole)
                     : false;
@@ -582,12 +721,29 @@ export default function ProjectDetailPage() {
                         </div>
                       </div>
 
-                      <div className="shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {isMaintainer && activeMembers.length > 0 ? (
+                          <select
+                            aria-label={`Assignee for ${task.title}`}
+                            value={task.assignedUserId ?? ''}
+                            onChange={(e) =>
+                              handleTaskUpdate(task.id, task.status, e.target.value || null)
+                            }
+                            className="h-9 px-2.5 text-xs bg-surface border border-line rounded-md text-ink-secondary"
+                          >
+                            <option value="">Unassigned</option>
+                            {activeMembers.map((m) => (
+                              <option key={m.userId} value={m.userId}>
+                                {m.displayName}
+                              </option>
+                            ))}
+                          </select>
+                        ) : null}
                         {editable ? (
                           <select
                             aria-label={`Status for ${task.title}`}
                             value={task.status}
-                            onChange={(e) => handleTaskStatus(task.id, e.target.value as TaskStatus)}
+                            onChange={(e) => handleTaskUpdate(task.id, e.target.value as TaskStatus)}
                             className="h-9 px-3 text-xs font-medium bg-surface border border-line rounded-md text-ink"
                           >
                             <option value="open">Open</option>
@@ -672,7 +828,9 @@ export default function ProjectDetailPage() {
                     <div className="mt-5 pt-4 border-t border-line space-y-3">
                       {disc.comments.map((comment) => (
                         <div key={comment.id} className="text-sm">
-                          <span className="font-medium text-ink">{comment.displayName}</span>
+                          <Link to={`/u/${comment.username}`} className="font-medium text-ink hover:text-accent">
+                            {comment.displayName}
+                          </Link>
                           <span className="mx-2 text-xs font-mono text-ink-muted">
                             {formatRelativeDate(comment.createdAt)}
                           </span>
@@ -681,7 +839,13 @@ export default function ProjectDetailPage() {
                       ))}
 
                       {user ? (
-                        <div className="flex gap-2 pt-2">
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleReply(disc.id);
+                          }}
+                          className="flex gap-2 pt-2"
+                        >
                           <input
                             value={replyDrafts[disc.id] ?? ''}
                             onChange={(e) =>
@@ -691,10 +855,10 @@ export default function ProjectDetailPage() {
                             aria-label={`Reply to ${disc.title}`}
                             className="flex-1 h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
                           />
-                          <Button variant="secondary" size="sm" onClick={() => handleReply(disc.id)}>
+                          <Button type="submit" variant="secondary" size="sm">
                             Reply
                           </Button>
-                        </div>
+                        </form>
                       ) : null}
                     </div>
                   </article>
@@ -710,23 +874,21 @@ export default function ProjectDetailPage() {
               <div>
                 <h2 className="text-lg font-semibold text-ink">Active team</h2>
                 <div className="mt-4 border-t border-line">
-                  {project.members
-                    .filter((m) => m.membershipStatus === 'active')
-                    .map((member) => (
-                      <div key={member.id} className="py-4 border-b border-line flex items-center justify-between gap-4">
-                        <div>
-                          <Link to={`/u/${member.username}`} className="text-sm font-semibold text-ink hover:text-accent">
-                            {member.displayName}
-                          </Link>
-                          <p className="text-xs font-mono text-ink-muted mt-0.5">
-                            {member.skills.slice(0, 4).join(' / ') || 'General contributor'}
-                          </p>
-                        </div>
-                        <span className="font-mono text-xs text-ink-secondary">
-                          {formatRoleLabel(member.role)}
-                        </span>
+                  {activeMembers.map((member) => (
+                    <div key={member.id} className="py-4 border-b border-line flex items-center justify-between gap-4">
+                      <div>
+                        <Link to={`/u/${member.username}`} className="text-sm font-semibold text-ink hover:text-accent">
+                          {member.displayName}
+                        </Link>
+                        <p className="text-xs font-mono text-ink-muted mt-0.5">
+                          {member.skills.slice(0, 4).join(' / ') || 'General contributor'}
+                        </p>
                       </div>
-                    ))}
+                      <span className="font-mono text-xs text-ink-secondary">
+                        {formatRoleLabel(member.role)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
 
@@ -770,7 +932,12 @@ export default function ProjectDetailPage() {
             </div>
 
             <div className="lg:col-span-5 space-y-6">
-              <h2 className="text-lg font-semibold text-ink">Contribution log</h2>
+              <div>
+                <h2 className="text-lg font-semibold text-ink">Contribution log</h2>
+                <p className="mt-1 text-xs text-ink-muted leading-relaxed">
+                  Entries clearly distinguish self-reported notes from maintainer-approved and future GitHub-verified work.
+                </p>
+              </div>
 
               {user ? (
                 <form onSubmit={handleSubmitContribution} className="border border-line bg-surface rounded-lg p-5 space-y-3">
@@ -827,7 +994,7 @@ export default function ProjectDetailPage() {
                             {record.displayName}
                           </Link>
                           <span
-                            className={`font-mono ${
+                            className={`inline-flex items-center gap-1 font-mono ${
                               record.verificationStatus === 'maintainer_approved'
                                 ? 'text-ok'
                                 : record.verificationStatus === 'automatically_verified'
@@ -835,19 +1002,35 @@ export default function ProjectDetailPage() {
                                   : 'text-ink-muted'
                             }`}
                           >
+                            <VerificationIcon status={record.verificationStatus} />
                             {formatVerificationLabel(record.verificationStatus)}
                           </span>
                         </div>
                         <p className="text-sm text-ink-secondary">{record.description}</p>
-                        <div className="flex items-center justify-between gap-2 text-xs text-ink-muted font-mono">
-                          <span>{record.contributionType.replace('_', ' ')}</span>
+                        {record.evidenceUrl && isSafeHttpUrl(record.evidenceUrl) ? (
+                          <a
+                            href={record.evidenceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+                          >
+                            View evidence
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                          </a>
+                        ) : null}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted font-mono">
+                          <span>
+                            {record.contributionType.replace('_', ' ')}
+                            {record.reviewedByName ? ` · Reviewed by ${record.reviewedByName}` : ''}
+                            {record.isDemo ? ' · Sample' : ''}
+                          </span>
                           {canApprove ? (
                             <button
                               type="button"
                               onClick={() => handleApproveContribution(record.id)}
                               className="inline-flex items-center gap-1 text-accent hover:text-accent-hover cursor-pointer"
                             >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                               Approve
                             </button>
                           ) : null}
@@ -890,20 +1073,26 @@ export default function ProjectDetailPage() {
         ) : null}
 
         {activeTab === 'activity' ? (
-          <div className="max-w-3xl border-t border-line">
-            {project.activity.map((item) => (
-              <div key={item.id} className="py-4 border-b border-line flex items-baseline justify-between gap-4 text-sm">
-                <p className="text-ink-secondary">
-                  <Link to={`/u/${item.actorUsername}`} className="font-medium text-ink hover:text-accent">
-                    {item.actorName}
-                  </Link>{' '}
-                  {item.summary}
-                </p>
-                <span className="font-mono text-xs text-ink-muted shrink-0">
-                  {formatRelativeDate(item.createdAt)}
-                </span>
+          <div className="max-w-3xl">
+            {project.activity.length === 0 ? (
+              <EmptyState title="No activity yet" description="Task updates, new discussions, and contributor actions will appear here." />
+            ) : (
+              <div className="border-t border-line">
+                {project.activity.map((item) => (
+                  <div key={item.id} className="py-4 border-b border-line flex items-baseline justify-between gap-4 text-sm">
+                    <p className="text-ink-secondary">
+                      <Link to={`/u/${item.actorUsername}`} className="font-medium text-ink hover:text-accent">
+                        {item.actorName}
+                      </Link>{' '}
+                      {item.summary}
+                    </p>
+                    <span className="font-mono text-xs text-ink-muted shrink-0">
+                      {formatRelativeDate(item.createdAt)}
+                    </span>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
         ) : null}
       </div>

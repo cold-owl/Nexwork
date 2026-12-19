@@ -28,7 +28,7 @@ export function AboutPage() {
       <section className="border-t border-line pt-8 space-y-4">
         <h2 className="text-lg font-semibold text-ink">Infrastructure &amp; readiness</h2>
         <p className="text-sm text-ink-secondary">
-          The production architecture targets Cloudflare Workers, D1 (relational SQL), R2 (object storage), KV (public caching), Turnstile, and Durable Objects for future real-time presence. Current live environment status:
+          Production targets Cloudflare Workers and D1 (relational SQL). Object storage (R2), edge caching (KV), Turnstile, email delivery, GitHub OAuth, and Durable Objects remain deferred until configured. Current live environment status:
         </p>
         {status ? (
           <dl className="divide-y divide-line border-y border-line text-sm">
@@ -37,26 +37,30 @@ export function AboutPage() {
               <dd className="font-mono text-xs text-ink">{status.runtime}</dd>
             </div>
             <div className="py-3 flex justify-between gap-4">
+              <dt className="text-ink-secondary">Database</dt>
+              <dd className="font-mono text-xs text-ink">{status.database}</dd>
+            </div>
+            <div className="py-3 flex justify-between gap-4">
               <dt className="text-ink-secondary">GitHub OAuth</dt>
               <dd className="font-mono text-xs text-ink">
-                {status.githubOAuthConfigured ? 'Configured' : 'Setup required'}
+                {status.githubOAuthConfigured ? 'Configured' : 'Not configured yet'}
               </dd>
             </div>
             <div className="py-3 flex justify-between gap-4">
               <dt className="text-ink-secondary">Cloudflare Turnstile</dt>
               <dd className="font-mono text-xs text-ink">
-                {status.turnstileConfigured ? 'Configured' : 'Setup required'}
+                {status.turnstileConfigured ? 'Configured' : 'Not configured yet'}
               </dd>
             </div>
             <div className="py-3 flex justify-between gap-4">
               <dt className="text-ink-secondary">Email verification delivery</dt>
               <dd className="font-mono text-xs text-ink">
-                {status.emailDeliveryConfigured ? 'Configured' : 'Setup required'}
+                {status.emailDeliveryConfigured ? 'Configured' : 'Not configured yet'}
               </dd>
             </div>
             <div className="py-3 flex justify-between gap-4">
               <dt className="text-ink-secondary">Real-time presence (Durable Objects)</dt>
-              <dd className="font-mono text-xs text-ink-muted">Planned (Phase 5)</dd>
+              <dd className="font-mono text-xs text-ink-muted">Deferred</dd>
             </div>
           </dl>
         ) : (

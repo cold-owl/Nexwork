@@ -31,13 +31,18 @@ export default function DashboardPage() {
   const { user, logout } = useAuth();
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!user) return;
     setLoading(true);
+    setError(null);
     try {
       const res = await apiRequest<DashboardResponse>('/api/dashboard');
       setData(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load your workspace right now.');
     } finally {
       setLoading(false);
     }
@@ -48,11 +53,16 @@ export default function DashboardPage() {
   }, [load]);
 
   const handleDecision = async (projectSlug: string, memberUserId: string, status: 'active' | 'declined') => {
-    await apiRequest(`/api/projects/${projectSlug}/contributors/${memberUserId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status }),
-    });
-    await load();
+    setActionError(null);
+    try {
+      await apiRequest(`/api/projects/${projectSlug}/contributors/${memberUserId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      await load();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not update team request.');
+    }
   };
 
   if (!user) {
@@ -67,10 +77,23 @@ export default function DashboardPage() {
     );
   }
 
+  if (error) {
+    return (
+      <div className="max-w-[720px] mx-auto px-5 md:px-8 py-16">
+        <EmptyState
+          title="Could not load workspace"
+          description={error}
+          action={<Button variant="secondary" onClick={load}>Retry</Button>}
+        />
+      </div>
+    );
+  }
+
   if (loading || !data) {
     return (
       <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-12 space-y-4">
         <SkeletonRow className="h-10 w-1/3" />
+        <SkeletonRow className="h-24 w-full" />
         <SkeletonRow className="h-48 w-full" />
       </div>
     );
@@ -83,9 +106,16 @@ export default function DashboardPage() {
     data.user.interests.length > 0,
   ];
   const completionCount = profileChecks.filter(Boolean).length;
+  const unreadNotifications = data.notifications.filter((n) => !n.readAt).length;
+  const confirmedContributions = data.contributions.filter(
+    (c) => c.verificationStatus === 'maintainer_approved' || c.verificationStatus === 'automatically_verified',
+  ).length;
+  const selfReportedContributions = data.contributions.filter(
+    (c) => c.verificationStatus === 'self_reported',
+  ).length;
 
   return (
-    <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-12">
+    <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-10">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-8 border-b border-line">
         <div>
           <p className="text-xs font-mono text-ink-muted">Workspace</p>
@@ -112,6 +142,37 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {/* Real workspace summary strip */}
+      <dl className="grid grid-cols-2 md:grid-cols-4 gap-6 border-b border-line pb-8 tabular-nums">
+        <div>
+          <dt className="text-xs text-ink-muted">Projects</dt>
+          <dd className="mt-1 text-2xl font-semibold text-ink">
+            {data.createdProjects.length + data.joinedProjects.length}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-ink-muted">Assigned tasks</dt>
+          <dd className="mt-1 text-2xl font-semibold text-ink">{data.assignedTasks.length}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-ink-muted">Confirmed contributions</dt>
+          <dd className="mt-1 text-2xl font-semibold text-ink">{confirmedContributions}</dd>
+          <p className="text-[11px] font-mono text-ink-muted mt-0.5">
+            {selfReportedContributions} self-reported
+          </p>
+        </div>
+        <div>
+          <dt className="text-xs text-ink-muted">Unread notifications</dt>
+          <dd className="mt-1 text-2xl font-semibold text-ink">{unreadNotifications}</dd>
+        </div>
+      </dl>
+
+      {actionError ? (
+        <div role="alert" className="px-4 py-2.5 border border-danger/50 bg-surface rounded-md text-sm text-danger">
+          {actionError}
+        </div>
+      ) : null}
+
       {/* Pending requests for owned projects */}
       {data.pendingRequests.length > 0 ? (
         <section className="border border-line bg-surface rounded-lg p-6">
@@ -127,8 +188,13 @@ export default function DashboardPage() {
                   <Link to={`/projects/${req.projectSlug}`} className="font-medium text-ink hover:text-accent">
                     {req.projectName}
                   </Link>
+                  {req.skills.length > 0 ? (
+                    <span className="block font-mono text-xs text-ink-muted mt-0.5">
+                      {req.skills.slice(0, 4).join(' / ')}
+                    </span>
+                  ) : null}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <Button size="sm" onClick={() => handleDecision(req.projectSlug, req.userId, 'active')}>
                     Approve
                   </Button>
@@ -161,16 +227,16 @@ export default function DashboardPage() {
               <div className="divide-y divide-line">
                 {data.createdProjects.map((p) => (
                   <div key={p.id} className="py-4 flex items-center justify-between gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
                         {p.name}
                       </Link>
-                      <p className="text-xs text-ink-secondary mt-0.5">
+                      <p className="text-xs text-ink-secondary mt-0.5 line-clamp-1">
                         {p.isDraft ? 'Draft · ' : ''}
                         {p.shortDescription}
                       </p>
                     </div>
-                    <span className="font-mono text-xs text-ink-muted shrink-0">
+                    <span className="font-mono text-xs text-ink-muted shrink-0 tabular-nums">
                       {p.contributorCount} members
                     </span>
                   </div>
@@ -182,7 +248,12 @@ export default function DashboardPage() {
           <section>
             <h2 className="text-lg font-semibold text-ink pb-3 border-b border-line">Joined projects</h2>
             {data.joinedProjects.length === 0 ? (
-              <p className="py-6 text-sm text-ink-muted">You have not joined another team yet.</p>
+              <p className="py-6 text-sm text-ink-muted">
+                You have not joined another team yet.{' '}
+                <Link to="/discover" className="text-accent hover:underline">
+                  Browse open projects
+                </Link>.
+              </p>
             ) : (
               <div className="divide-y divide-line">
                 {data.joinedProjects.map((p) => (
@@ -190,7 +261,7 @@ export default function DashboardPage() {
                     <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
                       {p.name}
                     </Link>
-                    <span className="font-mono text-xs text-ink-muted">{p.openTaskCount} open tasks</span>
+                    <span className="font-mono text-xs text-ink-muted tabular-nums">{p.openTaskCount} open tasks</span>
                   </div>
                 ))}
               </div>
@@ -245,7 +316,9 @@ export default function DashboardPage() {
               <ul className="mt-3 space-y-3 text-xs">
                 {data.contributions.slice(0, 4).map((c) => (
                   <li key={c.id}>
-                    <div className="text-ink font-medium">{c.projectName}</div>
+                    <Link to={`/projects/${c.projectSlug}`} className="text-ink font-medium hover:text-accent">
+                      {c.projectName}
+                    </Link>
                     <div className="text-ink-muted font-mono mt-0.5">
                       {formatVerificationLabel(c.verificationStatus)}
                     </div>
@@ -257,7 +330,9 @@ export default function DashboardPage() {
 
           <section className="border-t border-line pt-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-ink">Notifications</h3>
+              <h3 className="text-xs font-semibold text-ink">
+                Notifications {unreadNotifications > 0 ? `(${unreadNotifications})` : ''}
+              </h3>
               <Link to="/notifications" className="text-xs text-accent hover:underline">
                 View all
               </Link>
@@ -268,7 +343,7 @@ export default function DashboardPage() {
               <ul className="mt-3 space-y-2.5 text-xs text-ink-secondary">
                 {data.notifications.slice(0, 3).map((n) => (
                   <li key={n.id}>
-                    <p>{n.content}</p>
+                    <p className={!n.readAt ? 'text-ink font-medium' : ''}>{n.content}</p>
                     <span className="font-mono text-ink-muted">{formatRelativeDate(n.createdAt)}</span>
                   </li>
                 ))}

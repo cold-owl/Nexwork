@@ -8,12 +8,18 @@ import {
   EXPECTED_DEMO_COUNTS,
   EXPECTED_FK_COUNT,
   EXPECTED_INDEXES,
+  EXPECTED_MIGRATIONS,
   EXPECTED_TABLES,
   EXPECTED_TRIGGERS,
+  buildDemoCountQuery,
+  buildTableCountQuery,
   checkApprovalGate,
+  collectDemoAndRealCounts,
+  collectRowCounts,
   evaluateRemoteState,
   evaluateSchemaVerification,
   evaluateSeedVerification,
+  formatWranglerFailure,
   parseWranglerJson,
   verifyWranglerConfigText,
 } from './d1-provision.mjs';
@@ -115,23 +121,111 @@ test('schema verification passes on real 0001-0003 SQLite DB with exact counts',
       fkCount += db.prepare(`PRAGMA foreign_key_list("${table}")`).all().length;
     }
     const violations = db.prepare('PRAGMA foreign_key_check').all();
-    const report = evaluateSchemaVerification(objects, fkCount, violations);
+    const report = evaluateSchemaVerification(
+      objects,
+      fkCount,
+      violations,
+      [...EXPECTED_MIGRATIONS],
+    );
 
     assert.equal(report.ok, true, JSON.stringify(report));
     assert.equal(report.tableCount, 18);
+    assert.equal(report.migrationCount, 3);
+    assert.equal(report.missingMigrations.length, 0);
     assert.equal(report.fkCount, EXPECTED_FK_COUNT);
     assert.equal(report.indexCount, EXPECTED_INDEXES.length);
     assert.equal(report.triggerCount, EXPECTED_TRIGGERS.length);
     assert.equal(report.fkViolations.length, 0);
 
+    // Missing migration in d1_migrations must fail verification
+    const missingMig = evaluateSchemaVerification(
+      objects,
+      fkCount,
+      violations,
+      ['0001_initial_schema.sql', '0002_schema_parity.sql'],
+    );
+    assert.equal(missingMig.ok, false);
+    assert.deepEqual(missingMig.missingMigrations, ['0003_schema_hardening.sql']);
+
+    // Unexpected migration in d1_migrations must fail verification
+    const unexpectedMig = evaluateSchemaVerification(
+      objects,
+      fkCount,
+      violations,
+      [...EXPECTED_MIGRATIONS, '9999_unknown.sql'],
+    );
+    assert.equal(unexpectedMig.ok, false);
+    assert.deepEqual(unexpectedMig.unexpectedMigrations, ['9999_unknown.sql']);
+
     // Missing trigger or index must fail verification
     const withoutTrigger = objects.filter((o) => o.name !== 'trg_users_demo_no_flip');
-    const failed = evaluateSchemaVerification(withoutTrigger, fkCount, violations);
+    const failed = evaluateSchemaVerification(withoutTrigger, fkCount, violations, [...EXPECTED_MIGRATIONS]);
     assert.equal(failed.ok, false);
     assert.deepEqual(failed.missingTriggers, ['trg_users_demo_no_flip']);
   } finally {
     db.close();
   }
+});
+
+test('row-count and demo-count collectors issue separate COUNT(*) queries with zero UNION ALL', () => {
+  const db = loadLocalMigratedDb({ withSeed: true });
+  try {
+    const seenQueries = [];
+    const runner = (sql) => {
+      seenQueries.push(sql);
+      assert.doesNotMatch(sql, /\bUNION\b/i, `Compound UNION query forbidden on D1: ${sql}`);
+      return db.prepare(sql).all();
+    };
+
+    const counts = collectRowCounts(EXPECTED_TABLES, '--local', runner);
+    assert.equal(seenQueries.length, 18);
+    assert.equal(counts.users, 6);
+    assert.equal(counts.projects, 6);
+    assert.equal(counts.project_skills, 40);
+    assert.equal(counts.sessions, 0);
+
+    seenQueries.length = 0;
+    const { demoCounts, realCounts } = collectDemoAndRealCounts('--local', runner);
+    assert.equal(seenQueries.length, Object.keys(EXPECTED_DEMO_COUNTS).length * 2);
+    assert.equal(demoCounts.users, 6);
+    assert.equal(realCounts.users, 0);
+    assert.equal(demoCounts.contributions, 4);
+    assert.equal(realCounts.contributions, 0);
+
+    // Reject unsafe identifiers and unknown demo tables
+    assert.throws(() => buildTableCountQuery('users; DROP TABLE users;--'));
+    assert.throws(() => buildDemoCountQuery('sessions', 1));
+    assert.throws(() => buildDemoCountQuery('users', 2));
+  } finally {
+    db.close();
+  }
+});
+
+test('formatWranglerFailure preserves exit status, stderr, and stdout D1 errors', () => {
+  const formatted = formatWranglerFailure(
+    ['d1', 'execute', 'draftwork-db', '--remote', '--json', '--command', 'SELECT COUNT(*) AS cnt FROM "users";'],
+    {
+      status: 1,
+      stderr: '✘ [ERROR] too many terms in compound SELECT: SQLITE_ERROR',
+      stdout: '[{"error":{"text":"D1_ERROR: too many terms in compound SELECT"}}]',
+    },
+  );
+  assert.match(formatted, /exit 1/);
+  assert.match(formatted, /too many terms in compound SELECT/);
+  assert.match(formatted, /--- stderr ---/);
+  assert.match(formatted, /--- stdout ---/);
+});
+
+test('parseWranglerJson throws when D1 returns success: false inside JSON envelope', () => {
+  assert.throws(
+    () => parseWranglerJson('[{"success":false,"error":"D1_ERROR: simulated failure"}]'),
+    /simulated failure/,
+  );
+});
+
+test('d1-provision.mjs source contains no UNION ALL SQL queries', () => {
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'scripts/d1-provision.mjs'), 'utf8');
+  assert.doesNotMatch(src, /UNION\s+ALL/i);
 });
 
 test('seed verification passes on seeded DB and catches count mismatches or safety failures', () => {

@@ -10,7 +10,7 @@ import {
   type ProjectDetail,
   type ProjectType,
 } from '../types/domain';
-import { createProjectSchema } from '../lib/validation';
+import { createProjectSchema, isSafeHttpUrl } from '../lib/validation';
 import { Button, LinkButton } from '../components/ui/Button';
 
 const STEPS = [
@@ -20,6 +20,21 @@ const STEPS = [
   { id: 4, label: 'Team' },
   { id: 5, label: 'Plan' },
   { id: 6, label: 'Settings' },
+];
+
+const MATURITY_LEVELS = [
+  {
+    level: 'Level 1 — Idea',
+    summary: 'No repository or team needed yet. Starts automatically for every new concept.',
+  },
+  {
+    level: 'Level 2 — Active',
+    summary: 'Earned as collaborators join and begin working through tasks and milestones.',
+  },
+  {
+    level: 'Level 3 — Established',
+    summary: 'Earned with guidelines, code of conduct, clear license, and reviewed contribution history.',
+  },
 ];
 
 export default function CreateProjectPage() {
@@ -58,6 +73,38 @@ export default function CreateProjectPage() {
       .map((s) => s.trim())
       .filter(Boolean);
 
+  const validateCurrentStep = (): boolean => {
+    setError(null);
+    if (step === 1) {
+      if (name.trim().length < 3) {
+        setError('Project name must be at least 3 characters.');
+        return false;
+      }
+      if (shortDescription.trim().length < 12) {
+        setError('Short description must be at least 12 characters.');
+        return false;
+      }
+      if (fullDescription.trim().length < 20) {
+        setError('Full description must be at least 20 characters.');
+        return false;
+      }
+    }
+    if (step === 2 && repositoryUrl.trim() && !isSafeHttpUrl(repositoryUrl)) {
+      setError('Repository URL must start with http:// or https://, or leave it blank.');
+      return false;
+    }
+    if (step === 3 && splitList(techInput).length === 0) {
+      setError('Add at least one technology or tool (or a broad topic like Documentation).');
+      return false;
+    }
+    return true;
+  };
+
+  const handleContinue = () => {
+    if (!validateCurrentStep()) return;
+    setStep((s) => Math.min(6, s + 1));
+  };
+
   const handlePublish = async (isDraft: boolean) => {
     setError(null);
     const payload = {
@@ -89,7 +136,12 @@ export default function CreateProjectPage() {
 
     const parsed = createProjectSchema.safeParse(payload);
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Please review required project fields.');
+      const issue = parsed.error.issues[0];
+      const field = issue?.path[0];
+      if (field === 'name' || field === 'shortDescription' || field === 'fullDescription') setStep(1);
+      else if (field === 'repositoryUrl') setStep(2);
+      else if (field === 'technologies') setStep(3);
+      setError(issue?.message ?? 'Please review required project fields.');
       return;
     }
 
@@ -109,12 +161,20 @@ export default function CreateProjectPage() {
 
   if (!user) {
     return (
-      <div className="max-w-[720px] mx-auto px-5 md:px-8 py-20 text-center">
+      <div className="max-w-[760px] mx-auto px-5 md:px-8 py-20 text-center">
         <h1 className="text-3xl font-semibold tracking-tight text-ink">Start a new project</h1>
         <p className="mt-3 text-sm md:text-base text-ink-secondary">
           Sign in or create an account to publish an idea, save drafts, and recruit collaborators. No existing GitHub repository is required.
         </p>
-        <div className="mt-8 flex items-center justify-center gap-3">
+        <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-4 text-left border-t border-line pt-8">
+          {MATURITY_LEVELS.map((m) => (
+            <div key={m.level} className="space-y-1">
+              <div className="font-mono text-xs text-accent">{m.level}</div>
+              <p className="text-xs text-ink-secondary leading-relaxed">{m.summary}</p>
+            </div>
+          ))}
+        </div>
+        <div className="mt-10 flex items-center justify-center gap-3">
           <LinkButton to="/register" variant="primary" size="lg">
             Create account
           </LinkButton>
@@ -130,12 +190,12 @@ export default function CreateProjectPage() {
     <div className="max-w-[820px] mx-auto px-5 md:px-8 py-12 lg:py-16">
       <div className="mb-8">
         <Link to="/discover" className="text-xs text-ink-muted hover:text-ink inline-flex items-center gap-1">
-          <ArrowLeft className="w-3.5 h-3.5" />
+          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           Back to discover
         </Link>
         <h1 className="mt-3 text-3xl font-semibold tracking-tight text-ink">Create a project</h1>
         <p className="mt-2 text-sm text-ink-secondary">
-          Start with nothing but an idea or connect an existing repository later.
+          Start with nothing but an idea or link an existing repository later. Maturity reflects readiness and governance, never popularity.
         </p>
       </div>
 
@@ -149,13 +209,16 @@ export default function CreateProjectPage() {
               <li key={s.id}>
                 <button
                   type="button"
-                  onClick={() => setStep(s.id)}
-                  className={`relative py-3 text-xs font-medium inline-flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+                  onClick={() => {
+                    setError(null);
+                    setStep(s.id);
+                  }}
+                  className={`relative py-3 min-h-[44px] text-xs font-medium inline-flex items-center gap-2 cursor-pointer whitespace-nowrap ${
                     active ? 'text-ink' : done ? 'text-ink-secondary' : 'text-ink-muted'
                   }`}
                 >
                   <span className="font-mono tabular-nums">
-                    {done ? <Check className="w-3.5 h-3.5 text-ok" /> : `0${s.id}`}
+                    {done ? <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" /> : `0${s.id}`}
                   </span>
                   {s.label}
                   {active ? <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-accent" /> : null}
@@ -182,11 +245,17 @@ export default function CreateProjectPage() {
               />
             </div>
             <div>
-              <label htmlFor="proj-short" className="block text-sm font-medium text-ink mb-1.5">
-                Short description
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="proj-short" className="text-sm font-medium text-ink">
+                  Short description
+                </label>
+                <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                  {shortDescription.trim().length}/180
+                </span>
+              </div>
               <input
                 id="proj-short"
+                maxLength={180}
                 value={shortDescription}
                 onChange={(e) => setShortDescription(e.target.value)}
                 placeholder="One concise sentence explaining what the project builds."
@@ -210,7 +279,7 @@ export default function CreateProjectPage() {
         ) : null}
 
         {step === 2 ? (
-          <div className="space-y-5">
+          <div className="space-y-6">
             <fieldset>
               <legend className="text-sm font-medium text-ink mb-3">Project type</legend>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -251,6 +320,18 @@ export default function CreateProjectPage() {
               <p className="mt-1.5 text-xs text-ink-muted">
                 Leave blank if you have not created a repository yet.
               </p>
+            </div>
+
+            <div className="border-t border-line pt-5">
+              <p className="text-xs font-semibold text-ink mb-3">How maturity levels work</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {MATURITY_LEVELS.map((m) => (
+                  <div key={m.level} className="space-y-1">
+                    <div className="font-mono text-xs text-accent">{m.level}</div>
+                    <p className="text-xs text-ink-secondary leading-relaxed">{m.summary}</p>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         ) : null}
@@ -473,6 +554,16 @@ export default function CreateProjectPage() {
                 className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
               />
             </div>
+
+            <div className="border-t border-line pt-5 space-y-2 text-xs">
+              <p className="font-semibold text-ink">Ready to publish summary</p>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-ink-secondary">
+                <div><dt className="inline text-ink-muted">Name: </dt><dd className="inline">{name.trim() || 'Not set'}</dd></div>
+                <div><dt className="inline text-ink-muted">Category: </dt><dd className="inline">{category}</dd></div>
+                <div><dt className="inline text-ink-muted">Stack: </dt><dd className="inline font-mono">{splitList(techInput).join(' / ') || 'None'}</dd></div>
+                <div><dt className="inline text-ink-muted">Repository: </dt><dd className="inline">{repositoryUrl.trim() ? 'Linked' : 'None yet (starts as Idea)'}</dd></div>
+              </dl>
+            </div>
           </div>
         ) : null}
 
@@ -485,7 +576,7 @@ export default function CreateProjectPage() {
         <div className="pt-4 border-t border-line flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             {step > 1 ? (
-              <Button variant="secondary" onClick={() => setStep((s) => s - 1)}>
+              <Button variant="secondary" onClick={() => { setError(null); setStep((s) => s - 1); }}>
                 <ArrowLeft className="w-4 h-4" />
                 Back
               </Button>
@@ -497,7 +588,7 @@ export default function CreateProjectPage() {
               Save draft
             </Button>
             {step < 6 ? (
-              <Button onClick={() => setStep((s) => s + 1)}>
+              <Button onClick={handleContinue}>
                 Continue
                 <ArrowRight className="w-4 h-4" />
               </Button>

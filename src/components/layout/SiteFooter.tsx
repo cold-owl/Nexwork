@@ -13,9 +13,6 @@ export function SiteFooter() {
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-ink-secondary">
               A collaborative engineering environment for turning early ideas into maintained, verifiable software and hardware projects.
             </p>
-            <p className="mt-4 font-mono text-xs text-ink-muted">
-              Placeholder brand name configured in src/config/brand.ts
-            </p>
           </div>
 
           <div className="md:col-span-2">
@@ -68,7 +65,7 @@ export function SiteFooter() {
             &copy; {BRAND_CONFIG.copyrightYear} {BRAND_CONFIG.name}. Demonstration entries are labeled as sample data.
           </span>
           <span className="font-mono">
-            Architecture: Cloudflare Workers &middot; D1 &middot; R2 &middot; KV
+            Cloudflare Workers &middot; D1
           </span>
         </div>
       </div>

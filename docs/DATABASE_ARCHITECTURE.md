@@ -168,9 +168,10 @@ npx wrangler d1 migrations apply draftwork-db --remote
 # 3. Load idempotent demo dataset (all rows is_demo = 1)
 npx wrangler d1 execute draftwork-db --remote --file=database/seed.sql
 
-# 4. Verify table count and demo row counts
+# 4. Verify all 18 tables, 3 migrations, 29 foreign keys, 53 indexes, and 21 triggers (uses separate COUNT(*) queries; avoids D1's 5-term UNION ALL limit)
+node scripts/d1-provision.mjs --remote --mode=verify
 npx wrangler d1 execute draftwork-db --remote --command="SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations' ORDER BY name;"
-npx wrangler d1 execute draftwork-db --remote --command="SELECT 'users' AS tbl, COUNT(*) AS cnt FROM users UNION ALL SELECT 'projects', COUNT(*) FROM projects UNION ALL SELECT 'project_skills', COUNT(*) FROM project_skills UNION ALL SELECT 'project_members', COUNT(*) FROM project_members UNION ALL SELECT 'project_tasks', COUNT(*) FROM project_tasks UNION ALL SELECT 'project_milestones', COUNT(*) FROM project_milestones UNION ALL SELECT 'project_discussions', COUNT(*) FROM project_discussions UNION ALL SELECT 'discussion_comments', COUNT(*) FROM discussion_comments UNION ALL SELECT 'contributions', COUNT(*) FROM contributions UNION ALL SELECT 'community_posts', COUNT(*) FROM community_posts UNION ALL SELECT 'community_post_reactions', COUNT(*) FROM community_post_reactions UNION ALL SELECT 'community_post_comments', COUNT(*) FROM community_post_comments UNION ALL SELECT 'project_activity', COUNT(*) FROM project_activity;"
+npx wrangler d1 execute draftwork-db --remote --command="SELECT name FROM d1_migrations ORDER BY id ASC;"
 ```
 
 ### Backup & Recovery

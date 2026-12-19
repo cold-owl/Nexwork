@@ -204,15 +204,57 @@ export function verifyWranglerConfigText(tomlText) {
   return { ok: errors.length === 0, errors };
 }
 
+export const SAFE_IDENTIFIER_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+
+export function formatWranglerFailure(args, err) {
+  const cmd = `npx --yes wrangler ${args.join(' ')}`;
+  const status = err?.status ?? 'unknown';
+  const signal = err?.signal ? ` (signal: ${err.signal})` : '';
+  const stdout = err?.stdout ? String(err.stdout).trim() : '';
+  const stderr = err?.stderr ? String(err.stderr).trim() : '';
+  const parts = [`Wrangler command failed (exit ${status}${signal}): ${cmd}`];
+  if (stderr) {
+    parts.push(`--- stderr ---\n${stderr}`);
+  }
+  if (stdout) {
+    parts.push(`--- stdout ---\n${stdout}`);
+  }
+  if (!stderr && !stdout && err?.message) {
+    parts.push(`Details: ${err.message}`);
+  }
+  return parts.join('\n');
+}
+
+export function buildTableCountQuery(tableName) {
+  if (!SAFE_IDENTIFIER_RE.test(tableName)) {
+    throw new Error(`Unsafe SQL table identifier rejected: "${tableName}"`);
+  }
+  return `SELECT COUNT(*) AS cnt FROM "${tableName}";`;
+}
+
+export function buildDemoCountQuery(tableName, isDemo) {
+  if (!Object.hasOwn(EXPECTED_DEMO_COUNTS, tableName)) {
+    throw new Error(`Unexpected demo table rejected: "${tableName}"`);
+  }
+  if (isDemo !== 0 && isDemo !== 1) {
+    throw new Error(`Invalid is_demo flag: ${String(isDemo)}`);
+  }
+  return `SELECT COUNT(*) AS cnt FROM "${tableName}" WHERE is_demo = ${isDemo};`;
+}
+
 export function parseWranglerJson(stdout) {
   const trimmed = stdout.trim();
   const startIdx = trimmed.indexOf('[');
   if (startIdx === -1) {
-    throw new Error('Could not locate JSON output from Wrangler.');
+    throw new Error(`Could not locate JSON output from Wrangler.\n--- raw output ---\n${trimmed}`);
   }
   const parsed = JSON.parse(trimmed.slice(startIdx));
   if (!Array.isArray(parsed)) {
     throw new Error('Unexpected Wrangler JSON shape (expected array).');
+  }
+  const d1Error = parsed.find((entry) => entry && entry.success === false);
+  if (d1Error) {
+    throw new Error(`D1 query returned failure: ${JSON.stringify(d1Error)}`);
   }
   return parsed.flatMap((entry) => (Array.isArray(entry?.results) ? entry.results : []));
 }
@@ -335,7 +377,12 @@ export function evaluateRemoteState(objects, migrationNames = [], tableRowCounts
   };
 }
 
-export function evaluateSchemaVerification(objects, fkCount, fkViolations) {
+export function evaluateSchemaVerification(
+  objects,
+  fkCount,
+  fkViolations,
+  migrationNames = null,
+) {
   const tableNames = objects
     .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
     .map((o) => String(o.name));
@@ -354,11 +401,24 @@ export function evaluateSchemaVerification(objects, fkCount, fkViolations) {
   const missingIndexes = EXPECTED_INDEXES.filter((name) => !indexNames.has(name));
   const missingTriggers = EXPECTED_TRIGGERS.filter((name) => !triggerNames.has(name));
 
+  const missingMigrations =
+    migrationNames === null
+      ? []
+      : EXPECTED_MIGRATIONS.filter((name) => !migrationNames.includes(name));
+  const unexpectedMigrations =
+    migrationNames === null
+      ? []
+      : migrationNames.filter((name) => !EXPECTED_MIGRATIONS.includes(name));
+  const migrationsOk =
+    migrationNames === null ||
+    (missingMigrations.length === 0 && unexpectedMigrations.length === 0);
+
   const ok =
     missingTables.length === 0 &&
     unexpectedTables.length === 0 &&
     missingIndexes.length === 0 &&
     missingTriggers.length === 0 &&
+    migrationsOk &&
     fkCount === EXPECTED_FK_COUNT &&
     fkViolations.length === 0;
 
@@ -371,6 +431,10 @@ export function evaluateSchemaVerification(objects, fkCount, fkViolations) {
     missingIndexes,
     triggerCount: EXPECTED_TRIGGERS.length - missingTriggers.length,
     missingTriggers,
+    migrationsChecked: migrationNames !== null,
+    migrationCount: migrationNames === null ? null : migrationNames.length,
+    missingMigrations,
+    unexpectedMigrations,
     fkCount,
     expectedFkCount: EXPECTED_FK_COUNT,
     fkViolations,
@@ -415,10 +479,16 @@ export function evaluateSeedVerification(demoCounts, realCounts, safetyChecks, f
 }
 
 function runWrangler(args, { parseJson = false, inheritOutput = false } = {}) {
-  const output = execFileSync('npx', ['--yes', 'wrangler', ...args], {
-    encoding: 'utf8',
-    stdio: inheritOutput ? 'inherit' : ['ignore', 'pipe', 'pipe'],
-  });
+  let output = '';
+  try {
+    output = execFileSync('npx', ['--yes', 'wrangler', ...args], {
+      encoding: 'utf8',
+      stdio: inheritOutput ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 10 * 1024 * 1024,
+    });
+  } catch (err) {
+    throw new Error(formatWranglerFailure(args, err));
+  }
   if (parseJson) {
     return parseWranglerJson(output);
   }
@@ -448,27 +518,41 @@ function collectMigrationNames(objects, targetFlag) {
   return rows.map((r) => String(r.name));
 }
 
-function collectRowCounts(tableNames, targetFlag) {
+export function collectRowCounts(tableNames, targetFlag, executeSqlFn = executeSqlJson) {
   if (tableNames.length === 0) return {};
-  const parts = tableNames.map((t) => `SELECT '${t}' AS tbl, COUNT(*) AS cnt FROM "${t}"`);
-  const rows = executeSqlJson(`${parts.join(' UNION ALL ')};`, targetFlag);
-  return Object.fromEntries(rows.map((r) => [String(r.tbl), Number(r.cnt)]));
+  const counts = {};
+  for (const tableName of tableNames) {
+    const sql = buildTableCountQuery(tableName);
+    try {
+      const rows = executeSqlFn(sql, targetFlag);
+      counts[tableName] = Number(rows[0]?.cnt ?? 0);
+    } catch (err) {
+      throw new Error(
+        `Failed counting rows in table "${tableName}" (${sql}):\n${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  return counts;
 }
 
-function collectDemoAndRealCounts(targetFlag) {
-  const tables = Object.keys(EXPECTED_DEMO_COUNTS);
-  const demoSql = tables
-    .map((t) => `SELECT '${t}' AS tbl, COUNT(*) AS cnt FROM "${t}" WHERE is_demo = 1`)
-    .join(' UNION ALL ');
-  const realSql = tables
-    .map((t) => `SELECT '${t}' AS tbl, COUNT(*) AS cnt FROM "${t}" WHERE is_demo = 0`)
-    .join(' UNION ALL ');
-  const demoRows = executeSqlJson(`${demoSql};`, targetFlag);
-  const realRows = executeSqlJson(`${realSql};`, targetFlag);
-  return {
-    demoCounts: Object.fromEntries(demoRows.map((r) => [String(r.tbl), Number(r.cnt)])),
-    realCounts: Object.fromEntries(realRows.map((r) => [String(r.tbl), Number(r.cnt)])),
-  };
+export function collectDemoAndRealCounts(targetFlag, executeSqlFn = executeSqlJson) {
+  const demoCounts = {};
+  const realCounts = {};
+  for (const tableName of Object.keys(EXPECTED_DEMO_COUNTS)) {
+    const demoSql = buildDemoCountQuery(tableName, 1);
+    const realSql = buildDemoCountQuery(tableName, 0);
+    try {
+      const demoRows = executeSqlFn(demoSql, targetFlag);
+      demoCounts[tableName] = Number(demoRows[0]?.cnt ?? 0);
+      const realRows = executeSqlFn(realSql, targetFlag);
+      realCounts[tableName] = Number(realRows[0]?.cnt ?? 0);
+    } catch (err) {
+      throw new Error(
+        `Failed counting demo/real rows in table "${tableName}":\n${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  return { demoCounts, realCounts };
 }
 
 function collectDemoSafetyChecks(targetFlag) {
@@ -497,19 +581,38 @@ function runInspect(targetFlag) {
   console.log('\n1. Running wrangler d1 migrations list...');
   runWrangler(['d1', 'migrations', 'list', DATABASE_NAME, targetFlag], { inheritOutput: true });
 
-  console.log('\n2. Inspecting sqlite_master objects and existing row counts...');
+  console.log('\n2. Inspecting sqlite_master objects and d1_migrations ledger...');
   const objects = collectRemoteObjects(targetFlag);
   const migrationNames = collectMigrationNames(objects, targetFlag);
   const userTables = objects
     .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
     .map((o) => String(o.name));
-  const rowCounts = collectRowCounts(userTables, targetFlag);
+
+  // Verify table inventory BEFORE issuing individual COUNT(*) queries
+  const expectedSet = new Set(EXPECTED_TABLES);
+  const unexpectedTables = userTables.filter((name) => !expectedSet.has(name));
+  const missingTables = EXPECTED_TABLES.filter((name) => !userTables.includes(name));
+  let rowCounts = {};
+  if (userTables.length > 0 && unexpectedTables.length === 0) {
+    if (missingTables.length === 0) {
+      console.log(`\n3. All ${EXPECTED_TABLES.length} expected tables found. Counting rows per table...`);
+      rowCounts = collectRowCounts(EXPECTED_TABLES, targetFlag);
+    } else {
+      console.log(
+        `\n3. Partial schema (${userTables.length}/${EXPECTED_TABLES.length} expected tables). Counting existing tables...`,
+      );
+      rowCounts = collectRowCounts(userTables, targetFlag);
+    }
+  } else if (unexpectedTables.length > 0) {
+    console.log(`\n3. Unexpected table(s) detected (${unexpectedTables.join(', ')}). Skipping row-count queries.`);
+  }
+
   const state = evaluateRemoteState(objects, migrationNames, rowCounts);
 
   console.log('\n=== Remote State Report ===');
   console.log(`Status:              ${state.status}`);
   console.log(`Safe to migrate now: ${state.safeToMigrate ? 'YES (awaiting explicit approval)' : 'NO'}`);
-  console.log(`User tables found:   ${state.tableNames.length}`);
+  console.log(`User tables found:   ${state.tableNames.length}/${EXPECTED_TABLES.length}`);
   console.log(`Migrations table:    ${state.hasMigrationsTable ? 'present' : 'not yet created'}`);
   console.log(`Recorded migrations: ${state.appliedMigrations.length > 0 ? state.appliedMigrations.join(', ') : '(none)'}`);
   if (state.nonEmptyTables.length > 0) {
@@ -532,10 +635,17 @@ function runInspect(targetFlag) {
 function runVerify(targetFlag) {
   console.log(`\n=== Draftwork D1 Schema Verification (${DATABASE_NAME} / ${targetFlag}) ===`);
   const objects = collectRemoteObjects(targetFlag);
-  const { fkCount, violations } = collectFkSummary(targetFlag);
-  const report = evaluateSchemaVerification(objects, fkCount, violations);
+  const migrationNames = collectMigrationNames(objects, targetFlag);
+  const presentUserTables = objects
+    .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
+    .map((o) => String(o.name));
+  const missingTablesBeforeFk = EXPECTED_TABLES.filter((name) => !presentUserTables.includes(name));
+  const { fkCount, violations } =
+    missingTablesBeforeFk.length === 0 ? collectFkSummary(targetFlag) : { fkCount: 0, violations: [] };
+  const report = evaluateSchemaVerification(objects, fkCount, violations, migrationNames);
 
   console.log(`Tables:         ${report.tableCount}/${EXPECTED_TABLES.length}`);
+  console.log(`Migrations:     ${report.migrationCount ?? 0}/${EXPECTED_MIGRATIONS.length}`);
   console.log(`Foreign keys:   ${report.fkCount}/${report.expectedFkCount}`);
   console.log(`Named indexes:  ${report.indexCount}/${EXPECTED_INDEXES.length}`);
   console.log(`Triggers:       ${report.triggerCount}/${EXPECTED_TRIGGERS.length}`);
@@ -543,6 +653,12 @@ function runVerify(targetFlag) {
 
   if (report.missingTables.length > 0) console.error(`Missing tables: ${report.missingTables.join(', ')}`);
   if (report.unexpectedTables.length > 0) console.error(`Unexpected tables: ${report.unexpectedTables.join(', ')}`);
+  if (report.missingMigrations.length > 0) {
+    console.error(`Missing migrations in d1_migrations: ${report.missingMigrations.join(', ')}`);
+  }
+  if (report.unexpectedMigrations.length > 0) {
+    console.error(`Unexpected migrations in d1_migrations: ${report.unexpectedMigrations.join(', ')}`);
+  }
   if (report.missingIndexes.length > 0) console.error(`Missing indexes: ${report.missingIndexes.join(', ')}`);
   if (report.missingTriggers.length > 0) console.error(`Missing triggers: ${report.missingTriggers.join(', ')}`);
   if (report.fkViolations.length > 0) console.error(`FK violations detected: ${JSON.stringify(report.fkViolations)}`);
@@ -552,6 +668,16 @@ function runVerify(targetFlag) {
 
 function runVerifySeed(targetFlag) {
   console.log(`\n=== Draftwork D1 Seed Verification (${DATABASE_NAME} / ${targetFlag}) ===`);
+  const objects = collectRemoteObjects(targetFlag);
+  const presentUserTables = objects
+    .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
+    .map((o) => String(o.name));
+  const missingTables = EXPECTED_TABLES.filter((name) => !presentUserTables.includes(name));
+  if (missingTables.length > 0) {
+    throw new Error(
+      `Cannot verify seed because expected table(s) are missing: ${missingTables.join(', ')}`,
+    );
+  }
   const { demoCounts, realCounts } = collectDemoAndRealCounts(targetFlag);
   const safetyChecks = collectDemoSafetyChecks(targetFlag);
   const violations = executeSqlJson('PRAGMA foreign_key_check;', targetFlag);

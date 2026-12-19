@@ -1,9 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { MessageSquare, ThumbsUp } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
-import { COMMUNITY_CATEGORIES, type CommunityCategory, type CommunityPost } from '../types/domain';
+import { COMMUNITY_CATEGORIES, type CommunityCategory, type CommunityPost, type ProjectSummary } from '../types/domain';
 import { formatRelativeDate } from '../lib/format';
 import { Button } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
@@ -13,30 +13,46 @@ export default function CommunityPage() {
   const navigate = useNavigate();
 
   const [posts, setPosts] = useState<CommunityPost[]>([]);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState<CommunityCategory | 'all'>('all');
   const [composerOpen, setComposerOpen] = useState(false);
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [category, setCategory] = useState<CommunityCategory>('technical');
+  const [projectId, setProjectId] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const [publishing, setPublishing] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    let active = true;
+  const loadPosts = useCallback(async () => {
     setLoading(true);
-    apiRequest<{ posts: CommunityPost[] }>('/api/community')
-      .then((res) => {
-        if (active) setPosts(res.posts);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+    setLoadError(null);
+    try {
+      const res = await apiRequest<{ posts: CommunityPost[] }>('/api/community');
+      setPosts(res.posts);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Could not load community posts.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPosts();
+  }, [loadPosts, user]);
+
+  useEffect(() => {
+    if (!composerOpen || projects.length > 0) return;
+    apiRequest<{ projects: ProjectSummary[] }>('/api/projects')
+      .then((res) => setProjects(res.projects))
+      .catch(() => {
+        // Optional project linking stays empty if unavailable
       });
-    return () => {
-      active = false;
-    };
-  }, [user]);
+  }, [composerOpen, projects.length]);
 
   const visiblePosts =
     activeCategory === 'all' ? posts : posts.filter((p) => p.category === activeCategory);
@@ -48,17 +64,26 @@ export default function CommunityPage() {
       navigate('/login');
       return;
     }
+    setPublishing(true);
     try {
       const res = await apiRequest<{ post: CommunityPost }>('/api/community', {
         method: 'POST',
-        body: JSON.stringify({ title, content, category }),
+        body: JSON.stringify({
+          title,
+          content,
+          category,
+          projectId: projectId || null,
+        }),
       });
       setPosts((prev) => [res.post, ...prev]);
       setTitle('');
       setContent('');
+      setProjectId('');
       setComposerOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not publish post.');
+    } finally {
+      setPublishing(false);
     }
   };
 
@@ -67,13 +92,14 @@ export default function CommunityPage() {
       navigate('/login');
       return;
     }
+    setActionError(null);
     try {
       const res = await apiRequest<{ post: CommunityPost }>(`/api/community/${postId}/react`, {
         method: 'POST',
       });
       setPosts((prev) => prev.map((p) => (p.id === postId ? res.post : p)));
-    } catch {
-      // ignore
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not update reaction.');
     }
   };
 
@@ -83,7 +109,11 @@ export default function CommunityPage() {
       return;
     }
     const text = (replyDrafts[postId] ?? '').trim();
-    if (!text) return;
+    if (text.length < 2) {
+      setActionError('Reply must be at least 2 characters.');
+      return;
+    }
+    setActionError(null);
     try {
       const res = await apiRequest<{ post: CommunityPost }>(`/api/community/${postId}/comments`, {
         method: 'POST',
@@ -91,9 +121,14 @@ export default function CommunityPage() {
       });
       setPosts((prev) => prev.map((p) => (p.id === postId ? res.post : p)));
       setReplyDrafts((prev) => ({ ...prev, [postId]: '' }));
-    } catch {
-      // ignore
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not post reply.');
     }
+  };
+
+  const openComposer = () => {
+    if (!user) navigate('/login');
+    else setComposerOpen((v) => !v);
   };
 
   return (
@@ -105,12 +140,7 @@ export default function CommunityPage() {
             Technical questions, project updates, research notes, and open engineering conversations.
           </p>
         </div>
-        <Button
-          onClick={() => {
-            if (!user) navigate('/login');
-            else setComposerOpen((v) => !v);
-          }}
-        >
+        <Button onClick={openComposer}>
           {composerOpen ? 'Close editor' : 'New post'}
         </Button>
       </div>
@@ -121,30 +151,40 @@ export default function CommunityPage() {
           <button
             type="button"
             onClick={() => setActiveCategory('all')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer tabular-nums ${
               activeCategory === 'all'
                 ? 'bg-surface text-ink border border-line'
                 : 'text-ink-secondary hover:text-ink border border-transparent'
             }`}
           >
-            All
+            All <span className="font-mono text-ink-muted ml-1">{posts.length}</span>
           </button>
-          {COMMUNITY_CATEGORIES.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setActiveCategory(cat.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                activeCategory === cat.id
-                  ? 'bg-surface text-ink border border-line'
-                  : 'text-ink-secondary hover:text-ink border border-transparent'
-              }`}
-            >
-              {cat.label}
-            </button>
-          ))}
+          {COMMUNITY_CATEGORIES.map((cat) => {
+            const count = posts.filter((p) => p.category === cat.id).length;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setActiveCategory(cat.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer tabular-nums ${
+                  activeCategory === cat.id
+                    ? 'bg-surface text-ink border border-line'
+                    : 'text-ink-secondary hover:text-ink border border-transparent'
+                }`}
+              >
+                {cat.label}
+                {count > 0 ? <span className="font-mono text-ink-muted ml-1">{count}</span> : null}
+              </button>
+            );
+          })}
         </div>
       </div>
+
+      {actionError ? (
+        <div role="alert" className="mt-4 px-4 py-2.5 border border-danger/50 bg-surface rounded-md text-xs text-danger">
+          {actionError}
+        </div>
+      ) : null}
 
       {composerOpen ? (
         <form onSubmit={handlePublish} className="my-6 border border-line bg-surface rounded-lg p-6 space-y-4">
@@ -170,6 +210,26 @@ export default function CommunityPage() {
               ))}
             </select>
           </div>
+          {projects.length > 0 ? (
+            <div>
+              <label htmlFor="community-project" className="sr-only">
+                Link related project (optional)
+              </label>
+              <select
+                id="community-project"
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                className="w-full sm:w-auto sm:min-w-[260px] h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink-secondary"
+              >
+                <option value="">No linked project (optional)</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    Project: {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
           <textarea
             required
             rows={4}
@@ -184,12 +244,22 @@ export default function CommunityPage() {
             <Button variant="secondary" onClick={() => setComposerOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Publish post</Button>
+            <Button type="submit" disabled={publishing}>
+              {publishing ? 'Publishing...' : 'Publish post'}
+            </Button>
           </div>
         </form>
       ) : null}
 
-      {loading ? (
+      {loadError ? (
+        <div className="py-10">
+          <EmptyState
+            title="Could not load community feed"
+            description={loadError}
+            action={<Button variant="secondary" onClick={loadPosts}>Retry</Button>}
+          />
+        </div>
+      ) : loading ? (
         <div className="py-8 space-y-4">
           {[1, 2, 3].map((i) => (
             <SkeletonRow key={i} className="h-28 w-full" />
@@ -200,6 +270,11 @@ export default function CommunityPage() {
           <EmptyState
             title="No posts in this category yet"
             description="Start a technical conversation or switch to another category."
+            action={
+              <Button variant="secondary" onClick={openComposer}>
+                New post
+              </Button>
+            }
           />
         </div>
       ) : (
@@ -238,11 +313,11 @@ export default function CommunityPage() {
                       : 'border-line text-ink-secondary hover:text-ink hover:bg-surface'
                   }`}
                 >
-                  <ThumbsUp className="w-3.5 h-3.5" />
+                  <ThumbsUp className="w-3.5 h-3.5" aria-hidden="true" />
                   {post.reactionsCount}
                 </button>
                 <span className="inline-flex items-center gap-1.5 tabular-nums">
-                  <MessageSquare className="w-3.5 h-3.5" />
+                  <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
                   {post.comments.length} {post.comments.length === 1 ? 'reply' : 'replies'}
                 </span>
                 {post.projectName && post.projectSlug ? (
@@ -266,7 +341,13 @@ export default function CommunityPage() {
                     </div>
                   ))}
                   {user ? (
-                    <div className="flex gap-2 pt-1 max-w-xl">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleReply(post.id);
+                      }}
+                      className="flex gap-2 pt-1 max-w-xl"
+                    >
                       <input
                         value={replyDrafts[post.id] ?? ''}
                         onChange={(e) =>
@@ -276,10 +357,10 @@ export default function CommunityPage() {
                         aria-label={`Reply to ${post.title}`}
                         className="flex-1 h-9 px-3 text-xs bg-surface border border-line rounded-md text-ink"
                       />
-                      <Button variant="secondary" size="sm" onClick={() => handleReply(post.id)}>
+                      <Button type="submit" variant="secondary" size="sm">
                         Reply
                       </Button>
-                    </div>
+                    </form>
                   ) : null}
                 </div>
               ) : null}
