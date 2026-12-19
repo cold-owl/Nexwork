@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Circle } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import {
@@ -10,6 +10,8 @@ import {
   type ProjectDetail,
   type ProjectType,
 } from '../types/domain';
+import { PROJECT_TEMPLATES, composeProjectDescription, type ProjectTemplate } from '../lib/projectTemplates';
+import { evaluateProjectReadiness } from '../lib/readiness';
 import { createProjectSchema, isSafeHttpUrl } from '../lib/validation';
 import { Button, LinkButton } from '../components/ui/Button';
 
@@ -19,7 +21,7 @@ const STEPS = [
   { id: 3, label: 'Stack' },
   { id: 4, label: 'Team' },
   { id: 5, label: 'Plan' },
-  { id: 6, label: 'Settings' },
+  { id: 6, label: 'Review' },
 ];
 
 const MATURITY_LEVELS = [
@@ -44,11 +46,14 @@ export default function CreateProjectPage() {
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
 
   // Form state
   const [name, setName] = useState('');
   const [shortDescription, setShortDescription] = useState('');
-  const [fullDescription, setFullDescription] = useState('');
+  const [problemStatement, setProblemStatement] = useState('');
+  const [proposedSolution, setProposedSolution] = useState('');
+  const [additionalContext, setAdditionalContext] = useState('');
   const [category, setCategory] = useState<ProjectCategory>('Developer tools');
   const [projectType, setProjectType] = useState<ProjectType>('new_idea');
   const [repositoryUrl, setRepositoryUrl] = useState('');
@@ -73,6 +78,74 @@ export default function CreateProjectPage() {
       .map((s) => s.trim())
       .filter(Boolean);
 
+  const selectedTemplate = useMemo(
+    () => PROJECT_TEMPLATES.find((t) => t.id === selectedTemplateId) ?? null,
+    [selectedTemplateId],
+  );
+
+  const composedFullDescription = useMemo(
+    () =>
+      composeProjectDescription({
+        problemStatement,
+        proposedSolution,
+        additionalContext,
+      }),
+    [problemStatement, proposedSolution, additionalContext],
+  );
+
+  const readiness = useMemo(
+    () =>
+      evaluateProjectReadiness({
+        name,
+        shortDescription,
+        fullDescription: composedFullDescription,
+        technologies: splitList(techInput),
+        requiredRoles: splitList(rolesInput),
+        goals: goalsInput
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        gettingStarted,
+        contributionGuidelines,
+        codeOfConduct,
+        hasRepository: Boolean(repositoryUrl.trim() && isSafeHttpUrl(repositoryUrl)),
+        hasInitialTask: initialTaskTitle.trim().length >= 3,
+        hasInitialMilestone: initialMilestoneTitle.trim().length >= 3,
+        maturityLevel: 'idea',
+      }),
+    [
+      name,
+      shortDescription,
+      composedFullDescription,
+      techInput,
+      rolesInput,
+      goalsInput,
+      gettingStarted,
+      contributionGuidelines,
+      codeOfConduct,
+      repositoryUrl,
+      initialTaskTitle,
+      initialMilestoneTitle,
+    ],
+  );
+
+  const applyTemplate = (template: ProjectTemplate) => {
+    setSelectedTemplateId(template.id);
+    setCategory(template.category);
+    setProjectType(template.projectType);
+    setDifficulty(template.difficulty);
+    setTechInput(template.technologies.join(', '));
+    setRolesInput(template.requiredRoles.join(', '));
+    setCollaboratorsSought(template.collaboratorsSought);
+    setBeginnersWelcome(template.beginnersWelcome);
+    setGoalsInput(template.goals.join('\n'));
+    setInitialMilestoneTitle(template.initialMilestoneTitle);
+    setInitialTaskTitle(template.initialTaskTitle);
+    setGettingStarted(template.gettingStarted);
+    setLicense(template.license);
+    setError(null);
+  };
+
   const validateCurrentStep = (): boolean => {
     setError(null);
     if (step === 1) {
@@ -84,8 +157,8 @@ export default function CreateProjectPage() {
         setError('Short description must be at least 12 characters.');
         return false;
       }
-      if (fullDescription.trim().length < 20) {
-        setError('Full description must be at least 20 characters.');
+      if (composedFullDescription.length < 20) {
+        setError('Describe the problem and proposed solution (at least 20 characters combined).');
         return false;
       }
     }
@@ -110,7 +183,7 @@ export default function CreateProjectPage() {
     const payload = {
       name,
       shortDescription,
-      fullDescription,
+      fullDescription: composedFullDescription,
       category,
       projectType,
       difficulty,
@@ -187,16 +260,21 @@ export default function CreateProjectPage() {
   }
 
   return (
-    <div className="max-w-[820px] mx-auto px-5 md:px-8 py-12 lg:py-16">
-      <div className="mb-8">
-        <Link to="/discover" className="text-xs text-ink-muted hover:text-ink inline-flex items-center gap-1">
-          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          Back to discover
-        </Link>
-        <h1 className="mt-3 text-3xl font-semibold tracking-tight text-ink">Create a project</h1>
-        <p className="mt-2 text-sm text-ink-secondary">
-          Start with nothing but an idea or link an existing repository later. Maturity reflects readiness and governance, never popularity.
-        </p>
+    <div className="max-w-[920px] mx-auto px-5 md:px-8 py-12 lg:py-16">
+      <div className="mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <Link to="/discover" className="text-xs text-ink-muted hover:text-ink inline-flex items-center gap-1">
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            Back to discover
+          </Link>
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-ink">Create a project</h1>
+          <p className="mt-2 text-sm text-ink-secondary max-w-xl">
+            Start with nothing but an idea or link an existing repository later. Maturity reflects readiness and governance, never popularity.
+          </p>
+        </div>
+        <div className="text-xs font-mono text-ink-muted tabular-nums shrink-0">
+          Readiness: <span className="text-ink font-medium">{readiness.recommendedPassed}/{readiness.recommendedTotal}</span> core checks
+        </div>
       </div>
 
       {/* Stepper */}
@@ -231,49 +309,134 @@ export default function CreateProjectPage() {
 
       <div className="border border-line bg-surface rounded-lg p-6 md:p-8 space-y-6">
         {step === 1 ? (
-          <div className="space-y-5">
-            <div>
-              <label htmlFor="proj-name" className="block text-sm font-medium text-ink mb-1.5">
-                Project name
-              </label>
-              <input
-                id="proj-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Open Wind Tunnel"
-                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
-              />
-            </div>
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label htmlFor="proj-short" className="text-sm font-medium text-ink">
-                  Short description
-                </label>
-                <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-                  {shortDescription.trim().length}/180
-                </span>
+          <div className="space-y-6">
+            {/* Domain templates */}
+            <div className="pb-6 border-b border-line">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-ink">Start from a template (optional)</h2>
+                  <p className="text-xs text-ink-muted mt-0.5">
+                    Fills suggested goals, starter task, milestone, stack, and roles. You can customize every field.
+                  </p>
+                </div>
+                {selectedTemplate ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTemplateId(null)}
+                    className="text-xs text-ink-muted hover:text-ink cursor-pointer"
+                  >
+                    Clear selection
+                  </button>
+                ) : null}
               </div>
-              <input
-                id="proj-short"
-                maxLength={180}
-                value={shortDescription}
-                onChange={(e) => setShortDescription(e.target.value)}
-                placeholder="One concise sentence explaining what the project builds."
-                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {PROJECT_TEMPLATES.map((tpl) => {
+                  const isSelected = tpl.id === selectedTemplateId;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => applyTemplate(tpl)}
+                      aria-pressed={isSelected}
+                      className={`p-3 text-left rounded-md border transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'border-accent bg-accent-soft'
+                          : 'border-line bg-canvas hover:border-line-strong'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-ink">{tpl.label}</div>
+                      <div className="mt-1 text-[11px] text-ink-secondary line-clamp-2 leading-snug">
+                        {tpl.summary}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div>
-              <label htmlFor="proj-full" className="block text-sm font-medium text-ink mb-1.5">
-                Full description
-              </label>
-              <textarea
-                id="proj-full"
-                rows={5}
-                value={fullDescription}
-                onChange={(e) => setFullDescription(e.target.value)}
-                placeholder="Describe the problem, proposed approach, and what kind of collaboration you are looking for."
-                className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
-              />
+
+            <div className="space-y-5">
+              <div>
+                <label htmlFor="proj-name" className="block text-sm font-medium text-ink mb-1.5">
+                  Project name
+                </label>
+                <input
+                  id="proj-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Open Wind Tunnel"
+                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="proj-short" className="text-sm font-medium text-ink">
+                    Short description
+                  </label>
+                  <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                    {shortDescription.trim().length}/180
+                  </span>
+                </div>
+                <input
+                  id="proj-short"
+                  maxLength={180}
+                  value={shortDescription}
+                  onChange={(e) => setShortDescription(e.target.value)}
+                  placeholder="One concise sentence explaining what the project builds."
+                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="proj-problem" className="block text-sm font-medium text-ink mb-1.5">
+                    Problem statement
+                  </label>
+                  <textarea
+                    id="proj-problem"
+                    rows={4}
+                    value={problemStatement}
+                    onChange={(e) => setProblemStatement(e.target.value)}
+                    placeholder={
+                      selectedTemplate?.problemPlaceholder ??
+                      'What specific gap, friction, or unanswered question does this project address?'
+                    }
+                    className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="proj-solution" className="block text-sm font-medium text-ink mb-1.5">
+                    Proposed solution
+                  </label>
+                  <textarea
+                    id="proj-solution"
+                    rows={4}
+                    value={proposedSolution}
+                    onChange={(e) => setProposedSolution(e.target.value)}
+                    placeholder={
+                      selectedTemplate?.solutionPlaceholder ??
+                      'Outline the core approach, technical direction, or deliverable you want to build.'
+                    }
+                    className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="proj-context" className="block text-sm font-medium text-ink mb-1.5">
+                  Additional context (optional)
+                </label>
+                <textarea
+                  id="proj-context"
+                  rows={2}
+                  value={additionalContext}
+                  onChange={(e) => setAdditionalContext(e.target.value)}
+                  placeholder="Prior work, constraints, or what kind of collaboration helps most right now."
+                  className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                />
+                <p className="mt-1.5 text-xs text-ink-muted">
+                  Problem, proposed solution, and context are saved cleanly together in your project overview.
+                </p>
+              </div>
             </div>
           </div>
         ) : null}
@@ -499,7 +662,7 @@ export default function CreateProjectPage() {
         ) : null}
 
         {step === 6 ? (
-          <div className="space-y-5">
+          <div className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="proj-vis" className="block text-sm font-medium text-ink mb-1.5">
@@ -555,8 +718,58 @@ export default function CreateProjectPage() {
               />
             </div>
 
+            {/* Project readiness checker (non-blocking) */}
+            <div className="border-t border-line pt-5 space-y-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-sm font-semibold text-ink">Collaborator readiness check</h2>
+                <span className="font-mono text-xs text-ink-muted tabular-nums">
+                  {readiness.recommendedPassed}/{readiness.recommendedTotal} core details ready
+                </span>
+              </div>
+              <p className="text-xs text-ink-secondary leading-relaxed">
+                {readiness.summary}
+              </p>
+              <ul className="divide-y divide-line border-t border-line">
+                {readiness.items.map((item) => (
+                  <li key={item.id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {item.passed ? (
+                        <Check className="w-3.5 h-3.5 text-ok mt-0.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Circle className="w-3.5 h-3.5 text-ink-muted mt-0.5 shrink-0" aria-hidden="true" />
+                      )}
+                      <div>
+                        <span className={item.passed ? 'text-ink font-medium' : 'text-ink-secondary'}>
+                          {item.label}
+                        </span>
+                        {!item.passed ? (
+                          <p className="text-ink-muted mt-0.5 leading-snug">{item.hint}</p>
+                        ) : null}
+                      </div>
+                    </div>
+                    {!item.passed && item.targetStep && item.targetStep !== 6 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError(null);
+                          setStep(item.targetStep ?? 1);
+                        }}
+                        className="text-accent hover:underline shrink-0 cursor-pointer whitespace-nowrap"
+                      >
+                        Go to step {item.targetStep}
+                      </button>
+                    ) : (
+                      <span className="font-mono text-[11px] text-ink-muted shrink-0">
+                        {item.passed ? 'Ready' : item.optional ? 'Optional' : 'Missing'}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
             <div className="border-t border-line pt-5 space-y-2 text-xs">
-              <p className="font-semibold text-ink">Ready to publish summary</p>
+              <p className="font-semibold text-ink">Publish summary</p>
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-ink-secondary">
                 <div><dt className="inline text-ink-muted">Name: </dt><dd className="inline">{name.trim() || 'Not set'}</dd></div>
                 <div><dt className="inline text-ink-muted">Category: </dt><dd className="inline">{category}</dd></div>

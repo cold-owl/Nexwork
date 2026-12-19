@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { LayoutGrid, List, Search, X } from 'lucide-react';
+import { Check, LayoutGrid, Link2, List, Search, X } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
@@ -9,18 +9,47 @@ import {
   extractAvailableRoles,
   extractAvailableTechnologies,
   filterAndSortProjects,
+  recommendProjectsForUser,
+  type ProjectActivityStatus,
   type ProjectFilterCriteria,
   type ProjectSortOption,
 } from '../lib/filters';
-import { PROJECT_CATEGORIES, type DifficultyLevel, type MaturityLevel, type ProjectCategory, type ProjectSummary } from '../types/domain';
+import {
+  PROJECT_CATEGORIES,
+  type DifficultyLevel,
+  type MaturityLevel,
+  type ProjectCategory,
+  type ProjectSummary,
+  type ProjectType,
+} from '../types/domain';
+import { formatProjectTypeLabel } from '../lib/format';
 import { ProjectCard } from '../components/projects/ProjectCard';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
 
+const ACTIVITY_LABELS: Record<ProjectActivityStatus, string> = {
+  recently_active: 'Recently active (7d)',
+  active: 'Currently active (30d)',
+  low: 'Low activity (31–90d)',
+  dormant: 'Potentially dormant (90d+)',
+};
+
+const VALID_SORTS: readonly ProjectSortOption[] = [
+  'relevance',
+  'activity',
+  'newest',
+  'updated',
+  'contributors',
+  'open_tasks',
+  'seeking',
+];
+
 function readInitialCriteria(params: URLSearchParams): ProjectFilterCriteria {
   const category = params.get('category');
+  const projectType = params.get('type');
   const difficulty = params.get('difficulty');
   const maturity = params.get('maturity');
+  const activity = params.get('activity');
   const sort = params.get('sort');
 
   return {
@@ -28,20 +57,38 @@ function readInitialCriteria(params: URLSearchParams): ProjectFilterCriteria {
     category: (PROJECT_CATEGORIES as readonly string[]).includes(category ?? '')
       ? (category as ProjectCategory)
       : 'All',
+    projectType:
+      projectType === 'new_idea' ||
+      projectType === 'existing_repo' ||
+      projectType === 'research' ||
+      projectType === 'experimental'
+        ? projectType
+        : 'All',
     technology: params.get('tech') ?? 'All',
     role: params.get('role') ?? 'All',
-    difficulty: difficulty === 'beginner' || difficulty === 'intermediate' || difficulty === 'advanced'
-      ? difficulty
-      : 'All',
-    maturity: maturity === 'idea' || maturity === 'active' || maturity === 'established'
-      ? maturity
-      : 'All',
+    difficulty:
+      difficulty === 'beginner' || difficulty === 'intermediate' || difficulty === 'advanced'
+        ? difficulty
+        : 'All',
+    maturity:
+      maturity === 'idea' || maturity === 'active' || maturity === 'established'
+        ? maturity
+        : 'All',
+    activity:
+      activity === 'recently_active' ||
+      activity === 'active' ||
+      activity === 'low' ||
+      activity === 'dormant'
+        ? activity
+        : 'All',
     needsContributorsOnly: params.get('open') === '1',
     beginnersWelcomeOnly: params.get('beginner') === '1',
     noRepoOnly: params.get('norepo') === '1',
-    sortBy: sort === 'newest' || sort === 'updated' || sort === 'contributors' || sort === 'open_tasks'
-      ? sort
-      : 'activity',
+    sortBy: VALID_SORTS.includes(sort as ProjectSortOption)
+      ? (sort as ProjectSortOption)
+      : (params.get('q') ?? '').trim()
+        ? 'relevance'
+        : 'activity',
   };
 }
 
@@ -53,6 +100,8 @@ export default function DiscoverPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [showRecommendations, setShowRecommendations] = useState(true);
   const [criteria, setCriteria] = useState<ProjectFilterCriteria>(() => readInitialCriteria(searchParams));
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [page, setPage] = useState(1);
@@ -79,10 +128,12 @@ export default function DiscoverPage() {
     const next = new URLSearchParams();
     if (criteria.query.trim()) next.set('q', criteria.query.trim());
     if (criteria.category !== 'All') next.set('category', criteria.category);
+    if (criteria.projectType !== 'All') next.set('type', criteria.projectType);
     if (criteria.technology !== 'All') next.set('tech', criteria.technology);
     if (criteria.role !== 'All') next.set('role', criteria.role);
     if (criteria.difficulty !== 'All') next.set('difficulty', criteria.difficulty);
     if (criteria.maturity !== 'All') next.set('maturity', criteria.maturity);
+    if (criteria.activity !== 'All') next.set('activity', criteria.activity);
     if (criteria.needsContributorsOnly) next.set('open', '1');
     if (criteria.beginnersWelcomeOnly) next.set('beginner', '1');
     if (criteria.noRepoOnly) next.set('norepo', '1');
@@ -96,6 +147,11 @@ export default function DiscoverPage() {
     () => filterAndSortProjects(projects, criteria),
     [projects, criteria],
   );
+  const recommendations = useMemo(
+    () => recommendProjectsForUser(projects, user, 3),
+    [projects, user],
+  );
+
   const activeFilterCount = countActiveProjectFilters(criteria);
   const totalPages = Math.max(1, Math.ceil(filteredProjects.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -114,6 +170,11 @@ export default function DiscoverPage() {
       return;
     }
     setActionNotice(null);
+    // Optimistic update with rollback on error
+    const previous = projects;
+    setProjects((prev) =>
+      prev.map((p) => (p.slug === slug ? { ...p, isBookmarked: !p.isBookmarked } : p)),
+    );
     try {
       const res = await apiRequest<{ bookmarked: boolean }>(`/api/projects/${slug}/bookmark`, {
         method: 'POST',
@@ -122,7 +183,18 @@ export default function DiscoverPage() {
         prev.map((p) => (p.slug === slug ? { ...p, isBookmarked: res.bookmarked } : p)),
       );
     } catch (err) {
+      setProjects(previous);
       setActionNotice(err instanceof Error ? err.message : 'Could not update bookmark. Please try again.');
+    }
+  };
+
+  const handleCopyFilterLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2200);
+    } catch {
+      setActionNotice('Could not copy link automatically. Copy the URL from your browser address bar.');
     }
   };
 
@@ -137,6 +209,12 @@ export default function DiscoverPage() {
     activeChips.push({
       label: criteria.category,
       clear: () => setCriteria((prev) => ({ ...prev, category: 'All' })),
+    });
+  }
+  if (criteria.projectType !== 'All') {
+    activeChips.push({
+      label: `Type: ${formatProjectTypeLabel(criteria.projectType)}`,
+      clear: () => setCriteria((prev) => ({ ...prev, projectType: 'All' })),
     });
   }
   if (criteria.technology !== 'All') {
@@ -161,6 +239,12 @@ export default function DiscoverPage() {
     activeChips.push({
       label: `Stage: ${criteria.maturity}`,
       clear: () => setCriteria((prev) => ({ ...prev, maturity: 'All' })),
+    });
+  }
+  if (criteria.activity !== 'All') {
+    activeChips.push({
+      label: ACTIVITY_LABELS[criteria.activity],
+      clear: () => setCriteria((prev) => ({ ...prev, activity: 'All' })),
     });
   }
   if (criteria.needsContributorsOnly) {
@@ -196,6 +280,41 @@ export default function DiscoverPage() {
         </LinkButton>
       </div>
 
+      {/* Personalized recommendations (based strictly on declared profile skills & interests) */}
+      {!loading && !error && activeFilterCount === 0 && recommendations.length > 0 ? (
+        <section className="py-7 border-b border-line">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-ink">Recommended for your profile</h2>
+              <p className="mt-1 text-xs text-ink-muted">
+                Matched from your declared skills and interests only — not an assessment of ability.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRecommendations((v) => !v)}
+              className="text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer whitespace-nowrap"
+            >
+              {showRecommendations ? 'Hide suggestions' : 'Show suggestions'}
+            </button>
+          </div>
+          {showRecommendations ? (
+            <div className="mt-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {recommendations.map((rec) => (
+                <ProjectCard
+                  key={rec.project.id}
+                  project={rec.project}
+                  layout="grid"
+                  showArtwork={false}
+                  matchReasons={rec.reasons}
+                  onToggleBookmark={handleToggleBookmark}
+                />
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
       {/* Filter & Search Toolbar */}
       <div className="py-6 border-b border-line space-y-4">
         <div className="flex flex-col lg:flex-row gap-3">
@@ -208,8 +327,15 @@ export default function DiscoverPage() {
               id="discover-search"
               type="search"
               value={criteria.query}
-              onChange={(e) => setCriteria((prev) => ({ ...prev, query: e.target.value }))}
-              placeholder="Search projects, stack, or roles..."
+              onChange={(e) => {
+                const value = e.target.value;
+                setCriteria((prev) => ({
+                  ...prev,
+                  query: value,
+                  sortBy: value.trim() && prev.sortBy === 'activity' ? 'relevance' : prev.sortBy,
+                }));
+              }}
+              placeholder="Search projects, technologies, roles, or maintainers..."
               className="w-full h-10 pl-10 pr-4 text-sm bg-surface border border-line rounded-md text-ink placeholder:text-ink-muted focus:border-accent"
             />
           </div>
@@ -223,12 +349,26 @@ export default function DiscoverPage() {
               }
               className="h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink"
             >
+              <option value="relevance">Sort: Most relevant</option>
               <option value="activity">Sort: Recent activity</option>
+              <option value="seeking">Sort: Seeking contributors</option>
               <option value="newest">Sort: Newest</option>
               <option value="updated">Sort: Recently updated</option>
-              <option value="contributors">Sort: Most contributors</option>
               <option value="open_tasks">Sort: Most open tasks</option>
+              <option value="contributors">Sort: Largest team</option>
             </select>
+
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleCopyFilterLink}
+              className="h-10"
+              title="Copy shareable link with these search filters"
+            >
+              {copiedLink ? <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" /> : <Link2 className="w-3.5 h-3.5" aria-hidden="true" />}
+              <span className="whitespace-nowrap">{copiedLink ? 'Link copied' : 'Share view'}</span>
+            </Button>
 
             <div className="flex items-center p-1 bg-canvas-subtle border border-line rounded-md" role="group" aria-label="View layout">
               <button
@@ -275,6 +415,24 @@ export default function DiscoverPage() {
                 {cat}
               </option>
             ))}
+          </select>
+
+          <select
+            aria-label="Filter by project type"
+            value={criteria.projectType}
+            onChange={(e) =>
+              setCriteria((prev) => ({
+                ...prev,
+                projectType: e.target.value as ProjectType | 'All',
+              }))
+            }
+            className="h-9 px-3 text-xs font-medium bg-surface border border-line rounded-md text-ink"
+          >
+            <option value="All">All types</option>
+            <option value="new_idea">New idea</option>
+            <option value="existing_repo">Existing repository</option>
+            <option value="research">Research project</option>
+            <option value="experimental">Experimental</option>
           </select>
 
           <select
@@ -341,6 +499,24 @@ export default function DiscoverPage() {
             <option value="idea">Level 1: Idea</option>
             <option value="active">Level 2: Active</option>
             <option value="established">Level 3: Established</option>
+          </select>
+
+          <select
+            aria-label="Filter by activity status"
+            value={criteria.activity}
+            onChange={(e) =>
+              setCriteria((prev) => ({
+                ...prev,
+                activity: e.target.value as ProjectActivityStatus | 'All',
+              }))
+            }
+            className="h-9 px-3 text-xs font-medium bg-surface border border-line rounded-md text-ink"
+          >
+            <option value="All">Any activity</option>
+            <option value="recently_active">Recently active (7d)</option>
+            <option value="active">Currently active (30d)</option>
+            <option value="low">Low activity (31–90d)</option>
+            <option value="dormant">Potentially dormant (90d+)</option>
           </select>
         </div>
 
@@ -420,7 +596,7 @@ export default function DiscoverPage() {
       ) : null}
 
       {/* Results count */}
-      <div className="py-4 flex items-center justify-between text-xs text-ink-muted tabular-nums" aria-live="polite">
+      <div className="py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted tabular-nums" aria-live="polite">
         <span>
           {loading
             ? 'Loading projects...'

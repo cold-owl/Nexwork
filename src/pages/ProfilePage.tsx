@@ -1,10 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CheckCircle2, ExternalLink, FileCheck2, MapPin, ShieldCheck } from 'lucide-react';
+import { Check, CheckCircle2, ExternalLink, FileCheck2, Link2, MapPin, ShieldCheck } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
-import type { ContributionRecord, MemberRole, ProjectSummary, PublicUser } from '../types/domain';
-import { formatRelativeDate, formatVerificationLabel, getInitials } from '../lib/format';
+import type {
+  ContributionRecord,
+  ContributionType,
+  MemberRole,
+  ProjectSummary,
+  PublicUser,
+} from '../types/domain';
+import {
+  formatMaturityLabel,
+  formatRelativeDate,
+  formatShortDate,
+  formatVerificationLabel,
+  getInitials,
+} from '../lib/format';
 import { formatRoleLabel } from '../lib/permissions';
 import { isSafeHttpUrl } from '../lib/validation';
 import { Button, LinkButton } from '../components/ui/Button';
@@ -29,6 +41,25 @@ function VerificationIcon({ status }: { status: string }) {
   return <FileCheck2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />;
 }
 
+function formatContributionType(type: ContributionType): string {
+  switch (type) {
+    case 'pull_request':
+      return 'Pull request';
+    case 'task_completion':
+      return 'Task completion';
+    case 'code_review':
+      return 'Code review';
+    case 'documentation':
+      return 'Documentation';
+    case 'testing':
+      return 'Testing';
+    case 'design':
+      return 'Design';
+    case 'research':
+      return 'Research';
+  }
+}
+
 export default function ProfilePage() {
   const { username } = useParams<{ username: string }>();
   const { user: authUser, refreshUser } = useAuth();
@@ -39,7 +70,11 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+
   const [contribFilter, setContribFilter] = useState<ContributionFilter>('all');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [typeFilter, setTypeFilter] = useState<ContributionType | 'all'>('all');
 
   const [displayName, setDisplayName] = useState('');
   const [bio, setBio] = useState('');
@@ -54,6 +89,9 @@ export default function ProfilePage() {
     setLoading(true);
     setSaveError(null);
     setSaveMessage(null);
+    setContribFilter('all');
+    setProjectFilter('all');
+    setTypeFilter('all');
     apiRequest<ProfileResponse>(`/api/users/${username}`)
       .then((res) => {
         if (!active) return;
@@ -105,6 +143,53 @@ export default function ProfilePage() {
     }
   };
 
+  const handleCopyProfileLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2200);
+    } catch {
+      setSaveError('Could not copy link automatically. Copy the URL from your browser address bar.');
+    }
+  };
+
+  const contributionProjects = useMemo(() => {
+    if (!profile) return [];
+    const map = new Map<string, string>();
+    for (const c of profile.contributions) {
+      map.set(c.projectSlug, c.projectName);
+    }
+    return [...map.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [profile]);
+
+  const contributionTypes = useMemo(() => {
+    if (!profile) return [];
+    return [...new Set(profile.contributions.map((c) => c.contributionType))];
+  }, [profile]);
+
+  const verifiedWorkAreas = useMemo(() => {
+    if (!profile) return [];
+    const counts = new Map<ContributionType, number>();
+    for (const c of profile.contributions) {
+      if (
+        c.verificationStatus === 'maintainer_approved' ||
+        c.verificationStatus === 'automatically_verified'
+      ) {
+        counts.set(c.contributionType, (counts.get(c.contributionType) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [profile]);
+
+  const roleSummary = useMemo(() => {
+    if (!profile) return [];
+    const counts = new Map<MemberRole, number>();
+    for (const r of profile.roles) {
+      counts.set(r.role, (counts.get(r.role) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [profile]);
+
   if (loading) {
     return (
       <div className="max-w-[1040px] mx-auto px-5 md:px-8 py-12 space-y-4">
@@ -128,19 +213,30 @@ export default function ProfilePage() {
 
   const isOwnProfile = authUser?.id === profile.user.id;
   const approvedCount = profile.contributions.filter(
-    (c) => c.verificationStatus === 'maintainer_approved' || c.verificationStatus === 'automatically_verified',
+    (c) => c.verificationStatus === 'maintainer_approved',
   ).length;
+  const autoVerifiedCount = profile.contributions.filter(
+    (c) => c.verificationStatus === 'automatically_verified',
+  ).length;
+  const confirmedCount = approvedCount + autoVerifiedCount;
   const selfReportedCount = profile.contributions.filter(
     (c) => c.verificationStatus === 'self_reported',
   ).length;
 
+  const hasExtraFilter = projectFilter !== 'all' || typeFilter !== 'all';
   const visibleContributions = profile.contributions.filter((c) => {
     if (contribFilter === 'confirmed') {
-      return c.verificationStatus === 'maintainer_approved' || c.verificationStatus === 'automatically_verified';
+      if (
+        c.verificationStatus !== 'maintainer_approved' &&
+        c.verificationStatus !== 'automatically_verified'
+      ) {
+        return false;
+      }
+    } else if (contribFilter === 'self_reported') {
+      if (c.verificationStatus !== 'self_reported') return false;
     }
-    if (contribFilter === 'self_reported') {
-      return c.verificationStatus === 'self_reported';
-    }
+    if (projectFilter !== 'all' && c.projectSlug !== projectFilter) return false;
+    if (typeFilter !== 'all' && c.contributionType !== typeFilter) return false;
     return true;
   });
 
@@ -162,6 +258,8 @@ export default function ProfilePage() {
                     ? 'Selectively collaborating'
                     : 'Currently focused'}
               </span>
+              <span>&middot;</span>
+              <span>Joined {formatShortDate(profile.user.createdAt)}</span>
               {profile.user.isDemo ? (
                 <>
                   <span>&middot;</span>
@@ -199,18 +297,25 @@ export default function ProfilePage() {
           </div>
         </div>
 
-        {isOwnProfile ? (
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setSaveError(null);
-              setSaveMessage(null);
-              setEditing((v) => !v);
-            }}
-          >
-            {editing ? 'Cancel' : 'Edit profile'}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Button variant="secondary" size="sm" onClick={handleCopyProfileLink}>
+            {copiedLink ? <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" /> : <Link2 className="w-3.5 h-3.5" aria-hidden="true" />}
+            {copiedLink ? 'Link copied' : 'Share profile'}
           </Button>
-        ) : null}
+          {isOwnProfile ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setSaveError(null);
+                setSaveMessage(null);
+                setEditing((v) => !v);
+              }}
+            >
+              {editing ? 'Cancel' : 'Edit profile'}
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {saveMessage ? (
@@ -254,7 +359,7 @@ export default function ProfilePage() {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
-              <label htmlFor="prof-skills" className="block text-xs font-medium text-ink mb-1">Skills (comma-separated)</label>
+              <label htmlFor="prof-skills" className="block text-xs font-medium text-ink mb-1">Skills (comma-separated, self-reported)</label>
               <input
                 id="prof-skills"
                 value={skillsInput}
@@ -306,43 +411,93 @@ export default function ProfilePage() {
           {/* Contributions */}
           <section>
             <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-line">
-              <h2 className="text-lg font-semibold text-ink">Contribution record</h2>
+              <h2 className="text-lg font-semibold text-ink">Contribution portfolio &amp; timeline</h2>
               <span className="font-mono text-xs text-ink-muted tabular-nums">
-                {approvedCount} confirmed &middot; {selfReportedCount} self-reported
+                {approvedCount} approved &middot; {autoVerifiedCount} verified &middot; {selfReportedCount} self-reported
               </span>
             </div>
 
             <p className="mt-3 text-xs text-ink-muted leading-relaxed">
-              Self-reported entries are unverified claims until reviewed by a project maintainer or confirmed via future GitHub OAuth integration.
+              Self-reported entries are unverified claims until approved by a project maintainer or confirmed via future GitHub OAuth integration.
             </p>
 
             {profile.contributions.length > 0 ? (
-              <div className="mt-4 flex flex-wrap items-center gap-1.5">
-                {[
-                  { id: 'all' as ContributionFilter, label: 'All', count: profile.contributions.length },
-                  { id: 'confirmed' as ContributionFilter, label: 'Confirmed', count: approvedCount },
-                  { id: 'self_reported' as ContributionFilter, label: 'Self-reported', count: selfReportedCount },
-                ].map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setContribFilter(tab.id)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors tabular-nums ${
-                      contribFilter === tab.id
-                        ? 'bg-surface text-ink border border-line'
-                        : 'text-ink-secondary hover:text-ink border border-transparent'
-                    }`}
-                  >
-                    {tab.label} <span className="font-mono text-ink-muted ml-1">{tab.count}</span>
-                  </button>
-                ))}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: 'all' as ContributionFilter, label: 'All', count: profile.contributions.length },
+                    { id: 'confirmed' as ContributionFilter, label: 'Confirmed', count: confirmedCount },
+                    { id: 'self_reported' as ContributionFilter, label: 'Self-reported', count: selfReportedCount },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setContribFilter(tab.id)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors tabular-nums ${
+                        contribFilter === tab.id
+                          ? 'bg-surface text-ink border border-line'
+                          : 'text-ink-secondary hover:text-ink border border-transparent'
+                      }`}
+                    >
+                      {tab.label} <span className="font-mono text-ink-muted ml-1">{tab.count}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {contributionProjects.length > 1 ? (
+                    <select
+                      aria-label="Filter contributions by project"
+                      value={projectFilter}
+                      onChange={(e) => setProjectFilter(e.target.value)}
+                      className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
+                    >
+                      <option value="all">All projects</option>
+                      {contributionProjects.map(([slug, name]) => (
+                        <option key={slug} value={slug}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+
+                  {contributionTypes.length > 1 ? (
+                    <select
+                      aria-label="Filter contributions by category"
+                      value={typeFilter}
+                      onChange={(e) => setTypeFilter(e.target.value as ContributionType | 'all')}
+                      className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
+                    >
+                      <option value="all">All types</option>
+                      {contributionTypes.map((type) => (
+                        <option key={type} value={type}>
+                          {formatContributionType(type)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+
+                  {hasExtraFilter || contribFilter !== 'all' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContribFilter('all');
+                        setProjectFilter('all');
+                        setTypeFilter('all');
+                      }}
+                      className="text-xs text-accent hover:underline cursor-pointer px-1"
+                    >
+                      Reset
+                    </button>
+                  ) : null}
+                </div>
               </div>
             ) : null}
 
             {profile.contributions.length === 0 ? (
               <p className="py-6 text-sm text-ink-muted">No logged contributions yet.</p>
             ) : visibleContributions.length === 0 ? (
-              <p className="py-6 text-sm text-ink-muted">No contributions in this verification state.</p>
+              <p className="py-6 text-sm text-ink-muted">No contributions match the active filters.</p>
             ) : (
               <div className="mt-2 divide-y divide-line">
                 {visibleContributions.map((record) => (
@@ -353,7 +508,7 @@ export default function ProfilePage() {
                           {record.projectName}
                         </Link>
                         <span className="mx-2">&middot;</span>
-                        <span className="font-mono">{record.contributionType.replace('_', ' ')}</span>
+                        <span className="font-mono">{formatContributionType(record.contributionType)}</span>
                         {record.isDemo ? (
                           <>
                             <span className="mx-2">&middot;</span>
@@ -375,6 +530,11 @@ export default function ProfilePage() {
                       </span>
                     </div>
                     <p className="mt-2 text-sm text-ink-secondary">{record.description}</p>
+                    {record.reviewNote ? (
+                      <p className="mt-1.5 text-xs text-ink-muted">
+                        Reviewer note: {record.reviewNote}
+                      </p>
+                    ) : null}
                     <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono text-ink-muted">
                       <span>{formatRelativeDate(record.createdAt)}</span>
                       {record.reviewedByName ? <span>Approved by {record.reviewedByName}</span> : null}
@@ -412,7 +572,7 @@ export default function ProfilePage() {
                       <p className="text-xs text-ink-secondary mt-0.5 line-clamp-1">{p.shortDescription}</p>
                     </div>
                     <span className="font-mono text-xs text-ink-muted shrink-0">
-                      {p.category}
+                      {formatMaturityLabel(p.maturityLevel)} &middot; {p.category}
                     </span>
                   </div>
                 ))}
@@ -423,10 +583,31 @@ export default function ProfilePage() {
 
         <aside className="lg:col-span-4 space-y-8">
           <section className="border-t border-line pt-4">
-            <h3 className="text-xs font-semibold text-ink">Skills</h3>
+            <h3 className="text-xs font-semibold text-ink">Self-reported skills</h3>
+            <p className="mt-1 text-[11px] text-ink-muted">
+              Listed by the member; not independently verified.
+            </p>
             <p className="mt-2.5 font-mono text-xs text-ink-secondary leading-relaxed">
               {profile.user.skills.length > 0 ? profile.user.skills.join(' / ') : 'Not listed yet'}
             </p>
+          </section>
+
+          <section className="border-t border-line pt-4">
+            <h3 className="text-xs font-semibold text-ink">Evidence-backed work areas</h3>
+            {verifiedWorkAreas.length === 0 ? (
+              <p className="mt-2 text-xs text-ink-muted leading-relaxed">
+                No maintainer-approved or automatically verified contributions yet.
+              </p>
+            ) : (
+              <ul className="mt-2.5 space-y-1.5 text-xs tabular-nums">
+                {verifiedWorkAreas.map(([type, count]) => (
+                  <li key={type} className="flex items-center justify-between text-ink-secondary">
+                    <span>{formatContributionType(type)}</span>
+                    <span className="font-mono text-ok">{count} confirmed</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="border-t border-line pt-4">
@@ -437,7 +618,12 @@ export default function ProfilePage() {
           </section>
 
           <section className="border-t border-line pt-4">
-            <h3 className="text-xs font-semibold text-ink">Experience &amp; roles</h3>
+            <h3 className="text-xs font-semibold text-ink">Role-based experience</h3>
+            {roleSummary.length > 0 ? (
+              <p className="mt-2 font-mono text-[11px] text-ink-muted">
+                {roleSummary.map(([role, count]) => `${formatRoleLabel(role)} (${count})`).join(' · ')}
+              </p>
+            ) : null}
             {profile.roles.length === 0 ? (
               <p className="mt-2.5 text-xs text-ink-muted">No active team roles yet.</p>
             ) : (

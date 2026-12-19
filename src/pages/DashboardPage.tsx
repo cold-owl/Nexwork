@@ -1,9 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ArrowRight, Bookmark } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import type { ContributionRecord, NotificationItem, ProjectSummary, PublicUser } from '../types/domain';
-import { formatRelativeDate, formatShortDate, formatVerificationLabel } from '../lib/format';
+import {
+  classifyProjectActivity,
+  computeContributorDemand,
+  recommendProjectsForUser,
+} from '../lib/filters';
+import {
+  formatMaturityLabel,
+  formatRelativeDate,
+  formatShortDate,
+  formatVerificationLabel,
+} from '../lib/format';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
 
@@ -37,20 +48,30 @@ interface DashboardResponse {
   }>;
 }
 
+type InboxStatusFilter = 'all' | 'open' | 'in_progress' | 'in_review' | 'completed';
+
 export default function DashboardPage() {
   const { user, logout } = useAuth();
   const [data, setData] = useState<DashboardResponse | null>(null);
+  const [discoverPool, setDiscoverPool] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const [taskStatusFilter, setTaskStatusFilter] = useState<InboxStatusFilter>('all');
+  const [taskProjectFilter, setTaskProjectFilter] = useState<string>('all');
 
   const load = useCallback(async () => {
     if (!user) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await apiRequest<DashboardResponse>('/api/dashboard');
-      setData(res);
+      const [dashboardRes, projectsRes] = await Promise.all([
+        apiRequest<DashboardResponse>('/api/dashboard'),
+        apiRequest<{ projects: ProjectSummary[] }>('/api/projects').catch(() => ({ projects: [] })),
+      ]);
+      setData(dashboardRes);
+      setDiscoverPool(projectsRes.projects);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load your workspace right now.');
     } finally {
@@ -75,12 +96,60 @@ export default function DashboardPage() {
     }
   };
 
+  const handleRemoveBookmark = async (slug: string) => {
+    if (!data) return;
+    setActionError(null);
+    const previous = data.bookmarkedProjects;
+    setData((prev) =>
+      prev ? { ...prev, bookmarkedProjects: prev.bookmarkedProjects.filter((p) => p.slug !== slug) } : prev,
+    );
+    try {
+      await apiRequest<{ bookmarked: boolean }>(`/api/projects/${slug}/bookmark`, {
+        method: 'POST',
+      });
+    } catch (err) {
+      setData((prev) => (prev ? { ...prev, bookmarkedProjects: previous } : prev));
+      setActionError(err instanceof Error ? err.message : 'Could not update followed project.');
+    }
+  };
+
+  const taskProjects = useMemo(() => {
+    if (!data) return [];
+    const map = new Map<string, string>();
+    for (const t of data.assignedTasks) {
+      map.set(t.projectSlug, t.projectName);
+    }
+    return [...map.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [data]);
+
+  const filteredTasks = useMemo(() => {
+    if (!data) return [];
+    return data.assignedTasks.filter((t) => {
+      if (taskStatusFilter !== 'all' && t.status !== taskStatusFilter) return false;
+      if (taskProjectFilter !== 'all' && t.projectSlug !== taskProjectFilter) return false;
+      return true;
+    });
+  }, [data, taskStatusFilter, taskProjectFilter]);
+
+  const recommendations = useMemo(() => {
+    if (!data) return [];
+    const memberSlugs = new Set([
+      ...data.createdProjects.map((p) => p.slug),
+      ...data.joinedProjects.map((p) => p.slug),
+    ]);
+    return recommendProjectsForUser(
+      discoverPool.filter((p) => !memberSlugs.has(p.slug)),
+      data.user,
+      3,
+    );
+  }, [data, discoverPool]);
+
   if (!user) {
     return (
       <div className="max-w-[720px] mx-auto px-5 md:px-8 py-20 text-center">
         <EmptyState
           title="Sign in to open your workspace"
-          description="Track your created projects, joined teams, assigned tasks, bookmarks, and contribution records."
+          description="Track your created projects, joined teams, assigned tasks, followed projects, and contribution records."
           action={<LinkButton to="/login">Sign in</LinkButton>}
         />
       </div>
@@ -117,12 +186,16 @@ export default function DashboardPage() {
   ];
   const completionCount = profileChecks.filter(Boolean).length;
   const unreadNotifications = data.notifications.filter((n) => !n.readAt).length;
-  const confirmedContributions = data.contributions.filter(
-    (c) => c.verificationStatus === 'maintainer_approved' || c.verificationStatus === 'automatically_verified',
+  const maintainerApproved = data.contributions.filter(
+    (c) => c.verificationStatus === 'maintainer_approved',
+  ).length;
+  const autoVerified = data.contributions.filter(
+    (c) => c.verificationStatus === 'automatically_verified',
   ).length;
   const selfReportedContributions = data.contributions.filter(
     (c) => c.verificationStatus === 'self_reported',
   ).length;
+  const activeAssignedTasks = data.assignedTasks.filter((t) => t.status !== 'completed').length;
 
   return (
     <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-10">
@@ -162,21 +235,32 @@ export default function DashboardPage() {
           <dd className="mt-1 text-2xl font-semibold text-ink">
             {data.createdProjects.length + data.joinedProjects.length}
           </dd>
-        </div>
-        <div>
-          <dt className="text-xs text-ink-muted">Assigned tasks</dt>
-          <dd className="mt-1 text-2xl font-semibold text-ink">{data.assignedTasks.length}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-ink-muted">Confirmed contributions</dt>
-          <dd className="mt-1 text-2xl font-semibold text-ink">{confirmedContributions}</dd>
           <p className="text-[11px] font-mono text-ink-muted mt-0.5">
-            {selfReportedContributions} self-reported
+            {data.createdProjects.length} created &middot; {data.joinedProjects.length} joined
           </p>
         </div>
         <div>
-          <dt className="text-xs text-ink-muted">Unread notifications</dt>
-          <dd className="mt-1 text-2xl font-semibold text-ink">{unreadNotifications}</dd>
+          <dt className="text-xs text-ink-muted">Active tasks</dt>
+          <dd className="mt-1 text-2xl font-semibold text-ink">{activeAssignedTasks}</dd>
+          <p className="text-[11px] font-mono text-ink-muted mt-0.5">
+            {data.assignedTasks.length} total assigned
+          </p>
+        </div>
+        <div>
+          <dt className="text-xs text-ink-muted">Contribution record</dt>
+          <dd className="mt-1 text-2xl font-semibold text-ink">{maintainerApproved + autoVerified}</dd>
+          <p className="text-[11px] font-mono text-ink-muted mt-0.5">
+            {maintainerApproved} approved &middot; {autoVerified} verified &middot; {selfReportedContributions} self-reported
+          </p>
+        </div>
+        <div>
+          <dt className="text-xs text-ink-muted">Needs attention</dt>
+          <dd className="mt-1 text-2xl font-semibold text-ink">
+            {data.pendingRequests.length + unreadNotifications}
+          </dd>
+          <p className="text-[11px] font-mono text-ink-muted mt-0.5">
+            {data.pendingRequests.length} requests &middot; {unreadNotifications} unread
+          </p>
         </div>
       </dl>
 
@@ -198,7 +282,7 @@ export default function DashboardPage() {
                     {req.displayName}
                   </Link>{' '}
                   <span className="text-ink-secondary">wants to join</span>{' '}
-                  <Link to={`/projects/${req.projectSlug}`} className="font-medium text-ink hover:text-accent">
+                  <Link to={`/projects/${req.projectSlug}?tab=team`} className="font-medium text-ink hover:text-accent">
                     {req.projectName}
                   </Link>
                   {req.requestMessage ? (
@@ -232,6 +316,75 @@ export default function DashboardPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
         <div className="lg:col-span-8 space-y-10">
+          {/* Unified task inbox */}
+          <section>
+            <div className="flex flex-wrap items-baseline justify-between gap-3 pb-3 border-b border-line">
+              <h2 className="text-lg font-semibold text-ink">Task inbox</h2>
+              {data.assignedTasks.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter tasks by status"
+                    value={taskStatusFilter}
+                    onChange={(e) => setTaskStatusFilter(e.target.value as InboxStatusFilter)}
+                    className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
+                  >
+                    <option value="all">All statuses</option>
+                    <option value="open">Open</option>
+                    <option value="in_progress">In progress</option>
+                    <option value="in_review">In review</option>
+                    <option value="completed">Completed</option>
+                  </select>
+                  {taskProjects.length > 1 ? (
+                    <select
+                      aria-label="Filter tasks by project"
+                      value={taskProjectFilter}
+                      onChange={(e) => setTaskProjectFilter(e.target.value)}
+                      className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
+                    >
+                      <option value="all">All projects</option>
+                      {taskProjects.map(([slug, name]) => (
+                        <option key={slug} value={slug}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            {data.assignedTasks.length === 0 ? (
+              <p className="py-6 text-sm text-ink-muted">
+                No tasks currently assigned to you.{' '}
+                <Link to="/discover?open=1" className="text-accent hover:underline">
+                  Browse open projects
+                </Link>.
+              </p>
+            ) : filteredTasks.length === 0 ? (
+              <p className="py-6 text-sm text-ink-muted">
+                No tasks match the selected status or project filter.
+              </p>
+            ) : (
+              <div className="divide-y divide-line">
+                {filteredTasks.map((t) => (
+                  <div key={t.id} className="py-4 flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <Link
+                        to={`/projects/${t.projectSlug}?tab=tasks`}
+                        className="text-sm font-medium text-ink hover:text-accent transition-colors"
+                      >
+                        {t.title}
+                      </Link>
+                      <div className="text-xs text-ink-muted mt-0.5">{t.projectName}</div>
+                    </div>
+                    <span className="font-mono text-xs text-ink-secondary shrink-0">
+                      {t.status.replace('_', ' ')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
           <section>
             <h2 className="text-lg font-semibold text-ink pb-3 border-b border-line">Created projects</h2>
             {data.createdProjects.length === 0 ? (
@@ -243,22 +396,25 @@ export default function DashboardPage() {
               </div>
             ) : (
               <div className="divide-y divide-line">
-                {data.createdProjects.map((p) => (
-                  <div key={p.id} className="py-4 flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
-                        {p.name}
-                      </Link>
-                      <p className="text-xs text-ink-secondary mt-0.5 line-clamp-1">
-                        {p.isDraft ? 'Draft · ' : ''}
-                        {p.shortDescription}
-                      </p>
+                {data.createdProjects.map((p) => {
+                  const activity = classifyProjectActivity(p.lastActivityAt);
+                  return (
+                    <div key={p.id} className="py-4 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
+                          {p.name}
+                        </Link>
+                        <p className="text-xs text-ink-secondary mt-0.5 line-clamp-1">
+                          {p.isDraft ? 'Draft · ' : ''}
+                          {formatMaturityLabel(p.maturityLevel)} &middot; {activity.label} &middot; {p.shortDescription}
+                        </p>
+                      </div>
+                      <span className="font-mono text-xs text-ink-muted shrink-0 tabular-nums">
+                        {p.contributorCount} members
+                      </span>
                     </div>
-                    <span className="font-mono text-xs text-ink-muted shrink-0 tabular-nums">
-                      {p.contributorCount} members
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -276,55 +432,96 @@ export default function DashboardPage() {
               <div className="divide-y divide-line">
                 {data.joinedProjects.map((p) => (
                   <div key={p.id} className="py-4 flex items-center justify-between gap-4">
-                    <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
-                      {p.name}
-                    </Link>
-                    <span className="font-mono text-xs text-ink-muted tabular-nums">{p.openTaskCount} open tasks</span>
+                    <div className="min-w-0">
+                      <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
+                        {p.name}
+                      </Link>
+                      <p className="text-xs text-ink-muted mt-0.5">
+                        {formatMaturityLabel(p.maturityLevel)} &middot; {classifyProjectActivity(p.lastActivityAt).label}
+                      </p>
+                    </div>
+                    <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
+                      {p.openTaskCount} open tasks
+                    </span>
                   </div>
                 ))}
               </div>
             )}
           </section>
 
+          {/* Followed / Bookmarked projects */}
           <section>
-            <h2 className="text-lg font-semibold text-ink pb-3 border-b border-line">Assigned tasks</h2>
-            {data.assignedTasks.length === 0 ? (
-              <p className="py-6 text-sm text-ink-muted">No tasks currently assigned to you.</p>
+            <h2 className="text-lg font-semibold text-ink pb-3 border-b border-line">Followed projects</h2>
+            {data.bookmarkedProjects.length === 0 ? (
+              <p className="py-6 text-sm text-ink-muted">
+                Bookmark projects in Discover to keep track of their progress here.
+              </p>
             ) : (
               <div className="divide-y divide-line">
-                {data.assignedTasks.map((t) => (
-                  <div key={t.id} className="py-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-medium text-ink">{t.title}</div>
-                      <Link to={`/projects/${t.projectSlug}`} className="text-xs text-ink-muted hover:text-ink">
-                        {t.projectName}
-                      </Link>
+                {data.bookmarkedProjects.map((p) => {
+                  const demand = computeContributorDemand(p);
+                  return (
+                    <div key={p.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
+                          {p.name}
+                        </Link>
+                        <p className="text-xs text-ink-muted mt-0.5 tabular-nums">
+                          {formatMaturityLabel(p.maturityLevel)} &middot; {classifyProjectActivity(p.lastActivityAt).label} &middot; {p.openTaskCount} open tasks &middot; {demand.label}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveBookmark(p.slug)}
+                        className="inline-flex items-center gap-1.5 text-xs text-ink-muted hover:text-ink cursor-pointer shrink-0 self-start sm:self-center"
+                        aria-label={`Remove ${p.name} from followed projects`}
+                      >
+                        <Bookmark className="w-3.5 h-3.5 text-accent" fill="currentColor" aria-hidden="true" />
+                        Unfollow
+                      </button>
                     </div>
-                    <span className="font-mono text-xs text-ink-secondary">{t.status.replace('_', ' ')}</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
         </div>
 
         <aside className="lg:col-span-4 space-y-8">
-          <section className="border-t border-line pt-4">
-            <h3 className="text-xs font-semibold text-ink">Bookmarked projects</h3>
-            {data.bookmarkedProjects.length === 0 ? (
-              <p className="mt-2.5 text-xs text-ink-muted">No bookmarks yet.</p>
-            ) : (
-              <ul className="mt-3 space-y-2 text-sm">
-                {data.bookmarkedProjects.map((p) => (
-                  <li key={p.id}>
-                    <Link to={`/projects/${p.slug}`} className="text-ink-secondary hover:text-ink">
-                      {p.name}
+          {recommendations.length > 0 ? (
+            <section className="border-t border-line pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-ink">Matches your profile</h3>
+                <Link to="/discover" className="text-xs text-accent hover:underline inline-flex items-center gap-0.5">
+                  All
+                  <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                </Link>
+              </div>
+              <p className="mt-1 text-[11px] text-ink-muted">
+                Based on declared skills and interests.
+              </p>
+              <ul className="mt-3 space-y-3.5 text-xs">
+                {recommendations.map((rec) => (
+                  <li key={rec.project.id}>
+                    <Link to={`/projects/${rec.project.slug}`} className="font-medium text-ink hover:text-accent">
+                      {rec.project.name}
                     </Link>
+                    <p className="text-ink-muted mt-0.5 leading-snug">{rec.reasons.join(' · ')}</p>
                   </li>
                 ))}
               </ul>
-            )}
-          </section>
+            </section>
+          ) : completionCount < 4 ? (
+            <section className="border-t border-line pt-4">
+              <h3 className="text-xs font-semibold text-ink">Complete your profile</h3>
+              <p className="mt-1.5 text-xs text-ink-secondary leading-relaxed">
+                Add skills and interests to unlock personalized project suggestions and help maintainers evaluate join requests.
+              </p>
+              <Link to={`/u/${data.user.username}`} className="mt-2 inline-block text-xs text-accent hover:underline">
+                Update profile
+              </Link>
+            </section>
+          ) : null}
 
           {data.upcomingMilestones && data.upcomingMilestones.length > 0 ? (
             <section className="border-t border-line pt-4">
@@ -332,7 +529,7 @@ export default function DashboardPage() {
               <ul className="mt-3 space-y-2.5 text-xs">
                 {data.upcomingMilestones.slice(0, 5).map((ms) => (
                   <li key={ms.id}>
-                    <Link to={`/projects/${ms.projectSlug}`} className="font-medium text-ink hover:text-accent">
+                    <Link to={`/projects/${ms.projectSlug}?tab=roadmap`} className="font-medium text-ink hover:text-accent">
                       {ms.title}
                     </Link>
                     <div className="text-ink-muted font-mono mt-0.5">
@@ -353,7 +550,7 @@ export default function DashboardPage() {
               <ul className="mt-3 space-y-3 text-xs">
                 {data.contributions.slice(0, 4).map((c) => (
                   <li key={c.id}>
-                    <Link to={`/projects/${c.projectSlug}`} className="text-ink font-medium hover:text-accent">
+                    <Link to={`/projects/${c.projectSlug}?tab=team`} className="text-ink font-medium hover:text-accent">
                       {c.projectName}
                     </Link>
                     <div className="text-ink-muted font-mono mt-0.5">

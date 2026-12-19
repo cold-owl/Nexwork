@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ExternalLink, Flag } from 'lucide-react';
+import { ArrowRight, Check, Circle, ExternalLink, Flag } from 'lucide-react';
 import type { ProjectDetail, ProjectMember } from '../../types/domain';
 import {
   formatDifficultyLabel,
@@ -9,6 +9,7 @@ import {
   formatShortDate,
 } from '../../lib/format';
 import { formatRoleLabel } from '../../lib/permissions';
+import { evaluateProjectReadiness } from '../../lib/readiness';
 import { isSafeHttpUrl } from '../../lib/validation';
 import { Button } from '../ui/Button';
 import { ProjectArtwork } from '../ui/ProjectArtwork';
@@ -85,6 +86,22 @@ export function WorkspaceOverviewTab({
   const recentActivity = project.activity.slice(0, 4);
   const hasValidRepo = Boolean(project.repositoryUrl && isSafeHttpUrl(project.repositoryUrl));
   const isEarlyStage = project.maturityLevel === 'idea' || (!hasValidRepo && activeMembers.length <= 1);
+  const readiness = evaluateProjectReadiness({
+    name: project.name,
+    shortDescription: project.shortDescription,
+    fullDescription: project.fullDescription,
+    technologies: project.technologies,
+    requiredRoles: project.requiredRoles,
+    goals: project.goals,
+    gettingStarted: project.gettingStarted,
+    contributionGuidelines: project.contributionGuidelines,
+    codeOfConduct: project.codeOfConduct,
+    hasRepository: hasValidRepo,
+    hasInitialTask: project.tasks.length > 0,
+    hasInitialMilestone: project.milestones.length > 0,
+    maturityLevel: project.maturityLevel,
+  });
+  const missingReadiness = readiness.items.filter((item) => !item.passed && !item.optional);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12">
@@ -444,6 +461,44 @@ export function WorkspaceOverviewTab({
             })}
           </ol>
         </section>
+
+        {/* Readiness checklist for maintainers */}
+        {canEdit ? (
+          <section className="border-t border-line pt-4 space-y-2.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-xs font-semibold text-ink">Collaborator readiness</h3>
+              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                {readiness.recommendedPassed}/{readiness.recommendedTotal}
+              </span>
+            </div>
+            {missingReadiness.length === 0 ? (
+              <p className="text-xs text-ink-secondary flex items-center gap-1.5">
+                <Check className="w-3.5 h-3.5 text-ok shrink-0" aria-hidden="true" />
+                Core collaborator details are in place.
+              </p>
+            ) : (
+              <ul className="space-y-2 text-xs">
+                {missingReadiness.slice(0, 4).map((item) => (
+                  <li key={item.id} className="flex items-start justify-between gap-2 text-ink-secondary">
+                    <span className="inline-flex items-start gap-1.5">
+                      <Circle className="w-3 h-3 mt-0.5 text-ink-muted shrink-0" aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </span>
+                    {item.targetTab ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectTab(item.targetTab ?? 'settings')}
+                        className="text-accent hover:underline shrink-0 cursor-pointer"
+                      >
+                        Add
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ) : null}
 
         {/* Guidelines & Code of Conduct */}
         {project.contributionGuidelines ? (

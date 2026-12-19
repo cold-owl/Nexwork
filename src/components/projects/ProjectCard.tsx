@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Bookmark, Users, CheckSquare } from 'lucide-react';
 import type { ProjectSummary } from '../../types/domain';
+import { classifyProjectActivity, computeContributorDemand } from '../../lib/filters';
 import { formatMaturityLabel, formatRelativeDate } from '../../lib/format';
 import { ProjectArtwork } from '../ui/ProjectArtwork';
 
@@ -8,12 +9,14 @@ interface ProjectCardProps {
   project: ProjectSummary;
   layout?: 'grid' | 'list';
   showArtwork?: boolean;
+  matchReasons?: string[];
   onToggleBookmark?: (slug: string) => void;
 }
 
 function projectStatusSummary(project: ProjectSummary): string {
   const parts: string[] = [];
-  if (project.acceptingContributors) parts.push('Accepting contributors');
+  const demand = computeContributorDemand(project);
+  if (demand.seeking) parts.push(demand.label);
   if (project.beginnersWelcome) parts.push('Beginners welcome');
   if (!project.repositoryUrl && (project.projectType === 'new_idea' || project.maturityLevel === 'idea')) {
     parts.push('No repo yet');
@@ -25,9 +28,11 @@ export function ProjectCard({
   project,
   layout = 'grid',
   showArtwork = true,
+  matchReasons,
   onToggleBookmark,
 }: ProjectCardProps) {
   const statusLine = projectStatusSummary(project);
+  const activity = classifyProjectActivity(project.lastActivityAt);
 
   if (layout === 'list') {
     return (
@@ -37,6 +42,8 @@ export function ProjectCard({
             <span>{project.category}</span>
             <span aria-hidden="true">&middot;</span>
             <span>{formatMaturityLabel(project.maturityLevel)}</span>
+            <span aria-hidden="true">&middot;</span>
+            <span title={activity.explanation}>{activity.label}</span>
             {project.isDemo ? (
               <>
                 <span aria-hidden="true">&middot;</span>
@@ -72,13 +79,13 @@ export function ProjectCard({
           </Link>
           <span className="inline-flex items-center gap-1.5" title="Current team / sought">
             <Users className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
-            {project.contributorCount}
+            {project.contributorCount}/{project.collaboratorsSought}
           </span>
           <span className="inline-flex items-center gap-1.5" title="Open tasks">
             <CheckSquare className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
             {project.openTaskCount}
           </span>
-          <span className="text-ink-muted w-14 text-right font-mono">
+          <span className="text-ink-muted w-14 text-right font-mono" title={activity.explanation}>
             {formatRelativeDate(project.lastActivityAt)}
           </span>
           {onToggleBookmark ? (
@@ -151,7 +158,11 @@ export function ProjectCard({
           {project.shortDescription}
         </p>
 
-        {statusLine ? (
+        {matchReasons && matchReasons.length > 0 ? (
+          <p className="mt-3 text-xs text-accent leading-relaxed">
+            {matchReasons.join(' · ')}
+          </p>
+        ) : statusLine ? (
           <p className="mt-3 text-xs text-ink-secondary truncate">
             {statusLine}
           </p>
@@ -177,7 +188,7 @@ export function ProjectCard({
           <Link to={`/u/${project.ownerUsername}`} className="text-ink-secondary hover:text-ink transition-colors truncate">
             {project.ownerName}
           </Link>
-          <div className="flex items-center gap-2.5 shrink-0 font-mono">
+          <div className="flex items-center gap-2.5 shrink-0 font-mono" title={activity.explanation}>
             <span>{project.contributorCount}/{project.collaboratorsSought}</span>
             <span aria-hidden="true">&middot;</span>
             <span>{project.openTaskCount} open</span>
