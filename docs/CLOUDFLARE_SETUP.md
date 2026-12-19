@@ -1,50 +1,84 @@
 # Cloudflare Infrastructure & Deployment Setup
 
-Draftwork is architected to deploy on **Cloudflare Workers**, **D1**, **R2**, **KV**, **Durable Objects** (Phase 5 real-time presence), and **Turnstile**.
+The approved initial Cloudflare deployment uses **Cloudflare Workers + D1 only**. R2, KV, and Durable Objects are intentionally deferred.
 
-In the AI Studio preview environment, `server.ts` runs an Express API on port 3000 with matching route contracts and server-side validation so every interactive flow works end-to-end without requiring Cloudflare credentials during design and review.
+In the AI Studio preview environment, `server.ts` runs an Express API on port 3000 as a fallback with matching route contracts and server-side validation.
 
-## 1. Provision Cloudflare resources
+See `docs/DATABASE_ARCHITECTURE.md` for the full 18-table inventory, foreign keys, indexes, triggers, demo-data rules, and backup/recovery procedures.
 
+For the safe, manual-only, approval-gated remote provisioning workflow (without modifying ordinary `npx wrangler deploy` builds), see `docs/D1_PROVISIONING_WORKFLOW.md`.
+
+## 1. Configured Cloudflare D1 Resource
+
+`wrangler.toml` is already configured with the provisioned D1 database:
+
+- **Worker name**: `draftwork-api`
+- **Entrypoint**: `workers/src/index.ts`
+- **Binding**: `DB`
+- **Database name**: `draftwork-db`
+- **Database ID**: `9cc4c558-81e7-4e24-bd7c-67262d55850f`
+- **Migrations directory**: `database/migrations`
+
+> Do **not** run remote migrations or deployments until explicitly approved.
+
+## 2. Apply schema migrations and demo seed
+
+Three additive migrations must be applied in order (`0001_initial_schema.sql`, `0002_schema_parity.sql`, `0003_schema_hardening.sql`), followed by the idempotent `is_demo = 1` dataset:
+
+### Local D1 verification
 ```bash
-wrangler d1 create draftwork-db
-wrangler r2 bucket create draftwork-assets
-wrangler kv namespace create CACHE
+npx wrangler d1 migrations apply draftwork-db --local
+npx wrangler d1 execute draftwork-db --local --file=database/seed.sql
 ```
 
-Copy the returned `database_id` and KV `id` into `wrangler.toml`.
-
-## 2. Apply schema migrations and sample seed
-
+### Remote D1 (after approval)
 ```bash
-wrangler d1 migrations apply draftwork-db --remote
-# Optional sample dataset for staging/local verification (flagged is_demo = 1):
-wrangler d1 execute draftwork-db --local --file=database/seed.sql
+# Review pending migrations
+npx wrangler d1 migrations list draftwork-db --remote
+
+# Export a safety snapshot if production data already exists
+npx wrangler d1 export draftwork-db --remote --output=backup-$(date +%Y%m%d-%H%M%S).sql
+
+# Apply 0001 -> 0002 -> 0003
+npx wrangler d1 migrations apply draftwork-db --remote
+
+# Seed idempotent demo records (all marked is_demo = 1)
+npx wrangler d1 execute draftwork-db --remote --file=database/seed.sql
 ```
 
-## 3. Configure server-side secrets
-
-Never commit secrets or prefix them with `VITE_`. Set them via Wrangler (or Settings -> Secrets in preview):
-
+### Verify remote schema & row counts
 ```bash
-wrangler secret put SESSION_SECRET
-wrangler secret put TURNSTILE_SECRET_KEY
-wrangler secret put GITHUB_CLIENT_ID
-wrangler secret put GITHUB_CLIENT_SECRET
+npx wrangler d1 execute draftwork-db --remote --command="SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations' ORDER BY name;"
+npx wrangler d1 execute draftwork-db --remote --command="SELECT 'users' AS tbl, COUNT(*) AS cnt FROM users WHERE is_demo = 1 UNION ALL SELECT 'projects', COUNT(*) FROM projects WHERE is_demo = 1 UNION ALL SELECT 'contributions', COUNT(*) FROM contributions WHERE is_demo = 1 UNION ALL SELECT 'community_posts', COUNT(*) FROM community_posts WHERE is_demo = 1;"
 ```
 
-### GitHub OAuth app configuration
-- **Callback URL**: `<APP_URL>/api/github/callback`
-- Until configured, the platform displays an honest setup notice and remains fully usable without GitHub.
+## 3. Configure optional server-side secrets
 
-### Cloudflare Turnstile
-- Register a widget in the Cloudflare dashboard and provide `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY`.
-- Server endpoints verify Turnstile tokens on `/api/auth/register`, `/api/auth/login`, and `/api/projects` before persisting writes when enabled.
+Never commit secrets or prefix them with `VITE_`. Configure only the integrations you enable:
 
-## 4. R2 upload policy
-- Validate MIME types and file sizes on the Worker before writing.
-- Keep private project attachments behind signed Worker-mediated downloads; only explicitly public avatars and banners should be cached publicly.
+```bash
+npx wrangler secret put TURNSTILE_SECRET_KEY
+npx wrangler secret put GITHUB_CLIENT_ID
+npx wrangler secret put GITHUB_CLIENT_SECRET
+npx wrangler secret put RESEND_API_KEY
+```
 
-## 5. Current prototype boundaries
-- Real-time collaboration via Durable Objects (`ProjectPresenceDO`) is scaffolded as a Phase 5 stub returning `501`.
-- Email verification and password recovery generate real server-side flows and show a clear delivery notice until a transactional email provider secret is configured.
+## 4. Deploy Worker & verify dashboard settings
+
+`wrangler.toml` sets the Worker name to `draftwork-api`. In the Cloudflare Dashboard:
+
+1. Confirm your **Workers Builds** project (if connected to Git) uses Worker name **`draftwork-api`** (not `nexwork`).
+2. Confirm the D1 database binding **`DB`** is mapped to **`draftwork-db`** (`9cc4c558-81e7-4e24-bd7c-67262d55850f`) with no KV, R2, or Durable Object bindings attached.
+3. Confirm `ALLOWED_ORIGINS` matches your exact frontend origin(s) with no wildcards.
+
+```bash
+npx wrangler deploy
+```
+
+## 5. Deferred capabilities
+
+- **R2** (avatars, banners, attachments): deferred.
+- **KV** (distributed caching and rate limiting): deferred. Current rate limiting is per-isolate in memory; pair with Cloudflare WAF Rate Limiting Rules before public launch.
+- **Durable Objects** (real-time collaboration): deferred.
+- **GitHub OAuth callback exchange**: `/api/github/callback` returns `501` until implemented.
+- **Email delivery**: `/api/auth/forgot-password` reports honest delivery status until `RESEND_API_KEY` is configured and wired.

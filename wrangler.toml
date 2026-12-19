@@ -1,44 +1,28 @@
 name = "draftwork-api"
 main = "workers/src/index.ts"
 compatibility_date = "2026-01-15"
-compatibility_flags = ["nodejs_compat"]
+# Workers + D1 API uses pure Web APIs (Web Crypto, Fetch, URL) — no nodejs_compat required.
 
 [vars]
 APP_NAME = "Draftwork"
 ENVIRONMENT = "production"
+# Temporary cross-origin setup (run.app -> workers.dev):
+# Default to in-memory bearer tokens backed by persistent D1 sessions until a shared
+# custom domain is attached. Switch to "cookie" when frontend and API share a root domain.
+SESSION_TRANSPORT = "bearer"
+COOKIE_SAME_SITE = "none"
+# Comma-separated exact browser origins permitted by CORS and CSRF Origin checks (no wildcards).
+ALLOWED_ORIGINS = "https://ais-dev-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app,https://ais-pre-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app,http://localhost:3000"
 
-# Cloudflare D1 primary relational database
-# Run: wrangler d1 create draftwork-db
+# Cloudflare D1 primary relational database (only active binding in this phase)
 [[d1_databases]]
 binding = "DB"
 database_name = "draftwork-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "9cc4c558-81e7-4e24-bd7c-67262d55850f"
 migrations_dir = "database/migrations"
 
-# Cloudflare R2 object storage for avatars, banners, and attachments
-# Run: wrangler r2 bucket create draftwork-assets
-[[r2_buckets]]
-binding = "ASSETS"
-bucket_name = "draftwork-assets"
-
-# Cloudflare KV for public project cache, search suggestions, and rate limits
-# Run: wrangler kv namespace create CACHE
-[[kv_namespaces]]
-binding = "CACHE"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
-
-# Cloudflare Durable Objects (Phase 5 real-time collaboration foundation)
-[[durable_objects.bindings]]
-name = "PROJECT_PRESENCE"
-class_name = "ProjectPresenceDO"
-
-[[migrations]]
-tag = "v1"
-new_classes = ["ProjectPresenceDO"]
-
-# Secrets (configure via `wrangler secret put <NAME>`, never commit values):
-# - SESSION_SECRET
-# - TURNSTILE_SECRET_KEY
-# - GITHUB_CLIENT_ID
-# - GITHUB_CLIENT_SECRET
-# - RESEND_API_KEY (or transactional email provider for verification/recovery)
+# Secrets (configure via `npx wrangler secret put <NAME>`, never commit values):
+# - TURNSTILE_SECRET_KEY (optional until Turnstile verification is enforced)
+# - GITHUB_CLIENT_ID (optional until GitHub OAuth flow is implemented)
+# - GITHUB_CLIENT_SECRET (optional until GitHub OAuth flow is implemented)
+# - RESEND_API_KEY (optional until transactional email recovery is implemented)

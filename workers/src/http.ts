@@ -1,0 +1,240 @@
+import type { CookieSameSiteMode, Env, SessionTransportMode } from './types.ts';
+
+export const SESSION_COOKIE_NAME = 'draftwork_session';
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+export const CSRF_HEADER_NAME = 'x-requested-with';
+export const CSRF_HEADER_VALUE = 'Draftwork';
+export const MAX_JSON_BODY_BYTES = 1024 * 1024; // 1 MB
+
+export function parseAllowedOrigins(env: Pick<Env, 'ALLOWED_ORIGINS'>): string[] {
+  if (!env.ALLOWED_ORIGINS) return [];
+  return env.ALLOWED_ORIGINS.split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => {
+      if (!origin || origin === '*') return false;
+      try {
+        const parsed = new URL(origin);
+        return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === origin;
+      } catch {
+        return false;
+      }
+    });
+}
+
+export function resolveSessionTransport(env: Pick<Env, 'SESSION_TRANSPORT'>): SessionTransportMode {
+  if (env.SESSION_TRANSPORT === 'cookie' || env.SESSION_TRANSPORT === 'dual') {
+    return env.SESSION_TRANSPORT;
+  }
+  return 'bearer';
+}
+
+export function resolveCookieSameSite(env: Pick<Env, 'COOKIE_SAME_SITE'>): CookieSameSiteMode {
+  return env.COOKIE_SAME_SITE === 'lax' ? 'lax' : 'none';
+}
+
+export function getAllowedOrigin(request: Request, env: Pick<Env, 'ALLOWED_ORIGINS'>): string | null {
+  const origin = request.headers.get('origin');
+  if (!origin) return null;
+  const allowlist = parseAllowedOrigins(env);
+  return allowlist.includes(origin) ? origin : null;
+}
+
+export function applySecurityAndCorsHeaders(
+  headers: Headers,
+  request: Request,
+  env: Pick<Env, 'ALLOWED_ORIGINS' | 'SESSION_TRANSPORT'>,
+  noStore = false,
+): void {
+  headers.set('x-content-type-options', 'nosniff');
+  headers.set('referrer-policy', 'strict-origin-when-cross-origin');
+  if (noStore) {
+    headers.set('cache-control', 'no-store');
+  }
+
+  const matchedOrigin = getAllowedOrigin(request, env);
+  headers.append('vary', 'Origin');
+  if (matchedOrigin) {
+    headers.set('access-control-allow-origin', matchedOrigin);
+    if (resolveSessionTransport(env) !== 'bearer') {
+      headers.set('access-control-allow-credentials', 'true');
+    }
+    headers.set('access-control-allow-methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+    headers.set(
+      'access-control-allow-headers',
+      'Content-Type, Authorization, X-Requested-With',
+    );
+    headers.set('access-control-max-age', '600');
+  }
+}
+
+export function jsonResponse(
+  data: unknown,
+  status: number,
+  request: Request,
+  env: Pick<Env, 'ALLOWED_ORIGINS' | 'SESSION_TRANSPORT'>,
+  options?: { noStore?: boolean; extraHeaders?: Record<string, string>; setCookie?: string },
+): Response {
+  const headers = new Headers(options?.extraHeaders);
+  headers.set('content-type', 'application/json; charset=utf-8');
+  if (options?.setCookie) {
+    headers.append('set-cookie', options.setCookie);
+  }
+  applySecurityAndCorsHeaders(headers, request, env, options?.noStore ?? false);
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+export function preflightResponse(
+  request: Request,
+  env: Pick<Env, 'ALLOWED_ORIGINS' | 'SESSION_TRANSPORT'>,
+): Response {
+  const origin = request.headers.get('origin');
+  if (origin && !getAllowedOrigin(request, env)) {
+    return new Response(null, { status: 403 });
+  }
+  const headers = new Headers();
+  applySecurityAndCorsHeaders(headers, request, env, false);
+  return new Response(null, { status: 204, headers });
+}
+
+export function parseCookieToken(request: Request): string | undefined {
+  const cookieHeader = request.headers.get('cookie');
+  if (!cookieHeader) return undefined;
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const idx = pair.indexOf('=');
+    if (idx === -1) continue;
+    const name = pair.slice(0, idx).trim();
+    if (name === SESSION_COOKIE_NAME) {
+      const value = pair.slice(idx + 1).trim();
+      return value ? decodeURIComponent(value) : undefined;
+    }
+  }
+  return undefined;
+}
+
+export function extractBearerToken(request: Request): string | undefined {
+  const header = request.headers.get('authorization');
+  if (!header) return undefined;
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match?.[1]?.trim() || undefined;
+}
+
+export function extractSessionToken(
+  request: Request,
+  env: Pick<Env, 'SESSION_TRANSPORT'>,
+): { token: string | undefined; source: 'cookie' | 'bearer' | 'none' } {
+  const mode = resolveSessionTransport(env);
+  if (mode === 'cookie') {
+    const token = parseCookieToken(request);
+    return token ? { token, source: 'cookie' } : { token: undefined, source: 'none' };
+  }
+  if (mode === 'dual') {
+    const cookieToken = parseCookieToken(request);
+    if (cookieToken) return { token: cookieToken, source: 'cookie' };
+    const bearer = extractBearerToken(request);
+    return bearer ? { token: bearer, source: 'bearer' } : { token: undefined, source: 'none' };
+  }
+  const bearer = extractBearerToken(request);
+  return bearer ? { token: bearer, source: 'bearer' } : { token: undefined, source: 'none' };
+}
+
+export function buildSessionCookie(
+  token: string,
+  env: Pick<Env, 'COOKIE_SAME_SITE'>,
+): string {
+  const sameSite = resolveCookieSameSite(env);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'Secure',
+    `Max-Age=${SESSION_TTL_SECONDS}`,
+  ];
+  if (sameSite === 'lax') {
+    parts.push('SameSite=Lax');
+  } else {
+    parts.push('SameSite=None', 'Partitioned');
+  }
+  return parts.join('; ');
+}
+
+export function buildClearSessionCookie(env: Pick<Env, 'COOKIE_SAME_SITE'>): string {
+  const sameSite = resolveCookieSameSite(env);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Secure',
+    'Max-Age=0',
+  ];
+  if (sameSite === 'lax') {
+    parts.push('SameSite=Lax');
+  } else {
+    parts.push('SameSite=None', 'Partitioned');
+  }
+  return parts.join('; ');
+}
+
+export function isMutatingMethod(method: string): boolean {
+  return method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+}
+
+/**
+ * Validates Origin allowlist and custom CSRF header for mutating requests.
+ * - Cross-origin requests with an Origin header MUST match ALLOWED_ORIGINS.
+ * - Cookie-authenticated mutations MUST include X-Requested-With: Draftwork.
+ * - Bearer-authenticated mutations validate Origin when present.
+ */
+export function verifyCsrf(
+  request: Request,
+  env: Pick<Env, 'ALLOWED_ORIGINS' | 'SESSION_TRANSPORT'>,
+  authSource: 'cookie' | 'bearer' | 'none',
+): { ok: true } | { ok: false; error: string } {
+  if (!isMutatingMethod(request.method)) {
+    return { ok: true };
+  }
+
+  const origin = request.headers.get('origin');
+  if (origin && !getAllowedOrigin(request, env)) {
+    return { ok: false, error: 'Cross-origin request blocked.' };
+  }
+
+  const csrfHeader = request.headers.get(CSRF_HEADER_NAME);
+  if (authSource === 'cookie') {
+    if (!origin) {
+      return { ok: false, error: 'Missing Origin header for cookie-authenticated mutation.' };
+    }
+    if (csrfHeader !== CSRF_HEADER_VALUE) {
+      return { ok: false, error: 'Missing CSRF protection header.' };
+    }
+  } else if (origin && csrfHeader && csrfHeader !== CSRF_HEADER_VALUE) {
+    return { ok: false, error: 'Invalid CSRF protection header.' };
+  }
+
+  return { ok: true };
+}
+
+export async function readJsonBody<T = Record<string, unknown>>(
+  request: Request,
+): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader) {
+    const length = Number(contentLengthHeader);
+    if (Number.isFinite(length) && length > MAX_JSON_BODY_BYTES) {
+      return { ok: false, status: 413, error: 'Request payload is too large.' };
+    }
+  }
+
+  const raw = await request.text();
+  if (raw.length > MAX_JSON_BODY_BYTES) {
+    return { ok: false, status: 413, error: 'Request payload is too large.' };
+  }
+  if (!raw.trim()) {
+    return { ok: true, data: {} as T };
+  }
+  try {
+    return { ok: true, data: JSON.parse(raw) as T };
+  } catch {
+    return { ok: false, status: 400, error: 'Invalid JSON request body.' };
+  }
+}

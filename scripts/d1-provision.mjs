@@ -1,0 +1,708 @@
+#!/usr/bin/env node
+/**
+ * Safe, gated, one-time remote Cloudflare D1 provisioning script for Draftwork.
+ *
+ * Modes (--mode=<mode>):
+ *   inspect      (default, read-only)  List migrations + inspect remote tables & row counts.
+ *   verify       (read-only)           Verify all 18 tables, 29 FKs, 53 indexes, 21 triggers & FK integrity.
+ *   verify-seed  (read-only)           Verify demo row counts, is_demo safety invariants & FK integrity.
+ *   migrate      (requires approval)   Pre-flight inspect -> apply pending migrations -> verify schema.
+ *   seed         (requires approval)   Verify schema -> skip if already seeded -> run seed.sql -> verify-seed.
+ *
+ * Safety guarantees:
+ *   - Never prints API tokens, secrets, or environment variable values.
+ *   - Never executes automatically on push/deploy; requires explicit approval strings for writes.
+ *   - Refuses to proceed if unexpected tables, inconsistent migrations, or FK violations exist.
+ *   - Verifies wrangler.toml matches draftwork-db / 9cc4c558-81e7-4e24-bd7c-67262d55850f before running.
+ */
+
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export const DATABASE_NAME = 'draftwork-db';
+export const DATABASE_ID = '9cc4c558-81e7-4e24-bd7c-67262d55850f';
+export const WORKER_NAME = 'draftwork-api';
+export const MIGRATIONS_DIR = 'database/migrations';
+export const SEED_FILE = 'database/seed.sql';
+
+export const APPROVAL_PHRASES = Object.freeze({
+  migrate: 'APPROVE_MIGRATE_DRAFTWORK_DB',
+  seed: 'APPROVE_SEED_DRAFTWORK_DB',
+});
+
+export const EXPECTED_MIGRATIONS = Object.freeze([
+  '0001_initial_schema.sql',
+  '0002_schema_parity.sql',
+  '0003_schema_hardening.sql',
+]);
+
+export const EXPECTED_TABLES = Object.freeze([
+  'bookmarks',
+  'community_post_comments',
+  'community_post_reactions',
+  'community_posts',
+  'contributions',
+  'discussion_comments',
+  'notifications',
+  'password_reset_tokens',
+  'project_activity',
+  'project_discussions',
+  'project_members',
+  'project_milestones',
+  'project_skills',
+  'project_tasks',
+  'projects',
+  'reports',
+  'sessions',
+  'users',
+]);
+
+export const EXPECTED_INDEXES = Object.freeze([
+  // 0001_initial_schema.sql (23)
+  'idx_sessions_user',
+  'idx_sessions_expires',
+  'idx_projects_category',
+  'idx_projects_maturity',
+  'idx_projects_owner',
+  'idx_projects_activity',
+  'idx_project_skills_project',
+  'idx_project_skills_name',
+  'idx_project_members_project',
+  'idx_project_members_user',
+  'idx_project_tasks_project',
+  'idx_project_tasks_assignee',
+  'idx_project_tasks_status',
+  'idx_project_milestones_project',
+  'idx_project_discussions_project',
+  'idx_discussion_comments_discussion',
+  'idx_community_posts_category',
+  'idx_community_posts_created',
+  'idx_contributions_project',
+  'idx_contributions_user',
+  'idx_notifications_user',
+  'idx_bookmarks_user',
+  'idx_reports_status',
+  // 0002_schema_parity.sql (14)
+  'idx_project_activity_project_created',
+  'idx_community_post_reactions_post',
+  'idx_community_post_reactions_user',
+  'idx_community_post_comments_post_created',
+  'idx_password_reset_tokens_user',
+  'idx_password_reset_tokens_expires',
+  'idx_projects_public_activity',
+  'idx_project_members_project_status',
+  'idx_project_members_user_status',
+  'idx_project_tasks_project_status',
+  'idx_contributions_demo',
+  'idx_community_posts_demo',
+  'idx_project_discussions_project_updated',
+  'idx_discussion_comments_discussion_created',
+  // 0003_schema_hardening.sql (16)
+  'idx_project_tasks_creator',
+  'idx_project_discussions_user',
+  'idx_discussion_comments_user',
+  'idx_community_posts_user',
+  'idx_community_posts_project',
+  'idx_community_post_comments_user',
+  'idx_contributions_reviewer',
+  'idx_bookmarks_project',
+  'idx_project_activity_actor',
+  'idx_reports_reporter',
+  'idx_notifications_user_read',
+  'idx_projects_public_category_activity',
+  'idx_contributions_project_created',
+  'idx_contributions_user_created',
+  'idx_project_tasks_project_updated',
+  'idx_project_tasks_assignee_updated',
+]);
+
+export const EXPECTED_TRIGGERS = Object.freeze([
+  // 0002_schema_parity.sql (10)
+  'trg_contributions_no_self_approve_insert',
+  'trg_contributions_no_self_approve_update',
+  'trg_users_demo_no_flip',
+  'trg_projects_demo_no_flip',
+  'trg_contributions_demo_no_flip',
+  'trg_users_demo_no_email_verify_insert',
+  'trg_users_demo_no_email_verify_update',
+  'trg_contributions_demo_no_real_verify_update',
+  'trg_users_demo_no_password_insert',
+  'trg_users_demo_no_password_update',
+  // 0003_schema_hardening.sql (11)
+  'trg_contributions_demo_no_real_verify_insert',
+  'trg_community_posts_demo_no_flip',
+  'trg_project_skills_demo_no_flip',
+  'trg_project_members_demo_no_flip',
+  'trg_project_tasks_demo_no_flip',
+  'trg_project_milestones_demo_no_flip',
+  'trg_project_discussions_demo_no_flip',
+  'trg_discussion_comments_demo_no_flip',
+  'trg_project_activity_demo_no_flip',
+  'trg_community_post_reactions_demo_no_flip',
+  'trg_community_post_comments_demo_no_flip',
+]);
+
+export const EXPECTED_FK_COUNT = 29;
+
+export const EXPECTED_DEMO_COUNTS = Object.freeze({
+  users: 6,
+  projects: 6,
+  project_skills: 40,
+  project_members: 11,
+  project_tasks: 9,
+  project_milestones: 6,
+  project_discussions: 3,
+  discussion_comments: 3,
+  contributions: 4,
+  community_posts: 3,
+  community_post_reactions: 6,
+  community_post_comments: 1,
+  project_activity: 5,
+});
+
+const INTERNAL_TABLE_PREFIXES = ['sqlite_', '_cf_'];
+const SYSTEM_TABLE_NAMES = new Set(['d1_migrations']);
+
+function isUserTable(name) {
+  return (
+    !INTERNAL_TABLE_PREFIXES.some((prefix) => name.startsWith(prefix)) &&
+    !SYSTEM_TABLE_NAMES.has(name)
+  );
+}
+
+export function checkApprovalGate(mode, approvalValue) {
+  if (!(mode in APPROVAL_PHRASES)) {
+    return { ok: true, required: null };
+  }
+  const required = APPROVAL_PHRASES[mode];
+  if (approvalValue !== required) {
+    return {
+      ok: false,
+      required,
+      error: `Refusing to run "${mode}" without explicit approval phrase "${required}".`,
+    };
+  }
+  return { ok: true, required };
+}
+
+export function verifyWranglerConfigText(tomlText) {
+  const errors = [];
+  if (!new RegExp(`^name\\s*=\\s*"${WORKER_NAME}"\\s*$`, 'm').test(tomlText)) {
+    errors.push(`wrangler.toml Worker name must be "${WORKER_NAME}".`);
+  }
+  if (!new RegExp(`^database_name\\s*=\\s*"${DATABASE_NAME}"\\s*$`, 'm').test(tomlText)) {
+    errors.push(`wrangler.toml database_name must be "${DATABASE_NAME}".`);
+  }
+  if (!new RegExp(`^database_id\\s*=\\s*"${DATABASE_ID}"\\s*$`, 'm').test(tomlText)) {
+    errors.push(`wrangler.toml database_id must be "${DATABASE_ID}".`);
+  }
+  if (!new RegExp(`^migrations_dir\\s*=\\s*"${MIGRATIONS_DIR}"\\s*$`, 'm').test(tomlText)) {
+    errors.push(`wrangler.toml migrations_dir must be "${MIGRATIONS_DIR}".`);
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+export function parseWranglerJson(stdout) {
+  const trimmed = stdout.trim();
+  const startIdx = trimmed.indexOf('[');
+  if (startIdx === -1) {
+    throw new Error('Could not locate JSON output from Wrangler.');
+  }
+  const parsed = JSON.parse(trimmed.slice(startIdx));
+  if (!Array.isArray(parsed)) {
+    throw new Error('Unexpected Wrangler JSON shape (expected array).');
+  }
+  return parsed.flatMap((entry) => (Array.isArray(entry?.results) ? entry.results : []));
+}
+
+/**
+ * Evaluate remote DB state strictly before allowing any migration.
+ * - `READY_EMPTY`: no app tables and no applied migrations.
+ * - `READY_MIGRATIONS_ONLY`: only `d1_migrations` exists with 0 recorded migrations and 0 app tables.
+ * - `FULL_SCHEMA_PRESENT`: all 18 expected tables exist (stop-and-review before touching).
+ * - `ALREADY_PARTIAL_SCHEMA`: subset of expected tables or mismatched migration ledger -> BLOCK.
+ * - `UNEXPECTED_TABLES`: any non-Draftwork table exists -> BLOCK.
+ */
+export function evaluateRemoteState(objects, migrationNames = [], tableRowCounts = {}) {
+  const tableNames = objects
+    .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
+    .map((o) => String(o.name))
+    .sort();
+  const hasMigrationsTable = objects.some(
+    (o) => o.type === 'table' && String(o.name) === 'd1_migrations',
+  );
+
+  const expectedSet = new Set(EXPECTED_TABLES);
+  const unexpectedTables = tableNames.filter((name) => !expectedSet.has(name));
+  const matchedTables = tableNames.filter((name) => expectedSet.has(name));
+  const missingTables = EXPECTED_TABLES.filter((name) => !tableNames.includes(name));
+  const unexpectedMigrations = migrationNames.filter(
+    (name) => !EXPECTED_MIGRATIONS.includes(name),
+  );
+  const nonEmptyTables = Object.entries(tableRowCounts)
+    .filter(([, count]) => Number(count) > 0)
+    .map(([name, count]) => ({ table: name, count: Number(count) }));
+
+  const reasons = [];
+
+  if (unexpectedTables.length > 0) {
+    reasons.push(`Unexpected table(s) found: ${unexpectedTables.join(', ')}`);
+  }
+  if (unexpectedMigrations.length > 0) {
+    reasons.push(`Unexpected migration entry(s) in d1_migrations: ${unexpectedMigrations.join(', ')}`);
+  }
+
+  if (unexpectedTables.length > 0) {
+    return {
+      status: 'UNEXPECTED_TABLES',
+      safeToMigrate: false,
+      reasons,
+      tableNames,
+      matchedTables,
+      missingTables,
+      unexpectedTables,
+      hasMigrationsTable,
+      appliedMigrations: migrationNames,
+      nonEmptyTables,
+    };
+  }
+
+  if (tableNames.length === 0) {
+    if (hasMigrationsTable && migrationNames.length > 0) {
+      reasons.push(
+        `d1_migrations records ${migrationNames.length} migration(s), but 0 application tables exist.`,
+      );
+      return {
+        status: 'INCONSISTENT_STATE',
+        safeToMigrate: false,
+        reasons,
+        tableNames,
+        matchedTables,
+        missingTables,
+        unexpectedTables,
+        hasMigrationsTable,
+        appliedMigrations: migrationNames,
+        nonEmptyTables,
+      };
+    }
+    return {
+      status: hasMigrationsTable ? 'READY_MIGRATIONS_ONLY' : 'READY_EMPTY',
+      safeToMigrate: true,
+      reasons: [],
+      tableNames,
+      matchedTables,
+      missingTables,
+      unexpectedTables,
+      hasMigrationsTable,
+      appliedMigrations: migrationNames,
+      nonEmptyTables,
+    };
+  }
+
+  if (missingTables.length > 0 || unexpectedMigrations.length > 0) {
+    if (missingTables.length > 0) {
+      reasons.push(`Partial schema detected; missing ${missingTables.length} expected table(s): ${missingTables.join(', ')}`);
+    }
+    return {
+      status: 'ALREADY_PARTIAL_SCHEMA',
+      safeToMigrate: false,
+      reasons,
+      tableNames,
+      matchedTables,
+      missingTables,
+      unexpectedTables,
+      hasMigrationsTable,
+      appliedMigrations: migrationNames,
+      nonEmptyTables,
+    };
+  }
+
+  return {
+    status: 'FULL_SCHEMA_PRESENT',
+    safeToMigrate: false,
+    reasons: [
+      'All 18 Draftwork tables already exist. Review migration ledger and row counts before making changes.',
+    ],
+    tableNames,
+    matchedTables,
+    missingTables,
+    unexpectedTables,
+    hasMigrationsTable,
+    appliedMigrations: migrationNames,
+    nonEmptyTables,
+  };
+}
+
+export function evaluateSchemaVerification(objects, fkCount, fkViolations) {
+  const tableNames = objects
+    .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
+    .map((o) => String(o.name));
+  const indexNames = new Set(
+    objects
+      .filter((o) => o.type === 'index' && !String(o.name).startsWith('sqlite_'))
+      .map((o) => String(o.name)),
+  );
+  const triggerNames = new Set(
+    objects.filter((o) => o.type === 'trigger').map((o) => String(o.name)),
+  );
+
+  const expectedSet = new Set(EXPECTED_TABLES);
+  const missingTables = EXPECTED_TABLES.filter((name) => !tableNames.includes(name));
+  const unexpectedTables = tableNames.filter((name) => !expectedSet.has(name));
+  const missingIndexes = EXPECTED_INDEXES.filter((name) => !indexNames.has(name));
+  const missingTriggers = EXPECTED_TRIGGERS.filter((name) => !triggerNames.has(name));
+
+  const ok =
+    missingTables.length === 0 &&
+    unexpectedTables.length === 0 &&
+    missingIndexes.length === 0 &&
+    missingTriggers.length === 0 &&
+    fkCount === EXPECTED_FK_COUNT &&
+    fkViolations.length === 0;
+
+  return {
+    ok,
+    tableCount: tableNames.length,
+    missingTables,
+    unexpectedTables,
+    indexCount: EXPECTED_INDEXES.length - missingIndexes.length,
+    missingIndexes,
+    triggerCount: EXPECTED_TRIGGERS.length - missingTriggers.length,
+    missingTriggers,
+    fkCount,
+    expectedFkCount: EXPECTED_FK_COUNT,
+    fkViolations,
+  };
+}
+
+export function evaluateSeedVerification(demoCounts, realCounts, safetyChecks, fkViolations) {
+  const mismatches = [];
+  for (const [table, expected] of Object.entries(EXPECTED_DEMO_COUNTS)) {
+    const actual = Number(demoCounts[table] ?? 0);
+    if (actual !== expected) {
+      mismatches.push({ table, expected, actual });
+    }
+  }
+
+  const safetyFailures = [];
+  if (Number(safetyChecks.demoUsersWithPassword ?? 0) > 0) {
+    safetyFailures.push(`${safetyChecks.demoUsersWithPassword} demo user(s) unexpectedly have password_hash set.`);
+  }
+  if (Number(safetyChecks.demoUsersVerified ?? 0) > 0) {
+    safetyFailures.push(`${safetyChecks.demoUsersVerified} demo user(s) unexpectedly have email_verified_at set.`);
+  }
+  if (Number(safetyChecks.demoContributionsVerified ?? 0) > 0) {
+    safetyFailures.push(
+      `${safetyChecks.demoContributionsVerified} demo contribution(s) are not self_reported or have a reviewer set.`,
+    );
+  }
+
+  const realRowTables = Object.entries(realCounts)
+    .filter(([, count]) => Number(count) > 0)
+    .map(([table, count]) => ({ table, count: Number(count) }));
+
+  const ok = mismatches.length === 0 && safetyFailures.length === 0 && fkViolations.length === 0;
+
+  return {
+    ok,
+    mismatches,
+    safetyFailures,
+    realRowTables,
+    fkViolations,
+  };
+}
+
+function runWrangler(args, { parseJson = false, inheritOutput = false } = {}) {
+  const output = execFileSync('npx', ['--yes', 'wrangler', ...args], {
+    encoding: 'utf8',
+    stdio: inheritOutput ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+  });
+  if (parseJson) {
+    return parseWranglerJson(output);
+  }
+  return output;
+}
+
+function executeSqlJson(sql, targetFlag) {
+  return runWrangler(
+    ['d1', 'execute', DATABASE_NAME, targetFlag, '--json', '--command', sql],
+    { parseJson: true },
+  );
+}
+
+function collectRemoteObjects(targetFlag) {
+  return executeSqlJson(
+    "SELECT name, type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type, name;",
+    targetFlag,
+  );
+}
+
+function collectMigrationNames(objects, targetFlag) {
+  const hasMigrationsTable = objects.some(
+    (o) => o.type === 'table' && String(o.name) === 'd1_migrations',
+  );
+  if (!hasMigrationsTable) return [];
+  const rows = executeSqlJson('SELECT name FROM d1_migrations ORDER BY id ASC;', targetFlag);
+  return rows.map((r) => String(r.name));
+}
+
+function collectRowCounts(tableNames, targetFlag) {
+  if (tableNames.length === 0) return {};
+  const parts = tableNames.map((t) => `SELECT '${t}' AS tbl, COUNT(*) AS cnt FROM "${t}"`);
+  const rows = executeSqlJson(`${parts.join(' UNION ALL ')};`, targetFlag);
+  return Object.fromEntries(rows.map((r) => [String(r.tbl), Number(r.cnt)]));
+}
+
+function collectDemoAndRealCounts(targetFlag) {
+  const tables = Object.keys(EXPECTED_DEMO_COUNTS);
+  const demoSql = tables
+    .map((t) => `SELECT '${t}' AS tbl, COUNT(*) AS cnt FROM "${t}" WHERE is_demo = 1`)
+    .join(' UNION ALL ');
+  const realSql = tables
+    .map((t) => `SELECT '${t}' AS tbl, COUNT(*) AS cnt FROM "${t}" WHERE is_demo = 0`)
+    .join(' UNION ALL ');
+  const demoRows = executeSqlJson(`${demoSql};`, targetFlag);
+  const realRows = executeSqlJson(`${realSql};`, targetFlag);
+  return {
+    demoCounts: Object.fromEntries(demoRows.map((r) => [String(r.tbl), Number(r.cnt)])),
+    realCounts: Object.fromEntries(realRows.map((r) => [String(r.tbl), Number(r.cnt)])),
+  };
+}
+
+function collectDemoSafetyChecks(targetFlag) {
+  const rows = executeSqlJson(
+    `SELECT
+       (SELECT COUNT(*) FROM users WHERE is_demo = 1 AND password_hash IS NOT NULL) AS demoUsersWithPassword,
+       (SELECT COUNT(*) FROM users WHERE is_demo = 1 AND email_verified_at IS NOT NULL) AS demoUsersVerified,
+       (SELECT COUNT(*) FROM contributions WHERE is_demo = 1 AND (verification_status != 'self_reported' OR reviewed_by_user_id IS NOT NULL)) AS demoContributionsVerified;`,
+    targetFlag,
+  );
+  return rows[0] ?? {};
+}
+
+function collectFkSummary(targetFlag) {
+  let fkCount = 0;
+  for (const table of EXPECTED_TABLES) {
+    const fks = executeSqlJson(`PRAGMA foreign_key_list("${table}");`, targetFlag);
+    fkCount += fks.length;
+  }
+  const violations = executeSqlJson('PRAGMA foreign_key_check;', targetFlag);
+  return { fkCount, violations };
+}
+
+function runInspect(targetFlag) {
+  console.log(`\n=== Draftwork D1 Inspection (${DATABASE_NAME} / ${targetFlag}) ===`);
+  console.log('\n1. Running wrangler d1 migrations list...');
+  runWrangler(['d1', 'migrations', 'list', DATABASE_NAME, targetFlag], { inheritOutput: true });
+
+  console.log('\n2. Inspecting sqlite_master objects and existing row counts...');
+  const objects = collectRemoteObjects(targetFlag);
+  const migrationNames = collectMigrationNames(objects, targetFlag);
+  const userTables = objects
+    .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
+    .map((o) => String(o.name));
+  const rowCounts = collectRowCounts(userTables, targetFlag);
+  const state = evaluateRemoteState(objects, migrationNames, rowCounts);
+
+  console.log('\n=== Remote State Report ===');
+  console.log(`Status:              ${state.status}`);
+  console.log(`Safe to migrate now: ${state.safeToMigrate ? 'YES (awaiting explicit approval)' : 'NO'}`);
+  console.log(`User tables found:   ${state.tableNames.length}`);
+  console.log(`Migrations table:    ${state.hasMigrationsTable ? 'present' : 'not yet created'}`);
+  console.log(`Recorded migrations: ${state.appliedMigrations.length > 0 ? state.appliedMigrations.join(', ') : '(none)'}`);
+  if (state.nonEmptyTables.length > 0) {
+    console.log('Non-empty tables:');
+    for (const entry of state.nonEmptyTables) {
+      console.log(`  - ${entry.table}: ${entry.count} row(s)`);
+    }
+  } else {
+    console.log('Non-empty tables:    (none)');
+  }
+  if (state.reasons.length > 0) {
+    console.log('Notes / Blockers:');
+    for (const reason of state.reasons) {
+      console.log(`  - ${reason}`);
+    }
+  }
+  return state;
+}
+
+function runVerify(targetFlag) {
+  console.log(`\n=== Draftwork D1 Schema Verification (${DATABASE_NAME} / ${targetFlag}) ===`);
+  const objects = collectRemoteObjects(targetFlag);
+  const { fkCount, violations } = collectFkSummary(targetFlag);
+  const report = evaluateSchemaVerification(objects, fkCount, violations);
+
+  console.log(`Tables:         ${report.tableCount}/${EXPECTED_TABLES.length}`);
+  console.log(`Foreign keys:   ${report.fkCount}/${report.expectedFkCount}`);
+  console.log(`Named indexes:  ${report.indexCount}/${EXPECTED_INDEXES.length}`);
+  console.log(`Triggers:       ${report.triggerCount}/${EXPECTED_TRIGGERS.length}`);
+  console.log(`FK violations:  ${report.fkViolations.length}`);
+
+  if (report.missingTables.length > 0) console.error(`Missing tables: ${report.missingTables.join(', ')}`);
+  if (report.unexpectedTables.length > 0) console.error(`Unexpected tables: ${report.unexpectedTables.join(', ')}`);
+  if (report.missingIndexes.length > 0) console.error(`Missing indexes: ${report.missingIndexes.join(', ')}`);
+  if (report.missingTriggers.length > 0) console.error(`Missing triggers: ${report.missingTriggers.join(', ')}`);
+  if (report.fkViolations.length > 0) console.error(`FK violations detected: ${JSON.stringify(report.fkViolations)}`);
+
+  return report;
+}
+
+function runVerifySeed(targetFlag) {
+  console.log(`\n=== Draftwork D1 Seed Verification (${DATABASE_NAME} / ${targetFlag}) ===`);
+  const { demoCounts, realCounts } = collectDemoAndRealCounts(targetFlag);
+  const safetyChecks = collectDemoSafetyChecks(targetFlag);
+  const violations = executeSqlJson('PRAGMA foreign_key_check;', targetFlag);
+  const report = evaluateSeedVerification(demoCounts, realCounts, safetyChecks, violations);
+
+  console.log('Demo row counts (is_demo = 1):');
+  for (const [table, expected] of Object.entries(EXPECTED_DEMO_COUNTS)) {
+    const actual = Number(demoCounts[table] ?? 0);
+    const mark = actual === expected ? 'OK' : 'MISMATCH';
+    console.log(`  - ${table}: ${actual}/${expected} [${mark}]`);
+  }
+  if (report.realRowTables.length > 0) {
+    console.log('Existing non-demo rows (is_demo = 0):');
+    for (const entry of report.realRowTables) {
+      console.log(`  - ${entry.table}: ${entry.count}`);
+    }
+  } else {
+    console.log('Existing non-demo rows: (none)');
+  }
+  console.log(`FK violations: ${report.fkViolations.length}`);
+  if (report.safetyFailures.length > 0) {
+    for (const failure of report.safetyFailures) console.error(`SAFETY FAILURE: ${failure}`);
+  }
+
+  return report;
+}
+
+function parseCliArgs(argv) {
+  const args = { mode: 'inspect', target: 'remote', approve: '' };
+  for (const raw of argv) {
+    if (raw.startsWith('--mode=')) args.mode = raw.slice('--mode='.length);
+    else if (raw === '--local') args.target = 'local';
+    else if (raw === '--remote') args.target = 'remote';
+    else if (raw.startsWith('--approve=')) args.approve = raw.slice('--approve='.length);
+    else throw new Error(`Unknown argument: ${raw}`);
+  }
+  return args;
+}
+
+function main() {
+  const { mode, target, approve } = parseCliArgs(process.argv.slice(2));
+  const validModes = new Set(['inspect', 'verify', 'verify-seed', 'migrate', 'seed']);
+  if (!validModes.has(mode)) {
+    throw new Error(`Unsupported mode "${mode}". Allowed: ${[...validModes].join(', ')}`);
+  }
+
+  const wranglerPath = path.resolve(process.cwd(), 'wrangler.toml');
+  const configCheck = verifyWranglerConfigText(fs.readFileSync(wranglerPath, 'utf8'));
+  if (!configCheck.ok) {
+    for (const err of configCheck.errors) console.error(`CONFIG ERROR: ${err}`);
+    process.exit(1);
+  }
+
+  const gate = checkApprovalGate(mode, approve || process.env.D1_APPROVAL_PHRASE || '');
+  if (!gate.ok) {
+    console.error(`APPROVAL REQUIRED: ${gate.error}`);
+    process.exit(1);
+  }
+
+  const targetFlag = target === 'local' ? '--local' : '--remote';
+
+  if (mode === 'inspect') {
+    const state = runInspect(targetFlag);
+    if (
+      state.status === 'UNEXPECTED_TABLES' ||
+      state.status === 'INCONSISTENT_STATE' ||
+      state.status === 'ALREADY_PARTIAL_SCHEMA'
+    ) {
+      console.error('\nSTOPPED: Remote database state requires manual review before applying migrations.');
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (mode === 'verify') {
+    const report = runVerify(targetFlag);
+    if (!report.ok) process.exit(1);
+    console.log('\nSchema verification PASSED.');
+    return;
+  }
+
+  if (mode === 'verify-seed') {
+    const report = runVerifySeed(targetFlag);
+    if (!report.ok) process.exit(1);
+    console.log('\nDemo seed verification PASSED.');
+    return;
+  }
+
+  if (mode === 'migrate') {
+    const state = runInspect(targetFlag);
+    if (!state.safeToMigrate) {
+      console.error(
+        `\nSTOPPED: Refusing to apply migrations while remote status is "${state.status}". Review output above.`,
+      );
+      process.exit(1);
+    }
+    console.log(`\nApplying pending migrations to ${DATABASE_NAME} (${targetFlag})...`);
+    runWrangler(['d1', 'migrations', 'apply', DATABASE_NAME, targetFlag], { inheritOutput: true });
+    const verifyReport = runVerify(targetFlag);
+    if (!verifyReport.ok) {
+      console.error('\nSTOPPED: Post-migration verification FAILED.');
+      process.exit(1);
+    }
+    console.log('\nMigrations applied and schema verification PASSED.');
+    return;
+  }
+
+  if (mode === 'seed') {
+    const schemaReport = runVerify(targetFlag);
+    if (!schemaReport.ok) {
+      console.error('\nSTOPPED: Schema verification failed. Refusing to execute seed.');
+      process.exit(1);
+    }
+
+    const preSeed = collectDemoAndRealCounts(targetFlag);
+    const allSeeded = Object.entries(EXPECTED_DEMO_COUNTS).every(
+      ([table, expected]) => Number(preSeed.demoCounts[table] ?? 0) === expected,
+    );
+    if (allSeeded) {
+      console.log('\nSKIP_ALREADY_SEEDED: All expected is_demo = 1 rows are already present. Seed was not re-run.');
+      const verifySeedReport = runVerifySeed(targetFlag);
+      if (!verifySeedReport.ok) process.exit(1);
+      return;
+    }
+
+    const partialDemoTables = Object.entries(preSeed.demoCounts).filter(([, c]) => Number(c) > 0);
+    if (partialDemoTables.length > 0) {
+      console.error(
+        `\nSTOPPED: Partial demo data detected (${partialDemoTables.map(([t, c]) => `${t}=${c}`).join(', ')}). Inspect manually before re-running seed.`,
+      );
+      process.exit(1);
+    }
+
+    console.log(`\nExecuting one-time demo seed (${SEED_FILE}) on ${DATABASE_NAME} (${targetFlag})...`);
+    runWrangler(['d1', 'execute', DATABASE_NAME, targetFlag, `--file=${SEED_FILE}`], {
+      inheritOutput: true,
+    });
+    const seedReport = runVerifySeed(targetFlag);
+    if (!seedReport.ok) {
+      console.error('\nSTOPPED: Demo seed verification FAILED.');
+      process.exit(1);
+    }
+    console.log('\nOne-time demo seed applied and verified.');
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  try {
+    main();
+  } catch (err) {
+    console.error(`\nERROR: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}

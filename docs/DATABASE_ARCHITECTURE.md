@@ -1,0 +1,186 @@
+# Draftwork Database Architecture (Cloudflare D1)
+
+This document defines the authoritative relational schema, integrity controls, migration workflow, and operational procedures for Draftwork's **Cloudflare D1 (SQLite)** database.
+
+- **Worker name**: `draftwork-api`
+- **Worker entrypoint**: `workers/src/index.ts`
+- **D1 binding name**: `DB`
+- **D1 database name**: `draftwork-db`
+- **D1 database ID**: `9cc4c558-81e7-4e24-bd7c-67262d55850f`
+- **Migrations directory**: `database/migrations`
+- **Deferred bindings**: R2, KV, and Durable Objects are intentionally omitted in this phase.
+- **Preview fallback**: `server.ts`, `server/store.ts`, and `server/seedData.ts` remain untouched as the AI Studio Express preview backend.
+
+---
+
+## 1. Table Inventory (18 Tables)
+
+### From `0001_initial_schema.sql` (14 tables)
+
+| Table | Purpose | Key Columns & Constraints | `is_demo` |
+| --- | --- | --- | --- |
+| `users` | Developer accounts, profiles, roles, skills/interests JSON, email verification state. | `id` PK; `username` UNIQUE NOCASE; `email` UNIQUE NOCASE; `password_hash` nullable (`NULL` for demo accounts); `availability` CHECK (`open`/`selective`/`busy`); `platform_role` CHECK (`user`/`moderator`/`admin`); `email_verified_at` nullable; `skills_json`, `interests_json`. | Yes (`0001`) |
+| `sessions` | Persistent opaque bearer/cookie sessions (raw tokens never stored). | `id` PK; `user_id` FK -> `users(id)` ON DELETE CASCADE; `token_hash` UNIQUE (SHA-256 hex); `expires_at`; `last_seen_at` (added in `0002`). | No |
+| `projects` | Collaborative project metadata, visibility, draft state, and guidelines. | `id` PK; `slug` UNIQUE NOCASE; `owner_id` FK -> `users(id)` ON DELETE CASCADE; `project_type`, `maturity_level`, `difficulty`, `visibility` (`public`/`unlisted`), `accepting_contributors`, `beginners_welcome`, `is_draft`, `last_activity_at`. | Yes (`0001`) |
+| `project_skills` | Normalized technologies, roles, and domains linked to each project. | `id` PK; `project_id` FK -> `projects(id)` ON DELETE CASCADE; `skill_name`; `kind` CHECK (`technology`/`role`/`domain`); UNIQUE (`project_id`, `skill_name`, `kind`). | Yes (`0002`) |
+| `project_members` | Project ownership, team roles, and join request lifecycle. | `id` PK; `project_id` FK -> `projects(id)` ON DELETE CASCADE; `user_id` FK -> `users(id)` ON DELETE CASCADE; `role` CHECK (`owner`/`maintainer`/`reviewer`/`contributor`/`designer`/`researcher`); `membership_status` CHECK (`pending`/`active`/`invited`/`declined`); UNIQUE (`project_id`, `user_id`). | Yes (`0002`) |
+| `project_tasks` | Actionable project tasks with assignment, status, and priority tracking. | `id` PK; `project_id` FK -> `projects(id)` ON DELETE CASCADE; `creator_id` FK -> `users(id)` ON DELETE CASCADE; `assigned_user_id` FK -> `users(id)` ON DELETE SET NULL; `difficulty`, `status` (`open`/`in_progress`/`in_review`/`completed`), `priority` (`low`/`medium`/`high`), `labels_json`. | Yes (`0002`) |
+| `project_milestones` | High-level project milestones and due dates. | `id` PK; `project_id` FK -> `projects(id)` ON DELETE CASCADE; `title`, `description`, `due_date`, `status` (`planned`/`in_progress`/`completed`). | Yes (`0002`) |
+| `project_discussions` | Threaded project discussions, questions, decisions, and announcements. | `id` PK; `project_id` FK -> `projects(id)` ON DELETE CASCADE; `user_id` FK -> `users(id)` ON DELETE CASCADE; `kind` (`discussion`/`question`/`decision`/`announcement`). | Yes (`0002`) |
+| `discussion_comments` | Replies inside project discussions. | `id` PK; `discussion_id` FK -> `project_discussions(id)` ON DELETE CASCADE; `user_id` FK -> `users(id)` ON DELETE CASCADE; `content`. | Yes (`0002`) |
+| `community_posts` | Ecosystem-wide community posts optionally linked to a project. | `id` PK; `user_id` FK -> `users(id)` ON DELETE CASCADE; `project_id` FK -> `projects(id)` ON DELETE SET NULL; `category` CHECK (7 categories); `reactions_count`. | Yes (`0002`) |
+| `contributions` | Contribution submissions and maintainer verification audit trail. | `id` PK; `project_id` FK -> `projects(id)` ON DELETE CASCADE; `user_id` FK -> `users(id)` ON DELETE CASCADE; `reviewed_by_user_id` FK -> `users(id)` ON DELETE SET NULL; `contribution_type` CHECK (7 types); `verification_status` (`self_reported`/`automatically_verified`/`maintainer_approved`). | Yes (`0002`) |
+| `notifications` | User-specific notification inbox items. | `id` PK; `user_id` FK -> `users(id)` ON DELETE CASCADE; `type` CHECK (6 types); `link_path`; `read_at`. | No |
+| `bookmarks` | Saved projects per user. | `id` PK; `user_id` FK -> `users(id)` ON DELETE CASCADE; `project_id` FK -> `projects(id)` ON DELETE CASCADE; UNIQUE (`user_id`, `project_id`). | No |
+| `reports` | Content moderation report queue (schema ready for moderation workflows). | `id` PK; `reporter_id` FK -> `users(id)` ON DELETE CASCADE; `reported_type` (`project`/`user`/`discussion`/`post`/`comment`); `reported_id`; `status` (`open`/`reviewing`/`resolved`/`dismissed`). | No |
+
+### From `0002_schema_parity.sql` (4 tables)
+
+| Table | Purpose | Key Columns & Constraints | `is_demo` |
+| --- | --- | --- | --- |
+| `project_activity` | Chronological activity feed per project. | `id` PK; `project_id` FK -> `projects(id)` ON DELETE CASCADE; `actor_id` FK -> `users(id)` ON DELETE CASCADE; `action`, `summary`. | Yes (`0002`) |
+| `community_post_reactions` | Per-user toggleable reactions backing `community_posts.reactions_count`. | `id` PK; `post_id` FK -> `community_posts(id)` ON DELETE CASCADE; `user_id` FK -> `users(id)` ON DELETE CASCADE; UNIQUE (`post_id`, `user_id`). | Yes (`0002`) |
+| `community_post_comments` | Replies on community posts. | `id` PK; `post_id` FK -> `community_posts(id)` ON DELETE CASCADE; `user_id` FK -> `users(id)` ON DELETE CASCADE; `content`. | Yes (`0002`) |
+| `password_reset_tokens` | Single-use hashed recovery tokens (prepared for transactional email via `RESEND_API_KEY`). | `id` PK; `user_id` FK -> `users(id)` ON DELETE CASCADE; `token_hash` UNIQUE; `expires_at`; `used_at`. | No |
+
+---
+
+## 2. Foreign-Key Relationships & Deletion Policy
+
+Foreign keys are enabled via `PRAGMA foreign_keys = ON` in `0001_initial_schema.sql` and enforced automatically by Cloudflare D1.
+
+- **User-owned content (`ON DELETE CASCADE`)**: `sessions`, `password_reset_tokens`, `notifications`, `bookmarks`, `reports`, `project_members`, `discussion_comments`, `community_post_reactions`, `community_post_comments`, `project_activity`, as well as `projects.owner_id`, `project_tasks.creator_id`, `project_discussions.user_id`, `community_posts.user_id`, and `contributions.user_id`.
+- **Attribution preserved (`ON DELETE SET NULL`)**: `project_tasks.assigned_user_id`, `community_posts.project_id`, and `contributions.reviewed_by_user_id`.
+- **Project children (`ON DELETE CASCADE`)**: `project_skills`, `project_members`, `project_tasks`, `project_milestones`, `project_discussions` (-> `discussion_comments`), `contributions`, `bookmarks`, and `project_activity`.
+
+**Production Account Deletion Policy**: Because `projects.owner_id`, `contributions.user_id`, `project_tasks.creator_id`, and `project_discussions.user_id` cascade on hard delete in `0001`, production account removal should use **soft-deactivation and anonymization** (clearing profile fields, revoking sessions, disabling login) rather than executing `DELETE FROM users`, preserving shared project history and verified contribution audit trails.
+
+---
+
+## 3. Indexes
+
+### `0001_initial_schema.sql`
+- `idx_sessions_user`, `idx_sessions_expires`
+- `idx_projects_category`, `idx_projects_maturity`, `idx_projects_owner`, `idx_projects_activity`
+- `idx_project_skills_project`, `idx_project_skills_name`
+- `idx_project_members_project`, `idx_project_members_user`
+- `idx_project_tasks_project`, `idx_project_tasks_assignee`, `idx_project_tasks_status`
+- `idx_project_milestones_project`
+- `idx_project_discussions_project`
+- `idx_discussion_comments_discussion`
+- `idx_community_posts_category`, `idx_community_posts_created`
+- `idx_contributions_project`, `idx_contributions_user`
+- `idx_notifications_user`
+- `idx_bookmarks_user`
+- `idx_reports_status`
+
+### `0002_schema_parity.sql`
+- `idx_project_activity_project_created`
+- `idx_community_post_reactions_post`, `idx_community_post_reactions_user`
+- `idx_community_post_comments_post_created`
+- `idx_password_reset_tokens_user`, `idx_password_reset_tokens_expires`
+- `idx_projects_public_activity` (`is_draft, visibility, last_activity_at DESC`)
+- `idx_project_members_project_status`, `idx_project_members_user_status`
+- `idx_project_tasks_project_status`
+- `idx_contributions_demo`, `idx_community_posts_demo`
+- `idx_project_discussions_project_updated`
+- `idx_discussion_comments_discussion_created`
+
+### `0003_schema_hardening.sql`
+- **FK coverage indexes (10)**: `idx_project_tasks_creator`, `idx_project_discussions_user`, `idx_discussion_comments_user`, `idx_community_posts_user`, `idx_community_posts_project`, `idx_community_post_comments_user`, `idx_contributions_reviewer`, `idx_bookmarks_project`, `idx_project_activity_actor`, `idx_reports_reporter`.
+- **Composite hot-path indexes (6)**: `idx_notifications_user_read`, `idx_projects_public_category_activity`, `idx_contributions_project_created`, `idx_contributions_user_created`, `idx_project_tasks_project_updated`, `idx_project_tasks_assignee_updated`.
+
+---
+
+## 4. Migration History
+
+Migrations are strictly **additive and forward-only**. Applied migrations are never rewritten.
+
+1. **`0001_initial_schema.sql`** — Core 14 tables, `CHECK` constraints, `UNIQUE` constraints (`COLLATE NOCASE` on `username`, `email`, `slug`), foreign keys, and baseline indexes.
+2. **`0002_schema_parity.sql`** — Adds 4 parity tables (`project_activity`, `community_post_reactions`, `community_post_comments`, `password_reset_tokens`), consistent `is_demo` columns across dependent tables, `sessions.last_seen_at`, composite indexes, self-approval triggers, demo account lock triggers, `contributions` UPDATE verification guard, and `is_demo` immutability triggers on `users`, `projects`, and `contributions`.
+3. **`0003_schema_hardening.sql`** — Adds 10 missing FK indexes, 6 composite query/sort indexes, `trg_contributions_demo_no_real_verify_insert` (blocking verified demo contribution inserts), and `is_demo` immutability triggers across all 10 remaining `is_demo` tables.
+
+---
+
+## 5. Demo Data Rules & Isolation
+
+`database/seed.sql` uses `INSERT OR IGNORE` so it can be re-run safely without duplicates. Every seeded row carries `is_demo = 1`:
+
+| Table | Seeded Rows |
+| --- | --- |
+| `users` | 6 (`password_hash = NULL`, `email_verified_at = NULL`) |
+| `projects` | 6 |
+| `project_skills` | 40 |
+| `project_members` | 11 |
+| `project_tasks` | 9 |
+| `project_milestones` | 6 |
+| `project_discussions` | 3 |
+| `discussion_comments` | 3 |
+| `contributions` | 4 (all `self_reported`, `reviewed_by_user_id = NULL`) |
+| `community_posts` | 3 |
+| `community_post_reactions` | 6 |
+| `community_post_comments` | 1 |
+| `project_activity` | 5 |
+
+Database-level triggers guarantee that:
+- Demo users cannot receive a `password_hash` or `email_verified_at` timestamp.
+- Demo contributions (and contributions authored by demo accounts) cannot be inserted or updated to `automatically_verified` or `maintainer_approved`.
+- No user (including an author or owner) can self-approve a contribution (`reviewed_by_user_id = user_id` is rejected on INSERT and UPDATE).
+- `is_demo` cannot be flipped between `0` and `1` after row creation on any of the 13 `is_demo` tables.
+- Real users may react to or comment on seeded demo community posts; their reaction/comment rows are stored with `is_demo = 0`.
+
+---
+
+## 6. Authentication & Session Storage
+
+- **Password hashing** (`workers/src/crypto.ts`): Web Crypto `PBKDF2-SHA256`, **100,000 iterations**, versioned format (`pbkdf2-sha256$<iterations>$<saltB64>$<hashB64>`), constant-time verification, and `needsRehash()` helper for future algorithm upgrades.
+- **Session tokens**: 32-byte CSPRNG opaque tokens generated per login/register; **only the SHA-256 hex digest** is persisted in `sessions.token_hash`. Raw tokens are never stored in D1 or `localStorage`.
+- **Transport**: Controlled by `SESSION_TRANSPORT` (`bearer` for temporary cross-origin `run.app` -> `workers.dev`, `cookie` for `HttpOnly; Secure; SameSite=None; Partitioned` or `SameSite=Lax` once on a shared root domain).
+- **CSRF & CORS**: Exact origin allowlist (`ALLOWED_ORIGINS`, no wildcards) and `X-Requested-With: Draftwork` check on cookie-authenticated mutations.
+- **Reset tokens**: `password_reset_tokens` stores SHA-256 hashes only with `expires_at` and single-use `used_at` (ready once `RESEND_API_KEY` delivery is enabled).
+
+---
+
+## 7. Known Trade-offs & Future Evolution
+
+- **User skills storage**: Developer skills/interests currently live in `users.skills_json` / `users.interests_json` while project skills are normalized in `project_skills`. Keeping `users.skills_json` authoritative avoids duplicating state across the Express preview fallback and D1 until a dedicated API change introduces normalized `skills` / `user_skills` tables in a future additive migration.
+- **GitHub OAuth**: `/api/github/status` reports configuration status and `/api/github/callback` returns `501` until `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and the OAuth exchange flow are enabled.
+- **Future modules**: Schema cleanly supports future `reports` moderation UI, transactional email (`password_reset_tokens` + `RESEND_API_KEY`), R2 asset keys (`users.avatar_url`, `projects.banner_url`), Durable Objects presence/collaboration, and company/hiring views built on verified `contributions`.
+
+---
+
+## 8. Local Development, Provisioning, Backup & Recovery
+
+### Local D1 testing
+```bash
+npx wrangler d1 migrations apply draftwork-db --local
+npx wrangler d1 execute draftwork-db --local --file=database/seed.sql
+```
+
+### Remote D1 (`9cc4c558-81e7-4e24-bd7c-67262d55850f`) — run only after explicit approval
+```bash
+# 1. Confirm pending migrations before applying
+npx wrangler d1 migrations list draftwork-db --remote
+
+# 2. Apply additive migrations in order (0001 -> 0002 -> 0003)
+npx wrangler d1 migrations apply draftwork-db --remote
+
+# 3. Load idempotent demo dataset (all rows is_demo = 1)
+npx wrangler d1 execute draftwork-db --remote --file=database/seed.sql
+
+# 4. Verify table count and demo row counts
+npx wrangler d1 execute draftwork-db --remote --command="SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations' ORDER BY name;"
+npx wrangler d1 execute draftwork-db --remote --command="SELECT 'users' AS tbl, COUNT(*) AS cnt FROM users UNION ALL SELECT 'projects', COUNT(*) FROM projects UNION ALL SELECT 'project_skills', COUNT(*) FROM project_skills UNION ALL SELECT 'project_members', COUNT(*) FROM project_members UNION ALL SELECT 'project_tasks', COUNT(*) FROM project_tasks UNION ALL SELECT 'project_milestones', COUNT(*) FROM project_milestones UNION ALL SELECT 'project_discussions', COUNT(*) FROM project_discussions UNION ALL SELECT 'discussion_comments', COUNT(*) FROM discussion_comments UNION ALL SELECT 'contributions', COUNT(*) FROM contributions UNION ALL SELECT 'community_posts', COUNT(*) FROM community_posts UNION ALL SELECT 'community_post_reactions', COUNT(*) FROM community_post_reactions UNION ALL SELECT 'community_post_comments', COUNT(*) FROM community_post_comments UNION ALL SELECT 'project_activity', COUNT(*) FROM project_activity;"
+```
+
+### Backup & Recovery
+- **Point-in-time recovery (Cloudflare D1 Time Travel)**:
+  ```bash
+  npx wrangler d1 time-travel info draftwork-db
+  npx wrangler d1 time-travel restore draftwork-db --timestamp=<ISO_TIMESTAMP>
+  ```
+- **Logical SQL export before risky migrations**:
+  ```bash
+  npx wrangler d1 export draftwork-db --remote --output=backup-$(date +%Y%m%d-%H%M%S).sql
+  ```
+- Never run `DROP TABLE` or rewrite applied migrations in production. Always add a new numbered migration (`0004_*.sql`), verify locally against seeded data, export a snapshot, and then apply remotely.

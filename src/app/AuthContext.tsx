@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
-import { apiRequest, setAuthToken } from '../services/api';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { apiRequest, getAuthToken, getSessionTransport, setAuthToken } from '../services/api';
 import type { PublicUser } from '../types/domain';
 
 interface AuthContextValue {
   user: PublicUser | null;
+  authLoading: boolean;
   login: (email: string, password: string) => Promise<PublicUser>;
   register: (payload: {
     displayName: string;
@@ -20,13 +21,48 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<PublicUser | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(
+    () => getSessionTransport() !== 'bearer' || Boolean(getAuthToken()),
+  );
+
+  useEffect(() => {
+    const transport = getSessionTransport();
+    if (transport === 'bearer' && !getAuthToken()) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    apiRequest<{ user: PublicUser | null }>('/api/auth/me')
+      .then((res) => {
+        if (!cancelled) {
+          setUser(res.user);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setUser(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setAuthLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const login = useCallback(async (email: string, password: string) => {
-    const res = await apiRequest<{ user: PublicUser; token: string }>('/api/auth/login', {
+    const res = await apiRequest<{ user: PublicUser; token?: string }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
-    setAuthToken(res.token);
+    if (res.token) {
+      setAuthToken(res.token);
+    }
     setUser(res.user);
     return res.user;
   }, []);
@@ -39,11 +75,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       password: string;
       skills: string[];
     }) => {
-      const res = await apiRequest<{ user: PublicUser; token: string }>('/api/auth/register', {
+      const res = await apiRequest<{ user: PublicUser; token?: string }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      setAuthToken(res.token);
+      if (res.token) {
+        setAuthToken(res.token);
+      }
       setUser(res.user);
       return res.user;
     },
@@ -65,7 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, authLoading, login, register, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );
