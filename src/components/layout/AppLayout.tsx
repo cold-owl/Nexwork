@@ -67,6 +67,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
   return (
     <FocusModeContext.Provider value={focusValue}>
       <div className="min-h-screen flex flex-col bg-canvas text-ink">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-3.5 focus:py-2 focus:rounded-md focus:bg-accent-solid focus:text-white focus:text-sm focus:font-medium"
+        >
+          Skip to main content
+        </a>
         {!focusMode ? <SiteHeader /> : null}
         {showNotice ? (
           <div
@@ -100,7 +106,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </div>
           </div>
         ) : null}
-        <main className="flex-1">{children}</main>
+        <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
+          {children}
+        </main>
         {!focusMode ? <SiteFooter /> : null}
         <CommandPalette />
       </div>

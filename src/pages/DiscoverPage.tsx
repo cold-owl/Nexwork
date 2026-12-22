@@ -284,6 +284,10 @@ export default function DiscoverPage() {
             <Link to="/opportunities" className="text-ink-secondary hover:text-accent transition-colors">
               Opportunities
             </Link>
+            <span aria-hidden="true" className="text-ink-muted">&middot;</span>
+            <Link to="/services" className="text-ink-secondary hover:text-accent transition-colors">
+              Services
+            </Link>
           </nav>
         </div>
         <LinkButton to="/projects/create" variant="primary" size="md" className="self-start md:self-auto">

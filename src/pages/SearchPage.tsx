@@ -13,12 +13,23 @@ const EMPTY_RESULTS: SearchResults = {
   communityPosts: [],
 };
 
+interface ExtensionHit {
+  id: string;
+  slug: string;
+  name: string;
+  summary: string;
+  kind: string;
+  latestVersion: string;
+  qualificationStatus: string;
+}
+
 export default function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeQuery = (searchParams.get('q') ?? '').trim();
 
   const [draftQuery, setDraftQuery] = useState(activeQuery);
   const [results, setResults] = useState<SearchResults>(EMPTY_RESULTS);
+  const [extensions, setExtensions] = useState<ExtensionHit[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,6 +37,7 @@ export default function SearchPage() {
     setDraftQuery(activeQuery);
     if (!activeQuery) {
       setResults(EMPTY_RESULTS);
+      setExtensions([]);
       setError(null);
       return;
     }
@@ -33,8 +45,11 @@ export default function SearchPage() {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    apiRequest<SearchResults>(`/api/search?q=${encodeURIComponent(activeQuery)}`)
-      .then((data) => {
+    Promise.all([
+      apiRequest<SearchResults>(`/api/search?q=${encodeURIComponent(activeQuery)}`),
+      apiRequest<{ extensions: ExtensionHit[] }>(`/api/extensions?q=${encodeURIComponent(activeQuery)}`).catch(() => ({ extensions: [] })),
+    ])
+      .then(([data, extData]) => {
         if (!cancelled) {
           setResults({
             projects: data.projects ?? [],
@@ -42,6 +57,7 @@ export default function SearchPage() {
             discussions: data.discussions ?? [],
             communityPosts: data.communityPosts ?? [],
           });
+          setExtensions(extData.extensions ?? []);
         }
       })
       .catch((err) => {
@@ -73,14 +89,15 @@ export default function SearchPage() {
     results.projects.length +
     results.users.length +
     results.discussions.length +
-    communityPosts.length;
+    communityPosts.length +
+    extensions.length;
 
   return (
     <div className="max-w-[1040px] mx-auto px-5 md:px-8 py-12">
       <div className="max-w-[680px]">
         <h1 className="text-3xl font-semibold tracking-tight text-ink">Search</h1>
         <p className="mt-1.5 text-sm text-ink-secondary">
-          Find open projects, collaborators, technical discussions, and community posts.
+          Find open projects, collaborators, discussions, community posts, and extensions — or press <span className="font-mono text-xs text-ink">Ctrl/⌘K</span> from anywhere to jump directly.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 flex items-center gap-2.5">
@@ -240,6 +257,37 @@ export default function SearchPage() {
                       </div>
                       <span className="font-mono text-xs text-ink-muted">
                         {new Date(post.createdAt).toLocaleDateString()}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            {extensions.length > 0 ? (
+              <section>
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-lg font-semibold text-ink">
+                    Extensions &amp; tools{' '}
+                    <span className="text-ink-muted font-mono text-xs ml-1 tabular-nums">{extensions.length}</span>
+                  </h2>
+                  <Link to="/extensions" className="text-xs font-medium text-accent hover:underline">
+                    Open registry
+                  </Link>
+                </div>
+                <div className="divide-y divide-line border-y border-line">
+                  {extensions.map((ext) => (
+                    <Link
+                      key={ext.id}
+                      to="/extensions"
+                      className="flex flex-wrap items-center justify-between gap-2 py-3.5 hover:bg-surface/60 px-2 -mx-2 rounded-md transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-ink">{ext.name}</p>
+                        <p className="text-xs text-ink-secondary mt-0.5">{ext.summary}</p>
+                      </div>
+                      <span className="font-mono text-xs text-ink-muted whitespace-nowrap">
+                        v{ext.latestVersion} · {ext.qualificationStatus}
                       </span>
                     </Link>
                   ))}

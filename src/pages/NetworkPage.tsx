@@ -933,7 +933,10 @@ export default function NetworkPage() {
                       {person.user.isDemo ? <span className="text-[10px] font-mono text-ink-muted border border-line px-1.5 py-0.5 rounded">sample</span> : null}
                     </div>
                     <p className="text-xs font-mono text-ink-muted">
-                      @{person.user.username} · {PRESENCE_LABEL[person.user.presence] ?? 'Offline'} · {person.networkProfile.preferredTimezone}
+                      @{person.user.username} · {PRESENCE_LABEL[person.user.presence] ?? 'Offline'} · {person.networkProfile.preferredTimezone} ·{' '}
+                      <Link to={`/u/${person.user.username}/portfolio`} className="text-accent hover:underline font-sans">
+                        Portfolio
+                      </Link>
                     </p>
                   </div>
                   <div className="flex gap-1.5 shrink-0">

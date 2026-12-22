@@ -1,0 +1,1406 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Check,
+  CornerDownRight,
+  ExternalLink,
+  Lock,
+  MessageSquare,
+  Plus,
+  Search,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
+import { apiRequest, ApiError } from '../../services/api';
+import { useAuth } from '../../app/AuthContext';
+import { isSafeHttpUrl } from '../../lib/validation';
+import {
+  NYSOR_DIFFICULTY_META,
+  NYSOR_DISCUSSION_ROOMS,
+  NYSOR_LOBBY_INVARIANTS,
+  NYSOR_RANK_BY_ID,
+  NYSOR_RANK_TIERS,
+  NYSOR_REVIEW_TIER_META,
+  NYSOR_SPECIALIZATIONS,
+  NYSOR_SPECIALIZATION_BY_ID,
+  type ComputedContributorRank,
+  type NysorQuestDifficulty,
+  type NysorRankId,
+  type NysorReviewTier,
+  type NysorRoomId,
+  type NysorRoomMeta,
+  type NysorSpecializationId,
+  type NysorSubmissionStatus,
+} from '../../lib/nysorLobby';
+import { Button, LinkButton } from '../ui/Button';
+import { SkeletonRow } from '../ui/StateViews';
+
+type LobbyView = 'quests' | 'ranks' | 'rooms';
+
+interface QuestItem {
+  id: string;
+  slug: string;
+  parentQuestId: string | null;
+  parentSlug: string | null;
+  parentTitle: string | null;
+  title: string;
+  specialization: NysorSpecializationId;
+  difficulty: NysorQuestDifficulty;
+  targetMinRank: NysorRankId;
+  targetMaxRank: NysorRankId;
+  reviewTier: NysorReviewTier;
+  objective: string;
+  context: string;
+  expectedOutcome: string;
+  acceptanceCriteria: string[];
+  dependencies: string[];
+  subtasks: string[];
+  verificationRequirements: string;
+  docUrl: string | null;
+  rewardPoints: number;
+  status: 'open' | 'closed';
+  isSample: boolean;
+  createdByName: string;
+  createdByRank: NysorRankId;
+  childrenCount: number;
+  viewerSubmissionStatus: NysorSubmissionStatus | null;
+  submissionCount: number;
+}
+
+interface QuestSubmission {
+  id: string;
+  userId: string;
+  username: string;
+  displayName: string;
+  summary: string;
+  evidenceUrl: string;
+  status: NysorSubmissionStatus;
+  reviewerUsername: string | null;
+  reviewNote: string;
+  createdAt: string;
+  viewerCanReview?: { ok: boolean; reason?: string };
+}
+
+interface QuestDetailPayload {
+  quest: QuestItem;
+  parent: { id: string; slug: string; title: string } | null;
+  children: QuestItem[];
+  submissions: QuestSubmission[];
+  viewerCanDecompose: boolean;
+}
+
+interface LobbyMePayload {
+  rank: ComputedContributorRank;
+  permissions: {
+    canCreateBeginner: boolean;
+    canCreateIntermediate: boolean;
+    canCreateAdvanced: boolean;
+    canDecompose: boolean;
+    rooms: Array<{ id: NysorRoomId; canRead: boolean; canPost: { ok: boolean; reason?: string } }>;
+  };
+  ledger: Array<{
+    id: string;
+    delta: number;
+    specialization: NysorSpecializationId;
+    difficulty: NysorQuestDifficulty;
+    reason: string;
+    createdAt: string;
+    isSample?: boolean;
+  }>;
+}
+
+interface RosterEntry {
+  userId: string;
+  username: string;
+  displayName: string;
+  rank: NysorRankId;
+  rankLabel: string;
+  isMaintainerAppointed: boolean;
+  acceptedQuests: number;
+  topSpecializations: Array<{ id: NysorSpecializationId; shortLabel: string; level: number; levelLabel: string }>;
+  isSample: boolean;
+}
+
+interface RoomSummary extends NysorRoomMeta {
+  postCount: number;
+  viewerCanRead: boolean;
+  viewerCanPost: { ok: boolean; reason?: string };
+}
+
+interface RoomPost {
+  id: string;
+  roomId: NysorRoomId;
+  authorUsername: string;
+  authorDisplayName: string;
+  authorRankSnapshot: NysorRankId;
+  specialization: NysorSpecializationId | null;
+  title: string;
+  body: string;
+  isSample: boolean;
+  createdAt: string;
+}
+
+const STATUS_STYLE: Record<NysorSubmissionStatus, { label: string; cls: string }> = {
+  submitted: { label: 'Pending review', cls: 'text-warn' },
+  accepted: { label: 'Accepted', cls: 'text-ok' },
+  changes_requested: { label: 'Changes requested', cls: 'text-warn' },
+  rejected: { label: 'Not accepted', cls: 'text-danger' },
+};
+
+export function NysorLobbyPanel() {
+  const { user } = useAuth();
+  const [view, setView] = useState<LobbyView>('quests');
+
+  const [quests, setQuests] = useState<QuestItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [diffFilter, setDiffFilter] = useState<'all' | NysorQuestDifficulty>('all');
+  const [specFilter, setSpecFilter] = useState<'all' | NysorSpecializationId>('all');
+  const [query, setQuery] = useState('');
+
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
+  const [detail, setDetail] = useState<QuestDetailPayload | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const [me, setMe] = useState<LobbyMePayload | null>(null);
+  const [roster, setRoster] = useState<RosterEntry[]>([]);
+  const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const [activeRoomId, setActiveRoomId] = useState<NysorRoomId>('welcome-hearth');
+  const [roomPosts, setRoomPosts] = useState<RoomPost[]>([]);
+  const [roomError, setRoomError] = useState<string | null>(null);
+  const [roomCanPost, setRoomCanPost] = useState<{ ok: boolean; reason?: string }>({ ok: false });
+
+  // Quest submission & review state
+  const [subUrl, setSubUrl] = useState('');
+  const [subSummary, setSubSummary] = useState('');
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Quest authoring / decomposition drawer state
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [qParentId, setQParentId] = useState<string | null>(null);
+  const [qTitle, setQTitle] = useState('');
+  const [qSpec, setQSpec] = useState<NysorSpecializationId>('graphs');
+  const [qDiff, setQDiff] = useState<NysorQuestDifficulty>('beginner');
+  const [qMinRank, setQMinRank] = useState<NysorRankId>('recruit');
+  const [qMaxRank, setQMaxRank] = useState<NysorRankId>('initiate');
+  const [qReviewTier, setQReviewTier] = useState<NysorReviewTier>('peer_and_mod');
+  const [qObjective, setQObjective] = useState('');
+  const [qOutcome, setQOutcome] = useState('');
+  const [qCriteria, setQCriteria] = useState('');
+  const [qReward, setQReward] = useState(40);
+  const [qDocUrl, setQDocUrl] = useState<string>(NYSOR_LOBBY_INVARIANTS.externalRepoUrl);
+
+  // Discussion post form
+  const [postTitle, setPostTitle] = useState('');
+  const [postBody, setPostBody] = useState('');
+  const [postSpec, setPostSpec] = useState<'' | NysorSpecializationId>('');
+
+  const loadQuests = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await apiRequest<{ quests: QuestItem[] }>('/api/nysor/lobby/quests');
+      setQuests(data.quests);
+    } catch {
+      setQuests([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadDetail = useCallback(async (slug: string) => {
+    setDetailLoading(true);
+    setFeedback(null);
+    try {
+      const data = await apiRequest<QuestDetailPayload>(`/api/nysor/lobby/quests/${encodeURIComponent(slug)}`);
+      setDetail(data);
+    } catch {
+      setDetail(null);
+    } finally {
+      setDetailLoading(false);
+    }
+  }, []);
+
+  const loadMe = useCallback(async () => {
+    if (!user) {
+      setMe(null);
+      return;
+    }
+    try {
+      const data = await apiRequest<LobbyMePayload>('/api/nysor/lobby/me');
+      setMe(data);
+    } catch {
+      setMe(null);
+    }
+  }, [user]);
+
+  const loadRoster = useCallback(async () => {
+    try {
+      const data = await apiRequest<{ roster: RosterEntry[] }>('/api/nysor/lobby/roster');
+      setRoster(data.roster);
+    } catch {
+      setRoster([]);
+    }
+  }, []);
+
+  const loadRooms = useCallback(async () => {
+    try {
+      const data = await apiRequest<{ rooms: RoomSummary[] }>('/api/nysor/lobby/rooms');
+      setRooms(data.rooms);
+    } catch {
+      setRooms([]);
+    }
+  }, []);
+
+  const loadRoomPosts = useCallback(async (roomId: NysorRoomId) => {
+    setRoomError(null);
+    try {
+      const data = await apiRequest<{
+        posts: RoomPost[];
+        viewerCanPost: { ok: boolean; reason?: string };
+      }>(`/api/nysor/lobby/rooms/${encodeURIComponent(roomId)}/posts`);
+      setRoomPosts(data.posts);
+      setRoomCanPost(data.viewerCanPost);
+    } catch (err) {
+      setRoomPosts([]);
+      setRoomCanPost({ ok: false });
+      setRoomError(err instanceof ApiError ? err.message : 'Unable to open this discussion room.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void Promise.all([loadQuests(), loadRoster(), loadRooms(), loadMe()]);
+  }, [loadQuests, loadRoster, loadRooms, loadMe, user]);
+
+  useEffect(() => {
+    if (view === 'rooms') {
+      void loadRoomPosts(activeRoomId);
+    }
+  }, [view, activeRoomId, loadRoomPosts, user]);
+
+  // Build ordered quest list with parent objectives followed by their child quests
+  const orderedQuests = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const matches = quests.filter((item) => {
+      if (diffFilter !== 'all' && item.difficulty !== diffFilter) return false;
+      if (specFilter !== 'all' && item.specialization !== specFilter) return false;
+      if (q) {
+        const hay = `${item.title} ${item.objective} ${item.specialization} ${item.difficulty}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const matchIds = new Set(matches.map((m) => m.id));
+    const ordered: Array<{ quest: QuestItem; isChildIndent: boolean }> = [];
+    const emitted = new Set<string>();
+
+    for (const item of matches) {
+      if (!item.parentQuestId || !matchIds.has(item.parentQuestId)) {
+        if (!emitted.has(item.id)) {
+          ordered.push({ quest: item, isChildIndent: false });
+          emitted.add(item.id);
+        }
+        const children = matches.filter((c) => c.parentQuestId === item.id);
+        for (const child of children) {
+          if (!emitted.has(child.id)) {
+            ordered.push({ quest: child, isChildIndent: true });
+            emitted.add(child.id);
+          }
+        }
+      }
+    }
+    return ordered;
+  }, [quests, diffFilter, specFilter, query]);
+
+  useEffect(() => {
+    if (view !== 'quests') return;
+    if (orderedQuests.length === 0) {
+      setSelectedSlug(null);
+      setDetail(null);
+      return;
+    }
+    const stillHere = selectedSlug && orderedQuests.some((o) => o.quest.slug === selectedSlug);
+    if (!stillHere) {
+      const next = orderedQuests[0].quest.slug;
+      setSelectedSlug(next);
+      void loadDetail(next);
+    }
+  }, [view, orderedQuests, selectedSlug, loadDetail]);
+
+  const openDecompose = (parent: QuestItem) => {
+    setQParentId(parent.id);
+    setQSpec(parent.specialization);
+    setQDiff('beginner');
+    setQMinRank('recruit');
+    setQMaxRank('initiate');
+    setQReviewTier('peer_and_mod');
+    setQReward(40);
+    setComposerOpen(true);
+  };
+
+  const handleCreateQuest = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ quest: QuestItem }>('/api/nysor/lobby/quests', {
+        method: 'POST',
+        body: JSON.stringify({
+          parentQuestId: qParentId,
+          title: qTitle,
+          specialization: qSpec,
+          difficulty: qDiff,
+          targetMinRank: qMinRank,
+          targetMaxRank: qMaxRank,
+          reviewTier: qReviewTier,
+          objective: qObjective,
+          expectedOutcome: qOutcome,
+          acceptanceCriteria: qCriteria,
+          rewardPoints: Number(qReward),
+          docUrl: qDocUrl || undefined,
+        }),
+      });
+      setQTitle('');
+      setQObjective('');
+      setQOutcome('');
+      setQCriteria('');
+      setQParentId(null);
+      setComposerOpen(false);
+      setFeedback({ kind: 'ok', text: `Quest created: "${res.quest.title}".` });
+      await loadQuests();
+      setSelectedSlug(res.quest.slug);
+      await loadDetail(res.quest.slug);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Unable to create quest.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitEvidence = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!detail) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/nysor/lobby/quests/${encodeURIComponent(detail.quest.slug)}/submissions`, {
+        method: 'POST',
+        body: JSON.stringify({ summary: subSummary, evidenceUrl: subUrl }),
+      });
+      setSubSummary('');
+      setSubUrl('');
+      setFeedback({
+        kind: 'ok',
+        text: 'Evidence submitted for independent verification. Nysor progression points are awarded only after acceptance.',
+      });
+      await Promise.all([loadDetail(detail.quest.slug), loadQuests(), loadMe()]);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Unable to submit evidence.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReview = async (
+    submissionId: string,
+    decision: 'accepted' | 'changes_requested' | 'rejected',
+  ) => {
+    if (!detail) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ pointsAwarded: number }>(
+        `/api/nysor/lobby/submissions/${encodeURIComponent(submissionId)}/review`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ decision, reviewNote: reviewNotes[submissionId] ?? '' }),
+        },
+      );
+      setFeedback({
+        kind: 'ok',
+        text:
+          decision === 'accepted'
+            ? `Accepted. Awarded ${res.pointsAwarded} Nysor Progression points (NP).`
+            : `Marked as ${STATUS_STYLE[decision].label.toLowerCase()}.`,
+      });
+      await Promise.all([loadDetail(detail.quest.slug), loadQuests(), loadMe(), loadRoster()]);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Review failed.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreatePost = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setRoomError(null);
+    try {
+      await apiRequest(`/api/nysor/lobby/rooms/${encodeURIComponent(activeRoomId)}/posts`, {
+        method: 'POST',
+        body: JSON.stringify({
+          title: postTitle,
+          body: postBody,
+          specialization: postSpec || undefined,
+        }),
+      });
+      setPostTitle('');
+      setPostBody('');
+      setPostSpec('');
+      await Promise.all([loadRoomPosts(activeRoomId), loadRooms()]);
+    } catch (err) {
+      setRoomError(err instanceof ApiError ? err.message : 'Unable to publish post.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const canCreateAny = Boolean(
+    me && (me.permissions.canCreateBeginner || me.permissions.canCreateIntermediate || me.permissions.canCreateAdvanced),
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Lobby Banner — Structured engineering squad header */}
+      <div className="rounded-xl border border-line bg-canvas-subtle p-5 md:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div className="max-w-2xl">
+          <p className="font-mono text-xs text-accent">
+            cold-owl/project-nysor · Ranked Contributor Lobby
+          </p>
+          <h2 className="mt-1 text-xl md:text-2xl font-semibold tracking-tight text-ink">
+            Learn by shipping quests. Earn scope, not ego.
+          </h2>
+          <p className="mt-2 text-sm text-ink-secondary leading-relaxed">
+            Beginners start as <span className="text-ink font-medium">Recruit</span> with approachable
+            fixture and documentation quests that plug directly into larger objectives authored by
+            higher-ranked contributors. Nysor stays an independent project — rank never buys authority,
+            makes an opinion automatically correct, or converts into Credits or automatic reputation.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
+            <a
+              href={NYSOR_LOBBY_INVARIANTS.externalRepoUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-accent hover:underline font-medium"
+            >
+              project-nysor on GitHub
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            </a>
+            <span className="inline-flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              Separate from GP, Credits &amp; Reputation
+            </span>
+          </div>
+        </div>
+
+        {/* Viewer Rank Card */}
+        {user && me ? (
+          <div className="lg:min-w-[270px] rounded-xl border border-line bg-surface p-4 shrink-0">
+            <div className="flex items-baseline justify-between gap-3">
+              <div>
+                <p className="text-[11px] text-ink-muted">Your Nysor rank</p>
+                <p className="text-lg font-semibold text-ink">
+                  {me.rank.rank.label}
+                  {me.rank.isMaintainerAppointed ? (
+                    <span className="ml-1.5 text-[11px] font-normal text-ink-muted">Appointed</span>
+                  ) : null}
+                </p>
+              </div>
+              <p className="font-mono text-sm font-semibold text-ink tabular-nums">
+                {me.rank.totalPoints} <span className="text-xs font-normal text-ink-muted">NP</span>
+              </p>
+            </div>
+            <div className="mt-3 h-1.5 w-full rounded-full bg-surface-hover overflow-hidden">
+              <div
+                className="h-full bg-accent-solid transition-all duration-300"
+                style={{ width: `${me.rank.progressPercent}%` }}
+              />
+            </div>
+            <p className="mt-2 text-[11px] text-ink-muted">
+              {me.rank.nextRank
+                ? `Next: ${me.rank.nextRank.label} (${me.rank.progressPercent}% criteria met${
+                    me.rank.nextRank.maintainerAppointedOnly ? ' · appointment required' : ''
+                  })`
+                : 'Highest maintainer stewardship rank'}
+            </p>
+          </div>
+        ) : (
+          <div className="shrink-0">
+            <LinkButton to="/login" variant="primary" size="sm">
+              Sign in to enter as Recruit
+            </LinkButton>
+          </div>
+        )}
+      </div>
+
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-3">
+        <div role="tablist" aria-label="Nysor Lobby views" className="flex flex-wrap items-center gap-5">
+          {(
+            [
+              { id: 'quests', label: 'Quest hierarchy' },
+              { id: 'ranks', label: 'Ranks & specializations' },
+              { id: 'rooms', label: 'Rank discussions' },
+            ] as const
+          ).map((item) => {
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                role="tab"
+                type="button"
+                aria-selected={active}
+                onClick={() => {
+                  setView(item.id);
+                  setFeedback(null);
+                }}
+                className={`relative text-sm font-medium cursor-pointer transition-colors ${
+                  active ? 'text-ink' : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {item.label}
+                {active ? (
+                  <span className="absolute left-0 right-0 -bottom-[13px] h-[2px] bg-accent" />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        {view === 'quests' ? (
+          <div className="flex items-center gap-2">
+            {canCreateAny ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setQParentId(null);
+                  setComposerOpen((prev) => !prev);
+                }}
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" aria-hidden="true" />
+                {composerOpen ? 'Close composer' : 'Author quest'}
+              </Button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+                <Lock className="w-3 h-3" aria-hidden="true" />
+                Quest authoring unlocks at Engineer rank
+              </span>
+            )}
+          </div>
+        ) : null}
+      </div>
+
+      {feedback ? (
+        <div
+          role="status"
+          className={`rounded-lg border border-line bg-canvas-subtle px-4 py-3 text-sm ${
+            feedback.kind === 'ok' ? 'text-ok' : 'text-danger'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      ) : null}
+
+      {/* AUTHOR / DECOMPOSE QUEST COMPOSER */}
+      {composerOpen && view === 'quests' && canCreateAny ? (
+        <form onSubmit={handleCreateQuest} className="rounded-xl border border-line bg-surface p-5 md:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-semibold text-ink">
+              {qParentId ? 'Decompose parent objective into child quest' : 'Author an engineering quest'}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setComposerOpen(false)}
+              className="text-xs text-ink-muted hover:text-ink cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <input
+              type="text"
+              required
+              minLength={8}
+              value={qTitle}
+              onChange={(e) => setQTitle(e.target.value)}
+              placeholder="Quest title (concise engineering outcome)"
+              aria-label="Quest title"
+              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+            />
+            <select
+              value={qSpec}
+              onChange={(e) => setQSpec(e.target.value as NysorSpecializationId)}
+              aria-label="Specialization"
+              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+            >
+              {NYSOR_SPECIALIZATIONS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={qDiff}
+              onChange={(e) => {
+                const d = e.target.value as NysorQuestDifficulty;
+                setQDiff(d);
+                setQReward(NYSOR_DIFFICULTY_META[d].minReward);
+              }}
+              aria-label="Difficulty"
+              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+            >
+              <option value="beginner" disabled={!me?.permissions.canCreateBeginner}>
+                Beginner (20–70 NP)
+              </option>
+              <option value="intermediate" disabled={!me?.permissions.canCreateIntermediate}>
+                Intermediate (75–160 NP)
+              </option>
+              <option value="advanced" disabled={!me?.permissions.canCreateAdvanced}>
+                Advanced (165–320 NP)
+              </option>
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={qMinRank}
+                onChange={(e) => setQMinRank(e.target.value as NysorRankId)}
+                aria-label="Minimum target rank"
+                className="h-9 px-2.5 rounded-md border border-line bg-canvas text-sm text-ink"
+              >
+                {NYSOR_RANK_TIERS.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    Min: {r.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={qMaxRank}
+                onChange={(e) => setQMaxRank(e.target.value as NysorRankId)}
+                aria-label="Maximum target rank"
+                className="h-9 px-2.5 rounded-md border border-line bg-canvas text-sm text-ink"
+              >
+                {NYSOR_RANK_TIERS.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    Max: {r.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <select
+              value={qReviewTier}
+              onChange={(e) => setQReviewTier(e.target.value as NysorReviewTier)}
+              aria-label="Review requirement"
+              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+            >
+              <option value="peer_and_mod">Review: Peer specialist or moderator</option>
+              <option value="domain_specialist">Review: Domain specialist (Lv. 2+)</option>
+              <option value="maintainer">Review: Maintainer / Steward required</option>
+            </select>
+            <input
+              type="number"
+              min={NYSOR_DIFFICULTY_META[qDiff].minReward}
+              max={NYSOR_DIFFICULTY_META[qDiff].maxReward}
+              value={qReward}
+              onChange={(e) => setQReward(Number(e.target.value))}
+              aria-label="Reward progression points"
+              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink font-mono"
+            />
+          </div>
+          <textarea
+            required
+            minLength={15}
+            rows={2}
+            value={qObjective}
+            onChange={(e) => setQObjective(e.target.value)}
+            placeholder="Engineering objective (what problem does this solve?)"
+            aria-label="Objective"
+            className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
+          />
+          <textarea
+            required
+            minLength={10}
+            rows={2}
+            value={qOutcome}
+            onChange={(e) => setQOutcome(e.target.value)}
+            placeholder="Expected outcome"
+            aria-label="Expected outcome"
+            className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
+          />
+          <textarea
+            required
+            rows={3}
+            value={qCriteria}
+            onChange={(e) => setQCriteria(e.target.value)}
+            placeholder="Acceptance criteria (one per line)"
+            aria-label="Acceptance criteria"
+            className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
+          />
+          <input
+            type="url"
+            value={qDocUrl}
+            onChange={(e) => setQDocUrl(e.target.value)}
+            placeholder="https://github.com/cold-owl/project-nysor"
+            aria-label="Documentation URL"
+            className="w-full h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+          />
+          <Button type="submit" size="sm" variant="primary" disabled={busy}>
+            Publish quest
+          </Button>
+        </form>
+      ) : null}
+
+      {/* VIEW 1: QUEST HIERARCHY */}
+      {view === 'quests' ? (
+        <section role="tabpanel" aria-label="Nysor quest hierarchy" className="space-y-5">
+          <div className="flex flex-col md:flex-row md:items-center gap-3">
+            <div className="relative flex-1 max-w-sm">
+              <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search objectives, child quests, tracks..."
+                aria-label="Search Nysor quests"
+                className="w-full h-9 pl-9 pr-3 rounded-md border border-line bg-surface text-sm text-ink placeholder:text-ink-muted"
+              />
+            </div>
+            <select
+              value={diffFilter}
+              onChange={(e) => setDiffFilter(e.target.value as 'all' | NysorQuestDifficulty)}
+              aria-label="Filter by difficulty"
+              className="h-9 px-2.5 rounded-md border border-line bg-surface text-sm text-ink"
+            >
+              <option value="all">All difficulties</option>
+              <option value="beginner">Beginner (Recruit – Initiate)</option>
+              <option value="intermediate">Intermediate (Engineer)</option>
+              <option value="advanced">Advanced (Specialist – Principal)</option>
+            </select>
+            <select
+              value={specFilter}
+              onChange={(e) => setSpecFilter(e.target.value as 'all' | NysorSpecializationId)}
+              aria-label="Filter by specialization"
+              className="h-9 px-2.5 rounded-md border border-line bg-surface text-sm text-ink"
+            >
+              <option value="all">All specializations</option>
+              {NYSOR_SPECIALIZATIONS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.shortLabel}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {loading ? (
+            <SkeletonRow />
+          ) : orderedQuests.length === 0 ? (
+            <p className="rounded-xl border border-line bg-surface p-8 text-center text-sm text-ink-secondary">
+              No quests match these filters.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Left: Tree List */}
+              <div className="lg:col-span-5 divide-y divide-line rounded-xl border border-line bg-surface overflow-hidden">
+                {orderedQuests.map(({ quest: q, isChildIndent }) => {
+                  const selected = selectedSlug === q.slug;
+                  return (
+                    <button
+                      key={q.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSlug(q.slug);
+                        void loadDetail(q.slug);
+                      }}
+                      className={`w-full text-left p-4 transition-colors cursor-pointer ${
+                        isChildIndent ? 'pl-8 bg-canvas-subtle/50' : ''
+                      } ${selected ? 'bg-accent-soft/60' : 'hover:bg-surface-hover'}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-mono text-[11px] text-ink-muted flex items-center gap-1">
+                          {isChildIndent ? (
+                            <CornerDownRight className="w-3 h-3 text-accent shrink-0" aria-hidden="true" />
+                          ) : null}
+                          {NYSOR_SPECIALIZATION_BY_ID[q.specialization].shortLabel} ·{' '}
+                          {NYSOR_DIFFICULTY_META[q.difficulty].label}
+                        </span>
+                        <span className="font-mono text-xs font-semibold text-ink tabular-nums shrink-0">
+                          {q.rewardPoints} NP
+                        </span>
+                      </div>
+                      <h3 className="mt-1 text-sm font-semibold text-ink leading-snug">{q.title}</h3>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-muted">
+                        <span>
+                          For {NYSOR_RANK_BY_ID[q.targetMinRank].label}–{NYSOR_RANK_BY_ID[q.targetMaxRank].label}
+                        </span>
+                        {q.childrenCount > 0 ? (
+                          <span className="text-accent font-medium">· {q.childrenCount} delegated child quests</span>
+                        ) : null}
+                        {q.isSample ? <span>· Sample</span> : null}
+                        {q.viewerSubmissionStatus ? (
+                          <span className={`font-medium ${STATUS_STYLE[q.viewerSubmissionStatus].cls}`}>
+                            · {STATUS_STYLE[q.viewerSubmissionStatus].label}
+                          </span>
+                        ) : null}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Right: Quest Inspector */}
+              <div className="lg:col-span-7 rounded-xl border border-line bg-surface p-5 md:p-7 lg:sticky lg:top-[76px]">
+                {detailLoading && !detail ? (
+                  <SkeletonRow />
+                ) : detail ? (
+                  <div className="space-y-5">
+                    <div className="pb-4 border-b border-line flex flex-wrap items-start justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        {detail.parent ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSlug(detail.parent!.slug);
+                              void loadDetail(detail.parent!.slug);
+                            }}
+                            className="text-xs text-accent hover:underline mb-1.5 inline-block cursor-pointer"
+                          >
+                            Part of: {detail.parent.title}
+                          </button>
+                        ) : null}
+                        <p className="font-mono text-xs text-ink-muted">
+                          {NYSOR_SPECIALIZATION_BY_ID[detail.quest.specialization].label} ·{' '}
+                          {NYSOR_DIFFICULTY_META[detail.quest.difficulty].label} · Target{' '}
+                          {NYSOR_RANK_BY_ID[detail.quest.targetMinRank].label}–
+                          {NYSOR_RANK_BY_ID[detail.quest.targetMaxRank].label}
+                        </p>
+                        <h3 className="mt-1.5 text-xl font-semibold text-ink tracking-tight">
+                          {detail.quest.title}
+                        </h3>
+                        <p className="mt-1 text-xs text-ink-muted">
+                          Authored by {detail.quest.createdByName} ({NYSOR_RANK_BY_ID[detail.quest.createdByRank].label})
+                          {detail.quest.isSample ? ' · Sample quest' : ''}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-mono text-2xl font-semibold text-ink tabular-nums">
+                          {detail.quest.rewardPoints}
+                        </p>
+                        <p className="text-xs text-ink-muted">Nysor NP</p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 text-sm leading-relaxed text-ink-secondary">
+                      <div>
+                        <h4 className="text-xs font-semibold text-ink uppercase tracking-wide">Objective</h4>
+                        <p className="mt-1">{detail.quest.objective}</p>
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-semibold text-ink uppercase tracking-wide">Context</h4>
+                        <p className="mt-1">{detail.quest.context}</p>
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-semibold text-ink uppercase tracking-wide">Expected outcome</h4>
+                        <p className="mt-1">{detail.quest.expectedOutcome}</p>
+                      </div>
+                    </div>
+
+                    {detail.quest.docUrl && isSafeHttpUrl(detail.quest.docUrl) ? (
+                      <a
+                        href={detail.quest.docUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
+                      >
+                        Reference repository &amp; documentation
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                      </a>
+                    ) : null}
+
+                    <div>
+                      <h4 className="text-xs font-semibold text-ink uppercase tracking-wide">Acceptance criteria</h4>
+                      <ul className="mt-2 space-y-1.5">
+                        {detail.quest.acceptanceCriteria.map((item) => (
+                          <li key={item} className="flex items-start gap-2 text-sm text-ink-secondary">
+                            <Check className="w-4 h-4 text-accent shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    {detail.quest.dependencies.length > 0 ? (
+                      <div className="text-xs text-ink-secondary">
+                        <span className="font-semibold text-ink">Dependencies: </span>
+                        {detail.quest.dependencies.join(', ')}
+                      </div>
+                    ) : null}
+
+                    <div className="rounded-lg border border-line bg-canvas-subtle p-3.5 text-xs text-ink-secondary">
+                      <span className="font-semibold text-ink">
+                        Verification ({NYSOR_REVIEW_TIER_META[detail.quest.reviewTier].label}):{' '}
+                      </span>
+                      {detail.quest.verificationRequirements}
+                    </div>
+
+                    {/* Child Quests / Decomposition */}
+                    {(detail.children.length > 0 || detail.viewerCanDecompose) ? (
+                      <div className="pt-4 border-t border-line space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-semibold text-ink uppercase tracking-wide">
+                            Delegated child quests ({detail.children.length})
+                          </h4>
+                          {detail.viewerCanDecompose ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => openDecompose(detail.quest)}
+                            >
+                              Decompose child quest
+                            </Button>
+                          ) : null}
+                        </div>
+                        {detail.children.length > 0 ? (
+                          <div className="divide-y divide-line rounded-lg border border-line overflow-hidden">
+                            {detail.children.map((child) => (
+                              <button
+                                key={child.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedSlug(child.slug);
+                                  void loadDetail(child.slug);
+                                }}
+                                className="w-full text-left px-3.5 py-2.5 hover:bg-surface-hover flex items-center justify-between gap-3 text-sm cursor-pointer"
+                              >
+                                <span className="text-ink truncate">
+                                  {child.title}
+                                  <span className="ml-2 text-xs text-ink-muted">
+                                    {NYSOR_RANK_BY_ID[child.targetMinRank].label}
+                                  </span>
+                                </span>
+                                <span className="font-mono text-xs text-ink-secondary tabular-nums shrink-0">
+                                  {child.rewardPoints} NP
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {/* Submit evidence */}
+                    <div className="pt-4 border-t border-line space-y-3">
+                      <h4 className="text-sm font-semibold text-ink">Submit quest solution</h4>
+                      {user ? (
+                        <form onSubmit={handleSubmitEvidence} className="space-y-3">
+                          <input
+                            type="url"
+                            required
+                            value={subUrl}
+                            onChange={(e) => setSubUrl(e.target.value)}
+                            placeholder="https://github.com/cold-owl/project-nysor/pull/..."
+                            aria-label="Evidence URL"
+                            className="w-full h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+                          />
+                          <textarea
+                            required
+                            minLength={15}
+                            rows={3}
+                            value={subSummary}
+                            onChange={(e) => setSubSummary(e.target.value)}
+                            placeholder="Describe what changed, how you verified it, and any limitations..."
+                            aria-label="Solution summary"
+                            className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
+                          />
+                          <Button type="submit" size="sm" variant="primary" disabled={busy}>
+                            Submit for independent review
+                          </Button>
+                        </form>
+                      ) : (
+                        <LinkButton to="/login" variant="secondary" size="sm">
+                          Sign in to submit evidence
+                        </LinkButton>
+                      )}
+                    </div>
+
+                    {/* Submissions & domain-scoped review */}
+                    {detail.submissions.length > 0 ? (
+                      <div className="pt-4 border-t border-line space-y-3">
+                        <h4 className="text-sm font-semibold text-ink">Submissions</h4>
+                        <div className="divide-y divide-line">
+                          {detail.submissions.map((sub) => (
+                            <div key={sub.id} className="py-3 first:pt-0 space-y-2">
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <span className="font-medium text-ink">{sub.displayName}</span>
+                                <span className={`font-medium ${STATUS_STYLE[sub.status].cls}`}>
+                                  {STATUS_STYLE[sub.status].label}
+                                </span>
+                              </div>
+                              <p className="text-sm text-ink-secondary">{sub.summary}</p>
+                              {isSafeHttpUrl(sub.evidenceUrl) ? (
+                                <a
+                                  href={sub.evidenceUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-xs text-accent hover:underline break-all"
+                                >
+                                  {sub.evidenceUrl}
+                                  <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                </a>
+                              ) : null}
+                              {sub.viewerCanReview?.ok ? (
+                                <div className="pt-2 space-y-2">
+                                  <input
+                                    type="text"
+                                    value={reviewNotes[sub.id] ?? ''}
+                                    onChange={(e) =>
+                                      setReviewNotes((prev) => ({ ...prev, [sub.id]: e.target.value }))
+                                    }
+                                    placeholder="Review note (required context for requester)"
+                                    aria-label={`Review note for ${sub.displayName}`}
+                                    className="w-full h-8 px-2.5 rounded-md border border-line bg-canvas text-xs text-ink"
+                                  />
+                                  <div className="flex flex-wrap gap-2">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="primary"
+                                      disabled={busy}
+                                      onClick={() => void handleReview(sub.id, 'accepted')}
+                                    >
+                                      Accept &amp; award {detail.quest.rewardPoints} NP
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="secondary"
+                                      disabled={busy}
+                                      onClick={() => void handleReview(sub.id, 'changes_requested')}
+                                    >
+                                      Request changes
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={busy}
+                                      onClick={() => void handleReview(sub.id, 'rejected')}
+                                    >
+                                      Reject
+                                    </Button>
+                                  </div>
+                                </div>
+                              ) : sub.viewerCanReview?.reason ? (
+                                <p className="text-[11px] text-ink-muted">{sub.viewerCanReview.reason}</p>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {/* VIEW 2: RANKS, SPECIALIZATIONS & ROSTER */}
+      {view === 'ranks' ? (
+        <section role="tabpanel" aria-label="Nysor ranks and specializations" className="space-y-8">
+          {/* Specializations grid */}
+          <div>
+            <h3 className="text-base font-semibold text-ink">Independent specialization tracks</h3>
+            <p className="mt-1 text-sm text-ink-secondary">
+              Demonstrated skill stays scoped to each domain — high rank in Graphs &amp; IR does not
+              grant review authority over Parallelism or Packaging.
+            </p>
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {(me?.rank.specializations ?? NYSOR_SPECIALIZATIONS.map((s) => ({
+                id: s.id,
+                label: s.label,
+                shortLabel: s.shortLabel,
+                points: 0,
+                acceptedQuests: 0,
+                level: 0,
+                levelLabel: 'Unproven',
+                nextLevelPoints: 35,
+                progressPercent: 0,
+              }))).map((spec) => (
+                <div key={spec.id} className="rounded-xl border border-line bg-surface p-4">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="text-sm font-semibold text-ink">{spec.shortLabel}</p>
+                    <span className="font-mono text-xs text-ink-muted tabular-nums">
+                      Lv. {spec.level} · {spec.levelLabel}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-ink-secondary leading-relaxed">
+                    {NYSOR_SPECIALIZATION_BY_ID[spec.id].description}
+                  </p>
+                  <div className="mt-3 h-1.5 w-full rounded-full bg-surface-hover overflow-hidden">
+                    <div
+                      className="h-full bg-accent-solid transition-all duration-300"
+                      style={{ width: `${spec.progressPercent}%` }}
+                    />
+                  </div>
+                  <p className="mt-1.5 font-mono text-[11px] text-ink-muted tabular-nums">
+                    {spec.points} NP · {spec.acceptedQuests} accepted
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Next rank criteria checklist */}
+          {user && me && me.rank.nextRank ? (
+            <div className="rounded-xl border border-line bg-surface p-5">
+              <h3 className="text-base font-semibold text-ink">
+                Path from {me.rank.rank.label} to {me.rank.nextRank.label}
+              </h3>
+              <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
+                {me.rank.nextRankCriteria.map((c) => (
+                  <li key={c.label} className="flex items-center justify-between gap-3 rounded-lg bg-canvas-subtle px-3.5 py-2">
+                    <span className={c.met ? 'text-ok font-medium' : 'text-ink-secondary'}>{c.label}</span>
+                    <span className="font-mono text-xs text-ink tabular-nums">
+                      {c.current} / {c.target}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {/* Full Rank Ladder */}
+          <div>
+            <h3 className="text-base font-semibold text-ink">Rank progression &amp; earned responsibility</h3>
+            <div className="mt-3 divide-y divide-line rounded-xl border border-line bg-surface">
+              {NYSOR_RANK_TIERS.map((tier) => (
+                <div key={tier.id} className="p-4 flex flex-col md:flex-row md:items-start justify-between gap-4">
+                  <div className="max-w-xl">
+                    <p className="text-sm font-semibold text-ink">
+                      {tier.label}
+                      {tier.maintainerAppointedOnly ? (
+                        <span className="ml-2 text-xs font-normal text-ink-muted">
+                          Maintainer-appointed only
+                        </span>
+                      ) : tier.minPoints > 0 ? (
+                        <span className="ml-2 font-mono text-xs font-normal text-ink-muted tabular-nums">
+                          {tier.minPoints}+ NP · {tier.minAcceptedQuests}+ quests
+                        </span>
+                      ) : (
+                        <span className="ml-2 text-xs font-normal text-ink-muted">Entry rank</span>
+                      )}
+                    </p>
+                    <p className="mt-1 text-xs text-ink-secondary">{tier.summary}</p>
+                  </div>
+                  <ul className="text-xs text-ink-secondary space-y-1 md:text-right shrink-0">
+                    {tier.unlocks.map((u) => (
+                      <li key={u}>{u}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Calm Contributor Roster */}
+          <div>
+            <h3 className="text-base font-semibold text-ink flex items-center gap-2">
+              <Users className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+              Active contributor lobby
+            </h3>
+            <p className="mt-1 text-xs text-ink-muted">
+              Shows demonstrated ranks and domain readiness for mentorship — not vanity rankings.
+            </p>
+            <div className="mt-3 rounded-xl border border-line bg-surface overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-line bg-canvas-subtle text-xs text-ink-muted">
+                  <tr>
+                    <th className="py-3 px-4 font-medium">Contributor</th>
+                    <th className="py-3 px-4 font-medium">Rank</th>
+                    <th className="py-3 px-4 font-medium">Top specializations</th>
+                    <th className="py-3 px-4 font-medium text-right">Accepted quests</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {roster.map((row) => (
+                    <tr key={row.userId}>
+                      <td className="py-3 px-4">
+                        <Link
+                          to={`/u/${encodeURIComponent(row.username)}`}
+                          className="font-medium text-ink hover:text-accent transition-colors"
+                        >
+                          {row.displayName}
+                        </Link>
+                        {row.isSample ? <span className="ml-2 text-[11px] text-ink-muted">Sample</span> : null}
+                      </td>
+                      <td className="py-3 px-4 text-ink-secondary">
+                        {row.rankLabel}
+                        {row.isMaintainerAppointed ? (
+                          <span className="ml-1.5 text-[11px] text-ink-muted">Appointed</span>
+                        ) : null}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-ink-secondary">
+                        {row.topSpecializations.length > 0
+                          ? row.topSpecializations.map((s) => `${s.shortLabel} (Lv. ${s.level})`).join(' · ')
+                          : 'Building fundamentals'}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-xs text-ink tabular-nums">
+                        {row.acceptedQuests}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* VIEW 3: RANK-BASED DISCUSSIONS */}
+      {view === 'rooms' ? (
+        <section role="tabpanel" aria-label="Rank-based Nysor discussions" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Room Directory */}
+          <div className="lg:col-span-4 divide-y divide-line rounded-xl border border-line bg-surface overflow-hidden">
+            {(rooms.length > 0 ? rooms : NYSOR_DISCUSSION_ROOMS.map((r) => ({
+              ...r,
+              postCount: 0,
+              viewerCanRead: r.isPublicReadable,
+              viewerCanPost: { ok: false, reason: 'Sign in to post.' },
+            }))).map((room) => {
+              const active = activeRoomId === room.id;
+              return (
+                <button
+                  key={room.id}
+                  type="button"
+                  onClick={() => setActiveRoomId(room.id)}
+                  className={`w-full text-left p-4 transition-colors cursor-pointer ${
+                    active ? 'bg-accent-soft/60' : 'hover:bg-surface-hover'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-ink flex items-center gap-1.5">
+                      {!room.isPublicReadable ? (
+                        <Lock className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+                      ) : (
+                        <MessageSquare className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+                      )}
+                      {room.label}
+                    </span>
+                    <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                      {room.postCount}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-ink-secondary line-clamp-2">{room.description}</p>
+                  <p className="mt-2 text-[11px] text-ink-muted">
+                    {room.isPublicReadable ? 'Open reading' : `Read: ${NYSOR_RANK_BY_ID[room.minReadRank].label}+`} ·{' '}
+                    Post: {NYSOR_RANK_BY_ID[room.minPostRank].label}+
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Room Threads */}
+          <div className="lg:col-span-8 rounded-xl border border-line bg-surface p-5 md:p-6 space-y-5">
+            {(() => {
+              const meta = NYSOR_DISCUSSION_ROOMS.find((r) => r.id === activeRoomId)!;
+              return (
+                <div className="pb-4 border-b border-line">
+                  <h3 className="text-lg font-semibold text-ink">{meta.label}</h3>
+                  <p className="mt-1 text-sm text-ink-secondary">{meta.description}</p>
+                  <p className="mt-2 text-xs text-ink-muted">
+                    Rank unlocks posting responsibility — it never makes an opinion automatically correct.
+                  </p>
+                </div>
+              );
+            })()}
+
+            {roomError ? (
+              <div className="rounded-lg border border-line bg-canvas-subtle p-4 text-sm text-ink-secondary flex items-center gap-2">
+                <Lock className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
+                <span>{roomError}</span>
+              </div>
+            ) : (
+              <>
+                <div className="divide-y divide-line">
+                  {roomPosts.length === 0 ? (
+                    <p className="py-6 text-sm text-ink-muted">No discussions in this room yet.</p>
+                  ) : (
+                    roomPosts.map((post) => (
+                      <article key={post.id} className="py-4 first:pt-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
+                          <span className="font-medium text-ink">{post.authorDisplayName}</span>
+                          <span>· {NYSOR_RANK_BY_ID[post.authorRankSnapshot].label}</span>
+                          {post.specialization ? (
+                            <span>· {NYSOR_SPECIALIZATION_BY_ID[post.specialization].shortLabel}</span>
+                          ) : null}
+                          {post.isSample ? <span>· Sample</span> : null}
+                        </div>
+                        <h4 className="text-[15px] font-semibold text-ink">{post.title}</h4>
+                        <p className="text-sm text-ink-secondary leading-relaxed whitespace-pre-line">
+                          {post.body}
+                        </p>
+                      </article>
+                    ))
+                  )}
+                </div>
+
+                <div className="pt-4 border-t border-line">
+                  {roomCanPost.ok ? (
+                    <form onSubmit={handleCreatePost} className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <input
+                          type="text"
+                          required
+                          minLength={5}
+                          value={postTitle}
+                          onChange={(e) => setPostTitle(e.target.value)}
+                          placeholder="Discussion title"
+                          aria-label="Discussion title"
+                          className="sm:col-span-2 h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+                        />
+                        <select
+                          value={postSpec}
+                          onChange={(e) => setPostSpec(e.target.value as '' | NysorSpecializationId)}
+                          aria-label="Topic specialization"
+                          className="h-9 px-2.5 rounded-md border border-line bg-canvas text-sm text-ink"
+                        >
+                          <option value="">General topic</option>
+                          {NYSOR_SPECIALIZATIONS.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.shortLabel}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <textarea
+                        required
+                        minLength={15}
+                        rows={3}
+                        value={postBody}
+                        onChange={(e) => setPostBody(e.target.value)}
+                        placeholder="Share trade-offs, reproducible notes, or a welcoming question..."
+                        aria-label="Discussion message"
+                        className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
+                      />
+                      <Button type="submit" size="sm" variant="primary" disabled={busy}>
+                        Post in room
+                      </Button>
+                    </form>
+                  ) : (
+                    <p className="text-xs text-ink-muted">
+                      {roomCanPost.reason ?? 'Reach the required rank to post in this room.'}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}

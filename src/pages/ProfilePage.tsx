@@ -299,6 +299,9 @@ export default function ProfilePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <LinkButton to={`/u/${profile.user.username}/portfolio`} variant="secondary" size="sm">
+            Portfolio
+          </LinkButton>
           <Button variant="secondary" size="sm" onClick={handleCopyProfileLink}>
             {copiedLink ? <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" /> : <Link2 className="w-3.5 h-3.5" aria-hidden="true" />}
             {copiedLink ? 'Link copied' : 'Share profile'}

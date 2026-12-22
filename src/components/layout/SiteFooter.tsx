@@ -24,6 +24,8 @@ export function SiteFooter() {
               <li><Link to="/network?tab=spaces" className="hover:text-ink transition-colors">Spaces</Link></li>
               <li><Link to="/network?tab=events" className="hover:text-ink transition-colors">Events</Link></li>
               <li><Link to="/community" className="hover:text-ink transition-colors">Community</Link></li>
+              <li><Link to="/gaming" className="hover:text-ink transition-colors">Gaming hub</Link></li>
+              <li><Link to="/nysor" className="hover:text-ink transition-colors">Nysor lobby</Link></li>
               <li><Link to="/about" className="hover:text-ink transition-colors">About</Link></li>
             </ul>
           </div>
@@ -34,6 +36,11 @@ export function SiteFooter() {
               <li><Link to="/mentorship" className="hover:text-ink transition-colors">Mentorship &amp; learning</Link></li>
               <li><Link to="/organizations" className="hover:text-ink transition-colors">Organizations</Link></li>
               <li><Link to="/opportunities" className="hover:text-ink transition-colors">Opportunities</Link></li>
+              <li><Link to="/services" className="hover:text-ink transition-colors">Services &amp; orders</Link></li>
+              <li><Link to="/extensions" className="hover:text-ink transition-colors">Extensions &amp; tools</Link></li>
+              <li><Link to="/credits" className="hover:text-ink transition-colors">Credits ledger</Link></li>
+              <li><Link to="/achievements" className="hover:text-ink transition-colors">Achievements</Link></li>
+              <li><Link to="/ecosystem" className="hover:text-ink transition-colors">Ecosystem &amp; modularity</Link></li>
               <li><Link to="/assistant" className="hover:text-ink transition-colors">AI Assistant (optional)</Link></li>
               <li><Link to="/admin" className="hover:text-ink transition-colors">Admin &amp; operations</Link></li>
               <li><Link to="/guidelines" className="hover:text-ink transition-colors">Community guidelines</Link></li>

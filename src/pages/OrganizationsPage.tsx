@@ -196,6 +196,14 @@ export default function OrganizationsPage() {
             {detail.viewerRole ? ` · your role: ${detail.viewerRole}` : ''}
           </p>
           <p className="text-sm text-ink-secondary max-w-2xl">{detail.organization.description}</p>
+          <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+            <Link to="/opportunities" className="text-accent hover:underline">
+              Browse opportunities
+            </Link>
+            <Link to="/services" className="text-ink-secondary hover:text-ink transition-colors">
+              Explore services
+            </Link>
+          </div>
         </div>
 
         {notice ? <p role="status" className="text-xs font-mono text-ink-secondary">{notice}</p> : null}

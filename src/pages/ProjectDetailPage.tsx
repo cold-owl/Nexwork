@@ -1,5 +1,5 @@
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ChevronDown, ChevronUp, Maximize2, Minimize2, X } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
@@ -980,6 +980,33 @@ export default function ProjectDetailPage() {
           />
         ) : null}
       </div>
+
+      {!focusMode ? (
+        <nav
+          aria-label="Related ecosystem capabilities"
+          className="mt-10 pt-5 border-t border-line flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-ink-secondary"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="text-ink-muted">Related:</span>
+            <Link to="/network?tab=discover" className="hover:text-ink transition-colors">Find collaborators</Link>
+            <span className="text-ink-muted" aria-hidden="true">·</span>
+            <Link to="/extensions" className="hover:text-ink transition-colors">Extensions &amp; templates</Link>
+            <span className="text-ink-muted" aria-hidden="true">·</span>
+            <Link to="/credits" className="hover:text-ink transition-colors">Credits ledger</Link>
+            <span className="text-ink-muted" aria-hidden="true">·</span>
+            <Link to="/mentorship" className="hover:text-ink transition-colors">Learning &amp; mentors</Link>
+            <span className="text-ink-muted" aria-hidden="true">·</span>
+            <Link to="/ecosystem" className="hover:text-ink transition-colors">Customize</Link>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('draftwork:open-palette'))}
+            className="text-ink-muted hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+          >
+            Jump anywhere <span className="font-mono">(Ctrl/⌘K)</span>
+          </button>
+        </nav>
+      ) : null}
     </div>
   );
 }

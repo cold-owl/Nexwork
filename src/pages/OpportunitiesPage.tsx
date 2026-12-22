@@ -197,6 +197,15 @@ export default function OpportunitiesPage() {
         <p className="mt-1.5 text-sm text-ink-secondary max-w-2xl">
           Transparent collaboration roles with explicit compensation labels and strictly opt-in talent discovery grounded in verifiable work.
         </p>
+        <nav aria-label="Discovery sections" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <Link to="/discover" className="text-ink-secondary hover:text-accent transition-colors">Projects</Link>
+          <span aria-hidden="true" className="text-ink-muted">&middot;</span>
+          <Link to="/network?tab=discover" className="text-ink-secondary hover:text-accent transition-colors">People</Link>
+          <span aria-hidden="true" className="text-ink-muted">&middot;</span>
+          <span className="font-medium text-ink">Opportunities</span>
+          <span aria-hidden="true" className="text-ink-muted">&middot;</span>
+          <Link to="/services" className="text-ink-secondary hover:text-accent transition-colors">Services</Link>
+        </nav>
       </div>
 
       <div className="flex items-center gap-5 overflow-x-auto border-b border-line" role="tablist">
@@ -220,7 +229,7 @@ export default function OpportunitiesPage() {
 
       {tab === 'board' ? (
         <div className="space-y-4">
-          <select value={compFilter} onChange={(e) => setCompFilter(e.target.value)} className="rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-ink">
+          <select aria-label="Filter opportunities by compensation type" value={compFilter} onChange={(e) => setCompFilter(e.target.value)} className="rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-ink">
             <option value="all">All compensation types</option>
             {Object.entries(COMPENSATION_LABELS).map(([k, label]) => (
               <option key={k} value={k}>{label}</option>
@@ -295,7 +304,10 @@ export default function OpportunitiesPage() {
                 {talent.map((dev) => (
                   <article key={dev.username} className="rounded-lg border border-line bg-surface p-4 space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <Link to={`/u/${dev.username}`} className="text-sm font-semibold text-ink hover:underline">{dev.displayName} (@{dev.username})</Link>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                        <Link to={`/u/${dev.username}`} className="text-sm font-semibold text-ink hover:underline">{dev.displayName} (@{dev.username})</Link>
+                        <Link to={`/u/${dev.username}/portfolio`} className="text-xs text-accent hover:underline">Portfolio</Link>
+                      </div>
                       <span className="font-mono text-xs text-ink-muted tabular-nums">{dev.verifiedContributions} verified</span>
                     </div>
                     <p className="text-xs text-ink-secondary">{dev.matchExplanation}</p>
@@ -365,7 +377,8 @@ export default function OpportunitiesPage() {
                         <div className="space-y-0.5 min-w-0">
                           <p className="text-xs text-ink">
                             <Link to={`/u/${app.applicantUsername}`} className="font-semibold hover:underline">{app.applicantDisplayName}</Link>{' '}
-                            <span className="font-mono text-ink-muted">(@{app.applicantUsername}) · {app.status}</span>
+                            <span className="font-mono text-ink-muted">(@{app.applicantUsername}) · {app.status}</span>{' '}
+                            <Link to={`/u/${app.applicantUsername}/portfolio`} className="text-accent hover:underline">Portfolio</Link>
                           </p>
                           <p className="text-xs text-ink-secondary">{app.coverNote}</p>
                         </div>

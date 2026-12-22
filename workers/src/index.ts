@@ -118,6 +118,9 @@ import { handlePhase26WorkerRoute } from './phase26.ts';
 import { handleV3WorkerRoute } from './v3.ts';
 import { handleV4WorkerRoute } from './v4.ts';
 import { handleNetworkWorkerRoute } from './network.ts';
+import { handleV6WorkerRoute } from './v6.ts';
+import { handleV7GamingWorkerRoute } from './v7Gaming.ts';
+import { handleV8NysorLobbyWorkerRoute } from './v8NysorLobby.ts';
 import type { Env } from './types.ts';
 
 function getIntegrationStatus(env: Env): IntegrationStatus {
@@ -1232,6 +1235,15 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
 
   const networkResponse = await handleNetworkWorkerRoute(request, env, pathname, method, requireAuth);
   if (networkResponse) return networkResponse;
+
+  const v6Response = await handleV6WorkerRoute(request, env, pathname, method, requireAuth);
+  if (v6Response) return v6Response;
+
+  const v7GamingResponse = await handleV7GamingWorkerRoute(request, env, pathname, method, requireAuth);
+  if (v7GamingResponse) return v7GamingResponse;
+
+  const v8NysorLobbyResponse = await handleV8NysorLobbyWorkerRoute(request, env, pathname, method, requireAuth);
+  if (v8NysorLobbyResponse) return v8NysorLobbyResponse;
 
   return jsonResponse({ error: 'Not found', path: pathname }, 404, request, env);
 }

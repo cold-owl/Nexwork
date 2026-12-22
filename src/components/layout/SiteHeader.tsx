@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { to: '/network', label: 'Network' },
   { to: '/community', label: 'Community' },
   { to: '/mentorship', label: 'Learn' },
+  { to: '/gaming', label: 'Gaming' },
   { to: '/organizations', label: 'Organizations' },
 ];
 
@@ -65,7 +66,8 @@ export function SiteHeader() {
         <div className="hidden md:flex items-center gap-2 shrink-0">
           <Link
             to="/search"
-            aria-label="Search Draftwork"
+            aria-label="Search Draftwork (Ctrl+K or Cmd+K to jump)"
+            title="Search (Ctrl/⌘K to jump)"
             className="w-8 h-8 rounded-md flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-hover transition-colors"
           >
             <Search className="w-4 h-4" />

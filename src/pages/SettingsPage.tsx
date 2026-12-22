@@ -152,10 +152,15 @@ export default function SettingsPage() {
             Manage account security, active sessions, and integration readiness.
           </p>
         </div>
-        <LinkButton to={`/u/${user.username}`} variant="secondary" size="sm">
-          <User className="w-3.5 h-3.5" />
-          Edit public profile
-        </LinkButton>
+        <div className="flex flex-wrap items-center gap-3">
+          <Link to="/ecosystem" className="text-xs font-medium text-accent hover:text-accent-hover transition-colors whitespace-nowrap">
+            Experience profile &amp; modules
+          </Link>
+          <LinkButton to={`/u/${user.username}`} variant="secondary" size="sm">
+            <User className="w-3.5 h-3.5" />
+            Edit public profile
+          </LinkButton>
+        </div>
       </div>
 
       <div className="mt-8 space-y-8">

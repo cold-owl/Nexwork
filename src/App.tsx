@@ -24,6 +24,14 @@ const OpportunitiesPage = lazy(() => import('./pages/OpportunitiesPage'));
 const AssistantPage = lazy(() => import('./pages/AssistantPage'));
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const NetworkPage = lazy(() => import('./pages/NetworkPage'));
+const PortfolioPage = lazy(() => import('./pages/PortfolioPage'));
+const ServicesPage = lazy(() => import('./pages/ServicesPage'));
+const EcosystemPage = lazy(() => import('./pages/EcosystemPage'));
+const ExtensionsPage = lazy(() => import('./pages/ExtensionsPage'));
+const CreditsPage = lazy(() => import('./pages/CreditsPage'));
+const AchievementsPage = lazy(() => import('./pages/AchievementsPage'));
+const GamingPage = lazy(() => import('./pages/GamingPage'));
+const NysorLobbyPage = lazy(() => import('./pages/NysorLobbyPage'));
 const LoginPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.LoginPage })));
 const RegisterPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.RegisterPage })));
 const ForgotPasswordPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })));
@@ -73,6 +81,8 @@ export default function App() {
                     <Route path="/projects/:slug" element={<ProjectDetailPage />} />
                     <Route path="/community" element={<CommunityPage />} />
                     <Route path="/u/:username" element={<ProfilePage />} />
+                    <Route path="/u/:username/portfolio" element={<PortfolioPage />} />
+                    <Route path="/portfolio/:username" element={<PortfolioPage />} />
                     <Route path="/dashboard" element={<DashboardPage />} />
                     <Route path="/notifications" element={<NotificationsPage />} />
                     <Route path="/settings" element={<SettingsPage />} />
@@ -80,6 +90,14 @@ export default function App() {
                     <Route path="/organizations" element={<OrganizationsPage />} />
                     <Route path="/organizations/:slug" element={<OrganizationsPage />} />
                     <Route path="/opportunities" element={<OpportunitiesPage />} />
+                    <Route path="/services" element={<ServicesPage />} />
+                    <Route path="/orders" element={<ServicesPage />} />
+                    <Route path="/ecosystem" element={<EcosystemPage />} />
+                    <Route path="/extensions" element={<ExtensionsPage />} />
+                    <Route path="/credits" element={<CreditsPage />} />
+                    <Route path="/achievements" element={<AchievementsPage />} />
+                    <Route path="/gaming" element={<GamingPage />} />
+                    <Route path="/nysor" element={<NysorLobbyPage />} />
                     <Route path="/assistant" element={<AssistantPage />} />
                     <Route path="/admin" element={<AdminPage />} />
                     <Route path="/network" element={<NetworkPage />} />

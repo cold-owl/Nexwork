@@ -10,6 +10,9 @@ import { registerPhase26Routes } from './server/phase26Store.ts';
 import { registerV3Routes, type V3Handle } from './server/v3Store.ts';
 import { registerV4Routes } from './server/v4Store.ts';
 import { registerNetworkRoutes } from './server/networkStore.ts';
+import { registerV6Routes } from './server/v6Store.ts';
+import { registerV7GamingRoutes } from './server/v7GamingStore.ts';
+import { registerV8NysorLobbyRoutes } from './server/v8NysorLobbyStore.ts';
 import {
   canApproveContribution,
   canArchiveProject,
@@ -967,6 +970,12 @@ async function startServer() {
       phase26.logAudit(actorUser ? store.toPublicUser(actorUser) : null, null, action, targetType, targetId);
     },
   });
+  // Draftwork v6 Extensions Registry, Append-Only Credits Ledger & Cloud control-plane routes
+  registerV6Routes(app, store, requireAuth, { logAudit: phase26.logAudit });
+  // Draftwork v7 Gaming Hub, Nysor missions, collaborative teams & immutable GP ledger routes
+  registerV7GamingRoutes(app, store, requireAuth, { logAudit: phase26.logAudit });
+  // Draftwork v8 Nysor Ranked Contributor Lobby, quest hierarchy, specializations & rank rooms
+  registerV8NysorLobbyRoutes(app, store, requireAuth, { logAudit: phase26.logAudit });
 
   // Vite dev middleware or static dist serve
   if (!isProduction) {

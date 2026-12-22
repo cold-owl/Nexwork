@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Bookmark } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import { updatePageSeo } from '../lib/seo';
+import {
+  EXPERIENCE_PROFILE_STORAGE_KEY,
+  readSavedExperiencePreference,
+  resolveExperienceProfile,
+} from '../lib/ecosystem';
 import type { ContributionRecord, NotificationItem, ProjectSummary, PublicUser } from '../types/domain';
 import {
   classifyProjectActivity,
@@ -89,12 +94,18 @@ interface LearningPlanSummary {
 type InboxStatusFilter = 'all' | 'open' | 'in_progress' | 'in_review' | 'completed';
 type DashboardFocus = 'overview' | 'building' | 'exploring' | 'connecting' | 'learning';
 
+interface AsyncSectionState<T> {
+  status: 'idle' | 'loading' | 'loaded' | 'error';
+  data: T | null;
+  error: string | null;
+}
+
 const FOCUS_STORAGE_KEY = 'draftwork_dashboard_focus';
 
 const FOCUS_TABS: Array<{ id: DashboardFocus; label: string; hint: string }> = [
   { id: 'overview', label: 'Overview', hint: 'Calm snapshot of what matters right now.' },
   { id: 'building', label: 'Building', hint: 'Projects you maintain or joined, assigned tasks, and milestones.' },
-  { id: 'exploring', label: 'Exploring', hint: 'Saved projects and transparent matches from your profile.' },
+  { id: 'exploring', label: 'Exploring', hint: 'Saved projects, open services, opportunities, and profile matches.' },
   { id: 'connecting', label: 'Connecting', hint: 'Invitations, connections, Spaces, and upcoming events.' },
   { id: 'learning', label: 'Learning', hint: 'Learning plans, mentorship links, and contribution history.' },
 ];
@@ -111,6 +122,9 @@ function readSavedFocus(): DashboardFocus {
     ) {
       return raw;
     }
+    if (window.localStorage.getItem(EXPERIENCE_PROFILE_STORAGE_KEY)) {
+      return resolveExperienceProfile(readSavedExperiencePreference()).defaultDashboardFocus;
+    }
   } catch {
     // Ignore storage access errors in restricted browsers.
   }
@@ -121,15 +135,35 @@ export default function DashboardPage() {
   const { user, logout } = useAuth();
   const [focus, setFocus] = useState<DashboardFocus>(() => readSavedFocus());
   const [data, setData] = useState<DashboardResponse | null>(null);
-  const [discoverPool, setDiscoverPool] = useState<ProjectSummary[]>([]);
-  const [networkSummary, setNetworkSummary] = useState<NetworkDashboardSummary | null>(null);
-  const [learningPlans, setLearningPlans] = useState<LearningPlanSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const [discoverState, setDiscoverState] = useState<AsyncSectionState<ProjectSummary[]>>({
+    status: 'idle',
+    data: null,
+    error: null,
+  });
+  const [networkState, setNetworkState] = useState<AsyncSectionState<NetworkDashboardSummary>>({
+    status: 'idle',
+    data: null,
+    error: null,
+  });
+  const [learningState, setLearningState] = useState<AsyncSectionState<LearningPlanSummary[]>>({
+    status: 'idle',
+    data: null,
+    error: null,
+  });
+
   const [taskStatusFilter, setTaskStatusFilter] = useState<InboxStatusFilter>('all');
   const [taskProjectFilter, setTaskProjectFilter] = useState<string>('all');
+
+  // Sequence guards so stale async responses never overwrite newer state or another signed-in user.
+  const dashboardReqRef = useRef(0);
+  const discoverReqRef = useRef(0);
+  const networkReqRef = useRef(0);
+  const learningReqRef = useRef(0);
+  const userIdRef = useRef<string | null>(user?.id ?? null);
 
   useEffect(() => {
     updatePageSeo({
@@ -138,6 +172,20 @@ export default function DashboardPage() {
       robots: 'noindex,nofollow',
     });
   }, []);
+
+  // Reset cached tab slices whenever the active user changes.
+  useEffect(() => {
+    const nextUserId = user?.id ?? null;
+    if (userIdRef.current !== nextUserId) {
+      userIdRef.current = nextUserId;
+      discoverReqRef.current += 1;
+      networkReqRef.current += 1;
+      learningReqRef.current += 1;
+      setDiscoverState({ status: 'idle', data: null, error: null });
+      setNetworkState({ status: 'idle', data: null, error: null });
+      setLearningState({ status: 'idle', data: null, error: null });
+    }
+  }, [user?.id]);
 
   const selectFocus = (next: DashboardFocus) => {
     setFocus(next);
@@ -148,31 +196,111 @@ export default function DashboardPage() {
     }
   };
 
-  const load = useCallback(async () => {
+  const loadCoreDashboard = useCallback(async () => {
     if (!user) return;
+    const reqId = ++dashboardReqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const [dashboardRes, projectsRes, netRes, plansRes] = await Promise.all([
-        apiRequest<DashboardResponse>('/api/dashboard'),
-        apiRequest<{ projects: ProjectSummary[] }>('/api/projects').catch(() => ({ projects: [] })),
-        apiRequest<NetworkDashboardSummary>('/api/network/dashboard').catch(() => null),
-        apiRequest<{ plans: LearningPlanSummary[] }>('/api/mentorship/plans').catch(() => ({ plans: [] })),
-      ]);
+      const dashboardRes = await apiRequest<DashboardResponse>('/api/dashboard');
+      if (dashboardReqRef.current !== reqId) return;
       setData(dashboardRes);
-      setDiscoverPool(projectsRes.projects);
-      setNetworkSummary(netRes);
-      setLearningPlans(Array.isArray(plansRes.plans) ? plansRes.plans : []);
     } catch (err) {
+      if (dashboardReqRef.current !== reqId) return;
       setError(err instanceof Error ? err.message : 'Unable to load your workspace right now.');
     } finally {
-      setLoading(false);
+      if (dashboardReqRef.current === reqId) {
+        setLoading(false);
+      }
     }
   }, [user]);
 
+  const loadDiscoverPool = useCallback(async (force = false) => {
+    if (!user) return;
+    if (!force && (discoverState.status === 'loading' || discoverState.status === 'loaded')) return;
+    const reqId = ++discoverReqRef.current;
+    setDiscoverState((prev) => ({ status: 'loading', data: prev.data, error: null }));
+    try {
+      const res = await apiRequest<{ projects: ProjectSummary[] }>('/api/projects');
+      if (discoverReqRef.current !== reqId) return;
+      setDiscoverState({ status: 'loaded', data: res.projects, error: null });
+    } catch (err) {
+      if (discoverReqRef.current !== reqId) return;
+      setDiscoverState({
+        status: 'error',
+        data: null,
+        error: err instanceof Error ? err.message : 'Could not load project suggestions right now.',
+      });
+    }
+  }, [user, discoverState.status]);
+
+  const loadNetworkSummary = useCallback(async (force = false) => {
+    if (!user) return;
+    if (!force && (networkState.status === 'loading' || networkState.status === 'loaded')) return;
+    const reqId = ++networkReqRef.current;
+    setNetworkState((prev) => ({ status: 'loading', data: prev.data, error: null }));
+    try {
+      const res = await apiRequest<NetworkDashboardSummary>('/api/network/dashboard');
+      if (networkReqRef.current !== reqId) return;
+      setNetworkState({ status: 'loaded', data: res, error: null });
+    } catch (err) {
+      if (networkReqRef.current !== reqId) return;
+      setNetworkState({
+        status: 'error',
+        data: null,
+        error: err instanceof Error ? err.message : 'Network summary is currently unavailable.',
+      });
+    }
+  }, [user, networkState.status]);
+
+  const loadLearningPlans = useCallback(async (force = false) => {
+    if (!user) return;
+    if (!force && (learningState.status === 'loading' || learningState.status === 'loaded')) return;
+    const reqId = ++learningReqRef.current;
+    setLearningState((prev) => ({ status: 'loading', data: prev.data, error: null }));
+    try {
+      const res = await apiRequest<{ plans: LearningPlanSummary[] }>('/api/mentorship/plans');
+      if (learningReqRef.current !== reqId) return;
+      setLearningState({
+        status: 'loaded',
+        data: Array.isArray(res.plans) ? res.plans : [],
+        error: null,
+      });
+    } catch (err) {
+      if (learningReqRef.current !== reqId) return;
+      setLearningState({
+        status: 'error',
+        data: null,
+        error: err instanceof Error ? err.message : 'Learning plans are currently unavailable.',
+      });
+    }
+  }, [user, learningState.status]);
+
   useEffect(() => {
-    load();
-  }, [load]);
+    loadCoreDashboard();
+  }, [loadCoreDashboard]);
+
+  // Strict per-tab lazy loading: only fetch optional sections when the user activates that tab.
+  useEffect(() => {
+    if (!user || !data) return;
+    if (focus === 'exploring' && discoverState.status === 'idle') {
+      loadDiscoverPool();
+    } else if (focus === 'connecting' && networkState.status === 'idle') {
+      loadNetworkSummary();
+    } else if (focus === 'learning' && learningState.status === 'idle') {
+      loadLearningPlans();
+    }
+  }, [
+    user,
+    data,
+    focus,
+    discoverState.status,
+    networkState.status,
+    learningState.status,
+    loadDiscoverPool,
+    loadNetworkSummary,
+    loadLearningPlans,
+  ]);
 
   const handleDecision = async (projectSlug: string, memberUserId: string, status: 'active' | 'declined') => {
     setActionError(null);
@@ -181,7 +309,7 @@ export default function DashboardPage() {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       });
-      await load();
+      await loadCoreDashboard();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not update team request.');
     }
@@ -200,7 +328,7 @@ export default function DashboardPage() {
       });
     } catch (err) {
       setData((prev) => (prev ? { ...prev, bookmarkedProjects: previous } : prev));
-      setActionError(err instanceof Error ? err.message : 'Could not update followed project.');
+      setActionError(err instanceof Error ? err.message : 'Could not update saved project.');
     }
   };
 
@@ -223,24 +351,24 @@ export default function DashboardPage() {
   }, [data, taskStatusFilter, taskProjectFilter]);
 
   const recommendations = useMemo(() => {
-    if (!data) return [];
+    if (!data || !discoverState.data) return [];
     const memberSlugs = new Set([
       ...data.createdProjects.map((p) => p.slug),
       ...data.joinedProjects.map((p) => p.slug),
     ]);
     return recommendProjectsForUser(
-      discoverPool.filter((p) => !memberSlugs.has(p.slug)),
+      discoverState.data.filter((p) => !memberSlugs.has(p.slug)),
       data.user,
       4,
     );
-  }, [data, discoverPool]);
+  }, [data, discoverState.data]);
 
   if (!user) {
     return (
       <div className="max-w-[720px] mx-auto px-5 md:px-8 py-20 text-center">
         <EmptyState
           title="Sign in to open your workspace"
-          description="Track your created projects, joined teams, assigned tasks, followed projects, and contribution records."
+          description="Track your created projects, joined teams, assigned tasks, saved projects, and contribution records."
           action={<LinkButton to="/login">Sign in</LinkButton>}
         />
       </div>
@@ -253,7 +381,7 @@ export default function DashboardPage() {
         <EmptyState
           title="Could not load workspace"
           description={error}
-          action={<Button variant="secondary" onClick={load}>Retry</Button>}
+          action={<Button variant="secondary" onClick={loadCoreDashboard}>Retry</Button>}
         />
       </div>
     );
@@ -290,6 +418,8 @@ export default function DashboardPage() {
   const activeAssignedTasks = openTasks.length;
   const activeProjects = [...data.createdProjects, ...data.joinedProjects];
   const activeFocusMeta = FOCUS_TABS.find((t) => t.id === focus) ?? FOCUS_TABS[0];
+  const networkSummary = networkState.data;
+  const learningPlans = learningState.data ?? [];
 
   return (
     <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-8">
@@ -300,22 +430,23 @@ export default function DashboardPage() {
             {data.user.displayName}
           </h1>
           <p className="mt-1.5 text-sm text-ink-secondary">
-            {activeFocusMeta.hint}
+            {activeFocusMeta.hint}{' '}
+            &middot;{' '}
+            <Link to={`/u/${data.user.username}`} className="text-ink-secondary hover:text-accent">
+              Profile
+            </Link>
+            {' '}&middot;{' '}
+            <Link to={`/u/${data.user.username}/portfolio`} className="text-ink-secondary hover:text-accent">
+              Portfolio
+            </Link>
             {completionCount < 4 ? (
               <>
                 {' '}&middot;{' '}
                 <Link to={`/u/${data.user.username}`} className="text-accent hover:underline">
-                  Complete profile ({completionCount}/4)
+                  Complete ({completionCount}/4)
                 </Link>
               </>
-            ) : (
-              <>
-                {' '}&middot;{' '}
-                <Link to={`/u/${data.user.username}`} className="text-ink-secondary hover:text-accent">
-                  Public profile
-                </Link>
-              </>
-            )}
+            ) : null}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -365,9 +496,38 @@ export default function DashboardPage() {
         </div>
       </dl>
 
+      <nav
+        aria-label="Quick ecosystem access"
+        className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-ink-secondary"
+      >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="text-ink-muted">Connected:</span>
+          <Link to="/extensions" className="hover:text-ink transition-colors">Extensions</Link>
+          <span className="text-ink-muted" aria-hidden="true">·</span>
+          <Link to="/credits" className="hover:text-ink transition-colors">Credits</Link>
+          <span className="text-ink-muted" aria-hidden="true">·</span>
+          <Link to="/achievements" className="hover:text-ink transition-colors">Achievements</Link>
+          <span className="text-ink-muted" aria-hidden="true">·</span>
+          <Link to="/gaming" className="hover:text-ink transition-colors">Gaming</Link>
+          <span className="text-ink-muted" aria-hidden="true">·</span>
+          <Link to="/services" className="hover:text-ink transition-colors">Services</Link>
+          <span className="text-ink-muted" aria-hidden="true">·</span>
+          <Link to="/opportunities" className="hover:text-ink transition-colors">Opportunities</Link>
+          <span className="text-ink-muted" aria-hidden="true">·</span>
+          <Link to="/ecosystem" className="hover:text-ink transition-colors">Customize workspace</Link>
+        </div>
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent('draftwork:open-palette'))}
+          className="text-ink-muted hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+        >
+          Quick jump <span className="font-mono">(Ctrl/⌘K)</span>
+        </button>
+      </nav>
+
       {/* Intent-driven contextual focus tabs */}
-      <nav aria-label="Workspace focus" className="border-b border-line overflow-x-auto">
-        <div className="flex items-center gap-6 min-w-max">
+      <div className="border-b border-line overflow-x-auto">
+        <div role="tablist" aria-label="Workspace focus" className="flex items-center gap-6 min-w-max">
           {FOCUS_TABS.map((tab) => {
             const active = focus === tab.id;
             const count =
@@ -377,15 +537,19 @@ export default function DashboardPage() {
                   ? data.bookmarkedProjects.length
                   : tab.id === 'connecting' && networkSummary
                     ? networkSummary.counts.incomingRequests + networkSummary.counts.unreadConversations
-                    : tab.id === 'learning'
+                    : tab.id === 'learning' && learningState.status === 'loaded'
                       ? learningPlans.length
                       : 0;
             return (
               <button
                 key={tab.id}
+                id={`dashboard-tab-${tab.id}`}
+                role="tab"
                 type="button"
+                aria-selected={active}
+                aria-controls={`dashboard-panel-${tab.id}`}
+                tabIndex={active ? 0 : -1}
                 onClick={() => selectFocus(tab.id)}
-                aria-current={active ? 'page' : undefined}
                 className={`relative py-3 text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   active ? 'text-ink' : 'text-ink-secondary hover:text-ink'
                 }`}
@@ -403,7 +567,7 @@ export default function DashboardPage() {
             );
           })}
         </div>
-      </nav>
+      </div>
 
       {actionError ? (
         <div role="alert" className="px-4 py-2.5 border border-danger/50 bg-surface rounded-md text-sm text-danger">
@@ -411,9 +575,14 @@ export default function DashboardPage() {
         </div>
       ) : null}
 
-      {/* OVERVIEW — calm, low-noise snapshot */}
+      {/* OVERVIEW — core /api/dashboard only, zero optional requests */}
       {focus === 'overview' ? (
-        <div className="space-y-8">
+        <div
+          id="dashboard-panel-overview"
+          role="tabpanel"
+          aria-labelledby="dashboard-tab-overview"
+          className="space-y-8"
+        >
           {data.pendingRequests.length > 0 ? (
             <section className="border border-line bg-surface rounded-lg p-6">
               <h2 className="text-base font-semibold text-ink">Needs attention — pending join requests</h2>
@@ -546,7 +715,7 @@ export default function DashboardPage() {
             </div>
 
             <aside className="lg:col-span-5 space-y-8">
-              <PendingInvitationsCard onChanged={load} />
+              <PendingInvitationsCard onChanged={loadCoreDashboard} />
 
               <section className="border-t border-line pt-4">
                 <div className="flex items-center justify-between">
@@ -571,34 +740,39 @@ export default function DashboardPage() {
                 )}
               </section>
 
-              {recommendations.length > 0 ? (
-                <section className="border-t border-line pt-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-ink">Suggested from your profile</h2>
+              <section className="border-t border-line pt-4 space-y-2 text-xs">
+                <h2 className="text-sm font-semibold text-ink">Continue in ecosystem</h2>
+                <ul className="space-y-1.5">
+                  <li>
                     <button
                       type="button"
                       onClick={() => selectFocus('exploring')}
-                      className="text-xs text-accent hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                      className="text-ink-secondary hover:text-accent cursor-pointer"
                     >
-                      More
-                      <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                      Saved projects &amp; profile matches
                     </button>
-                  </div>
-                  <p className="mt-1 text-[11px] text-ink-muted">
-                    Matched from declared skills and interests only.
-                  </p>
-                  <ul className="mt-3 space-y-3 text-xs">
-                    {recommendations.slice(0, 3).map((rec) => (
-                      <li key={rec.project.id}>
-                        <Link to={`/projects/${rec.project.slug}`} className="font-medium text-ink hover:text-accent">
-                          {rec.project.name}
-                        </Link>
-                        <p className="text-ink-muted mt-0.5 leading-snug">{rec.reasons.join(' · ')}</p>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => selectFocus('connecting')}
+                      className="text-ink-secondary hover:text-accent cursor-pointer"
+                    >
+                      People, Spaces &amp; events
+                    </button>
+                  </li>
+                  <li>
+                    <Link to="/services" className="text-ink-secondary hover:text-accent">
+                      Freelance services &amp; orders
+                    </Link>
+                  </li>
+                  <li>
+                    <Link to="/opportunities" className="text-ink-secondary hover:text-accent">
+                      Open roles &amp; opportunities
+                    </Link>
+                  </li>
+                </ul>
+              </section>
             </aside>
           </div>
         </div>
@@ -606,7 +780,12 @@ export default function DashboardPage() {
 
       {/* BUILDING — projects, full filterable task inbox, milestones */}
       {focus === 'building' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+        <div
+          id="dashboard-panel-building"
+          role="tabpanel"
+          aria-labelledby="dashboard-tab-building"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-10"
+        >
           <div className="lg:col-span-8 space-y-10">
             <section>
               <div className="flex flex-wrap items-baseline justify-between gap-3 pb-3 border-b border-line">
@@ -764,9 +943,11 @@ export default function DashboardPage() {
             </section>
 
             <section className="border-t border-line pt-4 space-y-2 text-xs">
-              <h3 className="font-semibold text-ink">Quick links</h3>
+              <h3 className="font-semibold text-ink">Build &amp; publish</h3>
               <ul className="space-y-1.5">
                 <li><Link to="/projects/create" className="text-ink-secondary hover:text-accent">Start a new project</Link></li>
+                <li><Link to={`/u/${data.user.username}/portfolio`} className="text-ink-secondary hover:text-accent">Manage developer portfolio</Link></li>
+                <li><Link to="/services" className="text-ink-secondary hover:text-accent">Services &amp; orders</Link></li>
                 <li><Link to="/organizations" className="text-ink-secondary hover:text-accent">Organizations &amp; teams</Link></li>
                 <li><Link to="/assistant" className="text-ink-secondary hover:text-accent">AI Assistant (optional)</Link></li>
               </ul>
@@ -775,9 +956,14 @@ export default function DashboardPage() {
         </div>
       ) : null}
 
-      {/* EXPLORING — followed projects and transparent matches */}
+      {/* EXPLORING — lazy-loads /api/projects on tab activation */}
       {focus === 'exploring' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+        <div
+          id="dashboard-panel-exploring"
+          role="tabpanel"
+          aria-labelledby="dashboard-tab-exploring"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-10"
+        >
           <div className="lg:col-span-8 space-y-10">
             <section>
               <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
@@ -822,13 +1008,29 @@ export default function DashboardPage() {
             </section>
 
             <section>
-              <div className="pb-3 border-b border-line">
-                <h2 className="text-lg font-semibold text-ink">Matches your profile</h2>
-                <p className="mt-1 text-xs text-ink-muted">
-                  Matched transparently from your declared skills and interests only.
-                </p>
+              <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
+                <div>
+                  <h2 className="text-lg font-semibold text-ink">Matches your profile</h2>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    Matched transparently from your declared skills and interests only.
+                  </p>
+                </div>
+                {discoverState.status === 'error' ? (
+                  <Button size="sm" variant="secondary" onClick={() => loadDiscoverPool(true)}>
+                    Retry
+                  </Button>
+                ) : null}
               </div>
-              {recommendations.length === 0 ? (
+
+              {discoverState.status === 'loading' || discoverState.status === 'idle' ? (
+                <div className="py-6 space-y-3">
+                  <SkeletonRow className="h-5 w-1/3" />
+                  <SkeletonRow className="h-4 w-2/3" />
+                  <SkeletonRow className="h-5 w-1/4" />
+                </div>
+              ) : discoverState.status === 'error' ? (
+                <p className="py-6 text-sm text-ink-secondary">{discoverState.error}</p>
+              ) : recommendations.length === 0 ? (
                 <p className="py-6 text-sm text-ink-muted">
                   Add skills or interests to your{' '}
                   <Link to={`/u/${data.user.username}`} className="text-accent hover:underline">
@@ -859,95 +1061,114 @@ export default function DashboardPage() {
                 <li><Link to="/discover?norepo=1" className="text-ink-secondary hover:text-accent">Early ideas (no repo yet)</Link></li>
                 <li><Link to="/discover?beginner=1" className="text-ink-secondary hover:text-accent">Beginner-friendly projects</Link></li>
                 <li><Link to="/network?tab=discover" className="text-ink-secondary hover:text-accent">Discover people</Link></li>
+                <li><Link to="/services" className="text-ink-secondary hover:text-accent">Freelance services</Link></li>
                 <li><Link to="/opportunities" className="text-ink-secondary hover:text-accent">Open roles &amp; opportunities</Link></li>
+                <li><Link to="/organizations" className="text-ink-secondary hover:text-accent">Organizations</Link></li>
               </ul>
             </section>
           </aside>
         </div>
       ) : null}
 
-      {/* CONNECTING — real network summary, invitations, Spaces, events */}
+      {/* CONNECTING — lazy-loads /api/network/dashboard on tab activation */}
       {focus === 'connecting' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+        <div
+          id="dashboard-panel-connecting"
+          role="tabpanel"
+          aria-labelledby="dashboard-tab-connecting"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-10"
+        >
           <div className="lg:col-span-8 space-y-8">
-            <PendingInvitationsCard onChanged={load} />
+            <PendingInvitationsCard onChanged={loadCoreDashboard} />
 
-            {networkSummary ? (
-              <dl className="grid grid-cols-2 sm:grid-cols-4 gap-5 pb-6 border-b border-line tabular-nums">
-                <div>
-                  <dt className="text-xs text-ink-muted">Connections</dt>
-                  <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.connections}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-ink-muted">Incoming</dt>
-                  <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.incomingRequests}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-ink-muted">Unread DMs</dt>
-                  <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.unreadConversations}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-ink-muted">Joined Spaces</dt>
-                  <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.joinedSpaces}</dd>
-                </div>
-              </dl>
+            {networkState.status === 'loading' || networkState.status === 'idle' ? (
+              <div className="space-y-3 py-2">
+                <SkeletonRow className="h-16 w-full" />
+                <SkeletonRow className="h-24 w-full" />
+              </div>
+            ) : networkState.status === 'error' || !networkSummary ? (
+              <div className="border border-line bg-surface rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-sm text-ink-secondary">
+                  {networkState.error ?? 'Network summary is unavailable right now.'}{' '}
+                  <Link to="/network" className="text-accent hover:underline">
+                    Open Draftwork Network
+                  </Link>
+                </p>
+                <Button size="sm" variant="secondary" onClick={() => loadNetworkSummary(true)}>
+                  Retry
+                </Button>
+              </div>
             ) : (
-              <p className="text-sm text-ink-secondary">
-                Network summary is unavailable right now. You can still browse people, Spaces, and events directly in{' '}
-                <Link to="/network" className="text-accent hover:underline">
-                  Draftwork Network
-                </Link>.
-              </p>
-            )}
+              <>
+                <dl className="grid grid-cols-2 sm:grid-cols-4 gap-5 pb-6 border-b border-line tabular-nums">
+                  <div>
+                    <dt className="text-xs text-ink-muted">Connections</dt>
+                    <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.connections}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-ink-muted">Incoming</dt>
+                    <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.incomingRequests}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-ink-muted">Unread DMs</dt>
+                    <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.unreadConversations}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-ink-muted">Joined Spaces</dt>
+                    <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.joinedSpaces}</dd>
+                  </div>
+                </dl>
 
-            {networkSummary && networkSummary.recommendedSpaces.length > 0 ? (
-              <section>
-                <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
-                  <h2 className="text-base font-semibold text-ink">Spaces to join</h2>
-                  <Link to="/network?tab=spaces" className="text-xs text-accent hover:underline">
-                    All Spaces
-                  </Link>
-                </div>
-                <div className="divide-y divide-line">
-                  {networkSummary.recommendedSpaces.slice(0, 4).map((s) => (
-                    <div key={s.id} className="py-3.5 flex items-start justify-between gap-4">
-                      <div className="min-w-0">
-                        <Link to="/network?tab=spaces" className="text-sm font-medium text-ink hover:text-accent">
-                          {s.name}
-                        </Link>
-                        <p className="text-xs text-ink-secondary mt-0.5 line-clamp-1">{s.description}</p>
-                      </div>
-                      <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
-                        {s.memberCount} members
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ) : null}
-
-            {networkSummary && networkSummary.upcomingEvents.length > 0 ? (
-              <section>
-                <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
-                  <h2 className="text-base font-semibold text-ink">Upcoming events</h2>
-                  <Link to="/network?tab=events" className="text-xs text-accent hover:underline">
-                    All events
-                  </Link>
-                </div>
-                <div className="divide-y divide-line">
-                  {networkSummary.upcomingEvents.slice(0, 4).map((ev) => (
-                    <div key={ev.id} className="py-3.5">
-                      <Link to="/network?tab=events" className="text-sm font-medium text-ink hover:text-accent">
-                        {ev.title}
+                {networkSummary.recommendedSpaces.length > 0 ? (
+                  <section>
+                    <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
+                      <h2 className="text-base font-semibold text-ink">Spaces to join</h2>
+                      <Link to="/network?tab=spaces" className="text-xs text-accent hover:underline">
+                        All Spaces
                       </Link>
-                      <p className="text-xs font-mono text-ink-muted mt-0.5">
-                        {formatShortDate(ev.startsAt)} &middot; {ev.timezone}
-                      </p>
                     </div>
-                  ))}
-                </div>
-              </section>
-            ) : null}
+                    <div className="divide-y divide-line">
+                      {networkSummary.recommendedSpaces.slice(0, 4).map((s) => (
+                        <div key={s.id} className="py-3.5 flex items-start justify-between gap-4">
+                          <div className="min-w-0">
+                            <Link to="/network?tab=spaces" className="text-sm font-medium text-ink hover:text-accent">
+                              {s.name}
+                            </Link>
+                            <p className="text-xs text-ink-secondary mt-0.5 line-clamp-1">{s.description}</p>
+                          </div>
+                          <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
+                            {s.memberCount} members
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+
+                {networkSummary.upcomingEvents.length > 0 ? (
+                  <section>
+                    <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
+                      <h2 className="text-base font-semibold text-ink">Upcoming events</h2>
+                      <Link to="/network?tab=events" className="text-xs text-accent hover:underline">
+                        All events
+                      </Link>
+                    </div>
+                    <div className="divide-y divide-line">
+                      {networkSummary.upcomingEvents.slice(0, 4).map((ev) => (
+                        <div key={ev.id} className="py-3.5">
+                          <Link to="/network?tab=events" className="text-sm font-medium text-ink hover:text-accent">
+                            {ev.title}
+                          </Link>
+                          <p className="text-xs font-mono text-ink-muted mt-0.5">
+                            {formatShortDate(ev.startsAt)} &middot; {ev.timezone}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+              </>
+            )}
           </div>
 
           <aside className="lg:col-span-4 space-y-6">
@@ -959,15 +1180,21 @@ export default function DashboardPage() {
                 <li><Link to="/network?tab=spaces" className="text-ink-secondary hover:text-accent">Spaces &amp; channels</Link></li>
                 <li><Link to="/network?tab=events" className="text-ink-secondary hover:text-accent">Community events</Link></li>
                 <li><Link to="/community" className="text-ink-secondary hover:text-accent">Community feed</Link></li>
+                <li><Link to="/opportunities" className="text-ink-secondary hover:text-accent">Opportunities</Link></li>
               </ul>
             </section>
           </aside>
         </div>
       ) : null}
 
-      {/* LEARNING — learning plans, mentorship, contribution verification */}
+      {/* LEARNING — lazy-loads /api/mentorship/plans on tab activation */}
       {focus === 'learning' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+        <div
+          id="dashboard-panel-learning"
+          role="tabpanel"
+          aria-labelledby="dashboard-tab-learning"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-10"
+        >
           <div className="lg:col-span-8 space-y-10">
             <section>
               <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
@@ -977,7 +1204,19 @@ export default function DashboardPage() {
                   <ArrowRight className="w-3 h-3" aria-hidden="true" />
                 </Link>
               </div>
-              {learningPlans.length === 0 ? (
+              {learningState.status === 'loading' || learningState.status === 'idle' ? (
+                <div className="py-6 space-y-3">
+                  <SkeletonRow className="h-5 w-1/3" />
+                  <SkeletonRow className="h-4 w-1/2" />
+                </div>
+              ) : learningState.status === 'error' ? (
+                <div className="py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <p className="text-sm text-ink-secondary">{learningState.error}</p>
+                  <Button size="sm" variant="secondary" onClick={() => loadLearningPlans(true)}>
+                    Retry
+                  </Button>
+                </div>
+              ) : learningPlans.length === 0 ? (
                 <p className="py-6 text-sm text-ink-muted">
                   No active learning plans yet. Create one or browse shared resources in{' '}
                   <Link to="/mentorship" className="text-accent hover:underline">
@@ -1006,7 +1245,7 @@ export default function DashboardPage() {
             </section>
 
             <section>
-              <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
+              <div className="flex flex-wrap items-baseline justify-between gap-3 pb-3 border-b border-line">
                 <h2 className="text-lg font-semibold text-ink">Contribution record</h2>
                 <span className="font-mono text-xs text-ink-muted tabular-nums">
                   {maintainerApproved} approved &middot; {autoVerified} verified &middot; {selfReportedContributions} self-reported
@@ -1039,7 +1278,8 @@ export default function DashboardPage() {
               <ul className="space-y-1.5">
                 <li><Link to="/mentorship" className="text-ink-secondary hover:text-accent">Find mentors &amp; helpers</Link></li>
                 <li><Link to="/discover?beginner=1" className="text-ink-secondary hover:text-accent">Beginner-welcome projects</Link></li>
-                <li><Link to={`/u/${data.user.username}`} className="text-ink-secondary hover:text-accent">Update your skills &amp; portfolio</Link></li>
+                <li><Link to={`/u/${data.user.username}/portfolio`} className="text-ink-secondary hover:text-accent">Showcase work in portfolio</Link></li>
+                <li><Link to={`/u/${data.user.username}`} className="text-ink-secondary hover:text-accent">Update skills &amp; profile</Link></li>
               </ul>
             </section>
           </aside>
