@@ -143,7 +143,11 @@ export default function ServicesPage() {
   // Seller dashboard
   const [sellerOrders, setSellerOrders] = useState<ServiceOrder[]>([]);
   const [myServices, setMyServices] = useState<ServiceListing[]>([]);
-  const [sellerAvailability, setSellerAvailability] = useState<'available' | 'limited' | 'paused'>('available');
+  const [sellerAvailability, setSellerAvailability] = useState<'available' | 'limited' | 'unavailable'>('available');
+  const [eligAdult, setEligAdult] = useState(false);
+  const [eligCountry, setEligCountry] = useState('');
+  const [eligTerms, setEligTerms] = useState(false);
+  const [eligSaved, setEligSaved] = useState(false);
 
   // Create listing form
   const [newTitle, setNewTitle] = useState('');
@@ -223,15 +227,32 @@ export default function ServicesPage() {
   const loadSeller = useCallback(async () => {
     if (!user) return;
     try {
-      const res = await apiRequest<{
-        services: ServiceListing[];
-        orders: ServiceOrder[];
-        sellerProfile: { availabilityStatus?: 'available' | 'limited' | 'paused' } | null;
-      }>('/api/freelance/dashboard/seller');
+      const [res, eligRes] = await Promise.all([
+        apiRequest<{
+          services: ServiceListing[];
+          orders: ServiceOrder[];
+          sellerProfile: { availabilityStatus?: 'available' | 'limited' | 'unavailable' } | null;
+        }>('/api/freelance/dashboard/seller'),
+        apiRequest<{
+          declaration: {
+            isAdult18Plus: boolean;
+            jurisdictionCountry: string;
+            acceptedMarketplaceTerms: boolean;
+          } | null;
+        }>('/api/eligibility/me').catch(() => ({ declaration: null })),
+      ]);
       setMyServices(res.services);
       setSellerOrders(res.orders);
       if (res.sellerProfile?.availabilityStatus) {
         setSellerAvailability(res.sellerProfile.availabilityStatus);
+      }
+      if (eligRes.declaration) {
+        setEligAdult(Boolean(eligRes.declaration.isAdult18Plus));
+        setEligCountry(eligRes.declaration.jurisdictionCountry ?? '');
+        setEligTerms(Boolean(eligRes.declaration.acceptedMarketplaceTerms));
+        setEligSaved(
+          Boolean(eligRes.declaration.isAdult18Plus && eligRes.declaration.acceptedMarketplaceTerms),
+        );
       }
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Could not load seller workspace right now.');
@@ -356,6 +377,29 @@ export default function ServicesPage() {
       setNotice('Provider availability updated.');
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Could not update availability.');
+    }
+  };
+
+  const handleSaveEligibility = async () => {
+    setNotice(null);
+    try {
+      const res = await apiRequest<{ check?: { eligible?: boolean; reason?: string } }>('/api/eligibility/me', {
+        method: 'PUT',
+        body: JSON.stringify({
+          isAdult18Plus: eligAdult,
+          jurisdictionCountry: eligCountry.trim(),
+          acceptedMarketplaceTerms: eligTerms,
+        }),
+      });
+      const eligible = Boolean(res.check?.eligible ?? (eligAdult && eligTerms));
+      setEligSaved(eligible);
+      setNotice(
+        eligible
+          ? 'Marketplace eligibility declaration saved.'
+          : res.check?.reason ?? 'Declaration saved (service publishing remains restricted until eligible).',
+      );
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Could not save eligibility declaration.');
     }
   };
 
@@ -790,12 +834,43 @@ export default function ServicesPage() {
 
               <aside className="lg:col-span-5 space-y-6">
                 <section className="border border-line bg-surface rounded-lg p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-ink">Provider eligibility</h2>
+                    <span className={`text-xs font-medium ${eligSaved ? 'text-ok' : 'text-ink-muted'}`}>
+                      {eligSaved ? 'Declared' : 'Required to publish'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-ink-secondary leading-relaxed">
+                    Publishing services requires declaring eligibility and accepting marketplace terms. No real-money charges occur while payments remain disabled.
+                  </p>
+                  <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
+                    <input type="checkbox" checked={eligAdult} onChange={(e) => setEligAdult(e.target.checked)} className="accent-ink" />
+                    I am 18 or older (legal majority)
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
+                    <input type="checkbox" checked={eligTerms} onChange={(e) => setEligTerms(e.target.checked)} className="accent-ink" />
+                    I accept the scoped services &amp; marketplace terms
+                  </label>
+                  <input
+                    type="text"
+                    value={eligCountry}
+                    onChange={(e) => setEligCountry(e.target.value)}
+                    placeholder="Jurisdiction country (optional)"
+                    aria-label="Jurisdiction country"
+                    className="w-full h-9 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink"
+                  />
+                  <Button size="sm" variant="secondary" onClick={handleSaveEligibility}>
+                    Save declaration
+                  </Button>
+                </section>
+
+                <section className="border border-line bg-surface rounded-lg p-5 space-y-3">
                   <h2 className="text-sm font-semibold text-ink">Provider availability</h2>
                   <div className="flex gap-2">
-                    <select aria-label="Availability status" value={sellerAvailability} onChange={(e) => setSellerAvailability(e.target.value as 'available' | 'limited' | 'paused')} className="flex-1 h-9 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink">
+                    <select aria-label="Availability status" value={sellerAvailability} onChange={(e) => setSellerAvailability(e.target.value as 'available' | 'limited' | 'unavailable')} className="flex-1 h-9 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink">
                       <option value="available">Available for inquiries</option>
                       <option value="limited">Limited capacity</option>
-                      <option value="paused">Paused</option>
+                      <option value="unavailable">Unavailable</option>
                     </select>
                     <Button size="sm" variant="secondary" onClick={handleSaveSellerAvailability}>Save</Button>
                   </div>

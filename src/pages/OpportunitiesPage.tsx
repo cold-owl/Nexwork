@@ -41,11 +41,27 @@ interface ManagedOpportunityItem extends OpportunityItem {
   applications: ApplicationItem[];
 }
 
+interface MyApplicationItem {
+  id: string;
+  opportunityId: string;
+  opportunityTitle: string;
+  roleTitle: string;
+  compensationType: CompensationType;
+  compensationSummary: string;
+  projectSlug: string | null;
+  opportunityStatus: string;
+  coverNote: string;
+  status: string;
+  reviewerFeedback: string;
+  updatedAt: string;
+}
+
 export default function OpportunitiesPage() {
   const { user } = useAuth();
-  const [tab, setTab] = useState<'board' | 'talent' | 'post' | 'manage'>('board');
+  const [tab, setTab] = useState<'board' | 'talent' | 'post' | 'applications' | 'manage'>('board');
   const [opportunities, setOpportunities] = useState<OpportunityItem[]>([]);
   const [managed, setManaged] = useState<ManagedOpportunityItem[]>([]);
+  const [myApplications, setMyApplications] = useState<MyApplicationItem[]>([]);
   const [compFilter, setCompFilter] = useState('all');
   const [talent, setTalent] = useState<TalentItem[]>([]);
   const [skillQuery, setSkillQuery] = useState('');
@@ -77,17 +93,20 @@ export default function OpportunitiesPage() {
     const res = await apiRequest<{ opportunities: OpportunityItem[] }>(`/api/opportunities?compensation=${compFilter}`).catch(() => ({ opportunities: [] }));
     setOpportunities(res.opportunities);
     if (user) {
-      const [tRes, prefRes, mineRes] = await Promise.all([
+      const [tRes, prefRes, mineRes, myAppsRes] = await Promise.all([
         apiRequest<{ developers: TalentItem[] }>(`/api/talent/discover?skill=${encodeURIComponent(skillQuery)}`).catch(() => ({ developers: [] })),
         apiRequest<{ preferences: { discoverable: boolean; desiredRoles: string[] } }>('/api/talent/preferences').catch(() => ({ preferences: { discoverable: false, desiredRoles: [] } })),
         apiRequest<{ opportunities: ManagedOpportunityItem[] }>('/api/opportunities/mine').catch(() => ({ opportunities: [] })),
+        apiRequest<{ applications: MyApplicationItem[] }>('/api/opportunities/applications/mine').catch(() => ({ applications: [] })),
       ]);
       setTalent(tRes.developers);
       setDiscoverable(prefRes.preferences.discoverable);
       setDesiredRolesRaw(prefRes.preferences.desiredRoles.join(', '));
       setManaged(mineRes.opportunities);
+      setMyApplications(myAppsRes.applications);
     } else {
       setManaged([]);
+      setMyApplications([]);
     }
   }, [compFilter, skillQuery, user]);
 
@@ -168,9 +187,23 @@ export default function OpportunitiesPage() {
       });
       setApplyTarget(null);
       setCoverNote('');
-      setNotice('Application submitted.');
+      setNotice('Application submitted. Track status in My applications.');
+      await load();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Could not submit application.');
+    }
+  };
+
+  const handleWithdraw = async (oppId: string, appId: string) => {
+    setNotice(null);
+    try {
+      await apiRequest(`/api/opportunities/${oppId}/applications/${appId}`, {
+        method: 'DELETE',
+      });
+      setNotice('Application withdrawn.');
+      await load();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Could not withdraw application.');
     }
   };
 
@@ -218,6 +251,11 @@ export default function OpportunitiesPage() {
         <button type="button" role="tab" aria-selected={tab === 'post'} onClick={() => setTab('post')} className={`pb-2.5 text-sm border-b-2 whitespace-nowrap ${tab === 'post' ? 'border-ink text-ink font-medium' : 'border-transparent text-ink-muted hover:text-ink'}`}>
           Post Opportunity
         </button>
+        {user ? (
+          <button type="button" role="tab" aria-selected={tab === 'applications'} onClick={() => setTab('applications')} className={`pb-2.5 text-sm border-b-2 whitespace-nowrap ${tab === 'applications' ? 'border-ink text-ink font-medium' : 'border-transparent text-ink-muted hover:text-ink'}`}>
+            My applications ({myApplications.length})
+          </button>
+        ) : null}
         {user ? (
           <button type="button" role="tab" aria-selected={tab === 'manage'} onClick={() => setTab('manage')} className={`pb-2.5 text-sm border-b-2 whitespace-nowrap ${tab === 'manage' ? 'border-ink text-ink font-medium' : 'border-transparent text-ink-muted hover:text-ink'}`}>
             Manage my postings ({managed.length})
@@ -339,6 +377,51 @@ export default function OpportunitiesPage() {
             <Button type="submit" size="sm" variant="primary">Publish opportunity</Button>
           </form>
         )
+      ) : null}
+
+      {tab === 'applications' && user ? (
+        <div className="space-y-4">
+          {myApplications.length === 0 ? (
+            <p className="text-sm text-ink-muted">You have not applied to any opportunities yet.</p>
+          ) : (
+            <div className="divide-y divide-line border border-line rounded-lg bg-surface">
+              {myApplications.map((app) => (
+                <article key={app.id} className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                      <h2 className="text-sm font-semibold text-ink">{app.opportunityTitle}</h2>
+                      <span aria-hidden="true" className="text-ink-muted">·</span>
+                      <span className="font-mono text-ink-muted capitalize">{app.status}</span>
+                    </div>
+                    <p className="font-mono text-xs text-ink-muted">
+                      {app.roleTitle} · {COMPENSATION_LABELS[app.compensationType]}
+                      {app.compensationSummary ? ` · ${app.compensationSummary}` : ''}
+                    </p>
+                    <p className="text-xs text-ink-secondary">{app.coverNote}</p>
+                    {app.reviewerFeedback ? (
+                      <p className="text-xs text-ink bg-canvas-subtle rounded-md px-3 py-2 mt-1.5">
+                        <span className="font-medium">Reviewer note:</span> {app.reviewerFeedback}
+                      </p>
+                    ) : null}
+                    {app.projectSlug ? (
+                      <p className="text-xs">
+                        Linked project:{' '}
+                        <Link to={`/projects/${app.projectSlug}`} className="font-mono text-accent hover:underline">
+                          {app.projectSlug}
+                        </Link>
+                      </p>
+                    ) : null}
+                  </div>
+                  {app.status === 'submitted' || app.status === 'shortlisted' ? (
+                    <Button size="sm" variant="ghost" onClick={() => handleWithdraw(app.opportunityId, app.id)}>
+                      Withdraw
+                    </Button>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
       ) : null}
 
       {tab === 'manage' && user ? (

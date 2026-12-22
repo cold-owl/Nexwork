@@ -185,7 +185,7 @@ export async function handleV3WorkerRoute(
   // Remaining additive Draftwork 3.0 routes enforce auth on private/mutating requests before reporting pending migrations
   const requiresAuthBefore501 =
     method !== 'GET' ||
-    /^\/api\/(community\/(topics\/subscriptions|bookmarks)|mentorship\/(profile|requests|plans)|talent\/|api-keys|projects\/[^/]+\/automations|admin\/|opportunities\/mine)/.test(
+    /^\/api\/(community\/(topics\/subscriptions|bookmarks)|mentorship\/(profile|requests|plans)|talent\/|api-keys|projects\/[^/]+\/automations|admin\/|opportunities\/(mine|applications\/mine))/.test(
       pathname
     );
 

@@ -927,6 +927,50 @@ export function registerV3Routes(
     res.json({ opportunities: owned });
   });
 
+  app.get('/api/opportunities/applications/mine', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const mine = applications
+      .filter((a) => a.applicantUserId === user.id)
+      .map((a) => {
+        const opp = opportunities.find((o) => o.id === a.opportunityId);
+        return {
+          ...a,
+          opportunityTitle: opp?.title ?? 'Removed opportunity',
+          roleTitle: opp?.roleTitle ?? '',
+          compensationType: opp?.compensationType ?? 'unpaid_open_source',
+          compensationSummary: opp?.compensationSummary ?? '',
+          projectSlug: opp?.projectSlug ?? null,
+          opportunityStatus: opp?.status ?? 'closed',
+        };
+      });
+    res.json({ applications: mine });
+  });
+
+  app.delete('/api/opportunities/:id/applications/:appId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const idx = applications.findIndex(
+      (a) => a.id === req.params.appId && a.opportunityId === req.params.id
+    );
+    if (idx === -1) {
+      res.status(404).json({ error: 'Application not found.' });
+      return;
+    }
+    const appRecord = applications[idx];
+    if (appRecord.applicantUserId !== user.id) {
+      res.status(403).json({ error: 'Only the applicant can withdraw their application.' });
+      return;
+    }
+    if (appRecord.status === 'accepted' || appRecord.status === 'declined') {
+      res.status(409).json({ error: `Cannot withdraw an application that has already been ${appRecord.status}.` });
+      return;
+    }
+    applications.splice(idx, 1);
+    audit(user, null, 'opportunity.application_withdrawn', 'application', appRecord.id);
+    res.json({ withdrawn: true, id: appRecord.id });
+  });
+
   app.post('/api/opportunities', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;

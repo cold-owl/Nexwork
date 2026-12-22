@@ -148,6 +148,11 @@ export default function CreditsPage() {
           <span aria-hidden="true">·</span>
           <span>Purchases reputation: No</span>
           <span aria-hidden="true">·</span>
+          <Link to="/cloud" className="text-accent hover:text-accent-hover inline-flex items-center gap-1">
+            Draftwork Cloud (control plane)
+            <ArrowRight className="w-3 h-3" aria-hidden="true" />
+          </Link>
+          <span aria-hidden="true">·</span>
           <Link to="/services" className="text-accent hover:text-accent-hover inline-flex items-center gap-1">
             Commercial services (separate)
             <ArrowRight className="w-3 h-3" aria-hidden="true" />

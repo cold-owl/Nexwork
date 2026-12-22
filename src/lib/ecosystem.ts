@@ -173,8 +173,8 @@ export const CAPABILITY_REGISTRY: readonly CapabilityModuleSpec[] = Object.freez
     availability: 'planned_infrastructure',
     isCore: false,
     defaultEnabled: false,
-    route: null,
-    availabilityNote: 'Control-plane design only. External provisioning (Coder / Guacamole / GPU providers) is not connected yet.',
+    route: '/cloud',
+    availabilityNote: 'Control-plane console, provider status, and cost guardrails are live at /cloud. External compute provisioning (Coder / Guacamole / GPU) is not connected yet.',
   },
   {
     id: 'ai_assistant',

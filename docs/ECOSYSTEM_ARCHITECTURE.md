@@ -204,21 +204,27 @@ AI must **never** silently install software, spend credits, expose private recor
 |---|---|---|
 | Core identity, auth, projects, tasks, milestones, discussions, contributions, notifications, community | **Live (local + Worker)** | Baseline D1 migrations `0001–0004` |
 | Phase 2–6 collaboration, docs, invites, task dependencies, webhooks, security alerts | **Live locally / Migration-gated** | Worker code ready; awaits staging & approval for `0005–0007` |
-| V3 mentorship, organizations, opportunities, AI abstraction, admin | **Live locally / Migration-gated** | Worker code ready; awaits approval for `0008–0010` |
-| V4 portfolios, case studies, services, orders, hiring pipeline | **Live locally / Migration-gated** | Worker returns `501 migration_pending` until `0011`; payments explicitly `unconfigured` |
+| V3 mentorship, organizations, opportunities (incl. applicant inbox & withdrawal), AI abstraction, admin | **Live locally / Migration-gated** | Worker enforces `401` before `501` (`0008–0010`); `/opportunities` now includes **My applications** inbox and withdrawal |
+| V4 portfolios, case studies, services, eligibility declaration, orders, hiring pipeline | **Live locally / Migration-gated** | `/services` now includes seller eligibility declaration UI and fixed `unavailable` availability option; Worker awaits `0011`; payments explicitly `unconfigured` |
 | V5 Draftwork Network (matching, connections, DMs, Spaces, events) | **Live locally / Migration-gated** | Worker returns `501 migration_pending` until `0012` |
-| V6 Extensions Registry & append-only Credits Ledger | **Live locally / Migration-gated** | Worker serves `/meta` & `/policy`; DB routes await `0013` |
+| V6 Extensions Registry & append-only Credits Ledger | **Real D1 SQL parity ready / Production migration pending** | `workers/src/v6.ts` executes full parameterized D1 SQL once `0013` is applied (tested via `workers/src/d1-parity.test.ts`); returns `401`/`403` then `501` on baseline `0001–0004` |
 | Achievements & meaningful progression | **Live derived evaluator** | Evaluates real API records gracefully across available modules |
-| Draftwork Gaming Hub (`/gaming`) | **Live locally / Migration-gated** | Worker serves `/meta`; DB routes await `0014` |
-| Nysor Ranked Contributor Lobby & Engineering Sync (`/gaming?tab=lobby`, `/nysor`) | **Live locally / Migration-gated** | Real repo snapshot (`cf4309cb`, issues `#22–#28`), claims, revisions, parent closure guard, SSRF-safe GitHub verifier, linked replies, audit log; Worker awaits `0015–0016` |
-| Draftwork Cloud (Linux dev containers / remote compute) | **Control-plane spec only** | External provider (Coder / Guacamole) not configured or authorized |
+| Draftwork Gaming Hub (`/gaming`) | **Real D1 SQL parity ready / Production migration pending** | `workers/src/v7Gaming.ts` executes full parameterized D1 SQL once `0014` is applied (anti-self-review, mod-only GP minting, leaderboards); returns `501` on unmigrated baseline |
+| Nysor Ranked Contributor Lobby & Engineering Sync (`/gaming?tab=lobby`, `/nysor`) | **Real D1 SQL parity ready / Production migration pending** | `workers/src/v8NysorLobby.ts` executes full parameterized D1 SQL once `0015–0016` are applied (claims, rollups, `409` closure guard, domain-scoped reviews, replies, audit trail); returns `501` on unmigrated baseline |
+| Draftwork Cloud (`/cloud` control-plane console) | **Control-plane UI live / Compute unconfigured** | Live `/api/cloud/providers` status and server-validated cost guardrails (`501 provider_unconfigured` on provision); external compute plane (Coder / Guacamole) not connected yet |
+| Ecosystem & Modularity Hub (`/ecosystem`) | **Live (local + Worker)** | Displays all 5 separated progression/credit/trust systems + commercial revenue, Experience Profiles, 7 human-only rating rubrics, `/cloud`, and Nysor engine boundary |
+| Migration rehearsal (`npm run db:rehearse`) | **Verified (in-memory SQLite)** | Rehearses full chain `0001–0016` with strict additivity checks, FK integrity check, and live `UPDATE`/`DELETE` immutability trigger probes; never touches production D1 |
 | AI Assistant | **Optional / Unconfigured** | Never mandatory; requires server-side provider secret |
-| GitHub OAuth write/webhook sync, Email (Resend), Turnstile, R2 | **Explicitly unconfigured** | Public read-only GitHub API evidence verifier works without secrets (subject to rate limits; add server `GITHUB_TOKEN` for higher quota) |
+| GitHub OAuth write/webhook sync, Email (Resend), Turnstile, R2 | **Explicitly unconfigured** | Requires external secrets (`GITHUB_CLIENT_ID`/`SECRET`, `RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, `R2_BUCKET`). Public read-only GitHub API evidence verifier works without secrets |
 | Visual browser QA | **Blocked in container** | No Chromium/Playwright binary installed locally; run real browser QA before public release |
 
-### Recommended Next Priorities
-1. **Staging D1 rehearsal (`0005–0016`):** Run additive migrations against a staging D1 database, verify Worker parity end-to-end, and only then approve production rollout.
-2. **Real browser QA pass:** Verify responsive layouts (mobile/tablet/desktop) and light/dark themes across `/gaming`, `/nysor`, `/extensions`, `/credits`, `/achievements`, and `/dashboard`.
-3. **Server-side `GITHUB_TOKEN` + scheduled sync (optional):** Configure read-only GitHub token to raise public API rate limit for evidence verification and periodically refresh `cold-owl/project-nysor` open issues (`#22–#28`).
-4. **In-repo Nysor C++ PRs:** Open actual PRs directly inside `cold-owl/project-nysor` for `include/nysor/runtime.hpp` (canonical cycle-path extraction, empty-IR guard before `values.back()`, configurable `tf::Executor` thread count) and `include/nysor/conversion.hpp` (lossy-cast warnings).
-5. **External payment & compute decisions (deferred):** Keep marketplace payouts and Draftwork Cloud compute disabled until legal eligibility, provider selection, and budget guardrails are formally approved.
+### Scope Boundary Note
+- **Draftwork development** owns the ecosystem, collaboration tools, contributor lobby, marketplace discovery, credits ledger, and Cloud control plane inside `cold-owl/Nexwork`.
+- **Nysor engine development** remains completely separate inside `cold-owl/project-nysor` (never modified by Draftwork work; integrated strictly via optional adapters and read-only public GitHub snapshots).
+
+### Recommended Next Priorities (Exact Remaining Blockers)
+1. **Remote staging D1 rollout & approval (`0005–0016`):** Rehearsal script (`npm run db:rehearse`) and real-SQLite Worker parity tests pass locally; apply additive migrations to a remote Cloudflare staging D1 database and approve production rollout separately.
+2. **Real browser QA pass:** Run responsive light/dark QA across `/cloud`, `/services`, `/opportunities`, `/gaming`, `/nysor`, `/extensions`, `/credits`, `/achievements`, and `/ecosystem` (blocked in this container because no Chromium binary is installed).
+3. **External secrets & integrations:** Configure `GITHUB_CLIENT_ID`/`SECRET`, optional read-only `GITHUB_TOKEN`, `RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, `R2_BUCKET`, and optional AI provider secrets via `wrangler secret put` when approved.
+4. **In-repo Nysor C++ PRs (separate repository owner):** Handled independently inside `cold-owl/project-nysor`.
+5. **External payment & compute approvals (deferred):** Keep marketplace payouts and Draftwork Cloud compute provisioning disabled until legal eligibility, provider selection, and budget guardrails are formally approved.

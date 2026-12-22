@@ -44,6 +44,7 @@ const STATIC_COMMANDS: PaletteItem[] = [
   { id: 'cmd-create', label: 'Start a Project', subtitle: 'Launch a new idea or link an existing repository', path: '/projects/create', group: 'Actions', capabilityId: 'projects' },
   { id: 'cmd-extensions', label: 'Extensions & Creator Tools', subtitle: 'Browse declarative templates, widgets, themes, and Nysor packs', path: '/extensions', group: 'Ecosystem', capabilityId: 'extensions' },
   { id: 'cmd-credits', label: 'Credits Ledger', subtitle: 'Append-only contribution credits, claims, and integrity checks', path: '/credits', group: 'Ecosystem', capabilityId: 'credits' },
+  { id: 'cmd-cloud', label: 'Draftwork Cloud', subtitle: 'Linux-first dev container & remote desktop control plane with cost guardrails', path: '/cloud', group: 'Ecosystem', capabilityId: 'cloud' },
   { id: 'cmd-gaming', label: 'Draftwork Gaming Hub', subtitle: 'Missions, quests, team challenges, seasonal events, and contextual leaderboards', path: '/gaming', group: 'Ecosystem' },
   { id: 'cmd-nysor-lobby', label: 'Nysor Ranked Contributor Lobby', subtitle: 'Progress Recruit to Steward, specialize, decompose quests, and join rank rooms', path: '/nysor', group: 'Ecosystem' },
   { id: 'cmd-gaming-nysor', label: 'Nysor Contribution Missions', subtitle: 'Independent challenges for cold-owl/project-nysor graphs, Dissolvers, and docs', path: '/gaming?track=nysor', group: 'Ecosystem' },

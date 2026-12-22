@@ -236,6 +236,37 @@ test('End-to-end Journeys A–F and security regressions', async () => {
     assert.equal(applyRes.status, 201);
     const appId = (applyRes.data.application as { id: string }).id;
 
+    // Developer views application in applicant inbox before review
+    const devAppsRes = await req(baseUrl, '/api/opportunities/applications/mine', { token: developer.token });
+    assert.equal(devAppsRes.status, 200);
+    assert.equal((devAppsRes.data.applications as Array<{ id: string }>).length, 1);
+    assert.equal((devAppsRes.data.applications as Array<{ id: string }>)[0].id, appId);
+
+    // Non-applicant cannot withdraw developer's application
+    assert.equal(
+      (await req(baseUrl, `/api/opportunities/${oppId}/applications/${appId}`, {
+        method: 'DELETE',
+        token: mentor.token,
+      })).status,
+      403
+    );
+
+    // Second applicant applies and cleanly withdraws
+    const tempApplyRes = await req(baseUrl, `/api/opportunities/${oppId}/apply`, {
+      method: 'POST',
+      token: mentor.token,
+      body: { coverNote: 'Applying briefly before testing clean withdrawal.' },
+    });
+    assert.equal(tempApplyRes.status, 201);
+    const tempAppId = (tempApplyRes.data.application as { id: string }).id;
+    assert.equal(
+      (await req(baseUrl, `/api/opportunities/${oppId}/applications/${tempAppId}`, {
+        method: 'DELETE',
+        token: mentor.token,
+      })).status,
+      200
+    );
+
     // Founder reviews via /mine & accepts -> dev joins project safely as contributor
     const mineRes = await req(baseUrl, '/api/opportunities/mine', { token: founder.token });
     assert.equal(mineRes.status, 200);
@@ -249,6 +280,15 @@ test('End-to-end Journeys A–F and security regressions', async () => {
     assert.equal(reviewRes.status, 200);
     assert.equal(reviewRes.data.joinedProjectSlug, project.slug);
     assert.equal(store.getUserRoleInProject(project.id, developer.user.id), 'contributor');
+
+    // Accepted application cannot be withdrawn
+    assert.equal(
+      (await req(baseUrl, `/api/opportunities/${oppId}/applications/${appId}`, {
+        method: 'DELETE',
+        token: developer.token,
+      })).status,
+      409
+    );
 
     // Developer notification recorded
     const devNotifs = store.listNotifications(developer.user.id);

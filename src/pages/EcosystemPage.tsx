@@ -528,29 +528,51 @@ export default function EcosystemPage() {
             </ol>
           </div>
 
-          {/* Dual economy */}
+          {/* Five separated systems + Commercial revenue */}
           <div className="lg:col-span-5">
-            <h3 className="text-sm font-semibold text-ink">Credits, money &amp; reputation</h3>
+            <h3 className="text-sm font-semibold text-ink">Separated progression, credits &amp; trust</h3>
             <p className="mt-1 text-xs text-ink-secondary">
-              Three distinct concepts that are never collapsed into a single score or wallet.
+              Five distinct concepts — plus commercial revenue — never collapsed into one wallet or score.
             </p>
             <dl className="mt-4 divide-y divide-line border-t border-b border-line text-sm">
-              <div className="py-3.5">
-                <dt className="font-medium text-ink">Draftwork Credits (planned)</dt>
-                <dd className="mt-1 text-xs leading-relaxed text-ink-secondary">
-                  Non-cash internal contribution units for accessing tools or future metered compute. Direct cash equivalent: {creditsCashEquivalent ? 'Yes' : 'No'}.
+              <div className="py-3">
+                <dt className="font-medium text-ink">
+                  <Link to="/gaming" className="hover:text-accent">Gaming Points (GP)</Link>
+                </dt>
+                <dd className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
+                  Earned from verified missions, quests, and community challenges inside Draftwork Gaming. Separate from credits and reputation.
                 </dd>
               </div>
-              <div className="py-3.5">
-                <dt className="font-medium text-ink">Commercial revenue &amp; payouts</dt>
-                <dd className="mt-1 text-xs leading-relaxed text-ink-secondary">
-                  Scoped freelance orders run separately from credits. Real payment processing and seller payouts remain unconfigured until explicitly connected.
+              <div className="py-3">
+                <dt className="font-medium text-ink">
+                  <Link to="/nysor" className="hover:text-accent">Nysor Progression (NP)</Link>
+                </dt>
+                <dd className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
+                  Tracks contributor rank (Recruit → Steward) across 6 Nysor specializations. Maintainer authority stays separate from earned NP.
                 </dd>
               </div>
-              <div className="py-3.5">
-                <dt className="font-medium text-ink">Reputation &amp; achievements</dt>
-                <dd className="mt-1 text-xs leading-relaxed text-ink-secondary">
-                  Earned strictly from reviewed contributions, maintenance, and real collaboration. Purchasable with credits or money: {reputationPurchasable ? 'Yes' : 'No'}.
+              <div className="py-3">
+                <dt className="font-medium text-ink">
+                  <Link to="/credits" className="hover:text-accent">Draftwork Credits (DWC)</Link>
+                </dt>
+                <dd className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
+                  Append-only internal units for accessing tools or future metered compute. Direct cash equivalent: {creditsCashEquivalent ? 'Yes' : 'No'}.
+                </dd>
+              </div>
+              <div className="py-3">
+                <dt className="font-medium text-ink">
+                  <Link to="/achievements" className="hover:text-accent">Reputation, achievements &amp; skill evidence</Link>
+                </dt>
+                <dd className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
+                  Earned strictly from reviewed contributions, maintenance, and shipped work. Purchasable with credits or money: {reputationPurchasable ? 'Yes' : 'No'}.
+                </dd>
+              </div>
+              <div className="py-3">
+                <dt className="font-medium text-ink">
+                  <Link to="/services" className="hover:text-accent">Commercial revenue &amp; payouts</Link>
+                </dt>
+                <dd className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
+                  Scoped freelance orders run separately from credits. Payment processing and seller payouts remain unconfigured until explicitly approved.
                 </dd>
               </div>
             </dl>
@@ -610,6 +632,15 @@ export default function EcosystemPage() {
               </div>
             ))}
           </div>
+          <div className="mt-4">
+            <Link
+              to="/cloud"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:text-accent-hover transition-colors"
+            >
+              Open Draftwork Cloud control plane
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Link>
+          </div>
         </div>
 
         <div className="lg:col-span-5">
@@ -617,7 +648,7 @@ export default function EcosystemPage() {
             05. Nysor engine boundary
           </h2>
           <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
-            Nysor (<span className="font-mono text-xs text-ink">cold-owl/project-nysor</span>) is an independent modular computational and engineering graph engine — not an AI chatbot and not a required dependency of Draftwork.
+            Nysor (<span className="font-mono text-xs text-ink">cold-owl/project-nysor</span>) is an independent modular computational and engineering graph engine — owned and developed separately from Draftwork.
           </p>
           <div className="mt-5 rounded-lg border border-line bg-surface p-5 space-y-3">
             <div className="flex items-center justify-between gap-3 text-xs">
@@ -633,7 +664,16 @@ export default function EcosystemPage() {
             <div className="pt-3 border-t border-line text-xs leading-relaxed text-ink-muted space-y-1.5">
               <p>Draftwork operates fully without Nysor.</p>
               <p>Nysor operates independently without Draftwork.</p>
-              <p>Future integration uses an explicit, versioned adapter boundary rather than shared database tables.</p>
+              <p>Draftwork coordinates community, marketplace discovery, and contributor quests via optional adapters — without modifying Nysor&apos;s engine.</p>
+            </div>
+            <div className="pt-2">
+              <Link
+                to="/nysor"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:text-accent-hover transition-colors"
+              >
+                Open Nysor contributor lobby
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
             </div>
           </div>
         </div>

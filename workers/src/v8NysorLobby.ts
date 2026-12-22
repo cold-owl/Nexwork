@@ -5,12 +5,88 @@ import {
   NYSOR_RANK_TIERS,
   NYSOR_REVIEW_TIER_META,
   NYSOR_SPECIALIZATIONS,
+  canCreateQuestForDifficulty,
+  canDecomposeObjective,
+  canPostInRoom,
+  canReadRoom,
+  canReviewNysorSubmission,
+  computeContributorRank,
+  type NysorProgressionEntry,
+  type NysorQuestDifficulty,
+  type NysorRankId,
+  type NysorReviewTier,
+  type NysorRoomId,
+  type NysorSpecializationId,
+  type NysorSubmissionStatus,
 } from '../../src/lib/nysorLobby.ts';
-import { jsonResponse } from './http.ts';
+import { isSafeHttpUrl } from '../../src/lib/validation.ts';
+import { isMissingSchemaError, isUniqueConstraintError, normalizeSlug, safeJsonParse } from './d1Compat.ts';
+import { jsonResponse, readJsonBody } from './http.ts';
 import type { UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
 
 type RequireAuthFn = () => Promise<{ user: UserRow; response: null } | { user: null; response: Response }>;
+
+const NYSOR_REPO_SNAPSHOT = Object.freeze({
+  repo: 'cold-owl/project-nysor',
+  url: 'https://github.com/cold-owl/project-nysor',
+  inspectedCommitSha: 'cf4309cbad54643a82b3778f2438e6b2dcc62c31',
+  lastPushedAt: '2026-08-28T16:36:42Z',
+  inspectedOn: '2026-12-22',
+  isLiveSync: false,
+  note: 'Quest file paths, CMake test targets, and open issue numbers (#22–#28) reflect a read-only public GitHub API inspection of HEAD cf4309cb. No webhook or write access to project-nysor is configured.',
+  openIssues: [
+    { number: 22, title: 'Define and implement initial Block representation', url: 'https://github.com/cold-owl/project-nysor/issues/22' },
+    { number: 23, title: 'Implement a minimal Block Graph prototype', url: 'https://github.com/cold-owl/project-nysor/issues/23' },
+    { number: 24, title: 'Implement graph validation', url: 'https://github.com/cold-owl/project-nysor/issues/24' },
+    { number: 25, title: 'Prototype Graph → IR conversion', url: 'https://github.com/cold-owl/project-nysor/issues/25' },
+    { number: 26, title: 'Prototype dependency-based scheduling', url: 'https://github.com/cold-owl/project-nysor/issues/26' },
+    { number: 27, title: 'Investigate graph optimization opportunities', url: 'https://github.com/cold-owl/project-nysor/issues/27' },
+    { number: 28, title: 'Build a tiny 2D proof of concept', url: 'https://github.com/cold-owl/project-nysor/issues/28' },
+  ],
+});
+
+interface QuestRow {
+  id: string;
+  slug: string;
+  parent_quest_id: string | null;
+  title: string;
+  specialization: NysorSpecializationId;
+  difficulty: NysorQuestDifficulty;
+  target_min_rank: NysorRankId;
+  target_max_rank: NysorRankId;
+  review_tier: NysorReviewTier;
+  objective: string;
+  context: string;
+  expected_outcome: string;
+  acceptance_criteria_json: string;
+  dependencies_json: string;
+  subtasks_json: string;
+  verification_requirements: string;
+  doc_url: string | null;
+  reward_points: number;
+  status: 'open' | 'closed';
+  is_sample: number;
+  created_by_user_id: string;
+  created_at: string;
+  github_issue_number?: number | null;
+  repo_paths_json?: string | null;
+  cmake_test_target?: string | null;
+  closed_at?: string | null;
+}
+
+interface ProgRow {
+  id: string;
+  user_id: string;
+  delta: number;
+  specialization: NysorSpecializationId;
+  difficulty: NysorQuestDifficulty;
+  quest_id: string;
+  submission_id: string;
+  reason: string;
+  idempotency_key: string;
+  created_at: string;
+}
 
 function migrationPendingResponse(request: Request, env: Env, feature: string, migration = '0015_v8_nysor_lobby.sql'): Response {
   return jsonResponse(
@@ -26,10 +102,112 @@ function migrationPendingResponse(request: Request, env: Env, feature: string, m
   );
 }
 
+function toRole(user: UserRow): 'user' | 'moderator' | 'admin' {
+  if (user.platform_role === 'admin') return 'admin';
+  if (user.platform_role === 'moderator') return 'moderator';
+  return 'user';
+}
+
+function mapProgRow(r: ProgRow): NysorProgressionEntry {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    delta: Number(r.delta),
+    specialization: r.specialization,
+    difficulty: r.difficulty,
+    questId: r.quest_id,
+    submissionId: r.submission_id,
+    reason: r.reason,
+    idempotencyKey: r.idempotency_key,
+    createdAt: r.created_at,
+  };
+}
+
+async function computeUserRankFromDb(env: Env, userId: string) {
+  const [progRes, revCountRow, rankRow] = await Promise.all([
+    env.DB.prepare('SELECT * FROM nysor_progression_ledger WHERE user_id = ?').bind(userId).all<ProgRow>(),
+    env.DB.prepare('SELECT COUNT(*) AS cnt FROM nysor_quest_submissions WHERE reviewer_user_id = ? AND status = ?')
+      .bind(userId, 'accepted')
+      .first<{ cnt: number }>(),
+    env.DB.prepare('SELECT appointed_rank FROM nysor_contributor_ranks WHERE user_id = ?')
+      .bind(userId)
+      .first<{ appointed_rank: NysorRankId | null }>(),
+  ]);
+  const entries = (progRes.results ?? []).map(mapProgRow);
+  return {
+    entries,
+    computed: computeContributorRank({
+      entries,
+      verifiedReviewsCount: Number(revCountRow?.cnt ?? 0),
+      appointedRank: rankRow?.appointed_rank ?? null,
+    }),
+  };
+}
+
+async function appendAuditEvent(
+  env: Env,
+  actor: { id: string | null; label: string },
+  action: string,
+  targetType: string,
+  targetId: string,
+  detail = '',
+): Promise<void> {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO nysor_lobby_audit_events (id, actor_user_id, actor_label, action, target_type, target_id, detail, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(`nla-${crypto.randomUUID()}`, actor.id, actor.label, action, targetType, targetId, detail.slice(0, 400), new Date().toISOString())
+      .run();
+  } catch {
+    // Non-fatal if migration 0016 audit table is not yet applied on a 0015-only staging DB
+  }
+}
+
+function mapQuestRow(row: QuestRow, extras?: { claimsCount?: number; childrenTotal?: number; childrenCompleted?: number }) {
+  const total = extras?.childrenTotal ?? 0;
+  const done = extras?.childrenCompleted ?? 0;
+  return {
+    id: row.id,
+    slug: row.slug,
+    parentQuestId: row.parent_quest_id,
+    title: row.title,
+    specialization: row.specialization,
+    difficulty: row.difficulty,
+    targetMinRank: row.target_min_rank,
+    targetMaxRank: row.target_max_rank,
+    reviewTier: row.review_tier,
+    objective: row.objective,
+    context: row.context,
+    expectedOutcome: row.expected_outcome,
+    acceptanceCriteria: safeJsonParse<string[]>(row.acceptance_criteria_json, []),
+    dependencies: safeJsonParse<string[]>(row.dependencies_json, []),
+    subtasks: safeJsonParse<string[]>(row.subtasks_json, []),
+    verificationRequirements: row.verification_requirements,
+    docUrl: row.doc_url,
+    rewardPoints: Number(row.reward_points),
+    status: row.status,
+    isSample: Boolean(row.is_sample),
+    createdByUserId: row.created_by_user_id,
+    createdAt: row.created_at,
+    githubIssueNumber: row.github_issue_number ?? null,
+    repoPaths: safeJsonParse<string[]>(row.repo_paths_json, []),
+    cmakeTestTarget: row.cmake_test_target ?? null,
+    closedAt: row.closed_at ?? null,
+    claimsCount: extras?.claimsCount ?? 0,
+    childrenTotalCount: total,
+    childrenCompletedCount: done,
+    childrenProgressPercent: total === 0 ? 100 : Math.round((done / total) * 100),
+    objectiveReadyForClosure: total > 0 && done === total,
+  };
+}
+
 /**
- * Cloudflare Worker parity handler for Nysor Ranked Contributor Lobby (/api/nysor/lobby/*).
- * Serves pure metadata directly; enforces 401/403 authentication and access checks
- * BEFORE returning honest 501 migration_pending until 0015/0016 are approved and applied.
+ * Cloudflare Worker handler for Nysor Ranked Contributor Lobby (/api/nysor/lobby/*).
+ * - Serves pure metadata directly.
+ * - Enforces 401/403 authentication and access checks FIRST.
+ * - Executes real parameterized D1 SQL when migrations 0015–0016 are applied.
+ * - Gracefully returns honest 501 migration_pending on unmigrated production D1 baselines.
  */
 export async function handleV8NysorLobbyWorkerRoute(
   request: Request,
@@ -40,6 +218,11 @@ export async function handleV8NysorLobbyWorkerRoute(
 ): Promise<Response | null> {
   if (!pathname.startsWith('/api/nysor/lobby')) return null;
 
+  const isV9Route =
+    /\/(claim|close|verify-github|replies)$/.test(pathname) ||
+    pathname === '/api/nysor/lobby/audit' ||
+    pathname === '/api/nysor/lobby/repo-snapshot';
+
   if (pathname === '/api/nysor/lobby/meta' && method === 'GET') {
     return jsonResponse(
       {
@@ -49,6 +232,7 @@ export async function handleV8NysorLobbyWorkerRoute(
         reviewTiers: NYSOR_REVIEW_TIER_META,
         rooms: NYSOR_DISCUSSION_ROOMS,
         invariants: NYSOR_LOBBY_INVARIANTS,
+        repoSnapshot: NYSOR_REPO_SNAPSHOT,
         note:
           'Nysor remains an independent engineering project. Progression ranks organize mentorship and quest responsibility — they never purchase authority, guarantee an opinion is correct, or convert into Credits or automatic Professional Reputation.',
       },
@@ -58,32 +242,431 @@ export async function handleV8NysorLobbyWorkerRoute(
     );
   }
 
-  // Restricted Steward coordination room requires auth and role before 501
+  if (pathname === '/api/nysor/lobby/repo-snapshot' && method === 'GET') {
+    return jsonResponse(NYSOR_REPO_SNAPSHOT, 200, request, env);
+  }
+
+  // Restricted Steward coordination room requires auth and rank/role before DB
   if (pathname === '/api/nysor/lobby/rooms/steward-notes/posts') {
     const { user, response } = await requireAuth();
     if (response || !user) return response!;
-    if (user.platform_role !== 'admin' && user.platform_role !== 'moderator') {
-      return jsonResponse(
-        { error: 'Steward Coordination requires Principal, Steward, or platform moderator/admin authority.' },
-        403,
-        request,
-        env,
-        { noStore: true },
-      );
+    const role = toRole(user);
+    if (role !== 'admin' && role !== 'moderator') {
+      if (!env.DB) {
+        return jsonResponse(
+          { error: 'Steward Coordination requires Principal, Steward, or platform moderator/admin authority.' },
+          403,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
+      try {
+        const { computed } = await computeUserRankFromDb(env, user.id);
+        const roomMeta = NYSOR_DISCUSSION_ROOMS.find((r) => r.id === 'steward-notes')!;
+        if (!canReadRoom(roomMeta, computed.rank.id, role)) {
+          return jsonResponse(
+            { error: 'Steward Coordination requires Principal, Steward, or platform moderator/admin authority.' },
+            403,
+            request,
+            env,
+            { noStore: true },
+          );
+        }
+      } catch (err) {
+        if (isMissingSchemaError(err)) {
+          return jsonResponse(
+            { error: 'Steward Coordination requires Principal, Steward, or platform moderator/admin authority.' },
+            403,
+            request,
+            env,
+            { noStore: true },
+          );
+        }
+        throw err;
+      }
     }
-    return migrationPendingResponse(request, env, 'Steward Coordination room');
+    if (!env.DB) return migrationPendingResponse(request, env, 'Steward Coordination room');
   }
 
-  // v9 engineering-sync routes (claims, GitHub re-verify, replies, audit, close)
-  const isV9Route =
-    /\/(claim|close|verify-github|replies)$/.test(pathname) ||
-    pathname === '/api/nysor/lobby/audit' ||
-    pathname === '/api/nysor/lobby/repo-snapshot';
-
-  // Protected reads & all mutations enforce 401 before 501
+  // Protected reads & mutations: 401 before DB
   if (pathname === '/api/nysor/lobby/me' || method !== 'GET') {
     const { user, response } = await requireAuth();
     if (response || !user) return response!;
+    if (!env.DB) {
+      return migrationPendingResponse(
+        request,
+        env,
+        'Nysor Ranked Contributor Lobby',
+        isV9Route ? '0016_v9_nysor_engineering_sync.sql' : '0015_v8_nysor_lobby.sql',
+      );
+    }
+    const role = toRole(user);
+    const actorLabel = user.display_name || user.username;
+    try {
+      if (pathname === '/api/nysor/lobby/me' && method === 'GET') {
+        const [{ entries, computed }, subsRes, claimsRes] = await Promise.all([
+          computeUserRankFromDb(env, user.id),
+          env.DB.prepare(
+            `SELECT s.*, q.slug AS quest_slug, q.title AS quest_title
+             FROM nysor_quest_submissions s JOIN nysor_quests q ON q.id = s.quest_id
+             WHERE s.user_id = ? ORDER BY s.created_at DESC`,
+          ).bind(user.id).all<{
+            id: string;
+            quest_id: string;
+            quest_slug: string;
+            quest_title: string;
+            summary: string;
+            evidence_url: string;
+            status: NysorSubmissionStatus;
+            review_note: string;
+            created_at: string;
+          }>(),
+          env.DB.prepare(
+            `SELECT q.slug, q.title, c.note, c.claimed_at
+             FROM nysor_quest_claims c JOIN nysor_quests q ON q.id = c.quest_id
+             WHERE c.user_id = ? ORDER BY c.claimed_at DESC`,
+          ).bind(user.id).all<{ slug: string; title: string; note: string; claimed_at: string }>(),
+        ]);
+        return jsonResponse(
+          {
+            rank: computed,
+            ledger: entries,
+            claims: (claimsRes.results ?? []).map((c) => ({ slug: c.slug, title: c.title, note: c.note, claimedAt: c.claimed_at })),
+            submissions: (subsRes.results ?? []).map((s) => ({
+              id: s.id,
+              questId: s.quest_id,
+              questSlug: s.quest_slug,
+              questTitle: s.quest_title,
+              summary: s.summary,
+              evidenceUrl: s.evidence_url,
+              status: s.status,
+              reviewNote: s.review_note,
+              createdAt: s.created_at,
+            })),
+          },
+          200,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
+
+      // Create quest (rank-gated)
+      if (pathname === '/api/nysor/lobby/quests' && method === 'POST') {
+        const { computed } = await computeUserRankFromDb(env, user.id);
+        const body = await readJsonBody<{
+          title?: string;
+          slug?: string;
+          parentQuestId?: string | null;
+          specialization?: NysorSpecializationId;
+          difficulty?: NysorQuestDifficulty;
+          targetMinRank?: NysorRankId;
+          targetMaxRank?: NysorRankId;
+          reviewTier?: NysorReviewTier;
+          objective?: string;
+          context?: string;
+          expectedOutcome?: string;
+          verificationRequirements?: string;
+          rewardPoints?: number;
+          docUrl?: string | null;
+          githubIssueNumber?: number | null;
+          repoPaths?: string[];
+          cmakeTestTarget?: string | null;
+        }>(request);
+        if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+        const diff = body.data.difficulty ?? 'beginner';
+        const perm = canCreateQuestForDifficulty(computed.rank.id, diff, role);
+        if (!perm.ok) return jsonResponse({ error: perm.reason }, 403, request, env);
+        if (body.data.parentQuestId && !canDecomposeObjective(computed.rank.id, role)) {
+          return jsonResponse({ error: 'Reach Specialist rank to decompose objectives into child quests.' }, 403, request, env);
+        }
+        const title = String(body.data.title ?? '').trim();
+        const slug = normalizeSlug(body.data.slug || title);
+        const reward = Math.max(20, Math.min(320, Math.trunc(Number(body.data.rewardPoints ?? 40))));
+        if (title.length < 5 || !slug) return jsonResponse({ error: 'Provide a descriptive quest title (min 5 chars).' }, 400, request, env);
+        const id = `nq-${crypto.randomUUID()}`;
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO nysor_quests (id, slug, parent_quest_id, title, specialization, difficulty, target_min_rank, target_max_rank, review_tier, objective, context, expected_outcome, verification_requirements, doc_url, reward_points, status, is_sample, created_by_user_id, created_at, github_issue_number, repo_paths_json, cmake_test_target)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0, ?, ?, ?, ?, ?)`,
+        )
+          .bind(
+            id,
+            slug,
+            body.data.parentQuestId ?? null,
+            title.slice(0, 140),
+            body.data.specialization ?? 'graphs',
+            diff,
+            body.data.targetMinRank ?? 'recruit',
+            body.data.targetMaxRank ?? 'initiate',
+            body.data.reviewTier ?? 'domain_specialist',
+            String(body.data.objective ?? '').trim().slice(0, 600),
+            String(body.data.context ?? '').trim().slice(0, 1000),
+            String(body.data.expectedOutcome ?? '').trim().slice(0, 600),
+            String(body.data.verificationRequirements ?? 'Independent review').trim().slice(0, 400),
+            body.data.docUrl && isSafeHttpUrl(body.data.docUrl) ? body.data.docUrl : null,
+            reward,
+            user.id,
+            now,
+            body.data.githubIssueNumber ? Math.trunc(Number(body.data.githubIssueNumber)) : null,
+            JSON.stringify(Array.isArray(body.data.repoPaths) ? body.data.repoPaths.slice(0, 8) : []),
+            body.data.cmakeTestTarget ? String(body.data.cmakeTestTarget).trim().slice(0, 80) : null,
+          )
+          .run();
+        await appendAuditEvent(env, { id: user.id, label: actorLabel }, 'nysor.quest.created', 'nysor_quest', id, `${diff} · ${title}`);
+        return jsonResponse({ id, slug, status: 'open' }, 201, request, env, { noStore: true });
+      }
+
+      // Claim / Leave quest
+      const claimMatch = pathname.match(/^\/api\/nysor\/lobby\/quests\/([^/]+)\/claim$/);
+      if (claimMatch && (method === 'POST' || method === 'DELETE')) {
+        const slug = decodeURIComponent(claimMatch[1]).toLowerCase();
+        const quest = await env.DB.prepare('SELECT id, title, status FROM nysor_quests WHERE slug = ?').bind(slug).first<{ id: string; title: string; status: string }>();
+        if (!quest) return jsonResponse({ error: 'Quest not found.' }, 404, request, env);
+        if (method === 'DELETE') {
+          await env.DB.prepare('DELETE FROM nysor_quest_claims WHERE quest_id = ? AND user_id = ?').bind(quest.id, user.id).run();
+          await appendAuditEvent(env, { id: user.id, label: actorLabel }, 'nysor.quest.left', 'nysor_quest', quest.id, quest.title);
+          return jsonResponse({ claimed: false }, 200, request, env, { noStore: true });
+        }
+        if (quest.status !== 'open') return jsonResponse({ error: 'Cannot claim a closed quest.' }, 409, request, env);
+        const body = await readJsonBody<{ note?: string }>(request);
+        const note = body.ok ? String(body.data?.note ?? '').trim().slice(0, 240) : '';
+        await env.DB.prepare('INSERT INTO nysor_quest_claims (quest_id, user_id, note, claimed_at) VALUES (?, ?, ?, ?)')
+          .bind(quest.id, user.id, note, new Date().toISOString())
+          .run();
+        await appendAuditEvent(env, { id: user.id, label: actorLabel }, 'nysor.quest.claimed', 'nysor_quest', quest.id, note || quest.title);
+        return jsonResponse({ claimed: true }, 201, request, env, { noStore: true });
+      }
+
+      // Close quest / parent objective guard (409 while child quests remain unaccepted)
+      const closeMatch = pathname.match(/^\/api\/nysor\/lobby\/quests\/([^/]+)\/close$/);
+      if (closeMatch && method === 'POST') {
+        const slug = decodeURIComponent(closeMatch[1]).toLowerCase();
+        const quest = await env.DB.prepare('SELECT id, title, created_by_user_id, status FROM nysor_quests WHERE slug = ?')
+          .bind(slug)
+          .first<{ id: string; title: string; created_by_user_id: string; status: string }>();
+        if (!quest) return jsonResponse({ error: 'Quest not found.' }, 404, request, env);
+        const { computed } = await computeUserRankFromDb(env, user.id);
+        const canClose =
+          role === 'admin' ||
+          role === 'moderator' ||
+          computed.rank.id === 'steward' ||
+          quest.created_by_user_id === user.id;
+        if (!canClose) return jsonResponse({ error: 'Only the quest creator, a Steward, or a moderator can close this quest.' }, 403, request, env);
+        const children = await env.DB.prepare('SELECT id, status FROM nysor_quests WHERE parent_quest_id = ?').bind(quest.id).all<{ id: string; status: string }>();
+        const childList = children.results ?? [];
+        if (childList.length > 0) {
+          const acceptedRow = await env.DB.prepare(
+            `SELECT COUNT(DISTINCT q.id) AS cnt
+             FROM nysor_quests q
+             JOIN nysor_quest_submissions s ON s.quest_id = q.id AND s.status = 'accepted'
+             WHERE q.parent_quest_id = ?`,
+          ).bind(quest.id).first<{ cnt: number }>();
+          const completed = Number(acceptedRow?.cnt ?? 0);
+          if (completed < childList.length) {
+            return jsonResponse(
+              {
+                error: `Cannot close parent objective: ${childList.length - completed} of ${childList.length} child quests still lack an accepted submission.`,
+              },
+              409,
+              request,
+              env,
+            );
+          }
+        }
+        const now = new Date().toISOString();
+        await env.DB.prepare("UPDATE nysor_quests SET status = 'closed', closed_at = ? WHERE id = ?").bind(now, quest.id).run();
+        await appendAuditEvent(env, { id: user.id, label: actorLabel }, 'nysor.quest.closed', 'nysor_quest', quest.id, quest.title);
+        return jsonResponse({ status: 'closed', closedAt: now }, 200, request, env, { noStore: true });
+      }
+
+      // Submit or revise quest evidence
+      const submitMatch = pathname.match(/^\/api\/nysor\/lobby\/quests\/([^/]+)\/submit$/);
+      if (submitMatch && method === 'POST') {
+        const slug = decodeURIComponent(submitMatch[1]).toLowerCase();
+        const quest = await env.DB.prepare('SELECT id, title, status FROM nysor_quests WHERE slug = ?').bind(slug).first<{ id: string; title: string; status: string }>();
+        if (!quest) return jsonResponse({ error: 'Quest not found.' }, 404, request, env);
+        if (quest.status !== 'open') return jsonResponse({ error: 'Cannot submit to a closed quest.' }, 409, request, env);
+        const body = await readJsonBody<{ summary?: string; evidenceUrl?: string; revisionOfSubmissionId?: string | null }>(request);
+        if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+        const summary = String(body.data.summary ?? '').trim();
+        const evidenceUrl = String(body.data.evidenceUrl ?? '').trim();
+        if (summary.length < 15) return jsonResponse({ error: 'Provide a factual summary of at least 15 characters.' }, 400, request, env);
+        if (!isSafeHttpUrl(evidenceUrl)) return jsonResponse({ error: 'Provide a valid http(s) evidence URL.' }, 400, request, env);
+        const id = `nqs-${crypto.randomUUID()}`;
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO nysor_quest_submissions (id, quest_id, user_id, summary, evidence_url, status, review_note, revision_of_submission_id, created_at)
+           VALUES (?, ?, ?, ?, ?, 'submitted', '', ?, ?)`,
+        )
+          .bind(id, quest.id, user.id, summary.slice(0, 1500), evidenceUrl, body.data.revisionOfSubmissionId ?? null, now)
+          .run();
+        await appendAuditEvent(
+          env,
+          { id: user.id, label: actorLabel },
+          body.data.revisionOfSubmissionId ? 'nysor.submission.revised' : 'nysor.submission.created',
+          'nysor_quest',
+          quest.id,
+          id,
+        );
+        return jsonResponse({ submission: { id, status: 'submitted', createdAt: now } }, 201, request, env, { noStore: true });
+      }
+
+      // Domain-scoped independent review
+      const reviewMatch = pathname.match(/^\/api\/nysor\/lobby\/submissions\/([^/]+)\/review$/);
+      if (reviewMatch && method === 'POST') {
+        const subId = decodeURIComponent(reviewMatch[1]);
+        const sub = await env.DB.prepare(
+          `SELECT s.id, s.quest_id, s.user_id, s.status, q.created_by_user_id, q.specialization, q.difficulty, q.review_tier, q.reward_points, q.title
+           FROM nysor_quest_submissions s JOIN nysor_quests q ON q.id = s.quest_id
+           WHERE s.id = ?`,
+        )
+          .bind(subId)
+          .first<{
+            id: string;
+            quest_id: string;
+            user_id: string;
+            status: NysorSubmissionStatus;
+            created_by_user_id: string;
+            specialization: NysorSpecializationId;
+            difficulty: NysorQuestDifficulty;
+            review_tier: NysorReviewTier;
+            reward_points: number;
+            title: string;
+          }>();
+        if (!sub) return jsonResponse({ error: 'Submission not found.' }, 404, request, env);
+        const { computed } = await computeUserRankFromDb(env, user.id);
+        const specLevel = computed.specializations.find((s) => s.id === sub.specialization)?.level ?? 0;
+        const perm = canReviewNysorSubmission({
+          reviewerUserId: user.id,
+          submitterUserId: sub.user_id,
+          questCreatorUserId: sub.created_by_user_id,
+          reviewerRank: computed.rank.id,
+          reviewerSpecLevel: specLevel,
+          reviewerPlatformRole: role,
+          reviewTier: sub.review_tier,
+          currentStatus: sub.status,
+        });
+        if (!perm.ok) return jsonResponse({ error: perm.reason }, sub.status === 'accepted' ? 409 : 403, request, env);
+        const body = await readJsonBody<{ decision?: NysorSubmissionStatus; note?: string }>(request);
+        if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+        const decision = body.data.decision;
+        if (decision !== 'accepted' && decision !== 'changes_requested' && decision !== 'rejected') {
+          return jsonResponse({ error: 'Decision must be accepted, changes_requested, or rejected.' }, 400, request, env);
+        }
+        const note = String(body.data.note ?? '').trim().slice(0, 500);
+        const now = new Date().toISOString();
+        if (decision === 'accepted') {
+          const key = `nysor-accept:${sub.id}`;
+          await env.DB.batch([
+            env.DB.prepare(
+              `UPDATE nysor_quest_submissions SET status = 'accepted', reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ?`,
+            ).bind(user.id, note, now, sub.id),
+            env.DB.prepare(
+              `INSERT INTO nysor_progression_ledger (id, user_id, delta, specialization, difficulty, quest_id, submission_id, reason, idempotency_key, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ).bind(`npl-${crypto.randomUUID()}`, sub.user_id, Number(sub.reward_points), sub.specialization, sub.difficulty, sub.quest_id, sub.id, `Accepted quest: ${sub.title}`, key, now),
+          ]);
+        } else {
+          await env.DB.prepare(
+            `UPDATE nysor_quest_submissions SET status = ?, reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ?`,
+          )
+            .bind(decision, user.id, note, now, sub.id)
+            .run();
+        }
+        await appendAuditEvent(env, { id: user.id, label: actorLabel }, `nysor.submission.${decision}`, 'nysor_quest', sub.quest_id, note || sub.id);
+        return jsonResponse({ status: decision, awardedPoints: decision === 'accepted' ? Number(sub.reward_points) : 0 }, 200, request, env, { noStore: true });
+      }
+
+      // Discussion post creation (rank-gated per room)
+      const roomPostMatch = pathname.match(/^\/api\/nysor\/lobby\/rooms\/([^/]+)\/posts$/);
+      if (roomPostMatch && method === 'POST') {
+        const roomId = decodeURIComponent(roomPostMatch[1]) as NysorRoomId;
+        const room = NYSOR_DISCUSSION_ROOMS.find((r) => r.id === roomId);
+        if (!room) return jsonResponse({ error: 'Unknown discussion room.' }, 404, request, env);
+        const { computed } = await computeUserRankFromDb(env, user.id);
+        const perm = canPostInRoom(room, computed.rank.id, role);
+        if (!perm.ok) return jsonResponse({ error: perm.reason }, 403, request, env);
+        const body = await readJsonBody<{
+          title?: string;
+          body?: string;
+          specialization?: NysorSpecializationId | null;
+          linkedQuestId?: string | null;
+          postKind?: string;
+        }>(request);
+        if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+        const title = String(body.data.title ?? '').trim();
+        const postBody = String(body.data.body ?? '').trim();
+        if (title.length < 4 || postBody.length < 10) {
+          return jsonResponse({ error: 'Provide a title (4+ chars) and body (10+ chars).' }, 400, request, env);
+        }
+        const postKind = ['discussion', 'help_request', 'rfc', 'experiment', 'mentorship'].includes(String(body.data.postKind ?? 'discussion'))
+          ? String(body.data.postKind)
+          : 'discussion';
+        const id = `ndp-${crypto.randomUUID()}`;
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO nysor_discussion_posts (id, room_id, author_user_id, author_rank_snapshot, specialization, linked_quest_id, post_kind, title, body, is_sample, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+        )
+          .bind(id, roomId, user.id, computed.rank.id, body.data.specialization ?? null, body.data.linkedQuestId ?? null, postKind, title.slice(0, 140), postBody.slice(0, 2500), now)
+          .run();
+        await appendAuditEvent(env, { id: user.id, label: actorLabel }, 'nysor.discussion.posted', 'nysor_post', id, `${roomId} · ${postKind}`);
+        return jsonResponse({ id, roomId, postKind, createdAt: now }, 201, request, env, { noStore: true });
+      }
+
+      // Replies on discussion posts
+      const replyMatch = pathname.match(/^\/api\/nysor\/lobby\/posts\/([^/]+)\/replies$/);
+      if (replyMatch && method === 'POST') {
+        const postId = decodeURIComponent(replyMatch[1]);
+        const post = await env.DB.prepare('SELECT id, room_id FROM nysor_discussion_posts WHERE id = ?').bind(postId).first<{ id: string; room_id: NysorRoomId }>();
+        if (!post) return jsonResponse({ error: 'Discussion post not found.' }, 404, request, env);
+        const room = NYSOR_DISCUSSION_ROOMS.find((r) => r.id === post.room_id);
+        const { computed } = await computeUserRankFromDb(env, user.id);
+        if (room && !canReadRoom(room, computed.rank.id, role)) {
+          return jsonResponse({ error: 'You do not have access to this room.' }, 403, request, env);
+        }
+        const body = await readJsonBody<{ body?: string }>(request);
+        if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+        const replyBody = String(body.data.body ?? '').trim();
+        if (replyBody.length < 3) return jsonResponse({ error: 'Reply must be at least 3 characters.' }, 400, request, env);
+        const id = `ndr-${crypto.randomUUID()}`;
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO nysor_discussion_replies (id, post_id, author_user_id, author_rank_snapshot, body, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+          .bind(id, postId, user.id, computed.rank.id, replyBody.slice(0, 1500), now)
+          .run();
+        await appendAuditEvent(env, { id: user.id, label: actorLabel }, 'nysor.discussion.replied', 'nysor_post', postId, id);
+        return jsonResponse({ id, postId, createdAt: now }, 201, request, env, { noStore: true });
+      }
+
+      return migrationPendingResponse(
+        request,
+        env,
+        'Nysor Ranked Contributor Lobby',
+        isV9Route ? '0016_v9_nysor_engineering_sync.sql' : '0015_v8_nysor_lobby.sql',
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return migrationPendingResponse(
+          request,
+          env,
+          'Nysor Ranked Contributor Lobby',
+          isV9Route ? '0016_v9_nysor_engineering_sync.sql' : '0015_v8_nysor_lobby.sql',
+        );
+      }
+      if (isUniqueConstraintError(err)) {
+        return jsonResponse({ error: 'Duplicate claim or progression reward blocked.' }, 409, request, env);
+      }
+      throw err;
+    }
+  }
+
+  // Public reads (quests, rooms, posts, audit)
+  if (!env.DB) {
     return migrationPendingResponse(
       request,
       env,
@@ -91,11 +674,227 @@ export async function handleV8NysorLobbyWorkerRoute(
       isV9Route ? '0016_v9_nysor_engineering_sync.sql' : '0015_v8_nysor_lobby.sql',
     );
   }
+  try {
+    const url = new URL(request.url);
+    if (pathname === '/api/nysor/lobby/quests' && method === 'GET') {
+      const spec = (url.searchParams.get('specialization') ?? 'all').trim();
+      const diff = (url.searchParams.get('difficulty') ?? 'all').trim();
+      const clauses: string[] = ['1 = 1'];
+      const binds: unknown[] = [];
+      if (spec !== 'all') {
+        clauses.push('specialization = ?');
+        binds.push(spec);
+      }
+      if (diff !== 'all') {
+        clauses.push('difficulty = ?');
+        binds.push(diff);
+      }
+      const rows = await env.DB.prepare(
+        `SELECT * FROM nysor_quests WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT 80`,
+      )
+        .bind(...binds)
+        .all<QuestRow>();
+      const quests = rows.results ?? [];
+      const [claimCounts, childStats] = await Promise.all([
+        env.DB.prepare('SELECT quest_id, COUNT(*) AS cnt FROM nysor_quest_claims GROUP BY quest_id').all<{ quest_id: string; cnt: number }>().catch(() => ({ results: [] })),
+        env.DB.prepare(
+          `SELECT q.parent_quest_id, COUNT(*) AS total,
+                  COUNT(DISTINCT CASE WHEN s.status = 'accepted' THEN q.id END) AS completed
+           FROM nysor_quests q
+           LEFT JOIN nysor_quest_submissions s ON s.quest_id = q.id
+           WHERE q.parent_quest_id IS NOT NULL
+           GROUP BY q.parent_quest_id`,
+        ).all<{ parent_quest_id: string; total: number; completed: number }>().catch(() => ({ results: [] })),
+      ]);
+      const claimsMap = new Map((claimCounts.results ?? []).map((r) => [r.quest_id, Number(r.cnt)]));
+      const childMap = new Map((childStats.results ?? []).map((r) => [r.parent_quest_id, { total: Number(r.total), completed: Number(r.completed) }]));
+      return jsonResponse(
+        {
+          repoSnapshot: NYSOR_REPO_SNAPSHOT,
+          quests: quests.map((q) => {
+            const c = childMap.get(q.id);
+            return mapQuestRow(q, { claimsCount: claimsMap.get(q.id) ?? 0, childrenTotal: c?.total ?? 0, childrenCompleted: c?.completed ?? 0 });
+          }),
+        },
+        200,
+        request,
+        env,
+      );
+    }
 
-  return migrationPendingResponse(
-    request,
-    env,
-    'Nysor Ranked Contributor Lobby',
-    isV9Route ? '0016_v9_nysor_engineering_sync.sql' : '0015_v8_nysor_lobby.sql',
-  );
+    const detailMatch = pathname.match(/^\/api\/nysor\/lobby\/quests\/([^/]+)$/);
+    if (detailMatch && method === 'GET') {
+      const slug = decodeURIComponent(detailMatch[1]).toLowerCase();
+      const row = await env.DB.prepare('SELECT * FROM nysor_quests WHERE slug = ?').bind(slug).first<QuestRow>();
+      if (!row) return jsonResponse({ error: 'Quest not found.' }, 404, request, env);
+      const [childrenRes, claimsRes, subsRes, auditRes] = await Promise.all([
+        env.DB.prepare('SELECT * FROM nysor_quests WHERE parent_quest_id = ? ORDER BY created_at ASC').bind(row.id).all<QuestRow>(),
+        env.DB.prepare(
+          `SELECT c.note, c.claimed_at, u.username, u.display_name
+           FROM nysor_quest_claims c JOIN users u ON u.id = c.user_id WHERE c.quest_id = ?`,
+        ).bind(row.id).all<{ note: string; claimed_at: string; username: string; display_name: string }>().catch(() => ({ results: [] })),
+        env.DB.prepare(
+          `SELECT s.*, u.username, u.display_name
+           FROM nysor_quest_submissions s JOIN users u ON u.id = s.user_id WHERE s.quest_id = ? ORDER BY s.created_at DESC`,
+        ).bind(row.id).all<{ id: string; summary: string; evidence_url: string; status: string; review_note: string; created_at: string; username: string; display_name: string }>(),
+        env.DB.prepare('SELECT * FROM nysor_lobby_audit_events WHERE target_id = ? ORDER BY created_at DESC LIMIT 30').bind(row.id).all<{ id: string; actor_label: string; action: string; detail: string; created_at: string }>().catch(() => ({ results: [] })),
+      ]);
+      const children = childrenRes.results ?? [];
+      const acceptedChildIds = new Set<string>();
+      if (children.length > 0) {
+        const ac = await env.DB.prepare(
+          `SELECT DISTINCT q.id FROM nysor_quests q JOIN nysor_quest_submissions s ON s.quest_id = q.id AND s.status = 'accepted' WHERE q.parent_quest_id = ?`,
+        ).bind(row.id).all<{ id: string }>();
+        for (const r of ac.results ?? []) acceptedChildIds.add(r.id);
+      }
+      return jsonResponse(
+        {
+          quest: mapQuestRow(row, {
+            claimsCount: (claimsRes.results ?? []).length,
+            childrenTotal: children.length,
+            childrenCompleted: acceptedChildIds.size,
+          }),
+          children: children.map((c) => mapQuestRow(c)),
+          claims: (claimsRes.results ?? []).map((c) => ({ username: c.username, displayName: c.display_name, note: c.note, claimedAt: c.claimed_at })),
+          submissions: (subsRes.results ?? []).map((s) => ({
+            id: s.id,
+            username: s.username,
+            displayName: s.display_name,
+            summary: s.summary,
+            evidenceUrl: s.evidence_url,
+            status: s.status,
+            reviewNote: s.review_note,
+            createdAt: s.created_at,
+          })),
+          auditTrail: (auditRes.results ?? []).map((a) => ({
+            id: a.id,
+            actorLabel: a.actor_label,
+            action: a.action,
+            detail: a.detail,
+            createdAt: a.created_at,
+          })),
+        },
+        200,
+        request,
+        env,
+      );
+    }
+
+    if (pathname === '/api/nysor/lobby/rooms' && method === 'GET') {
+      return jsonResponse({ rooms: NYSOR_DISCUSSION_ROOMS }, 200, request, env);
+    }
+
+    const postsMatch = pathname.match(/^\/api\/nysor\/lobby\/rooms\/([^/]+)\/posts$/);
+    if (postsMatch && method === 'GET') {
+      const roomId = decodeURIComponent(postsMatch[1]) as NysorRoomId;
+      const room = NYSOR_DISCUSSION_ROOMS.find((r) => r.id === roomId);
+      if (!room) return jsonResponse({ error: 'Unknown discussion room.' }, 404, request, env);
+      const kind = (url.searchParams.get('kind') ?? 'all').trim();
+      const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+      const clauses: string[] = ['p.room_id = ?'];
+      const binds: unknown[] = [roomId];
+      if (kind !== 'all') {
+        clauses.push('p.post_kind = ?');
+        binds.push(kind);
+      }
+      if (q) {
+        clauses.push('(LOWER(p.title) LIKE ? OR LOWER(p.body) LIKE ?)');
+        binds.push(`%${q}%`, `%${q}%`);
+      }
+      const rows = await env.DB.prepare(
+        `SELECT p.*, u.username AS author_username, u.display_name AS author_display_name
+         FROM nysor_discussion_posts p JOIN users u ON u.id = p.author_user_id
+         WHERE ${clauses.join(' AND ')} ORDER BY p.created_at DESC LIMIT 60`,
+      )
+        .bind(...binds)
+        .all<{
+          id: string;
+          room_id: string;
+          author_rank_snapshot: string;
+          specialization: string | null;
+          linked_quest_id: string | null;
+          post_kind: string;
+          title: string;
+          body: string;
+          created_at: string;
+          author_username: string;
+          author_display_name: string;
+        }>();
+      const posts = rows.results ?? [];
+      const repliesByPost = new Map<string, Array<{ id: string; body: string; authorUsername: string; authorRank: string; createdAt: string }>>();
+      if (posts.length > 0) {
+        const repRows = await env.DB.prepare(
+          `SELECT r.id, r.post_id, r.body, r.author_rank_snapshot, r.created_at, u.username AS author_username
+           FROM nysor_discussion_replies r JOIN users u ON u.id = r.author_user_id
+           ORDER BY r.created_at ASC`,
+        ).all<{ id: string; post_id: string; body: string; author_rank_snapshot: string; created_at: string; author_username: string }>().catch(() => ({ results: [] }));
+        for (const rep of repRows.results ?? []) {
+          const list = repliesByPost.get(rep.post_id) ?? [];
+          list.push({ id: rep.id, body: rep.body, authorUsername: rep.author_username, authorRank: rep.author_rank_snapshot, createdAt: rep.created_at });
+          repliesByPost.set(rep.post_id, list);
+        }
+      }
+      return jsonResponse(
+        {
+          room,
+          posts: posts.map((p) => ({
+            id: p.id,
+            roomId: p.room_id,
+            authorUsername: p.author_username,
+            authorDisplayName: p.author_display_name,
+            authorRank: p.author_rank_snapshot,
+            specialization: p.specialization,
+            linkedQuestId: p.linked_quest_id,
+            postKind: p.post_kind,
+            title: p.title,
+            body: p.body,
+            createdAt: p.created_at,
+            replies: repliesByPost.get(p.id) ?? [],
+          })),
+        },
+        200,
+        request,
+        env,
+      );
+    }
+
+    if (pathname === '/api/nysor/lobby/audit' && method === 'GET') {
+      const rows = await env.DB.prepare(
+        'SELECT id, actor_label, action, target_type, target_id, detail, created_at FROM nysor_lobby_audit_events ORDER BY created_at DESC LIMIT 80',
+      ).all<{ id: string; actor_label: string; action: string; target_type: string; target_id: string; detail: string; created_at: string }>();
+      return jsonResponse(
+        {
+          events: (rows.results ?? []).map((e) => ({
+            id: e.id,
+            actorLabel: e.actor_label,
+            action: e.action,
+            targetType: e.target_type,
+            targetId: e.target_id,
+            detail: e.detail,
+            createdAt: e.created_at,
+          })),
+        },
+        200,
+        request,
+        env,
+      );
+    }
+
+    return migrationPendingResponse(
+      request,
+      env,
+      'Nysor Ranked Contributor Lobby',
+      isV9Route ? '0016_v9_nysor_engineering_sync.sql' : '0015_v8_nysor_lobby.sql',
+    );
+  } catch (err) {
+    if (isMissingSchemaError(err)) {
+      return migrationPendingResponse(
+        request,
+        env,
+        'Nysor Ranked Contributor Lobby',
+        isV9Route ? '0016_v9_nysor_engineering_sync.sql' : '0015_v8_nysor_lobby.sql',
+      );
+    }
+    throw err;
+  }
 }
