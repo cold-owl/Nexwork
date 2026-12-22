@@ -4,9 +4,12 @@ import {
   Check,
   CornerDownRight,
   ExternalLink,
+  GitBranch,
+  History,
   Lock,
   MessageSquare,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Users,
@@ -35,7 +38,35 @@ import {
 import { Button, LinkButton } from '../ui/Button';
 import { SkeletonRow } from '../ui/StateViews';
 
-type LobbyView = 'quests' | 'ranks' | 'rooms';
+type LobbyView = 'quests' | 'ranks' | 'rooms' | 'audit';
+type PostKind = 'discussion' | 'help_request' | 'rfc' | 'experiment' | 'mentorship';
+
+interface GitHubVerification {
+  status: string;
+  verifiedAt: string;
+  summary: string;
+  githubState: string | null;
+  githubTitle: string | null;
+  source: 'github_public_api' | 'parser_only';
+}
+
+interface RepoSnapshot {
+  repo: string;
+  url: string;
+  inspectedCommitSha: string;
+  lastPushedAt: string;
+  inspectedOn: string;
+  isLiveSync: boolean;
+  note: string;
+}
+
+interface QuestClaim {
+  userId: string;
+  username: string;
+  displayName: string;
+  note: string;
+  claimedAt: string;
+}
 
 interface QuestItem {
   id: string;
@@ -57,12 +88,22 @@ interface QuestItem {
   subtasks: string[];
   verificationRequirements: string;
   docUrl: string | null;
+  githubIssueNumber: number | null;
+  repoPaths: string[];
+  cmakeTestTarget: string | null;
   rewardPoints: number;
   status: 'open' | 'closed';
+  closedAt: string | null;
   isSample: boolean;
   createdByName: string;
   createdByRank: NysorRankId;
   childrenCount: number;
+  childrenTotalCount?: number;
+  childrenCompletedCount?: number;
+  childrenProgressPercent?: number;
+  objectiveReadyForClosure?: boolean;
+  activeClaimsCount: number;
+  viewerClaimed?: boolean;
   viewerSubmissionStatus: NysorSubmissionStatus | null;
   submissionCount: number;
 }
@@ -74,6 +115,8 @@ interface QuestSubmission {
   displayName: string;
   summary: string;
   evidenceUrl: string;
+  revisionOfSubmissionId: string | null;
+  githubVerification: GitHubVerification | null;
   status: NysorSubmissionStatus;
   reviewerUsername: string | null;
   reviewNote: string;
@@ -81,12 +124,37 @@ interface QuestSubmission {
   viewerCanReview?: { ok: boolean; reason?: string };
 }
 
+interface LinkedDiscussion {
+  id: string;
+  roomId: NysorRoomId;
+  postKind: PostKind;
+  title: string;
+  authorDisplayName: string;
+  authorRankSnapshot: NysorRankId;
+  replyCount: number;
+}
+
+interface AuditEvent {
+  id: string;
+  actorLabel: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  detail: string;
+  createdAt: string;
+}
+
 interface QuestDetailPayload {
   quest: QuestItem;
   parent: { id: string; slug: string; title: string } | null;
-  children: QuestItem[];
+  children: Array<QuestItem & { acceptedCount?: number }>;
+  claims: QuestClaim[];
   submissions: QuestSubmission[];
+  linkedDiscussions: LinkedDiscussion[];
+  auditTrail: AuditEvent[];
+  viewerClaimed: boolean;
   viewerCanDecompose: boolean;
+  viewerCanClose: boolean;
 }
 
 interface LobbyMePayload {
@@ -98,15 +166,6 @@ interface LobbyMePayload {
     canDecompose: boolean;
     rooms: Array<{ id: NysorRoomId; canRead: boolean; canPost: { ok: boolean; reason?: string } }>;
   };
-  ledger: Array<{
-    id: string;
-    delta: number;
-    specialization: NysorSpecializationId;
-    difficulty: NysorQuestDifficulty;
-    reason: string;
-    createdAt: string;
-    isSample?: boolean;
-  }>;
 }
 
 interface RosterEntry {
@@ -127,6 +186,14 @@ interface RoomSummary extends NysorRoomMeta {
   viewerCanPost: { ok: boolean; reason?: string };
 }
 
+interface RoomReply {
+  id: string;
+  authorDisplayName: string;
+  authorRankSnapshot: NysorRankId;
+  body: string;
+  createdAt: string;
+}
+
 interface RoomPost {
   id: string;
   roomId: NysorRoomId;
@@ -134,10 +201,15 @@ interface RoomPost {
   authorDisplayName: string;
   authorRankSnapshot: NysorRankId;
   specialization: NysorSpecializationId | null;
+  linkedQuestId: string | null;
+  linkedQuestSlug: string | null;
+  linkedQuestTitle: string | null;
+  postKind: PostKind;
   title: string;
   body: string;
   isSample: boolean;
   createdAt: string;
+  replies: RoomReply[];
 }
 
 const STATUS_STYLE: Record<NysorSubmissionStatus, { label: string; cls: string }> = {
@@ -147,11 +219,26 @@ const STATUS_STYLE: Record<NysorSubmissionStatus, { label: string; cls: string }
   rejected: { label: 'Not accepted', cls: 'text-danger' },
 };
 
+const POST_KIND_LABELS: Record<PostKind, string> = {
+  discussion: 'Discussion',
+  help_request: 'Help request',
+  rfc: 'RFC / Proposal',
+  experiment: 'Experiment',
+  mentorship: 'Mentorship',
+};
+
+function verifyBadgeClass(status: string): string {
+  if (status.startsWith('verified_')) return 'text-ok';
+  if (status === 'not_found') return 'text-danger';
+  return 'text-warn';
+}
+
 export function NysorLobbyPanel() {
   const { user } = useAuth();
   const [view, setView] = useState<LobbyView>('quests');
 
   const [quests, setQuests] = useState<QuestItem[]>([]);
+  const [repoSnapshot, setRepoSnapshot] = useState<RepoSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [diffFilter, setDiffFilter] = useState<'all' | NysorQuestDifficulty>('all');
   const [specFilter, setSpecFilter] = useState<'all' | NysorSpecializationId>('all');
@@ -163,15 +250,21 @@ export function NysorLobbyPanel() {
 
   const [me, setMe] = useState<LobbyMePayload | null>(null);
   const [roster, setRoster] = useState<RosterEntry[]>([]);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [activeRoomId, setActiveRoomId] = useState<NysorRoomId>('welcome-hearth');
+  const [roomKindFilter, setRoomKindFilter] = useState<'all' | PostKind>('all');
+  const [roomSearch, setRoomSearch] = useState('');
   const [roomPosts, setRoomPosts] = useState<RoomPost[]>([]);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [roomCanPost, setRoomCanPost] = useState<{ ok: boolean; reason?: string }>({ ok: false });
 
-  // Quest submission & review state
+  // Quest actions state
+  const [claimNote, setClaimNote] = useState('');
   const [subUrl, setSubUrl] = useState('');
   const [subSummary, setSubSummary] = useState('');
+  const [revisionOfId, setRevisionOfId] = useState<string | null>(null);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -190,17 +283,24 @@ export function NysorLobbyPanel() {
   const [qCriteria, setQCriteria] = useState('');
   const [qReward, setQReward] = useState(40);
   const [qDocUrl, setQDocUrl] = useState<string>(NYSOR_LOBBY_INVARIANTS.externalRepoUrl);
+  const [qRepoPaths, setQRepoPaths] = useState('');
+  const [qCmakeTarget, setQCmakeTarget] = useState('');
+  const [qIssueNum, setQIssueNum] = useState('');
 
-  // Discussion post form
+  // Discussion post & reply form
   const [postTitle, setPostTitle] = useState('');
   const [postBody, setPostBody] = useState('');
   const [postSpec, setPostSpec] = useState<'' | NysorSpecializationId>('');
+  const [postKind, setPostKind] = useState<PostKind>('discussion');
+  const [postLinkedQuestId, setPostLinkedQuestId] = useState('');
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
 
   const loadQuests = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await apiRequest<{ quests: QuestItem[] }>('/api/nysor/lobby/quests');
+      const data = await apiRequest<{ quests: QuestItem[]; repoSnapshot?: RepoSnapshot }>('/api/nysor/lobby/quests');
       setQuests(data.quests);
+      if (data.repoSnapshot) setRepoSnapshot(data.repoSnapshot);
     } catch {
       setQuests([]);
     } finally {
@@ -211,6 +311,7 @@ export function NysorLobbyPanel() {
   const loadDetail = useCallback(async (slug: string) => {
     setDetailLoading(true);
     setFeedback(null);
+    setRevisionOfId(null);
     try {
       const data = await apiRequest<QuestDetailPayload>(`/api/nysor/lobby/quests/${encodeURIComponent(slug)}`);
       setDetail(data);
@@ -243,6 +344,15 @@ export function NysorLobbyPanel() {
     }
   }, []);
 
+  const loadAudit = useCallback(async () => {
+    try {
+      const data = await apiRequest<{ events: AuditEvent[] }>('/api/nysor/lobby/audit');
+      setAuditEvents(data.events);
+    } catch {
+      setAuditEvents([]);
+    }
+  }, []);
+
   const loadRooms = useCallback(async () => {
     try {
       const data = await apiRequest<{ rooms: RoomSummary[] }>('/api/nysor/lobby/rooms');
@@ -252,21 +362,28 @@ export function NysorLobbyPanel() {
     }
   }, []);
 
-  const loadRoomPosts = useCallback(async (roomId: NysorRoomId) => {
-    setRoomError(null);
-    try {
-      const data = await apiRequest<{
-        posts: RoomPost[];
-        viewerCanPost: { ok: boolean; reason?: string };
-      }>(`/api/nysor/lobby/rooms/${encodeURIComponent(roomId)}/posts`);
-      setRoomPosts(data.posts);
-      setRoomCanPost(data.viewerCanPost);
-    } catch (err) {
-      setRoomPosts([]);
-      setRoomCanPost({ ok: false });
-      setRoomError(err instanceof ApiError ? err.message : 'Unable to open this discussion room.');
-    }
-  }, []);
+  const loadRoomPosts = useCallback(
+    async (roomId: NysorRoomId) => {
+      setRoomError(null);
+      try {
+        const params = new URLSearchParams();
+        if (roomKindFilter !== 'all') params.set('kind', roomKindFilter);
+        if (roomSearch.trim()) params.set('q', roomSearch.trim());
+        const qs = params.toString() ? `?${params.toString()}` : '';
+        const data = await apiRequest<{
+          posts: RoomPost[];
+          viewerCanPost: { ok: boolean; reason?: string };
+        }>(`/api/nysor/lobby/rooms/${encodeURIComponent(roomId)}/posts${qs}`);
+        setRoomPosts(data.posts);
+        setRoomCanPost(data.viewerCanPost);
+      } catch (err) {
+        setRoomPosts([]);
+        setRoomCanPost({ ok: false });
+        setRoomError(err instanceof ApiError ? err.message : 'Unable to open this discussion room.');
+      }
+    },
+    [roomKindFilter, roomSearch],
+  );
 
   useEffect(() => {
     void Promise.all([loadQuests(), loadRoster(), loadRooms(), loadMe()]);
@@ -275,17 +392,18 @@ export function NysorLobbyPanel() {
   useEffect(() => {
     if (view === 'rooms') {
       void loadRoomPosts(activeRoomId);
+    } else if (view === 'audit') {
+      void loadAudit();
     }
-  }, [view, activeRoomId, loadRoomPosts, user]);
+  }, [view, activeRoomId, loadRoomPosts, loadAudit, user]);
 
-  // Build ordered quest list with parent objectives followed by their child quests
   const orderedQuests = useMemo(() => {
     const q = query.trim().toLowerCase();
     const matches = quests.filter((item) => {
       if (diffFilter !== 'all' && item.difficulty !== diffFilter) return false;
       if (specFilter !== 'all' && item.specialization !== specFilter) return false;
       if (q) {
-        const hay = `${item.title} ${item.objective} ${item.specialization} ${item.difficulty}`.toLowerCase();
+        const hay = `${item.title} ${item.objective} ${item.specialization} ${item.difficulty} ${item.repoPaths.join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -339,6 +457,59 @@ export function NysorLobbyPanel() {
     setComposerOpen(true);
   };
 
+  const handleClaim = async () => {
+    if (!detail) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/nysor/lobby/quests/${encodeURIComponent(detail.quest.slug)}/claim`, {
+        method: 'POST',
+        body: JSON.stringify({ note: claimNote || 'Working on this quest' }),
+      });
+      setClaimNote('');
+      setFeedback({ kind: 'ok', text: 'You joined this quest. Coordinate via linked discussions.' });
+      await Promise.all([loadDetail(detail.quest.slug), loadQuests()]);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Unable to claim quest.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnclaim = async () => {
+    if (!detail) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/nysor/lobby/quests/${encodeURIComponent(detail.quest.slug)}/claim`, {
+        method: 'DELETE',
+      });
+      setFeedback({ kind: 'ok', text: 'Left quest participation.' });
+      await Promise.all([loadDetail(detail.quest.slug), loadQuests()]);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Unable to leave quest.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCloseQuest = async () => {
+    if (!detail) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/nysor/lobby/quests/${encodeURIComponent(detail.quest.slug)}/close`, {
+        method: 'POST',
+      });
+      setFeedback({ kind: 'ok', text: 'Quest marked complete and closed.' });
+      await Promise.all([loadDetail(detail.quest.slug), loadQuests()]);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Unable to close quest.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCreateQuest = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -359,12 +530,18 @@ export function NysorLobbyPanel() {
           acceptanceCriteria: qCriteria,
           rewardPoints: Number(qReward),
           docUrl: qDocUrl || undefined,
+          repoPaths: qRepoPaths.split(',').map((s) => s.trim()).filter(Boolean),
+          cmakeTestTarget: qCmakeTarget || undefined,
+          githubIssueNumber: qIssueNum ? Number(qIssueNum) : undefined,
         }),
       });
       setQTitle('');
       setQObjective('');
       setQOutcome('');
       setQCriteria('');
+      setQRepoPaths('');
+      setQCmakeTarget('');
+      setQIssueNum('');
       setQParentId(null);
       setComposerOpen(false);
       setFeedback({ kind: 'ok', text: `Quest created: "${res.quest.title}".` });
@@ -384,19 +561,46 @@ export function NysorLobbyPanel() {
     setBusy(true);
     setFeedback(null);
     try {
-      await apiRequest(`/api/nysor/lobby/quests/${encodeURIComponent(detail.quest.slug)}/submissions`, {
-        method: 'POST',
-        body: JSON.stringify({ summary: subSummary, evidenceUrl: subUrl }),
-      });
+      const res = await apiRequest<{ submission: QuestSubmission }>(
+        `/api/nysor/lobby/quests/${encodeURIComponent(detail.quest.slug)}/submissions`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            summary: subSummary,
+            evidenceUrl: subUrl,
+            revisionOfSubmissionId: revisionOfId || undefined,
+          }),
+        },
+      );
       setSubSummary('');
       setSubUrl('');
+      setRevisionOfId(null);
+      const ghNote = res.submission.githubVerification?.summary;
       setFeedback({
         kind: 'ok',
-        text: 'Evidence submitted for independent verification. Nysor progression points are awarded only after acceptance.',
+        text: `Evidence submitted for independent review.${ghNote ? ` ${ghNote}` : ''}`,
       });
       await Promise.all([loadDetail(detail.quest.slug), loadQuests(), loadMe()]);
     } catch (err) {
       setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Unable to submit evidence.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerifyGithub = async (submissionId: string) => {
+    if (!detail) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ githubVerification: GitHubVerification }>(
+        `/api/nysor/lobby/submissions/${encodeURIComponent(submissionId)}/verify-github`,
+        { method: 'POST' },
+      );
+      setFeedback({ kind: 'ok', text: res.githubVerification.summary });
+      await loadDetail(detail.quest.slug);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'GitHub check failed.' });
     } finally {
       setBusy(false);
     }
@@ -443,14 +647,36 @@ export function NysorLobbyPanel() {
           title: postTitle,
           body: postBody,
           specialization: postSpec || undefined,
+          postKind,
+          linkedQuestId: postLinkedQuestId || undefined,
         }),
       });
       setPostTitle('');
       setPostBody('');
       setPostSpec('');
+      setPostLinkedQuestId('');
       await Promise.all([loadRoomPosts(activeRoomId), loadRooms()]);
     } catch (err) {
       setRoomError(err instanceof ApiError ? err.message : 'Unable to publish post.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReply = async (postId: string) => {
+    const body = (replyDrafts[postId] ?? '').trim();
+    if (body.length < 4) return;
+    setBusy(true);
+    setRoomError(null);
+    try {
+      await apiRequest(`/api/nysor/lobby/posts/${encodeURIComponent(postId)}/replies`, {
+        method: 'POST',
+        body: JSON.stringify({ body }),
+      });
+      setReplyDrafts((prev) => ({ ...prev, [postId]: '' }));
+      await loadRoomPosts(activeRoomId);
+    } catch (err) {
+      setRoomError(err instanceof ApiError ? err.message : 'Unable to post reply.');
     } finally {
       setBusy(false);
     }
@@ -462,20 +688,26 @@ export function NysorLobbyPanel() {
 
   return (
     <div className="space-y-6">
-      {/* Lobby Banner — Structured engineering squad header */}
+      {/* Lobby Banner with Honest Repository Snapshot */}
       <div className="rounded-xl border border-line bg-canvas-subtle p-5 md:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div className="max-w-2xl">
-          <p className="font-mono text-xs text-accent">
-            cold-owl/project-nysor · Ranked Contributor Lobby
+          <p className="font-mono text-xs text-accent flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>cold-owl/project-nysor · Ranked Contributor Lobby</span>
+            {repoSnapshot ? (
+              <span className="text-ink-muted inline-flex items-center gap-1">
+                <GitBranch className="w-3 h-3" aria-hidden="true" />
+                HEAD {repoSnapshot.inspectedCommitSha.slice(0, 7)} (read-only snapshot)
+              </span>
+            ) : null}
           </p>
           <h2 className="mt-1 text-xl md:text-2xl font-semibold tracking-tight text-ink">
             Learn by shipping quests. Earn scope, not ego.
           </h2>
           <p className="mt-2 text-sm text-ink-secondary leading-relaxed">
-            Beginners start as <span className="text-ink font-medium">Recruit</span> with approachable
-            fixture and documentation quests that plug directly into larger objectives authored by
-            higher-ranked contributors. Nysor stays an independent project — rank never buys authority,
-            makes an opinion automatically correct, or converts into Credits or automatic reputation.
+            Quests reference real files, CMake test targets, and GitHub issues (#22–#28) from{' '}
+            <span className="text-ink font-medium">project-nysor</span>. Nysor stays an independent
+            project — rank never buys authority, makes an opinion automatically correct, or converts
+            into Credits or automatic reputation.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
             <a
@@ -542,6 +774,7 @@ export function NysorLobbyPanel() {
               { id: 'quests', label: 'Quest hierarchy' },
               { id: 'ranks', label: 'Ranks & specializations' },
               { id: 'rooms', label: 'Rank discussions' },
+              { id: 'audit', label: 'Audit log' },
             ] as const
           ).map((item) => {
             const active = view === item.id;
@@ -707,6 +940,33 @@ export function NysorLobbyPanel() {
               aria-label="Reward progression points"
               className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink font-mono"
             />
+            <input
+              type="text"
+              value={qRepoPaths}
+              onChange={(e) => setQRepoPaths(e.target.value)}
+              placeholder="Repo paths (comma-separated, e.g. include/nysor/runtime.hpp)"
+              aria-label="Repository paths"
+              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink font-mono"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={qCmakeTarget}
+                onChange={(e) => setQCmakeTarget(e.target.value)}
+                placeholder="CMake target (optional)"
+                aria-label="CMake test target"
+                className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink font-mono"
+              />
+              <input
+                type="number"
+                min={1}
+                value={qIssueNum}
+                onChange={(e) => setQIssueNum(e.target.value)}
+                placeholder="Issue # (optional)"
+                aria-label="GitHub issue number"
+                className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink font-mono"
+              />
+            </div>
           </div>
           <textarea
             required
@@ -761,7 +1021,7 @@ export function NysorLobbyPanel() {
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search objectives, child quests, tracks..."
+                placeholder="Search objectives, files, CMake targets..."
                 aria-label="Search Nysor quests"
                 className="w-full h-9 pl-9 pr-3 rounded-md border border-line bg-surface text-sm text-ink placeholder:text-ink-muted"
               />
@@ -823,6 +1083,7 @@ export function NysorLobbyPanel() {
                           ) : null}
                           {NYSOR_SPECIALIZATION_BY_ID[q.specialization].shortLabel} ·{' '}
                           {NYSOR_DIFFICULTY_META[q.difficulty].label}
+                          {q.githubIssueNumber ? ` · #${q.githubIssueNumber}` : ''}
                         </span>
                         <span className="font-mono text-xs font-semibold text-ink tabular-nums shrink-0">
                           {q.rewardPoints} NP
@@ -834,9 +1095,12 @@ export function NysorLobbyPanel() {
                           For {NYSOR_RANK_BY_ID[q.targetMinRank].label}–{NYSOR_RANK_BY_ID[q.targetMaxRank].label}
                         </span>
                         {q.childrenCount > 0 ? (
-                          <span className="text-accent font-medium">· {q.childrenCount} delegated child quests</span>
+                          <span className="text-accent font-medium tabular-nums">
+                            · {q.childrenCompletedCount ?? 0}/{q.childrenCount} children accepted
+                          </span>
                         ) : null}
-                        {q.isSample ? <span>· Sample</span> : null}
+                        {q.activeClaimsCount > 0 ? <span>· {q.activeClaimsCount} active</span> : null}
+                        {q.status === 'closed' ? <span className="text-ok font-medium">· Closed</span> : null}
                         {q.viewerSubmissionStatus ? (
                           <span className={`font-medium ${STATUS_STYLE[q.viewerSubmissionStatus].cls}`}>
                             · {STATUS_STYLE[q.viewerSubmissionStatus].label}
@@ -879,7 +1143,8 @@ export function NysorLobbyPanel() {
                         </h3>
                         <p className="mt-1 text-xs text-ink-muted">
                           Authored by {detail.quest.createdByName} ({NYSOR_RANK_BY_ID[detail.quest.createdByRank].label})
-                          {detail.quest.isSample ? ' · Sample quest' : ''}
+                          {detail.quest.status === 'closed' ? ' · Closed' : ''}
+                          {detail.quest.isSample ? ' · Grounded sample quest' : ''}
                         </p>
                       </div>
                       <div className="text-right shrink-0">
@@ -888,6 +1153,119 @@ export function NysorLobbyPanel() {
                         </p>
                         <p className="text-xs text-ink-muted">Nysor NP</p>
                       </div>
+                    </div>
+
+                    {/* Real Repository References */}
+                    {(detail.quest.repoPaths.length > 0 || detail.quest.cmakeTestTarget || detail.quest.githubIssueNumber) ? (
+                      <div className="rounded-lg border border-line bg-canvas-subtle p-3.5 text-xs space-y-1.5">
+                        {detail.quest.repoPaths.length > 0 ? (
+                          <p className="font-mono text-ink-secondary">
+                            <span className="text-ink font-semibold font-sans">Source paths: </span>
+                            {detail.quest.repoPaths.join(' · ')}
+                          </p>
+                        ) : null}
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          {detail.quest.cmakeTestTarget ? (
+                            <span className="font-mono text-ink-secondary">
+                              <span className="text-ink font-semibold font-sans">CMake test: </span>
+                              {detail.quest.cmakeTestTarget}
+                            </span>
+                          ) : null}
+                          {detail.quest.githubIssueNumber ? (
+                            <a
+                              href={`https://github.com/cold-owl/project-nysor/issues/${detail.quest.githubIssueNumber}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-accent hover:underline font-medium"
+                            >
+                              GitHub issue #{detail.quest.githubIssueNumber}
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Parent Objective Progress Bar */}
+                    {detail.children.length > 0 ? (
+                      <div className="rounded-lg border border-line bg-canvas-subtle p-3.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-ink">Parent objective progress</span>
+                          <span className="font-mono text-ink-secondary tabular-nums">
+                            {detail.quest.childrenCompletedCount ?? 0} / {detail.children.length} child quests accepted
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-surface-hover overflow-hidden">
+                          <div
+                            className="h-full bg-accent-solid transition-all duration-300"
+                            style={{ width: `${detail.quest.childrenProgressPercent ?? 0}%` }}
+                          />
+                        </div>
+                        {detail.viewerCanClose && detail.quest.status === 'open' ? (
+                          <div className="pt-1 flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-ink-muted">
+                              {detail.quest.objectiveReadyForClosure
+                                ? 'All child quests accepted — ready to close.'
+                                : 'Parent closes once every child quest has an accepted submission.'}
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy || !detail.quest.objectiveReadyForClosure}
+                              onClick={() => void handleCloseQuest()}
+                            >
+                              Close objective
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {/* Claim / Active Participation */}
+                    <div className="rounded-lg border border-line p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
+                          Active participants ({detail.claims.length})
+                        </span>
+                        {user && detail.viewerClaimed ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleUnclaim()}
+                            className="text-xs text-ink-muted hover:text-ink cursor-pointer"
+                          >
+                            Leave quest
+                          </button>
+                        ) : null}
+                      </div>
+                      {detail.claims.length > 0 ? (
+                        <ul className="space-y-1 text-xs text-ink-secondary">
+                          {detail.claims.map((c) => (
+                            <li key={c.userId}>
+                              <span className="font-medium text-ink">{c.displayName}</span> — {c.note}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-xs text-ink-muted">Nobody has claimed this quest yet.</p>
+                      )}
+                      {user && !detail.viewerClaimed && detail.quest.status === 'open' ? (
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={claimNote}
+                            onChange={(e) => setClaimNote(e.target.value)}
+                            placeholder="Optional note (e.g., testing on Linux GCC 13)"
+                            aria-label="Participation note"
+                            className="flex-1 h-8 px-2.5 rounded-md border border-line bg-canvas text-xs text-ink"
+                          />
+                          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void handleClaim()}>
+                            Claim quest
+                          </Button>
+                        </div>
+                      ) : null}
                     </div>
 
                     <div className="space-y-3 text-sm leading-relaxed text-ink-secondary">
@@ -905,18 +1283,6 @@ export function NysorLobbyPanel() {
                       </div>
                     </div>
 
-                    {detail.quest.docUrl && isSafeHttpUrl(detail.quest.docUrl) ? (
-                      <a
-                        href={detail.quest.docUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
-                      >
-                        Reference repository &amp; documentation
-                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                      </a>
-                    ) : null}
-
                     <div>
                       <h4 className="text-xs font-semibold text-ink uppercase tracking-wide">Acceptance criteria</h4>
                       <ul className="mt-2 space-y-1.5">
@@ -928,13 +1294,6 @@ export function NysorLobbyPanel() {
                         ))}
                       </ul>
                     </div>
-
-                    {detail.quest.dependencies.length > 0 ? (
-                      <div className="text-xs text-ink-secondary">
-                        <span className="font-semibold text-ink">Dependencies: </span>
-                        {detail.quest.dependencies.join(', ')}
-                      </div>
-                    ) : null}
 
                     <div className="rounded-lg border border-line bg-canvas-subtle p-3.5 text-xs text-ink-secondary">
                       <span className="font-semibold text-ink">
@@ -978,6 +1337,9 @@ export function NysorLobbyPanel() {
                                   <span className="ml-2 text-xs text-ink-muted">
                                     {NYSOR_RANK_BY_ID[child.targetMinRank].label}
                                   </span>
+                                  {(child.acceptedCount ?? 0) > 0 ? (
+                                    <span className="ml-2 text-xs text-ok font-medium">Accepted</span>
+                                  ) : null}
                                 </span>
                                 <span className="font-mono text-xs text-ink-secondary tabular-nums shrink-0">
                                   {child.rewardPoints} NP
@@ -989,40 +1351,87 @@ export function NysorLobbyPanel() {
                       </div>
                     ) : null}
 
-                    {/* Submit evidence */}
-                    <div className="pt-4 border-t border-line space-y-3">
-                      <h4 className="text-sm font-semibold text-ink">Submit quest solution</h4>
-                      {user ? (
-                        <form onSubmit={handleSubmitEvidence} className="space-y-3">
-                          <input
-                            type="url"
-                            required
-                            value={subUrl}
-                            onChange={(e) => setSubUrl(e.target.value)}
-                            placeholder="https://github.com/cold-owl/project-nysor/pull/..."
-                            aria-label="Evidence URL"
-                            className="w-full h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
-                          />
-                          <textarea
-                            required
-                            minLength={15}
-                            rows={3}
-                            value={subSummary}
-                            onChange={(e) => setSubSummary(e.target.value)}
-                            placeholder="Describe what changed, how you verified it, and any limitations..."
-                            aria-label="Solution summary"
-                            className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
-                          />
-                          <Button type="submit" size="sm" variant="primary" disabled={busy}>
-                            Submit for independent review
-                          </Button>
-                        </form>
-                      ) : (
-                        <LinkButton to="/login" variant="secondary" size="sm">
-                          Sign in to submit evidence
-                        </LinkButton>
-                      )}
-                    </div>
+                    {/* Linked Discussions */}
+                    {detail.linkedDiscussions.length > 0 ? (
+                      <div className="pt-4 border-t border-line space-y-2">
+                        <h4 className="text-xs font-semibold text-ink uppercase tracking-wide">
+                          Linked discussions
+                        </h4>
+                        <div className="space-y-1.5">
+                          {detail.linkedDiscussions.map((disc) => (
+                            <button
+                              key={disc.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveRoomId(disc.roomId);
+                                setView('rooms');
+                              }}
+                              className="w-full text-left rounded-lg border border-line px-3 py-2 text-xs hover:bg-surface-hover flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="text-ink font-medium truncate">
+                                [{POST_KIND_LABELS[disc.postKind]}] {disc.title}
+                              </span>
+                              <span className="text-ink-muted shrink-0">
+                                {disc.replyCount} replies
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Submit evidence / revision */}
+                    {detail.quest.status === 'open' ? (
+                      <div className="pt-4 border-t border-line space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-sm font-semibold text-ink">
+                            {revisionOfId ? 'Submit revised solution' : 'Submit quest solution'}
+                          </h4>
+                          {revisionOfId ? (
+                            <button
+                              type="button"
+                              onClick={() => setRevisionOfId(null)}
+                              className="text-xs text-ink-muted hover:text-ink cursor-pointer"
+                            >
+                              Cancel revision link
+                            </button>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-ink-muted">
+                          Pasted GitHub URLs are checked read-only via the public GitHub API when reachable; a URL alone is never accepted without independent review.
+                        </p>
+                        {user ? (
+                          <form onSubmit={handleSubmitEvidence} className="space-y-3">
+                            <input
+                              type="url"
+                              required
+                              value={subUrl}
+                              onChange={(e) => setSubUrl(e.target.value)}
+                              placeholder="https://github.com/cold-owl/project-nysor/pull/..."
+                              aria-label="Evidence URL"
+                              className="w-full h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+                            />
+                            <textarea
+                              required
+                              minLength={15}
+                              rows={3}
+                              value={subSummary}
+                              onChange={(e) => setSubSummary(e.target.value)}
+                              placeholder="Describe what changed, exact ctest commands run, and any limitations..."
+                              aria-label="Solution summary"
+                              className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
+                            />
+                            <Button type="submit" size="sm" variant="primary" disabled={busy}>
+                              Submit for independent review
+                            </Button>
+                          </form>
+                        ) : (
+                          <LinkButton to="/login" variant="secondary" size="sm">
+                            Sign in to submit evidence
+                          </LinkButton>
+                        )}
+                      </div>
+                    ) : null}
 
                     {/* Submissions & domain-scoped review */}
                     {detail.submissions.length > 0 ? (
@@ -1031,23 +1440,63 @@ export function NysorLobbyPanel() {
                         <div className="divide-y divide-line">
                           {detail.submissions.map((sub) => (
                             <div key={sub.id} className="py-3 first:pt-0 space-y-2">
-                              <div className="flex items-center justify-between gap-2 text-xs">
-                                <span className="font-medium text-ink">{sub.displayName}</span>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className="font-medium text-ink">
+                                  {sub.displayName}
+                                  {sub.revisionOfSubmissionId ? (
+                                    <span className="ml-1.5 text-ink-muted font-normal">(Revision)</span>
+                                  ) : null}
+                                </span>
                                 <span className={`font-medium ${STATUS_STYLE[sub.status].cls}`}>
                                   {STATUS_STYLE[sub.status].label}
                                 </span>
                               </div>
                               <p className="text-sm text-ink-secondary">{sub.summary}</p>
-                              {isSafeHttpUrl(sub.evidenceUrl) ? (
-                                <a
-                                  href={sub.evidenceUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-xs text-accent hover:underline break-all"
+                              <div className="flex flex-wrap items-center gap-3 text-xs">
+                                {isSafeHttpUrl(sub.evidenceUrl) ? (
+                                  <a
+                                    href={sub.evidenceUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-accent hover:underline break-all"
+                                  >
+                                    {sub.evidenceUrl}
+                                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                  </a>
+                                ) : null}
+                                {user ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleVerifyGithub(sub.id)}
+                                    className="inline-flex items-center gap-1 text-ink-muted hover:text-ink cursor-pointer"
+                                  >
+                                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                                    Re-verify GitHub
+                                  </button>
+                                ) : null}
+                              </div>
+                              {sub.githubVerification ? (
+                                <p className={`text-[11px] ${verifyBadgeClass(sub.githubVerification.status)}`}>
+                                  GitHub check: {sub.githubVerification.summary}
+                                </p>
+                              ) : null}
+                              {sub.reviewNote ? (
+                                <p className="text-xs text-ink-muted">
+                                  Reviewer ({sub.reviewerUsername ?? 'reviewer'}): {sub.reviewNote}
+                                </p>
+                              ) : null}
+                              {user && sub.userId === user.id && sub.status === 'changes_requested' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRevisionOfId(sub.id);
+                                    setSubUrl(sub.evidenceUrl);
+                                  }}
+                                  className="text-xs text-accent hover:underline cursor-pointer"
                                 >
-                                  {sub.evidenceUrl}
-                                  <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                </a>
+                                  Submit revision for this feedback
+                                </button>
                               ) : null}
                               {sub.viewerCanReview?.ok ? (
                                 <div className="pt-2 space-y-2">
@@ -1110,7 +1559,6 @@ export function NysorLobbyPanel() {
       {/* VIEW 2: RANKS, SPECIALIZATIONS & ROSTER */}
       {view === 'ranks' ? (
         <section role="tabpanel" aria-label="Nysor ranks and specializations" className="space-y-8">
-          {/* Specializations grid */}
           <div>
             <h3 className="text-base font-semibold text-ink">Independent specialization tracks</h3>
             <p className="mt-1 text-sm text-ink-secondary">
@@ -1118,17 +1566,18 @@ export function NysorLobbyPanel() {
               grant review authority over Parallelism or Packaging.
             </p>
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {(me?.rank.specializations ?? NYSOR_SPECIALIZATIONS.map((s) => ({
-                id: s.id,
-                label: s.label,
-                shortLabel: s.shortLabel,
-                points: 0,
-                acceptedQuests: 0,
-                level: 0,
-                levelLabel: 'Unproven',
-                nextLevelPoints: 35,
-                progressPercent: 0,
-              }))).map((spec) => (
+              {(me?.rank.specializations ??
+                NYSOR_SPECIALIZATIONS.map((s) => ({
+                  id: s.id,
+                  label: s.label,
+                  shortLabel: s.shortLabel,
+                  points: 0,
+                  acceptedQuests: 0,
+                  level: 0,
+                  levelLabel: 'Unproven',
+                  nextLevelPoints: 35,
+                  progressPercent: 0,
+                }))).map((spec) => (
                 <div key={spec.id} className="rounded-xl border border-line bg-surface p-4">
                   <div className="flex items-baseline justify-between gap-2">
                     <p className="text-sm font-semibold text-ink">{spec.shortLabel}</p>
@@ -1153,7 +1602,6 @@ export function NysorLobbyPanel() {
             </div>
           </div>
 
-          {/* Next rank criteria checklist */}
           {user && me && me.rank.nextRank ? (
             <div className="rounded-xl border border-line bg-surface p-5">
               <h3 className="text-base font-semibold text-ink">
@@ -1172,7 +1620,6 @@ export function NysorLobbyPanel() {
             </div>
           ) : null}
 
-          {/* Full Rank Ladder */}
           <div>
             <h3 className="text-base font-semibold text-ink">Rank progression &amp; earned responsibility</h3>
             <div className="mt-3 divide-y divide-line rounded-xl border border-line bg-surface">
@@ -1182,9 +1629,7 @@ export function NysorLobbyPanel() {
                     <p className="text-sm font-semibold text-ink">
                       {tier.label}
                       {tier.maintainerAppointedOnly ? (
-                        <span className="ml-2 text-xs font-normal text-ink-muted">
-                          Maintainer-appointed only
-                        </span>
+                        <span className="ml-2 text-xs font-normal text-ink-muted">Maintainer-appointed only</span>
                       ) : tier.minPoints > 0 ? (
                         <span className="ml-2 font-mono text-xs font-normal text-ink-muted tabular-nums">
                           {tier.minPoints}+ NP · {tier.minAcceptedQuests}+ quests
@@ -1205,7 +1650,6 @@ export function NysorLobbyPanel() {
             </div>
           </div>
 
-          {/* Calm Contributor Roster */}
           <div>
             <h3 className="text-base font-semibold text-ink flex items-center gap-2">
               <Users className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
@@ -1259,17 +1703,18 @@ export function NysorLobbyPanel() {
         </section>
       ) : null}
 
-      {/* VIEW 3: RANK-BASED DISCUSSIONS */}
+      {/* VIEW 3: RANK-BASED DISCUSSIONS WITH QUEST LINKS & REPLIES */}
       {view === 'rooms' ? (
         <section role="tabpanel" aria-label="Rank-based Nysor discussions" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Room Directory */}
           <div className="lg:col-span-4 divide-y divide-line rounded-xl border border-line bg-surface overflow-hidden">
-            {(rooms.length > 0 ? rooms : NYSOR_DISCUSSION_ROOMS.map((r) => ({
-              ...r,
-              postCount: 0,
-              viewerCanRead: r.isPublicReadable,
-              viewerCanPost: { ok: false, reason: 'Sign in to post.' },
-            }))).map((room) => {
+            {(rooms.length > 0
+              ? rooms
+              : NYSOR_DISCUSSION_ROOMS.map((r) => ({
+                  ...r,
+                  postCount: 0,
+                  viewerCanRead: r.isPublicReadable,
+                  viewerCanPost: { ok: false, reason: 'Sign in to post.' },
+                }))).map((room) => {
               const active = activeRoomId === room.id;
               return (
                 <button
@@ -1303,17 +1748,41 @@ export function NysorLobbyPanel() {
             })}
           </div>
 
-          {/* Room Threads */}
           <div className="lg:col-span-8 rounded-xl border border-line bg-surface p-5 md:p-6 space-y-5">
             {(() => {
               const meta = NYSOR_DISCUSSION_ROOMS.find((r) => r.id === activeRoomId)!;
               return (
-                <div className="pb-4 border-b border-line">
-                  <h3 className="text-lg font-semibold text-ink">{meta.label}</h3>
-                  <p className="mt-1 text-sm text-ink-secondary">{meta.description}</p>
-                  <p className="mt-2 text-xs text-ink-muted">
-                    Rank unlocks posting responsibility — it never makes an opinion automatically correct.
-                  </p>
+                <div className="pb-4 border-b border-line flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold text-ink">{meta.label}</h3>
+                    <p className="mt-1 text-sm text-ink-secondary">{meta.description}</p>
+                    <p className="mt-1.5 text-xs text-ink-muted">
+                      Rank unlocks posting responsibility — never makes an opinion automatically correct.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <input
+                      type="search"
+                      value={roomSearch}
+                      onChange={(e) => setRoomSearch(e.target.value)}
+                      placeholder="Filter threads..."
+                      aria-label="Filter room threads"
+                      className="h-8 px-2.5 w-36 rounded-md border border-line bg-canvas text-xs text-ink"
+                    />
+                    <select
+                      value={roomKindFilter}
+                      onChange={(e) => setRoomKindFilter(e.target.value as 'all' | PostKind)}
+                      aria-label="Filter post type"
+                      className="h-8 px-2 rounded-md border border-line bg-canvas text-xs text-ink"
+                    >
+                      <option value="all">All types</option>
+                      {(Object.keys(POST_KIND_LABELS) as PostKind[]).map((k) => (
+                        <option key={k} value={k}>
+                          {POST_KIND_LABELS[k]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               );
             })()}
@@ -1327,13 +1796,14 @@ export function NysorLobbyPanel() {
               <>
                 <div className="divide-y divide-line">
                   {roomPosts.length === 0 ? (
-                    <p className="py-6 text-sm text-ink-muted">No discussions in this room yet.</p>
+                    <p className="py-6 text-sm text-ink-muted">No discussions match this filter.</p>
                   ) : (
                     roomPosts.map((post) => (
-                      <article key={post.id} className="py-4 first:pt-0 space-y-1.5">
+                      <article key={post.id} className="py-4 first:pt-0 space-y-2">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
                           <span className="font-medium text-ink">{post.authorDisplayName}</span>
                           <span>· {NYSOR_RANK_BY_ID[post.authorRankSnapshot].label}</span>
+                          <span>· {POST_KIND_LABELS[post.postKind]}</span>
                           {post.specialization ? (
                             <span>· {NYSOR_SPECIALIZATION_BY_ID[post.specialization].shortLabel}</span>
                           ) : null}
@@ -1343,6 +1813,54 @@ export function NysorLobbyPanel() {
                         <p className="text-sm text-ink-secondary leading-relaxed whitespace-pre-line">
                           {post.body}
                         </p>
+                        {post.linkedQuestSlug && post.linkedQuestTitle ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSlug(post.linkedQuestSlug);
+                              setView('quests');
+                              void loadDetail(post.linkedQuestSlug!);
+                            }}
+                            className="text-xs text-accent hover:underline cursor-pointer"
+                          >
+                            Linked quest: {post.linkedQuestTitle}
+                          </button>
+                        ) : null}
+
+                        {/* Replies */}
+                        {post.replies.length > 0 ? (
+                          <div className="mt-2 ml-4 pl-3 border-l border-line space-y-2">
+                            {post.replies.map((r) => (
+                              <div key={r.id} className="text-xs">
+                                <span className="font-medium text-ink">{r.authorDisplayName}</span>
+                                <span className="text-ink-muted"> · {NYSOR_RANK_BY_ID[r.authorRankSnapshot].label}: </span>
+                                <span className="text-ink-secondary">{r.body}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {roomCanPost.ok ? (
+                          <div className="mt-2 flex gap-2">
+                            <input
+                              type="text"
+                              value={replyDrafts[post.id] ?? ''}
+                              onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))}
+                              placeholder="Write a reply..."
+                              aria-label={`Reply to ${post.title}`}
+                              className="flex-1 h-8 px-2.5 rounded-md border border-line bg-canvas text-xs text-ink"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy}
+                              onClick={() => void handleReply(post.id)}
+                            >
+                              Reply
+                            </Button>
+                          </div>
+                        ) : null}
                       </article>
                     ))
                   )}
@@ -1363,6 +1881,20 @@ export function NysorLobbyPanel() {
                           className="sm:col-span-2 h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
                         />
                         <select
+                          value={postKind}
+                          onChange={(e) => setPostKind(e.target.value as PostKind)}
+                          aria-label="Post type"
+                          className="h-9 px-2.5 rounded-md border border-line bg-canvas text-sm text-ink"
+                        >
+                          {(Object.keys(POST_KIND_LABELS) as PostKind[]).map((k) => (
+                            <option key={k} value={k}>
+                              {POST_KIND_LABELS[k]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <select
                           value={postSpec}
                           onChange={(e) => setPostSpec(e.target.value as '' | NysorSpecializationId)}
                           aria-label="Topic specialization"
@@ -1372,6 +1904,19 @@ export function NysorLobbyPanel() {
                           {NYSOR_SPECIALIZATIONS.map((s) => (
                             <option key={s.id} value={s.id}>
                               {s.shortLabel}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={postLinkedQuestId}
+                          onChange={(e) => setPostLinkedQuestId(e.target.value)}
+                          aria-label="Link to quest"
+                          className="h-9 px-2.5 rounded-md border border-line bg-canvas text-sm text-ink"
+                        >
+                          <option value="">No linked quest</option>
+                          {quests.map((q) => (
+                            <option key={q.id} value={q.id}>
+                              {q.title.slice(0, 56)}
                             </option>
                           ))}
                         </select>
@@ -1397,6 +1942,43 @@ export function NysorLobbyPanel() {
                   )}
                 </div>
               </>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {/* VIEW 4: TRANSPARENT LOBBY AUDIT TRAIL */}
+      {view === 'audit' ? (
+        <section role="tabpanel" aria-label="Nysor Lobby audit trail" className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold text-ink flex items-center gap-2">
+              <History className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+              Audit &amp; activity trail
+            </h3>
+            <p className="mt-1 text-xs text-ink-muted">
+              Records quest creation, decompositions, claims, GitHub checks, submissions, reviews, and objective closures transparently.
+            </p>
+          </div>
+          <div className="rounded-xl border border-line bg-surface divide-y divide-line">
+            {auditEvents.length === 0 ? (
+              <p className="p-6 text-sm text-ink-secondary">
+                No live session events recorded yet. Claim a quest, post a discussion, or submit evidence to populate the audit trail.
+              </p>
+            ) : (
+              auditEvents.map((ev) => (
+                <div key={ev.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
+                  <div className="min-w-0">
+                    <p className="text-ink">
+                      <span className="font-medium">{ev.actorLabel}</span>{' '}
+                      <span className="font-mono text-xs text-accent">{ev.action}</span>
+                    </p>
+                    {ev.detail ? <p className="text-xs text-ink-secondary mt-0.5 truncate">{ev.detail}</p> : null}
+                  </div>
+                  <span className="font-mono text-[11px] text-ink-muted shrink-0">
+                    {ev.createdAt.slice(0, 19).replace('T', ' ')} UTC
+                  </span>
+                </div>
+              ))
             )}
           </div>
         </section>

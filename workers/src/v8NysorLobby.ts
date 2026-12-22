@@ -12,12 +12,12 @@ import type { Env } from './types.ts';
 
 type RequireAuthFn = () => Promise<{ user: UserRow; response: null } | { user: null; response: Response }>;
 
-function migrationPendingResponse(request: Request, env: Env, feature: string): Response {
+function migrationPendingResponse(request: Request, env: Env, feature: string, migration = '0015_v8_nysor_lobby.sql'): Response {
   return jsonResponse(
     {
-      error: `${feature} requires D1 migration 0015 (Nysor Ranked Contributor Lobby), which has not been applied to this production database yet.`,
+      error: `${feature} requires D1 migration ${migration} (Nysor Ranked Contributor Lobby), which has not been applied to this production database yet.`,
       status: 'migration_pending',
-      requiredMigration: '0015_v8_nysor_lobby.sql',
+      requiredMigration: migration,
     },
     501,
     request,
@@ -29,7 +29,7 @@ function migrationPendingResponse(request: Request, env: Env, feature: string): 
 /**
  * Cloudflare Worker parity handler for Nysor Ranked Contributor Lobby (/api/nysor/lobby/*).
  * Serves pure metadata directly; enforces 401/403 authentication and access checks
- * BEFORE returning honest 501 migration_pending until 0015 is approved and applied.
+ * BEFORE returning honest 501 migration_pending until 0015/0016 are approved and applied.
  */
 export async function handleV8NysorLobbyWorkerRoute(
   request: Request,
@@ -74,12 +74,28 @@ export async function handleV8NysorLobbyWorkerRoute(
     return migrationPendingResponse(request, env, 'Steward Coordination room');
   }
 
+  // v9 engineering-sync routes (claims, GitHub re-verify, replies, audit, close)
+  const isV9Route =
+    /\/(claim|close|verify-github|replies)$/.test(pathname) ||
+    pathname === '/api/nysor/lobby/audit' ||
+    pathname === '/api/nysor/lobby/repo-snapshot';
+
   // Protected reads & all mutations enforce 401 before 501
   if (pathname === '/api/nysor/lobby/me' || method !== 'GET') {
     const { user, response } = await requireAuth();
     if (response || !user) return response!;
-    return migrationPendingResponse(request, env, 'Nysor Ranked Contributor Lobby');
+    return migrationPendingResponse(
+      request,
+      env,
+      'Nysor Ranked Contributor Lobby',
+      isV9Route ? '0016_v9_nysor_engineering_sync.sql' : '0015_v8_nysor_lobby.sql',
+    );
   }
 
-  return migrationPendingResponse(request, env, 'Nysor Ranked Contributor Lobby');
+  return migrationPendingResponse(
+    request,
+    env,
+    'Nysor Ranked Contributor Lobby',
+    isV9Route ? '0016_v9_nysor_engineering_sync.sql' : '0015_v8_nysor_lobby.sql',
+  );
 }

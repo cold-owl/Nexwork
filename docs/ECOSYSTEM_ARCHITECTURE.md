@@ -192,3 +192,33 @@ AI must **never** silently install software, spend credits, expose private recor
 7. **Pilot optional Nysor bridge:** Connect a standalone `cold-owl/project-nysor` worker instance to the optional `NysorEngineAdapter` contract without coupling Draftwork Core (note: the separate `project-nysor` repository must be checked out independently to evolve its C++ runtime).
 8. **Draftwork Gaming Hub (implemented locally):** First-class `/gaming` tab and additive migration `0014_v7_draftwork_gaming.sql` (strictly append-only `gaming_points_ledger` with immutability triggers, Express `server/v7GamingStore.ts`, Worker parity `workers/src/v7Gaming.ts`). Provides engineering, collaborative team, community, seasonal, and independent `cold-owl/project-nysor` contribution missions with moderator-only review and contextual leaderboards. Gaming Points are strictly separated from Draftwork Credits, real money, and Professional Reputation. Production rollout awaits migration approval.
 9. **Nysor Ranked Contributor Lobby & Quest Hierarchy (implemented locally):** Accessible via `/gaming?tab=lobby` and `/nysor`, backed by additive migration `0015_v8_nysor_lobby.sql` (append-only `nysor_progression_ledger` with immutability triggers), Express `server/v8NysorLobbyStore.ts`, and Worker parity `workers/src/v8NysorLobby.ts`. Defines 7 ranks (Recruit → Steward; Principal/Steward require maintainer appointment), 6 isolated specialization tracks, parent/child quest decomposition, domain-scoped independent reviews, and transparent rank-based discussion rooms (non-sensitive rooms stay readable to all). Production rollout awaits migration approval.
+10. **Nysor Engineering Sync & Honest GitHub Evidence Verification (implemented locally):** Additive migration `0016_v9_nysor_engineering_sync.sql` plus SSRF-safe `server/githubEvidence.ts` (strictly allow-listing `api.github.com`). Grounds quests directly in `cold-owl/project-nysor` **HEAD `cf4309cb`** (pushed `2026-08-28`, open issues `#22–#28`, `include/nysor/runtime.hpp`, `include/nysor/conversion.hpp`, `include/nysor/package.hpp`, CMake test targets `nysor_core_test`, `nysor_graph_composition_test`, `nysor_09_dissolver_resolution_test`, `nysor_package_test`). Adds quest claims/participation, parent-objective progress rollups & closure guard (`409` while child quests remain unaccepted), revision resubmissions, linked discussion replies & post kinds (`help_request`, `rfc`, `experiment`, `mentorship`), and an append-only lobby audit trail (`nysor_lobby_audit_events`).
+
+---
+
+## 10. Durable Engineering Record & Remaining Gaps (Audited 2026-12-22)
+
+### Verified Live vs. Migration-Gated vs. Blocked
+
+| Ecosystem Area | Status | Notes / Blockers |
+|---|---|---|
+| Core identity, auth, projects, tasks, milestones, discussions, contributions, notifications, community | **Live (local + Worker)** | Baseline D1 migrations `0001–0004` |
+| Phase 2–6 collaboration, docs, invites, task dependencies, webhooks, security alerts | **Live locally / Migration-gated** | Worker code ready; awaits staging & approval for `0005–0007` |
+| V3 mentorship, organizations, opportunities, AI abstraction, admin | **Live locally / Migration-gated** | Worker code ready; awaits approval for `0008–0010` |
+| V4 portfolios, case studies, services, orders, hiring pipeline | **Live locally / Migration-gated** | Worker returns `501 migration_pending` until `0011`; payments explicitly `unconfigured` |
+| V5 Draftwork Network (matching, connections, DMs, Spaces, events) | **Live locally / Migration-gated** | Worker returns `501 migration_pending` until `0012` |
+| V6 Extensions Registry & append-only Credits Ledger | **Live locally / Migration-gated** | Worker serves `/meta` & `/policy`; DB routes await `0013` |
+| Achievements & meaningful progression | **Live derived evaluator** | Evaluates real API records gracefully across available modules |
+| Draftwork Gaming Hub (`/gaming`) | **Live locally / Migration-gated** | Worker serves `/meta`; DB routes await `0014` |
+| Nysor Ranked Contributor Lobby & Engineering Sync (`/gaming?tab=lobby`, `/nysor`) | **Live locally / Migration-gated** | Real repo snapshot (`cf4309cb`, issues `#22–#28`), claims, revisions, parent closure guard, SSRF-safe GitHub verifier, linked replies, audit log; Worker awaits `0015–0016` |
+| Draftwork Cloud (Linux dev containers / remote compute) | **Control-plane spec only** | External provider (Coder / Guacamole) not configured or authorized |
+| AI Assistant | **Optional / Unconfigured** | Never mandatory; requires server-side provider secret |
+| GitHub OAuth write/webhook sync, Email (Resend), Turnstile, R2 | **Explicitly unconfigured** | Public read-only GitHub API evidence verifier works without secrets (subject to rate limits; add server `GITHUB_TOKEN` for higher quota) |
+| Visual browser QA | **Blocked in container** | No Chromium/Playwright binary installed locally; run real browser QA before public release |
+
+### Recommended Next Priorities
+1. **Staging D1 rehearsal (`0005–0016`):** Run additive migrations against a staging D1 database, verify Worker parity end-to-end, and only then approve production rollout.
+2. **Real browser QA pass:** Verify responsive layouts (mobile/tablet/desktop) and light/dark themes across `/gaming`, `/nysor`, `/extensions`, `/credits`, `/achievements`, and `/dashboard`.
+3. **Server-side `GITHUB_TOKEN` + scheduled sync (optional):** Configure read-only GitHub token to raise public API rate limit for evidence verification and periodically refresh `cold-owl/project-nysor` open issues (`#22–#28`).
+4. **In-repo Nysor C++ PRs:** Open actual PRs directly inside `cold-owl/project-nysor` for `include/nysor/runtime.hpp` (canonical cycle-path extraction, empty-IR guard before `values.back()`, configurable `tf::Executor` thread count) and `include/nysor/conversion.hpp` (lossy-cast warnings).
+5. **External payment & compute decisions (deferred):** Keep marketplace payouts and Draftwork Cloud compute disabled until legal eligibility, provider selection, and budget guardrails are formally approved.

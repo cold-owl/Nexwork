@@ -39,6 +39,8 @@ export type CapabilityId =
   | 'extensions'
   | 'credits'
   | 'cloud'
+  | 'gaming'
+  | 'nysor_lobby'
   | 'ai_assistant'
   | 'nysor_engine';
 
@@ -186,6 +188,30 @@ export const CAPABILITY_REGISTRY: readonly CapabilityModuleSpec[] = Object.freez
     availabilityNote: 'Optional supporting tool. Execution requires server-side provider credentials and explicit user intent.',
   },
   {
+    id: 'gaming',
+    name: 'Draftwork Gaming Hub',
+    layer: 'ecosystem',
+    summary: 'Missions, collaborative team quests, seasonal events, progression, and contextual leaderboards — separate from Credits and Reputation.',
+    availability: 'live_migration_gated',
+    isCore: false,
+    defaultEnabled: true,
+    route: '/gaming',
+    availabilityNote: 'Live locally; Worker routes require additive migration 0014 on production D1.',
+    requiredMigration: '0014_v7_draftwork_gaming.sql',
+  },
+  {
+    id: 'nysor_lobby',
+    name: 'Nysor Ranked Contributor Lobby',
+    layer: 'external_engine',
+    summary: 'Optional ranked quest hierarchy (Recruit → Steward), 6 specialization tracks, and transparent discussions for cold-owl/project-nysor.',
+    availability: 'live_migration_gated',
+    isCore: false,
+    defaultEnabled: false,
+    route: '/nysor',
+    availabilityNote: 'Live locally with read-only public GitHub API snapshot & evidence verifier; Worker routes require migrations 0015–0016 on production D1.',
+    requiredMigration: '0015_v8_nysor_lobby.sql',
+  },
+  {
     id: 'nysor_engine',
     name: 'Nysor Computational Engine (Optional)',
     layer: 'external_engine',
@@ -194,7 +220,7 @@ export const CAPABILITY_REGISTRY: readonly CapabilityModuleSpec[] = Object.freez
     isCore: false,
     defaultEnabled: false,
     route: null,
-    availabilityNote: 'Independent project (cold-owl/project-nysor). Draftwork operates fully without Nysor; no runtime instance is bound yet.',
+    availabilityNote: 'Independent project (cold-owl/project-nysor, HEAD cf4309cb inspected read-only). Draftwork operates fully without Nysor; no live execution runtime is bound.',
   },
 ]);
 
