@@ -834,7 +834,7 @@ export default function NetworkPage() {
                     onClick={() => { setActiveSpaceSlug(s.slug); selectTab('spaces'); }}
                     className="block w-full text-left pt-3 border-t border-line first:border-t-0 first:pt-0 hover:opacity-85 cursor-pointer"
                   >
-                    <p className="text-sm font-medium text-ink">#{s.name}</p>
+                    <p className="text-sm font-medium text-ink">{s.name}</p>
                     <p className="text-xs text-ink-secondary mt-0.5 line-clamp-2">{s.description}</p>
                     <p className="text-[11px] font-mono text-ink-muted mt-1">{s.memberCount} members</p>
                   </button>
@@ -966,14 +966,14 @@ export default function NetworkPage() {
                   {person.networkProfile.currentExplorations || person.user.bio || 'Exploring engineering projects on Draftwork.'}
                 </p>
 
-                <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
-                  {person.networkProfile.technicalInterests.slice(0, 6).map((t) => (
-                    <span key={t} className="rounded border border-line bg-canvas-subtle px-2 py-0.5 text-ink-secondary">{t}</span>
-                  ))}
-                  {person.networkProfile.personalInterests.slice(0, 3).map((t) => (
-                    <span key={t} className="rounded border border-line px-2 py-0.5 text-ink-muted">{t}</span>
-                  ))}
-                </div>
+                {person.networkProfile.technicalInterests.length > 0 || person.networkProfile.personalInterests.length > 0 ? (
+                  <p className="text-[11px] font-mono text-ink-muted leading-relaxed">
+                    {[
+                      ...person.networkProfile.technicalInterests.slice(0, 6),
+                      ...person.networkProfile.personalInterests.slice(0, 3),
+                    ].join(' · ')}
+                  </p>
+                ) : null}
 
                 {person.match ? (
                   <div className="rounded-md border border-line bg-canvas-subtle p-3.5 space-y-2.5">
@@ -1530,11 +1530,9 @@ export default function NetworkPage() {
                   </div>
                 </div>
                 <p className="text-sm text-ink-secondary">{ev.description}</p>
-                <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
-                  {ev.tags.map((t) => (
-                    <span key={t} className="rounded border border-line bg-canvas-subtle px-2 py-0.5 text-ink-secondary">{t}</span>
-                  ))}
-                </div>
+                {ev.tags.length > 0 ? (
+                  <p className="text-[11px] font-mono text-ink-muted">{ev.tags.join(' · ')}</p>
+                ) : null}
                 {user ? (
                   <div className="flex gap-2 pt-2 border-t border-line">
                     <Button size="sm" variant={ev.myRegistration?.status === 'going' ? 'primary' : 'secondary'} onClick={() => handleRsvp(ev.id, 'going')}>

@@ -115,13 +115,13 @@ export default function LandingPage() {
         <div className="max-w-[1240px] mx-auto px-5 md:px-8 grid grid-cols-1 lg:grid-cols-12 items-center min-h-[560px] lg:min-h-[620px] gap-8 py-14 lg:py-0">
           <div className="lg:col-span-6 relative z-10 max-w-xl">
             <p className="text-xs font-mono text-ink-muted mb-5">
-              Open engineering collaboration platform
+              Open-world developer ecosystem
             </p>
             <h1 className="text-[clamp(2.35rem,4.5vw,3.75rem)] font-semibold leading-[1.06] tracking-[-0.03em] text-ink [text-wrap:balance]">
               Good ideas deserve great collaborators.
             </h1>
             <p className="mt-5 text-[16px] md:text-[17px] leading-[1.6] text-ink-secondary max-w-[50ch]">
-              Discover projects, build something new, find your people, and turn ideas into real technology.
+              Freedom to build, customize, and connect. Discover projects, learn together, find your people, and turn ideas into real technology.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <LinkButton to="/discover" variant="primary" size="lg">
@@ -132,9 +132,19 @@ export default function LandingPage() {
                 Start a project
               </LinkButton>
             </div>
-            <p className="mt-7 flex items-center gap-2 text-xs text-ink-muted">
-              <GitBranch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>No existing GitHub repository required to publish an idea or recruit a founding team.</span>
+            <p className="mt-7 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-muted">
+              <span className="inline-flex items-center gap-2">
+                <GitBranch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                No existing repository required to begin.
+              </span>
+              <span aria-hidden="true">&middot;</span>
+              <Link to="/network?tab=discover" className="text-ink-secondary hover:text-accent transition-colors">
+                Find your people
+              </Link>
+              <span aria-hidden="true">&middot;</span>
+              <Link to="/mentorship" className="text-ink-secondary hover:text-accent transition-colors">
+                Learn &amp; mentor
+              </Link>
             </p>
           </div>
 

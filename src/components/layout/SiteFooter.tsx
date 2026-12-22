@@ -11,20 +11,19 @@ export function SiteFooter() {
               {BRAND_CONFIG.name}
             </Link>
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-ink-secondary">
-              A collaborative engineering environment for turning early ideas into maintained, verifiable software and hardware projects.
+              Freedom to build, customize, and connect. A calm, modular ecosystem for turning ideas into maintained software and hardware projects.
             </p>
           </div>
 
           <div className="md:col-span-2">
             <h3 className="text-xs font-semibold text-ink">Platform</h3>
             <ul className="mt-3 space-y-2.5 text-sm text-ink-secondary">
-              <li><Link to="/discover" className="hover:text-ink transition-colors">Discover projects</Link></li>
-              <li><Link to="/network" className="hover:text-ink transition-colors">Draftwork Network</Link></li>
-              <li><Link to="/network?tab=spaces" className="hover:text-ink transition-colors">Community Spaces</Link></li>
-              <li><Link to="/network?tab=events" className="hover:text-ink transition-colors">Networking events</Link></li>
+              <li><Link to="/discover" className="hover:text-ink transition-colors">Explore projects</Link></li>
               <li><Link to="/projects/create" className="hover:text-ink transition-colors">Start a project</Link></li>
+              <li><Link to="/network?tab=discover" className="hover:text-ink transition-colors">Find people</Link></li>
+              <li><Link to="/network?tab=spaces" className="hover:text-ink transition-colors">Spaces</Link></li>
+              <li><Link to="/network?tab=events" className="hover:text-ink transition-colors">Events</Link></li>
               <li><Link to="/community" className="hover:text-ink transition-colors">Community</Link></li>
-              <li><Link to="/assistant" className="hover:text-ink transition-colors">AI Assistant</Link></li>
               <li><Link to="/about" className="hover:text-ink transition-colors">About</Link></li>
             </ul>
           </div>
@@ -32,14 +31,14 @@ export function SiteFooter() {
           <div className="md:col-span-3">
             <h3 className="text-xs font-semibold text-ink">Ecosystem &amp; Governance</h3>
             <ul className="mt-3 space-y-2.5 text-sm text-ink-secondary">
-              <li><Link to="/mentorship" className="hover:text-ink transition-colors">Mentorship</Link></li>
+              <li><Link to="/mentorship" className="hover:text-ink transition-colors">Mentorship &amp; learning</Link></li>
               <li><Link to="/organizations" className="hover:text-ink transition-colors">Organizations</Link></li>
               <li><Link to="/opportunities" className="hover:text-ink transition-colors">Opportunities</Link></li>
+              <li><Link to="/assistant" className="hover:text-ink transition-colors">AI Assistant (optional)</Link></li>
               <li><Link to="/admin" className="hover:text-ink transition-colors">Admin &amp; operations</Link></li>
               <li><Link to="/guidelines" className="hover:text-ink transition-colors">Community guidelines</Link></li>
               <li><Link to="/privacy" className="hover:text-ink transition-colors">Privacy policy</Link></li>
               <li><Link to="/terms" className="hover:text-ink transition-colors">Terms of use</Link></li>
-              <li><Link to="/contact" className="hover:text-ink transition-colors">Contact</Link></li>
             </ul>
           </div>
 
@@ -64,6 +63,11 @@ export function SiteFooter() {
                   Email
                 </a>
               </li>
+              <li>
+                <Link to="/contact" className="hover:text-ink transition-colors">
+                  Contact
+                </Link>
+              </li>
             </ul>
           </div>
         </div>
@@ -73,7 +77,7 @@ export function SiteFooter() {
             &copy; {BRAND_CONFIG.copyrightYear} {BRAND_CONFIG.name}. Demonstration entries are labeled as sample data.
           </span>
           <span className="font-mono">
-            Cloudflare Workers &middot; D1
+            Open-world developer ecosystem
           </span>
         </div>
       </div>

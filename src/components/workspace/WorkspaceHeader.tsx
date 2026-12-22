@@ -84,7 +84,7 @@ export function WorkspaceHeader({
     <>
       <nav aria-label="Breadcrumb" className="text-xs text-ink-muted mb-5 flex items-center gap-2 min-w-0">
         <Link to="/discover" className="hover:text-ink transition-colors whitespace-nowrap shrink-0">
-          Discover
+          Explore
         </Link>
         <span aria-hidden="true">/</span>
         <span className="text-ink-secondary truncate">{project.name}</span>
@@ -186,10 +186,10 @@ export function WorkspaceHeader({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 xl:pt-1">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0 xl:pt-1">
           {isActiveMember ? (
-            <Button variant="secondary" onClick={onContributeClick}>
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            <Button variant="primary" size="sm" onClick={onContributeClick}>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               Contribute
             </Button>
           ) : isPendingMember ? (
@@ -208,13 +208,14 @@ export function WorkspaceHeader({
                 </Button>
               </div>
             ) : (
-              <Button variant="secondary" onClick={() => onSetConfirmWithdraw(true)}>
+              <Button variant="secondary" size="sm" onClick={() => onSetConfirmWithdraw(true)}>
                 Withdraw request
               </Button>
             )
           ) : (
             <Button
               variant="primary"
+              size="sm"
               onClick={() => {
                 if (!isSignedIn) {
                   onRequireSignIn();
@@ -224,53 +225,54 @@ export function WorkspaceHeader({
               }}
               disabled={!project.acceptingContributors || Boolean(project.archivedAt)}
             >
-              <UserPlus className="w-4 h-4" aria-hidden="true" />
+              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
               {project.acceptingContributors ? 'Request to join' : 'Team paused'}
             </Button>
           )}
-
-          {!isActiveMember && project.openTaskCount > 0 ? (
-            <Button variant="secondary" onClick={onContributeClick}>
-              Contribute
-            </Button>
-          ) : null}
 
           {hasValidRepo ? (
             <a
               href={project.repositoryUrl!}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium border border-line-strong bg-surface rounded-md text-ink hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+              title="Open repository"
+              className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium border border-line bg-surface rounded-md text-ink-secondary hover:text-ink hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
             >
-              <GitBranch className="w-4 h-4" aria-hidden="true" />
-              Repository
-              <ExternalLink className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+              <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Repo</span>
+              <ExternalLink className="w-3 h-3 text-ink-muted" aria-hidden="true" />
             </a>
           ) : null}
 
-          <Button
-            variant="secondary"
+          <button
+            type="button"
             onClick={onBookmark}
             disabled={busyAction === 'bookmark'}
             aria-pressed={Boolean(project.isBookmarked)}
             aria-label={project.isBookmarked ? 'Remove saved project' : 'Save project'}
+            title={project.isBookmarked ? 'Saved' : 'Save project'}
+            className="w-9 h-9 rounded-md border border-line bg-surface flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-hover transition-colors cursor-pointer disabled:opacity-50 shrink-0"
           >
             <Bookmark
               className="w-4 h-4"
               fill={project.isBookmarked ? 'currentColor' : 'none'}
               aria-hidden="true"
             />
-            {project.isBookmarked ? 'Saved' : 'Save'}
-          </Button>
+          </button>
 
-          <Button variant="ghost" onClick={onShare} aria-label="Copy project link">
+          <button
+            type="button"
+            onClick={onShare}
+            aria-label="Copy project link"
+            title="Copy project link"
+            className="w-9 h-9 rounded-md border border-line bg-surface flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-hover transition-colors cursor-pointer shrink-0"
+          >
             <Share2 className="w-4 h-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Share</span>
-          </Button>
+          </button>
 
           {canEdit ? (
-            <Button variant="secondary" onClick={onManageClick}>
-              <Settings2 className="w-4 h-4" aria-hidden="true" />
+            <Button variant="secondary" size="sm" onClick={onManageClick}>
+              <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
               Manage
             </Button>
           ) : null}

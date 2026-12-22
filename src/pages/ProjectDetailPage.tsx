@@ -1,8 +1,9 @@
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Maximize2, Minimize2, X } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
+import { useFocusMode } from '../components/layout/AppLayout';
 import type {
   ContributionType,
   DifficultyLevel,
@@ -58,6 +59,7 @@ export default function ProjectDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const { focusMode, setFocusMode, toggleFocusMode } = useFocusMode();
 
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -73,6 +75,22 @@ export default function ProjectDetailPage() {
 
   // Shared task quick filter (so Header/Overview "Contribute" can jump straight to Available tasks)
   const [taskFilter, setTaskFilter] = useState<TaskQuickFilter>('all');
+  const [showCollaboratorFinder, setShowCollaboratorFinder] = useState(false);
+
+  useEffect(() => {
+    if (!focusMode) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      setFocusMode(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [focusMode, setFocusMode]);
 
   const noticeTimerRef = useRef<number | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -743,57 +761,78 @@ export default function ProjectDetailPage() {
       ) : null}
 
       {/* Workspace Navigation */}
-      <div className="border-b border-line mt-4 overflow-x-auto">
-        <div
-          role="tablist"
-          aria-label="Project workspace sections"
-          className="flex items-center gap-6 min-w-max"
-        >
-          {tabs.map((tab, idx) => {
-            const count =
-              tab.id === 'tasks'
-                ? project.tasks.length
-                : tab.id === 'discussions'
-                  ? project.discussions.length
-                  : tab.id === 'team'
-                    ? activeMembers.length
-                    : tab.id === 'roadmap'
-                      ? project.milestones.length
-                      : tab.id === 'activity'
-                        ? project.activity.length
-                        : null;
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                ref={(el) => {
-                  tabRefs.current[idx] = el;
-                }}
-                id={`workspace-tab-${tab.id}`}
-                role="tab"
-                type="button"
-                aria-selected={selected}
-                aria-controls={`workspace-panel-${tab.id}`}
-                tabIndex={selected ? 0 : -1}
-                onClick={() => selectTab(tab.id)}
-                onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className={`relative py-3.5 text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  selected ? 'text-ink' : 'text-ink-secondary hover:text-ink'
-                }`}
-              >
-                {tab.label}
-                {count !== null && count > 0 ? (
-                  <span className="ml-1.5 font-mono text-xs text-ink-muted tabular-nums">
-                    {count}
-                  </span>
-                ) : null}
-                {selected ? (
-                  <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-accent" aria-hidden="true" />
-                ) : null}
-              </button>
-            );
-          })}
+      <div className="border-b border-line mt-4 flex items-center justify-between gap-4">
+        <div className="overflow-x-auto min-w-0 flex-1">
+          <div
+            role="tablist"
+            aria-label="Project workspace sections"
+            className="flex items-center gap-6 min-w-max"
+          >
+            {tabs.map((tab, idx) => {
+              const count =
+                tab.id === 'tasks'
+                  ? project.tasks.length
+                  : tab.id === 'discussions'
+                    ? project.discussions.length
+                    : tab.id === 'team'
+                      ? activeMembers.length
+                      : tab.id === 'roadmap'
+                        ? project.milestones.length
+                        : tab.id === 'activity'
+                          ? project.activity.length
+                          : null;
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  ref={(el) => {
+                    tabRefs.current[idx] = el;
+                  }}
+                  id={`workspace-tab-${tab.id}`}
+                  role="tab"
+                  type="button"
+                  aria-selected={selected}
+                  aria-controls={`workspace-panel-${tab.id}`}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => selectTab(tab.id)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  className={`relative py-3.5 text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    selected ? 'text-ink' : 'text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  {tab.label}
+                  {count !== null && count > 0 ? (
+                    <span className="ml-1.5 font-mono text-xs text-ink-muted tabular-nums">
+                      {count}
+                    </span>
+                  ) : null}
+                  {selected ? (
+                    <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-accent" aria-hidden="true" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={toggleFocusMode}
+          aria-pressed={focusMode}
+          title={focusMode ? 'Exit focus view (Esc)' : 'Hide site header and footer for focus view'}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-ink whitespace-nowrap shrink-0 py-1.5 px-2 rounded-md hover:bg-surface-hover transition-colors cursor-pointer"
+        >
+          {focusMode ? (
+            <>
+              <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Exit focus</span>
+            </>
+          ) : (
+            <>
+              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Focus</span>
+            </>
+          )}
+        </button>
       </div>
 
       {/* Active Panel */}
@@ -879,7 +918,7 @@ export default function ProjectDetailPage() {
         ) : null}
 
         {activeTab === 'team' ? (
-          <div className="space-y-6">
+          <div className="space-y-8">
             <WorkspaceTeamTab
               project={project}
               activeMembers={activeMembers}
@@ -893,7 +932,26 @@ export default function ProjectDetailPage() {
               onReviewContribution={handleReviewContribution}
               onRequireSignIn={requireSignIn}
             />
-            <ProjectCollaboratorsPanel projectSlug={project.slug} />
+            <div className="border-t border-line pt-6">
+              <button
+                type="button"
+                onClick={() => setShowCollaboratorFinder((v) => !v)}
+                aria-expanded={showCollaboratorFinder}
+                className="inline-flex items-center gap-2 text-sm font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+              >
+                {showCollaboratorFinder ? (
+                  <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                )}
+                Find collaborators &amp; related Spaces
+              </button>
+              {showCollaboratorFinder ? (
+                <div className="mt-4">
+                  <ProjectCollaboratorsPanel projectSlug={project.slug} />
+                </div>
+              ) : null}
+            </div>
           </div>
         ) : null}
 

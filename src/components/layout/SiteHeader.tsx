@@ -1,16 +1,16 @@
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Menu, Moon, Search, Sun, X } from 'lucide-react';
+import { Bell, Menu, Moon, Search, Sun, X } from 'lucide-react';
 import { BRAND_CONFIG } from '../../config/brand';
 import { useTheme } from '../../app/ThemeContext';
 import { useAuth } from '../../app/AuthContext';
 import { LinkButton } from '../ui/Button';
 
 const NAV_ITEMS = [
-  { to: '/discover', label: 'Discover' },
+  { to: '/discover', label: 'Explore' },
   { to: '/network', label: 'Network' },
   { to: '/community', label: 'Community' },
-  { to: '/mentorship', label: 'Mentorship' },
+  { to: '/mentorship', label: 'Learn' },
   { to: '/organizations', label: 'Organizations' },
 ];
 
@@ -83,9 +83,11 @@ export function SiteHeader() {
             <>
               <Link
                 to="/notifications"
-                className="text-sm font-medium text-ink-secondary hover:text-ink whitespace-nowrap shrink-0 px-2 py-1"
+                aria-label="Notifications"
+                title="Notifications"
+                className="w-8 h-8 rounded-md flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-hover transition-colors shrink-0"
               >
-                Notifications
+                <Bell className="w-4 h-4" />
               </Link>
               <LinkButton to="/dashboard" variant="primary" size="sm">
                 Dashboard

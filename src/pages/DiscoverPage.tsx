@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, LayoutGrid, Link2, List, Search, X } from 'lucide-react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import {
@@ -270,10 +270,21 @@ export default function DiscoverPage() {
     <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-12 lg:py-16">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-8 border-b border-line">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight text-ink">Discover projects</h1>
+          <h1 className="text-3xl font-semibold tracking-tight text-ink">Explore projects</h1>
           <p className="mt-2 text-sm text-ink-secondary max-w-xl">
             Browse early ideas without a repository yet, active teams, and established open-source projects looking for collaborators.
           </p>
+          <nav aria-label="Discovery sections" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            <span className="font-medium text-ink">Projects</span>
+            <span aria-hidden="true" className="text-ink-muted">&middot;</span>
+            <Link to="/network?tab=discover" className="text-ink-secondary hover:text-accent transition-colors">
+              People
+            </Link>
+            <span aria-hidden="true" className="text-ink-muted">&middot;</span>
+            <Link to="/opportunities" className="text-ink-secondary hover:text-accent transition-colors">
+              Opportunities
+            </Link>
+          </nav>
         </div>
         <LinkButton to="/projects/create" variant="primary" size="md" className="self-start md:self-auto">
           Start a project

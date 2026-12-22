@@ -66,7 +66,6 @@ export function WorkspaceOverviewTab({
   busyAction,
   onSelectTab,
   onReportProject,
-  onOpenJoin,
 }: WorkspaceOverviewTabProps) {
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('');
@@ -120,30 +119,29 @@ export function WorkspaceOverviewTab({
 
         {/* Early-stage welcoming guidance when no repo or founding team yet */}
         {isEarlyStage ? (
-          <section className="border border-line bg-canvas-subtle rounded-lg p-5 md:p-6">
-            <h2 className="text-sm font-semibold text-ink">Early-stage project workspace</h2>
-            <p className="mt-1.5 text-sm text-ink-secondary leading-relaxed max-w-2xl">
+          <section className="border border-line bg-canvas-subtle rounded-lg px-5 py-4">
+            <p className="text-sm text-ink-secondary leading-relaxed max-w-2xl">
+              <span className="font-semibold text-ink">Early-stage workspace.</span>{' '}
               {project.maturityLevel === 'idea'
-                ? 'This project is forming its concept and founding team. You do not need an existing codebase to contribute—join the technical discussions, help shape the roadmap, or pick up an open planning task.'
-                : 'No GitHub repository is linked yet. Specifications, discussions, tasks, and milestones live right here until the team connects a source repository.'}
+                ? 'This project is forming its concept and founding team — no existing codebase is required to contribute.'
+                : 'No repository is linked yet. Specifications, discussions, tasks, and milestones live here until the team connects one.'}
             </p>
-            <div className="mt-4 flex flex-wrap items-center gap-2.5">
-              {project.acceptingContributors && !project.archivedAt && !project.viewerMembership ? (
-                <Button size="sm" onClick={onOpenJoin}>
-                  Request to join
-                </Button>
-              ) : null}
-              <Button variant="secondary" size="sm" onClick={() => onSelectTab('discussions')}>
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => onSelectTab('discussions')}
+                className="text-accent hover:underline cursor-pointer"
+              >
                 Open discussions
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
+              </button>
+              <button
+                type="button"
                 onClick={() => onSelectTab('tasks', { taskFilter: 'available' })}
+                className="inline-flex items-center gap-1 text-ink-secondary hover:text-ink cursor-pointer"
               >
                 Browse open tasks
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </Button>
+                <ArrowRight className="w-3 h-3" aria-hidden="true" />
+              </button>
             </div>
           </section>
         ) : null}

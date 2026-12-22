@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Bookmark } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
+import { updatePageSeo } from '../lib/seo';
 import type { ContributionRecord, NotificationItem, ProjectSummary, PublicUser } from '../types/domain';
 import {
   classifyProjectActivity,
@@ -49,12 +50,80 @@ interface DashboardResponse {
   }>;
 }
 
+interface NetworkDashboardSummary {
+  counts: {
+    connections: number;
+    incomingRequests: number;
+    unreadConversations: number;
+    joinedSpaces: number;
+  };
+  recentConnections: Array<{
+    id: string;
+    username: string;
+    displayName: string;
+  }>;
+  recommendedSpaces: Array<{
+    id: string;
+    slug: string;
+    name: string;
+    description: string;
+    memberCount: number;
+  }>;
+  upcomingEvents: Array<{
+    id: string;
+    slug: string;
+    title: string;
+    startsAt: string;
+    timezone: string;
+  }>;
+}
+
+interface LearningPlanSummary {
+  id: string;
+  title: string;
+  focusArea: string;
+  milestones: Array<{ id: string; title: string; completed: boolean }>;
+  progressPercent: number;
+}
+
 type InboxStatusFilter = 'all' | 'open' | 'in_progress' | 'in_review' | 'completed';
+type DashboardFocus = 'overview' | 'building' | 'exploring' | 'connecting' | 'learning';
+
+const FOCUS_STORAGE_KEY = 'draftwork_dashboard_focus';
+
+const FOCUS_TABS: Array<{ id: DashboardFocus; label: string; hint: string }> = [
+  { id: 'overview', label: 'Overview', hint: 'Calm snapshot of what matters right now.' },
+  { id: 'building', label: 'Building', hint: 'Projects you maintain or joined, assigned tasks, and milestones.' },
+  { id: 'exploring', label: 'Exploring', hint: 'Saved projects and transparent matches from your profile.' },
+  { id: 'connecting', label: 'Connecting', hint: 'Invitations, connections, Spaces, and upcoming events.' },
+  { id: 'learning', label: 'Learning', hint: 'Learning plans, mentorship links, and contribution history.' },
+];
+
+function readSavedFocus(): DashboardFocus {
+  try {
+    const raw = window.localStorage.getItem(FOCUS_STORAGE_KEY);
+    if (
+      raw === 'overview' ||
+      raw === 'building' ||
+      raw === 'exploring' ||
+      raw === 'connecting' ||
+      raw === 'learning'
+    ) {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors in restricted browsers.
+  }
+  return 'overview';
+}
 
 export default function DashboardPage() {
   const { user, logout } = useAuth();
+  const [focus, setFocus] = useState<DashboardFocus>(() => readSavedFocus());
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [discoverPool, setDiscoverPool] = useState<ProjectSummary[]>([]);
+  const [networkSummary, setNetworkSummary] = useState<NetworkDashboardSummary | null>(null);
+  const [learningPlans, setLearningPlans] = useState<LearningPlanSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -62,17 +131,38 @@ export default function DashboardPage() {
   const [taskStatusFilter, setTaskStatusFilter] = useState<InboxStatusFilter>('all');
   const [taskProjectFilter, setTaskProjectFilter] = useState<string>('all');
 
+  useEffect(() => {
+    updatePageSeo({
+      title: 'Workspace',
+      description: 'Personal Draftwork workspace for projects, assigned tasks, connections, and learning.',
+      robots: 'noindex,nofollow',
+    });
+  }, []);
+
+  const selectFocus = (next: DashboardFocus) => {
+    setFocus(next);
+    try {
+      window.localStorage.setItem(FOCUS_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage access errors.
+    }
+  };
+
   const load = useCallback(async () => {
     if (!user) return;
     setLoading(true);
     setError(null);
     try {
-      const [dashboardRes, projectsRes] = await Promise.all([
+      const [dashboardRes, projectsRes, netRes, plansRes] = await Promise.all([
         apiRequest<DashboardResponse>('/api/dashboard'),
         apiRequest<{ projects: ProjectSummary[] }>('/api/projects').catch(() => ({ projects: [] })),
+        apiRequest<NetworkDashboardSummary>('/api/network/dashboard').catch(() => null),
+        apiRequest<{ plans: LearningPlanSummary[] }>('/api/mentorship/plans').catch(() => ({ plans: [] })),
       ]);
       setData(dashboardRes);
       setDiscoverPool(projectsRes.projects);
+      setNetworkSummary(netRes);
+      setLearningPlans(Array.isArray(plansRes.plans) ? plansRes.plans : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load your workspace right now.');
     } finally {
@@ -141,7 +231,7 @@ export default function DashboardPage() {
     return recommendProjectsForUser(
       discoverPool.filter((p) => !memberSlugs.has(p.slug)),
       data.user,
-      3,
+      4,
     );
   }, [data, discoverPool]);
 
@@ -196,32 +286,44 @@ export default function DashboardPage() {
   const selfReportedContributions = data.contributions.filter(
     (c) => c.verificationStatus === 'self_reported',
   ).length;
-  const activeAssignedTasks = data.assignedTasks.filter((t) => t.status !== 'completed').length;
+  const openTasks = data.assignedTasks.filter((t) => t.status !== 'completed');
+  const activeAssignedTasks = openTasks.length;
+  const activeProjects = [...data.createdProjects, ...data.joinedProjects];
+  const activeFocusMeta = FOCUS_TABS.find((t) => t.id === focus) ?? FOCUS_TABS[0];
 
   return (
-    <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-10">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-8 border-b border-line">
+    <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-8">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-line">
         <div>
           <p className="text-xs font-mono text-ink-muted">Workspace</p>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight text-ink">
             {data.user.displayName}
           </h1>
           <p className="mt-1.5 text-sm text-ink-secondary">
-            Profile completeness: {completionCount}/4 fields &middot;{' '}
-            <Link to={`/u/${data.user.username}`} className="text-accent hover:underline">
-              View public profile
-            </Link>
+            {activeFocusMeta.hint}
+            {completionCount < 4 ? (
+              <>
+                {' '}&middot;{' '}
+                <Link to={`/u/${data.user.username}`} className="text-accent hover:underline">
+                  Complete profile ({completionCount}/4)
+                </Link>
+              </>
+            ) : (
+              <>
+                {' '}&middot;{' '}
+                <Link to={`/u/${data.user.username}`} className="text-ink-secondary hover:text-accent">
+                  Public profile
+                </Link>
+              </>
+            )}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <LinkButton to="/settings" variant="secondary" size="sm">
-            Settings
-          </LinkButton>
-          <LinkButton to="/discover" variant="secondary" size="sm">
-            Find a project
-          </LinkButton>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <LinkButton to="/projects/create" variant="primary" size="sm">
             Start a project
+          </LinkButton>
+          <LinkButton to="/settings" variant="secondary" size="sm">
+            Settings
           </LinkButton>
           <Button variant="ghost" size="sm" onClick={() => logout()}>
             Sign out
@@ -230,12 +332,10 @@ export default function DashboardPage() {
       </div>
 
       {/* Real workspace summary strip */}
-      <dl className="grid grid-cols-2 md:grid-cols-4 gap-6 border-b border-line pb-8 tabular-nums">
+      <dl className="grid grid-cols-2 md:grid-cols-4 gap-6 border-b border-line pb-7 tabular-nums">
         <div>
           <dt className="text-xs text-ink-muted">Projects</dt>
-          <dd className="mt-1 text-2xl font-semibold text-ink">
-            {data.createdProjects.length + data.joinedProjects.length}
-          </dd>
+          <dd className="mt-1 text-2xl font-semibold text-ink">{activeProjects.length}</dd>
           <p className="text-[11px] font-mono text-ink-muted mt-0.5">
             {data.createdProjects.length} created &middot; {data.joinedProjects.length} joined
           </p>
@@ -248,14 +348,14 @@ export default function DashboardPage() {
           </p>
         </div>
         <div>
-          <dt className="text-xs text-ink-muted">Contribution record</dt>
+          <dt className="text-xs text-ink-muted">Verified work</dt>
           <dd className="mt-1 text-2xl font-semibold text-ink">{maintainerApproved + autoVerified}</dd>
           <p className="text-[11px] font-mono text-ink-muted mt-0.5">
-            {maintainerApproved} approved &middot; {autoVerified} verified &middot; {selfReportedContributions} self-reported
+            {maintainerApproved} approved &middot; {autoVerified} verified
           </p>
         </div>
         <div>
-          <dt className="text-xs text-ink-muted">Needs attention</dt>
+          <dt className="text-xs text-ink-muted">Attention</dt>
           <dd className="mt-1 text-2xl font-semibold text-ink">
             {data.pendingRequests.length + unreadNotifications}
           </dd>
@@ -265,341 +365,686 @@ export default function DashboardPage() {
         </div>
       </dl>
 
+      {/* Intent-driven contextual focus tabs */}
+      <nav aria-label="Workspace focus" className="border-b border-line overflow-x-auto">
+        <div className="flex items-center gap-6 min-w-max">
+          {FOCUS_TABS.map((tab) => {
+            const active = focus === tab.id;
+            const count =
+              tab.id === 'building'
+                ? activeProjects.length
+                : tab.id === 'exploring'
+                  ? data.bookmarkedProjects.length
+                  : tab.id === 'connecting' && networkSummary
+                    ? networkSummary.counts.incomingRequests + networkSummary.counts.unreadConversations
+                    : tab.id === 'learning'
+                      ? learningPlans.length
+                      : 0;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => selectFocus(tab.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`relative py-3 text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  active ? 'text-ink' : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {tab.label}
+                {count > 0 ? (
+                  <span className="ml-1.5 font-mono text-xs text-ink-muted tabular-nums">
+                    {count}
+                  </span>
+                ) : null}
+                {active ? (
+                  <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-accent" aria-hidden="true" />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
       {actionError ? (
         <div role="alert" className="px-4 py-2.5 border border-danger/50 bg-surface rounded-md text-sm text-danger">
           {actionError}
         </div>
       ) : null}
 
-      {/* Pending requests for owned projects */}
-      {data.pendingRequests.length > 0 ? (
-        <section className="border border-line bg-surface rounded-lg p-6">
-          <h2 className="text-base font-semibold text-ink">Pending team requests</h2>
-          <div className="mt-4 divide-y divide-line">
-            {data.pendingRequests.map((req) => (
-              <div key={req.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="text-sm">
-                  <Link to={`/u/${req.username}`} className="font-semibold text-ink hover:text-accent">
-                    {req.displayName}
-                  </Link>{' '}
-                  <span className="text-ink-secondary">wants to join</span>{' '}
-                  <Link to={`/projects/${req.projectSlug}?tab=team`} className="font-medium text-ink hover:text-accent">
-                    {req.projectName}
-                  </Link>
-                  {req.requestMessage ? (
-                    <p className="mt-1 text-xs text-ink-secondary leading-relaxed max-w-xl">
-                      “{req.requestMessage}”
-                    </p>
-                  ) : null}
-                  {(req.requestSkills || req.skills.length > 0) ? (
-                    <span className="block font-mono text-xs text-ink-muted mt-0.5">
-                      {req.requestSkills || req.skills.slice(0, 4).join(' / ')}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button size="sm" onClick={() => handleDecision(req.projectSlug, req.userId, 'active')}>
-                    Approve
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => handleDecision(req.projectSlug, req.userId, 'declined')}
-                  >
-                    Decline
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
-        <div className="lg:col-span-8 space-y-10">
-          {/* Unified task inbox */}
-          <section>
-            <div className="flex flex-wrap items-baseline justify-between gap-3 pb-3 border-b border-line">
-              <h2 className="text-lg font-semibold text-ink">Task inbox</h2>
-              {data.assignedTasks.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    aria-label="Filter tasks by status"
-                    value={taskStatusFilter}
-                    onChange={(e) => setTaskStatusFilter(e.target.value as InboxStatusFilter)}
-                    className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
-                  >
-                    <option value="all">All statuses</option>
-                    <option value="open">Open</option>
-                    <option value="in_progress">In progress</option>
-                    <option value="in_review">In review</option>
-                    <option value="completed">Completed</option>
-                  </select>
-                  {taskProjects.length > 1 ? (
-                    <select
-                      aria-label="Filter tasks by project"
-                      value={taskProjectFilter}
-                      onChange={(e) => setTaskProjectFilter(e.target.value)}
-                      className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
-                    >
-                      <option value="all">All projects</option>
-                      {taskProjects.map(([slug, name]) => (
-                        <option key={slug} value={slug}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-            {data.assignedTasks.length === 0 ? (
-              <p className="py-6 text-sm text-ink-muted">
-                No tasks currently assigned to you.{' '}
-                <Link to="/discover?open=1" className="text-accent hover:underline">
-                  Browse open projects
-                </Link>.
-              </p>
-            ) : filteredTasks.length === 0 ? (
-              <p className="py-6 text-sm text-ink-muted">
-                No tasks match the selected status or project filter.
-              </p>
-            ) : (
-              <div className="divide-y divide-line">
-                {filteredTasks.map((t) => (
-                  <div key={t.id} className="py-4 flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <Link
-                        to={`/projects/${t.projectSlug}?tab=tasks`}
-                        className="text-sm font-medium text-ink hover:text-accent transition-colors"
-                      >
-                        {t.title}
+      {/* OVERVIEW — calm, low-noise snapshot */}
+      {focus === 'overview' ? (
+        <div className="space-y-8">
+          {data.pendingRequests.length > 0 ? (
+            <section className="border border-line bg-surface rounded-lg p-6">
+              <h2 className="text-base font-semibold text-ink">Needs attention — pending join requests</h2>
+              <div className="mt-4 divide-y divide-line">
+                {data.pendingRequests.map((req) => (
+                  <div key={req.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-sm">
+                      <Link to={`/u/${req.username}`} className="font-semibold text-ink hover:text-accent">
+                        {req.displayName}
+                      </Link>{' '}
+                      <span className="text-ink-secondary">wants to join</span>{' '}
+                      <Link to={`/projects/${req.projectSlug}?tab=team`} className="font-medium text-ink hover:text-accent">
+                        {req.projectName}
                       </Link>
-                      <div className="text-xs text-ink-muted mt-0.5">{t.projectName}</div>
+                      {req.requestMessage ? (
+                        <p className="mt-1 text-xs text-ink-secondary leading-relaxed max-w-xl">
+                          “{req.requestMessage}”
+                        </p>
+                      ) : null}
                     </div>
-                    <span className="font-mono text-xs text-ink-secondary shrink-0">
-                      {t.status.replace('_', ' ')}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button size="sm" onClick={() => handleDecision(req.projectSlug, req.userId, 'active')}>
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleDecision(req.projectSlug, req.userId, 'declined')}
+                      >
+                        Decline
+                      </Button>
+                    </div>
                   </div>
                 ))}
               </div>
-            )}
-          </section>
+            </section>
+          ) : null}
 
-          <section>
-            <h2 className="text-lg font-semibold text-ink pb-3 border-b border-line">Created projects</h2>
-            {data.createdProjects.length === 0 ? (
-              <div className="py-6 text-sm text-ink-muted">
-                No projects created yet.{' '}
-                <Link to="/projects/create" className="text-accent hover:underline">
-                  Start one from an idea
-                </Link>.
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+            <div className="lg:col-span-7 space-y-8">
+              <section>
+                <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
+                  <h2 className="text-base font-semibold text-ink">Active work</h2>
+                  <button
+                    type="button"
+                    onClick={() => selectFocus('building')}
+                    className="text-xs text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    Open Building
+                    <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {openTasks.length === 0 && activeProjects.length === 0 ? (
+                  <p className="py-6 text-sm text-ink-muted">
+                    Nothing active yet.{' '}
+                    <Link to="/discover?open=1" className="text-accent hover:underline">
+                      Explore open projects
+                    </Link>{' '}
+                    or{' '}
+                    <Link to="/projects/create" className="text-accent hover:underline">
+                      start one from an idea
+                    </Link>.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-line">
+                    {openTasks.slice(0, 4).map((t) => (
+                      <div key={t.id} className="py-3.5 flex items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <Link
+                            to={`/projects/${t.projectSlug}?tab=tasks`}
+                            className="text-sm font-medium text-ink hover:text-accent transition-colors"
+                          >
+                            {t.title}
+                          </Link>
+                          <div className="text-xs text-ink-muted mt-0.5">{t.projectName}</div>
+                        </div>
+                        <span className="font-mono text-xs text-ink-secondary shrink-0">
+                          {t.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                    ))}
+                    {openTasks.length === 0
+                      ? activeProjects.slice(0, 4).map((p) => (
+                          <div key={p.id} className="py-3.5 flex items-center justify-between gap-4">
+                            <div className="min-w-0">
+                              <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
+                                {p.name}
+                              </Link>
+                              <p className="text-xs text-ink-muted mt-0.5">
+                                {formatMaturityLabel(p.maturityLevel)} &middot; {classifyProjectActivity(p.lastActivityAt).label}
+                              </p>
+                            </div>
+                            <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
+                              {p.openTaskCount} open tasks
+                            </span>
+                          </div>
+                        ))
+                      : null}
+                  </div>
+                )}
+              </section>
+
+              {activeProjects.length > 0 && openTasks.length > 0 ? (
+                <section>
+                  <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
+                    <h2 className="text-base font-semibold text-ink">Your projects</h2>
+                    <span className="font-mono text-xs text-ink-muted tabular-nums">{activeProjects.length} total</span>
+                  </div>
+                  <div className="divide-y divide-line">
+                    {activeProjects.slice(0, 4).map((p) => (
+                      <div key={p.id} className="py-3.5 flex items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
+                            {p.name}
+                          </Link>
+                          <p className="text-xs text-ink-muted mt-0.5 line-clamp-1">
+                            {p.isDraft ? 'Draft · ' : ''}
+                            {formatMaturityLabel(p.maturityLevel)} &middot; {classifyProjectActivity(p.lastActivityAt).label}
+                          </p>
+                        </div>
+                        <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
+                          {p.contributorCount} members
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+            </div>
+
+            <aside className="lg:col-span-5 space-y-8">
+              <PendingInvitationsCard onChanged={load} />
+
+              <section className="border-t border-line pt-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-ink">
+                    Updates {unreadNotifications > 0 ? `(${unreadNotifications} unread)` : ''}
+                  </h2>
+                  <Link to="/notifications" className="text-xs text-accent hover:underline">
+                    View all
+                  </Link>
+                </div>
+                {data.notifications.length === 0 ? (
+                  <p className="mt-2.5 text-xs text-ink-muted">All caught up.</p>
+                ) : (
+                  <ul className="mt-3 space-y-2.5 text-xs text-ink-secondary">
+                    {data.notifications.slice(0, 3).map((n) => (
+                      <li key={n.id}>
+                        <p className={!n.readAt ? 'text-ink font-medium' : ''}>{n.content}</p>
+                        <span className="font-mono text-ink-muted">{formatRelativeDate(n.createdAt)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {recommendations.length > 0 ? (
+                <section className="border-t border-line pt-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-ink">Suggested from your profile</h2>
+                    <button
+                      type="button"
+                      onClick={() => selectFocus('exploring')}
+                      className="text-xs text-accent hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      More
+                      <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[11px] text-ink-muted">
+                    Matched from declared skills and interests only.
+                  </p>
+                  <ul className="mt-3 space-y-3 text-xs">
+                    {recommendations.slice(0, 3).map((rec) => (
+                      <li key={rec.project.id}>
+                        <Link to={`/projects/${rec.project.slug}`} className="font-medium text-ink hover:text-accent">
+                          {rec.project.name}
+                        </Link>
+                        <p className="text-ink-muted mt-0.5 leading-snug">{rec.reasons.join(' · ')}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+            </aside>
+          </div>
+        </div>
+      ) : null}
+
+      {/* BUILDING — projects, full filterable task inbox, milestones */}
+      {focus === 'building' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+          <div className="lg:col-span-8 space-y-10">
+            <section>
+              <div className="flex flex-wrap items-baseline justify-between gap-3 pb-3 border-b border-line">
+                <h2 className="text-lg font-semibold text-ink">Task inbox</h2>
+                {data.assignedTasks.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Filter tasks by status"
+                      value={taskStatusFilter}
+                      onChange={(e) => setTaskStatusFilter(e.target.value as InboxStatusFilter)}
+                      className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
+                    >
+                      <option value="all">All statuses</option>
+                      <option value="open">Open</option>
+                      <option value="in_progress">In progress</option>
+                      <option value="in_review">In review</option>
+                      <option value="completed">Completed</option>
+                    </select>
+                    {taskProjects.length > 1 ? (
+                      <select
+                        aria-label="Filter tasks by project"
+                        value={taskProjectFilter}
+                        onChange={(e) => setTaskProjectFilter(e.target.value)}
+                        className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
+                      >
+                        <option value="all">All projects</option>
+                        {taskProjects.map(([slug, name]) => (
+                          <option key={slug} value={slug}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
-            ) : (
-              <div className="divide-y divide-line">
-                {data.createdProjects.map((p) => {
-                  const activity = classifyProjectActivity(p.lastActivityAt);
-                  return (
+              {data.assignedTasks.length === 0 ? (
+                <p className="py-6 text-sm text-ink-muted">
+                  No tasks currently assigned to you.{' '}
+                  <Link to="/discover?open=1" className="text-accent hover:underline">
+                    Browse open projects
+                  </Link>.
+                </p>
+              ) : filteredTasks.length === 0 ? (
+                <p className="py-6 text-sm text-ink-muted">
+                  No tasks match the selected status or project filter.
+                </p>
+              ) : (
+                <div className="divide-y divide-line">
+                  {filteredTasks.map((t) => (
+                    <div key={t.id} className="py-4 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <Link
+                          to={`/projects/${t.projectSlug}?tab=tasks`}
+                          className="text-sm font-medium text-ink hover:text-accent transition-colors"
+                        >
+                          {t.title}
+                        </Link>
+                        <div className="text-xs text-ink-muted mt-0.5">{t.projectName}</div>
+                      </div>
+                      <span className="font-mono text-xs text-ink-secondary shrink-0">
+                        {t.status.replace('_', ' ')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section>
+              <h2 className="text-lg font-semibold text-ink pb-3 border-b border-line">Created projects</h2>
+              {data.createdProjects.length === 0 ? (
+                <p className="py-6 text-sm text-ink-muted">
+                  No projects created yet.{' '}
+                  <Link to="/projects/create" className="text-accent hover:underline">
+                    Start one from an idea
+                  </Link>.
+                </p>
+              ) : (
+                <div className="divide-y divide-line">
+                  {data.createdProjects.map((p) => {
+                    const activity = classifyProjectActivity(p.lastActivityAt);
+                    return (
+                      <div key={p.id} className="py-4 flex items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
+                            {p.name}
+                          </Link>
+                          <p className="text-xs text-ink-secondary mt-0.5 line-clamp-1">
+                            {p.isDraft ? 'Draft · ' : ''}
+                            {formatMaturityLabel(p.maturityLevel)} &middot; {activity.label} &middot; {p.shortDescription}
+                          </p>
+                        </div>
+                        <span className="font-mono text-xs text-ink-muted shrink-0 tabular-nums">
+                          {p.contributorCount} members
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            <section>
+              <h2 className="text-lg font-semibold text-ink pb-3 border-b border-line">Joined projects</h2>
+              {data.joinedProjects.length === 0 ? (
+                <p className="py-6 text-sm text-ink-muted">
+                  You have not joined another team yet.{' '}
+                  <Link to="/discover" className="text-accent hover:underline">
+                    Explore open projects
+                  </Link>.
+                </p>
+              ) : (
+                <div className="divide-y divide-line">
+                  {data.joinedProjects.map((p) => (
                     <div key={p.id} className="py-4 flex items-center justify-between gap-4">
                       <div className="min-w-0">
                         <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
                           {p.name}
                         </Link>
-                        <p className="text-xs text-ink-secondary mt-0.5 line-clamp-1">
-                          {p.isDraft ? 'Draft · ' : ''}
-                          {formatMaturityLabel(p.maturityLevel)} &middot; {activity.label} &middot; {p.shortDescription}
+                        <p className="text-xs text-ink-muted mt-0.5">
+                          {formatMaturityLabel(p.maturityLevel)} &middot; {classifyProjectActivity(p.lastActivityAt).label}
                         </p>
                       </div>
-                      <span className="font-mono text-xs text-ink-muted shrink-0 tabular-nums">
-                        {p.contributorCount} members
+                      <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
+                        {p.openTaskCount} open tasks
                       </span>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
 
-          <section>
-            <h2 className="text-lg font-semibold text-ink pb-3 border-b border-line">Joined projects</h2>
-            {data.joinedProjects.length === 0 ? (
-              <p className="py-6 text-sm text-ink-muted">
-                You have not joined another team yet.{' '}
-                <Link to="/discover" className="text-accent hover:underline">
-                  Browse open projects
-                </Link>.
-              </p>
-            ) : (
-              <div className="divide-y divide-line">
-                {data.joinedProjects.map((p) => (
-                  <div key={p.id} className="py-4 flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
-                        {p.name}
-                      </Link>
-                      <p className="text-xs text-ink-muted mt-0.5">
-                        {formatMaturityLabel(p.maturityLevel)} &middot; {classifyProjectActivity(p.lastActivityAt).label}
-                      </p>
-                    </div>
-                    <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
-                      {p.openTaskCount} open tasks
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Followed / Bookmarked projects */}
-          <section>
-            <h2 className="text-lg font-semibold text-ink pb-3 border-b border-line">Followed projects</h2>
-            {data.bookmarkedProjects.length === 0 ? (
-              <p className="py-6 text-sm text-ink-muted">
-                Bookmark projects in Discover to keep track of their progress here.
-              </p>
-            ) : (
-              <div className="divide-y divide-line">
-                {data.bookmarkedProjects.map((p) => {
-                  const demand = computeContributorDemand(p);
-                  return (
-                    <div key={p.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
-                          {p.name}
-                        </Link>
-                        <p className="text-xs text-ink-muted mt-0.5 tabular-nums">
-                          {formatMaturityLabel(p.maturityLevel)} &middot; {classifyProjectActivity(p.lastActivityAt).label} &middot; {p.openTaskCount} open tasks &middot; {demand.label}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveBookmark(p.slug)}
-                        className="inline-flex items-center gap-1.5 text-xs text-ink-muted hover:text-ink cursor-pointer shrink-0 self-start sm:self-center"
-                        aria-label={`Remove ${p.name} from followed projects`}
-                      >
-                        <Bookmark className="w-3.5 h-3.5 text-accent" fill="currentColor" aria-hidden="true" />
-                        Unfollow
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
-
-        <aside className="lg:col-span-4 space-y-8">
-          {recommendations.length > 0 ? (
+          <aside className="lg:col-span-4 space-y-8">
             <section className="border-t border-line pt-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-ink">Matches your profile</h3>
-                <Link to="/discover" className="text-xs text-accent hover:underline inline-flex items-center gap-0.5">
-                  All
+              <h3 className="text-xs font-semibold text-ink">Upcoming milestones</h3>
+              {data.upcomingMilestones && data.upcomingMilestones.length > 0 ? (
+                <ul className="mt-3 space-y-3 text-xs">
+                  {data.upcomingMilestones.slice(0, 6).map((ms) => (
+                    <li key={ms.id}>
+                      <Link to={`/projects/${ms.projectSlug}?tab=roadmap`} className="font-medium text-ink hover:text-accent">
+                        {ms.title}
+                      </Link>
+                      <div className="text-ink-muted font-mono mt-0.5">
+                        {ms.projectName}
+                        {ms.dueDate ? ` · Due ${formatShortDate(ms.dueDate)}` : ''}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2.5 text-xs text-ink-muted">No upcoming milestones scheduled.</p>
+              )}
+            </section>
+
+            <section className="border-t border-line pt-4 space-y-2 text-xs">
+              <h3 className="font-semibold text-ink">Quick links</h3>
+              <ul className="space-y-1.5">
+                <li><Link to="/projects/create" className="text-ink-secondary hover:text-accent">Start a new project</Link></li>
+                <li><Link to="/organizations" className="text-ink-secondary hover:text-accent">Organizations &amp; teams</Link></li>
+                <li><Link to="/assistant" className="text-ink-secondary hover:text-accent">AI Assistant (optional)</Link></li>
+              </ul>
+            </section>
+          </aside>
+        </div>
+      ) : null}
+
+      {/* EXPLORING — followed projects and transparent matches */}
+      {focus === 'exploring' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+          <div className="lg:col-span-8 space-y-10">
+            <section>
+              <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
+                <h2 className="text-lg font-semibold text-ink">Saved projects</h2>
+                <Link to="/discover" className="text-xs text-accent hover:underline inline-flex items-center gap-1">
+                  Explore all projects
                   <ArrowRight className="w-3 h-3" aria-hidden="true" />
                 </Link>
               </div>
-              <p className="mt-1 text-[11px] text-ink-muted">
-                Based on declared skills and interests.
-              </p>
-              <ul className="mt-3 space-y-3.5 text-xs">
-                {recommendations.map((rec) => (
-                  <li key={rec.project.id}>
-                    <Link to={`/projects/${rec.project.slug}`} className="font-medium text-ink hover:text-accent">
-                      {rec.project.name}
-                    </Link>
-                    <p className="text-ink-muted mt-0.5 leading-snug">{rec.reasons.join(' · ')}</p>
-                  </li>
-                ))}
-              </ul>
+              {data.bookmarkedProjects.length === 0 ? (
+                <p className="py-6 text-sm text-ink-muted">
+                  Save projects in Explore to track their progress here.
+                </p>
+              ) : (
+                <div className="divide-y divide-line">
+                  {data.bookmarkedProjects.map((p) => {
+                    const demand = computeContributorDemand(p);
+                    return (
+                      <div key={p.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <Link to={`/projects/${p.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
+                            {p.name}
+                          </Link>
+                          <p className="text-xs text-ink-muted mt-0.5 tabular-nums">
+                            {formatMaturityLabel(p.maturityLevel)} &middot; {classifyProjectActivity(p.lastActivityAt).label} &middot; {p.openTaskCount} open tasks &middot; {demand.label}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBookmark(p.slug)}
+                          className="inline-flex items-center gap-1.5 text-xs text-ink-muted hover:text-ink cursor-pointer shrink-0 self-start sm:self-center"
+                          aria-label={`Remove ${p.name} from saved projects`}
+                        >
+                          <Bookmark className="w-3.5 h-3.5 text-accent" fill="currentColor" aria-hidden="true" />
+                          Remove
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
-          ) : completionCount < 4 ? (
-            <section className="border-t border-line pt-4">
-              <h3 className="text-xs font-semibold text-ink">Complete your profile</h3>
-              <p className="mt-1.5 text-xs text-ink-secondary leading-relaxed">
-                Add skills and interests to unlock personalized project suggestions and help maintainers evaluate join requests.
-              </p>
-              <Link to={`/u/${data.user.username}`} className="mt-2 inline-block text-xs text-accent hover:underline">
-                Update profile
-              </Link>
-            </section>
-          ) : null}
 
-          {data.upcomingMilestones && data.upcomingMilestones.length > 0 ? (
-            <section className="border-t border-line pt-4">
-              <h3 className="text-xs font-semibold text-ink">Upcoming milestones</h3>
-              <ul className="mt-3 space-y-2.5 text-xs">
-                {data.upcomingMilestones.slice(0, 5).map((ms) => (
-                  <li key={ms.id}>
-                    <Link to={`/projects/${ms.projectSlug}?tab=roadmap`} className="font-medium text-ink hover:text-accent">
-                      {ms.title}
-                    </Link>
-                    <div className="text-ink-muted font-mono mt-0.5">
-                      {ms.projectName}
-                      {ms.dueDate ? ` · Due ${formatShortDate(ms.dueDate)}` : ''}
+            <section>
+              <div className="pb-3 border-b border-line">
+                <h2 className="text-lg font-semibold text-ink">Matches your profile</h2>
+                <p className="mt-1 text-xs text-ink-muted">
+                  Matched transparently from your declared skills and interests only.
+                </p>
+              </div>
+              {recommendations.length === 0 ? (
+                <p className="py-6 text-sm text-ink-muted">
+                  Add skills or interests to your{' '}
+                  <Link to={`/u/${data.user.username}`} className="text-accent hover:underline">
+                    profile
+                  </Link>{' '}
+                  to see matching projects.
+                </p>
+              ) : (
+                <div className="divide-y divide-line">
+                  {recommendations.map((rec) => (
+                    <div key={rec.project.id} className="py-4">
+                      <Link to={`/projects/${rec.project.slug}`} className="text-sm font-semibold text-ink hover:text-accent">
+                        {rec.project.name}
+                      </Link>
+                      <p className="mt-1 text-xs text-ink-secondary line-clamp-2">{rec.project.shortDescription}</p>
+                      <p className="mt-1 font-mono text-[11px] text-ink-muted">{rec.reasons.join(' · ')}</p>
                     </div>
-                  </li>
-                ))}
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <aside className="lg:col-span-4 space-y-6">
+            <section className="border-t border-line pt-4 space-y-2 text-xs">
+              <h3 className="font-semibold text-ink">Explore the ecosystem</h3>
+              <ul className="space-y-1.5">
+                <li><Link to="/discover?norepo=1" className="text-ink-secondary hover:text-accent">Early ideas (no repo yet)</Link></li>
+                <li><Link to="/discover?beginner=1" className="text-ink-secondary hover:text-accent">Beginner-friendly projects</Link></li>
+                <li><Link to="/network?tab=discover" className="text-ink-secondary hover:text-accent">Discover people</Link></li>
+                <li><Link to="/opportunities" className="text-ink-secondary hover:text-accent">Open roles &amp; opportunities</Link></li>
               </ul>
             </section>
-          ) : null}
+          </aside>
+        </div>
+      ) : null}
 
-          <PendingInvitationsCard onChanged={load} />
+      {/* CONNECTING — real network summary, invitations, Spaces, events */}
+      {focus === 'connecting' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+          <div className="lg:col-span-8 space-y-8">
+            <PendingInvitationsCard onChanged={load} />
 
-          <section className="border-t border-line pt-4 space-y-2">
-            <h3 className="text-xs font-semibold text-ink">Draftwork Network</h3>
-            <ul className="space-y-1.5 text-xs">
-              <li><Link to="/network?tab=discover" className="text-ink-secondary hover:text-accent">Discover compatible developers</Link></li>
-              <li><Link to="/network?tab=messages" className="text-ink-secondary hover:text-accent">Direct &amp; group messages</Link></li>
-              <li><Link to="/network?tab=spaces" className="text-ink-secondary hover:text-accent">Community Spaces &amp; channels</Link></li>
-              <li><Link to="/network?tab=events" className="text-ink-secondary hover:text-accent">Upcoming networking events</Link></li>
-              <li><Link to="/opportunities" className="text-ink-secondary hover:text-accent">Opportunities &amp; open roles</Link></li>
-            </ul>
-          </section>
-
-          <section className="border-t border-line pt-4">
-            <h3 className="text-xs font-semibold text-ink">Recent contributions</h3>
-            {data.contributions.length === 0 ? (
-              <p className="mt-2.5 text-xs text-ink-muted">Contributions you log on projects appear here.</p>
+            {networkSummary ? (
+              <dl className="grid grid-cols-2 sm:grid-cols-4 gap-5 pb-6 border-b border-line tabular-nums">
+                <div>
+                  <dt className="text-xs text-ink-muted">Connections</dt>
+                  <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.connections}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-ink-muted">Incoming</dt>
+                  <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.incomingRequests}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-ink-muted">Unread DMs</dt>
+                  <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.unreadConversations}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-ink-muted">Joined Spaces</dt>
+                  <dd className="mt-1 text-xl font-semibold text-ink">{networkSummary.counts.joinedSpaces}</dd>
+                </div>
+              </dl>
             ) : (
-              <ul className="mt-3 space-y-3 text-xs">
-                {data.contributions.slice(0, 4).map((c) => (
-                  <li key={c.id}>
-                    <Link to={`/projects/${c.projectSlug}?tab=team`} className="text-ink font-medium hover:text-accent">
-                      {c.projectName}
-                    </Link>
-                    <div className="text-ink-muted font-mono mt-0.5">
-                      {formatVerificationLabel(c.verificationStatus)}
+              <p className="text-sm text-ink-secondary">
+                Network summary is unavailable right now. You can still browse people, Spaces, and events directly in{' '}
+                <Link to="/network" className="text-accent hover:underline">
+                  Draftwork Network
+                </Link>.
+              </p>
+            )}
+
+            {networkSummary && networkSummary.recommendedSpaces.length > 0 ? (
+              <section>
+                <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
+                  <h2 className="text-base font-semibold text-ink">Spaces to join</h2>
+                  <Link to="/network?tab=spaces" className="text-xs text-accent hover:underline">
+                    All Spaces
+                  </Link>
+                </div>
+                <div className="divide-y divide-line">
+                  {networkSummary.recommendedSpaces.slice(0, 4).map((s) => (
+                    <div key={s.id} className="py-3.5 flex items-start justify-between gap-4">
+                      <div className="min-w-0">
+                        <Link to="/network?tab=spaces" className="text-sm font-medium text-ink hover:text-accent">
+                          {s.name}
+                        </Link>
+                        <p className="text-xs text-ink-secondary mt-0.5 line-clamp-1">{s.description}</p>
+                      </div>
+                      <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
+                        {s.memberCount} members
+                      </span>
                     </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+                  ))}
+                </div>
+              </section>
+            ) : null}
 
-          <section className="border-t border-line pt-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-ink">
-                Notifications {unreadNotifications > 0 ? `(${unreadNotifications})` : ''}
-              </h3>
-              <Link to="/notifications" className="text-xs text-accent hover:underline">
-                View all
-              </Link>
-            </div>
-            {data.notifications.length === 0 ? (
-              <p className="mt-2.5 text-xs text-ink-muted">All caught up.</p>
-            ) : (
-              <ul className="mt-3 space-y-2.5 text-xs text-ink-secondary">
-                {data.notifications.slice(0, 3).map((n) => (
-                  <li key={n.id}>
-                    <p className={!n.readAt ? 'text-ink font-medium' : ''}>{n.content}</p>
-                    <span className="font-mono text-ink-muted">{formatRelativeDate(n.createdAt)}</span>
-                  </li>
-                ))}
+            {networkSummary && networkSummary.upcomingEvents.length > 0 ? (
+              <section>
+                <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
+                  <h2 className="text-base font-semibold text-ink">Upcoming events</h2>
+                  <Link to="/network?tab=events" className="text-xs text-accent hover:underline">
+                    All events
+                  </Link>
+                </div>
+                <div className="divide-y divide-line">
+                  {networkSummary.upcomingEvents.slice(0, 4).map((ev) => (
+                    <div key={ev.id} className="py-3.5">
+                      <Link to="/network?tab=events" className="text-sm font-medium text-ink hover:text-accent">
+                        {ev.title}
+                      </Link>
+                      <p className="text-xs font-mono text-ink-muted mt-0.5">
+                        {formatShortDate(ev.startsAt)} &middot; {ev.timezone}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+          </div>
+
+          <aside className="lg:col-span-4 space-y-6">
+            <section className="border-t border-line pt-4 space-y-2 text-xs">
+              <h3 className="font-semibold text-ink">Draftwork Network</h3>
+              <ul className="space-y-1.5">
+                <li><Link to="/network?tab=discover" className="text-ink-secondary hover:text-accent">Find compatible people</Link></li>
+                <li><Link to="/network?tab=messages" className="text-ink-secondary hover:text-accent">Direct &amp; group messages</Link></li>
+                <li><Link to="/network?tab=spaces" className="text-ink-secondary hover:text-accent">Spaces &amp; channels</Link></li>
+                <li><Link to="/network?tab=events" className="text-ink-secondary hover:text-accent">Community events</Link></li>
+                <li><Link to="/community" className="text-ink-secondary hover:text-accent">Community feed</Link></li>
               </ul>
-            )}
-          </section>
-        </aside>
-      </div>
+            </section>
+          </aside>
+        </div>
+      ) : null}
+
+      {/* LEARNING — learning plans, mentorship, contribution verification */}
+      {focus === 'learning' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+          <div className="lg:col-span-8 space-y-10">
+            <section>
+              <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
+                <h2 className="text-lg font-semibold text-ink">Learning plans</h2>
+                <Link to="/mentorship" className="text-xs text-accent hover:underline inline-flex items-center gap-1">
+                  Open Mentorship &amp; learning
+                  <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                </Link>
+              </div>
+              {learningPlans.length === 0 ? (
+                <p className="py-6 text-sm text-ink-muted">
+                  No active learning plans yet. Create one or browse shared resources in{' '}
+                  <Link to="/mentorship" className="text-accent hover:underline">
+                    Learn
+                  </Link>.
+                </p>
+              ) : (
+                <div className="divide-y divide-line">
+                  {learningPlans.map((plan) => (
+                    <div key={plan.id} className="py-4 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <Link to="/mentorship" className="text-sm font-semibold text-ink hover:text-accent">
+                          {plan.title}
+                        </Link>
+                        <p className="text-xs text-ink-muted mt-0.5">
+                          {plan.focusArea} &middot; {plan.milestones.filter((m) => m.completed).length}/{plan.milestones.length} milestones
+                        </p>
+                      </div>
+                      <span className="font-mono text-xs text-ink-secondary tabular-nums shrink-0">
+                        {plan.progressPercent}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section>
+              <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
+                <h2 className="text-lg font-semibold text-ink">Contribution record</h2>
+                <span className="font-mono text-xs text-ink-muted tabular-nums">
+                  {maintainerApproved} approved &middot; {autoVerified} verified &middot; {selfReportedContributions} self-reported
+                </span>
+              </div>
+              {data.contributions.length === 0 ? (
+                <p className="py-6 text-sm text-ink-muted">
+                  Contributions you log on projects appear here with transparent verification status.
+                </p>
+              ) : (
+                <div className="divide-y divide-line">
+                  {data.contributions.slice(0, 8).map((c) => (
+                    <div key={c.id} className="py-3.5 flex items-center justify-between gap-4">
+                      <Link to={`/projects/${c.projectSlug}?tab=team`} className="text-sm font-medium text-ink hover:text-accent">
+                        {c.projectName}
+                      </Link>
+                      <span className="font-mono text-xs text-ink-muted shrink-0">
+                        {formatVerificationLabel(c.verificationStatus)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <aside className="lg:col-span-4 space-y-6">
+            <section className="border-t border-line pt-4 space-y-2 text-xs">
+              <h3 className="font-semibold text-ink">Grow your craft</h3>
+              <ul className="space-y-1.5">
+                <li><Link to="/mentorship" className="text-ink-secondary hover:text-accent">Find mentors &amp; helpers</Link></li>
+                <li><Link to="/discover?beginner=1" className="text-ink-secondary hover:text-accent">Beginner-welcome projects</Link></li>
+                <li><Link to={`/u/${data.user.username}`} className="text-ink-secondary hover:text-accent">Update your skills &amp; portfolio</Link></li>
+              </ul>
+            </section>
+          </aside>
+        </div>
+      ) : null}
     </div>
   );
 }
