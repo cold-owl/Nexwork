@@ -1329,7 +1329,10 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         ).bind(profile.login, profile.html_url, timestamp, savedState.user_id),
       ]);
     } catch {
-      return redirectBack('already_linked');
+      const conflict = await env.DB.prepare(
+        'SELECT user_id FROM github_identities WHERE user_id = ? OR github_user_id = ? LIMIT 1',
+      ).bind(savedState.user_id, githubUserId).first<{ user_id: string }>();
+      return redirectBack(conflict ? 'already_linked' : 'link_failed');
     }
     return redirectBack('connected');
   }
