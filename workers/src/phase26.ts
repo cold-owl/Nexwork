@@ -434,6 +434,202 @@ export async function handlePhase26WorkerRoute(
     }
   }
 
+  // Phase 6 (0007): Collaboration, timezone & privacy preferences
+  if (pathname === '/api/users/me/coordination' && (method === 'GET' || method === 'PATCH')) {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      if (method === 'GET') {
+        const row = await env.DB.prepare(
+          `SELECT timezone, preferred_hours, remote_collaboration, open_to_mentorship,
+                  profile_visibility, show_contribution_breakdown, show_contact_links, updated_at
+           FROM user_coordination_preferences
+           WHERE user_id = ?`
+        )
+          .bind(auth.user.id)
+          .first<{
+            timezone: string;
+            preferred_hours: string;
+            remote_collaboration: number;
+            open_to_mentorship: number;
+            profile_visibility: string;
+            show_contribution_breakdown: number;
+            show_contact_links: number;
+            updated_at: string;
+          }>();
+        if (!row) {
+          return jsonResponse(
+            {
+              preferences: {
+                timezone: 'UTC',
+                preferredHours: '',
+                remoteCollaboration: true,
+                openToMentorship: false,
+                profileVisibility: 'public',
+                showContributionBreakdown: true,
+                showContactLinks: true,
+                updatedAt: null,
+              },
+            },
+            200,
+            request,
+            env,
+            { noStore: true }
+          );
+        }
+        return jsonResponse(
+          {
+            preferences: {
+              timezone: row.timezone,
+              preferredHours: row.preferred_hours,
+              remoteCollaboration: Boolean(row.remote_collaboration),
+              openToMentorship: Boolean(row.open_to_mentorship),
+              profileVisibility: row.profile_visibility === 'members_only' ? 'members_only' : 'public',
+              showContributionBreakdown: Boolean(row.show_contribution_breakdown),
+              showContactLinks: Boolean(row.show_contact_links),
+              updatedAt: row.updated_at,
+            },
+          },
+          200,
+          request,
+          env,
+          { noStore: true }
+        );
+      }
+
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+      const data = body.data;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return jsonResponse({ error: 'Invalid coordination preferences payload.' }, 400, request, env, { noStore: true });
+      }
+
+      const existing = await env.DB.prepare(
+        `SELECT timezone, preferred_hours, remote_collaboration, open_to_mentorship,
+                profile_visibility, show_contribution_breakdown, show_contact_links
+         FROM user_coordination_preferences
+         WHERE user_id = ?`
+      )
+        .bind(auth.user.id)
+        .first<{
+          timezone: string;
+          preferred_hours: string;
+          remote_collaboration: number;
+          open_to_mentorship: number;
+          profile_visibility: string;
+          show_contribution_breakdown: number;
+          show_contact_links: number;
+        }>();
+
+      let timezone = existing?.timezone ?? 'UTC';
+      if ('timezone' in data && data.timezone !== undefined) {
+        if (typeof data.timezone !== 'string') {
+          return jsonResponse({ error: 'timezone must be a string.' }, 400, request, env, { noStore: true });
+        }
+        const trimmed = data.timezone.trim();
+        if (!trimmed || trimmed.length > 64) {
+          return jsonResponse({ error: 'timezone must be between 1 and 64 characters.' }, 400, request, env, { noStore: true });
+        }
+        timezone = trimmed;
+      }
+
+      let preferredHours = existing?.preferred_hours ?? '';
+      if ('preferredHours' in data && data.preferredHours !== undefined) {
+        if (typeof data.preferredHours !== 'string') {
+          return jsonResponse({ error: 'preferredHours must be a string.' }, 400, request, env, { noStore: true });
+        }
+        const trimmed = data.preferredHours.trim();
+        if (trimmed.length > 80) {
+          return jsonResponse({ error: 'preferredHours must be 80 characters or fewer.' }, 400, request, env, { noStore: true });
+        }
+        preferredHours = trimmed;
+      }
+
+      const readBoolField = (field: string, fallback: boolean): { ok: true; value: boolean } | { ok: false; error: string } => {
+        if (!(field in data) || data[field] === undefined) return { ok: true, value: fallback };
+        if (typeof data[field] !== 'boolean') return { ok: false, error: `${field} must be a boolean.` };
+        return { ok: true, value: data[field] as boolean };
+      };
+
+      const remoteRes = readBoolField('remoteCollaboration', existing ? Boolean(existing.remote_collaboration) : true);
+      if (!remoteRes.ok) return jsonResponse({ error: remoteRes.error }, 400, request, env, { noStore: true });
+      const mentorRes = readBoolField('openToMentorship', existing ? Boolean(existing.open_to_mentorship) : false);
+      if (!mentorRes.ok) return jsonResponse({ error: mentorRes.error }, 400, request, env, { noStore: true });
+      const contribRes = readBoolField('showContributionBreakdown', existing ? Boolean(existing.show_contribution_breakdown) : true);
+      if (!contribRes.ok) return jsonResponse({ error: contribRes.error }, 400, request, env, { noStore: true });
+      const linksRes = readBoolField('showContactLinks', existing ? Boolean(existing.show_contact_links) : true);
+      if (!linksRes.ok) return jsonResponse({ error: linksRes.error }, 400, request, env, { noStore: true });
+
+      let profileVisibility: 'public' | 'members_only' =
+        existing?.profile_visibility === 'members_only' ? 'members_only' : 'public';
+      if ('profileVisibility' in data && data.profileVisibility !== undefined) {
+        if (data.profileVisibility !== 'public' && data.profileVisibility !== 'members_only') {
+          return jsonResponse(
+            { error: "profileVisibility must be 'public' or 'members_only'." },
+            400,
+            request,
+            env,
+            { noStore: true }
+          );
+        }
+        profileVisibility = data.profileVisibility;
+      }
+
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO user_coordination_preferences (
+           user_id, timezone, preferred_hours, remote_collaboration, open_to_mentorship,
+           profile_visibility, show_contribution_breakdown, show_contact_links, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           timezone = excluded.timezone,
+           preferred_hours = excluded.preferred_hours,
+           remote_collaboration = excluded.remote_collaboration,
+           open_to_mentorship = excluded.open_to_mentorship,
+           profile_visibility = excluded.profile_visibility,
+           show_contribution_breakdown = excluded.show_contribution_breakdown,
+           show_contact_links = excluded.show_contact_links,
+           updated_at = excluded.updated_at`
+      )
+        .bind(
+          auth.user.id,
+          timezone,
+          preferredHours,
+          remoteRes.value ? 1 : 0,
+          mentorRes.value ? 1 : 0,
+          profileVisibility,
+          contribRes.value ? 1 : 0,
+          linksRes.value ? 1 : 0,
+          now
+        )
+        .run();
+
+      return jsonResponse(
+        {
+          preferences: {
+            timezone,
+            preferredHours,
+            remoteCollaboration: remoteRes.value,
+            openToMentorship: mentorRes.value,
+            profileVisibility,
+            showContributionBreakdown: contribRes.value,
+            showContactLinks: linksRes.value,
+            updatedAt: now,
+          },
+        },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) {
+        return unappliedMigrationResponse(request, env, '0007_phase4_5_6_platform.sql');
+      }
+      throw err;
+    }
+  }
+
   // Phase 4 / 0017: Read or unlink connected GitHub identity (does NOT modify OAuth config, start, or callback)
   if (pathname === '/api/github/connection' && (method === 'GET' || method === 'DELETE')) {
     const auth = await requireAuth();
@@ -1460,7 +1656,6 @@ export async function handlePhase26WorkerRoute(
     { re: /^\/api\/projects\/[^/]+\/discussions(\/[^/]+)?\/react/, migration: '0005_phase2_collaboration.sql' },
     { re: /^\/api\/projects\/[^/]+\/(docs|adrs|rfcs|changelog|task-templates|attachments)(\/|$)/, migration: '0006_phase3_knowledge.sql' },
     { re: /^\/api\/projects\/[^/]+\/(github\/link|updates)(\/|$)/, migration: '0007_phase4_5_6_platform.sql' },
-    { re: /^\/api\/users\/me\/coordination$/, migration: '0007_phase4_5_6_platform.sql' },
   ];
   for (const entry of pendingMigrationPatterns) {
     if (entry.re.test(pathname)) {

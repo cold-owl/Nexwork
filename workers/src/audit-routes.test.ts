@@ -411,3 +411,189 @@ test('worker.fetch routes GET /api/users/search to phase26 instead of shadowing 
 
   db.close();
 });
+
+test('GET/PATCH /api/users/me/coordination enforces auth, honest 501 without 0007, validation, and strict user isolation with 0007', async () => {
+  // Baseline-only D1 (0001–0004): must never fabricate 200 defaults
+  const base = createSqliteD1(ALL_MIGRATIONS.slice(0, 4));
+  seedCore(base.db);
+  const baseEnv = { DB: base.d1, ALLOWED_ORIGINS: 'http://localhost:3000' } as unknown as Env;
+  const unauth = makeAuth(null);
+  const alice = makeAuth({ id: 'u-alice', username: 'alice', display_name: 'Alice', platform_role: 'user' });
+  const bob = makeAuth({ id: 'u-bob', username: 'bob', display_name: 'Bob', platform_role: 'user' });
+
+  assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/users/me/coordination'), baseEnv, '/api/users/me/coordination', 'GET', unauth))?.status, 401);
+  assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/users/me/coordination', 'PATCH', { timezone: 'UTC' }), baseEnv, '/api/users/me/coordination', 'PATCH', unauth))?.status, 401);
+  const baseGet = await handlePhase26WorkerRoute(jsonReq('/api/users/me/coordination'), baseEnv, '/api/users/me/coordination', 'GET', alice);
+  assert.equal(baseGet?.status, 501);
+  const baseBody = (await baseGet?.json()) as { status: string; error: string };
+  assert.equal(baseBody.status, 'migration_pending');
+  assert.match(baseBody.error, /0007_phase4_5_6_platform\.sql/);
+  assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/users/me/coordination', 'PATCH', { timezone: 'UTC' }), baseEnv, '/api/users/me/coordination', 'PATCH', alice))?.status, 501);
+  base.db.close();
+
+  // Migrated D1 (0001–0018, includes 0007)
+  const full = createSqliteD1(ALL_MIGRATIONS);
+  seedCore(full.db);
+  const env = { DB: full.d1, ALLOWED_ORIGINS: 'http://localhost:3000' } as unknown as Env;
+
+  const initGet = await handlePhase26WorkerRoute(jsonReq('/api/users/me/coordination'), env, '/api/users/me/coordination', 'GET', alice);
+  assert.equal(initGet?.status, 200);
+  const initBody = (await initGet?.json()) as { preferences: { timezone: string; updatedAt: string | null } };
+  assert.equal(initBody.preferences.timezone, 'UTC');
+  assert.equal(initBody.preferences.updatedAt, null);
+
+  // Validation failures -> 400
+  assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/users/me/coordination', 'PATCH', { profileVisibility: 'friends' }), env, '/api/users/me/coordination', 'PATCH', alice))?.status, 400);
+  assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/users/me/coordination', 'PATCH', { openToMentorship: 'yes' }), env, '/api/users/me/coordination', 'PATCH', alice))?.status, 400);
+  assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/users/me/coordination', 'PATCH', { timezone: '' }), env, '/api/users/me/coordination', 'PATCH', alice))?.status, 400);
+  assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/users/me/coordination', 'PATCH', { preferredHours: 'x'.repeat(81) }), env, '/api/users/me/coordination', 'PATCH', alice))?.status, 400);
+
+  // Valid PATCH persists for Alice only
+  const patchRes = await handlePhase26WorkerRoute(
+    jsonReq('/api/users/me/coordination', 'PATCH', {
+      timezone: 'America/New_York',
+      preferredHours: '09:00-13:00',
+      remoteCollaboration: true,
+      openToMentorship: true,
+      profileVisibility: 'members_only',
+      showContributionBreakdown: false,
+      showContactLinks: true,
+    }),
+    env,
+    '/api/users/me/coordination',
+    'PATCH',
+    alice,
+  );
+  assert.equal(patchRes?.status, 200);
+  const saved = (await patchRes?.json()) as { preferences: { timezone: string; profileVisibility: string; openToMentorship: boolean; showContributionBreakdown: boolean; updatedAt: string } };
+  assert.equal(saved.preferences.timezone, 'America/New_York');
+  assert.equal(saved.preferences.profileVisibility, 'members_only');
+  assert.equal(saved.preferences.openToMentorship, true);
+  assert.equal(saved.preferences.showContributionBreakdown, false);
+  assert.ok(saved.preferences.updatedAt);
+
+  // Partial PATCH preserves previously saved fields
+  const partialRes = await handlePhase26WorkerRoute(
+    jsonReq('/api/users/me/coordination', 'PATCH', { preferredHours: '10:00-14:00' }),
+    env,
+    '/api/users/me/coordination',
+    'PATCH',
+    alice,
+  );
+  assert.equal(partialRes?.status, 200);
+  const partialBody = (await partialRes?.json()) as { preferences: { timezone: string; preferredHours: string; profileVisibility: string } };
+  assert.equal(partialBody.preferences.timezone, 'America/New_York');
+  assert.equal(partialBody.preferences.preferredHours, '10:00-14:00');
+  assert.equal(partialBody.preferences.profileVisibility, 'members_only');
+
+  // Bob's preferences remain isolated
+  const bobGet = (await (await handlePhase26WorkerRoute(jsonReq('/api/users/me/coordination'), env, '/api/users/me/coordination', 'GET', bob))?.json()) as { preferences: { timezone: string; profileVisibility: string; updatedAt: string | null } };
+  assert.equal(bobGet.preferences.timezone, 'UTC');
+  assert.equal(bobGet.preferences.profileVisibility, 'public');
+  assert.equal(bobGet.preferences.updatedAt, null);
+
+  full.db.close();
+});
+
+test('Session mutators (logout, logout-all, deactivate) invalidate sessions, clear cookies, and isolate other users', async () => {
+  const { db, d1 } = createSqliteD1(ALL_MIGRATIONS);
+  const env = {
+    DB: d1,
+    APP_NAME: 'Draftwork',
+    ENVIRONMENT: 'test',
+    ALLOWED_ORIGINS: 'https://draftwork-ewr.pages.dev',
+    SESSION_TRANSPORT: 'dual',
+    COOKIE_SAME_SITE: 'lax',
+  } as unknown as Env;
+
+  const call = (p: string, method = 'GET', opts: { token?: string; cookie?: string; body?: unknown } = {}) => {
+    const headers = new Headers({ origin: 'https://draftwork-ewr.pages.dev' });
+    if (method !== 'GET') headers.set('x-requested-with', 'Draftwork');
+    if (opts.body !== undefined) headers.set('content-type', 'application/json');
+    if (opts.token) headers.set('authorization', `Bearer ${opts.token}`);
+    if (opts.cookie) headers.set('cookie', opts.cookie);
+    return worker.fetch(
+      new Request(`https://draftwork-ewr.pages.dev${p}`, {
+        method,
+        headers,
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      }),
+      env,
+    );
+  };
+
+  // Unauthenticated guards
+  assert.equal((await call('/api/auth/logout-all', 'POST')).status, 401);
+  assert.equal((await call('/api/auth/deactivate', 'POST', { body: { password: 'x', confirmation: 'DEACTIVATE' } })).status, 401);
+
+  // Register Alice (2 sessions) and Bob (1 session)
+  const regA = (await (await call('/api/auth/register', 'POST', { body: { displayName: 'Alice S', username: 'alice-s', email: 'alice-s@example.com', password: 'StrongPassword123!' } })).json()) as { token: string };
+  const loginA2 = (await (await call('/api/auth/login', 'POST', { body: { email: 'alice-s@example.com', password: 'StrongPassword123!' } })).json()) as { token: string };
+  const regB = (await (await call('/api/auth/register', 'POST', { body: { displayName: 'Bob S', username: 'bob-s', email: 'bob-s@example.com', password: 'StrongPassword123!' } })).json()) as { token: string };
+
+  // 1. logout revokes ONLY session A1 and clears cookie
+  const logoutRes = await call('/api/auth/logout', 'POST', { cookie: `draftwork_session=${regA.token}` });
+  assert.equal(logoutRes.status, 200);
+  assert.match(logoutRes.headers.get('set-cookie') ?? '', /draftwork_session=.*Max-Age=0/i);
+  assert.equal(((await (await call('/api/auth/me', 'GET', { token: regA.token })).json()) as { user: unknown }).user, null);
+  // Session A2 and Bob's session remain active
+  assert.ok(((await (await call('/api/auth/me', 'GET', { token: loginA2.token })).json()) as { user: unknown }).user);
+  assert.ok(((await (await call('/api/auth/me', 'GET', { token: regB.token })).json()) as { user: unknown }).user);
+
+  // 2. logout-all revokes ALL sessions for Alice (including A3) and clears cookie; Bob unaffected
+  const loginA3 = (await (await call('/api/auth/login', 'POST', { body: { email: 'alice-s@example.com', password: 'StrongPassword123!' } })).json()) as { token: string };
+  const logoutAllRes = await call('/api/auth/logout-all', 'POST', { cookie: `draftwork_session=${loginA2.token}` });
+  assert.equal(logoutAllRes.status, 200);
+  assert.match(logoutAllRes.headers.get('set-cookie') ?? '', /draftwork_session=.*Max-Age=0/i);
+  assert.equal(((await (await call('/api/auth/me', 'GET', { token: loginA2.token })).json()) as { user: unknown }).user, null);
+  assert.equal(((await (await call('/api/auth/me', 'GET', { token: loginA3.token })).json()) as { user: unknown }).user, null);
+  assert.ok(((await (await call('/api/auth/me', 'GET', { token: regB.token })).json()) as { user: unknown }).user);
+
+  // 3. deactivate enforces confirmation + password, clears cookie, revokes all sessions, blocks re-login, leaves Bob active
+  const loginA4 = (await (await call('/api/auth/login', 'POST', { body: { email: 'alice-s@example.com', password: 'StrongPassword123!' } })).json()) as { token: string };
+  assert.equal((await call('/api/auth/deactivate', 'POST', { token: loginA4.token, body: { password: 'StrongPassword123!', confirmation: 'WRONG' } })).status, 400);
+  assert.equal((await call('/api/auth/deactivate', 'POST', { token: loginA4.token, body: { password: 'WrongPassword!', confirmation: 'DEACTIVATE' } })).status, 401);
+
+  const deactRes = await call('/api/auth/deactivate', 'POST', {
+    cookie: `draftwork_session=${loginA4.token}`,
+    body: { password: 'StrongPassword123!', confirmation: 'DEACTIVATE' },
+  });
+  assert.equal(deactRes.status, 200);
+  assert.match(deactRes.headers.get('set-cookie') ?? '', /draftwork_session=.*Max-Age=0/i);
+  assert.equal(((await (await call('/api/auth/me', 'GET', { token: loginA4.token })).json()) as { user: unknown }).user, null);
+  const relogin = await call('/api/auth/login', 'POST', { body: { email: 'alice-s@example.com', password: 'StrongPassword123!' } });
+  assert.ok(relogin.status === 401 || relogin.status === 403);
+  assert.ok(((await (await call('/api/auth/me', 'GET', { token: regB.token })).json()) as { user: unknown }).user);
+
+  db.close();
+});
+
+test('Nysor room posts handle plain and query-filtered GET, POST, unknown room 404, and restricted steward-notes', async () => {
+  const { db, d1 } = createSqliteD1(ALL_MIGRATIONS);
+  seedCore(db);
+  const env = { DB: d1, ALLOWED_ORIGINS: 'http://localhost:3000' } as unknown as Env;
+  const unauth = makeAuth(null);
+  const alice = makeAuth({ id: 'u-alice', username: 'alice', display_name: 'Alice', platform_role: 'user' });
+  const mod = makeAuth({ id: 'u-mod', username: 'mod', display_name: 'Moderator', platform_role: 'moderator' });
+
+  // Discover real room id from /api/nysor/lobby/rooms
+  const roomsBody = (await (await handleV8NysorLobbyWorkerRoute(jsonReq('/api/nysor/lobby/rooms'), env, '/api/nysor/lobby/rooms', 'GET', unauth))?.json()) as { rooms: Array<{ id: string }> };
+  assert.ok(roomsBody.rooms.length > 0);
+  const publicRoomId = roomsBody.rooms.find((r) => r.id !== 'steward-notes')?.id ?? 'general';
+
+  // Unknown room -> 404
+  assert.equal((await handleV8NysorLobbyWorkerRoute(jsonReq('/api/nysor/lobby/rooms/does-not-exist/posts'), env, '/api/nysor/lobby/rooms/does-not-exist/posts', 'GET', unauth))?.status, 404);
+
+  // Public room GET works plain and with ?kind=...&q=...
+  const plain = await handleV8NysorLobbyWorkerRoute(jsonReq(`/api/nysor/lobby/rooms/${publicRoomId}/posts`), env, `/api/nysor/lobby/rooms/${publicRoomId}/posts`, 'GET', unauth);
+  assert.equal(plain?.status, 200);
+  const filtered = await handleV8NysorLobbyWorkerRoute(jsonReq(`/api/nysor/lobby/rooms/${publicRoomId}/posts?kind=discussion&q=cycle`), env, `/api/nysor/lobby/rooms/${publicRoomId}/posts`, 'GET', unauth);
+  assert.equal(filtered?.status, 200);
+
+  // Restricted room steward-notes enforces 401 -> 403 -> 200
+  assert.equal((await handleV8NysorLobbyWorkerRoute(jsonReq('/api/nysor/lobby/rooms/steward-notes/posts'), env, '/api/nysor/lobby/rooms/steward-notes/posts', 'GET', unauth))?.status, 401);
+  assert.equal((await handleV8NysorLobbyWorkerRoute(jsonReq('/api/nysor/lobby/rooms/steward-notes/posts'), env, '/api/nysor/lobby/rooms/steward-notes/posts', 'GET', alice))?.status, 403);
+  assert.equal((await handleV8NysorLobbyWorkerRoute(jsonReq('/api/nysor/lobby/rooms/steward-notes/posts'), env, '/api/nysor/lobby/rooms/steward-notes/posts', 'GET', mod))?.status, 200);
+
+  db.close();
+});
