@@ -1,8 +1,8 @@
 /**
  * Draftwork Cloudflare Workers + D1 API entry point.
  *
- * Implements full v1.0 parity with Express preview routes in /server.ts plus an explicit
- * 501 response on /api/github/callback until GitHub OAuth is implemented.
+ * Implements full v1.0 parity with Express preview routes in /server.ts, including
+ * authenticated GitHub account linking through the OAuth callback.
  *
  * Active infrastructure in this phase: Cloudflare Workers + D1 only.
  * Deferred: R2, KV, Durable Objects.
