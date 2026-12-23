@@ -9,7 +9,9 @@ interface AdminModerationPanelProps {
 
 export function AdminModerationPanel({ onDataChanged }: AdminModerationPanelProps) {
   const [subTab, setSubTab] = useState<'core' | 'network' | 'marketplace'>('core');
+  const [coreStatusFilter, setCoreStatusFilter] = useState<string>('');
   const [coreReports, setCoreReports] = useState<CoreReportRow[]>([]);
+  const [coreTotal, setCoreTotal] = useState<number>(0);
   const [networkReports, setNetworkReports] = useState<NetworkReportRow[]>([]);
   const [disputes, setDisputes] = useState<Array<{ id: string; targetType?: string; reason?: string; status?: string; createdAt?: string }>>([]);
   const [marketplaceNote, setMarketplaceNote] = useState<string | null>(null);
@@ -23,8 +25,11 @@ export function AdminModerationPanel({ onDataChanged }: AdminModerationPanelProp
     setError(null);
     setMarketplaceNote(null);
     try {
+      const coreQuery = coreStatusFilter
+        ? `/api/admin/reports?status=${encodeURIComponent(coreStatusFilter)}&limit=50`
+        : '/api/admin/reports?limit=50';
       const [coreRes, netRes, dispRes] = await Promise.all([
-        apiRequest<{ reports: CoreReportRow[] }>('/api/admin/reports').catch(() => ({ reports: [] })),
+        apiRequest<{ reports: CoreReportRow[]; total?: number }>(coreQuery).catch(() => ({ reports: [], total: 0 })),
         apiRequest<{ reports: NetworkReportRow[] }>('/api/network/admin/reports').catch(() => ({ reports: [] })),
         apiRequest<{ disputes?: Array<{ id: string; targetType?: string; reason?: string; status?: string; createdAt?: string }> }>('/api/admin/disputes').catch((err) => {
           setMarketplaceNote(err instanceof Error ? err.message : 'Marketplace dispute API unavailable in this runtime.');
@@ -32,6 +37,7 @@ export function AdminModerationPanel({ onDataChanged }: AdminModerationPanelProp
         }),
       ]);
       setCoreReports(coreRes.reports ?? []);
+      setCoreTotal(coreRes.total ?? (coreRes.reports?.length ?? 0));
       setNetworkReports(netRes.reports ?? []);
       setDisputes(dispRes.disputes ?? []);
     } catch (err) {
@@ -39,7 +45,7 @@ export function AdminModerationPanel({ onDataChanged }: AdminModerationPanelProp
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [coreStatusFilter]);
 
   useEffect(() => {
     loadAll();
@@ -91,26 +97,45 @@ export function AdminModerationPanel({ onDataChanged }: AdminModerationPanelProp
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-1 border-b border-line pb-2">
-        {[
-          { id: 'core' as const, label: 'Platform reports', count: openCoreCount },
-          { id: 'network' as const, label: 'Network safety', count: openNetCount },
-          { id: 'marketplace' as const, label: 'Marketplace disputes', count: disputes.length },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setSubTab(tab.id)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-              subTab === tab.id
-                ? 'bg-surface-muted text-ink'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            {tab.label}
-            <span className="ml-1.5 font-mono tabular-nums text-ink-muted">{tab.count}</span>
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+        <div className="flex flex-wrap items-center gap-1">
+          {[
+            { id: 'core' as const, label: 'Platform reports', count: openCoreCount },
+            { id: 'network' as const, label: 'Network safety', count: openNetCount },
+            { id: 'marketplace' as const, label: 'Marketplace disputes', count: disputes.length },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSubTab(tab.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                subTab === tab.id
+                  ? 'bg-surface-muted text-ink'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              {tab.label}
+              <span className="ml-1.5 font-mono tabular-nums text-ink-muted">{tab.count}</span>
+            </button>
+          ))}
+        </div>
+        {subTab === 'core' ? (
+          <div className="flex items-center gap-2">
+            <select
+              value={coreStatusFilter}
+              onChange={(e) => setCoreStatusFilter(e.target.value)}
+              aria-label="Filter platform reports by status"
+              className="rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink"
+            >
+              <option value="">All statuses</option>
+              <option value="open">Open</option>
+              <option value="reviewing">Reviewing</option>
+              <option value="resolved">Resolved</option>
+              <option value="dismissed">Dismissed</option>
+            </select>
+            <span className="text-xs font-mono text-ink-muted tabular-nums">{coreTotal} total</span>
+          </div>
+        ) : null}
       </div>
 
       {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
@@ -123,7 +148,9 @@ export function AdminModerationPanel({ onDataChanged }: AdminModerationPanelProp
       ) : subTab === 'core' ? (
         <div className="rounded-lg border border-line bg-surface overflow-hidden">
           {coreReports.length === 0 ? (
-            <p className="p-8 text-center text-xs text-ink-muted">No platform reports submitted yet.</p>
+            <p className="p-8 text-center text-xs text-ink-muted">
+              {coreStatusFilter ? `No platform reports with status "${coreStatusFilter}".` : 'No platform reports submitted yet.'}
+            </p>
           ) : (
             <ul className="divide-y divide-line">
               {coreReports.map((r) => {

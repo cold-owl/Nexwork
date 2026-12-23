@@ -14,15 +14,21 @@ interface AdminIntegrationsPanelProps {
   isAdmin: boolean;
   integrationsHealth: Record<string, string> | null;
   emailStatus: EmailStatusData | null;
+  onDataChanged?: () => void;
 }
 
 export function AdminIntegrationsPanel({
   isAdmin,
   integrationsHealth,
   emailStatus,
+  onDataChanged,
 }: AdminIntegrationsPanelProps) {
   const [gmailLaunching, setGmailLaunching] = useState(false);
   const [gmailError, setGmailError] = useState<string | null>(null);
+  const [testRecipient, setTestRecipient] = useState('');
+  const [testSending, setTestSending] = useState(false);
+  const [testError, setTestError] = useState<string | null>(null);
+  const [testFeedback, setTestFeedback] = useState<string | null>(null);
 
   // Preserved Option A Gmail OAuth launch workflow (strict origin & path validation)
   const handleAuthorizeGmail = async () => {
@@ -49,6 +55,27 @@ export function AdminIntegrationsPanel({
     }
   };
 
+  const handleSendTestEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTestError(null);
+    setTestFeedback(null);
+    setTestSending(true);
+    try {
+      const payload = testRecipient.trim() ? { to: testRecipient.trim() } : {};
+      const res = await apiRequest<{ ok: boolean; message?: string; provider?: string }>('/api/admin/email/test', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setTestFeedback(res.message ?? `Test email sent via ${res.provider ?? 'configured provider'}.`);
+      onDataChanged?.();
+    } catch (err) {
+      setTestError(err instanceof Error ? err.message : 'Unable to send test email.');
+      onDataChanged?.();
+    } finally {
+      setTestSending(false);
+    }
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
       <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
@@ -70,10 +97,17 @@ export function AdminIntegrationsPanel({
               ['Gmail refresh token', emailStatus.refreshTokenConfigured ? 'configured' : 'pending consent'],
               ['Resend fallback', emailStatus.resendConfigured ? 'configured' : 'unconfigured'],
               ['OAuth scope', emailStatus.requestedScope],
+              ['Callback URI', emailStatus.callbackUri],
               ['Public app URL', emailStatus.appPublicUrl ?? 'not set'],
+              [
+                'Last test email',
+                emailStatus.lastTestEmail
+                  ? `${emailStatus.lastTestEmail.status} · ${emailStatus.lastTestEmail.provider ?? 'unknown'} · ${emailStatus.lastTestEmail.recipientDomain ?? ''} (${emailStatus.lastTestEmail.createdAt.slice(0, 19).replace('T', ' ')} UTC)`
+                  : 'none recorded',
+              ],
             ].map(([label, val]) => (
               <div key={label} className="py-2 flex items-center justify-between gap-4">
-                <dt className="text-ink-muted">{label}</dt>
+                <dt className="text-ink-muted shrink-0">{label}</dt>
                 <dd className="font-mono text-ink text-right break-all">{val}</dd>
               </div>
             ))}
@@ -88,31 +122,81 @@ export function AdminIntegrationsPanel({
           </p>
         ) : null}
 
+        {emailStatus?.testingModeNote ? (
+          <p className="text-[11px] text-ink-muted border-t border-line pt-3">
+            {emailStatus.testingModeNote}
+          </p>
+        ) : null}
+
         {isAdmin ? (
-          <div className="pt-3 border-t border-line space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <>
+            <div className="pt-3 border-t border-line space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-medium text-ink">Gmail sender authorization</p>
+                  <p className="text-xs text-ink-muted">
+                    One-time admin consent for <span className="font-mono">gmail.send</span> via single-use launch link.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={gmailLaunching}
+                  onClick={handleAuthorizeGmail}
+                >
+                  {gmailLaunching ? 'Starting…' : 'Authorize Gmail sender'}
+                </Button>
+              </div>
+              {gmailError ? (
+                <p role="alert" className="text-xs text-danger">
+                  {gmailError}
+                </p>
+              ) : null}
+            </div>
+
+            <form onSubmit={handleSendTestEmail} className="pt-3 border-t border-line space-y-2.5">
               <div>
-                <p className="text-xs font-medium text-ink">Gmail sender authorization</p>
+                <p className="text-xs font-medium text-ink">Send test email</p>
                 <p className="text-xs text-ink-muted">
-                  One-time admin consent for <span className="font-mono">gmail.send</span> via single-use launch link.
+                  Rate-limited to 3 per hour. Leave blank to send to your signed-in admin email.
                 </p>
               </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={gmailLaunching}
-                onClick={handleAuthorizeGmail}
-              >
-                {gmailLaunching ? 'Starting…' : 'Authorize Gmail sender'}
-              </Button>
-            </div>
-            {gmailError ? (
-              <p role="alert" className="text-xs text-danger">
-                {gmailError}
-              </p>
-            ) : null}
-          </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="email"
+                  value={testRecipient}
+                  onChange={(e) => setTestRecipient(e.target.value)}
+                  placeholder="Recipient email (optional)"
+                  aria-label="Test email recipient"
+                  className="flex-1 rounded-md border border-line bg-canvas px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="secondary"
+                  disabled={testSending || !emailStatus?.configured}
+                >
+                  {testSending ? 'Sending…' : 'Send test email'}
+                </Button>
+              </div>
+              {!emailStatus?.configured ? (
+                <p className="text-[11px] text-ink-muted">
+                  Disabled until Gmail OAuth (<span className="font-mono">GMAIL_REFRESH_TOKEN</span>) or Resend is configured.
+                </p>
+              ) : null}
+              {testError ? (
+                <p role="alert" className="text-xs text-danger">
+                  {testError}
+                </p>
+              ) : null}
+              {testFeedback ? (
+                <p role="status" className="text-xs font-mono text-ink-secondary">
+                  {testFeedback}
+                </p>
+              ) : null}
+            </form>
+          </>
         ) : null}
       </section>
 

@@ -5,7 +5,7 @@
  * migrations are genuinely absent on an unmigrated database.
  */
 import { AI_CAPABILITY_REGISTRY, AI_SAFEGUARDS, ALLOWED_API_KEY_SCOPES } from '../../src/lib/v3AiAutomation.ts';
-import { getEmailProviderHealth, resolveEmailConfig } from '../../src/lib/email.ts';
+import { getEmailProviderHealth, isValidEmailAddress, resolveEmailConfig, sendEmailWithRetry } from '../../src/lib/email.ts';
 import { COMMUNITY_TOPIC_CHANNELS, computeLearningPlanProgress } from '../../src/lib/v3CommunityMentorship.ts';
 import { canTransitionOpportunityStatus, explainTalentMatch, type OpportunityStatus } from '../../src/lib/v3OrgsOpportunities.ts';
 import { SECURITY_HEADER_ASSESSMENT } from '../../src/lib/v3AdminPlatform.ts';
@@ -69,25 +69,66 @@ async function safeCount(db: Env['DB'], sql: string, params: unknown[] = []): Pr
   }
 }
 
+const adminEmailTestBuckets = new Map<string, number[]>();
+const ADMIN_EMAIL_TEST_LIMIT = 3;
+const ADMIN_EMAIL_TEST_WINDOW_MS = 60 * 60 * 1000;
+
+function checkAdminEmailTestRateLimit(adminId: string): boolean {
+  const now = Date.now();
+  const cutoff = now - ADMIN_EMAIL_TEST_WINDOW_MS;
+  const current = (adminEmailTestBuckets.get(adminId) ?? []).filter((ts) => ts > cutoff);
+  if (current.length >= ADMIN_EMAIL_TEST_LIMIT) {
+    adminEmailTestBuckets.set(adminId, current);
+    return false;
+  }
+  current.push(now);
+  if (adminEmailTestBuckets.size > 200) {
+    const oldest = adminEmailTestBuckets.keys().next().value;
+    if (oldest !== undefined) adminEmailTestBuckets.delete(oldest);
+  }
+  adminEmailTestBuckets.set(adminId, current);
+  return true;
+}
+
 async function writeAuditLog(
   db: Env['DB'],
   actorUserId: string,
   action: string,
   targetType: string,
   targetId: string,
-  projectId: string | null = null
+  projectId: string | null = null,
+  metadata: Record<string, unknown> = {}
 ): Promise<void> {
   try {
     await db
       .prepare(
-        `INSERT INTO audit_logs (id, actor_user_id, project_id, action, target_type, target_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO audit_logs (id, actor_user_id, project_id, action, target_type, target_id, metadata_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .bind(`aud-${crypto.randomUUID()}`, actorUserId, projectId, action, targetType, targetId, new Date().toISOString())
+      .bind(
+        `aud-${crypto.randomUUID()}`,
+        actorUserId,
+        projectId,
+        action,
+        targetType,
+        targetId,
+        JSON.stringify(metadata),
+        new Date().toISOString()
+      )
       .run();
   } catch {
     // Non-fatal if audit_logs migration is absent on baseline DB
   }
+}
+
+async function countOtherActiveRealAdmins(db: Env['DB'], excludeUserId: string): Promise<number> {
+  const row = await db
+    .prepare(
+      "SELECT COUNT(*) AS cnt FROM users WHERE platform_role = 'admin' AND deactivated_at IS NULL AND is_demo = 0 AND id != ?"
+    )
+    .bind(excludeUserId)
+    .first<{ cnt: number }>();
+  return Number(row?.cnt ?? 0);
 }
 
 export async function handleV3WorkerRoute(
@@ -245,6 +286,12 @@ export async function handleV3WorkerRoute(
     if (!isAdminOrMod(auth.user)) {
       return jsonResponse({ error: 'Administrator or moderator access is required.' }, 403, request, env, { noStore: true });
     }
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const since24hIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+    const since7dIso = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const since30dIso = new Date(nowMs - 30 * 24 * 60 * 60 * 1000).toISOString();
+
     const [
       users,
       deactivatedUsers,
@@ -262,6 +309,13 @@ export async function handleV3WorkerRoute(
       dmConversations,
       serviceListings,
       openMarketplaceDisputes,
+      usersLast7d,
+      usersLast30d,
+      activeSessions,
+      activeUsers24h,
+      activeUsers7d,
+      mentorshipRequests,
+      totalContributions,
       matRows,
       verRows,
       roleRows,
@@ -282,6 +336,13 @@ export async function handleV3WorkerRoute(
       safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM dm_conversations'),
       safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM service_listings'),
       safeCount(env.DB, "SELECT COUNT(*) AS cnt FROM marketplace_disputes WHERE status IN ('open', 'reviewing')"),
+      safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM users WHERE created_at >= ?', [since7dIso]),
+      safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM users WHERE created_at >= ?', [since30dIso]),
+      safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM sessions WHERE expires_at > ?', [nowIso]),
+      safeCount(env.DB, 'SELECT COUNT(DISTINCT user_id) AS cnt FROM sessions WHERE expires_at > ? AND last_seen_at >= ?', [nowIso, since24hIso]),
+      safeCount(env.DB, 'SELECT COUNT(DISTINCT user_id) AS cnt FROM sessions WHERE expires_at > ? AND last_seen_at >= ?', [nowIso, since7dIso]),
+      safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM mentorship_requests'),
+      safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM contributions'),
       env.DB
         .prepare('SELECT maturity_level, COUNT(*) AS cnt FROM projects WHERE archived_at IS NULL GROUP BY maturity_level')
         .all<{ maturity_level: string; cnt: number }>(),
@@ -292,6 +353,22 @@ export async function handleV3WorkerRoute(
         .prepare('SELECT platform_role, COUNT(*) AS cnt FROM users WHERE deactivated_at IS NULL GROUP BY platform_role')
         .all<{ platform_role: string; cnt: number }>(),
     ]);
+
+    let recentAdminActions: Array<Record<string, unknown>> = [];
+    try {
+      const recentRows = await env.DB.prepare(
+        `SELECT a.id, a.action, a.target_type AS targetType, a.target_id AS targetId,
+                u.username AS actorUsername, a.created_at AS createdAt
+         FROM audit_logs a
+         LEFT JOIN users u ON u.id = a.actor_user_id
+         WHERE a.action LIKE 'admin.%' OR a.action LIKE 'network_report_%'
+         ORDER BY a.created_at DESC
+         LIMIT 8`
+      ).all<Record<string, unknown>>();
+      recentAdminActions = recentRows.results ?? [];
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
 
     const maturityBreakdown = { idea: 0, active: 0, established: 0 };
     for (const row of matRows.results ?? []) {
@@ -326,6 +403,17 @@ export async function handleV3WorkerRoute(
           opportunities,
           openReports,
         },
+        growth: {
+          usersLast7d,
+          usersLast30d,
+          activeUsers24h,
+          activeUsers7d,
+          activeSessions,
+        },
+        engagement: {
+          mentorshipRequests,
+          totalContributions,
+        },
         network: {
           spaces: networkSpaces,
           events: networkEvents,
@@ -341,6 +429,7 @@ export async function handleV3WorkerRoute(
         maturityBreakdown,
         verificationBreakdown,
         activeNoticesCount,
+        recentAdminActions,
         securityHeaders: SECURITY_HEADER_ASSESSMENT,
       },
       200,
@@ -429,7 +518,83 @@ export async function handleV3WorkerRoute(
     );
   }
 
-  // Admin Control Center: Role assignment (admin-only, self-demotion & last-admin guards)
+  // Admin Control Center: Detailed user view (moderator/admin read-only; never leaks secrets)
+  const adminUserDetailMatch = /^\/api\/admin\/users\/([^/]+)$/.exec(pathname);
+  if (adminUserDetailMatch && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    if (!isAdminOrMod(auth.user)) {
+      return jsonResponse({ error: 'Administrator or moderator access is required.' }, 403, request, env, { noStore: true });
+    }
+    const targetUserId = decodeURIComponent(adminUserDetailMatch[1]);
+    const userRow = await env.DB.prepare(
+      `SELECT id, username, display_name, email, bio, location, platform_role, availability,
+              is_demo, email_verified_at, deactivated_at, created_at, updated_at
+       FROM users WHERE id = ? LIMIT 1`
+    )
+      .bind(targetUserId)
+      .first<Record<string, unknown>>();
+    if (!userRow) {
+      return jsonResponse({ error: 'Account not found.' }, 404, request, env, { noStore: true });
+    }
+    const [projectsCount, postsCount, contributionsCount, reportsFiledCount, activeSessionCount] = await Promise.all([
+      safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM project_members WHERE user_id = ?', [targetUserId]),
+      safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM community_posts WHERE author_id = ?', [targetUserId]),
+      safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM contributions WHERE user_id = ?', [targetUserId]),
+      safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM reports WHERE reporter_id = ?', [targetUserId]),
+      safeCount(env.DB, 'SELECT COUNT(*) AS cnt FROM sessions WHERE user_id = ? AND expires_at > ?', [targetUserId, new Date().toISOString()]),
+    ]);
+    let restrictions: Array<Record<string, unknown>> = [];
+    try {
+      const rstRows = await env.DB.prepare(
+        `SELECT ar.id, ar.reason, ar.restriction_type AS restrictionType,
+                u.username AS restrictedByUsername, ar.restored_at AS restoredAt, ar.created_at AS createdAt
+         FROM account_restrictions ar
+         LEFT JOIN users u ON u.id = ar.restricted_by_user_id
+         WHERE ar.user_id = ?
+         ORDER BY ar.created_at DESC
+         LIMIT 50`
+      ).bind(targetUserId).all<Record<string, unknown>>();
+      restrictions = rstRows.results ?? [];
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
+    let auditLogs: Array<Record<string, unknown>> = [];
+    try {
+      const audRows = await env.DB.prepare(
+        `SELECT a.id, a.action, a.target_type AS targetType, a.target_id AS targetId,
+                u.username AS actorUsername, a.metadata_json AS metadataJson, a.created_at AS createdAt
+         FROM audit_logs a
+         LEFT JOIN users u ON u.id = a.actor_user_id
+         WHERE a.target_id = ? OR a.actor_user_id = ?
+         ORDER BY a.created_at DESC
+         LIMIT 30`
+      ).bind(targetUserId, targetUserId).all<Record<string, unknown>>();
+      auditLogs = audRows.results ?? [];
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
+    return jsonResponse(
+      {
+        user: userRow,
+        activity: {
+          projectsCount,
+          postsCount,
+          contributionsCount,
+          reportsFiledCount,
+          activeSessionCount,
+        },
+        restrictions,
+        auditLogs,
+      },
+      200,
+      request,
+      env,
+      { noStore: true }
+    );
+  }
+
+  // Admin Control Center: Role assignment (admin-only, self-demotion, demo, deactivated & last-admin guards; revokes sessions on demotion)
   const roleMatch = /^\/api\/admin\/users\/([^/]+)\/role$/.exec(pathname);
   if (roleMatch && method === 'PATCH') {
     const auth = await requireAuth();
@@ -452,16 +617,18 @@ export async function handleV3WorkerRoute(
     if (!target) {
       return jsonResponse({ error: 'Account not found.' }, 404, request, env, { noStore: true });
     }
+    if (target.is_demo === 1) {
+      return jsonResponse({ error: 'Demo account roles cannot be modified.' }, 400, request, env, { noStore: true });
+    }
+    if (target.deactivated_at && nextRole !== 'user') {
+      return jsonResponse({ error: 'Reactivate this account before granting elevated roles.' }, 400, request, env, { noStore: true });
+    }
     if (target.id === auth.user.id && nextRole !== 'admin') {
       return jsonResponse({ error: 'Administrators cannot remove their own administrator role.' }, 400, request, env, { noStore: true });
     }
-    if (target.platform_role === 'admin' && nextRole !== 'admin' && !target.deactivated_at && !target.is_demo) {
-      const otherAdmins = await env.DB.prepare(
-        "SELECT COUNT(*) AS cnt FROM users WHERE platform_role = 'admin' AND deactivated_at IS NULL AND is_demo = 0 AND id != ?"
-      )
-        .bind(target.id)
-        .first<{ cnt: number }>();
-      if (Number(otherAdmins?.cnt ?? 0) < 1) {
+    if (target.platform_role === 'admin' && nextRole !== 'admin' && !target.deactivated_at) {
+      const otherAdmins = await countOtherActiveRealAdmins(env.DB, target.id);
+      if (otherAdmins < 1) {
         return jsonResponse(
           { error: 'Cannot demote the last active non-demo administrator.' },
           409,
@@ -471,12 +638,27 @@ export async function handleV3WorkerRoute(
         );
       }
     }
-    await env.DB.prepare('UPDATE users SET platform_role = ? WHERE id = ?').bind(nextRole, target.id).run();
-    await writeAuditLog(env.DB, auth.user.id, `admin.role_changed_${nextRole}`, 'user', target.id);
-    return jsonResponse({ ok: true, userId: target.id, role: nextRole }, 200, request, env, { noStore: true });
+    const roleRank = (r: string) => (r === 'admin' ? 3 : r === 'moderator' ? 2 : 1);
+    const isDemotion = roleRank(nextRole) < roleRank(target.platform_role);
+    let sessionsRevoked = 0;
+    if (isDemotion) {
+      const results = await env.DB.batch([
+        env.DB.prepare('UPDATE users SET platform_role = ?, updated_at = ? WHERE id = ?').bind(nextRole, new Date().toISOString(), target.id),
+        env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(target.id),
+      ]);
+      sessionsRevoked = Number(results[1]?.meta?.changes ?? 0);
+    } else {
+      await env.DB.prepare('UPDATE users SET platform_role = ?, updated_at = ? WHERE id = ?').bind(nextRole, new Date().toISOString(), target.id).run();
+    }
+    await writeAuditLog(env.DB, auth.user.id, `admin.role_changed_${nextRole}`, 'user', target.id, null, {
+      previousRole: target.platform_role,
+      nextRole,
+      sessionsRevoked,
+    });
+    return jsonResponse({ ok: true, userId: target.id, role: nextRole, previousRole: target.platform_role, sessionsRevoked }, 200, request, env, { noStore: true });
   }
 
-  // Admin Control Center: Restrict / suspend user (admin-only)
+  // Admin Control Center: Restrict / suspend user (admin-only; revokes sessions on suspend & protects last admin)
   const restrictMatch = /^\/api\/admin\/users\/([^/]+)\/restrict$/.exec(pathname);
   if (restrictMatch && method === 'POST') {
     const auth = await requireAuth();
@@ -495,20 +677,49 @@ export async function handleV3WorkerRoute(
       return jsonResponse({ error: 'Provide a clear moderation reason (at least 8 characters).' }, 400, request, env, { noStore: true });
     }
     const restrictionType = body.data?.restrictionType === 'suspended' ? 'suspended' : 'posting_paused';
-    const target = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(targetUserId).first<{ id: string }>();
+    const target = await env.DB.prepare(
+      'SELECT id, platform_role, is_demo, deactivated_at FROM users WHERE id = ?'
+    )
+      .bind(targetUserId)
+      .first<{ id: string; platform_role: string; is_demo: number; deactivated_at: string | null }>();
     if (!target) {
       return jsonResponse({ error: 'Target user not found.' }, 404, request, env, { noStore: true });
     }
+    if (target.is_demo === 1) {
+      return jsonResponse({ error: 'Demo accounts cannot be restricted.' }, 400, request, env, { noStore: true });
+    }
+    if (restrictionType === 'suspended' && target.platform_role === 'admin' && !target.deactivated_at) {
+      const otherAdmins = await countOtherActiveRealAdmins(env.DB, target.id);
+      if (otherAdmins < 1) {
+        return jsonResponse({ error: 'Cannot suspend the last active non-demo administrator.' }, 409, request, env, { noStore: true });
+      }
+    }
     const id = `rst-${crypto.randomUUID()}`;
     const createdAt = new Date().toISOString();
+    let sessionsRevoked = 0;
     try {
-      await env.DB.prepare(
-        `INSERT INTO account_restrictions (id, user_id, reason, restriction_type, restricted_by_user_id, restored_at, created_at)
-         VALUES (?, ?, ?, ?, ?, NULL, ?)`
-      )
-        .bind(id, targetUserId, reason, restrictionType, auth.user.id, createdAt)
-        .run();
-      await writeAuditLog(env.DB, auth.user.id, `admin.user_${restrictionType}`, 'user', targetUserId);
+      if (restrictionType === 'suspended') {
+        const results = await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO account_restrictions (id, user_id, reason, restriction_type, restricted_by_user_id, restored_at, created_at)
+             VALUES (?, ?, ?, ?, ?, NULL, ?)`
+          ).bind(id, targetUserId, reason, restrictionType, auth.user.id, createdAt),
+          env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetUserId),
+        ]);
+        sessionsRevoked = Number(results[1]?.meta?.changes ?? 0);
+      } else {
+        await env.DB.prepare(
+          `INSERT INTO account_restrictions (id, user_id, reason, restriction_type, restricted_by_user_id, restored_at, created_at)
+           VALUES (?, ?, ?, ?, ?, NULL, ?)`
+        )
+          .bind(id, targetUserId, reason, restrictionType, auth.user.id, createdAt)
+          .run();
+      }
+      await writeAuditLog(env.DB, auth.user.id, `admin.user_${restrictionType}`, 'user', targetUserId, null, {
+        restrictionType,
+        reason,
+        sessionsRevoked,
+      });
       return jsonResponse(
         {
           restriction: {
@@ -520,6 +731,7 @@ export async function handleV3WorkerRoute(
             restoredAt: null,
             createdAt,
           },
+          sessionsRevoked,
         },
         201,
         request,
@@ -550,7 +762,9 @@ export async function handleV3WorkerRoute(
       )
         .bind(restoredAt, targetUserId)
         .run();
-      await writeAuditLog(env.DB, auth.user.id, 'admin.user_restored', 'user', targetUserId);
+      await writeAuditLog(env.DB, auth.user.id, 'admin.user_restored', 'user', targetUserId, null, {
+        restoredCount: Number(res.meta?.changes ?? 0),
+      });
       return jsonResponse(
         { ok: true, userId: targetUserId, restoredCount: Number(res.meta?.changes ?? 0), restoredAt },
         200,
@@ -561,6 +775,162 @@ export async function handleV3WorkerRoute(
     } catch (err) {
       if (isMissingSchemaError(err)) {
         return pendingV3Migration(request, env, '0010_v3_ai_automation_admin.sql');
+      }
+      throw err;
+    }
+  }
+
+  // Admin Control Center: Account session inspection & revocation (admin-only; never exposes token_hash)
+  const adminSessionsMatch = /^\/api\/admin\/users\/([^/]+)\/sessions$/.exec(pathname);
+  if (adminSessionsMatch && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    if (auth.user.platform_role !== 'admin') {
+      return jsonResponse({ error: 'Only platform administrators can inspect user sessions.' }, 403, request, env, { noStore: true });
+    }
+    const targetUserId = decodeURIComponent(adminSessionsMatch[1]);
+    const rows = await env.DB.prepare(
+      `SELECT id, created_at AS createdAt, last_seen_at AS lastSeenAt, expires_at AS expiresAt
+       FROM sessions
+       WHERE user_id = ? AND expires_at > ?
+       ORDER BY COALESCE(last_seen_at, created_at) DESC
+       LIMIT 100`
+    )
+      .bind(targetUserId, new Date().toISOString())
+      .all<Record<string, unknown>>();
+    return jsonResponse({ sessions: rows.results ?? [] }, 200, request, env, { noStore: true });
+  }
+
+  const adminRevokeAllSessionsMatch = /^\/api\/admin\/users\/([^/]+)\/sessions\/revoke-all$/.exec(pathname);
+  if (adminRevokeAllSessionsMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    if (auth.user.platform_role !== 'admin') {
+      return jsonResponse({ error: 'Only platform administrators can revoke user sessions.' }, 403, request, env, { noStore: true });
+    }
+    const targetUserId = decodeURIComponent(adminRevokeAllSessionsMatch[1]);
+    const target = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(targetUserId).first<{ id: string }>();
+    if (!target) return jsonResponse({ error: 'Account not found.' }, 404, request, env, { noStore: true });
+    const res = await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetUserId).run();
+    const revokedCount = Number(res.meta?.changes ?? 0);
+    await writeAuditLog(env.DB, auth.user.id, 'admin.sessions_revoked_all', 'user', targetUserId, null, { revokedCount });
+    return jsonResponse({ ok: true, userId: targetUserId, revokedCount }, 200, request, env, { noStore: true });
+  }
+
+  const adminSingleSessionMatch = /^\/api\/admin\/users\/([^/]+)\/sessions\/([^/]+)$/.exec(pathname);
+  if (adminSingleSessionMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    if (auth.user.platform_role !== 'admin') {
+      return jsonResponse({ error: 'Only platform administrators can revoke user sessions.' }, 403, request, env, { noStore: true });
+    }
+    const targetUserId = decodeURIComponent(adminSingleSessionMatch[1]);
+    const sessionId = decodeURIComponent(adminSingleSessionMatch[2]);
+    const res = await env.DB.prepare('DELETE FROM sessions WHERE id = ? AND user_id = ?').bind(sessionId, targetUserId).run();
+    if (!Number(res.meta?.changes ?? 0)) {
+      return jsonResponse({ error: 'Session not found.' }, 404, request, env, { noStore: true });
+    }
+    await writeAuditLog(env.DB, auth.user.id, 'admin.session_revoked', 'user', targetUserId, null, { sessionId });
+    return jsonResponse({ ok: true, userId: targetUserId, sessionId }, 200, request, env, { noStore: true });
+  }
+
+  // Admin Control Center: Deactivate / Reactivate user account (admin-only with self, demo, last-admin guards)
+  const adminDeactivateMatch = /^\/api\/admin\/users\/([^/]+)\/deactivate$/.exec(pathname);
+  if (adminDeactivateMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    if (auth.user.platform_role !== 'admin') {
+      return jsonResponse({ error: 'Only platform administrators can deactivate accounts.' }, 403, request, env, { noStore: true });
+    }
+    const targetUserId = decodeURIComponent(adminDeactivateMatch[1]);
+    if (targetUserId === auth.user.id) {
+      return jsonResponse({ error: 'Administrators cannot deactivate their own account from the control center.' }, 400, request, env, { noStore: true });
+    }
+    const body = await readJsonBody<{ reason?: string; confirmation?: string }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    if (body.data?.confirmation !== 'DEACTIVATE') {
+      return jsonResponse({ error: 'Type DEACTIVATE to confirm account deactivation.' }, 400, request, env, { noStore: true });
+    }
+    const reason = String(body.data?.reason ?? '').trim();
+    if (reason.length < 8) {
+      return jsonResponse({ error: 'Provide a clear reason (at least 8 characters).' }, 400, request, env, { noStore: true });
+    }
+    const target = await env.DB.prepare(
+      'SELECT id, platform_role, is_demo, deactivated_at FROM users WHERE id = ?'
+    )
+      .bind(targetUserId)
+      .first<{ id: string; platform_role: string; is_demo: number; deactivated_at: string | null }>();
+    if (!target) return jsonResponse({ error: 'Account not found.' }, 404, request, env, { noStore: true });
+    if (target.is_demo === 1) return jsonResponse({ error: 'Demo accounts cannot be deactivated.' }, 400, request, env, { noStore: true });
+    if (target.deactivated_at) return jsonResponse({ error: 'Account is already deactivated.' }, 400, request, env, { noStore: true });
+    if (target.platform_role === 'admin') {
+      const otherAdmins = await countOtherActiveRealAdmins(env.DB, target.id);
+      if (otherAdmins < 1) {
+        return jsonResponse({ error: 'Cannot deactivate the last active non-demo administrator.' }, 409, request, env, { noStore: true });
+      }
+    }
+    const now = new Date().toISOString();
+    const results = await env.DB.batch([
+      env.DB.prepare('UPDATE users SET deactivated_at = ?, updated_at = ? WHERE id = ?').bind(now, now, target.id),
+      env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(target.id),
+    ]);
+    const sessionsRevoked = Number(results[1]?.meta?.changes ?? 0);
+    await writeAuditLog(env.DB, auth.user.id, 'admin.user_deactivated', 'user', target.id, null, { reason, sessionsRevoked });
+    return jsonResponse({ ok: true, userId: target.id, deactivatedAt: now, sessionsRevoked }, 200, request, env, { noStore: true });
+  }
+
+  const adminReactivateMatch = /^\/api\/admin\/users\/([^/]+)\/reactivate$/.exec(pathname);
+  if (adminReactivateMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    if (auth.user.platform_role !== 'admin') {
+      return jsonResponse({ error: 'Only platform administrators can reactivate accounts.' }, 403, request, env, { noStore: true });
+    }
+    const targetUserId = decodeURIComponent(adminReactivateMatch[1]);
+    const target = await env.DB.prepare(
+      'SELECT id, is_demo, deactivated_at FROM users WHERE id = ?'
+    )
+      .bind(targetUserId)
+      .first<{ id: string; is_demo: number; deactivated_at: string | null }>();
+    if (!target) return jsonResponse({ error: 'Account not found.' }, 404, request, env, { noStore: true });
+    if (target.is_demo === 1) return jsonResponse({ error: 'Demo accounts cannot be reactivated here.' }, 400, request, env, { noStore: true });
+    if (!target.deactivated_at) return jsonResponse({ error: 'Account is already active.' }, 400, request, env, { noStore: true });
+    const now = new Date().toISOString();
+    await env.DB.prepare('UPDATE users SET deactivated_at = NULL, updated_at = ? WHERE id = ?').bind(now, target.id).run();
+    await writeAuditLog(env.DB, auth.user.id, 'admin.user_reactivated', 'user', target.id);
+    return jsonResponse({ ok: true, userId: target.id, reactivatedAt: now }, 200, request, env, { noStore: true });
+  }
+
+  // Admin Control Center: Organizations oversight (read-only moderator/admin)
+  if (pathname === '/api/admin/organizations' && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    if (!isAdminOrMod(auth.user)) {
+      return jsonResponse({ error: 'Administrator or moderator access is required.' }, 403, request, env, { noStore: true });
+    }
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    const limit = Math.min(Math.max(Number.parseInt(url.searchParams.get('limit') ?? '50', 10) || 50, 1), 100);
+    const offset = Math.max(Number.parseInt(url.searchParams.get('offset') ?? '0', 10) || 0, 0);
+    const whereClause = q ? 'WHERE (LOWER(o.name) LIKE ? OR LOWER(o.slug) LIKE ?)' : '';
+    const params = q ? [`%${q}%`, `%${q}%`] : [];
+    try {
+      const [rows, countRow] = await Promise.all([
+        env.DB.prepare(
+          `SELECT o.id, o.name, o.slug, o.org_type AS orgType, o.created_at AS createdAt,
+                  (SELECT COUNT(*) FROM organization_members m WHERE m.organization_id = o.id) AS memberCount,
+                  (SELECT COUNT(*) FROM organization_teams t WHERE t.organization_id = o.id) AS teamCount,
+                  (SELECT COUNT(*) FROM organization_projects p WHERE p.organization_id = o.id) AS projectCount
+           FROM organizations o
+           ${whereClause}
+           ORDER BY o.created_at DESC
+           LIMIT ? OFFSET ?`
+        ).bind(...params, limit, offset).all<Record<string, unknown>>(),
+        env.DB.prepare(`SELECT COUNT(*) AS cnt FROM organizations o ${whereClause}`).bind(...params).first<{ cnt: number }>(),
+      ]);
+      return jsonResponse({ organizations: rows.results ?? [], total: Number(countRow?.cnt ?? 0), limit, offset }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
       }
       throw err;
     }
@@ -759,6 +1129,41 @@ export async function handleV3WorkerRoute(
     }
     const health = getEmailProviderHealth(env);
     const config = resolveEmailConfig(env);
+    let lastTestEmail: {
+      status: 'sent' | 'failed';
+      provider: string | null;
+      recipientDomain: string | null;
+      createdAt: string;
+      actorUsername: string | null;
+    } | null = null;
+    try {
+      const row = await env.DB.prepare(
+        `SELECT a.action, a.metadata_json AS metadataJson, a.created_at AS createdAt, u.username AS actorUsername
+         FROM audit_logs a
+         LEFT JOIN users u ON u.id = a.actor_user_id
+         WHERE a.action IN ('admin.email_test_sent', 'admin.email_test_failed')
+         ORDER BY a.created_at DESC
+         LIMIT 1`
+      ).first<{ action: string; metadataJson: string | null; createdAt: string; actorUsername: string | null }>();
+      if (row) {
+        let meta: Record<string, unknown> = {};
+        try {
+          if (row.metadataJson) meta = JSON.parse(row.metadataJson) as Record<string, unknown>;
+        } catch {
+          meta = {};
+        }
+        lastTestEmail = {
+          status: row.action === 'admin.email_test_sent' ? 'sent' : 'failed',
+          provider: typeof meta.provider === 'string' ? meta.provider : null,
+          recipientDomain: typeof meta.recipientDomain === 'string' ? meta.recipientDomain : null,
+          createdAt: row.createdAt,
+          actorUsername: row.actorUsername ?? null,
+        };
+      }
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
+
     return jsonResponse(
       {
         ...health,
@@ -766,6 +1171,124 @@ export async function handleV3WorkerRoute(
         fromName: config.fromName || null,
         appPublicUrl: config.appPublicUrl || null,
         resendConfigured: Boolean(env.RESEND_API_KEY),
+        lastTestEmail,
+      },
+      200,
+      request,
+      env,
+      { noStore: true }
+    );
+  }
+
+  // Admin Control Center: Rate-limited live test email dispatch (admin-only, never leaks secrets)
+  if (pathname === '/api/admin/email/test' && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    if (auth.user.platform_role !== 'admin') {
+      return jsonResponse({ error: 'Only platform administrators can send test emails.' }, 403, request, env, { noStore: true });
+    }
+    if (auth.user.is_demo === 1 || auth.user.deactivated_at) {
+      return jsonResponse({ error: 'This account is not permitted to send test emails.' }, 403, request, env, { noStore: true });
+    }
+    const emailConfig = resolveEmailConfig(env);
+    if (!emailConfig.configured) {
+      return jsonResponse(
+        {
+          ok: false,
+          configured: false,
+          provider: emailConfig.provider,
+          status: 'email_unconfigured',
+          error: 'Email delivery is not configured yet. Configure Gmail OAuth (GMAIL_REFRESH_TOKEN) or Resend before sending a test email.',
+        },
+        501,
+        request,
+        env,
+        { noStore: true }
+      );
+    }
+
+    const body = await readJsonBody<{ to?: string }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const requestedTo = typeof body.data?.to === 'string' && body.data.to.trim()
+      ? body.data.to.trim().toLowerCase()
+      : auth.user.email.trim().toLowerCase();
+    if (!isValidEmailAddress(requestedTo)) {
+      return jsonResponse({ error: 'Provide a valid recipient email address.' }, 400, request, env, { noStore: true });
+    }
+    if (!checkAdminEmailTestRateLimit(auth.user.id)) {
+      return jsonResponse(
+        { error: 'Test email limit reached (3 per hour). Wait before sending another test.' },
+        429,
+        request,
+        env,
+        { noStore: true, extraHeaders: { 'retry-after': '3600' } }
+      );
+    }
+
+    const recipientDomain = requestedTo.split('@')[1] ?? 'unknown';
+    const sentAt = new Date().toISOString();
+    const subject = 'Draftwork transactional email test';
+    const text = [
+      'This is a live transactional email delivery test initiated from the Draftwork Admin Control Center.',
+      '',
+      `Provider: ${emailConfig.provider}`,
+      `From: ${emailConfig.fromName} <${emailConfig.fromAddress}>`,
+      `Sent at: ${sentAt}`,
+      `Initiated by: @${auth.user.username}`,
+      '',
+      'No credentials or tokens were included in this message.',
+    ].join('\n');
+    const html = [
+      '<div style="font-family:system-ui,-apple-system,sans-serif;max-width:520px;line-height:1.5;color:#111">',
+      '<h2 style="margin:0 0 12px">Draftwork email delivery test</h2>',
+      '<p>This message confirms transactional email delivery from the Draftwork Admin Control Center.</p>',
+      `<p><strong>Provider:</strong> ${emailConfig.provider}<br/><strong>Sent at:</strong> ${sentAt}</p>`,
+      '<p style="color:#555;font-size:12px">No credentials or tokens are included in this message.</p>',
+      '</div>',
+    ].join('');
+
+    const sendResult = await sendEmailWithRetry(emailConfig, {
+      to: requestedTo,
+      subject,
+      text,
+      html,
+    });
+
+    await writeAuditLog(
+      env.DB,
+      auth.user.id,
+      sendResult.ok ? 'admin.email_test_sent' : 'admin.email_test_failed',
+      'email',
+      emailConfig.provider,
+      null,
+      {
+        provider: emailConfig.provider,
+        recipientDomain,
+        status: sendResult.ok ? 'sent' : 'failed',
+      }
+    );
+
+    if (!sendResult.ok) {
+      return jsonResponse(
+        {
+          ok: false,
+          provider: emailConfig.provider,
+          error: sendResult.error ?? 'Failed to send test email.',
+        },
+        502,
+        request,
+        env,
+        { noStore: true }
+      );
+    }
+
+    return jsonResponse(
+      {
+        ok: true,
+        provider: emailConfig.provider,
+        recipientDomain,
+        sentAt,
+        message: `Test email sent via ${emailConfig.provider} to ${requestedTo}.`,
       },
       200,
       request,
@@ -826,6 +1349,10 @@ export async function handleV3WorkerRoute(
           turnstile: Boolean(env.TURNSTILE_SECRET_KEY),
           githubOAuth: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
           githubWebhooks: Boolean(env.GITHUB_WEBHOOK_SECRET),
+          gmailOAuth: Boolean(env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET),
+          gmailRefreshToken: Boolean(env.GMAIL_REFRESH_TOKEN),
+          resend: Boolean(env.RESEND_API_KEY),
+          emailConfigured: resolveEmailConfig(env).configured,
           aiProvider: Boolean((env.AI_PROVIDER && env.AI_API_KEY) || env.GEMINI_API_KEY),
         },
         securityHeaders: SECURITY_HEADER_ASSESSMENT,

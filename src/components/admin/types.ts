@@ -1,6 +1,7 @@
 export type AdminSection =
   | 'overview'
   | 'users'
+  | 'organizations'
   | 'moderation'
   | 'integrations'
   | 'health'
@@ -18,6 +19,17 @@ export interface AdminOverviewData {
     organizations: number;
     opportunities: number;
     openReports: number;
+  };
+  growth?: {
+    usersLast7d: number;
+    usersLast30d: number;
+    activeUsers24h: number;
+    activeUsers7d: number;
+    activeSessions: number;
+  };
+  engagement?: {
+    mentorshipRequests: number;
+    totalContributions: number;
   };
   network?: {
     spaces: number;
@@ -46,6 +58,7 @@ export interface AdminOverviewData {
     selfReported: number;
   };
   activeNoticesCount: number;
+  recentAdminActions?: AuditLogRow[];
 }
 
 export interface AdminUserRow {
@@ -63,6 +76,58 @@ export interface AdminUserRow {
   deactivated_at?: string | null;
   created_at?: string;
   createdAt?: string;
+}
+
+export interface AdminSessionRow {
+  id: string;
+  createdAt: string;
+  lastSeenAt?: string | null;
+  expiresAt: string;
+}
+
+export interface AdminUserDetailData {
+  user: {
+    id: string;
+    username: string;
+    display_name: string;
+    email: string;
+    bio?: string | null;
+    location?: string | null;
+    platform_role: string;
+    availability?: string | null;
+    is_demo: number;
+    email_verified_at: string | null;
+    deactivated_at: string | null;
+    created_at: string;
+    updated_at?: string | null;
+  };
+  activity: {
+    projectsCount: number;
+    postsCount: number;
+    contributionsCount: number;
+    reportsFiledCount: number;
+    activeSessionCount: number;
+  };
+  restrictions: Array<{
+    id: string;
+    reason: string;
+    restrictionType: 'posting_paused' | 'suspended';
+    restrictedByUsername?: string | null;
+    restoredAt: string | null;
+    createdAt: string;
+  }>;
+  auditLogs: AuditLogRow[];
+}
+
+export interface AdminOrganizationRow {
+  id: string;
+  slug: string;
+  name: string;
+  orgType: string;
+  memberCount: number;
+  teamCount: number;
+  projectCount: number;
+  createdAt: string;
 }
 
 export interface AccountRestrictionRow {
@@ -136,6 +201,13 @@ export interface EmailStatusData {
   appPublicUrl: string | null;
   message: string;
   testingModeNote: string;
+  lastTestEmail?: {
+    status: 'sent' | 'failed';
+    provider: string | null;
+    recipientDomain: string | null;
+    createdAt: string;
+    actorUsername: string | null;
+  } | null;
 }
 
 export interface SystemHealthData {
@@ -164,6 +236,8 @@ export interface AuditLogRow {
   targetType?: string;
   target_id?: string;
   targetId?: string;
+  metadata_json?: string | null;
+  metadataJson?: string | null;
   created_at?: string;
   createdAt?: string;
 }

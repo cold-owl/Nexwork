@@ -4,6 +4,7 @@ import {
   Activity,
   ArrowLeft,
   BarChart3,
+  Building2,
   LayoutDashboard,
   Mail,
   Megaphone,
@@ -22,6 +23,7 @@ import { useTheme } from '../app/ThemeContext';
 import { updatePageSeo } from '../lib/seo';
 import { Button, LinkButton } from '../components/ui/Button';
 import { AdminUsersPanel } from '../components/admin/AdminUsersPanel';
+import { AdminOrganizationsPanel } from '../components/admin/AdminOrganizationsPanel';
 import { AdminModerationPanel } from '../components/admin/AdminModerationPanel';
 import { AdminNoticesPanel } from '../components/admin/AdminNoticesPanel';
 import {
@@ -50,6 +52,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'overview', label: 'Overview', icon: LayoutDashboard },
       { id: 'users', label: 'Users & roles', icon: Users },
+      { id: 'organizations', label: 'Organizations', icon: Building2 },
       { id: 'moderation', label: 'Moderation & safety', icon: ShieldAlert },
       { id: 'notices', label: 'Announcements', icon: Megaphone },
     ],
@@ -72,7 +75,11 @@ const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = 
   },
   users: {
     title: 'Users & roles',
-    subtitle: 'Search accounts, manage role assignments, and apply or restore moderation restrictions.',
+    subtitle: 'Search accounts, inspect sessions, manage roles, and apply moderation restrictions.',
+  },
+  organizations: {
+    title: 'Organizations',
+    subtitle: 'Read-only oversight of organizations, teams, members, and linked projects.',
   },
   moderation: {
     title: 'Moderation & safety',
@@ -454,6 +461,70 @@ export default function AdminPage() {
                       </dl>
                     </section>
                   </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+                      <h2 className="text-sm font-semibold text-ink">Growth &amp; engagement</h2>
+                      <dl className="divide-y divide-line text-xs">
+                        <div className="py-2 flex items-center justify-between">
+                          <dt className="text-ink-secondary">New users (7d / 30d)</dt>
+                          <dd className="font-mono text-ink tabular-nums">
+                            {overview.growth?.usersLast7d ?? 0} / {overview.growth?.usersLast30d ?? 0}
+                          </dd>
+                        </div>
+                        <div className="py-2 flex items-center justify-between">
+                          <dt className="text-ink-secondary">Active users (24h / 7d)</dt>
+                          <dd className="font-mono text-ink tabular-nums">
+                            {overview.growth?.activeUsers24h ?? 0} / {overview.growth?.activeUsers7d ?? 0}
+                          </dd>
+                        </div>
+                        <div className="py-2 flex items-center justify-between">
+                          <dt className="text-ink-secondary">Active sessions</dt>
+                          <dd className="font-mono text-ink tabular-nums">{overview.growth?.activeSessions ?? 0}</dd>
+                        </div>
+                        <div className="py-2 flex items-center justify-between">
+                          <dt className="text-ink-secondary">Total contributions</dt>
+                          <dd className="font-mono text-ink tabular-nums">{overview.engagement?.totalContributions ?? 0}</dd>
+                        </div>
+                        <div className="py-2 flex items-center justify-between">
+                          <dt className="text-ink-secondary">Mentorship requests</dt>
+                          <dd className="font-mono text-ink tabular-nums">{overview.engagement?.mentorshipRequests ?? 0}</dd>
+                        </div>
+                      </dl>
+                    </section>
+
+                    <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-semibold text-ink">Recent admin actions</h2>
+                        <button
+                          type="button"
+                          onClick={() => selectSection('security')}
+                          className="text-xs font-mono text-ink-muted hover:text-ink cursor-pointer"
+                        >
+                          View log
+                        </button>
+                      </div>
+                      {overview.recentAdminActions && overview.recentAdminActions.length > 0 ? (
+                        <ul className="divide-y divide-line text-xs">
+                          {overview.recentAdminActions.map((act) => (
+                            <li key={act.id} className="py-2 flex items-center justify-between gap-2">
+                              <div className="min-w-0 font-mono">
+                                <span className="text-ink truncate block">{act.action}</span>
+                                <span className="text-[11px] text-ink-muted">
+                                  @{act.actorUsername ?? act.actor_username ?? 'system'}
+                                </span>
+                              </div>
+                              <span className="font-mono text-ink-muted shrink-0 tabular-nums">
+                                {(act.createdAt ?? act.created_at ?? '').slice(0, 10)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-xs text-ink-muted">No privileged actions recorded yet.</p>
+                      )}
+                    </section>
+                  </div>
                 </>
               ) : (
                 <div className="rounded-lg border border-line bg-surface p-8 text-center text-xs text-ink-muted">
@@ -466,6 +537,8 @@ export default function AdminPage() {
           {section === 'users' ? (
             <AdminUsersPanel currentUserId={user.id} isAdmin={isAdmin} onDataChanged={loadAll} />
           ) : null}
+
+          {section === 'organizations' ? <AdminOrganizationsPanel /> : null}
 
           {section === 'moderation' ? (
             <AdminModerationPanel onDataChanged={loadAll} />
@@ -480,6 +553,7 @@ export default function AdminPage() {
               isAdmin={isAdmin}
               integrationsHealth={integrationsHealth}
               emailStatus={emailStatus}
+              onDataChanged={loadAll}
             />
           ) : null}
 

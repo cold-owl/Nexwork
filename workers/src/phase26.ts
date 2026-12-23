@@ -155,14 +155,26 @@ export async function handlePhase26WorkerRoute(
     if (auth.user.platform_role !== 'moderator' && auth.user.platform_role !== 'admin') {
       return jsonResponse({ error: 'Moderator or administrator access is required.' }, 403, request, env, { noStore: true });
     }
-    const result = await env.DB.prepare(
-      `SELECT r.id, r.reporter_id, u.username AS reporter_username, r.reported_type, r.reported_id, r.reason, r.status, r.created_at
-       FROM reports r
-       LEFT JOIN users u ON u.id = r.reporter_id
-       ORDER BY r.created_at DESC
-       LIMIT 100`
-    ).all();
-    return jsonResponse({ reports: result.results }, 200, request, env, { noStore: true });
+    const reqUrl = new URL(request.url);
+    const statusFilter = (reqUrl.searchParams.get('status') ?? '').trim();
+    const limit = Math.min(Math.max(Number.parseInt(reqUrl.searchParams.get('limit') ?? '100', 10) || 100, 1), 200);
+    const offset = Math.max(Number.parseInt(reqUrl.searchParams.get('offset') ?? '0', 10) || 0, 0);
+    const whereClause = ['open', 'reviewing', 'resolved', 'dismissed'].includes(statusFilter) ? 'WHERE r.status = ?' : '';
+    const filterParams = whereClause ? [statusFilter] : [];
+    const [result, countRow] = await Promise.all([
+      env.DB.prepare(
+        `SELECT r.id, r.reporter_id, u.username AS reporter_username, r.reported_type, r.reported_id, r.reason, r.status, r.created_at
+         FROM reports r
+         LEFT JOIN users u ON u.id = r.reporter_id
+         ${whereClause}
+         ORDER BY r.created_at DESC
+         LIMIT ? OFFSET ?`
+      ).bind(...filterParams, limit, offset).all(),
+      env.DB.prepare(`SELECT COUNT(*) AS cnt FROM reports r ${whereClause}`)
+        .bind(...filterParams)
+        .first<{ cnt: number }>(),
+    ]);
+    return jsonResponse({ reports: result.results, total: Number(countRow?.cnt ?? 0), limit, offset }, 200, request, env, { noStore: true });
   }
 
   const adminReportMatch = /^\/api\/admin\/reports\/([^/]+)$/.exec(pathname);
@@ -172,35 +184,92 @@ export async function handlePhase26WorkerRoute(
     if (auth.user.platform_role !== 'moderator' && auth.user.platform_role !== 'admin') {
       return jsonResponse({ error: 'Moderator or administrator access is required.' }, 403, request, env, { noStore: true });
     }
-    const body = await readJsonBody<{ status?: string }>(request);
+    let reportId: string;
+    try {
+      reportId = decodeURIComponent(adminReportMatch[1]);
+    } catch {
+      return jsonResponse({ error: 'Invalid report identifier.' }, 400, request, env, { noStore: true });
+    }
+    const body = await readJsonBody<{ status?: string; note?: string }>(request);
     if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
     const status = String(body.data?.status ?? '');
     if (!['open', 'reviewing', 'resolved', 'dismissed'].includes(status)) {
-      return jsonResponse({ error: 'Invalid report status.' }, 400, request, env);
+      return jsonResponse({ error: 'Invalid report status.' }, 400, request, env, { noStore: true });
     }
-    const result = await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?').bind(status, adminReportMatch[1]).run();
-    if (!Number(result.meta?.changes ?? 0)) {
+    const note = typeof body.data?.note === 'string' ? body.data.note.trim().slice(0, 300) : '';
+    const existing = await env.DB.prepare('SELECT id, status FROM reports WHERE id = ?')
+      .bind(reportId)
+      .first<{ id: string; status: string }>();
+    if (!existing) {
       return jsonResponse({ error: 'Report not found.' }, 404, request, env, { noStore: true });
     }
-    return jsonResponse({ ok: true, id: adminReportMatch[1], status }, 200, request, env, { noStore: true });
+    await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?').bind(status, reportId).run();
+    try {
+      await env.DB.prepare(
+        `INSERT INTO audit_logs (id, actor_user_id, project_id, action, target_type, target_id, metadata_json, created_at)
+         VALUES (?, ?, NULL, ?, 'report', ?, ?, ?)`
+      )
+        .bind(
+          `aud-${crypto.randomUUID()}`,
+          auth.user.id,
+          `admin.report_${status}`,
+          reportId,
+          JSON.stringify({ previousStatus: existing.status, nextStatus: status, ...(note ? { note } : {}) }),
+          new Date().toISOString()
+        )
+        .run();
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+    }
+    return jsonResponse({ ok: true, id: reportId, status }, 200, request, env, { noStore: true });
   }
 
-  // Phase 5: Audit logs (moderator/admin only)
+  // Phase 5: Audit logs (moderator/admin only, filterable & paginated)
   if (pathname === '/api/admin/audit-logs' && method === 'GET') {
     const auth = await requireAuth();
     if (!auth.user) return auth.response;
     if (auth.user.platform_role !== 'moderator' && auth.user.platform_role !== 'admin') {
       return jsonResponse({ error: 'Moderator or administrator access is required.' }, 403, request, env, { noStore: true });
     }
+    const reqUrl = new URL(request.url);
+    const actionFilter = (reqUrl.searchParams.get('action') ?? '').trim().toLowerCase();
+    const q = (reqUrl.searchParams.get('q') ?? '').trim().toLowerCase();
+    const limit = Math.min(Math.max(Number.parseInt(reqUrl.searchParams.get('limit') ?? '100', 10) || 100, 1), 200);
+    const offset = Math.max(Number.parseInt(reqUrl.searchParams.get('offset') ?? '0', 10) || 0, 0);
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (actionFilter) {
+      conditions.push('LOWER(a.action) LIKE ?');
+      params.push(`%${actionFilter}%`);
+    }
+    if (q) {
+      const pattern = `%${q}%`;
+      conditions.push('(LOWER(a.action) LIKE ? OR LOWER(a.target_type) LIKE ? OR LOWER(a.target_id) LIKE ? OR LOWER(COALESCE(u.username, \'\')) LIKE ?)');
+      params.push(pattern, pattern, pattern, pattern);
+    }
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     try {
-      const result = await env.DB.prepare(
-        `SELECT a.id, a.actor_user_id, u.username AS actor_username, a.project_id, a.action, a.target_type, a.target_id, a.created_at
-         FROM audit_logs a
-         LEFT JOIN users u ON u.id = a.actor_user_id
-         ORDER BY a.created_at DESC
-         LIMIT 100`
-      ).all();
-      return jsonResponse({ logs: result.results }, 200, request, env, { noStore: true });
+      const [result, countRow] = await Promise.all([
+        env.DB.prepare(
+          `SELECT a.id, a.actor_user_id, u.username AS actor_username, a.project_id, a.action,
+                  a.target_type, a.target_id, a.metadata_json, a.created_at
+           FROM audit_logs a
+           LEFT JOIN users u ON u.id = a.actor_user_id
+           ${whereClause}
+           ORDER BY a.created_at DESC
+           LIMIT ? OFFSET ?`
+        ).bind(...params, limit, offset).all(),
+        env.DB.prepare(
+          `SELECT COUNT(*) AS cnt FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id ${whereClause}`
+        ).bind(...params).first<{ cnt: number }>(),
+      ]);
+      return jsonResponse(
+        { logs: result.results, total: Number(countRow?.cnt ?? 0), limit, offset },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
     } catch (err) {
       if (isMissingTableError(err)) {
         return unappliedMigrationResponse(request, env, '0007_phase4_5_6_platform.sql');
