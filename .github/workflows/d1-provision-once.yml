@@ -5,13 +5,16 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Provisioning step (run inspect first, then migrate, then seed)"
+        description: "Run plan-upgrade first; migrate applies the contiguous 0001-0018 chain after approval."
         required: true
         type: choice
         default: inspect
         options:
           - inspect
           - verify
+          - verify-v3
+          - plan-upgrade
+          - verify-full
           - verify-seed
           - migrate
           - seed
@@ -52,6 +55,16 @@ jobs:
             exit 1
           fi
 
+      - name: Export remote D1 backup before full migration
+        if: inputs.mode == 'migrate'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          BACKUP_FILE="draftwork-db-pre-migration-${GITHUB_RUN_ID}.sql"
+          npx --yes wrangler d1 export draftwork-db --remote --skip-confirmation --output="$BACKUP_FILE"
+          test -s "$BACKUP_FILE"
+
       - name: Run safe D1 provisioning step
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -60,3 +73,12 @@ jobs:
           D1_APPROVAL_PHRASE: ${{ inputs.confirm_action }}
           CI: "true"
         run: node scripts/d1-provision.mjs --remote --mode="$D1_MODE"
+
+      - name: Upload pre-migration D1 backup
+        if: always() && inputs.mode == 'migrate'
+        uses: actions/upload-artifact@v4
+        with:
+          name: draftwork-db-pre-migration-${{ github.run_id }}
+          path: draftwork-db-pre-migration-${{ github.run_id }}.sql
+          if-no-files-found: error
+          retention-days: 14

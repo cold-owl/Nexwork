@@ -1420,21 +1420,37 @@ function main() {
   }
 
   if (mode === 'migrate') {
-    const state = runInspect(targetFlag);
-    if (!state.safeToMigrate) {
+    // The production upgrade target is the complete contiguous 0001-0018 sequence.
+    // Do not use the legacy 0001-0004 inspector/verifier here: it treats later
+    // additive tables and migration ledger entries as unexpected.
+    const plan = runPlanUpgrade(targetFlag);
+    if (!plan.seqOk) {
+      console.error('\nSTOPPED: Migration files are not a valid contiguous sequence.');
+      process.exit(1);
+    }
+    if (plan.status === 'FULL_SCHEMA_UP_TO_DATE') {
+      const alreadyComplete = runVerifyFull(targetFlag);
+      if (!alreadyComplete.ok) {
+        console.error('\nSTOPPED: Full schema verification FAILED for an already-migrated database.');
+        process.exit(1);
+      }
+      console.log('\nAll 0001-0018 migrations are already applied and verified; nothing to do.');
+      return;
+    }
+    if (!plan.safeToMigrate) {
       console.error(
-        `\nSTOPPED: Refusing to apply migrations while remote status is "${state.status}". Review output above.`,
+        `\nSTOPPED: Refusing to apply migrations while remote status is "${plan.status}". Review the upgrade plan above.`,
       );
       process.exit(1);
     }
     console.log(`\nApplying pending migrations to ${DATABASE_NAME} (${targetFlag})...`);
-    runWrangler(['d1', 'migrations', 'apply', DATABASE_NAME, targetFlag], { inheritOutput: true });
-    const verifyReport = runVerify(targetFlag);
+    runWrangler(['d1', 'migrations', 'apply', DATABASE_NAME, targetFlag, '--force'], { inheritOutput: true });
+    const verifyReport = runVerifyFull(targetFlag);
     if (!verifyReport.ok) {
-      console.error('\nSTOPPED: Post-migration verification FAILED.');
+      console.error('\nSTOPPED: Post-migration full 0001-0018 verification FAILED.');
       process.exit(1);
     }
-    console.log('\nMigrations applied and schema verification PASSED.');
+    console.log('\nAll pending migrations applied and full 0001-0018 schema verification PASSED.');
     return;
   }
 
