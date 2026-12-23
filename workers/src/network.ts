@@ -107,5 +107,5 @@ export async function handleNetworkWorkerRoute(
   const { user, response } = await requireAuth();
   if (response || !user) return response!;
 
-  return migrationPendingResponse(request, env, 'Draftwork Network');
+  return networkUnavailableResponse(request, env, 'Draftwork Network');
 }
