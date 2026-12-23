@@ -1746,12 +1746,20 @@ export class PreviewStore {
 
   getV3AggregateStats() {
     const activeUsers = this.db.users.filter((u) => !u.deactivatedAt);
+    const deactivatedUsers = this.db.users.filter((u) => Boolean(u.deactivatedAt));
     const activeProjects = this.db.projects.filter((p) => !p.archivedAt);
     return {
       users: activeUsers.length,
+      deactivatedUsers: deactivatedUsers.length,
+      demoUsers: activeUsers.filter((u) => u.isDemo).length,
       projects: activeProjects.length,
       communityPosts: this.db.communityPosts.length,
       openReports: this.db.reports.filter((r) => r.status === 'open' || r.status === 'reviewing').length,
+      roleBreakdown: {
+        user: activeUsers.filter((u) => u.platformRole === 'user').length,
+        moderator: activeUsers.filter((u) => u.platformRole === 'moderator').length,
+        admin: activeUsers.filter((u) => u.platformRole === 'admin').length,
+      },
       maturityBreakdown: {
         idea: activeProjects.filter((p) => p.maturityLevel === 'idea').length,
         active: activeProjects.filter((p) => p.maturityLevel === 'active').length,
@@ -1765,14 +1773,67 @@ export class PreviewStore {
       sampleUsers: activeUsers.slice(0, 50).map((u) => ({
         id: u.id,
         username: u.username,
+        display_name: u.displayName,
         displayName: u.displayName,
+        email: u.email,
+        platform_role: u.platformRole,
         platformRole: u.platformRole,
         skills: u.skills,
         availability: u.availability,
+        is_demo: u.isDemo ? 1 : 0,
         isDemo: u.isDemo,
+        email_verified_at: u.emailVerified ? u.createdAt : null,
+        deactivated_at: u.deactivatedAt ?? null,
+        created_at: u.createdAt,
         createdAt: u.createdAt,
       })),
     };
+  }
+
+  listAdminUsers(options: { q?: string; role?: string; status?: string; limit?: number; offset?: number }) {
+    const q = (options.q ?? '').trim().toLowerCase();
+    const role = (options.role ?? '').trim();
+    const status = (options.status ?? '').trim();
+    const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
+    const offset = Math.max(options.offset ?? 0, 0);
+    const filtered = this.db.users.filter((u) => {
+      if (q && ![u.username, u.displayName, u.email].some((v) => v.toLowerCase().includes(q))) return false;
+      if ((role === 'user' || role === 'moderator' || role === 'admin') && u.platformRole !== role) return false;
+      if (status === 'active' && u.deactivatedAt) return false;
+      if (status === 'deactivated' && !u.deactivatedAt) return false;
+      return true;
+    });
+    const sorted = [...filtered].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return {
+      total: sorted.length,
+      users: sorted.slice(offset, offset + limit).map((u) => ({
+        id: u.id,
+        username: u.username,
+        display_name: u.displayName,
+        email: u.email,
+        platform_role: u.platformRole,
+        availability: u.availability,
+        is_demo: u.isDemo ? 1 : 0,
+        email_verified_at: u.emailVerified ? u.createdAt : null,
+        deactivated_at: u.deactivatedAt ?? null,
+        created_at: u.createdAt,
+      })),
+    };
+  }
+
+  setUserPlatformRole(targetUserId: string, nextRole: 'user' | 'moderator' | 'admin') {
+    const target = this.db.users.find((u) => u.id === targetUserId);
+    if (!target) return { ok: false as const, status: 404, error: 'Account not found.' };
+    if (target.platformRole === 'admin' && nextRole !== 'admin' && !target.deactivatedAt && !target.isDemo) {
+      const otherAdmins = this.db.users.filter(
+        (u) => u.platformRole === 'admin' && !u.deactivatedAt && !u.isDemo && u.id !== target.id,
+      );
+      if (otherAdmins.length < 1) {
+        return { ok: false as const, status: 409, error: 'Cannot demote the last active non-demo administrator.' };
+      }
+    }
+    target.platformRole = nextRole;
+    return { ok: true as const, user: this.toPublicUser(target) };
   }
 
   getUserContributionCounts(userId: string) {

@@ -58,11 +58,75 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 const store = new PreviewStore();
 
-function extractBearerToken(req: express.Request): string | undefined {
+const SESSION_COOKIE_NAME = 'draftwork_session';
+const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
+
+function parseSessionCookie(req: express.Request): string | undefined {
+  const raw = req.header('cookie');
+  if (!raw) return undefined;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      const value = part.slice(idx + 1).trim();
+      if (!value) return undefined;
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
+function extractSessionInfo(req: express.Request): { token: string | undefined; source: 'bearer' | 'cookie' | 'none' } {
   const header = req.header('authorization');
-  if (!header) return undefined;
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  return match?.[1]?.trim();
+  if (header) {
+    const match = header.match(/^Bearer\s+(.+)$/i);
+    if (match?.[1]?.trim()) {
+      return { token: match[1].trim(), source: 'bearer' };
+    }
+  }
+  const cookieToken = parseSessionCookie(req);
+  if (cookieToken) {
+    return { token: cookieToken, source: 'cookie' };
+  }
+  return { token: undefined, source: 'none' };
+}
+
+function extractBearerToken(req: express.Request): string | undefined {
+  return extractSessionInfo(req).token;
+}
+
+function isHttpsRequest(req: express.Request): boolean {
+  const proto = (req.header('x-forwarded-proto') ?? req.protocol ?? '').toLowerCase();
+  return proto.split(',')[0].trim() === 'https' || isProduction;
+}
+
+function setSessionCookie(req: express.Request, res: express.Response, token: string): void {
+  const secure = isHttpsRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
+    ...(secure ? ['Secure', 'SameSite=None', 'Partitioned'] : ['SameSite=Lax']),
+  ];
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(req: express.Request, res: express.Response): void {
+  const secure = isHttpsRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+    ...(secure ? ['Secure', 'SameSite=None', 'Partitioned'] : ['SameSite=Lax']),
+  ];
+  res.setHeader('Set-Cookie', attrs.join('; '));
 }
 
 function getIntegrationStatus(): IntegrationStatus {
@@ -83,10 +147,19 @@ function requireAuth(
   req: express.Request,
   res: express.Response,
 ): ReturnType<PreviewStore['resolveSession']> {
-  const user = store.resolveSession(extractBearerToken(req));
+  const session = extractSessionInfo(req);
+  const user = store.resolveSession(session.token);
   if (!user) {
     res.status(401).json({ error: 'Sign in required for this action.' });
     return null;
+  }
+  const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  if (isMutating && session.source === 'cookie') {
+    const requestedWith = req.header('x-requested-with');
+    if (requestedWith !== 'Draftwork') {
+      res.status(403).json({ error: 'Missing required CSRF protection header.' });
+      return null;
+    }
   }
   return user;
 }
@@ -171,6 +244,9 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    if ('token' in result && typeof result.token === 'string') {
+      setSessionCookie(req, res, result.token);
+    }
     res.status(201).json(result);
   });
 
@@ -185,11 +261,15 @@ async function startServer() {
       res.status(401).json({ error: 'Incorrect email or password.' });
       return;
     }
+    if ('token' in result && typeof result.token === 'string') {
+      setSessionCookie(req, res, result.token);
+    }
     res.json(result);
   });
 
   app.post('/api/auth/logout', (req, res) => {
     store.revokeSession(extractBearerToken(req));
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
@@ -197,6 +277,7 @@ async function startServer() {
     const user = requireAuth(req, res);
     if (!user) return;
     store.revokeAllSessions(user.id);
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
@@ -234,6 +315,7 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    clearSessionCookie(req, res);
     res.json(result);
   });
 

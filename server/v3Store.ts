@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type express from 'express';
 import { z } from 'zod';
-import { resolveEmailConfig } from '../src/lib/email.ts';
+import { getEmailProviderHealth, resolveEmailConfig } from '../src/lib/email.ts';
 import {
   buildReputationBreakdown,
   COMMUNITY_TOPIC_CHANNELS,
@@ -1610,17 +1610,30 @@ export function registerV3Routes(
     res.json({
       totals: {
         users: snap.users,
+        deactivatedUsers: snap.deactivatedUsers,
+        demoUsers: snap.demoUsers,
         projects: snap.projects,
         communityPosts: snap.communityPosts,
         organizations: organizations.length,
         opportunities: opportunities.length,
         openReports: snap.openReports,
       },
+      network: {
+        spaces: 0,
+        events: 0,
+        connections: 0,
+        openReports: 0,
+        dmConversations: 0,
+      },
+      marketplace: {
+        serviceListings: 0,
+        openDisputes: 0,
+      },
+      roleBreakdown: snap.roleBreakdown,
       maturityBreakdown: snap.maturityBreakdown,
       verificationBreakdown: snap.verificationBreakdown,
       activeNoticesCount: notices.filter((n) => n.isActive).length,
       securityHeaders: SECURITY_HEADER_ASSESSMENT,
-      note: 'Aggregate privacy-conscious statistics computed directly from live store state.',
     });
   });
 
@@ -1631,8 +1644,41 @@ export function registerV3Routes(
       res.status(403).json({ error: 'Administrator or moderator access is required.' });
       return;
     }
-    const snap = store.getV3AggregateStats();
-    res.json({ users: snap.sampleUsers, restrictions });
+    const limit = Number.parseInt(String(req.query.limit ?? '50'), 10) || 50;
+    const offset = Number.parseInt(String(req.query.offset ?? '0'), 10) || 0;
+    const listing = store.listAdminUsers({
+      q: typeof req.query.q === 'string' ? req.query.q : '',
+      role: typeof req.query.role === 'string' ? req.query.role : '',
+      status: typeof req.query.status === 'string' ? req.query.status : '',
+      limit,
+      offset,
+    });
+    res.json({ users: listing.users, total: listing.total, limit, offset, restrictions });
+  });
+
+  app.patch('/api/admin/users/:userId/role', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.platformRole !== 'admin') {
+      res.status(403).json({ error: 'Only platform administrators can update account roles.' });
+      return;
+    }
+    const nextRole = String(req.body?.role ?? '');
+    if (nextRole !== 'user' && nextRole !== 'moderator' && nextRole !== 'admin') {
+      res.status(400).json({ error: 'Role must be user, moderator, or admin.' });
+      return;
+    }
+    if (req.params.userId === user.id && nextRole !== 'admin') {
+      res.status(400).json({ error: 'Administrators cannot remove their own administrator role.' });
+      return;
+    }
+    const result = store.setUserPlatformRole(req.params.userId, nextRole);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    audit(user, null, `admin.role_changed_${nextRole}`, 'user', req.params.userId);
+    res.json({ ok: true, userId: req.params.userId, role: nextRole });
   });
 
   app.post('/api/admin/users/:userId/restrict', (req, res) => {
@@ -1670,6 +1716,35 @@ export function registerV3Routes(
     res.status(201).json({ restriction: record });
   });
 
+  app.post('/api/admin/users/:userId/restore', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.platformRole !== 'admin') {
+      res.status(403).json({ error: 'Only platform administrators can restore restricted accounts.' });
+      return;
+    }
+    const restoredAt = new Date().toISOString();
+    let restoredCount = 0;
+    for (const r of restrictions) {
+      if (r.userId === req.params.userId && !r.restoredAt) {
+        r.restoredAt = restoredAt;
+        restoredCount += 1;
+      }
+    }
+    audit(user, null, 'admin.user_restored', 'user', req.params.userId);
+    res.json({ ok: true, userId: req.params.userId, restoredCount, restoredAt });
+  });
+
+  app.get('/api/admin/notices', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!isAdminOrMod(user)) {
+      res.status(403).json({ error: 'Administrator or moderator access is required.' });
+      return;
+    }
+    res.json({ notices });
+  });
+
   app.post('/api/admin/notices', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -1694,6 +1769,111 @@ export function registerV3Routes(
     notices.unshift(notice);
     audit(user, null, 'admin.notice_published', 'notice', notice.id);
     res.status(201).json({ notice });
+  });
+
+  app.patch('/api/admin/notices/:id', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.platformRole !== 'admin') {
+      res.status(403).json({ error: 'Only platform administrators can update platform notices.' });
+      return;
+    }
+    const existing = notices.find((n) => n.id === req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Notice not found.' });
+      return;
+    }
+    if (typeof req.body?.title === 'string' && req.body.title.trim().length >= 3) existing.title = req.body.title.trim();
+    if (typeof req.body?.body === 'string' && req.body.body.trim().length >= 5) existing.body = req.body.body.trim();
+    if (['info', 'warning', 'maintenance'].includes(req.body?.severity)) existing.severity = req.body.severity;
+    if (typeof req.body?.isActive === 'boolean') existing.isActive = req.body.isActive;
+    audit(user, null, existing.isActive ? 'admin.notice_updated' : 'admin.notice_archived', 'notice', existing.id);
+    res.json({ notice: existing });
+  });
+
+  app.delete('/api/admin/notices/:id', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.platformRole !== 'admin') {
+      res.status(403).json({ error: 'Only platform administrators can delete platform notices.' });
+      return;
+    }
+    const idx = notices.findIndex((n) => n.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Notice not found.' });
+      return;
+    }
+    notices.splice(idx, 1);
+    audit(user, null, 'admin.notice_deleted', 'notice', req.params.id);
+    res.json({ ok: true, id: req.params.id });
+  });
+
+  app.get('/api/admin/email-status', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!isAdminOrMod(user)) {
+      res.status(403).json({ error: 'Administrator or moderator access is required.' });
+      return;
+    }
+    const health = getEmailProviderHealth(process.env);
+    const config = resolveEmailConfig(process.env);
+    res.json({
+      ...health,
+      fromAddress: config.fromAddress || null,
+      fromName: config.fromName || null,
+      appPublicUrl: config.appPublicUrl || null,
+      resendConfigured: Boolean(process.env.RESEND_API_KEY),
+    });
+  });
+
+  app.get('/api/admin/system-health', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!isAdminOrMod(user)) {
+      res.status(403).json({ error: 'Administrator or moderator access is required.' });
+      return;
+    }
+    res.json({
+      status: 'healthy',
+      runtime: 'preview-express',
+      environment: process.env.NODE_ENV ?? 'development',
+      sessionTransport: process.env.SESSION_TRANSPORT ?? 'dual',
+      database: {
+        connected: true,
+        latencyMs: 0,
+        appliedMigrations: 18,
+        latestMigration: '0018_gmail_oauth_launch_tickets.sql',
+        tableCount: 0,
+      },
+      activeSessions: 0,
+      bindings: {
+        d1: false,
+        r2: false,
+        turnstile: Boolean(process.env.TURNSTILE_SECRET_KEY),
+        githubOAuth: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET),
+        githubWebhooks: Boolean(process.env.GITHUB_WEBHOOK_SECRET),
+        aiProvider: Boolean((process.env.AI_PROVIDER && process.env.AI_API_KEY) || process.env.GEMINI_API_KEY),
+      },
+      securityHeaders: SECURITY_HEADER_ASSESSMENT,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/admin/security-events', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!isAdminOrMod(user)) {
+      res.status(403).json({ error: 'Administrator or moderator access is required.' });
+      return;
+    }
+    res.json({
+      summary: {
+        activeRestrictions: restrictions.filter((r) => !r.restoredAt).length,
+        activeSessions: 0,
+        gmailLaunchTicketsIssued: 0,
+      },
+      events: [],
+    });
   });
 
   return {

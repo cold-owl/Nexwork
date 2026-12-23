@@ -5,6 +5,7 @@ import { SiteHeader } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
 import { CommandPalette } from '../ui/CommandPalette';
 import { apiRequest } from '../../services/api';
+import { useAuth } from '../../app/AuthContext';
 
 interface ActiveNotice {
   id: string;
@@ -31,9 +32,13 @@ export function useFocusMode(): FocusModeContextValue {
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
+  const { user } = useAuth();
   const [notice, setNotice] = useState<ActiveNotice | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [focusMode, setFocusMode] = useState(false);
+
+  const isPrivileged = Boolean(user && (user.platformRole === 'admin' || user.platformRole === 'moderator'));
+  const isAdminShell = isPrivileged && (pathname === '/admin' || pathname.startsWith('/admin/'));
 
   const toggleFocusMode = useCallback(() => {
     setFocusMode((v) => !v);
@@ -55,14 +60,15 @@ export function AppLayout({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [pathname]);
 
   const focusValue = useMemo(
     () => ({ focusMode, setFocusMode, toggleFocusMode }),
     [focusMode, toggleFocusMode],
   );
 
-  const showNotice = !focusMode && notice && notice.id !== dismissedId;
+  const hideChrome = focusMode || isAdminShell;
+  const showNotice = !hideChrome && notice && notice.id !== dismissedId;
 
   return (
     <FocusModeContext.Provider value={focusValue}>
@@ -73,7 +79,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         >
           Skip to main content
         </a>
-        {!focusMode ? <SiteHeader /> : null}
+        {!hideChrome ? <SiteHeader /> : null}
         {showNotice ? (
           <div
             role="status"
@@ -109,7 +115,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
           {children}
         </main>
-        {!focusMode ? <SiteFooter /> : null}
+        {!hideChrome ? <SiteFooter /> : null}
         <CommandPalette />
       </div>
     </FocusModeContext.Provider>

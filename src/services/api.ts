@@ -5,9 +5,12 @@ function normalizeBaseUrl(raw: string | undefined): string {
   return raw.trim().replace(/\/+$/, '');
 }
 
-function resolveTransport(raw: string | undefined): ClientSessionTransport {
+function resolveTransport(raw: string | undefined, apiBaseUrl: string): ClientSessionTransport {
   if (raw === 'cookie' || raw === 'dual') return raw;
-  return 'bearer';
+  // Same-origin deployments (empty VITE_API_BASE_URL) always support HttpOnly cookie persistence cleanly.
+  if (!apiBaseUrl) return 'dual';
+  if (raw === 'bearer') return 'bearer';
+  return 'dual';
 }
 
 const API_BASE_URL = normalizeBaseUrl(
@@ -18,6 +21,7 @@ const SESSION_TRANSPORT: ClientSessionTransport = resolveTransport(
   typeof import.meta !== 'undefined'
     ? (import.meta.env?.VITE_SESSION_TRANSPORT as string | undefined)
     : undefined,
+  API_BASE_URL,
 );
 
 export function getApiBaseUrl(): string {

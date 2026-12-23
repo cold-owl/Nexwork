@@ -1,68 +1,411 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
-import { handleNetworkWorkerRoute } from './network.ts';
-import type { UserRow } from './mappers.ts';
-import type { Env } from './types.ts';
+import { createRequire } from 'node:module';
+import worker from './index.ts';
+import type { D1Database, D1PreparedStatement, D1Result, Env } from './types.ts';
 
-const mockEnv = { ALLOWED_ORIGINS: 'http://localhost:3000' } as unknown as Env;
+const require = createRequire(import.meta.url);
+const { DatabaseSync } = require('node:sqlite') as {
+  DatabaseSync: new (filename: string) => {
+    exec(sql: string): void;
+    prepare(sql: string): {
+      all(...params: unknown[]): Record<string, unknown>[];
+      get(...params: unknown[]): Record<string, unknown> | undefined;
+      run(...params: unknown[]): { changes: number };
+    };
+    close(): void;
+  };
+};
 
-const unauth = async () => ({
-  user: null,
-  response: new Response(JSON.stringify({ error: 'Authentication required.' }), {
-    status: 401,
-    headers: { 'content-type': 'application/json' },
-  }),
+class Statement implements D1PreparedStatement {
+  constructor(
+    private readonly raw: InstanceType<typeof DatabaseSync>,
+    private readonly query: string,
+    private readonly params: unknown[],
+  ) {}
+
+  bind(...values: unknown[]): D1PreparedStatement {
+    return new Statement(this.raw, this.query, values);
+  }
+
+  async all<T = unknown>(): Promise<{ results: T[] }> {
+    return { results: this.raw.prepare(this.query).all(...this.params) as T[] };
+  }
+
+  async first<T = unknown>(): Promise<T | null> {
+    return (this.raw.prepare(this.query).get(...this.params) ?? null) as T | null;
+  }
+
+  async run(): Promise<{ success: boolean; meta: Record<string, unknown> }> {
+    const info = this.raw.prepare(this.query).run(...this.params);
+    return { success: true, meta: { changes: info.changes } };
+  }
+}
+
+class SqliteD1 implements D1Database {
+  public readonly raw: InstanceType<typeof DatabaseSync>;
+
+  constructor(allMigrations: boolean) {
+    this.raw = new DatabaseSync(':memory:');
+    const migrationsDir = path.resolve(process.cwd(), 'database/migrations');
+    const files = fs
+      .readdirSync(migrationsDir)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
+    const selected = allMigrations ? files : files.filter((f) => f <= '0004_v1_completion.sql');
+    for (const file of selected) {
+      this.raw.exec(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));
+    }
+    this.raw.exec(fs.readFileSync(path.resolve(process.cwd(), 'database/seed.sql'), 'utf8'));
+  }
+
+  prepare(query: string): D1PreparedStatement {
+    return new Statement(this.raw, query, []);
+  }
+
+  async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+    this.raw.exec('BEGIN');
+    try {
+      const results: D1Result<T>[] = [];
+      for (const stmt of statements) {
+        const res = await stmt.run();
+        results.push({ results: [], success: res.success, meta: res.meta });
+      }
+      this.raw.exec('COMMIT');
+      return results;
+    } catch (err) {
+      this.raw.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  close(): void {
+    this.raw.close();
+  }
+}
+
+function makeEnv(db: D1Database): Env {
+  return {
+    DB: db,
+    APP_NAME: 'Draftwork',
+    ENVIRONMENT: 'test',
+    ALLOWED_ORIGINS: 'https://draftwork-ewr.pages.dev,http://localhost:3000',
+    SESSION_TRANSPORT: 'dual',
+    COOKIE_SAME_SITE: 'none',
+  };
+}
+
+async function call(
+  env: Env,
+  pathname: string,
+  init: { method?: string; token?: string; cookie?: string; body?: unknown; origin?: string } = {},
+) {
+  const headers = new Headers();
+  if (init.body !== undefined) headers.set('content-type', 'application/json');
+  if (init.token) headers.set('authorization', `Bearer ${init.token}`);
+  if (init.cookie) headers.set('cookie', init.cookie);
+  if (init.origin) headers.set('origin', init.origin);
+  if (init.cookie && init.method && init.method !== 'GET') {
+    headers.set('x-requested-with', 'Draftwork');
+  }
+  const req = new Request(`https://draftwork-api.example.workers.dev${pathname}`, {
+    method: init.method ?? 'GET',
+    headers,
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
+  const res = await worker.fetch(req, env);
+  const text = await res.text();
+  return {
+    status: res.status,
+    headers: res.headers,
+    json: text ? (JSON.parse(text) as Record<string, unknown>) : {},
+  };
+}
+
+async function registerUser(env: Env, username: string, email: string) {
+  const res = await call(env, '/api/auth/register', {
+    method: 'POST',
+    body: {
+      username,
+      email,
+      password: 'StrongPassword123!',
+      displayName: `Display ${username}`,
+      skills: ['TypeScript', 'Rust'],
+    },
+  });
+  assert.equal(res.status, 201, `register failed for ${username}: ${JSON.stringify(res.json)}`);
+  return {
+    token: String(res.json.token),
+    userId: String((res.json.user as { id: string }).id),
+    cookie: res.headers.get('set-cookie')?.split(';')[0] ?? '',
+  };
+}
+
+test('Worker /api/network/* reports 501 migration_pending on unmigrated 0001-0004 baseline after RBAC', async () => {
+  const db = new SqliteD1(false);
+  const env = makeEnv(db);
+  try {
+    const meta = await call(env, '/api/network/meta');
+    assert.equal(meta.status, 200);
+    assert.equal((meta.json.realtimeVoice as { status: string }).status, 'unconfigured');
+
+    const alice = await registerUser(env, 'alice-base', 'alice-base@example.com');
+    const admin = await registerUser(env, 'admin-base', 'admin-base@example.com');
+    db.raw.prepare("UPDATE users SET platform_role = 'admin' WHERE username = 'admin-base'").run();
+
+    assert.equal((await call(env, '/api/network/connections')).status, 401);
+    assert.equal((await call(env, '/api/network/admin/reports', { token: alice.token })).status, 403);
+
+    const pending = await call(env, '/api/network/admin/reports', { token: admin.token });
+    assert.equal(pending.status, 501);
+    assert.equal(pending.json.status, 'migration_pending');
+  } finally {
+    db.close();
+  }
 });
 
-const makeUser = (role: 'user' | 'admin') => ({
-  id: role === 'admin' ? 'a1' : 'u1',
-  username: role === 'admin' ? 'worker-admin' : 'worker-user',
-  display_name: role === 'admin' ? 'Worker Admin' : 'Worker User',
-  email: role === 'admin' ? 'a1@example.com' : 'u1@example.com',
-  platform_role: role,
-  is_demo: 0,
-}) as unknown as UserRow;
+test('Worker /api/network/* full D1 end-to-end: dual cookies, profiles, discovery, connections, blocks, DMs, spaces, events, reports', async () => {
+  const db = new SqliteD1(true);
+  const env = makeEnv(db);
+  try {
+    const alice = await registerUser(env, 'alice-net', 'alice-net@example.com');
+    const bob = await registerUser(env, 'bob-net', 'bob-net@example.com');
+    const eve = await registerUser(env, 'eve-net', 'eve-net@example.com');
+    const mod = await registerUser(env, 'mod-net', 'mod-net@example.com');
+    db.raw.prepare("UPDATE users SET platform_role = 'moderator' WHERE username = 'mod-net'").run();
 
-const normalUser = async () => ({ user: makeUser('user'), response: null });
-const adminUser = async () => ({ user: makeUser('admin'), response: null });
+    // 1. Dual-mode HttpOnly cookie session persists on /api/auth/me without Bearer header
+    assert.ok(alice.cookie.startsWith('draftwork_session='));
+    const meCookie = await call(env, '/api/auth/me', { cookie: alice.cookie });
+    assert.equal(meCookie.status, 200);
+    assert.equal((meCookie.json.user as { username: string }).username, 'alice-net');
 
-test('Worker /api/network/meta returns taxonomy and honest unconfigured voice status', async () => {
-  const req = new Request('http://localhost:3000/api/network/meta');
-  const res = await handleNetworkWorkerRoute(req, mockEnv, '/api/network/meta', 'GET', unauth);
-  assert.ok(res);
-  assert.equal(res.status, 200);
-  const body = (await res.json()) as { realtimeVoice: { status: string }; goals: unknown[] };
-  assert.equal(body.realtimeVoice.status, 'unconfigured');
-  assert.ok(body.goals.length >= 10);
-});
+    // 2. Profile privacy & minor safety enforcement
+    const alicePref = await call(env, '/api/network/profile/me', {
+      method: 'PUT',
+      token: alice.token,
+      body: {
+        technicalInterests: ['Rust', 'Distributed Systems'],
+        personalInterests: ['Coffee'],
+        networkingGoals: ['collaborate'],
+        networkingModes: ['builders'],
+        allowMessagesFrom: 'connections',
+        discoverable: true,
+        personalizationEnabled: true,
+        ageTier: 'adult',
+      },
+    });
+    assert.equal(alicePref.status, 200);
 
-test('Worker /api/network/* enforces 401 and 403 before 501 migration_pending', async () => {
-  const unauthRes = await handleNetworkWorkerRoute(
-    new Request('http://localhost:3000/api/network/connections'),
-    mockEnv,
-    '/api/network/connections',
-    'GET',
-    unauth,
-  );
-  assert.equal(unauthRes?.status, 401);
+    const bobPref = await call(env, '/api/network/profile/me', {
+      method: 'PUT',
+      token: bob.token,
+      body: {
+        technicalInterests: ['Rust', 'Embedded'],
+        allowMessagesFrom: 'connections',
+        discoverable: true,
+        ageTier: 'adult',
+      },
+    });
+    assert.equal(bobPref.status, 200);
 
-  const nonAdminRes = await handleNetworkWorkerRoute(
-    new Request('http://localhost:3000/api/network/admin/reports'),
-    mockEnv,
-    '/api/network/admin/reports',
-    'GET',
-    normalUser,
-  );
-  assert.equal(nonAdminRes?.status, 403);
+    // Minor account cannot opt into allowMessagesFrom: 'everyone'
+    const eveMinor = await call(env, '/api/network/profile/me', {
+      method: 'PUT',
+      token: eve.token,
+      body: { ageTier: 'minor', allowMessagesFrom: 'everyone' },
+    });
+    assert.equal(eveMinor.status, 200);
+    assert.equal((eveMinor.json.profile as { allowMessagesFrom: string }).allowMessagesFrom, 'connections');
 
-  const adminRes = await handleNetworkWorkerRoute(
-    new Request('http://localhost:3000/api/network/admin/reports'),
-    mockEnv,
-    '/api/network/admin/reports',
-    'GET',
-    adminUser,
-  );
-  assert.equal(adminRes?.status, 501);
-  const data = (await adminRes?.json()) as { status: string };
-  assert.equal(data.status, 'migration_pending');
+    // 3. Discovery returns explainable matches and respects hide
+    const disc = await call(env, '/api/network/discover', { token: alice.token });
+    assert.equal(disc.status, 200);
+    const people = disc.json.people as Array<{ user: { username: string } }>;
+    assert.ok(people.some((p) => p.user.username === 'bob-net'));
+
+    // 4. Connection lifecycle: request -> accept
+    const reqConn = await call(env, '/api/network/connections/request', {
+      method: 'POST',
+      token: alice.token,
+      body: { username: 'bob-net', introMessage: 'Let us collaborate on Rust!' },
+    });
+    assert.equal(reqConn.status, 201);
+    const connId = String((reqConn.json.connection as { id: string }).id);
+
+    const bobConns = await call(env, '/api/network/connections', { token: bob.token });
+    assert.equal(bobConns.status, 200);
+    assert.equal((bobConns.json.incoming as unknown[]).length, 1);
+
+    const accept = await call(env, `/api/network/connections/${connId}/respond`, {
+      method: 'POST',
+      token: bob.token,
+      body: { action: 'accept' },
+    });
+    assert.equal(accept.status, 200);
+
+    // 5. Direct messages: create, send with idempotency dedupe, edit, react, pin, mute, block unauthorized reader
+    const convRes = await call(env, '/api/network/conversations', {
+      method: 'POST',
+      token: alice.token,
+      body: { participantUsernames: ['bob-net'] },
+    });
+    assert.equal(convRes.status, 201);
+    const convId = String((convRes.json.conversation as { id: string }).id);
+
+    // Eve cannot read Alice+Bob conversation
+    const evePeek = await call(env, `/api/network/conversations/${convId}/messages`, { token: eve.token });
+    assert.equal(evePeek.status, 403);
+
+    const send1 = await call(env, `/api/network/conversations/${convId}/messages`, {
+      method: 'POST',
+      token: alice.token,
+      body: { body: 'Hey Bob, ready to ship?', clientMessageId: 'dedupe-key-1' },
+    });
+    assert.equal(send1.status, 201);
+    const msgId = String((send1.json.message as { id: string }).id);
+
+    const sendDup = await call(env, `/api/network/conversations/${convId}/messages`, {
+      method: 'POST',
+      token: alice.token,
+      body: { body: 'Hey Bob, ready to ship?', clientMessageId: 'dedupe-key-1' },
+    });
+    assert.equal(sendDup.status, 200);
+    assert.equal(sendDup.json.deduplicated, true);
+    assert.equal((sendDup.json.message as { id: string }).id, msgId);
+
+    const react = await call(env, `/api/network/messages/${msgId}/react`, {
+      method: 'POST',
+      token: bob.token,
+      body: { emoji: '👍' },
+    });
+    assert.equal(react.status, 200);
+
+    const pin = await call(env, `/api/network/messages/${msgId}/pin`, {
+      method: 'POST',
+      token: bob.token,
+    });
+    assert.equal(pin.status, 200);
+
+    const prefs = await call(env, `/api/network/conversations/${convId}/preferences`, {
+      method: 'PATCH',
+      token: bob.token,
+      body: { muted: true },
+    });
+    assert.equal(prefs.status, 200);
+
+    // 6. Block enforcement prevents Eve from sending connection requests or DMs to Alice
+    const blk = await call(env, '/api/network/block/eve-net', { method: 'POST', token: alice.token });
+    assert.equal(blk.status, 200);
+    const blockedReq = await call(env, '/api/network/connections/request', {
+      method: 'POST',
+      token: eve.token,
+      body: { username: 'alice-net' },
+    });
+    assert.equal(blockedReq.status, 403);
+
+    // 7. Spaces, invites, channels, threaded messages, pin, leave
+    const spRes = await call(env, '/api/network/spaces', {
+      method: 'POST',
+      token: alice.token,
+      body: { name: 'Systems Guild', description: 'Low-level engineering crew', spaceType: 'technology', tags: ['Rust'] },
+    });
+    assert.equal(spRes.status, 201);
+    const slug = String((spRes.json.space as { slug: string }).slug);
+
+    const inviteRes = await call(env, `/api/network/spaces/${slug}/invites`, {
+      method: 'POST',
+      token: alice.token,
+      body: {},
+    });
+    assert.equal(inviteRes.status, 201);
+
+    const bobJoin = await call(env, `/api/network/spaces/${slug}/join`, {
+      method: 'POST',
+      token: bob.token,
+      body: {},
+    });
+    assert.equal(bobJoin.status, 201);
+
+    const spDetail = await call(env, `/api/network/spaces/${slug}`, { token: alice.token });
+    assert.equal(spDetail.status, 200);
+    const firstChannelId = String((spDetail.json.channels as Array<{ id: string }>)[0].id);
+
+    const chMsg = await call(env, `/api/network/channels/${firstChannelId}/messages`, {
+      method: 'POST',
+      token: alice.token,
+      body: { body: 'Welcome to Systems Guild!' },
+    });
+    assert.equal(chMsg.status, 201);
+    const chMsgId = String((chMsg.json.message as { id: string }).id);
+
+    const chPin = await call(env, `/api/network/channel-messages/${chMsgId}/pin`, {
+      method: 'POST',
+      token: alice.token,
+    });
+    assert.equal(chPin.status, 200);
+
+    const bobLeave = await call(env, `/api/network/spaces/${slug}/leave`, {
+      method: 'POST',
+      token: bob.token,
+    });
+    assert.equal(bobLeave.status, 200);
+
+    // 8. Events: create, register, host cancel
+    const evRes = await call(env, '/api/network/events', {
+      method: 'POST',
+      token: alice.token,
+      body: {
+        title: 'Rust Async Workshop',
+        description: 'Hands-on session for builders.',
+        eventType: 'workshop',
+        startsAt: new Date(Date.now() + 86_400_000).toISOString(),
+        tags: ['Rust'],
+      },
+    });
+    assert.equal(evRes.status, 201);
+    const eventId = String((evRes.json.event as { id: string }).id);
+
+    const rsvp = await call(env, `/api/network/events/${eventId}/register`, {
+      method: 'POST',
+      token: bob.token,
+      body: { status: 'going' },
+    });
+    assert.equal(rsvp.status, 200);
+
+    const cancelEv = await call(env, `/api/network/events/${eventId}`, {
+      method: 'PATCH',
+      token: alice.token,
+      body: { status: 'cancelled' },
+    });
+    assert.equal(cancelEv.status, 200);
+
+    // 9. Safety report submission & moderator resolution
+    const rep = await call(env, '/api/network/reports', {
+      method: 'POST',
+      token: bob.token,
+      body: { targetType: 'space', targetId: String((spRes.json.space as { id: string }).id), reason: 'Spam test' },
+    });
+    assert.equal(rep.status, 201);
+    const reportId = String((rep.json.report as { id: string }).id);
+
+    const modQueue = await call(env, '/api/network/admin/reports', { token: mod.token });
+    assert.equal(modQueue.status, 200);
+    assert.ok((modQueue.json.reports as Array<{ id: string }>).some((r) => r.id === reportId));
+
+    const resolveRes = await call(env, `/api/network/admin/reports/${reportId}/resolve`, {
+      method: 'POST',
+      token: mod.token,
+      body: { status: 'resolved', note: 'Verified test report.' },
+    });
+    assert.equal(resolveRes.status, 200);
+
+    // 10. Dashboard summary aggregates cleanly
+    const dash = await call(env, '/api/network/dashboard', { token: alice.token });
+    assert.equal(dash.status, 200);
+  } finally {
+    db.close();
+  }
 });

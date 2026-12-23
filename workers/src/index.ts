@@ -1219,7 +1219,14 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   const v4Response = await handleV4WorkerRoute(request, env, pathname, method, requireAuth);
   if (v4Response) return v4Response;
 
-  const networkResponse = await handleNetworkWorkerRoute(request, env, pathname, method, requireAuth);
+  const networkResponse = await handleNetworkWorkerRoute(
+    request,
+    env,
+    pathname,
+    method,
+    requireAuth,
+    () => resolveSessionUser(env.DB, token),
+  );
   if (networkResponse) return networkResponse;
 
   const v6Response = await handleV6WorkerRoute(request, env, pathname, method, requireAuth);

@@ -146,6 +146,7 @@ interface EventItem {
   startsAt: string;
   timezone: string;
   attendeeCount: number;
+  status?: string;
   myRegistration: { status: string; reminderEnabled: boolean } | null;
   matchesInterests: string[];
   host: MiniUser | null;
@@ -264,6 +265,17 @@ export default function NetworkPage() {
   const [profile, setProfile] = useState<NetworkProfileData | null>(null);
   const [nlPrompt, setNlPrompt] = useState('');
   const [savingPrefs, setSavingPrefs] = useState(false);
+
+  // Safety reporting & space invites
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<{
+    targetType: 'user' | 'dm_message' | 'channel_message' | 'space' | 'event' | 'match';
+    targetId: string;
+    label: string;
+  } | null>(null);
+  const [reportReason, setReportReason] = useState('Harassment or unsafe behavior');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
 
   const selectTab = (next: NetworkTab) => {
     setTab(next);
@@ -775,6 +787,13 @@ export default function NetworkPage() {
                     Explore all matches
                   </button>
                 </div>
+                {people.length === 0 ? (
+                  <p className="text-sm text-ink-secondary py-4">
+                    {user
+                      ? 'Add technical or personal interests in Preferences to unlock explainable developer matches.'
+                      : 'Sign in and choose your interests to see explainable collaborator recommendations here, or browse public Spaces and events.'}
+                  </p>
+                ) : null}
                 {people.slice(0, 3).map((person) => (
                   <div key={person.user.id} className="pt-3 border-t border-line first:border-t-0 first:pt-0 space-y-1.5">
                     <div className="flex items-start justify-between gap-3">
@@ -1048,13 +1067,35 @@ export default function NetworkPage() {
                       <Link to={`/u/${c.user.username}`} className="text-sm font-semibold text-ink hover:text-accent">{c.user.displayName}</Link>
                       <p className="text-xs font-mono text-ink-muted">@{c.user.username} · {PRESENCE_LABEL[c.user.presence] ?? 'Offline'}</p>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <Button size="sm" variant="secondary" onClick={() => { setNewDmUsername(c.user.username); selectTab('messages'); }}>
                         Message
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => handleRespondConnection(c.id, 'remove')}>
                         Remove
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          try {
+                            await apiRequest(`/api/network/block/${encodeURIComponent(c.user.username)}`, { method: 'POST' });
+                            setNotice(`Blocked @${c.user.username}.`);
+                            loadConnections();
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Unable to block user.');
+                          }
+                        }}
+                      >
+                        Block
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => setReportTarget({ targetType: 'user', targetId: c.user.id, label: `@${c.user.username}` })}
+                        className="text-xs text-ink-muted hover:text-danger px-1.5 cursor-pointer"
+                      >
+                        Report
+                      </button>
                     </div>
                   </div>
                 ))
@@ -1362,14 +1403,72 @@ export default function NetworkPage() {
             <section className="lg:col-span-6 rounded-lg border border-line bg-surface flex flex-col">
               {activeSpaceDetail && activeChannel ? (
                 <>
-                  <div className="p-3.5 border-b border-line flex items-start justify-between gap-3">
-                    <div>
+                  <div className="p-3.5 border-b border-line flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
                       <h2 className="text-sm font-semibold text-ink font-mono">#{activeChannel.name}</h2>
                       <p className="text-xs text-ink-secondary">{activeChannel.description}</p>
+                      {inviteCode ? (
+                        <p className="mt-1 text-[11px] font-mono text-ink-secondary">
+                          Invite code: <span className="text-ink select-all">{inviteCode}</span>
+                        </p>
+                      ) : null}
                     </div>
-                    {user && !activeSpaceDetail.myRole ? (
-                      <Button size="sm" onClick={() => handleJoinSpace(activeSpaceDetail.space.slug)}>Join Space</Button>
-                    ) : null}
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {user && !activeSpaceDetail.myRole ? (
+                        <Button size="sm" onClick={() => handleJoinSpace(activeSpaceDetail.space.slug)}>Join Space</Button>
+                      ) : null}
+                      {user && activeSpaceDetail.myRole && ['owner', 'admin', 'moderator'].includes(activeSpaceDetail.myRole) ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={async () => {
+                            try {
+                              const res = await apiRequest<{ invite?: { code: string }; code?: string }>(
+                                `/api/network/spaces/${encodeURIComponent(activeSpaceDetail.space.slug)}/invites`,
+                                { method: 'POST', body: JSON.stringify({}) },
+                              );
+                              const code = res.invite?.code ?? res.code ?? null;
+                              setInviteCode(code);
+                              setNotice(code ? 'Invite code generated.' : 'Invite created.');
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : 'Unable to generate invite.');
+                            }
+                          }}
+                        >
+                          Invite
+                        </Button>
+                      ) : null}
+                      {user && activeSpaceDetail.myRole && activeSpaceDetail.myRole !== 'owner' ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={async () => {
+                            try {
+                              await apiRequest(
+                                `/api/network/spaces/${encodeURIComponent(activeSpaceDetail.space.slug)}/leave`,
+                                { method: 'POST' },
+                              );
+                              setInviteCode(null);
+                              setNotice(`Left ${activeSpaceDetail.space.name}.`);
+                              loadSpaceDetail(activeSpaceDetail.space.slug);
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : 'Unable to leave space.');
+                            }
+                          }}
+                        >
+                          Leave
+                        </Button>
+                      ) : null}
+                      {user ? (
+                        <button
+                          type="button"
+                          onClick={() => setReportTarget({ targetType: 'space', targetId: activeSpaceDetail.space.id, label: activeSpaceDetail.space.name })}
+                          className="text-[11px] text-ink-muted hover:text-danger cursor-pointer px-1"
+                        >
+                          Report
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
 
                   {activeChannel.category === 'voice' ? (
@@ -1417,6 +1516,31 @@ export default function NetworkPage() {
                               >
                                 Thread ({m.threadReplyCount})
                               </button>
+                              {user && activeSpaceDetail.myRole && ['owner', 'admin', 'moderator'].includes(activeSpaceDetail.myRole) ? (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await apiRequest(`/api/network/channel-messages/${encodeURIComponent(m.id)}/pin`, { method: 'POST' });
+                                      loadChannelMsgs(activeChannel.id);
+                                    } catch (err) {
+                                      setError(err instanceof Error ? err.message : 'Unable to toggle pin.');
+                                    }
+                                  }}
+                                  className="text-ink-muted hover:text-ink cursor-pointer"
+                                >
+                                  {m.isPinned ? 'Unpin' : 'Pin'}
+                                </button>
+                              ) : null}
+                              {user ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setReportTarget({ targetType: 'channel_message', targetId: m.id, label: `message in #${activeChannel.name}` })}
+                                  className="text-ink-muted hover:text-danger cursor-pointer"
+                                >
+                                  Report
+                                </button>
+                              ) : null}
                             </div>
                           </div>
                         ))}
@@ -1537,13 +1661,40 @@ export default function NetworkPage() {
                   <p className="text-[11px] font-mono text-ink-muted">{ev.tags.join(' · ')}</p>
                 ) : null}
                 {user ? (
-                  <div className="flex gap-2 pt-2 border-t border-line">
-                    <Button size="sm" variant={ev.myRegistration?.status === 'going' ? 'primary' : 'secondary'} onClick={() => handleRsvp(ev.id, 'going')}>
-                      {ev.myRegistration?.status === 'going' ? 'Going' : 'Register'}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => handleRsvp(ev.id, 'interested')}>
-                      Interested
-                    </Button>
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line">
+                    {ev.status !== 'cancelled' ? (
+                      <>
+                        <Button size="sm" variant={ev.myRegistration?.status === 'going' ? 'primary' : 'secondary'} onClick={() => handleRsvp(ev.id, 'going')}>
+                          {ev.myRegistration?.status === 'going' ? 'Going' : 'Register'}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => handleRsvp(ev.id, 'interested')}>
+                          Interested
+                        </Button>
+                      </>
+                    ) : (
+                      <span className="text-xs font-mono text-danger">Cancelled</span>
+                    )}
+                    {ev.host?.id === user.id || user.platformRole === 'admin' ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          const nextStatus = ev.status === 'cancelled' ? 'scheduled' : 'cancelled';
+                          try {
+                            await apiRequest(`/api/network/events/${encodeURIComponent(ev.id)}`, {
+                              method: 'PATCH',
+                              body: JSON.stringify({ status: nextStatus }),
+                            });
+                            setNotice(nextStatus === 'cancelled' ? 'Event cancelled.' : 'Event reopened.');
+                            loadEvents();
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Unable to update event status.');
+                          }
+                        }}
+                      >
+                        {ev.status === 'cancelled' ? 'Reopen' : 'Cancel event'}
+                      </Button>
+                    ) : null}
                   </div>
                 ) : null}
               </article>
@@ -1741,6 +1892,70 @@ export default function NetworkPage() {
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" size="sm" onClick={() => setIntroModalUser(null)}>Cancel</Button>
               <Button type="submit" size="sm">Send request</Button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+      {/* Safety report modal */}
+      {reportTarget ? (
+        <div role="dialog" aria-modal="true" aria-label={`Report ${reportTarget.label}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setReportTarget(null)}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setReportBusy(true);
+              setError(null);
+              try {
+                await apiRequest('/api/network/reports', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    targetType: reportTarget.targetType,
+                    targetId: reportTarget.targetId,
+                    reason: reportReason,
+                    details: reportDetails.trim(),
+                  }),
+                });
+                setNotice('Safety report submitted for moderator review.');
+                setReportTarget(null);
+                setReportDetails('');
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Unable to submit report.');
+              } finally {
+                setReportBusy(false);
+              }
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-lg border border-line-strong bg-surface p-5 space-y-4"
+          >
+            <div>
+              <h3 className="text-base font-semibold text-ink">Report {reportTarget.label}</h3>
+              <p className="text-xs text-ink-muted">Submitted reports go directly to Draftwork moderators.</p>
+            </div>
+            <label className="block space-y-1 text-xs">
+              <span className="text-ink-muted">Reason</span>
+              <select
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                className="w-full rounded-md border border-line bg-canvas px-2.5 py-2 text-ink"
+              >
+                <option value="Harassment or unsafe behavior">Harassment or unsafe behavior</option>
+                <option value="Spam or impersonation">Spam or impersonation</option>
+                <option value="Inappropriate content">Inappropriate content</option>
+                <option value="Minor safety concern">Minor safety concern</option>
+                <option value="Other policy violation">Other policy violation</option>
+              </select>
+            </label>
+            <textarea
+              rows={3}
+              value={reportDetails}
+              onChange={(e) => setReportDetails(e.target.value)}
+              placeholder="Optional context for moderators…"
+              className="w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink"
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setReportTarget(null)}>Cancel</Button>
+              <Button type="submit" variant="danger" size="sm" disabled={reportBusy}>
+                {reportBusy ? 'Submitting…' : 'Submit report'}
+              </Button>
             </div>
           </form>
         </div>

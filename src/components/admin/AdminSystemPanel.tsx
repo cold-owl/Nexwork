@@ -1,0 +1,336 @@
+import { useState } from 'react';
+import { Button } from '../ui/Button';
+import { SECURITY_HEADER_ASSESSMENT } from '../../lib/v3AdminPlatform';
+import { apiRequest } from '../../services/api';
+import type {
+  AuditLogRow,
+  EmailStatusData,
+  SecurityEventsData,
+  SystemHealthData,
+  WebhookDeliveryRow,
+} from './types';
+
+interface AdminIntegrationsPanelProps {
+  isAdmin: boolean;
+  integrationsHealth: Record<string, string> | null;
+  emailStatus: EmailStatusData | null;
+}
+
+export function AdminIntegrationsPanel({
+  isAdmin,
+  integrationsHealth,
+  emailStatus,
+}: AdminIntegrationsPanelProps) {
+  const [gmailLaunching, setGmailLaunching] = useState(false);
+  const [gmailError, setGmailError] = useState<string | null>(null);
+
+  // Preserved Option A Gmail OAuth launch workflow (strict origin & path validation)
+  const handleAuthorizeGmail = async () => {
+    setGmailError(null);
+    setGmailLaunching(true);
+    try {
+      const res = await apiRequest<{ launchUrl?: string }>('/api/email/gmail/oauth/start');
+      if (!res?.launchUrl) {
+        throw new Error('The server did not return a Gmail launch URL.');
+      }
+      const parsed = new URL(res.launchUrl);
+      if (
+        parsed.protocol !== 'https:' ||
+        parsed.origin !== 'https://draftwork-api.saikiadhrishit.workers.dev' ||
+        parsed.pathname !== '/api/email/gmail/oauth/launch' ||
+        !parsed.searchParams.get('ticket')
+      ) {
+        throw new Error('Received an unexpected Gmail authorization URL.');
+      }
+      window.location.assign(parsed.toString());
+    } catch (err) {
+      setGmailError(err instanceof Error ? err.message : 'Unable to start Gmail authorization.');
+      setGmailLaunching(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+        <div>
+          <h2 className="text-sm font-semibold text-ink">Transactional email delivery</h2>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Live non-secret configuration status. Refresh tokens and client secrets are never exposed.
+          </p>
+        </div>
+
+        {emailStatus ? (
+          <dl className="divide-y divide-line text-xs">
+            {[
+              ['Provider', emailStatus.provider],
+              ['Delivery ready', emailStatus.configured ? 'yes' : 'no'],
+              ['From address', emailStatus.fromAddress ?? 'not set'],
+              ['From name', emailStatus.fromName ?? 'not set'],
+              ['Gmail OAuth client', emailStatus.oauthClientConfigured ? 'configured' : 'missing'],
+              ['Gmail refresh token', emailStatus.refreshTokenConfigured ? 'configured' : 'pending consent'],
+              ['Resend fallback', emailStatus.resendConfigured ? 'configured' : 'unconfigured'],
+              ['OAuth scope', emailStatus.requestedScope],
+              ['Public app URL', emailStatus.appPublicUrl ?? 'not set'],
+            ].map(([label, val]) => (
+              <div key={label} className="py-2 flex items-center justify-between gap-4">
+                <dt className="text-ink-muted">{label}</dt>
+                <dd className="font-mono text-ink text-right break-all">{val}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="text-xs text-ink-muted">Email status unavailable in this runtime.</p>
+        )}
+
+        {emailStatus?.message ? (
+          <p className="text-xs text-ink-secondary bg-surface-muted/60 rounded-md p-3">
+            {emailStatus.message}
+          </p>
+        ) : null}
+
+        {isAdmin ? (
+          <div className="pt-3 border-t border-line space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-medium text-ink">Gmail sender authorization</p>
+                <p className="text-xs text-ink-muted">
+                  One-time admin consent for <span className="font-mono">gmail.send</span> via single-use launch link.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={gmailLaunching}
+                onClick={handleAuthorizeGmail}
+              >
+                {gmailLaunching ? 'Starting…' : 'Authorize Gmail sender'}
+              </Button>
+            </div>
+            {gmailError ? (
+              <p role="alert" className="text-xs text-danger">
+                {gmailError}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+
+      <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+        <div>
+          <h2 className="text-sm font-semibold text-ink">Provider integrations matrix</h2>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Runtime readiness for OAuth, webhooks, storage, captcha, and email providers.
+          </p>
+        </div>
+        {integrationsHealth ? (
+          <ul className="divide-y divide-line text-xs">
+            {Object.entries(integrationsHealth).map(([key, state]) => (
+              <li key={key} className="py-2 flex items-center justify-between font-mono">
+                <span className="text-ink-secondary">{key}</span>
+                <span className={state === 'configured' || state === 'gmail' || state === 'resend' ? 'text-ink font-semibold' : 'text-ink-muted'}>
+                  {state}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-ink-muted">Integration health matrix unavailable.</p>
+        )}
+      </section>
+    </div>
+  );
+}
+
+interface AdminHealthPanelProps {
+  systemHealth: SystemHealthData | null;
+  webhooks: WebhookDeliveryRow[];
+}
+
+export function AdminHealthPanel({ systemHealth, webhooks }: AdminHealthPanelProps) {
+  return (
+    <div className="space-y-5">
+      {systemHealth ? (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            ['API status', systemHealth.status],
+            ['DB latency', `${systemHealth.database.latencyMs} ms`],
+            ['Migrations applied', String(systemHealth.database.appliedMigrations)],
+            ['Active sessions', String(systemHealth.activeSessions)],
+          ].map(([label, val]) => (
+            <div key={label} className="rounded-lg border border-line bg-surface p-4">
+              <p className="text-xs text-ink-muted">{label}</p>
+              <p className="mt-1 text-xl font-semibold font-mono text-ink tabular-nums">{val}</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {systemHealth ? (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+            <h2 className="text-sm font-semibold text-ink">Runtime &amp; database details</h2>
+            <dl className="divide-y divide-line text-xs">
+              {[
+                ['Runtime', systemHealth.runtime],
+                ['Environment', systemHealth.environment],
+                ['Session transport', systemHealth.sessionTransport],
+                ['Database connected', systemHealth.database.connected ? 'yes' : 'no'],
+                ['Latest migration', systemHealth.database.latestMigration ?? '—'],
+                ['Schema tables', String(systemHealth.database.tableCount)],
+                ['Checked at', systemHealth.checkedAt.replace('T', ' ').slice(0, 19) + ' UTC'],
+              ].map(([label, val]) => (
+                <div key={label} className="py-2 flex items-center justify-between gap-4">
+                  <dt className="text-ink-muted">{label}</dt>
+                  <dd className="font-mono text-ink text-right">{val}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+            <h2 className="text-sm font-semibold text-ink">Runtime bindings &amp; keys</h2>
+            <ul className="divide-y divide-line text-xs">
+              {Object.entries(systemHealth.bindings).map(([name, ok]) => (
+                <li key={name} className="py-2 flex items-center justify-between font-mono">
+                  <span className="text-ink-secondary">{name}</span>
+                  <span className={ok ? 'text-ink font-semibold' : 'text-ink-muted'}>
+                    {ok ? 'present' : 'not configured'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      ) : (
+        <div className="rounded-lg border border-line bg-surface p-8 text-center text-xs text-ink-muted">
+          System health snapshot unavailable.
+        </div>
+      )}
+
+      <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-ink">Webhook delivery monitor</h2>
+          <span className="text-xs font-mono text-ink-muted tabular-nums">{webhooks.length} recent</span>
+        </div>
+        {webhooks.length === 0 ? (
+          <p className="text-xs text-ink-muted">No GitHub webhook deliveries have been recorded in this environment yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-line text-ink-muted font-mono">
+                  <th className="py-2 pr-3">Event</th>
+                  <th className="py-2 pr-3">Delivery ID</th>
+                  <th className="py-2 pr-3">Status</th>
+                  <th className="py-2">Received</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {webhooks.slice(0, 25).map((wh) => (
+                  <tr key={wh.id}>
+                    <td className="py-2 pr-3 font-mono text-ink whitespace-nowrap">{wh.eventType ?? wh.event ?? '—'}</td>
+                    <td className="py-2 pr-3 font-mono text-ink-secondary whitespace-nowrap">{wh.deliveryId}</td>
+                    <td className="py-2 pr-3 font-mono text-ink-muted whitespace-nowrap">{wh.status}</td>
+                    <td className="py-2 font-mono text-ink-muted whitespace-nowrap tabular-nums">{wh.receivedAt.slice(0, 19).replace('T', ' ')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+interface AdminSecurityPanelProps {
+  auditLogs: AuditLogRow[];
+  securityEvents: SecurityEventsData | null;
+}
+
+export function AdminSecurityPanel({ auditLogs, securityEvents }: AdminSecurityPanelProps) {
+  const combinedLogs = auditLogs.length > 0 ? auditLogs : securityEvents?.events ?? [];
+
+  return (
+    <div className="space-y-5">
+      {securityEvents ? (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {[
+            ['Active restrictions', securityEvents.summary.activeRestrictions],
+            ['Active sessions', securityEvents.summary.activeSessions],
+            ['Gmail launch tickets', securityEvents.summary.gmailLaunchTicketsIssued],
+          ].map(([label, val]) => (
+            <div key={String(label)} className="rounded-lg border border-line bg-surface p-4">
+              <p className="text-xs text-ink-muted">{label}</p>
+              <p className="mt-1 text-2xl font-semibold font-mono text-ink tabular-nums">{val}</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-ink">Audit &amp; security log</h2>
+          <span className="text-xs font-mono text-ink-muted tabular-nums">{combinedLogs.length} entries</span>
+        </div>
+        {combinedLogs.length === 0 ? (
+          <p className="text-xs text-ink-muted">No audit events recorded yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-line text-ink-muted font-mono">
+                  <th className="py-2 pr-3">Action</th>
+                  <th className="py-2 pr-3">Actor</th>
+                  <th className="py-2 pr-3">Target</th>
+                  <th className="py-2">Timestamp</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {combinedLogs.slice(0, 40).map((log) => (
+                  <tr key={log.id}>
+                    <td className="py-2 pr-3 font-mono text-ink whitespace-nowrap">{log.action}</td>
+                    <td className="py-2 pr-3 font-mono text-ink-secondary whitespace-nowrap">
+                      {log.actor_username ?? log.actorUsername ?? 'system'}
+                    </td>
+                    <td className="py-2 pr-3 font-mono text-ink-muted whitespace-nowrap">
+                      {(log.target_type ?? log.targetType ?? '')} {(log.target_id ?? log.targetId ?? '')}
+                    </td>
+                    <td className="py-2 font-mono text-ink-muted whitespace-nowrap tabular-nums">
+                      {(log.created_at ?? log.createdAt ?? '').slice(0, 19).replace('T', ' ')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+        <h2 className="text-sm font-semibold text-ink">Security headers &amp; CSP assessment</h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-line text-ink-muted font-mono">
+                <th className="py-2 pr-3">Header</th>
+                <th className="py-2 pr-3">Status</th>
+                <th className="py-2">Assessment</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {SECURITY_HEADER_ASSESSMENT.map((row) => (
+                <tr key={row.header}>
+                  <td className="py-2 pr-3 font-mono text-ink whitespace-nowrap">{row.header}</td>
+                  <td className="py-2 pr-3 font-mono text-ink-muted whitespace-nowrap">{row.status}</td>
+                  <td className="py-2 text-ink-secondary">{row.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

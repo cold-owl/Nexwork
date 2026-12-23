@@ -209,6 +209,43 @@ export async function handlePhase26WorkerRoute(
     }
   }
 
+  // Phase 4: GitHub webhook delivery history (moderator/admin only)
+  if (pathname === '/api/admin/webhooks/history' && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    if (auth.user.platform_role !== 'moderator' && auth.user.platform_role !== 'admin') {
+      return jsonResponse({ error: 'Administrator or moderator access is required.' }, 403, request, env, { noStore: true });
+    }
+    try {
+      const result = await env.DB.prepare(
+        `SELECT id, delivery_id AS deliveryId, event_type AS eventType, signature_valid AS signatureValid, status, received_at AS receivedAt
+         FROM github_webhook_deliveries
+         ORDER BY received_at DESC
+         LIMIT 100`
+      ).all<{ id: string; deliveryId: string; eventType: string; signatureValid: number; status: string; receivedAt: string }>();
+      const deliveries = (result.results ?? []).map((row) => ({
+        id: row.id,
+        deliveryId: row.deliveryId,
+        eventType: row.eventType,
+        signatureValid: Boolean(row.signatureValid),
+        status: row.status,
+        receivedAt: row.receivedAt,
+      }));
+      return jsonResponse({ deliveries }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingTableError(err)) {
+        return jsonResponse(
+          { deliveries: [], migrationPending: '0007_phase4_5_6_platform.sql' },
+          200,
+          request,
+          env,
+          { noStore: true }
+        );
+      }
+      throw err;
+    }
+  }
+
   // Phase 5: Safe user data export (never includes password_hash or token_hash)
   if (pathname === '/api/users/me/export' && method === 'GET') {
     const auth = await requireAuth();
