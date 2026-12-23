@@ -118,7 +118,12 @@ export function parseCookieToken(request: Request): string | undefined {
     const name = pair.slice(0, idx).trim();
     if (name === SESSION_COOKIE_NAME) {
       const value = pair.slice(idx + 1).trim();
-      return value ? decodeURIComponent(value) : undefined;
+      if (!value) return undefined;
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return undefined;
+      }
     }
   }
   return undefined;
@@ -238,7 +243,8 @@ export async function readJsonBody<T = Record<string, unknown>>(
   }
 
   const raw = await request.text();
-  if (raw.length > MAX_JSON_BODY_BYTES) {
+  const rawByteLength = new TextEncoder().encode(raw).byteLength;
+  if (rawByteLength > MAX_JSON_BODY_BYTES) {
     return { ok: false, status: 413, error: 'Request payload is too large.' };
   }
   if (!raw.trim()) {

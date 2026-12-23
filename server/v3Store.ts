@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type express from 'express';
 import { z } from 'zod';
+import { resolveEmailConfig } from '../src/lib/email.ts';
 import {
   buildReputationBreakdown,
   COMMUNITY_TOPIC_CHANNELS,
@@ -28,6 +29,7 @@ import { isSafeHttpUrl } from '../src/lib/validation.ts';
 import type { PublicUser } from '../src/types/domain.ts';
 import type { PreviewStore } from './store.ts';
 import type { Phase26Handle } from './phase26Store.ts';
+import { resolveAiConfig, runGeminiCapability } from './aiAdapter.ts';
 
 export interface V3Handle {
   recordPostRevision: (postId: string, title: string, content: string, editor: string) => void;
@@ -1250,17 +1252,37 @@ export function registerV3Routes(
   });
 
   // --- WORKSTREAM 5: Provider-Independent AI Assistant ---
+  const aiRateLog = new Map<string, number[]>();
+
+  function checkAiRateLimit(userId: string, taskId: string, maxPerHour: number): boolean {
+    const now = Date.now();
+    const cutoff = now - 60 * 60 * 1000;
+    const key = `${userId}:${taskId}`;
+    const recent = (aiRateLog.get(key) ?? []).filter((ts) => ts > cutoff);
+    if (recent.length >= maxPerHour) {
+      aiRateLog.set(key, recent);
+      return false;
+    }
+    recent.push(now);
+    aiRateLog.set(key, recent);
+    return true;
+  }
+
   app.get('/api/ai/status', (_req, res) => {
-    const configured = Boolean(process.env.AI_PROVIDER && process.env.AI_API_KEY);
+    const cfg = resolveAiConfig();
     res.json({
-      configured,
-      provider: configured ? process.env.AI_PROVIDER : null,
-      model: configured ? process.env.AI_MODEL ?? 'configured-server-default' : null,
+      configured: cfg.configured && cfg.adapterReady,
+      provider: cfg.provider,
+      model: cfg.model,
+      adapterReady: cfg.adapterReady,
       capabilitiesCount: AI_CAPABILITY_REGISTRY.length,
       safeguards: AI_SAFEGUARDS,
-      message: configured
-        ? 'Server-side AI provider credentials detected.'
-        : 'AI provider is not configured. Add AI_PROVIDER and AI_API_KEY in server environment secrets to enable live AI generation. No responses are fabricated.',
+      message:
+        cfg.configured && cfg.adapterReady
+          ? `Server-side ${cfg.provider} adapter is active (${cfg.model}).`
+          : cfg.configured
+            ? `Provider "${cfg.provider}" credentials detected, but only the Gemini SDK adapter is currently bound.`
+            : 'AI provider is not configured. Add GEMINI_API_KEY (or AI_PROVIDER + AI_API_KEY) in server environment secrets to enable live AI generation. No responses are fabricated.',
     });
   });
 
@@ -1268,7 +1290,7 @@ export function registerV3Routes(
     res.json({ capabilities: AI_CAPABILITY_REGISTRY, safeguards: AI_SAFEGUARDS });
   });
 
-  app.post('/api/ai/execute', (req, res) => {
+  app.post('/api/ai/execute', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
     const taskId = String(req.body?.taskId ?? '').trim();
@@ -1281,20 +1303,97 @@ export function registerV3Routes(
       res.status(403).json({ error: 'Explicit user authorization is required before sending private project context to an AI provider.' });
       return;
     }
-    if (!process.env.AI_PROVIDER || !process.env.AI_API_KEY) {
+    const cfg = resolveAiConfig();
+    if (!cfg.configured || !cfg.apiKey) {
       res.status(501).json({
         configured: false,
         status: 'unconfigured',
         taskId: spec.id,
-        error: 'No AI provider credentials are configured on this server (AI_PROVIDER / AI_API_KEY). Draftwork does not fabricate AI outputs.',
+        error: 'No AI provider credentials are configured on this server (GEMINI_API_KEY or AI_PROVIDER / AI_API_KEY). Draftwork does not fabricate AI outputs.',
       });
       return;
     }
-    res.status(501).json({
+    if (!cfg.adapterReady || cfg.provider !== 'gemini' || !cfg.model) {
+      res.status(501).json({
+        configured: true,
+        status: 'adapter_pending',
+        taskId: spec.id,
+        error: `Provider "${cfg.provider}" credentials detected. Bind the server-side SDK adapter in server/aiAdapter.ts to execute live calls.`,
+      });
+      return;
+    }
+    const prompt = String(req.body?.prompt ?? '').trim();
+    if (prompt.length < 3) {
+      res.status(400).json({ error: 'Enter a prompt of at least 3 characters.' });
+      return;
+    }
+    if (prompt.length > 12000) {
+      res.status(400).json({ error: 'Prompt is too long (maximum 12,000 characters).' });
+      return;
+    }
+    if (!checkAiRateLimit(user.id, spec.id, spec.maxRequestsPerHour)) {
+      res.status(429).json({
+        error: `Hourly rate limit reached for "${spec.label}" (${spec.maxRequestsPerHour}/hr).`,
+      });
+      return;
+    }
+
+    let projectContext: string | null = null;
+    const rawSlug = typeof req.body?.projectSlug === 'string' ? req.body.projectSlug.trim() : '';
+    if (rawSlug && req.body?.includePrivateContext && req.body?.authorizedByUser) {
+      const detail = store.getProjectDetail(rawSlug, user.id);
+      if (!detail) {
+        res.status(404).json({ error: 'Referenced project not found or not accessible.' });
+        return;
+      }
+      const role = store.getUserRoleInProject(detail.id, user.id);
+      if (!role && !isAdminOrMod(user)) {
+        res.status(403).json({ error: 'You must be a member of that project to send its private context.' });
+        return;
+      }
+      const taskSummary = detail.tasks
+        .slice(0, 12)
+        .map((t) => `- [${t.status}] ${t.title}`)
+        .join('\n');
+      const milestoneSummary = detail.milestones
+        .slice(0, 8)
+        .map((m) => `- [${m.status}] ${m.title}`)
+        .join('\n');
+      projectContext = [
+        `Project: ${detail.name} (${detail.slug})`,
+        `Maturity: ${detail.maturityLevel}`,
+        `Summary: ${detail.shortDescription}`,
+        `Description: ${detail.fullDescription.slice(0, 2000)}`,
+        detail.goals.length ? `Goals:\n${detail.goals.map((g) => `- ${g}`).join('\n')}` : '',
+        milestoneSummary ? `Milestones:\n${milestoneSummary}` : '',
+        taskSummary ? `Recent Tasks:\n${taskSummary}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+
+    const result = await runGeminiCapability({
+      spec,
+      prompt,
+      projectContext,
+      apiKey: cfg.apiKey,
+      model: cfg.model,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, taskId: spec.id });
+      return;
+    }
+    audit(user, null, 'ai.capability_executed', 'ai_task', spec.id);
+    res.json({
       configured: true,
-      status: 'adapter_pending',
+      status: 'completed',
+      provider: result.provider,
+      model: result.model,
       taskId: spec.id,
-      error: `Provider "${process.env.AI_PROVIDER}" credentials detected. Bind the server-side SDK adapter in server/v3Store.ts to execute live calls.`,
+      taskLabel: spec.label,
+      output: result.text,
+      reviewRequired: true,
+      generatedAt: new Date().toISOString(),
     });
   });
 
@@ -1466,9 +1565,19 @@ export function registerV3Routes(
     res.json({
       githubOAuth: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) ? 'configured' : 'unconfigured',
       githubWebhooks: Boolean(process.env.GITHUB_WEBHOOK_SECRET) ? 'configured' : 'unconfigured',
+      emailProvider: resolveEmailConfig(process.env).configured ? resolveEmailConfig(process.env).provider : 'unconfigured',
+      emailGmail:
+        Boolean(
+          process.env.GMAIL_CLIENT_ID &&
+            process.env.GMAIL_CLIENT_SECRET &&
+            process.env.GMAIL_REFRESH_TOKEN &&
+            process.env.EMAIL_FROM_ADDRESS,
+        )
+          ? 'configured'
+          : 'unconfigured',
       emailResend: Boolean(process.env.RESEND_API_KEY) ? 'configured' : 'unconfigured',
       turnstile: Boolean(process.env.TURNSTILE_SECRET_KEY) ? 'configured' : 'unconfigured',
-      aiProvider: Boolean(process.env.AI_PROVIDER && process.env.AI_API_KEY) ? 'configured' : 'unconfigured',
+      aiProvider: resolveAiConfig().configured && resolveAiConfig().adapterReady ? 'configured' : 'unconfigured',
       r2Storage: 'unconfigured',
       discordWebhook: 'unconfigured',
       slackWebhook: 'unconfigured',

@@ -154,11 +154,7 @@ async function callWorker(
   const text = await res.text();
   let json: Record<string, unknown> = {};
   if (text) {
-    try {
-      json = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      json = { text };
-    }
+    json = JSON.parse(text) as Record<string, unknown>;
   }
   return { status: res.status, headers: res.headers, json };
 }
@@ -394,7 +390,7 @@ test('D1 migrations 0001-0003 and idempotent demo seed enforce schema, FKs, uniq
   }
 });
 
-test('Worker API covers auth, CORS, CSRF, sessions, projects, collaboration, community, search, and protected GitHub linking routes', async () => {
+test('Worker API covers auth, CORS, CSRF, sessions, projects, collaboration, community, search, and GitHub 501', async () => {
   resetRateLimiterForTests();
   const db = new SqliteD1Adapter();
   db.loadSeedTwice();
@@ -426,11 +422,12 @@ test('Worker API covers auth, CORS, CSRF, sessions, projects, collaboration, com
     const preflightBad = await callWorker(env, '/api/projects', { method: 'OPTIONS', origin: 'https://evil.example' });
     assert.equal(preflightBad.status, 403);
 
-    // GitHub linking endpoints require a signed-in user and a valid one-time OAuth state.
+    // GitHub status + explicit 501 callback
     const ghStatus = await callWorker(env, '/api/github/status');
-    assert.equal(ghStatus.status, 401);
+    assert.equal(ghStatus.status, 200);
+    assert.equal(ghStatus.json.configured, false);
     const ghCallback = await callWorker(env, '/api/github/callback?code=abc');
-    assert.equal(ghCallback.status, 400);
+    assert.equal(ghCallback.status, 501);
 
     // Demo login must fail
     const demoLogin = await callWorker(env, '/api/auth/login', {

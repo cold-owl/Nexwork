@@ -180,6 +180,27 @@ export class PreviewStore {
     this.db.sessions = this.db.sessions.filter((s) => s.userId !== userId);
   }
 
+  resetPasswordByUserId(userId: string, newPassword: string): { ok: true } | { error: string; status: number } {
+    const user = this.findUserById(userId);
+    if (!user || user.isDemo || user.deactivatedAt) {
+      return { error: 'Account cannot reset password.', status: 403 };
+    }
+    user.passwordHash = this.hashPassword(newPassword);
+    user.updatedAt = new Date().toISOString();
+    this.revokeAllSessions(userId);
+    return { ok: true };
+  }
+
+  markEmailVerified(userId: string): { ok: true } | { error: string; status: number } {
+    const user = this.findUserById(userId);
+    if (!user || user.isDemo || user.deactivatedAt) {
+      return { error: 'Account cannot be verified.', status: 403 };
+    }
+    user.emailVerified = true;
+    user.updatedAt = new Date().toISOString();
+    return { ok: true };
+  }
+
   deactivateAccount(
     userId: string,
     password: string,

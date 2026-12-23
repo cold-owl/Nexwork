@@ -10,10 +10,21 @@ export interface Env {
   COOKIE_SAME_SITE?: CookieSameSiteMode;
   // Optional secrets configured via `wrangler secret put <NAME>`
   TURNSTILE_SECRET_KEY?: string;
+  GITHUB_TOKEN?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   GITHUB_WEBHOOK_SECRET?: string;
+  // Email provider abstraction (Gmail API HTTPS temporary provider or Resend)
+  EMAIL_PROVIDER?: string;
+  EMAIL_FROM_ADDRESS?: string;
+  EMAIL_FROM_NAME?: string;
+  APP_PUBLIC_URL?: string;
+  GMAIL_CLIENT_ID?: string;
+  GMAIL_CLIENT_SECRET?: string;
+  GMAIL_REDIRECT_URI?: string;
+  GMAIL_REFRESH_TOKEN?: string;
   RESEND_API_KEY?: string;
+  GEMINI_API_KEY?: string;
   AI_PROVIDER?: string;
   AI_API_KEY?: string;
   AI_MODEL?: string;

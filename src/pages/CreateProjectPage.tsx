@@ -13,6 +13,7 @@ import {
 import { PROJECT_TEMPLATES, composeProjectDescription, type ProjectTemplate } from '../lib/projectTemplates';
 import { evaluateProjectReadiness } from '../lib/readiness';
 import { createProjectSchema, isSafeHttpUrl } from '../lib/validation';
+import { parseGithubRepoUrl } from '../lib/phase4';
 import { Button, LinkButton } from '../components/ui/Button';
 
 const STEPS = [
@@ -71,6 +72,8 @@ export default function CreateProjectPage() {
   const [license, setLicense] = useState('MIT');
   const [contributionGuidelines, setContributionGuidelines] = useState('');
   const [codeOfConduct, setCodeOfConduct] = useState('');
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewMessage, setPreviewMessage] = useState<{ tone: 'ok' | 'info' | 'error'; text: string } | null>(null);
 
   const splitList = (value: string) =>
     value
@@ -144,6 +147,76 @@ export default function CreateProjectPage() {
     setGettingStarted(template.gettingStarted);
     setLicense(template.license);
     setError(null);
+  };
+
+  const handleFetchGithubPreview = async () => {
+    const trimmed = repositoryUrl.trim();
+    if (!parseGithubRepoUrl(trimmed)) {
+      setPreviewMessage({ tone: 'error', text: 'Enter a valid https://github.com/owner/repository URL first.' });
+      return;
+    }
+    setPreviewBusy(true);
+    setPreviewMessage(null);
+    try {
+      const data = await apiRequest<{
+        fetched: boolean;
+        suggestedName?: string;
+        description?: string | null;
+        topics?: string[];
+        language?: string | null;
+        license?: string | null;
+        message?: string;
+      }>('/api/github/import-preview', {
+        method: 'POST',
+        body: JSON.stringify({ repoUrl: trimmed }),
+      });
+
+      const applied: string[] = [];
+      if (data.suggestedName && !name.trim()) {
+        setName(data.suggestedName);
+        applied.push('name');
+      }
+      if (data.description && !shortDescription.trim()) {
+        setShortDescription(data.description.slice(0, 180));
+        applied.push('short description');
+      }
+      if (data.license && data.license !== 'NOASSERTION' && (!license.trim() || license === 'MIT')) {
+        setLicense(data.license);
+        applied.push('license');
+      }
+      if (data.fetched) {
+        const nextTech = Array.from(
+          new Set([
+            ...(data.language ? [data.language] : []),
+            ...(Array.isArray(data.topics) ? data.topics.slice(0, 6) : []),
+          ]),
+        );
+        if (nextTech.length > 0 && (!techInput.trim() || techInput === 'TypeScript, SQLite')) {
+          setTechInput(nextTech.join(', '));
+          applied.push('stack');
+        }
+        setProjectType('existing_repo');
+        setPreviewMessage({
+          tone: 'ok',
+          text:
+            applied.length > 0
+              ? `Fetched from GitHub and filled: ${applied.join(', ')}. Review each step before publishing.`
+              : 'Fetched from GitHub. Existing fields were kept as-is.',
+        });
+      } else {
+        setPreviewMessage({
+          tone: 'info',
+          text: data.message ?? 'Could not fetch live repository details. You can still continue manually.',
+        });
+      }
+    } catch (err) {
+      setPreviewMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Unable to preview GitHub repository right now.',
+      });
+    } finally {
+      setPreviewBusy(false);
+    }
   };
 
   const validateCurrentStep = (): boolean => {
@@ -473,16 +546,45 @@ export default function CreateProjectPage() {
               <label htmlFor="proj-repo" className="block text-sm font-medium text-ink mb-1.5">
                 Repository URL (optional)
               </label>
-              <input
-                id="proj-repo"
-                value={repositoryUrl}
-                onChange={(e) => setRepositoryUrl(e.target.value)}
-                placeholder="https://github.com/org/repo"
-                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
-              />
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  id="proj-repo"
+                  value={repositoryUrl}
+                  onChange={(e) => {
+                    setRepositoryUrl(e.target.value);
+                    if (previewMessage) setPreviewMessage(null);
+                  }}
+                  placeholder="https://github.com/org/repo"
+                  className="flex-1 h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  disabled={previewBusy || !repositoryUrl.trim()}
+                  onClick={handleFetchGithubPreview}
+                  className="shrink-0"
+                >
+                  {previewBusy ? 'Fetching…' : 'Fetch from GitHub'}
+                </Button>
+              </div>
               <p className="mt-1.5 text-xs text-ink-muted">
-                Leave blank if you have not created a repository yet.
+                Leave blank if you have not created a repository yet, or fetch public GitHub metadata to prefill empty fields.
               </p>
+              {previewMessage ? (
+                <p
+                  role={previewMessage.tone === 'error' ? 'alert' : 'status'}
+                  className={`mt-2 text-xs ${
+                    previewMessage.tone === 'ok'
+                      ? 'text-ok'
+                      : previewMessage.tone === 'error'
+                        ? 'text-danger'
+                        : 'text-ink-secondary'
+                  }`}
+                >
+                  {previewMessage.text}
+                </p>
+              ) : null}
             </div>
 
             <div className="border-t border-line pt-5">

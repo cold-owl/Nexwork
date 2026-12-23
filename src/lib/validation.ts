@@ -25,7 +25,7 @@ export function sanitizeRedirectPath(raw: string | null | undefined, fallback = 
   if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
     return fallback;
   }
-  if (/^\/(login|register|forgot-password|verify-email)(\/|\?|$)/i.test(trimmed)) {
+  if (/^\/(login|register|forgot-password|reset-password|verify-email)(\/|\?|$)/i.test(trimmed)) {
     return fallback;
   }
   return trimmed;
@@ -65,6 +65,15 @@ export const loginSchema = z.object({
 
 export const forgotPasswordSchema = z.object({
   email: z.string().trim().email('Enter a valid email address.'),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().trim().min(16, 'Invalid or missing reset token.').max(256, 'Invalid reset token.'),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters.').max(128),
+});
+
+export const verifyEmailSchema = z.object({
+  token: z.string().trim().min(16, 'Invalid or missing verification token.').max(256, 'Invalid verification token.'),
 });
 
 export const changePasswordSchema = z.object({

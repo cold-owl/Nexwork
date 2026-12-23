@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { BRAND_CONFIG } from '../config/brand';
@@ -6,6 +6,7 @@ import { useAuth } from '../app/AuthContext';
 import { apiRequest } from '../services/api';
 import { sanitizeRedirectPath } from '../lib/validation';
 import { Button, LinkButton } from '../components/ui/Button';
+import type { PublicUser } from '../types/domain';
 
 export function LoginPage() {
   const { login } = useAuth();
@@ -320,14 +321,232 @@ export function ForgotPasswordPage() {
   );
 }
 
-export function VerifyEmailPage() {
+export function ResetPasswordPage() {
+  const [searchParams] = useSearchParams();
+  const [token] = useState(() => searchParams.get('token')?.trim() ?? '');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    // Strip the reset token from the address bar immediately so it does not linger in history
+    if (searchParams.has('token')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('token');
+      const qs = next.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`);
+    }
+  }, [searchParams]);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!token) {
+      setError('Missing reset token. Open the link from your email or request a new one.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError('Password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await apiRequest<{ ok: boolean; message: string }>('/api/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify({ token, newPassword }),
+      });
+      setDone(true);
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reset password.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (done) {
+    return (
+      <div className="max-w-[440px] mx-auto px-5 py-20 text-center">
+        <h1 className="text-2xl font-semibold tracking-tight text-ink">Password updated</h1>
+        <p className="mt-3 text-sm text-ink-secondary">
+          Your password has been reset and existing sessions were signed out. Sign in with your new password to continue.
+        </p>
+        <div className="mt-8">
+          <LinkButton to="/login" variant="primary">
+            Sign in
+          </LinkButton>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="max-w-[520px] mx-auto px-5 py-20 text-center">
-      <h1 className="text-2xl font-semibold tracking-tight text-ink">Email verification</h1>
-      <p className="mt-3 text-sm text-ink-secondary leading-relaxed">
-        Verification emails are dispatched via your configured transactional email provider when deployed to production. In this preview environment, email delivery is not configured yet, so accounts remain marked unverified rather than faking confirmation.
+    <div className="max-w-[440px] mx-auto px-5 py-16 lg:py-24">
+      <h1 className="text-2xl font-semibold tracking-tight text-ink">Set a new password</h1>
+      <p className="mt-2 text-sm text-ink-secondary">
+        Choose a strong password of at least 8 characters for your {BRAND_CONFIG.name} account.
       </p>
-      <div className="mt-8">
+
+      {!token ? (
+        <div className="mt-8 border border-line bg-surface rounded-lg p-6 space-y-4">
+          <p role="alert" className="text-sm text-danger">
+            This password reset link is missing its token. Request a fresh link from the recovery page.
+          </p>
+          <LinkButton to="/forgot-password" variant="secondary" className="w-full">
+            Request new reset link
+          </LinkButton>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="mt-8 border border-line bg-surface rounded-lg p-6 space-y-4">
+          <div>
+            <label htmlFor="reset-new-password" className="block text-xs font-medium text-ink mb-1.5">
+              New password (8+ characters)
+            </label>
+            <input
+              id="reset-new-password"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={8}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+            />
+          </div>
+          <div>
+            <label htmlFor="reset-confirm-password" className="block text-xs font-medium text-ink mb-1.5">
+              Confirm new password
+            </label>
+            <input
+              id="reset-confirm-password"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={8}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+            />
+          </div>
+          {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
+          <Button type="submit" disabled={submitting} className="w-full h-10">
+            {submitting ? 'Updating password...' : 'Reset password'}
+          </Button>
+        </form>
+      )}
+
+      <p className="mt-6 text-center text-sm">
+        <Link to="/login" className="text-accent hover:underline">Back to sign in</Link>
+      </p>
+    </div>
+  );
+}
+
+export function VerifyEmailPage() {
+  const { user, refreshUser } = useAuth();
+  const [searchParams] = useSearchParams();
+  const [token] = useState(() => searchParams.get('token')?.trim() ?? '');
+  const [status, setStatus] = useState<'idle' | 'verifying' | 'verified' | 'error'>(token ? 'verifying' : 'idle');
+  const [message, setMessage] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    if (searchParams.has('token')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('token');
+      const qs = next.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`);
+    }
+    let active = true;
+    apiRequest<{ ok: boolean; message: string }>('/api/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    })
+      .then(async (res) => {
+        if (!active) return;
+        setStatus('verified');
+        setMessage(res.message);
+        const me = await apiRequest<{ user: PublicUser | null }>('/api/auth/me').catch(() => null);
+        if (active && me?.user) {
+          refreshUser(me.user);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setStatus('error');
+        setMessage(err instanceof Error ? err.message : 'Unable to verify this email link.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, searchParams, refreshUser]);
+
+  const handleRequestEmail = async () => {
+    setSending(true);
+    setMessage(null);
+    try {
+      const res = await apiRequest<{ ok: boolean; message: string }>('/api/auth/request-email-verification', {
+        method: 'POST',
+      });
+      setMessage(res.message);
+      setStatus('idle');
+    } catch (err) {
+      setStatus('error');
+      setMessage(err instanceof Error ? err.message : 'Could not send verification email.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="max-w-[520px] mx-auto px-5 py-20 text-center space-y-4">
+      <h1 className="text-2xl font-semibold tracking-tight text-ink">Email verification</h1>
+      {status === 'verifying' ? (
+        <p role="status" className="text-sm text-ink-secondary">
+          Verifying your email link...
+        </p>
+      ) : null}
+      {status === 'verified' ? (
+        <p role="status" className="text-sm text-ok">
+          {message ?? 'Your email address has been verified.'}
+        </p>
+      ) : null}
+      {status === 'error' && message ? (
+        <p role="alert" className="text-sm text-danger">
+          {message}
+        </p>
+      ) : null}
+      {status === 'idle' && message ? (
+        <p role="status" className="text-sm text-ink-secondary">
+          {message}
+        </p>
+      ) : null}
+      {status === 'idle' && !message ? (
+        <p className="text-sm text-ink-secondary leading-relaxed">
+          {user?.emailVerified
+            ? 'Your email address is already verified.'
+            : 'Request a single-use verification link below when an email delivery provider is configured for this environment.'}
+        </p>
+      ) : null}
+      <div className="pt-4 flex flex-wrap items-center justify-center gap-3">
+        {user && !user.emailVerified && !user.isDemo && status !== 'verified' ? (
+          <Button type="button" onClick={handleRequestEmail} disabled={sending}>
+            {sending ? 'Sending...' : 'Send verification email'}
+          </Button>
+        ) : null}
+        {!user && status !== 'verifying' ? (
+          <LinkButton to="/login?next=/verify-email" variant="primary">
+            Sign in
+          </LinkButton>
+        ) : null}
         <LinkButton to="/dashboard" variant="secondary">
           Return to dashboard
         </LinkButton>

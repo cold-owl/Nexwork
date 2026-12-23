@@ -5,6 +5,7 @@
  * when migrations 0008–0010 or provider secrets are not yet configured.
  */
 import { AI_CAPABILITY_REGISTRY, AI_SAFEGUARDS } from '../../src/lib/v3AiAutomation.ts';
+import { resolveEmailConfig } from '../../src/lib/email.ts';
 import { COMMUNITY_TOPIC_CHANNELS } from '../../src/lib/v3CommunityMentorship.ts';
 import { SECURITY_HEADER_ASSESSMENT } from '../../src/lib/v3AdminPlatform.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
@@ -39,17 +40,19 @@ export async function handleV3WorkerRoute(
   }
 
   if (pathname === '/api/ai/status' && method === 'GET') {
-    const configured = Boolean(env.AI_PROVIDER && env.AI_API_KEY);
+    const hasCustom = Boolean(env.AI_PROVIDER && env.AI_API_KEY);
+    const hasGemini = Boolean(env.GEMINI_API_KEY);
+    const configured = hasCustom || hasGemini;
     return jsonResponse(
       {
         configured,
-        provider: configured ? env.AI_PROVIDER : null,
-        model: configured ? env.AI_MODEL ?? 'configured-server-default' : null,
+        provider: hasCustom ? env.AI_PROVIDER : hasGemini ? 'gemini' : null,
+        model: hasCustom ? env.AI_MODEL ?? 'configured-server-default' : hasGemini ? env.AI_MODEL ?? 'gemini-helium' : null,
         capabilitiesCount: AI_CAPABILITY_REGISTRY.length,
         safeguards: AI_SAFEGUARDS,
         message: configured
-          ? 'Server-side AI provider credentials detected.'
-          : 'AI provider is not configured on this Worker. Set AI_PROVIDER and AI_API_KEY via wrangler secret put. No outputs are fabricated.',
+          ? 'Server-side AI provider credentials detected. Live execution adapter runs on the Node/Express server.'
+          : 'AI provider is not configured on this Worker. Set GEMINI_API_KEY or AI_PROVIDER and AI_API_KEY via wrangler secret put. No outputs are fabricated.',
       },
       200,
       request,
@@ -91,9 +94,14 @@ export async function handleV3WorkerRoute(
       {
         githubOAuth: env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET ? 'configured' : 'unconfigured',
         githubWebhooks: env.GITHUB_WEBHOOK_SECRET ? 'configured' : 'unconfigured',
+        emailProvider: resolveEmailConfig(env).configured ? resolveEmailConfig(env).provider : 'unconfigured',
+        emailGmail:
+          env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET && env.GMAIL_REFRESH_TOKEN && env.EMAIL_FROM_ADDRESS
+            ? 'configured'
+            : 'unconfigured',
         emailResend: env.RESEND_API_KEY ? 'configured' : 'unconfigured',
         turnstile: env.TURNSTILE_SECRET_KEY ? 'configured' : 'unconfigured',
-        aiProvider: env.AI_PROVIDER && env.AI_API_KEY ? 'configured' : 'unconfigured',
+        aiProvider: (env.AI_PROVIDER && env.AI_API_KEY) || env.GEMINI_API_KEY ? 'configured' : 'unconfigured',
         r2Storage: env.R2_BUCKET ? 'configured' : 'unconfigured',
         discordWebhook: 'unconfigured',
         slackWebhook: 'unconfigured',

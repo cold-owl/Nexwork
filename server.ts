@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import crypto from 'node:crypto';
 import { PreviewStore } from './server/store.ts';
+import { registerEmailRoutes } from './server/emailRoutes.ts';
+import { resolveEmailConfig } from './src/lib/email.ts';
 import { registerPhase26Routes } from './server/phase26Store.ts';
 import { registerV3Routes, type V3Handle } from './server/v3Store.ts';
 import { registerV4Routes } from './server/v4Store.ts';
@@ -64,12 +66,14 @@ function extractBearerToken(req: express.Request): string | undefined {
 }
 
 function getIntegrationStatus(): IntegrationStatus {
+  const email = resolveEmailConfig(process.env);
   return {
     runtime: 'preview-express',
     database: 'In-memory relational preview store (Cloudflare D1 migration ready)',
     githubOAuthConfigured: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET),
     turnstileConfigured: Boolean(process.env.TURNSTILE_SITE_KEY && process.env.TURNSTILE_SECRET_KEY),
-    emailDeliveryConfigured: Boolean(process.env.RESEND_API_KEY),
+    emailDeliveryConfigured: email.configured,
+    emailProvider: email.provider,
     r2Configured: false,
     realtimeDurableObjects: 'planned',
   };
@@ -89,6 +93,7 @@ function requireAuth(
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(
     express.json({
@@ -118,12 +123,21 @@ async function startServer() {
         const host = (req.header('host') ?? '').toLowerCase();
         const originHost = parsedOrigin.host.toLowerCase();
         const originHostname = parsedOrigin.hostname.toLowerCase();
+        const envAllowlist = (process.env.ALLOWED_ORIGINS ?? '')
+          .split(',')
+          .map((o) => o.trim())
+          .filter(Boolean);
+        const exactAllowlist = new Set([
+          'https://draftwork-ewr.pages.dev',
+          'https://ais-dev-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app',
+          'https://ais-pre-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app',
+          ...envAllowlist,
+        ]);
         const allowed =
           originHost === host ||
           originHostname === 'localhost' ||
           originHostname === '127.0.0.1' ||
-          originHostname === 'draftwork-ewr.pages.dev' ||
-          originHostname.endsWith('.run.app');
+          exactAllowlist.has(parsedOrigin.origin);
         if (!allowed) {
           res.status(403).json({ error: 'Cross-origin request rejected.' });
           return;
@@ -232,21 +246,7 @@ async function startServer() {
     res.json({ user: store.toPublicUser(user) });
   });
 
-  app.post('/api/auth/forgot-password', (req, res) => {
-    const parsed = forgotPasswordSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Enter a valid email.' });
-      return;
-    }
-    const emailConfigured = Boolean(process.env.RESEND_API_KEY);
-    res.json({
-      accepted: true,
-      emailDeliveryConfigured: emailConfigured,
-      message: emailConfigured
-        ? 'If an account exists for that address, a reset link has been queued.'
-        : 'Password reset flow validated. Transactional email delivery is not configured in this preview environment.',
-    });
-  });
+  registerEmailRoutes(app, store, requireAuth);
 
   // Search
   app.get('/api/search', (req, res) => {
@@ -939,22 +939,50 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // GitHub integration honest setup endpoint
+  // GitHub integration status endpoint (OAuth start/callback handled in phase26Store)
   app.get('/api/github/status', (_req, res) => {
     const configured = Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
     res.json({
       configured,
+      oauthReady: configured,
       message: configured
-        ? 'GitHub OAuth credentials detected. Callback exchange handler is not yet implemented on this server.'
-        : 'GitHub OAuth is not configured yet. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in server environment secrets to link repositories.',
+        ? 'GitHub OAuth is active with PKCE state verification and callback token exchange.'
+        : 'GitHub OAuth is not configured yet. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in server environment secrets to link accounts.',
     });
   });
 
-  app.get('/api/github/callback', (_req, res) => {
-    res.status(501).json({
-      error: 'GitHub OAuth callback exchange is not implemented yet in this release.',
-      status: 'not_implemented',
-    });
+  // Server-side Cloudflare Turnstile token verification endpoint
+  app.post('/api/turnstile/verify', async (req, res) => {
+    const secret = process.env.TURNSTILE_SECRET_KEY;
+    if (!secret) {
+      res.status(501).json({ configured: false, success: false, error: 'Turnstile secret key is not configured.' });
+      return;
+    }
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!token) {
+      res.status(400).json({ configured: true, success: false, error: 'Missing Turnstile verification token.' });
+      return;
+    }
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    try {
+      const form = new URLSearchParams({ secret, response: token });
+      const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        body: form,
+        signal: controller.signal,
+      });
+      const data = (await verifyRes.json()) as { success?: boolean; 'error-codes'?: string[] };
+      res.json({
+        configured: true,
+        success: Boolean(data.success),
+        errorCodes: data['error-codes'] ?? [],
+      });
+    } catch {
+      res.status(502).json({ configured: true, success: false, error: 'Failed to reach Turnstile verification endpoint.' });
+    } finally {
+      clearTimeout(timeoutId);
+    }
   });
 
   // Draftwork 2.0 Phases 2–6 modular routes

@@ -12,7 +12,7 @@ ENVIRONMENT = "production"
 SESSION_TRANSPORT = "bearer"
 COOKIE_SAME_SITE = "none"
 # Comma-separated exact browser origins permitted by CORS and CSRF Origin checks (no wildcards).
-ALLOWED_ORIGINS = "https://ais-dev-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app,https://ais-pre-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app,http://localhost:3000,https://draftwork-ewr.pages.dev,https://ais-dev-m57h2f4pcgboyhgy2xo6x7-1025041871954.asia-northeast1.run.app,https://ais-pre-m57h2f4pcgboyhgy2xo6x7-1025041871954.asia-northeast1.run.app"
+ALLOWED_ORIGINS = "https://ais-dev-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app,https://ais-pre-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app,https://ais-dev-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app,https://ais-pre-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app,http://localhost:3000,https://draftwork-ewr.pages.dev,https://ais-dev-m57h2f4pcgboyhgy2xo6x7-1025041871954.asia-northeast1.run.app,https://ais-pre-m57h2f4pcgboyhgy2xo6x7-1025041871954.asia-northeast1.run.app"
 
 # Cloudflare D1 primary relational database (only active binding in this phase)
 [[d1_databases]]
@@ -22,7 +22,14 @@ database_id = "9cc4c558-81e7-4e24-bd7c-67262d55850f"
 migrations_dir = "database/migrations"
 
 # Secrets (configure via `npx wrangler secret put <NAME>`, never commit values):
-# - TURNSTILE_SECRET_KEY (optional until Turnstile verification is enforced)
-# - GITHUB_CLIENT_ID (required to enable GitHub account linking)
-# - GITHUB_CLIENT_SECRET (required to enable GitHub account linking)
-# - RESEND_API_KEY (optional until transactional email recovery is implemented)
+# - GEMINI_API_KEY (optional; detected by Worker health status)
+# - AI_PROVIDER / AI_API_KEY / AI_MODEL (optional; custom provider credentials)
+# - GITHUB_TOKEN (optional; read-only GitHub evidence API checks)
+# - GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET (optional; GitHub OAuth)
+# - GITHUB_WEBHOOK_SECRET (optional; HMAC-SHA256 webhook verification)
+# - TURNSTILE_SECRET_KEY (optional; Turnstile verification)
+# - EMAIL_PROVIDER (optional; "gmail" or "resend")
+# - EMAIL_FROM_ADDRESS / EMAIL_FROM_NAME / APP_PUBLIC_URL (non-secret sender & link config)
+# - GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN (temporary Gmail API HTTPS sender; gmail.send scope only)
+# - GMAIL_REDIRECT_URI (must equal https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/callback)
+# - RESEND_API_KEY (preserved future transactional email provider)

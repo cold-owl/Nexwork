@@ -11,7 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test": "tsx --test src/lib/*.test.ts",
-    "test:all": "tsx --test src/lib/*.test.ts workers/src/worker.test.ts server/store.test.ts && node --test scripts/d1-provision.test.mjs",
+    "test:all": "tsx --test src/lib/*.test.ts server/*.test.ts workers/src/*.test.ts && node --test scripts/*.test.mjs",
     "db:rehearse": "node scripts/rehearse-migrations.mjs"
   },
   "dependencies": {

@@ -1112,7 +1112,64 @@ export function registerPhase26Routes(
     });
   });
 
-  // --- Phase 4: GitHub OAuth start, repo linking, import preview, webhook HMAC ---
+  // --- Phase 4: GitHub OAuth start/callback, repo linking, import preview, webhook HMAC ---
+  interface PendingGithubOAuth {
+    userId: string;
+    verifier: string;
+    redirectUri: string;
+    expiresAt: number;
+  }
+  interface LinkedGithubAccount {
+    userId: string;
+    githubId: number;
+    login: string;
+    name: string | null;
+    avatarUrl: string | null;
+    profileUrl: string;
+    linkedAt: string;
+  }
+  const MAX_PENDING_OAUTH = 1000;
+  const pendingGithubOAuth = new Map<string, PendingGithubOAuth>();
+  const linkedGithubAccounts = new Map<string, LinkedGithubAccount>();
+
+  function getExternalOrigin(req: express.Request): string {
+    const fwdProto = req.header('x-forwarded-proto')?.split(',')[0]?.trim();
+    const proto = fwdProto === 'https' || fwdProto === 'http' ? fwdProto : req.protocol;
+    const reqHost = req.get('host') || 'localhost:3000';
+    const fwdHost = req.header('x-forwarded-host')?.split(',')[0]?.trim();
+    const validHostRe = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
+    const trustedHosts = new Set<string>([reqHost.toLowerCase()]);
+    for (const raw of (process.env.ALLOWED_ORIGINS ?? '').split(',')) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      try {
+        trustedHosts.add(new URL(trimmed).host.toLowerCase());
+      } catch {
+        // Ignore malformed ALLOWED_ORIGINS entry
+      }
+    }
+    trustedHosts.add('draftwork-ewr.pages.dev');
+    const chosenHost =
+      fwdHost && validHostRe.test(fwdHost) && trustedHosts.has(fwdHost.toLowerCase())
+        ? fwdHost
+        : validHostRe.test(reqHost)
+          ? reqHost
+          : 'localhost:3000';
+    return `${proto}://${chosenHost}`;
+  }
+
+  function prunePendingOAuth(): void {
+    const now = Date.now();
+    for (const [k, v] of pendingGithubOAuth.entries()) {
+      if (v.expiresAt <= now) pendingGithubOAuth.delete(k);
+    }
+    while (pendingGithubOAuth.size >= MAX_PENDING_OAUTH) {
+      const oldestKey = pendingGithubOAuth.keys().next().value;
+      if (oldestKey === undefined) break;
+      pendingGithubOAuth.delete(oldestKey);
+    }
+  }
+
   app.get('/api/github/oauth/start', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -1126,17 +1183,142 @@ export function registerPhase26Routes(
       });
       return;
     }
+    prunePendingOAuth();
     const state = crypto.randomBytes(24).toString('hex');
     const verifier = crypto.randomBytes(32).toString('base64url');
     const challenge = await generatePkceChallenge(verifier);
-    const redirectUri = `${req.protocol}://${req.get('host')}/api/github/callback`;
+    const stateHash = await sha256Hex(state);
+    const redirectUri = `${getExternalOrigin(req)}/api/github/callback`;
+    pendingGithubOAuth.set(stateHash, {
+      userId: user.id,
+      verifier,
+      redirectUri,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
     const authorizationUrl = buildGithubOAuthUrl({
       clientId,
       redirectUri,
       state,
       codeChallenge: challenge,
     });
-    res.json({ configured: true, authorizationUrl, stateHash: await sha256Hex(state) });
+    res.json({ configured: true, authorizationUrl, stateHash, redirectUri });
+  });
+
+  app.get('/api/github/callback', async (req, res) => {
+    const clientId = process.env.GITHUB_CLIENT_ID;
+    const clientSecret = process.env.GITHUB_CLIENT_SECRET;
+    const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+    const ghError = typeof req.query.error === 'string' ? req.query.error.trim() : '';
+
+    if (ghError) {
+      res.redirect(302, `/settings?github=error&reason=${encodeURIComponent(ghError)}`);
+      return;
+    }
+    if (!clientId || !clientSecret) {
+      res.status(501).json({ error: 'GitHub OAuth credentials are not configured on this server.' });
+      return;
+    }
+    if (!code || !state) {
+      res.redirect(302, '/settings?github=error&reason=missing_code_or_state');
+      return;
+    }
+
+    prunePendingOAuth();
+    const stateHash = await sha256Hex(state);
+    const pending = pendingGithubOAuth.get(stateHash);
+    pendingGithubOAuth.delete(stateHash);
+    if (!pending || pending.expiresAt <= Date.now()) {
+      res.redirect(302, '/settings?github=error&reason=invalid_or_expired_state');
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    try {
+      const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'Draftwork-OAuth-Server',
+        },
+        body: JSON.stringify({
+          client_id: clientId,
+          client_secret: clientSecret,
+          code,
+          redirect_uri: pending.redirectUri,
+          code_verifier: pending.verifier,
+        }),
+        signal: controller.signal,
+      });
+      const tokenData = (await tokenRes.json()) as { access_token?: string; error?: string };
+      if (!tokenRes.ok || !tokenData.access_token) {
+        res.redirect(302, `/settings?github=error&reason=${encodeURIComponent(tokenData.error ?? 'token_exchange_failed')}`);
+        return;
+      }
+
+      const profileRes = await fetch('https://api.github.com/user', {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${tokenData.access_token}`,
+          'User-Agent': 'Draftwork-OAuth-Server',
+        },
+        signal: controller.signal,
+      });
+      if (!profileRes.ok) {
+        res.redirect(302, '/settings?github=error&reason=profile_fetch_failed');
+        return;
+      }
+      const profile = (await profileRes.json()) as {
+        id?: number;
+        login?: string;
+        name?: string | null;
+        avatar_url?: string | null;
+        html_url?: string;
+      };
+      if (typeof profile.id !== 'number' || typeof profile.login !== 'string') {
+        res.redirect(302, '/settings?github=error&reason=invalid_profile_payload');
+        return;
+      }
+
+      const record: LinkedGithubAccount = {
+        userId: pending.userId,
+        githubId: profile.id,
+        login: profile.login,
+        name: profile.name ?? null,
+        avatarUrl: profile.avatar_url ?? null,
+        profileUrl: profile.html_url ?? `https://github.com/${encodeURIComponent(profile.login)}`,
+        linkedAt: new Date().toISOString(),
+      };
+      linkedGithubAccounts.set(pending.userId, record);
+      const actor = store.findUserById(pending.userId);
+      logAudit(actor ? store.toPublicUser(actor) : null, null, 'github.oauth_linked', 'github_account', record.login);
+      res.redirect(302, '/settings?github=connected');
+    } catch {
+      res.redirect(302, '/settings?github=error&reason=network_error');
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  });
+
+  app.get('/api/github/connection', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    res.json({
+      configured: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET),
+      account: linkedGithubAccounts.get(user.id) ?? null,
+    });
+  });
+
+  app.delete('/api/github/connection', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const removed = linkedGithubAccounts.delete(user.id);
+    if (removed) {
+      logAudit(user, null, 'github.oauth_unlinked', 'github_account', user.id);
+    }
+    res.json({ ok: true, unlinked: removed });
   });
 
   app.get('/api/projects/:slug/github/link', (req, res) => {
@@ -1150,10 +1332,10 @@ export function registerPhase26Routes(
     res.json({
       configured,
       linkedRepo: linked,
-      syncAvailable: false,
+      syncAvailable: Boolean(process.env.GITHUB_TOKEN || configured),
       ciStatus: 'unavailable',
       ciMessage: configured
-        ? 'GitHub credentials detected. Live PR, issue, and CI sync requires completing OAuth callback exchange and repo scope grant.'
+        ? 'GitHub OAuth callback exchange is active. Repository link metadata can be previewed live.'
         : 'GitHub OAuth credentials are not configured. Repository URLs are stored locally without fabricated PR, star, or CI metrics.',
     });
   });
@@ -1192,11 +1374,11 @@ export function registerPhase26Routes(
     logAudit(user, meta.project.id, 'github.repo_linked', 'github_repository', `${repo.owner}/${repo.repo}`);
     res.status(201).json({
       linkedRepo: record,
-      note: 'Repository link saved. Live metadata sync remains unavailable until GitHub OAuth credentials and webhooks are active.',
+      note: 'Repository link saved. Incoming webhook deliveries will be verified once configured.',
     });
   });
 
-  app.post('/api/github/import-preview', (req, res) => {
+  app.post('/api/github/import-preview', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
     const repo = parseGithubRepoUrl(String(req.body?.repoUrl ?? ''));
@@ -1204,12 +1386,70 @@ export function registerPhase26Routes(
       res.status(400).json({ error: 'Enter a valid https://github.com/owner/repository URL.' });
       return;
     }
-    res.json({
-      repo,
-      liveFetchAvailable: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET),
-      suggestedName: repo.repo.replace(/[-_]+/g, ' '),
-      message: 'Preview parsed from repository URL only. Live GitHub README, license, and topic import requires configured GitHub OAuth credentials.',
-    });
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'Draftwork-ImportPreview',
+    };
+    if (process.env.GITHUB_TOKEN) {
+      headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+    }
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4500);
+    try {
+      const apiUrl = `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}`;
+      const ghRes = await fetch(apiUrl, { headers, signal: controller.signal });
+      if (ghRes.ok) {
+        const data = (await ghRes.json()) as {
+          name?: string;
+          description?: string | null;
+          topics?: string[];
+          language?: string | null;
+          default_branch?: string;
+          pushed_at?: string;
+          stargazers_count?: number;
+          license?: { spdx_id?: string | null; name?: string | null } | null;
+          private?: boolean;
+        };
+        res.json({
+          repo,
+          liveFetchAvailable: true,
+          fetched: true,
+          suggestedName: data.name ?? repo.repo.replace(/[-_]+/g, ' '),
+          description: data.description ?? null,
+          topics: Array.isArray(data.topics) ? data.topics : [],
+          language: data.language ?? null,
+          license: data.license?.spdx_id ?? data.license?.name ?? null,
+          defaultBranch: data.default_branch ?? null,
+          pushedAt: data.pushed_at ?? null,
+          stargazersCount: typeof data.stargazers_count === 'number' ? data.stargazers_count : null,
+          isPrivate: Boolean(data.private),
+          message: 'Live repository metadata fetched from GitHub API.',
+        });
+        return;
+      }
+      res.json({
+        repo,
+        liveFetchAvailable: Boolean(process.env.GITHUB_TOKEN),
+        fetched: false,
+        suggestedName: repo.repo.replace(/[-_]+/g, ' '),
+        message:
+          ghRes.status === 404
+            ? 'Repository not found publicly on GitHub. Check the URL or configure GITHUB_TOKEN for private repo access.'
+            : ghRes.status === 403 || ghRes.status === 429
+              ? 'GitHub API rate limit reached. Preview parsed from repository URL only.'
+              : `GitHub API returned HTTP ${ghRes.status}. Preview parsed from repository URL only.`,
+      });
+    } catch {
+      res.json({
+        repo,
+        liveFetchAvailable: Boolean(process.env.GITHUB_TOKEN),
+        fetched: false,
+        suggestedName: repo.repo.replace(/[-_]+/g, ' '),
+        message: 'Could not reach GitHub API right now. Preview parsed from repository URL only.',
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
   });
 
   app.post('/api/webhooks/github', async (req, res) => {
@@ -1245,7 +1485,13 @@ export function registerPhase26Routes(
       res.json({ ok: true, deduplicated: true });
       return;
     }
-    if (deliveryId) webhookDeliveries.add(deliveryId);
+    if (deliveryId) {
+      if (webhookDeliveries.size >= 5000) {
+        const oldest = webhookDeliveries.values().next().value;
+        if (oldest !== undefined) webhookDeliveries.delete(oldest);
+      }
+      webhookDeliveries.add(deliveryId);
+    }
     webhookHistory.unshift({
       deliveryId: deliveryId || 'untracked',
       eventType,
@@ -1268,23 +1514,8 @@ export function registerPhase26Routes(
     res.json({ deliveries: webhookHistory });
   });
 
-  // --- Phase 5: Email verification prep, Moderation Dashboard, Audit Logs, Privacy/Export ---
-  app.post('/api/auth/request-email-verification', (req, res) => {
-    const user = requireAuth(req, res);
-    if (!user) return;
-    if (!process.env.RESEND_API_KEY) {
-      res.status(501).json({
-        configured: false,
-        status: 'email_unconfigured',
-        error: 'Email delivery is not configured yet (missing RESEND_API_KEY). Single-use hashed verification tokens are ready once Resend is connected.',
-      });
-      return;
-    }
-    res.json({
-      ok: true,
-      message: NON_ENUMERATING_RESET_MESSAGE,
-    });
-  });
+  // --- Phase 5: Moderation Dashboard, Audit Logs, Privacy/Export ---
+  // (Email verification & password reset routes live in server/emailRoutes.ts)
 
   app.get('/api/admin/reports', (req, res) => {
     const user = requireAuth(req, res);

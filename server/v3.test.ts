@@ -100,8 +100,10 @@ async function reqJson(
 test('Draftwork 3.0 Express API authorization & core invariants', async () => {
   const savedProvider = process.env.AI_PROVIDER;
   const savedKey = process.env.AI_API_KEY;
+  const savedGeminiKey = process.env.GEMINI_API_KEY;
   delete process.env.AI_PROVIDER;
   delete process.env.AI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
 
   const { server, member, other, postId, realCommentId } = startTestApp();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -254,5 +256,6 @@ test('Draftwork 3.0 Express API authorization & core invariants', async () => {
     server.close();
     if (savedProvider !== undefined) process.env.AI_PROVIDER = savedProvider;
     if (savedKey !== undefined) process.env.AI_API_KEY = savedKey;
+    if (savedGeminiKey !== undefined) process.env.GEMINI_API_KEY = savedGeminiKey;
   }
 });

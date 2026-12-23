@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import { updatePageSeo } from '../lib/seo';
+import { isSafeHttpUrl } from '../lib/validation';
 import { Button, LinkButton } from '../components/ui/Button';
 
 interface MentorItem {
@@ -378,9 +379,13 @@ export default function MentorshipPage() {
             {resources.map((res) => (
               <li key={res.id} className="py-3.5 space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <a href={res.url} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-ink hover:underline">
-                    {res.title}
-                  </a>
+                  {isSafeHttpUrl(res.url) ? (
+                    <a href={res.url} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-ink hover:underline">
+                      {res.title}
+                    </a>
+                  ) : (
+                    <span className="text-sm font-semibold text-ink">{res.title}</span>
+                  )}
                   <span className="font-mono text-xs text-ink-muted">{res.topic} · {res.difficulty} · {res.resourceType}</span>
                 </div>
                 {res.summary ? <p className="text-xs text-ink-secondary">{res.summary}</p> : null}

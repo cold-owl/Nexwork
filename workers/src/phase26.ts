@@ -14,7 +14,7 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   normalizeNotificationPreferences,
 } from '../../src/lib/phase6.ts';
-import { jsonResponse, readJsonBody } from './http.ts';
+import { jsonResponse, MAX_JSON_BODY_BYTES, readJsonBody } from './http.ts';
 import { toPublicUser, type UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
 
@@ -114,6 +114,9 @@ export async function handlePhase26WorkerRoute(
       );
     }
     const rawBody = await request.text();
+    if (new TextEncoder().encode(rawBody).byteLength > MAX_JSON_BODY_BYTES) {
+      return jsonResponse({ error: 'Webhook payload is too large.' }, 413, request, env, { noStore: true });
+    }
     const sig = request.headers.get('x-hub-signature-256');
     const valid = await verifyGithubWebhookSignature(env.GITHUB_WEBHOOK_SECRET, rawBody, sig);
     if (!valid) {
@@ -143,25 +146,7 @@ export async function handlePhase26WorkerRoute(
     return jsonResponse({ ok: true, accepted: true, deliveryId: deliveryId || null }, 200, request, env, { noStore: true });
   }
 
-  // Phase 5: Email verification request (honest Resend unconfigured response)
-  if (pathname === '/api/auth/request-email-verification' && method === 'POST') {
-    const auth = await requireAuth();
-    if (!auth.user) return auth.response;
-    if (!env.RESEND_API_KEY) {
-      return jsonResponse(
-        {
-          configured: false,
-          status: 'email_unconfigured',
-          error: 'Email delivery is not configured yet (RESEND_API_KEY missing). Verification token storage is prepared in migration 0007.',
-        },
-        501,
-        request,
-        env,
-        { noStore: true }
-      );
-    }
-    return jsonResponse({ ok: true, message: NON_ENUMERATING_RESET_MESSAGE }, 200, request, env, { noStore: true });
-  }
+  // (Phase 5 email verification & password reset routes live in workers/src/email.ts)
 
   // Phase 5: Moderation reports (strict moderator/admin check)
   if (pathname === '/api/admin/reports' && method === 'GET') {
@@ -193,7 +178,10 @@ export async function handlePhase26WorkerRoute(
     if (!['open', 'reviewing', 'resolved', 'dismissed'].includes(status)) {
       return jsonResponse({ error: 'Invalid report status.' }, 400, request, env);
     }
-    await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?').bind(status, adminReportMatch[1]).run();
+    const result = await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?').bind(status, adminReportMatch[1]).run();
+    if (!Number(result.meta?.changes ?? 0)) {
+      return jsonResponse({ error: 'Report not found.' }, 404, request, env, { noStore: true });
+    }
     return jsonResponse({ ok: true, id: adminReportMatch[1], status }, 200, request, env, { noStore: true });
   }
 

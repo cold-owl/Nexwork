@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { Code2, Cpu, Layers, Compass, Wrench } from 'lucide-react';
 import type { ProjectCategory } from '../../types/domain';
+import { isSafeHttpUrl } from '../../lib/validation';
+
+function isSafeImageSrc(url: string): boolean {
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  return isSafeHttpUrl(trimmed);
+}
 
 function CategoryGlyph({ category }: { category: ProjectCategory }) {
   const cls = 'w-5 h-5 text-ink-muted';
@@ -36,7 +43,7 @@ export function ProjectArtwork({
 }) {
   const [failed, setFailed] = useState(false);
 
-  if (bannerUrl && !failed) {
+  if (bannerUrl && isSafeImageSrc(bannerUrl) && !failed) {
     return (
       <div className={`relative overflow-hidden bg-canvas-subtle ${className}`}>
         <img

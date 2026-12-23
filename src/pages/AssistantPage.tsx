@@ -1,15 +1,38 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import { AI_CAPABILITY_REGISTRY, AI_SAFEGUARDS, type AiCapabilitySpec } from '../lib/v3AiAutomation';
 import { updatePageSeo } from '../lib/seo';
 import { Button } from '../components/ui/Button';
+import { SafeMarkdown } from '../components/ui/SafeMarkdown';
+
+const MAX_PROMPT_LENGTH = 12000;
+
+const EXAMPLE_PROMPTS: Record<AiCapabilitySpec['group'], string> = {
+  'Project Planning': 'We are building an open-source CLI that validates SQLite migrations in CI before deploy. Help tighten our initial scope and propose 3 starter milestones.',
+  'Documentation & Decisions': 'Compare using SQLite/D1 versus hosted PostgreSQL for an early-stage developer collaboration tool with under 5,000 monthly active users.',
+  'Discovery & Onboarding': 'Translate: "Find beginner-friendly TypeScript or Rust developer tools projects actively accepting contributors this month."',
+  'Review & Summaries': 'Summarize the key architectural trade-offs and open questions from this RFC draft:\n\n[Paste draft text here]',
+};
 
 interface AiStatusResponse {
   configured: boolean;
   provider: string | null;
   model: string | null;
   message: string;
+}
+
+interface AiExecuteResponse {
+  configured: boolean;
+  status: string;
+  provider: string;
+  model: string;
+  taskId: string;
+  taskLabel: string;
+  output: string;
+  reviewRequired: boolean;
+  generatedAt: string;
 }
 
 export default function AssistantPage() {
@@ -19,7 +42,10 @@ export default function AssistantPage() {
   const [promptText, setPromptText] = useState('');
   const [includePrivate, setIncludePrivate] = useState(false);
   const [authorized, setAuthorized] = useState(false);
-  const [resultMessage, setResultMessage] = useState<string | null>(null);
+  const [projectSlug, setProjectSlug] = useState('');
+  const [result, setResult] = useState<AiExecuteResponse | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [running, setRunning] = useState(false);
 
   useEffect(() => {
@@ -34,26 +60,44 @@ export default function AssistantPage() {
 
   const handleRun = async () => {
     if (!user) {
-      setResultMessage('Sign in to invoke AI capabilities.');
+      setErrorMessage('Sign in to invoke AI capabilities.');
+      return;
+    }
+    if (promptText.trim().length < 3) {
+      setErrorMessage('Enter a prompt of at least 3 characters.');
       return;
     }
     setRunning(true);
-    setResultMessage(null);
+    setErrorMessage(null);
+    setResult(null);
+    setCopied(false);
     try {
-      await apiRequest('/api/ai/execute', {
+      const response = await apiRequest<AiExecuteResponse>('/api/ai/execute', {
         method: 'POST',
         body: JSON.stringify({
           taskId: selected.id,
-          prompt: promptText,
+          prompt: promptText.trim(),
           includePrivateContext: includePrivate,
           authorizedByUser: authorized,
+          projectSlug: includePrivate && authorized ? projectSlug.trim() || undefined : undefined,
         }),
       });
-      setResultMessage('Request completed.');
+      setResult(response);
     } catch (err) {
-      setResultMessage(err instanceof Error ? err.message : 'AI provider is not configured.');
+      setErrorMessage(err instanceof Error ? err.message : 'AI request failed.');
     } finally {
       setRunning(false);
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!result?.output) return;
+    try {
+      await navigator.clipboard.writeText(result.output);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
     }
   };
 
@@ -65,7 +109,7 @@ export default function AssistantPage() {
           Optional provider-independent workspace covering 20 engineering workflows. All drafts require human review and no responses are fabricated when a provider is unconfigured.
         </p>
         <p className="font-mono text-xs text-ink-muted">
-          Status: {status?.configured ? `Configured (${status.provider})` : 'Not configured'} — {status?.message ?? 'Checking server configuration…'}
+          Status: {status?.configured ? `Configured (${status.provider}${status.model ? ` · ${status.model}` : ''})` : 'Not configured'} — {status?.message ?? 'Checking server configuration…'}
         </p>
       </div>
 
@@ -81,7 +125,8 @@ export default function AssistantPage() {
                     type="button"
                     onClick={() => {
                       setSelected(cap);
-                      setResultMessage(null);
+                      setErrorMessage(null);
+                      setResult(null);
                     }}
                     className={`w-full px-3.5 py-2.5 text-left transition-colors ${
                       selected.id === cap.id ? 'bg-canvas-subtle' : 'hover:bg-canvas-subtle'
@@ -105,13 +150,53 @@ export default function AssistantPage() {
                 Rate limit: {selected.maxRequestsPerHour}/hr · Human review required before publish
               </p>
             </div>
-            <textarea
-              rows={5}
-              value={promptText}
-              onChange={(e) => setPromptText(e.target.value)}
-              placeholder="Describe your goal, draft text, or question for review…"
-              className="w-full rounded-md border border-line bg-canvas p-3 text-sm text-ink placeholder:text-ink-muted"
-            />
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-ink-muted">Tip: press Ctrl/⌘ + Enter to run.</span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPromptText(EXAMPLE_PROMPTS[selected.group]);
+                      setErrorMessage(null);
+                    }}
+                    className="text-accent hover:underline cursor-pointer"
+                  >
+                    Insert example
+                  </button>
+                  {promptText ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromptText('');
+                        setResult(null);
+                        setErrorMessage(null);
+                      }}
+                      className="text-ink-muted hover:text-ink cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              <textarea
+                rows={5}
+                maxLength={MAX_PROMPT_LENGTH}
+                value={promptText}
+                onChange={(e) => setPromptText(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !running) {
+                    e.preventDefault();
+                    void handleRun();
+                  }
+                }}
+                placeholder="Describe your goal, draft text, or question for review…"
+                className="w-full rounded-md border border-line bg-canvas p-3 text-sm text-ink placeholder:text-ink-muted"
+              />
+              <div className="flex justify-end font-mono text-[11px] text-ink-muted tabular-nums">
+                {promptText.length.toLocaleString()} / {MAX_PROMPT_LENGTH.toLocaleString()}
+              </div>
+            </div>
             {selected.requiresProjectContext ? (
               <div className="space-y-2 text-xs text-ink-secondary">
                 <label className="flex items-center gap-2">
@@ -119,19 +204,51 @@ export default function AssistantPage() {
                   Include authorized project documentation context
                 </label>
                 {includePrivate ? (
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)} className="accent-ink" />
-                    I authorize sending selected context to the configured server-side AI provider
-                  </label>
+                  <div className="space-y-2 pl-5">
+                    <input
+                      type="text"
+                      value={projectSlug}
+                      onChange={(e) => setProjectSlug(e.target.value)}
+                      placeholder="Optional project slug (you must be a member)"
+                      className="w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-xs font-mono text-ink placeholder:text-ink-muted"
+                    />
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)} className="accent-ink" />
+                      I authorize sending selected context to the configured server-side AI provider
+                    </label>
+                  </div>
                 ) : null}
               </div>
             ) : null}
-            <Button type="button" variant="primary" size="sm" disabled={running} onClick={handleRun}>
-              {running ? 'Checking provider…' : 'Run capability'}
-            </Button>
-            {resultMessage ? (
-              <div role="status" className="rounded-md border border-line bg-canvas-subtle p-3 text-xs font-mono text-ink-secondary">
-                {resultMessage}
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="button" variant="primary" size="sm" disabled={running || !user} onClick={handleRun}>
+                {running ? 'Generating…' : 'Run capability'}
+              </Button>
+              {!user ? (
+                <span className="text-xs text-ink-secondary">
+                  <Link to="/login?next=/assistant" className="text-accent hover:underline font-medium">
+                    Sign in
+                  </Link>{' '}
+                  to run AI capabilities.
+                </span>
+              ) : null}
+            </div>
+            {errorMessage ? (
+              <div role="alert" className="rounded-md border border-danger/30 bg-canvas-subtle p-3 text-xs font-mono text-danger">
+                {errorMessage}
+              </div>
+            ) : null}
+            {result ? (
+              <div className="rounded-md border border-line bg-canvas p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-line">
+                  <p className="font-mono text-[11px] text-ink-muted">
+                    {result.taskLabel} · {result.model} · Draft (human review required)
+                  </p>
+                  <Button type="button" variant="secondary" size="sm" onClick={handleCopy}>
+                    {copied ? 'Copied' : 'Copy'}
+                  </Button>
+                </div>
+                <SafeMarkdown content={result.output} />
               </div>
             ) : null}
           </section>

@@ -292,6 +292,7 @@ export interface IntegrationStatus {
   githubOAuthConfigured: boolean;
   turnstileConfigured: boolean;
   emailDeliveryConfigured: boolean;
+  emailProvider?: 'gmail' | 'resend' | 'none';
   r2Configured: boolean;
   realtimeDurableObjects: 'planned';
 }
