@@ -4,24 +4,33 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
+  ALL_MIGRATIONS_FULL,
   APPROVAL_PHRASES,
   EXPECTED_DEMO_COUNTS,
   EXPECTED_FK_COUNT,
+  EXPECTED_FULL_INDEX_COUNT,
+  EXPECTED_FULL_TABLES,
+  EXPECTED_FULL_TRIGGER_COUNT,
   EXPECTED_INDEXES,
   EXPECTED_MIGRATIONS,
   EXPECTED_TABLES,
   EXPECTED_TRIGGERS,
+  MIGRATIONS_DIR,
   PRE_0004_TABLES,
   buildDemoCountQuery,
   buildTableCountQuery,
   checkApprovalGate,
   collectDemoAndRealCounts,
   collectRowCounts,
+  evaluateAdditiveUpgradeState,
+  evaluateFullSchemaVerification,
   evaluateRemoteState,
   evaluateSchemaVerification,
   evaluateSeedVerification,
   formatWranglerFailure,
   parseWranglerJson,
+  validateMigrationFileSequence,
+  validateMigrationLedgerOrder,
   verifyWranglerConfigText,
 } from './d1-provision.mjs';
 
@@ -297,3 +306,142 @@ test('0004 demo triggers protect contributions.review_status and task_comments.i
     db.close();
   }
 });
+
+function loadLocalMigratedDbThrough(migrations) {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON;');
+  const migrationsDir = path.resolve(process.cwd(), MIGRATIONS_DIR);
+  for (const file of migrations) {
+    const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+    db.exec(sql);
+  }
+  return db;
+}
+
+test('validateMigrationFileSequence verifies contiguous additive 0001-0018 repository migrations', () => {
+  const report = validateMigrationFileSequence(path.resolve(process.cwd(), MIGRATIONS_DIR));
+  assert.equal(report.ok, true, JSON.stringify(report));
+  assert.equal(report.missingFromDir.length, 0);
+  assert.equal(report.duplicatePrefixes.length, 0);
+  assert.equal(report.sequenceGaps.length, 0);
+  assert.equal(report.destructiveHits.length, 0);
+  assert.deepEqual(report.files, [...ALL_MIGRATIONS_FULL]);
+});
+
+test('validateMigrationLedgerOrder rejects skipped 0005-0017 gap, out-of-order entries, duplicates, and unknowns', () => {
+  const baseline = ALL_MIGRATIONS_FULL.slice(0, 4);
+  const okBaseline = validateMigrationLedgerOrder(baseline);
+  assert.equal(okBaseline.ok, true);
+  assert.equal(okBaseline.isContiguousPrefix, true);
+  assert.equal(okBaseline.pending.length, 14);
+  assert.equal(okBaseline.pending[0], '0005_phase2_collaboration.sql');
+  assert.equal(okBaseline.pending.at(-1), '0018_gmail_oauth_launch_tickets.sql');
+
+  const okFull = validateMigrationLedgerOrder(ALL_MIGRATIONS_FULL);
+  assert.equal(okFull.ok, true);
+  assert.equal(okFull.pending.length, 0);
+
+  const skippedGap = validateMigrationLedgerOrder([
+    ...baseline,
+    '0018_gmail_oauth_launch_tickets.sql',
+  ]);
+  assert.equal(skippedGap.ok, false);
+  assert.equal(skippedGap.isContiguousPrefix, false);
+  assert.equal(skippedGap.gaps.length, 13);
+  assert.equal(skippedGap.gaps[0], '0005_phase2_collaboration.sql');
+  assert.equal(skippedGap.gaps.at(-1), '0017_github_account_linking.sql');
+
+  const outOfOrder = validateMigrationLedgerOrder([
+    '0001_initial_schema.sql',
+    '0003_schema_hardening.sql',
+    '0002_schema_parity.sql',
+    '0004_v1_completion.sql',
+  ]);
+  assert.equal(outOfOrder.ok, false);
+  assert.equal(outOfOrder.outOfOrder, true);
+
+  const duplicate = validateMigrationLedgerOrder([
+    '0001_initial_schema.sql',
+    '0001_initial_schema.sql',
+  ]);
+  assert.equal(duplicate.ok, false);
+  assert.deepEqual(duplicate.duplicates, ['0001_initial_schema.sql']);
+
+  const unknown = validateMigrationLedgerOrder([
+    ...baseline,
+    '0099_unknown.sql',
+  ]);
+  assert.equal(unknown.ok, false);
+  assert.deepEqual(unknown.unexpected, ['0099_unknown.sql']);
+});
+
+test('evaluateAdditiveUpgradeState approves contiguous baseline upgrade and blocks skipped 0018 state', () => {
+  const baselineDb = loadLocalMigratedDbThrough(ALL_MIGRATIONS_FULL.slice(0, 4));
+  const baselineObjects = baselineDb
+    .prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index', 'trigger')")
+    .all();
+  baselineObjects.push({ type: 'table', name: 'd1_migrations' });
+  baselineDb.close();
+
+  const baselineMigrations = ALL_MIGRATIONS_FULL.slice(0, 4);
+  const ready = evaluateAdditiveUpgradeState(baselineObjects, baselineMigrations, { users: 1 });
+  assert.equal(ready.status, 'READY_FULL_UPGRADE');
+  assert.equal(ready.safeToMigrate, true);
+  assert.equal(ready.pendingMigrations.length, 14);
+  assert.equal(ready.pendingMigrations[0], '0005_phase2_collaboration.sql');
+  assert.equal(ready.pendingMigrations.at(-1), '0018_gmail_oauth_launch_tickets.sql');
+
+  // Simulate unsafe manual application of 0018 on top of 0001-0004
+  const skippedObjects = [
+    ...baselineObjects,
+    { type: 'table', name: 'gmail_oauth_launch_tickets' },
+  ];
+  const skippedMigrations = [...baselineMigrations, '0018_gmail_oauth_launch_tickets.sql'];
+
+  const blockedUpgrade = evaluateAdditiveUpgradeState(skippedObjects, skippedMigrations, { users: 1 });
+  assert.equal(blockedUpgrade.status, 'OUT_OF_ORDER_MIGRATIONS');
+  assert.equal(blockedUpgrade.safeToMigrate, false);
+  assert.equal(blockedUpgrade.ledger.gaps.length, 13);
+
+  // Baseline remote state check still blocks unexpected table/migration
+  const blockedRemote = evaluateRemoteState(skippedObjects, skippedMigrations, { users: 1 });
+  assert.equal(blockedRemote.safeToMigrate, false);
+  assert.equal(blockedRemote.status, 'UNEXPECTED_TABLES');
+
+  // Baseline schema verification still strictly rejects extra 0018 table and migration
+  const baselineVerify = evaluateSchemaVerification(skippedObjects, [], 32, skippedMigrations);
+  assert.equal(baselineVerify.ok, false);
+  assert.deepEqual(baselineVerify.unexpectedTables, ['gmail_oauth_launch_tickets']);
+  assert.deepEqual(baselineVerify.unexpectedMigrations, ['0018_gmail_oauth_launch_tickets.sql']);
+});
+
+test('full 0001-0018 SQLite migration sequence passes evaluateFullSchemaVerification with 144 tables and 0 FK issues', () => {
+  const db = loadLocalMigratedDbThrough(ALL_MIGRATIONS_FULL);
+  try {
+    const objects = db
+      .prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index', 'trigger')")
+      .all();
+    const violations = db.prepare('PRAGMA foreign_key_check').all();
+
+    const report = evaluateFullSchemaVerification(objects, violations, [...ALL_MIGRATIONS_FULL]);
+    assert.equal(report.ok, true, JSON.stringify(report));
+    assert.equal(report.tableCount, EXPECTED_FULL_TABLES.length);
+    assert.equal(report.tableCount, 144);
+    assert.equal(report.indexCount, EXPECTED_FULL_INDEX_COUNT);
+    assert.equal(report.triggerCount, EXPECTED_FULL_TRIGGER_COUNT);
+    assert.equal(report.fkViolations.length, 0);
+    assert.equal(report.ledger.ok, true);
+
+    const upToDate = evaluateAdditiveUpgradeState(
+      [...objects, { type: 'table', name: 'd1_migrations' }],
+      [...ALL_MIGRATIONS_FULL],
+      { users: 1 },
+    );
+    assert.equal(upToDate.status, 'FULL_SCHEMA_UP_TO_DATE');
+    assert.equal(upToDate.safeToMigrate, false);
+    assert.equal(upToDate.pendingMigrations.length, 0);
+  } finally {
+    db.close();
+  }
+});
+

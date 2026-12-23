@@ -6,6 +6,8 @@
  *   inspect      (default, read-only)  List migrations + inspect remote tables & row counts.
  *   verify       (read-only)           Verify all 19 tables, 32 FKs, 59 indexes, 23 triggers & FK integrity.
  *   verify-v3    (read-only)           Verify full additive 0001-0010 Draftwork 3.x schema & FK integrity.
+ *   plan-upgrade (read-only)           Pre-flight check for contiguous additive upgrade to 0001-0018 (blocks gaps/out-of-order).
+ *   verify-full  (read-only)           Verify full additive 0001-0018 schema, contiguous ledger & FK integrity.
  *   verify-seed  (read-only)           Verify demo row counts, is_demo safety invariants & FK integrity.
  *   migrate      (requires approval)   Pre-flight inspect -> apply pending migrations -> verify schema.
  *   seed         (requires approval)   Verify schema -> skip if already seeded -> run seed.sql -> verify-seed.
@@ -267,6 +269,124 @@ export const EXPECTED_V3_TABLES = Object.freeze([
   'search_analytics_events',
 ]);
 
+export const ALL_MIGRATIONS_FULL = Object.freeze([
+  ...ALL_MIGRATIONS_V3,
+  '0011_v4_professional_marketplace.sql',
+  '0012_v5_draftwork_network.sql',
+  '0013_v6_extensions_credits.sql',
+  '0014_v7_draftwork_gaming.sql',
+  '0015_v8_nysor_lobby.sql',
+  '0016_v9_nysor_engineering_sync.sql',
+  '0017_github_account_linking.sql',
+  '0018_gmail_oauth_launch_tickets.sql',
+]);
+
+export const EXPECTED_FULL_INDEX_COUNT = 150;
+export const EXPECTED_FULL_TRIGGER_COUNT = 34;
+
+export const EXPECTED_FULL_TABLES = Object.freeze([
+  'account_restrictions', 'ai_usage_logs', 'api_keys', 'async_team_updates',
+  'attribution_disputes', 'audit_logs', 'automation_executions', 'bookmarks',
+  'cloud_workspace_records', 'community_accepted_answers', 'community_bookmarks',
+  'community_post_comments', 'community_post_reactions', 'community_post_revisions',
+  'community_post_tags', 'community_posts', 'community_topic_subscriptions',
+  'contract_applications', 'contract_milestones', 'contribution_review_history',
+  'contributions', 'credit_ledger_entries', 'discussion_comments',
+  'discussion_reactions', 'dm_conversations', 'dm_messages', 'dm_participants',
+  'dm_reactions', 'email_verification_tokens', 'extension_installations',
+  'extension_qualification_reviews', 'extension_ratings', 'extension_versions',
+  'extensions', 'external_achievements', 'external_provider_connections',
+  'external_webhooks', 'freelance_seller_profiles', 'gaming_mission_team_members',
+  'gaming_mission_teams', 'gaming_missions', 'gaming_points_ledger',
+  'gaming_submissions', 'github_identities', 'github_links', 'github_oauth_states',
+  'github_repositories', 'github_webhook_deliveries', 'gmail_oauth_launch_tickets',
+  'hiring_pipeline_notes', 'hiring_profiles', 'hiring_recruiters',
+  'hiring_shortlists', 'learning_plans', 'learning_resources',
+  'marketplace_disputes', 'marketplace_invoices', 'marketplace_payment_records',
+  'mentorship_goals', 'mentorship_profiles', 'mentorship_requests',
+  'mentorship_sessions', 'network_blocks', 'network_channel_messages',
+  'network_channel_reactions', 'network_channels', 'network_connections',
+  'network_event_registrations', 'network_events', 'network_follows',
+  'network_hidden_recommendations', 'network_match_feedback', 'network_profiles',
+  'network_reports', 'network_space_invites', 'network_space_members',
+  'network_spaces', 'notification_preferences', 'notifications',
+  'nysor_contributor_ranks', 'nysor_discussion_posts', 'nysor_discussion_replies',
+  'nysor_lobby_audit_events', 'nysor_progression_ledger', 'nysor_quest_claims',
+  'nysor_quest_submissions', 'nysor_quests', 'oauth_identities', 'oauth_states',
+  'onboarding_items', 'onboarding_progress', 'opportunities',
+  'opportunity_applications', 'organization_announcements', 'organization_members',
+  'organization_projects', 'organization_teams', 'organizations',
+  'password_reset_tokens', 'platform_notices', 'portfolio_awards',
+  'portfolio_case_studies', 'portfolio_education', 'portfolio_experience',
+  'portfolio_profiles', 'portfolio_recommendations', 'project_activity',
+  'project_adrs', 'project_attachments', 'project_automations',
+  'project_changelog', 'project_contracts', 'project_discussions',
+  'project_documents', 'project_invitations', 'project_members',
+  'project_milestones', 'project_rfcs', 'project_skills', 'project_tasks',
+  'projects', 'recruiter_access_controls', 'recruiter_blocks', 'reports',
+  'search_analytics_events', 'service_custom_offers', 'service_deliveries',
+  'service_faqs', 'service_listings', 'service_order_messages', 'service_orders',
+  'service_packages', 'service_reviews', 'service_saved', 'sessions',
+  'talent_discovery_opt_in', 'task_assignment_history', 'task_comments',
+  'task_dependencies', 'task_templates', 'task_watchers',
+  'user_coordination_preferences', 'user_eligibility_declarations', 'users',
+]);
+
+/**
+ * Strictly validates that applied migrations in d1_migrations form a duplicate-free,
+ * gap-free, in-order contiguous prefix of the expected migration sequence.
+ */
+export function validateMigrationLedgerOrder(appliedMigrations = [], expectedSequence = ALL_MIGRATIONS_FULL) {
+  const seen = new Set();
+  const duplicates = [];
+  const unexpected = [];
+  const expectedIndex = new Map(expectedSequence.map((name, idx) => [name, idx]));
+
+  for (const name of appliedMigrations) {
+    if (seen.has(name)) duplicates.push(name);
+    seen.add(name);
+    if (!expectedIndex.has(name)) unexpected.push(name);
+  }
+
+  let outOfOrder = false;
+  let lastIdx = -1;
+  let maxIdx = -1;
+  for (const name of appliedMigrations) {
+    const idx = expectedIndex.get(name);
+    if (idx === undefined) continue;
+    if (idx < lastIdx) outOfOrder = true;
+    lastIdx = idx;
+    if (idx > maxIdx) maxIdx = idx;
+  }
+
+  const gaps = [];
+  for (let i = 0; i <= maxIdx; i += 1) {
+    if (!seen.has(expectedSequence[i])) {
+      gaps.push(expectedSequence[i]);
+    }
+  }
+
+  const isContiguousPrefix =
+    duplicates.length === 0 &&
+    unexpected.length === 0 &&
+    !outOfOrder &&
+    gaps.length === 0;
+
+  const pending = isContiguousPrefix
+    ? expectedSequence.slice(appliedMigrations.length)
+    : expectedSequence.filter((name) => !seen.has(name));
+
+  return {
+    ok: isContiguousPrefix,
+    isContiguousPrefix,
+    outOfOrder,
+    gaps,
+    duplicates,
+    unexpected,
+    pending,
+  };
+}
+
 export function validateMigrationFileSequence(dirPath = path.resolve(process.cwd(), MIGRATIONS_DIR)) {
   const files = fs
     .readdirSync(dirPath)
@@ -275,35 +395,257 @@ export function validateMigrationFileSequence(dirPath = path.resolve(process.cwd
   const seenPrefixes = new Set();
   const duplicatePrefixes = [];
   const destructiveHits = [];
-  const missingFromDir = ALL_MIGRATIONS_V3.filter((name) => !files.includes(name));
+  const sequenceGaps = [];
+  const missingFromDir = ALL_MIGRATIONS_FULL.filter((name) => !files.includes(name));
 
+  let expectedNum = 1;
   for (const file of files) {
     const match = file.match(/^(\d{4})_/);
     if (match) {
       const prefix = match[1];
+      const num = Number(prefix);
       if (seenPrefixes.has(prefix)) {
         duplicatePrefixes.push(prefix);
+      } else {
+        if (num !== expectedNum) {
+          sequenceGaps.push(`expected ${String(expectedNum).padStart(4, '0')}, found ${prefix}`);
+        }
+        expectedNum = num + 1;
       }
       seenPrefixes.add(prefix);
-    }
-    const num = match ? Number(match[1]) : 0;
-    if (num >= 5) {
-      const content = fs.readFileSync(path.join(dirPath, file), 'utf8');
-      const stripped = content
-        .replace(/--.*$/gm, '')
-        .replace(/\/\*[\s\S]*?\*\//g, '');
-      if (/\bDROP\s+TABLE\b/i.test(stripped) || /\bDROP\s+COLUMN\b/i.test(stripped)) {
-        destructiveHits.push(file);
+      if (num >= 5) {
+        const content = fs.readFileSync(path.join(dirPath, file), 'utf8');
+        const stripped = content
+          .replace(/--.*$/gm, '')
+          .replace(/\/\*[\s\S]*?\*\//g, '');
+        if (
+          /\bDROP\s+TABLE\b/i.test(stripped) ||
+          /\bDROP\s+COLUMN\b/i.test(stripped) ||
+          /\bTRUNCATE\b/i.test(stripped)
+        ) {
+          destructiveHits.push(file);
+        }
       }
     }
   }
 
   return {
-    ok: missingFromDir.length === 0 && duplicatePrefixes.length === 0 && destructiveHits.length === 0,
+    ok:
+      missingFromDir.length === 0 &&
+      duplicatePrefixes.length === 0 &&
+      sequenceGaps.length === 0 &&
+      destructiveHits.length === 0,
     files,
     missingFromDir,
     duplicatePrefixes,
+    sequenceGaps,
     destructiveHits,
+  };
+}
+
+export function evaluateFullSchemaVerification(objects, fkViolations = [], migrationNames = null) {
+  const tableNames = objects
+    .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
+    .map((o) => String(o.name))
+    .sort();
+  const indexNames = new Set(
+    objects
+      .filter((o) => o.type === 'index' && !String(o.name).startsWith('sqlite_'))
+      .map((o) => String(o.name)),
+  );
+  const triggerNames = new Set(
+    objects.filter((o) => o.type === 'trigger').map((o) => String(o.name)),
+  );
+
+  const expectedSet = new Set(EXPECTED_FULL_TABLES);
+  const missingTables = EXPECTED_FULL_TABLES.filter((name) => !tableNames.includes(name));
+  const unexpectedTables = tableNames.filter((name) => !expectedSet.has(name));
+
+  const ledger =
+    migrationNames === null
+      ? { ok: true, gaps: [], duplicates: [], unexpected: [], outOfOrder: false, pending: [] }
+      : validateMigrationLedgerOrder(migrationNames, ALL_MIGRATIONS_FULL);
+
+  const missingMigrations =
+    migrationNames === null
+      ? []
+      : ALL_MIGRATIONS_FULL.filter((name) => !migrationNames.includes(name));
+  const unexpectedMigrations =
+    migrationNames === null
+      ? []
+      : migrationNames.filter((name) => !ALL_MIGRATIONS_FULL.includes(name));
+
+  const ok =
+    missingTables.length === 0 &&
+    unexpectedTables.length === 0 &&
+    indexNames.size >= EXPECTED_FULL_INDEX_COUNT &&
+    triggerNames.size >= EXPECTED_FULL_TRIGGER_COUNT &&
+    ledger.ok &&
+    missingMigrations.length === 0 &&
+    unexpectedMigrations.length === 0 &&
+    fkViolations.length === 0;
+
+  return {
+    ok,
+    tableCount: tableNames.length,
+    expectedTableCount: EXPECTED_FULL_TABLES.length,
+    missingTables,
+    unexpectedTables,
+    indexCount: indexNames.size,
+    expectedIndexCount: EXPECTED_FULL_INDEX_COUNT,
+    triggerCount: triggerNames.size,
+    expectedTriggerCount: EXPECTED_FULL_TRIGGER_COUNT,
+    migrationsChecked: migrationNames !== null,
+    migrationCount: migrationNames === null ? null : migrationNames.length,
+    expectedMigrationCount: ALL_MIGRATIONS_FULL.length,
+    missingMigrations,
+    unexpectedMigrations,
+    ledger,
+    fkViolations,
+  };
+}
+
+/**
+ * Evaluates whether a production D1 database (e.g. baseline 0001-0004) can safely run
+ * `wrangler d1 migrations apply` to reach the full contiguous 0001-0018 schema.
+ * Explicitly blocks skipped/out-of-order migration ledgers such as [0001..0004, 0018].
+ */
+export function evaluateAdditiveUpgradeState(objects, migrationNames = [], tableRowCounts = {}) {
+  const tableNames = objects
+    .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
+    .map((o) => String(o.name))
+    .sort();
+  const hasMigrationsTable = objects.some(
+    (o) => o.type === 'table' && String(o.name) === 'd1_migrations',
+  );
+  const fullTableSet = new Set(EXPECTED_FULL_TABLES);
+  const unexpectedTables = tableNames.filter((name) => !fullTableSet.has(name));
+  const nonEmptyTables = Object.entries(tableRowCounts)
+    .filter(([, count]) => Number(count) > 0)
+    .map(([name, count]) => ({ table: name, count: Number(count) }));
+
+  const ledger = validateMigrationLedgerOrder(migrationNames, ALL_MIGRATIONS_FULL);
+  const reasons = [];
+
+  if (unexpectedTables.length > 0) {
+    reasons.push(`Unexpected table(s) found: ${unexpectedTables.join(', ')}`);
+    return {
+      status: 'UNEXPECTED_TABLES',
+      safeToMigrate: false,
+      reasons,
+      tableNames,
+      unexpectedTables,
+      appliedMigrations: migrationNames,
+      pendingMigrations: ledger.pending,
+      ledger,
+      nonEmptyTables,
+    };
+  }
+
+  if (tableNames.length === 0 && hasMigrationsTable && migrationNames.length > 0) {
+    reasons.push(`d1_migrations records ${migrationNames.length} migration(s), but 0 application tables exist.`);
+    return {
+      status: 'INCONSISTENT_STATE',
+      safeToMigrate: false,
+      reasons,
+      tableNames,
+      unexpectedTables,
+      appliedMigrations: migrationNames,
+      pendingMigrations: ledger.pending,
+      ledger,
+      nonEmptyTables,
+    };
+  }
+
+  if (!ledger.isContiguousPrefix) {
+    if (ledger.gaps.length > 0) {
+      reasons.push(`Skipped migration gap(s) detected in d1_migrations: ${ledger.gaps.join(', ')}`);
+    }
+    if (ledger.outOfOrder) {
+      reasons.push('Migrations in d1_migrations are recorded out of chronological sequence.');
+    }
+    if (ledger.duplicates.length > 0) {
+      reasons.push(`Duplicate migration entry(s) in d1_migrations: ${ledger.duplicates.join(', ')}`);
+    }
+    if (ledger.unexpected.length > 0) {
+      reasons.push(`Unexpected migration entry(s) in d1_migrations: ${ledger.unexpected.join(', ')}`);
+    }
+    return {
+      status: 'OUT_OF_ORDER_MIGRATIONS',
+      safeToMigrate: false,
+      reasons,
+      tableNames,
+      unexpectedTables,
+      appliedMigrations: migrationNames,
+      pendingMigrations: ledger.pending,
+      ledger,
+      nonEmptyTables,
+    };
+  }
+
+  if (ledger.pending.length === 0) {
+    const missingFull = EXPECTED_FULL_TABLES.filter((t) => !tableNames.includes(t));
+    if (missingFull.length > 0) {
+      reasons.push(`All 18 migrations are recorded, but ${missingFull.length} table(s) are missing: ${missingFull.join(', ')}`);
+      return {
+        status: 'INCONSISTENT_STATE',
+        safeToMigrate: false,
+        reasons,
+        tableNames,
+        unexpectedTables,
+        appliedMigrations: migrationNames,
+        pendingMigrations: [],
+        ledger,
+        nonEmptyTables,
+      };
+    }
+    return {
+      status: 'FULL_SCHEMA_UP_TO_DATE',
+      safeToMigrate: false,
+      reasons: ['All 18 contiguous migrations (0001-0018) and 144 expected tables are already present.'],
+      tableNames,
+      unexpectedTables,
+      appliedMigrations: migrationNames,
+      pendingMigrations: [],
+      ledger,
+      nonEmptyTables,
+    };
+  }
+
+  // Known baseline safety check: if on 0001-0004, confirm all 19 baseline tables exist
+  if (
+    migrationNames.length === EXPECTED_MIGRATIONS.length &&
+    EXPECTED_MIGRATIONS.every((m, idx) => migrationNames[idx] === m)
+  ) {
+    const missingBaseline = EXPECTED_TABLES.filter((t) => !tableNames.includes(t));
+    if (missingBaseline.length > 0) {
+      reasons.push(`Baseline 0001-0004 recorded, but missing table(s): ${missingBaseline.join(', ')}`);
+      return {
+        status: 'ALREADY_PARTIAL_SCHEMA',
+        safeToMigrate: false,
+        reasons,
+        tableNames,
+        unexpectedTables,
+        appliedMigrations: migrationNames,
+        pendingMigrations: ledger.pending,
+        ledger,
+        nonEmptyTables,
+      };
+    }
+  }
+
+  return {
+    status: 'READY_FULL_UPGRADE',
+    safeToMigrate: true,
+    reasons: [
+      `Contiguous prefix (${migrationNames.length}/${ALL_MIGRATIONS_FULL.length}) verified; ${ledger.pending.length} strictly additive migration(s) pending in order.`,
+    ],
+    tableNames,
+    unexpectedTables,
+    appliedMigrations: migrationNames,
+    pendingMigrations: ledger.pending,
+    ledger,
+    nonEmptyTables,
   };
 }
 
@@ -948,9 +1290,67 @@ function runVerifyV3(targetFlag) {
   return { ...report, ok: report.ok && seq.ok };
 }
 
+function runPlanUpgrade(targetFlag) {
+  console.log(`\n=== Draftwork D1 Contiguous Upgrade Plan (${DATABASE_NAME} / ${targetFlag}) ===`);
+  const seq = validateMigrationFileSequence();
+  if (!seq.ok) {
+    console.error('Migration file sequence check FAILED:', JSON.stringify(seq));
+  }
+  const objects = collectRemoteObjects(targetFlag);
+  const migrationNames = collectMigrationNames(objects, targetFlag);
+  const userTables = objects
+    .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
+    .map((o) => String(o.name));
+  const rowCounts = collectRowCounts(userTables, targetFlag);
+  const plan = evaluateAdditiveUpgradeState(objects, migrationNames, rowCounts);
+  console.log(`Status:              ${plan.status}`);
+  console.log(`Safe to upgrade:     ${plan.safeToMigrate && seq.ok ? 'YES (contiguous additive sequence)' : 'NO'}`);
+  console.log(`Applied migrations:  ${plan.appliedMigrations.length}/${ALL_MIGRATIONS_FULL.length}`);
+  console.log(`Pending migrations:  ${plan.pendingMigrations.length}`);
+  if (plan.pendingMigrations.length > 0) {
+    for (const name of plan.pendingMigrations) console.log(`  - ${name}`);
+  }
+  for (const r of plan.reasons) console.log(`Note: ${r}`);
+  return { ...plan, seqOk: seq.ok };
+}
+
+function runVerifyFull(targetFlag) {
+  console.log(`\n=== Draftwork D1 Full 0001-0018 Schema Verification (${DATABASE_NAME} / ${targetFlag}) ===`);
+  const seq = validateMigrationFileSequence();
+  if (!seq.ok) {
+    console.error('Migration file sequence check FAILED:', JSON.stringify(seq));
+  }
+  const objects = collectRemoteObjects(targetFlag);
+  const migrationNames = collectMigrationNames(objects, targetFlag);
+  const violations = executeSqlJson('PRAGMA foreign_key_check;', targetFlag);
+  const report = evaluateFullSchemaVerification(objects, violations, migrationNames);
+  console.log(`Tables:         ${report.tableCount}/${report.expectedTableCount}`);
+  console.log(`Indexes:        ${report.indexCount}/${report.expectedIndexCount}`);
+  console.log(`Triggers:       ${report.triggerCount}/${report.expectedTriggerCount}`);
+  console.log(`Migrations:     ${report.migrationCount ?? 0}/${report.expectedMigrationCount}`);
+  console.log(`Ledger OK:      ${report.ledger.ok}`);
+  console.log(`FK violations:  ${report.fkViolations.length}`);
+  if (report.missingTables.length > 0) console.error(`Missing tables: ${report.missingTables.join(', ')}`);
+  if (report.unexpectedTables.length > 0) console.error(`Unexpected tables: ${report.unexpectedTables.join(', ')}`);
+  if (report.missingMigrations.length > 0) console.error(`Missing migrations: ${report.missingMigrations.join(', ')}`);
+  if (report.unexpectedMigrations.length > 0) console.error(`Unexpected migrations: ${report.unexpectedMigrations.join(', ')}`);
+  if (report.ledger.gaps.length > 0) console.error(`Migration gaps: ${report.ledger.gaps.join(', ')}`);
+  if (report.fkViolations.length > 0) console.error(`FK violations detected: ${JSON.stringify(report.fkViolations)}`);
+  return { ...report, ok: report.ok && seq.ok };
+}
+
 function main() {
   const { mode, target, approve } = parseCliArgs(process.argv.slice(2));
-  const validModes = new Set(['inspect', 'verify', 'verify-v3', 'verify-seed', 'migrate', 'seed']);
+  const validModes = new Set([
+    'inspect',
+    'verify',
+    'verify-v3',
+    'plan-upgrade',
+    'verify-full',
+    'verify-seed',
+    'migrate',
+    'seed',
+  ]);
   if (!validModes.has(mode)) {
     throw new Error(`Unsupported mode "${mode}". Allowed: ${[...validModes].join(', ')}`);
   }
@@ -994,6 +1394,21 @@ function main() {
     const report = runVerifyV3(targetFlag);
     if (!report.ok) process.exit(1);
     console.log('\nFull Draftwork V3 schema verification PASSED.');
+    return;
+  }
+
+  if (mode === 'plan-upgrade') {
+    const plan = runPlanUpgrade(targetFlag);
+    if (!plan.seqOk || (!plan.safeToMigrate && plan.status !== 'FULL_SCHEMA_UP_TO_DATE')) {
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (mode === 'verify-full') {
+    const report = runVerifyFull(targetFlag);
+    if (!report.ok) process.exit(1);
+    console.log('\nFull Draftwork 0001-0018 schema verification PASSED.');
     return;
   }
 
