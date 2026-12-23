@@ -15,14 +15,13 @@ import type { Env } from './types.ts';
 
 type RequireAuthFn = () => Promise<{ user: UserRow; response: null } | { user: null; response: Response }>;
 
-function migrationPendingResponse(request: Request, env: Env, feature: string): Response {
+function networkUnavailableResponse(request: Request, env: Env, feature: string): Response {
   return jsonResponse(
     {
-      error: `${feature} requires D1 migration 0012 (Draftwork Network), which has not been applied to this production database yet.`,
-      status: 'migration_pending',
-      requiredMigration: '0012_v5_draftwork_network.sql',
+      error: `${feature} is not available in the Cloudflare Worker API yet. The D1 schema exists, but its persistent route implementation is not complete.`,
+      status: 'feature_unavailable',
     },
-    501,
+    503,
     request,
     env,
     { noStore: true },
@@ -31,8 +30,10 @@ function migrationPendingResponse(request: Request, env: Env, feature: string): 
 
 /**
  * Cloudflare Worker parity handler for Draftwork Network (/api/network/*).
- * Enforces 401/403 authentication and role checks BEFORE returning 501 migration_pending
- * so unauthenticated callers never bypass auth gates while production D1 remains on 0001-0004.
+ * The Express preview routes use process-local in-memory collections and are not a safe
+ * production substitute. Until the D1-backed Worker implementation is complete, return an
+ * explicit feature_unavailable response rather than falsely claiming migration 0012 is missing.
+ * Authentication and moderator/admin checks remain enforced before protected responses.
  */
 export async function handleNetworkWorkerRoute(
   request: Request,
@@ -91,7 +92,7 @@ export async function handleNetworkWorkerRoute(
     if (user.platform_role !== 'admin' && user.platform_role !== 'moderator') {
       return jsonResponse({ error: 'Moderator or admin role required.' }, 403, request, env, { noStore: true });
     }
-    return migrationPendingResponse(request, env, 'Network moderation');
+    return networkUnavailableResponse(request, env, 'Network moderation');
   }
 
   if (
@@ -100,7 +101,7 @@ export async function handleNetworkWorkerRoute(
     (/^\/api\/network\/spaces\/[^/]+$/.test(pathname) && method === 'GET') ||
     (/^\/api\/network\/profiles\/[^/]+$/.test(pathname) && method === 'GET')
   ) {
-    return migrationPendingResponse(request, env, 'Draftwork Network');
+    return networkUnavailableResponse(request, env, 'Draftwork Network');
   }
 
   const { user, response } = await requireAuth();
