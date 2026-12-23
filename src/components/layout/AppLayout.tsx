@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useLocation } from 'react-router-dom';
 import { X, Info, AlertTriangle } from 'lucide-react';
 import { SiteHeader } from './SiteHeader';
+import { AdminWorkspaceLayout } from './AdminWorkspaceLayout';
 import { SiteFooter } from './SiteFooter';
 import { CommandPalette } from '../ui/CommandPalette';
 import { apiRequest } from '../../services/api';
@@ -31,6 +32,7 @@ export function useFocusMode(): FocusModeContextValue {
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
+  const isAdminWorkspace = pathname === '/admin' || pathname.startsWith('/admin/');
   const [notice, setNotice] = useState<ActiveNotice | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [focusMode, setFocusMode] = useState(false);
@@ -73,7 +75,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         >
           Skip to main content
         </a>
-        {!focusMode ? <SiteHeader /> : null}
+        {!focusMode && !isAdminWorkspace ? <SiteHeader /> : null}
         {showNotice ? (
           <div
             role="status"
@@ -107,9 +109,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </div>
         ) : null}
         <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
-          {children}
+          {isAdminWorkspace ? <AdminWorkspaceLayout>{children}</AdminWorkspaceLayout> : children}
         </main>
-        {!focusMode ? <SiteFooter /> : null}
+        {!focusMode && !isAdminWorkspace ? <SiteFooter /> : null}
         <CommandPalette />
       </div>
     </FocusModeContext.Provider>
