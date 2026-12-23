@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Provisioning step (run inspect first, then migrate, then seed)"
+        description: "Run plan-upgrade first; migrate applies the contiguous 0001-0018 chain after approval."
         required: true
         type: choice
         default: inspect
@@ -62,7 +62,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           BACKUP_FILE="draftwork-db-pre-migration-${GITHUB_RUN_ID}.sql"
-          npx --yes wrangler d1 export draftwork-db --remote --output="$BACKUP_FILE"
+          npx --yes wrangler d1 export draftwork-db --remote --skip-confirmation --output="$BACKUP_FILE"
           test -s "$BACKUP_FILE"
 
       - name: Run safe D1 provisioning step
