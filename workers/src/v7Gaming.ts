@@ -18,6 +18,18 @@ import type { Env } from './types.ts';
 
 type RequireAuthFn = () => Promise<{ user: UserRow; response: null } | { user: null; response: Response }>;
 
+function getOptionalUser(env: Env, requireAuth: RequireAuthFn) {
+  return async (): Promise<UserRow | null> => {
+    if (!env.DB) return null;
+    try {
+      const auth = await requireAuth();
+      return auth.user ?? null;
+    } catch {
+      return null;
+    }
+  };
+}
+
 interface MissionRow {
   id: string;
   slug: string;
@@ -283,7 +295,174 @@ export async function handleV7GamingWorkerRoute(
         );
       }
 
-      const submitMatch = pathname.match(/^\/api\/gaming\/missions\/([^/]+)\/submit$/);
+      const createTeamMatch = pathname.match(/^\/api\/gaming\/missions\/([^/]+)\/teams$/);
+      if (createTeamMatch && method === 'POST') {
+        const slug = decodeURIComponent(createTeamMatch[1]).toLowerCase();
+        const mission = await env.DB.prepare(`SELECT * FROM gaming_missions WHERE slug = ?`).bind(slug).first<MissionRow>();
+        if (!mission) return jsonResponse({ error: 'Mission not found.' }, 404, request, env);
+        if (!mission.is_team_mission) {
+          return jsonResponse({ error: 'This is a solo mission and does not use teams.' }, 400, request, env);
+        }
+        if (mission.status !== 'open') {
+          return jsonResponse({ error: 'This mission is closed to new teams.' }, 409, request, env);
+        }
+        const body = await readJsonBody<{ name?: string; goalNote?: string; responsibility?: string }>(request);
+        if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+        const name = String(body.data.name ?? '').trim().slice(0, 64);
+        const goalNote = String(body.data.goalNote ?? '').trim().slice(0, 240);
+        const responsibility = String(body.data.responsibility ?? '').trim().slice(0, 100) || 'Team coordinator';
+        if (name.length < 3) {
+          return jsonResponse({ error: 'Team name must be at least 3 characters.' }, 400, request, env);
+        }
+        const dupName = await env.DB.prepare(
+          `SELECT id FROM gaming_mission_teams WHERE mission_id = ? AND LOWER(name) = LOWER(?)`,
+        )
+          .bind(mission.id, name)
+          .first<{ id: string }>();
+        if (dupName) {
+          return jsonResponse({ error: 'A team with that name already exists on this mission.' }, 409, request, env);
+        }
+        const alreadyMember = await env.DB.prepare(
+          `SELECT t.id FROM gaming_mission_team_members m
+           JOIN gaming_mission_teams t ON t.id = m.team_id
+           WHERE t.mission_id = ? AND m.user_id = ?`,
+        )
+          .bind(mission.id, user.id)
+          .first<{ id: string }>();
+        if (alreadyMember) {
+          return jsonResponse({ error: 'You are already part of a team for this mission.' }, 409, request, env);
+        }
+        const teamId = `team-${crypto.randomUUID()}`;
+        const now = new Date().toISOString();
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO gaming_mission_teams (id, mission_id, name, goal_note, created_by_user_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          ).bind(teamId, mission.id, name, goalNote, user.id, now),
+          env.DB.prepare(
+            `INSERT INTO gaming_mission_team_members (team_id, user_id, responsibility, joined_at)
+             VALUES (?, ?, ?, ?)`,
+          ).bind(teamId, user.id, responsibility, now),
+        ]);
+        return jsonResponse(
+          {
+            team: {
+              id: teamId,
+              missionId: mission.id,
+              name,
+              goalNote,
+              createdByUserId: user.id,
+              members: [
+                {
+                  userId: user.id,
+                  username: user.username,
+                  displayName: user.display_name,
+                  responsibility,
+                  joinedAt: now,
+                },
+              ],
+              createdAt: now,
+            },
+          },
+          201,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
+
+      const joinTeamMatch = pathname.match(/^\/api\/gaming\/missions\/([^/]+)\/teams\/([^/]+)\/join$/);
+      if (joinTeamMatch && method === 'POST') {
+        const slug = decodeURIComponent(joinTeamMatch[1]).toLowerCase();
+        const teamId = decodeURIComponent(joinTeamMatch[2]);
+        const mission = await env.DB.prepare(`SELECT * FROM gaming_missions WHERE slug = ?`).bind(slug).first<MissionRow>();
+        if (!mission) return jsonResponse({ error: 'Mission not found.' }, 404, request, env);
+        const team = await env.DB.prepare(
+          `SELECT id, mission_id, name, goal_note, created_by_user_id, created_at
+           FROM gaming_mission_teams WHERE id = ? AND mission_id = ?`,
+        )
+          .bind(teamId, mission.id)
+          .first<{ id: string; mission_id: string; name: string; goal_note: string; created_by_user_id: string; created_at: string }>();
+        if (!team) return jsonResponse({ error: 'Team not found for this mission.' }, 404, request, env);
+        const existingMember = await env.DB.prepare(
+          `SELECT t.id FROM gaming_mission_team_members m
+           JOIN gaming_mission_teams t ON t.id = m.team_id
+           WHERE t.mission_id = ? AND m.user_id = ?`,
+        )
+          .bind(mission.id, user.id)
+          .first<{ id: string }>();
+        if (existingMember) {
+          return jsonResponse(
+            {
+              error:
+                existingMember.id === team.id
+                  ? 'You are already a member of this team.'
+                  : 'You are already part of another team on this mission.',
+            },
+            409,
+            request,
+            env,
+          );
+        }
+        const memberCountRow = await env.DB.prepare(
+          `SELECT COUNT(*) AS cnt FROM gaming_mission_team_members WHERE team_id = ?`,
+        )
+          .bind(team.id)
+          .first<{ cnt: number }>();
+        if (Number(memberCountRow?.cnt ?? 0) >= Number(mission.max_team_size)) {
+          return jsonResponse(
+            { error: `This team has reached its maximum size of ${mission.max_team_size}.` },
+            409,
+            request,
+            env,
+          );
+        }
+        const body = await readJsonBody<{ responsibility?: string }>(request);
+        if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+        const responsibility = String(body.data.responsibility ?? '').trim().slice(0, 100);
+        if (responsibility.length < 3) {
+          return jsonResponse({ error: 'Describe your role or responsibility (at least 3 characters).' }, 400, request, env);
+        }
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO gaming_mission_team_members (team_id, user_id, responsibility, joined_at)
+           VALUES (?, ?, ?, ?)`,
+        )
+          .bind(team.id, user.id, responsibility, now)
+          .run();
+        const membersRes = await env.DB.prepare(
+          `SELECT m.user_id, m.responsibility, m.joined_at, u.username, u.display_name
+           FROM gaming_mission_team_members m JOIN users u ON u.id = m.user_id
+           WHERE m.team_id = ? ORDER BY m.joined_at ASC`,
+        )
+          .bind(team.id)
+          .all<{ user_id: string; responsibility: string; joined_at: string; username: string; display_name: string }>();
+        return jsonResponse(
+          {
+            team: {
+              id: team.id,
+              missionId: team.mission_id,
+              name: team.name,
+              goalNote: team.goal_note,
+              createdByUserId: team.created_by_user_id,
+              members: (membersRes.results ?? []).map((m) => ({
+                userId: m.user_id,
+                username: m.username,
+                displayName: m.display_name,
+                responsibility: m.responsibility,
+                joinedAt: m.joined_at,
+              })),
+              createdAt: team.created_at,
+            },
+          },
+          200,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
+
+      const submitMatch = pathname.match(/^\/api\/gaming\/missions\/([^/]+)\/(?:submit|submissions)$/);
       if (submitMatch && method === 'POST') {
         const slug = decodeURIComponent(submitMatch[1]).toLowerCase();
         const mission = await env.DB.prepare(`SELECT * FROM gaming_missions WHERE slug = ?`).bind(slug).first<MissionRow>();
@@ -295,20 +474,54 @@ export async function handleV7GamingWorkerRoute(
         const evidenceUrl = String(body.data.evidenceUrl ?? '').trim();
         if (summary.length < 15) return jsonResponse({ error: 'Provide a factual summary of at least 15 characters.' }, 400, request, env);
         if (!isSafeHttpUrl(evidenceUrl)) return jsonResponse({ error: 'Provide a valid http(s) evidence URL.' }, 400, request, env);
+        let linkedTeamId: string | null = null;
+        if (body.data.teamId) {
+          const teamCheck = await env.DB.prepare(
+            `SELECT t.id FROM gaming_mission_teams t
+             JOIN gaming_mission_team_members m ON m.team_id = t.id
+             WHERE t.id = ? AND t.mission_id = ? AND m.user_id = ?`,
+          )
+            .bind(String(body.data.teamId), mission.id, user.id)
+            .first<{ id: string }>();
+          if (!teamCheck) {
+            return jsonResponse({ error: 'You can only submit on behalf of a team you belong to.' }, 403, request, env);
+          }
+          linkedTeamId = teamCheck.id;
+        }
         const id = `gsub-${crypto.randomUUID()}`;
         const now = new Date().toISOString();
         await env.DB.prepare(
           `INSERT INTO gaming_submissions (id, mission_id, user_id, team_id, summary, evidence_url, status, review_note, created_at)
            VALUES (?, ?, ?, ?, ?, ?, 'submitted', '', ?)`,
         )
-          .bind(id, mission.id, user.id, body.data.teamId ?? null, summary.slice(0, 1500), evidenceUrl, now)
+          .bind(id, mission.id, user.id, linkedTeamId, summary.slice(0, 1500), evidenceUrl, now)
           .run();
-        return jsonResponse({ submission: { id, missionSlug: mission.slug, status: 'submitted', createdAt: now } }, 201, request, env, { noStore: true });
+        return jsonResponse(
+          {
+            submission: {
+              id,
+              missionId: mission.id,
+              missionSlug: mission.slug,
+              userId: user.id,
+              teamId: linkedTeamId,
+              summary: summary.slice(0, 1500),
+              evidenceUrl,
+              status: 'submitted',
+              reviewNote: '',
+              createdAt: now,
+            },
+          },
+          201,
+          request,
+          env,
+          { noStore: true },
+        );
       }
 
       return migrationPendingResponse(request, env, 'Draftwork Gaming');
     } catch (err) {
       if (isMissingSchemaError(err)) return migrationPendingResponse(request, env, 'Draftwork Gaming');
+      if (isUniqueConstraintError(err)) return jsonResponse({ error: 'Duplicate team or membership entry.' }, 409, request, env);
       throw err;
     }
   }
@@ -336,6 +549,113 @@ export async function handleV7GamingWorkerRoute(
         .bind(...binds)
         .all<MissionRow>();
       return jsonResponse({ missions: (rows.results ?? []).map(mapMissionRow) }, 200, request, env);
+    }
+
+    const detailMatch = pathname.match(/^\/api\/gaming\/missions\/([^/]+)$/);
+    if (detailMatch && method === 'GET') {
+      const slug = decodeURIComponent(detailMatch[1]).toLowerCase();
+      const mission = await env.DB.prepare(`SELECT * FROM gaming_missions WHERE slug = ?`).bind(slug).first<MissionRow>();
+      if (!mission) return jsonResponse({ error: 'Mission not found.' }, 404, request, env);
+      const viewer = await getOptionalUser(env, requireAuth)();
+      const canReview = Boolean(viewer && (viewer.platform_role === 'admin' || viewer.platform_role === 'moderator'));
+      const [teamsRes, membersRes, subsRes] = await Promise.all([
+        env.DB.prepare(
+          `SELECT id, mission_id, name, goal_note, created_by_user_id, created_at
+           FROM gaming_mission_teams WHERE mission_id = ? ORDER BY created_at ASC`,
+        )
+          .bind(mission.id)
+          .all<{ id: string; mission_id: string; name: string; goal_note: string; created_by_user_id: string; created_at: string }>(),
+        env.DB.prepare(
+          `SELECT m.team_id, m.user_id, m.responsibility, m.joined_at, u.username, u.display_name
+           FROM gaming_mission_team_members m
+           JOIN gaming_mission_teams t ON t.id = m.team_id
+           JOIN users u ON u.id = m.user_id
+           WHERE t.mission_id = ? ORDER BY m.joined_at ASC`,
+        )
+          .bind(mission.id)
+          .all<{ team_id: string; user_id: string; responsibility: string; joined_at: string; username: string; display_name: string }>(),
+        canReview
+          ? env.DB.prepare(
+              `SELECT s.id, s.mission_id, s.user_id, s.team_id, t.name AS team_name, s.summary, s.evidence_url, s.status,
+                      s.review_note, s.reviewed_at, s.created_at, u.username, u.display_name, r.username AS reviewer_username
+               FROM gaming_submissions s
+               JOIN users u ON u.id = s.user_id
+               LEFT JOIN gaming_mission_teams t ON t.id = s.team_id
+               LEFT JOIN users r ON r.id = s.reviewer_user_id
+               WHERE s.mission_id = ? ORDER BY s.created_at DESC`,
+            )
+              .bind(mission.id)
+              .all<{
+                id: string; mission_id: string; user_id: string; team_id: string | null; team_name: string | null;
+                summary: string; evidence_url: string; status: SubmissionStatus; review_note: string;
+                reviewed_at: string | null; created_at: string; username: string; display_name: string; reviewer_username: string | null;
+              }>()
+          : viewer
+            ? env.DB.prepare(
+                `SELECT s.id, s.mission_id, s.user_id, s.team_id, t.name AS team_name, s.summary, s.evidence_url, s.status,
+                        s.review_note, s.reviewed_at, s.created_at, u.username, u.display_name, r.username AS reviewer_username
+                 FROM gaming_submissions s
+                 JOIN users u ON u.id = s.user_id
+                 LEFT JOIN gaming_mission_teams t ON t.id = s.team_id
+                 LEFT JOIN users r ON r.id = s.reviewer_user_id
+                 WHERE s.mission_id = ? AND s.user_id = ? ORDER BY s.created_at DESC`,
+              )
+                .bind(mission.id, viewer.id)
+                .all<{
+                  id: string; mission_id: string; user_id: string; team_id: string | null; team_name: string | null;
+                  summary: string; evidence_url: string; status: SubmissionStatus; review_note: string;
+                  reviewed_at: string | null; created_at: string; username: string; display_name: string; reviewer_username: string | null;
+                }>()
+            : Promise.resolve({ results: [] }),
+      ]);
+      const membersByTeam = new Map<string, Array<{ userId: string; username: string; displayName: string; responsibility: string; joinedAt: string }>>();
+      for (const m of membersRes.results ?? []) {
+        const list = membersByTeam.get(m.team_id) ?? [];
+        list.push({
+          userId: m.user_id,
+          username: m.username,
+          displayName: m.display_name,
+          responsibility: m.responsibility,
+          joinedAt: m.joined_at,
+        });
+        membersByTeam.set(m.team_id, list);
+      }
+      return jsonResponse(
+        {
+          mission: mapMissionRow(mission),
+          teams: (teamsRes.results ?? []).map((t) => ({
+            id: t.id,
+            missionId: t.mission_id,
+            name: t.name,
+            goalNote: t.goal_note,
+            createdByUserId: t.created_by_user_id,
+            members: membersByTeam.get(t.id) ?? [],
+            createdAt: t.created_at,
+          })),
+          submissions: (subsRes.results ?? []).map((s) => ({
+            id: s.id,
+            missionId: s.mission_id,
+            userId: s.user_id,
+            username: s.username,
+            displayName: s.display_name,
+            teamId: s.team_id,
+            teamName: s.team_name,
+            summary: s.summary,
+            evidenceUrl: s.evidence_url,
+            status: s.status,
+            reviewerUsername: s.reviewer_username,
+            reviewNote: s.review_note,
+            reviewedAt: s.reviewed_at,
+            createdAt: s.created_at,
+            isSample: false,
+          })),
+          canReview,
+        },
+        200,
+        request,
+        env,
+        { noStore: Boolean(viewer) },
+      );
     }
 
     if (pathname === '/api/gaming/leaderboards' && method === 'GET') {

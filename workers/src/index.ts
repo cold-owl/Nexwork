@@ -1148,7 +1148,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   }
 
   const userMatch = matchPath(pathname, /^\/api\/users\/([^/]+)$/);
-  if (userMatch && method === 'GET') {
+  if (userMatch && method === 'GET' && userMatch[0] !== 'search') {
     const profile = await getUserProfileData(env.DB, userMatch[0]);
     if (!profile) {
       return jsonResponse({ error: 'Developer profile not found.' }, 404, request, env);

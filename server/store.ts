@@ -1519,6 +1519,7 @@ export class PreviewStore {
           username: applicant?.username ?? 'unknown',
           skills: applicant?.skills ?? [],
           requestMessage: m.requestMessage ?? '',
+          requestSkills: m.requestSkills ?? '',
         };
       });
 

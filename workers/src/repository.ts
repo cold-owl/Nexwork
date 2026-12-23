@@ -2422,7 +2422,7 @@ export async function getDashboardData(db: D1Database, user: UserRow) {
     db
       .prepare(
         `SELECT pm.id, pm.project_id, p.name AS project_name, p.slug AS project_slug,
-                pm.user_id, u.display_name, u.username, u.skills_json, pm.request_message
+                pm.user_id, u.display_name, u.username, u.skills_json, pm.request_message, pm.request_skills
          FROM project_members pm
          JOIN projects p ON p.id = pm.project_id
          JOIN users u ON u.id = pm.user_id
@@ -2447,6 +2447,7 @@ export async function getDashboardData(db: D1Database, user: UserRow) {
         username: string;
         skills_json: string;
         request_message: string;
+        request_skills: string;
       }>(),
   ]);
 
@@ -2519,6 +2520,7 @@ export async function getDashboardData(db: D1Database, user: UserRow) {
       username: r.username,
       skills: parseStringArray(r.skills_json),
       requestMessage: r.request_message ?? '',
+      requestSkills: r.request_skills ?? '',
     })),
     upcomingMilestones,
   };

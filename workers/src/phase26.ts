@@ -434,6 +434,1024 @@ export async function handlePhase26WorkerRoute(
     }
   }
 
+  // Phase 4 / 0017: Read or unlink connected GitHub identity (does NOT modify OAuth config, start, or callback)
+  if (pathname === '/api/github/connection' && (method === 'GET' || method === 'DELETE')) {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const configured = Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
+    try {
+      if (method === 'GET') {
+        const row = await env.DB.prepare(
+          `SELECT github_username, github_url, created_at FROM github_identities WHERE user_id = ?`
+        )
+          .bind(auth.user.id)
+          .first<{ github_username: string; github_url: string; created_at: string }>();
+        return jsonResponse(
+          {
+            configured,
+            account: row
+              ? {
+                  login: row.github_username,
+                  profileUrl: row.github_url,
+                  linkedAt: row.created_at,
+                }
+              : null,
+          },
+          200,
+          request,
+          env,
+          { noStore: true }
+        );
+      }
+      const res = await env.DB.prepare('DELETE FROM github_identities WHERE user_id = ?')
+        .bind(auth.user.id)
+        .run();
+      return jsonResponse(
+        { ok: true, unlinked: Number(res.meta?.changes ?? 0) > 0 },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) {
+        if (method === 'GET') {
+          return jsonResponse(
+            { configured, account: null, migrationPending: '0017_github_account_linking.sql' },
+            200,
+            request,
+            env,
+            { noStore: true }
+          );
+        }
+        return unappliedMigrationResponse(request, env, '0017_github_account_linking.sql');
+      }
+      throw err;
+    }
+  }
+
+  // Helper lookups for project-scoped D1 routes
+  const getProjectBySlug = async (slug: string) =>
+    env.DB.prepare('SELECT id, slug, name, owner_id FROM projects WHERE slug = ?')
+      .bind(slug)
+      .first<{ id: string; slug: string; name: string; owner_id: string }>();
+
+  const getMemberRole = async (projectId: string, userId: string, ownerId: string): Promise<string | null> => {
+    if (ownerId === userId) return 'owner';
+    const row = await env.DB.prepare(
+      `SELECT role FROM project_members WHERE project_id = ? AND user_id = ? AND membership_status = 'active'`
+    )
+      .bind(projectId, userId)
+      .first<{ role: string }>();
+    return row?.role ?? null;
+  };
+
+  const isMaintainer = (role: string | null) => role === 'owner' || role === 'maintainer';
+
+  const getOptionalUser = async (): Promise<UserRow | null> => {
+    try {
+      const res = await requireAuth();
+      return res.user ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  const slugifyTitle = (value: string) =>
+    value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'doc';
+
+  // --- Phase 2 (0005): Invitations ---
+  if (pathname === '/api/invitations/mine' && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      const rows = await env.DB.prepare(
+        `SELECT i.id, i.project_id, p.slug AS project_slug, p.name AS project_name,
+                i.inviter_id, u.username AS inviter_username,
+                i.invitee_user_id, i.role, i.message, i.status, i.expires_at, i.responded_at, i.created_at
+         FROM project_invitations i
+         JOIN projects p ON p.id = i.project_id
+         LEFT JOIN users u ON u.id = i.inviter_id
+         WHERE i.invitee_user_id = ?
+         ORDER BY i.created_at DESC
+         LIMIT 50`
+      )
+        .bind(auth.user.id)
+        .all<Record<string, unknown>>();
+      const nowMs = Date.now();
+      return jsonResponse(
+        {
+          invitations: (rows.results ?? []).map((r) => {
+            const rawStatus = String(r.status);
+            const expired = rawStatus === 'pending' && new Date(String(r.expires_at)).getTime() < nowMs;
+            return {
+              id: r.id,
+              projectId: r.project_id,
+              projectSlug: r.project_slug,
+              projectName: r.project_name,
+              inviterId: r.inviter_id,
+              inviterUsername: r.inviter_username ?? 'member',
+              inviteeUserId: r.invitee_user_id,
+              inviteeUsername: auth.user!.username,
+              inviteeDisplayName: auth.user!.display_name,
+              role: r.role,
+              message: r.message,
+              status: expired ? 'expired' : rawStatus,
+              expiresAt: r.expires_at,
+              respondedAt: r.responded_at ?? null,
+              createdAt: r.created_at,
+            };
+          }),
+        },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  const respondInviteMatch = /^\/api\/invitations\/([^/]+)\/respond$/.exec(pathname);
+  if (respondInviteMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const body = await readJsonBody<{ decision?: string }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+    const decision = String(body.data?.decision ?? '');
+    if (decision !== 'accepted' && decision !== 'declined') {
+      return jsonResponse({ error: 'Choose accepted or declined.' }, 400, request, env);
+    }
+    try {
+      const inv = await env.DB.prepare(
+        `SELECT id, project_id, invitee_user_id, role, status, expires_at FROM project_invitations WHERE id = ?`
+      )
+        .bind(decodeURIComponent(respondInviteMatch[1]))
+        .first<{ id: string; project_id: string; invitee_user_id: string; role: string; status: string; expires_at: string }>();
+      if (!inv || inv.invitee_user_id !== auth.user.id) {
+        return jsonResponse({ error: 'Invitation not found.' }, 404, request, env);
+      }
+      if (inv.status !== 'pending') {
+        return jsonResponse({ error: `Invitation is already ${inv.status}.` }, 409, request, env);
+      }
+      if (new Date(inv.expires_at).getTime() < Date.now()) {
+        await env.DB.prepare(`UPDATE project_invitations SET status = 'expired' WHERE id = ?`).bind(inv.id).run();
+        return jsonResponse({ error: 'This invitation has expired.' }, 410, request, env);
+      }
+      const now = new Date().toISOString();
+      const statements = [
+        env.DB.prepare(`UPDATE project_invitations SET status = ?, responded_at = ? WHERE id = ?`).bind(decision, now, inv.id),
+      ];
+      if (decision === 'accepted') {
+        statements.push(
+          env.DB.prepare(
+            `INSERT INTO project_members (id, project_id, user_id, role, membership_status, joined_at)
+             VALUES (?, ?, ?, ?, 'active', ?)
+             ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role, membership_status = 'active'`
+          ).bind(`pm-${crypto.randomUUID()}`, inv.project_id, auth.user.id, inv.role, now)
+        );
+      }
+      await env.DB.batch(statements);
+      return jsonResponse({ invitation: { id: inv.id, projectId: inv.project_id, status: decision, respondedAt: now } }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  const projInvitesMatch = /^\/api\/projects\/([^/]+)\/invitations$/.exec(pathname);
+  if (projInvitesMatch && (method === 'GET' || method === 'POST')) {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await getProjectBySlug(decodeURIComponent(projInvitesMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const role = await getMemberRole(project.id, auth.user.id, project.owner_id);
+    if (!isMaintainer(role)) {
+      return jsonResponse({ error: 'Only project owners and maintainers can manage project invitations.' }, 403, request, env, { noStore: true });
+    }
+    try {
+      if (method === 'GET') {
+        const rows = await env.DB.prepare(
+          `SELECT i.id, i.project_id, i.inviter_id, inv.username AS inviter_username,
+                  i.invitee_user_id, tgt.username AS invitee_username, tgt.display_name AS invitee_display_name,
+                  i.role, i.message, i.status, i.expires_at, i.responded_at, i.created_at
+           FROM project_invitations i
+           LEFT JOIN users inv ON inv.id = i.inviter_id
+           LEFT JOIN users tgt ON tgt.id = i.invitee_user_id
+           WHERE i.project_id = ?
+           ORDER BY i.created_at DESC
+           LIMIT 100`
+        )
+          .bind(project.id)
+          .all<Record<string, unknown>>();
+        return jsonResponse(
+          {
+            invitations: (rows.results ?? []).map((r) => ({
+              id: r.id,
+              projectId: r.project_id,
+              projectSlug: project.slug,
+              projectName: project.name,
+              inviterId: r.inviter_id,
+              inviterUsername: r.inviter_username ?? 'member',
+              inviteeUserId: r.invitee_user_id,
+              inviteeUsername: r.invitee_username ?? 'member',
+              inviteeDisplayName: r.invitee_display_name ?? 'Member',
+              role: r.role,
+              message: r.message,
+              status: r.status,
+              expiresAt: r.expires_at,
+              respondedAt: r.responded_at ?? null,
+              createdAt: r.created_at,
+            })),
+          },
+          200,
+          request,
+          env,
+          { noStore: true }
+        );
+      }
+      const body = await readJsonBody<{ inviteeUserId?: string; role?: string; message?: string }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const inviteeUserId = String(body.data?.inviteeUserId ?? '').trim();
+      const invRole = String(body.data?.role ?? 'contributor').trim();
+      const message = String(body.data?.message ?? '').trim().slice(0, 500);
+      if (!inviteeUserId || !['maintainer', 'reviewer', 'contributor', 'designer', 'researcher', 'viewer'].includes(invRole)) {
+        return jsonResponse({ error: 'Invalid invitation payload.' }, 400, request, env);
+      }
+      const invitee = await env.DB.prepare(
+        `SELECT id, username, display_name FROM users WHERE id = ? AND deactivated_at IS NULL`
+      )
+        .bind(inviteeUserId)
+        .first<{ id: string; username: string; display_name: string }>();
+      if (!invitee) return jsonResponse({ error: 'Invited user not found.' }, 404, request, env);
+      const existingRole = await getMemberRole(project.id, invitee.id, project.owner_id);
+      if (existingRole) {
+        return jsonResponse({ error: 'That user is already an active member of this project.' }, 409, request, env);
+      }
+      const pending = await env.DB.prepare(
+        `SELECT id FROM project_invitations WHERE project_id = ? AND invitee_user_id = ? AND status = 'pending'`
+      )
+        .bind(project.id, invitee.id)
+        .first<{ id: string }>();
+      if (pending) {
+        return jsonResponse({ error: 'An active pending invitation already exists for this user.' }, 409, request, env);
+      }
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
+      const id = `inv-${crypto.randomUUID()}`;
+      await env.DB.prepare(
+        `INSERT INTO project_invitations (id, project_id, inviter_id, invitee_user_id, role, message, status, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+      )
+        .bind(id, project.id, auth.user.id, invitee.id, invRole, message, expiresAt, now.toISOString())
+        .run();
+      return jsonResponse(
+        {
+          invitation: {
+            id,
+            projectId: project.id,
+            projectSlug: project.slug,
+            projectName: project.name,
+            inviterId: auth.user.id,
+            inviterUsername: auth.user.username,
+            inviteeUserId: invitee.id,
+            inviteeUsername: invitee.username,
+            inviteeDisplayName: invitee.display_name,
+            role: invRole,
+            message,
+            status: 'pending',
+            expiresAt,
+            respondedAt: null,
+            createdAt: now.toISOString(),
+          },
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  const projInviteItemMatch = /^\/api\/projects\/([^/]+)\/invitations\/([^/]+)$/.exec(pathname);
+  if (projInviteItemMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await getProjectBySlug(decodeURIComponent(projInviteItemMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    if (!isMaintainer(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+      return jsonResponse({ error: 'Only project owners and maintainers can withdraw invitations.' }, 403, request, env, { noStore: true });
+    }
+    try {
+      const now = new Date().toISOString();
+      const res = await env.DB.prepare(
+        `UPDATE project_invitations SET status = 'withdrawn', responded_at = ? WHERE id = ? AND project_id = ?`
+      )
+        .bind(now, decodeURIComponent(projInviteItemMatch[2]), project.id)
+        .run();
+      if (!Number(res.meta?.changes ?? 0)) {
+        return jsonResponse({ error: 'Invitation not found.' }, 404, request, env);
+      }
+      return jsonResponse({ invitation: { id: decodeURIComponent(projInviteItemMatch[2]), status: 'withdrawn', respondedAt: now } }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  // --- Phase 2 (0005): Discussion reactions ---
+  const discReactionsMatch = /^\/api\/projects\/([^/]+)\/discussions\/reactions$/.exec(pathname);
+  if (discReactionsMatch && method === 'GET') {
+    const project = await getProjectBySlug(decodeURIComponent(discReactionsMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const viewer = await getOptionalUser();
+    try {
+      const rows = await env.DB.prepare(
+        `SELECT r.discussion_id, r.user_id, r.reaction
+         FROM discussion_reactions r
+         JOIN project_discussions d ON d.id = r.discussion_id
+         WHERE d.project_id = ?`
+      )
+        .bind(project.id)
+        .all<{ discussion_id: string; user_id: string; reaction: string }>();
+      const byDiscussion: Record<string, Record<string, { count: number; mine: boolean }>> = {};
+      for (const r of rows.results ?? []) {
+        const entry = byDiscussion[r.discussion_id] ?? {};
+        const cur = entry[r.reaction] ?? { count: 0, mine: false };
+        cur.count += 1;
+        if (viewer && r.user_id === viewer.id) cur.mine = true;
+        entry[r.reaction] = cur;
+        byDiscussion[r.discussion_id] = entry;
+      }
+      return jsonResponse({ reactions: byDiscussion }, 200, request, env, { noStore: Boolean(viewer) });
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  const discReactMatch = /^\/api\/projects\/([^/]+)\/discussions\/([^/]+)\/react$/.exec(pathname);
+  if (discReactMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await getProjectBySlug(decodeURIComponent(discReactMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const discussionId = decodeURIComponent(discReactMatch[2]);
+    const disc = await env.DB.prepare(
+      `SELECT id FROM project_discussions WHERE id = ? AND project_id = ?`
+    )
+      .bind(discussionId, project.id)
+      .first<{ id: string }>();
+    if (!disc) return jsonResponse({ error: 'Discussion not found.' }, 404, request, env);
+    const body = await readJsonBody<{ reaction?: string }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+    const reaction = String(body.data?.reaction ?? '');
+    if (!['helpful', 'agree', 'rocket', 'eyes'].includes(reaction)) {
+      return jsonResponse({ error: 'Invalid reaction.' }, 400, request, env);
+    }
+    try {
+      const existing = await env.DB.prepare(
+        `SELECT id FROM discussion_reactions WHERE discussion_id = ? AND user_id = ? AND reaction = ?`
+      )
+        .bind(discussionId, auth.user.id, reaction)
+        .first<{ id: string }>();
+      let active = false;
+      if (existing) {
+        await env.DB.prepare('DELETE FROM discussion_reactions WHERE id = ?').bind(existing.id).run();
+      } else {
+        await env.DB.prepare(
+          `INSERT INTO discussion_reactions (id, discussion_id, user_id, reaction, created_at) VALUES (?, ?, ?, ?, ?)`
+        )
+          .bind(`rx-${crypto.randomUUID()}`, discussionId, auth.user.id, reaction, new Date().toISOString())
+          .run();
+        active = true;
+      }
+      const countRow = await env.DB.prepare(
+        `SELECT COUNT(*) AS cnt FROM discussion_reactions WHERE discussion_id = ? AND reaction = ?`
+      )
+        .bind(discussionId, reaction)
+        .first<{ cnt: number }>();
+      return jsonResponse({ reaction, active, count: Number(countRow?.cnt ?? 0) }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  // --- Phase 2 (0005): Contributor onboarding checklists ---
+  const onboardingMatch = /^\/api\/projects\/([^/]+)\/onboarding$/.exec(pathname);
+  if (onboardingMatch && (method === 'GET' || method === 'POST')) {
+    const project = await getProjectBySlug(decodeURIComponent(onboardingMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    try {
+      if (method === 'GET') {
+        const viewer = await getOptionalUser();
+        const itemsRes = await env.DB.prepare(
+          `SELECT id, project_id, title, description, sort_order, is_required, created_at
+           FROM onboarding_items WHERE project_id = ? ORDER BY sort_order ASC, created_at ASC`
+        )
+          .bind(project.id)
+          .all<{ id: string; project_id: string; title: string; description: string; sort_order: number; is_required: number; created_at: string }>();
+        const doneSet = new Set<string>();
+        if (viewer) {
+          const progRes = await env.DB.prepare(
+            `SELECT p.item_id FROM onboarding_progress p
+             JOIN onboarding_items i ON i.id = p.item_id
+             WHERE i.project_id = ? AND p.user_id = ?`
+          )
+            .bind(project.id, viewer.id)
+            .all<{ item_id: string }>();
+          for (const r of progRes.results ?? []) doneSet.add(r.item_id);
+        }
+        return jsonResponse(
+          {
+            items: (itemsRes.results ?? []).map((i) => ({
+              id: i.id,
+              projectId: i.project_id,
+              title: i.title,
+              description: i.description,
+              sortOrder: Number(i.sort_order),
+              isRequired: Boolean(i.is_required),
+              createdAt: i.created_at,
+              completedByMe: doneSet.has(i.id),
+            })),
+          },
+          200,
+          request,
+          env,
+          { noStore: Boolean(viewer) }
+        );
+      }
+      const auth = await requireAuth();
+      if (!auth.user) return auth.response;
+      if (!isMaintainer(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+        return jsonResponse({ error: 'Only project owners and maintainers can customize onboarding items.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{ title?: string; description?: string; isRequired?: boolean }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const title = String(body.data?.title ?? '').trim().slice(0, 140);
+      const description = String(body.data?.description ?? '').trim().slice(0, 500);
+      if (title.length < 3) return jsonResponse({ error: 'Provide an onboarding item title (3+ chars).' }, 400, request, env);
+      const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM onboarding_items WHERE project_id = ?')
+        .bind(project.id)
+        .first<{ cnt: number }>();
+      const id = `onb-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      const sortOrder = Number(countRow?.cnt ?? 0);
+      const isRequired = body.data?.isRequired === false ? 0 : 1;
+      await env.DB.prepare(
+        `INSERT INTO onboarding_items (id, project_id, title, description, sort_order, is_required, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(id, project.id, title, description, sortOrder, isRequired, now)
+        .run();
+      return jsonResponse(
+        {
+          item: {
+            id,
+            projectId: project.id,
+            title,
+            description,
+            sortOrder,
+            isRequired: Boolean(isRequired),
+            createdAt: now,
+            completedByMe: false,
+          },
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  const onboardingToggleMatch = /^\/api\/projects\/([^/]+)\/onboarding\/([^/]+)\/toggle$/.exec(pathname);
+  if (onboardingToggleMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await getProjectBySlug(decodeURIComponent(onboardingToggleMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const itemId = decodeURIComponent(onboardingToggleMatch[2]);
+    try {
+      const item = await env.DB.prepare(
+        `SELECT id FROM onboarding_items WHERE id = ? AND project_id = ?`
+      )
+        .bind(itemId, project.id)
+        .first<{ id: string }>();
+      if (!item) return jsonResponse({ error: 'Onboarding item not found.' }, 404, request, env);
+      const existing = await env.DB.prepare(
+        `SELECT id FROM onboarding_progress WHERE item_id = ? AND user_id = ?`
+      )
+        .bind(itemId, auth.user.id)
+        .first<{ id: string }>();
+      let completed = false;
+      if (existing) {
+        await env.DB.prepare('DELETE FROM onboarding_progress WHERE id = ?').bind(existing.id).run();
+      } else {
+        await env.DB.prepare(
+          `INSERT INTO onboarding_progress (id, item_id, user_id, completed_at) VALUES (?, ?, ?, ?)`
+        )
+          .bind(`opg-${crypto.randomUUID()}`, itemId, auth.user.id, new Date().toISOString())
+          .run();
+        completed = true;
+      }
+      return jsonResponse({ itemId, completed }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  // --- Phase 3 (0006): Docs, ADRs, RFCs, Changelog ---
+  const docsMatch = /^\/api\/projects\/([^/]+)\/docs$/.exec(pathname);
+  if (docsMatch && (method === 'GET' || method === 'POST')) {
+    const project = await getProjectBySlug(decodeURIComponent(docsMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    try {
+      if (method === 'GET') {
+        const rows = await env.DB.prepare(
+          `SELECT d.id, d.project_id, d.section, d.title, d.slug, d.content_markdown, d.sort_order,
+                  d.author_id, u.username AS author_username, d.archived_at, d.created_at, d.updated_at
+           FROM project_documents d
+           LEFT JOIN users u ON u.id = d.author_id
+           WHERE d.project_id = ? AND d.archived_at IS NULL
+           ORDER BY d.section ASC, d.sort_order ASC, d.updated_at DESC`
+        )
+          .bind(project.id)
+          .all<Record<string, unknown>>();
+        return jsonResponse(
+          {
+            docs: (rows.results ?? []).map((r) => ({
+              id: r.id,
+              projectId: r.project_id,
+              section: r.section,
+              title: r.title,
+              slug: r.slug,
+              contentMarkdown: r.content_markdown,
+              sortOrder: Number(r.sort_order),
+              authorId: r.author_id,
+              authorUsername: r.author_username ?? 'member',
+              archivedAt: r.archived_at ?? null,
+              createdAt: r.created_at,
+              updatedAt: r.updated_at,
+            })),
+          },
+          200,
+          request,
+          env
+        );
+      }
+      const auth = await requireAuth();
+      if (!auth.user) return auth.response;
+      if (!(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+        return jsonResponse({ error: 'Join this project before creating documentation.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{ section?: string; title?: string; contentMarkdown?: string }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const section = String(body.data?.section ?? 'Overview').trim().slice(0, 60) || 'Overview';
+      const title = String(body.data?.title ?? '').trim().slice(0, 140);
+      const contentMarkdown = String(body.data?.contentMarkdown ?? '').slice(0, 20000);
+      if (title.length < 2) return jsonResponse({ error: 'Document title is required.' }, 400, request, env);
+      const id = `doc-${crypto.randomUUID()}`;
+      const slug = `${slugifyTitle(title)}-${id.slice(-4)}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO project_documents (id, project_id, section, title, slug, content_markdown, sort_order, author_id, updated_by_user_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`
+      )
+        .bind(id, project.id, section, title, slug, contentMarkdown, auth.user.id, auth.user.id, now, now)
+        .run();
+      return jsonResponse(
+        {
+          doc: {
+            id,
+            projectId: project.id,
+            section,
+            title,
+            slug,
+            contentMarkdown,
+            sortOrder: 0,
+            authorId: auth.user.id,
+            authorUsername: auth.user.username,
+            archivedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0006_phase3_knowledge.sql');
+      throw err;
+    }
+  }
+
+  const adrsMatch = /^\/api\/projects\/([^/]+)\/adrs$/.exec(pathname);
+  if (adrsMatch && (method === 'GET' || method === 'POST')) {
+    const project = await getProjectBySlug(decodeURIComponent(adrsMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    try {
+      if (method === 'GET') {
+        const rows = await env.DB.prepare(
+          `SELECT * FROM project_adrs WHERE project_id = ? ORDER BY adr_number DESC`
+        )
+          .bind(project.id)
+          .all<Record<string, unknown>>();
+        return jsonResponse(
+          {
+            adrs: (rows.results ?? []).map((r) => ({
+              id: r.id,
+              projectId: r.project_id,
+              adrNumber: Number(r.adr_number),
+              title: r.title,
+              status: r.status,
+              context: r.context,
+              problem: r.problem,
+              decision: r.decision,
+              alternatives: r.alternatives,
+              consequences: r.consequences,
+              authorId: r.author_id,
+              createdAt: r.created_at,
+              updatedAt: r.updated_at,
+            })),
+          },
+          200,
+          request,
+          env
+        );
+      }
+      const auth = await requireAuth();
+      if (!auth.user) return auth.response;
+      if (!(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+        return jsonResponse({ error: 'Join this project before adding an ADR.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{
+        title?: string; status?: string; context?: string; problem?: string; decision?: string; alternatives?: string; consequences?: string;
+      }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const title = String(body.data?.title ?? '').trim().slice(0, 160);
+      if (title.length < 3) return jsonResponse({ error: 'ADR title is required.' }, 400, request, env);
+      const status = ['proposed', 'accepted', 'deprecated', 'superseded'].includes(String(body.data?.status ?? 'proposed'))
+        ? String(body.data?.status ?? 'proposed')
+        : 'proposed';
+      const maxRow = await env.DB.prepare(
+        `SELECT COALESCE(MAX(adr_number), 0) AS max_num FROM project_adrs WHERE project_id = ?`
+      )
+        .bind(project.id)
+        .first<{ max_num: number }>();
+      const adrNumber = Number(maxRow?.max_num ?? 0) + 1;
+      const id = `adr-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO project_adrs (id, project_id, adr_number, title, status, context, problem, decision, alternatives, consequences, author_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          id, project.id, adrNumber, title, status,
+          String(body.data?.context ?? '').slice(0, 4000),
+          String(body.data?.problem ?? '').slice(0, 4000),
+          String(body.data?.decision ?? '').slice(0, 4000),
+          String(body.data?.alternatives ?? '').slice(0, 4000),
+          String(body.data?.consequences ?? '').slice(0, 4000),
+          auth.user.id, now, now
+        )
+        .run();
+      return jsonResponse(
+        {
+          adr: {
+            id, projectId: project.id, adrNumber, title, status,
+            context: String(body.data?.context ?? '').slice(0, 4000),
+            problem: String(body.data?.problem ?? '').slice(0, 4000),
+            decision: String(body.data?.decision ?? '').slice(0, 4000),
+            alternatives: String(body.data?.alternatives ?? '').slice(0, 4000),
+            consequences: String(body.data?.consequences ?? '').slice(0, 4000),
+            authorId: auth.user.id, createdAt: now, updatedAt: now,
+          },
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0006_phase3_knowledge.sql');
+      throw err;
+    }
+  }
+
+  const rfcsMatch = /^\/api\/projects\/([^/]+)\/rfcs$/.exec(pathname);
+  if (rfcsMatch && (method === 'GET' || method === 'POST')) {
+    const project = await getProjectBySlug(decodeURIComponent(rfcsMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    try {
+      if (method === 'GET') {
+        const rows = await env.DB.prepare(
+          `SELECT * FROM project_rfcs WHERE project_id = ? ORDER BY created_at DESC`
+        )
+          .bind(project.id)
+          .all<Record<string, unknown>>();
+        return jsonResponse(
+          {
+            rfcs: (rows.results ?? []).map((r) => ({
+              id: r.id,
+              projectId: r.project_id,
+              title: r.title,
+              summary: r.summary,
+              bodyMarkdown: r.body_markdown,
+              status: r.status,
+              authorId: r.author_id,
+              createdAt: r.created_at,
+              updatedAt: r.updated_at,
+            })),
+          },
+          200,
+          request,
+          env
+        );
+      }
+      const auth = await requireAuth();
+      if (!auth.user) return auth.response;
+      if (!(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+        return jsonResponse({ error: 'Join this project before submitting an RFC.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{ title?: string; summary?: string; bodyMarkdown?: string; status?: string }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const title = String(body.data?.title ?? '').trim().slice(0, 160);
+      if (title.length < 3) return jsonResponse({ error: 'RFC title is required.' }, 400, request, env);
+      const status = ['draft', 'open', 'accepted', 'rejected', 'withdrawn'].includes(String(body.data?.status ?? 'open'))
+        ? String(body.data?.status ?? 'open')
+        : 'open';
+      const id = `rfc-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      const summary = String(body.data?.summary ?? '').slice(0, 1000);
+      const bodyMarkdown = String(body.data?.bodyMarkdown ?? '').slice(0, 20000);
+      await env.DB.prepare(
+        `INSERT INTO project_rfcs (id, project_id, title, summary, body_markdown, status, author_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(id, project.id, title, summary, bodyMarkdown, status, auth.user.id, now, now)
+        .run();
+      return jsonResponse(
+        { rfc: { id, projectId: project.id, title, summary, bodyMarkdown, status, authorId: auth.user.id, createdAt: now, updatedAt: now } },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0006_phase3_knowledge.sql');
+      throw err;
+    }
+  }
+
+  const changelogMatch = /^\/api\/projects\/([^/]+)\/changelog$/.exec(pathname);
+  if (changelogMatch && (method === 'GET' || method === 'POST')) {
+    const project = await getProjectBySlug(decodeURIComponent(changelogMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    try {
+      if (method === 'GET') {
+        const rows = await env.DB.prepare(
+          `SELECT * FROM project_changelog WHERE project_id = ? ORDER BY published_at DESC, created_at DESC`
+        )
+          .bind(project.id)
+          .all<Record<string, unknown>>();
+        return jsonResponse(
+          {
+            entries: (rows.results ?? []).map((r) => ({
+              id: r.id,
+              projectId: r.project_id,
+              versionLabel: r.version_label,
+              title: r.title,
+              summary: r.summary,
+              kind: r.kind,
+              source: r.source,
+              publishedAt: r.published_at,
+              authorId: r.author_id,
+              createdAt: r.created_at,
+            })),
+          },
+          200,
+          request,
+          env
+        );
+      }
+      const auth = await requireAuth();
+      if (!auth.user) return auth.response;
+      if (!isMaintainer(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+        return jsonResponse({ error: 'Only maintainers can publish changelog entries.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{ versionLabel?: string; title?: string; summary?: string; kind?: string; publishedAt?: string }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const versionLabel = String(body.data?.versionLabel ?? '').trim().slice(0, 40);
+      const title = String(body.data?.title ?? '').trim().slice(0, 140);
+      if (!versionLabel || title.length < 3) {
+        return jsonResponse({ error: 'Version label and title are required.' }, 400, request, env);
+      }
+      const kind = ['feature', 'fix', 'breaking', 'docs', 'maintenance', 'release'].includes(String(body.data?.kind ?? 'feature'))
+        ? String(body.data?.kind ?? 'feature')
+        : 'feature';
+      const now = new Date().toISOString();
+      const publishedAt = body.data?.publishedAt && /^\d{4}-\d{2}-\d{2}/.test(body.data.publishedAt)
+        ? body.data.publishedAt.slice(0, 10)
+        : now.slice(0, 10);
+      const summary = String(body.data?.summary ?? '').slice(0, 2000);
+      const id = `chg-${crypto.randomUUID()}`;
+      await env.DB.prepare(
+        `INSERT INTO project_changelog (id, project_id, version_label, title, summary, kind, source, published_at, author_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)`
+      )
+        .bind(id, project.id, versionLabel, title, summary, kind, publishedAt, auth.user.id, now)
+        .run();
+      return jsonResponse(
+        { entry: { id, projectId: project.id, versionLabel, title, summary, kind, source: 'manual', publishedAt, authorId: auth.user.id, createdAt: now } },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0006_phase3_knowledge.sql');
+      throw err;
+    }
+  }
+
+  // --- Phase 4/6 (0007): Project GitHub repo link & async team updates ---
+  const ghLinkMatch = /^\/api\/projects\/([^/]+)\/github\/link$/.exec(pathname);
+  if (ghLinkMatch && (method === 'GET' || method === 'POST')) {
+    const project = await getProjectBySlug(decodeURIComponent(ghLinkMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const configured = Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
+    try {
+      if (method === 'GET') {
+        const row = await env.DB.prepare(
+          `SELECT project_id, owner, repo_name, repo_url, sync_status, updated_at FROM github_repositories WHERE project_id = ?`
+        )
+          .bind(project.id)
+          .first<{ project_id: string; owner: string; repo_name: string; repo_url: string; sync_status: string; updated_at: string }>();
+        return jsonResponse(
+          {
+            configured,
+            linkedRepo: row
+              ? {
+                  projectId: row.project_id,
+                  owner: row.owner,
+                  repo: row.repo_name,
+                  repoUrl: row.repo_url,
+                  syncStatus: row.sync_status,
+                  linkedAt: row.updated_at,
+                }
+              : null,
+            syncAvailable: configured,
+            ciStatus: 'unavailable',
+            ciMessage: configured
+              ? 'GitHub credentials detected. Live CI sync requires webhook configuration.'
+              : 'GitHub OAuth credentials are not configured. Repository URLs are stored without fabricated PR, star, or CI metrics.',
+          },
+          200,
+          request,
+          env
+        );
+      }
+      const auth = await requireAuth();
+      if (!auth.user) return auth.response;
+      if (!isMaintainer(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+        return jsonResponse({ error: 'Only project owners and maintainers can link repositories.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{ repoUrl?: string }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const repo = parseGithubRepoUrl(String(body.data?.repoUrl ?? ''));
+      if (!repo) {
+        return jsonResponse({ error: 'Enter a valid https://github.com/owner/repository URL.' }, 400, request, env);
+      }
+      const now = new Date().toISOString();
+      const syncStatus = configured ? 'linked' : 'unconfigured';
+      await env.DB.prepare(
+        `INSERT INTO github_repositories (id, project_id, owner, repo_name, repo_url, sync_status, linked_by_user_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(project_id) DO UPDATE SET owner = excluded.owner, repo_name = excluded.repo_name, repo_url = excluded.repo_url, sync_status = excluded.sync_status, linked_by_user_id = excluded.linked_by_user_id, updated_at = excluded.updated_at`
+      )
+        .bind(`ghr-${crypto.randomUUID()}`, project.id, repo.owner, repo.repo, repo.canonicalUrl, syncStatus, auth.user.id, now, now)
+        .run();
+      return jsonResponse(
+        {
+          linkedRepo: {
+            projectId: project.id,
+            owner: repo.owner,
+            repo: repo.repo,
+            repoUrl: repo.canonicalUrl,
+            syncStatus,
+            linkedAt: now,
+          },
+          note: 'Repository link saved. Incoming webhook deliveries will be verified once configured.',
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0007_phase4_5_6_platform.sql');
+      throw err;
+    }
+  }
+
+  const updatesMatch = /^\/api\/projects\/([^/]+)\/updates$/.exec(pathname);
+  if (updatesMatch && (method === 'GET' || method === 'POST')) {
+    const project = await getProjectBySlug(decodeURIComponent(updatesMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    try {
+      if (method === 'GET') {
+        const rows = await env.DB.prepare(
+          `SELECT u.id, u.project_id, u.user_id, usr.username, usr.display_name,
+                  u.completed_summary, u.working_on_summary, u.blocked_summary, u.needs_help, u.created_at
+           FROM async_team_updates u
+           LEFT JOIN users usr ON usr.id = u.user_id
+           WHERE u.project_id = ?
+           ORDER BY u.created_at DESC
+           LIMIT 60`
+        )
+          .bind(project.id)
+          .all<Record<string, unknown>>();
+        return jsonResponse(
+          {
+            updates: (rows.results ?? []).map((r) => ({
+              id: r.id,
+              projectId: r.project_id,
+              userId: r.user_id,
+              username: r.username ?? 'member',
+              displayName: r.display_name ?? 'Member',
+              completedSummary: r.completed_summary,
+              workingOnSummary: r.working_on_summary,
+              blockedSummary: r.blocked_summary,
+              needsHelp: Boolean(r.needs_help),
+              createdAt: r.created_at,
+            })),
+          },
+          200,
+          request,
+          env
+        );
+      }
+      const auth = await requireAuth();
+      if (!auth.user) return auth.response;
+      if (!(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+        return jsonResponse({ error: 'Join this project before posting async team updates.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{ completedSummary?: string; workingOnSummary?: string; blockedSummary?: string; needsHelp?: boolean }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const completedSummary = String(body.data?.completedSummary ?? '').trim().slice(0, 600);
+      const workingOnSummary = String(body.data?.workingOnSummary ?? '').trim().slice(0, 600);
+      const blockedSummary = String(body.data?.blockedSummary ?? '').trim().slice(0, 600);
+      const needsHelp = body.data?.needsHelp ? 1 : 0;
+      if (!completedSummary && !workingOnSummary && !blockedSummary) {
+        return jsonResponse({ error: 'Include at least one summary line (completed, working on, or blocked).' }, 400, request, env);
+      }
+      const id = `upd-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO async_team_updates (id, project_id, user_id, completed_summary, working_on_summary, blocked_summary, needs_help, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(id, project.id, auth.user.id, completedSummary, workingOnSummary, blockedSummary, needsHelp, now)
+        .run();
+      return jsonResponse(
+        {
+          update: {
+            id,
+            projectId: project.id,
+            userId: auth.user.id,
+            username: auth.user.username,
+            displayName: auth.user.display_name,
+            completedSummary,
+            workingOnSummary,
+            blockedSummary,
+            needsHelp: Boolean(needsHelp),
+            createdAt: now,
+          },
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0007_phase4_5_6_platform.sql');
+      throw err;
+    }
+  }
+
   // Remaining additive D1 routes return explicit 501 migration_pending on Workers until 0005–0007 are approved & applied
   const pendingMigrationPatterns: Array<{ re: RegExp; migration: string }> = [
     { re: /^\/api\/invitations(\/|$)/, migration: '0005_phase2_collaboration.sql' },

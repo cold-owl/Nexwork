@@ -4,11 +4,14 @@
  * strictly parameterized SQL, audit logging, and honest 501 responses only when optional
  * migrations are genuinely absent on an unmigrated database.
  */
-import { AI_CAPABILITY_REGISTRY, AI_SAFEGUARDS } from '../../src/lib/v3AiAutomation.ts';
+import { AI_CAPABILITY_REGISTRY, AI_SAFEGUARDS, ALLOWED_API_KEY_SCOPES } from '../../src/lib/v3AiAutomation.ts';
 import { getEmailProviderHealth, resolveEmailConfig } from '../../src/lib/email.ts';
-import { COMMUNITY_TOPIC_CHANNELS } from '../../src/lib/v3CommunityMentorship.ts';
+import { COMMUNITY_TOPIC_CHANNELS, computeLearningPlanProgress } from '../../src/lib/v3CommunityMentorship.ts';
+import { canTransitionOpportunityStatus, explainTalentMatch, type OpportunityStatus } from '../../src/lib/v3OrgsOpportunities.ts';
 import { SECURITY_HEADER_ASSESSMENT } from '../../src/lib/v3AdminPlatform.ts';
-import { isMissingSchemaError } from './d1Compat.ts';
+import { isSafeHttpUrl } from '../../src/lib/validation.ts';
+import { bytesToBase64Url, sha256Hex } from './crypto.ts';
+import { isMissingSchemaError, isUniqueConstraintError } from './d1Compat.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
 import type { UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
@@ -2075,6 +2078,747 @@ export async function handleV3WorkerRoute(
       if (isMissingSchemaError(err)) {
         return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
       }
+      throw err;
+    }
+  }
+
+  // --- WORKSTREAM 2 (0008): Learning Plans & Curated Resources ---
+  if (pathname === '/api/mentorship/plans' && (method === 'GET' || method === 'POST')) {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      if (method === 'GET') {
+        const rows = await env.DB.prepare(
+          `SELECT id, user_id, title, focus_area, milestones_json, progress_percent, updated_at
+           FROM learning_plans WHERE user_id = ? ORDER BY updated_at DESC LIMIT 50`
+        )
+          .bind(auth.user.id)
+          .all<Record<string, unknown>>();
+        return jsonResponse(
+          {
+            plans: (rows.results ?? []).map((r) => {
+              let milestones: Array<{ id: string; title: string; completed: boolean }> = [];
+              try {
+                const parsed = JSON.parse(String(r.milestones_json ?? '[]'));
+                if (Array.isArray(parsed)) milestones = parsed;
+              } catch {
+                milestones = [];
+              }
+              return {
+                id: r.id,
+                userId: r.user_id,
+                title: r.title,
+                focusArea: r.focus_area,
+                milestones,
+                progressPercent: Number(r.progress_percent ?? 0),
+                updatedAt: r.updated_at,
+              };
+            }),
+          },
+          200,
+          request,
+          env,
+          { noStore: true }
+        );
+      }
+      const body = await readJsonBody<{ title?: string; focusArea?: string; milestones?: string[] }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const title = String(body.data?.title ?? '').trim().slice(0, 140);
+      const focusArea = String(body.data?.focusArea ?? '').trim().slice(0, 80);
+      if (title.length < 3 || !focusArea) {
+        return jsonResponse({ error: 'Provide a learning plan title and focus area.' }, 400, request, env);
+      }
+      const milestones = (Array.isArray(body.data?.milestones) ? body.data.milestones : [])
+        .map((m) => String(m ?? '').trim().slice(0, 140))
+        .filter(Boolean)
+        .slice(0, 10)
+        .map((m) => ({ id: `lm-${crypto.randomUUID()}`, title: m, completed: false }));
+      const progressPercent = computeLearningPlanProgress(milestones);
+      const id = `lp-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO learning_plans (id, user_id, title, focus_area, milestones_json, progress_percent, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(id, auth.user.id, title, focusArea, JSON.stringify(milestones), progressPercent, now, now)
+        .run();
+      return jsonResponse(
+        { plan: { id, userId: auth.user.id, title, focusArea, milestones, progressPercent, updatedAt: now } },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      throw err;
+    }
+  }
+
+  const toggleMilestoneMatch = /^\/api\/mentorship\/plans\/([^/]+)\/milestones\/([^/]+)\/toggle$/.exec(pathname);
+  if (toggleMilestoneMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const planId = decodeURIComponent(toggleMilestoneMatch[1]);
+    const msId = decodeURIComponent(toggleMilestoneMatch[2]);
+    try {
+      const row = await env.DB.prepare(
+        `SELECT id, user_id, title, focus_area, milestones_json FROM learning_plans WHERE id = ? AND user_id = ?`
+      )
+        .bind(planId, auth.user.id)
+        .first<{ id: string; user_id: string; title: string; focus_area: string; milestones_json: string }>();
+      if (!row) return jsonResponse({ error: 'Learning plan not found.' }, 404, request, env);
+      let milestones: Array<{ id: string; title: string; completed: boolean }> = [];
+      try {
+        const parsed = JSON.parse(row.milestones_json);
+        if (Array.isArray(parsed)) milestones = parsed;
+      } catch {
+        milestones = [];
+      }
+      const target = milestones.find((m) => m.id === msId);
+      if (!target) return jsonResponse({ error: 'Milestone not found.' }, 404, request, env);
+      target.completed = !target.completed;
+      const progressPercent = computeLearningPlanProgress(milestones);
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `UPDATE learning_plans SET milestones_json = ?, progress_percent = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+      )
+        .bind(JSON.stringify(milestones), progressPercent, now, row.id, auth.user.id)
+        .run();
+      return jsonResponse(
+        { plan: { id: row.id, userId: row.user_id, title: row.title, focusArea: row.focus_area, milestones, progressPercent, updatedAt: now } },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/mentorship/resources' && (method === 'GET' || method === 'POST')) {
+    try {
+      if (method === 'GET') {
+        const rows = await env.DB.prepare(
+          `SELECT r.id, r.title, r.topic, r.resource_type, r.url, r.difficulty, r.summary, u.username AS submitted_by, r.created_at
+           FROM learning_resources r
+           LEFT JOIN users u ON u.id = r.submitted_by_user_id
+           ORDER BY r.created_at DESC LIMIT 80`
+        ).all<Record<string, unknown>>();
+        return jsonResponse(
+          {
+            resources: (rows.results ?? []).map((r) => ({
+              id: r.id,
+              title: r.title,
+              topic: r.topic,
+              resourceType: r.resource_type,
+              url: r.url,
+              difficulty: r.difficulty,
+              summary: r.summary,
+              submittedBy: r.submitted_by ?? 'member',
+              createdAt: r.created_at,
+            })),
+          },
+          200,
+          request,
+          env
+        );
+      }
+      const auth = await requireAuth();
+      if (!auth.user) return auth.response;
+      const body = await readJsonBody<{
+        title?: string; topic?: string; resourceType?: string; url?: string; difficulty?: string; summary?: string;
+      }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const title = String(body.data?.title ?? '').trim().slice(0, 140);
+      const resUrl = String(body.data?.url ?? '').trim();
+      const topic = String(body.data?.topic ?? 'general').trim().slice(0, 60) || 'general';
+      if (title.length < 3 || !isSafeHttpUrl(resUrl)) {
+        return jsonResponse({ error: 'Provide a title and valid http/https URL.' }, 400, request, env);
+      }
+      const resourceType = ['tutorial', 'article', 'video', 'docs', 'project_path'].includes(String(body.data?.resourceType ?? 'article'))
+        ? String(body.data?.resourceType ?? 'article')
+        : 'article';
+      const difficulty = ['beginner', 'intermediate', 'advanced'].includes(String(body.data?.difficulty ?? 'beginner'))
+        ? String(body.data?.difficulty ?? 'beginner')
+        : 'beginner';
+      const summary = String(body.data?.summary ?? '').trim().slice(0, 400);
+      const id = `res-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO learning_resources (id, title, topic, resource_type, url, difficulty, summary, submitted_by_user_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(id, title, topic, resourceType, resUrl, difficulty, summary, auth.user.id, now)
+        .run();
+      return jsonResponse(
+        { resource: { id, title, topic, resourceType, url: resUrl, difficulty, summary, submittedBy: auth.user.username, createdAt: now } },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      throw err;
+    }
+  }
+
+  // --- WORKSTREAM 3 (0009): Organizations Members, Projects & Teams ---
+  const orgMembersMatch = /^\/api\/organizations\/([^/]+)\/members$/.exec(pathname);
+  if (orgMembersMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const slug = decodeURIComponent(orgMembersMatch[1]).toLowerCase();
+    try {
+      const org = await env.DB.prepare('SELECT id, name FROM organizations WHERE LOWER(slug) = ?').bind(slug).first<{ id: string; name: string }>();
+      if (!org) return jsonResponse({ error: 'Organization not found.' }, 404, request, env);
+      const actorMember = await env.DB.prepare(
+        `SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND status = 'active'`
+      ).bind(org.id, auth.user.id).first<{ role: string }>();
+      if (!canManageOrgRole(actorMember?.role) && !isAdminOrMod(auth.user)) {
+        return jsonResponse({ error: 'Only organization owners or admins can add members.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{ username?: string; role?: string }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const username = String(body.data?.username ?? '').trim().toLowerCase();
+      const target = await env.DB.prepare(
+        'SELECT id, username, display_name FROM users WHERE LOWER(username) = ? AND deactivated_at IS NULL'
+      ).bind(username).first<{ id: string; username: string; display_name: string }>();
+      if (!target) return jsonResponse({ error: 'Developer username not found.' }, 404, request, env);
+      const requestedRole = String(body.data?.role ?? 'member') === 'admin' ? 'admin' : 'member';
+      const now = new Date().toISOString();
+      const existing = await env.DB.prepare(
+        'SELECT id, role FROM organization_members WHERE organization_id = ? AND user_id = ?'
+      ).bind(org.id, target.id).first<{ id: string; role: string }>();
+      if (existing) {
+        const nextRole = existing.role === 'owner' ? 'owner' : requestedRole;
+        await env.DB.prepare(`UPDATE organization_members SET role = ?, status = 'active' WHERE id = ?`).bind(nextRole, existing.id).run();
+        return jsonResponse(
+          { member: { organizationId: org.id, userId: target.id, username: target.username, displayName: target.display_name, role: nextRole, joinedAt: now } },
+          200, request, env, { noStore: true }
+        );
+      }
+      await env.DB.prepare(
+        `INSERT INTO organization_members (id, organization_id, user_id, role, status, joined_at) VALUES (?, ?, ?, ?, 'active', ?)`
+      ).bind(`om-${crypto.randomUUID()}`, org.id, target.id, requestedRole, now).run();
+      await writeAuditLog(env.DB, auth.user.id, 'organization.member_added', 'organization', org.id);
+      return jsonResponse(
+        { member: { organizationId: org.id, userId: target.id, username: target.username, displayName: target.display_name, role: requestedRole, joinedAt: now } },
+        201, request, env, { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      throw err;
+    }
+  }
+
+  const orgProjectsMatch = /^\/api\/organizations\/([^/]+)\/projects$/.exec(pathname);
+  if (orgProjectsMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const slug = decodeURIComponent(orgProjectsMatch[1]).toLowerCase();
+    try {
+      const org = await env.DB.prepare('SELECT id FROM organizations WHERE LOWER(slug) = ?').bind(slug).first<{ id: string }>();
+      if (!org) return jsonResponse({ error: 'Organization not found.' }, 404, request, env);
+      const actorMember = await env.DB.prepare(
+        `SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND status = 'active'`
+      ).bind(org.id, auth.user.id).first<{ role: string }>();
+      if (!canManageOrgRole(actorMember?.role) && !isAdminOrMod(auth.user)) {
+        return jsonResponse({ error: 'Only organization owners or admins can link projects.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{ projectSlug?: string }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const projectSlug = String(body.data?.projectSlug ?? '').trim().toLowerCase();
+      const proj = await env.DB.prepare(
+        'SELECT id, slug, name, short_description, maturity_level, owner_id, archived_at FROM projects WHERE LOWER(slug) = ?'
+      ).bind(projectSlug).first<{ id: string; slug: string; name: string; short_description: string; maturity_level: string; owner_id: string; archived_at: string | null }>();
+      if (!proj) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+      const projRoleRow = proj.owner_id === auth.user.id
+        ? { role: 'owner' }
+        : await env.DB.prepare(`SELECT role FROM project_members WHERE project_id = ? AND user_id = ? AND membership_status = 'active'`).bind(proj.id, auth.user.id).first<{ role: string }>();
+      if (projRoleRow?.role !== 'owner' && projRoleRow?.role !== 'maintainer' && !isAdminOrMod(auth.user)) {
+        return jsonResponse({ error: 'You must be an owner or maintainer of the project to link it.' }, 403, request, env, { noStore: true });
+      }
+      const existingOrg = await env.DB.prepare('SELECT organization_id FROM organization_projects WHERE project_id = ?').bind(proj.id).first<{ organization_id: string }>();
+      if (existingOrg && existingOrg.organization_id !== org.id) {
+        return jsonResponse({ error: 'This project is already linked to another organization.' }, 409, request, env);
+      }
+      if (!existingOrg) {
+        await env.DB.prepare(
+          `INSERT INTO organization_projects (organization_id, project_id, assigned_by_user_id, assigned_at) VALUES (?, ?, ?, ?)`
+        ).bind(org.id, proj.id, auth.user.id, new Date().toISOString()).run();
+      }
+      await writeAuditLog(env.DB, auth.user.id, 'organization.project_linked', 'organization', org.id, proj.id);
+      return jsonResponse(
+        {
+          projectSlug: proj.slug,
+          organizationId: org.id,
+          project: { slug: proj.slug, name: proj.name, shortDescription: proj.short_description, maturity: proj.maturity_level, archivedAt: proj.archived_at ?? null },
+        },
+        201, request, env, { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      throw err;
+    }
+  }
+
+  const orgTeamsMatch = /^\/api\/organizations\/([^/]+)\/teams$/.exec(pathname);
+  if (orgTeamsMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const slug = decodeURIComponent(orgTeamsMatch[1]).toLowerCase();
+    try {
+      const org = await env.DB.prepare('SELECT id FROM organizations WHERE LOWER(slug) = ?').bind(slug).first<{ id: string }>();
+      if (!org) return jsonResponse({ error: 'Organization not found.' }, 404, request, env);
+      const actorMember = await env.DB.prepare(
+        `SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND status = 'active'`
+      ).bind(org.id, auth.user.id).first<{ role: string }>();
+      if (!canManageOrgRole(actorMember?.role) && !isAdminOrMod(auth.user)) {
+        return jsonResponse({ error: 'Only organization owners or admins can create teams.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{ name?: string; description?: string }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const name = String(body.data?.name ?? '').trim().slice(0, 80);
+      if (name.length < 2) return jsonResponse({ error: 'Team name must be at least 2 characters.' }, 400, request, env);
+      const description = String(body.data?.description ?? '').trim().slice(0, 400);
+      const id = `team-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO organization_teams (id, organization_id, name, description, created_at) VALUES (?, ?, ?, ?, ?)`
+      ).bind(id, org.id, name, description, now).run();
+      return jsonResponse({ team: { id, organizationId: org.id, name, description, createdAt: now } }, 201, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      if (isUniqueConstraintError(err)) return jsonResponse({ error: 'A team with that name already exists in this organization.' }, 409, request, env);
+      throw err;
+    }
+  }
+
+  // --- WORKSTREAM 4 (0009): Opportunities Management & Consent-Based Talent Discovery ---
+  if (pathname === '/api/opportunities/mine' && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      const rows = await env.DB.prepare(
+        `SELECT o.*, p.slug AS project_slug,
+                (SELECT COUNT(*) FROM opportunity_applications a WHERE a.opportunity_id = o.id) AS applications_count
+         FROM opportunities o
+         LEFT JOIN projects p ON p.id = o.project_id
+         WHERE o.created_by_user_id = ?
+         ORDER BY o.created_at DESC LIMIT 60`
+      ).bind(auth.user.id).all<Record<string, unknown>>();
+      return jsonResponse(
+        {
+          opportunities: (rows.results ?? []).map((r) => ({
+            id: r.id,
+            organizationId: r.organization_id ?? null,
+            projectSlug: r.project_slug ?? null,
+            createdByUserId: r.created_by_user_id,
+            title: r.title,
+            roleTitle: r.role_title,
+            compensationType: r.compensation_type,
+            compensationSummary: r.compensation_summary,
+            description: r.description,
+            requiredSkills: parseStringArrayJson(r.required_skills_json),
+            eligibility: r.eligibility,
+            availabilityExpectation: r.availability_expectation,
+            deadlineDate: r.deadline_date ?? null,
+            status: r.status,
+            applicationsCount: Number(r.applications_count ?? 0),
+            createdAt: r.created_at,
+          })),
+        },
+        200, request, env, { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/opportunities/applications/mine' && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      const rows = await env.DB.prepare(
+        `SELECT a.*, o.title AS opportunity_title, o.role_title, o.status AS opportunity_status
+         FROM opportunity_applications a
+         JOIN opportunities o ON o.id = a.opportunity_id
+         WHERE a.applicant_user_id = ?
+         ORDER BY a.created_at DESC LIMIT 60`
+      ).bind(auth.user.id).all<Record<string, unknown>>();
+      return jsonResponse(
+        {
+          applications: (rows.results ?? []).map((r) => ({
+            id: r.id,
+            opportunityId: r.opportunity_id,
+            opportunityTitle: r.opportunity_title,
+            roleTitle: r.role_title,
+            opportunityStatus: r.opportunity_status,
+            coverNote: r.cover_note,
+            evidenceSummary: r.evidence_summary,
+            status: r.status,
+            shortlisted: Boolean(r.shortlisted),
+            reviewerFeedback: r.reviewer_feedback,
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+          })),
+        },
+        200, request, env, { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      throw err;
+    }
+  }
+
+  const oppStatusMatch = /^\/api\/opportunities\/([^/]+)\/status$/.exec(pathname);
+  if (oppStatusMatch && method === 'PATCH') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const oppId = decodeURIComponent(oppStatusMatch[1]);
+    try {
+      const opp = await env.DB.prepare('SELECT id, organization_id, created_by_user_id, status FROM opportunities WHERE id = ?')
+        .bind(oppId).first<{ id: string; organization_id: string | null; created_by_user_id: string; status: OpportunityStatus }>();
+      if (!opp) return jsonResponse({ error: 'Opportunity not found.' }, 404, request, env);
+      const orgRole = opp.organization_id
+        ? (await env.DB.prepare(`SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND status = 'active'`).bind(opp.organization_id, auth.user.id).first<{ role: string }>())?.role
+        : null;
+      if (opp.created_by_user_id !== auth.user.id && !canManageOrgRole(orgRole) && !isAdminOrMod(auth.user)) {
+        return jsonResponse({ error: 'Only the opportunity owner can change its status.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{ status?: OpportunityStatus }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const nextStatus = body.data?.status;
+      if (!nextStatus || !['draft', 'published', 'paused', 'closed', 'archived'].includes(nextStatus)) {
+        return jsonResponse({ error: 'Invalid status.' }, 400, request, env);
+      }
+      if (!canTransitionOpportunityStatus(opp.status, nextStatus)) {
+        return jsonResponse({ error: `Cannot transition opportunity from ${opp.status} to ${nextStatus}.` }, 409, request, env);
+      }
+      await env.DB.prepare('UPDATE opportunities SET status = ?, updated_at = ? WHERE id = ?')
+        .bind(nextStatus, new Date().toISOString(), opp.id).run();
+      await writeAuditLog(env.DB, auth.user.id, `opportunity.status_${nextStatus}`, 'opportunity', opp.id);
+      return jsonResponse({ opportunity: { id: opp.id, status: nextStatus } }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      throw err;
+    }
+  }
+
+  const oppApplyMatch = /^\/api\/opportunities\/([^/]+)\/apply$/.exec(pathname);
+  if (oppApplyMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const oppId = decodeURIComponent(oppApplyMatch[1]);
+    try {
+      const opp = await env.DB.prepare('SELECT id, title, status FROM opportunities WHERE id = ?').bind(oppId).first<{ id: string; title: string; status: string }>();
+      if (!opp || opp.status !== 'published') {
+        return jsonResponse({ error: 'Opportunity is not accepting applications.' }, 404, request, env);
+      }
+      const body = await readJsonBody<{ coverNote?: string; evidenceSummary?: string }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const coverNote = String(body.data?.coverNote ?? '').trim().slice(0, 2000);
+      if (coverNote.length < 10) {
+        return jsonResponse({ error: 'Provide a short note (at least 10 characters).' }, 400, request, env);
+      }
+      const evidenceSummary = String(body.data?.evidenceSummary ?? '').trim().slice(0, 600);
+      const id = `app-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO opportunity_applications (id, opportunity_id, applicant_user_id, cover_note, evidence_summary, status, shortlisted, reviewer_feedback, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'submitted', 0, '', ?, ?)`
+      ).bind(id, opp.id, auth.user.id, coverNote, evidenceSummary, now, now).run();
+      return jsonResponse(
+        {
+          application: {
+            id, opportunityId: opp.id, applicantUserId: auth.user.id, applicantUsername: auth.user.username,
+            applicantDisplayName: auth.user.display_name, coverNote, evidenceSummary,
+            status: 'submitted', shortlisted: false, reviewerFeedback: '', createdAt: now, updatedAt: now,
+          },
+        },
+        201, request, env, { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      if (isUniqueConstraintError(err)) return jsonResponse({ error: 'You have already applied to this opportunity.' }, 409, request, env);
+      throw err;
+    }
+  }
+
+  const oppAppsMatch = /^\/api\/opportunities\/([^/]+)\/applications$/.exec(pathname);
+  if (oppAppsMatch && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const oppId = decodeURIComponent(oppAppsMatch[1]);
+    try {
+      const opp = await env.DB.prepare('SELECT id, organization_id, created_by_user_id FROM opportunities WHERE id = ?')
+        .bind(oppId).first<{ id: string; organization_id: string | null; created_by_user_id: string }>();
+      if (!opp) return jsonResponse({ error: 'Opportunity not found.' }, 404, request, env);
+      const orgRole = opp.organization_id
+        ? (await env.DB.prepare(`SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND status = 'active'`).bind(opp.organization_id, auth.user.id).first<{ role: string }>())?.role
+        : null;
+      const canViewAll = opp.created_by_user_id === auth.user.id || canManageOrgRole(orgRole) || isAdminOrMod(auth.user);
+      const rows = canViewAll
+        ? await env.DB.prepare(
+            `SELECT a.*, u.username, u.display_name FROM opportunity_applications a JOIN users u ON u.id = a.applicant_user_id WHERE a.opportunity_id = ? ORDER BY a.created_at DESC`
+          ).bind(opp.id).all<Record<string, unknown>>()
+        : await env.DB.prepare(
+            `SELECT a.*, u.username, u.display_name FROM opportunity_applications a JOIN users u ON u.id = a.applicant_user_id WHERE a.opportunity_id = ? AND a.applicant_user_id = ? ORDER BY a.created_at DESC`
+          ).bind(opp.id, auth.user.id).all<Record<string, unknown>>();
+      return jsonResponse(
+        {
+          applications: (rows.results ?? []).map((r) => ({
+            id: r.id, opportunityId: r.opportunity_id, applicantUserId: r.applicant_user_id,
+            applicantUsername: r.username, applicantDisplayName: r.display_name,
+            coverNote: r.cover_note, evidenceSummary: r.evidence_summary, status: r.status,
+            shortlisted: Boolean(r.shortlisted), reviewerFeedback: r.reviewer_feedback,
+            createdAt: r.created_at, updatedAt: r.updated_at,
+          })),
+        },
+        200, request, env, { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      throw err;
+    }
+  }
+
+  const oppAppItemMatch = /^\/api\/opportunities\/([^/]+)\/applications\/([^/]+)$/.exec(pathname);
+  if (oppAppItemMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const oppId = decodeURIComponent(oppAppItemMatch[1]);
+    const appId = decodeURIComponent(oppAppItemMatch[2]);
+    try {
+      const app = await env.DB.prepare('SELECT id, applicant_user_id FROM opportunity_applications WHERE id = ? AND opportunity_id = ?')
+        .bind(appId, oppId).first<{ id: string; applicant_user_id: string }>();
+      if (!app) return jsonResponse({ error: 'Application not found.' }, 404, request, env);
+      if (app.applicant_user_id !== auth.user.id) {
+        return jsonResponse({ error: 'You can only withdraw your own application.' }, 403, request, env, { noStore: true });
+      }
+      await env.DB.prepare(`UPDATE opportunity_applications SET status = 'withdrawn', updated_at = ? WHERE id = ?`)
+        .bind(new Date().toISOString(), app.id).run();
+      return jsonResponse({ ok: true, id: app.id, status: 'withdrawn' }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      throw err;
+    }
+  }
+
+  const oppAppReviewMatch = /^\/api\/opportunities\/([^/]+)\/applications\/([^/]+)\/review$/.exec(pathname);
+  if (oppAppReviewMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const oppId = decodeURIComponent(oppAppReviewMatch[1]);
+    const appId = decodeURIComponent(oppAppReviewMatch[2]);
+    try {
+      const opp = await env.DB.prepare('SELECT id, organization_id, project_id, created_by_user_id FROM opportunities WHERE id = ?')
+        .bind(oppId).first<{ id: string; organization_id: string | null; project_id: string | null; created_by_user_id: string }>();
+      if (!opp) return jsonResponse({ error: 'Opportunity not found.' }, 404, request, env);
+      const orgRole = opp.organization_id
+        ? (await env.DB.prepare(`SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND status = 'active'`).bind(opp.organization_id, auth.user.id).first<{ role: string }>())?.role
+        : null;
+      if (opp.created_by_user_id !== auth.user.id && !canManageOrgRole(orgRole) && !isAdminOrMod(auth.user)) {
+        return jsonResponse({ error: 'Only the opportunity owner or org manager can review applications.' }, 403, request, env, { noStore: true });
+      }
+      const app = await env.DB.prepare('SELECT id, applicant_user_id FROM opportunity_applications WHERE id = ? AND opportunity_id = ?')
+        .bind(appId, opp.id).first<{ id: string; applicant_user_id: string }>();
+      if (!app) return jsonResponse({ error: 'Application not found.' }, 404, request, env);
+      const body = await readJsonBody<{ status?: string; reviewerFeedback?: string }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const rawStatus = String(body.data?.status ?? '');
+      // Map UI status aliases to D1 CHECK constraint ('submitted'|'reviewing'|'interview'|'accepted'|'declined'|'withdrawn')
+      const dbStatus = rawStatus === 'shortlisted' ? 'reviewing' : rawStatus === 'rejected' ? 'declined' : rawStatus;
+      if (!['reviewing', 'interview', 'accepted', 'declined'].includes(dbStatus)) {
+        return jsonResponse({ error: 'Choose shortlisted, accepted, or rejected.' }, 400, request, env);
+      }
+      const shortlisted = rawStatus === 'shortlisted' || dbStatus === 'accepted' ? 1 : 0;
+      const feedback = String(body.data?.reviewerFeedback ?? '').trim().slice(0, 600);
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `UPDATE opportunity_applications SET status = ?, shortlisted = ?, reviewer_feedback = ?, reviewed_by_user_id = ?, updated_at = ? WHERE id = ?`
+      ).bind(dbStatus, shortlisted, feedback, auth.user.id, now, app.id).run();
+      await writeAuditLog(env.DB, auth.user.id, `opportunity.application_${dbStatus}`, 'application', app.id);
+      return jsonResponse({ application: { id: app.id, status: dbStatus, shortlisted: Boolean(shortlisted), reviewerFeedback: feedback, updatedAt: now } }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/talent/preferences' && (method === 'GET' || method === 'PUT')) {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      if (method === 'GET') {
+        const row = await env.DB.prepare('SELECT * FROM talent_discovery_opt_in WHERE user_id = ?')
+          .bind(auth.user.id).first<Record<string, unknown>>();
+        return jsonResponse(
+          {
+            preferences: row
+              ? {
+                  userId: auth.user.id,
+                  discoverable: Boolean(row.discoverable),
+                  desiredRoles: parseStringArrayJson(row.desired_roles_json),
+                  compensationPreferences: parseStringArrayJson(row.compensation_preferences_json),
+                  showVerifiedOnly: Boolean(row.show_verified_only),
+                  updatedAt: row.updated_at,
+                }
+              : {
+                  userId: auth.user.id,
+                  discoverable: false,
+                  desiredRoles: [],
+                  compensationPreferences: [],
+                  showVerifiedOnly: false,
+                  updatedAt: new Date().toISOString(),
+                },
+          },
+          200, request, env, { noStore: true }
+        );
+      }
+      const body = await readJsonBody<{ discoverable?: boolean; desiredRoles?: string[]; compensationPreferences?: string[]; showVerifiedOnly?: boolean }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const discoverable = body.data?.discoverable ? 1 : 0;
+      const desiredRoles = (Array.isArray(body.data?.desiredRoles) ? body.data.desiredRoles : []).map((s) => String(s).trim()).filter(Boolean).slice(0, 8);
+      const compPrefs = (Array.isArray(body.data?.compensationPreferences) ? body.data.compensationPreferences : []).map((s) => String(s).trim()).filter(Boolean).slice(0, 5);
+      const showVerifiedOnly = body.data?.showVerifiedOnly ? 1 : 0;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO talent_discovery_opt_in (user_id, discoverable, desired_roles_json, compensation_preferences_json, show_verified_only, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET discoverable = excluded.discoverable, desired_roles_json = excluded.desired_roles_json, compensation_preferences_json = excluded.compensation_preferences_json, show_verified_only = excluded.show_verified_only, updated_at = excluded.updated_at`
+      ).bind(auth.user.id, discoverable, JSON.stringify(desiredRoles), JSON.stringify(compPrefs), showVerifiedOnly, now).run();
+      return jsonResponse(
+        {
+          preferences: {
+            userId: auth.user.id, discoverable: Boolean(discoverable), desiredRoles,
+            compensationPreferences: compPrefs, showVerifiedOnly: Boolean(showVerifiedOnly), updatedAt: now,
+          },
+        },
+        200, request, env, { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/talent/discover' && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      const skillFilter = (url.searchParams.get('skill') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      const rows = await env.DB.prepare(
+        `SELECT t.user_id, t.desired_roles_json, u.username, u.display_name, u.availability, u.skills_json,
+                (SELECT COUNT(*) FROM contributions c WHERE c.user_id = u.id AND c.verification_status = 'maintainer_approved') AS verified_count
+         FROM talent_discovery_opt_in t
+         JOIN users u ON u.id = t.user_id
+         WHERE t.discoverable = 1 AND u.deactivated_at IS NULL
+         LIMIT 60`
+      ).all<Record<string, unknown>>();
+      const developers = (rows.results ?? [])
+        .map((r) => {
+          const skills = parseStringArrayJson(r.skills_json);
+          const verifiedContributions = Number(r.verified_count ?? 0);
+          const match = explainTalentMatch({ requiredSkills: skillFilter, declaredSkills: skills, verifiedContributionCount: verifiedContributions });
+          return {
+            username: r.username,
+            displayName: r.display_name,
+            skills,
+            desiredRoles: parseStringArrayJson(r.desired_roles_json),
+            availability: r.availability,
+            verifiedContributions,
+            matchExplanation: match.explanation,
+            score: match.score,
+          };
+        })
+        .sort((a, b) => b.score - a.score);
+      return jsonResponse({ developers, note: 'Only developers who explicitly opted into talent discovery appear here.' }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      throw err;
+    }
+  }
+
+  // --- WORKSTREAM 6 (0010): Scoped Hashed API Keys ---
+  if (pathname === '/api/api-keys' && (method === 'GET' || method === 'POST')) {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      if (method === 'GET') {
+        const rows = await env.DB.prepare(
+          `SELECT id, user_id, label, key_prefix, scopes_json, last_used_at, expires_at, revoked_at, created_at
+           FROM api_keys WHERE user_id = ? ORDER BY created_at DESC LIMIT 40`
+        ).bind(auth.user.id).all<Record<string, unknown>>();
+        return jsonResponse(
+          {
+            allowedScopes: ALLOWED_API_KEY_SCOPES,
+            keys: (rows.results ?? []).map((r) => ({
+              id: r.id, userId: r.user_id, label: r.label, keyPrefix: r.key_prefix,
+              scopes: parseStringArrayJson(r.scopes_json), lastUsedAt: r.last_used_at ?? null,
+              expiresAt: r.expires_at ?? null, revokedAt: r.revoked_at ?? null, createdAt: r.created_at,
+            })),
+          },
+          200, request, env, { noStore: true }
+        );
+      }
+      const body = await readJsonBody<{ label?: string; scopes?: string[] }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const label = String(body.data?.label ?? '').trim();
+      if (label.length < 2 || label.length > 64) {
+        return jsonResponse({ error: 'Provide a label between 2 and 64 characters.' }, 400, request, env);
+      }
+      const requestedScopes = Array.isArray(body.data?.scopes)
+        ? body.data.scopes.filter((s) => ALLOWED_API_KEY_SCOPES.includes(String(s) as (typeof ALLOWED_API_KEY_SCOPES)[number]))
+        : ['read:projects'];
+      const scopes = requestedScopes.length > 0 ? requestedScopes : ['read:projects'];
+      const rawBytes = new Uint8Array(24);
+      crypto.getRandomValues(rawBytes);
+      const plaintextKey = `dwk_${bytesToBase64Url(rawBytes)}`;
+      const keyPrefix = plaintextKey.slice(0, 12);
+      const keyHash = await sha256Hex(plaintextKey);
+      const id = `ak-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO api_keys (id, user_id, label, key_prefix, key_hash, scopes_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).bind(id, auth.user.id, label, keyPrefix, keyHash, JSON.stringify(scopes), now).run();
+      await writeAuditLog(env.DB, auth.user.id, 'api_key.created', 'api_key', id);
+      return jsonResponse(
+        {
+          key: { id, userId: auth.user.id, label, keyPrefix, scopes, revokedAt: null, createdAt: now },
+          plaintextKeyOnce: plaintextKey,
+          warning: 'Copy this key now. Only its SHA-256 hash is stored and it cannot be shown again.',
+        },
+        201, request, env, { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0010_v3_ai_automation_admin.sql');
+      throw err;
+    }
+  }
+
+  const apiKeyItemMatch = /^\/api\/api-keys\/([^/]+)$/.exec(pathname);
+  if (apiKeyItemMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const keyId = decodeURIComponent(apiKeyItemMatch[1]);
+    try {
+      const revokedAt = new Date().toISOString();
+      const res = await env.DB.prepare('UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ?')
+        .bind(revokedAt, keyId, auth.user.id).run();
+      if (!Number(res.meta?.changes ?? 0)) {
+        return jsonResponse({ error: 'API key not found.' }, 404, request, env);
+      }
+      await writeAuditLog(env.DB, auth.user.id, 'api_key.revoked', 'api_key', keyId);
+      return jsonResponse({ ok: true, revokedAt }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0010_v3_ai_automation_admin.sql');
       throw err;
     }
   }

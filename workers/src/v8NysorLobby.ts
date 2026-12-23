@@ -481,8 +481,8 @@ export async function handleV8NysorLobbyWorkerRoute(
         return jsonResponse({ status: 'closed', closedAt: now }, 200, request, env, { noStore: true });
       }
 
-      // Submit or revise quest evidence
-      const submitMatch = pathname.match(/^\/api\/nysor\/lobby\/quests\/([^/]+)\/submit$/);
+      // Submit or revise quest evidence (supports both /submissions and /submit)
+      const submitMatch = pathname.match(/^\/api\/nysor\/lobby\/quests\/([^/]+)\/(?:submit|submissions)$/);
       if (submitMatch && method === 'POST') {
         const slug = decodeURIComponent(submitMatch[1]).toLowerCase();
         const quest = await env.DB.prepare('SELECT id, title, status FROM nysor_quests WHERE slug = ?').bind(slug).first<{ id: string; title: string; status: string }>();
@@ -494,23 +494,71 @@ export async function handleV8NysorLobbyWorkerRoute(
         const evidenceUrl = String(body.data.evidenceUrl ?? '').trim();
         if (summary.length < 15) return jsonResponse({ error: 'Provide a factual summary of at least 15 characters.' }, 400, request, env);
         if (!isSafeHttpUrl(evidenceUrl)) return jsonResponse({ error: 'Provide a valid http(s) evidence URL.' }, 400, request, env);
+        const revisionOf = body.data.revisionOfSubmissionId ? String(body.data.revisionOfSubmissionId).trim() : null;
+        if (revisionOf) {
+          const prior = await env.DB.prepare(
+            'SELECT id FROM nysor_quest_submissions WHERE id = ? AND quest_id = ? AND user_id = ?',
+          )
+            .bind(revisionOf, quest.id, user.id)
+            .first<{ id: string }>();
+          if (!prior) {
+            return jsonResponse({ error: 'Revision target submission not found for your account on this quest.' }, 400, request, env);
+          }
+        }
         const id = `nqs-${crypto.randomUUID()}`;
         const now = new Date().toISOString();
         await env.DB.prepare(
           `INSERT INTO nysor_quest_submissions (id, quest_id, user_id, summary, evidence_url, status, review_note, revision_of_submission_id, created_at)
            VALUES (?, ?, ?, ?, ?, 'submitted', '', ?, ?)`,
         )
-          .bind(id, quest.id, user.id, summary.slice(0, 1500), evidenceUrl, body.data.revisionOfSubmissionId ?? null, now)
+          .bind(id, quest.id, user.id, summary.slice(0, 1500), evidenceUrl, revisionOf, now)
           .run();
         await appendAuditEvent(
           env,
           { id: user.id, label: actorLabel },
-          body.data.revisionOfSubmissionId ? 'nysor.submission.revised' : 'nysor.submission.created',
+          revisionOf ? 'nysor.submission.revised' : 'nysor.submission.created',
           'nysor_quest',
           quest.id,
           id,
         );
-        return jsonResponse({ submission: { id, status: 'submitted', createdAt: now } }, 201, request, env, { noStore: true });
+        return jsonResponse(
+          {
+            submission: {
+              id,
+              status: 'submitted',
+              createdAt: now,
+              githubVerification: {
+                status: 'unverified',
+                summary: 'Saved for independent human review. Automated GitHub verification is not enabled on this Worker.',
+              },
+            },
+          },
+          201,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
+
+      // Honest GitHub verification endpoint (checks auth + existence, never fakes success)
+      const verifyGithubMatch = pathname.match(/^\/api\/nysor\/lobby\/submissions\/([^/]+)\/verify-github$/);
+      if (verifyGithubMatch && method === 'POST') {
+        const subId = decodeURIComponent(verifyGithubMatch[1]);
+        const sub = await env.DB.prepare('SELECT id, evidence_url FROM nysor_quest_submissions WHERE id = ?')
+          .bind(subId)
+          .first<{ id: string; evidence_url: string }>();
+        if (!sub) return jsonResponse({ error: 'Submission not found.' }, 404, request, env);
+        return jsonResponse(
+          {
+            error: 'Live GitHub verification is not configured on this Worker. Reviewers should inspect the linked evidence URL directly.',
+            status: 'provider_unconfigured',
+            evidenceUrl: sub.evidence_url,
+          },
+          501,
+          request,
+          env,
+          { noStore: true },
+        );
       }
 
       // Domain-scoped independent review
@@ -851,6 +899,71 @@ export async function handleV8NysorLobbyWorkerRoute(
             createdAt: p.created_at,
             replies: repliesByPost.get(p.id) ?? [],
           })),
+        },
+        200,
+        request,
+        env,
+      );
+    }
+
+    if (pathname === '/api/nysor/lobby/roster' && method === 'GET') {
+      const [progRes, ranksRes, reviewsRes, usersRes] = await Promise.all([
+        env.DB.prepare('SELECT * FROM nysor_progression_ledger ORDER BY created_at DESC').all<ProgRow>(),
+        env.DB.prepare('SELECT user_id, appointed_rank FROM nysor_contributor_ranks').all<{ user_id: string; appointed_rank: NysorRankId | null }>().catch(() => ({ results: [] })),
+        env.DB.prepare("SELECT reviewer_user_id, COUNT(*) AS cnt FROM nysor_quest_submissions WHERE status = 'accepted' AND reviewer_user_id IS NOT NULL GROUP BY reviewer_user_id")
+          .all<{ reviewer_user_id: string; cnt: number }>().catch(() => ({ results: [] })),
+        env.DB.prepare('SELECT id, username, display_name FROM users WHERE deactivated_at IS NULL').all<{ id: string; username: string; display_name: string }>(),
+      ]);
+      const progByUser = new Map<string, NysorProgressionEntry[]>();
+      const userIds = new Set<string>();
+      for (const r of progRes.results ?? []) {
+        userIds.add(r.user_id);
+        const list = progByUser.get(r.user_id) ?? [];
+        list.push(mapProgRow(r));
+        progByUser.set(r.user_id, list);
+      }
+      const appointedByUser = new Map<string, NysorRankId | null>();
+      for (const r of ranksRes.results ?? []) {
+        userIds.add(r.user_id);
+        appointedByUser.set(r.user_id, r.appointed_rank);
+      }
+      const reviewsByUser = new Map((reviewsRes.results ?? []).map((r) => [r.reviewer_user_id, Number(r.cnt)]));
+      const userMap = new Map((usersRes.results ?? []).map((u) => [u.id, u]));
+      const roster = Array.from(userIds)
+        .map((uid) => {
+          const u = userMap.get(uid);
+          const computed = computeContributorRank({
+            entries: progByUser.get(uid) ?? [],
+            verifiedReviewsCount: reviewsByUser.get(uid) ?? 0,
+            appointedRank: appointedByUser.get(uid) ?? null,
+          });
+          const topSpecs = [...computed.specializations]
+            .filter((s) => s.points > 0)
+            .sort((a, b) => b.points - a.points)
+            .slice(0, 2);
+          return {
+            userId: uid,
+            username: u?.username ?? uid,
+            displayName: u?.display_name ?? 'Contributor',
+            rank: computed.rank.id,
+            rankLabel: computed.rank.label,
+            rankOrder: computed.rank.order,
+            isMaintainerAppointed: computed.isMaintainerAppointed,
+            acceptedQuests: computed.acceptedQuests,
+            topSpecializations: topSpecs.map((s) => ({
+              id: s.id,
+              shortLabel: s.shortLabel,
+              level: s.level,
+              levelLabel: s.levelLabel,
+            })),
+            isSample: false,
+          };
+        })
+        .sort((a, b) => b.rankOrder - a.rankOrder || b.acceptedQuests - a.acceptedQuests);
+      return jsonResponse(
+        {
+          roster,
+          note: 'Contributor lobby highlights demonstrated skills and mentorship readiness — not vanity rankings.',
         },
         200,
         request,

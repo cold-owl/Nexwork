@@ -1,3 +1,4 @@
+import './lib/zodConfig';
 import { createRoot } from 'react-dom/client';
 import '@fontsource/manrope/400.css';
 import '@fontsource/manrope/500.css';

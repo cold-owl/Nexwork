@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+z.config({ jitless: true });
+
 /**
  * Validates that a user-supplied URL uses strictly http: or https: schemes,
  * blocking javascript:, data:, vbscript:, and malformed relative injections.
