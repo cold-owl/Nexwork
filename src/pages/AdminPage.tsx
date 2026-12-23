@@ -132,7 +132,7 @@ export default function AdminPage() {
   return (
     <div className="max-w-[1160px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-8">
       <div className="pb-6 border-b border-line">
-        <h1 className="text-3xl font-semibold tracking-tight text-ink">Administration &amp; Governance</h1>
+        <h1 className="text-3xl font-semibold tracking-tight text-ink" id="admin-overview">Administration &amp; Governance</h1>
         <p className="mt-1.5 text-sm text-ink-secondary">
           Aggregate, privacy-conscious metrics, moderation queues, integration readiness, and security posture.
         </p>
@@ -161,7 +161,7 @@ export default function AdminPage() {
       {overview ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <section className="rounded-lg border border-line bg-surface p-4 space-y-2">
-            <h2 className="text-sm font-semibold text-ink">Project maturity distribution</h2>
+            <h2 className="text-sm font-semibold text-ink" id="admin-projects">Project maturity distribution</h2>
             <ul className="space-y-1 text-xs font-mono text-ink-secondary tabular-nums">
               <li>Level 1 · Idea: <strong className="text-ink">{overview.maturityBreakdown.idea}</strong></li>
               <li>Level 2 · Active: <strong className="text-ink">{overview.maturityBreakdown.active}</strong></li>
@@ -181,7 +181,7 @@ export default function AdminPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
-          <h2 className="text-sm font-semibold text-ink">Integration health matrix</h2>
+          <h2 className="text-sm font-semibold text-ink" id="admin-integrations">Integration health matrix</h2>
           {health ? (
             <ul className="divide-y divide-line text-xs">
               {Object.entries(health).map(([key, state]) => (
@@ -223,7 +223,7 @@ export default function AdminPage() {
         </section>
 
         <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
-          <h2 className="text-sm font-semibold text-ink">Publish platform notice</h2>
+          <h2 className="text-sm font-semibold text-ink" id="admin-notices">Publish platform notice</h2>
           <form onSubmit={handlePublishNotice} className="space-y-2.5">
             <input type="text" required value={noticeTitle} onChange={(e) => setNoticeTitle(e.target.value)} placeholder="Notice title" className="w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink" />
             <textarea rows={2} required value={noticeBody} onChange={(e) => setNoticeBody(e.target.value)} placeholder="Maintenance or governance message…" className="w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink" />
@@ -234,7 +234,7 @@ export default function AdminPage() {
       </div>
 
       <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
-        <h2 className="text-sm font-semibold text-ink">Security headers &amp; CSP assessment</h2>
+        <h2 className="text-sm font-semibold text-ink" id="admin-security">Security headers &amp; CSP assessment</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
@@ -258,12 +258,12 @@ export default function AdminPage() {
       </section>
 
       <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
-        <h2 className="text-sm font-semibold text-ink">Moderation queue &amp; audit trail</h2>
+        <h2 className="text-sm font-semibold text-ink" id="admin-moderation">Moderation queue &amp; audit trail</h2>
         <ModerationDashboardPanel platformRole={user.platformRole} />
       </section>
 
       <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
-        <h2 className="text-sm font-semibold text-ink">Draftwork Network safety reports ({networkReports.length})</h2>
+        <h2 className="text-sm font-semibold text-ink" id="admin-network">Draftwork Network safety reports ({networkReports.length})</h2>
         {networkReports.length === 0 ? (
           <p className="text-xs text-ink-muted">No network safety reports submitted in this environment.</p>
         ) : (
@@ -308,7 +308,7 @@ export default function AdminPage() {
       </section>
 
       <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
-        <h2 className="text-sm font-semibold text-ink">Recent webhook deliveries ({webhooks.length})</h2>
+        <h2 className="text-sm font-semibold text-ink" id="admin-webhooks">Recent webhook deliveries ({webhooks.length})</h2>
         {webhooks.length === 0 ? (
           <p className="text-xs text-ink-muted">No GitHub webhook deliveries have been recorded in this environment yet.</p>
         ) : (
@@ -338,7 +338,7 @@ export default function AdminPage() {
       </section>
 
       <section className="rounded-lg border border-line bg-surface p-4 space-y-2">
-        <h2 className="text-sm font-semibold text-ink">Active accounts snapshot ({usersList.length})</h2>
+        <h2 className="text-sm font-semibold text-ink" id="admin-accounts">Active accounts snapshot ({usersList.length})</h2>
         <ul className="divide-y divide-line text-xs">
           {usersList.slice(0, 12).map((u) => (
             <li key={u.id} className="py-1.5 flex items-center justify-between">
