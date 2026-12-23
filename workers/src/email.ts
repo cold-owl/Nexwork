@@ -16,8 +16,10 @@
  *   no-store / no-referrer operator handoff page with no tokens in URLs or logs.
  */
 import {
+  GMAIL_LAUNCH_TICKET_TTL_SECONDS,
   GMAIL_SEND_SCOPE,
   PRODUCTION_GMAIL_CALLBACK_URI,
+  PRODUCTION_GMAIL_LAUNCH_URI,
   buildGmailAuthorizationUrl,
   buildPasswordResetEmail,
   buildPkceChallengeS256,
@@ -28,9 +30,11 @@ import {
   getEmailProviderHealth,
   renderGmailOAuthOperatorPage,
   resolveEmailConfig,
+  sealGmailOAuthLaunchTicket,
   sealGmailOAuthState,
   sendEmailWithRetry,
   sha256Hex,
+  unsealGmailOAuthLaunchTicket,
   unsealGmailOAuthState,
   type EmailSendOptions,
 } from '../../src/lib/email.ts';
@@ -190,12 +194,55 @@ export async function handleEmailWorkerRoute(
       );
     }
 
+    const nowMs = options.nowMs?.() ?? Date.now();
+    const launchCreatedAtIso = new Date(nowMs).toISOString();
+    const launchExpMs = nowMs + GMAIL_LAUNCH_TICKET_TTL_SECONDS * 1000;
+    const launchExpiresAtIso = new Date(launchExpMs).toISOString();
+    const launchNonce = generateOpaqueToken(32);
+    const launchNonceHash = await sha256Hex(launchNonce);
+
+    try {
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM gmail_oauth_launch_tickets WHERE expires_at <= ?').bind(launchCreatedAtIso),
+        env.DB.prepare(
+          `INSERT INTO gmail_oauth_launch_tickets (nonce_hash, admin_user_id, expires_at, used_at, created_at)
+           VALUES (?, ?, ?, NULL, ?)`,
+        ).bind(launchNonceHash, auth.user.id, launchExpiresAtIso, launchCreatedAtIso),
+      ]);
+    } catch (err) {
+      if (isMissingTableError(err)) {
+        return jsonResponse(
+          {
+            error:
+              'Gmail OAuth launch requires additive D1 migration 0018_gmail_oauth_launch_tickets.sql, which has not been applied to this database yet.',
+            status: 'migration_pending',
+          },
+          501,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
+      throw err;
+    }
+
+    const launchTicket = await sealGmailOAuthLaunchTicket(
+      {
+        nonce: launchNonce,
+        adminUserId: auth.user.id,
+        exp: launchExpMs,
+        redirectUri: PRODUCTION_GMAIL_CALLBACK_URI,
+      },
+      clientSecret,
+    );
+    const launchUrl = `${PRODUCTION_GMAIL_LAUNCH_URI}?ticket=${encodeURIComponent(launchTicket)}`;
+
     const state = generateOpaqueToken(32);
     const codeVerifier = generateOpaqueToken(32);
     const codeChallenge = await buildPkceChallengeS256(codeVerifier);
     const stateHash = await sha256Hex(state);
     const nonce = generateOpaqueToken(16);
-    const exp = Date.now() + GMAIL_OAUTH_TTL_SECONDS * 1000;
+    const exp = nowMs + GMAIL_OAUTH_TTL_SECONDS * 1000;
 
     const sealed = await sealGmailOAuthState(
       {
@@ -219,18 +266,179 @@ export async function handleEmailWorkerRoute(
 
     return jsonResponse(
       {
+        launchUrl,
+        launchExpiresInSeconds: GMAIL_LAUNCH_TICKET_TTL_SECONDS,
         authorizationUrl,
         redirectUri: PRODUCTION_GMAIL_CALLBACK_URI,
         scope: GMAIL_SEND_SCOPE,
         expiresInSeconds: GMAIL_OAUTH_TTL_SECONDS,
         instructions:
-          'Open authorizationUrl in this same browser to complete Google consent. The resulting refresh token is shown once in a no-store operator page for manual storage in GMAIL_REFRESH_TOKEN.',
+          'Navigate this browser to launchUrl within 60 seconds to set the first-party OAuth state cookie and begin Google consent. The resulting refresh token is shown once in a no-store operator page for manual storage in GMAIL_REFRESH_TOKEN.',
       },
       200,
       request,
       env,
-      { noStore: true, setCookie: buildOAuthStateCookie(sealed) },
+      {
+        noStore: true,
+        setCookie: buildOAuthStateCookie(sealed),
+        extraHeaders: { 'referrer-policy': 'no-referrer' },
+      },
     );
+  }
+
+  // First-party Gmail OAuth launch endpoint (consumes single-use D1 ticket, sets HttpOnly state cookie, 302 to Google)
+  if (pathname === '/api/email/gmail/oauth/launch' && method === 'GET') {
+    const clientId = env.GMAIL_CLIENT_ID?.trim();
+    const clientSecret = env.GMAIL_CLIENT_SECRET?.trim();
+    if (!clientId || !clientSecret) {
+      return operatorHtmlResponse(
+        renderGmailOAuthOperatorPage({
+          ok: false,
+          title: 'Gmail OAuth not configured',
+          message: 'Set GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET on the Worker before launching OAuth.',
+        }),
+        501,
+        false,
+      );
+    }
+    const configuredRedirect = (env.GMAIL_REDIRECT_URI ?? PRODUCTION_GMAIL_CALLBACK_URI).trim();
+    if (configuredRedirect !== PRODUCTION_GMAIL_CALLBACK_URI) {
+      return operatorHtmlResponse(
+        renderGmailOAuthOperatorPage({
+          ok: false,
+          title: 'Invalid redirect URI',
+          message: 'The configured Gmail OAuth redirect URI does not match the approved production Worker callback.',
+        }),
+        400,
+        false,
+      );
+    }
+
+    const url = new URL(request.url);
+    const ticket = url.searchParams.get('ticket')?.trim() ?? '';
+    const unsealed = await unsealGmailOAuthLaunchTicket(ticket, clientSecret);
+    if (!unsealed || unsealed.redirectUri !== PRODUCTION_GMAIL_CALLBACK_URI) {
+      return operatorHtmlResponse(
+        renderGmailOAuthOperatorPage({
+          ok: false,
+          title: 'Invalid launch ticket',
+          message: 'This Gmail authorization link is invalid or could not be verified. Start again from /admin.',
+        }),
+        400,
+        false,
+      );
+    }
+
+    const nowMs = options.nowMs?.() ?? Date.now();
+    if (nowMs > unsealed.exp) {
+      return operatorHtmlResponse(
+        renderGmailOAuthOperatorPage({
+          ok: false,
+          title: 'Launch ticket expired',
+          message: 'This Gmail authorization link expired after 60 seconds. Start a new flow from /admin.',
+        }),
+        400,
+        false,
+      );
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    const nonceHash = await sha256Hex(unsealed.nonce);
+    let consumedChanges = 0;
+    try {
+      const consumeRes = await env.DB.prepare(
+        `UPDATE gmail_oauth_launch_tickets
+         SET used_at = ?
+         WHERE nonce_hash = ?
+           AND admin_user_id = ?
+           AND used_at IS NULL
+           AND expires_at > ?`,
+      )
+        .bind(nowIso, nonceHash, unsealed.adminUserId, nowIso)
+        .run();
+      consumedChanges = Number(consumeRes.meta?.changes ?? 0);
+    } catch (err) {
+      if (isMissingTableError(err)) {
+        return operatorHtmlResponse(
+          renderGmailOAuthOperatorPage({
+            ok: false,
+            title: 'Migration required',
+            message: 'Apply additive D1 migration 0018_gmail_oauth_launch_tickets.sql before launching Gmail OAuth.',
+          }),
+          501,
+          false,
+        );
+      }
+      throw err;
+    }
+
+    if (consumedChanges !== 1) {
+      return operatorHtmlResponse(
+        renderGmailOAuthOperatorPage({
+          ok: false,
+          title: 'Launch ticket unavailable',
+          message: 'This Gmail authorization link has already been used or has expired. Start a new flow from /admin.',
+        }),
+        400,
+        false,
+      );
+    }
+
+    // Re-verify active, non-demo administrator privileges live in D1 right before redirecting to Google
+    const adminRow = await env.DB.prepare(
+      'SELECT id, platform_role, is_demo, deactivated_at FROM users WHERE id = ?',
+    )
+      .bind(unsealed.adminUserId)
+      .first<{ id: string; platform_role: string; is_demo: number; deactivated_at: string | null }>();
+    if (!adminRow || adminRow.is_demo === 1 || adminRow.deactivated_at || adminRow.platform_role !== 'admin') {
+      return operatorHtmlResponse(
+        renderGmailOAuthOperatorPage({
+          ok: false,
+          title: 'Administrator access required',
+          message: 'The authorizing account no longer has active administrator privileges.',
+        }),
+        403,
+        false,
+      );
+    }
+
+    const state = generateOpaqueToken(32);
+    const codeVerifier = generateOpaqueToken(32);
+    const codeChallenge = await buildPkceChallengeS256(codeVerifier);
+    const stateHash = await sha256Hex(state);
+    const cookieNonce = generateOpaqueToken(16);
+    const cookieExp = nowMs + GMAIL_OAUTH_TTL_SECONDS * 1000;
+
+    const sealedCookie = await sealGmailOAuthState(
+      {
+        stateHash,
+        codeVerifier,
+        adminUserId: adminRow.id,
+        nonce: cookieNonce,
+        exp: cookieExp,
+        redirectUri: PRODUCTION_GMAIL_CALLBACK_URI,
+      },
+      clientSecret,
+    );
+
+    const authorizationUrl = buildGmailAuthorizationUrl({
+      clientId,
+      redirectUri: PRODUCTION_GMAIL_CALLBACK_URI,
+      state,
+      codeChallenge,
+      loginHint: env.EMAIL_FROM_ADDRESS?.trim() || undefined,
+    });
+
+    const headers = new Headers();
+    headers.set('location', authorizationUrl);
+    headers.set('cache-control', 'no-store, no-cache, must-revalidate, private');
+    headers.set('pragma', 'no-cache');
+    headers.set('referrer-policy', 'no-referrer');
+    headers.set('x-content-type-options', 'nosniff');
+    headers.set('x-frame-options', 'DENY');
+    headers.set('x-robots-tag', 'noindex, nofollow');
+    headers.append('set-cookie', buildOAuthStateCookie(sealedCookie));
+    return new Response(null, { status: 302, headers });
   }
 
   // Dedicated production Gmail OAuth callback (never touches GitHub OAuth)

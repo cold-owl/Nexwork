@@ -18,6 +18,9 @@
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 export const PRODUCTION_GMAIL_CALLBACK_URI =
   'https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/callback';
+export const PRODUCTION_GMAIL_LAUNCH_URI =
+  'https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/launch';
+export const GMAIL_LAUNCH_TICKET_TTL_SECONDS = 60;
 export const GOOGLE_OAUTH_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const GMAIL_SEND_API_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
@@ -962,6 +965,108 @@ export async function unsealGmailOAuthState(
       return null;
     }
     return parsed as SealedGmailOAuthState;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// HKDF-SHA-256 domain-separated AES-256-GCM envelope for single-use launch tickets
+// Used by GET /api/email/gmail/oauth/start -> GET /api/email/gmail/oauth/launch
+// ---------------------------------------------------------------------------
+
+export interface SealedGmailOAuthLaunchTicket {
+  nonce: string;
+  adminUserId: string;
+  exp: number;
+  redirectUri: string;
+}
+
+const LAUNCH_TICKET_HKDF_SALT = new TextEncoder().encode('draftwork:gmail-oauth-launch:salt:v1');
+const LAUNCH_TICKET_HKDF_INFO = new TextEncoder().encode('draftwork:gmail-oauth-launch:aes-256-gcm:v1');
+const LAUNCH_TICKET_AAD = new TextEncoder().encode('draftwork-gmail-oauth-launch-v1');
+const MAX_LAUNCH_TICKET_LENGTH = 2048;
+
+async function deriveLaunchTicketAesKey(clientSecret: string): Promise<CryptoKey> {
+  const ikm = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(clientSecret),
+    { name: 'HKDF' },
+    false,
+    ['deriveKey'],
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: LAUNCH_TICKET_HKDF_SALT,
+      info: LAUNCH_TICKET_HKDF_INFO,
+    },
+    ikm,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+export async function sealGmailOAuthLaunchTicket(
+  payload: SealedGmailOAuthLaunchTicket,
+  clientSecret: string,
+): Promise<string> {
+  const key = await deriveLaunchTicketAesKey(clientSecret);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: LAUNCH_TICKET_AAD, tagLength: 128 },
+      key,
+      plaintext,
+    ),
+  );
+  const combined = new Uint8Array(iv.length + ciphertext.length);
+  combined.set(iv, 0);
+  combined.set(ciphertext, iv.length);
+  return base64UrlEncodeBytes(combined);
+}
+
+export async function unsealGmailOAuthLaunchTicket(
+  ticket: string,
+  clientSecret: string,
+): Promise<SealedGmailOAuthLaunchTicket | null> {
+  if (!ticket || ticket.length > MAX_LAUNCH_TICKET_LENGTH || !/^[A-Za-z0-9\-_]+$/.test(ticket)) {
+    return null;
+  }
+  try {
+    const combined = base64UrlDecodeBytes(ticket);
+    if (combined.length <= 28) return null; // 12-byte IV + 16-byte GCM tag minimum
+    const iv = new Uint8Array(combined.subarray(0, 12));
+    const ciphertext = new Uint8Array(combined.subarray(12));
+    const key = await deriveLaunchTicketAesKey(clientSecret);
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, additionalData: LAUNCH_TICKET_AAD, tagLength: 128 },
+      key,
+      ciphertext,
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(decrypted)) as Partial<SealedGmailOAuthLaunchTicket>;
+    if (
+      typeof parsed.nonce !== 'string' ||
+      !/^[A-Za-z0-9\-_]{32,128}$/.test(parsed.nonce) ||
+      typeof parsed.adminUserId !== 'string' ||
+      parsed.adminUserId.length < 1 ||
+      parsed.adminUserId.length > 128 ||
+      typeof parsed.exp !== 'number' ||
+      !Number.isFinite(parsed.exp) ||
+      typeof parsed.redirectUri !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      nonce: parsed.nonce,
+      adminUserId: parsed.adminUserId,
+      exp: parsed.exp,
+      redirectUri: parsed.redirectUri,
+    };
   } catch {
     return null;
   }

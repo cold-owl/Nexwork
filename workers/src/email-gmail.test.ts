@@ -11,6 +11,7 @@ import {
   GMAIL_SEND_SCOPE,
   GOOGLE_OAUTH_TOKEN_URL,
   PRODUCTION_GMAIL_CALLBACK_URI,
+  PRODUCTION_GMAIL_LAUNCH_URI,
   RESEND_SEND_API_URL,
   base64UrlDecodeBytes,
   buildGmailAuthorizationUrl,
@@ -22,9 +23,11 @@ import {
   refreshGmailAccessToken,
   resetEmailTokenCacheForTests,
   resolveEmailConfig,
+  sealGmailOAuthLaunchTicket,
   sealGmailOAuthState,
   sendEmailWithRetry,
   sha256Hex,
+  unsealGmailOAuthLaunchTicket,
   unsealGmailOAuthState,
 } from '../../src/lib/email.ts';
 import type { D1Database, D1PreparedStatement, D1Result, Env } from './types.ts';
@@ -46,7 +49,7 @@ const { DatabaseSync } = require('node:sqlite') as {
 class EmailTestSqliteD1 implements D1Database {
   public readonly raw: InstanceType<typeof DatabaseSync>;
 
-  constructor(includeMigration0007 = false) {
+  constructor(includeMigration0007 = false, includeMigration0018 = true) {
     this.raw = new DatabaseSync(':memory:');
     const migrationsDir = path.resolve(process.cwd(), 'database/migrations');
     const files = [
@@ -57,6 +60,9 @@ class EmailTestSqliteD1 implements D1Database {
     ];
     if (includeMigration0007) {
       files.push('0005_phase2_collaboration.sql', '0006_phase3_knowledge.sql', '0007_phase4_5_6_platform.sql');
+    }
+    if (includeMigration0018) {
+      files.push('0018_gmail_oauth_launch_tickets.sql');
     }
     for (const file of files) {
       this.raw.exec(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));
@@ -450,6 +456,241 @@ test('Gmail OAuth start & callback enforce admin auth, exact URI, PKCE state, re
     assert.equal(demotedRes.status, 403);
 
     // 9. GitHub OAuth callback remains completely separate and untouched (501)
+    const ghRes = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/github/callback?code=abc'),
+      env,
+    );
+    assert.equal(ghRes.status, 501);
+  } finally {
+    db.close();
+  }
+});
+
+test('Gmail OAuth launch ticket enforces HKDF-SHA-256 domain separation, 60s expiry, tampering rejection, concurrent atomic replay protection, live admin recheck, and full callback verification', async () => {
+  resetRateLimiterForTests();
+  resetGmailOAuthStateForTests();
+
+  // 1. Missing migration 0018 returns honest 501 migration_pending
+  const baselineDb = new EmailTestSqliteD1(false, false);
+  try {
+    const baselineEnv = makeEnv(baselineDb, { GMAIL_REFRESH_TOKEN: undefined });
+    const adm = await registerUser(baselineDb, baselineEnv, 'adm-nomig', 'adm-nomig@example.com');
+    baselineDb.raw.prepare('UPDATE users SET platform_role = ? WHERE id = ?').run('admin', adm.userId);
+    const missingMigStart = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/start', {
+        headers: { authorization: `Bearer ${adm.token}` },
+      }),
+      baselineEnv,
+    );
+    assert.equal(missingMigStart.status, 501);
+    const missingMigBody = (await missingMigStart.json()) as { status: string; error: string };
+    assert.equal(missingMigBody.status, 'migration_pending');
+    assert.match(missingMigBody.error, /0018_gmail_oauth_launch_tickets\.sql/);
+  } finally {
+    baselineDb.close();
+  }
+
+  // 2. HKDF domain separation: launch ticket cannot decrypt with state cookie helper and vice versa
+  const testSecret = 'unit-test-gmail-client-secret-value';
+  const rawNonce = 'a'.repeat(43);
+  const sealedTicket = await sealGmailOAuthLaunchTicket(
+    {
+      nonce: rawNonce,
+      adminUserId: 'u-admin',
+      exp: Date.now() + 60_000,
+      redirectUri: PRODUCTION_GMAIL_CALLBACK_URI,
+    },
+    testSecret,
+  );
+  assert.ok(await unsealGmailOAuthLaunchTicket(sealedTicket, testSecret));
+  assert.equal(await unsealGmailOAuthLaunchTicket(sealedTicket, 'different-secret'), null);
+  assert.equal(await unsealGmailOAuthState(sealedTicket, testSecret), null);
+  const cookieBlob = await sealGmailOAuthState(
+    {
+      stateHash: 'b'.repeat(64),
+      codeVerifier: 'c'.repeat(43),
+      adminUserId: 'u-admin',
+      nonce: 'd'.repeat(22),
+      exp: Date.now() + 60_000,
+      redirectUri: PRODUCTION_GMAIL_CALLBACK_URI,
+    },
+    testSecret,
+  );
+  assert.equal(await unsealGmailOAuthLaunchTicket(cookieBlob, testSecret), null);
+
+  // 3. Full D1-backed launch lifecycle
+  const db = new EmailTestSqliteD1(false, true);
+  try {
+    const env = makeEnv(db, { GMAIL_REFRESH_TOKEN: undefined });
+    const regular = await registerUser(db, env, 'launch-user', 'launch-user@example.com');
+    const admin = await registerUser(db, env, 'launch-admin', 'launch-admin@example.com');
+    db.raw.prepare('UPDATE users SET platform_role = ? WHERE id = ?').run('admin', admin.userId);
+    const adminRow = db.raw.prepare('SELECT * FROM users WHERE id = ?').get(admin.userId) as unknown as UserRow;
+
+    // Non-admin rejected on start -> 403
+    const nonAdminRes = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/start', {
+        headers: { authorization: `Bearer ${regular.token}` },
+      }),
+      env,
+    );
+    assert.equal(nonAdminRes.status, 403);
+
+    let clockMs = Date.now();
+    const callStart = async () => {
+      const res = await handleEmailWorkerRoute(
+        new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/start', {
+          headers: { authorization: `Bearer ${admin.token}` },
+        }),
+        env,
+        '/api/email/gmail/oauth/start',
+        'GET',
+        async () => ({ user: adminRow, response: null }),
+        { nowMs: () => clockMs },
+      );
+      assert.ok(res);
+      return res;
+    };
+    const callLaunch = async (launchUrl: string, overrideNowMs = clockMs) => {
+      const res = await handleEmailWorkerRoute(
+        new Request(launchUrl, { method: 'GET' }),
+        env,
+        '/api/email/gmail/oauth/launch',
+        'GET',
+        async () => ({ user: null, response: new Response('unused', { status: 401 }) }),
+        { nowMs: () => overrideNowMs },
+      );
+      assert.ok(res);
+      return res;
+    };
+
+    // Start returns launchUrl + no-store + no-referrer and stores ONLY SHA-256 nonce hash in D1
+    const start1 = await callStart();
+    assert.equal(start1.status, 200);
+    assert.match(start1.headers.get('cache-control') ?? '', /no-store/);
+    assert.equal(start1.headers.get('referrer-policy'), 'no-referrer');
+    const start1Json = (await start1.json()) as { launchUrl: string; launchExpiresInSeconds: number; scope: string };
+    assert.equal(start1Json.launchExpiresInSeconds, 60);
+    assert.equal(start1Json.scope, GMAIL_SEND_SCOPE);
+    const launch1Parsed = new URL(start1Json.launchUrl);
+    assert.equal(`${launch1Parsed.origin}${launch1Parsed.pathname}`, PRODUCTION_GMAIL_LAUNCH_URI);
+    const ticket1 = launch1Parsed.searchParams.get('ticket') ?? '';
+    assert.ok(ticket1.length > 40);
+
+    const storedRows = db.raw
+      .prepare('SELECT nonce_hash, admin_user_id, used_at FROM gmail_oauth_launch_tickets')
+      .all() as Array<{ nonce_hash: string; admin_user_id: string; used_at: string | null }>;
+    assert.equal(storedRows.length, 1);
+    assert.match(storedRows[0].nonce_hash, /^[0-9a-f]{64}$/);
+    assert.notEqual(storedRows[0].nonce_hash, ticket1);
+    assert.equal(storedRows[0].used_at, null);
+
+    // Tampered ticket rejected with 400 + no-store + no-referrer
+    const lastChar = ticket1.slice(-1);
+    const flippedTicket = `${ticket1.slice(0, -1)}${lastChar === 'A' ? 'B' : 'A'}`;
+    const tamperedRes = await callLaunch(`${PRODUCTION_GMAIL_LAUNCH_URI}?ticket=${encodeURIComponent(flippedTicket)}`);
+    assert.equal(tamperedRes.status, 400);
+    assert.match(tamperedRes.headers.get('cache-control') ?? '', /no-store/);
+    assert.equal(tamperedRes.headers.get('referrer-policy'), 'no-referrer');
+
+    // Concurrent replay: fire 3 simultaneous launch requests -> exactly 1 gets 302, 2 get 400
+    const concurrent = await Promise.all([
+      callLaunch(start1Json.launchUrl),
+      callLaunch(start1Json.launchUrl),
+      callLaunch(start1Json.launchUrl),
+    ]);
+    const winners = concurrent.filter((r) => r.status === 302);
+    const losers = concurrent.filter((r) => r.status === 400);
+    assert.equal(winners.length, 1);
+    assert.equal(losers.length, 2);
+
+    // Inspect winning 302 redirect + cookie attributes + gmail.send-only scope
+    const win = winners[0];
+    assert.match(win.headers.get('cache-control') ?? '', /no-store/);
+    assert.equal(win.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(win.headers.get('x-frame-options'), 'DENY');
+    const winSetCookie = win.headers.get('set-cookie') ?? '';
+    assert.match(winSetCookie, /HttpOnly/i);
+    assert.match(winSetCookie, /Secure/i);
+    assert.match(winSetCookie, /SameSite=Lax/i);
+    assert.match(winSetCookie, /Path=\/api\/email\/gmail\/oauth\/callback/);
+    const launchCookiePair = extractCookiePair(winSetCookie, GMAIL_OAUTH_COOKIE_NAME);
+    const googleUrl = new URL(win.headers.get('location') ?? '');
+    assert.equal(googleUrl.origin, 'https://accounts.google.com');
+    assert.equal(googleUrl.searchParams.get('scope'), GMAIL_SEND_SCOPE);
+    assert.equal(googleUrl.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(googleUrl.searchParams.get('redirect_uri'), PRODUCTION_GMAIL_CALLBACK_URI);
+    const launchedState = googleUrl.searchParams.get('state') ?? '';
+    assert.ok(launchedState.length >= 32);
+
+    // Sequential replay after consumption also fails with 400
+    const seqReplay = await callLaunch(start1Json.launchUrl);
+    assert.equal(seqReplay.status, 400);
+
+    // Callback state verification with cookie minted by /launch
+    const badCb = await handleEmailWorkerRoute(
+      new Request(`${PRODUCTION_GMAIL_CALLBACK_URI}?code=abc&state=tampered`, {
+        headers: { cookie: launchCookiePair },
+      }),
+      env,
+      '/api/email/gmail/oauth/callback',
+      'GET',
+      async () => ({ user: adminRow, response: null }),
+    );
+    assert.equal(badCb?.status, 403);
+
+    let capturedVerifier = '';
+    const okCb = await handleEmailWorkerRoute(
+      new Request(`${PRODUCTION_GMAIL_CALLBACK_URI}?code=ok-code&state=${encodeURIComponent(launchedState)}`, {
+        headers: { cookie: launchCookiePair },
+      }),
+      env,
+      '/api/email/gmail/oauth/callback',
+      'GET',
+      async () => ({ user: adminRow, response: null }),
+      {
+        fetchImpl: async (_input, init) => {
+          const params = new URLSearchParams(String(init?.body ?? ''));
+          capturedVerifier = params.get('code_verifier') ?? '';
+          return mockJsonResponse({
+            access_token: 'mock-at',
+            refresh_token: '1//mock-rt-from-launch',
+            expires_in: 3600,
+            scope: GMAIL_SEND_SCOPE,
+          });
+        },
+      },
+    );
+    assert.equal(okCb?.status, 200);
+    assert.ok(capturedVerifier.length >= 32);
+    assert.match(await okCb!.text(), /1\/\/mock-rt-from-launch/);
+
+    // Expired ticket (> 60s) rejected with 400 + no-store + no-referrer
+    const startExp = await callStart();
+    const { launchUrl: expLaunchUrl } = (await startExp.json()) as { launchUrl: string };
+    const expiredRes = await callLaunch(expLaunchUrl, clockMs + 61_000);
+    assert.equal(expiredRes.status, 400);
+    assert.match(expiredRes.headers.get('cache-control') ?? '', /no-store/);
+    assert.equal(expiredRes.headers.get('referrer-policy'), 'no-referrer');
+
+    // Demoted admin at launch time -> 403 (ticket is burned and cannot be reused even if re-promoted)
+    const startDemoted = await callStart();
+    const { launchUrl: demotedLaunchUrl } = (await startDemoted.json()) as { launchUrl: string };
+    db.raw.prepare('UPDATE users SET platform_role = ? WHERE id = ?').run('user', admin.userId);
+    const demotedRes = await callLaunch(demotedLaunchUrl);
+    assert.equal(demotedRes.status, 403);
+    db.raw.prepare('UPDATE users SET platform_role = ? WHERE id = ?').run('admin', admin.userId);
+    const reuseAfterDemotion = await callLaunch(demotedLaunchUrl);
+    assert.equal(reuseAfterDemotion.status, 400);
+
+    // Deactivated admin at launch time -> 403
+    const startDeact = await callStart();
+    const { launchUrl: deactLaunchUrl } = (await startDeact.json()) as { launchUrl: string };
+    db.raw.prepare('UPDATE users SET deactivated_at = ? WHERE id = ?').run(new Date(clockMs).toISOString(), admin.userId);
+    const deactRes = await callLaunch(deactLaunchUrl);
+    assert.equal(deactRes.status, 403);
+
+    // GitHub OAuth stays untouched
     const ghRes = await worker.fetch(
       new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/github/callback?code=abc'),
       env,

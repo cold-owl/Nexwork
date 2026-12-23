@@ -26,9 +26,12 @@ export default function AdminPage() {
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeBody, setNoticeBody] = useState('');
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [gmailLaunching, setGmailLaunching] = useState(false);
+  const [gmailError, setGmailError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const isPrivileged = user && (user.platformRole === 'admin' || user.platformRole === 'moderator');
+  const isAdmin = user?.platformRole === 'admin';
 
   useEffect(() => {
     updatePageSeo({
@@ -102,6 +105,30 @@ export default function AdminPage() {
     }
   };
 
+  const handleAuthorizeGmail = async () => {
+    setGmailError(null);
+    setGmailLaunching(true);
+    try {
+      const res = await apiRequest<{ launchUrl?: string }>('/api/email/gmail/oauth/start');
+      if (!res?.launchUrl) {
+        throw new Error('The server did not return a Gmail launch URL.');
+      }
+      const parsed = new URL(res.launchUrl);
+      if (
+        parsed.protocol !== 'https:' ||
+        parsed.origin !== 'https://draftwork-api.saikiadhrishit.workers.dev' ||
+        parsed.pathname !== '/api/email/gmail/oauth/launch' ||
+        !parsed.searchParams.get('ticket')
+      ) {
+        throw new Error('Received an unexpected Gmail authorization URL.');
+      }
+      window.location.assign(parsed.toString());
+    } catch (err) {
+      setGmailError(err instanceof Error ? err.message : 'Unable to start Gmail authorization.');
+      setGmailLaunching(false);
+    }
+  };
+
   return (
     <div className="max-w-[1160px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-8">
       <div className="pb-6 border-b border-line">
@@ -167,6 +194,32 @@ export default function AdminPage() {
           ) : (
             <p className="text-xs text-ink-muted">Health check unavailable.</p>
           )}
+          {isAdmin ? (
+            <div className="pt-3 border-t border-line space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-medium text-ink">Gmail sender authorization</p>
+                  <p className="text-xs text-ink-muted">
+                    One-time admin consent for <span className="font-mono">gmail.send</span> via single-use launch link.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={gmailLaunching}
+                  onClick={handleAuthorizeGmail}
+                >
+                  {gmailLaunching ? 'Starting…' : 'Authorize Gmail sender'}
+                </Button>
+              </div>
+              {gmailError ? (
+                <p role="alert" className="text-xs text-danger">
+                  {gmailError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </section>
 
         <section className="rounded-lg border border-line bg-surface p-4 space-y-3">

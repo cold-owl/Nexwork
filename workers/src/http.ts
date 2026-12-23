@@ -54,7 +54,9 @@ export function applySecurityAndCorsHeaders(
   noStore = false,
 ): void {
   headers.set('x-content-type-options', 'nosniff');
-  headers.set('referrer-policy', 'strict-origin-when-cross-origin');
+  if (!headers.has('referrer-policy')) {
+    headers.set('referrer-policy', 'strict-origin-when-cross-origin');
+  }
   if (!headers.has('x-request-id')) {
     headers.set('x-request-id', resolveRequestId(request));
   }
