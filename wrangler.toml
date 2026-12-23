@@ -13,6 +13,10 @@ SESSION_TRANSPORT = "bearer"
 COOKIE_SAME_SITE = "none"
 # Comma-separated exact browser origins permitted by CORS and CSRF Origin checks (no wildcards).
 ALLOWED_ORIGINS = "https://ais-dev-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app,https://ais-pre-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app,https://ais-dev-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app,https://ais-pre-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app,http://localhost:3000,https://draftwork-ewr.pages.dev,https://ais-dev-m57h2f4pcgboyhgy2xo6x7-1025041871954.asia-northeast1.run.app,https://ais-pre-m57h2f4pcgboyhgy2xo6x7-1025041871954.asia-northeast1.run.app"
+EMAIL_PROVIDER = "gmail"
+EMAIL_FROM_ADDRESS = "saikiadhrishit@gmail.com"
+EMAIL_FROM_NAME = "Draftwork"
+APP_PUBLIC_URL = "https://draftwork-ewr.pages.dev"
 
 # Cloudflare D1 primary relational database (only active binding in this phase)
 [[d1_databases]]
