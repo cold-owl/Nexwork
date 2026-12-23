@@ -36,7 +36,7 @@ test('Worker /api/network/meta returns taxonomy and honest unconfigured voice st
   assert.ok(body.goals.length >= 10);
 });
 
-test('Worker /api/network/* enforces 401 and 403 before 501 migration_pending', async () => {
+test('Worker /api/network/* enforces auth and reports the D1 implementation gap accurately', async () => {
   const unauthRes = await handleNetworkWorkerRoute(
     new Request('http://localhost:3000/api/network/connections'),
     mockEnv,
@@ -62,7 +62,9 @@ test('Worker /api/network/* enforces 401 and 403 before 501 migration_pending', 
     'GET',
     adminUser,
   );
-  assert.equal(adminRes?.status, 501);
-  const data = (await adminRes?.json()) as { status: string };
-  assert.equal(data.status, 'migration_pending');
+  assert.equal(adminRes?.status, 503);
+  const data = (await adminRes?.json()) as { status: string; error: string };
+  assert.equal(data.status, 'feature_unavailable');
+  assert.match(data.error, /D1 schema exists/i);
+  assert.doesNotMatch(data.error, /migration 0012/i);
 });
