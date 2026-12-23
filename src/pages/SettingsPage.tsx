@@ -16,7 +16,10 @@ export default function SettingsPage() {
   const navigate = useNavigate();
 
   const [integrations, setIntegrations] = useState<IntegrationStatus | null>(null);
-  const [githubStatus, setGithubStatus] = useState<{ configured: boolean; message: string } | null>(null);
+  const [githubStatus, setGithubStatus] = useState<{ configured: boolean; linked: boolean; githubUsername: string | null; githubUrl: string | null; message: string } | null>(null);
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [githubActionMessage, setGithubActionMessage] = useState<string | null>(null);
+  const [githubActionError, setGithubActionError] = useState<string | null>(null);
 
   // Password form
   const [currentPassword, setCurrentPassword] = useState('');
@@ -39,14 +42,66 @@ export default function SettingsPage() {
   const [deactivateError, setDeactivateError] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([
-      apiRequest<IntegrationStatus>('/api/config/integrations').catch(() => null),
-      apiRequest<{ configured: boolean; message: string }>('/api/github/status').catch(() => null),
-    ]).then(([cfg, gh]) => {
-      if (cfg) setIntegrations(cfg);
-      if (gh) setGithubStatus(gh);
-    });
+    apiRequest<IntegrationStatus>('/api/config/integrations')
+      .then(setIntegrations).catch(() => undefined);
+    if (user) {
+      apiRequest<{ configured: boolean; linked: boolean; githubUsername: string | null; githubUrl: string | null; message: string }>('/api/github/status')
+        .then(setGithubStatus).catch(() => undefined);
+    } else {
+      setGithubStatus(null);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get('github');
+    if (!result) return;
+    const messages: Record<string, string> = {
+      connected: 'GitHub account connected successfully.',
+      cancelled: 'GitHub connection was cancelled.',
+      already_linked: 'That GitHub account is already connected to another Draftwork account, or this account already has a GitHub identity.',
+      unconfigured: 'GitHub OAuth is not configured on the server.',
+      exchange_failed: 'GitHub authorization could not be exchanged. Please try again.',
+      profile_failed: 'Draftwork could not verify your GitHub profile.',
+      link_failed: 'GitHub was verified, but Draftwork could not save the connection. Please try again.',
+    };
+    if (result === 'connected') setGithubActionMessage(messages[result]);
+    else setGithubActionError(messages[result] ?? 'GitHub connection failed.');
+    params.delete('github');
+    const query = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash);
+    apiRequest<{ configured: boolean; linked: boolean; githubUsername: string | null; githubUrl: string | null; message: string }>('/api/github/status')
+      .then(setGithubStatus).catch(() => undefined);
   }, []);
+
+  const handleGithubConnect = async () => {
+    setGithubBusy(true);
+    setGithubActionError(null);
+    setGithubActionMessage(null);
+    try {
+      const result = await apiRequest<{ authorizationUrl: string }>('/api/github/link', { method: 'POST' });
+      window.location.assign(result.authorizationUrl);
+    } catch (err) {
+      setGithubActionError(err instanceof Error ? err.message : 'Unable to start GitHub connection.');
+      setGithubBusy(false);
+    }
+  };
+
+  const handleGithubDisconnect = async () => {
+    setGithubBusy(true);
+    setGithubActionError(null);
+    setGithubActionMessage(null);
+    try {
+      await apiRequest('/api/github/link', { method: 'DELETE' });
+      setGithubActionMessage('GitHub account disconnected.');
+      const status = await apiRequest<{ configured: boolean; linked: boolean; githubUsername: string | null; githubUrl: string | null; message: string }>('/api/github/status');
+      setGithubStatus(status);
+    } catch (err) {
+      setGithubActionError(err instanceof Error ? err.message : 'Unable to disconnect GitHub.');
+    } finally {
+      setGithubBusy(false);
+    }
+  };
 
   if (authLoading) {
     return (
@@ -288,20 +343,35 @@ export default function SettingsPage() {
             <h2 className="text-base font-semibold text-ink">GitHub & external services</h2>
           </div>
           <p className="mt-1 text-sm text-ink-secondary">
-            Projects can link repository URLs manually right away. OAuth verification and email delivery require server secrets before activation.
+            Connect your GitHub identity to your existing Draftwork account. This does not merge accounts or grant repository access.
           </p>
           <div className="mt-4 divide-y divide-line-subtle text-sm">
-            <div className="py-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
+            <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
                 <p className="font-medium text-ink">GitHub OAuth</p>
                 <p className="text-xs text-ink-secondary mt-0.5">
-                  {githubStatus?.message ?? 'Checking configuration...'}
+                  {githubStatus?.linked && githubStatus.githubUsername
+                    ? `Connected as @${githubStatus.githubUsername}`
+                    : githubStatus?.message ?? 'Checking configuration...'}
                 </p>
+                {githubStatus?.linked && githubStatus.githubUrl && (
+                  <a href={githubStatus.githubUrl} target="_blank" rel="noreferrer" className="text-xs text-accent hover:underline">
+                    View GitHub profile
+                  </a>
+                )}
               </div>
-              <span className="font-mono text-xs text-ink-muted">
-                {githubStatus?.configured ? 'Credentials set' : 'Not configured'}
-              </span>
+              {githubStatus?.linked ? (
+                <Button type="button" variant="secondary" disabled={githubBusy} onClick={handleGithubDisconnect}>
+                  {githubBusy ? 'Please wait...' : 'Disconnect'}
+                </Button>
+              ) : (
+                <Button type="button" disabled={!githubStatus?.configured || githubBusy} onClick={handleGithubConnect}>
+                  {githubBusy ? 'Connecting...' : 'Connect GitHub'}
+                </Button>
+              )}
             </div>
+            {githubActionMessage && <p className="py-2 text-xs text-emerald-600">{githubActionMessage}</p>}
+            {githubActionError && <p className="py-2 text-xs text-red-600">{githubActionError}</p>}
             <div className="py-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="font-medium text-ink">Transactional email</p>

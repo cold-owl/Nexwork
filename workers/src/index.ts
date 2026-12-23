@@ -1,8 +1,8 @@
 /**
  * Draftwork Cloudflare Workers + D1 API entry point.
  *
- * Implements full v1.0 parity with Express preview routes in /server.ts plus an explicit
- * 501 response on /api/github/callback until GitHub OAuth is implemented.
+ * Implements full v1.0 parity with Express preview routes in /server.ts, including
+ * authenticated GitHub account linking through the OAuth callback.
  *
  * Active infrastructure in this phase: Cloudflare Workers + D1 only.
  * Deferred: R2, KV, Durable Objects.
@@ -49,12 +49,14 @@ import {
   extractSessionToken,
   isMutatingMethod,
   jsonResponse,
+  parseAllowedOrigins,
   preflightResponse,
   readJsonBody,
   resolveSessionTransport,
   verifyCsrf,
 } from './http.ts';
 import { toPublicUser } from './mappers.ts';
+import { generateSessionToken, randomId, sha256Hex } from './crypto.ts';
 import { checkRateLimit, RATE_LIMIT_POLICIES } from './rateLimit.ts';
 import {
   addCommunityComment,
@@ -1193,35 +1195,146 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   }
 
   // -------------------------------------------------------------------------
-  // GitHub OAuth status (callback deferred to dedicated OAuth phase)
+  // GitHub account linking (OAuth tokens are never persisted)
   // -------------------------------------------------------------------------
   if (pathname === '/api/github/status' && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const identity = await env.DB.prepare(
+      'SELECT github_username, github_url FROM github_identities WHERE user_id = ? LIMIT 1',
+    ).bind(auth.user.id).first<{ github_username: string; github_url: string }>();
     const configured = Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
-    return jsonResponse(
-      {
-        configured,
-        message: configured
-          ? 'GitHub OAuth credentials detected. Callback exchange handler is not yet implemented on this Worker.'
-          : 'GitHub OAuth is not configured yet. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET via wrangler secret put to prepare repository linking.',
-      },
-      200,
-      request,
-      env,
-      { noStore: true },
-    );
+    return jsonResponse({
+      configured,
+      linked: Boolean(identity),
+      githubUsername: identity?.github_username ?? null,
+      githubUrl: identity?.github_url ?? null,
+      message: configured
+        ? (identity ? 'GitHub account connected.' : 'GitHub OAuth is ready to connect.')
+        : 'GitHub OAuth credentials have not been configured.',
+    }, 200, request, env, { noStore: true });
+  }
+
+  if (pathname === '/api/github/link' && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
+      return jsonResponse({ error: 'GitHub OAuth is not configured.' }, 503, request, env, { noStore: true });
+    }
+    const origin = request.headers.get('origin');
+    if (!origin || !parseAllowedOrigins(env).includes(origin)) {
+      return jsonResponse({ error: 'A valid allowed frontend origin is required.' }, 403, request, env, { noStore: true });
+    }
+    const existing = await env.DB.prepare(
+      'SELECT id FROM github_identities WHERE user_id = ? LIMIT 1',
+    ).bind(auth.user.id).first<{ id: string }>();
+    if (existing) {
+      return jsonResponse({ error: 'A GitHub account is already connected. Disconnect it before linking another.' }, 409, request, env, { noStore: true });
+    }
+    const state = generateSessionToken();
+    const stateHash = await sha256Hex(state);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString();
+    await env.DB.prepare(
+      'DELETE FROM github_oauth_states WHERE expires_at <= ?',
+    ).bind(now.toISOString()).run();
+    await env.DB.prepare(
+      'INSERT INTO github_oauth_states (state_hash, user_id, expires_at, frontend_origin, created_at) VALUES (?, ?, ?, ?, ?)',
+    ).bind(stateHash, auth.user.id, expiresAt, origin, now.toISOString()).run();
+
+    const callbackUrl = new URL('/api/github/callback', url.origin).toString();
+    const authorizeUrl = new URL('https://github.com/login/oauth/authorize');
+    authorizeUrl.searchParams.set('client_id', env.GITHUB_CLIENT_ID);
+    authorizeUrl.searchParams.set('redirect_uri', callbackUrl);
+    authorizeUrl.searchParams.set('scope', 'read:user');
+    authorizeUrl.searchParams.set('state', state);
+    return jsonResponse({ authorizationUrl: authorizeUrl.toString() }, 200, request, env, { noStore: true });
+  }
+
+  if (pathname === '/api/github/link' && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    await env.DB.prepare('DELETE FROM github_identities WHERE user_id = ?').bind(auth.user.id).run();
+    await env.DB.prepare(
+      'UPDATE users SET github_username = NULL, github_url = NULL, updated_at = ? WHERE id = ?',
+    ).bind(new Date().toISOString(), auth.user.id).run();
+    return jsonResponse({ ok: true }, 200, request, env, { noStore: true });
   }
 
   if (pathname === '/api/github/callback' && method === 'GET') {
-    return jsonResponse(
-      {
-        error: 'GitHub OAuth callback exchange is not implemented yet in this migration phase.',
-        status: 'not_implemented',
+    const state = url.searchParams.get('state');
+    const code = url.searchParams.get('code');
+    const oauthError = url.searchParams.get('error');
+    if (!state || state.length > 512) {
+      return new Response('Invalid or missing GitHub OAuth state.', { status: 400 });
+    }
+    const stateHash = await sha256Hex(state);
+    const now = new Date().toISOString();
+    const savedState = await env.DB.prepare(
+      'DELETE FROM github_oauth_states WHERE state_hash = ? AND expires_at > ? RETURNING user_id, frontend_origin',
+    ).bind(stateHash, now).first<{ user_id: string; frontend_origin: string }>();
+    if (!savedState) {
+      return new Response('GitHub connection request expired or was already used. Return to Draftwork and try again.', { status: 400 });
+    }
+    const frontendOrigin = parseAllowedOrigins(env).includes(savedState.frontend_origin)
+      ? savedState.frontend_origin
+      : null;
+    if (!frontendOrigin) return new Response('Invalid OAuth return origin.', { status: 400 });
+    const redirectBack = (status: string) => {
+      const target = new URL('/settings', frontendOrigin);
+      target.searchParams.set('github', status);
+      return Response.redirect(target.toString(), 302);
+    };
+    if (oauthError || !code) return redirectBack('cancelled');
+    if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) return redirectBack('unconfigured');
+
+    const callbackUrl = new URL('/api/github/callback', url.origin).toString();
+    const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: env.GITHUB_CLIENT_ID,
+        client_secret: env.GITHUB_CLIENT_SECRET,
+        code,
+        redirect_uri: callbackUrl,
+      }),
+    });
+    if (!tokenResponse.ok) return redirectBack('exchange_failed');
+    const tokenPayload = await tokenResponse.json() as { access_token?: string; error?: string };
+    if (!tokenPayload.access_token) return redirectBack('exchange_failed');
+
+    const profileResponse = await fetch('https://api.github.com/user', {
+      headers: {
+        Authorization: `Bearer ${tokenPayload.access_token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'Draftwork',
       },
-      501,
-      request,
-      env,
-      { noStore: true },
-    );
+    });
+    if (!profileResponse.ok) return redirectBack('profile_failed');
+    const profile = await profileResponse.json() as { id?: number; login?: string; html_url?: string };
+    if (!Number.isSafeInteger(profile.id) || !profile.login || !profile.html_url) {
+      return redirectBack('profile_failed');
+    }
+
+    const githubUserId = String(profile.id);
+    const timestamp = new Date().toISOString();
+    try {
+      await env.DB.batch([
+        env.DB.prepare(
+          'INSERT INTO github_identities (id, user_id, github_user_id, github_username, github_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ).bind(randomId('ghid'), savedState.user_id, githubUserId, profile.login, profile.html_url, timestamp, timestamp),
+        env.DB.prepare(
+          'UPDATE users SET github_username = ?, github_url = ?, updated_at = ? WHERE id = ?',
+        ).bind(profile.login, profile.html_url, timestamp, savedState.user_id),
+      ]);
+    } catch {
+      const conflict = await env.DB.prepare(
+        'SELECT user_id FROM github_identities WHERE user_id = ? OR github_user_id = ? LIMIT 1',
+      ).bind(savedState.user_id, githubUserId).first<{ user_id: string }>();
+      return redirectBack(conflict ? 'already_linked' : 'link_failed');
+    }
+    return redirectBack('connected');
   }
 
   const phase26Response = await handlePhase26WorkerRoute(request, env, pathname, method, requireAuth);
