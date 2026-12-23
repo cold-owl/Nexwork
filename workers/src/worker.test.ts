@@ -154,7 +154,11 @@ async function callWorker(
   const text = await res.text();
   let json: Record<string, unknown> = {};
   if (text) {
-    json = JSON.parse(text) as Record<string, unknown>;
+    try {
+      json = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      json = { text };
+    }
   }
   return { status: res.status, headers: res.headers, json };
 }
