@@ -65,13 +65,15 @@ Start with `Content-Security-Policy-Report-Only` on Cloudflare Pages (`_headers`
 ```text
 default-src 'self';
 script-src 'self';
-style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
-font-src 'self' https://fonts.gstatic.com;
-img-src 'self' data: https:;
-connect-src 'self' https://draftwork-api.saikiadhrishit.workers.dev;
+style-src 'self' 'unsafe-inline';
+img-src 'self' https: data:;
+font-src 'self' data:;
+connect-src 'self';
+frame-src 'none';
+object-src 'none';
 frame-ancestors 'none';
 base-uri 'self';
-form-action 'self';
+form-action 'self' https://accounts.google.com https://github.com;
 ```
 
 Verify zero legitimate browser violations (especially Three.js canvas, fonts, and API fetches) before switching from Report-Only to enforced mode. Note: Vite dev / preview hosts differ from production Pages.

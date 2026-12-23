@@ -256,7 +256,10 @@ export async function proxyApiRequest(
     });
   }
 
-  return new Response(upstreamResponse.body, {
+  const responseBody =
+    upstreamResponse.status === 204 || upstreamResponse.status === 304 ? null : upstreamResponse.body;
+
+  return new Response(responseBody, {
     status: upstreamResponse.status,
     headers: responseHeaders,
   });

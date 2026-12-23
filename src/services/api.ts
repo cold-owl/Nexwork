@@ -1,27 +1,23 @@
 export type ClientSessionTransport = 'bearer' | 'cookie' | 'dual';
 
-function normalizeBaseUrl(raw: string | undefined): string {
-  if (!raw) return '';
-  return raw.trim().replace(/\/+$/, '');
+export function resolveApiBaseUrl(_raw?: string): string {
+  // Always enforce same-origin (/api/*) in the browser so first-party HttpOnly cookies,
+  // CSRF checks, and CSP `connect-src 'self'` hold regardless of build-time env vars
+  // such as a stale VITE_API_BASE_URL in Cloudflare Pages.
+  return '';
 }
 
-function resolveTransport(raw: string | undefined, apiBaseUrl: string): ClientSessionTransport {
+function resolveTransport(raw: string | undefined): ClientSessionTransport {
   if (raw === 'cookie' || raw === 'dual') return raw;
-  // Same-origin deployments (empty VITE_API_BASE_URL) always support HttpOnly cookie persistence cleanly.
-  if (!apiBaseUrl) return 'dual';
-  if (raw === 'bearer') return 'bearer';
   return 'dual';
 }
 
-const API_BASE_URL = normalizeBaseUrl(
-  typeof import.meta !== 'undefined' ? (import.meta.env?.VITE_API_BASE_URL as string | undefined) : undefined,
-);
+const API_BASE_URL = resolveApiBaseUrl();
 
 const SESSION_TRANSPORT: ClientSessionTransport = resolveTransport(
   typeof import.meta !== 'undefined'
     ? (import.meta.env?.VITE_SESSION_TRANSPORT as string | undefined)
     : undefined,
-  API_BASE_URL,
 );
 
 const COOKIE_ONLY_AUTH_PATHS = new Set<string>(['/api/auth/login', '/api/auth/register']);
@@ -35,12 +31,18 @@ export function getSessionTransport(): ClientSessionTransport {
 }
 
 export function isSameOriginApi(): boolean {
-  return !API_BASE_URL;
+  return true;
 }
 
 export function buildApiUrl(path: string): string {
-  if (/^https?:\/\//i.test(path)) return path;
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const trimmed = path.trim();
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('//')) {
+    throw new Error('Browser API requests must use same-origin relative /api/* paths.');
+  }
+  const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  if (!normalizedPath.startsWith('/api/')) {
+    throw new Error('Browser API requests must target the same-origin /api/* proxy.');
+  }
   return `${API_BASE_URL}${normalizedPath}`;
 }
 

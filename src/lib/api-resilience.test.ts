@@ -1,6 +1,70 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, apiRequest, isSameOriginApi, setAuthToken } from '../services/api.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ApiError,
+  apiRequest,
+  buildApiUrl,
+  isSameOriginApi,
+  resolveApiBaseUrl,
+  setAuthToken,
+} from '../services/api.ts';
+
+test('same-origin API enforcement: /api/notices/active, all HTTP methods, blocks direct Worker URLs', async () => {
+  const originalFetch = globalThis.fetch;
+  setAuthToken(null);
+
+  try {
+    assert.equal(isSameOriginApi(), true);
+    // Even if a stale VITE_API_BASE_URL is supplied, browser API base stays strictly same-origin
+    assert.equal(resolveApiBaseUrl('https://draftwork-api.saikiadhrishit.workers.dev'), '');
+    assert.equal(resolveApiBaseUrl('http://localhost:8787'), '');
+    assert.equal(buildApiUrl('/api/notices/active'), '/api/notices/active');
+    assert.equal(buildApiUrl('api/community?q=workers&limit=5'), '/api/community?q=workers&limit=5');
+
+    // Direct cross-origin / Worker URLs and protocol-relative URLs are strictly rejected
+    assert.throws(() => buildApiUrl('https://draftwork-api.saikiadhrishit.workers.dev/api/notices/active'));
+    assert.throws(() => buildApiUrl('//draftwork-api.saikiadhrishit.workers.dev/api/auth/me'));
+    assert.throws(() => buildApiUrl('/not-api/health'));
+
+    // Every HTTP method (GET, POST, PUT, PATCH, DELETE) calls relative /api/* with credentials: 'include'
+    const captured: Array<{ url: string; method: string; credentials?: RequestCredentials; csrf: string | null }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      captured.push({
+        url: String(input),
+        method: String(init?.method ?? 'GET'),
+        credentials: init?.credentials,
+        csrf: headers.get('X-Requested-With'),
+      });
+      return new Response(JSON.stringify({ ok: true, notices: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    await apiRequest('/api/notices/active');
+    await apiRequest('/api/community/topics/subscriptions', { method: 'POST', body: JSON.stringify({ topicSlug: 'web-platform' }) });
+    await apiRequest('/api/mentorship/profile', { method: 'PUT', body: JSON.stringify({ roleMode: 'mentor' }) });
+    await apiRequest('/api/admin/notices/n-1', { method: 'PATCH', body: JSON.stringify({ isActive: false }) });
+    await apiRequest('/api/admin/notices/n-1', { method: 'DELETE' });
+
+    assert.equal(captured.length, 5);
+    assert.equal(captured[0].url, '/api/notices/active');
+    for (const req of captured) {
+      assert.ok(req.url.startsWith('/api/'), `Expected relative /api/* path, got ${req.url}`);
+      assert.equal(req.url.includes('draftwork-api.saikiadhrishit.workers.dev'), false);
+      assert.equal(req.credentials, 'include');
+    }
+    for (const req of captured.slice(1)) {
+      assert.equal(req.csrf, 'Draftwork');
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    setAuthToken(null);
+  }
+});
 
 test('apiRequest sends X-Draftwork-Cookie-Only on same-origin auth and handles blocked requests gracefully', async () => {
   const originalFetch = globalThis.fetch;
@@ -8,9 +72,6 @@ test('apiRequest sends X-Draftwork-Cookie-Only on same-origin auth and handles b
   let calls = 0;
 
   try {
-    assert.equal(isSameOriginApi(), true);
-
-    // 1. Login opts into cookie-only mode with credentials: 'include' and CSRF header
     let capturedHeaders: Headers | null = null;
     let capturedCredentials: RequestCredentials | undefined;
     globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -25,7 +86,7 @@ test('apiRequest sends X-Draftwork-Cookie-Only on same-origin auth and handles b
 
     const loginRes = await apiRequest<{ user: { username: string }; token?: string }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ identifier: 'coldowl', password: 'Password123!' }),
+      body: JSON.stringify({ email: 'coldowl@example.com', password: 'Password123!' }),
     });
     assert.equal(loginRes.user.username, 'coldowl');
     assert.equal(loginRes.token, undefined);
@@ -35,7 +96,7 @@ test('apiRequest sends X-Draftwork-Cookie-Only on same-origin auth and handles b
     assert.equal(headersToCheck.get('X-Requested-With'), 'Draftwork');
     assert.equal(capturedCredentials, 'include');
 
-    // 2. Blocked external/content-blocker network failure produces clear ApiError with no retry loop
+    // Blocked external/content-blocker network failure produces clear ApiError with no retry loop
     calls = 0;
     globalThis.fetch = (async () => {
       calls += 1;
@@ -53,7 +114,7 @@ test('apiRequest sends X-Draftwork-Cookie-Only on same-origin auth and handles b
     );
     assert.equal(calls, 1, 'Blocked requests must fail cleanly without endless retries');
 
-    // 3. AbortError passes through untouched
+    // AbortError passes through untouched
     globalThis.fetch = (async () => {
       throw new DOMException('Aborted', 'AbortError');
     }) as typeof fetch;
@@ -66,4 +127,20 @@ test('apiRequest sends X-Draftwork-Cookie-Only on same-origin auth and handles b
     globalThis.fetch = originalFetch;
     setAuthToken(null);
   }
+});
+
+test('public/_headers enforces connect-src self and removes obsolete interest-cohort directive', () => {
+  const headersPath = path.resolve(process.cwd(), 'public/_headers');
+  const content = fs.readFileSync(headersPath, 'utf8');
+
+  assert.match(content, /connect-src 'self'(?:;|\s|$)/);
+  assert.doesNotMatch(content, /connect-src[^;\n]*workers\.dev/i);
+  assert.match(content, /script-src 'self'(?:;|\s|$)/);
+  assert.match(content, /frame-src 'none'(?:;|\s|$)/);
+  assert.match(content, /object-src 'none'(?:;|\s|$)/);
+  assert.match(content, /frame-ancestors 'none'(?:;|\s|$)/);
+  assert.match(content, /base-uri 'self'(?:;|\s|$)/);
+  assert.doesNotMatch(content, /fonts\.googleapis\.com|fonts\.gstatic\.com/i);
+  assert.doesNotMatch(content, /interest-cohort/i);
+  assert.match(content, /Permissions-Policy:\s*camera=\(\),\s*microphone=\(\),\s*geolocation=\(\)/);
 });

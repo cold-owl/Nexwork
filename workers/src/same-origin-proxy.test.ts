@@ -171,6 +171,68 @@ test('Pages Function proxy: rejects invalid paths, strips CORS, returns 502 on u
   assert.equal(downRes.headers.get('cache-control'), 'no-store');
 });
 
+test('Pages Function proxy: forwards /api/notices/active, query params, method, body, and handles 204', async () => {
+  let seenUrl = '';
+  let seenMethod = '';
+  let seenBody = '';
+  const stubFetch: typeof fetch = async (input, init) => {
+    seenUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    seenMethod = String(init?.method ?? 'GET');
+    if (init?.body instanceof ArrayBuffer) {
+      seenBody = new TextDecoder().decode(init.body);
+    }
+    if (seenMethod === 'DELETE') {
+      return new Response(null, { status: 204 });
+    }
+    return new Response(JSON.stringify({ notices: [] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  const noticesRes = await proxyApiRequest(
+    {
+      request: new Request('https://draftwork-ewr.pages.dev/api/notices/active?env=prod&limit=5'),
+      env: {},
+    },
+    stubFetch
+  );
+  assert.equal(noticesRes.status, 200);
+  assert.equal(seenUrl, 'https://draftwork-api.saikiadhrishit.workers.dev/api/notices/active?env=prod&limit=5');
+  assert.equal(seenMethod, 'GET');
+
+  const postRes = await proxyApiRequest(
+    {
+      request: new Request('https://draftwork-ewr.pages.dev/api/community/topics/subscriptions?source=web', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'Draftwork' },
+        body: JSON.stringify({ topicSlug: 'web-platform' }),
+      }),
+      env: {},
+    },
+    stubFetch
+  );
+  assert.equal(postRes.status, 200);
+  assert.equal(
+    seenUrl,
+    'https://draftwork-api.saikiadhrishit.workers.dev/api/community/topics/subscriptions?source=web'
+  );
+  assert.equal(seenMethod, 'POST');
+  assert.equal(seenBody, '{"topicSlug":"web-platform"}');
+
+  const delRes = await proxyApiRequest(
+    {
+      request: new Request('https://draftwork-ewr.pages.dev/api/admin/notices/n-1', {
+        method: 'DELETE',
+        headers: { 'x-requested-with': 'Draftwork' },
+      }),
+      env: {},
+    },
+    stubFetch
+  );
+  assert.equal(delRes.status, 204);
+});
+
 test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry, and CORS', async () => {
   const db = new FullSqliteD1();
   const env = makeDualEnv(db);
