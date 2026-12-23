@@ -16,7 +16,10 @@ export default function SettingsPage() {
   const navigate = useNavigate();
 
   const [integrations, setIntegrations] = useState<IntegrationStatus | null>(null);
-  const [githubStatus, setGithubStatus] = useState<{ configured: boolean; linked: boolean; githubUsername: string | null; githubUrl: string | null; message: string } | null>(null);\n  const [githubBusy, setGithubBusy] = useState(false);\n  const [githubActionMessage, setGithubActionMessage] = useState<string | null>(null);\n  const [githubActionError, setGithubActionError] = useState<string | null>(null);
+  const [githubStatus, setGithubStatus] = useState<{ configured: boolean; linked: boolean; githubUsername: string | null; githubUrl: string | null; message: string } | null>(null);
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [githubActionMessage, setGithubActionMessage] = useState<string | null>(null);
+  const [githubActionError, setGithubActionError] = useState<string | null>(null);
 
   // Password form
   const [currentPassword, setCurrentPassword] = useState('');
