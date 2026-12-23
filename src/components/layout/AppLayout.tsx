@@ -6,6 +6,7 @@ import { AdminWorkspaceLayout } from './AdminWorkspaceLayout';
 import { SiteFooter } from './SiteFooter';
 import { CommandPalette } from '../ui/CommandPalette';
 import { apiRequest } from '../../services/api';
+import { useAuth } from '../../app/AuthContext';
 
 interface ActiveNotice {
   id: string;
@@ -32,7 +33,9 @@ export function useFocusMode(): FocusModeContextValue {
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const isAdminWorkspace = pathname === '/admin' || pathname.startsWith('/admin/');
+  const { user } = useAuth();
+  const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
+  const isAdminWorkspace = isAdminRoute && (user?.platformRole === 'admin' || user?.platformRole === 'moderator');
   const [notice, setNotice] = useState<ActiveNotice | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [focusMode, setFocusMode] = useState(false);
