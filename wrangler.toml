@@ -23,6 +23,6 @@ migrations_dir = "database/migrations"
 
 # Secrets (configure via `npx wrangler secret put <NAME>`, never commit values):
 # - TURNSTILE_SECRET_KEY (optional until Turnstile verification is enforced)
-# - GITHUB_CLIENT_ID (optional until GitHub OAuth flow is implemented)
-# - GITHUB_CLIENT_SECRET (optional until GitHub OAuth flow is implemented)
+# - GITHUB_CLIENT_ID (required to enable GitHub account linking)
+# - GITHUB_CLIENT_SECRET (required to enable GitHub account linking)
 # - RESEND_API_KEY (optional until transactional email recovery is implemented)
