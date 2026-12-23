@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import type { ReactNode } from 'react';
 import {
   Activity,
   ArrowLeft,
@@ -25,7 +26,7 @@ const NAV_ITEMS = [
   { id: 'admin-accounts', label: 'Accounts', icon: Users },
 ];
 
-export function AdminWorkspaceLayout({ children }: { children: React.ReactNode }) {
+export function AdminWorkspaceLayout({ children }: { children: ReactNode }) {
   const { user } = useAuth();
 
   return (
