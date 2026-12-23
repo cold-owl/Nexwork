@@ -39,14 +39,15 @@ export default function SettingsPage() {
   const [deactivateError, setDeactivateError] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([
-      apiRequest<IntegrationStatus>('/api/config/integrations').catch(() => null),
-      apiRequest<{ configured: boolean; linked: boolean; githubUsername: string | null; githubUrl: string | null; message: string }>('/api/github/status').catch(() => null),
-    ]).then(([cfg, gh]) => {
-      if (cfg) setIntegrations(cfg);
-      if (gh) setGithubStatus(gh);
-    });
-  }, []);
+    apiRequest<IntegrationStatus>('/api/config/integrations')
+      .then(setIntegrations).catch(() => undefined);
+    if (user) {
+      apiRequest<{ configured: boolean; linked: boolean; githubUsername: string | null; githubUrl: string | null; message: string }>('/api/github/status')
+        .then(setGithubStatus).catch(() => undefined);
+    } else {
+      setGithubStatus(null);
+    }
+  }, [user]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
