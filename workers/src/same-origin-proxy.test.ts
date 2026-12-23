@@ -1,0 +1,437 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import {
+  DEFAULT_UPSTREAM_WORKER_ORIGIN,
+  isSafeApiPathname,
+  proxyApiRequest,
+  resolveUpstreamOrigin,
+  rewriteSetCookieForSameOrigin,
+} from '../../functions/api/[[path]].ts';
+import worker from './index.ts';
+import type { D1Database, D1PreparedStatement, D1Result, Env } from './types.ts';
+
+const require = createRequire(import.meta.url);
+const { DatabaseSync } = require('node:sqlite') as {
+  DatabaseSync: new (filename: string) => {
+    exec(sql: string): void;
+    prepare(sql: string): {
+      all(...params: unknown[]): Record<string, unknown>[];
+      get(...params: unknown[]): Record<string, unknown> | undefined;
+      run(...params: unknown[]): { changes: number };
+    };
+    close(): void;
+  };
+};
+
+class FullSqliteD1 implements D1Database {
+  public readonly raw: InstanceType<typeof DatabaseSync>;
+
+  constructor() {
+    this.raw = new DatabaseSync(':memory:');
+    const migrationsDir = path.resolve(process.cwd(), 'database/migrations');
+    const files = fs
+      .readdirSync(migrationsDir)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
+    for (const file of files) {
+      this.raw.exec(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));
+    }
+    this.raw.exec(fs.readFileSync(path.resolve(process.cwd(), 'database/seed.sql'), 'utf8'));
+  }
+
+  prepare(query: string): D1PreparedStatement {
+    return new Statement(this.raw, query, []);
+  }
+
+  async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+    this.raw.exec('BEGIN');
+    try {
+      const results: D1Result<T>[] = [];
+      for (const stmt of statements) {
+        const res = await stmt.run();
+        results.push({ results: [], success: res.success, meta: res.meta });
+      }
+      this.raw.exec('COMMIT');
+      return results;
+    } catch (err) {
+      this.raw.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  close(): void {
+    this.raw.close();
+  }
+}
+
+class Statement implements D1PreparedStatement {
+  constructor(
+    private readonly raw: InstanceType<typeof DatabaseSync>,
+    private readonly query: string,
+    private readonly params: unknown[]
+  ) {}
+
+  bind(...values: unknown[]): D1PreparedStatement {
+    return new Statement(this.raw, this.query, values);
+  }
+
+  async all<T = unknown>(): Promise<{ results: T[] }> {
+    return { results: this.raw.prepare(this.query).all(...this.params) as T[] };
+  }
+
+  async first<T = unknown>(): Promise<T | null> {
+    return (this.raw.prepare(this.query).get(...this.params) ?? null) as T | null;
+  }
+
+  async run(): Promise<{ success: boolean; meta: Record<string, unknown> }> {
+    const info = this.raw.prepare(this.query).run(...this.params);
+    return { success: true, meta: { changes: info.changes } };
+  }
+}
+
+function makeDualEnv(db: D1Database): Env {
+  return {
+    DB: db,
+    APP_NAME: 'Draftwork',
+    ENVIRONMENT: 'production',
+    ALLOWED_ORIGINS: 'https://draftwork-ewr.pages.dev,http://localhost:3000',
+    SESSION_TRANSPORT: 'dual',
+    COOKIE_SAME_SITE: 'none',
+  };
+}
+
+function extractSessionCookie(headers: Headers): string | null {
+  const withHelper = headers as Headers & { getSetCookie?: () => string[] };
+  const list = typeof withHelper.getSetCookie === 'function' ? withHelper.getSetCookie() : [];
+  const candidates = list.length > 0 ? list : headers.get('set-cookie') ? [headers.get('set-cookie') as string] : [];
+  const match = candidates.find((c) => c.startsWith('draftwork_session='));
+  return match ?? null;
+}
+
+test('Pages Function proxy: path validation & SSRF upstream allowlist', () => {
+  assert.equal(isSafeApiPathname('/api/auth/login'), true);
+  assert.equal(isSafeApiPathname('/api/community/topics/subscriptions'), true);
+  assert.equal(isSafeApiPathname('/not-api/login'), false);
+  assert.equal(isSafeApiPathname('/api/../admin'), false);
+  assert.equal(isSafeApiPathname('/api/%2e%2e/secret'), false);
+  assert.equal(isSafeApiPathname('/api/foo\\bar'), false);
+  assert.equal(isSafeApiPathname('/api/foo\r\nbar'), false);
+
+  assert.equal(resolveUpstreamOrigin({}), DEFAULT_UPSTREAM_WORKER_ORIGIN);
+  assert.equal(
+    resolveUpstreamOrigin({ DRAFTWORK_API_ORIGIN: 'https://evil.example.com' }),
+    DEFAULT_UPSTREAM_WORKER_ORIGIN
+  );
+  assert.equal(
+    resolveUpstreamOrigin({ DRAFTWORK_API_ORIGIN: 'https://draftwork-api.saikiadhrishit.workers.dev/' }),
+    'https://draftwork-api.saikiadhrishit.workers.dev'
+  );
+});
+
+test('Pages Function proxy: normalizes draftwork_session cookie to first-party HttpOnly Secure SameSite=Lax', () => {
+  const rewritten = rewriteSetCookieForSameOrigin(
+    'draftwork_session=abc123; Domain=draftwork-api.saikiadhrishit.workers.dev; Path=/api; HttpOnly; Max-Age=2592000; Secure; SameSite=None; Partitioned'
+  );
+  assert.equal(
+    rewritten,
+    'draftwork_session=abc123; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000'
+  );
+  assert.doesNotMatch(rewritten, /Domain=/i);
+  assert.doesNotMatch(rewritten, /SameSite=None/i);
+  assert.doesNotMatch(rewritten, /Partitioned/i);
+
+  const cleared = rewriteSetCookieForSameOrigin(
+    'draftwork_session=; Path=/; HttpOnly; Max-Age=0; Secure; SameSite=None; Partitioned'
+  );
+  assert.equal(cleared, 'draftwork_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+});
+
+test('Pages Function proxy: rejects invalid paths, strips CORS, returns 502 on upstream failure', async () => {
+  const badRes = await proxyApiRequest({
+    request: new Request('https://draftwork-ewr.pages.dev/api/%2e%2e/etc/passwd'),
+    env: {},
+  });
+  assert.equal(badRes.status, 400);
+
+  const downRes = await proxyApiRequest(
+    {
+      request: new Request('https://draftwork-ewr.pages.dev/api/health'),
+      env: {},
+    },
+    async () => {
+      throw new TypeError('fetch failed');
+    }
+  );
+  assert.equal(downRes.status, 502);
+  const downJson = (await downRes.json()) as Record<string, unknown>;
+  assert.equal(downJson.status, 'upstream_unavailable');
+  assert.equal(downRes.headers.get('cache-control'), 'no-store');
+});
+
+test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry, and CORS', async () => {
+  const db = new FullSqliteD1();
+  const env = makeDualEnv(db);
+  const proxyFetch: typeof fetch = async (input, init) => {
+    const req = new Request(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, init);
+    return worker.fetch(req, env);
+  };
+
+  try {
+    // 1. Register through proxy WITH X-Draftwork-Cookie-Only: 1 -> token MUST be stripped from JSON
+    const regRes = await proxyApiRequest(
+      {
+        request: new Request('https://draftwork-ewr.pages.dev/api/auth/register', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-requested-with': 'Draftwork',
+            'x-draftwork-cookie-only': '1',
+            origin: 'https://draftwork-ewr.pages.dev',
+          },
+          body: JSON.stringify({
+            username: 'shield-user',
+            email: 'shield@example.com',
+            password: 'StrongPassword123!',
+            displayName: 'Shield User',
+            skills: ['Security'],
+          }),
+        }),
+        env: {},
+      },
+      proxyFetch
+    );
+    assert.equal(regRes.status, 201);
+    assert.equal(regRes.headers.get('access-control-allow-origin'), null);
+    assert.equal(regRes.headers.get('cache-control'), 'no-store');
+
+    const regCookie = extractSessionCookie(regRes.headers);
+    assert.ok(regCookie, 'Expected draftwork_session Set-Cookie on register');
+    assert.match(regCookie, /HttpOnly/i);
+    assert.match(regCookie, /Secure/i);
+    assert.match(regCookie, /SameSite=Lax/i);
+    assert.match(regCookie, /Path=\//i);
+    assert.doesNotMatch(regCookie, /Partitioned/i);
+    assert.doesNotMatch(regCookie, /SameSite=None/i);
+
+    const regJson = (await regRes.json()) as Record<string, unknown>;
+    assert.equal('token' in regJson, false, 'Raw token must not be exposed to browser JS in cookie-only mode');
+    assert.equal((regJson.user as Record<string, unknown>).username, 'shield-user');
+
+    // 2. Non-cookie-only API clients keep backward-compatible { user, token } response
+    const apiLoginRes = await proxyApiRequest(
+      {
+        request: new Request('https://draftwork-ewr.pages.dev/api/auth/login', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: 'https://draftwork-ewr.pages.dev',
+          },
+          body: JSON.stringify({
+            email: 'shield@example.com',
+            password: 'StrongPassword123!',
+          }),
+        }),
+        env: {},
+      },
+      proxyFetch
+    );
+    assert.equal(apiLoginRes.status, 200);
+    const apiLoginJson = (await apiLoginRes.json()) as Record<string, unknown>;
+    assert.equal(typeof apiLoginJson.token, 'string');
+
+    // 3. Browser cookie-only login persists across reload & reopen via cookie alone
+    const cookieLoginRes = await proxyApiRequest(
+      {
+        request: new Request('https://draftwork-ewr.pages.dev/api/auth/login', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-requested-with': 'Draftwork',
+            'x-draftwork-cookie-only': '1',
+            origin: 'https://draftwork-ewr.pages.dev',
+          },
+          body: JSON.stringify({
+            email: 'shield@example.com',
+            password: 'StrongPassword123!',
+          }),
+        }),
+        env: {},
+      },
+      proxyFetch
+    );
+    assert.equal(cookieLoginRes.status, 200);
+    const cookieLoginJson = (await cookieLoginRes.json()) as Record<string, unknown>;
+    assert.equal('token' in cookieLoginJson, false);
+    const sessionCookieHeader = extractSessionCookie(cookieLoginRes.headers)?.split(';')[0] ?? '';
+    assert.ok(sessionCookieHeader.startsWith('draftwork_session='));
+
+    // /api/auth/me with cookie only (no Authorization header)
+    const meRes = await proxyApiRequest(
+      {
+        request: new Request('https://draftwork-ewr.pages.dev/api/auth/me', {
+          headers: { cookie: sessionCookieHeader },
+        }),
+        env: {},
+      },
+      proxyFetch
+    );
+    assert.equal(meRes.status, 200);
+    const meJson = (await meRes.json()) as { user: Record<string, unknown> | null };
+    assert.equal(meJson.user?.username, 'shield-user');
+
+    // 4. CSRF protection on cookie-authenticated mutations
+    const missingHeaderRes = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/community/topics/subscriptions', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: sessionCookieHeader,
+          origin: 'https://draftwork-ewr.pages.dev',
+        },
+        body: JSON.stringify({ topicSlug: 'web-platform' }),
+      }),
+      env
+    );
+    assert.equal(missingHeaderRes.status, 403);
+
+    const badOriginRes = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/community/topics/subscriptions', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: sessionCookieHeader,
+          'x-requested-with': 'Draftwork',
+          origin: 'https://evil-attacker.example',
+        },
+        body: JSON.stringify({ topicSlug: 'web-platform' }),
+      }),
+      env
+    );
+    assert.equal(badOriginRes.status, 403);
+
+    // Allowlisted Referer fallback works when Origin is omitted
+    const refererFallbackRes = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/community/topics/subscriptions', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: sessionCookieHeader,
+          'x-requested-with': 'Draftwork',
+          referer: 'https://draftwork-ewr.pages.dev/community',
+        },
+        body: JSON.stringify({ topicSlug: 'web-platform' }),
+      }),
+      env
+    );
+    assert.equal(refererFallbackRes.status, 200);
+
+    // Cross-origin CORS allows only exact ALLOWED_ORIGINS
+    const goodCors = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/health', {
+        headers: { origin: 'https://draftwork-ewr.pages.dev' },
+      }),
+      env
+    );
+    assert.equal(goodCors.headers.get('access-control-allow-origin'), 'https://draftwork-ewr.pages.dev');
+    assert.equal(goodCors.headers.get('access-control-allow-credentials'), 'true');
+
+    const badCors = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/health', {
+        headers: { origin: 'https://not-allowed.example' },
+      }),
+      env
+    );
+    assert.equal(badCors.headers.get('access-control-allow-origin'), null);
+
+    // 5. Logout revokes session server-side and clears cookie
+    const logoutRes = await proxyApiRequest(
+      {
+        request: new Request('https://draftwork-ewr.pages.dev/api/auth/logout', {
+          method: 'POST',
+          headers: {
+            cookie: sessionCookieHeader,
+            'x-requested-with': 'Draftwork',
+            origin: 'https://draftwork-ewr.pages.dev',
+          },
+        }),
+        env: {},
+      },
+      proxyFetch
+    );
+    assert.equal(logoutRes.status, 200);
+    const clearedCookie = extractSessionCookie(logoutRes.headers);
+    assert.ok(clearedCookie && /Max-Age=0/i.test(clearedCookie));
+
+    const afterLogoutMe = await proxyApiRequest(
+      {
+        request: new Request('https://draftwork-ewr.pages.dev/api/auth/me', {
+          headers: { cookie: sessionCookieHeader },
+        }),
+        env: {},
+      },
+      proxyFetch
+    );
+    assert.equal(afterLogoutMe.status, 200);
+    assert.equal(((await afterLogoutMe.json()) as { user: unknown }).user, null);
+    assert.match(extractSessionCookie(afterLogoutMe.headers) ?? '', /Max-Age=0/i);
+
+    // 6. Expired session returns null / 401 and clears stale cookie
+    const relogin = await proxyApiRequest(
+      {
+        request: new Request('https://draftwork-ewr.pages.dev/api/auth/login', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-requested-with': 'Draftwork',
+            'x-draftwork-cookie-only': '1',
+            origin: 'https://draftwork-ewr.pages.dev',
+          },
+          body: JSON.stringify({
+            email: 'shield@example.com',
+            password: 'StrongPassword123!',
+          }),
+        }),
+        env: {},
+      },
+      proxyFetch
+    );
+    const expiredCookieHeader = extractSessionCookie(relogin.headers)?.split(';')[0] ?? '';
+    db.raw.prepare("UPDATE sessions SET expires_at = '2020-01-01T00:00:00.000Z'").run();
+
+    const expiredMe = await proxyApiRequest(
+      {
+        request: new Request('https://draftwork-ewr.pages.dev/api/auth/me', {
+          headers: { cookie: expiredCookieHeader },
+        }),
+        env: {},
+      },
+      proxyFetch
+    );
+    assert.equal(((await expiredMe.json()) as { user: unknown }).user, null);
+    assert.match(extractSessionCookie(expiredMe.headers) ?? '', /Max-Age=0/i);
+
+    const expiredPrivate = await proxyApiRequest(
+      {
+        request: new Request('https://draftwork-ewr.pages.dev/api/organizations', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            cookie: expiredCookieHeader,
+            'x-requested-with': 'Draftwork',
+            origin: 'https://draftwork-ewr.pages.dev',
+          },
+          body: JSON.stringify({ name: 'Should Fail' }),
+        }),
+        env: {},
+      },
+      proxyFetch
+    );
+    assert.equal(expiredPrivate.status, 401);
+    assert.match(extractSessionCookie(expiredPrivate.headers) ?? '', /Max-Age=0/i);
+  } finally {
+    db.close();
+  }
+});

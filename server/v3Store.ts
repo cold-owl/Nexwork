@@ -295,6 +295,26 @@ export function registerV3Routes(
   const getOrgRole = (orgId: string, userId: string): OrganizationRole | null =>
     orgMembers.find((m) => m.organizationId === orgId && m.userId === userId)?.role ?? null;
 
+  const resolveOptionalUser = (req: express.Request): PublicUser | null => {
+    const bearer = req.header('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+    if (bearer) return store.resolveSession(bearer);
+    const cookieHeader = req.header('cookie') ?? '';
+    for (const part of cookieHeader.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      if (part.slice(0, idx).trim() === 'draftwork_session') {
+        const val = part.slice(idx + 1).trim();
+        if (!val) return null;
+        try {
+          return store.resolveSession(decodeURIComponent(val));
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
+  };
+
   // --- WORKSTREAM 1: Community 2.0 ---
   app.get('/api/community/topics', (_req, res) => {
     res.json({ topics: COMMUNITY_TOPIC_CHANNELS });
@@ -640,7 +660,7 @@ export function registerV3Routes(
 
   // --- WORKSTREAM 3: Organizations ---
   app.get('/api/organizations', (req, res) => {
-    const user = store.resolveSession(req.header('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim());
+    const user = resolveOptionalUser(req);
     const visible = organizations.filter(
       (org) => org.visibility === 'public' || (user && Boolean(getOrgRole(org.id, user.id)))
     );
@@ -700,7 +720,7 @@ export function registerV3Routes(
       res.status(404).json({ error: 'Organization not found.' });
       return;
     }
-    const user = store.resolveSession(req.header('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim());
+    const user = resolveOptionalUser(req);
     const viewerRole = user ? getOrgRole(org.id, user.id) : null;
     if (org.visibility === 'private' && !viewerRole && !(user && isAdminOrMod(user))) {
       res.status(403).json({ error: 'This organization is private.' });

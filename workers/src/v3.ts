@@ -14,6 +14,30 @@ import type { UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
 
 type RequireAuthFn = () => Promise<{ user: UserRow; response: null } | { user: null; response: Response }>;
+type OptionalUserFn = () => Promise<UserRow | null>;
+
+function parseStringArrayJson(raw: unknown): string[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function slugifyOrgName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || `org-${Date.now()}`;
+}
+
+function canManageOrgRole(role: string | null | undefined): boolean {
+  return role === 'owner' || role === 'admin';
+}
+
+const VALID_ORG_TYPES = new Set(['research_group', 'student_org', 'open_source', 'startup', 'engineering_team']);
+const VALID_COMP_TYPES = new Set(['paid', 'stipend', 'equity', 'unpaid_open_source', 'academic_credit']);
+const VALID_ROLE_MODES = new Set(['mentor', 'learner', 'both']);
+const VALID_AVAILABILITY = new Set(['open', 'limited', 'paused']);
 
 function pendingV3Migration(request: Request, env: Env, migration: string): Response {
   return jsonResponse(
@@ -68,7 +92,8 @@ export async function handleV3WorkerRoute(
   env: Env,
   pathname: string,
   method: string,
-  requireAuth: RequireAuthFn
+  requireAuth: RequireAuthFn,
+  getOptionalUser?: OptionalUserFn
 ): Promise<Response | null> {
   const url = new URL(request.url);
 
@@ -852,6 +877,1206 @@ export async function handleV3WorkerRoute(
       env,
       { noStore: true }
     );
+  }
+
+  // -------------------------------------------------------------------------
+  // Workstream 1: Community 2.0 (migration 0008_v3_community_mentorship.sql)
+  // -------------------------------------------------------------------------
+  if (pathname === '/api/community/topics/subscriptions' && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      const rows = await env.DB.prepare(
+        'SELECT topic_slug FROM community_topic_subscriptions WHERE user_id = ? ORDER BY created_at ASC'
+      )
+        .bind(auth.user.id)
+        .all<{ topic_slug: string }>();
+      return jsonResponse(
+        { topics: (rows.results ?? []).map((r) => r.topic_slug) },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      }
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/community/topics/subscriptions' && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const body = await readJsonBody<{ topicSlug?: string }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const slug = String(body.data?.topicSlug ?? '').trim().toLowerCase();
+    if (!COMMUNITY_TOPIC_CHANNELS.some((c) => c.slug === slug)) {
+      return jsonResponse({ error: 'Unknown topic channel.' }, 400, request, env, { noStore: true });
+    }
+    try {
+      const existing = await env.DB.prepare(
+        'SELECT id FROM community_topic_subscriptions WHERE user_id = ? AND topic_slug = ?'
+      )
+        .bind(auth.user.id, slug)
+        .first<{ id: string }>();
+      let subscribed = false;
+      if (existing) {
+        await env.DB.prepare('DELETE FROM community_topic_subscriptions WHERE id = ?').bind(existing.id).run();
+      } else {
+        await env.DB.prepare(
+          'INSERT INTO community_topic_subscriptions (id, user_id, topic_slug, created_at) VALUES (?, ?, ?, ?)'
+        )
+          .bind(`tsub-${crypto.randomUUID()}`, auth.user.id, slug, new Date().toISOString())
+          .run();
+        subscribed = true;
+      }
+      const rows = await env.DB.prepare(
+        'SELECT topic_slug FROM community_topic_subscriptions WHERE user_id = ? ORDER BY created_at ASC'
+      )
+        .bind(auth.user.id)
+        .all<{ topic_slug: string }>();
+      return jsonResponse(
+        { topicSlug: slug, subscribed, topics: (rows.results ?? []).map((r) => r.topic_slug) },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      }
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/community/bookmarks' && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      const rows = await env.DB.prepare(
+        'SELECT post_id FROM community_bookmarks WHERE user_id = ? ORDER BY created_at DESC'
+      )
+        .bind(auth.user.id)
+        .all<{ post_id: string }>();
+      return jsonResponse(
+        { postIds: (rows.results ?? []).map((r) => r.post_id) },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      }
+      throw err;
+    }
+  }
+
+  const bookmarkMatch = /^\/api\/community\/([^/]+)\/bookmark$/.exec(pathname);
+  if (bookmarkMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const postId = decodeURIComponent(bookmarkMatch[1]);
+    try {
+      const post = await env.DB.prepare('SELECT id FROM community_posts WHERE id = ?')
+        .bind(postId)
+        .first<{ id: string }>();
+      if (!post) {
+        return jsonResponse({ error: 'Community post not found.' }, 404, request, env, { noStore: true });
+      }
+      const existing = await env.DB.prepare(
+        'SELECT id FROM community_bookmarks WHERE user_id = ? AND post_id = ?'
+      )
+        .bind(auth.user.id, post.id)
+        .first<{ id: string }>();
+      let bookmarked = false;
+      if (existing) {
+        await env.DB.prepare('DELETE FROM community_bookmarks WHERE id = ?').bind(existing.id).run();
+      } else {
+        await env.DB.prepare(
+          'INSERT INTO community_bookmarks (id, user_id, post_id, created_at) VALUES (?, ?, ?, ?)'
+        )
+          .bind(`cbmk-${crypto.randomUUID()}`, auth.user.id, post.id, new Date().toISOString())
+          .run();
+        bookmarked = true;
+      }
+      const rows = await env.DB.prepare(
+        'SELECT post_id FROM community_bookmarks WHERE user_id = ? ORDER BY created_at DESC'
+      )
+        .bind(auth.user.id)
+        .all<{ post_id: string }>();
+      return jsonResponse(
+        { postId: post.id, bookmarked, postIds: (rows.results ?? []).map((r) => r.post_id) },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      }
+      throw err;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Workstream 2: Mentorship & Learning (migration 0008_v3_community_mentorship.sql)
+  // -------------------------------------------------------------------------
+  if (pathname === '/api/mentorship/mentors' && method === 'GET') {
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    const availability = (url.searchParams.get('availability') ?? 'all').trim();
+    try {
+      const conditions: string[] = ["mp.role_mode IN ('mentor', 'both')", 'u.deactivated_at IS NULL'];
+      const params: unknown[] = [];
+      if (availability !== 'all' && VALID_AVAILABILITY.has(availability)) {
+        conditions.push('mp.availability_status = ?');
+        params.push(availability);
+      }
+      const rows = await env.DB.prepare(
+        `SELECT mp.user_id, u.username, u.display_name, mp.role_mode, mp.declared_expertise_json,
+                mp.learning_goals, mp.availability_status, mp.preferred_cadence, mp.max_mentees,
+                mp.allow_contact_requests, mp.updated_at
+         FROM mentorship_profiles mp
+         INNER JOIN users u ON u.id = mp.user_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY mp.updated_at DESC
+         LIMIT 100`
+      )
+        .bind(...params)
+        .all<{
+          user_id: string;
+          username: string;
+          display_name: string;
+          role_mode: string;
+          declared_expertise_json: string;
+          learning_goals: string;
+          availability_status: string;
+          preferred_cadence: string;
+          max_mentees: number;
+          allow_contact_requests: number;
+          updated_at: string;
+        }>();
+      const mentors = (rows.results ?? [])
+        .map((r) => ({
+          userId: r.user_id,
+          username: r.username,
+          displayName: r.display_name,
+          roleMode: r.role_mode,
+          declaredExpertise: parseStringArrayJson(r.declared_expertise_json),
+          learningGoals: r.learning_goals,
+          availabilityStatus: r.availability_status,
+          preferredCadence: r.preferred_cadence,
+          maxMentees: Number(r.max_mentees ?? 2),
+          allowContactRequests: Boolean(r.allow_contact_requests),
+          updatedAt: r.updated_at,
+        }))
+        .filter((m) => !q || `${m.displayName} ${m.username} ${m.declaredExpertise.join(' ')}`.toLowerCase().includes(q));
+      return jsonResponse(
+        {
+          mentors,
+          note: 'Expertise tags are self-declared unless backed by verified project contributions.',
+        },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      }
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/mentorship/profile' && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      const row = await env.DB.prepare(
+        `SELECT mp.user_id, u.username, u.display_name, mp.role_mode, mp.declared_expertise_json,
+                mp.learning_goals, mp.availability_status, mp.preferred_cadence, mp.max_mentees,
+                mp.allow_contact_requests, mp.updated_at
+         FROM mentorship_profiles mp
+         INNER JOIN users u ON u.id = mp.user_id
+         WHERE mp.user_id = ?`
+      )
+        .bind(auth.user.id)
+        .first<{
+          user_id: string;
+          username: string;
+          display_name: string;
+          role_mode: string;
+          declared_expertise_json: string;
+          learning_goals: string;
+          availability_status: string;
+          preferred_cadence: string;
+          max_mentees: number;
+          allow_contact_requests: number;
+          updated_at: string;
+        }>();
+      const profile = row
+        ? {
+            userId: row.user_id,
+            username: row.username,
+            displayName: row.display_name,
+            roleMode: row.role_mode,
+            declaredExpertise: parseStringArrayJson(row.declared_expertise_json),
+            learningGoals: row.learning_goals,
+            availabilityStatus: row.availability_status,
+            preferredCadence: row.preferred_cadence,
+            maxMentees: Number(row.max_mentees ?? 2),
+            allowContactRequests: Boolean(row.allow_contact_requests),
+            updatedAt: row.updated_at,
+          }
+        : null;
+      return jsonResponse({ profile }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      }
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/mentorship/profile' && method === 'PUT') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const body = await readJsonBody<{
+      roleMode?: string;
+      declaredExpertise?: unknown;
+      learningGoals?: string;
+      availabilityStatus?: string;
+      preferredCadence?: string;
+      maxMentees?: number;
+      allowContactRequests?: boolean;
+    }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const roleMode = String(body.data?.roleMode ?? '');
+    if (!VALID_ROLE_MODES.has(roleMode)) {
+      return jsonResponse({ error: 'Choose mentor, learner, or both.' }, 400, request, env, { noStore: true });
+    }
+    const availabilityStatus = String(body.data?.availabilityStatus ?? 'open');
+    if (!VALID_AVAILABILITY.has(availabilityStatus)) {
+      return jsonResponse({ error: 'Choose open, limited, or paused availability.' }, 400, request, env, { noStore: true });
+    }
+    const declaredExpertise = Array.isArray(body.data?.declaredExpertise)
+      ? body.data.declaredExpertise
+          .map((item) => String(item ?? '').trim())
+          .filter((item) => item.length >= 1 && item.length <= 40)
+          .slice(0, 12)
+      : [];
+    const learningGoals = String(body.data?.learningGoals ?? '').trim().slice(0, 600);
+    const preferredCadence = String(body.data?.preferredCadence ?? 'biweekly').trim().slice(0, 40) || 'biweekly';
+    const rawMax = Number(body.data?.maxMentees ?? 2);
+    const maxMentees = Number.isInteger(rawMax) ? Math.min(Math.max(rawMax, 0), 20) : 2;
+    const allowContactRequests = typeof body.data?.allowContactRequests === 'boolean' ? body.data.allowContactRequests : true;
+    const updatedAt = new Date().toISOString();
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO mentorship_profiles (
+           user_id, role_mode, declared_expertise_json, learning_goals,
+           availability_status, preferred_cadence, max_mentees, allow_contact_requests, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           role_mode = excluded.role_mode,
+           declared_expertise_json = excluded.declared_expertise_json,
+           learning_goals = excluded.learning_goals,
+           availability_status = excluded.availability_status,
+           preferred_cadence = excluded.preferred_cadence,
+           max_mentees = excluded.max_mentees,
+           allow_contact_requests = excluded.allow_contact_requests,
+           updated_at = excluded.updated_at`
+      )
+        .bind(
+          auth.user.id,
+          roleMode,
+          JSON.stringify(declaredExpertise),
+          learningGoals,
+          availabilityStatus,
+          preferredCadence,
+          maxMentees,
+          allowContactRequests ? 1 : 0,
+          updatedAt
+        )
+        .run();
+      return jsonResponse(
+        {
+          profile: {
+            userId: auth.user.id,
+            username: auth.user.username,
+            displayName: auth.user.display_name,
+            roleMode,
+            declaredExpertise,
+            learningGoals,
+            availabilityStatus,
+            preferredCadence,
+            maxMentees,
+            allowContactRequests,
+            updatedAt,
+          },
+        },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      }
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/mentorship/requests' && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    try {
+      const rows = await env.DB.prepare(
+        `SELECT mr.id, mr.mentor_id, mu.username AS mentor_username,
+                mr.learner_id, lu.username AS learner_username,
+                mr.topic, mr.goals_summary, mr.status, mr.created_at, mr.responded_at
+         FROM mentorship_requests mr
+         INNER JOIN users mu ON mu.id = mr.mentor_id
+         INNER JOIN users lu ON lu.id = mr.learner_id
+         WHERE mr.mentor_id = ? OR mr.learner_id = ?
+         ORDER BY mr.created_at DESC
+         LIMIT 100`
+      )
+        .bind(auth.user.id, auth.user.id)
+        .all<{
+          id: string;
+          mentor_id: string;
+          mentor_username: string;
+          learner_id: string;
+          learner_username: string;
+          topic: string;
+          goals_summary: string;
+          status: string;
+          created_at: string;
+          responded_at: string | null;
+        }>();
+      return jsonResponse(
+        {
+          requests: (rows.results ?? []).map((r) => ({
+            id: r.id,
+            mentorId: r.mentor_id,
+            mentorUsername: r.mentor_username,
+            learnerId: r.learner_id,
+            learnerUsername: r.learner_username,
+            topic: r.topic,
+            goalsSummary: r.goals_summary,
+            status: r.status,
+            createdAt: r.created_at,
+            respondedAt: r.responded_at,
+          })),
+        },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      }
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/mentorship/requests' && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const body = await readJsonBody<{ mentorId?: string; topic?: string; goalsSummary?: string }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const mentorId = String(body.data?.mentorId ?? '').trim();
+    const topic = String(body.data?.topic ?? '').trim().slice(0, 160);
+    const goalsSummary = String(body.data?.goalsSummary ?? '').trim().slice(0, 600);
+    if (!mentorId || mentorId === auth.user.id || topic.length < 3) {
+      return jsonResponse({ error: 'Select another mentor and provide a topic (min 3 characters).' }, 400, request, env, {
+        noStore: true,
+      });
+    }
+    try {
+      const mentor = await env.DB.prepare('SELECT id, username, deactivated_at FROM users WHERE id = ?')
+        .bind(mentorId)
+        .first<{ id: string; username: string; deactivated_at: string | null }>();
+      if (!mentor || mentor.deactivated_at) {
+        return jsonResponse({ error: 'Mentor not found.' }, 404, request, env, { noStore: true });
+      }
+      const mentorProfile = await env.DB.prepare(
+        'SELECT allow_contact_requests FROM mentorship_profiles WHERE user_id = ?'
+      )
+        .bind(mentor.id)
+        .first<{ allow_contact_requests: number }>();
+      if (mentorProfile && Number(mentorProfile.allow_contact_requests) === 0) {
+        return jsonResponse({ error: 'This mentor has paused incoming requests.' }, 403, request, env, { noStore: true });
+      }
+      const id = `mreq-${crypto.randomUUID()}`;
+      const createdAt = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO mentorship_requests (id, mentor_id, learner_id, topic, goals_summary, status, created_at, responded_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL)`
+      )
+        .bind(id, mentor.id, auth.user.id, topic, goalsSummary, createdAt)
+        .run();
+      try {
+        await env.DB.prepare(
+          `INSERT INTO notifications (id, user_id, type, message, link_path, is_read, created_at)
+           VALUES (?, ?, 'system', ?, '/mentorship', 0, ?)`
+        )
+          .bind(
+            `ntf-${crypto.randomUUID()}`,
+            mentor.id,
+            `${auth.user.display_name} requested mentorship on "${topic}".`,
+            createdAt
+          )
+          .run();
+      } catch {
+        // Non-fatal notification insert
+      }
+      return jsonResponse(
+        {
+          request: {
+            id,
+            mentorId: mentor.id,
+            mentorUsername: mentor.username,
+            learnerId: auth.user.id,
+            learnerUsername: auth.user.username,
+            topic,
+            goalsSummary,
+            status: 'pending',
+            createdAt,
+            respondedAt: null,
+          },
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      }
+      throw err;
+    }
+  }
+
+  const mentorshipRespondMatch = /^\/api\/mentorship\/requests\/([^/]+)\/respond$/.exec(pathname);
+  if (mentorshipRespondMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const requestId = decodeURIComponent(mentorshipRespondMatch[1]);
+    const body = await readJsonBody<{ status?: string }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const nextStatus = body.data?.status;
+    if (nextStatus !== 'accepted' && nextStatus !== 'declined') {
+      return jsonResponse({ error: 'Choose accepted or declined.' }, 400, request, env, { noStore: true });
+    }
+    try {
+      const existing = await env.DB.prepare(
+        `SELECT mr.id, mr.mentor_id, mu.username AS mentor_username,
+                mr.learner_id, lu.username AS learner_username,
+                mr.topic, mr.goals_summary, mr.created_at
+         FROM mentorship_requests mr
+         INNER JOIN users mu ON mu.id = mr.mentor_id
+         INNER JOIN users lu ON lu.id = mr.learner_id
+         WHERE mr.id = ?`
+      )
+        .bind(requestId)
+        .first<{
+          id: string;
+          mentor_id: string;
+          mentor_username: string;
+          learner_id: string;
+          learner_username: string;
+          topic: string;
+          goals_summary: string;
+          created_at: string;
+        }>();
+      if (!existing || existing.mentor_id !== auth.user.id) {
+        return jsonResponse({ error: 'Mentorship request not found.' }, 404, request, env, { noStore: true });
+      }
+      const respondedAt = new Date().toISOString();
+      await env.DB.prepare('UPDATE mentorship_requests SET status = ?, responded_at = ? WHERE id = ?')
+        .bind(nextStatus, respondedAt, existing.id)
+        .run();
+      return jsonResponse(
+        {
+          request: {
+            id: existing.id,
+            mentorId: existing.mentor_id,
+            mentorUsername: existing.mentor_username,
+            learnerId: existing.learner_id,
+            learnerUsername: existing.learner_username,
+            topic: existing.topic,
+            goalsSummary: existing.goals_summary,
+            status: nextStatus,
+            createdAt: existing.created_at,
+            respondedAt,
+          },
+        },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      }
+      throw err;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Workstream 3: Organizations (migration 0009_v3_orgs_opportunities.sql)
+  // -------------------------------------------------------------------------
+  if (pathname === '/api/organizations' && method === 'GET') {
+    const viewer = getOptionalUser ? await getOptionalUser() : null;
+    try {
+      let rows: Array<{
+        id: string;
+        slug: string;
+        name: string;
+        org_type: string;
+        description: string;
+        website_url: string | null;
+        visibility: string;
+        onboarding_guide: string;
+        created_at: string;
+        member_count: number;
+        team_count: number;
+      }>;
+      if (viewer && isAdminOrMod(viewer)) {
+        const res = await env.DB.prepare(
+          `SELECT o.id, o.slug, o.name, o.org_type, o.description, o.website_url,
+                  o.visibility, o.onboarding_guide, o.created_at,
+                  (SELECT COUNT(*) FROM organization_members om WHERE om.organization_id = o.id AND om.status = 'active') AS member_count,
+                  (SELECT COUNT(*) FROM organization_teams ot WHERE ot.organization_id = o.id) AS team_count
+           FROM organizations o
+           ORDER BY o.created_at DESC
+           LIMIT 100`
+        ).all<typeof rows[number]>();
+        rows = res.results ?? [];
+      } else if (viewer) {
+        const res = await env.DB.prepare(
+          `SELECT o.id, o.slug, o.name, o.org_type, o.description, o.website_url,
+                  o.visibility, o.onboarding_guide, o.created_at,
+                  (SELECT COUNT(*) FROM organization_members om WHERE om.organization_id = o.id AND om.status = 'active') AS member_count,
+                  (SELECT COUNT(*) FROM organization_teams ot WHERE ot.organization_id = o.id) AS team_count
+           FROM organizations o
+           WHERE o.visibility = 'public'
+              OR EXISTS (
+                SELECT 1 FROM organization_members vm
+                WHERE vm.organization_id = o.id AND vm.user_id = ? AND vm.status = 'active'
+              )
+           ORDER BY o.created_at DESC
+           LIMIT 100`
+        )
+          .bind(viewer.id)
+          .all<typeof rows[number]>();
+        rows = res.results ?? [];
+      } else {
+        const res = await env.DB.prepare(
+          `SELECT o.id, o.slug, o.name, o.org_type, o.description, o.website_url,
+                  o.visibility, o.onboarding_guide, o.created_at,
+                  (SELECT COUNT(*) FROM organization_members om WHERE om.organization_id = o.id AND om.status = 'active') AS member_count,
+                  (SELECT COUNT(*) FROM organization_teams ot WHERE ot.organization_id = o.id) AS team_count
+           FROM organizations o
+           WHERE o.visibility = 'public'
+           ORDER BY o.created_at DESC
+           LIMIT 100`
+        ).all<typeof rows[number]>();
+        rows = res.results ?? [];
+      }
+      return jsonResponse(
+        {
+          organizations: rows.map((o) => ({
+            id: o.id,
+            slug: o.slug,
+            name: o.name,
+            orgType: o.org_type,
+            description: o.description,
+            websiteUrl: o.website_url,
+            visibility: o.visibility,
+            onboardingGuide: o.onboarding_guide,
+            createdAt: o.created_at,
+            memberCount: Number(o.member_count ?? 0),
+            teamCount: Number(o.team_count ?? 0),
+          })),
+        },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      }
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/organizations' && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const body = await readJsonBody<{
+      name?: string;
+      orgType?: string;
+      description?: string;
+      visibility?: string;
+      onboardingGuide?: string;
+    }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const name = String(body.data?.name ?? '').trim();
+    if (name.length < 2 || name.length > 80) {
+      return jsonResponse({ error: 'Organization name must be between 2 and 80 characters.' }, 400, request, env, {
+        noStore: true,
+      });
+    }
+    const orgType = VALID_ORG_TYPES.has(String(body.data?.orgType ?? '')) ? String(body.data?.orgType) : 'open_source';
+    const visibility = body.data?.visibility === 'private' ? 'private' : 'public';
+    const description = String(body.data?.description ?? '').trim().slice(0, 800);
+    const onboardingGuide = String(body.data?.onboardingGuide ?? '').trim().slice(0, 1500);
+
+    try {
+      const baseSlug = slugifyOrgName(name);
+      const existingSlug = await env.DB.prepare('SELECT id FROM organizations WHERE slug = ?')
+        .bind(baseSlug)
+        .first<{ id: string }>();
+      const slug = existingSlug ? `${baseSlug}-${crypto.randomUUID().slice(0, 5)}` : baseSlug;
+      const id = `org-${crypto.randomUUID()}`;
+      const memberId = `omem-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO organizations (
+             id, slug, name, org_type, description, website_url, visibility,
+             onboarding_guide, created_by_user_id, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+        ).bind(id, slug, name, orgType, description, visibility, onboardingGuide, auth.user.id, now, now),
+        env.DB.prepare(
+          `INSERT INTO organization_members (id, organization_id, user_id, role, status, joined_at)
+           VALUES (?, ?, ?, 'owner', 'active', ?)`
+        ).bind(memberId, id, auth.user.id, now),
+      ]);
+      await writeAuditLog(env.DB, auth.user.id, 'organization.created', 'organization', id);
+      return jsonResponse(
+        {
+          organization: {
+            id,
+            slug,
+            name,
+            orgType,
+            description,
+            websiteUrl: null,
+            visibility,
+            onboardingGuide,
+            createdAt: now,
+          },
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      }
+      throw err;
+    }
+  }
+
+  const orgAnnouncementsMatch = /^\/api\/organizations\/([^/]+)\/announcements$/.exec(pathname);
+  if (orgAnnouncementsMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const slug = decodeURIComponent(orgAnnouncementsMatch[1]);
+    const body = await readJsonBody<{ title?: string; body?: string; visibility?: string }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const title = String(body.data?.title ?? '').trim().slice(0, 140);
+    const messageBody = String(body.data?.body ?? '').trim().slice(0, 2000);
+    if (title.length < 3 || messageBody.length < 5) {
+      return jsonResponse({ error: 'Provide an announcement title and message.' }, 400, request, env, { noStore: true });
+    }
+    try {
+      const org = await env.DB.prepare('SELECT id FROM organizations WHERE slug = ?')
+        .bind(slug)
+        .first<{ id: string }>();
+      if (!org) {
+        return jsonResponse({ error: 'Organization not found.' }, 404, request, env, { noStore: true });
+      }
+      const member = await env.DB.prepare(
+        "SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND status = 'active'"
+      )
+        .bind(org.id, auth.user.id)
+        .first<{ role: string }>();
+      if (!canManageOrgRole(member?.role) && !isAdminOrMod(auth.user)) {
+        return jsonResponse({ error: 'Only organization owners or admins can post announcements.' }, 403, request, env, {
+          noStore: true,
+        });
+      }
+      const id = `oann-${crypto.randomUUID()}`;
+      const visibility = body.data?.visibility === 'public' ? 'public' : 'members';
+      const createdAt = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO organization_announcements (id, organization_id, author_id, title, body, visibility, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(id, org.id, auth.user.id, title, messageBody, visibility, createdAt)
+        .run();
+      return jsonResponse(
+        {
+          announcement: {
+            id,
+            organizationId: org.id,
+            authorUsername: auth.user.username,
+            title,
+            body: messageBody,
+            visibility,
+            createdAt,
+          },
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      }
+      throw err;
+    }
+  }
+
+  const orgDetailMatch = /^\/api\/organizations\/([^/]+)$/.exec(pathname);
+  if (orgDetailMatch && method === 'GET') {
+    const slug = decodeURIComponent(orgDetailMatch[1]);
+    const viewer = getOptionalUser ? await getOptionalUser() : null;
+    try {
+      const org = await env.DB.prepare(
+        `SELECT id, slug, name, org_type, description, website_url, visibility, onboarding_guide, created_at
+         FROM organizations WHERE slug = ?`
+      )
+        .bind(slug)
+        .first<{
+          id: string;
+          slug: string;
+          name: string;
+          org_type: string;
+          description: string;
+          website_url: string | null;
+          visibility: string;
+          onboarding_guide: string;
+          created_at: string;
+        }>();
+      if (!org) {
+        return jsonResponse({ error: 'Organization not found.' }, 404, request, env, { noStore: true });
+      }
+      let viewerRole: string | null = null;
+      if (viewer) {
+        const membership = await env.DB.prepare(
+          "SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND status = 'active'"
+        )
+          .bind(org.id, viewer.id)
+          .first<{ role: string }>();
+        viewerRole = membership?.role ?? null;
+      }
+      if (org.visibility === 'private' && !viewerRole && !(viewer && isAdminOrMod(viewer))) {
+        return jsonResponse({ error: 'This organization is private.' }, 403, request, env, { noStore: true });
+      }
+      const [membersRes, teamsRes, announcementsRes, projectsRes, oppCountRow] = await Promise.all([
+        env.DB.prepare(
+          `SELECT om.organization_id, om.user_id, u.username, u.display_name, om.role, om.joined_at
+           FROM organization_members om
+           INNER JOIN users u ON u.id = om.user_id
+           WHERE om.organization_id = ? AND om.status = 'active'
+           ORDER BY om.joined_at ASC`
+        )
+          .bind(org.id)
+          .all<{
+            organization_id: string;
+            user_id: string;
+            username: string;
+            display_name: string;
+            role: string;
+            joined_at: string;
+          }>(),
+        env.DB.prepare(
+          'SELECT id, organization_id, name, description, created_at FROM organization_teams WHERE organization_id = ? ORDER BY created_at ASC'
+        )
+          .bind(org.id)
+          .all<{ id: string; organization_id: string; name: string; description: string; created_at: string }>(),
+        env.DB.prepare(
+          `SELECT oa.id, oa.organization_id, u.username AS author_username, oa.title, oa.body, oa.visibility, oa.created_at
+           FROM organization_announcements oa
+           LEFT JOIN users u ON u.id = oa.author_id
+           WHERE oa.organization_id = ? ${viewerRole || (viewer && isAdminOrMod(viewer)) ? '' : "AND oa.visibility = 'public'"}
+           ORDER BY oa.created_at DESC
+           LIMIT 50`
+        )
+          .bind(org.id)
+          .all<{
+            id: string;
+            organization_id: string;
+            author_username: string | null;
+            title: string;
+            body: string;
+            visibility: string;
+            created_at: string;
+          }>(),
+        env.DB.prepare(
+          `SELECT p.slug, p.name, p.short_description, p.maturity_level, p.archived_at,
+                  (SELECT COUNT(*) FROM project_tasks t WHERE t.project_id = p.id AND t.status != 'completed') AS open_tasks_count,
+                  (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.id AND pm.membership_status = 'active') AS contributors_count
+           FROM organization_projects op
+           INNER JOIN projects p ON p.id = op.project_id
+           WHERE op.organization_id = ?`
+        )
+          .bind(org.id)
+          .all<{
+            slug: string;
+            name: string;
+            short_description: string;
+            maturity_level: string;
+            archived_at: string | null;
+            open_tasks_count: number;
+            contributors_count: number;
+          }>(),
+        env.DB.prepare(
+          "SELECT COUNT(*) AS cnt FROM opportunities WHERE organization_id = ? AND status = 'published'"
+        )
+          .bind(org.id)
+          .first<{ cnt: number }>(),
+      ]);
+
+      const members = (membersRes.results ?? []).map((m) => ({
+        organizationId: m.organization_id,
+        userId: m.user_id,
+        username: m.username,
+        displayName: m.display_name,
+        role: m.role,
+        joinedAt: m.joined_at,
+      }));
+      const teams = (teamsRes.results ?? []).map((t) => ({
+        id: t.id,
+        organizationId: t.organization_id,
+        name: t.name,
+        description: t.description,
+        createdAt: t.created_at,
+      }));
+      const projects = (projectsRes.results ?? []).map((p) => ({
+        slug: p.slug,
+        name: p.name,
+        shortDescription: p.short_description,
+        maturity: p.maturity_level,
+        openTasksCount: Number(p.open_tasks_count ?? 0),
+        contributorsCount: Number(p.contributors_count ?? 0),
+        archivedAt: p.archived_at,
+      }));
+
+      return jsonResponse(
+        {
+          organization: {
+            id: org.id,
+            slug: org.slug,
+            name: org.name,
+            orgType: org.org_type,
+            description: org.description,
+            websiteUrl: org.website_url,
+            visibility: org.visibility,
+            onboardingGuide: org.onboarding_guide,
+            createdAt: org.created_at,
+          },
+          viewerRole,
+          members,
+          teams,
+          announcements: (announcementsRes.results ?? []).map((a) => ({
+            id: a.id,
+            organizationId: a.organization_id,
+            authorUsername: a.author_username ?? 'former-member',
+            title: a.title,
+            body: a.body,
+            visibility: a.visibility,
+            createdAt: a.created_at,
+          })),
+          projectSlugs: projects.map((p) => p.slug),
+          projects,
+          analytics: {
+            memberCount: members.length,
+            teamCount: teams.length,
+            projectCount: projects.length,
+            openTasks: projects.reduce((sum, p) => sum + p.openTasksCount, 0),
+            publishedOpportunities: Number(oppCountRow?.cnt ?? 0),
+          },
+        },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      }
+      throw err;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Workstream 4: Opportunities (migration 0009_v3_orgs_opportunities.sql)
+  // -------------------------------------------------------------------------
+  if (pathname === '/api/opportunities' && method === 'GET') {
+    const comp = (url.searchParams.get('compensation') ?? 'all').trim();
+    const projectSlug = (url.searchParams.get('projectSlug') ?? '').trim().toLowerCase();
+    try {
+      const conditions: string[] = ["o.status = 'published'"];
+      const params: unknown[] = [];
+      if (comp !== 'all' && VALID_COMP_TYPES.has(comp)) {
+        conditions.push('o.compensation_type = ?');
+        params.push(comp);
+      }
+      if (projectSlug) {
+        conditions.push('LOWER(p.slug) = ?');
+        params.push(projectSlug);
+      }
+      const rows = await env.DB.prepare(
+        `SELECT o.id, o.organization_id, p.slug AS project_slug, o.created_by_user_id,
+                o.title, o.role_title, o.compensation_type, o.compensation_summary,
+                o.description, o.required_skills_json, o.eligibility,
+                o.availability_expectation, o.deadline_date, o.status, o.created_at
+         FROM opportunities o
+         LEFT JOIN projects p ON p.id = o.project_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY o.created_at DESC
+         LIMIT 100`
+      )
+        .bind(...params)
+        .all<{
+          id: string;
+          organization_id: string | null;
+          project_slug: string | null;
+          created_by_user_id: string | null;
+          title: string;
+          role_title: string;
+          compensation_type: string;
+          compensation_summary: string;
+          description: string;
+          required_skills_json: string;
+          eligibility: string;
+          availability_expectation: string;
+          deadline_date: string | null;
+          status: string;
+          created_at: string;
+        }>();
+      return jsonResponse(
+        {
+          opportunities: (rows.results ?? []).map((o) => ({
+            id: o.id,
+            organizationId: o.organization_id,
+            projectSlug: o.project_slug,
+            createdByUserId: o.created_by_user_id,
+            title: o.title,
+            roleTitle: o.role_title,
+            compensationType: o.compensation_type,
+            compensationSummary: o.compensation_summary,
+            description: o.description,
+            requiredSkills: parseStringArrayJson(o.required_skills_json),
+            eligibility: o.eligibility,
+            availabilityExpectation: o.availability_expectation,
+            deadlineDate: o.deadline_date,
+            status: o.status,
+            createdAt: o.created_at,
+          })),
+        },
+        200,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      }
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/opportunities' && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const body = await readJsonBody<{
+      title?: string;
+      roleTitle?: string;
+      compensationType?: string;
+      compensationSummary?: string;
+      description?: string;
+      requiredSkills?: unknown;
+      eligibility?: string;
+      availabilityExpectation?: string;
+      deadlineDate?: string | null;
+      projectSlug?: string | null;
+      organizationId?: string | null;
+      status?: string;
+    }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const title = String(body.data?.title ?? '').trim();
+    const roleTitle = String(body.data?.roleTitle ?? '').trim();
+    const compensationType = String(body.data?.compensationType ?? '');
+    const description = String(body.data?.description ?? '').trim();
+    if (title.length < 3 || title.length > 120 || roleTitle.length < 2 || roleTitle.length > 80) {
+      return jsonResponse({ error: 'Provide a valid title (3-120 chars) and role title (2-80 chars).' }, 400, request, env, {
+        noStore: true,
+      });
+    }
+    if (!VALID_COMP_TYPES.has(compensationType)) {
+      return jsonResponse({ error: 'Provide a valid compensation type.' }, 400, request, env, { noStore: true });
+    }
+    if (description.length < 15 || description.length > 3000) {
+      return jsonResponse({ error: 'Description must be between 15 and 3000 characters.' }, 400, request, env, {
+        noStore: true,
+      });
+    }
+    const status = body.data?.status === 'draft' ? 'draft' : 'published';
+    const requiredSkills = Array.isArray(body.data?.requiredSkills)
+      ? body.data.requiredSkills
+          .map((item) => String(item ?? '').trim())
+          .filter((item) => item.length >= 1 && item.length <= 32)
+          .slice(0, 12)
+      : [];
+    const compensationSummary = String(body.data?.compensationSummary ?? '').trim().slice(0, 160);
+    const eligibility = String(body.data?.eligibility ?? '').trim().slice(0, 300);
+    const availabilityExpectation = String(body.data?.availabilityExpectation ?? '').trim().slice(0, 120);
+    const deadlineDate = typeof body.data?.deadlineDate === 'string' && body.data.deadlineDate.trim()
+      ? body.data.deadlineDate.trim().slice(0, 32)
+      : null;
+
+    try {
+      let linkedProjectId: string | null = null;
+      let validatedProjectSlug: string | null = null;
+      if (typeof body.data?.projectSlug === 'string' && body.data.projectSlug.trim()) {
+        const proj = await env.DB.prepare('SELECT id, slug FROM projects WHERE slug = ?')
+          .bind(body.data.projectSlug.trim().toLowerCase())
+          .first<{ id: string; slug: string }>();
+        if (!proj) {
+          return jsonResponse({ error: 'Referenced project not found.' }, 404, request, env, { noStore: true });
+        }
+        const member = await env.DB.prepare(
+          "SELECT role FROM project_members WHERE project_id = ? AND user_id = ? AND membership_status = 'active'"
+        )
+          .bind(proj.id, auth.user.id)
+          .first<{ role: string }>();
+        if (member?.role !== 'owner' && member?.role !== 'maintainer' && !isAdminOrMod(auth.user)) {
+          return jsonResponse(
+            { error: 'Only project owners or maintainers can post opportunities linked to that project.' },
+            403,
+            request,
+            env,
+            { noStore: true }
+          );
+        }
+        linkedProjectId = proj.id;
+        validatedProjectSlug = proj.slug;
+      }
+
+      let validatedOrgId: string | null = null;
+      if (typeof body.data?.organizationId === 'string' && body.data.organizationId.trim()) {
+        const org = await env.DB.prepare('SELECT id FROM organizations WHERE id = ?')
+          .bind(body.data.organizationId.trim())
+          .first<{ id: string }>();
+        if (!org) {
+          return jsonResponse({ error: 'Referenced organization not found.' }, 404, request, env, { noStore: true });
+        }
+        const member = await env.DB.prepare(
+          "SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND status = 'active'"
+        )
+          .bind(org.id, auth.user.id)
+          .first<{ role: string }>();
+        if (!canManageOrgRole(member?.role) && !isAdminOrMod(auth.user)) {
+          return jsonResponse(
+            { error: 'Only organization owners or admins can post opportunities for that organization.' },
+            403,
+            request,
+            env,
+            { noStore: true }
+          );
+        }
+        validatedOrgId = org.id;
+      }
+
+      const id = `opp-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO opportunities (
+           id, organization_id, project_id, created_by_user_id, title, role_title,
+           compensation_type, compensation_summary, description, required_skills_json,
+           eligibility, availability_expectation, deadline_date, status, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          id,
+          validatedOrgId,
+          linkedProjectId,
+          auth.user.id,
+          title,
+          roleTitle,
+          compensationType,
+          compensationSummary,
+          description,
+          JSON.stringify(requiredSkills),
+          eligibility,
+          availabilityExpectation,
+          deadlineDate,
+          status,
+          now,
+          now
+        )
+        .run();
+      await writeAuditLog(env.DB, auth.user.id, 'opportunity.created', 'opportunity', id, linkedProjectId);
+      return jsonResponse(
+        {
+          opportunity: {
+            id,
+            organizationId: validatedOrgId,
+            projectSlug: validatedProjectSlug,
+            createdByUserId: auth.user.id,
+            title,
+            roleTitle,
+            compensationType,
+            compensationSummary,
+            description,
+            requiredSkills,
+            eligibility,
+            availabilityExpectation,
+            deadlineDate,
+            status,
+            createdAt: now,
+          },
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return pendingV3Migration(request, env, '0009_v3_orgs_opportunities.sql');
+      }
+      throw err;
+    }
   }
 
   // Remaining additive Draftwork 3.0 routes enforce auth on private/mutating requests before reporting pending migrations

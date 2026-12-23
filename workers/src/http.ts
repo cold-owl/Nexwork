@@ -214,13 +214,29 @@ export function verifyCsrf(
   }
 
   const origin = request.headers.get('origin');
-  if (origin && !getAllowedOrigin(request, env)) {
-    return { ok: false, error: 'Cross-origin request blocked.' };
+  let matchedOrigin: string | null = null;
+  if (origin) {
+    if (!getAllowedOrigin(request, env)) {
+      return { ok: false, error: 'Cross-origin request blocked.' };
+    }
+    matchedOrigin = origin;
+  } else {
+    const referer = request.headers.get('referer');
+    if (referer) {
+      try {
+        const refOrigin = new URL(referer).origin;
+        if (parseAllowedOrigins(env).includes(refOrigin)) {
+          matchedOrigin = refOrigin;
+        }
+      } catch {
+        // Invalid Referer is ignored (fails check below for cookie mutations)
+      }
+    }
   }
 
   const csrfHeader = request.headers.get(CSRF_HEADER_NAME);
   if (authSource === 'cookie') {
-    if (!origin) {
+    if (!matchedOrigin) {
       return { ok: false, error: 'Missing Origin header for cookie-authenticated mutation.' };
     }
     if (csrfHeader !== CSRF_HEADER_VALUE) {

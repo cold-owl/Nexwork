@@ -205,10 +205,14 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   const requireAuth = async () => {
     const user = await resolveSessionUser(env.DB, token);
     if (!user) {
+      const clearCookie = authSource === 'cookie' && transport !== 'bearer'
+        ? buildClearSessionCookie(env)
+        : undefined;
       return {
         user: null,
         response: jsonResponse({ error: 'Sign in required for this action.' }, 401, request, env, {
           noStore: true,
+          setCookie: clearCookie,
         }),
       };
     }
@@ -356,7 +360,13 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
 
   if (pathname === '/api/auth/me' && method === 'GET') {
     const user = await resolveSessionUser(env.DB, token);
-    return jsonResponse({ user: user ? toPublicUser(user) : null }, 200, request, env, { noStore: true });
+    const clearCookie = !user && authSource === 'cookie' && transport !== 'bearer'
+      ? buildClearSessionCookie(env)
+      : undefined;
+    return jsonResponse({ user: user ? toPublicUser(user) : null }, 200, request, env, {
+      noStore: true,
+      setCookie: clearCookie,
+    });
   }
 
   const emailResponse = await handleEmailWorkerRoute(request, env, pathname, method, requireAuth);
@@ -1213,7 +1223,14 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   const phase26Response = await handlePhase26WorkerRoute(request, env, pathname, method, requireAuth);
   if (phase26Response) return phase26Response;
 
-  const v3Response = await handleV3WorkerRoute(request, env, pathname, method, requireAuth);
+  const v3Response = await handleV3WorkerRoute(
+    request,
+    env,
+    pathname,
+    method,
+    requireAuth,
+    () => resolveSessionUser(env.DB, token),
+  );
   if (v3Response) return v3Response;
 
   const v4Response = await handleV4WorkerRoute(request, env, pathname, method, requireAuth);

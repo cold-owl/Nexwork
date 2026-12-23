@@ -24,12 +24,18 @@ const SESSION_TRANSPORT: ClientSessionTransport = resolveTransport(
   API_BASE_URL,
 );
 
+const COOKIE_ONLY_AUTH_PATHS = new Set<string>(['/api/auth/login', '/api/auth/register']);
+
 export function getApiBaseUrl(): string {
   return API_BASE_URL;
 }
 
 export function getSessionTransport(): ClientSessionTransport {
   return SESSION_TRANSPORT;
+}
+
+export function isSameOriginApi(): boolean {
+  return !API_BASE_URL;
 }
 
 export function buildApiUrl(path: string): string {
@@ -52,7 +58,9 @@ let activeToken: string | null = null;
 const inflightGets = new Map<string, Promise<unknown>>();
 
 /**
- * Auth token is held strictly in JS memory — never in localStorage or sessionStorage.
+ * Auth tokens are NEVER stored in localStorage or sessionStorage.
+ * In same-origin mode, the browser relies strictly on HttpOnly; Secure; SameSite=Lax cookies
+ * and requests X-Draftwork-Cookie-Only: 1 so login/register omit raw tokens from JSON.
  */
 export function setAuthToken(token: string | null): void {
   activeToken = token;
@@ -73,7 +81,8 @@ export async function apiRequest<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
-  const url = buildApiUrl(path);
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const url = buildApiUrl(normalizedPath);
   const canDedup = method === 'GET' && !options.signal;
   const dedupKey = canDedup ? `${url}|${activeToken ? 'auth' : 'anon'}` : null;
 
@@ -92,19 +101,34 @@ export async function apiRequest<T>(
     if (isMutatingMethod(method) && !headers.has('X-Requested-With')) {
       headers.set('X-Requested-With', 'Draftwork');
     }
+    // Same-origin auth calls opt into cookie-only responses so JS never handles raw session tokens
+    if (isSameOriginApi() && method === 'POST' && COOKIE_ONLY_AUTH_PATHS.has(normalizedPath)) {
+      headers.set('X-Draftwork-Cookie-Only', '1');
+    }
     if (SESSION_TRANSPORT !== 'cookie' && activeToken) {
       headers.set('Authorization', `Bearer ${activeToken}`);
     }
 
     const credentials: RequestCredentials =
-      options.credentials ?? (SESSION_TRANSPORT === 'bearer' ? 'same-origin' : 'include');
+      options.credentials ?? (SESSION_TRANSPORT === 'bearer' && !isSameOriginApi() ? 'same-origin' : 'include');
 
-    const response = await fetch(url, {
-      ...options,
-      method,
-      headers,
-      credentials,
-    });
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...options,
+        method,
+        headers,
+        credentials,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      throw new ApiError(
+        'Could not connect to Draftwork. Check your internet connection, privacy/content-blocker rules, or try again shortly.',
+        0,
+      );
+    }
 
     const requestId = response.headers.get('X-Request-Id') ?? undefined;
     const isJson = response.headers.get('content-type')?.includes('application/json');
@@ -123,11 +147,12 @@ export async function apiRequest<T>(
 
   if (dedupKey) {
     inflightGets.set(dedupKey, exec);
-    try {
-      return await exec;
-    } finally {
-      inflightGets.delete(dedupKey);
-    }
+    const cleanup = () => {
+      if (inflightGets.get(dedupKey) === exec) {
+        inflightGets.delete(dedupKey);
+      }
+    };
+    exec.then(cleanup, cleanup);
   }
 
   return exec;

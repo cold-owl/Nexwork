@@ -112,7 +112,8 @@ function setSessionCookie(req: express.Request, res: express.Response, token: st
     'Path=/',
     'HttpOnly',
     `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
-    ...(secure ? ['Secure', 'SameSite=None', 'Partitioned'] : ['SameSite=Lax']),
+    'SameSite=Lax',
+    ...(secure ? ['Secure'] : []),
   ];
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -124,7 +125,8 @@ function clearSessionCookie(req: express.Request, res: express.Response): void {
     'Path=/',
     'HttpOnly',
     'Max-Age=0',
-    ...(secure ? ['Secure', 'SameSite=None', 'Partitioned'] : ['SameSite=Lax']),
+    'SameSite=Lax',
+    ...(secure ? ['Secure'] : []),
   ];
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -244,8 +246,13 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    const cookieOnly = req.header('x-draftwork-cookie-only') === '1';
     if ('token' in result && typeof result.token === 'string') {
       setSessionCookie(req, res, result.token);
+      if (cookieOnly) {
+        res.status(201).json({ user: result.user });
+        return;
+      }
     }
     res.status(201).json(result);
   });
@@ -261,8 +268,13 @@ async function startServer() {
       res.status(401).json({ error: 'Incorrect email or password.' });
       return;
     }
+    const cookieOnly = req.header('x-draftwork-cookie-only') === '1';
     if ('token' in result && typeof result.token === 'string') {
       setSessionCookie(req, res, result.token);
+      if (cookieOnly) {
+        res.json({ user: result.user });
+        return;
+      }
     }
     res.json(result);
   });
@@ -320,8 +332,12 @@ async function startServer() {
   });
 
   app.get('/api/auth/me', (req, res) => {
-    const user = store.resolveSession(extractBearerToken(req));
+    const session = extractSessionInfo(req);
+    const user = store.resolveSession(session.token);
     if (!user) {
+      if (session.source === 'cookie') {
+        clearSessionCookie(req, res);
+      }
       res.json({ user: null });
       return;
     }
