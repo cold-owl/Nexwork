@@ -60,6 +60,7 @@ export default function SettingsPage() {
       unconfigured: 'GitHub OAuth is not configured on the server.',
       exchange_failed: 'GitHub authorization could not be exchanged. Please try again.',
       profile_failed: 'Draftwork could not verify your GitHub profile.',
+      link_failed: 'GitHub was verified, but Draftwork could not save the connection. Please try again.',
     };
     if (result === 'connected') setGithubActionMessage(messages[result]);
     else setGithubActionError(messages[result] ?? 'GitHub connection failed.');
