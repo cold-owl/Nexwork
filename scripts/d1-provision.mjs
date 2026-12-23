@@ -1444,7 +1444,7 @@ function main() {
       process.exit(1);
     }
     console.log(`\nApplying pending migrations to ${DATABASE_NAME} (${targetFlag})...`);
-    runWrangler(['d1', 'migrations', 'apply', DATABASE_NAME, targetFlag], { inheritOutput: true });
+    runWrangler(['d1', 'migrations', 'apply', DATABASE_NAME, targetFlag, '--force'], { inheritOutput: true });
     const verifyReport = runVerifyFull(targetFlag);
     if (!verifyReport.ok) {
       console.error('\nSTOPPED: Post-migration full 0001-0018 verification FAILED.');
