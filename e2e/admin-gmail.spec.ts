@@ -8,8 +8,16 @@ import {
 } from './helpers/readiness';
 
 test.describe('Admin console and Gmail OAuth readiness', () => {
-  test('/api/email/status returns non-secret status and Gmail start requires auth', async ({ request }) => {
+  test('/api/email/status returns non-secret status and Gmail start requires auth', async ({ request }, testInfo) => {
     const statusRes = await request.get('/api/email/status');
+    const statusType = statusRes.headers()['content-type'] ?? '';
+    if (statusType.includes('text/html')) {
+      markBlocked(
+        test,
+        testInfo,
+        'No API backend attached to E2E_BASE_URL (received HTML SPA fallback on /api/email/status). Verify against a preview Worker or production smoke.',
+      );
+    }
     expect([200, 404, 501]).toContain(statusRes.status());
     if (statusRes.status() === 200) {
       const raw = await statusRes.text();
@@ -19,6 +27,14 @@ test.describe('Admin console and Gmail OAuth readiness', () => {
     }
 
     const startRes = await request.get('/api/email/gmail/oauth/start');
+    const startType = startRes.headers()['content-type'] ?? '';
+    if (startType.includes('text/html')) {
+      markBlocked(
+        test,
+        testInfo,
+        'No API backend route for /api/email/gmail/oauth/start on E2E_BASE_URL (received HTML SPA fallback). Verify against a preview Worker or production smoke.',
+      );
+    }
     expect([401, 404, 501]).toContain(startRes.status());
   });
 

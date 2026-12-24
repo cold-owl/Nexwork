@@ -139,7 +139,6 @@ git add .github/workflows/ci.yml \
         .gitignore \
         tsconfig.json \
         package.json \
-        playwright.config.ts \
         e2e/ \
         scripts/qa/ \
         workers/src/security-and-integration.test.ts \

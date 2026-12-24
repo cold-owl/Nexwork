@@ -2,13 +2,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
 
-const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const E2E_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(E2E_DIR, '..');
 const baseURL = process.env.E2E_BASE_URL || 'http://localhost:3000';
 const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/.test(baseURL);
 const startLocalServer = isLocal && process.env.E2E_NO_WEBSERVER !== 'true';
 
 export default defineConfig({
-  testDir: path.join(ROOT_DIR, 'e2e'),
+  testDir: E2E_DIR,
   outputDir: path.join(ROOT_DIR, 'test-results'),
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
@@ -29,9 +30,12 @@ export default defineConfig({
     headless: true,
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
-    video: 'retain-on-failure',
+    video: process.env.E2E_VIDEO_MODE === 'off' ? 'off' : 'retain-on-failure',
     actionTimeout: 10_000,
     navigationTimeout: 15_000,
+    launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+      : undefined,
   },
   projects: [
     {
