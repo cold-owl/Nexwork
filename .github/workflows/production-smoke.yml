@@ -1,0 +1,81 @@
+name: Production Read-Only Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      strict:
+        description: 'Fail workflow if any check is BLOCKED (e.g. pending migration or unset secret)'
+        required: false
+        default: 'false'
+        type: string
+      run_browser_smoke:
+        description: 'Also run read-only Playwright Chromium checks against production'
+        required: false
+        default: 'true'
+        type: string
+  deployment_status:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prod-smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Read-only production health and security smoke
+    if: github.event_name == 'workflow_dispatch' || github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PROD_FRONTEND_URL: ${{ vars.PROD_FRONTEND_URL || 'https://draftwork-ewr.pages.dev' }}
+      PROD_API_URL: ${{ vars.PROD_API_URL || 'https://draftwork-api.saikiadhrishit.workers.dev' }}
+      PROD_PUBLIC_PORTFOLIO_USERNAME: ${{ vars.PROD_PUBLIC_PORTFOLIO_USERNAME }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run strictly read-only production smoke checker
+        run: |
+          if [ "${{ inputs.strict }}" = "true" ]; then
+            node scripts/qa/production-smoke.mjs --strict --out-dir artifacts
+          else
+            node scripts/qa/production-smoke.mjs --out-dir artifacts
+          fi
+
+      - name: Run optional read-only Playwright browser smoke
+        if: always() && (github.event_name == 'deployment_status' || inputs.run_browser_smoke == 'true')
+        env:
+          E2E_BASE_URL: ${{ vars.PROD_FRONTEND_URL || 'https://draftwork-ewr.pages.dev' }}
+          E2E_READ_ONLY: 'true'
+          E2E_NO_WEBSERVER: 'true'
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npm run test:read-only
+
+      - name: Generate unified E2E readiness report
+        if: always()
+        run: |
+          if [ -f artifacts/playwright-results.json ]; then
+            E2E_READ_ONLY=true E2E_BASE_URL="${PROD_FRONTEND_URL}" node scripts/qa/report.mjs --playwright-json artifacts/playwright-results.json --out-dir artifacts
+          fi
+
+      - name: Upload redacted smoke and browser artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-readiness-smoke
+          path: |
+            artifacts/
+            playwright-report/
+            test-results/
+          retention-days: 30
+          if-no-files-found: warn

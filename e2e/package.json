@@ -1,0 +1,14 @@
+{
+  "name": "nexwork-e2e",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Isolated Playwright Chromium E2E test suite for Nexwork (kept separate so root bun.lock stays untouched).",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test --config ../playwright.config.ts",
+    "test:read-only": "E2E_READ_ONLY=true playwright test --config ../playwright.config.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0"
+  }
+}

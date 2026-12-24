@@ -44,3 +44,76 @@ jobs:
 
       - name: Build frontend
         run: bun run build
+
+      - name: Verify Cloudflare Worker bundle
+        run: npx esbuild workers/src/index.ts --bundle --format=esm --platform=browser --outfile=/tmp/draftwork-worker-check.mjs --external:cloudflare:*
+
+      - name: Upload built frontend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist/
+          retention-days: 7
+
+  e2e:
+    name: Playwright Chromium E2E (desktop + mobile)
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      E2E_BASE_URL: ${{ vars.E2E_PREVIEW_URL || 'http://localhost:3000' }}
+      E2E_MEMBER_EMAIL: ${{ secrets.E2E_MEMBER_EMAIL }}
+      E2E_MEMBER_PASSWORD: ${{ secrets.E2E_MEMBER_PASSWORD }}
+      E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
+      E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+      E2E_GITHUB_TEST_REPO: ${{ secrets.E2E_GITHUB_TEST_REPO }}
+      E2E_EMAIL_SANDBOX_ADDRESS: ${{ secrets.E2E_EMAIL_SANDBOX_ADDRESS }}
+      PROD_PUBLIC_PORTFOLIO_USERNAME: ${{ vars.PROD_PUBLIC_PORTFOLIO_USERNAME }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install locked root dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Download built frontend artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist/
+
+      - name: Install isolated Playwright E2E dependencies
+        working-directory: e2e
+        run: npm install --no-audit --no-fund && npx playwright install --with-deps chromium
+
+      - name: Run Playwright Chromium E2E suite
+        working-directory: e2e
+        run: npm test
+        continue-on-error: false
+
+      - name: Generate readiness report and publish step summary
+        if: always()
+        run: |
+          if [ -f artifacts/playwright-results.json ]; then
+            node scripts/qa/report.mjs --playwright-json artifacts/playwright-results.json --out-dir artifacts
+          fi
+
+      - name: Upload E2E report, screenshots, and traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-readiness
+          path: |
+            artifacts/
+            playwright-report/
+            test-results/
+          retention-days: 14
+          if-no-files-found: warn

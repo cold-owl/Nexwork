@@ -1,0 +1,438 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import worker from './index.ts';
+import { SESSION_COOKIE_NAME } from './http.ts';
+import { resetRateLimiterForTests } from './rateLimit.ts';
+import type { D1Database, D1PreparedStatement, D1Result, Env } from './types.ts';
+import { detectSecretLeaks } from '../../scripts/qa/report.mjs';
+
+const MIGRATIONS_DIR = path.resolve(process.cwd(), 'database', 'migrations');
+const ALL_MIGRATIONS = fs
+  .readdirSync(MIGRATIONS_DIR)
+  .filter((f) => /^\d{4}_.+\.sql$/.test(f))
+  .sort();
+
+function createFullMigratedD1(): { db: DatabaseSync; d1: D1Database } {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON;');
+  for (const file of ALL_MIGRATIONS) {
+    db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'));
+  }
+
+  const makeStmt = (sql: string, bound: unknown[] = []): D1PreparedStatement => ({
+    bind(...values: unknown[]) {
+      return makeStmt(sql, values);
+    },
+    async all<T = unknown>() {
+      return { results: db.prepare(sql).all(...(bound as never[])) as T[] };
+    },
+    async first<T = unknown>() {
+      return (db.prepare(sql).get(...(bound as never[])) as T | undefined) ?? null;
+    },
+    async run() {
+      const info = db.prepare(sql).run(...(bound as never[]));
+      return { success: true, meta: { changes: Number(info.changes ?? 0) } };
+    },
+  });
+
+  const d1: D1Database = {
+    prepare(query: string) {
+      return makeStmt(query);
+    },
+    async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+      const out: D1Result<T>[] = [];
+      for (const s of statements) {
+        const res = await s.run();
+        out.push({ results: [], success: res.success, meta: res.meta });
+      }
+      return out;
+    },
+  };
+
+  return { db, d1 };
+}
+
+function makeEnv(d1: D1Database, overrides: Partial<Env> = {}): Env {
+  return {
+    DB: d1,
+    APP_NAME: 'Draftwork',
+    ENVIRONMENT: 'test',
+    SESSION_TRANSPORT: 'dual',
+    COOKIE_SAME_SITE: 'none',
+    ALLOWED_ORIGINS: 'https://preview.draftwork.example,http://localhost:3000',
+    GITHUB_WEBHOOK_SECRET: 'test-only-webhook-secret-value',
+    GITHUB_CLIENT_ID: 'gh-client-id-test',
+    GITHUB_CLIENT_SECRET: 'gh-client-secret-never-leak-123456',
+    GMAIL_CLIENT_ID: 'gmail-client-id-test',
+    GMAIL_CLIENT_SECRET: 'gmail-client-secret-never-leak-123456',
+    GMAIL_REFRESH_TOKEN: '1//very-secret-refresh-token-never-leak-123456',
+    ...overrides,
+  };
+}
+
+async function registerUser(
+  env: Env,
+  username: string,
+  email: string,
+  displayName: string,
+): Promise<{ userId: string; token: string; cookie: string }> {
+  const res = await worker.fetch(
+    new Request('https://api.preview.example/api/auth/register', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-requested-with': 'Draftwork',
+        origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({
+        username,
+        email,
+        displayName,
+        password: 'StrongTestPassword!99',
+      }),
+    }),
+    env,
+  );
+  if (res.status !== 201) {
+    assert.fail(`register ${username} failed with ${res.status}: ${await res.text()}`);
+  }
+  const setCookie = res.headers.get('set-cookie') ?? '';
+  const cookieMatch = setCookie.match(new RegExp(`${SESSION_COOKIE_NAME}=[^;]+`));
+  const body = (await res.json()) as { user: { id: string }; token: string };
+  return {
+    userId: body.user.id,
+    token: body.token,
+    cookie: cookieMatch ? cookieMatch[0] : '',
+  };
+}
+
+async function signWebhookBody(secret: string, body: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(body)));
+  return 'sha256=' + Array.from(sig).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+test('Worker enforces identity spoofing protection, unauthorized guards, and D1 persistence', async () => {
+  resetRateLimiterForTests();
+  const { db, d1 } = createFullMigratedD1();
+  try {
+    const env = makeEnv(d1);
+    const alice = await registerUser(env, 'qa-alice', 'qa-alice@example.com', 'QA Alice');
+    const bob = await registerUser(env, 'qa-bob', 'qa-bob@example.com', 'QA Bob');
+    const admin = await registerUser(env, 'qa-admin', 'qa-admin@example.com', 'QA Admin');
+    db.prepare('UPDATE users SET platform_role = ? WHERE id = ?').run('admin', admin.userId);
+
+    // 1. Client-supplied platformRole on registration MUST NOT escalate privilege
+    const aliceRow = db.prepare('SELECT platform_role FROM users WHERE id = ?').get(alice.userId) as { platform_role: string };
+    assert.equal(aliceRow.platform_role, 'user');
+
+    const spoofReg = await worker.fetch(
+      new Request('https://api.preview.example/api/auth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'Draftwork' },
+        body: JSON.stringify({
+          username: 'qa-spoofer',
+          email: 'qa-spoofer@example.com',
+          displayName: 'Spoofer',
+          password: 'StrongTestPassword!99',
+          platformRole: 'admin',
+          platform_role: 'admin',
+        }),
+      }),
+      env,
+    );
+    assert.equal(spoofReg.status, 201);
+    const spoofBody = (await spoofReg.json()) as { user: { id: string; platformRole: string } };
+    assert.equal(spoofBody.user.platformRole, 'user');
+    const dbSpoof = db.prepare('SELECT platform_role FROM users WHERE id = ?').get(spoofBody.user.id) as { platform_role: string };
+    assert.equal(dbSpoof.platform_role, 'user');
+
+    // 2. Unauthorized admin, OAuth, and steward room boundaries (401 anon, 403 member)
+    const restrictedGets = [
+      '/api/admin/overview',
+      '/api/admin/users',
+      '/api/admin/email-status',
+      '/api/admin/system-health',
+      '/api/email/gmail/oauth/start',
+      '/api/nysor/lobby/rooms/steward-notes/posts',
+    ];
+    for (const p of restrictedGets) {
+      const anonRes = await worker.fetch(new Request(`https://api.preview.example${p}`), env);
+      assert.equal(anonRes.status, 401, `expected 401 anon on ${p}`);
+      const memberRes = await worker.fetch(
+        new Request(`https://api.preview.example${p}`, {
+          headers: { authorization: `Bearer ${alice.token}` },
+        }),
+        env,
+      );
+      assert.equal(memberRes.status, 403, `expected 403 member on ${p}`);
+    }
+
+    // 3. Client-supplied userId spoofing in Nysor Lobby post MUST NOT impersonate another user
+    const postRes = await worker.fetch(
+      new Request('https://api.preview.example/api/nysor/lobby/rooms/welcome-hearth/posts', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${alice.token}`,
+          'x-requested-with': 'Draftwork',
+        },
+        body: JSON.stringify({
+          title: 'Identity check post',
+          body: 'Verifying author_user_id always comes from the verified session.',
+          userId: bob.userId,
+          authorUserId: bob.userId,
+          author_user_id: bob.userId,
+        }),
+      }),
+      env,
+    );
+    assert.equal(postRes.status, 201);
+    const postId = ((await postRes.json()) as { id: string }).id;
+    const savedPost = db
+      .prepare('SELECT author_user_id, post_kind FROM nysor_discussion_posts WHERE id = ?')
+      .get(postId) as { author_user_id: string; post_kind: string };
+    assert.equal(savedPost.author_user_id, alice.userId);
+    assert.notEqual(savedPost.post_kind, 'undefined');
+
+    // 4. Cross-user portfolio IDOR & private portfolio protection
+    const privRes = await worker.fetch(
+      new Request('https://api.preview.example/api/portfolio/me', {
+        method: 'PATCH',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${bob.token}`,
+          'x-requested-with': 'Draftwork',
+        },
+        body: JSON.stringify({ isPublic: false, headline: 'Bob Private Vault' }),
+      }),
+      env,
+    );
+    assert.equal(privRes.status, 200);
+    const bobProfile = db.prepare('SELECT is_public, headline FROM portfolio_profiles WHERE user_id = ?').get(bob.userId) as {
+      is_public: number;
+      headline: string;
+    };
+    assert.equal(bobProfile.is_public, 0);
+    assert.equal(bobProfile.headline, 'Bob Private Vault');
+
+    for (const p of ['/api/portfolio/qa-bob', '/api/portfolio/qa-bob/export']) {
+      const aliceView = await worker.fetch(
+        new Request(`https://api.preview.example${p}`, {
+          headers: { authorization: `Bearer ${alice.token}` },
+        }),
+        env,
+      );
+      assert.equal(aliceView.status, 403, `expected 403 reading private ${p}`);
+      const anonView = await worker.fetch(new Request(`https://api.preview.example${p}`), env);
+      assert.equal(anonView.status, 403, `expected 403 anon reading private ${p}`);
+    }
+
+    // Owner CAN still read own private portfolio
+    const bobOwn = await worker.fetch(
+      new Request('https://api.preview.example/api/portfolio/qa-bob', {
+        headers: { authorization: `Bearer ${bob.token}` },
+      }),
+      env,
+    );
+    assert.equal(bobOwn.status, 200);
+
+    // 5. Cross-user case study deletion MUST fail (IDOR)
+    const csCreate = await worker.fetch(
+      new Request('https://api.preview.example/api/portfolio/case-studies', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${bob.token}`,
+          'x-requested-with': 'Draftwork',
+        },
+        body: JSON.stringify({
+          title: 'Bob Confidential Architecture',
+          problemStatement: 'Problem statement detailing scope and constraints.',
+          technicalApproach: 'Solution approach detailing verification steps.',
+          evidenceUrls: ['https://example.com/bob-case-study'],
+        }),
+      }),
+      env,
+    );
+    assert.equal(csCreate.status, 201);
+    const csBody = (await csCreate.json()) as { id?: string; caseStudy?: { id: string } };
+    const csId = csBody.id ?? csBody.caseStudy?.id;
+    assert.ok(csId);
+
+    const idorDel = await worker.fetch(
+      new Request(`https://api.preview.example/api/portfolio/case-studies/${csId}`, {
+        method: 'DELETE',
+        headers: {
+          authorization: `Bearer ${alice.token}`,
+          'x-requested-with': 'Draftwork',
+        },
+      }),
+      env,
+    );
+    assert.ok(idorDel.status === 403 || idorDel.status === 404);
+    const stillExists = db.prepare('SELECT id FROM portfolio_case_studies WHERE id = ?').get(csId);
+    assert.ok(stillExists);
+
+    // 6. SQL injection payload & javascript: URL rejected safely
+    const sqliPayload = "' OR '1'='1; DROP TABLE users; --";
+    const sqliQuest = await worker.fetch(
+      new Request(`https://api.preview.example/api/nysor/lobby/quests/${encodeURIComponent(sqliPayload)}`),
+      env,
+    );
+    assert.equal(sqliQuest.status, 404);
+    const userCount = (db.prepare('SELECT COUNT(*) AS cnt FROM users').get() as { cnt: number }).cnt;
+    assert.ok(userCount >= 4);
+
+    const jsUrlRes = await worker.fetch(
+      new Request('https://api.preview.example/api/portfolio/case-studies', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${alice.token}`,
+          'x-requested-with': 'Draftwork',
+        },
+        body: JSON.stringify({
+          title: 'XSS URL probe',
+          problemStatement: 'Testing unsafe scheme rejection in portfolio.',
+          technicalApproach: 'Should fail validation cleanly.',
+          evidenceUrls: ['javascript:alert(document.domain)'],
+        }),
+      }),
+      env,
+    );
+    assert.equal(jsUrlRes.status, 400);
+  } finally {
+    db.close();
+  }
+});
+
+test('Worker enforces CSRF Origin checks, GitHub webhook HMAC + dedupe, and zero secret leaks', async () => {
+  resetRateLimiterForTests();
+  const { db, d1 } = createFullMigratedD1();
+  try {
+    const env = makeEnv(d1);
+    const admin = await registerUser(env, 'qa-sec-admin', 'qa-sec-admin@example.com', 'Sec Admin');
+    db.prepare('UPDATE users SET platform_role = ? WHERE id = ?').run('admin', admin.userId);
+
+    // 1. CSRF: cookie-authenticated mutating request from untrusted Origin MUST return 403
+    const csrfRes = await worker.fetch(
+      new Request('https://api.preview.example/api/portfolio/me', {
+        method: 'PATCH',
+        headers: {
+          'content-type': 'application/json',
+          cookie: admin.cookie,
+          origin: 'https://evil-attacker.example',
+        },
+        body: JSON.stringify({ headline: 'CSRF hijacked' }),
+      }),
+      env,
+    );
+    assert.equal(csrfRes.status, 403);
+
+    // 2. GitHub webhook HMAC signature validation & delivery deduplication
+    const webhookBody = JSON.stringify({ action: 'opened', repository: { full_name: 'cold-owl/Nexwork' } });
+    const missingSig = await worker.fetch(
+      new Request('https://api.preview.example/api/webhooks/github', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-github-event': 'issues', 'x-github-delivery': 'deliv-1' },
+        body: webhookBody,
+      }),
+      env,
+    );
+    assert.equal(missingSig.status, 401);
+
+    const badSig = await worker.fetch(
+      new Request('https://api.preview.example/api/webhooks/github', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'issues',
+          'x-github-delivery': 'deliv-1',
+          'x-hub-signature-256': 'sha256=0000000000000000000000000000000000000000000000000000000000000000',
+        },
+        body: webhookBody,
+      }),
+      env,
+    );
+    assert.equal(badSig.status, 401);
+
+    const goodSig = await signWebhookBody(env.GITHUB_WEBHOOK_SECRET!, webhookBody);
+    const okHook = await worker.fetch(
+      new Request('https://api.preview.example/api/webhooks/github', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'issues',
+          'x-github-delivery': 'deliv-qa-1',
+          'x-hub-signature-256': goodSig,
+        },
+        body: webhookBody,
+      }),
+      env,
+    );
+    assert.equal(okHook.status, 200);
+    const okHookBody = (await okHook.json()) as { accepted: boolean; deliveryId: string };
+    assert.equal(okHookBody.accepted, true);
+    assert.equal(okHookBody.deliveryId, 'deliv-qa-1');
+
+    // Duplicate delivery is deduplicated cleanly
+    const dupHook = await worker.fetch(
+      new Request('https://api.preview.example/api/webhooks/github', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'issues',
+          'x-github-delivery': 'deliv-qa-1',
+          'x-hub-signature-256': goodSig,
+        },
+        body: webhookBody,
+      }),
+      env,
+    );
+    assert.equal(dupHook.status, 200);
+    const dupBody = (await dupHook.json()) as { deduplicated: boolean };
+    assert.equal(dupBody.deduplicated, true);
+
+    const hookCount = (
+      db.prepare('SELECT COUNT(*) AS cnt FROM github_webhook_deliveries WHERE delivery_id = ?').get('deliv-qa-1') as { cnt: number }
+    ).cnt;
+    assert.equal(hookCount, 1);
+
+    // 3. Secret leak audit across public & admin status/health endpoints
+    const inspectPaths = [
+      '/api/health',
+      '/api/config/integrations',
+      '/api/integrations/health',
+      '/api/github/status',
+      '/api/email/status',
+      '/api/auth/me',
+      '/api/admin/email-status',
+      '/api/admin/system-health',
+    ];
+    for (const p of inspectPaths) {
+      const res = await worker.fetch(
+        new Request(`https://api.preview.example${p}`, {
+          headers: { authorization: `Bearer ${admin.token}` },
+        }),
+        env,
+      );
+      assert.equal(res.status, 200, `expected 200 on ${p}`);
+      const raw = await res.text();
+      assert.deepEqual(detectSecretLeaks(raw), [], `secret leak detected on ${p}`);
+      assert.equal(raw.includes('never-leak'), false, `configured secret value leaked on ${p}`);
+    }
+  } finally {
+    db.close();
+  }
+});
