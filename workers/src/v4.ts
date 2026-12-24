@@ -15,6 +15,8 @@ import {
 import { jsonResponse } from './http.ts';
 import type { UserRow } from './mappers.ts';
 import { handlePortfolioWorkerRoute } from './portfolio.ts';
+import { handleV4HiringAchievementsRoute } from './v4HiringAchievements.ts';
+import { handleV4MarketplaceRoute } from './v4Marketplace.ts';
 import type { Env } from './types.ts';
 
 type RequireAuthFn = () => Promise<{ user: UserRow; response: null } | { user: null; response: Response }>;
@@ -97,6 +99,28 @@ export async function handleV4WorkerRoute(
     );
     if (portfolioResponse) return portfolioResponse;
   }
+
+  // Freelance Marketplace, Orders, Reviews, Payments, Eligibility, Reputation & Disputes (migration 0011)
+  const marketplaceResponse = await handleV4MarketplaceRoute(
+    request,
+    env,
+    pathname,
+    method,
+    requireAuth,
+    getOptionalUser
+  );
+  if (marketplaceResponse) return marketplaceResponse;
+
+  // Case Studies, External Achievements, Hiring Pipeline, Talent Discovery & Project Contracts (migrations 0009 + 0011)
+  const hiringAchResponse = await handleV4HiringAchievementsRoute(
+    request,
+    env,
+    pathname,
+    method,
+    requireAuth,
+    getOptionalUser
+  );
+  if (hiringAchResponse) return hiringAchResponse;
 
   // Match all remaining v4 paths requiring migration 0011
   const isV4PrivateOrMutating =

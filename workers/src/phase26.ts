@@ -9,7 +9,8 @@
  */
 import { parseGithubRepoUrl, verifyGithubWebhookSignature } from '../../src/lib/phase4.ts';
 import { NON_ENUMERATING_RESET_MESSAGE } from '../../src/lib/phase5.ts';
-import { validateAttachmentMeta, validateMermaidSyntax } from '../../src/lib/phase3.ts';
+import { getTaskBlockingState, wouldCreateTaskCycle } from '../../src/lib/phase2.ts';
+import { DEFAULT_TASK_TEMPLATES, validateAttachmentMeta, validateMermaidSyntax } from '../../src/lib/phase3.ts';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   normalizeNotificationPreferences,
@@ -1733,6 +1734,320 @@ export async function handlePhase26WorkerRoute(
       );
     } catch (err) {
       if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0007_phase4_5_6_platform.sql');
+      throw err;
+    }
+  }
+
+  // Phase 2: Task dependencies (GET /tasks/dependencies, POST /tasks/:taskId/dependencies, DELETE /tasks/:taskId/dependencies/:depId)
+  const taskDepsListMatch = /^\/api\/projects\/([^/]+)\/tasks\/dependencies$/.exec(pathname);
+  if (taskDepsListMatch && method === 'GET') {
+    const slug = decodeURIComponent(taskDepsListMatch[1]);
+    const project = await getProjectBySlug(slug);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    try {
+      const [tasksRes, depsRes] = await Promise.all([
+        env.DB.prepare('SELECT id, status FROM project_tasks WHERE project_id = ?')
+          .bind(project.id)
+          .all<{ id: string; status: string }>(),
+        env.DB.prepare('SELECT * FROM task_dependencies WHERE project_id = ? ORDER BY created_at ASC')
+          .bind(project.id)
+          .all<{
+            id: string;
+            project_id: string;
+            task_id: string;
+            depends_on_task_id: string;
+            created_by_user_id: string | null;
+            created_at: string;
+          }>(),
+      ]);
+      const edges = depsRes.results.map((r) => ({
+        id: r.id,
+        projectId: r.project_id,
+        taskId: r.task_id,
+        dependsOnTaskId: r.depends_on_task_id,
+        createdByUserId: r.created_by_user_id,
+        createdAt: r.created_at,
+      }));
+      const statusMap = new Map(tasksRes.results.map((t) => [t.id, t.status]));
+      const blockingByTask: Record<string, { blocked: boolean; blockerIds: string[]; incompleteBlockerIds: string[] }> = {};
+      for (const t of tasksRes.results) {
+        blockingByTask[t.id] = getTaskBlockingState(t.id, edges, statusMap);
+      }
+      let watchedTaskIds: string[] = [];
+      const optAuth = await requireAuth();
+      if (optAuth.user && tasksRes.results.length > 0) {
+        const wRes = await env.DB.prepare(
+          `SELECT tw.task_id FROM task_watchers tw
+           JOIN project_tasks pt ON pt.id = tw.task_id
+           WHERE pt.project_id = ? AND tw.user_id = ?`
+        ).bind(project.id, optAuth.user.id).all<{ task_id: string }>();
+        watchedTaskIds = wRes.results.map((r) => r.task_id);
+      }
+      return jsonResponse({ dependencies: edges, blockingByTask, watchedTaskIds }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  const taskDepCreateMatch = /^\/api\/projects\/([^/]+)\/tasks\/([^/]+)\/dependencies$/.exec(pathname);
+  if (taskDepCreateMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await getProjectBySlug(decodeURIComponent(taskDepCreateMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    if (!(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+      return jsonResponse({ error: 'Join this project before editing task dependencies.' }, 403, request, env, { noStore: true });
+    }
+    const taskId = decodeURIComponent(taskDepCreateMatch[2]);
+    const body = await readJsonBody<{ dependsOnTaskId?: string }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+    const dependsOnTaskId = String(body.data?.dependsOnTaskId ?? '').trim();
+    if (!dependsOnTaskId) return jsonResponse({ error: 'Select a valid blocker task.' }, 400, request, env);
+    try {
+      const tasksRes = await env.DB.prepare('SELECT id FROM project_tasks WHERE project_id = ?')
+        .bind(project.id)
+        .all<{ id: string }>();
+      const validIds = new Set(tasksRes.results.map((t) => t.id));
+      if (!validIds.has(taskId) || !validIds.has(dependsOnTaskId)) {
+        return jsonResponse({ error: 'Both tasks must belong to the same project.' }, 400, request, env);
+      }
+      const existingRes = await env.DB.prepare('SELECT id, task_id, depends_on_task_id FROM task_dependencies WHERE project_id = ?')
+        .bind(project.id)
+        .all<{ id: string; task_id: string; depends_on_task_id: string }>();
+      const edges = existingRes.results.map((r) => ({ id: r.id, projectId: project.id, taskId: r.task_id, dependsOnTaskId: r.depends_on_task_id, createdByUserId: null, createdAt: '' }));
+      if (wouldCreateTaskCycle(edges, taskId, dependsOnTaskId)) {
+        return jsonResponse({ error: 'Cannot add dependency: this creates a self-link or circular dependency.' }, 409, request, env);
+      }
+      if (edges.some((e) => e.taskId === taskId && e.dependsOnTaskId === dependsOnTaskId)) {
+        return jsonResponse({ error: 'This dependency already exists.' }, 409, request, env);
+      }
+      const id = `dep-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO task_dependencies (id, project_id, task_id, depends_on_task_id, created_by_user_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(id, project.id, taskId, dependsOnTaskId, auth.user.id, now).run();
+      return jsonResponse(
+        {
+          dependency: {
+            id,
+            projectId: project.id,
+            taskId,
+            dependsOnTaskId,
+            createdByUserId: auth.user.id,
+            createdAt: now,
+          },
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  const taskDepDeleteMatch = /^\/api\/projects\/([^/]+)\/tasks\/([^/]+)\/dependencies\/([^/]+)$/.exec(pathname);
+  if (taskDepDeleteMatch && method === 'DELETE') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await getProjectBySlug(decodeURIComponent(taskDepDeleteMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    if (!(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+      return jsonResponse({ error: 'Join this project before removing dependencies.' }, 403, request, env, { noStore: true });
+    }
+    const taskId = decodeURIComponent(taskDepDeleteMatch[2]);
+    const depId = decodeURIComponent(taskDepDeleteMatch[3]);
+    try {
+      const res = await env.DB.prepare(
+        'DELETE FROM task_dependencies WHERE id = ? AND project_id = ? AND task_id = ?'
+      ).bind(depId, project.id, taskId).run();
+      if (!Number(res.meta?.changes ?? 0)) {
+        return jsonResponse({ error: 'Dependency not found.' }, 404, request, env);
+      }
+      return jsonResponse({ ok: true }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  // Phase 2: Task watch toggle (POST /tasks/:taskId/watch)
+  const taskWatchMatch = /^\/api\/projects\/([^/]+)\/tasks\/([^/]+)\/watch$/.exec(pathname);
+  if (taskWatchMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const project = await getProjectBySlug(decodeURIComponent(taskWatchMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const taskId = decodeURIComponent(taskWatchMatch[2]);
+    const task = await env.DB.prepare('SELECT id FROM project_tasks WHERE id = ? AND project_id = ?')
+      .bind(taskId, project.id)
+      .first<{ id: string }>();
+    if (!task) return jsonResponse({ error: 'Task not found.' }, 404, request, env);
+    try {
+      const existing = await env.DB.prepare('SELECT id FROM task_watchers WHERE task_id = ? AND user_id = ?')
+        .bind(taskId, auth.user.id)
+        .first<{ id: string }>();
+      let watching = false;
+      if (existing) {
+        await env.DB.prepare('DELETE FROM task_watchers WHERE id = ?').bind(existing.id).run();
+      } else {
+        await env.DB.prepare(
+          'INSERT INTO task_watchers (id, task_id, user_id, created_at) VALUES (?, ?, ?, ?)'
+        ).bind(`tw-${crypto.randomUUID()}`, taskId, auth.user.id, new Date().toISOString()).run();
+        watching = true;
+      }
+      const cnt = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM task_watchers WHERE task_id = ?')
+        .bind(taskId)
+        .first<{ cnt: number }>();
+      return jsonResponse({ watching, count: Number(cnt?.cnt ?? 0) }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0005_phase2_collaboration.sql');
+      throw err;
+    }
+  }
+
+  // Phase 3: Task templates (GET/POST /task-templates)
+  const taskTplMatch = /^\/api\/projects\/([^/]+)\/task-templates$/.exec(pathname);
+  if (taskTplMatch && (method === 'GET' || method === 'POST')) {
+    const project = await getProjectBySlug(decodeURIComponent(taskTplMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    try {
+      if (method === 'GET') {
+        const res = await env.DB.prepare('SELECT * FROM task_templates WHERE project_id = ? ORDER BY created_at DESC')
+          .bind(project.id)
+          .all<{
+            id: string;
+            name: string;
+            category: string;
+            title_prefix: string;
+            default_description: string;
+            default_difficulty: string;
+            default_priority: string;
+            default_labels_json: string;
+            created_at: string;
+          }>();
+        const custom = res.results.map((r) => {
+          let defaultLabels: string[] = [];
+          try {
+            defaultLabels = JSON.parse(r.default_labels_json || '[]');
+          } catch {
+            defaultLabels = [];
+          }
+          return {
+            id: r.id,
+            name: r.name,
+            category: r.category,
+            titlePrefix: r.title_prefix,
+            defaultDescription: r.default_description,
+            defaultDifficulty: r.default_difficulty,
+            defaultPriority: r.default_priority,
+            defaultLabels,
+            createdAt: r.created_at,
+          };
+        });
+        return jsonResponse({ templates: [...DEFAULT_TASK_TEMPLATES, ...custom] }, 200, request, env);
+      }
+      const auth = await requireAuth();
+      if (!auth.user) return auth.response;
+      if (!isMaintainer(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+        return jsonResponse({ error: 'Only maintainers can save project task templates.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody<{
+        name?: string;
+        category?: string;
+        titlePrefix?: string;
+        defaultDescription?: string;
+        defaultDifficulty?: string;
+        defaultPriority?: string;
+        defaultLabels?: string[];
+      }>(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+      const name = String(body.data?.name ?? '').trim().slice(0, 100);
+      const allowedCategories = new Set(['bug', 'feature', 'research', 'design', 'testing', 'documentation', 'maintenance']);
+      const category = allowedCategories.has(String(body.data?.category ?? '')) ? String(body.data?.category) : '';
+      if (!name || !category) {
+        return jsonResponse({ error: 'Valid template name and category are required.' }, 400, request, env);
+      }
+      const titlePrefix = String(body.data?.titlePrefix ?? '').trim().slice(0, 40);
+      const defaultDescription = String(body.data?.defaultDescription ?? '').trim().slice(0, 2000);
+      const defaultDifficulty = ['beginner', 'intermediate', 'advanced'].includes(String(body.data?.defaultDifficulty ?? ''))
+        ? String(body.data?.defaultDifficulty)
+        : 'intermediate';
+      const defaultPriority = ['low', 'medium', 'high'].includes(String(body.data?.defaultPriority ?? ''))
+        ? String(body.data?.defaultPriority)
+        : 'medium';
+      const defaultLabels = Array.isArray(body.data?.defaultLabels)
+        ? body.data!.defaultLabels.map((l) => String(l).trim()).filter(Boolean).slice(0, 10)
+        : [];
+      const id = `tpl-${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO task_templates (id, project_id, name, category, title_prefix, default_description, default_difficulty, default_priority, default_labels_json, created_by_user_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(id, project.id, name, category, titlePrefix, defaultDescription, defaultDifficulty, defaultPriority, JSON.stringify(defaultLabels), auth.user.id, now).run();
+      return jsonResponse(
+        {
+          template: {
+            id,
+            name,
+            category,
+            titlePrefix,
+            defaultDescription,
+            defaultDifficulty,
+            defaultPriority,
+            defaultLabels,
+            createdAt: now,
+          },
+        },
+        201,
+        request,
+        env,
+        { noStore: true }
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0006_phase3_knowledge.sql');
+      throw err;
+    }
+  }
+
+  // Phase 3: Attachments metadata list (GET /attachments; binary uploads still honestly require R2)
+  const attListMatch = /^\/api\/projects\/([^/]+)\/attachments$/.exec(pathname);
+  if (attListMatch && method === 'GET') {
+    const project = await getProjectBySlug(decodeURIComponent(attListMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    try {
+      const res = await env.DB.prepare(
+        `SELECT id, project_id, uploader_id, original_name, object_key, mime_type, size_bytes, visibility, storage_backend, created_at
+         FROM project_attachments WHERE project_id = ? ORDER BY created_at DESC LIMIT 100`
+      ).bind(project.id).all<Record<string, unknown>>();
+      const attachments = res.results.map((r) => ({
+        id: r.id,
+        projectId: r.project_id,
+        uploaderId: r.uploader_id,
+        originalName: r.original_name,
+        objectKey: r.object_key,
+        mimeType: r.mime_type,
+        sizeBytes: r.size_bytes,
+        visibility: r.visibility,
+        storageBackend: r.storage_backend,
+        createdAt: r.created_at,
+      }));
+      return jsonResponse(
+        {
+          r2Configured: false,
+          message: 'Cloudflare R2 storage is not yet bound in this environment. Attachment metadata and validation are prepared, but binary uploads are disabled.',
+          attachments,
+        },
+        200,
+        request,
+        env
+      );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0006_phase3_knowledge.sql');
       throw err;
     }
   }

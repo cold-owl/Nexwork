@@ -245,6 +245,39 @@ export async function handleV6WorkerRoute(
     );
   }
 
+  if (pathname === '/api/cloud/workspaces' && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const body = await readJsonBody<{
+      maxSessionMinutes?: number;
+      idleAutoShutdownMinutes?: number;
+      storageQuotaGb?: number;
+      hardCreditCap?: number;
+      unlimitedPlan?: boolean;
+    }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
+    const guardrails = validateCloudGuardrails({
+      maxSessionMinutes: Number(body.data?.maxSessionMinutes ?? 120),
+      idleAutoShutdownMinutes: Number(body.data?.idleAutoShutdownMinutes ?? 20),
+      storageQuotaGb: Number(body.data?.storageQuotaGb ?? 10),
+      hardCreditCap: Number(body.data?.hardCreditCap ?? 200),
+      unlimitedPlan: body.data?.unlimitedPlan === true ? (true as never) : false,
+    });
+    if (!guardrails.ok) {
+      return jsonResponse({ error: guardrails.errors[0], errors: guardrails.errors }, 400, request, env, { noStore: true });
+    }
+    return jsonResponse(
+      {
+        error: 'No external Linux compute provider (Coder or Apache Guacamole) is configured on this environment yet. Workspace provisioning is disabled.',
+        status: 'provider_unconfigured',
+      },
+      501,
+      request,
+      env,
+      { noStore: true },
+    );
+  }
+
   // Admin-only credit routes: verify 401 then 403 before DB
   if (pathname.startsWith('/api/credits/admin/')) {
     const { user, response } = await requireAuth();
