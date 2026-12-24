@@ -13,6 +13,7 @@ export interface Env {
   GITHUB_TOKEN?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  GITHUB_TOKEN_ENCRYPTION_KEY?: string;
   GITHUB_WEBHOOK_SECRET?: string;
   // Email provider abstraction (Gmail API HTTPS temporary provider or Resend)
   EMAIL_PROVIDER?: string;

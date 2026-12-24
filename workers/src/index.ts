@@ -119,6 +119,7 @@ import { handleV3WorkerRoute } from './v3.ts';
 import { handleV4WorkerRoute } from './v4.ts';
 import { resolveEmailConfig } from '../../src/lib/email.ts';
 import { handleEmailWorkerRoute } from './email.ts';
+import { getGithubOAuthStatus, handleGithubWorkerRoute } from './github.ts';
 import { handleNetworkWorkerRoute } from './network.ts';
 import { handleV6WorkerRoute } from './v6.ts';
 import { handleV7GamingWorkerRoute } from './v7Gaming.ts';
@@ -127,10 +128,11 @@ import type { Env } from './types.ts';
 
 function getIntegrationStatus(env: Env): IntegrationStatus {
   const email = resolveEmailConfig(env);
+  const github = getGithubOAuthStatus(env);
   return {
     runtime: 'cloudflare-workers',
     database: 'Cloudflare D1',
-    githubOAuthConfigured: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+    githubOAuthConfigured: github.oauthReady,
     turnstileConfigured: Boolean(env.TURNSTILE_SECRET_KEY),
     emailDeliveryConfigured: email.configured,
     emailProvider: email.provider,
@@ -235,7 +237,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           kv: false,
           durableObjects: false,
           turnstile: Boolean(env.TURNSTILE_SECRET_KEY),
-          githubOAuth: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+          githubOAuth: getGithubOAuthStatus(env).oauthReady,
           emailDelivery: resolveEmailConfig(env).configured,
           emailProvider: resolveEmailConfig(env).provider,
         },
@@ -1189,29 +1191,18 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   }
 
   // -------------------------------------------------------------------------
-  // GitHub OAuth status (callback deferred to dedicated OAuth phase)
+  // GitHub OAuth account linking (production callback: /api/github/oauth/callback)
   // -------------------------------------------------------------------------
-  if (pathname === '/api/github/status' && method === 'GET') {
-    const configured = Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
-    return jsonResponse(
-      {
-        configured,
-        message: configured
-          ? 'GitHub OAuth credentials detected. Callback exchange handler is not yet implemented on this Worker.'
-          : 'GitHub OAuth is not configured yet. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET via wrangler secret put to prepare repository linking.',
-      },
-      200,
-      request,
-      env,
-      { noStore: true },
-    );
-  }
+  const githubResponse = await handleGithubWorkerRoute(request, env, pathname, method, requireAuth);
+  if (githubResponse) return githubResponse;
 
+  // Legacy unimplemented path retained as explicit 501; official callback is /api/github/oauth/callback
   if (pathname === '/api/github/callback' && method === 'GET') {
     return jsonResponse(
       {
-        error: 'GitHub OAuth callback exchange is not implemented yet in this migration phase.',
+        error: 'Legacy callback path is not active. Use /api/github/oauth/callback.',
         status: 'not_implemented',
+        callbackUri: 'https://draftwork-api.saikiadhrishit.workers.dev/api/github/oauth/callback',
       },
       501,
       request,

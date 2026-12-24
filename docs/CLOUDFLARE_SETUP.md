@@ -60,8 +60,26 @@ Never commit secrets or prefix them with `VITE_`. Configure only the integration
 npx wrangler secret put TURNSTILE_SECRET_KEY
 npx wrangler secret put GITHUB_CLIENT_ID
 npx wrangler secret put GITHUB_CLIENT_SECRET
+# Generate a 32-byte key with: openssl rand -base64 32 (or openssl rand -hex 32)
+npx wrangler secret put GITHUB_TOKEN_ENCRYPTION_KEY
 npx wrangler secret put RESEND_API_KEY
 ```
+
+### GitHub OAuth App configuration
+
+Register a GitHub OAuth App (Settings → Developer settings → OAuth Apps) with these exact URLs:
+
+- **Homepage URL**: `https://draftwork-ewr.pages.dev`
+- **Authorization callback URL**: `https://draftwork-api.saikiadhrishit.workers.dev/api/github/oauth/callback`
+- **Requested scopes**: `read:user user:email` (minimum identity scopes; no repository scopes)
+
+Apply the additive D1 migration before enabling GitHub account linking in production:
+
+```bash
+npx wrangler d1 migrations apply draftwork-db --remote
+```
+
+This applies `database/migrations/0019_github_oauth_connections.sql` (`github_oauth_transactions`, `github_oauth_credentials`, and safe `IF NOT EXISTS` guard for `github_identities`).
 
 ## 4. Deploy Worker & verify dashboard settings
 
@@ -80,5 +98,5 @@ npx wrangler deploy
 - **R2** (avatars, banners, attachments): deferred.
 - **KV** (distributed caching and rate limiting): deferred. Current rate limiting is per-isolate in memory; pair with Cloudflare WAF Rate Limiting Rules before public launch.
 - **Durable Objects** (real-time collaboration): deferred.
-- **GitHub OAuth callback exchange**: `/api/github/callback` returns `501` until implemented.
-- **Email delivery**: `/api/auth/forgot-password` reports honest delivery status until `RESEND_API_KEY` is configured and wired.
+- **Legacy GitHub callback**: `/api/github/callback` remains `501` and points to `/api/github/oauth/callback`.
+- **Email delivery**: `/api/auth/forgot-password` reports honest delivery status until Gmail OAuth or `RESEND_API_KEY` is configured and verified live.

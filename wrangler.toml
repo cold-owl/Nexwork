@@ -28,7 +28,7 @@ migrations_dir = "database/migrations"
 # - GEMINI_API_KEY (optional; detected by Worker health status)
 # - AI_PROVIDER / AI_API_KEY / AI_MODEL (optional; custom provider credentials)
 # - GITHUB_TOKEN (optional; read-only GitHub evidence API checks)
-# - GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET (optional; GitHub OAuth)
+# - GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET / GITHUB_TOKEN_ENCRYPTION_KEY (optional; GitHub OAuth; key must be 32-byte base64 or 64-char hex, callback https://draftwork-api.saikiadhrishit.workers.dev/api/github/oauth/callback)
 # - GITHUB_WEBHOOK_SECRET (optional; HMAC-SHA256 webhook verification)
 # - TURNSTILE_SECRET_KEY (optional; Turnstile verification)
 # - EMAIL_PROVIDER (optional; "gmail" or "resend")

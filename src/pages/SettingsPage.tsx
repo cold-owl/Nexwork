@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Github, KeyRound, LogOut, Mail, ShieldCheck, User } from 'lucide-react';
 import { useAuth } from '../app/AuthContext';
@@ -12,17 +12,67 @@ import { ApiKeysAndAutomationPanel } from '../components/settings/ApiKeysAndAuto
 import { isSafeHttpUrl } from '../lib/validation';
 import type { IntegrationStatus } from '../types/domain';
 
+interface GithubOAuthStatusResponse {
+  configured: boolean;
+  oauthReady?: boolean;
+  encryptionKeyConfigured?: boolean;
+  redirectUri?: string;
+  scopes?: string[];
+  message: string;
+}
+
+interface GithubLinkedAccount {
+  login: string;
+  profileUrl: string;
+  avatarUrl?: string | null;
+  scopes?: string;
+  linkedAt: string;
+  hasToken?: boolean;
+}
+
+const GITHUB_ERROR_MESSAGES: Record<string, string> = {
+  access_denied: 'GitHub authorization was canceled. No account was linked.',
+  oauth_denied: 'GitHub declined the authorization request. Please try again.',
+  state_expired: 'The GitHub sign-in session expired before completion. Please try again.',
+  state_reused: 'That GitHub authorization link was already used. Please start again.',
+  state_mismatch: 'Could not verify the browser session for GitHub OAuth. Please try again.',
+  invalid_or_expired_state: 'The GitHub sign-in state is invalid or expired. Please try again.',
+  missing_state_or_code: 'GitHub returned an incomplete callback response. Please try again.',
+  account_already_linked: 'This GitHub account is already linked to another Draftwork user.',
+  invalid_code: 'The GitHub authorization code was invalid or expired. Please try again.',
+  token_exchange_failed: 'Unable to exchange the GitHub authorization code. Please try again.',
+  timeout: 'GitHub took too long to respond. Please try again.',
+  profile_fetch_failed: 'Unable to load your GitHub profile after authorization. Please try again.',
+  rate_limited: 'GitHub API rate limit reached. Please wait a moment and try again.',
+  unconfigured: 'GitHub OAuth is not configured on this environment yet.',
+  migration_pending: 'GitHub OAuth database migration has not been applied yet.',
+  account_unavailable: 'Your Draftwork account is unavailable for linking right now.',
+  launch_expired: 'The GitHub authorization handoff expired. Please click Connect GitHub again.',
+  invalid_launch: 'The GitHub authorization handoff could not be verified. Please try again.',
+};
+
+function isSafeGithubAvatarUrl(raw: string | null | undefined): boolean {
+  if (!raw || !isSafeHttpUrl(raw)) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === 'avatars.githubusercontent.com';
+  } catch {
+    return false;
+  }
+}
+
 export default function SettingsPage() {
   const { user, authLoading, logout } = useAuth();
   const navigate = useNavigate();
 
   const [integrations, setIntegrations] = useState<IntegrationStatus | null>(null);
   const [aiStatus, setAiStatus] = useState<{ configured: boolean; provider: string | null; model: string | null; message: string } | null>(null);
-  const [githubStatus, setGithubStatus] = useState<{ configured: boolean; oauthReady?: boolean; message: string } | null>(null);
-  const [githubAccount, setGithubAccount] = useState<{ login: string; profileUrl: string; linkedAt: string } | null>(null);
+  const [githubStatus, setGithubStatus] = useState<GithubOAuthStatusResponse | null>(null);
+  const [githubAccount, setGithubAccount] = useState<GithubLinkedAccount | null>(null);
   const [githubAuthUrl, setGithubAuthUrl] = useState<string | null>(null);
-  const [githubNotice, setGithubNotice] = useState<string | null>(null);
+  const [githubNotice, setGithubNotice] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [githubBusy, setGithubBusy] = useState(false);
+  const githubConnectInFlight = useRef(false);
 
   // Password form
   const [currentPassword, setCurrentPassword] = useState('');
@@ -48,10 +98,15 @@ export default function SettingsPage() {
     const params = new URLSearchParams(window.location.search);
     const ghOutcome = params.get('github');
     if (ghOutcome === 'connected') {
-      setGithubNotice('GitHub account connected.');
+      setGithubNotice({ tone: 'success', text: 'GitHub account connected.' });
+      setGithubAuthUrl(null);
     } else if (ghOutcome === 'error') {
-      const reason = (params.get('reason') ?? 'unknown_error').replace(/[^a-z0-9_-]/gi, '');
-      setGithubNotice(`GitHub connection failed (${reason || 'unknown_error'}).`);
+      const reasonKey = (params.get('reason') ?? '').trim().toLowerCase();
+      setGithubNotice({
+        tone: 'error',
+        text: GITHUB_ERROR_MESSAGES[reasonKey] ?? 'GitHub connection could not be completed. Please try again.',
+      });
+      setGithubAuthUrl(null);
     }
     if (ghOutcome) {
       params.delete('github');
@@ -65,8 +120,8 @@ export default function SettingsPage() {
     Promise.all([
       apiRequest<IntegrationStatus>('/api/config/integrations').catch(() => null),
       apiRequest<{ configured: boolean; provider: string | null; model: string | null; message: string }>('/api/ai/status').catch(() => null),
-      apiRequest<{ configured: boolean; oauthReady?: boolean; message: string }>('/api/github/status').catch(() => null),
-      user ? apiRequest<{ account: { login: string; profileUrl: string; linkedAt: string } | null }>('/api/github/connection').catch(() => null) : Promise.resolve(null),
+      apiRequest<GithubOAuthStatusResponse>('/api/github/status').catch(() => null),
+      user ? apiRequest<{ account: GithubLinkedAccount | null }>('/api/github/connection').catch(() => null) : Promise.resolve(null),
     ]).then(([cfg, ai, gh, conn]) => {
       if (cfg) setIntegrations(cfg);
       if (ai) setAiStatus(ai);
@@ -76,28 +131,66 @@ export default function SettingsPage() {
   }, [user]);
 
   const handleConnectGithub = async () => {
+    if (githubConnectInFlight.current || githubBusy) return;
+    githubConnectInFlight.current = true;
     setGithubBusy(true);
     setGithubNotice(null);
+    setGithubAuthUrl(null);
     try {
-      const res = await apiRequest<{ authorizationUrl: string }>('/api/github/oauth/start');
-      setGithubAuthUrl(res.authorizationUrl);
+      const res = await apiRequest<{ authorizationUrl?: string; launchUrl?: string }>(
+        '/api/github/oauth/start?returnPath=%2Fsettings',
+      );
+      const targetUrl = res.launchUrl || res.authorizationUrl || '';
+      if (!targetUrl || !isSafeHttpUrl(targetUrl)) {
+        throw new Error('Unable to prepare a safe GitHub authorization URL.');
+      }
+
+      const inIframe = (() => {
+        try {
+          return window.top !== window.self;
+        } catch {
+          return true;
+        }
+      })();
+
+      if (!inIframe) {
+        window.location.assign(targetUrl);
+        return;
+      }
+
+      setGithubAuthUrl(targetUrl);
+      setGithubNotice({
+        tone: 'info',
+        text: 'Open the link below to complete GitHub authorization in a new tab.',
+      });
+      githubConnectInFlight.current = false;
+      setGithubBusy(false);
     } catch (err) {
-      setGithubNotice(err instanceof Error ? err.message : 'Unable to start GitHub OAuth.');
-    } finally {
+      setGithubNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Unable to start GitHub OAuth.',
+      });
+      githubConnectInFlight.current = false;
       setGithubBusy(false);
     }
   };
 
   const handleDisconnectGithub = async () => {
+    if (githubBusy) return;
     setGithubBusy(true);
     setGithubNotice(null);
     try {
       await apiRequest('/api/github/connection', { method: 'DELETE' });
       setGithubAccount(null);
       setGithubAuthUrl(null);
-      setGithubNotice('GitHub account disconnected.');
+      setGithubNotice({ tone: 'success', text: 'GitHub account disconnected.' });
+      const refreshed = await apiRequest<{ account: GithubLinkedAccount | null }>('/api/github/connection').catch(() => null);
+      if (refreshed) setGithubAccount(refreshed.account);
     } catch (err) {
-      setGithubNotice(err instanceof Error ? err.message : 'Unable to disconnect GitHub.');
+      setGithubNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Unable to disconnect GitHub.',
+      });
     } finally {
       setGithubBusy(false);
     }
@@ -346,26 +439,65 @@ export default function SettingsPage() {
             Projects can link repository URLs manually right away. OAuth verification and email delivery require server secrets before activation.
           </p>
           <div className="mt-4 divide-y divide-line-subtle text-sm">
-            <div className="py-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-1">
+            <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
                 <p className="font-medium text-ink">GitHub OAuth</p>
-                <p className="text-xs text-ink-secondary">
-                  {githubAccount ? (
-                    <>
-                      Connected as{' '}
-                      {isSafeHttpUrl(githubAccount.profileUrl) ? (
-                        <a href={githubAccount.profileUrl} target="_blank" rel="noopener noreferrer" className="underline text-ink">
-                          @{githubAccount.login}
-                        </a>
-                      ) : (
-                        <span className="text-ink">@{githubAccount.login}</span>
-                      )}
-                    </>
-                  ) : (
-                    githubStatus?.message ?? 'Checking configuration...'
-                  )}
-                </p>
-                {githubNotice ? <p className="text-xs font-mono text-ink-muted">{githubNotice}</p> : null}
+                {githubAccount ? (
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
+                      {isSafeGithubAvatarUrl(githubAccount.avatarUrl) ? (
+                        <img
+                          src={githubAccount.avatarUrl!}
+                          alt=""
+                          width={20}
+                          height={20}
+                          className="w-5 h-5 rounded-full border border-line object-cover shrink-0"
+                        />
+                      ) : null}
+                      <span>
+                        Connected as{' '}
+                        {isSafeHttpUrl(githubAccount.profileUrl) ? (
+                          <a href={githubAccount.profileUrl} target="_blank" rel="noopener noreferrer" className="underline font-medium text-ink">
+                            @{githubAccount.login}
+                          </a>
+                        ) : (
+                          <span className="font-medium text-ink">@{githubAccount.login}</span>
+                        )}
+                      </span>
+                      {githubAccount.linkedAt && !Number.isNaN(Date.parse(githubAccount.linkedAt)) ? (
+                        <span className="text-ink-muted">
+                          · Linked {new Date(githubAccount.linkedAt).toLocaleDateString()}
+                        </span>
+                      ) : null}
+                    </div>
+                    {githubAccount.scopes ? (
+                      <p className="text-[11px] font-mono text-ink-muted">Scopes: {githubAccount.scopes}</p>
+                    ) : null}
+                    {githubAccount.hasToken === false ? (
+                      <p className="text-xs text-ink-secondary">
+                        Reconnect required to refresh your stored GitHub token.
+                      </p>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="text-xs text-ink-secondary">
+                    {githubStatus?.message ?? 'Checking configuration...'}
+                  </p>
+                )}
+                {githubNotice ? (
+                  <p
+                    role={githubNotice.tone === 'error' ? 'alert' : 'status'}
+                    className={
+                      githubNotice.tone === 'success'
+                        ? 'text-xs text-success'
+                        : githubNotice.tone === 'error'
+                          ? 'text-xs text-danger'
+                          : 'text-xs text-ink-secondary'
+                    }
+                  >
+                    {githubNotice.text}
+                  </p>
+                ) : null}
                 {githubAuthUrl && !githubAccount && isSafeHttpUrl(githubAuthUrl) ? (
                   <p className="text-xs">
                     <a
@@ -379,18 +511,29 @@ export default function SettingsPage() {
                   </p>
                 ) : null}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 {githubAccount ? (
-                  <Button type="button" variant="secondary" size="sm" disabled={githubBusy} onClick={handleDisconnectGithub}>
-                    Disconnect
-                  </Button>
+                  <>
+                    {githubAccount.hasToken === false && githubStatus?.oauthReady ? (
+                      <Button type="button" variant="secondary" size="sm" disabled={githubBusy} onClick={handleConnectGithub}>
+                        {githubBusy ? 'Redirecting…' : 'Reconnect GitHub'}
+                      </Button>
+                    ) : null}
+                    <Button type="button" variant="secondary" size="sm" disabled={githubBusy} onClick={handleDisconnectGithub}>
+                      Disconnect
+                    </Button>
+                  </>
                 ) : githubStatus?.configured && githubStatus.oauthReady ? (
                   <Button type="button" variant="secondary" size="sm" disabled={githubBusy} onClick={handleConnectGithub}>
-                    {githubBusy ? 'Preparing…' : 'Connect GitHub'}
+                    {githubBusy ? 'Redirecting…' : 'Connect GitHub'}
                   </Button>
                 ) : (
                   <span className="font-mono text-xs text-ink-muted">
-                    {githubStatus?.configured ? 'Credentials set' : 'Not configured'}
+                    {githubStatus?.configured && githubStatus.encryptionKeyConfigured === false
+                      ? 'Encryption key missing'
+                      : githubStatus?.configured
+                        ? 'Credentials set'
+                        : 'Not configured'}
                   </span>
                 )}
               </div>

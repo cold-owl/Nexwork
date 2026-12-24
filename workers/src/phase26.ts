@@ -15,6 +15,7 @@ import {
   normalizeNotificationPreferences,
 } from '../../src/lib/phase6.ts';
 import { jsonResponse, MAX_JSON_BODY_BYTES, readJsonBody } from './http.ts';
+import { handleGithubWorkerRoute } from './github.ts';
 import { toPublicUser, type UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
 
@@ -45,34 +46,16 @@ export async function handlePhase26WorkerRoute(
   method: string,
   requireAuth: RequireAuthFn
 ): Promise<Response | null> {
-  // Phase 4: GitHub OAuth start (honest unconfigured state)
-  if (pathname === '/api/github/oauth/start' && method === 'GET') {
-    const auth = await requireAuth();
-    if (!auth.user) return auth.response;
-    if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
-      return jsonResponse(
-        {
-          configured: false,
-          status: 'unconfigured',
-          error: 'GitHub OAuth is not configured on this Worker. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET via wrangler secret put.',
-        },
-        501,
-        request,
-        env,
-        { noStore: true }
-      );
-    }
-    return jsonResponse(
-      {
-        configured: true,
-        status: 'callback_pending',
-        message: 'GitHub credentials detected. Complete OAuth callback handler registration before enabling redirects.',
-      },
-      501,
-      request,
-      env,
-      { noStore: true }
-    );
+  // Phase 4: GitHub OAuth routes (delegated to dedicated workers/src/github.ts handler)
+  if (
+    pathname === '/api/github/status' ||
+    pathname === '/api/github/oauth/start' ||
+    pathname === '/api/github/oauth/launch' ||
+    pathname === '/api/github/oauth/callback' ||
+    pathname === '/api/github/connection'
+  ) {
+    const githubRes = await handleGithubWorkerRoute(request, env, pathname, method, requireAuth);
+    if (githubRes) return githubRes;
   }
 
   // Phase 4: GitHub import preview (URL parse only — never fabricates repo metadata)
@@ -699,61 +682,7 @@ export async function handlePhase26WorkerRoute(
     }
   }
 
-  // Phase 4 / 0017: Read or unlink connected GitHub identity (does NOT modify OAuth config, start, or callback)
-  if (pathname === '/api/github/connection' && (method === 'GET' || method === 'DELETE')) {
-    const auth = await requireAuth();
-    if (!auth.user) return auth.response;
-    const configured = Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
-    try {
-      if (method === 'GET') {
-        const row = await env.DB.prepare(
-          `SELECT github_username, github_url, created_at FROM github_identities WHERE user_id = ?`
-        )
-          .bind(auth.user.id)
-          .first<{ github_username: string; github_url: string; created_at: string }>();
-        return jsonResponse(
-          {
-            configured,
-            account: row
-              ? {
-                  login: row.github_username,
-                  profileUrl: row.github_url,
-                  linkedAt: row.created_at,
-                }
-              : null,
-          },
-          200,
-          request,
-          env,
-          { noStore: true }
-        );
-      }
-      const res = await env.DB.prepare('DELETE FROM github_identities WHERE user_id = ?')
-        .bind(auth.user.id)
-        .run();
-      return jsonResponse(
-        { ok: true, unlinked: Number(res.meta?.changes ?? 0) > 0 },
-        200,
-        request,
-        env,
-        { noStore: true }
-      );
-    } catch (err) {
-      if (isMissingTableError(err)) {
-        if (method === 'GET') {
-          return jsonResponse(
-            { configured, account: null, migrationPending: '0017_github_account_linking.sql' },
-            200,
-            request,
-            env,
-            { noStore: true }
-          );
-        }
-        return unappliedMigrationResponse(request, env, '0017_github_account_linking.sql');
-      }
-      throw err;
-    }
-  }
+  // (GitHub connection GET/DELETE is delegated above to workers/src/github.ts)
 
   // Helper lookups for project-scoped D1 routes
   const getProjectBySlug = async (slug: string) =>
