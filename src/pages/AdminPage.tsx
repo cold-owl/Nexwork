@@ -332,6 +332,14 @@ export default function AdminPage() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <Link
+              to="/dashboard"
+              aria-label="Back to Draftwork"
+              title="Back to Draftwork"
+              className="lg:hidden p-2 rounded-md border border-line text-ink-secondary hover:text-ink transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </Link>
             <Button
               type="button"
               size="sm"

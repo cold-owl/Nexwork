@@ -5,21 +5,14 @@ import { BRAND_CONFIG } from '../../config/brand';
 import { useTheme } from '../../app/ThemeContext';
 import { useAuth } from '../../app/AuthContext';
 import { LinkButton } from '../ui/Button';
-
-const NAV_ITEMS = [
-  { to: '/discover', label: 'Explore' },
-  { to: '/network', label: 'Network' },
-  { to: '/community', label: 'Community' },
-  { to: '/mentorship', label: 'Learn' },
-  { to: '/gaming', label: 'Gaming' },
-  { to: '/organizations', label: 'Organizations' },
-];
+import { getPrimaryNavItems } from '../../lib/navigation';
 
 export function SiteHeader() {
   const { theme, toggleTheme } = useTheme();
-  const { user, logout } = useAuth();
+  const { user, authLoading, logout } = useAuth();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const navItems = getPrimaryNavItems(user, authLoading);
 
   const handleLogout = async () => {
     await logout();
@@ -40,7 +33,7 @@ export function SiteHeader() {
 
         {/* Zone 2: Clean single-line navigation links */}
         <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-5">
-          {NAV_ITEMS.map((item) => (
+          {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -150,7 +143,7 @@ export function SiteHeader() {
       {mobileOpen ? (
         <div className="md:hidden border-t border-line bg-canvas px-5 py-4">
           <nav aria-label="Mobile navigation" className="flex flex-col gap-1">
-            {NAV_ITEMS.map((item) => (
+            {navItems.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
