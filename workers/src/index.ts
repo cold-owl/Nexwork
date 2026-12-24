@@ -1228,7 +1228,14 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   );
   if (v3Response) return v3Response;
 
-  const v4Response = await handleV4WorkerRoute(request, env, pathname, method, requireAuth);
+  const v4Response = await handleV4WorkerRoute(
+    request,
+    env,
+    pathname,
+    method,
+    requireAuth,
+    () => resolveSessionUser(env.DB, token),
+  );
   if (v4Response) return v4Response;
 
   const networkResponse = await handleNetworkWorkerRoute(

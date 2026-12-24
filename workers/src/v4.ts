@@ -14,9 +14,11 @@ import {
 } from '../../src/lib/ecoMarketplace.ts';
 import { jsonResponse } from './http.ts';
 import type { UserRow } from './mappers.ts';
+import { handlePortfolioWorkerRoute } from './portfolio.ts';
 import type { Env } from './types.ts';
 
 type RequireAuthFn = () => Promise<{ user: UserRow; response: null } | { user: null; response: Response }>;
+type GetOptionalUserFn = () => Promise<UserRow | null>;
 
 function getPaymentStatus(env: Env): PaymentAdapterStatus {
   const configured = Boolean((env as unknown as Record<string, string | undefined>).PAYMENT_PROVIDER_KEY);
@@ -50,7 +52,8 @@ export async function handleV4WorkerRoute(
   env: Env,
   pathname: string,
   method: string,
-  requireAuth: RequireAuthFn
+  requireAuth: RequireAuthFn,
+  getOptionalUser?: GetOptionalUserFn
 ): Promise<Response | null> {
   // Public stateless registries & honest status
   if (pathname === '/api/achievements/providers' && method === 'GET') {
@@ -82,7 +85,20 @@ export async function handleV4WorkerRoute(
     );
   }
 
-  // Match all v4 paths requiring migration 0011
+  // Portfolio & Case Studies (real D1 implementation backed by migration 0011)
+  if (pathname.startsWith('/api/portfolio/')) {
+    const portfolioResponse = await handlePortfolioWorkerRoute(
+      request,
+      env,
+      pathname,
+      method,
+      requireAuth,
+      getOptionalUser
+    );
+    if (portfolioResponse) return portfolioResponse;
+  }
+
+  // Match all remaining v4 paths requiring migration 0011
   const isV4PrivateOrMutating =
     pathname.startsWith('/api/portfolio/me') ||
     pathname.startsWith('/api/portfolio/case-studies') ||
