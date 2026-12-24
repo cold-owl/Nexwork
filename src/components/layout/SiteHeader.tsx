@@ -94,6 +94,14 @@ export function SiteHeader() {
               <LinkButton to="/dashboard" variant="primary" size="sm">
                 Dashboard
               </LinkButton>
+              {user.platformRole === 'admin' ? (
+                <Link
+                  to="/admin"
+                  className="px-2.5 py-1.5 rounded-md text-sm font-medium text-ink-secondary hover:text-ink hover:bg-surface-hover transition-colors"
+                >
+                  Admin
+                </Link>
+              ) : null}
             </>
           ) : (
             <>
@@ -159,6 +167,15 @@ export function SiteHeader() {
             <div className="my-2 border-t border-line" />
             {user ? (
               <>
+                {user.platformRole === 'admin' ? (
+                  <Link
+                    to="/admin"
+                    onClick={() => setMobileOpen(false)}
+                    className="py-2.5 px-2 text-sm font-semibold text-ink"
+                  >
+                    Admin
+                  </Link>
+                ) : null}
                 <Link
                   to="/dashboard"
                   onClick={() => setMobileOpen(false)}
