@@ -230,16 +230,25 @@ export function WorkspaceHeader({
             </Button>
           )}
 
-          {hasValidRepo ? (
+          {hasValidRepo || project.githubRepo ? (
             <a
-              href={project.repositoryUrl!}
+              href={project.githubRepo?.htmlUrl ?? project.repositoryUrl!}
               target="_blank"
               rel="noreferrer"
-              title="Open repository"
+              title={
+                project.githubRepo
+                  ? `${project.githubRepo.fullName} (${project.githubRepo.visibility} · ${project.githubRepo.defaultBranch})`
+                  : 'Open repository'
+              }
               className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium border border-line bg-surface rounded-md text-ink-secondary hover:text-ink hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
             >
               <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Repo</span>
+              <span>{project.githubRepo ? project.githubRepo.fullName : 'Repo'}</span>
+              {project.githubRepo?.primaryLanguage ? (
+                <span className="hidden sm:inline font-mono text-[11px] text-ink-muted">
+                  · {project.githubRepo.primaryLanguage}
+                </span>
+              ) : null}
               <ExternalLink className="w-3 h-3 text-ink-muted" aria-hidden="true" />
             </a>
           ) : null}

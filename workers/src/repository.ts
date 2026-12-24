@@ -221,6 +221,76 @@ export async function resolveSessionUser(
     .bind(new Date().toISOString(), session.id)
     .run();
 
+  return attachLinkedGithubIdentity(db, user);
+}
+
+async function attachLinkedGithubIdentity(db: D1Database, user: UserRow): Promise<UserRow> {
+  // Never select encrypted_access_token — non-secret identity columns only (exact 0019 schema)
+  try {
+    const credMeta = await db
+      .prepare(
+        `SELECT github_user_id, github_username, github_url, avatar_url, linked_at
+         FROM github_oauth_credentials
+         WHERE user_id = ?
+         LIMIT 1`,
+      )
+      .bind(user.id)
+      .first<{
+        github_user_id: string;
+        github_username: string;
+        github_url: string;
+        avatar_url: string | null;
+        linked_at: string;
+      }>();
+    if (credMeta) {
+      return {
+        ...user,
+        gh_user_id: credMeta.github_user_id,
+        gh_login: credMeta.github_username,
+        gh_display_name: null,
+        gh_avatar_url: credMeta.avatar_url,
+        gh_profile_url: credMeta.github_url,
+        gh_connected_at: credMeta.linked_at,
+        gh_connected: true,
+      };
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/no such table|no such column/i.test(msg)) throw err;
+  }
+
+  try {
+    const ident = await db
+      .prepare(
+        `SELECT github_user_id, github_username, github_url, created_at
+         FROM github_identities
+         WHERE user_id = ?
+         LIMIT 1`,
+      )
+      .bind(user.id)
+      .first<{
+        github_user_id: string;
+        github_username: string;
+        github_url: string;
+        created_at: string;
+      }>();
+    if (ident) {
+      return {
+        ...user,
+        gh_user_id: ident.github_user_id,
+        gh_login: ident.github_username,
+        gh_display_name: null,
+        gh_avatar_url: null,
+        gh_profile_url: ident.github_url,
+        gh_connected_at: ident.created_at,
+        gh_connected: true,
+      };
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/no such table|no such column/i.test(msg)) throw err;
+  }
+
   return user;
 }
 
@@ -432,6 +502,90 @@ async function hydrateProjectSummaries(
 
   const bookmarkedSet = new Set(bookmarksRes.results.map((b) => b.project_id));
 
+  // Optional non-secret linked GitHub repository metadata (0020 github_project_links, falling back to 0007 github_repositories)
+  const githubRepoMap = new Map<string, NonNullable<ProjectSummary['githubRepo']>>();
+  try {
+    const ghLinks = await db
+      .prepare(
+        `SELECT project_id, full_name, owner, repo_name, repo_url, visibility, default_branch, primary_language,
+                sync_status, last_synced_at, stargazers_count, forks_count, open_issues_count
+         FROM github_project_links
+         WHERE project_id IN (${placeholders})`,
+      )
+      .bind(...ids)
+      .all<{
+        project_id: string;
+        full_name: string;
+        owner: string;
+        repo_name: string;
+        repo_url: string;
+        visibility: string;
+        default_branch: string;
+        primary_language: string | null;
+        sync_status: string;
+        last_synced_at: string | null;
+        stargazers_count: number;
+        forks_count: number;
+        open_issues_count: number;
+      }>();
+    for (const r of ghLinks.results) {
+      githubRepoMap.set(r.project_id, {
+        fullName: r.full_name,
+        owner: r.owner,
+        name: r.repo_name,
+        htmlUrl: r.repo_url,
+        visibility: r.visibility,
+        defaultBranch: r.default_branch,
+        primaryLanguage: r.primary_language,
+        syncStatus: r.sync_status,
+        lastSyncedAt: r.last_synced_at,
+        stargazersCount: r.stargazers_count,
+        forksCount: r.forks_count,
+        openIssuesCount: r.open_issues_count,
+      });
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/no such table|no such column/i.test(msg)) throw err;
+  }
+
+  const missingIds = ids.filter((id) => !githubRepoMap.has(id));
+  if (missingIds.length > 0) {
+    try {
+      const legacyRepos = await db
+        .prepare(
+          `SELECT project_id, owner, repo_name, repo_url, sync_status, updated_at
+           FROM github_repositories
+           WHERE project_id IN (${placeholderList(missingIds.length)})`,
+        )
+        .bind(...missingIds)
+        .all<{
+          project_id: string;
+          owner: string;
+          repo_name: string;
+          repo_url: string;
+          sync_status: string;
+          updated_at: string;
+        }>();
+      for (const r of legacyRepos.results) {
+        githubRepoMap.set(r.project_id, {
+          fullName: `${r.owner}/${r.repo_name}`,
+          owner: r.owner,
+          name: r.repo_name,
+          htmlUrl: r.repo_url,
+          visibility: 'public',
+          defaultBranch: 'main',
+          primaryLanguage: null,
+          syncStatus: r.sync_status,
+          lastSyncedAt: r.updated_at,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/no such table|no such column/i.test(msg)) throw err;
+    }
+  }
+
   return rows.map((row) => ({
     id: row.id,
     slug: row.slug,
@@ -449,6 +603,7 @@ async function hydrateProjectSummaries(
     beginnersWelcome: row.beginners_welcome === 1,
     collaboratorsSought: row.collaborators_sought,
     repositoryUrl: row.repository_url,
+    githubRepo: githubRepoMap.get(row.id) ?? null,
     technologies: techMap.get(row.id) ?? [],
     requiredRoles: roleMap.get(row.id) ?? [],
     contributorCount: memberCountMap.get(row.id) ?? 0,
@@ -2216,11 +2371,12 @@ export async function createReport(
 // ---------------------------------------------------------------------------
 
 export async function getUserProfileData(db: D1Database, username: string) {
-  const user = await db
+  const rawUser = await db
     .prepare('SELECT * FROM users WHERE username = ? AND deactivated_at IS NULL LIMIT 1')
     .bind(username)
     .first<UserRow>();
-  if (!user) return null;
+  if (!rawUser) return null;
+  const user = await attachLinkedGithubIdentity(db, rawUser);
 
   const [projectsRes, contributionsRes, rolesRes] = await Promise.all([
     db
@@ -2307,7 +2463,7 @@ export async function updateUserProfile(
     .run();
 
   const updated = await db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').bind(userId).first<UserRow>();
-  return updated ? toPublicUser(updated) : null;
+  return updated ? toPublicUser(await attachLinkedGithubIdentity(db, updated)) : null;
 }
 
 export async function listNotifications(db: D1Database, userId: string): Promise<NotificationItem[]> {

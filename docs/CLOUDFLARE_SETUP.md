@@ -79,7 +79,21 @@ Apply the additive D1 migration before enabling GitHub account linking in produc
 npx wrangler d1 migrations apply draftwork-db --remote
 ```
 
-This applies `database/migrations/0019_github_oauth_connections.sql` (`github_oauth_transactions`, `github_oauth_credentials`, and safe `IF NOT EXISTS` guard for `github_identities`).
+This applies `database/migrations/0019_github_oauth_connections.sql` (`github_oauth_transactions`, `github_oauth_credentials`, and safe `IF NOT EXISTS` guard for `github_identities`) and `database/migrations/0020_github_ecosystem_integration.sql` (`github_repo_cache`, `github_project_links`, `github_task_links`, `github_sync_logs`, `github_api_cache`).
+
+Optional scope upgrade tiers (configured inside **Settings → GitHub OAuth**; default remains minimum identity scopes `read:user user:email`):
+
+- **Identity**: `read:user user:email`
+- **Public development**: `read:user user:email public_repo read:org`
+- **Full repositories & CI**: `read:user user:email repo workflow notifications read:org`
+- **Org, Projects & Security**: `read:user user:email repo workflow notifications read:org read:project security_events`
+
+To process real-time webhook events (`push`, `issues`, `pull_request`, `release`, `workflow_run`, `repository`), also configure:
+
+```bash
+npx wrangler secret put GITHUB_WEBHOOK_SECRET
+```
+and point your repository webhook URL to `https://draftwork-api.saikiadhrishit.workers.dev/api/webhooks/github` (`application/json`).
 
 ## 4. Deploy Worker & verify dashboard settings
 

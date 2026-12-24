@@ -548,3 +548,387 @@ export async function fetchLinkedUserGithubProfile(
   }
   return fetchGithubAuthenticatedUser(tokenRes.accessToken, options);
 }
+
+// ---------------------------------------------------------------------------
+// Extended GitHub REST & GraphQL Client Helpers (strictly pinned HTTPS hosts)
+// ---------------------------------------------------------------------------
+
+export const GITHUB_API_ORIGIN = 'https://api.github.com';
+export const GITHUB_GRAPHQL_URL = 'https://api.github.com/graphql';
+const GITHUB_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const GITHUB_REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
+const GITHUB_BRANCH_RE = /^(?!\/)(?!.*\.\.)(?!.*[\s~^:?*\[\\\x00-\x1f\x7f])[A-Za-z0-9._/-]{1,150}$/;
+const GITHUB_SHA_RE = /^[a-fA-F0-9]{7,64}$/;
+
+export function isValidGithubOwner(value: string): boolean {
+  return GITHUB_OWNER_RE.test(value);
+}
+
+export function isValidGithubRepoName(value: string): boolean {
+  return GITHUB_REPO_RE.test(value) && value !== '.' && value !== '..';
+}
+
+export function isValidGithubRef(value: string): boolean {
+  return GITHUB_BRANCH_RE.test(value) && !value.endsWith('/') && !value.endsWith('.lock');
+}
+
+export function isValidGithubSha(value: string): boolean {
+  return GITHUB_SHA_RE.test(value);
+}
+
+export function sanitizeExternalGithubUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'github.com' || host === 'www.github.com' || host.endsWith('.github.com') || host === 'avatars.githubusercontent.com') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeSafeHttpsUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString();
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export interface GithubRestRequestOptions extends GithubClientOptions {
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  body?: unknown;
+  etag?: string | null;
+  accept?: string;
+}
+
+export type GithubRestResult<T> =
+  | {
+      ok: true;
+      notModified: boolean;
+      status: number;
+      data: T | null;
+      etag: string | null;
+      rateLimitRemaining: number | null;
+      rateLimitReset: number | null;
+      linkHeader: string | null;
+    }
+  | {
+      ok: false;
+      code:
+        | 'revoked_or_expired'
+        | 'permission_denied'
+        | 'not_found'
+        | 'rate_limited'
+        | 'validation_failed'
+        | 'conflict'
+        | 'api_error'
+        | 'network_error'
+        | 'timeout';
+      error: string;
+      status: number;
+      rateLimitRemaining: number | null;
+      retryAfterSeconds?: number;
+    };
+
+function parseRemaining(headers: Headers): number | null {
+  const val = headers.get('x-ratelimit-remaining');
+  if (val === null) return null;
+  const n = Number.parseInt(val, 10);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseReset(headers: Headers): number | null {
+  const val = headers.get('x-ratelimit-reset');
+  if (val === null) return null;
+  const n = Number.parseInt(val, 10);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Issues an authenticated request strictly to `https://api.github.com/<path>`.
+ * Never forwards arbitrary URLs or logs credentials.
+ */
+export async function githubRestRequest<T = unknown>(
+  accessToken: string,
+  apiPath: string,
+  options: GithubRestRequestOptions = {},
+): Promise<GithubRestResult<T>> {
+  if (!apiPath.startsWith('/') || apiPath.startsWith('//') || apiPath.includes('..')) {
+    return {
+      ok: false,
+      code: 'validation_failed',
+      error: 'Invalid GitHub API path.',
+      status: 400,
+      rateLimitRemaining: null,
+    };
+  }
+  const url = `${GITHUB_API_ORIGIN}${apiPath}`;
+  const parsed = new URL(url);
+  if (parsed.origin !== GITHUB_API_ORIGIN) {
+    return {
+      ok: false,
+      code: 'validation_failed',
+      error: 'GitHub API host check failed.',
+      status: 400,
+      rateLimitRemaining: null,
+    };
+  }
+
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const method = options.method ?? 'GET';
+  const headers: Record<string, string> = {
+    Accept: options.accept ?? 'application/vnd.github+json',
+    Authorization: `Bearer ${accessToken.trim()}`,
+    'X-GitHub-Api-Version': GITHUB_API_VERSION,
+    'User-Agent': 'Draftwork-GitHub-Integration',
+  };
+  if (method === 'GET' && options.etag) {
+    headers['If-None-Match'] = options.etag;
+  }
+  let body: string | undefined;
+  if (options.body !== undefined && method !== 'GET') {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(options.body);
+  }
+
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(fetchImpl, parsed.toString(), { method, headers, body }, timeoutMs);
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    return {
+      ok: false,
+      code: isAbort ? 'timeout' : 'network_error',
+      error: isAbort ? 'Timed out waiting for GitHub API.' : 'Unable to reach GitHub API.',
+      status: isAbort ? 504 : 502,
+      rateLimitRemaining: null,
+    };
+  }
+
+  const rateLimitRemaining = parseRemaining(response.headers);
+  const rateLimitReset = parseReset(response.headers);
+  const etag = response.headers.get('etag');
+  const linkHeader = response.headers.get('link');
+
+  if (response.status === 304) {
+    return {
+      ok: true,
+      notModified: true,
+      status: 304,
+      data: null,
+      etag: etag ?? options.etag ?? null,
+      rateLimitRemaining,
+      rateLimitReset,
+      linkHeader,
+    };
+  }
+
+  if (response.status === 204) {
+    return {
+      ok: true,
+      notModified: false,
+      status: 204,
+      data: null,
+      etag,
+      rateLimitRemaining,
+      rateLimitReset,
+      linkHeader,
+    };
+  }
+
+  if (response.status === 401) {
+    return {
+      ok: false,
+      code: 'revoked_or_expired',
+      error: 'Your GitHub authorization has expired or been revoked. Please reconnect GitHub in Settings.',
+      status: 401,
+      rateLimitRemaining,
+    };
+  }
+
+  const retryAfterSeconds = parseRetryAfterSeconds(response.headers);
+  if (response.status === 429 || (response.status === 403 && retryAfterSeconds !== undefined)) {
+    return {
+      ok: false,
+      code: 'rate_limited',
+      error: 'GitHub API rate limit reached. Cached data is shown where available — please retry later.',
+      status: 429,
+      rateLimitRemaining,
+      retryAfterSeconds,
+    };
+  }
+
+  if (response.status === 403) {
+    let message = 'Your GitHub token does not have permission for this action or resource.';
+    try {
+      const payload = (await response.json()) as { message?: string };
+      if (payload?.message && typeof payload.message === 'string') {
+        if (/resource not accessible|insufficient|scope/i.test(payload.message)) {
+          message = 'Additional GitHub permissions are required for this resource. Reauthorize in Settings to upgrade scopes.';
+        } else if (/saml|sso/i.test(payload.message)) {
+          message = 'This organization requires SAML SSO authorization for your GitHub connection.';
+        } else if (/disabled/i.test(payload.message)) {
+          message = payload.message.slice(0, 180);
+        }
+      }
+    } catch {
+      // Keep default permission message
+    }
+    return {
+      ok: false,
+      code: 'permission_denied',
+      error: message,
+      status: 403,
+      rateLimitRemaining,
+    };
+  }
+
+  if (response.status === 404) {
+    return {
+      ok: false,
+      code: 'not_found',
+      error: 'The GitHub repository or resource was not found, was deleted, or requires private access.',
+      status: 404,
+      rateLimitRemaining,
+    };
+  }
+
+  if (response.status === 409) {
+    let message = 'GitHub reported a conflict (for example, resource already exists or merge conflict).';
+    try {
+      const payload = (await response.json()) as { message?: string };
+      if (typeof payload?.message === 'string' && payload.message.trim()) {
+        message = payload.message.trim().slice(0, 200);
+      }
+    } catch {
+      // Keep default message
+    }
+    return {
+      ok: false,
+      code: 'conflict',
+      error: message,
+      status: 409,
+      rateLimitRemaining,
+    };
+  }
+
+  if (response.status === 422) {
+    let message = 'GitHub rejected the request parameters.';
+    try {
+      const payload = (await response.json()) as { message?: string; errors?: Array<{ message?: string }> };
+      const detail = payload?.errors?.[0]?.message;
+      if (typeof detail === 'string' && detail.trim()) {
+        message = detail.trim().slice(0, 200);
+      } else if (typeof payload?.message === 'string' && payload.message.trim()) {
+        message = payload.message.trim().slice(0, 200);
+      }
+    } catch {
+      // Keep default message
+    }
+    return {
+      ok: false,
+      code: 'validation_failed',
+      error: message,
+      status: 422,
+      rateLimitRemaining,
+    };
+  }
+
+  if (!response.ok) {
+    return {
+      ok: false,
+      code: 'api_error',
+      error: `GitHub API returned status ${response.status}.`,
+      status: response.status >= 400 && response.status < 600 ? response.status : 502,
+      rateLimitRemaining,
+    };
+  }
+
+  const contentType = response.headers.get('content-type') ?? '';
+  if (contentType.includes('application/vnd.github.raw') || contentType.startsWith('text/')) {
+    const text = await response.text();
+    return {
+      ok: true,
+      notModified: false,
+      status: response.status,
+      data: text as unknown as T,
+      etag,
+      rateLimitRemaining,
+      rateLimitReset,
+      linkHeader,
+    };
+  }
+
+  try {
+    const data = (await response.json()) as T;
+    return {
+      ok: true,
+      notModified: false,
+      status: response.status,
+      data,
+      etag,
+      rateLimitRemaining,
+      rateLimitReset,
+      linkHeader,
+    };
+  } catch {
+    return {
+      ok: false,
+      code: 'api_error',
+      error: 'GitHub returned an unreadable response.',
+      status: 502,
+      rateLimitRemaining,
+    };
+  }
+}
+
+/**
+ * Executes a GraphQL query against GitHub's official GraphQL endpoint (used for Projects v2).
+ */
+export async function githubGraphqlRequest<T = unknown>(
+  accessToken: string,
+  query: string,
+  variables: Record<string, unknown> = {},
+  options: GithubClientOptions = {},
+): Promise<GithubRestResult<T>> {
+  const res = await githubRestRequest<{ data?: T; errors?: Array<{ message?: string; type?: string }> }>(
+    accessToken,
+    '/graphql',
+    {
+      ...options,
+      method: 'POST',
+      body: { query, variables },
+    },
+  );
+  if (!res.ok) return res;
+  const gqlErrors = res.data?.errors;
+  if (Array.isArray(gqlErrors) && gqlErrors.length > 0) {
+    const firstMsg = String(gqlErrors[0]?.message ?? 'GitHub GraphQL query failed.');
+    const isScope = /insufficient scopes|resource not accessible|INSUFFICIENT_SCOPES/i.test(
+      `${firstMsg} ${gqlErrors[0]?.type ?? ''}`,
+    );
+    return {
+      ok: false,
+      code: isScope ? 'permission_denied' : 'api_error',
+      error: isScope
+        ? 'Additional GitHub permissions (read:project) are required to read GitHub Projects v2.'
+        : firstMsg.slice(0, 200),
+      status: isScope ? 403 : 502,
+      rateLimitRemaining: res.rateLimitRemaining,
+    };
+  }
+  return {
+    ...res,
+    data: (res.data?.data ?? null) as T | null,
+  };
+}
+

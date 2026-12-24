@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Check, CheckCircle2, ExternalLink, FileCheck2, Link2, MapPin, ShieldCheck } from 'lucide-react';
+import { Check, CheckCircle2, ExternalLink, FileCheck2, Link2, MapPin, RefreshCw, ShieldCheck } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import type {
@@ -72,6 +72,8 @@ export default function ProfilePage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [ghAvatarError, setGhAvatarError] = useState(false);
+  const [ghRefreshing, setGhRefreshing] = useState(false);
 
   const [contribFilter, setContribFilter] = useState<ContributionFilter>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
@@ -151,6 +153,48 @@ export default function ProfilePage() {
       window.setTimeout(() => setCopiedLink(false), 2200);
     } catch {
       setSaveError('Could not copy link automatically. Copy the URL from your browser address bar.');
+    }
+  };
+
+  const handleRefreshGithub = async () => {
+    setGhRefreshing(true);
+    setSaveError(null);
+    setSaveMessage(null);
+    try {
+      const res = await apiRequest<{
+        profile: { login: string; profileUrl: string; avatarUrl: string | null; githubUserId: string };
+      }>('/api/github/profile?refresh=1');
+      setGhAvatarError(false);
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              user: {
+                ...prev.user,
+                githubUsername: res.profile.login,
+                githubUrl: res.profile.profileUrl,
+                githubAvatarUrl: res.profile.avatarUrl,
+                githubUserId: res.profile.githubUserId,
+                githubConnected: true,
+              },
+            }
+          : prev,
+      );
+      if (authUser && profile && authUser.id === profile.user.id) {
+        refreshUser({
+          ...authUser,
+          githubUsername: res.profile.login,
+          githubUrl: res.profile.profileUrl,
+          githubAvatarUrl: res.profile.avatarUrl,
+          githubUserId: res.profile.githubUserId,
+          githubConnected: true,
+        });
+      }
+      setSaveMessage(`Refreshed GitHub identity (@${res.profile.login}).`);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Unable to refresh GitHub profile.');
+    } finally {
+      setGhRefreshing(false);
     }
   };
 
@@ -245,9 +289,18 @@ export default function ProfilePage() {
     <div className="max-w-[1040px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-12">
       <div className="flex flex-col md:flex-row md:items-start justify-between gap-6 pb-8 border-b border-line">
         <div className="flex items-start gap-5">
-          <div className="w-16 h-16 rounded-lg bg-surface border border-line-strong flex items-center justify-center font-mono text-lg font-medium text-ink shrink-0">
-            {getInitials(profile.user.displayName)}
-          </div>
+          {profile.user.githubAvatarUrl && isSafeHttpUrl(profile.user.githubAvatarUrl) && !ghAvatarError ? (
+            <img
+              src={profile.user.githubAvatarUrl}
+              alt={`${profile.user.displayName} avatar`}
+              onError={() => setGhAvatarError(true)}
+              className="w-16 h-16 rounded-lg bg-surface border border-line-strong object-cover shrink-0"
+            />
+          ) : (
+            <div className="w-16 h-16 rounded-lg bg-surface border border-line-strong flex items-center justify-center font-mono text-lg font-medium text-ink shrink-0">
+              {getInitials(profile.user.displayName)}
+            </div>
+          )}
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-ink-muted">
               <span>@{profile.user.username}</span>
@@ -282,17 +335,39 @@ export default function ProfilePage() {
                 </span>
               ) : null}
               {profile.user.githubUrl && isSafeHttpUrl(profile.user.githubUrl) ? (
-                <a
-                  href={profile.user.githubUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-accent hover:underline"
-                >
-                  GitHub: {profile.user.githubUsername ?? 'Connected'}
-                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                </a>
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <a
+                    href={profile.user.githubUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-accent hover:underline font-medium"
+                  >
+                    GitHub: @{profile.user.githubUsername ?? 'connected'}
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  </a>
+                  {profile.user.githubConnected ? (
+                    <span className="font-mono text-[11px] text-ok">
+                      Connected{profile.user.githubUserId ? ` · ID ${profile.user.githubUserId}` : ''}
+                    </span>
+                  ) : null}
+                  {isOwnProfile ? (
+                    <button
+                      type="button"
+                      disabled={ghRefreshing}
+                      onClick={handleRefreshGithub}
+                      className="inline-flex items-center gap-1 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${ghRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      {ghRefreshing ? 'Refreshing...' : 'Refresh from GitHub'}
+                    </button>
+                  ) : null}
+                </span>
+              ) : isOwnProfile ? (
+                <Link to="/settings#github" className="text-ink-secondary hover:text-accent">
+                  Connect GitHub in Settings
+                </Link>
               ) : (
-                <span>GitHub not connected (OAuth not configured yet)</span>
+                <span>GitHub not linked</span>
               )}
             </div>
           </div>
@@ -422,7 +497,7 @@ export default function ProfilePage() {
             </div>
 
             <p className="mt-3 text-xs text-ink-muted leading-relaxed">
-              Self-reported entries are unverified claims until approved by a project maintainer or confirmed via future GitHub OAuth integration.
+              Self-reported entries are unverified claims until approved by a project maintainer or confirmed through linked GitHub activity.
             </p>
 
             {profile.contributions.length > 0 ? (

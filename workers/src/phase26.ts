@@ -16,6 +16,12 @@ import {
 } from '../../src/lib/phase6.ts';
 import { jsonResponse, MAX_JSON_BODY_BYTES, readJsonBody } from './http.ts';
 import { handleGithubWorkerRoute } from './github.ts';
+import {
+  githubRestRequest,
+  isValidGithubEncryptionKey,
+  loadAndDecryptUserGithubToken,
+} from './githubClient.ts';
+import { processGithubWebhookEvent } from './githubEcosystem.ts';
 import { toPublicUser, type UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
 
@@ -58,7 +64,7 @@ export async function handlePhase26WorkerRoute(
     if (githubRes) return githubRes;
   }
 
-  // Phase 4: GitHub import preview (URL parse only — never fabricates repo metadata)
+  // Phase 4: GitHub import preview (live metadata via connected token, safe URL-only fallback)
   if (pathname === '/api/github/import-preview' && method === 'POST') {
     const auth = await requireAuth();
     if (!auth.user) return auth.response;
@@ -68,12 +74,74 @@ export async function handlePhase26WorkerRoute(
     if (!repo) {
       return jsonResponse({ error: 'Enter a valid https://github.com/owner/repository URL.' }, 400, request, env);
     }
+
+    if (isValidGithubEncryptionKey(env.GITHUB_TOKEN_ENCRYPTION_KEY)) {
+      try {
+        const tokenRes = await loadAndDecryptUserGithubToken(
+          env.DB,
+          auth.user.id,
+          env.GITHUB_TOKEN_ENCRYPTION_KEY!
+        );
+        if (tokenRes.ok) {
+          const live = await githubRestRequest<{
+            id: number;
+            name: string;
+            full_name: string;
+            description: string | null;
+            html_url: string;
+            language: string | null;
+            license?: { spdx_id?: string | null } | null;
+            default_branch?: string;
+            private?: boolean;
+            visibility?: string;
+            topics?: string[];
+            stargazers_count?: number;
+            forks_count?: number;
+            open_issues_count?: number;
+          }>(
+            tokenRes.accessToken,
+            `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}`
+          );
+          if (live.ok && live.data) {
+            return jsonResponse(
+              {
+                repo,
+                liveFetchAvailable: true,
+                suggestedName: live.data.name || repo.repo.replace(/[-_]+/g, ' '),
+                metadata: {
+                  githubRepoId: String(live.data.id),
+                  fullName: live.data.full_name,
+                  description: live.data.description ?? '',
+                  htmlUrl: live.data.html_url,
+                  primaryLanguage: live.data.language ?? null,
+                  license: live.data.license?.spdx_id ?? null,
+                  defaultBranch: live.data.default_branch ?? 'main',
+                  visibility: live.data.visibility ?? (live.data.private ? 'private' : 'public'),
+                  topics: Array.isArray(live.data.topics) ? live.data.topics.slice(0, 12) : [],
+                  stargazersCount: live.data.stargazers_count ?? 0,
+                  forksCount: live.data.forks_count ?? 0,
+                  openIssuesCount: live.data.open_issues_count ?? 0,
+                },
+                message: `Loaded live metadata from GitHub for ${live.data.full_name}.`,
+              },
+              200,
+              request,
+              env,
+              { noStore: true }
+            );
+          }
+        }
+      } catch {
+        // Fall through safely to URL-only parse if token cannot be decrypted or GitHub lookup fails
+      }
+    }
+
     return jsonResponse(
       {
         repo,
         liveFetchAvailable: false,
         suggestedName: repo.repo.replace(/[-_]+/g, ' '),
-        message: 'URL parsed safely. Live GitHub metadata import requires configured GitHub OAuth credentials.',
+        message: 'URL parsed safely. Connect GitHub in Settings for live repository metadata preview.',
       },
       200,
       request,
@@ -126,7 +194,30 @@ export async function handlePhase26WorkerRoute(
         throw err;
       }
     }
-    return jsonResponse({ ok: true, accepted: true, deliveryId: deliveryId || null }, 200, request, env, { noStore: true });
+    let eventResult: { handled: boolean; linkedProjectId: string | null; itemsRecorded: number } = {
+      handled: false,
+      linkedProjectId: null,
+      itemsRecorded: 0,
+    };
+    try {
+      const parsedPayload = JSON.parse(rawBody) as unknown;
+      if (parsedPayload && typeof parsedPayload === 'object' && !Array.isArray(parsedPayload)) {
+        eventResult = await processGithubWebhookEvent(
+          env.DB,
+          eventType,
+          parsedPayload as Record<string, unknown>
+        );
+      }
+    } catch {
+      // Malformed JSON or optional table absence must not fail HMAC-verified receipt acknowledgement
+    }
+    return jsonResponse(
+      { ok: true, accepted: true, deliveryId: deliveryId || null, eventType, ...eventResult },
+      200,
+      request,
+      env,
+      { noStore: true }
+    );
   }
 
   // (Phase 5 email verification & password reset routes live in workers/src/email.ts)

@@ -907,3 +907,40 @@ test('Worker entrypoint dispatches /api/github/status, reports integration readi
     db.close();
   }
 });
+
+test('oauth/start supports optional tier upgrade scopes and connection exposes capabilities & tiers', async () => {
+  const db = new GithubTestSqliteD1();
+  try {
+    const user = makeUser(db, 0);
+    const env = makeEnv(db);
+
+    const startRes = await handleGithubWorkerRoute(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/github/oauth/start?tier=full_dev&returnPath=%2Fsettings'),
+      env,
+      '/api/github/oauth/start',
+      'GET',
+      authed(user),
+    );
+    assert.equal(startRes?.status, 200);
+    const startJson = (await startRes!.json()) as { launchUrl: string; authorizationUrl: string };
+    assert.ok(startJson.authorizationUrl.includes('scope=read%3Auser'));
+    assert.ok(startJson.authorizationUrl.includes('repo'));
+
+    const launchUrl = new URL(startJson.launchUrl);
+    const launchRes = await handleGithubWorkerRoute(
+      new Request(launchUrl.toString()),
+      env,
+      '/api/github/oauth/launch',
+      'GET',
+      authed(user),
+    );
+    assert.equal(launchRes?.status, 302);
+    const location = launchRes!.headers.get('location') ?? '';
+    assert.ok(location.startsWith(GITHUB_OAUTH_AUTHORIZE_URL));
+    assert.ok(decodeURIComponent(location).includes('repo'));
+    assert.ok(decodeURIComponent(location).includes('workflow'));
+  } finally {
+    db.close();
+  }
+});
+

@@ -90,6 +90,11 @@ export interface PublicUser {
   avatarUrl: string | null;
   githubUsername: string | null;
   githubUrl: string | null;
+  githubUserId?: string | null;
+  githubDisplayName?: string | null;
+  githubAvatarUrl?: string | null;
+  githubConnected?: boolean;
+  githubLinkedAt?: string | null;
   availability: 'open' | 'selective' | 'busy';
   platformRole: PlatformRole;
   skills: string[];
@@ -116,6 +121,20 @@ export interface ProjectSummary {
   beginnersWelcome: boolean;
   collaboratorsSought: number;
   repositoryUrl: string | null;
+  githubRepo?: {
+    fullName: string;
+    owner: string;
+    name: string;
+    htmlUrl: string;
+    visibility: string;
+    defaultBranch: string;
+    primaryLanguage: string | null;
+    syncStatus: string;
+    lastSyncedAt: string | null;
+    stargazersCount?: number;
+    forksCount?: number;
+    openIssuesCount?: number;
+  } | null;
   technologies: string[];
   requiredRoles: string[];
   contributorCount: number;

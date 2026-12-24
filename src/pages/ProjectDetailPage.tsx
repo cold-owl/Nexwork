@@ -34,6 +34,7 @@ import { ProjectCollaboratorsPanel } from '../components/network/ProjectCollabor
 import { WorkspaceRoadmapTab } from '../components/workspace/WorkspaceRoadmapTab';
 import { WorkspaceActivityTab } from '../components/workspace/WorkspaceActivityTab';
 import { WorkspaceKnowledgeTab } from '../components/workspace/WorkspaceKnowledgeTab';
+import { WorkspaceGithubTab } from '../components/workspace/WorkspaceGithubTab';
 import {
   WorkspaceSettingsTab,
   type ProjectSettingsPayload,
@@ -48,6 +49,7 @@ const BASE_TABS: Array<{ id: WorkspaceTabId; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'tasks', label: 'Tasks' },
   { id: 'discussions', label: 'Discussions' },
+  { id: 'github', label: 'GitHub' },
   { id: 'knowledge', label: 'Knowledge' },
   { id: 'team', label: 'Team' },
   { id: 'roadmap', label: 'Roadmap' },
@@ -906,6 +908,14 @@ export default function ProjectDetailPage() {
               handleReportTarget(e, 'discussion', discussionId, reason, onDone)
             }
             onRequireSignIn={requireSignIn}
+          />
+        ) : null}
+
+        {activeTab === 'github' ? (
+          <WorkspaceGithubTab
+            project={project}
+            isMaintainer={isMaintainer}
+            onReloadProject={() => loadProject(false)}
           />
         ) : null}
 

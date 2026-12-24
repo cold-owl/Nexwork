@@ -23,11 +23,29 @@ interface GithubOAuthStatusResponse {
 
 interface GithubLinkedAccount {
   login: string;
+  githubUserId?: string;
   profileUrl: string;
   avatarUrl?: string | null;
   scopes?: string;
+  grantedScopes?: string[];
   linkedAt: string;
+  updatedAt?: string;
   hasToken?: boolean;
+  capabilities?: Array<{
+    id: string;
+    label: string;
+    reason?: string;
+    description?: string;
+    available: boolean;
+    requiredScopes: string[];
+    recommendedTier: string;
+  }>;
+  tiers?: Array<{
+    id: string;
+    label: string;
+    description: string;
+    scopes: string[];
+  }>;
 }
 
 const GITHUB_ERROR_MESSAGES: Record<string, string> = {
@@ -72,6 +90,8 @@ export default function SettingsPage() {
   const [githubAuthUrl, setGithubAuthUrl] = useState<string | null>(null);
   const [githubNotice, setGithubNotice] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [githubBusy, setGithubBusy] = useState(false);
+  const [selectedGithubTier, setSelectedGithubTier] = useState<string>('identity');
+  const [githubEmails, setGithubEmails] = useState<Array<{ email: string; primary: boolean; verified: boolean }>>([]);
   const githubConnectInFlight = useRef(false);
 
   // Password form
@@ -126,19 +146,31 @@ export default function SettingsPage() {
       if (cfg) setIntegrations(cfg);
       if (ai) setAiStatus(ai);
       if (gh) setGithubStatus(gh);
-      if (conn) setGithubAccount(conn.account);
+      if (conn) {
+        setGithubAccount(conn.account);
+        if (conn.account?.hasToken) {
+          apiRequest<{ profile?: { emails?: Array<{ email: string; primary: boolean; verified: boolean }> } }>('/api/github/profile')
+            .then((p) => {
+              if (Array.isArray(p.profile?.emails)) setGithubEmails(p.profile.emails);
+            })
+            .catch(() => setGithubEmails([]));
+        } else {
+          setGithubEmails([]);
+        }
+      }
     });
   }, [user]);
 
-  const handleConnectGithub = async () => {
+  const handleConnectGithub = async (tierOverride?: string) => {
     if (githubConnectInFlight.current || githubBusy) return;
     githubConnectInFlight.current = true;
     setGithubBusy(true);
     setGithubNotice(null);
     setGithubAuthUrl(null);
+    const tier = tierOverride ?? selectedGithubTier ?? 'identity';
     try {
       const res = await apiRequest<{ authorizationUrl?: string; launchUrl?: string }>(
-        '/api/github/oauth/start?returnPath=%2Fsettings',
+        `/api/github/oauth/start?tier=${encodeURIComponent(tier)}&returnPath=%2Fsettings`,
       );
       const targetUrl = res.launchUrl || res.authorizationUrl || '';
       if (!targetUrl || !isSafeHttpUrl(targetUrl)) {
@@ -430,113 +462,189 @@ export default function SettingsPage() {
         </section>
 
         {/* Connected integrations */}
-        <section className="rounded-lg border border-line bg-surface p-6">
-          <div className="flex items-center gap-2">
-            <Github className="w-4 h-4 text-ink-muted" />
-            <h2 className="text-base font-semibold text-ink">GitHub & external services</h2>
+        <section id="github" className="rounded-lg border border-line bg-surface p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Github className="w-4 h-4 text-ink-muted" />
+              <h2 className="text-base font-semibold text-ink">GitHub &amp; external services</h2>
+            </div>
+            {githubAccount ? (
+              <Link to="/repositories" className="text-xs font-medium text-accent hover:underline">
+                Open GitHub Hub &rarr;
+              </Link>
+            ) : null}
           </div>
           <p className="mt-1 text-sm text-ink-secondary">
-            Projects can link repository URLs manually right away. OAuth verification and email delivery require server secrets before activation.
+            Manage your connected GitHub account, permission scopes, and external service integrations.
           </p>
           <div className="mt-4 divide-y divide-line-subtle text-sm">
-            <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-1 min-w-0">
-                <p className="font-medium text-ink">GitHub OAuth</p>
-                {githubAccount ? (
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
-                      {isSafeGithubAvatarUrl(githubAccount.avatarUrl) ? (
-                        <img
-                          src={githubAccount.avatarUrl!}
-                          alt=""
-                          width={20}
-                          height={20}
-                          className="w-5 h-5 rounded-full border border-line object-cover shrink-0"
-                        />
-                      ) : null}
-                      <span>
-                        Connected as{' '}
-                        {isSafeHttpUrl(githubAccount.profileUrl) ? (
-                          <a href={githubAccount.profileUrl} target="_blank" rel="noopener noreferrer" className="underline font-medium text-ink">
-                            @{githubAccount.login}
-                          </a>
-                        ) : (
-                          <span className="font-medium text-ink">@{githubAccount.login}</span>
-                        )}
-                      </span>
-                      {githubAccount.linkedAt && !Number.isNaN(Date.parse(githubAccount.linkedAt)) ? (
-                        <span className="text-ink-muted">
-                          · Linked {new Date(githubAccount.linkedAt).toLocaleDateString()}
+            <div className="py-3 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <p className="font-medium text-ink">GitHub OAuth</p>
+                  {githubAccount ? (
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
+                        {isSafeGithubAvatarUrl(githubAccount.avatarUrl) ? (
+                          <img
+                            src={githubAccount.avatarUrl!}
+                            alt=""
+                            width={24}
+                            height={24}
+                            className="w-6 h-6 rounded-full border border-line object-cover shrink-0"
+                          />
+                        ) : null}
+                        <span>
+                          Connected as{' '}
+                          {isSafeHttpUrl(githubAccount.profileUrl) ? (
+                            <a href={githubAccount.profileUrl} target="_blank" rel="noopener noreferrer" className="underline font-medium text-ink">
+                              @{githubAccount.login}
+                            </a>
+                          ) : (
+                            <span className="font-medium text-ink">@{githubAccount.login}</span>
+                          )}
                         </span>
+                        {githubAccount.githubUserId ? (
+                          <span className="font-mono text-ink-muted">· ID {githubAccount.githubUserId}</span>
+                        ) : null}
+                        {githubAccount.linkedAt && !Number.isNaN(Date.parse(githubAccount.linkedAt)) ? (
+                          <span className="text-ink-muted">
+                            · Linked {new Date(githubAccount.linkedAt).toLocaleDateString()}
+                          </span>
+                        ) : null}
+                      </div>
+                      {githubAccount.scopes ? (
+                        <p className="text-[11px] font-mono text-ink-muted">Scopes: {githubAccount.scopes}</p>
+                      ) : null}
+                      {githubEmails.length > 0 ? (
+                        <p className="text-[11px] text-ink-muted">
+                          Authorized email:{' '}
+                          <span className="font-mono text-ink-secondary">
+                            {(githubEmails.find((e) => e.primary) ?? githubEmails[0]).email}
+                          </span>
+                        </p>
+                      ) : null}
+                      {githubAccount.hasToken === false ? (
+                        <p className="text-xs text-ink-secondary">
+                          Reconnect required to refresh your stored GitHub token.
+                        </p>
                       ) : null}
                     </div>
-                    {githubAccount.scopes ? (
-                      <p className="text-[11px] font-mono text-ink-muted">Scopes: {githubAccount.scopes}</p>
-                    ) : null}
-                    {githubAccount.hasToken === false ? (
-                      <p className="text-xs text-ink-secondary">
-                        Reconnect required to refresh your stored GitHub token.
-                      </p>
-                    ) : null}
-                  </div>
-                ) : (
-                  <p className="text-xs text-ink-secondary">
-                    {githubStatus?.message ?? 'Checking configuration...'}
-                  </p>
-                )}
-                {githubNotice ? (
-                  <p
-                    role={githubNotice.tone === 'error' ? 'alert' : 'status'}
-                    className={
-                      githubNotice.tone === 'success'
-                        ? 'text-xs text-success'
-                        : githubNotice.tone === 'error'
-                          ? 'text-xs text-danger'
-                          : 'text-xs text-ink-secondary'
-                    }
-                  >
-                    {githubNotice.text}
-                  </p>
-                ) : null}
-                {githubAuthUrl && !githubAccount && isSafeHttpUrl(githubAuthUrl) ? (
-                  <p className="text-xs">
-                    <a
-                      href={githubAuthUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline text-accent hover:text-accent-hover"
+                  ) : (
+                    <p className="text-xs text-ink-secondary">
+                      {githubStatus?.message ?? 'Checking configuration...'}
+                    </p>
+                  )}
+                  {githubNotice ? (
+                    <p
+                      role={githubNotice.tone === 'error' ? 'alert' : 'status'}
+                      className={
+                        githubNotice.tone === 'success'
+                          ? 'text-xs text-success'
+                          : githubNotice.tone === 'error'
+                            ? 'text-xs text-danger'
+                            : 'text-xs text-ink-secondary'
+                      }
                     >
-                      Continue to GitHub authorization →
-                    </a>
-                  </p>
-                ) : null}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {githubAccount ? (
-                  <>
-                    {githubAccount.hasToken === false && githubStatus?.oauthReady ? (
-                      <Button type="button" variant="secondary" size="sm" disabled={githubBusy} onClick={handleConnectGithub}>
-                        {githubBusy ? 'Redirecting…' : 'Reconnect GitHub'}
+                      {githubNotice.text}
+                    </p>
+                  ) : null}
+                  {githubAuthUrl && isSafeHttpUrl(githubAuthUrl) ? (
+                    <p className="text-xs">
+                      <a
+                        href={githubAuthUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline text-accent hover:text-accent-hover"
+                      >
+                        Continue to GitHub authorization &rarr;
+                      </a>
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {githubAccount ? (
+                    <>
+                      {githubAccount.hasToken === false && githubStatus?.oauthReady ? (
+                        <Button type="button" variant="secondary" size="sm" disabled={githubBusy} onClick={() => handleConnectGithub()}>
+                          {githubBusy ? 'Redirecting…' : 'Reconnect GitHub'}
+                        </Button>
+                      ) : null}
+                      <Button type="button" variant="secondary" size="sm" disabled={githubBusy} onClick={handleDisconnectGithub}>
+                        Disconnect
                       </Button>
-                    ) : null}
-                    <Button type="button" variant="secondary" size="sm" disabled={githubBusy} onClick={handleDisconnectGithub}>
-                      Disconnect
+                    </>
+                  ) : githubStatus?.configured && githubStatus.oauthReady ? (
+                    <Button type="button" variant="secondary" size="sm" disabled={githubBusy} onClick={() => handleConnectGithub()}>
+                      {githubBusy ? 'Redirecting…' : 'Connect GitHub'}
                     </Button>
-                  </>
-                ) : githubStatus?.configured && githubStatus.oauthReady ? (
-                  <Button type="button" variant="secondary" size="sm" disabled={githubBusy} onClick={handleConnectGithub}>
-                    {githubBusy ? 'Redirecting…' : 'Connect GitHub'}
-                  </Button>
-                ) : (
-                  <span className="font-mono text-xs text-ink-muted">
-                    {githubStatus?.configured && githubStatus.encryptionKeyConfigured === false
-                      ? 'Encryption key missing'
-                      : githubStatus?.configured
-                        ? 'Credentials set'
-                        : 'Not configured'}
-                  </span>
-                )}
+                  ) : (
+                    <span className="font-mono text-xs text-ink-muted">
+                      {githubStatus?.configured && githubStatus.encryptionKeyConfigured === false
+                        ? 'Encryption key missing'
+                        : githubStatus?.configured
+                          ? 'Credentials set'
+                          : 'Not configured'}
+                    </span>
+                  )}
+                </div>
               </div>
+
+              {githubStatus?.oauthReady ? (
+                <div className="rounded-md border border-line bg-canvas p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-ink">Permission tier {githubAccount ? '(reauthorize to upgrade)' : '(optional)'}</p>
+                    <select
+                      aria-label="GitHub permission tier"
+                      value={selectedGithubTier}
+                      onChange={(e) => setSelectedGithubTier(e.target.value)}
+                      className="rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink"
+                    >
+                      <option value="identity">Identity only (read:user user:email)</option>
+                      <option value="public_dev">Public development (read:user user:email public_repo workflow)</option>
+                      <option value="full_dev">Full repositories &amp; CI (repo workflow notifications read:packages)</option>
+                      <option value="org_security">Org, Projects &amp; Security (repo workflow read:org notifications read:project security_events read:packages)</option>
+                    </select>
+                  </div>
+                  {githubAccount ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-ink-muted">
+                        Request additional GitHub OAuth scopes only when you need private repos, PR merges, Actions, Projects v2, or security insights.
+                      </span>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={githubBusy}
+                        onClick={() => handleConnectGithub(selectedGithubTier)}
+                      >
+                        {githubBusy ? 'Redirecting…' : 'Reauthorize with tier'}
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {githubAccount?.capabilities && githubAccount.capabilities.length > 0 ? (
+                <div className="rounded-md border border-line overflow-hidden">
+                  <div className="px-3.5 py-2 bg-canvas border-b border-line text-[11px] font-medium text-ink-muted uppercase tracking-wide">
+                    Live GitHub capabilities
+                  </div>
+                  <div className="divide-y divide-line-subtle">
+                    {githubAccount.capabilities.map((cap) => (
+                      <div key={cap.id} className="px-3.5 py-2 flex items-center justify-between gap-3 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-medium text-ink">{cap.label}</p>
+                          <p className="text-[11px] text-ink-muted truncate">{cap.reason ?? cap.description}</p>
+                        </div>
+                        <span className={`font-mono text-[11px] whitespace-nowrap ${cap.available ? 'text-success' : 'text-ink-muted'}`}>
+                          {cap.id === 'copilot_tooling' ? 'Not available' : cap.available ? 'Enabled' : 'Scope required'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
             <div className="py-3 flex flex-wrap items-center justify-between gap-2">
               <div>

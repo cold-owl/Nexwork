@@ -502,6 +502,8 @@ export default function DashboardPage() {
       >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="text-ink-muted">Connected:</span>
+          <Link to="/repositories" className="hover:text-ink transition-colors font-medium text-ink">GitHub Hub</Link>
+          <span className="text-ink-muted" aria-hidden="true">·</span>
           <Link to="/extensions" className="hover:text-ink transition-colors">Extensions</Link>
           <span className="text-ink-muted" aria-hidden="true">·</span>
           <Link to="/credits" className="hover:text-ink transition-colors">Credits</Link>
@@ -715,6 +717,43 @@ export default function DashboardPage() {
             </div>
 
             <aside className="lg:col-span-5 space-y-8">
+              <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-ink">GitHub account</h2>
+                  <Link to="/repositories" className="text-xs font-medium text-accent hover:underline">
+                    Open hub &rarr;
+                  </Link>
+                </div>
+                {data.user.githubConnected || data.user.githubUsername ? (
+                  <div className="flex items-center gap-3">
+                    {data.user.githubAvatarUrl ? (
+                      <img
+                        src={data.user.githubAvatarUrl}
+                        alt={data.user.githubUsername ? `${data.user.githubUsername} GitHub avatar` : 'GitHub avatar'}
+                        className="w-9 h-9 rounded-full border border-line object-cover shrink-0"
+                      />
+                    ) : null}
+                    <div className="min-w-0 text-xs">
+                      <p className="font-mono font-semibold text-ink truncate">
+                        @{data.user.githubUsername ?? 'connected'}
+                      </p>
+                      <p className="text-ink-muted tabular-nums">
+                        {activeProjects.filter((p) => Boolean(p.githubRepo || p.repositoryUrl)).length} linked &middot;{' '}
+                        {activeProjects.filter((p) => !p.githubRepo && !p.repositoryUrl).length} unlinked projects
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-ink-secondary">
+                    Connect GitHub in{' '}
+                    <Link to="/settings#github" className="text-accent hover:underline">
+                      Settings
+                    </Link>{' '}
+                    to browse repositories, import projects, and sync PRs and Actions.
+                  </p>
+                )}
+              </section>
+
               <PendingInvitationsCard onChanged={loadCoreDashboard} />
 
               <section className="border-t border-line pt-4">

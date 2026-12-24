@@ -496,7 +496,15 @@ export function WorkspaceKnowledgeTab({
 
       {section === 'github' ? (
         <div className="rounded-lg border border-line bg-surface p-4 space-y-3">
-          <h2 className="text-sm font-semibold text-ink">GitHub Repository &amp; Sync Status</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-ink">GitHub Repository &amp; Sync Status</h2>
+            <a
+              href={`/projects/${encodeURIComponent(project.slug)}?tab=github`}
+              className="text-xs font-medium text-ink hover:text-accent"
+            >
+              Open full GitHub Development Hub &rarr;
+            </a>
+          </div>
           <p className="text-xs text-ink-secondary">
             {ghState?.ciMessage ?? 'Repository sync status unavailable until GitHub OAuth credentials are configured.'}
           </p>

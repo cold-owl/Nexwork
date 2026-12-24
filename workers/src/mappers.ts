@@ -30,6 +30,13 @@ export interface UserRow {
   avatar_url: string | null;
   github_username: string | null;
   github_url: string | null;
+  gh_user_id?: string | null;
+  gh_login?: string | null;
+  gh_display_name?: string | null;
+  gh_avatar_url?: string | null;
+  gh_profile_url?: string | null;
+  gh_connected_at?: string | null;
+  gh_connected?: boolean;
   availability: 'open' | 'selective' | 'busy';
   platform_role: PlatformRole;
   email_verified_at: string | null;
@@ -239,8 +246,13 @@ export function toPublicUser(row: UserRow): PublicUser {
     bio: row.bio,
     location: row.location,
     avatarUrl: row.avatar_url,
-    githubUsername: row.github_username,
-    githubUrl: row.github_url,
+    githubUsername: row.gh_login ?? row.github_username,
+    githubUrl: row.gh_profile_url ?? row.github_url,
+    githubUserId: row.gh_user_id ?? null,
+    githubDisplayName: row.gh_display_name ?? null,
+    githubAvatarUrl: row.gh_avatar_url ?? null,
+    githubConnected: Boolean(row.gh_connected),
+    githubLinkedAt: row.gh_connected_at ?? null,
     availability: row.availability,
     platformRole: row.platform_role,
     skills: parseStringArray(row.skills_json),

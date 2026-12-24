@@ -120,6 +120,7 @@ import { handleV4WorkerRoute } from './v4.ts';
 import { resolveEmailConfig } from '../../src/lib/email.ts';
 import { handleEmailWorkerRoute } from './email.ts';
 import { getGithubOAuthStatus, handleGithubWorkerRoute } from './github.ts';
+import { handleGithubEcosystemRoute } from './githubEcosystem.ts';
 import { handleNetworkWorkerRoute } from './network.ts';
 import { handleV6WorkerRoute } from './v6.ts';
 import { handleV7GamingWorkerRoute } from './v7Gaming.ts';
@@ -1195,6 +1196,9 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   // -------------------------------------------------------------------------
   const githubResponse = await handleGithubWorkerRoute(request, env, pathname, method, requireAuth);
   if (githubResponse) return githubResponse;
+
+  const githubEcosystemResponse = await handleGithubEcosystemRoute(request, env, pathname, method, requireAuth);
+  if (githubEcosystemResponse) return githubEcosystemResponse;
 
   // Legacy unimplemented path retained as explicit 501; official callback is /api/github/oauth/callback
   if (pathname === '/api/github/callback' && method === 'GET') {

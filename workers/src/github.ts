@@ -28,6 +28,12 @@ import {
   fetchGithubAuthenticatedUser,
   isValidGithubEncryptionKey,
 } from './githubClient.ts';
+import {
+  GITHUB_PERMISSION_TIERS,
+  evaluateGithubCapabilities,
+  parseGrantedScopes,
+  resolveRequestedTier,
+} from './githubCapabilities.ts';
 import { jsonResponse } from './http.ts';
 import type { UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
@@ -52,6 +58,7 @@ interface LaunchTicketPayload {
   state: string;
   stateHash: string;
   userId: string;
+  scope?: string;
   exp: number;
 }
 
@@ -255,6 +262,8 @@ export async function handleGithubWorkerRoute(
     const encryptionKey = env.GITHUB_TOKEN_ENCRYPTION_KEY!.trim();
     const reqUrl = new URL(request.url);
     const returnPath = sanitizeReturnPath(reqUrl.searchParams.get('returnPath'));
+    const requestedTier = resolveRequestedTier(reqUrl.searchParams.get('tier'));
+    const requestedScope = requestedTier.scopeString;
 
     const nowMs = options.nowMs?.() ?? Date.now();
     const createdAtIso = new Date(nowMs).toISOString();
@@ -302,7 +311,7 @@ export async function handleGithubWorkerRoute(
       redirectUri: PRODUCTION_GITHUB_CALLBACK_URI,
       state,
       codeChallenge,
-      scope: GITHUB_MIN_SCOPE_STRING,
+      scope: requestedScope,
     });
 
     const ticketPayload: LaunchTicketPayload = {
@@ -310,6 +319,7 @@ export async function handleGithubWorkerRoute(
       state,
       stateHash,
       userId: auth.user.id,
+      scope: requestedScope,
       exp: nowMs + GITHUB_OAUTH_LAUNCH_TTL_SECONDS * 1000,
     };
     const sealedTicket = await encryptGithubSecret(
@@ -327,7 +337,8 @@ export async function handleGithubWorkerRoute(
         launchUrl,
         launchExpiresInSeconds: GITHUB_OAUTH_LAUNCH_TTL_SECONDS,
         redirectUri: PRODUCTION_GITHUB_CALLBACK_URI,
-        scope: GITHUB_MIN_SCOPE_STRING,
+        scope: requestedScope,
+        tier: requestedTier.id,
         expiresInSeconds: GITHUB_OAUTH_STATE_TTL_SECONDS,
       },
       200,
@@ -471,7 +482,7 @@ export async function handleGithubWorkerRoute(
       redirectUri: PRODUCTION_GITHUB_CALLBACK_URI,
       state: payload.state,
       codeChallenge,
-      scope: GITHUB_MIN_SCOPE_STRING,
+      scope: typeof payload.scope === 'string' && payload.scope.trim() ? payload.scope.trim() : GITHUB_MIN_SCOPE_STRING,
     });
 
     return redirectResponse(authorizationUrl, { setCookie: buildNonceCookie(payload.nonce) });
@@ -777,17 +788,19 @@ export async function handleGithubWorkerRoute(
       let credMissing = false;
       try {
         const credRow = await env.DB.prepare(
-          `SELECT github_username, github_url, avatar_url, scopes, linked_at
+          `SELECT github_user_id, github_username, github_url, avatar_url, scopes, linked_at, updated_at
            FROM github_oauth_credentials
            WHERE user_id = ?`,
         )
           .bind(auth.user.id)
           .first<{
+            github_user_id: string;
             github_username: string;
             github_url: string;
             avatar_url: string | null;
             scopes: string;
             linked_at: string;
+            updated_at: string;
           }>();
         if (credRow) {
           return jsonResponse(
@@ -795,13 +808,18 @@ export async function handleGithubWorkerRoute(
               configured: status.configured,
               oauthReady: status.oauthReady,
               account: {
+                githubUserId: credRow.github_user_id,
                 login: credRow.github_username,
                 profileUrl: credRow.github_url,
                 avatarUrl: credRow.avatar_url ?? null,
                 scopes: credRow.scopes,
+                grantedScopes: Array.from(parseGrantedScopes(credRow.scopes)),
                 linkedAt: credRow.linked_at,
+                updatedAt: credRow.updated_at,
                 hasToken: true,
               },
+              capabilities: evaluateGithubCapabilities(credRow.scopes, true),
+              tiers: Object.values(GITHUB_PERMISSION_TIERS),
             },
             200,
             request,

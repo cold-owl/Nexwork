@@ -10,6 +10,7 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { BRAND_CONFIG } from './config/brand';
 
 const DiscoverPage = lazy(() => import('./pages/DiscoverPage'));
+const RepositoriesPage = lazy(() => import('./pages/RepositoriesPage'));
 const ProjectDetailPage = lazy(() => import('./pages/ProjectDetailPage'));
 const CreateProjectPage = lazy(() => import('./pages/CreateProjectPage'));
 const CommunityPage = lazy(() => import('./pages/CommunityPage'));
@@ -78,6 +79,7 @@ export default function App() {
                   <Routes>
                     <Route path="/" element={<LandingPage />} />
                     <Route path="/discover" element={<DiscoverPage />} />
+                    <Route path="/repositories" element={<RepositoriesPage />} />
                     <Route path="/search" element={<SearchPage />} />
                     <Route path="/projects/create" element={<CreateProjectPage />} />
                     <Route path="/projects/:slug" element={<ProjectDetailPage />} />
