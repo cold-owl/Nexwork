@@ -691,3 +691,115 @@ export function canReviewNysorSubmission(input: {
 
   return { ok: true };
 }
+
+export interface NysorLobbyRoomPermission {
+  id: NysorRoomId;
+  canRead: boolean;
+  canPost: { ok: boolean; reason?: string };
+}
+
+export interface NysorLobbyPermissions {
+  canCreateBeginner: boolean;
+  canCreateIntermediate: boolean;
+  canCreateAdvanced: boolean;
+  canDecompose: boolean;
+  rooms: NysorLobbyRoomPermission[];
+}
+
+export const DENIED_LOBBY_PERMISSIONS: Readonly<NysorLobbyPermissions> = Object.freeze({
+  canCreateBeginner: false,
+  canCreateIntermediate: false,
+  canCreateAdvanced: false,
+  canDecompose: false,
+  rooms: [],
+});
+
+/**
+ * Strictly normalize lobby permissions from API payloads.
+ * Always fails closed (false) when permissions or individual flags are missing or malformed.
+ */
+export function resolveLobbyPermissions(input: unknown): NysorLobbyPermissions {
+  if (!input || typeof input !== 'object') {
+    return {
+      canCreateBeginner: false,
+      canCreateIntermediate: false,
+      canCreateAdvanced: false,
+      canDecompose: false,
+      rooms: [],
+    };
+  }
+  const raw = input as Record<string, unknown>;
+  const rawRooms = Array.isArray(raw.rooms) ? raw.rooms : [];
+  const rooms: NysorLobbyRoomPermission[] = [];
+  for (const item of rawRooms) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    if (typeof r.id !== 'string' || !NYSOR_DISCUSSION_ROOMS.some((m) => m.id === r.id)) continue;
+    const rawCanPost = r.canPost && typeof r.canPost === 'object' ? (r.canPost as Record<string, unknown>) : null;
+    rooms.push({
+      id: r.id as NysorRoomId,
+      canRead: r.canRead === true,
+      canPost: {
+        ok: rawCanPost?.ok === true,
+        reason: typeof rawCanPost?.reason === 'string' ? rawCanPost.reason : undefined,
+      },
+    });
+  }
+  return {
+    canCreateBeginner: raw.canCreateBeginner === true,
+    canCreateIntermediate: raw.canCreateIntermediate === true,
+    canCreateAdvanced: raw.canCreateAdvanced === true,
+    canDecompose: raw.canDecompose === true,
+    rooms,
+  };
+}
+
+export function canAuthorAnyLobbyQuest(permissions: unknown): boolean {
+  const p = resolveLobbyPermissions(permissions);
+  return p.canCreateBeginner || p.canCreateIntermediate || p.canCreateAdvanced;
+}
+
+export function buildLobbyPermissions(
+  rankId: NysorRankId,
+  platformRole: 'user' | 'moderator' | 'admin' = 'user',
+): NysorLobbyPermissions {
+  return {
+    canCreateBeginner: canCreateQuestForDifficulty(rankId, 'beginner', platformRole).ok,
+    canCreateIntermediate: canCreateQuestForDifficulty(rankId, 'intermediate', platformRole).ok,
+    canCreateAdvanced: canCreateQuestForDifficulty(rankId, 'advanced', platformRole).ok,
+    canDecompose: canDecomposeObjective(rankId, platformRole),
+    rooms: NYSOR_DISCUSSION_ROOMS.map((room) => ({
+      id: room.id,
+      canRead: canReadRoom(room, rankId, platformRole),
+      canPost: canPostInRoom(room, rankId, platformRole),
+    })),
+  };
+}
+
+export function getNysorRankLabel(rankId: unknown): string {
+  if (typeof rankId === 'string' && Object.prototype.hasOwnProperty.call(NYSOR_RANK_BY_ID, rankId)) {
+    return NYSOR_RANK_BY_ID[rankId as NysorRankId].label;
+  }
+  return 'Recruit';
+}
+
+export function getNysorSpecializationMeta(specId: unknown): NysorSpecializationMeta {
+  if (typeof specId === 'string' && Object.prototype.hasOwnProperty.call(NYSOR_SPECIALIZATION_BY_ID, specId)) {
+    return NYSOR_SPECIALIZATION_BY_ID[specId as NysorSpecializationId];
+  }
+  return NYSOR_SPECIALIZATIONS[0];
+}
+
+export function normalizeLobbyStringList(value: unknown, maxItems = 8, maxLen = 200): string[] {
+  const items = Array.isArray(value)
+    ? value
+    : typeof value === 'string'
+      ? value.split(/\r?\n/)
+      : [];
+  return items
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map((entry) => entry.trim().slice(0, maxLen))
+    .filter((entry) => entry.length > 0)
+    .slice(0, maxItems);
+}
+

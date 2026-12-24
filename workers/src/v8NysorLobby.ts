@@ -2,15 +2,18 @@ import {
   NYSOR_DIFFICULTY_META,
   NYSOR_DISCUSSION_ROOMS,
   NYSOR_LOBBY_INVARIANTS,
+  NYSOR_RANK_BY_ID,
   NYSOR_RANK_TIERS,
   NYSOR_REVIEW_TIER_META,
   NYSOR_SPECIALIZATIONS,
+  buildLobbyPermissions,
   canCreateQuestForDifficulty,
   canDecomposeObjective,
   canPostInRoom,
   canReadRoom,
   canReviewNysorSubmission,
   computeContributorRank,
+  normalizeLobbyStringList,
   type NysorProgressionEntry,
   type NysorQuestDifficulty,
   type NysorRankId,
@@ -26,6 +29,7 @@ import type { UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
 
 type RequireAuthFn = () => Promise<{ user: UserRow; response: null } | { user: null; response: Response }>;
+type GetOptionalUserFn = () => Promise<UserRow | null>;
 
 const NYSOR_REPO_SNAPSHOT = Object.freeze({
   repo: 'cold-owl/project-nysor',
@@ -164,13 +168,74 @@ async function appendAuditEvent(
   }
 }
 
-function mapQuestRow(row: QuestRow, extras?: { claimsCount?: number; childrenTotal?: number; childrenCompleted?: number }) {
+async function resolveRankMapForUsers(
+  env: Env,
+  userIds: string[],
+): Promise<Map<string, NysorRankId>> {
+  const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  const rankMap = new Map<string, NysorRankId>();
+  if (uniqueIds.length === 0) return rankMap;
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const [progRes, revRes, appRes] = await Promise.all([
+    env.DB.prepare(`SELECT * FROM nysor_progression_ledger WHERE user_id IN (${placeholders})`)
+      .bind(...uniqueIds)
+      .all<ProgRow>()
+      .catch(() => ({ results: [] })),
+    env.DB.prepare(
+      `SELECT reviewer_user_id, COUNT(*) AS cnt FROM nysor_quest_submissions
+       WHERE status = 'accepted' AND reviewer_user_id IN (${placeholders}) GROUP BY reviewer_user_id`,
+    )
+      .bind(...uniqueIds)
+      .all<{ reviewer_user_id: string; cnt: number }>()
+      .catch(() => ({ results: [] })),
+    env.DB.prepare(`SELECT user_id, appointed_rank FROM nysor_contributor_ranks WHERE user_id IN (${placeholders})`)
+      .bind(...uniqueIds)
+      .all<{ user_id: string; appointed_rank: NysorRankId | null }>()
+      .catch(() => ({ results: [] })),
+  ]);
+  const entriesByUser = new Map<string, NysorProgressionEntry[]>();
+  for (const r of progRes.results ?? []) {
+    const list = entriesByUser.get(r.user_id) ?? [];
+    list.push(mapProgRow(r));
+    entriesByUser.set(r.user_id, list);
+  }
+  const revCounts = new Map((revRes.results ?? []).map((r) => [r.reviewer_user_id, Number(r.cnt)]));
+  const appointed = new Map((appRes.results ?? []).map((r) => [r.user_id, r.appointed_rank]));
+  for (const uid of uniqueIds) {
+    const computed = computeContributorRank({
+      entries: entriesByUser.get(uid) ?? [],
+      verifiedReviewsCount: revCounts.get(uid) ?? 0,
+      appointedRank: appointed.get(uid) ?? null,
+    });
+    rankMap.set(uid, computed.rank.id);
+  }
+  return rankMap;
+}
+
+interface QuestMapExtras {
+  claimsCount?: number;
+  childrenTotal?: number;
+  childrenCompleted?: number;
+  parentSlug?: string | null;
+  parentTitle?: string | null;
+  createdByName?: string;
+  createdByRank?: NysorRankId;
+  viewerClaimed?: boolean;
+  viewerSubmissionStatus?: NysorSubmissionStatus | null;
+  submissionCount?: number;
+  acceptedCount?: number;
+}
+
+function mapQuestRow(row: QuestRow, extras?: QuestMapExtras) {
   const total = extras?.childrenTotal ?? 0;
   const done = extras?.childrenCompleted ?? 0;
+  const claimsCount = extras?.claimsCount ?? 0;
   return {
     id: row.id,
     slug: row.slug,
     parentQuestId: row.parent_quest_id,
+    parentSlug: extras?.parentSlug ?? null,
+    parentTitle: extras?.parentTitle ?? null,
     title: row.title,
     specialization: row.specialization,
     difficulty: row.difficulty,
@@ -189,16 +254,24 @@ function mapQuestRow(row: QuestRow, extras?: { claimsCount?: number; childrenTot
     status: row.status,
     isSample: Boolean(row.is_sample),
     createdByUserId: row.created_by_user_id,
+    createdByName: extras?.createdByName ?? 'Contributor',
+    createdByRank: extras?.createdByRank ?? 'recruit',
     createdAt: row.created_at,
     githubIssueNumber: row.github_issue_number ?? null,
     repoPaths: safeJsonParse<string[]>(row.repo_paths_json, []),
     cmakeTestTarget: row.cmake_test_target ?? null,
     closedAt: row.closed_at ?? null,
-    claimsCount: extras?.claimsCount ?? 0,
+    claimsCount,
+    activeClaimsCount: claimsCount,
+    childrenCount: total,
     childrenTotalCount: total,
     childrenCompletedCount: done,
     childrenProgressPercent: total === 0 ? 100 : Math.round((done / total) * 100),
     objectiveReadyForClosure: total > 0 && done === total,
+    viewerClaimed: extras?.viewerClaimed ?? false,
+    viewerSubmissionStatus: extras?.viewerSubmissionStatus ?? null,
+    submissionCount: extras?.submissionCount ?? 0,
+    ...(typeof extras?.acceptedCount === 'number' ? { acceptedCount: extras.acceptedCount } : {}),
   };
 }
 
@@ -215,9 +288,11 @@ export async function handleV8NysorLobbyWorkerRoute(
   pathname: string,
   method: string,
   requireAuth: RequireAuthFn,
+  getOptionalUser?: GetOptionalUserFn,
 ): Promise<Response | null> {
   if (!pathname.startsWith('/api/nysor/lobby')) return null;
 
+  let stewardAuthedUser: UserRow | null = null;
   const isV9Route =
     /\/(claim|close|verify-github|replies)$/.test(pathname) ||
     pathname === '/api/nysor/lobby/audit' ||
@@ -250,6 +325,7 @@ export async function handleV8NysorLobbyWorkerRoute(
   if (pathname === '/api/nysor/lobby/rooms/steward-notes/posts') {
     const { user, response } = await requireAuth();
     if (response || !user) return response!;
+    stewardAuthedUser = user;
     const role = toRole(user);
     if (role !== 'admin' && role !== 'moderator') {
       if (!env.DB) {
@@ -331,6 +407,7 @@ export async function handleV8NysorLobbyWorkerRoute(
         return jsonResponse(
           {
             rank: computed,
+            permissions: buildLobbyPermissions(computed.rank.id, role),
             ledger: entries,
             claims: (claimsRes.results ?? []).map((c) => ({ slug: c.slug, title: c.title, note: c.note, claimedAt: c.claimed_at })),
             submissions: (subsRes.results ?? []).map((s) => ({
@@ -344,6 +421,7 @@ export async function handleV8NysorLobbyWorkerRoute(
               reviewNote: s.review_note,
               createdAt: s.created_at,
             })),
+            invariants: NYSOR_LOBBY_INVARIANTS,
           },
           200,
           request,
@@ -367,6 +445,9 @@ export async function handleV8NysorLobbyWorkerRoute(
           objective?: string;
           context?: string;
           expectedOutcome?: string;
+          acceptanceCriteria?: string | string[];
+          dependencies?: string | string[];
+          subtasks?: string | string[];
           verificationRequirements?: string;
           rewardPoints?: number;
           docUrl?: string | null;
@@ -385,37 +466,91 @@ export async function handleV8NysorLobbyWorkerRoute(
         const slug = normalizeSlug(body.data.slug || title);
         const reward = Math.max(20, Math.min(320, Math.trunc(Number(body.data.rewardPoints ?? 40))));
         if (title.length < 5 || !slug) return jsonResponse({ error: 'Provide a descriptive quest title (min 5 chars).' }, 400, request, env);
+        const acceptanceCriteria = normalizeLobbyStringList(body.data.acceptanceCriteria, 8, 200);
+        const dependencies = normalizeLobbyStringList(body.data.dependencies, 6, 160);
+        const subtasks = normalizeLobbyStringList(body.data.subtasks, 8, 180);
+        const repoPaths = Array.isArray(body.data.repoPaths)
+          ? body.data.repoPaths.map((p) => String(p ?? '').trim()).filter(Boolean).slice(0, 8)
+          : [];
+        const docUrl = body.data.docUrl && isSafeHttpUrl(body.data.docUrl) ? body.data.docUrl : null;
+        const githubIssueNumber = body.data.githubIssueNumber ? Math.trunc(Number(body.data.githubIssueNumber)) : null;
+        const cmakeTestTarget = body.data.cmakeTestTarget ? String(body.data.cmakeTestTarget).trim().slice(0, 80) : null;
+        const objective = String(body.data.objective ?? '').trim().slice(0, 600);
+        const context = String(body.data.context ?? '').trim().slice(0, 1000);
+        const expectedOutcome = String(body.data.expectedOutcome ?? '').trim().slice(0, 600);
+        const verificationRequirements = String(body.data.verificationRequirements ?? 'Independent review').trim().slice(0, 400);
         const id = `nq-${crypto.randomUUID()}`;
         const now = new Date().toISOString();
+        const spec = body.data.specialization ?? 'graphs';
+        const targetMinRank = body.data.targetMinRank ?? 'recruit';
+        const targetMaxRank = body.data.targetMaxRank ?? 'initiate';
+        const reviewTier = body.data.reviewTier ?? 'domain_specialist';
         await env.DB.prepare(
-          `INSERT INTO nysor_quests (id, slug, parent_quest_id, title, specialization, difficulty, target_min_rank, target_max_rank, review_tier, objective, context, expected_outcome, verification_requirements, doc_url, reward_points, status, is_sample, created_by_user_id, created_at, github_issue_number, repo_paths_json, cmake_test_target)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0, ?, ?, ?, ?, ?)`,
+          `INSERT INTO nysor_quests (id, slug, parent_quest_id, title, specialization, difficulty, target_min_rank, target_max_rank, review_tier, objective, context, expected_outcome, acceptance_criteria_json, dependencies_json, subtasks_json, verification_requirements, doc_url, reward_points, status, is_sample, created_by_user_id, created_at, github_issue_number, repo_paths_json, cmake_test_target)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0, ?, ?, ?, ?, ?)`,
         )
           .bind(
             id,
             slug,
             body.data.parentQuestId ?? null,
             title.slice(0, 140),
-            body.data.specialization ?? 'graphs',
+            spec,
             diff,
-            body.data.targetMinRank ?? 'recruit',
-            body.data.targetMaxRank ?? 'initiate',
-            body.data.reviewTier ?? 'domain_specialist',
-            String(body.data.objective ?? '').trim().slice(0, 600),
-            String(body.data.context ?? '').trim().slice(0, 1000),
-            String(body.data.expectedOutcome ?? '').trim().slice(0, 600),
-            String(body.data.verificationRequirements ?? 'Independent review').trim().slice(0, 400),
-            body.data.docUrl && isSafeHttpUrl(body.data.docUrl) ? body.data.docUrl : null,
+            targetMinRank,
+            targetMaxRank,
+            reviewTier,
+            objective,
+            context,
+            expectedOutcome,
+            JSON.stringify(acceptanceCriteria),
+            JSON.stringify(dependencies),
+            JSON.stringify(subtasks),
+            verificationRequirements,
+            docUrl,
             reward,
             user.id,
             now,
-            body.data.githubIssueNumber ? Math.trunc(Number(body.data.githubIssueNumber)) : null,
-            JSON.stringify(Array.isArray(body.data.repoPaths) ? body.data.repoPaths.slice(0, 8) : []),
-            body.data.cmakeTestTarget ? String(body.data.cmakeTestTarget).trim().slice(0, 80) : null,
+            githubIssueNumber,
+            JSON.stringify(repoPaths),
+            cmakeTestTarget,
           )
           .run();
         await appendAuditEvent(env, { id: user.id, label: actorLabel }, 'nysor.quest.created', 'nysor_quest', id, `${diff} · ${title}`);
-        return jsonResponse({ id, slug, status: 'open' }, 201, request, env, { noStore: true });
+        const createdQuest = mapQuestRow(
+          {
+            id,
+            slug,
+            parent_quest_id: body.data.parentQuestId ?? null,
+            title: title.slice(0, 140),
+            specialization: spec,
+            difficulty: diff,
+            target_min_rank: targetMinRank,
+            target_max_rank: targetMaxRank,
+            review_tier: reviewTier,
+            objective,
+            context,
+            expected_outcome: expectedOutcome,
+            acceptance_criteria_json: JSON.stringify(acceptanceCriteria),
+            dependencies_json: JSON.stringify(dependencies),
+            subtasks_json: JSON.stringify(subtasks),
+            verification_requirements: verificationRequirements,
+            doc_url: docUrl,
+            reward_points: reward,
+            status: 'open',
+            is_sample: 0,
+            created_by_user_id: user.id,
+            created_at: now,
+            github_issue_number: githubIssueNumber,
+            repo_paths_json: JSON.stringify(repoPaths),
+            cmake_test_target: cmakeTestTarget,
+            closed_at: null,
+          },
+          {
+            createdByName: actorLabel,
+            createdByRank: computed.rank.id,
+          },
+        );
+        return jsonResponse({ id, slug, status: 'open', quest: createdQuest }, 201, request, env, { noStore: true });
       }
 
       // Claim / Leave quest
@@ -597,13 +732,13 @@ export async function handleV8NysorLobbyWorkerRoute(
           currentStatus: sub.status,
         });
         if (!perm.ok) return jsonResponse({ error: perm.reason }, sub.status === 'accepted' ? 409 : 403, request, env);
-        const body = await readJsonBody<{ decision?: NysorSubmissionStatus; note?: string }>(request);
+        const body = await readJsonBody<{ decision?: NysorSubmissionStatus; note?: string; reviewNote?: string }>(request);
         if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
         const decision = body.data.decision;
         if (decision !== 'accepted' && decision !== 'changes_requested' && decision !== 'rejected') {
           return jsonResponse({ error: 'Decision must be accepted, changes_requested, or rejected.' }, 400, request, env);
         }
-        const note = String(body.data.note ?? '').trim().slice(0, 500);
+        const note = String(body.data.reviewNote ?? body.data.note ?? '').trim().slice(0, 500);
         const now = new Date().toISOString();
         if (decision === 'accepted') {
           const key = `nysor-accept:${sub.id}`;
@@ -624,7 +759,8 @@ export async function handleV8NysorLobbyWorkerRoute(
             .run();
         }
         await appendAuditEvent(env, { id: user.id, label: actorLabel }, `nysor.submission.${decision}`, 'nysor_quest', sub.quest_id, note || sub.id);
-        return jsonResponse({ status: decision, awardedPoints: decision === 'accepted' ? Number(sub.reward_points) : 0 }, 200, request, env, { noStore: true });
+        const pointsAwarded = decision === 'accepted' ? Number(sub.reward_points) : 0;
+        return jsonResponse({ status: decision, awardedPoints: pointsAwarded, pointsAwarded }, 200, request, env, { noStore: true });
       }
 
       // Discussion post creation (rank-gated per room)
@@ -649,8 +785,9 @@ export async function handleV8NysorLobbyWorkerRoute(
         if (title.length < 4 || postBody.length < 10) {
           return jsonResponse({ error: 'Provide a title (4+ chars) and body (10+ chars).' }, 400, request, env);
         }
-        const postKind = ['discussion', 'help_request', 'rfc', 'experiment', 'mentorship'].includes(String(body.data.postKind ?? 'discussion'))
-          ? String(body.data.postKind)
+        const rawPostKind = String(body.data.postKind ?? 'discussion');
+        const postKind = ['discussion', 'help_request', 'rfc', 'experiment', 'mentorship'].includes(rawPostKind)
+          ? rawPostKind
           : 'discussion';
         const id = `ndp-${crypto.randomUUID()}`;
         const now = new Date().toISOString();
@@ -724,26 +861,32 @@ export async function handleV8NysorLobbyWorkerRoute(
   }
   try {
     const url = new URL(request.url);
+    const viewer = getOptionalUser ? await getOptionalUser().catch(() => null) : null;
     if (pathname === '/api/nysor/lobby/quests' && method === 'GET') {
       const spec = (url.searchParams.get('specialization') ?? 'all').trim();
       const diff = (url.searchParams.get('difficulty') ?? 'all').trim();
       const clauses: string[] = ['1 = 1'];
       const binds: unknown[] = [];
       if (spec !== 'all') {
-        clauses.push('specialization = ?');
+        clauses.push('q.specialization = ?');
         binds.push(spec);
       }
       if (diff !== 'all') {
-        clauses.push('difficulty = ?');
+        clauses.push('q.difficulty = ?');
         binds.push(diff);
       }
       const rows = await env.DB.prepare(
-        `SELECT * FROM nysor_quests WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT 80`,
+        `SELECT q.*, u.display_name AS author_display_name, u.username AS author_username,
+                p.slug AS parent_slug, p.title AS parent_title
+         FROM nysor_quests q
+         LEFT JOIN users u ON u.id = q.created_by_user_id
+         LEFT JOIN nysor_quests p ON p.id = q.parent_quest_id
+         WHERE ${clauses.join(' AND ')} ORDER BY q.created_at DESC LIMIT 80`,
       )
         .bind(...binds)
-        .all<QuestRow>();
+        .all<QuestRow & { author_display_name?: string | null; author_username?: string | null; parent_slug?: string | null; parent_title?: string | null }>();
       const quests = rows.results ?? [];
-      const [claimCounts, childStats] = await Promise.all([
+      const [claimCounts, childStats, subCounts, authorRanks, viewerClaimsRes, viewerSubsRes] = await Promise.all([
         env.DB.prepare('SELECT quest_id, COUNT(*) AS cnt FROM nysor_quest_claims GROUP BY quest_id').all<{ quest_id: string; cnt: number }>().catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT q.parent_quest_id, COUNT(*) AS total,
@@ -753,15 +896,50 @@ export async function handleV8NysorLobbyWorkerRoute(
            WHERE q.parent_quest_id IS NOT NULL
            GROUP BY q.parent_quest_id`,
         ).all<{ parent_quest_id: string; total: number; completed: number }>().catch(() => ({ results: [] })),
+        env.DB.prepare('SELECT quest_id, COUNT(*) AS cnt FROM nysor_quest_submissions GROUP BY quest_id')
+          .all<{ quest_id: string; cnt: number }>()
+          .catch(() => ({ results: [] })),
+        resolveRankMapForUsers(env, quests.map((q) => q.created_by_user_id)),
+        viewer
+          ? env.DB.prepare('SELECT quest_id FROM nysor_quest_claims WHERE user_id = ?')
+              .bind(viewer.id)
+              .all<{ quest_id: string }>()
+              .catch(() => ({ results: [] }))
+          : Promise.resolve({ results: [] as Array<{ quest_id: string }> }),
+        viewer
+          ? env.DB.prepare(
+              'SELECT quest_id, status, created_at FROM nysor_quest_submissions WHERE user_id = ? ORDER BY created_at DESC',
+            )
+              .bind(viewer.id)
+              .all<{ quest_id: string; status: NysorSubmissionStatus; created_at: string }>()
+              .catch(() => ({ results: [] }))
+          : Promise.resolve({ results: [] as Array<{ quest_id: string; status: NysorSubmissionStatus; created_at: string }> }),
       ]);
       const claimsMap = new Map((claimCounts.results ?? []).map((r) => [r.quest_id, Number(r.cnt)]));
       const childMap = new Map((childStats.results ?? []).map((r) => [r.parent_quest_id, { total: Number(r.total), completed: Number(r.completed) }]));
+      const subCountMap = new Map((subCounts.results ?? []).map((r) => [r.quest_id, Number(r.cnt)]));
+      const viewerClaimedSet = new Set((viewerClaimsRes.results ?? []).map((r) => r.quest_id));
+      const viewerSubMap = new Map<string, NysorSubmissionStatus>();
+      for (const s of viewerSubsRes.results ?? []) {
+        if (!viewerSubMap.has(s.quest_id)) viewerSubMap.set(s.quest_id, s.status);
+      }
       return jsonResponse(
         {
           repoSnapshot: NYSOR_REPO_SNAPSHOT,
           quests: quests.map((q) => {
             const c = childMap.get(q.id);
-            return mapQuestRow(q, { claimsCount: claimsMap.get(q.id) ?? 0, childrenTotal: c?.total ?? 0, childrenCompleted: c?.completed ?? 0 });
+            return mapQuestRow(q, {
+              claimsCount: claimsMap.get(q.id) ?? 0,
+              childrenTotal: c?.total ?? 0,
+              childrenCompleted: c?.completed ?? 0,
+              parentSlug: q.parent_slug ?? null,
+              parentTitle: q.parent_title ?? null,
+              createdByName: q.author_display_name || q.author_username || 'Contributor',
+              createdByRank: authorRanks.get(q.created_by_user_id) ?? 'recruit',
+              viewerClaimed: viewerClaimedSet.has(q.id),
+              viewerSubmissionStatus: viewerSubMap.get(q.id) ?? null,
+              submissionCount: subCountMap.get(q.id) ?? 0,
+            });
           }),
         },
         200,
@@ -773,54 +951,218 @@ export async function handleV8NysorLobbyWorkerRoute(
     const detailMatch = pathname.match(/^\/api\/nysor\/lobby\/quests\/([^/]+)$/);
     if (detailMatch && method === 'GET') {
       const slug = decodeURIComponent(detailMatch[1]).toLowerCase();
-      const row = await env.DB.prepare('SELECT * FROM nysor_quests WHERE slug = ?').bind(slug).first<QuestRow>();
+      const row = await env.DB.prepare(
+        `SELECT q.*, u.display_name AS author_display_name, u.username AS author_username
+         FROM nysor_quests q
+         LEFT JOIN users u ON u.id = q.created_by_user_id
+         WHERE q.slug = ?`,
+      )
+        .bind(slug)
+        .first<QuestRow & { author_display_name?: string | null; author_username?: string | null }>();
       if (!row) return jsonResponse({ error: 'Quest not found.' }, 404, request, env);
-      const [childrenRes, claimsRes, subsRes, auditRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM nysor_quests WHERE parent_quest_id = ? ORDER BY created_at ASC').bind(row.id).all<QuestRow>(),
+      const viewerRole = viewer ? toRole(viewer) : 'user';
+      const viewerRankInfo = viewer ? await computeUserRankFromDb(env, viewer.id).catch(() => null) : null;
+      const viewerRank = viewerRankInfo?.computed ?? null;
+      const isMod = viewerRole === 'admin' || viewerRole === 'moderator';
+      const viewerSpecLevel = viewerRank
+        ? (viewerRank.specializations.find((s) => s.id === row.specialization)?.level ?? 0)
+        : 0;
+      const viewerCanReviewAny = Boolean(
+        viewer &&
+          (isMod ||
+            viewerRank?.rank.id === 'steward' ||
+            (row.review_tier !== 'maintainer' &&
+              viewerRank &&
+              NYSOR_RANK_BY_ID[viewerRank.rank.id].order >= NYSOR_RANK_BY_ID.specialist.order &&
+              viewerSpecLevel >= 2)),
+      );
+
+      const [parentRow, childrenRes, claimsRes, subsRes, linkedPostsRes, auditRes, authorRanks] = await Promise.all([
+        row.parent_quest_id
+          ? env.DB.prepare('SELECT id, slug, title FROM nysor_quests WHERE id = ?')
+              .bind(row.parent_quest_id)
+              .first<{ id: string; slug: string; title: string }>()
+          : Promise.resolve(null),
         env.DB.prepare(
-          `SELECT c.note, c.claimed_at, u.username, u.display_name
+          `SELECT q.*, u.display_name AS author_display_name, u.username AS author_username
+           FROM nysor_quests q LEFT JOIN users u ON u.id = q.created_by_user_id
+           WHERE q.parent_quest_id = ? ORDER BY q.created_at ASC`,
+        )
+          .bind(row.id)
+          .all<QuestRow & { author_display_name?: string | null; author_username?: string | null }>(),
+        env.DB.prepare(
+          `SELECT c.user_id, c.note, c.claimed_at, u.username, u.display_name
            FROM nysor_quest_claims c JOIN users u ON u.id = c.user_id WHERE c.quest_id = ?`,
-        ).bind(row.id).all<{ note: string; claimed_at: string; username: string; display_name: string }>().catch(() => ({ results: [] })),
+        )
+          .bind(row.id)
+          .all<{ user_id: string; note: string; claimed_at: string; username: string; display_name: string }>()
+          .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT s.*, u.username, u.display_name
-           FROM nysor_quest_submissions s JOIN users u ON u.id = s.user_id WHERE s.quest_id = ? ORDER BY s.created_at DESC`,
-        ).bind(row.id).all<{ id: string; summary: string; evidence_url: string; status: string; review_note: string; created_at: string; username: string; display_name: string }>(),
-        env.DB.prepare('SELECT * FROM nysor_lobby_audit_events WHERE target_id = ? ORDER BY created_at DESC LIMIT 30').bind(row.id).all<{ id: string; actor_label: string; action: string; detail: string; created_at: string }>().catch(() => ({ results: [] })),
+          `SELECT s.*, u.username, u.display_name, ru.username AS reviewer_username
+           FROM nysor_quest_submissions s
+           JOIN users u ON u.id = s.user_id
+           LEFT JOIN users ru ON ru.id = s.reviewer_user_id
+           WHERE s.quest_id = ? ORDER BY s.created_at DESC`,
+        )
+          .bind(row.id)
+          .all<{
+            id: string;
+            user_id: string;
+            summary: string;
+            evidence_url: string;
+            status: NysorSubmissionStatus;
+            review_note: string;
+            revision_of_submission_id?: string | null;
+            github_verification_json?: string | null;
+            created_at: string;
+            username: string;
+            display_name: string;
+            reviewer_username?: string | null;
+          }>(),
+        env.DB.prepare(
+          `SELECT p.id, p.room_id, p.post_kind, p.title, p.author_rank_snapshot, u.display_name AS author_display_name,
+                  (SELECT COUNT(*) FROM nysor_discussion_replies r WHERE r.post_id = p.id) AS reply_count
+           FROM nysor_discussion_posts p
+           JOIN users u ON u.id = p.author_user_id
+           WHERE p.linked_quest_id = ? AND p.room_id != 'steward-notes'
+           ORDER BY p.created_at DESC LIMIT 20`,
+        )
+          .bind(row.id)
+          .all<{
+            id: string;
+            room_id: NysorRoomId;
+            post_kind: string;
+            title: string;
+            author_rank_snapshot: NysorRankId;
+            author_display_name: string;
+            reply_count: number;
+          }>()
+          .catch(() => ({ results: [] })),
+        env.DB.prepare('SELECT * FROM nysor_lobby_audit_events WHERE target_id = ? ORDER BY created_at DESC LIMIT 30')
+          .bind(row.id)
+          .all<{ id: string; actor_label: string; action: string; target_type: string; target_id: string; detail: string; created_at: string }>()
+          .catch(() => ({ results: [] })),
+        resolveRankMapForUsers(env, [row.created_by_user_id]),
       ]);
       const children = childrenRes.results ?? [];
       const acceptedChildIds = new Set<string>();
+      const acceptedCountByChild = new Map<string, number>();
+      const childClaimCounts = new Map<string, number>();
       if (children.length > 0) {
-        const ac = await env.DB.prepare(
-          `SELECT DISTINCT q.id FROM nysor_quests q JOIN nysor_quest_submissions s ON s.quest_id = q.id AND s.status = 'accepted' WHERE q.parent_quest_id = ?`,
-        ).bind(row.id).all<{ id: string }>();
-        for (const r of ac.results ?? []) acceptedChildIds.add(r.id);
+        const [ac, cc] = await Promise.all([
+          env.DB.prepare(
+            `SELECT q.id, COUNT(s.id) AS cnt
+             FROM nysor_quests q
+             JOIN nysor_quest_submissions s ON s.quest_id = q.id AND s.status = 'accepted'
+             WHERE q.parent_quest_id = ?
+             GROUP BY q.id`,
+          )
+            .bind(row.id)
+            .all<{ id: string; cnt: number }>(),
+          env.DB.prepare(
+            `SELECT q.id, COUNT(c.user_id) AS cnt
+             FROM nysor_quests q
+             JOIN nysor_quest_claims c ON c.quest_id = q.id
+             WHERE q.parent_quest_id = ?
+             GROUP BY q.id`,
+          )
+            .bind(row.id)
+            .all<{ id: string; cnt: number }>()
+            .catch(() => ({ results: [] })),
+        ]);
+        for (const r of ac.results ?? []) {
+          acceptedChildIds.add(r.id);
+          acceptedCountByChild.set(r.id, Number(r.cnt));
+        }
+        for (const r of cc.results ?? []) {
+          childClaimCounts.set(r.id, Number(r.cnt));
+        }
       }
+      const claims = claimsRes.results ?? [];
+      const visibleSubmissions = (subsRes.results ?? [])
+        .filter((s) => viewerCanReviewAny || (viewer && s.user_id === viewer.id))
+        .map((s) => ({
+          id: s.id,
+          userId: s.user_id,
+          username: s.username,
+          displayName: s.display_name,
+          summary: s.summary,
+          evidenceUrl: s.evidence_url,
+          revisionOfSubmissionId: s.revision_of_submission_id ?? null,
+          githubVerification: safeJsonParse<Record<string, unknown> | null>(s.github_verification_json ?? null, null),
+          status: s.status,
+          reviewerUsername: s.reviewer_username ?? null,
+          reviewNote: s.review_note,
+          createdAt: s.created_at,
+          viewerCanReview:
+            viewer && viewerRank
+              ? canReviewNysorSubmission({
+                  reviewerUserId: viewer.id,
+                  submitterUserId: s.user_id,
+                  questCreatorUserId: row.created_by_user_id,
+                  reviewerRank: viewerRank.rank.id,
+                  reviewerSpecLevel: viewerSpecLevel,
+                  reviewerPlatformRole: viewerRole,
+                  reviewTier: row.review_tier,
+                  currentStatus: s.status,
+                })
+              : { ok: false, reason: 'Sign in to review.' },
+        }));
+
+      const viewerClaimed = Boolean(viewer && claims.some((c) => c.user_id === viewer.id));
       return jsonResponse(
         {
           quest: mapQuestRow(row, {
-            claimsCount: (claimsRes.results ?? []).length,
+            claimsCount: claims.length,
             childrenTotal: children.length,
             childrenCompleted: acceptedChildIds.size,
+            parentSlug: parentRow?.slug ?? null,
+            parentTitle: parentRow?.title ?? null,
+            createdByName: row.author_display_name || row.author_username || 'Contributor',
+            createdByRank: authorRanks.get(row.created_by_user_id) ?? 'recruit',
+            viewerClaimed,
+            submissionCount: (subsRes.results ?? []).length,
           }),
-          children: children.map((c) => mapQuestRow(c)),
-          claims: (claimsRes.results ?? []).map((c) => ({ username: c.username, displayName: c.display_name, note: c.note, claimedAt: c.claimed_at })),
-          submissions: (subsRes.results ?? []).map((s) => ({
-            id: s.id,
-            username: s.username,
-            displayName: s.display_name,
-            summary: s.summary,
-            evidenceUrl: s.evidence_url,
-            status: s.status,
-            reviewNote: s.review_note,
-            createdAt: s.created_at,
+          parent: parentRow ? { id: parentRow.id, slug: parentRow.slug, title: parentRow.title } : null,
+          children: children.map((c) =>
+            mapQuestRow(c, {
+              claimsCount: childClaimCounts.get(c.id) ?? 0,
+              createdByName: c.author_display_name || c.author_username || 'Contributor',
+              createdByRank: authorRanks.get(c.created_by_user_id) ?? 'recruit',
+              acceptedCount: acceptedCountByChild.get(c.id) ?? 0,
+            }),
+          ),
+          claims: claims.map((c) => ({
+            userId: c.user_id,
+            username: c.username,
+            displayName: c.display_name,
+            note: c.note,
+            claimedAt: c.claimed_at,
+          })),
+          submissions: visibleSubmissions,
+          linkedDiscussions: (linkedPostsRes.results ?? []).map((p) => ({
+            id: p.id,
+            roomId: p.room_id,
+            postKind: p.post_kind,
+            title: p.title,
+            authorDisplayName: p.author_display_name,
+            authorRankSnapshot: p.author_rank_snapshot,
+            replyCount: Number(p.reply_count ?? 0),
           })),
           auditTrail: (auditRes.results ?? []).map((a) => ({
             id: a.id,
             actorLabel: a.actor_label,
             action: a.action,
+            targetType: a.target_type,
+            targetId: a.target_id,
             detail: a.detail,
             createdAt: a.created_at,
           })),
+          viewerClaimed,
+          viewerCanDecompose: Boolean(viewer && viewerRank && canDecomposeObjective(viewerRank.rank.id, viewerRole)),
+          viewerCanClose: Boolean(
+            viewer && (isMod || viewerRank?.rank.id === 'steward' || viewer.id === row.created_by_user_id),
+          ),
         },
         200,
         request,
@@ -829,7 +1171,28 @@ export async function handleV8NysorLobbyWorkerRoute(
     }
 
     if (pathname === '/api/nysor/lobby/rooms' && method === 'GET') {
-      return jsonResponse({ rooms: NYSOR_DISCUSSION_ROOMS }, 200, request, env);
+      const viewerRole = viewer ? toRole(viewer) : 'user';
+      const viewerRankInfo = viewer ? await computeUserRankFromDb(env, viewer.id).catch(() => null) : null;
+      const viewerRankId: NysorRankId = viewerRankInfo?.computed.rank.id ?? 'recruit';
+      const postCounts = await env.DB.prepare('SELECT room_id, COUNT(*) AS cnt FROM nysor_discussion_posts GROUP BY room_id')
+        .all<{ room_id: string; cnt: number }>()
+        .catch(() => ({ results: [] }));
+      const countMap = new Map((postCounts.results ?? []).map((r) => [r.room_id, Number(r.cnt)]));
+      return jsonResponse(
+        {
+          rooms: NYSOR_DISCUSSION_ROOMS.map((room) => ({
+            ...room,
+            postCount: countMap.get(room.id) ?? 0,
+            viewerCanRead: canReadRoom(room, viewerRankId, viewerRole),
+            viewerCanPost: viewer
+              ? canPostInRoom(room, viewerRankId, viewerRole)
+              : { ok: false, reason: 'Sign in to join discussions.' },
+          })),
+        },
+        200,
+        request,
+        env,
+      );
     }
 
     const postsMatch = pathname.match(/^\/api\/nysor\/lobby\/rooms\/([^/]+)\/posts$/);
@@ -837,6 +1200,19 @@ export async function handleV8NysorLobbyWorkerRoute(
       const roomId = decodeURIComponent(postsMatch[1]) as NysorRoomId;
       const room = NYSOR_DISCUSSION_ROOMS.find((r) => r.id === roomId);
       if (!room) return jsonResponse({ error: 'Unknown discussion room.' }, 404, request, env);
+      const effectiveViewer = stewardAuthedUser ?? viewer;
+      const viewerRole = effectiveViewer ? toRole(effectiveViewer) : 'user';
+      const viewerRankInfo = effectiveViewer ? await computeUserRankFromDb(env, effectiveViewer.id).catch(() => null) : null;
+      const viewerRankId: NysorRankId = viewerRankInfo?.computed.rank.id ?? 'recruit';
+      if (!canReadRoom(room, viewerRankId, viewerRole)) {
+        return jsonResponse(
+          { error: `${room.label} is restricted to Principal, Steward, or platform moderator/admin roles.` },
+          403,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
       const kind = (url.searchParams.get('kind') ?? 'all').trim();
       const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
       const clauses: string[] = ['p.room_id = ?'];
@@ -850,8 +1226,11 @@ export async function handleV8NysorLobbyWorkerRoute(
         binds.push(`%${q}%`, `%${q}%`);
       }
       const rows = await env.DB.prepare(
-        `SELECT p.*, u.username AS author_username, u.display_name AS author_display_name
-         FROM nysor_discussion_posts p JOIN users u ON u.id = p.author_user_id
+        `SELECT p.*, u.username AS author_username, u.display_name AS author_display_name,
+                lq.slug AS linked_quest_slug, lq.title AS linked_quest_title
+         FROM nysor_discussion_posts p
+         JOIN users u ON u.id = p.author_user_id
+         LEFT JOIN nysor_quests lq ON lq.id = p.linked_quest_id
          WHERE ${clauses.join(' AND ')} ORDER BY p.created_at DESC LIMIT 60`,
       )
         .bind(...binds)
@@ -861,41 +1240,84 @@ export async function handleV8NysorLobbyWorkerRoute(
           author_rank_snapshot: string;
           specialization: string | null;
           linked_quest_id: string | null;
+          linked_quest_slug?: string | null;
+          linked_quest_title?: string | null;
           post_kind: string;
           title: string;
           body: string;
+          is_sample?: number;
           created_at: string;
           author_username: string;
           author_display_name: string;
         }>();
       const posts = rows.results ?? [];
-      const repliesByPost = new Map<string, Array<{ id: string; body: string; authorUsername: string; authorRank: string; createdAt: string }>>();
+      const repliesByPost = new Map<
+        string,
+        Array<{
+          id: string;
+          body: string;
+          authorUsername: string;
+          authorDisplayName: string;
+          authorRank: string;
+          authorRankSnapshot: string;
+          createdAt: string;
+        }>
+      >();
       if (posts.length > 0) {
+        const placeholders = posts.map(() => '?').join(', ');
         const repRows = await env.DB.prepare(
-          `SELECT r.id, r.post_id, r.body, r.author_rank_snapshot, r.created_at, u.username AS author_username
+          `SELECT r.id, r.post_id, r.body, r.author_rank_snapshot, r.created_at,
+                  u.username AS author_username, u.display_name AS author_display_name
            FROM nysor_discussion_replies r JOIN users u ON u.id = r.author_user_id
+           WHERE r.post_id IN (${placeholders})
            ORDER BY r.created_at ASC`,
-        ).all<{ id: string; post_id: string; body: string; author_rank_snapshot: string; created_at: string; author_username: string }>().catch(() => ({ results: [] }));
+        )
+          .bind(...posts.map((p) => p.id))
+          .all<{
+            id: string;
+            post_id: string;
+            body: string;
+            author_rank_snapshot: string;
+            created_at: string;
+            author_username: string;
+            author_display_name: string;
+          }>()
+          .catch(() => ({ results: [] }));
         for (const rep of repRows.results ?? []) {
           const list = repliesByPost.get(rep.post_id) ?? [];
-          list.push({ id: rep.id, body: rep.body, authorUsername: rep.author_username, authorRank: rep.author_rank_snapshot, createdAt: rep.created_at });
+          list.push({
+            id: rep.id,
+            body: rep.body,
+            authorUsername: rep.author_username,
+            authorDisplayName: rep.author_display_name || rep.author_username,
+            authorRank: rep.author_rank_snapshot,
+            authorRankSnapshot: rep.author_rank_snapshot,
+            createdAt: rep.created_at,
+          });
           repliesByPost.set(rep.post_id, list);
         }
       }
       return jsonResponse(
         {
           room,
+          viewerCanPost: effectiveViewer
+            ? canPostInRoom(room, viewerRankId, viewerRole)
+            : { ok: false, reason: 'Sign in to post in this room.' },
           posts: posts.map((p) => ({
             id: p.id,
             roomId: p.room_id,
             authorUsername: p.author_username,
-            authorDisplayName: p.author_display_name,
+            authorDisplayName: p.author_display_name || p.author_username,
             authorRank: p.author_rank_snapshot,
+            authorRankSnapshot: p.author_rank_snapshot,
             specialization: p.specialization,
             linkedQuestId: p.linked_quest_id,
+            linkedQuestSlug: p.linked_quest_slug ?? null,
+            linkedQuestTitle: p.linked_quest_title ?? null,
             postKind: p.post_kind,
             title: p.title,
             body: p.body,
+            isSample: Boolean(p.is_sample),
             createdAt: p.created_at,
             replies: repliesByPost.get(p.id) ?? [],
           })),

@@ -21,12 +21,15 @@ import {
   NYSOR_DIFFICULTY_META,
   NYSOR_DISCUSSION_ROOMS,
   NYSOR_LOBBY_INVARIANTS,
-  NYSOR_RANK_BY_ID,
   NYSOR_RANK_TIERS,
   NYSOR_REVIEW_TIER_META,
   NYSOR_SPECIALIZATIONS,
-  NYSOR_SPECIALIZATION_BY_ID,
+  canAuthorAnyLobbyQuest,
+  getNysorRankLabel,
+  getNysorSpecializationMeta,
+  resolveLobbyPermissions,
   type ComputedContributorRank,
+  type NysorLobbyPermissions,
   type NysorQuestDifficulty,
   type NysorRankId,
   type NysorReviewTier,
@@ -158,14 +161,8 @@ interface QuestDetailPayload {
 }
 
 interface LobbyMePayload {
-  rank: ComputedContributorRank;
-  permissions: {
-    canCreateBeginner: boolean;
-    canCreateIntermediate: boolean;
-    canCreateAdvanced: boolean;
-    canDecompose: boolean;
-    rooms: Array<{ id: NysorRoomId; canRead: boolean; canPost: { ok: boolean; reason?: string } }>;
-  };
+  rank?: ComputedContributorRank | null;
+  permissions?: Partial<NysorLobbyPermissions> | null;
 }
 
 interface RosterEntry {
@@ -188,8 +185,10 @@ interface RoomSummary extends NysorRoomMeta {
 
 interface RoomReply {
   id: string;
-  authorDisplayName: string;
-  authorRankSnapshot: NysorRankId;
+  authorDisplayName?: string;
+  authorUsername?: string;
+  authorRankSnapshot?: NysorRankId;
+  authorRank?: NysorRankId;
   body: string;
   createdAt: string;
 }
@@ -199,17 +198,18 @@ interface RoomPost {
   roomId: NysorRoomId;
   authorUsername: string;
   authorDisplayName: string;
-  authorRankSnapshot: NysorRankId;
+  authorRankSnapshot?: NysorRankId;
+  authorRank?: NysorRankId;
   specialization: NysorSpecializationId | null;
   linkedQuestId: string | null;
-  linkedQuestSlug: string | null;
-  linkedQuestTitle: string | null;
+  linkedQuestSlug?: string | null;
+  linkedQuestTitle?: string | null;
   postKind: PostKind;
   title: string;
   body: string;
-  isSample: boolean;
+  isSample?: boolean;
   createdAt: string;
-  replies: RoomReply[];
+  replies?: RoomReply[];
 }
 
 const STATUS_STYLE: Record<NysorSubmissionStatus, { label: string; cls: string }> = {
@@ -238,6 +238,7 @@ export function NysorLobbyPanel() {
   const [view, setView] = useState<LobbyView>('quests');
 
   const [quests, setQuests] = useState<QuestItem[]>([]);
+  const [questsError, setQuestsError] = useState<string | null>(null);
   const [repoSnapshot, setRepoSnapshot] = useState<RepoSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [diffFilter, setDiffFilter] = useState<'all' | NysorQuestDifficulty>('all');
@@ -297,12 +298,14 @@ export function NysorLobbyPanel() {
 
   const loadQuests = useCallback(async () => {
     setLoading(true);
+    setQuestsError(null);
     try {
-      const data = await apiRequest<{ quests: QuestItem[]; repoSnapshot?: RepoSnapshot }>('/api/nysor/lobby/quests');
-      setQuests(data.quests);
-      if (data.repoSnapshot) setRepoSnapshot(data.repoSnapshot);
-    } catch {
+      const data = await apiRequest<{ quests?: QuestItem[]; repoSnapshot?: RepoSnapshot }>('/api/nysor/lobby/quests');
+      setQuests(Array.isArray(data?.quests) ? data.quests : []);
+      if (data?.repoSnapshot) setRepoSnapshot(data.repoSnapshot);
+    } catch (err) {
       setQuests([]);
+      setQuestsError(err instanceof ApiError ? err.message : 'Unable to load Nysor quests right now.');
     } finally {
       setLoading(false);
     }
@@ -313,8 +316,31 @@ export function NysorLobbyPanel() {
     setFeedback(null);
     setRevisionOfId(null);
     try {
-      const data = await apiRequest<QuestDetailPayload>(`/api/nysor/lobby/quests/${encodeURIComponent(slug)}`);
-      setDetail(data);
+      const data = await apiRequest<Partial<QuestDetailPayload>>(`/api/nysor/lobby/quests/${encodeURIComponent(slug)}`);
+      if (!data?.quest) {
+        setDetail(null);
+        return;
+      }
+      setDetail({
+        quest: {
+          ...data.quest,
+          acceptanceCriteria: Array.isArray(data.quest.acceptanceCriteria) ? data.quest.acceptanceCriteria : [],
+          dependencies: Array.isArray(data.quest.dependencies) ? data.quest.dependencies : [],
+          subtasks: Array.isArray(data.quest.subtasks) ? data.quest.subtasks : [],
+          repoPaths: Array.isArray(data.quest.repoPaths) ? data.quest.repoPaths : [],
+          childrenCount: data.quest.childrenCount ?? data.quest.childrenTotalCount ?? 0,
+          activeClaimsCount: data.quest.activeClaimsCount ?? 0,
+        },
+        parent: data.parent ?? null,
+        children: Array.isArray(data.children) ? data.children : [],
+        claims: Array.isArray(data.claims) ? data.claims : [],
+        submissions: Array.isArray(data.submissions) ? data.submissions : [],
+        linkedDiscussions: Array.isArray(data.linkedDiscussions) ? data.linkedDiscussions : [],
+        auditTrail: Array.isArray(data.auditTrail) ? data.auditTrail : [],
+        viewerClaimed: data.viewerClaimed === true,
+        viewerCanDecompose: data.viewerCanDecompose === true,
+        viewerCanClose: data.viewerCanClose === true,
+      });
     } catch {
       setDetail(null);
     } finally {
@@ -329,7 +355,10 @@ export function NysorLobbyPanel() {
     }
     try {
       const data = await apiRequest<LobbyMePayload>('/api/nysor/lobby/me');
-      setMe(data);
+      setMe({
+        rank: data?.rank ?? null,
+        permissions: resolveLobbyPermissions(data?.permissions),
+      });
     } catch {
       setMe(null);
     }
@@ -337,8 +366,8 @@ export function NysorLobbyPanel() {
 
   const loadRoster = useCallback(async () => {
     try {
-      const data = await apiRequest<{ roster: RosterEntry[] }>('/api/nysor/lobby/roster');
-      setRoster(data.roster);
+      const data = await apiRequest<{ roster?: RosterEntry[] }>('/api/nysor/lobby/roster');
+      setRoster(Array.isArray(data?.roster) ? data.roster : []);
     } catch {
       setRoster([]);
     }
@@ -346,8 +375,8 @@ export function NysorLobbyPanel() {
 
   const loadAudit = useCallback(async () => {
     try {
-      const data = await apiRequest<{ events: AuditEvent[] }>('/api/nysor/lobby/audit');
-      setAuditEvents(data.events);
+      const data = await apiRequest<{ events?: AuditEvent[] }>('/api/nysor/lobby/audit');
+      setAuditEvents(Array.isArray(data?.events) ? data.events : []);
     } catch {
       setAuditEvents([]);
     }
@@ -355,8 +384,8 @@ export function NysorLobbyPanel() {
 
   const loadRooms = useCallback(async () => {
     try {
-      const data = await apiRequest<{ rooms: RoomSummary[] }>('/api/nysor/lobby/rooms');
-      setRooms(data.rooms);
+      const data = await apiRequest<{ rooms?: RoomSummary[] }>('/api/nysor/lobby/rooms');
+      setRooms(Array.isArray(data?.rooms) ? data.rooms : []);
     } catch {
       setRooms([]);
     }
@@ -371,11 +400,14 @@ export function NysorLobbyPanel() {
         if (roomSearch.trim()) params.set('q', roomSearch.trim());
         const qs = params.toString() ? `?${params.toString()}` : '';
         const data = await apiRequest<{
-          posts: RoomPost[];
-          viewerCanPost: { ok: boolean; reason?: string };
+          posts?: RoomPost[];
+          viewerCanPost?: { ok: boolean; reason?: string };
         }>(`/api/nysor/lobby/rooms/${encodeURIComponent(roomId)}/posts${qs}`);
-        setRoomPosts(data.posts);
-        setRoomCanPost(data.viewerCanPost);
+        setRoomPosts(Array.isArray(data?.posts) ? data.posts : []);
+        setRoomCanPost({
+          ok: data?.viewerCanPost?.ok === true,
+          reason: data?.viewerCanPost?.reason,
+        });
       } catch (err) {
         setRoomPosts([]);
         setRoomCanPost({ ok: false });
@@ -403,7 +435,7 @@ export function NysorLobbyPanel() {
       if (diffFilter !== 'all' && item.difficulty !== diffFilter) return false;
       if (specFilter !== 'all' && item.specialization !== specFilter) return false;
       if (q) {
-        const hay = `${item.title} ${item.objective} ${item.specialization} ${item.difficulty} ${item.repoPaths.join(' ')}`.toLowerCase();
+        const hay = `${item.title} ${item.objective} ${item.specialization} ${item.difficulty} ${(Array.isArray(item.repoPaths) ? item.repoPaths : []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -515,7 +547,7 @@ export function NysorLobbyPanel() {
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ quest: QuestItem }>('/api/nysor/lobby/quests', {
+      const res = await apiRequest<{ quest?: QuestItem; slug?: string }>('/api/nysor/lobby/quests', {
         method: 'POST',
         body: JSON.stringify({
           parentQuestId: qParentId,
@@ -535,6 +567,8 @@ export function NysorLobbyPanel() {
           githubIssueNumber: qIssueNum ? Number(qIssueNum) : undefined,
         }),
       });
+      const createdTitle = res.quest?.title ?? qTitle;
+      const createdSlug = res.quest?.slug ?? res.slug ?? null;
       setQTitle('');
       setQObjective('');
       setQOutcome('');
@@ -544,10 +578,12 @@ export function NysorLobbyPanel() {
       setQIssueNum('');
       setQParentId(null);
       setComposerOpen(false);
-      setFeedback({ kind: 'ok', text: `Quest created: "${res.quest.title}".` });
+      setFeedback({ kind: 'ok', text: `Quest created: "${createdTitle}".` });
       await loadQuests();
-      setSelectedSlug(res.quest.slug);
-      await loadDetail(res.quest.slug);
+      if (createdSlug) {
+        setSelectedSlug(createdSlug);
+        await loadDetail(createdSlug);
+      }
     } catch (err) {
       setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Unable to create quest.' });
     } finally {
@@ -561,7 +597,7 @@ export function NysorLobbyPanel() {
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ submission: QuestSubmission }>(
+      const res = await apiRequest<{ submission?: QuestSubmission }>(
         `/api/nysor/lobby/quests/${encodeURIComponent(detail.quest.slug)}/submissions`,
         {
           method: 'POST',
@@ -575,7 +611,7 @@ export function NysorLobbyPanel() {
       setSubSummary('');
       setSubUrl('');
       setRevisionOfId(null);
-      const ghNote = res.submission.githubVerification?.summary;
+      const ghNote = res.submission?.githubVerification?.summary;
       setFeedback({
         kind: 'ok',
         text: `Evidence submitted for independent review.${ghNote ? ` ${ghNote}` : ''}`,
@@ -593,11 +629,14 @@ export function NysorLobbyPanel() {
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ githubVerification: GitHubVerification }>(
+      const res = await apiRequest<{ githubVerification?: GitHubVerification }>(
         `/api/nysor/lobby/submissions/${encodeURIComponent(submissionId)}/verify-github`,
         { method: 'POST' },
       );
-      setFeedback({ kind: 'ok', text: res.githubVerification.summary });
+      setFeedback({
+        kind: 'ok',
+        text: res.githubVerification?.summary ?? 'GitHub verification completed.',
+      });
       await loadDetail(detail.quest.slug);
     } catch (err) {
       setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'GitHub check failed.' });
@@ -614,19 +653,20 @@ export function NysorLobbyPanel() {
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ pointsAwarded: number }>(
+      const res = await apiRequest<{ pointsAwarded?: number; awardedPoints?: number }>(
         `/api/nysor/lobby/submissions/${encodeURIComponent(submissionId)}/review`,
         {
           method: 'POST',
           body: JSON.stringify({ decision, reviewNote: reviewNotes[submissionId] ?? '' }),
         },
       );
+      const awarded = res.pointsAwarded ?? res.awardedPoints ?? 0;
       setFeedback({
         kind: 'ok',
         text:
           decision === 'accepted'
-            ? `Accepted. Awarded ${res.pointsAwarded} Nysor Progression points (NP).`
-            : `Marked as ${STATUS_STYLE[decision].label.toLowerCase()}.`,
+            ? `Accepted. Awarded ${awarded} Nysor Progression points (NP).`
+            : `Marked as ${(STATUS_STYLE[decision] ?? STATUS_STYLE.submitted).label.toLowerCase()}.`,
       });
       await Promise.all([loadDetail(detail.quest.slug), loadQuests(), loadMe(), loadRoster()]);
     } catch (err) {
@@ -682,9 +722,8 @@ export function NysorLobbyPanel() {
     }
   };
 
-  const canCreateAny = Boolean(
-    me && (me.permissions.canCreateBeginner || me.permissions.canCreateIntermediate || me.permissions.canCreateAdvanced),
-  );
+  const permissions = resolveLobbyPermissions(me?.permissions);
+  const canCreateAny = Boolean(me && canAuthorAnyLobbyQuest(permissions));
 
   return (
     <div className="space-y-6">
@@ -727,7 +766,7 @@ export function NysorLobbyPanel() {
         </div>
 
         {/* Viewer Rank Card */}
-        {user && me ? (
+        {user && me?.rank?.rank ? (
           <div className="lg:min-w-[270px] rounded-xl border border-line bg-surface p-4 shrink-0">
             <div className="flex items-baseline justify-between gap-3">
               <div>
@@ -740,21 +779,29 @@ export function NysorLobbyPanel() {
                 </p>
               </div>
               <p className="font-mono text-sm font-semibold text-ink tabular-nums">
-                {me.rank.totalPoints} <span className="text-xs font-normal text-ink-muted">NP</span>
+                {me.rank.totalPoints ?? 0} <span className="text-xs font-normal text-ink-muted">NP</span>
               </p>
             </div>
             <div className="mt-3 h-1.5 w-full rounded-full bg-surface-hover overflow-hidden">
               <div
                 className="h-full bg-accent-solid transition-all duration-300"
-                style={{ width: `${me.rank.progressPercent}%` }}
+                style={{ width: `${me.rank.progressPercent ?? 0}%` }}
               />
             </div>
             <p className="mt-2 text-[11px] text-ink-muted">
               {me.rank.nextRank
-                ? `Next: ${me.rank.nextRank.label} (${me.rank.progressPercent}% criteria met${
+                ? `Next: ${me.rank.nextRank.label} (${me.rank.progressPercent ?? 0}% criteria met${
                     me.rank.nextRank.maintainerAppointedOnly ? ' · appointment required' : ''
                   })`
                 : 'Highest maintainer stewardship rank'}
+            </p>
+          </div>
+        ) : user ? (
+          <div className="lg:min-w-[270px] rounded-xl border border-line bg-surface p-4 shrink-0">
+            <p className="text-[11px] text-ink-muted">Your Nysor rank</p>
+            <p className="text-sm font-medium text-ink mt-1">Rank data unavailable</p>
+            <p className="text-[11px] text-ink-muted mt-1">
+              Authoring and restricted actions stay locked until rank data loads.
             </p>
           </div>
         ) : (
@@ -885,13 +932,13 @@ export function NysorLobbyPanel() {
               aria-label="Difficulty"
               className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
             >
-              <option value="beginner" disabled={!me?.permissions.canCreateBeginner}>
+              <option value="beginner" disabled={!permissions.canCreateBeginner}>
                 Beginner (20–70 NP)
               </option>
-              <option value="intermediate" disabled={!me?.permissions.canCreateIntermediate}>
+              <option value="intermediate" disabled={!permissions.canCreateIntermediate}>
                 Intermediate (75–160 NP)
               </option>
-              <option value="advanced" disabled={!me?.permissions.canCreateAdvanced}>
+              <option value="advanced" disabled={!permissions.canCreateAdvanced}>
                 Advanced (165–320 NP)
               </option>
             </select>
@@ -1054,6 +1101,13 @@ export function NysorLobbyPanel() {
 
           {loading ? (
             <SkeletonRow />
+          ) : questsError ? (
+            <div className="rounded-xl border border-line bg-surface p-6 text-center space-y-2">
+              <p className="text-sm text-danger">{questsError}</p>
+              <Button type="button" size="sm" variant="secondary" onClick={() => void loadQuests()}>
+                Retry
+              </Button>
+            </div>
           ) : orderedQuests.length === 0 ? (
             <p className="rounded-xl border border-line bg-surface p-8 text-center text-sm text-ink-secondary">
               No quests match these filters.
@@ -1081,8 +1135,8 @@ export function NysorLobbyPanel() {
                           {isChildIndent ? (
                             <CornerDownRight className="w-3 h-3 text-accent shrink-0" aria-hidden="true" />
                           ) : null}
-                          {NYSOR_SPECIALIZATION_BY_ID[q.specialization].shortLabel} ·{' '}
-                          {NYSOR_DIFFICULTY_META[q.difficulty].label}
+                          {getNysorSpecializationMeta(q.specialization).shortLabel} ·{' '}
+                          {(NYSOR_DIFFICULTY_META[q.difficulty] ?? NYSOR_DIFFICULTY_META.beginner).label}
                           {q.githubIssueNumber ? ` · #${q.githubIssueNumber}` : ''}
                         </span>
                         <span className="font-mono text-xs font-semibold text-ink tabular-nums shrink-0">
@@ -1092,18 +1146,18 @@ export function NysorLobbyPanel() {
                       <h3 className="mt-1 text-sm font-semibold text-ink leading-snug">{q.title}</h3>
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-muted">
                         <span>
-                          For {NYSOR_RANK_BY_ID[q.targetMinRank].label}–{NYSOR_RANK_BY_ID[q.targetMaxRank].label}
+                          For {getNysorRankLabel(q.targetMinRank)}–{getNysorRankLabel(q.targetMaxRank)}
                         </span>
-                        {q.childrenCount > 0 ? (
+                        {(q.childrenCount ?? q.childrenTotalCount ?? 0) > 0 ? (
                           <span className="text-accent font-medium tabular-nums">
-                            · {q.childrenCompletedCount ?? 0}/{q.childrenCount} children accepted
+                            · {q.childrenCompletedCount ?? 0}/{q.childrenCount ?? q.childrenTotalCount ?? 0} children accepted
                           </span>
                         ) : null}
-                        {q.activeClaimsCount > 0 ? <span>· {q.activeClaimsCount} active</span> : null}
+                        {(q.activeClaimsCount ?? 0) > 0 ? <span>· {q.activeClaimsCount} active</span> : null}
                         {q.status === 'closed' ? <span className="text-ok font-medium">· Closed</span> : null}
                         {q.viewerSubmissionStatus ? (
-                          <span className={`font-medium ${STATUS_STYLE[q.viewerSubmissionStatus].cls}`}>
-                            · {STATUS_STYLE[q.viewerSubmissionStatus].label}
+                          <span className={`font-medium ${(STATUS_STYLE[q.viewerSubmissionStatus] ?? STATUS_STYLE.submitted).cls}`}>
+                            · {(STATUS_STYLE[q.viewerSubmissionStatus] ?? STATUS_STYLE.submitted).label}
                           </span>
                         ) : null}
                       </div>
@@ -1133,16 +1187,16 @@ export function NysorLobbyPanel() {
                           </button>
                         ) : null}
                         <p className="font-mono text-xs text-ink-muted">
-                          {NYSOR_SPECIALIZATION_BY_ID[detail.quest.specialization].label} ·{' '}
-                          {NYSOR_DIFFICULTY_META[detail.quest.difficulty].label} · Target{' '}
-                          {NYSOR_RANK_BY_ID[detail.quest.targetMinRank].label}–
-                          {NYSOR_RANK_BY_ID[detail.quest.targetMaxRank].label}
+                          {getNysorSpecializationMeta(detail.quest.specialization).label} ·{' '}
+                          {(NYSOR_DIFFICULTY_META[detail.quest.difficulty] ?? NYSOR_DIFFICULTY_META.beginner).label} · Target{' '}
+                          {getNysorRankLabel(detail.quest.targetMinRank)}–
+                          {getNysorRankLabel(detail.quest.targetMaxRank)}
                         </p>
                         <h3 className="mt-1.5 text-xl font-semibold text-ink tracking-tight">
                           {detail.quest.title}
                         </h3>
                         <p className="mt-1 text-xs text-ink-muted">
-                          Authored by {detail.quest.createdByName} ({NYSOR_RANK_BY_ID[detail.quest.createdByRank].label})
+                          Authored by {detail.quest.createdByName || 'Contributor'} ({getNysorRankLabel(detail.quest.createdByRank)})
                           {detail.quest.status === 'closed' ? ' · Closed' : ''}
                           {detail.quest.isSample ? ' · Grounded sample quest' : ''}
                         </p>
@@ -1297,7 +1351,7 @@ export function NysorLobbyPanel() {
 
                     <div className="rounded-lg border border-line bg-canvas-subtle p-3.5 text-xs text-ink-secondary">
                       <span className="font-semibold text-ink">
-                        Verification ({NYSOR_REVIEW_TIER_META[detail.quest.reviewTier].label}):{' '}
+                        Verification ({(NYSOR_REVIEW_TIER_META[detail.quest.reviewTier] ?? NYSOR_REVIEW_TIER_META.peer_and_mod).label}):{' '}
                       </span>
                       {detail.quest.verificationRequirements}
                     </div>
@@ -1335,7 +1389,7 @@ export function NysorLobbyPanel() {
                                 <span className="text-ink truncate">
                                   {child.title}
                                   <span className="ml-2 text-xs text-ink-muted">
-                                    {NYSOR_RANK_BY_ID[child.targetMinRank].label}
+                                    {getNysorRankLabel(child.targetMinRank)}
                                   </span>
                                   {(child.acceptedCount ?? 0) > 0 ? (
                                     <span className="ml-2 text-xs text-ok font-medium">Accepted</span>
@@ -1447,8 +1501,8 @@ export function NysorLobbyPanel() {
                                     <span className="ml-1.5 text-ink-muted font-normal">(Revision)</span>
                                   ) : null}
                                 </span>
-                                <span className={`font-medium ${STATUS_STYLE[sub.status].cls}`}>
-                                  {STATUS_STYLE[sub.status].label}
+                                <span className={`font-medium ${(STATUS_STYLE[sub.status] ?? STATUS_STYLE.submitted).cls}`}>
+                                  {(STATUS_STYLE[sub.status] ?? STATUS_STYLE.submitted).label}
                                 </span>
                               </div>
                               <p className="text-sm text-ink-secondary">{sub.summary}</p>
@@ -1566,18 +1620,19 @@ export function NysorLobbyPanel() {
               grant review authority over Parallelism or Packaging.
             </p>
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {(me?.rank.specializations ??
-                NYSOR_SPECIALIZATIONS.map((s) => ({
-                  id: s.id,
-                  label: s.label,
-                  shortLabel: s.shortLabel,
-                  points: 0,
-                  acceptedQuests: 0,
-                  level: 0,
-                  levelLabel: 'Unproven',
-                  nextLevelPoints: 35,
-                  progressPercent: 0,
-                }))).map((spec) => (
+              {(Array.isArray(me?.rank?.specializations)
+                ? me!.rank!.specializations
+                : NYSOR_SPECIALIZATIONS.map((s) => ({
+                    id: s.id,
+                    label: s.label,
+                    shortLabel: s.shortLabel,
+                    points: 0,
+                    acceptedQuests: 0,
+                    level: 0,
+                    levelLabel: 'Unproven',
+                    nextLevelPoints: 35,
+                    progressPercent: 0,
+                  }))).map((spec) => (
                 <div key={spec.id} className="rounded-xl border border-line bg-surface p-4">
                   <div className="flex items-baseline justify-between gap-2">
                     <p className="text-sm font-semibold text-ink">{spec.shortLabel}</p>
@@ -1586,7 +1641,7 @@ export function NysorLobbyPanel() {
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-ink-secondary leading-relaxed">
-                    {NYSOR_SPECIALIZATION_BY_ID[spec.id].description}
+                    {getNysorSpecializationMeta(spec.id).description}
                   </p>
                   <div className="mt-3 h-1.5 w-full rounded-full bg-surface-hover overflow-hidden">
                     <div
@@ -1602,13 +1657,13 @@ export function NysorLobbyPanel() {
             </div>
           </div>
 
-          {user && me && me.rank.nextRank ? (
+          {user && me?.rank?.nextRank ? (
             <div className="rounded-xl border border-line bg-surface p-5">
               <h3 className="text-base font-semibold text-ink">
-                Path from {me.rank.rank.label} to {me.rank.nextRank.label}
+                Path from {me.rank.rank?.label ?? 'Recruit'} to {me.rank.nextRank.label}
               </h3>
               <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
-                {me.rank.nextRankCriteria.map((c) => (
+                {(Array.isArray(me.rank.nextRankCriteria) ? me.rank.nextRankCriteria : []).map((c) => (
                   <li key={c.label} className="flex items-center justify-between gap-3 rounded-lg bg-canvas-subtle px-3.5 py-2">
                     <span className={c.met ? 'text-ok font-medium' : 'text-ink-secondary'}>{c.label}</span>
                     <span className="font-mono text-xs text-ink tabular-nums">
@@ -1740,8 +1795,8 @@ export function NysorLobbyPanel() {
                   </div>
                   <p className="mt-1 text-xs text-ink-secondary line-clamp-2">{room.description}</p>
                   <p className="mt-2 text-[11px] text-ink-muted">
-                    {room.isPublicReadable ? 'Open reading' : `Read: ${NYSOR_RANK_BY_ID[room.minReadRank].label}+`} ·{' '}
-                    Post: {NYSOR_RANK_BY_ID[room.minPostRank].label}+
+                    {room.isPublicReadable ? 'Open reading' : `Read: ${getNysorRankLabel(room.minReadRank)}+`} ·{' '}
+                    Post: {getNysorRankLabel(room.minPostRank)}+
                   </p>
                 </button>
               );
@@ -1750,7 +1805,7 @@ export function NysorLobbyPanel() {
 
           <div className="lg:col-span-8 rounded-xl border border-line bg-surface p-5 md:p-6 space-y-5">
             {(() => {
-              const meta = NYSOR_DISCUSSION_ROOMS.find((r) => r.id === activeRoomId)!;
+              const meta = NYSOR_DISCUSSION_ROOMS.find((r) => r.id === activeRoomId) ?? NYSOR_DISCUSSION_ROOMS[0];
               return (
                 <div className="pb-4 border-b border-line flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                   <div>
@@ -1801,11 +1856,11 @@ export function NysorLobbyPanel() {
                     roomPosts.map((post) => (
                       <article key={post.id} className="py-4 first:pt-0 space-y-2">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
-                          <span className="font-medium text-ink">{post.authorDisplayName}</span>
-                          <span>· {NYSOR_RANK_BY_ID[post.authorRankSnapshot].label}</span>
-                          <span>· {POST_KIND_LABELS[post.postKind]}</span>
+                          <span className="font-medium text-ink">{post.authorDisplayName || post.authorUsername}</span>
+                          <span>· {getNysorRankLabel(post.authorRankSnapshot ?? post.authorRank)}</span>
+                          <span>· {POST_KIND_LABELS[post.postKind] ?? 'Discussion'}</span>
                           {post.specialization ? (
-                            <span>· {NYSOR_SPECIALIZATION_BY_ID[post.specialization].shortLabel}</span>
+                            <span>· {getNysorSpecializationMeta(post.specialization).shortLabel}</span>
                           ) : null}
                           {post.isSample ? <span>· Sample</span> : null}
                         </div>
@@ -1817,7 +1872,7 @@ export function NysorLobbyPanel() {
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedSlug(post.linkedQuestSlug);
+                              setSelectedSlug(post.linkedQuestSlug ?? null);
                               setView('quests');
                               void loadDetail(post.linkedQuestSlug!);
                             }}
@@ -1828,12 +1883,12 @@ export function NysorLobbyPanel() {
                         ) : null}
 
                         {/* Replies */}
-                        {post.replies.length > 0 ? (
+                        {Array.isArray(post.replies) && post.replies.length > 0 ? (
                           <div className="mt-2 ml-4 pl-3 border-l border-line space-y-2">
                             {post.replies.map((r) => (
                               <div key={r.id} className="text-xs">
-                                <span className="font-medium text-ink">{r.authorDisplayName}</span>
-                                <span className="text-ink-muted"> · {NYSOR_RANK_BY_ID[r.authorRankSnapshot].label}: </span>
+                                <span className="font-medium text-ink">{r.authorDisplayName || r.authorUsername || 'Contributor'}</span>
+                                <span className="text-ink-muted"> · {getNysorRankLabel(r.authorRankSnapshot ?? r.authorRank)}: </span>
                                 <span className="text-ink-secondary">{r.body}</span>
                               </div>
                             ))}

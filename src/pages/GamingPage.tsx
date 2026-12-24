@@ -239,9 +239,10 @@ export default function GamingPage() {
     setMissionsLoading(true);
     setMissionsError(null);
     try {
-      const data = await apiRequest<{ missions: MissionListItem[] }>('/api/gaming/missions');
-      setMissions(data.missions);
+      const data = await apiRequest<{ missions?: MissionListItem[] }>('/api/gaming/missions');
+      setMissions(Array.isArray(data?.missions) ? data.missions : []);
     } catch (err) {
+      setMissions([]);
       setMissionsError(err instanceof ApiError ? err.message : 'Unable to load missions right now.');
     } finally {
       setMissionsLoading(false);
@@ -253,9 +254,28 @@ export default function GamingPage() {
     setFeedback(null);
     try {
       const data = await apiRequest<MissionDetailPayload>(`/api/gaming/missions/${encodeURIComponent(slug)}`);
-      setDetail(data);
+      const safeTeams = Array.isArray(data?.teams)
+        ? data.teams.map((t) => ({ ...t, members: Array.isArray(t.members) ? t.members : [] }))
+        : [];
+      const safeSubmissions = Array.isArray(data?.submissions) ? data.submissions : [];
+      const safeMission = data?.mission
+        ? {
+            ...data.mission,
+            deliverables: Array.isArray(data.mission.deliverables) ? data.mission.deliverables : [],
+          }
+        : data?.mission;
+      setDetail(
+        safeMission
+          ? {
+              mission: safeMission,
+              teams: safeTeams,
+              submissions: safeSubmissions,
+              canReview: data?.canReview === true,
+            }
+          : null,
+      );
       const viewerTeam = user
-        ? data.teams.find((t) => t.members.some((m) => m.userId === user.id))
+        ? safeTeams.find((t) => t.members.some((m) => m.userId === user.id))
         : undefined;
       setSubTeamId(viewerTeam?.id ?? '');
     } catch (err) {
@@ -271,10 +291,23 @@ export default function GamingPage() {
   const loadLeaderboards = useCallback(async (scope: LeaderboardScope) => {
     setLbLoading(true);
     try {
-      const data = await apiRequest<{ entries: LeaderboardRow[] }>(
+      const data = await apiRequest<{ entries?: Array<Partial<LeaderboardRow> & { points?: number }> }>(
         `/api/gaming/leaderboards?scope=${encodeURIComponent(scope)}`,
       );
-      setLbRows(data.entries);
+      const rawEntries = Array.isArray(data?.entries) ? data.entries : [];
+      setLbRows(
+        rawEntries.map((row, idx) => ({
+          rank: Number.isFinite(row.rank) ? Number(row.rank) : idx + 1,
+          userId: row.userId ?? `${row.username ?? 'member'}-${idx}`,
+          username: row.username ?? '',
+          displayName: row.displayName ?? row.username ?? 'Member',
+          scopedPoints: Number(row.scopedPoints ?? row.points ?? 0),
+          totalPoints: Number(row.totalPoints ?? row.scopedPoints ?? row.points ?? 0),
+          level: Number.isFinite(row.level) ? Number(row.level) : 1,
+          levelTitle: row.levelTitle ?? 'Newcomer',
+          isSample: Boolean(row.isSample),
+        })),
+      );
     } catch {
       setLbRows([]);
     } finally {
@@ -289,8 +322,18 @@ export default function GamingPage() {
     }
     setMyLoading(true);
     try {
-      const data = await apiRequest<MyGamingPayload>('/api/gaming/me');
-      setMyData(data);
+      const data = await apiRequest<Partial<MyGamingPayload>>('/api/gaming/me');
+      if (data?.progression) {
+        setMyData({
+          progression: data.progression,
+          achievements: Array.isArray(data.achievements) ? data.achievements : [],
+          submissions: Array.isArray(data.submissions) ? data.submissions : [],
+          teams: Array.isArray(data.teams) ? data.teams : [],
+          ledger: Array.isArray(data.ledger) ? data.ledger : [],
+        });
+      } else {
+        setMyData(null);
+      }
     } catch {
       setMyData(null);
     } finally {
@@ -448,19 +491,26 @@ export default function GamingPage() {
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ pointsAwardedTotal: number; awardedUserIds: string[] }>(
+      const res = await apiRequest<{
+        pointsAwardedTotal?: number;
+        awardedPoints?: number;
+        awardedUserIds?: string[];
+      }>(
         `/api/gaming/submissions/${encodeURIComponent(submissionId)}/review`,
         {
           method: 'POST',
           body: JSON.stringify({ decision, reviewNote: reviewNotes[submissionId] ?? '' }),
         },
       );
+      const totalAwarded = Number(res?.pointsAwardedTotal ?? res?.awardedPoints ?? 0);
+      const memberCount = Array.isArray(res?.awardedUserIds) ? res.awardedUserIds.length : totalAwarded > 0 ? 1 : 0;
+      const decisionLabel = SUBMISSION_STATUS_LABEL[decision]?.text ?? decision;
       setFeedback({
         kind: 'ok',
         text:
           decision === 'accepted'
-            ? `Accepted. Awarded ${res.pointsAwardedTotal} GP across ${res.awardedUserIds.length} member(s).`
-            : `Marked as ${SUBMISSION_STATUS_LABEL[decision].text.toLowerCase()}.`,
+            ? `Accepted. Awarded ${totalAwarded} GP across ${memberCount} member(s).`
+            : `Marked as ${decisionLabel.toLowerCase()}.`,
       });
       await Promise.all([
         loadDetail(detail.mission.slug),
@@ -505,7 +555,7 @@ export default function GamingPage() {
           </div>
 
           {/* Quiet personal progression readout when signed in */}
-          {user && myData ? (
+          {user && myData?.progression ? (
             <div className="lg:min-w-[280px] rounded-xl border border-line bg-surface p-4">
               <div className="flex items-baseline justify-between gap-4">
                 <div>
@@ -728,7 +778,7 @@ export default function GamingPage() {
                     >
                       <div className="flex items-start justify-between gap-3">
                         <span className="font-mono text-[11px] text-ink-muted">
-                          {MISSION_TRACK_META[m.track].label} · {MISSION_DIFFICULTY_META[m.difficulty].label}
+                          {MISSION_TRACK_META[m.track]?.label ?? m.track} · {MISSION_DIFFICULTY_META[m.difficulty]?.label ?? m.difficulty}
                         </span>
                         <span className="font-mono text-xs font-semibold text-ink tabular-nums shrink-0">
                           {m.pointsReward} GP
@@ -747,7 +797,7 @@ export default function GamingPage() {
                         <span>{m.isTeamMission ? `Team (up to ${m.maxTeamSize})` : 'Solo'}</span>
                         {m.nysorComponent ? <span>· {m.nysorComponent}</span> : null}
                         {m.isSample ? <span>· Sample</span> : null}
-                        {m.viewerSubmissionStatus ? (
+                        {m.viewerSubmissionStatus && SUBMISSION_STATUS_LABEL[m.viewerSubmissionStatus] ? (
                           <span className={`font-medium ${SUBMISSION_STATUS_LABEL[m.viewerSubmissionStatus].cls}`}>
                             · {SUBMISSION_STATUS_LABEL[m.viewerSubmissionStatus].text}
                           </span>
@@ -772,8 +822,8 @@ export default function GamingPage() {
                     <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-line">
                       <div className="min-w-0 flex-1">
                         <p className="font-mono text-xs text-ink-muted">
-                          {MISSION_TRACK_META[detail.mission.track].label} ·{' '}
-                          {MISSION_DIFFICULTY_META[detail.mission.difficulty].label}
+                          {MISSION_TRACK_META[detail.mission.track]?.label ?? detail.mission.track} ·{' '}
+                          {MISSION_DIFFICULTY_META[detail.mission.difficulty]?.label ?? detail.mission.difficulty}
                           {detail.mission.isSample ? ' · Sample mission' : ''}
                         </p>
                         <h2 className="mt-1.5 text-xl md:text-2xl font-semibold tracking-tight text-ink">
@@ -1020,8 +1070,8 @@ export default function GamingPage() {
                                   {sub.teamName ? ` · Team ${sub.teamName}` : ''}
                                   {sub.isSample ? ' · Sample' : ''}
                                 </span>
-                                <span className={`font-medium ${SUBMISSION_STATUS_LABEL[sub.status].cls}`}>
-                                  {SUBMISSION_STATUS_LABEL[sub.status].text}
+                                <span className={`font-medium ${SUBMISSION_STATUS_LABEL[sub.status]?.cls ?? 'text-ink-muted'}`}>
+                                  {SUBMISSION_STATUS_LABEL[sub.status]?.text ?? sub.status}
                                 </span>
                               </div>
                               <p className="text-sm text-ink-secondary leading-relaxed">{sub.summary}</p>
@@ -1221,9 +1271,9 @@ export default function GamingPage() {
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 {(Object.keys(MISSION_TRACK_META) as MissionTrack[]).map((track) => (
                   <div key={track} className="rounded-xl border border-line bg-surface p-4">
-                    <p className="text-xs text-ink-muted">{MISSION_TRACK_META[track].label}</p>
+                    <p className="text-xs text-ink-muted">{MISSION_TRACK_META[track]?.label ?? track}</p>
                     <p className="mt-1.5 font-mono text-2xl font-semibold text-ink tabular-nums">
-                      {myData.progression.pointsByTrack[track]}
+                      {myData.progression?.pointsByTrack?.[track] ?? 0}
                     </p>
                     <p className="text-[11px] text-ink-muted">GP</p>
                   </div>
@@ -1281,8 +1331,8 @@ export default function GamingPage() {
                           </p>
                           <p className="text-xs text-ink-muted mt-0.5">{sub.summary}</p>
                         </div>
-                        <span className={`text-xs font-medium shrink-0 ${SUBMISSION_STATUS_LABEL[sub.status].cls}`}>
-                          {SUBMISSION_STATUS_LABEL[sub.status].text}
+                        <span className={`text-xs font-medium shrink-0 ${SUBMISSION_STATUS_LABEL[sub.status]?.cls ?? 'text-ink-muted'}`}>
+                          {SUBMISSION_STATUS_LABEL[sub.status]?.text ?? sub.status}
                         </span>
                       </div>
                     ))}

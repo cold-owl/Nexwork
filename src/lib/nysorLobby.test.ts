@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DENIED_LOBBY_PERMISSIONS,
   NYSOR_DISCUSSION_ROOMS,
   NYSOR_LOBBY_INVARIANTS,
+  buildLobbyPermissions,
+  canAuthorAnyLobbyQuest,
   canCreateQuestForDifficulty,
   canPostInRoom,
   canReadRoom,
   canReviewNysorSubmission,
   computeContributorRank,
+  getNysorRankLabel,
+  getNysorSpecializationMeta,
+  normalizeLobbyStringList,
+  resolveLobbyPermissions,
   type NysorProgressionEntry,
 } from './nysorLobby.ts';
 
@@ -150,3 +157,91 @@ test('non-sensitive rooms stay readable to Recruits while Steward room stays res
   assert.equal(canReadRoom(stewardRoom, 'engineer'), false);
   assert.equal(canReadRoom(stewardRoom, 'principal'), true);
 });
+
+test('resolveLobbyPermissions fails closed on missing, null, or malformed payloads', () => {
+  const cases: unknown[] = [
+    undefined,
+    null,
+    false,
+    'admin',
+    {},
+    { canCreateBeginner: 'true', canCreateIntermediate: 1, canCreateAdvanced: {}, canDecompose: [] },
+    { rooms: 'not-an-array' },
+  ];
+  for (const input of cases) {
+    const resolved = resolveLobbyPermissions(input);
+    assert.deepEqual(resolved, DENIED_LOBBY_PERMISSIONS);
+    assert.equal(resolved.canCreateBeginner, false);
+    assert.equal(resolved.canCreateIntermediate, false);
+    assert.equal(resolved.canCreateAdvanced, false);
+    assert.equal(resolved.canDecompose, false);
+    assert.deepEqual(resolved.rooms, []);
+    assert.equal(canAuthorAnyLobbyQuest(input), false);
+  }
+});
+
+test('resolveLobbyPermissions preserves explicit boolean permissions and room rules', () => {
+  const partial = resolveLobbyPermissions({
+    canCreateBeginner: true,
+    rooms: [
+      { id: 'field-engineering', canRead: true, canPost: { ok: true } },
+      { id: 'steward-notes', canRead: 'true', canPost: { ok: 'true', reason: 123 } },
+      { id: 'unknown-room', canRead: true, canPost: { ok: true } },
+      null,
+      { id: 42, canRead: true, canPost: { ok: true } },
+    ],
+  });
+  assert.equal(partial.canCreateBeginner, true);
+  assert.equal(partial.canCreateIntermediate, false);
+  assert.equal(partial.canCreateAdvanced, false);
+  assert.equal(partial.canDecompose, false);
+  assert.equal(canAuthorAnyLobbyQuest(partial), true);
+  assert.deepEqual(partial.rooms, [
+    { id: 'field-engineering', canRead: true, canPost: { ok: true, reason: undefined } },
+    { id: 'steward-notes', canRead: false, canPost: { ok: false, reason: undefined } },
+  ]);
+});
+
+test('buildLobbyPermissions derives rank and role gates accurately', () => {
+  const recruit = buildLobbyPermissions('recruit', 'user');
+  assert.equal(recruit.canCreateBeginner, false);
+  assert.equal(recruit.canCreateIntermediate, false);
+  assert.equal(recruit.canCreateAdvanced, false);
+  assert.equal(recruit.canDecompose, false);
+  assert.equal(recruit.rooms.find((r) => r.id === 'steward-notes')?.canRead, false);
+
+  const engineer = buildLobbyPermissions('engineer', 'user');
+  assert.equal(engineer.canCreateBeginner, true);
+  assert.equal(engineer.canCreateIntermediate, false);
+  assert.equal(engineer.canCreateAdvanced, false);
+  assert.equal(engineer.canDecompose, false);
+
+  const architect = buildLobbyPermissions('architect', 'user');
+  assert.equal(architect.canCreateBeginner, true);
+  assert.equal(architect.canCreateIntermediate, true);
+  assert.equal(architect.canCreateAdvanced, true);
+  assert.equal(architect.canDecompose, true);
+
+  const adminRecruit = buildLobbyPermissions('recruit', 'admin');
+  assert.equal(adminRecruit.canCreateBeginner, true);
+  assert.equal(adminRecruit.canCreateIntermediate, true);
+  assert.equal(adminRecruit.canCreateAdvanced, true);
+  assert.equal(adminRecruit.canDecompose, true);
+  assert.equal(adminRecruit.rooms.find((r) => r.id === 'steward-notes')?.canRead, true);
+  assert.equal(adminRecruit.rooms.find((r) => r.id === 'steward-notes')?.canPost.ok, true);
+});
+
+test('rank, specialization, and string-list helpers handle unknown values safely', () => {
+  assert.equal(getNysorRankLabel('engineer'), 'Engineer');
+  assert.equal(getNysorRankLabel('unknown-rank'), 'Recruit');
+  assert.equal(getNysorRankLabel(undefined), 'Recruit');
+
+  assert.equal(getNysorSpecializationMeta('graphs').id, 'graphs');
+  assert.equal(typeof getNysorSpecializationMeta('nonexistent').label, 'string');
+
+  assert.deepEqual(normalizeLobbyStringList('line 1\n\nline 2\r\nline 3'), ['line 1', 'line 2', 'line 3']);
+  assert.deepEqual(normalizeLobbyStringList([' a ', '', 'b', 123]), ['a', 'b']);
+  assert.deepEqual(normalizeLobbyStringList(null), []);
+  assert.deepEqual(normalizeLobbyStringList(undefined), []);
+});
+

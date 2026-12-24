@@ -102,7 +102,7 @@ export function AdminIntegrationsPanel({
               [
                 'Last test email',
                 emailStatus.lastTestEmail
-                  ? `${emailStatus.lastTestEmail.status} · ${emailStatus.lastTestEmail.provider ?? 'unknown'} · ${emailStatus.lastTestEmail.recipientDomain ?? ''} (${emailStatus.lastTestEmail.createdAt.slice(0, 19).replace('T', ' ')} UTC)`
+                  ? `${emailStatus.lastTestEmail.status} · ${emailStatus.lastTestEmail.provider ?? 'unknown'} · ${emailStatus.lastTestEmail.recipientDomain ?? ''} (${(emailStatus.lastTestEmail.createdAt ?? '').slice(0, 19).replace('T', ' ')} UTC)`
                   : 'none recorded',
               ],
             ].map(([label, val]) => (
@@ -237,10 +237,10 @@ export function AdminHealthPanel({ systemHealth, webhooks }: AdminHealthPanelPro
       {systemHealth ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {[
-            ['API status', systemHealth.status],
-            ['DB latency', `${systemHealth.database.latencyMs} ms`],
-            ['Migrations applied', String(systemHealth.database.appliedMigrations)],
-            ['Active sessions', String(systemHealth.activeSessions)],
+            ['API status', systemHealth.status ?? 'unknown'],
+            ['DB latency', systemHealth.database ? `${systemHealth.database.latencyMs} ms` : '—'],
+            ['Migrations applied', String(systemHealth.database?.appliedMigrations ?? 0)],
+            ['Active sessions', String(systemHealth.activeSessions ?? 0)],
           ].map(([label, val]) => (
             <div key={label} className="rounded-lg border border-line bg-surface p-4">
               <p className="text-xs text-ink-muted">{label}</p>
@@ -256,13 +256,13 @@ export function AdminHealthPanel({ systemHealth, webhooks }: AdminHealthPanelPro
             <h2 className="text-sm font-semibold text-ink">Runtime &amp; database details</h2>
             <dl className="divide-y divide-line text-xs">
               {[
-                ['Runtime', systemHealth.runtime],
-                ['Environment', systemHealth.environment],
-                ['Session transport', systemHealth.sessionTransport],
-                ['Database connected', systemHealth.database.connected ? 'yes' : 'no'],
-                ['Latest migration', systemHealth.database.latestMigration ?? '—'],
-                ['Schema tables', String(systemHealth.database.tableCount)],
-                ['Checked at', systemHealth.checkedAt.replace('T', ' ').slice(0, 19) + ' UTC'],
+                ['Runtime', systemHealth.runtime ?? 'unknown'],
+                ['Environment', systemHealth.environment ?? 'unknown'],
+                ['Session transport', systemHealth.sessionTransport ?? 'unknown'],
+                ['Database connected', systemHealth.database?.connected ? 'yes' : 'no'],
+                ['Latest migration', systemHealth.database?.latestMigration ?? '—'],
+                ['Schema tables', String(systemHealth.database?.tableCount ?? 0)],
+                ['Checked at', systemHealth.checkedAt ? `${systemHealth.checkedAt.replace('T', ' ').slice(0, 19)} UTC` : '—'],
               ].map(([label, val]) => (
                 <div key={label} className="py-2 flex items-center justify-between gap-4">
                   <dt className="text-ink-muted">{label}</dt>
@@ -275,7 +275,7 @@ export function AdminHealthPanel({ systemHealth, webhooks }: AdminHealthPanelPro
           <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
             <h2 className="text-sm font-semibold text-ink">Runtime bindings &amp; keys</h2>
             <ul className="divide-y divide-line text-xs">
-              {Object.entries(systemHealth.bindings).map(([name, ok]) => (
+              {Object.entries(systemHealth.bindings ?? {}).map(([name, ok]) => (
                 <li key={name} className="py-2 flex items-center justify-between font-mono">
                   <span className="text-ink-secondary">{name}</span>
                   <span className={ok ? 'text-ink font-semibold' : 'text-ink-muted'}>
@@ -316,7 +316,7 @@ export function AdminHealthPanel({ systemHealth, webhooks }: AdminHealthPanelPro
                     <td className="py-2 pr-3 font-mono text-ink whitespace-nowrap">{wh.eventType ?? wh.event ?? '—'}</td>
                     <td className="py-2 pr-3 font-mono text-ink-secondary whitespace-nowrap">{wh.deliveryId}</td>
                     <td className="py-2 pr-3 font-mono text-ink-muted whitespace-nowrap">{wh.status}</td>
-                    <td className="py-2 font-mono text-ink-muted whitespace-nowrap tabular-nums">{wh.receivedAt.slice(0, 19).replace('T', ' ')}</td>
+                    <td className="py-2 font-mono text-ink-muted whitespace-nowrap tabular-nums">{(wh.receivedAt ?? '').slice(0, 19).replace('T', ' ')}</td>
                   </tr>
                 ))}
               </tbody>
@@ -338,12 +338,12 @@ export function AdminSecurityPanel({ auditLogs, securityEvents }: AdminSecurityP
 
   return (
     <div className="space-y-5">
-      {securityEvents ? (
+      {securityEvents?.summary ? (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {[
-            ['Active restrictions', securityEvents.summary.activeRestrictions],
-            ['Active sessions', securityEvents.summary.activeSessions],
-            ['Gmail launch tickets', securityEvents.summary.gmailLaunchTicketsIssued],
+            ['Active restrictions', securityEvents.summary.activeRestrictions ?? 0],
+            ['Active sessions', securityEvents.summary.activeSessions ?? 0],
+            ['Gmail launch tickets', securityEvents.summary.gmailLaunchTicketsIssued ?? 0],
           ].map(([label, val]) => (
             <div key={String(label)} className="rounded-lg border border-line bg-surface p-4">
               <p className="text-xs text-ink-muted">{label}</p>

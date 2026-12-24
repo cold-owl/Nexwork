@@ -1251,10 +1251,24 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   const v6Response = await handleV6WorkerRoute(request, env, pathname, method, requireAuth);
   if (v6Response) return v6Response;
 
-  const v7GamingResponse = await handleV7GamingWorkerRoute(request, env, pathname, method, requireAuth);
+  const v7GamingResponse = await handleV7GamingWorkerRoute(
+    request,
+    env,
+    pathname,
+    method,
+    requireAuth,
+    () => resolveSessionUser(env.DB, token),
+  );
   if (v7GamingResponse) return v7GamingResponse;
 
-  const v8NysorLobbyResponse = await handleV8NysorLobbyWorkerRoute(request, env, pathname, method, requireAuth);
+  const v8NysorLobbyResponse = await handleV8NysorLobbyWorkerRoute(
+    request,
+    env,
+    pathname,
+    method,
+    requireAuth,
+    () => resolveSessionUser(env.DB, token),
+  );
   if (v8NysorLobbyResponse) return v8NysorLobbyResponse;
 
   return jsonResponse({ error: 'Not found', path: pathname }, 404, request, env);
