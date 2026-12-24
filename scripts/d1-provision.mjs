@@ -6,8 +6,8 @@
  *   inspect      (default, read-only)  List migrations + inspect remote tables & row counts.
  *   verify       (read-only)           Verify all 19 tables, 32 FKs, 59 indexes, 23 triggers & FK integrity.
  *   verify-v3    (read-only)           Verify full additive 0001-0010 Draftwork 3.x schema & FK integrity.
- *   plan-upgrade (read-only)           Pre-flight check for contiguous additive upgrade to 0001-0018 (blocks gaps/out-of-order).
- *   verify-full  (read-only)           Verify full additive 0001-0018 schema, contiguous ledger & FK integrity.
+ *   plan-upgrade (read-only)           Pre-flight check for contiguous additive upgrade to 0001-0020 (blocks gaps/out-of-order).
+ *   verify-full  (read-only)           Verify full additive 0001-0020 schema, contiguous ledger & FK integrity.
  *   verify-seed  (read-only)           Verify demo row counts, is_demo safety invariants & FK integrity.
  *   migrate      (requires approval)   Pre-flight inspect -> apply pending migrations -> verify schema.
  *   seed         (requires approval)   Verify schema -> skip if already seeded -> run seed.sql -> verify-seed.
@@ -279,9 +279,11 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
   '0016_v9_nysor_engineering_sync.sql',
   '0017_github_account_linking.sql',
   '0018_gmail_oauth_launch_tickets.sql',
+  '0019_github_oauth_connections.sql',
+  '0020_github_ecosystem_integration.sql',
 ]);
 
-export const EXPECTED_FULL_INDEX_COUNT = 150;
+export const EXPECTED_FULL_INDEX_COUNT = 162;
 export const EXPECTED_FULL_TRIGGER_COUNT = 34;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
@@ -298,8 +300,11 @@ export const EXPECTED_FULL_TABLES = Object.freeze([
   'extensions', 'external_achievements', 'external_provider_connections',
   'external_webhooks', 'freelance_seller_profiles', 'gaming_mission_team_members',
   'gaming_mission_teams', 'gaming_missions', 'gaming_points_ledger',
-  'gaming_submissions', 'github_identities', 'github_links', 'github_oauth_states',
-  'github_repositories', 'github_webhook_deliveries', 'gmail_oauth_launch_tickets',
+  'gaming_submissions', 'github_api_cache', 'github_identities', 'github_links',
+  'github_oauth_credentials', 'github_oauth_states', 'github_oauth_transactions',
+  'github_project_links', 'github_repo_cache', 'github_repositories',
+  'github_sync_logs', 'github_task_links', 'github_webhook_deliveries',
+  'gmail_oauth_launch_tickets',
   'hiring_pipeline_notes', 'hiring_profiles', 'hiring_recruiters',
   'hiring_shortlists', 'learning_plans', 'learning_resources',
   'marketplace_disputes', 'marketplace_invoices', 'marketplace_payment_records',
@@ -507,7 +512,7 @@ export function evaluateFullSchemaVerification(objects, fkViolations = [], migra
 
 /**
  * Evaluates whether a production D1 database (e.g. baseline 0001-0004) can safely run
- * `wrangler d1 migrations apply` to reach the full contiguous 0001-0018 schema.
+ * `wrangler d1 migrations apply` to reach the full contiguous 0001-0020 schema.
  * Explicitly blocks skipped/out-of-order migration ledgers such as [0001..0004, 0018].
  */
 export function evaluateAdditiveUpgradeState(objects, migrationNames = [], tableRowCounts = {}) {
@@ -586,7 +591,7 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
   if (ledger.pending.length === 0) {
     const missingFull = EXPECTED_FULL_TABLES.filter((t) => !tableNames.includes(t));
     if (missingFull.length > 0) {
-      reasons.push(`All 18 migrations are recorded, but ${missingFull.length} table(s) are missing: ${missingFull.join(', ')}`);
+      reasons.push(`All ${ALL_MIGRATIONS_FULL.length} migrations are recorded, but ${missingFull.length} table(s) are missing: ${missingFull.join(', ')}`);
       return {
         status: 'INCONSISTENT_STATE',
         safeToMigrate: false,
@@ -602,7 +607,7 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
     return {
       status: 'FULL_SCHEMA_UP_TO_DATE',
       safeToMigrate: false,
-      reasons: ['All 18 contiguous migrations (0001-0018) and 144 expected tables are already present.'],
+      reasons: [`All ${ALL_MIGRATIONS_FULL.length} contiguous migrations (0001-0020) and ${EXPECTED_FULL_TABLES.length} expected tables are already present.`],
       tableNames,
       unexpectedTables,
       appliedMigrations: migrationNames,
@@ -1315,7 +1320,7 @@ function runPlanUpgrade(targetFlag) {
 }
 
 function runVerifyFull(targetFlag) {
-  console.log(`\n=== Draftwork D1 Full 0001-0018 Schema Verification (${DATABASE_NAME} / ${targetFlag}) ===`);
+  console.log(`\n=== Draftwork D1 Full 0001-0020 Schema Verification (${DATABASE_NAME} / ${targetFlag}) ===`);
   const seq = validateMigrationFileSequence();
   if (!seq.ok) {
     console.error('Migration file sequence check FAILED:', JSON.stringify(seq));
@@ -1408,7 +1413,7 @@ function main() {
   if (mode === 'verify-full') {
     const report = runVerifyFull(targetFlag);
     if (!report.ok) process.exit(1);
-    console.log('\nFull Draftwork 0001-0018 schema verification PASSED.');
+    console.log('\nFull Draftwork 0001-0020 schema verification PASSED.');
     return;
   }
 
@@ -1420,7 +1425,7 @@ function main() {
   }
 
   if (mode === 'migrate') {
-    // The production upgrade target is the complete contiguous 0001-0018 sequence.
+    // The production upgrade target is the complete contiguous 0001-0020 sequence.
     // Do not use the legacy 0001-0004 inspector/verifier here: it treats later
     // additive tables and migration ledger entries as unexpected.
     const plan = runPlanUpgrade(targetFlag);
@@ -1434,7 +1439,7 @@ function main() {
         console.error('\nSTOPPED: Full schema verification FAILED for an already-migrated database.');
         process.exit(1);
       }
-      console.log('\nAll 0001-0018 migrations are already applied and verified; nothing to do.');
+      console.log('\nAll 0001-0020 migrations are already applied and verified; nothing to do.');
       return;
     }
     if (!plan.safeToMigrate) {
@@ -1447,10 +1452,10 @@ function main() {
     runWrangler(['d1', 'migrations', 'apply', DATABASE_NAME, targetFlag, '--force'], { inheritOutput: true });
     const verifyReport = runVerifyFull(targetFlag);
     if (!verifyReport.ok) {
-      console.error('\nSTOPPED: Post-migration full 0001-0018 verification FAILED.');
+      console.error('\nSTOPPED: Post-migration full 0001-0020 verification FAILED.');
       process.exit(1);
     }
-    console.log('\nAll pending migrations applied and full 0001-0018 schema verification PASSED.');
+    console.log('\nAll pending migrations applied and full 0001-0020 schema verification PASSED.');
     return;
   }
 

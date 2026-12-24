@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Run plan-upgrade first; migrate applies the contiguous 0001-0018 chain after approval."
+        description: "Run plan-upgrade first; migrate applies the contiguous 0001-0020 chain after approval."
         required: true
         type: choice
         default: inspect
