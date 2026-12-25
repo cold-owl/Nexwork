@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Run plan-upgrade first; migrate applies the contiguous 0001-0024 chain after approval."
+        description: "Manual-only: run inspect/plan-upgrade first; migrate applies the contiguous 0001-0025 chain only after explicit approval."
         required: true
         type: choice
         default: inspect
