@@ -48,10 +48,11 @@ class Statement implements D1PreparedStatement {
 class SqliteD1 implements D1Database {
   public readonly raw: InstanceType<typeof DatabaseSync>;
 
-  constructor(options: { include0022?: boolean; include0023?: boolean; include0024?: boolean } = {}) {
+  constructor(options: { include0022?: boolean; include0023?: boolean; include0024?: boolean; include0025?: boolean } = {}) {
     const include0022 = options.include0022 !== false;
     const include0023 = options.include0023 !== false && include0022;
     const include0024 = options.include0024 !== false && include0023;
+    const include0025 = options.include0025 !== false && include0024;
     this.raw = new DatabaseSync(':memory:');
     this.raw.exec('PRAGMA foreign_keys = ON;');
     const migrationsDir = path.resolve(process.cwd(), 'database/migrations');
@@ -61,6 +62,7 @@ class SqliteD1 implements D1Database {
       .filter((f) => include0022 || !f.startsWith('0022_'))
       .filter((f) => include0023 || !f.startsWith('0023_'))
       .filter((f) => include0024 || !f.startsWith('0024_'))
+      .filter((f) => include0025 || !f.startsWith('0025_'))
       .sort();
     for (const file of files) {
       this.raw.exec(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));

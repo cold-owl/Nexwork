@@ -23,7 +23,12 @@ import {
   type NysorSubmissionStatus,
 } from '../../src/lib/nysorLobby.ts';
 import { computeNysorQuestDp } from '../../src/lib/unifiedEconomy.ts';
-import { tryAwardDpNonFatal } from './dpService.ts';
+import {
+  buildInsertRewardEventStatement,
+  prepareRewardEvent,
+  processRewardEventById,
+  type RewardEventOutcome,
+} from './dpService.ts';
 import { isSafeHttpUrl } from '../../src/lib/validation.ts';
 import { isMissingSchemaError, isUniqueConstraintError, normalizeSlug, safeJsonParse } from './d1Compat.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
@@ -756,23 +761,11 @@ export async function handleV8NysorLobbyWorkerRoute(
         }
         const note = String(body.data.reviewNote ?? body.data.note ?? '').trim().slice(0, 500);
         const now = new Date().toISOString();
+        let acceptanceActionId: string | null = null;
+        const rewardEvents: Array<{ eventId: string; userId: string; status: RewardEventOutcome['status'] }> = [];
         if (decision === 'accepted') {
-          const updateRes = await env.DB.prepare(
-            `UPDATE nysor_quest_submissions SET status = 'accepted', reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ? AND status != 'accepted'`,
-          )
-            .bind(user.id, note, now, sub.id)
-            .run();
-          if (Number(updateRes.meta?.changes ?? 0) === 0) {
-            return jsonResponse(
-              { error: 'This Nysor quest submission has already been accepted.' },
-              409,
-              request,
-              env,
-              { noStore: true },
-            );
-          }
-          // Record durable DP reward event outbox entry and process immediately (10–50 DP)
-          await tryAwardDpNonFatal(env.DB, {
+          acceptanceActionId = `nacc-${crypto.randomUUID()}`;
+          const prep = await prepareRewardEvent(env.DB, {
             userId: sub.user_id,
             policyKey: 'nysor_contribution',
             requestedAmount: computeNysorQuestDp(sub.difficulty),
@@ -783,17 +776,89 @@ export async function handleV8NysorLobbyWorkerRoute(
             metadata: { questId: sub.quest_id, specialization: sub.specialization, difficulty: sub.difficulty, progressionXp: Number(sub.reward_points) },
             actorUserId: user.id,
             actorService: 'nysor_quest_review',
+            acceptanceActionId,
           });
+          if (!prep.ok) {
+            return jsonResponse({ error: prep.error, code: prep.code }, prep.status, request, env, { noStore: true });
+          }
+
+          // Single atomic D1 batch: transition submission to 'accepted' with unique
+          // acceptance_action_id, insert dp_reward_events outbox row conditional on
+          // that exact acceptance_action_id, AND insert the audit record conditionally
+          // on the same acceptance_action_id. Any error rolls back all three writes.
+          const guard = {
+            sql: `EXISTS (SELECT 1 FROM nysor_quest_submissions WHERE id = ? AND acceptance_action_id = ?)`,
+            params: [sub.id, acceptanceActionId],
+          };
+          const auditDetail = (note || sub.id).slice(0, 400);
+          const batchResults = await env.DB.batch([
+            env.DB.prepare(
+              `UPDATE nysor_quest_submissions
+               SET status = 'accepted', reviewer_user_id = ?, review_note = ?, reviewed_at = ?, acceptance_action_id = ?
+               WHERE id = ? AND status != 'accepted'`,
+            ).bind(user.id, note, now, acceptanceActionId, sub.id),
+            buildInsertRewardEventStatement(env.DB, prep.event, { guard }),
+            env.DB.prepare(
+              `INSERT INTO nysor_lobby_audit_events (id, actor_user_id, actor_label, action, target_type, target_id, detail, created_at)
+               SELECT ?, ?, ?, ?, ?, ?, ?, ?
+               WHERE ${guard.sql}`,
+            ).bind(
+              `nla-${crypto.randomUUID()}`,
+              user.id,
+              actorLabel,
+              `nysor.submission.${decision}`,
+              'nysor_quest',
+              sub.quest_id,
+              auditDetail,
+              now,
+              ...guard.params,
+            ),
+          ]);
+          if (Number(batchResults[0]?.meta?.changes ?? 0) === 0) {
+            return jsonResponse(
+              { error: 'This Nysor quest submission has already been accepted.' },
+              409,
+              request,
+              env,
+              { noStore: true },
+            );
+          }
+
+          // Post-commit outbox processing: acceptance, durable pending reward event,
+          // and audit record are already committed atomically.
+          try {
+            const outcome = await processRewardEventById(env.DB, prep.event.eventId, prep.event.awardInput);
+            rewardEvents.push({ eventId: prep.event.eventId, userId: prep.event.userId, status: outcome.status });
+          } catch {
+            rewardEvents.push({ eventId: prep.event.eventId, userId: prep.event.userId, status: 'pending' });
+          }
         } else {
-          await env.DB.prepare(
-            `UPDATE nysor_quest_submissions SET status = ?, reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ?`,
+          const updateRes = await env.DB.prepare(
+            `UPDATE nysor_quest_submissions
+             SET status = ?, reviewer_user_id = ?, review_note = ?, reviewed_at = ?
+             WHERE id = ? AND status != 'accepted'`,
           )
             .bind(decision, user.id, note, now, sub.id)
             .run();
+          if (Number(updateRes.meta?.changes ?? 0) === 0) {
+            return jsonResponse(
+              { error: 'This Nysor quest submission has already been accepted and cannot be overwritten.' },
+              409,
+              request,
+              env,
+              { noStore: true },
+            );
+          }
+          await appendAuditEvent(env, { id: user.id, label: actorLabel }, `nysor.submission.${decision}`, 'nysor_quest', sub.quest_id, note || sub.id);
         }
-        await appendAuditEvent(env, { id: user.id, label: actorLabel }, `nysor.submission.${decision}`, 'nysor_quest', sub.quest_id, note || sub.id);
         const pointsAwarded = decision === 'accepted' ? Number(sub.reward_points) : 0;
-        return jsonResponse({ status: decision, awardedPoints: pointsAwarded, pointsAwarded }, 200, request, env, { noStore: true });
+        return jsonResponse(
+          { status: decision, acceptanceActionId, awardedPoints: pointsAwarded, pointsAwarded, rewardEvents },
+          200,
+          request,
+          env,
+          { noStore: true },
+        );
       }
 
       // Discussion post creation (rank-gated per room)

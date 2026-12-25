@@ -1,6 +1,6 @@
 # Economy Database Schema
 
-Schema state reflects migrations `0001` through `0024_economy_hardening.sql` (verified locally via `bun run db:rehearse`: **175 tables, 205 indexes, 35 triggers**, zero foreign-key issues).
+Schema state reflects migrations `0001` through `0025_atomic_review_outbox.sql` (verified locally via `bun run db:rehearse`: **175 tables, 208 indexes, 35 triggers**, zero foreign-key issues).
 
 ## Authoritative Append-Only Tables
 
@@ -19,7 +19,7 @@ Defined in `scripts/schema-invariants.mjs` and verified by both `scripts/rehears
 - `draftwork_points_ledger` — append-only DP transactions (`request_fingerprint` added in `0024`, unique partial index `idx_dp_ledger_unique_reversal`, trigger `trg_dp_ledger_block_legacy_migration` blocking retired `migration`/`legacy_migration` inserts)
 - `draftwork_points_balances` — materialized per-user DP balance & counters (`lifetime_migrated` column from `0022` retained as additive `0` for backward migration safety since remote `0022` state cannot be verified offline)
 - `dp_reward_policies` — server-side reward definitions bounded by min/max guardrails
-- `dp_reward_events` — durable, retryable DP reward outbox (`pending`, `issued`, `cap_blocked`, `failed`, `cancelled`) with bounded attempts and exponential backoff
+- `dp_reward_events` — durable, retryable DP reward outbox (`pending`, `issued`, `cap_blocked`, `failed`, `cancelled`) with bounded attempts, exponential backoff, and `acceptance_action_id` (from `0025`) linking each submission review event atomically to its winning `gaming_submissions` / `nysor_quest_submissions` acceptance transition
 - `dp_spend_catalog` — approved non-financial DP catalog items
 - `dp_user_entitlements` — redeemed catalog entitlements per user (stored `consumable` flag + `idx_dp_entitlements_active_non_consumable` partial unique index)
 - `dp_pending_rewards` — queued/pending verified reward grants

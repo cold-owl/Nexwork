@@ -7,7 +7,7 @@
  *   verify       (read-only)           Verify all 19 tables, 32 FKs, 59 indexes, 23 triggers & FK integrity.
  *   verify-v3    (read-only)           Verify full additive 0001-0010 Draftwork 3.x schema & FK integrity.
  *   plan-upgrade (read-only)           Pre-flight check for contiguous additive upgrade (blocks gaps/out-of-order).
- *   verify-full  (read-only)           Verify full schema (0001-0024), contiguous ledger, append-only triggers & FK integrity.
+ *   verify-full  (read-only)           Verify full schema (0001-0025), contiguous ledger, append-only triggers & FK integrity.
  *   verify-seed  (read-only)           Verify demo row counts, is_demo safety invariants & FK integrity.
  *   migrate      (requires approval)   Pre-flight inspect -> 0023 cleanup gate (if pending) -> apply pending migrations -> verify schema.
  *   seed         (requires approval)   Verify schema -> skip if already seeded -> run seed.sql -> verify-seed.
@@ -293,10 +293,11 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
   '0022_unified_draftwork_economy.sql',
   '0023_remove_legacy_currencies.sql',
   '0024_economy_hardening.sql',
+  '0025_atomic_review_outbox.sql',
 ]);
 
 export const MIGRATION_RANGE_LABEL = `0001-${String(ALL_MIGRATIONS_FULL.length).padStart(4, '0')}`;
-export const EXPECTED_FULL_INDEX_COUNT = 205;
+export const EXPECTED_FULL_INDEX_COUNT = 208;
 export const EXPECTED_FULL_TRIGGER_COUNT = 35;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
@@ -1567,7 +1568,7 @@ function main() {
   }
 
   if (mode === 'migrate') {
-    // The production upgrade target is the complete contiguous sequence (0001-0024).
+    // The production upgrade target is the complete contiguous sequence (0001-0025).
     const plan = runPlanUpgrade(targetFlag);
     if (!plan.seqOk) {
       console.error('\nSTOPPED: Migration files are not a valid contiguous sequence.');

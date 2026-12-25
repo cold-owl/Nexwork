@@ -14,7 +14,13 @@ import { isSafeHttpUrl } from '../../src/lib/validation.ts';
 import { isMissingSchemaError, isUniqueConstraintError, safeJsonParse } from './d1Compat.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
 import { computeGamingMissionDp } from '../../src/lib/unifiedEconomy.ts';
-import { tryAwardDpNonFatal } from './dpService.ts';
+import {
+  buildInsertRewardEventStatement,
+  prepareRewardEvent,
+  processRewardEventById,
+  type PreparedRewardEvent,
+  type RewardEventOutcome,
+} from './dpService.ts';
 import type { UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
 
@@ -245,6 +251,8 @@ export async function handleV7GamingWorkerRoute(
       const reward = Number(sub.points_reward);
       let awardedUserIds: string[] = [];
       let pointsAwardedTotal = 0;
+      let acceptanceActionId: string | null = null;
+      const rewardEvents: Array<{ eventId: string; userId: string; status: RewardEventOutcome['status'] }> = [];
       if (decision === 'accepted') {
         let recipients: string[] = [sub.user_id];
         let isTeamAward = false;
@@ -260,26 +268,11 @@ export async function handleV7GamingWorkerRoute(
             isTeamAward = true;
           }
         }
-        const updateRes = await env.DB.prepare(
-          `UPDATE gaming_submissions SET status = 'accepted', reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ? AND status != 'accepted'`,
-        )
-          .bind(user.id, note, now, sub.id)
-          .run();
-        if (Number(updateRes.meta?.changes ?? 0) === 0) {
-          return jsonResponse(
-            { error: 'This mission submission has already been accepted.' },
-            409,
-            request,
-            env,
-            { noStore: true },
-          );
-        }
-        awardedUserIds = recipients;
-        pointsAwardedTotal = reward * recipients.length;
-        // Record durable DP reward event outbox entry and process immediately (2–10 DP)
+        acceptanceActionId = `gacc-${crypto.randomUUID()}`;
         const dpAmount = computeGamingMissionDp(String(sub.difficulty));
+        const preparedEvents: PreparedRewardEvent[] = [];
         for (const recipientId of recipients) {
-          await tryAwardDpNonFatal(env.DB, {
+          const prep = await prepareRewardEvent(env.DB, {
             userId: recipientId,
             policyKey: 'gaming_mission',
             requestedAmount: dpAmount,
@@ -290,22 +283,78 @@ export async function handleV7GamingWorkerRoute(
             metadata: { missionId: sub.mission_id, track: sub.track, progressionXp: reward, isTeamAward },
             actorUserId: user.id,
             actorService: 'gaming_mission_review',
+            acceptanceActionId,
           });
+          if (!prep.ok) {
+            return jsonResponse({ error: prep.error, code: prep.code }, prep.status, request, env, { noStore: true });
+          }
+          preparedEvents.push(prep.event);
+        }
+
+        // Single atomic D1 batch: transition submission to 'accepted' with unique
+        // acceptance_action_id AND insert every dp_reward_events outbox row conditional
+        // on that exact acceptance_action_id. Any DB error rolls back the entire batch.
+        const guard = {
+          sql: `EXISTS (SELECT 1 FROM gaming_submissions WHERE id = ? AND acceptance_action_id = ?)`,
+          params: [sub.id, acceptanceActionId],
+        };
+        const batchResults = await env.DB.batch([
+          env.DB.prepare(
+            `UPDATE gaming_submissions
+             SET status = 'accepted', reviewer_user_id = ?, review_note = ?, reviewed_at = ?, acceptance_action_id = ?
+             WHERE id = ? AND status != 'accepted'`,
+          ).bind(user.id, note, now, acceptanceActionId, sub.id),
+          ...preparedEvents.map((evt) => buildInsertRewardEventStatement(env.DB, evt, { guard })),
+        ]);
+        if (Number(batchResults[0]?.meta?.changes ?? 0) === 0) {
+          return jsonResponse(
+            { error: 'This mission submission has already been accepted.' },
+            409,
+            request,
+            env,
+            { noStore: true },
+          );
+        }
+        awardedUserIds = recipients;
+        pointsAwardedTotal = reward * recipients.length;
+
+        // Post-commit outbox processing: submission acceptance and pending DP reward
+        // events are already durably committed atomically.
+        for (const evt of preparedEvents) {
+          try {
+            const outcome = await processRewardEventById(env.DB, evt.eventId, evt.awardInput);
+            rewardEvents.push({ eventId: evt.eventId, userId: evt.userId, status: outcome.status });
+          } catch {
+            rewardEvents.push({ eventId: evt.eventId, userId: evt.userId, status: 'pending' });
+          }
         }
       } else {
-        await env.DB.prepare(
-          `UPDATE gaming_submissions SET status = ?, reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ?`,
+        const updateRes = await env.DB.prepare(
+          `UPDATE gaming_submissions
+           SET status = ?, reviewer_user_id = ?, review_note = ?, reviewed_at = ?
+           WHERE id = ? AND status != 'accepted'`,
         )
           .bind(decision, user.id, note, now, sub.id)
           .run();
+        if (Number(updateRes.meta?.changes ?? 0) === 0) {
+          return jsonResponse(
+            { error: 'This mission submission has already been accepted and cannot be overwritten.' },
+            409,
+            request,
+            env,
+            { noStore: true },
+          );
+        }
       }
       return jsonResponse(
         {
           status: decision,
+          acceptanceActionId,
           awardedPoints: pointsAwardedTotal,
           pointsAwardedPerMember: decision === 'accepted' ? reward : 0,
           pointsAwardedTotal,
           awardedUserIds,
+          rewardEvents,
           submission: {
             id: sub.id,
             missionId: sub.mission_id,

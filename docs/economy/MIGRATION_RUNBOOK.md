@@ -1,6 +1,6 @@
-# Economy Migration Runbook (`0022`, `0023`, & `0024`)
+# Economy Migration Runbook (`0022`, `0023`, `0024`, & `0025`)
 
-> **Status:** Migrations `0022_unified_draftwork_economy.sql`, `0023_remove_legacy_currencies.sql`, and `0024_economy_hardening.sql` are implemented and rehearsed locally on in-memory SQLite only (`bun run db:rehearse`: 24 migrations, 175 tables, 205 indexes, 35 triggers, 0 FK issues). **Production D1 has not been modified.**
+> **Status:** Migrations `0022_unified_draftwork_economy.sql`, `0023_remove_legacy_currencies.sql`, `0024_economy_hardening.sql`, and `0025_atomic_review_outbox.sql` are implemented and rehearsed locally on in-memory SQLite only (`bun run db:rehearse`: 25 migrations, 175 tables, 208 indexes, 35 triggers, 0 FK issues). **Production D1 has not been modified.**
 
 ## 1. Preconditions & Durable Backup Policy
 
@@ -28,14 +28,14 @@ Because remote application state of `0022` cannot be confirmed offline, `0022` i
 
 If any check fails, the script aborts before executing `wrangler d1 migrations apply`.
 
-## 4. Step 3 — Apply `0023` & `0024` to Staging
+## 4. Step 3 — Apply `0023`, `0024`, & `0025` to Staging
 
-Deploy the updated application code alongside or before applying `0023` and `0024`.
+Deploy the updated application code alongside or before applying `0023`, `0024`, and `0025`.
 
 After applying:
 - Verify the 5 retired tables are absent.
-- Verify `dp_reward_events`, `request_fingerprint`, `idx_dp_ledger_unique_reversal`, `idx_dp_entitlements_active_non_consumable`, and `trg_dp_ledger_block_legacy_migration` are present.
-- Run `node scripts/d1-provision.mjs --remote --mode=verify-full` to verify all 175 tables, 205 indexes, 35 triggers, every trigger in `APPEND_ONLY_TABLES`, and zero FK violations.
+- Verify `dp_reward_events`, `request_fingerprint`, `idx_dp_ledger_unique_reversal`, `idx_dp_entitlements_active_non_consumable`, `trg_dp_ledger_block_legacy_migration`, `acceptance_action_id` columns on `gaming_submissions` / `nysor_quest_submissions` / `dp_reward_events`, and the `idx_*_acceptance_action` indexes are present.
+- Run `node scripts/d1-provision.mjs --remote --mode=verify-full` to verify all 175 tables, 208 indexes, 35 triggers, every trigger in `APPEND_ONLY_TABLES`, and zero FK violations.
 
 ## 5. Step 4 — Smoke Check & Paginated Reconciliation
 

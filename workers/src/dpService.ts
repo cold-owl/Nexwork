@@ -107,6 +107,7 @@ export interface DpRewardEventRow {
   last_error: string | null;
   next_retry_at: string | null;
   issued_entry_id: string | null;
+  acceptance_action_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1408,33 +1409,70 @@ export async function adminAdjustDp(
   return tx;
 }
 
-/**
- * Durable retryable DP reward outbox — replaces lossy silent catch hooks.
- * Persists the intent in `dp_reward_events` first so transient D1 failures never
- * silently drop earned DP and cap rejections are recorded explicitly as `cap_blocked`.
- */
-export async function recordAndProcessRewardEvent(
-  db: D1Database,
-  input: Parameters<typeof awardDp>[1],
-): Promise<{
+export interface PreparedRewardEvent {
+  eventId: string;
+  userId: string;
+  policyKey: DpRewardPolicyKey;
+  sourceSystem: DpSourceSystem;
+  sourceEventId: string;
+  requestedDp: number;
+  idempotencyKey: string;
+  fingerprint: string;
+  description: string;
+  metadataJson: string;
+  actorUserId: string | null;
+  actorService: string;
+  acceptanceActionId: string | null;
+  maxAttempts: number;
+  createdAt: string;
+  awardInput: Parameters<typeof awardDp>[1];
+}
+
+export type RewardEventOutcome = {
   awarded: boolean;
   amount: number;
   replayed?: boolean;
   eventId?: string;
-  status: 'issued' | 'pending' | 'cap_blocked' | 'failed' | 'conflict' | 'migration_pending';
+  status: 'issued' | 'pending' | 'cap_blocked' | 'failed' | 'cancelled' | 'conflict' | 'migration_pending';
   note?: string;
-}> {
+};
+
+/**
+ * Validate reward policy, clamp DP amount, and compute deterministic SHA-256
+ * request fingerprint WITHOUT writing to the database.
+ * Designed so callers can compose `buildInsertRewardEventStatement()` inside an
+ * atomic `db.batch()` transaction alongside the originating state transition.
+ */
+export async function prepareRewardEvent(
+  db: D1Database,
+  input: Parameters<typeof awardDp>[1] & { acceptanceActionId?: string | null },
+): Promise<{ ok: true; event: PreparedRewardEvent } | DpMutationError> {
+  const unsupported = rejectUnsupportedTypeOrSource('earn', input.sourceSystem);
+  if (unsupported) return unsupported;
+
   const key = input.idempotencyKey.trim();
+  if (!validateIdempotencyKey(key)) {
+    return { ok: false, status: 400, code: 'invalid_idempotency_key', error: 'Idempotency key must be 6–160 safe characters.' };
+  }
+
   const policies = await loadRewardPolicies(db);
   const dbPolicy = policies.find((p) => p.policy_key === input.policyKey);
   const fallback = getRewardPolicyByKey(input.policyKey);
-  const minDp = dbPolicy ? Number(dbPolicy.min_dp) : fallback?.minDp ?? 1;
-  const maxDp = dbPolicy ? Number(dbPolicy.max_dp) : fallback?.maxDp ?? 250;
-  const defaultDp = dbPolicy ? Number(dbPolicy.default_dp) : fallback?.defaultDp ?? 10;
-  const requestedDp = Math.max(
-    1,
-    input.requestedAmount !== undefined ? clampRewardToPolicy({ minDp, maxDp }, input.requestedAmount) : defaultDp,
-  );
+  if (!dbPolicy && !fallback) {
+    return { ok: false, status: 400, code: 'unknown_policy', error: `Unknown reward policy: ${input.policyKey}` };
+  }
+
+  const minDp = dbPolicy ? Number(dbPolicy.min_dp) : fallback!.minDp;
+  const maxDp = dbPolicy ? Number(dbPolicy.max_dp) : fallback!.maxDp;
+  const defaultDp = dbPolicy ? Number(dbPolicy.default_dp) : fallback!.defaultDp;
+  const requestedDp =
+    input.requestedAmount !== undefined
+      ? clampRewardToPolicy({ minDp, maxDp }, input.requestedAmount)
+      : defaultDp;
+  if (requestedDp <= 0) {
+    return { ok: false, status: 400, code: 'zero_reward', error: 'Policy resolved to zero DP.' };
+  }
+
   const metadata = { policyKey: input.policyKey, ...(input.metadata ?? {}) };
   const metadataJson = JSON.stringify(metadata);
   const fingerprint = await computeDpRequestFingerprint({
@@ -1450,43 +1488,170 @@ export async function recordAndProcessRewardEvent(
 
   const now = new Date().toISOString();
   const eventId = `dpevt-${crypto.randomUUID()}`;
+  const acceptanceActionId = input.acceptanceActionId?.trim() || null;
 
-  try {
-    await db
+  return {
+    ok: true,
+    event: {
+      eventId,
+      userId: input.userId,
+      policyKey: input.policyKey,
+      sourceSystem: input.sourceSystem,
+      sourceEventId: input.sourceEventId.slice(0, 140),
+      requestedDp,
+      idempotencyKey: key,
+      fingerprint,
+      description: input.description.trim().slice(0, 280),
+      metadataJson,
+      actorUserId: input.actorUserId ?? null,
+      actorService: input.actorService.slice(0, 60),
+      acceptanceActionId,
+      maxAttempts: OUTBOX_DEFAULT_MAX_ATTEMPTS,
+      createdAt: now,
+      awardInput: {
+        userId: input.userId,
+        policyKey: input.policyKey,
+        requestedAmount: requestedDp,
+        sourceSystem: input.sourceSystem,
+        sourceEventId: input.sourceEventId,
+        idempotencyKey: key,
+        description: input.description,
+        metadata: input.metadata,
+        actorUserId: input.actorUserId,
+        actorService: input.actorService,
+      },
+    },
+  };
+}
+
+/**
+ * Build a prepared statement inserting a durable `dp_reward_events` outbox row.
+ * When `guard` is supplied (recommended for atomic acceptance batches), uses
+ * `INSERT INTO ... SELECT ... WHERE <guard.sql>` so:
+ *   - Losing concurrent transactions insert 0 rows cleanly.
+ *   - Unique constraint violations on winning transactions fail loudly and roll
+ *     back the entire `db.batch()`.
+ */
+export function buildInsertRewardEventStatement(
+  db: D1Database,
+  event: PreparedRewardEvent,
+  options?: {
+    ignoreDuplicates?: boolean;
+    guard?: { sql: string; params: unknown[] };
+  },
+): D1PreparedStatement {
+  const insertVerb = options?.ignoreDuplicates ? 'INSERT OR IGNORE INTO' : 'INSERT INTO';
+  const baseParams = [
+    event.eventId,
+    event.userId,
+    event.policyKey,
+    event.sourceSystem,
+    event.sourceEventId,
+    event.requestedDp,
+    event.idempotencyKey,
+    event.fingerprint,
+    event.description,
+    event.metadataJson,
+    event.actorUserId,
+    event.actorService,
+    event.acceptanceActionId,
+    event.maxAttempts,
+    event.createdAt,
+    event.createdAt,
+  ];
+  if (options?.guard) {
+    return db
       .prepare(
-        `INSERT OR IGNORE INTO dp_reward_events (
+        `${insertVerb} dp_reward_events (
            id, user_id, policy_key, source_system, source_event_id, requested_dp,
            idempotency_key, request_fingerprint, description, metadata_json,
-           actor_user_id, actor_service, status, attempts, max_attempts, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`,
+           actor_user_id, actor_service, acceptance_action_id, status, attempts, max_attempts, created_at, updated_at
+         )
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?
+         WHERE ${options.guard.sql}`,
       )
-      .bind(
-        eventId,
-        input.userId,
-        input.policyKey,
-        input.sourceSystem,
-        input.sourceEventId.slice(0, 140),
-        requestedDp,
-        key,
-        fingerprint,
-        input.description.trim().slice(0, 280),
-        metadataJson,
-        input.actorUserId ?? null,
-        input.actorService.slice(0, 60),
-        OUTBOX_DEFAULT_MAX_ATTEMPTS,
-        now,
-        now,
-      )
-      .run();
+      .bind(...baseParams, ...options.guard.params);
+  }
+  return db
+    .prepare(
+      `${insertVerb} dp_reward_events (
+         id, user_id, policy_key, source_system, source_event_id, requested_dp,
+         idempotency_key, request_fingerprint, description, metadata_json,
+         actor_user_id, actor_service, acceptance_action_id, status, attempts, max_attempts, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`,
+    )
+    .bind(...baseParams);
+}
+
+/**
+ * Process an already-persisted `dp_reward_events` row by ID.
+ * Call ONLY AFTER the originating atomic acceptance batch has committed.
+ * Safe under duplicate/concurrent execution: terminal states (`issued`, `cancelled`)
+ * short-circuit immediately and ledger uniqueness prevents double issuance.
+ */
+export async function processRewardEventById(
+  db: D1Database,
+  eventId: string,
+  originalInput?: Parameters<typeof awardDp>[1],
+): Promise<RewardEventOutcome> {
+  try {
+    const row = await db
+      .prepare(`SELECT * FROM dp_reward_events WHERE id = ? LIMIT 1`)
+      .bind(eventId)
+      .first<DpRewardEventRow>();
+    if (!row) {
+      return { awarded: false, amount: 0, eventId, status: 'failed', note: 'Reward event not found.' };
+    }
+    if (row.status === 'issued') {
+      return { awarded: false, amount: Number(row.requested_dp), replayed: true, eventId: row.id, status: 'issued' };
+    }
+    if (row.status === 'cancelled') {
+      return { awarded: false, amount: 0, eventId: row.id, status: 'cancelled', note: 'Reward event was cancelled.' };
+    }
+    return processPersistedRewardEvent(db, row, originalInput);
+  } catch (err) {
+    if (isMissingSchemaError(err)) {
+      return { awarded: false, amount: 0, eventId, status: 'migration_pending', note: 'migration_0025_pending' };
+    }
+    return {
+      awarded: false,
+      amount: 0,
+      eventId,
+      status: 'failed',
+      note: err instanceof Error ? err.message.slice(0, 200) : 'reward_outbox_error',
+    };
+  }
+}
+
+/**
+ * Durable retryable DP reward outbox — replaces lossy silent catch hooks.
+ * Persists the intent in `dp_reward_events` first so transient D1 failures never
+ * silently drop earned DP and cap rejections are recorded explicitly as `cap_blocked`.
+ *
+ * For submission acceptances, prefer `prepareRewardEvent()` +
+ * `buildInsertRewardEventStatement()` inside the atomic acceptance `db.batch()`,
+ * followed by `processRewardEventById()` strictly post-commit.
+ */
+export async function recordAndProcessRewardEvent(
+  db: D1Database,
+  input: Parameters<typeof awardDp>[1],
+): Promise<RewardEventOutcome> {
+  try {
+    const prepared = await prepareRewardEvent(db, input);
+    if (!prepared.ok) {
+      return { awarded: false, amount: 0, status: 'failed', note: prepared.error };
+    }
+    const { event } = prepared;
+    await buildInsertRewardEventStatement(db, event, { ignoreDuplicates: true }).run();
 
     const row = await db
       .prepare(`SELECT * FROM dp_reward_events WHERE idempotency_key = ? LIMIT 1`)
-      .bind(key)
+      .bind(event.idempotencyKey)
       .first<DpRewardEventRow>();
     if (!row) {
       return { awarded: false, amount: 0, status: 'failed', note: 'Failed to persist reward event.' };
     }
-    if (row.request_fingerprint && row.request_fingerprint !== fingerprint) {
+    if (row.request_fingerprint && row.request_fingerprint !== event.fingerprint) {
       return {
         awarded: false,
         amount: 0,
@@ -1498,11 +1663,14 @@ export async function recordAndProcessRewardEvent(
     if (row.status === 'issued') {
       return { awarded: false, amount: Number(row.requested_dp), replayed: true, eventId: row.id, status: 'issued' };
     }
+    if (row.status === 'cancelled') {
+      return { awarded: false, amount: 0, eventId: row.id, status: 'cancelled', note: 'Reward event was cancelled.' };
+    }
 
-    return processPersistedRewardEvent(db, row, input);
+    return processPersistedRewardEvent(db, row, event.awardInput);
   } catch (err) {
     if (isMissingSchemaError(err)) {
-      return { awarded: false, amount: 0, status: 'migration_pending', note: 'migration_0024_pending' };
+      return { awarded: false, amount: 0, status: 'migration_pending', note: 'migration_0025_pending' };
     }
     return {
       awarded: false,
@@ -1522,9 +1690,16 @@ async function processPersistedRewardEvent(
   amount: number;
   replayed?: boolean;
   eventId: string;
-  status: 'issued' | 'pending' | 'cap_blocked' | 'failed';
+  status: 'issued' | 'pending' | 'cap_blocked' | 'failed' | 'cancelled';
   note?: string;
 }> {
+  if (row.status === 'issued') {
+    return { awarded: false, amount: Number(row.requested_dp), replayed: true, eventId: row.id, status: 'issued' };
+  }
+  if (row.status === 'cancelled') {
+    return { awarded: false, amount: 0, eventId: row.id, status: 'cancelled', note: 'Reward event was cancelled.' };
+  }
+
   const nextAttempts = Number(row.attempts) + 1;
   const maxAttempts = Number(row.max_attempts || OUTBOX_DEFAULT_MAX_ATTEMPTS);
   const meta = safeParseObject(row.metadata_json);
@@ -1549,19 +1724,20 @@ async function processPersistedRewardEvent(
     const res = await awardDp(db, awardInput);
     const updatedAt = new Date().toISOString();
     if (res.ok) {
-      await db
+      const upd = await db
         .prepare(
           `UPDATE dp_reward_events
-           SET status = 'issued', attempts = ?, issued_entry_id = ?, last_error_code = NULL,
+           SET status = 'issued', attempts = MAX(attempts, ?), issued_entry_id = ?, last_error_code = NULL,
                last_error = NULL, next_retry_at = NULL, updated_at = ?
-           WHERE id = ?`,
+           WHERE id = ? AND status != 'cancelled'`,
         )
         .bind(nextAttempts, res.entry.id, updatedAt, row.id)
         .run();
+      const wonStatusUpdate = Number(upd.meta?.changes ?? 0) > 0;
       return {
-        awarded: !res.replayed,
+        awarded: !res.replayed && wonStatusUpdate,
         amount: res.entry.amount,
-        replayed: res.replayed,
+        replayed: res.replayed || !wonStatusUpdate,
         eventId: row.id,
         status: 'issued',
       };
@@ -1571,9 +1747,9 @@ async function processPersistedRewardEvent(
       await db
         .prepare(
           `UPDATE dp_reward_events
-           SET status = 'cap_blocked', attempts = ?, last_error_code = ?, last_error = ?,
+           SET status = 'cap_blocked', attempts = MAX(attempts, ?), last_error_code = ?, last_error = ?,
                next_retry_at = NULL, updated_at = ?
-           WHERE id = ?`,
+           WHERE id = ? AND status NOT IN ('issued', 'cancelled')`,
         )
         .bind(nextAttempts, res.code, res.error.slice(0, 280), updatedAt, row.id)
         .run();
@@ -1586,9 +1762,9 @@ async function processPersistedRewardEvent(
     await db
       .prepare(
         `UPDATE dp_reward_events
-         SET status = ?, attempts = ?, last_error_code = ?, last_error = ?,
+         SET status = ?, attempts = MAX(attempts, ?), last_error_code = ?, last_error = ?,
              next_retry_at = ?, updated_at = ?
-         WHERE id = ?`,
+         WHERE id = ? AND status NOT IN ('issued', 'cancelled')`,
       )
       .bind(exhausted ? 'failed' : 'pending', nextAttempts, res.code, res.error.slice(0, 280), nextRetryAt, updatedAt, row.id)
       .run();
@@ -1608,9 +1784,9 @@ async function processPersistedRewardEvent(
     await db
       .prepare(
         `UPDATE dp_reward_events
-         SET status = ?, attempts = ?, last_error_code = 'transient_error', last_error = ?,
+         SET status = ?, attempts = MAX(attempts, ?), last_error_code = 'transient_error', last_error = ?,
              next_retry_at = ?, updated_at = ?
-         WHERE id = ?`,
+         WHERE id = ? AND status NOT IN ('issued', 'cancelled')`,
       )
       .bind(exhausted ? 'failed' : 'pending', nextAttempts, msg, nextRetryAt, updatedAt, row.id)
       .run();
