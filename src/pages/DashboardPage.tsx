@@ -25,6 +25,7 @@ import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
 import { PendingInvitationsCard } from '../components/settings/Phase26AppPanels';
 import { DashboardEcosystemPanel } from '../components/ecosystem/DashboardEcosystemPanel';
+import { SpatialStage } from '../components/spatial/SpatialStage';
 
 interface DashboardResponse {
   user: PublicUser;
@@ -366,13 +367,40 @@ export default function DashboardPage() {
 
   if (!user) {
     return (
-      <div className="max-w-[720px] mx-auto px-5 md:px-8 py-20 text-center">
-        <EmptyState
-          title="Sign in to open your workspace"
-          description="Track your created projects, joined teams, assigned tasks, saved projects, and contribution records."
-          action={<LinkButton to="/login">Sign in</LinkButton>}
-        />
-      </div>
+      <section className="relative min-h-[78vh] bg-canvas-subtle overflow-hidden flex items-end lg:items-center">
+        <div className="absolute inset-0 lg:left-[26%]">
+          <SpatialStage
+            kind="dashboard"
+            frameless
+            data={{ seed: 'workspace-chamber', primaryCount: 5, secondaryCount: 3, tertiaryCount: 4 }}
+            heightClass="h-full"
+          />
+        </div>
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 via-35% to-transparent" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-transparent to-canvas/20" />
+
+        <div className="relative max-w-[1360px] w-full mx-auto px-5 md:px-10 py-16 lg:py-24">
+          <div className="max-w-xl space-y-5">
+            <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-accent">
+              Workspace chamber
+            </p>
+            <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-[-0.03em] leading-[0.98] text-ink">
+              Your drafting table awaits.
+            </h1>
+            <p className="text-sm sm:text-base text-ink-secondary leading-relaxed max-w-lg">
+              Track created projects, joined teams, assigned tasks, verified contribution records, and saved repositories inside one quiet obsidian workspace.
+            </p>
+            <div className="pt-2 flex flex-wrap items-center gap-3">
+              <LinkButton to="/login" variant="primary" size="lg">
+                Sign in to workspace
+              </LinkButton>
+              <LinkButton to="/discover" variant="secondary" size="lg">
+                Explore atlas
+              </LinkButton>
+            </div>
+          </div>
+        </div>
+      </section>
     );
   }
 
@@ -423,75 +451,100 @@ export default function DashboardPage() {
   const learningPlans = learningState.data ?? [];
 
   return (
-    <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-line">
-        <div>
-          <p className="text-xs font-mono text-ink-muted">Workspace</p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-ink">
-            {data.user.displayName}
-          </h1>
-          <p className="mt-1.5 text-sm text-ink-secondary">
-            {activeFocusMeta.hint}{' '}
-            &middot;{' '}
-            <Link to={`/u/${data.user.username}`} className="text-ink-secondary hover:text-accent">
-              Profile
-            </Link>
-            {' '}&middot;{' '}
-            <Link to={`/u/${data.user.username}/portfolio`} className="text-ink-secondary hover:text-accent">
-              Portfolio
-            </Link>
-            {completionCount < 4 ? (
-              <>
-                {' '}&middot;{' '}
-                <Link to={`/u/${data.user.username}`} className="text-accent hover:underline">
-                  Complete ({completionCount}/4)
-                </Link>
-              </>
-            ) : null}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <LinkButton to="/projects/create" variant="primary" size="sm">
-            Start a project
-          </LinkButton>
-          <LinkButton to="/settings" variant="secondary" size="sm">
-            Settings
-          </LinkButton>
-          <Button variant="ghost" size="sm" onClick={() => logout()}>
-            Sign out
-          </Button>
-        </div>
-      </div>
+    <div className="min-h-full">
+      {/* Edge-to-edge obsidian workspace command masthead */}
+      <section className="relative bg-canvas-subtle border-b border-line overflow-hidden">
+        <div className="relative min-h-[260px] lg:min-h-[300px] w-full flex items-end">
+          <div className="absolute inset-0 lg:left-[26%]">
+            <SpatialStage
+              kind="dashboard"
+              frameless
+              data={{
+                seed: data.user.username,
+                focusTarget: focus,
+                primaryCount: activeProjects.length,
+                secondaryCount: activeAssignedTasks,
+                tertiaryCount: maintainerApproved + autoVerified,
+              }}
+              heightClass="h-full"
+            />
+          </div>
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 via-35% to-transparent" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-transparent to-canvas/20" />
 
-      {/* Real workspace summary strip */}
-      <dl className="grid grid-cols-2 md:grid-cols-4 gap-6 border-b border-line pb-7 tabular-nums">
-        <div>
-          <dt className="text-xs text-ink-muted">Projects</dt>
-          <dd className="mt-1 text-2xl font-semibold text-ink">{activeProjects.length}</dd>
-          <p className="text-[11px] font-mono text-ink-muted mt-0.5">
+          <div className="relative max-w-[1360px] w-full mx-auto px-5 md:px-10 py-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <div>
+              <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-accent">
+                Workspace · {activeFocusMeta.label}
+              </p>
+              <h1 className="mt-2 font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[0.98] text-ink">
+                {data.user.displayName}
+              </h1>
+              <p className="mt-3 text-sm text-ink-secondary max-w-xl">
+                {activeFocusMeta.hint}{' '}
+                &middot;{' '}
+                <Link to={`/u/${data.user.username}`} className="text-ink-secondary hover:text-accent">
+                  Profile
+                </Link>
+                {' '}&middot;{' '}
+                <Link to={`/u/${data.user.username}/portfolio`} className="text-ink-secondary hover:text-accent">
+                  Portfolio
+                </Link>
+                {completionCount < 4 ? (
+                  <>
+                    {' '}&middot;{' '}
+                    <Link to={`/u/${data.user.username}`} className="text-accent hover:underline">
+                      Complete ({completionCount}/4)
+                    </Link>
+                  </>
+                ) : null}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <LinkButton to="/projects/create" variant="primary" size="sm">
+                Start a project
+              </LinkButton>
+              <LinkButton to="/settings" variant="secondary" size="sm">
+                Settings
+              </LinkButton>
+              <Button variant="ghost" size="sm" onClick={() => logout()}>
+                Sign out
+              </Button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10 space-y-8">
+      {/* Hairline-ruled architectural workspace metrics */}
+      <dl className="grid grid-cols-2 md:grid-cols-4 border-y border-line divide-y md:divide-y-0 md:divide-x divide-line tabular-nums">
+        <div className="px-5 py-5">
+          <dt className="text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">01 · Projects</dt>
+          <dd className="mt-2 font-display text-3xl font-semibold text-ink">{activeProjects.length}</dd>
+          <p className="text-[11px] font-mono text-ink-muted mt-1">
             {data.createdProjects.length} created &middot; {data.joinedProjects.length} joined
           </p>
         </div>
-        <div>
-          <dt className="text-xs text-ink-muted">Active tasks</dt>
-          <dd className="mt-1 text-2xl font-semibold text-ink">{activeAssignedTasks}</dd>
-          <p className="text-[11px] font-mono text-ink-muted mt-0.5">
+        <div className="px-5 py-5">
+          <dt className="text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">02 · Active tasks</dt>
+          <dd className="mt-2 font-display text-3xl font-semibold text-ink">{activeAssignedTasks}</dd>
+          <p className="text-[11px] font-mono text-ink-muted mt-1">
             {data.assignedTasks.length} total assigned
           </p>
         </div>
-        <div>
-          <dt className="text-xs text-ink-muted">Verified work</dt>
-          <dd className="mt-1 text-2xl font-semibold text-ink">{maintainerApproved + autoVerified}</dd>
-          <p className="text-[11px] font-mono text-ink-muted mt-0.5">
+        <div className="px-5 py-5">
+          <dt className="text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">03 · Verified work</dt>
+          <dd className="mt-2 font-display text-3xl font-semibold text-ink">{maintainerApproved + autoVerified}</dd>
+          <p className="text-[11px] font-mono text-ink-muted mt-1">
             {maintainerApproved} approved &middot; {autoVerified} verified
           </p>
         </div>
-        <div>
-          <dt className="text-xs text-ink-muted">Attention</dt>
-          <dd className="mt-1 text-2xl font-semibold text-ink">
+        <div className="px-5 py-5">
+          <dt className="text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">04 · Attention</dt>
+          <dd className="mt-2 font-display text-3xl font-semibold text-ink">
             {data.pendingRequests.length + unreadNotifications}
           </dd>
-          <p className="text-[11px] font-mono text-ink-muted mt-0.5">
+          <p className="text-[11px] font-mono text-ink-muted mt-1">
             {data.pendingRequests.length} requests &middot; {unreadNotifications} unread
           </p>
         </div>
@@ -1327,6 +1380,7 @@ export default function DashboardPage() {
       ) : null}
       <div className="mt-10">
         <DashboardEcosystemPanel />
+      </div>
       </div>
     </div>
   );

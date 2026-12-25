@@ -26,6 +26,7 @@ import { formatProjectTypeLabel } from '../lib/format';
 import { ProjectCard } from '../components/projects/ProjectCard';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
+import { SpatialStage } from '../components/spatial/SpatialStage';
 
 const ACTIVITY_LABELS: Record<ProjectActivityStatus, string> = {
   recently_active: 'Recently active (7d)',
@@ -103,7 +104,8 @@ export default function DiscoverPage() {
   const [copiedLink, setCopiedLink] = useState(false);
   const [showRecommendations, setShowRecommendations] = useState(true);
   const [criteria, setCriteria] = useState<ProjectFilterCriteria>(() => readInitialCriteria(searchParams));
-  const [layout, setLayout] = useState<'grid' | 'list'>('grid');
+  const [layout, setLayout] = useState<'grid' | 'list'>('list');
+  const [selectedNodeIdx, setSelectedNodeIdx] = useState<number>(-1);
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 12;
 
@@ -266,41 +268,140 @@ export default function DiscoverPage() {
     });
   }
 
-  return (
-    <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-12 lg:py-16">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-8 border-b border-line">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight text-ink">Explore projects</h1>
-          <p className="mt-2 text-sm text-ink-secondary max-w-xl">
-            Browse early ideas without a repository yet, active teams, and established open-source projects looking for collaborators.
-          </p>
-          <nav aria-label="Discovery sections" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <span className="font-medium text-ink">Projects</span>
-            <span aria-hidden="true" className="text-ink-muted">&middot;</span>
-            <Link to="/network?tab=discover" className="text-ink-secondary hover:text-accent transition-colors">
-              People
-            </Link>
-            <span aria-hidden="true" className="text-ink-muted">&middot;</span>
-            <Link to="/opportunities" className="text-ink-secondary hover:text-accent transition-colors">
-              Opportunities
-            </Link>
-            <span aria-hidden="true" className="text-ink-muted">&middot;</span>
-            <Link to="/services" className="text-ink-secondary hover:text-accent transition-colors">
-              Services
-            </Link>
-          </nav>
-        </div>
-        <LinkButton to="/projects/create" variant="primary" size="md" className="self-start md:self-auto">
-          Start a project
-        </LinkButton>
-      </div>
+  const atlasNodes = filteredProjects.slice(0, 8);
+  const activeAtlasIdx = atlasNodes.length > 0 ? Math.min(selectedNodeIdx, atlasNodes.length - 1) : 0;
+  const activeAtlasProject = atlasNodes[activeAtlasIdx] ?? null;
 
+  return (
+    <div className="min-h-full">
+      {/* Full-bleed obsidian Spatial Atlas masthead */}
+      <section className="relative border-b border-line bg-canvas-subtle overflow-hidden">
+        <div className="relative min-h-[300px] sm:min-h-[340px] lg:h-[370px] w-full flex flex-col justify-between">
+          <div className="absolute inset-0 lg:left-[28%]">
+            <SpatialStage
+              kind="discover"
+              frameless
+              data={{
+                seed: criteria.category + ':' + criteria.maturity,
+                primaryCount: filteredProjects.length,
+                selectedIndex: activeAtlasIdx,
+                nodes: filteredProjects.slice(0, 20).map((p) => ({
+                  id: p.id,
+                  label: p.name,
+                  group: p.category,
+                  weight: p.maturityLevel === 'established' ? 0.95 : p.maturityLevel === 'active' ? 0.62 : 0.3,
+                  highlighted: Boolean(p.isBookmarked) || p.openTaskCount > 0,
+                })),
+              }}
+              heightClass="h-full"
+            />
+          </div>
+          {/* Architectural typography scrims */}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 via-35% to-transparent" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-transparent to-canvas/20" />
+
+          <div className="relative z-10 max-w-[1360px] w-full mx-auto px-5 md:px-10 py-6 sm:py-8 lg:py-10 flex flex-1 flex-col justify-between gap-6">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">
+                <span className="text-accent whitespace-nowrap">01 / Atlas</span>
+                <span aria-hidden="true" className="hidden sm:inline">·</span>
+                <nav aria-label="Discovery sections" className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="text-ink">Projects</span>
+                  <Link to="/network?tab=discover" className="hover:text-accent transition-colors">
+                    People
+                  </Link>
+                  <Link to="/opportunities" className="hover:text-accent transition-colors">
+                    Opportunities
+                  </Link>
+                  <Link to="/services" className="hover:text-accent transition-colors">
+                    Services
+                  </Link>
+                </nav>
+              </div>
+              <Link
+                to="/settings#spatial"
+                className="hidden sm:inline text-[11px] font-mono text-ink-muted hover:text-accent transition-colors whitespace-nowrap"
+              >
+                Display settings
+              </Link>
+            </div>
+
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+              <div className="max-w-xl">
+                <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[0.98] text-ink">
+                  Project atlas
+                </h1>
+                <p className="mt-3 text-sm text-ink-secondary leading-relaxed max-w-lg">
+                  Early ideas without a repository yet, active teams, and established open-source systems mapped spatially by maturity.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 shrink-0">
+                {activeAtlasProject ? (
+                  <Link
+                    to={`/projects/${activeAtlasProject.slug}`}
+                    className="group text-right hidden sm:block pr-4 border-r border-line"
+                  >
+                    <p className="text-[10px] font-mono uppercase tracking-[0.14em] text-accent">
+                      Focused node · 0{activeAtlasIdx + 1}
+                    </p>
+                    <p className="text-sm font-medium text-ink group-hover:text-accent transition-colors">
+                      {activeAtlasProject.name}
+                    </p>
+                  </Link>
+                ) : null}
+                <LinkButton to="/projects/create" variant="primary" size="md">
+                  Start a project
+                </LinkButton>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Interactive node selector strip wired directly to 3D atlas focus */}
+        {atlasNodes.length > 0 ? (
+          <div className="border-t border-line bg-canvas/90 overflow-x-auto">
+            <div
+              role="group"
+              aria-label="Focus project node in spatial atlas"
+              className="max-w-[1360px] mx-auto px-5 md:px-10 flex items-stretch divide-x divide-line min-w-max"
+            >
+              {atlasNodes.map((proj, idx) => {
+                const active = idx === activeAtlasIdx;
+                return (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSelectedNodeIdx(idx)}
+                    className={`relative px-4 py-3 text-left transition-colors cursor-pointer whitespace-nowrap ${
+                      active ? 'text-ink bg-surface/60' : 'text-ink-muted hover:text-ink-secondary'
+                    }`}
+                  >
+                    {active ? (
+                      <span className="absolute inset-x-0 top-0 h-[2px] bg-accent" aria-hidden="true" />
+                    ) : null}
+                    <span className="block font-mono text-[10px] tracking-wider text-ink-muted">
+                      0{idx + 1} · {proj.maturityLevel}
+                    </span>
+                    <span className="block text-xs font-medium mt-0.5 max-w-[160px] truncate">
+                      {proj.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10">
       {/* Personalized recommendations (based strictly on declared profile skills & interests) */}
       {!loading && !error && activeFilterCount === 0 && recommendations.length > 0 ? (
-        <section className="py-7 border-b border-line">
+        <section className="pb-8 mb-8 border-b border-line">
           <div className="flex flex-wrap items-baseline justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-ink">Recommended for your profile</h2>
+              <h2 className="font-display text-lg font-medium tracking-tight text-ink">Recommended for your profile</h2>
               <p className="mt-1 text-xs text-ink-muted">
                 Matched from your declared skills and interests only — not an assessment of ability.
               </p>
@@ -308,9 +409,9 @@ export default function DiscoverPage() {
             <button
               type="button"
               onClick={() => setShowRecommendations((v) => !v)}
-              className="text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer whitespace-nowrap"
+              className="text-xs font-mono text-ink-secondary hover:text-ink cursor-pointer whitespace-nowrap"
             >
-              {showRecommendations ? 'Hide suggestions' : 'Show suggestions'}
+              {showRecommendations ? 'Hide' : 'Show'}
             </button>
           </div>
           {showRecommendations ? (
@@ -330,14 +431,14 @@ export default function DiscoverPage() {
         </section>
       ) : null}
 
-      {/* Filter & Search Toolbar */}
-      <div className="py-6 border-b border-line space-y-4">
-        <div className="flex flex-col lg:flex-row gap-3">
+      {/* Borderless architectural search & filter rail */}
+      <div className="pb-5 border-b border-line space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-end gap-4 pb-3 border-b border-line">
           <div className="relative flex-1">
             <label htmlFor="discover-search" className="sr-only">
               Search projects
             </label>
-            <Search className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+            <Search className="w-4 h-4 text-ink-muted absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
             <input
               id="discover-search"
               type="search"
@@ -351,68 +452,66 @@ export default function DiscoverPage() {
                 }));
               }}
               placeholder="Search projects, technologies, roles, or maintainers..."
-              className="w-full h-10 pl-10 pr-4 text-sm bg-surface border border-line rounded-md text-ink placeholder:text-ink-muted focus:border-accent"
+              className="w-full h-10 pl-7 pr-3 text-sm bg-transparent border-0 text-ink placeholder:text-ink-muted focus:outline-none focus:ring-0"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-4">
             <select
               aria-label="Sort projects"
               value={criteria.sortBy}
               onChange={(e) =>
                 setCriteria((prev) => ({ ...prev, sortBy: e.target.value as ProjectSortOption }))
               }
-              className="h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink"
+              className="h-9 px-1 text-xs font-mono bg-transparent border-0 border-b border-transparent hover:border-line-strong text-ink focus:outline-none cursor-pointer"
             >
-              <option value="relevance">Sort: Most relevant</option>
-              <option value="activity">Sort: Recent activity</option>
-              <option value="seeking">Sort: Seeking contributors</option>
-              <option value="newest">Sort: Newest</option>
-              <option value="updated">Sort: Recently updated</option>
-              <option value="open_tasks">Sort: Most open tasks</option>
-              <option value="contributors">Sort: Largest team</option>
+              <option value="relevance" className="bg-canvas text-ink">Sort: Most relevant</option>
+              <option value="activity" className="bg-canvas text-ink">Sort: Recent activity</option>
+              <option value="seeking" className="bg-canvas text-ink">Sort: Seeking contributors</option>
+              <option value="newest" className="bg-canvas text-ink">Sort: Newest</option>
+              <option value="updated" className="bg-canvas text-ink">Sort: Recently updated</option>
+              <option value="open_tasks" className="bg-canvas text-ink">Sort: Most open tasks</option>
+              <option value="contributors" className="bg-canvas text-ink">Sort: Largest team</option>
             </select>
 
-            <Button
+            <button
               type="button"
-              variant="secondary"
-              size="sm"
               onClick={handleCopyFilterLink}
-              className="h-10"
+              className="inline-flex items-center gap-1.5 text-xs font-mono text-ink-secondary hover:text-ink transition-colors cursor-pointer"
               title="Copy shareable link with these search filters"
             >
               {copiedLink ? <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" /> : <Link2 className="w-3.5 h-3.5" aria-hidden="true" />}
-              <span className="whitespace-nowrap">{copiedLink ? 'Link copied' : 'Share view'}</span>
-            </Button>
+              <span className="whitespace-nowrap">{copiedLink ? 'Copied' : 'Share view'}</span>
+            </button>
 
-            <div className="flex items-center p-1 bg-canvas-subtle border border-line rounded-md" role="group" aria-label="View layout">
-              <button
-                type="button"
-                onClick={() => setLayout('grid')}
-                aria-pressed={layout === 'grid'}
-                aria-label="Grid view"
-                className={`p-1.5 rounded transition-colors cursor-pointer ${
-                  layout === 'grid' ? 'bg-surface text-ink' : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
+            <div className="flex items-center gap-1 border-l border-line pl-4" role="group" aria-label="View layout">
               <button
                 type="button"
                 onClick={() => setLayout('list')}
                 aria-pressed={layout === 'list'}
                 aria-label="Compact list view"
-                className={`p-1.5 rounded transition-colors cursor-pointer ${
-                  layout === 'list' ? 'bg-surface text-ink' : 'text-ink-muted hover:text-ink'
+                className={`p-1.5 rounded-[2px] transition-colors cursor-pointer ${
+                  layout === 'list' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                 }`}
               >
                 <List className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayout('grid')}
+                aria-pressed={layout === 'grid'}
+                aria-label="Grid view"
+                className={`p-1.5 rounded-[2px] transition-colors cursor-pointer ${
+                  layout === 'grid' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4" />
               </button>
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 text-xs font-mono">
           <select
             aria-label="Filter by category"
             value={criteria.category}
@@ -422,11 +521,11 @@ export default function DiscoverPage() {
                 category: e.target.value as ProjectCategory | 'All',
               }))
             }
-            className="h-9 px-3 text-xs font-medium bg-surface border border-line rounded-md text-ink"
+            className="h-8 pr-2 bg-transparent border-0 text-xs text-ink-secondary hover:text-ink focus:outline-none cursor-pointer"
           >
-            <option value="All">All categories</option>
+            <option value="All" className="bg-canvas text-ink">All categories</option>
             {PROJECT_CATEGORIES.map((cat) => (
-              <option key={cat} value={cat}>
+              <option key={cat} value={cat} className="bg-canvas text-ink">
                 {cat}
               </option>
             ))}
@@ -441,13 +540,13 @@ export default function DiscoverPage() {
                 projectType: e.target.value as ProjectType | 'All',
               }))
             }
-            className="h-9 px-3 text-xs font-medium bg-surface border border-line rounded-md text-ink"
+            className="h-8 pr-2 bg-transparent border-0 text-xs text-ink-secondary hover:text-ink focus:outline-none cursor-pointer"
           >
-            <option value="All">All types</option>
-            <option value="new_idea">New idea</option>
-            <option value="existing_repo">Existing repository</option>
-            <option value="research">Research project</option>
-            <option value="experimental">Experimental</option>
+            <option value="All" className="bg-canvas text-ink">All types</option>
+            <option value="new_idea" className="bg-canvas text-ink">New idea</option>
+            <option value="existing_repo" className="bg-canvas text-ink">Existing repository</option>
+            <option value="research" className="bg-canvas text-ink">Research project</option>
+            <option value="experimental" className="bg-canvas text-ink">Experimental</option>
           </select>
 
           <select
@@ -456,11 +555,11 @@ export default function DiscoverPage() {
             onChange={(e) =>
               setCriteria((prev) => ({ ...prev, technology: e.target.value }))
             }
-            className="h-9 px-3 text-xs font-medium bg-surface border border-line rounded-md text-ink"
+            className="h-8 pr-2 bg-transparent border-0 text-xs text-ink-secondary hover:text-ink focus:outline-none cursor-pointer"
           >
-            <option value="All">All technologies</option>
+            <option value="All" className="bg-canvas text-ink">All technologies</option>
             {technologies.map((tech) => (
-              <option key={tech} value={tech}>
+              <option key={tech} value={tech} className="bg-canvas text-ink">
                 {tech}
               </option>
             ))}
@@ -472,11 +571,11 @@ export default function DiscoverPage() {
             onChange={(e) =>
               setCriteria((prev) => ({ ...prev, role: e.target.value }))
             }
-            className="h-9 px-3 text-xs font-medium bg-surface border border-line rounded-md text-ink"
+            className="h-8 pr-2 bg-transparent border-0 text-xs text-ink-secondary hover:text-ink focus:outline-none cursor-pointer"
           >
-            <option value="All">All roles needed</option>
+            <option value="All" className="bg-canvas text-ink">All roles needed</option>
             {roles.map((role) => (
-              <option key={role} value={role}>
+              <option key={role} value={role} className="bg-canvas text-ink">
                 {role}
               </option>
             ))}
@@ -491,12 +590,12 @@ export default function DiscoverPage() {
                 difficulty: e.target.value as DifficultyLevel | 'All',
               }))
             }
-            className="h-9 px-3 text-xs font-medium bg-surface border border-line rounded-md text-ink"
+            className="h-8 pr-2 bg-transparent border-0 text-xs text-ink-secondary hover:text-ink focus:outline-none cursor-pointer"
           >
-            <option value="All">All levels</option>
-            <option value="beginner">Beginner</option>
-            <option value="intermediate">Intermediate</option>
-            <option value="advanced">Advanced</option>
+            <option value="All" className="bg-canvas text-ink">All levels</option>
+            <option value="beginner" className="bg-canvas text-ink">Beginner</option>
+            <option value="intermediate" className="bg-canvas text-ink">Intermediate</option>
+            <option value="advanced" className="bg-canvas text-ink">Advanced</option>
           </select>
 
           <select
@@ -508,12 +607,12 @@ export default function DiscoverPage() {
                 maturity: e.target.value as MaturityLevel | 'All',
               }))
             }
-            className="h-9 px-3 text-xs font-medium bg-surface border border-line rounded-md text-ink"
+            className="h-8 pr-2 bg-transparent border-0 text-xs text-ink-secondary hover:text-ink focus:outline-none cursor-pointer"
           >
-            <option value="All">All stages</option>
-            <option value="idea">Level 1: Idea</option>
-            <option value="active">Level 2: Active</option>
-            <option value="established">Level 3: Established</option>
+            <option value="All" className="bg-canvas text-ink">All stages</option>
+            <option value="idea" className="bg-canvas text-ink">Level 1: Idea</option>
+            <option value="active" className="bg-canvas text-ink">Level 2: Active</option>
+            <option value="established" className="bg-canvas text-ink">Level 3: Established</option>
           </select>
 
           <select
@@ -525,17 +624,17 @@ export default function DiscoverPage() {
                 activity: e.target.value as ProjectActivityStatus | 'All',
               }))
             }
-            className="h-9 px-3 text-xs font-medium bg-surface border border-line rounded-md text-ink"
+            className="h-8 pr-2 bg-transparent border-0 text-xs text-ink-secondary hover:text-ink focus:outline-none cursor-pointer"
           >
-            <option value="All">Any activity</option>
-            <option value="recently_active">Recently active (7d)</option>
-            <option value="active">Currently active (30d)</option>
-            <option value="low">Low activity (31–90d)</option>
-            <option value="dormant">Potentially dormant (90d+)</option>
+            <option value="All" className="bg-canvas text-ink">Any activity</option>
+            <option value="recently_active" className="bg-canvas text-ink">Recently active (7d)</option>
+            <option value="active" className="bg-canvas text-ink">Currently active (30d)</option>
+            <option value="low" className="bg-canvas text-ink">Low activity (31–90d)</option>
+            <option value="dormant" className="bg-canvas text-ink">Potentially dormant (90d+)</option>
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1">
           <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer select-none">
             <input
               type="checkbox"
@@ -546,7 +645,7 @@ export default function DiscoverPage() {
                   needsContributorsOnly: e.target.checked,
                 }))
               }
-              className="rounded border-line-strong accent-accent"
+              className="rounded-[2px] border-line-strong accent-accent"
             />
             Accepting contributors
           </label>
@@ -560,7 +659,7 @@ export default function DiscoverPage() {
                   beginnersWelcomeOnly: e.target.checked,
                 }))
               }
-              className="rounded border-line-strong accent-accent"
+              className="rounded-[2px] border-line-strong accent-accent"
             />
             Beginners welcome
           </label>
@@ -574,20 +673,20 @@ export default function DiscoverPage() {
                   noRepoOnly: e.target.checked,
                 }))
               }
-              className="rounded border-line-strong accent-accent"
+              className="rounded-[2px] border-line-strong accent-accent"
             />
             No repo yet (ideas)
           </label>
         </div>
 
         {activeChips.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2 pt-2">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2">
             {activeChips.map((chip) => (
               <button
                 key={chip.label}
                 type="button"
                 onClick={chip.clear}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs bg-surface border border-line rounded-md text-ink-secondary hover:text-ink hover:border-line-strong cursor-pointer"
+                className="inline-flex items-center gap-1.5 py-0.5 text-xs font-mono text-ink-secondary hover:text-ink border-b border-line-strong cursor-pointer"
               >
                 <span>{chip.label}</span>
                 <X className="w-3 h-3" aria-hidden="true" />
@@ -596,7 +695,7 @@ export default function DiscoverPage() {
             <button
               type="button"
               onClick={() => setCriteria(DEFAULT_PROJECT_FILTERS)}
-              className="text-xs font-medium text-accent hover:text-accent-hover px-2 py-1 cursor-pointer"
+              className="text-xs font-mono text-accent hover:text-accent-hover cursor-pointer"
             >
               Clear all ({activeFilterCount})
             </button>
@@ -605,17 +704,17 @@ export default function DiscoverPage() {
       </div>
 
       {actionNotice ? (
-        <div role="alert" className="mt-4 border border-danger/40 bg-surface rounded-md px-4 py-2.5 text-xs text-danger">
+        <div role="alert" className="mt-4 border-l-2 border-danger bg-surface/60 px-4 py-2.5 text-xs text-danger">
           {actionNotice}
         </div>
       ) : null}
 
       {/* Results count */}
-      <div className="py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted tabular-nums" aria-live="polite">
+      <div className="py-4 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-ink-muted tabular-nums" aria-live="polite">
         <span>
           {loading
-            ? 'Loading projects...'
-            : `${filteredProjects.length} ${filteredProjects.length === 1 ? 'project' : 'projects'}${activeFilterCount > 0 ? ' matching filters' : ''}`}
+            ? 'Loading dossier index...'
+            : `${filteredProjects.length} ${filteredProjects.length === 1 ? 'project' : 'projects'}${activeFilterCount > 0 ? ' matching' : ''}`}
         </span>
         {filteredProjects.some((p) => p.isDemo) ? <span>Sample entries labeled individually</span> : null}
       </div>
@@ -720,6 +819,7 @@ export default function DiscoverPage() {
           </div>
         </nav>
       ) : null}
+      </div>
     </div>
   );
 }

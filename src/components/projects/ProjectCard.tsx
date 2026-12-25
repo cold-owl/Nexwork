@@ -36,9 +36,9 @@ export function ProjectCard({
 
   if (layout === 'list') {
     return (
-      <article className="group border-b border-line py-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-canvas-subtle/60 px-3 -mx-3 rounded-md transition-colors">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
+      <article className="group arch-row py-6 grid grid-cols-1 md:grid-cols-12 gap-4 items-center px-3 -mx-3">
+        <div className="md:col-span-7 min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono text-ink-muted">
             <span>{project.category}</span>
             <span aria-hidden="true">&middot;</span>
             <span>{formatMaturityLabel(project.maturityLevel)}</span>
@@ -47,36 +47,26 @@ export function ProjectCard({
             {project.isDemo ? (
               <>
                 <span aria-hidden="true">&middot;</span>
-                <span>Sample data</span>
+                <span>Sample</span>
               </>
             ) : null}
           </div>
           <Link
             to={`/projects/${project.slug}`}
-            className="mt-1 block text-base font-semibold text-ink group-hover:text-accent transition-colors truncate"
+            className="mt-1.5 block font-display text-lg font-semibold tracking-tight text-ink group-hover:text-accent transition-colors truncate"
           >
             {project.name}
           </Link>
           <p className="mt-1 text-sm text-ink-secondary line-clamp-1 max-w-2xl">
             {project.shortDescription}
           </p>
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
-            <span className="font-mono">
-              {project.technologies.slice(0, 4).join(' / ')}
-            </span>
-            {project.requiredRoles.length > 0 ? (
-              <span>Seeking: {project.requiredRoles.slice(0, 2).join(', ')}</span>
-            ) : null}
-            {!project.repositoryUrl && (project.projectType === 'new_idea' || project.maturityLevel === 'idea') ? (
-              <span className="font-mono">No repo yet</span>
-            ) : null}
-          </div>
         </div>
 
-        <div className="flex items-center gap-5 shrink-0 text-xs text-ink-secondary tabular-nums">
-          <Link to={`/u/${project.ownerUsername}`} className="hover:text-ink transition-colors hidden sm:inline">
-            {project.ownerName}
-          </Link>
+        <div className="md:col-span-2 hidden md:block font-mono text-[11px] text-ink-muted truncate">
+          {project.technologies.slice(0, 3).join(' / ')}
+        </div>
+
+        <div className="md:col-span-3 flex items-center md:justify-end gap-4 shrink-0 text-xs text-ink-secondary tabular-nums">
           <span className="inline-flex items-center gap-1.5" title="Current team / sought">
             <Users className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
             {project.contributorCount}/{project.collaboratorsSought}
@@ -85,7 +75,7 @@ export function ProjectCard({
             <CheckSquare className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
             {project.openTaskCount}
           </span>
-          <span className="text-ink-muted w-14 text-right font-mono" title={activity.explanation}>
+          <span className="text-ink-muted w-12 text-right font-mono" title={activity.explanation}>
             {formatRelativeDate(project.lastActivityAt)}
           </span>
           {onToggleBookmark ? (
@@ -94,7 +84,7 @@ export function ProjectCard({
               onClick={() => onToggleBookmark(project.slug)}
               aria-label={project.isBookmarked ? `Remove bookmark for ${project.name}` : `Bookmark ${project.name}`}
               aria-pressed={Boolean(project.isBookmarked)}
-              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+              className={`p-1.5 rounded-[2px] transition-colors cursor-pointer ${
                 project.isBookmarked ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink hover:bg-surface-hover'
               }`}
             >
@@ -107,9 +97,9 @@ export function ProjectCard({
   }
 
   return (
-    <article className="group border border-line bg-surface rounded-lg overflow-hidden flex flex-col transition-colors hover:border-line-strong">
+    <article className="group arch-surface arch-depth-card rounded-[2px] overflow-hidden flex flex-col hover:border-line-strong">
       {showArtwork ? (
-        <Link to={`/projects/${project.slug}`} className="block">
+        <Link to={`/projects/${project.slug}`} className="block border-b border-line">
           <ProjectArtwork
             bannerUrl={project.bannerUrl}
             name={project.name}

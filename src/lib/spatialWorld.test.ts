@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  WORLD_DISTRICTS,
+  WORLD_PAN_LIMIT,
+  clampPanTarget,
+  computeCommunityNodePositions,
+  computeProjectNodePositions,
+  computeWorldPathWaypoints,
+  findNearestDistrict,
+  formatDistrictCoords,
+  getAdjacentDistrict,
+  getCameraPoseForDistrict,
+  getDistrictByHotkey,
+  getDistrictById,
+  getDistrictForRoute,
+  getUniqueWorldEdges,
+} from './spatialWorld';
+
+test('defines all 10 unique well-separated districts with zero colliding plinths', () => {
+  assert.equal(WORLD_DISTRICTS.length, 10);
+  const ids = new Set(WORLD_DISTRICTS.map((d) => d.id));
+  assert.equal(ids.size, 10);
+
+  for (let i = 0; i < WORLD_DISTRICTS.length; i++) {
+    for (let j = i + 1; j < WORLD_DISTRICTS.length; j++) {
+      const a = WORLD_DISTRICTS[i];
+      const b = WORLD_DISTRICTS[j];
+      const dist = Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z);
+      assert.ok(
+        dist >= a.plinthRadius + b.plinthRadius + 3.0,
+        `Districts ${a.id} and ${b.id} are too close (${dist.toFixed(2)}m)`,
+      );
+    }
+  }
+});
+
+test('maps every primary and secondary route to its matching 3D district', () => {
+  assert.equal(getDistrictForRoute('/'), 'home');
+  assert.equal(getDistrictForRoute('/dashboard'), 'dashboard');
+  assert.equal(getDistrictForRoute('/discover'), 'discover');
+  assert.equal(getDistrictForRoute('/projects/kestrel-spatial-engine'), 'projects');
+  assert.equal(getDistrictForRoute('/community'), 'community');
+  assert.equal(getDistrictForRoute('/u/elena-vance'), 'profile');
+  assert.equal(getDistrictForRoute('/wallet'), 'wallet');
+  assert.equal(getDistrictForRoute('/gaming?track=nysor'), 'gaming');
+  assert.equal(getDistrictForRoute('/nysor'), 'nysor');
+  assert.equal(getDistrictForRoute('/settings#spatial'), 'settings');
+  assert.equal(getDistrictForRoute('/unknown-route'), 'home');
+});
+
+test('computes distinct finite camera poses for desktop, panel-open, mobile, and overview', () => {
+  const hubDesk = getCameraPoseForDistrict('home');
+  const hubMobile = getCameraPoseForDistrict('home', { isMobile: true });
+  const overview = getCameraPoseForDistrict('home', { viewMode: 'overview' });
+  const walletPanel = getCameraPoseForDistrict('wallet', { panelOpen: true });
+  const walletOpen = getCameraPoseForDistrict('wallet', { panelOpen: false });
+
+  for (const pose of [hubDesk, hubMobile, overview, walletPanel, walletOpen]) {
+    assert.ok(Number.isFinite(pose.position.x) && Number.isFinite(pose.position.y) && Number.isFinite(pose.position.z));
+    assert.ok(pose.position.y > 0);
+  }
+  assert.ok(hubMobile.position.y > hubDesk.position.y, 'Mobile camera frames higher/wider');
+  assert.ok(overview.position.y > hubDesk.position.y * 4, 'Overview elevates into aerial atlas view');
+  assert.notEqual(walletPanel.target.x, walletOpen.target.x, 'Desktop panel mode offsets target to keep monument unobstructed');
+});
+
+test('cycles districts forward/back and resolves numeric hotkeys cleanly', () => {
+  assert.equal(getAdjacentDistrict('home', 1).id, 'dashboard');
+  assert.equal(getAdjacentDistrict('home', -1).id, 'settings');
+  assert.equal(getAdjacentDistrict('settings', 1).id, 'home');
+  assert.equal(getDistrictByHotkey('1')?.id, 'home');
+  assert.equal(getDistrictByHotkey('7')?.id, 'wallet');
+  assert.equal(getDistrictByHotkey('0')?.id, 'settings');
+  assert.equal(getDistrictByHotkey('x'), null);
+});
+
+test('produces deduplicated connected world graph edges and valid waypoints', () => {
+  const edges = getUniqueWorldEdges();
+  assert.ok(edges.length >= 10, 'Every district should be linked into the continuous world');
+  const keys = edges.map((e) => [e.from.id, e.to.id].sort().join('::'));
+  assert.equal(new Set(keys).size, edges.length, 'Edges must not duplicate');
+
+  const pts = computeWorldPathWaypoints({ x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: -10 }, 4);
+  assert.equal(pts.length, 5);
+  assert.equal(pts[0].x, 0);
+  assert.equal(pts[4].x, 10);
+});
+
+test('places live project monoliths and community nodes cleanly around district origins', () => {
+  const discover = getDistrictById('discover');
+  const nodes = computeProjectNodePositions([
+    { slug: 'alpha', name: 'Alpha', maturityLevel: 1 },
+    { slug: 'beta', name: 'Beta', maturityLevel: 4 },
+    { slug: 'gamma', name: 'Gamma', maturityLevel: 5 },
+  ]);
+  assert.equal(nodes.length, 3);
+  assert.ok(nodes[2].height > nodes[0].height, 'Higher maturity projects stand taller');
+  for (const n of nodes) {
+    const r = Math.hypot(n.position.x - discover.position.x, n.position.z - discover.position.z);
+    assert.ok(r >= 2.5 && r <= 5.0);
+  }
+
+  const cNodes = computeCommunityNodePositions([
+    { id: 'u1', label: 'Elena', username: 'elena-vance' },
+    { id: 'u2', label: 'Marcus', username: 'marcus' },
+  ]);
+  assert.equal(cNodes.length, 2);
+});
+
+test('clamps free-roam XZ coordinates and locates nearest district accurately', () => {
+  const clamped = clampPanTarget(999, -999);
+  assert.equal(clamped.x, WORLD_PAN_LIMIT);
+  assert.equal(clamped.z, -WORLD_PAN_LIMIT);
+
+  assert.equal(findNearestDistrict(0, 0).id, 'home');
+  assert.equal(findNearestDistrict(-18, 22).id, 'wallet');
+  assert.equal(findNearestDistrict(20, 21).id, 'nysor');
+  assert.equal(formatDistrictCoords(getDistrictById('home')), '+0E / +0N');
+});

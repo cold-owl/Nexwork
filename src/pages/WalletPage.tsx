@@ -1,114 +1,92 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  ArrowRight,
-  Check,
-  Coins,
-  RefreshCw,
-  ShieldCheck,
-  ShoppingBag,
-  Sparkles,
-  Wallet,
-} from 'lucide-react';
+import { ArrowRight, RefreshCw } from 'lucide-react';
 import { useAuth } from '../app/AuthContext';
 import { apiRequest } from '../services/api';
-import { formatShortDate } from '../lib/format';
 import { updatePageSeo } from '../lib/seo';
 import {
-  DP_REWARD_POLICY,
   DP_SPEND_CATALOG,
-  DRAFTWORK_COMMERCE_CONFIG,
-  DRAFTWORK_COMMERCE_STREAMS,
   formatDp,
-  getDpSourceLabel,
-  getDpTransactionLabel,
   type DpBalanceSummary,
   type DpLedgerEntry,
-  type DpSourceSystem,
-  type DpTransactionType,
 } from '../lib/unifiedEconomy';
+import {
+  buildUnifiedTimeline,
+  computePendingDpSummary,
+  mergeCommerceOrders,
+  type CommerceOrderItem,
+  type DpTxFilter,
+  type EcosystemOverviewPayload,
+  type GamingLeaderboardEntry,
+  type GamingMePayload,
+  type NysorMePayload,
+  type TimelineFilter,
+  type WalletCatalogItem,
+  type WalletPayload,
+  type WalletSectionId,
+} from '../lib/walletDashboard';
 import { Button, LinkButton } from '../components/ui/Button';
-import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
+import { SkeletonRow } from '../components/ui/StateViews';
+import { WalletOverviewStrip } from '../components/wallet/WalletOverviewStrip';
+import { WalletDpSection } from '../components/wallet/WalletDpSection';
+import { WalletReputationSection } from '../components/wallet/WalletReputationSection';
+import { WalletGamingSection, WalletNysorSection } from '../components/wallet/WalletProgressionSection';
+import { WalletCommerceSection } from '../components/wallet/WalletCommerceSection';
+import { WalletTimelineSection } from '../components/wallet/WalletTimelineSection';
+import { SpatialStage } from '../components/spatial/SpatialStage';
 
-type WalletTab = 'overview' | 'earn' | 'spend' | 'commerce';
-
-interface EligibleContribution {
-  id: string;
-  projectName: string;
-  projectSlug: string;
-  contributionType: string;
-  verificationStatus: string;
-  description: string;
-  rewardDp: number;
+interface RawOrderResponse {
+  orders?: Array<{
+    id: string;
+    title: string;
+    buyerUsername?: string;
+    buyerDisplayName?: string;
+    sellerUsername?: string;
+    sellerDisplayName?: string;
+    priceCents: number;
+    currency: string;
+    status: string;
+    createdAt: string;
+    updatedAt: string;
+  }>;
 }
 
-interface PendingRewardItem {
-  id: string;
-  policyKey: string;
-  sourceSystem: string;
-  sourceEventId: string;
-  proposedDp: number;
-  reason: string;
-  status: string;
-  createdAt: string;
-}
+const SECTION_TABS: ReadonlyArray<[WalletSectionId, string]> = [
+  ['overview', 'Overview'],
+  ['dp', 'DP Wallet'],
+  ['reputation', 'Reputation'],
+  ['gaming', 'Gaming'],
+  ['nysor', 'Nysor'],
+  ['commerce', 'Commerce'],
+  ['timeline', 'Activity'],
+];
 
-interface EntitlementItem {
-  id: string;
-  catalogItemId: string;
-  title: string;
-  category: string;
-  status: string;
-  createdAt: string;
-}
-
-interface WalletPayload {
-  balance: DpBalanceSummary;
-  recentTransactions: DpLedgerEntry[];
-  pendingRewards: PendingRewardItem[];
-  eligibleContributions: EligibleContribution[];
-  entitlements: EntitlementItem[];
-  professionalReputation: {
-    total: number;
-    independentFromDp: boolean;
-    note: string;
-  };
-  limits: {
-    dailyEarnCap: number;
-    weeklyEarnCap: number;
-  };
-  commerce?: {
-    brandName: string;
-    defaultCurrency: string;
-    supportedCurrencies: string[];
-    paymentProviderConfigured: boolean;
-    escrowEnabled: boolean;
-    custodyEnabled: boolean;
-  };
-}
-
-interface CatalogItemPayload {
-  id: string;
-  category: string;
-  title: string;
-  description: string;
-  costDp: number;
-  runtimeMode: 'ledger_active' | 'requires_external_provider';
-  consumable: boolean;
-  owned: boolean;
+function extractError(reason: unknown, fallback: string): string {
+  return reason instanceof Error ? reason.message : fallback;
 }
 
 export default function WalletPage() {
   const { user } = useAuth();
-  const [tab, setTab] = useState<WalletTab>('overview');
+  const [section, setSection] = useState<WalletSectionId>('overview');
+
   const [wallet, setWallet] = useState<WalletPayload | null>(null);
-  const [transactions, setTransactions] = useState<DpLedgerEntry[]>([]);
-  const [catalog, setCatalog] = useState<CatalogItemPayload[]>([]);
-  const [txTypeFilter, setTxTypeFilter] = useState<string>('all');
-  const [txSourceFilter, setTxSourceFilter] = useState<string>('all');
+  const [catalog, setCatalog] = useState<WalletCatalogItem[]>([]);
+  const [ecosystem, setEcosystem] = useState<EcosystemOverviewPayload | null>(null);
+  const [gaming, setGaming] = useState<GamingMePayload | null>(null);
+  const [gamingBoard, setGamingBoard] = useState<GamingLeaderboardEntry[]>([]);
+  const [nysor, setNysor] = useState<NysorMePayload | null>(null);
+  const [commerceOrders, setCommerceOrders] = useState<CommerceOrderItem[]>([]);
+
   const [loading, setLoading] = useState(true);
   const [migrationPending, setMigrationPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [walletError, setWalletError] = useState<string | null>(null);
+  const [ecosystemError, setEcosystemError] = useState<string | null>(null);
+  const [gamingError, setGamingError] = useState<string | null>(null);
+  const [nysorError, setNysorError] = useState<string | null>(null);
+  const [commerceError, setCommerceError] = useState<string | null>(null);
+
+  const [dpTxFilter, setDpTxFilter] = useState<DpTxFilter>('all');
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('all');
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reconcileMsg, setReconcileMsg] = useState<string | null>(null);
@@ -116,64 +94,157 @@ export default function WalletPage() {
 
   useEffect(() => {
     updatePageSeo({
-      title: 'Draftwork Points Wallet',
+      title: 'Wallet & Economy Dashboard',
       description:
-        'Canonical wallet for Draftwork Points (DP) — the sole spendable in-platform currency, strictly separate from Professional Reputation (PR) and Draftwork Commerce.',
+        'Manage Draftwork Points (DP), review evidence-based Platform Reputation (PR), track Gaming XP and Nysor ranks, and view isolated Draftwork Commerce orders.',
       path: '/wallet',
     });
   }, []);
 
-  const loadWallet = useCallback(async () => {
+  const loadAll = useCallback(async () => {
     if (!user) {
       setLoading(false);
+      setWallet(null);
+      setEcosystem(null);
+      setGaming(null);
+      setGamingBoard([]);
+      setNysor(null);
+      setCommerceOrders([]);
       return;
     }
+
     setLoading(true);
-    setError(null);
     setMigrationPending(false);
-    try {
-      const [walletRes, catalogRes] = await Promise.all([
-        apiRequest<WalletPayload>('/api/wallet'),
-        apiRequest<{ items: CatalogItemPayload[] }>('/api/wallet/catalog'),
-      ]);
-      setWallet(walletRes);
-      setTransactions(walletRes.recentTransactions ?? []);
-      setCatalog(catalogRes.items ?? []);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to load Draftwork Points wallet.';
+    setWalletError(null);
+    setEcosystemError(null);
+    setGamingError(null);
+    setNysorError(null);
+    setCommerceError(null);
+
+    const [
+      walletRes,
+      catalogRes,
+      ecoRes,
+      gamingRes,
+      gamingLbRes,
+      nysorRes,
+      buyerRes,
+      sellerRes,
+    ] = await Promise.allSettled([
+      apiRequest<WalletPayload>('/api/wallet'),
+      apiRequest<{ items: WalletCatalogItem[] }>('/api/wallet/catalog'),
+      apiRequest<EcosystemOverviewPayload>('/api/ecosystem/me/overview'),
+      apiRequest<GamingMePayload>('/api/gaming/me'),
+      apiRequest<{ entries: GamingLeaderboardEntry[] }>('/api/gaming/leaderboards?scope=overall'),
+      apiRequest<NysorMePayload>('/api/nysor/lobby/me'),
+      apiRequest<RawOrderResponse>('/api/freelance/dashboard/buyer'),
+      apiRequest<RawOrderResponse>('/api/freelance/dashboard/seller'),
+    ]);
+
+    if (walletRes.status === 'fulfilled') {
+      setWallet(walletRes.value);
+    } else {
+      const msg = extractError(walletRes.reason, 'Unable to load Draftwork Points wallet.');
       if (/migration 0022|migration_pending|501/i.test(msg)) {
         setMigrationPending(true);
       } else {
-        setError(msg);
+        setWalletError(msg);
       }
-    } finally {
-      setLoading(false);
+      setWallet(null);
     }
+
+    if (catalogRes.status === 'fulfilled') {
+      setCatalog(catalogRes.value.items ?? []);
+    }
+
+    if (ecoRes.status === 'fulfilled') {
+      setEcosystem(ecoRes.value);
+    } else {
+      setEcosystem(null);
+      setEcosystemError(extractError(ecoRes.reason, 'Unable to load reputation history.'));
+    }
+
+    if (gamingRes.status === 'fulfilled') {
+      setGaming(gamingRes.value);
+    } else {
+      setGaming(null);
+      setGamingError(extractError(gamingRes.reason, 'Unable to load Gaming progression.'));
+    }
+
+    if (gamingLbRes.status === 'fulfilled') {
+      setGamingBoard(gamingLbRes.value.entries ?? []);
+    } else {
+      setGamingBoard([]);
+    }
+
+    if (nysorRes.status === 'fulfilled') {
+      setNysor(nysorRes.value);
+    } else {
+      setNysor(null);
+      setNysorError(extractError(nysorRes.reason, 'Unable to load Nysor progression.'));
+    }
+
+    const buyerOrders = buyerRes.status === 'fulfilled' ? buyerRes.value.orders ?? [] : [];
+    const sellerOrders = sellerRes.status === 'fulfilled' ? sellerRes.value.orders ?? [] : [];
+    if (buyerRes.status === 'rejected' && sellerRes.status === 'rejected') {
+      setCommerceOrders([]);
+      setCommerceError(extractError(buyerRes.reason, 'Unable to load Draftwork Commerce orders.'));
+    } else {
+      setCommerceOrders(mergeCommerceOrders(buyerOrders, sellerOrders));
+    }
+
+    setLoading(false);
   }, [user]);
 
   useEffect(() => {
-    loadWallet();
-  }, [loadWallet]);
+    loadAll();
+  }, [loadAll]);
 
-  const loadFilteredTransactions = useCallback(async () => {
-    if (!user || migrationPending || !wallet) return;
-    const params = new URLSearchParams();
-    params.set('limit', '100');
-    if (txTypeFilter !== 'all') params.set('type', txTypeFilter);
-    if (txSourceFilter !== 'all') params.set('source', txSourceFilter);
-    try {
-      const res = await apiRequest<{ transactions: DpLedgerEntry[] }>(`/api/wallet/transactions?${params.toString()}`);
-      setTransactions(res.transactions ?? []);
-    } catch {
-      // Keep previous list on transient error
-    }
-  }, [user, migrationPending, wallet, txTypeFilter, txSourceFilter]);
+  const pendingSummary = useMemo(
+    () => computePendingDpSummary(wallet?.pendingRewards ?? [], wallet?.rewardEvents ?? []),
+    [wallet],
+  );
 
-  useEffect(() => {
-    if (wallet) {
-      loadFilteredTransactions();
-    }
-  }, [txTypeFilter, txSourceFilter, loadFilteredTransactions]);
+  const effectiveCatalog = useMemo<WalletCatalogItem[]>(
+    () =>
+      catalog.length > 0
+        ? catalog
+        : DP_SPEND_CATALOG.map((c) => ({
+            id: c.id,
+            category: c.category,
+            title: c.title,
+            description: c.description,
+            costDp: c.costDp,
+            runtimeMode: c.runtimeMode,
+            consumable: c.consumable,
+            owned: false,
+          })),
+    [catalog],
+  );
+
+  const myLeaderboardEntry = useMemo(
+    () => (user ? gamingBoard.find((entry) => entry.userId === user.id) ?? null : null),
+    [gamingBoard, user],
+  );
+
+  const reputationTotal = useMemo(() => {
+    if (ecosystem) return ecosystem.reputationTotal;
+    if (wallet) return wallet.professionalReputation.total;
+    return null;
+  }, [ecosystem, wallet]);
+
+  const timelineEvents = useMemo(
+    () =>
+      buildUnifiedTimeline({
+        dpTransactions: wallet?.recentTransactions ?? [],
+        pendingDpRows: pendingSummary.rows,
+        reputationEvents: ecosystem?.recentLedger ?? [],
+        gamingXpEvents: gaming?.ledger ?? [],
+        nysorXpEvents: nysor?.ledger ?? [],
+        commerceOrders,
+      }),
+    [wallet, pendingSummary.rows, ecosystem, gaming, nysor, commerceOrders],
+  );
 
   const handleClaim = async (contributionId: string) => {
     setBusyId(contributionId);
@@ -184,15 +255,15 @@ export default function WalletPage() {
         body: JSON.stringify({ contributionId }),
       });
       setNotice({ kind: 'ok', text: `Awarded ${formatDp(res.entry.amount)} for your verified contribution.` });
-      await loadWallet();
+      await loadAll();
     } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Could not claim DP reward.' });
+      setNotice({ kind: 'error', text: extractError(err, 'Could not claim DP reward.') });
     } finally {
       setBusyId(null);
     }
   };
 
-  const handleSpend = async (item: CatalogItemPayload) => {
+  const handleSpend = async (item: WalletCatalogItem) => {
     setBusyId(item.id);
     setNotice(null);
     try {
@@ -202,10 +273,10 @@ export default function WalletPage() {
         body: JSON.stringify({ itemId: item.id, idempotencyKey }),
       });
       setConfirmItemId(null);
-      setNotice({ kind: 'ok', text: `Spent ${formatDp(item.costDp)} on "${item.title}". Recorded in your append-only DP ledger.` });
-      await loadWallet();
+      setNotice({ kind: 'ok', text: `Spent ${formatDp(item.costDp)} on "${item.title}". Recorded in your DP ledger.` });
+      await loadAll();
     } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Could not complete DP spend.' });
+      setNotice({ kind: 'error', text: extractError(err, 'Could not complete DP spend.') });
     } finally {
       setBusyId(null);
     }
@@ -221,446 +292,316 @@ export default function WalletPage() {
           : `Integrity check flagged drift of ${res.drift} DP. Contact an administrator.`,
       );
     } catch (err) {
-      setReconcileMsg(err instanceof Error ? err.message : 'Reconciliation check unavailable.');
+      setReconcileMsg(extractError(err, 'Reconciliation check unavailable.'));
     }
   };
 
-  const effectiveCatalog: CatalogItemPayload[] =
-    catalog.length > 0
-      ? catalog
-      : DP_SPEND_CATALOG.map((c) => ({
-          id: c.id,
-          category: c.category,
-          title: c.title,
-          description: c.description,
-          costDp: c.costDp,
-          runtimeMode: c.runtimeMode,
-          consumable: c.consumable,
-          owned: false,
-        }));
-
   return (
-    <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-12 md:py-16 space-y-8">
-      {/* Header */}
-      <header className="pb-8 border-b border-line flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-        <div className="max-w-3xl space-y-3">
-          <p className="text-xs font-medium text-ink-muted inline-flex items-center gap-1.5">
-            <Wallet className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
-            Unified Draftwork Economy
-          </p>
-          <h1 className="text-3xl md:text-4xl font-semibold tracking-tight text-ink">
-            Draftwork Points wallet
-          </h1>
-          <p className="text-sm md:text-base leading-relaxed text-ink-secondary">
-            <strong>Draftwork Points (DP)</strong> is the sole spendable in-platform currency—unifying eligible rewards from Gaming, Nysor, Challenges, and verified contributions. <strong>Professional Reputation (PR)</strong> and <strong>Draftwork Commerce</strong> remain strictly independent.
-          </p>
-          <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-ink-muted">
-            <span>Cash redemption: Disabled</span>
-            <span aria-hidden="true">·</span>
-            <span>User transfers: Disabled</span>
-            <span aria-hidden="true">·</span>
-            <span>Buys reputation or rank: Never</span>
-            <span aria-hidden="true">·</span>
-            <Link to="/leaderboards" className="text-ink-secondary hover:text-accent inline-flex items-center gap-1">
-              PR Leaderboards <ArrowRight className="w-3 h-3" aria-hidden="true" />
-            </Link>
+    <div className="min-h-full">
+      {/* Full-bleed interactive Economy Vault chamber */}
+      <section className="relative bg-canvas-subtle overflow-hidden">
+        <div className="relative h-[300px] sm:h-[340px] lg:h-[380px] w-full">
+          <div className="absolute inset-0 lg:left-[28%]">
+            <SpatialStage
+              kind="wallet"
+              frameless
+              data={{
+                seed: user?.id ?? 'wallet-vault',
+                focusTarget: section,
+                economy: {
+                  dpBalance: wallet?.balance.availableBalance ?? 0,
+                  prScore: reputationTotal ?? 0,
+                  gamingXp: gaming?.progression.totalPoints ?? 0,
+                  nysorXp: nysor?.rank.totalPoints ?? 0,
+                  commerceOrderCount: commerceOrders.length,
+                },
+              }}
+              heightClass="h-full"
+            />
           </div>
-        </div>
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 via-35% to-transparent" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-transparent to-canvas/20" />
 
-        {wallet ? (
-          <div className="rounded-lg border border-line-strong bg-surface px-5 py-4 min-w-[240px]">
-            <p className="text-xs text-ink-muted">Available DP balance</p>
-            <p className="mt-1 text-3xl font-semibold font-mono text-ink tabular-nums">
-              {formatDp(wallet.balance.availableBalance)}
-            </p>
-            <div className="mt-2 flex items-center justify-between text-[11px] font-mono text-ink-muted">
-              <span>Cap: {wallet.limits.dailyEarnCap}/day</span>
-              <span aria-hidden="true">·</span>
-              <span>{wallet.limits.weeklyEarnCap}/7d</span>
+          <div className="absolute inset-0 max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10 flex flex-col justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-ink-muted">
+                <span className="text-accent">02 / Vault</span>
+                <span className="mx-2">·</span>
+                Focus: <span className="text-ink">{SECTION_TABS.find(([id]) => id === section)?.[1] ?? section}</span>
+              </p>
+              <div className="flex items-center gap-4">
+                <Link to="/leaderboards" className="text-[11px] font-mono text-ink-secondary hover:text-accent inline-flex items-center gap-1 whitespace-nowrap">
+                  Leaderboards <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                </Link>
+                {user ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={loadAll}
+                    disabled={loading}
+                    className="shrink-0"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    Refresh
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="max-w-xl">
+              <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[0.98] text-ink">
+                Economy vault
+              </h1>
+              <p className="mt-3 text-sm text-ink-secondary leading-relaxed max-w-lg">
+                Spendable <strong>Draft Points (DP)</strong> stay structurally isolated from evidence-based <strong>Platform Reputation (PR)</strong>, progression XP, and real-money <strong>Commerce</strong>.
+              </p>
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-ink-muted">
+                <span>Cash-out: Disabled</span>
+                <span aria-hidden="true">·</span>
+                <span>Transfers: Disabled</span>
+                <span aria-hidden="true">·</span>
+                <span>Conversions: None</span>
+                <span aria-hidden="true">·</span>
+                <span>Payments: Unconfigured</span>
+              </div>
             </div>
           </div>
-        ) : null}
-      </header>
-
-      {/* Three-system clarity bar */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="rounded-lg border border-line bg-surface p-4 space-y-1">
-          <p className="text-xs font-semibold text-ink inline-flex items-center gap-1.5">
-            <Coins className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
-            1. Draftwork Points (DP)
-          </p>
-          <p className="text-xs text-ink-secondary leading-relaxed">
-            Universal non-cash points currency for profile &amp; guild customization and platform conveniences.
-          </p>
-        </div>
-        <div className="rounded-lg border border-line bg-surface p-4 space-y-1">
-          <p className="text-xs font-semibold text-ink inline-flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-ok" aria-hidden="true" />
-            2. Professional Reputation (PR)
-          </p>
-          <p className="text-xs text-ink-secondary leading-relaxed">
-            Independent, evidence-based credibility ledger. Cannot be bought, transferred, or traded for DP.
-            {wallet ? (
-              <span className="block mt-1 font-mono text-ink tabular-nums">
-                Your PR: {wallet.professionalReputation.total.toLocaleString()}
-              </span>
-            ) : null}
-          </p>
-        </div>
-        <div className="rounded-lg border border-line bg-surface p-4 space-y-1">
-          <p className="text-xs font-semibold text-ink inline-flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
-            3. Draftwork Commerce
-          </p>
-          <p className="text-xs text-ink-secondary leading-relaxed">
-            Real-money services ({DRAFTWORK_COMMERCE_CONFIG.supportedCurrencies.join('/')}), sponsorships, hiring tools, and memberships. Strictly separate from DP &amp; PR.
-          </p>
         </div>
       </section>
 
+      {/* Hairline-ruled 4-pillar architectural strip (clicking steers the 3D Vault camera) */}
+      <div className="max-w-[1360px] mx-auto px-5 md:px-10">
+        <WalletOverviewStrip
+          wallet={wallet}
+          reputationTotal={reputationTotal}
+          gaming={gaming}
+          nysor={nysor}
+          pendingTotalDp={pendingSummary.pendingTotalDp}
+          activeSection={section}
+          onSelectSection={(id) => setSection(id)}
+        />
+      </div>
+
+      <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10 space-y-8">
       {notice ? (
         <div
           role={notice.kind === 'error' ? 'alert' : 'status'}
-          className={`rounded-md border px-4 py-3 text-xs ${
-            notice.kind === 'error' ? 'border-danger/50 text-danger bg-surface' : 'border-ok/40 text-ok bg-surface'
+          className={`border-l-2 px-4 py-3 text-xs ${
+            notice.kind === 'error' ? 'border-danger text-danger bg-surface/60' : 'border-ok text-ok bg-surface/60'
           }`}
         >
           {notice.text}
         </div>
       ) : null}
 
-      {/* Tabs */}
-      <div role="tablist" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line" aria-label="Wallet sections">
-        {(
-          [
-            ['overview', 'Balance & History'],
-            ['earn', 'Earn DP'],
-            ['spend', 'Spend DP'],
-            ['commerce', 'Draftwork Commerce'],
-          ] as Array<[WalletTab, string]>
-        ).map(([id, label]) => {
-          const active = tab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setTab(id)}
-              className={`relative pb-3 text-sm font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                active ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary'
-              }`}
-            >
-              {label}
-              {active ? <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-accent" aria-hidden="true" /> : null}
-            </button>
-          );
-        })}
+      {/* Ruled section navigation */}
+      <div className="overflow-x-auto border-b border-line">
+        <div role="tablist" aria-label="Wallet & economy sections" className="flex items-center gap-x-7 min-w-max">
+          {SECTION_TABS.map(([id, label]) => {
+            const active = section === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSection(id)}
+                className={`relative pb-3 text-xs font-mono uppercase tracking-[0.12em] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  active ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary'
+                }`}
+              >
+                {label}
+                {active ? <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-accent" aria-hidden="true" /> : null}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {!user && tab === 'overview' ? (
-        <EmptyState
-          title="Sign in to view your Draftwork Points wallet"
-          description="Your append-only DP balance, transaction history, and pending rewards are private to your account."
-          action={<LinkButton to="/login">Sign in</LinkButton>}
-        />
-      ) : migrationPending && tab === 'overview' ? (
-        <div className="rounded-lg border border-line bg-surface p-6 space-y-2">
-          <h2 className="text-sm font-semibold text-ink">Canonical DP ledger awaiting migration 0022</h2>
-          <p className="text-xs text-ink-secondary leading-relaxed">
-            The unified Draftwork Points wallet is ready in code and verified against an in-memory D1 rehearsal. Apply additive migration <span className="font-mono">0022_unified_draftwork_economy.sql</span> on the Cloudflare Workers + D1 backend to activate live DP balances and history.
-          </p>
-        </div>
-      ) : loading && user && tab === 'overview' ? (
-        <div className="space-y-3">
-          <SkeletonRow />
-          <SkeletonRow />
-          <SkeletonRow />
-        </div>
-      ) : error && tab === 'overview' ? (
-        <div className="rounded-lg border border-danger/40 bg-surface p-5 text-xs text-danger">{error}</div>
-      ) : null}
-
-      {/* TAB 1: Overview & History */}
-      {tab === 'overview' && wallet ? (
-        <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {[
-              ['Earned', wallet.balance.lifetimeEarned],
-              ['Spent', wallet.balance.lifetimeSpent],
-              ['Refunded', wallet.balance.lifetimeRefunded],
-              ['Net adjustments', wallet.balance.lifetimeAdjusted + wallet.balance.lifetimeReversed],
-            ].map(([label, val]) => (
-              <div key={String(label)} className="rounded-md border border-line bg-surface p-3.5">
-                <p className="text-[11px] text-ink-muted">{label}</p>
-                <p className="mt-1 font-mono text-base font-semibold text-ink tabular-nums">
-                  {formatDp(Number(val))}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Filter by transaction type"
-                value={txTypeFilter}
-                onChange={(e) => setTxTypeFilter(e.target.value)}
-                className="h-9 rounded-md border border-line bg-canvas px-2.5 text-xs text-ink"
-              >
-                <option value="all">All types</option>
-                {(['earn', 'spend', 'refund', 'reversal', 'admin_adjustment'] as DpTransactionType[]).map((t) => (
-                  <option key={t} value={t}>{getDpTransactionLabel(t)}</option>
-                ))}
-              </select>
-              <select
-                aria-label="Filter by source system"
-                value={txSourceFilter}
-                onChange={(e) => setTxSourceFilter(e.target.value)}
-                className="h-9 rounded-md border border-line bg-canvas px-2.5 text-xs text-ink"
-              >
-                <option value="all">All sources</option>
-                {(['gaming', 'nysor', 'challenges', 'community', 'contributions', 'marketplace', 'guild', 'admin'] as DpSourceSystem[]).map((s) => (
-                  <option key={s} value={s}>{getDpSourceLabel(s)}</option>
-                ))}
-              </select>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="secondary" onClick={handleReconcile}>
-                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                Verify ledger integrity
-              </Button>
-            </div>
-          </div>
-
-          {reconcileMsg ? (
-            <p className="text-xs font-mono text-ink-secondary">{reconcileMsg}</p>
-          ) : null}
-
-          {transactions.length === 0 ? (
-            <EmptyState
-              title="No Draftwork Points transactions yet"
-              description="Complete verified quests, missions, challenges, or approved contributions to earn DP."
-              action={<Button size="sm" variant="secondary" onClick={() => setTab('earn')}>View earning policy</Button>}
-            />
-          ) : (
-            <div className="overflow-x-auto border border-line rounded-lg bg-surface">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-line bg-canvas text-ink-muted">
-                  <tr>
-                    <th className="py-2.5 px-4 font-medium">Date</th>
-                    <th className="py-2.5 px-4 font-medium">Type</th>
-                    <th className="py-2.5 px-4 font-medium">Source</th>
-                    <th className="py-2.5 px-4 font-medium">Description</th>
-                    <th className="py-2.5 px-4 font-medium text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {transactions.map((tx) => (
-                    <tr key={tx.id}>
-                      <td className="py-2.5 px-4 font-mono text-ink-muted whitespace-nowrap">
-                        {formatShortDate(tx.createdAt)}
-                      </td>
-                      <td className="py-2.5 px-4 whitespace-nowrap text-ink-secondary">
-                        {getDpTransactionLabel(tx.transactionType)}
-                      </td>
-                      <td className="py-2.5 px-4 whitespace-nowrap text-ink-muted">
-                        {getDpSourceLabel(tx.sourceSystem)}
-                      </td>
-                      <td className="py-2.5 px-4 text-ink max-w-md">{tx.description}</td>
-                      <td
-                        className={`py-2.5 px-4 font-mono font-semibold text-right whitespace-nowrap tabular-nums ${
-                          tx.amount > 0 ? 'text-ok' : 'text-ink'
-                        }`}
-                      >
-                        {tx.amount > 0 ? `+${formatDp(tx.amount)}` : formatDp(tx.amount)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      ) : null}
-
-      {/* TAB 2: Earn DP */}
-      {tab === 'earn' ? (
-        <div className="space-y-8">
-          {wallet && wallet.eligibleContributions.length > 0 ? (
-            <section className="space-y-3">
-              <h2 className="text-base font-semibold text-ink">Claim verified contributions</h2>
-              <div className="divide-y divide-line border border-line rounded-lg bg-surface">
-                {wallet.eligibleContributions.map((c) => (
-                  <div key={c.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-ink">{c.projectName} · {c.contributionType}</p>
-                      <p className="text-xs text-ink-secondary mt-0.5 truncate">{c.description}</p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      disabled={busyId === c.id}
-                      onClick={() => handleClaim(c.id)}
-                      className="shrink-0"
-                    >
-                      {busyId === c.id ? 'Claiming…' : `Claim +${formatDp(c.rewardDp)}`}
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
-
-          {wallet && wallet.pendingRewards.length > 0 ? (
-            <section className="space-y-3">
-              <h2 className="text-base font-semibold text-ink">Pending review-gated rewards</h2>
-              <div className="divide-y divide-line border border-line rounded-lg bg-surface">
-                {wallet.pendingRewards.map((p) => (
-                  <div key={p.id} className="p-4 flex items-center justify-between gap-3 text-xs">
-                    <div>
-                      <p className="text-ink font-medium">{p.reason}</p>
-                      <p className="text-ink-muted mt-0.5">{p.sourceSystem} · {p.status}</p>
-                    </div>
-                    <span className="font-mono font-semibold text-ink tabular-nums">+{formatDp(p.proposedDp)}</span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
-
-          <section className="space-y-3">
-            <div>
-              <h2 className="text-base font-semibold text-ink">Pilot reward schedule</h2>
-              <p className="text-xs text-ink-secondary mt-1">
-                All awards require verified activity and are subject to daily and weekly anti-farming limits. These are pilot ranges adjustable by platform admins within strict bounds.
-              </p>
-            </div>
-            <div className="overflow-x-auto border border-line rounded-lg bg-surface">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-line bg-canvas text-ink-muted">
-                  <tr>
-                    <th className="py-2.5 px-4 font-medium">Activity</th>
-                    <th className="py-2.5 px-4 font-medium">System</th>
-                    <th className="py-2.5 px-4 font-medium">Pilot DP range</th>
-                    <th className="py-2.5 px-4 font-medium">Default</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {DP_REWARD_POLICY.map((p) => (
-                    <tr key={p.key}>
-                      <td className="py-2.5 px-4">
-                        <p className="font-medium text-ink">{p.label}</p>
-                        <p className="text-[11px] text-ink-muted">{p.description}</p>
-                      </td>
-                      <td className="py-2.5 px-4 text-ink-muted whitespace-nowrap">{getDpSourceLabel(p.sourceSystem)}</td>
-                      <td className="py-2.5 px-4 font-mono text-ink whitespace-nowrap tabular-nums">
-                        {p.minDp}–{p.maxDp} DP
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-ink-secondary whitespace-nowrap tabular-nums">
-                        {p.defaultDp} DP
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-      ) : null}
-
-      {/* TAB 3: Spend DP */}
-      {tab === 'spend' ? (
-        <div className="space-y-6">
-          <p className="text-xs text-ink-secondary max-w-2xl">
-            Draftwork Points can only be spent on approved non-financial customizations and conveniences. DP can never buy Professional Reputation, Gaming or Nysor ranks, challenge wins, hiring priority, or cash value.
-          </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {effectiveCatalog.map((item) => {
-              const blockedExternal = item.runtimeMode === 'requires_external_provider';
-              const canAfford = wallet ? wallet.balance.availableBalance >= item.costDp : false;
-              return (
-                <div key={item.id} className="rounded-lg border border-line bg-surface p-5 flex flex-col justify-between gap-4">
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-ink-muted">
-                      <span>{item.category.replace(/_/g, ' ')}</span>
-                      <span className="text-ink font-semibold tabular-nums">{formatDp(item.costDp)}</span>
-                    </div>
-                    <h3 className="text-sm font-semibold text-ink">{item.title}</h3>
-                    <p className="text-xs text-ink-secondary leading-relaxed">{item.description}</p>
-                  </div>
-                  <div>
-                    {item.owned && !item.consumable ? (
-                      <span className="inline-flex items-center gap-1.5 text-xs text-ok font-medium">
-                        <Check className="w-3.5 h-3.5" aria-hidden="true" /> Unlocked on your account
-                      </span>
-                    ) : blockedExternal ? (
-                      <p className="text-[11px] text-ink-muted">Pending external compute provider setup.</p>
-                    ) : !user ? (
-                      <LinkButton to="/login" size="sm" variant="secondary">Sign in to spend</LinkButton>
-                    ) : confirmItemId === item.id ? (
-                      <div className="flex items-center gap-2">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={busyId === item.id || !canAfford}
-                          onClick={() => handleSpend(item)}
-                        >
-                          {busyId === item.id ? 'Processing…' : `Confirm ${formatDp(item.costDp)}`}
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setConfirmItemId(null)}>Cancel</Button>
-                      </div>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={!wallet || !canAfford || migrationPending}
-                        onClick={() => setConfirmItemId(item.id)}
-                      >
-                        <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-                        {wallet && !canAfford ? 'Insufficient DP' : `Redeem for ${formatDp(item.costDp)}`}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
-
-      {/* TAB 4: Draftwork Commerce */}
-      {tab === 'commerce' ? (
-        <div className="space-y-5">
-          <div className="rounded-lg border border-line bg-surface p-5 space-y-2">
-            <h2 className="text-sm font-semibold text-ink">
-              {DRAFTWORK_COMMERCE_CONFIG.brandName} — real-money layer (separate from DP &amp; PR)
+      {/* Borderless signed-out gate for private tabs */}
+      {!user && section !== 'commerce' ? (
+        <section className="py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-end border-b border-line">
+          <div className="lg:col-span-7">
+            <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-accent">Private ledger</p>
+            <h2 className="mt-2 font-display text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-ink">
+              Sign in to inspect your personal vault
             </h2>
-            <p className="text-xs text-ink-secondary leading-relaxed">
-              No payment processor, escrow, or custody service is currently active on this environment. All real-money transactions use explicit ISO currency codes ({DRAFTWORK_COMMERCE_CONFIG.supportedCurrencies.join(' / ')}). Draftwork Commerce never sells Professional Reputation, challenge victories, or direct DP exchange.
+            <p className="mt-3 text-sm text-ink-secondary max-w-xl leading-relaxed">
+              Your Draft Points balance, ledger history, Platform Reputation events, Gaming and Nysor progression, and service orders stay private to your account.
             </p>
-            <div className="pt-2 flex flex-wrap gap-x-5 gap-y-1 text-[11px] font-mono text-ink-muted">
-              <span>Default currency: {DRAFTWORK_COMMERCE_CONFIG.defaultCurrency}</span>
-              <span>Supported: {DRAFTWORK_COMMERCE_CONFIG.supportedCurrencies.join(', ')}</span>
-              <span>Payment provider: {DRAFTWORK_COMMERCE_CONFIG.paymentProviderConfigured ? 'Configured' : 'Disabled (unconfigured)'}</span>
-              <span>Escrow / custody: {DRAFTWORK_COMMERCE_CONFIG.escrowEnabled ? 'Enabled' : 'Disabled'}</span>
-            </div>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {DRAFTWORK_COMMERCE_STREAMS.map((m) => (
-              <div key={m.id} className="rounded-lg border border-line bg-surface p-5 space-y-2">
-                <div className="flex items-center justify-between text-[11px] font-mono text-ink-muted">
-                  <span>Priority #{m.priority}</span>
-                  <span>{m.category}</span>
-                </div>
-                <h3 className="text-sm font-semibold text-ink">{m.title}</h3>
-                <p className="text-xs text-ink-secondary leading-relaxed">{m.summary}</p>
-                <p className="text-[11px] text-ink-muted pt-1">Status: Architecture ready (provider disabled)</p>
+          <div className="lg:col-span-5 flex flex-wrap lg:justify-end items-center gap-3">
+            <LinkButton to="/login" variant="primary" size="md">Sign in</LinkButton>
+            <Button variant="secondary" size="md" onClick={() => setSection('commerce')}>
+              View Commerce overview
+            </Button>
+          </div>
+        </section>
+      ) : loading && user ? (
+        <div className="space-y-3" aria-label="Loading wallet dashboard">
+          <SkeletonRow />
+          <SkeletonRow />
+          <SkeletonRow />
+          <SkeletonRow />
+        </div>
+      ) : null}
+
+      {/* Migration pending notice */}
+      {user && !loading && migrationPending && (section === 'overview' || section === 'dp') ? (
+        <div className="rounded-lg border border-warn/40 bg-surface p-5 space-y-2">
+          <h2 className="text-sm font-semibold text-ink">Draft Points ledger awaiting database migration</h2>
+          <p className="text-xs text-ink-secondary leading-relaxed">
+            This environment has not yet applied the unified economy migrations (<span className="font-mono">0022</span>–<span className="font-mono">0025</span>). Apply migrations on the backend to activate live DP balances and transaction history.
+          </p>
+        </div>
+      ) : null}
+
+      {/* Wallet load error */}
+      {user && !loading && walletError && (section === 'overview' || section === 'dp') ? (
+        <div className="rounded-lg border border-danger/40 bg-surface p-5 flex items-center justify-between gap-4 text-xs text-danger">
+          <span>{walletError}</span>
+          <Button size="sm" variant="secondary" onClick={loadAll}>Retry</Button>
+        </div>
+      ) : null}
+
+      {/* Active section content */}
+      {!loading && user && section === 'overview' ? (
+        <div className="space-y-12">
+          {wallet ? (
+            <section className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xl font-semibold tracking-tight text-ink">DP wallet summary</h2>
+                <button
+                  type="button"
+                  onClick={() => setSection('dp')}
+                  className="text-xs text-accent hover:text-accent-hover inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                >
+                  Open full DP wallet <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                </button>
               </div>
-            ))}
+              <WalletDpSection
+                wallet={wallet}
+                pendingTotalDp={pendingSummary.pendingTotalDp}
+                pendingRows={pendingSummary.rows}
+                blockedCount={pendingSummary.blockedCount}
+                txFilter={dpTxFilter}
+                onTxFilterChange={setDpTxFilter}
+                onReconcile={handleReconcile}
+                reconcileMsg={reconcileMsg}
+                onClaim={handleClaim}
+                busyId={busyId}
+                catalog={effectiveCatalog}
+                confirmItemId={confirmItemId}
+                onConfirmItemId={setConfirmItemId}
+                onSpend={handleSpend}
+                migrationPending={migrationPending}
+                showManagePanels={false}
+              />
+            </section>
+          ) : null}
+
+          <div className="pt-8 border-t border-line">
+            <WalletReputationSection
+              reputationTotal={reputationTotal ?? 0}
+              ecosystem={ecosystem}
+              error={ecosystemError}
+              onRetry={loadAll}
+            />
+          </div>
+
+          <div className="pt-8 border-t border-line">
+            <WalletGamingSection
+              gaming={gaming}
+              leaderboardEntry={myLeaderboardEntry}
+              error={gamingError}
+              onRetry={loadAll}
+            />
+          </div>
+
+          <div className="pt-8 border-t border-line">
+            <WalletNysorSection nysor={nysor} error={nysorError} onRetry={loadAll} />
+          </div>
+
+          <div className="pt-8 border-t border-line">
+            <WalletCommerceSection
+              orders={commerceOrders}
+              signedIn={Boolean(user)}
+              error={commerceError}
+              onRetry={loadAll}
+            />
+          </div>
+
+          <div className="pt-8 border-t border-line">
+            <WalletTimelineSection
+              events={timelineEvents}
+              filter={timelineFilter}
+              onFilterChange={setTimelineFilter}
+              maxVisible={20}
+            />
           </div>
         </div>
       ) : null}
+
+      {!loading && user && section === 'dp' && wallet ? (
+        <WalletDpSection
+          wallet={wallet}
+          pendingTotalDp={pendingSummary.pendingTotalDp}
+          pendingRows={pendingSummary.rows}
+          blockedCount={pendingSummary.blockedCount}
+          txFilter={dpTxFilter}
+          onTxFilterChange={setDpTxFilter}
+          onReconcile={handleReconcile}
+          reconcileMsg={reconcileMsg}
+          onClaim={handleClaim}
+          busyId={busyId}
+          catalog={effectiveCatalog}
+          confirmItemId={confirmItemId}
+          onConfirmItemId={setConfirmItemId}
+          onSpend={handleSpend}
+          migrationPending={migrationPending}
+          showManagePanels
+        />
+      ) : null}
+
+      {!loading && user && section === 'reputation' ? (
+        <WalletReputationSection
+          reputationTotal={reputationTotal ?? 0}
+          ecosystem={ecosystem}
+          error={ecosystemError}
+          onRetry={loadAll}
+        />
+      ) : null}
+
+      {!loading && user && section === 'gaming' ? (
+        <WalletGamingSection
+          gaming={gaming}
+          leaderboardEntry={myLeaderboardEntry}
+          error={gamingError}
+          onRetry={loadAll}
+        />
+      ) : null}
+
+      {!loading && user && section === 'nysor' ? (
+        <WalletNysorSection nysor={nysor} error={nysorError} onRetry={loadAll} />
+      ) : null}
+
+      {section === 'commerce' && (!user || !loading) ? (
+        <WalletCommerceSection
+          orders={commerceOrders}
+          signedIn={Boolean(user)}
+          error={commerceError}
+          onRetry={user ? loadAll : undefined}
+        />
+      ) : null}
+
+      {!loading && user && section === 'timeline' ? (
+        <WalletTimelineSection
+          events={timelineEvents}
+          filter={timelineFilter}
+          onFilterChange={setTimelineFilter}
+        />
+      ) : null}
+      </div>
     </div>
   );
 }

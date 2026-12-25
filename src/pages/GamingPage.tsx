@@ -27,6 +27,7 @@ import {
 import { Button, LinkButton } from '../components/ui/Button';
 import { SkeletonRow } from '../components/ui/StateViews';
 import { NysorLobbyPanel } from '../components/gaming/NysorLobbyPanel';
+import { SpatialStage } from '../components/spatial/SpatialStage';
 
 type HubTab = 'missions' | 'lobby' | 'nysor' | 'leaderboards' | 'progress';
 type LeaderboardScope = 'season' | 'nysor' | 'engineering' | 'team' | 'community' | 'seasonal' | 'overall';
@@ -535,118 +536,146 @@ export default function GamingPage() {
   const isCatalogView = tab === 'missions' || tab === 'nysor';
 
   return (
-    <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-10 md:py-14">
-      {/* Season & Hub Header — distinct structured mission workspace, calm editorial palette */}
-      <header className="pb-8 border-b border-line">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          <div className="max-w-2xl">
-            <p className="font-mono text-xs text-accent">
-              {GAMING_SEPARATION_INVARIANTS.currentSeasonLabel}
-            </p>
-            <h1 className="mt-2 text-3xl md:text-4xl font-semibold tracking-tight text-ink text-balance">
-              Draftwork Gaming
-            </h1>
-            <p className="mt-3 text-base leading-relaxed text-ink-secondary max-w-[65ch]">
-              Structured missions, collaborative team quests, and independent{' '}
-              <span className="text-ink font-medium">cold-owl/project-nysor</span> contribution
-              challenges. Earn Gaming XP and universal Draftwork Points (DP) through reviewed evidence — built for curiosity
-              and teamwork without turning Draftwork into noise.
-            </p>
+    <div className="min-h-full">
+      {/* Full-bleed obsidian Gaming Arena masthead */}
+      <header className="relative bg-canvas-subtle border-b border-line overflow-hidden">
+        <div className="relative h-[300px] sm:h-[340px] lg:h-[370px] w-full">
+          <div className="absolute inset-0 lg:left-[26%]">
+            <SpatialStage
+              kind="gaming"
+              frameless
+              data={{
+                seed: user?.username ?? 'draftwork-gaming',
+                primaryCount: myData?.progression.level ?? 3,
+                secondaryCount: myData?.progression.totalPoints ?? 0,
+              }}
+              heightClass="h-full"
+            />
           </div>
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 via-35% to-transparent" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-transparent to-canvas/20" />
 
-          {/* Quiet personal progression readout when signed in */}
-          {user && myData?.progression ? (
-            <div className="lg:min-w-[280px] rounded-xl border border-line bg-surface p-4">
-              <div className="flex items-baseline justify-between gap-4">
-                <div>
-                  <p className="text-xs text-ink-muted">Level {myData.progression.level}</p>
-                  <p className="text-sm font-semibold text-ink">{myData.progression.levelTitle}</p>
-                </div>
-                <p className="font-mono text-sm font-semibold text-ink tabular-nums">
-                  {myData.progression.seasonPoints} <span className="text-xs font-normal text-ink-muted">season XP</span>
-                </p>
-              </div>
-              <div
-                className="mt-3 h-1.5 w-full rounded-full bg-surface-hover overflow-hidden"
-                role="progressbar"
-                aria-valuenow={myData.progression.progressPercent}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label="Level progression"
-              >
-                <div
-                  className="h-full bg-accent-solid transition-all duration-300"
-                  style={{ width: `${myData.progression.progressPercent}%` }}
-                />
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] text-ink-muted font-mono tabular-nums">
-                <span>{myData.progression.totalPoints} total XP</span>
-                <span>Next level: {myData.progression.nextLevelPoints} XP</span>
-              </div>
-            </div>
-          ) : !user ? (
-            <div className="flex flex-wrap items-center gap-3">
-              <LinkButton to="/login" variant="primary" size="sm">
-                Sign in to track XP
-              </LinkButton>
+          <div className="absolute inset-0 max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10 flex flex-col justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">
+                03 / Arena · {GAMING_SEPARATION_INVARIANTS.currentSeasonLabel}
+              </p>
               <Link
-                to="/achievements"
-                className="text-sm text-ink-secondary hover:text-ink transition-colors"
+                to="/wallet"
+                className="text-[11px] font-mono text-ink-secondary hover:text-accent transition-colors"
               >
-                Platform achievements
+                DP Wallet &rarr;
               </Link>
             </div>
-          ) : null}
+
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+              <div className="max-w-xl">
+                <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[0.98] text-ink">
+                  Draftwork arena
+                </h1>
+                <p className="mt-3 text-sm leading-relaxed text-ink-secondary max-w-lg">
+                  Structured missions, team quests, and independent{' '}
+                  <span className="text-ink font-medium">cold-owl/project-nysor</span> challenges. Gaming XP tracks progression; accepted work earns universal DP.
+                </p>
+              </div>
+
+              {user && myData?.progression ? (
+                <div className="lg:min-w-[260px] border-l border-line-strong pl-5">
+                  <div className="flex items-baseline justify-between gap-4">
+                    <div>
+                      <p className="font-mono text-[11px] text-ink-muted uppercase tracking-[0.12em]">
+                        Level {myData.progression.level}
+                      </p>
+                      <p className="font-display text-lg font-medium text-ink">
+                        {myData.progression.levelTitle}
+                      </p>
+                    </div>
+                    <p className="font-mono text-sm font-semibold text-ink tabular-nums">
+                      {myData.progression.seasonPoints} <span className="text-[11px] font-normal text-ink-muted">XP</span>
+                    </p>
+                  </div>
+                  <div
+                    className="mt-2.5 h-[2px] w-full bg-line overflow-hidden"
+                    role="progressbar"
+                    aria-valuenow={myData.progression.progressPercent}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label="Level progression"
+                  >
+                    <div
+                      className="h-full bg-accent transition-all duration-300"
+                      style={{ width: `${myData.progression.progressPercent}%` }}
+                    />
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-ink-muted font-mono tabular-nums">
+                    <span>{myData.progression.totalPoints} total</span>
+                    <span>Next: {myData.progression.nextLevelPoints}</span>
+                  </div>
+                </div>
+              ) : !user ? (
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                  <LinkButton to="/login" variant="primary" size="md">
+                    Sign in to track XP
+                  </LinkButton>
+                  <Link
+                    to="/achievements"
+                    className="text-xs font-mono text-ink-secondary hover:text-ink transition-colors"
+                  >
+                    Achievements
+                  </Link>
+                </div>
+              ) : null}
+            </div>
+          </div>
         </div>
 
-        {/* Strict reward-separation disclosure */}
-        <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-ink-muted">
-          <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
-            Gaming XP tracks levels &amp; leaderboards only — accepted missions award universal Draftwork Points (DP)
-          </span>
-          <span>Separate from real money and Professional Reputation (PR)</span>
-          <Link to="/wallet" className="text-ink-secondary hover:text-ink underline underline-offset-4">
-            DP Wallet
-          </Link>
-        </div>
+        {/* Bottom-anchored ruled tab strip */}
+        <div className="border-t border-line bg-canvas/95 overflow-x-auto">
+          <div className="max-w-[1360px] mx-auto px-5 md:px-10 flex flex-wrap items-center justify-between gap-4">
+            <div
+              role="tablist"
+              aria-label="Draftwork Gaming sections"
+              className="flex items-center gap-7 min-w-max"
+            >
+              {(
+                [
+                  { id: 'missions', label: 'All missions' },
+                  { id: 'lobby', label: 'Nysor lobby' },
+                  { id: 'nysor', label: 'Nysor challenges' },
+                  { id: 'leaderboards', label: 'Leaderboards' },
+                  { id: 'progress', label: 'My progress' },
+                ] as const
+              ).map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    role="tab"
+                    type="button"
+                    aria-selected={active}
+                    onClick={() => switchTab(item.id)}
+                    className={`relative py-3.5 text-xs font-mono uppercase tracking-[0.12em] transition-colors cursor-pointer whitespace-nowrap ${
+                      active ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary'
+                    }`}
+                  >
+                    {item.label}
+                    {active ? (
+                      <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-accent" />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
 
-        {/* Hub Tabs */}
-        <div
-          role="tablist"
-          aria-label="Draftwork Gaming sections"
-          className="mt-8 flex flex-wrap items-center gap-6 border-b border-line -mb-[33px]"
-        >
-          {(
-            [
-              { id: 'missions', label: 'All missions' },
-              { id: 'lobby', label: 'Nysor lobby' },
-              { id: 'nysor', label: 'Nysor challenges' },
-              { id: 'leaderboards', label: 'Leaderboards' },
-              { id: 'progress', label: 'My progress' },
-            ] as const
-          ).map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                role="tab"
-                type="button"
-                aria-selected={active}
-                onClick={() => switchTab(item.id)}
-                className={`relative pb-3 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  active ? 'text-ink' : 'text-ink-secondary hover:text-ink'
-                }`}
-              >
-                {item.label}
-                {active ? (
-                  <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-accent" />
-                ) : null}
-              </button>
-            );
-          })}
+            <span className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-mono text-ink-muted">
+              <ShieldCheck className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
+              Separate from real money &amp; PR
+            </span>
+          </div>
         </div>
       </header>
+
+      <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10">
 
       {/* NYSOR RANKED CONTRIBUTOR LOBBY */}
       {tab === 'lobby' ? (
@@ -1374,6 +1403,7 @@ export default function GamingPage() {
           )}
         </section>
       ) : null}
+      </div>
     </div>
   );
 }

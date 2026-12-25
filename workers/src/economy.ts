@@ -128,9 +128,14 @@ export async function handleEconomyWorkerRoute(
 
     try {
       if (pathname === '/api/wallet' && method === 'GET') {
-        const [balance, recentEntries, pendingRes, reputation, entitlementsRes, contribRows] = await Promise.all([
+        const nowMs = Date.now();
+        const nowIso = new Date(nowMs).toISOString();
+        const dayStartIso = `${nowIso.slice(0, 10)}T00:00:00.000Z`;
+        const weekStartIso = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
+
+        const [balance, recentEntries, pendingRes, rewardEventsRes, capRows, reputation, entitlementsRes, contribRows] = await Promise.all([
           getUserDpBalance(env.DB, user.id),
-          listUserDpEntries(env.DB, user.id, { limit: 25 }),
+          listUserDpEntries(env.DB, user.id, { limit: 50 }),
           env.DB.prepare(
             `SELECT id, policy_key, source_system, source_event_id, proposed_dp, reason, status, created_at
              FROM dp_pending_rewards
@@ -148,6 +153,39 @@ export async function handleEconomyWorkerRoute(
               status: string;
               created_at: string;
             }>(),
+          env.DB.prepare(
+            `SELECT id, policy_key, source_system, source_event_id, requested_dp, description, status, attempts, max_attempts, last_error_code, last_error, created_at, updated_at
+             FROM dp_reward_events
+             WHERE user_id = ? AND status IN ('pending', 'cap_blocked', 'failed')
+             ORDER BY updated_at DESC LIMIT 30`,
+          )
+            .bind(user.id)
+            .all<{
+              id: string;
+              policy_key: string;
+              source_system: string;
+              source_event_id: string;
+              requested_dp: number;
+              description: string;
+              status: string;
+              attempts: number;
+              max_attempts: number;
+              last_error_code: string | null;
+              last_error: string | null;
+              created_at: string;
+              updated_at: string;
+            }>()
+            .catch(() => ({ results: [] })),
+          env.DB.prepare(
+            `SELECT
+               COALESCE(SUM(CASE WHEN created_at >= ? THEN amount ELSE 0 END), 0) AS daily_earned,
+               COALESCE(SUM(CASE WHEN created_at >= ? THEN amount ELSE 0 END), 0) AS weekly_earned
+             FROM draftwork_points_ledger
+             WHERE user_id = ? AND transaction_type = 'earn' AND created_at >= ?`,
+          )
+            .bind(dayStartIso, weekStartIso, user.id, weekStartIso)
+            .first<{ daily_earned: number; weekly_earned: number }>()
+            .catch(() => ({ daily_earned: 0, weekly_earned: 0 })),
           getUserReputationSnapshot(env.DB, user.id),
           env.DB.prepare(
             `SELECT e.id, e.catalog_item_id, e.status, e.created_at, c.title, c.category
@@ -212,6 +250,25 @@ export async function handleEconomyWorkerRoute(
               status: p.status,
               createdAt: p.created_at,
             })),
+            rewardEvents: (rewardEventsRes.results ?? []).map((ev) => ({
+              id: ev.id,
+              policyKey: ev.policy_key,
+              sourceSystem: ev.source_system,
+              sourceEventId: ev.source_event_id,
+              requestedDp: Number(ev.requested_dp),
+              description: ev.description,
+              status: ev.status,
+              attempts: Number(ev.attempts),
+              maxAttempts: Number(ev.max_attempts),
+              lastErrorCode: ev.last_error_code,
+              lastError: ev.last_error,
+              createdAt: ev.created_at,
+              updatedAt: ev.updated_at,
+            })),
+            capUsage: {
+              dailyEarned: Number(capRows?.daily_earned ?? 0),
+              weeklyEarned: Number(capRows?.weekly_earned ?? 0),
+            },
             eligibleContributions,
             entitlements: (entitlementsRes.results ?? []).map((e) => ({
               id: e.id,

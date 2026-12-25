@@ -50,10 +50,10 @@ export function ProjectArtwork({
           src={bannerUrl}
           alt={`${name} visual preview`}
           referrerPolicy="no-referrer"
-          loading="lazy"
           onError={() => setFailed(true)}
-          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
         />
+        <div className="absolute inset-0 bg-gradient-to-t from-canvas/55 via-transparent to-transparent pointer-events-none" />
       </div>
     );
   }

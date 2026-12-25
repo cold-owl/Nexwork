@@ -23,6 +23,7 @@ import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
 import { NetworkProfileSection } from '../components/network/NetworkProfileSection';
 import { EcosystemSummaryBlock } from '../components/ecosystem/EcosystemSummaryBlock';
+import { SpatialStage } from '../components/spatial/SpatialStage';
 
 interface ProfileResponse {
   user: PublicUser;
@@ -287,25 +288,16 @@ export default function ProfilePage() {
   });
 
   return (
-    <div className="max-w-[1040px] mx-auto px-5 md:px-8 py-12 lg:py-16 space-y-12">
-      <div className="flex flex-col md:flex-row md:items-start justify-between gap-6 pb-8 border-b border-line">
-        <div className="flex items-start gap-5">
-          {profile.user.githubAvatarUrl && isSafeHttpUrl(profile.user.githubAvatarUrl) && !ghAvatarError ? (
-            <img
-              src={profile.user.githubAvatarUrl}
-              alt={`${profile.user.displayName} avatar`}
-              onError={() => setGhAvatarError(true)}
-              className="w-16 h-16 rounded-lg bg-surface border border-line-strong object-cover shrink-0"
-            />
-          ) : (
-            <div className="w-16 h-16 rounded-lg bg-surface border border-line-strong flex items-center justify-center font-mono text-lg font-medium text-ink shrink-0">
-              {getInitials(profile.user.displayName)}
-            </div>
-          )}
-          <div>
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-ink-muted">
+    <div className="min-h-full">
+      {/* Edge-to-edge obsidian identity masthead */}
+      <section className="relative bg-canvas-subtle border-b border-line overflow-hidden">
+        <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-10 lg:py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div className="lg:col-span-8 space-y-6">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">
+              <span className="text-accent">05 / Identity</span>
+              <span>·</span>
               <span>@{profile.user.username}</span>
-              <span>&middot;</span>
+              <span>·</span>
               <span>
                 {profile.user.availability === 'open'
                   ? 'Open to collaboration'
@@ -313,90 +305,128 @@ export default function ProfilePage() {
                     ? 'Selectively collaborating'
                     : 'Currently focused'}
               </span>
-              <span>&middot;</span>
-              <span>Joined {formatShortDate(profile.user.createdAt)}</span>
               {profile.user.isDemo ? (
                 <>
-                  <span>&middot;</span>
+                  <span>·</span>
                   <span>Sample profile</span>
                 </>
               ) : null}
             </div>
-            <h1 className="mt-1 text-2xl md:text-3xl font-semibold tracking-tight text-ink">
-              {profile.user.displayName}
-            </h1>
-            <p className="mt-2 text-sm text-ink-secondary max-w-xl leading-relaxed">
-              {profile.user.bio || 'No bio added yet.'}
-            </p>
-            <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-ink-muted">
-              {profile.user.location ? (
-                <span className="inline-flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
-                  {profile.user.location}
-                </span>
-              ) : null}
-              {profile.user.githubUrl && isSafeHttpUrl(profile.user.githubUrl) ? (
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  <a
-                    href={profile.user.githubUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-accent hover:underline font-medium"
-                  >
-                    GitHub: @{profile.user.githubUsername ?? 'connected'}
-                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                  </a>
-                  {profile.user.githubConnected ? (
-                    <span className="font-mono text-[11px] text-ok">
-                      Connected{profile.user.githubUserId ? ` · ID ${profile.user.githubUserId}` : ''}
-                    </span>
-                  ) : null}
-                  {isOwnProfile ? (
-                    <button
-                      type="button"
-                      disabled={ghRefreshing}
-                      onClick={handleRefreshGithub}
-                      className="inline-flex items-center gap-1 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
-                    >
-                      <RefreshCw className={`w-3 h-3 ${ghRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-                      {ghRefreshing ? 'Refreshing...' : 'Refresh from GitHub'}
-                    </button>
-                  ) : null}
-                </span>
-              ) : isOwnProfile ? (
-                <Link to="/settings#github" className="text-ink-secondary hover:text-accent">
-                  Connect GitHub in Settings
-                </Link>
+
+            <div className="flex items-start gap-5">
+              {profile.user.githubAvatarUrl && isSafeHttpUrl(profile.user.githubAvatarUrl) && !ghAvatarError ? (
+                <img
+                  src={profile.user.githubAvatarUrl}
+                  alt={`${profile.user.displayName} avatar`}
+                  onError={() => setGhAvatarError(true)}
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-[2px] bg-surface border border-line-strong object-cover shrink-0"
+                />
               ) : (
-                <span>GitHub not linked</span>
+                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-[2px] bg-surface border border-line-strong flex items-center justify-center font-display text-xl font-medium text-ink shrink-0">
+                  {getInitials(profile.user.displayName)}
+                </div>
               )}
+
+              <div className="min-w-0">
+                <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[1.0] text-ink">
+                  {profile.user.displayName}
+                </h1>
+                <p className="mt-3 text-sm sm:text-base text-ink-secondary max-w-xl leading-relaxed">
+                  {profile.user.bio || 'No bio added yet.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-line">
+              <div className="flex flex-wrap items-center gap-4 text-xs text-ink-muted">
+                <span>Joined {formatShortDate(profile.user.createdAt)}</span>
+                {profile.user.location ? (
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                    {profile.user.location}
+                  </span>
+                ) : null}
+                {profile.user.githubUrl && isSafeHttpUrl(profile.user.githubUrl) ? (
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <a
+                      href={profile.user.githubUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-accent hover:underline font-medium"
+                    >
+                      GitHub: @{profile.user.githubUsername ?? 'connected'}
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                    {profile.user.githubConnected ? (
+                      <span className="font-mono text-[11px] text-ok">
+                        Connected{profile.user.githubUserId ? ` · ID ${profile.user.githubUserId}` : ''}
+                      </span>
+                    ) : null}
+                    {isOwnProfile ? (
+                      <button
+                        type="button"
+                        disabled={ghRefreshing}
+                        onClick={handleRefreshGithub}
+                        className="inline-flex items-center gap-1 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${ghRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                        {ghRefreshing ? 'Refreshing...' : 'Refresh from GitHub'}
+                      </button>
+                    ) : null}
+                  </span>
+                ) : isOwnProfile ? (
+                  <Link to="/settings#github" className="text-ink-secondary hover:text-accent">
+                    Connect GitHub in Settings
+                  </Link>
+                ) : (
+                  <span>GitHub not linked</span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <LinkButton to={`/u/${profile.user.username}/portfolio`} variant="secondary" size="sm">
+                  Portfolio
+                </LinkButton>
+                <Button variant="secondary" size="sm" onClick={handleCopyProfileLink}>
+                  {copiedLink ? <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" /> : <Link2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                  {copiedLink ? 'Link copied' : 'Share profile'}
+                </Button>
+                {isOwnProfile ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setSaveError(null);
+                      setSaveMessage(null);
+                      setEditing((v) => !v);
+                    }}
+                  >
+                    {editing ? 'Cancel' : 'Edit profile'}
+                  </Button>
+                ) : null}
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <LinkButton to={`/u/${profile.user.username}/portfolio`} variant="secondary" size="sm">
-            Portfolio
-          </LinkButton>
-          <Button variant="secondary" size="sm" onClick={handleCopyProfileLink}>
-            {copiedLink ? <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" /> : <Link2 className="w-3.5 h-3.5" aria-hidden="true" />}
-            {copiedLink ? 'Link copied' : 'Share profile'}
-          </Button>
-          {isOwnProfile ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setSaveError(null);
-                setSaveMessage(null);
-                setEditing((v) => !v);
+          <div className="lg:col-span-4 w-full">
+            <SpatialStage
+              kind="profile"
+              frameless
+              data={{
+                seed: profile.user.username,
+                primaryCount: profile.user.skills.length,
+                secondaryCount: profile.contributions.filter(
+                  (c) => c.verificationStatus === 'maintainer_approved' || c.verificationStatus === 'automatically_verified',
+                ).length,
               }}
-            >
-              {editing ? 'Cancel' : 'Edit profile'}
-            </Button>
-          ) : null}
+              caption={`${profile.user.skills.length} skills · ${profile.contributions.length} records`}
+              heightClass="h-[250px] lg:h-[290px]"
+            />
+          </div>
         </div>
-      </div>
+      </section>
+
+      <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-10 lg:py-12 space-y-12">
 
       {saveMessage ? (
         <p role="status" className="px-4 py-2.5 border border-line-strong bg-surface rounded-md text-sm text-ink">
@@ -726,6 +756,7 @@ export default function ProfilePage() {
 
       <EcosystemSummaryBlock username={profile.user.username} />
       <NetworkProfileSection username={profile.user.username} displayName={profile.user.displayName} />
+      </div>
     </div>
   );
 }

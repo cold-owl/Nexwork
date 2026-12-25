@@ -8,6 +8,7 @@ import { formatRelativeDate } from '../lib/format';
 import { Button } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
 import { CommunityTopicBar } from '../components/community/Community20Panels';
+import { SpatialStage } from '../components/spatial/SpatialStage';
 
 export default function CommunityPage() {
   const { user } = useAuth();
@@ -238,73 +239,98 @@ export default function CommunityPage() {
   };
 
   return (
-    <div className="max-w-[960px] mx-auto px-5 md:px-8 py-12 lg:py-16">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-8 border-b border-line">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight text-ink">Community</h1>
-          <p className="mt-2 text-sm text-ink-secondary">
-            Technical questions, project updates, research notes, and open engineering conversations.
-          </p>
-        </div>
-        <Button onClick={openComposer}>
-          {composerOpen ? 'Close editor' : 'New post'}
-        </Button>
-      </div>
+    <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-10 lg:py-14">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+        {/* Sticky Left Column: Masthead + Frameless 3D Constellation + Vertical Topic Rail */}
+        <aside className="lg:col-span-4 lg:sticky lg:top-8 space-y-6">
+          <div>
+            <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-accent">04 / Dispatches</p>
+            <h1 className="mt-2 font-display text-4xl font-semibold tracking-[-0.03em] leading-[1.0] text-ink">
+              Community
+            </h1>
+            <p className="mt-3 text-sm text-ink-secondary leading-relaxed">
+              Technical questions, project notes, architecture logs, and open engineering conversations.
+            </p>
+            <div className="mt-5">
+              <Button onClick={openComposer}>
+                {composerOpen ? 'Close editor' : 'New dispatch'}
+              </Button>
+            </div>
+          </div>
 
-      <div className="pt-6">
-        <CommunityTopicBar signedIn={Boolean(user)} />
-      </div>
+          <div className="border-y border-line py-2">
+            <SpatialStage
+              kind="community"
+              frameless
+              data={{
+                seed: `community:${activeCategory}`,
+                primaryCount: visiblePosts.length,
+                activeLabel: activeCategory,
+              }}
+              caption={`${visiblePosts.length} active ${visiblePosts.length === 1 ? 'thread' : 'threads'} · ${activeCategory}`}
+              heightClass="h-[220px] lg:h-[240px]"
+            />
+          </div>
 
-      {/* Category tabs + search */}
-      <div className="py-4 border-b border-line flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="overflow-x-auto">
-          <div className="flex items-center gap-1 min-w-max">
-            <button
-              type="button"
-              onClick={() => setActiveCategory('all')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer tabular-nums ${
-                activeCategory === 'all'
-                  ? 'bg-surface text-ink border border-line'
-                  : 'text-ink-secondary hover:text-ink border border-transparent'
-              }`}
-            >
-              All <span className="font-mono text-ink-muted ml-1">{posts.length}</span>
-            </button>
-            {COMMUNITY_CATEGORIES.map((cat) => {
-              const count = posts.filter((p) => p.category === cat.id).length;
-              return (
+          <CommunityTopicBar signedIn={Boolean(user)} />
+        </aside>
+
+        {/* Right Column: Hairline Filter Rail + Open Dispatch Feed */}
+        <div className="lg:col-span-8 min-w-0">
+          <div className="pb-4 border-b border-line space-y-3">
+            <div className="overflow-x-auto">
+              <div className="flex items-center gap-x-5 gap-y-2 min-w-max">
                 <button
-                  key={cat.id}
                   type="button"
-                  onClick={() => setActiveCategory(cat.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer tabular-nums ${
-                    activeCategory === cat.id
-                      ? 'bg-surface text-ink border border-line'
-                      : 'text-ink-secondary hover:text-ink border border-transparent'
+                  onClick={() => setActiveCategory('all')}
+                  className={`relative pb-2 text-xs font-mono uppercase tracking-[0.1em] transition-colors cursor-pointer tabular-nums ${
+                    activeCategory === 'all'
+                      ? 'text-ink'
+                      : 'text-ink-muted hover:text-ink-secondary'
                   }`}
                 >
-                  {cat.label}
-                  {count > 0 ? <span className="font-mono text-ink-muted ml-1">{count}</span> : null}
+                  All <span className="ml-1 text-ink-muted">{posts.length}</span>
+                  {activeCategory === 'all' ? (
+                    <span className="absolute inset-x-0 bottom-0 h-[2px] bg-accent" aria-hidden="true" />
+                  ) : null}
                 </button>
-              );
-            })}
+                {COMMUNITY_CATEGORIES.map((cat) => {
+                  const count = posts.filter((p) => p.category === cat.id).length;
+                  const isActive = activeCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setActiveCategory(cat.id)}
+                      className={`relative pb-2 text-xs font-mono uppercase tracking-[0.1em] transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
+                        isActive ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary'
+                      }`}
+                    >
+                      {cat.label}
+                      {count > 0 ? <span className="ml-1 text-ink-muted">{count}</span> : null}
+                      {isActive ? (
+                        <span className="absolute inset-x-0 bottom-0 h-[2px] bg-accent" aria-hidden="true" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="relative max-w-xs">
+              <label htmlFor="community-search" className="sr-only">
+                Search community posts
+              </label>
+              <Search className="w-3.5 h-3.5 text-ink-muted absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+              <input
+                id="community-search"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter threads..."
+                className="w-full h-8 pl-5 pr-2 text-xs bg-transparent border-0 text-ink placeholder:text-ink-muted focus:outline-none"
+              />
+            </div>
           </div>
-        </div>
-        <div className="relative w-full sm:w-56 shrink-0">
-          <label htmlFor="community-search" className="sr-only">
-            Search community posts
-          </label>
-          <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
-          <input
-            id="community-search"
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter posts..."
-            className="w-full h-9 pl-8 pr-3 text-xs bg-surface border border-line rounded-md text-ink placeholder:text-ink-muted"
-          />
-        </div>
-      </div>
 
       {statusNotice ? (
         <div role="status" className="mt-4 px-4 py-2.5 border border-line-strong bg-surface rounded-md text-xs text-ink">
@@ -662,6 +688,8 @@ export default function CommunityPage() {
           })}
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }

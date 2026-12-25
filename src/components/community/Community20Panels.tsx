@@ -33,12 +33,14 @@ export function CommunityTopicBar({ signedIn }: { signedIn: boolean }) {
   };
 
   return (
-    <section className="rounded-lg border border-line bg-surface p-4 space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Engineering Topic Channels</h2>
-        <span className="font-mono text-[11px] text-ink-muted">{signedIn ? `${subs.length} subscribed` : 'Sign in to subscribe'}</span>
+    <section className="space-y-3">
+      <div className="flex items-baseline justify-between gap-2 pb-2 border-b border-line">
+        <h2 className="text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">Topic channels</h2>
+        <span className="font-mono text-[11px] text-ink-muted">
+          {signedIn ? `${subs.length} active` : 'Read-only'}
+        </span>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+      <div className="divide-y divide-line">
         {COMMUNITY_TOPIC_CHANNELS.map((topic) => {
           const active = subs.includes(topic.slug);
           return (
@@ -47,13 +49,15 @@ export function CommunityTopicBar({ signedIn }: { signedIn: boolean }) {
               type="button"
               disabled={!signedIn}
               onClick={() => toggle(topic.slug)}
-              className={`rounded-md border px-3 py-2 text-left transition-colors ${
-                active ? 'border-ink bg-canvas-subtle' : 'border-line bg-canvas hover:border-line-strong'
-              } disabled:opacity-75`}
+              className={`w-full py-2.5 text-left transition-colors ${
+                active ? 'text-ink' : 'text-ink-secondary hover:text-ink'
+              } disabled:opacity-75 cursor-pointer disabled:cursor-default`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-ink">{topic.label}</span>
-                {active ? <span className="font-mono text-[10px] text-ink">Subscribed</span> : null}
+                <span className={`text-xs font-medium ${active ? 'text-accent' : 'text-ink'}`}>
+                  {topic.label}
+                </span>
+                {active ? <span className="font-mono text-[10px] text-accent">Subscribed</span> : null}
               </div>
               <p className="mt-0.5 text-[11px] text-ink-muted line-clamp-1">{topic.description}</p>
             </button>

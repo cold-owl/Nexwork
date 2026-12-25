@@ -44,6 +44,7 @@ import {
   type TaskQuickFilter,
   type WorkspaceTabId,
 } from '../components/workspace/workspaceTypes';
+import { SpatialStage } from '../components/spatial/SpatialStage';
 
 const BASE_TABS: Array<{ id: WorkspaceTabId; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -714,7 +715,41 @@ export default function ProjectDetailPage() {
   const unassignedOpenCount = project.tasks.filter((t) => t.status === 'open' && !t.assignedUserId).length;
 
   return (
-    <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-8 lg:py-12">
+    <div className="min-h-full">
+      {!focusMode ? (
+        <section className="relative bg-canvas-subtle border-b border-line overflow-hidden">
+          <div className="relative h-[220px] sm:h-[250px] lg:h-[270px] w-full">
+            <SpatialStage
+              kind="projects"
+              frameless
+              data={{
+                seed: project.slug,
+                stage: project.maturityLevel === 'established' ? 2 : project.maturityLevel === 'active' ? 1 : 0,
+                primaryCount: project.tasks.length,
+                secondaryCount: activeMembers.length,
+              }}
+              heightClass="h-full"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-canvas/35 to-canvas/20" />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas/85 via-canvas/30 to-transparent" />
+            <div className="absolute inset-0 max-w-[1360px] mx-auto px-5 md:px-10 py-6 flex flex-col justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">
+                <span>
+                  <span className="text-accent">Project</span> · {project.maturityLevel} architecture
+                </span>
+                <span>
+                  {activeMembers.length} members · {project.tasks.length} tasks
+                </span>
+              </div>
+              <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-ink-muted">
+                /{project.slug}
+              </p>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10">
       <WorkspaceHeader
         project={project}
         isSignedIn={Boolean(user)}
@@ -746,8 +781,8 @@ export default function ProjectDetailPage() {
       {notice && activeTab !== 'settings' ? (
         <div
           role={notice.kind === 'error' ? 'alert' : 'status'}
-          className={`mt-5 px-4 py-2.5 border bg-surface rounded-md text-sm flex items-center justify-between gap-3 ${
-            notice.kind === 'error' ? 'border-danger/50 text-danger' : 'border-line-strong text-ink'
+          className={`mt-5 px-4 py-2.5 border-l-2 bg-surface/60 text-sm flex items-center justify-between gap-3 ${
+            notice.kind === 'error' ? 'border-danger text-danger' : 'border-accent text-ink'
           }`}
         >
           <span>{notice.text}</span>
@@ -1021,6 +1056,7 @@ export default function ProjectDetailPage() {
           </button>
         </nav>
       ) : null}
+      </div>
     </div>
   );
 }

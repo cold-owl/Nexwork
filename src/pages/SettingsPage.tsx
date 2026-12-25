@@ -9,6 +9,7 @@ import {
   ModerationDashboardPanel,
 } from '../components/settings/Phase26AppPanels';
 import { ApiKeysAndAutomationPanel } from '../components/settings/ApiKeysAndAutomationPanel';
+import { SpatialSettingsPanel } from '../components/settings/SpatialSettingsPanel';
 import { isSafeHttpUrl } from '../lib/validation';
 import type { IntegrationStatus } from '../types/domain';
 
@@ -239,17 +240,25 @@ export default function SettingsPage() {
 
   if (!user) {
     return (
-      <div className="max-w-[540px] mx-auto px-5 py-20 text-center">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink">Sign in to manage settings</h1>
-        <p className="mt-2 text-sm text-ink-secondary">
-          Account security, password management, and connected services are available when signed in.
-        </p>
-        <div className="mt-6 flex items-center justify-center gap-3">
-          <LinkButton to="/login?next=/settings">Sign in</LinkButton>
-          <LinkButton to="/register?next=/settings" variant="secondary">
-            Create account
-          </LinkButton>
+      <div className="min-h-full">
+        <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-10 lg:py-12 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+          <div>
+            <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-accent">06 / Console</p>
+            <h1 className="mt-2 font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[0.98] text-ink">
+              Settings
+            </h1>
+            <p className="mt-3 text-sm text-ink-secondary max-w-xl leading-relaxed">
+              Calibrate rendering fidelity and GPU depth below, or sign in to manage account security, sessions, and connected services.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <LinkButton to="/login?next=/settings" variant="primary" size="md">Sign in</LinkButton>
+            <LinkButton to="/register?next=/settings" variant="secondary" size="md">
+              Create account
+            </LinkButton>
+          </div>
         </div>
+        <SpatialSettingsPanel />
       </div>
     );
   }
@@ -324,16 +333,17 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="max-w-[820px] mx-auto px-5 md:px-8 py-12">
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-line">
+    <div className="min-h-full">
+      <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-10 lg:py-12 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight text-ink">Settings</h1>
-          <p className="mt-1 text-sm text-ink-secondary">
-            Manage account security, active sessions, and integration readiness.
+          <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-accent">06 / Console</p>
+          <h1 className="mt-2 font-display text-4xl font-semibold tracking-[-0.03em] text-ink">Settings</h1>
+          <p className="mt-2 text-sm text-ink-secondary">
+            Manage account security, active sessions, rendering calibration, and integration readiness.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Link to="/ecosystem" className="text-xs font-medium text-accent hover:text-accent-hover transition-colors whitespace-nowrap">
+          <Link to="/ecosystem" className="text-xs font-mono text-accent hover:text-accent-hover transition-colors whitespace-nowrap">
             Experience profile &amp; modules
           </Link>
           <LinkButton to={`/u/${user.username}`} variant="secondary" size="sm">
@@ -343,7 +353,9 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <div className="mt-8 space-y-8">
+      <SpatialSettingsPanel />
+
+      <div className="max-w-[960px] mx-auto px-5 md:px-10 py-10 space-y-8">
         {/* Account summary */}
         <section className="rounded-lg border border-line bg-surface p-6">
           <div className="flex items-start justify-between gap-4 flex-wrap">

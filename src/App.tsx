@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { MotionConfig } from 'motion/react';
 import { ThemeProvider } from './app/ThemeContext';
 import { AuthProvider } from './app/AuthContext';
+import { SpatialProvider } from './app/SpatialContext';
 import { AppLayout } from './components/layout/AppLayout';
 import LandingPage from './pages/LandingPage';
 import { LinkButton } from './components/ui/Button';
@@ -76,8 +77,9 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <ThemeProvider>
-        <AuthProvider>
-          <BrowserRouter>
+        <SpatialProvider>
+          <AuthProvider>
+            <BrowserRouter>
             <AppLayout>
               <ErrorBoundary>
                 <Suspense fallback={<RouteFallback />}>
@@ -212,6 +214,7 @@ export default function App() {
             </AppLayout>
           </BrowserRouter>
         </AuthProvider>
+        </SpatialProvider>
       </ThemeProvider>
     </MotionConfig>
   );

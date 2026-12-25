@@ -22,7 +22,7 @@ const sizeClasses: Record<Size, string> = {
 };
 
 export function buttonClasses(variant: Variant = 'primary', size: Size = 'md', extra = ''): string {
-  return `inline-flex items-center justify-center gap-2 font-medium rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${variantClasses[variant]} ${sizeClasses[size]} ${extra}`;
+  return `inline-flex items-center justify-center gap-2 font-medium rounded-[2px] tracking-[0.005em] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${variantClasses[variant]} ${sizeClasses[size]} ${extra}`;
 }
 
 export function Button({
