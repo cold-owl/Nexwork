@@ -9,6 +9,7 @@ const EXPECTED_APPEND_ONLY_TABLES = [
   { table: 'gaming_points_ledger', migration: '0014_v7_draftwork_gaming.sql' },
   { table: 'nysor_progression_ledger', migration: '0015_v8_nysor_lobby.sql' },
   { table: 'nysor_lobby_audit_events', migration: '0016_v9_nysor_engineering_sync.sql' },
+  { table: 'reputation_ledger', migration: '0021_draftwork_ecosystem.sql' },
 ];
 
 export function rehearseMigrations() {
@@ -85,6 +86,8 @@ export function rehearseMigrations() {
     VALUES ('npl-1', 'u-rehearsal', 40, 'graphs', 'beginner', 'nq-1', 'nqs-1', 'probe', 'probe-np-1', '2026-01-01T00:00:00Z');
     INSERT INTO nysor_lobby_audit_events (id, actor_user_id, actor_label, action, target_type, target_id, detail, created_at)
     VALUES ('nla-1', 'u-rehearsal', 'Rehearsal User', 'probe.event', 'nysor_quest', 'nq-1', 'ok', '2026-01-01T00:00:00Z');
+    INSERT INTO reputation_ledger (id, user_id, guild_id, squad_id, entry_type, category, source_type, source_id, amount, reason, idempotency_key, reverses_entry_id, created_by_user_id, created_at)
+    VALUES ('rep-1', 'u-rehearsal', NULL, NULL, 'award', 'challenge_solver', 'probe', 'p-1', 50, 'probe award', 'probe-rep-1', NULL, 'u-rehearsal', '2026-01-01T00:00:00Z');
   `);
 
   const immutabilityProbes = [];
@@ -93,6 +96,7 @@ export function rehearseMigrations() {
     ['gaming_points_ledger', "UPDATE gaming_points_ledger SET delta = 999 WHERE id = 'gpl-1'", "DELETE FROM gaming_points_ledger WHERE id = 'gpl-1'"],
     ['nysor_progression_ledger', "UPDATE nysor_progression_ledger SET delta = 999 WHERE id = 'npl-1'", "DELETE FROM nysor_progression_ledger WHERE id = 'npl-1'"],
     ['nysor_lobby_audit_events', "UPDATE nysor_lobby_audit_events SET action = 'x' WHERE id = 'nla-1'", "DELETE FROM nysor_lobby_audit_events WHERE id = 'nla-1'"],
+    ['reputation_ledger', "UPDATE reputation_ledger SET amount = 999 WHERE id = 'rep-1'", "DELETE FROM reputation_ledger WHERE id = 'rep-1'"],
   ];
 
   for (const [table, updateSql, deleteSql] of probes) {

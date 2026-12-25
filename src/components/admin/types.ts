@@ -3,6 +3,7 @@ export type AdminSection =
   | 'users'
   | 'organizations'
   | 'moderation'
+  | 'ecosystem'
   | 'integrations'
   | 'health'
   | 'security'

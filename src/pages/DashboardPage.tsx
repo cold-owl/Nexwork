@@ -24,6 +24,7 @@ import {
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
 import { PendingInvitationsCard } from '../components/settings/Phase26AppPanels';
+import { DashboardEcosystemPanel } from '../components/ecosystem/DashboardEcosystemPanel';
 
 interface DashboardResponse {
   user: PublicUser;
@@ -1324,6 +1325,9 @@ export default function DashboardPage() {
           </aside>
         </div>
       ) : null}
+      <div className="mt-10">
+        <DashboardEcosystemPanel />
+      </div>
     </div>
   );
 }

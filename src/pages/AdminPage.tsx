@@ -25,6 +25,7 @@ import { Button, LinkButton } from '../components/ui/Button';
 import { AdminUsersPanel } from '../components/admin/AdminUsersPanel';
 import { AdminOrganizationsPanel } from '../components/admin/AdminOrganizationsPanel';
 import { AdminModerationPanel } from '../components/admin/AdminModerationPanel';
+import { AdminEcosystemPanel } from '../components/admin/AdminEcosystemPanel';
 import { AdminNoticesPanel } from '../components/admin/AdminNoticesPanel';
 import {
   AdminHealthPanel,
@@ -54,6 +55,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'users', label: 'Users & roles', icon: Users },
       { id: 'organizations', label: 'Organizations', icon: Building2 },
       { id: 'moderation', label: 'Moderation & safety', icon: ShieldAlert },
+      { id: 'ecosystem', label: 'Ecosystem & rep', icon: ShieldCheck },
       { id: 'notices', label: 'Announcements', icon: Megaphone },
     ],
   },
@@ -84,6 +86,10 @@ const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = 
   moderation: {
     title: 'Moderation & safety',
     subtitle: 'Review platform reports, Draftwork Network safety escalations, and marketplace disputes.',
+  },
+  ecosystem: {
+    title: 'Ecosystem & reputation',
+    subtitle: 'Moderate challenge disputes, ecosystem reports, and issue audited compensating reputation reversals.',
   },
   notices: {
     title: 'Announcements',
@@ -550,6 +556,10 @@ export default function AdminPage() {
 
           {section === 'moderation' ? (
             <AdminModerationPanel onDataChanged={loadAll} />
+          ) : null}
+
+          {section === 'ecosystem' ? (
+            <AdminEcosystemPanel isAdmin={isAdmin} />
           ) : null}
 
           {section === 'notices' ? (

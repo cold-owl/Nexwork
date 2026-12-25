@@ -19,10 +19,13 @@ export function SiteFooter() {
             <h3 className="text-xs font-semibold text-ink">Platform</h3>
             <ul className="mt-3 space-y-2.5 text-sm text-ink-secondary">
               <li><Link to="/discover" className="hover:text-ink transition-colors">Explore projects</Link></li>
+              <li><Link to="/challenges" className="hover:text-ink transition-colors">Challenges</Link></li>
+              <li><Link to="/guilds" className="hover:text-ink transition-colors">Guilds &amp; squads</Link></li>
+              <li><Link to="/collaboration" className="hover:text-ink transition-colors">Open roles</Link></li>
+              <li><Link to="/talent" className="hover:text-ink transition-colors">Talent marketplace</Link></li>
+              <li><Link to="/leaderboards" className="hover:text-ink transition-colors">Leaderboards</Link></li>
               <li><Link to="/projects/create" className="hover:text-ink transition-colors">Start a project</Link></li>
               <li><Link to="/network?tab=discover" className="hover:text-ink transition-colors">Find people</Link></li>
-              <li><Link to="/network?tab=spaces" className="hover:text-ink transition-colors">Spaces</Link></li>
-              <li><Link to="/network?tab=events" className="hover:text-ink transition-colors">Events</Link></li>
               <li><Link to="/community" className="hover:text-ink transition-colors">Community</Link></li>
               <li><Link to="/gaming" className="hover:text-ink transition-colors">Gaming hub</Link></li>
               <li><Link to="/nysor" className="hover:text-ink transition-colors">Nysor lobby</Link></li>

@@ -998,6 +998,10 @@ export default function ProjectDetailPage() {
         >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="text-ink-muted">Related:</span>
+            <Link to="/collaboration" className="hover:text-ink transition-colors">Open roles</Link>
+            <span className="text-ink-muted" aria-hidden="true">·</span>
+            <Link to="/challenges" className="hover:text-ink transition-colors">Challenges</Link>
+            <span className="text-ink-muted" aria-hidden="true">·</span>
             <Link to="/network?tab=discover" className="hover:text-ink transition-colors">Find collaborators</Link>
             <span className="text-ink-muted" aria-hidden="true">·</span>
             <Link to="/extensions" className="hover:text-ink transition-colors">Extensions &amp; templates</Link>

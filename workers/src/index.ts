@@ -125,6 +125,7 @@ import { handleNetworkWorkerRoute } from './network.ts';
 import { handleV6WorkerRoute } from './v6.ts';
 import { handleV7GamingWorkerRoute } from './v7Gaming.ts';
 import { handleV8NysorLobbyWorkerRoute } from './v8NysorLobby.ts';
+import { handleEcosystemWorkerRoute } from './ecosystem.ts';
 import type { Env } from './types.ts';
 
 function getIntegrationStatus(env: Env): IntegrationStatus {
@@ -1270,6 +1271,16 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     () => resolveSessionUser(env.DB, token),
   );
   if (v8NysorLobbyResponse) return v8NysorLobbyResponse;
+
+  const ecosystemResponse = await handleEcosystemWorkerRoute(
+    request,
+    env,
+    pathname,
+    method,
+    requireAuth,
+    () => resolveSessionUser(env.DB, token),
+  );
+  if (ecosystemResponse) return ecosystemResponse;
 
   return jsonResponse({ error: 'Not found', path: pathname }, 404, request, env);
 }

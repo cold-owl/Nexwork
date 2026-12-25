@@ -7,11 +7,11 @@ export interface NavItem {
 
 export const BASE_NAV_ITEMS: readonly NavItem[] = [
   { to: '/discover', label: 'Explore' },
-  { to: '/network', label: 'Network' },
+  { to: '/challenges', label: 'Challenges' },
+  { to: '/guilds', label: 'Guilds' },
+  { to: '/talent', label: 'Talent' },
   { to: '/community', label: 'Community' },
-  { to: '/mentorship', label: 'Learn' },
-  { to: '/gaming', label: 'Gaming' },
-  { to: '/organizations', label: 'Organizations' },
+  { to: '/network', label: 'Network' },
 ];
 
 export const ADMIN_NAV_ITEM: NavItem = { to: '/admin', label: 'Admin' };

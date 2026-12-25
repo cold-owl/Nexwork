@@ -22,6 +22,7 @@ import { isSafeHttpUrl } from '../lib/validation';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
 import { NetworkProfileSection } from '../components/network/NetworkProfileSection';
+import { EcosystemSummaryBlock } from '../components/ecosystem/EcosystemSummaryBlock';
 
 interface ProfileResponse {
   user: PublicUser;
@@ -723,6 +724,7 @@ export default function ProfilePage() {
         </aside>
       </div>
 
+      <EcosystemSummaryBlock username={profile.user.username} />
       <NetworkProfileSection username={profile.user.username} displayName={profile.user.displayName} />
     </div>
   );

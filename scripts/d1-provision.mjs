@@ -281,10 +281,11 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
   '0018_gmail_oauth_launch_tickets.sql',
   '0019_github_oauth_connections.sql',
   '0020_github_ecosystem_integration.sql',
+  '0021_draftwork_ecosystem.sql',
 ]);
 
-export const EXPECTED_FULL_INDEX_COUNT = 162;
-export const EXPECTED_FULL_TRIGGER_COUNT = 34;
+export const EXPECTED_FULL_INDEX_COUNT = 190;
+export const EXPECTED_FULL_TRIGGER_COUNT = 36;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
   'account_restrictions', 'ai_usage_logs', 'api_keys', 'async_team_updates',
@@ -333,6 +334,12 @@ export const EXPECTED_FULL_TABLES = Object.freeze([
   'service_faqs', 'service_listings', 'service_order_messages', 'service_orders',
   'service_packages', 'service_reviews', 'service_saved', 'sessions',
   'talent_discovery_opt_in', 'task_assignment_history', 'task_comments',
+  'challenge_awards', 'challenge_reviews', 'challenge_stars', 'challenge_submissions',
+  'challenges', 'collaboration_applications', 'collaboration_roles',
+  'ecosystem_achievements', 'ecosystem_reports', 'ecosystem_user_achievements',
+  'guild_challenge_entries', 'guild_invitations', 'guild_members',
+  'guild_membership_events', 'guilds', 'reputation_ledger',
+  'squad_members', 'squads',
   'task_dependencies', 'task_templates', 'task_watchers',
   'user_coordination_preferences', 'user_eligibility_declarations', 'users',
 ]);

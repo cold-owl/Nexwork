@@ -9,6 +9,7 @@ import { formatMaturityLabel, formatShortDate, formatVerificationLabel } from '.
 import type { ContributionRecord, ProjectSummary, PublicUser } from '../types/domain';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
+import { EcosystemSummaryBlock } from '../components/ecosystem/EcosystemSummaryBlock';
 
 interface PortfolioSettings {
   headline: string;
@@ -852,6 +853,7 @@ export default function PortfolioPage() {
           </section>
         </aside>
       </div>
+      <EcosystemSummaryBlock username={data.user.username} />
     </div>
   );
 }

@@ -333,9 +333,9 @@ test('validateMigrationLedgerOrder rejects skipped gaps, out-of-order entries, d
   const okBaseline = validateMigrationLedgerOrder(baseline);
   assert.equal(okBaseline.ok, true);
   assert.equal(okBaseline.isContiguousPrefix, true);
-  assert.equal(okBaseline.pending.length, 16);
+  assert.equal(okBaseline.pending.length, 17);
   assert.equal(okBaseline.pending[0], '0005_phase2_collaboration.sql');
-  assert.equal(okBaseline.pending.at(-1), '0020_github_ecosystem_integration.sql');
+  assert.equal(okBaseline.pending.at(-1), '0021_draftwork_ecosystem.sql');
 
   const okFull = validateMigrationLedgerOrder(ALL_MIGRATIONS_FULL);
   assert.equal(okFull.ok, true);
@@ -397,9 +397,9 @@ test('evaluateAdditiveUpgradeState approves contiguous baseline upgrade and bloc
   const ready = evaluateAdditiveUpgradeState(baselineObjects, baselineMigrations, { users: 1 });
   assert.equal(ready.status, 'READY_FULL_UPGRADE');
   assert.equal(ready.safeToMigrate, true);
-  assert.equal(ready.pendingMigrations.length, 16);
+  assert.equal(ready.pendingMigrations.length, 17);
   assert.equal(ready.pendingMigrations[0], '0005_phase2_collaboration.sql');
-  assert.equal(ready.pendingMigrations.at(-1), '0020_github_ecosystem_integration.sql');
+  assert.equal(ready.pendingMigrations.at(-1), '0021_draftwork_ecosystem.sql');
 
   // Simulate unsafe manual application of 0018 on top of 0001-0004
   const skippedObjects = [
@@ -436,8 +436,8 @@ test('full 0001-0020 SQLite migration sequence passes evaluateFullSchemaVerifica
     const report = evaluateFullSchemaVerification(objects, violations, [...ALL_MIGRATIONS_FULL]);
     assert.equal(report.ok, true, JSON.stringify(report));
     assert.equal(report.tableCount, EXPECTED_FULL_TABLES.length);
-    assert.equal(report.tableCount, 151);
-    assert.equal(report.migrationCount, 20);
+    assert.equal(report.tableCount, 169);
+    assert.equal(report.migrationCount, 21);
     assert.equal(report.indexCount, EXPECTED_FULL_INDEX_COUNT);
     assert.equal(report.triggerCount, EXPECTED_FULL_TRIGGER_COUNT);
     assert.equal(report.fkViolations.length, 0);

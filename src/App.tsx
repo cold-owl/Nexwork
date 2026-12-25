@@ -34,6 +34,11 @@ const CloudPage = lazy(() => import('./pages/CloudPage'));
 const AchievementsPage = lazy(() => import('./pages/AchievementsPage'));
 const GamingPage = lazy(() => import('./pages/GamingPage'));
 const NysorLobbyPage = lazy(() => import('./pages/NysorLobbyPage'));
+const ChallengesPage = lazy(() => import('./pages/ChallengesPage'));
+const GuildsPage = lazy(() => import('./pages/GuildsPage'));
+const CollaborationPage = lazy(() => import('./pages/CollaborationPage'));
+const LeaderboardsPage = lazy(() => import('./pages/LeaderboardsPage'));
+const TalentHubPage = lazy(() => import('./pages/TalentHubPage'));
 const LoginPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.LoginPage })));
 const RegisterPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.RegisterPage })));
 const ForgotPasswordPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })));
@@ -103,6 +108,13 @@ export default function App() {
                     <Route path="/achievements" element={<AchievementsPage />} />
                     <Route path="/gaming" element={<GamingPage />} />
                     <Route path="/nysor" element={<NysorLobbyPage />} />
+                    <Route path="/challenges" element={<ChallengesPage />} />
+                    <Route path="/challenges/:slug" element={<ChallengesPage />} />
+                    <Route path="/guilds" element={<GuildsPage />} />
+                    <Route path="/guilds/:slug" element={<GuildsPage />} />
+                    <Route path="/collaboration" element={<CollaborationPage />} />
+                    <Route path="/leaderboards" element={<LeaderboardsPage />} />
+                    <Route path="/talent" element={<TalentHubPage />} />
                     <Route path="/assistant" element={<AssistantPage />} />
                     <Route path="/admin" element={<AdminPage />} />
                     <Route path="/network" element={<NetworkPage />} />

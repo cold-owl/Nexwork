@@ -1103,6 +1103,18 @@ async function startServer() {
   // Draftwork v8 Nysor Ranked Contributor Lobby, quest hierarchy, specializations & rank rooms
   registerV8NysorLobbyRoutes(app, store, requireAuth, { logAudit: phase26.logAudit });
 
+  // Ecosystem routes (migration 0021_draftwork_ecosystem.sql) run in Cloudflare Workers + D1.
+  // Return an honest 501 JSON response in the local Express preview instead of falling through to SPA HTML.
+  app.use(
+    ['/api/challenges', '/api/guilds', '/api/collaboration', '/api/ecosystem', '/api/admin/ecosystem'],
+    (_req, res) => {
+      res.status(501).json({
+        error: 'This ecosystem feature requires additive D1 migration 0021_draftwork_ecosystem.sql on the Cloudflare Workers + D1 backend.',
+        status: 'migration_pending',
+      });
+    },
+  );
+
   // Vite dev middleware or static dist serve
   if (!isProduction) {
     const vite = await createViteServer({
