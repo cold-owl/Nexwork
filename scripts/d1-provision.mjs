@@ -729,6 +729,10 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
   // Read-only 0023 preflight: prove every currently required retired table is
   // empty and has no inbound FK from an active table before declaring the plan ready.
   // The separate destructive approval is still required by migrate mode.
+  let cleanupPreflight = null;
+  if (cleanupPending) {
+    const cleanup = evaluate0023CleanupPreconditions({  // empty and has no inbound FK from an active table before declaring the plan ready.
+  // The separate destructive approval is still required by migrate mode.
   if (cleanupPending) {
     const cleanup = evaluate0023CleanupPreconditions({
       objects,
@@ -737,6 +741,7 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
       incomingFkRefs,
       cleanupApproval: LEGACY_CLEANUP_APPROVAL_PHRASE,
     });
+    cleanupPreflight = cleanup;
     if (!cleanup.ok) {
       reasons.push(...cleanup.blockers);
       return {
@@ -817,6 +822,7 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
     pendingMigrations: ledger.pending,
     ledger,
     nonEmptyTables,
+    ...(cleanupPreflight ? { cleanupPreflight } : {}),
   };
 }
 
