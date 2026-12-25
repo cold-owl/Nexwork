@@ -18,10 +18,13 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
 
-      - name: Regenerate lockfile
-        run: bun install
+      - name: Regenerate lockfile with the same Bun version as CI
+        run: bun install --lockfile-only
+
+      - name: Verify frozen lockfile install
+        run: bun install --frozen-lockfile
 
       - name: Commit updated lockfile
         run: |
