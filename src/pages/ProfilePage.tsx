@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import { Check, CheckCircle2, ExternalLink, FileCheck2, Link2, MapPin, RefreshCw, ShieldCheck } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
+import { useSpatial } from '../app/SpatialContext';
+import { useOptionalWorld } from '../app/WorldContext';
 import type {
   ContributionRecord,
   ContributionType,
@@ -66,6 +68,9 @@ function formatContributionType(type: ContributionType): string {
 export default function ProfilePage() {
   const { username } = useParams<{ username: string }>();
   const { user: authUser, refreshUser } = useAuth();
+  const { tierConfig } = useSpatial();
+  const world = useOptionalWorld();
+  const showInlineStage = !world || !tierConfig.useWebGL;
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -289,10 +294,10 @@ export default function ProfilePage() {
 
   return (
     <div className="min-h-full">
-      {/* Edge-to-edge obsidian identity masthead */}
-      <section className="relative bg-canvas-subtle border-b border-line overflow-hidden">
+      {/* Open NOCTURNE identity masthead */}
+      <section className="relative overflow-hidden border-b border-line bg-[radial-gradient(ellipse_90%_85%_at_18%_0%,rgba(118,41,217,0.14)_0%,transparent_72%)]">
         <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-10 lg:py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-          <div className="lg:col-span-8 space-y-6">
+          <div className={`${showInlineStage ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-6`}>
             <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">
               <span className="text-accent">05 / Identity</span>
               <span>·</span>
@@ -319,10 +324,10 @@ export default function ProfilePage() {
                   src={profile.user.githubAvatarUrl}
                   alt={`${profile.user.displayName} avatar`}
                   onError={() => setGhAvatarError(true)}
-                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-[2px] bg-surface border border-line-strong object-cover shrink-0"
+                  className="w-16 h-16 sm:w-20 sm:h-20 object-cover shrink-0 border-l-2 border-accent"
                 />
               ) : (
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-[2px] bg-surface border border-line-strong flex items-center justify-center font-display text-xl font-medium text-ink shrink-0">
+                <div className="w-16 h-16 sm:w-20 sm:h-20 border-l-2 border-accent pl-3 flex items-center justify-center font-display text-2xl font-medium text-ink shrink-0">
                   {getInitials(profile.user.displayName)}
                 </div>
               )}
@@ -408,96 +413,98 @@ export default function ProfilePage() {
             </div>
           </div>
 
-          <div className="lg:col-span-4 w-full">
-            <SpatialStage
-              kind="profile"
-              frameless
-              data={{
-                seed: profile.user.username,
-                primaryCount: profile.user.skills.length,
-                secondaryCount: profile.contributions.filter(
-                  (c) => c.verificationStatus === 'maintainer_approved' || c.verificationStatus === 'automatically_verified',
-                ).length,
-              }}
-              caption={`${profile.user.skills.length} skills · ${profile.contributions.length} records`}
-              heightClass="h-[250px] lg:h-[290px]"
-            />
-          </div>
+          {showInlineStage ? (
+            <div className="lg:col-span-4 w-full">
+              <SpatialStage
+                kind="profile"
+                frameless
+                data={{
+                  seed: profile.user.username,
+                  primaryCount: profile.user.skills.length,
+                  secondaryCount: profile.contributions.filter(
+                    (c) => c.verificationStatus === 'maintainer_approved' || c.verificationStatus === 'automatically_verified',
+                  ).length,
+                }}
+                caption={`${profile.user.skills.length} skills · ${profile.contributions.length} records`}
+                heightClass="h-[250px] lg:h-[290px]"
+              />
+            </div>
+          ) : null}
         </div>
       </section>
 
       <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-10 lg:py-12 space-y-12">
 
       {saveMessage ? (
-        <p role="status" className="px-4 py-2.5 border border-line-strong bg-surface rounded-md text-sm text-ink">
+        <p role="status" className="pl-4 py-1.5 border-l-2 border-accent text-sm text-ink">
           {saveMessage}
         </p>
       ) : null}
 
       {editing ? (
-        <form onSubmit={handleSaveProfile} className="border border-line bg-surface rounded-lg p-6 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <form onSubmit={handleSaveProfile} className="border-y border-line py-7 space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div>
-              <label htmlFor="prof-name" className="block text-xs font-medium text-ink mb-1">Display name</label>
+              <label htmlFor="prof-name" className="block text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted mb-1">Display name</label>
               <input
                 id="prof-name"
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                className="w-full h-9 text-sm nocturne-field"
               />
             </div>
             <div>
-              <label htmlFor="prof-loc" className="block text-xs font-medium text-ink mb-1">Location</label>
+              <label htmlFor="prof-loc" className="block text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted mb-1">Location</label>
               <input
                 id="prof-loc"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                className="w-full h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                className="w-full h-9 text-sm nocturne-field"
               />
             </div>
           </div>
           <div>
-            <label htmlFor="prof-bio" className="block text-xs font-medium text-ink mb-1">Bio</label>
+            <label htmlFor="prof-bio" className="block text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted mb-1">Bio</label>
             <textarea
               id="prof-bio"
               rows={3}
               value={bio}
               onChange={(e) => setBio(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+              className="w-full py-2 text-sm nocturne-field resize-y"
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
             <div className="sm:col-span-2">
-              <label htmlFor="prof-skills" className="block text-xs font-medium text-ink mb-1">Skills (comma-separated, self-reported)</label>
+              <label htmlFor="prof-skills" className="block text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted mb-1">Skills (comma-separated, self-reported)</label>
               <input
                 id="prof-skills"
                 value={skillsInput}
                 onChange={(e) => setSkillsInput(e.target.value)}
-                className="w-full h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                className="w-full h-9 text-sm nocturne-field"
               />
             </div>
             <div>
-              <label htmlFor="prof-avail" className="block text-xs font-medium text-ink mb-1">Availability</label>
+              <label htmlFor="prof-avail" className="block text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted mb-1">Availability</label>
               <select
                 id="prof-avail"
                 value={availability}
                 onChange={(e) => setAvailability(e.target.value as 'open' | 'selective' | 'busy')}
-                className="w-full h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                className="w-full h-9 text-sm nocturne-field"
               >
-                <option value="open">Open</option>
-                <option value="selective">Selective</option>
-                <option value="busy">Busy</option>
+                <option value="open" className="bg-canvas text-ink">Open</option>
+                <option value="selective" className="bg-canvas text-ink">Selective</option>
+                <option value="busy" className="bg-canvas text-ink">Busy</option>
               </select>
             </div>
           </div>
           <div>
-            <label htmlFor="prof-interests" className="block text-xs font-medium text-ink mb-1">Interests (comma-separated)</label>
+            <label htmlFor="prof-interests" className="block text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted mb-1">Interests (comma-separated)</label>
             <input
               id="prof-interests"
               value={interestsInput}
               onChange={(e) => setInterestsInput(e.target.value)}
-              className="w-full h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              className="w-full h-9 text-sm nocturne-field"
             />
           </div>
           {saveError ? (
@@ -532,39 +539,43 @@ export default function ProfilePage() {
             </p>
 
             {profile.contributions.length > 0 ? (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1.5">
+              <div className="mt-5 border-b border-line flex flex-wrap items-end justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-6">
                   {[
                     { id: 'all' as ContributionFilter, label: 'All', count: profile.contributions.length },
                     { id: 'confirmed' as ContributionFilter, label: 'Confirmed', count: confirmedCount },
                     { id: 'self_reported' as ContributionFilter, label: 'Self-reported', count: selfReportedCount },
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setContribFilter(tab.id)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors tabular-nums ${
-                        contribFilter === tab.id
-                          ? 'bg-surface text-ink border border-line'
-                          : 'text-ink-secondary hover:text-ink border border-transparent'
-                      }`}
-                    >
-                      {tab.label} <span className="font-mono text-ink-muted ml-1">{tab.count}</span>
-                    </button>
-                  ))}
+                  ].map((tab) => {
+                    const active = contribFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setContribFilter(tab.id)}
+                        className={`relative pb-2.5 text-xs font-mono uppercase tracking-[0.08em] cursor-pointer transition-colors tabular-nums ${
+                          active ? 'text-ink font-medium' : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        {tab.label} <span className="text-ink-muted ml-1">{tab.count}</span>
+                        {active ? (
+                          <span className="absolute inset-x-0 -bottom-px h-[2px] bg-accent" aria-hidden="true" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-4 pb-2">
                   {contributionProjects.length > 1 ? (
                     <select
                       aria-label="Filter contributions by project"
                       value={projectFilter}
                       onChange={(e) => setProjectFilter(e.target.value)}
-                      className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
+                      className="h-8 text-xs nocturne-field"
                     >
-                      <option value="all">All projects</option>
+                      <option value="all" className="bg-canvas text-ink">All projects</option>
                       {contributionProjects.map(([slug, name]) => (
-                        <option key={slug} value={slug}>
+                        <option key={slug} value={slug} className="bg-canvas text-ink">
                           {name}
                         </option>
                       ))}
@@ -576,11 +587,11 @@ export default function ProfilePage() {
                       aria-label="Filter contributions by category"
                       value={typeFilter}
                       onChange={(e) => setTypeFilter(e.target.value as ContributionType | 'all')}
-                      className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
+                      className="h-8 text-xs nocturne-field"
                     >
-                      <option value="all">All types</option>
+                      <option value="all" className="bg-canvas text-ink">All types</option>
                       {contributionTypes.map((type) => (
-                        <option key={type} value={type}>
+                        <option key={type} value={type} className="bg-canvas text-ink">
                           {formatContributionType(type)}
                         </option>
                       ))}
@@ -595,7 +606,7 @@ export default function ProfilePage() {
                         setProjectFilter('all');
                         setTypeFilter('all');
                       }}
-                      className="text-xs text-accent hover:underline cursor-pointer px-1"
+                      className="text-xs font-mono text-accent hover:underline cursor-pointer"
                     >
                       Reset
                     </button>

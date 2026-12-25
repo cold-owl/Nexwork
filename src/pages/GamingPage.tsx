@@ -537,100 +537,96 @@ export default function GamingPage() {
 
   return (
     <div className="min-h-full">
-      {/* Full-bleed obsidian Gaming Arena masthead */}
-      <header className="relative bg-canvas-subtle border-b border-line overflow-hidden">
-        <div className="relative h-[300px] sm:h-[340px] lg:h-[370px] w-full">
-          <div className="absolute inset-0 lg:left-[26%]">
-            <SpatialStage
-              kind="gaming"
-              frameless
-              data={{
-                seed: user?.username ?? 'draftwork-gaming',
-                primaryCount: myData?.progression.level ?? 3,
-                secondaryCount: myData?.progression.totalPoints ?? 0,
-              }}
-              heightClass="h-full"
-            />
-          </div>
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 via-35% to-transparent" />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-transparent to-canvas/20" />
+      {/* Open NOCTURNE editorial Gaming Arena masthead */}
+      <header className="relative overflow-hidden border-b border-line bg-[radial-gradient(ellipse_90%_85%_at_18%_0%,rgba(118,41,217,0.14)_0%,transparent_72%)]">
+        <div className="pointer-events-none absolute inset-0 lg:left-[28%] opacity-35">
+          <SpatialStage
+            kind="gaming"
+            frameless
+            data={{
+              seed: user?.username ?? 'draftwork-gaming',
+              primaryCount: myData?.progression.level ?? 3,
+              secondaryCount: myData?.progression.totalPoints ?? 0,
+            }}
+            heightClass="h-full"
+          />
+        </div>
 
-          <div className="absolute inset-0 max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10 flex flex-col justify-between">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">
-                03 / Arena · {GAMING_SEPARATION_INVARIANTS.currentSeasonLabel}
+        <div className="relative max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">
+              03 / Arena · {GAMING_SEPARATION_INVARIANTS.currentSeasonLabel}
+            </p>
+            <Link
+              to="/wallet"
+              className="text-[11px] font-mono text-ink-secondary hover:text-accent transition-colors"
+            >
+              DP Wallet &rarr;
+            </Link>
+          </div>
+
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <div className="max-w-xl">
+              <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[0.98] text-ink">
+                Draftwork arena
+              </h1>
+              <p className="mt-3 text-sm leading-relaxed text-ink-secondary max-w-lg">
+                Structured missions, team quests, and independent{' '}
+                <span className="text-ink font-medium">cold-owl/project-nysor</span> challenges. Gaming XP tracks progression; accepted work earns universal DP.
               </p>
-              <Link
-                to="/wallet"
-                className="text-[11px] font-mono text-ink-secondary hover:text-accent transition-colors"
-              >
-                DP Wallet &rarr;
-              </Link>
             </div>
 
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-              <div className="max-w-xl">
-                <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[0.98] text-ink">
-                  Draftwork arena
-                </h1>
-                <p className="mt-3 text-sm leading-relaxed text-ink-secondary max-w-lg">
-                  Structured missions, team quests, and independent{' '}
-                  <span className="text-ink font-medium">cold-owl/project-nysor</span> challenges. Gaming XP tracks progression; accepted work earns universal DP.
-                </p>
-              </div>
-
-              {user && myData?.progression ? (
-                <div className="lg:min-w-[260px] border-l border-line-strong pl-5">
-                  <div className="flex items-baseline justify-between gap-4">
-                    <div>
-                      <p className="font-mono text-[11px] text-ink-muted uppercase tracking-[0.12em]">
-                        Level {myData.progression.level}
-                      </p>
-                      <p className="font-display text-lg font-medium text-ink">
-                        {myData.progression.levelTitle}
-                      </p>
-                    </div>
-                    <p className="font-mono text-sm font-semibold text-ink tabular-nums">
-                      {myData.progression.seasonPoints} <span className="text-[11px] font-normal text-ink-muted">XP</span>
+            {user && myData?.progression ? (
+              <div className="lg:min-w-[260px] border-l border-line-strong pl-5">
+                <div className="flex items-baseline justify-between gap-4">
+                  <div>
+                    <p className="font-mono text-[11px] text-ink-muted uppercase tracking-[0.12em]">
+                      Level {myData.progression.level}
+                    </p>
+                    <p className="font-display text-lg font-medium text-ink">
+                      {myData.progression.levelTitle}
                     </p>
                   </div>
+                  <p className="font-mono text-sm font-semibold text-ink tabular-nums">
+                    {myData.progression.seasonPoints} <span className="text-[11px] font-normal text-ink-muted">XP</span>
+                  </p>
+                </div>
+                <div
+                  className="mt-2.5 h-[2px] w-full bg-line overflow-hidden"
+                  role="progressbar"
+                  aria-valuenow={myData.progression.progressPercent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label="Level progression"
+                >
                   <div
-                    className="mt-2.5 h-[2px] w-full bg-line overflow-hidden"
-                    role="progressbar"
-                    aria-valuenow={myData.progression.progressPercent}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-label="Level progression"
-                  >
-                    <div
-                      className="h-full bg-accent transition-all duration-300"
-                      style={{ width: `${myData.progression.progressPercent}%` }}
-                    />
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-ink-muted font-mono tabular-nums">
-                    <span>{myData.progression.totalPoints} total</span>
-                    <span>Next: {myData.progression.nextLevelPoints}</span>
-                  </div>
+                    className="h-full bg-accent transition-all duration-300"
+                    style={{ width: `${myData.progression.progressPercent}%` }}
+                  />
                 </div>
-              ) : !user ? (
-                <div className="flex flex-wrap items-center gap-3 shrink-0">
-                  <LinkButton to="/login" variant="primary" size="md">
-                    Sign in to track XP
-                  </LinkButton>
-                  <Link
-                    to="/achievements"
-                    className="text-xs font-mono text-ink-secondary hover:text-ink transition-colors"
-                  >
-                    Achievements
-                  </Link>
+                <div className="mt-1.5 flex items-center justify-between text-[11px] text-ink-muted font-mono tabular-nums">
+                  <span>{myData.progression.totalPoints} total</span>
+                  <span>Next: {myData.progression.nextLevelPoints}</span>
                 </div>
-              ) : null}
-            </div>
+              </div>
+            ) : !user ? (
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <LinkButton to="/login" variant="primary" size="md">
+                  Sign in to track XP
+                </LinkButton>
+                <Link
+                  to="/achievements"
+                  className="text-xs font-mono text-ink-secondary hover:text-ink transition-colors"
+                >
+                  Achievements
+                </Link>
+              </div>
+            ) : null}
           </div>
         </div>
 
         {/* Bottom-anchored ruled tab strip */}
-        <div className="border-t border-line bg-canvas/95 overflow-x-auto">
+        <div className="relative border-t border-line overflow-x-auto">
           <div className="max-w-[1360px] mx-auto px-5 md:px-10 flex flex-wrap items-center justify-between gap-4">
             <div
               role="tablist"
@@ -692,10 +688,10 @@ export default function GamingPage() {
           className="mt-8"
         >
           {tab === 'nysor' ? (
-            <div className="mb-6 rounded-xl border border-line bg-canvas-subtle p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="mb-8 border-l-2 border-accent pl-5 py-1 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="max-w-2xl">
-                <p className="text-xs font-medium text-ink-muted">Independent repository</p>
-                <h2 className="mt-1 text-base font-semibold text-ink">
+                <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-ink-muted">Independent repository</p>
+                <h2 className="mt-1 font-display text-lg font-semibold text-ink">
                   Contributing to cold-owl/project-nysor
                 </h2>
                 <p className="mt-1.5 text-sm text-ink-secondary leading-relaxed">
@@ -709,7 +705,7 @@ export default function GamingPage() {
                 href="https://github.com/cold-owl/project-nysor"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 text-xs font-mono text-accent hover:underline whitespace-nowrap shrink-0"
               >
                 Open project-nysor on GitHub
                 <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -718,29 +714,29 @@ export default function GamingPage() {
           ) : null}
 
           {/* Filters */}
-          <div className="flex flex-col md:flex-row md:items-center gap-3 mb-6">
+          <div className="flex flex-col md:flex-row md:items-end gap-5 pb-4 border-b border-line mb-8">
             <div className="relative flex-1 max-w-sm">
-              <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-ink-muted absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search missions, components, or tracks..."
                 aria-label="Search missions"
-                className="w-full h-9 pl-9 pr-3 rounded-md border border-line bg-surface text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="w-full h-9 pl-6 text-sm nocturne-field"
               />
             </div>
 
             {tab === 'missions' ? (
-              <label className="flex items-center gap-2 text-xs text-ink-secondary">
+              <label className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.08em] text-ink-muted">
                 <span>Track</span>
                 <select
                   value={trackFilter}
                   onChange={(e) => setTrackFilter(e.target.value as 'all' | MissionTrack)}
-                  className="h-9 px-2.5 rounded-md border border-line bg-surface text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/30"
+                  className="h-9 text-xs font-sans normal-case tracking-normal nocturne-field"
                 >
                   {TRACK_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
+                    <option key={opt.value} value={opt.value} className="bg-canvas text-ink">
                       {opt.label}
                     </option>
                   ))}
@@ -748,15 +744,15 @@ export default function GamingPage() {
               </label>
             ) : null}
 
-            <label className="flex items-center gap-2 text-xs text-ink-secondary">
+            <label className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.08em] text-ink-muted">
               <span>Difficulty</span>
               <select
                 value={difficultyFilter}
                 onChange={(e) => setDifficultyFilter(e.target.value as 'all' | MissionDifficulty)}
-                className="h-9 px-2.5 rounded-md border border-line bg-surface text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="h-9 text-xs font-sans normal-case tracking-normal nocturne-field"
               >
                 {DIFFICULTY_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
+                  <option key={opt.value} value={opt.value} className="bg-canvas text-ink">
                     {opt.label}
                   </option>
                 ))}
@@ -771,11 +767,11 @@ export default function GamingPage() {
               <SkeletonRow />
             </div>
           ) : missionsError ? (
-            <div className="rounded-xl border border-line bg-surface p-6 text-sm text-danger">
+            <div className="border-l-2 border-danger pl-4 py-2 text-sm text-danger">
               {missionsError}
             </div>
           ) : filteredMissions.length === 0 ? (
-            <div className="rounded-xl border border-line bg-surface p-8 text-center">
+            <div className="py-12 border-y border-line text-left">
               <p className="text-sm text-ink-secondary">No missions match your current filters.</p>
               <button
                 type="button"
@@ -784,15 +780,15 @@ export default function GamingPage() {
                   setTrackFilter('all');
                   setDifficultyFilter('all');
                 }}
-                className="mt-3 text-sm font-medium text-accent hover:underline cursor-pointer"
+                className="mt-3 text-xs font-mono text-accent hover:underline cursor-pointer"
               >
                 Reset filters
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left: Mission List */}
-              <div className="lg:col-span-5 divide-y divide-line rounded-xl border border-line bg-surface overflow-hidden">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+              {/* Left: Open hairline mission index */}
+              <div className="lg:col-span-5 divide-y divide-line border-t border-b border-line">
                 {filteredMissions.map((m) => {
                   const selected = selectedSlug === m.slug;
                   return (
@@ -801,8 +797,10 @@ export default function GamingPage() {
                       type="button"
                       onClick={() => handleOpenMission(m.slug)}
                       aria-pressed={selected}
-                      className={`w-full text-left p-4 md:p-5 transition-colors cursor-pointer ${
-                        selected ? 'bg-accent-soft/60' : 'hover:bg-surface-hover'
+                      className={`w-full text-left py-4 px-3 -mx-3 transition-colors cursor-pointer border-l-2 ${
+                        selected
+                          ? 'border-l-accent bg-accent-soft/45'
+                          : 'border-l-transparent hover:border-l-line-strong hover:bg-accent-soft/20'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
@@ -842,8 +840,8 @@ export default function GamingPage() {
                 })}
               </div>
 
-              {/* Right: Mission Inspector */}
-              <div className="lg:col-span-7 rounded-xl border border-line bg-surface p-5 md:p-7 lg:sticky lg:top-[76px]">
+              {/* Right: Open Mission Dossier Inspector */}
+              <div className="lg:col-span-7 lg:border-l lg:border-line lg:pl-8 lg:sticky lg:top-[24px]">
                 {detailLoading && !detail ? (
                   <SkeletonRow />
                 ) : detail ? (
@@ -908,10 +906,10 @@ export default function GamingPage() {
                     {feedback ? (
                       <div
                         role="status"
-                        className={`mt-6 rounded-lg border px-4 py-3 text-sm ${
+                        className={`mt-6 border-l-2 pl-4 py-1.5 text-sm ${
                           feedback.kind === 'ok'
-                            ? 'border-line bg-canvas-subtle text-ok'
-                            : 'border-line bg-canvas-subtle text-danger'
+                            ? 'border-ok text-ok'
+                            : 'border-danger text-danger'
                         }`}
                       >
                         {feedback.text}
@@ -932,12 +930,12 @@ export default function GamingPage() {
                         </div>
 
                         {detail.teams.length > 0 ? (
-                          <div className="mt-3 space-y-3">
+                          <div className="mt-3 divide-y divide-line border-y border-line">
                             {detail.teams.map((t) => {
                               const alreadyMember = Boolean(user && t.members.some((m) => m.userId === user.id));
                               const full = t.members.length >= detail.mission.maxTeamSize;
                               return (
-                                <div key={t.id} className="rounded-lg border border-line bg-canvas-subtle p-4">
+                                <div key={t.id} className="py-4">
                                   <div className="flex items-baseline justify-between gap-3">
                                     <p className="text-sm font-semibold text-ink">{t.name}</p>
                                     <span className="font-mono text-xs text-ink-muted tabular-nums">
@@ -966,7 +964,7 @@ export default function GamingPage() {
                                         }
                                         placeholder="Your role (e.g., unit tests, docs)"
                                         aria-label={`Your role in ${t.name}`}
-                                        className="flex-1 h-8 px-2.5 rounded-md border border-line bg-surface text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent/30"
+                                        className="flex-1 h-8 text-xs nocturne-field"
                                       />
                                       <Button
                                         type="button"
@@ -990,9 +988,9 @@ export default function GamingPage() {
                         )}
 
                         {user && !viewerIsInAnyTeamOnSelected ? (
-                          <form onSubmit={handleCreateTeam} className="mt-4 rounded-lg border border-line p-4 space-y-3">
+                          <form onSubmit={handleCreateTeam} className="mt-5 pt-4 border-t border-line space-y-3">
                             <p className="text-xs font-semibold text-ink">Start a new team</p>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                               <input
                                 type="text"
                                 required
@@ -1001,7 +999,7 @@ export default function GamingPage() {
                                 onChange={(e) => setTeamName(e.target.value)}
                                 placeholder="Team name"
                                 aria-label="Team name"
-                                className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent/30"
+                                className="h-9 text-sm nocturne-field"
                               />
                               <input
                                 type="text"
@@ -1011,7 +1009,7 @@ export default function GamingPage() {
                                 onChange={(e) => setTeamRole(e.target.value)}
                                 placeholder="Your responsibility"
                                 aria-label="Your responsibility"
-                                className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent/30"
+                                className="h-9 text-sm nocturne-field"
                               />
                             </div>
                             <input
@@ -1020,7 +1018,7 @@ export default function GamingPage() {
                               onChange={(e) => setTeamGoal(e.target.value)}
                               placeholder="Short goal or coordination note (optional)"
                               aria-label="Team goal note"
-                              className="w-full h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent/30"
+                              className="w-full h-9 text-sm nocturne-field"
                             />
                             <Button type="submit" size="sm" variant="secondary" disabled={busy}>
                               Create team
@@ -1039,7 +1037,7 @@ export default function GamingPage() {
                       </p>
 
                       {user ? (
-                        <form onSubmit={handleSubmitEvidence} className="mt-4 space-y-3">
+                        <form onSubmit={handleSubmitEvidence} className="mt-4 space-y-4">
                           <input
                             type="url"
                             required
@@ -1047,7 +1045,7 @@ export default function GamingPage() {
                             onChange={(e) => setSubUrl(e.target.value)}
                             placeholder="https://github.com/owner/repo/pull/..."
                             aria-label="Evidence URL"
-                            className="w-full h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent/30"
+                            className="w-full h-9 text-sm nocturne-field"
                           />
                           <textarea
                             required
@@ -1057,7 +1055,7 @@ export default function GamingPage() {
                             onChange={(e) => setSubSummary(e.target.value)}
                             placeholder="Summarize what you built, tested, or documented and any known limitations..."
                             aria-label="Completion summary"
-                            className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent/30"
+                            className="w-full py-2 text-sm nocturne-field resize-y"
                           />
                           {myViewerTeamOnSelected ? (
                             <label className="flex items-center gap-2 text-xs text-ink-secondary">
@@ -1134,7 +1132,7 @@ export default function GamingPage() {
                                     }
                                     placeholder="Optional review note"
                                     aria-label={`Review note for ${sub.displayName}`}
-                                    className="w-full h-8 px-2.5 rounded-md border border-line bg-canvas text-xs text-ink placeholder:text-ink-muted"
+                                    className="w-full h-8 text-xs nocturne-field"
                                   />
                                   <div className="flex flex-wrap gap-2">
                                     <Button
@@ -1196,15 +1194,15 @@ export default function GamingPage() {
                 participation open without rewarding popularity or spending.
               </p>
             </div>
-            <label className="flex items-center gap-2 text-xs text-ink-secondary shrink-0">
+            <label className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.08em] text-ink-muted shrink-0">
               <span>Scope</span>
               <select
                 value={lbScope}
                 onChange={(e) => setLbScope(e.target.value as LeaderboardScope)}
-                className="h-9 px-2.5 rounded-md border border-line bg-surface text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="h-9 text-xs font-sans normal-case tracking-normal nocturne-field"
               >
                 {LEADERBOARD_SCOPES.map((s) => (
-                  <option key={s.value} value={s.value}>
+                  <option key={s.value} value={s.value} className="bg-canvas text-ink">
                     {s.label}
                   </option>
                 ))}
@@ -1212,31 +1210,31 @@ export default function GamingPage() {
             </label>
           </div>
 
-          <div className="rounded-xl border border-line bg-surface overflow-x-auto">
+          <div className="overflow-x-auto border-t border-b border-line">
             {lbLoading ? (
-              <div className="p-6">
+              <div className="py-6">
                 <SkeletonRow />
               </div>
             ) : lbRows.length === 0 ? (
-              <p className="p-8 text-sm text-ink-secondary text-center">
+              <p className="py-10 text-sm text-ink-secondary">
                 No verified Gaming XP recorded for this scope yet. Complete a mission to appear here.
               </p>
             ) : (
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-line bg-canvas-subtle text-xs text-ink-muted">
+                <thead className="border-b border-line text-[11px] font-mono uppercase tracking-[0.08em] text-ink-muted">
                   <tr>
-                    <th className="py-3 px-4 font-medium">Rank</th>
-                    <th className="py-3 px-4 font-medium">Participant</th>
-                    <th className="py-3 px-4 font-medium">Level</th>
-                    <th className="py-3 px-4 font-medium text-right">
+                    <th className="py-3 pr-4 font-normal">Rank</th>
+                    <th className="py-3 px-4 font-normal">Participant</th>
+                    <th className="py-3 px-4 font-normal">Level</th>
+                    <th className="py-3 px-4 font-normal text-right">
                       {LEADERBOARD_SCOPES.find((s) => s.value === lbScope)?.label ?? 'Points'} XP
                     </th>
-                    <th className="py-3 px-4 font-medium text-right">All-time XP</th>
+                    <th className="py-3 pl-4 font-normal text-right">All-time XP</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
                   {lbRows.map((row) => (
-                    <tr key={row.userId} className="hover:bg-surface-hover transition-colors">
+                    <tr key={row.userId} className="hover:bg-accent-soft/35 transition-colors">
                       <td className="py-3.5 px-4 font-mono text-xs text-ink-muted tabular-nums">
                         #{row.rank}
                       </td>
@@ -1277,13 +1275,13 @@ export default function GamingPage() {
       {tab === 'progress' ? (
         <section role="tabpanel" aria-label="My gaming progression" className="mt-8 space-y-8">
           {!user ? (
-            <div className="rounded-xl border border-line bg-surface p-10 text-center">
-              <h2 className="text-lg font-semibold text-ink">Sign in to track your mission progress</h2>
-              <p className="mt-2 text-sm text-ink-secondary max-w-md mx-auto">
+            <div className="border-y border-line py-10 space-y-4">
+              <h2 className="font-display text-xl font-semibold text-ink">Sign in to track your mission progress</h2>
+              <p className="text-sm text-ink-secondary max-w-md">
                 Your Gaming XP history, level progression, team memberships, and gaming
                 achievements stay tied to your existing Draftwork account.
               </p>
-              <div className="mt-5 flex items-center justify-center gap-3">
+              <div className="flex items-center gap-3">
                 <LinkButton to="/login" variant="primary" size="sm">
                   Sign in
                 </LinkButton>
@@ -1297,14 +1295,14 @@ export default function GamingPage() {
           ) : (
             <>
               {/* Track Breakdown */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-8 gap-y-5 py-6 border-y border-line">
                 {(Object.keys(MISSION_TRACK_META) as MissionTrack[]).map((track) => (
-                  <div key={track} className="rounded-xl border border-line bg-surface p-4">
-                    <p className="text-xs text-ink-muted">{MISSION_TRACK_META[track]?.label ?? track}</p>
-                    <p className="mt-1.5 font-mono text-2xl font-semibold text-ink tabular-nums">
+                  <div key={track}>
+                    <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted">{MISSION_TRACK_META[track]?.label ?? track}</p>
+                    <p className="mt-2 font-display text-2xl font-semibold text-ink tabular-nums">
                       {myData.progression?.pointsByTrack?.[track] ?? 0}
                     </p>
-                    <p className="text-[11px] text-ink-muted">XP</p>
+                    <p className="text-[11px] font-mono text-ink-muted">XP</p>
                   </div>
                 ))}
               </div>
@@ -1315,15 +1313,15 @@ export default function GamingPage() {
                   <h2 className="text-base font-semibold text-ink">Gaming achievements</h2>
                   <Link
                     to="/achievements"
-                    className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-mono text-accent hover:underline"
                   >
                     View platform-wide achievements
                     <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </Link>
                 </div>
-                <div className="divide-y divide-line rounded-xl border border-line bg-surface">
+                <div className="divide-y divide-line border-y border-line">
                   {myData.achievements.map((ach) => (
-                    <div key={ach.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div key={ach.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
                         <p className={`text-sm font-medium ${ach.earned ? 'text-ink' : 'text-ink-secondary'}`}>
                           {ach.title}
@@ -1346,13 +1344,13 @@ export default function GamingPage() {
               <div>
                 <h2 className="text-base font-semibold text-ink mb-3">Submission history</h2>
                 {myData.submissions.length === 0 ? (
-                  <p className="rounded-xl border border-line bg-surface p-6 text-sm text-ink-secondary">
+                  <p className="border-y border-line py-6 text-sm text-ink-secondary">
                     No mission submissions yet. Pick a Starter mission or a Nysor challenge to begin.
                   </p>
                 ) : (
-                  <div className="divide-y divide-line rounded-xl border border-line bg-surface">
+                  <div className="divide-y divide-line border-y border-line">
                     {myData.submissions.map((sub) => (
-                      <div key={sub.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div key={sub.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-sm font-medium text-ink truncate">
                             {sub.missionTitle}
@@ -1373,13 +1371,13 @@ export default function GamingPage() {
               <div>
                 <h2 className="text-base font-semibold text-ink mb-3">Gaming XP history</h2>
                 {myData.ledger.length === 0 ? (
-                  <p className="rounded-xl border border-line bg-surface p-6 text-sm text-ink-secondary">
+                  <p className="border-y border-line py-6 text-sm text-ink-secondary">
                     No Gaming XP recorded yet. XP appears here once a moderator verifies a mission submission.
                   </p>
                 ) : (
-                  <div className="divide-y divide-line rounded-xl border border-line bg-surface">
+                  <div className="divide-y divide-line border-y border-line">
                     {myData.ledger.map((entry) => (
-                      <div key={entry.id} className="p-4 flex items-center justify-between gap-4 text-sm">
+                      <div key={entry.id} className="py-4 flex items-center justify-between gap-4 text-sm">
                         <div className="min-w-0">
                           <p className="text-ink truncate">
                             {entry.reason}

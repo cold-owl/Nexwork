@@ -10,10 +10,12 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="border border-line bg-canvas-subtle rounded-lg px-6 py-12 text-center">
-      <h3 className="text-base font-semibold text-ink">{title}</h3>
-      <p className="mt-2 max-w-md mx-auto text-sm text-ink-secondary">{description}</p>
-      {action ? <div className="mt-5 flex justify-center">{action}</div> : null}
+    <div className="border-y border-line py-10 text-left sm:flex sm:items-end sm:justify-between sm:gap-8">
+      <div className="max-w-lg">
+        <h3 className="font-display text-base font-medium tracking-[-0.01em] text-ink">{title}</h3>
+        <p className="mt-1.5 text-sm text-ink-secondary leading-relaxed">{description}</p>
+      </div>
+      {action ? <div className="mt-4 sm:mt-0 shrink-0">{action}</div> : null}
     </div>
   );
 }
@@ -22,7 +24,7 @@ export function SkeletonRow({ className = '' }: { className?: string }) {
   return (
     <div
       aria-hidden="true"
-      className={`animate-pulse rounded-md bg-surface-hover ${className}`}
+      className={`animate-pulse bg-surface-hover/70 ${className}`}
     />
   );
 }

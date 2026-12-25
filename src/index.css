@@ -20,65 +20,90 @@
   --color-accent-soft: var(--accent-soft);
   --color-accent-solid: var(--accent-solid);
   --color-accent-solid-hover: var(--accent-solid-hover);
+  --color-teal: var(--teal);
+  --color-lavender: var(--lavender);
+  --color-amber: var(--amber);
+  --color-ivory: var(--ivory);
+  --color-silver: var(--silver);
   --color-ok: var(--success);
   --color-warn: var(--warning);
   --color-danger: var(--error);
 }
 
+/* NOCTURNE Daylight Calibration — Cool Alabaster Silver & Deep Electric Violet */
 :root {
   color-scheme: light;
-  --bg: #eceff4;
-  --bg-secondary: #e2e6ed;
-  --surface: #f7f9fc;
-  --surface-hover: #dde3ec;
+  --bg: #f3f1f7;
+  --bg-secondary: #e9e5f0;
+  --surface: #faf9fc;
+  --surface-hover: #ebe7f3;
   --surface-elevated: #ffffff;
-  --text: #0f131a;
-  --text-secondary: #3b4454;
-  --text-muted: #5b6577;
-  --border: rgba(15, 19, 26, 0.12);
-  --border-strong: rgba(15, 19, 26, 0.24);
-  --specular: rgba(255, 255, 255, 0.9);
-  --chamber-bg: linear-gradient(155deg, #e5e9f0 0%, #d9dfe9 100%);
-  --chamber-glow: radial-gradient(ellipse at 65% 42%, rgba(36, 86, 186, 0.1) 0%, transparent 62%);
-  --rail-bg: #e6eaf1;
-  --accent: #1e4eb5;
-  --accent-hover: #173e94;
-  --accent-soft: rgba(30, 78, 181, 0.1);
-  --accent-solid: #1e4eb5;
-  --accent-solid-hover: #173e94;
-  --success: #1f684b;
-  --warning: #8a5b11;
-  --error: #a53535;
-  --grid-dot: rgba(15, 19, 26, 0.08);
-  --arch-line: rgba(15, 19, 26, 0.065);
+  --text: #0f0a17;
+  --text-secondary: #3b3349;
+  --text-muted: #655b78;
+  --border: rgba(22, 13, 37, 0.11);
+  --border-strong: rgba(118, 41, 217, 0.28);
+  --specular: rgba(255, 255, 255, 0.92);
+  --chamber-bg: linear-gradient(160deg, #efecf4 0%, #e1dbe9 100%);
+  --chamber-glow: radial-gradient(ellipse at 65% 42%, rgba(118, 41, 217, 0.1) 0%, transparent 62%);
+  --rail-bg: #ebe7f2;
+
+  --accent: #6d28d9;
+  --accent-hover: #5b21b6;
+  --accent-soft: rgba(109, 40, 217, 0.09);
+  --accent-solid: #6d28d9;
+  --accent-solid-hover: #5b21b6;
+
+  /* Harmonized semantic tokens for separated platform subsystems */
+  --teal: #6d28d9;
+  --lavender: #4f46e5;
+  --amber: #7c3aed;
+  --ivory: #0f0a17;
+  --silver: #5b516e;
+
+  --success: #1f6f5c;
+  --warning: #8f5e1a;
+  --error: #a1324b;
+  --grid-dot: rgba(22, 13, 37, 0.08);
+  --arch-line: rgba(22, 13, 37, 0.055);
 }
 
+/* NOCTURNE — Void Black, Obsidian & Selective Electric Violet */
 .dark {
   color-scheme: dark;
-  --bg: #080a0e;
-  --bg-secondary: #0c0f15;
-  --surface: #11151d;
-  --surface-hover: #181e29;
-  --surface-elevated: #151a24;
-  --text: #edf1f7;
-  --text-secondary: #a1abbc;
-  --text-muted: #798496;
-  --border: rgba(212, 224, 244, 0.09);
-  --border-strong: rgba(212, 224, 244, 0.18);
-  --specular: rgba(235, 242, 255, 0.11);
-  --chamber-bg: linear-gradient(160deg, #0d1118 0%, #07090d 100%);
-  --chamber-glow: radial-gradient(ellipse at 62% 45%, rgba(88, 146, 255, 0.16) 0%, rgba(10, 14, 22, 0.0) 60%);
-  --rail-bg: #0a0d12;
-  --accent: #6da0ff;
-  --accent-hover: #90b7ff;
-  --accent-soft: rgba(109, 160, 255, 0.12);
-  --accent-solid: #2d62d2;
-  --accent-solid-hover: #2453b5;
-  --success: #62bc94;
-  --warning: #d8aa5b;
-  --error: #db7676;
-  --grid-dot: rgba(206, 220, 244, 0.06);
-  --arch-line: rgba(206, 220, 244, 0.042);
+  --bg: #08060d;
+  --bg-secondary: #100b16;
+  --surface: #120c1a;
+  --surface-hover: #1b1129;
+  --surface-elevated: #160d25;
+  --text: #eae5f2;
+  --text-secondary: #b9b0c9;
+  --text-muted: #827896;
+  --border: rgba(216, 210, 226, 0.085);
+  --border-strong: rgba(168, 85, 247, 0.30);
+  --specular: rgba(192, 132, 252, 0.14);
+  --chamber-bg: linear-gradient(160deg, #100b16 0%, #08060d 100%);
+  --chamber-glow: radial-gradient(ellipse at 62% 45%, rgba(118, 41, 217, 0.16) 0%, rgba(38, 16, 61, 0.14) 38%, rgba(8, 6, 13, 0) 68%);
+  --rail-bg: #0b0711;
+
+  --accent: #a855f7;
+  --accent-hover: #c084fc;
+  --accent-soft: rgba(118, 41, 217, 0.16);
+  --accent-solid: #7629d9;
+  --accent-solid-hover: #8b3bea;
+
+  /* Harmonized Nocturne semantic accents — strictly dark + ultraviolet + cool silver */
+  --teal: #a855f7;
+  --lavender: #9b8cf8;
+  --amber: #c084fc;
+  --ivory: #eae5f2;
+  --silver: #d8d2e2;
+
+  --success: #5bbf9f;
+  --warning: #d8a65a;
+  --error: #e06c86;
+  --grid-dot: rgba(216, 210, 226, 0.055);
+  --arch-line: rgba(192, 132, 252, 0.045);
 }
 
 html {
@@ -94,19 +119,19 @@ body {
   background-color: var(--bg);
   color: var(--text);
   overflow-x: hidden;
-  transition: background-color 180ms ease, color 180ms ease;
+  transition: background-color 280ms cubic-bezier(0.22, 1, 0.36, 1), color 220ms ease;
 }
 
 .font-display {
   font-family: var(--font-display);
 }
 
-/* Architectural navigation rail surface */
+/* Nocturne obsidian navigation rail */
 .arch-rail {
   background-color: var(--rail-bg);
 }
 
-/* Subtle architectural drafting grid backdrop */
+/* Subtle architectural calibration grid for Lite fallback */
 .draft-grid {
   background-image:
     linear-gradient(to right, var(--arch-line) 1px, transparent 1px),
@@ -114,26 +139,84 @@ body {
   background-size: 64px 64px;
 }
 
-/* Recessed obsidian/graphite architectural chamber housing 3D & Lite scenes */
+/* Recessed obsidian chamber housing Lite & schematic views */
 .arch-chamber {
   background-image: var(--chamber-glow), var(--chamber-bg);
 }
 
-/* Machined gunmetal surface with top specular hairline */
+/* Smoked obsidian architectural surface with razor-thin ultraviolet specular edge */
 .arch-surface {
   background-color: var(--surface);
   border: 1px solid var(--border);
   box-shadow: inset 0 1px 0 var(--specular);
 }
 
-/* Open editorial hairline index row */
+/* Open editorial hairline index row with subtle ultraviolet light sweep */
 .arch-row {
+  position: relative;
   border-bottom: 1px solid var(--border);
-  transition: background-color 180ms ease, border-color 180ms ease;
+  transition: background-color 260ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .arch-row:hover {
-  background-color: var(--surface-hover);
+  background-image: linear-gradient(90deg, var(--accent-soft) 0%, transparent 56%);
   border-bottom-color: var(--border-strong);
+}
+
+/* Open editorial hairline input/select styling */
+.nocturne-field {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--text);
+  transition: border-color 200ms ease;
+}
+.nocturne-field:focus {
+  outline: none;
+  border-bottom-color: var(--accent);
+}
+
+/* Controlled weighted Nocturne reveal keyframes */
+@keyframes draftwork-panel-reveal {
+  from {
+    opacity: 0.9;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes draftwork-editorial-rise {
+  from {
+    opacity: 0.01;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.panel-reveal {
+  animation: draftwork-panel-reveal 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.editorial-rise {
+  animation: draftwork-editorial-rise 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.editorial-rise-delay-1 {
+  animation: draftwork-editorial-rise 540ms cubic-bezier(0.22, 1, 0.36, 1) 65ms both;
+}
+
+.editorial-rise-delay-2 {
+  animation: draftwork-editorial-rise 580ms cubic-bezier(0.22, 1, 0.36, 1) 130ms both;
+}
+
+.editorial-rise-delay-3 {
+  animation: draftwork-editorial-rise 620ms cubic-bezier(0.22, 1, 0.36, 1) 195ms both;
 }
 
 /* Subtle CSS-3D perspective plane for Lite & progressive depth */
@@ -142,14 +225,9 @@ body {
 }
 
 .arch-depth-card {
-  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease, background-color 180ms ease;
+  transition: border-color 200ms ease, background-color 200ms ease;
 }
 
-html[data-spatial-tier='full'] .arch-depth-card:hover {
-  transform: translateY(-2px);
-}
-
-/* Perspective architectural grid floor for Lite/static depth fallbacks */
 .arch-grid-floor {
   background-image:
     linear-gradient(to right, var(--border) 1px, transparent 1px),
@@ -159,7 +237,6 @@ html[data-spatial-tier='full'] .arch-depth-card:hover {
   transform-origin: center bottom;
 }
 
-/* Safe touch behavior inside 3D viewports so page scrolling stays effortless */
 .spatial-touch-safe {
   touch-action: pan-y;
 }
@@ -189,6 +266,15 @@ html[data-spatial-tier='full'] .arch-depth-card:hover {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .panel-reveal,
+  .editorial-rise,
+  .editorial-rise-delay-1,
+  .editorial-rise-delay-2,
+  .editorial-rise-delay-3 {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
   html[data-spatial-tier='full'] .arch-depth-card:hover {
     transform: none;

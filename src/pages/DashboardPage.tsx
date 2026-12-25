@@ -367,8 +367,8 @@ export default function DashboardPage() {
 
   if (!user) {
     return (
-      <section className="relative min-h-[78vh] bg-canvas-subtle overflow-hidden flex items-end lg:items-center">
-        <div className="absolute inset-0 lg:left-[26%]">
+      <section className="relative min-h-[72vh] overflow-hidden flex items-end lg:items-center bg-[radial-gradient(ellipse_90%_85%_at_18%_0%,rgba(118,41,217,0.14)_0%,transparent_72%)]">
+        <div className="pointer-events-none absolute inset-0 lg:left-[28%] opacity-35">
           <SpatialStage
             kind="dashboard"
             frameless
@@ -376,8 +376,6 @@ export default function DashboardPage() {
             heightClass="h-full"
           />
         </div>
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 via-35% to-transparent" />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-transparent to-canvas/20" />
 
         <div className="relative max-w-[1360px] w-full mx-auto px-5 md:px-10 py-16 lg:py-24">
           <div className="max-w-xl space-y-5">
@@ -452,27 +450,24 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-full">
-      {/* Edge-to-edge obsidian workspace command masthead */}
-      <section className="relative bg-canvas-subtle border-b border-line overflow-hidden">
-        <div className="relative min-h-[260px] lg:min-h-[300px] w-full flex items-end">
-          <div className="absolute inset-0 lg:left-[26%]">
-            <SpatialStage
-              kind="dashboard"
-              frameless
-              data={{
-                seed: data.user.username,
-                focusTarget: focus,
-                primaryCount: activeProjects.length,
-                secondaryCount: activeAssignedTasks,
-                tertiaryCount: maintainerApproved + autoVerified,
-              }}
-              heightClass="h-full"
-            />
-          </div>
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 via-35% to-transparent" />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-transparent to-canvas/20" />
+      {/* Open NOCTURNE workspace command masthead */}
+      <section className="relative overflow-hidden border-b border-line bg-[radial-gradient(ellipse_90%_85%_at_18%_0%,rgba(118,41,217,0.14)_0%,transparent_72%)]">
+        <div className="pointer-events-none absolute inset-0 lg:left-[28%] opacity-35">
+          <SpatialStage
+            kind="dashboard"
+            frameless
+            data={{
+              seed: data.user.username,
+              focusTarget: focus,
+              primaryCount: activeProjects.length,
+              secondaryCount: activeAssignedTasks,
+              tertiaryCount: maintainerApproved + autoVerified,
+            }}
+            heightClass="h-full"
+          />
+        </div>
 
-          <div className="relative max-w-[1360px] w-full mx-auto px-5 md:px-10 py-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+        <div className="relative max-w-[1360px] w-full mx-auto px-5 md:px-10 py-8 lg:py-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div>
               <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-accent">
                 Workspace · {activeFocusMeta.label}
@@ -511,7 +506,6 @@ export default function DashboardPage() {
                 Sign out
               </Button>
             </div>
-          </div>
         </div>
       </section>
 
@@ -626,7 +620,7 @@ export default function DashboardPage() {
       </div>
 
       {actionError ? (
-        <div role="alert" className="px-4 py-2.5 border border-danger/50 bg-surface rounded-md text-sm text-danger">
+        <div role="alert" className="pl-4 py-1.5 border-l-2 border-danger text-sm text-danger">
           {actionError}
         </div>
       ) : null}
@@ -640,9 +634,9 @@ export default function DashboardPage() {
           className="space-y-8"
         >
           {data.pendingRequests.length > 0 ? (
-            <section className="border border-line bg-surface rounded-lg p-6">
-              <h2 className="text-base font-semibold text-ink">Needs attention — pending join requests</h2>
-              <div className="mt-4 divide-y divide-line">
+            <section className="border-l-2 border-accent pl-5 py-1">
+              <h2 className="font-display text-base font-semibold text-ink">Needs attention — pending join requests</h2>
+              <div className="mt-3 divide-y divide-line">
                 {data.pendingRequests.map((req) => (
                   <div key={req.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="text-sm">
@@ -771,10 +765,10 @@ export default function DashboardPage() {
             </div>
 
             <aside className="lg:col-span-5 space-y-8">
-              <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
+              <section className="border-t border-line pt-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-ink">GitHub account</h2>
-                  <Link to="/repositories" className="text-xs font-medium text-accent hover:underline">
+                  <Link to="/repositories" className="text-xs font-mono text-accent hover:underline">
                     Open hub &rarr;
                   </Link>
                 </div>
@@ -884,29 +878,29 @@ export default function DashboardPage() {
               <div className="flex flex-wrap items-baseline justify-between gap-3 pb-3 border-b border-line">
                 <h2 className="text-lg font-semibold text-ink">Task inbox</h2>
                 {data.assignedTasks.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-4">
                     <select
                       aria-label="Filter tasks by status"
                       value={taskStatusFilter}
                       onChange={(e) => setTaskStatusFilter(e.target.value as InboxStatusFilter)}
-                      className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
+                      className="h-8 text-xs nocturne-field"
                     >
-                      <option value="all">All statuses</option>
-                      <option value="open">Open</option>
-                      <option value="in_progress">In progress</option>
-                      <option value="in_review">In review</option>
-                      <option value="completed">Completed</option>
+                      <option value="all" className="bg-canvas text-ink">All statuses</option>
+                      <option value="open" className="bg-canvas text-ink">Open</option>
+                      <option value="in_progress" className="bg-canvas text-ink">In progress</option>
+                      <option value="in_review" className="bg-canvas text-ink">In review</option>
+                      <option value="completed" className="bg-canvas text-ink">Completed</option>
                     </select>
                     {taskProjects.length > 1 ? (
                       <select
                         aria-label="Filter tasks by project"
                         value={taskProjectFilter}
                         onChange={(e) => setTaskProjectFilter(e.target.value)}
-                        className="h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink"
+                        className="h-8 text-xs nocturne-field"
                       >
-                        <option value="all">All projects</option>
+                        <option value="all" className="bg-canvas text-ink">All projects</option>
                         {taskProjects.map(([slug, name]) => (
-                          <option key={slug} value={slug}>
+                          <option key={slug} value={slug} className="bg-canvas text-ink">
                             {name}
                           </option>
                         ))}
@@ -1180,7 +1174,7 @@ export default function DashboardPage() {
                 <SkeletonRow className="h-24 w-full" />
               </div>
             ) : networkState.status === 'error' || !networkSummary ? (
-              <div className="border border-line bg-surface rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="border-l-2 border-warn pl-4 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-sm text-ink-secondary">
                   {networkState.error ?? 'Network summary is unavailable right now.'}{' '}
                   <Link to="/network" className="text-accent hover:underline">

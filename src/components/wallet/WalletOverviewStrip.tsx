@@ -30,32 +30,32 @@ export function WalletOverviewStrip({
 
   const pillars: Array<{
     id: 'dp' | 'reputation' | 'gaming' | 'nysor';
-    index: string;
     label: string;
     tag: string;
     value: string;
     secondary?: string;
     meta: string;
+    accentCss: string;
+    progressPercent?: number;
   }> = [
     {
       id: 'dp',
-      index: '01',
       label: 'Draft Points',
       tag: 'Spendable DP',
       value: dpBalance,
       meta: wallet ? `${formatDp(pendingTotalDp)} pending · Sole currency` : 'Sign in to load balance',
+      accentCss: 'var(--amber)',
     },
     {
       id: 'reputation',
-      index: '02',
       label: 'Reputation',
       tag: 'Non-spendable PR',
       value: prValue,
       meta: 'Evidence-based · Non-transferable',
+      accentCss: 'var(--ivory)',
     },
     {
       id: 'gaming',
-      index: '03',
       label: 'Gaming XP',
       tag: 'Progression',
       value: gaming ? `${gaming.progression.totalPoints.toLocaleString()} XP` : '—',
@@ -63,10 +63,11 @@ export function WalletOverviewStrip({
       meta: gaming
         ? `${gaming.progression.levelTitle} · ${gaming.progression.progressPercent}%`
         : 'Missions and seasonal track',
+      accentCss: 'var(--teal)',
+      progressPercent: gaming ? Math.max(0, Math.min(100, gaming.progression.progressPercent)) : undefined,
     },
     {
       id: 'nysor',
-      index: '04',
       label: 'Nysor XP',
       tag: 'Rank track',
       value: nysor ? `${nysor.rank.totalPoints.toLocaleString()} XP` : '—',
@@ -76,45 +77,51 @@ export function WalletOverviewStrip({
           ? `${nysor.rank.progressPercent}% to ${nysor.rank.nextRank.label}`
           : 'Highest rank attained'
         : 'Independent contributor rank',
+      accentCss: 'var(--lavender)',
+      progressPercent: nysor ? Math.max(0, Math.min(100, nysor.rank.progressPercent)) : undefined,
     },
   ];
 
   return (
     <section
       aria-label="Economy balances and progression overview"
-      className="border-y border-line grid grid-cols-1 sm:grid-cols-2 bg-surface/20"
+      className="border-y border-line grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-8"
     >
-      {pillars.map((pillar, idx) => {
+      {pillars.map((pillar) => {
         const isActive = activeSection === pillar.id;
-        const borderRightCls = idx % 2 === 0 ? 'sm:border-r sm:border-line' : '';
-        const borderBottomCls = idx < 2 ? 'border-b border-line' : idx === 2 ? 'border-b sm:border-b-0 border-line' : '';
         return (
           <button
             key={pillar.id}
             type="button"
             aria-pressed={isActive}
             onClick={() => onSelectSection(pillar.id)}
-            className={`group relative flex flex-col justify-between text-left px-5 py-5 transition-colors cursor-pointer min-w-0 focus-visible:outline-2 focus-visible:outline-accent ${borderRightCls} ${borderBottomCls} ${
-              isActive ? 'bg-surface/80' : 'hover:bg-surface/40'
-            }`}
+            className="group relative flex flex-col justify-between text-left py-6 transition-colors cursor-pointer min-w-0 focus-visible:outline-2 focus-visible:outline-accent"
           >
-            {isActive ? (
-              <span className="absolute inset-x-0 top-0 h-[2px] bg-accent" aria-hidden="true" />
-            ) : (
-              <span className="absolute inset-x-0 top-0 h-[1px] bg-transparent group-hover:bg-line-strong transition-colors" aria-hidden="true" />
-            )}
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[11px] font-mono min-w-0">
-              <span className="text-ink-secondary font-medium">
-                <span className={isActive ? 'text-accent mr-2' : 'text-ink-muted mr-2'}>{pillar.index}</span>
-                {pillar.label}
+            <span
+              className="absolute inset-x-0 top-0 transition-all duration-300"
+              style={{
+                height: isActive ? '2px' : '1px',
+                backgroundColor: pillar.accentCss,
+                opacity: isActive ? 0.95 : 0.3,
+              }}
+              aria-hidden="true"
+            />
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[11px] font-mono min-w-0">
+              <span className="text-ink-secondary font-medium inline-flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: pillar.accentCss }}
+                />
+                <span>{pillar.label}</span>
               </span>
               <span className="text-[10px] tracking-[0.04em] text-ink-muted">
                 {pillar.tag}
               </span>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <p className="font-display text-2xl sm:text-[26px] font-semibold text-ink tabular-nums tracking-[-0.025em] leading-none">
+            <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+              <p className="font-display text-2xl sm:text-[28px] font-semibold text-ink tabular-nums tracking-[-0.03em] leading-none group-hover:text-accent transition-colors">
                 {pillar.value}
               </p>
               {pillar.secondary ? (
@@ -124,9 +131,22 @@ export function WalletOverviewStrip({
               ) : null}
             </div>
 
-            <p className="mt-2.5 text-xs text-ink-muted tabular-nums">
-              {pillar.meta}
-            </p>
+            <div className="mt-3 space-y-2">
+              {typeof pillar.progressPercent === 'number' ? (
+                <div className="h-[2px] w-full bg-line overflow-hidden" aria-hidden="true">
+                  <div
+                    className="h-full transition-all duration-500"
+                    style={{
+                      width: `${pillar.progressPercent}%`,
+                      backgroundColor: pillar.accentCss,
+                    }}
+                  />
+                </div>
+              ) : null}
+              <p className="text-[11px] text-ink-muted tabular-nums">
+                {pillar.meta}
+              </p>
+            </div>
           </button>
         );
       })}

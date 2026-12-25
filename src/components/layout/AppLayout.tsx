@@ -22,6 +22,7 @@ import { useTheme } from '../../app/ThemeContext';
 import { apiRequest } from '../../services/api';
 import { useAuth } from '../../app/AuthContext';
 import { getDistrictById, type WorldDistrictId } from '../../lib/spatialWorld';
+import { useNocturneScrollChoreography } from '../motion/NocturneScrollChoreography';
 
 const SpatialWorldCanvas = lazy(() => import('../world/SpatialWorldCanvas'));
 
@@ -70,6 +71,9 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [focusMode, setFocusMode] = useState(false);
 
+  // Real GSAP + ScrollTrigger synchronization between workspace scroll & 3D Nocturne world
+  useNocturneScrollChoreography(panelScrollRef, `${pathname}:${panelOpen}`);
+
   const isPrivileged = Boolean(user && (user.platformRole === 'admin' || user.platformRole === 'moderator'));
   const isAdminShell = isPrivileged && (pathname === '/admin' || pathname.startsWith('/admin/'));
   const isHomeHub = activeDistrict === 'home' && pathname === '/';
@@ -108,15 +112,23 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const hideChrome = focusMode || isAdminShell;
   const showNotice = !hideChrome && !hudHidden && Boolean(notice && notice.id !== dismissedId);
   const showFloatingPanel = !isHomeHub && !isAdminShell && viewMode === 'district' && panelOpen && !hudHidden;
-  const panelBgCls =
+  const panelAccent = theme === 'dark' ? currentDistrict.accentCss : currentDistrict.accentCssLight;
+
+  // Seamless open void scrim — NO boxed border, NO rounded rectangle frame, NO drop shadow, NO backdrop-filter
+  const openScrimDesktop =
     theme === 'dark'
-      ? 'bg-[#0a0e16] text-ink border-white/[0.12] shadow-[0_24px_80px_rgba(0,0,0,0.6)]'
-      : 'bg-[#f6f8fb] text-ink border-[#0f172a]/[0.12] shadow-[0_24px_80px_rgba(15,23,42,0.14)]';
+      ? 'linear-gradient(90deg, rgba(6,4,10,0) 0%, rgba(8,6,13,0.72) 10%, rgba(8,6,13,0.92) 24%, rgba(8,6,13,0.97) 100%)'
+      : 'linear-gradient(90deg, rgba(243,241,247,0) 0%, rgba(243,241,247,0.82) 10%, rgba(243,241,247,0.96) 26%, rgba(243,241,247,0.99) 100%)';
+
+  const openScrimMobile =
+    theme === 'dark'
+      ? 'linear-gradient(180deg, rgba(8,6,13,0.88) 0%, rgba(8,6,13,0.96) 14%, rgba(8,6,13,0.98) 100%)'
+      : 'linear-gradient(180deg, rgba(243,241,247,0.92) 0%, rgba(243,241,247,0.98) 14%, rgba(243,241,247,0.99) 100%)';
 
   const noticeBanner = showNotice && notice ? (
     <div
       role="status"
-      className="border-b border-line bg-canvas-subtle px-4 py-2 text-xs text-ink shrink-0"
+      className="border-b border-line px-5 sm:px-8 py-2 text-xs text-ink shrink-0"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -164,7 +176,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           Skip to main content
         </a>
 
-        {/* ONE PERSISTENT CONNECTED 3D ARCHITECTURAL WORLD */}
+        {/* ONE PERSISTENT CONNECTED 3D SCULPTURAL WORLD */}
         <WorldErrorBoundary fallback={<div className="fixed inset-0 z-0"><SpatialLiteWorldMap /></div>}>
           <Suspense fallback={<div className="fixed inset-0 z-0"><SpatialLiteWorldMap /></div>}>
             <SpatialWorldCanvas labelRefs={labelRefs} />
@@ -174,11 +186,11 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         {/* Minimal Floating Spatial HUD */}
         {!hideChrome ? <SpatialWorldHud labelRefs={labelRefs} /> : null}
 
-        {/* Platform Notice on Home Hub / Open 3D Mode (Never collides with floating panel header) */}
+        {/* Platform Notice on Atrium / Open 3D Mode */}
         {showNotice && !showFloatingPanel && notice ? (
           <div
             role="status"
-            className={`fixed top-[62px] left-1/2 -translate-x-1/2 z-30 max-w-xl w-[calc(100vw-24px)] border px-3 py-1.5 text-xs ${panelBgCls}`}
+            className="fixed top-[60px] left-1/2 -translate-x-1/2 z-30 max-w-xl w-[calc(100vw-32px)] border-b border-line-strong px-2 py-2 text-xs text-ink"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -202,61 +214,88 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </div>
         ) : null}
 
-        {/* Central Hub (/) — Unobstructed Live 3D World Entry Overlay */}
+        {/* Atrium (/) — Unobstructed Live 3D World Entry Overlay */}
         {isHomeHub && !hudHidden && viewMode === 'district' ? (
           <main id="main-content" tabIndex={-1} className="pointer-events-none fixed inset-0 z-20 focus:outline-none">
             {children}
           </main>
         ) : null}
 
-        {/* All Other Routes — Crisp Floating Architectural Workspace Panel Beside Open 3D Landmark */}
+        {/* All Other Routes — Seamless Borderless Open Workspace Emerging From The Void */}
         {showFloatingPanel ? (
-          <aside
-            aria-label={`${currentDistrict.label} workspace panel`}
-            className={`fixed z-20 inset-x-2 top-[58px] bottom-[62px] sm:bottom-[66px] lg:left-auto lg:right-5 lg:top-[62px] lg:bottom-[68px] lg:w-[min(820px,56vw)] xl:w-[min(900px,57vw)] border flex flex-col overflow-hidden ${panelBgCls}`}
-          >
-            {/* Architectural Panel Header */}
-            <div className="min-h-[48px] px-4 sm:px-5 border-b border-line flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="font-display text-[14px] font-semibold tracking-[-0.02em] text-ink truncate">
-                  {currentDistrict.label}
-                </span>
-                <span className="hidden sm:inline text-[12px] text-ink-muted truncate">
-                  — {currentDistrict.purpose}
-                </span>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={returnToHub}
-                  className="h-9 sm:h-8 min-w-[38px] sm:min-w-0 px-2.5 hover:bg-surface-hover flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
-                  aria-label="Return to Central Hub"
-                >
-                  <Compass className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Hub</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={togglePanel}
-                  className="h-9 sm:h-8 min-w-[44px] sm:min-w-0 px-2.5 hover:bg-surface-hover flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
-                  aria-label="Collapse panel to explore 3D landmark"
-                >
-                  <PanelRightClose className="w-3.5 h-3.5" />
-                  <span>3D</span>
-                </button>
-              </div>
-            </div>
+          <>
+            {/* Wide feathered void scrim — dissolves cleanly into the 3D scene with zero box edge */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-y-0 right-0 w-full lg:w-[70vw] xl:w-[68vw] z-10 hidden lg:block"
+              style={{ background: openScrimDesktop }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0 z-10 lg:hidden"
+              style={{ background: openScrimMobile }}
+            />
 
-            {noticeBanner}
+            <aside
+              key={activeDistrict}
+              aria-label={`${currentDistrict.label} workspace panel`}
+              className="panel-reveal fixed z-20 inset-x-0 top-[54px] bottom-[52px] lg:left-auto lg:right-0 lg:top-[58px] lg:bottom-[56px] lg:w-[min(860px,59vw)] xl:w-[min(960px,60vw)] flex flex-col overflow-hidden text-ink"
+            >
+              {/* Single minimalist top context datum line — zero rectangular frame */}
+              <div className="relative min-h-[46px] px-5 sm:px-8 lg:px-10 border-b border-line flex items-center justify-between gap-3 shrink-0">
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-[-1px] left-5 sm:left-8 lg:left-10 w-24 h-[1.5px] transition-colors duration-300"
+                  style={{
+                    background: `linear-gradient(90deg, ${panelAccent} 0%, transparent 100%)`,
+                  }}
+                />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: panelAccent }}
+                  />
+                  <span className="font-display text-[13.5px] font-semibold tracking-[-0.02em] text-ink truncate">
+                    {currentDistrict.label}
+                  </span>
+                  <span className="hidden sm:inline text-[12px] text-ink-muted truncate">
+                    / {currentDistrict.purpose}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={returnToHub}
+                    className="h-8 px-1 flex items-center gap-1.5 text-[11.5px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+                    aria-label="Return to Atrium"
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Atrium</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={togglePanel}
+                    className="h-8 px-1 flex items-center gap-1.5 text-[11.5px] font-medium text-ink-secondary hover:text-accent transition-colors cursor-pointer"
+                    aria-label="Collapse panel to explore 3D sculpture"
+                  >
+                    <PanelRightClose className="w-3.5 h-3.5" />
+                    <span>3D</span>
+                  </button>
+                </div>
+              </div>
 
-            {/* Scrollable Real Application Route Content */}
-            <div ref={panelScrollRef} className="flex-1 overflow-y-auto overscroll-contain min-w-0">
-              <main id="main-content" tabIndex={-1} className="focus:outline-none min-w-0">
-                {children}
-              </main>
-              <SiteFooter />
-            </div>
-          </aside>
+              {noticeBanner}
+
+              {/* Scrollable Real Application Route Content */}
+              <div ref={panelScrollRef} className="flex-1 overflow-y-auto overscroll-contain min-w-0 no-scrollbar">
+                <main id="main-content" tabIndex={-1} className="focus:outline-none min-w-0">
+                  {children}
+                </main>
+                <SiteFooter />
+              </div>
+            </aside>
+          </>
         ) : null}
 
         <CommandPalette />

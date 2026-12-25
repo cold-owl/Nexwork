@@ -728,7 +728,7 @@ export function NysorLobbyPanel() {
   return (
     <div className="space-y-6">
       {/* Lobby Banner with Honest Repository Snapshot */}
-      <div className="rounded-xl border border-line bg-canvas-subtle p-5 md:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      <div className="border-b border-line pb-7 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
         <div className="max-w-2xl">
           <p className="font-mono text-xs text-accent flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>cold-owl/project-nysor · Ranked Contributor Lobby</span>
@@ -768,16 +768,16 @@ export function NysorLobbyPanel() {
           </div>
         </div>
 
-        {/* Viewer Rank Card */}
+        {/* Viewer Rank Summary */}
         {user && me?.rank?.rank ? (
-          <div className="lg:min-w-[270px] rounded-xl border border-line bg-surface p-4 shrink-0">
+          <div className="lg:min-w-[270px] border-l-2 border-accent pl-5 py-1 shrink-0">
             <div className="flex items-baseline justify-between gap-3">
               <div>
-                <p className="text-[11px] text-ink-muted">Your Nysor rank</p>
-                <p className="text-lg font-semibold text-ink">
+                <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted">Your Nysor rank</p>
+                <p className="font-display text-xl font-semibold text-ink">
                   {me.rank.rank.label}
                   {me.rank.isMaintainerAppointed ? (
-                    <span className="ml-1.5 text-[11px] font-normal text-ink-muted">Appointed</span>
+                    <span className="ml-1.5 text-[11px] font-sans font-normal text-ink-muted">Appointed</span>
                   ) : null}
                 </p>
               </div>
@@ -785,9 +785,9 @@ export function NysorLobbyPanel() {
                 {me.rank.totalPoints ?? 0} <span className="text-xs font-normal text-ink-muted">XP</span>
               </p>
             </div>
-            <div className="mt-3 h-1.5 w-full rounded-full bg-surface-hover overflow-hidden">
+            <div className="mt-3 h-[2px] w-full bg-line overflow-hidden">
               <div
-                className="h-full bg-accent-solid transition-all duration-300"
+                className="h-full bg-accent transition-all duration-300"
                 style={{ width: `${me.rank.progressPercent ?? 0}%` }}
               />
             </div>
@@ -800,8 +800,8 @@ export function NysorLobbyPanel() {
             </p>
           </div>
         ) : user ? (
-          <div className="lg:min-w-[270px] rounded-xl border border-line bg-surface p-4 shrink-0">
-            <p className="text-[11px] text-ink-muted">Your Nysor rank</p>
+          <div className="lg:min-w-[270px] border-l-2 border-line-strong pl-5 py-1 shrink-0">
+            <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted">Your Nysor rank</p>
             <p className="text-sm font-medium text-ink mt-1">Rank data unavailable</p>
             <p className="text-[11px] text-ink-muted mt-1">
               Authoring and restricted actions stay locked until rank data loads.
@@ -879,8 +879,8 @@ export function NysorLobbyPanel() {
       {feedback ? (
         <div
           role="status"
-          className={`rounded-lg border border-line bg-canvas-subtle px-4 py-3 text-sm ${
-            feedback.kind === 'ok' ? 'text-ok' : 'text-danger'
+          className={`border-l-2 pl-4 py-1.5 text-sm ${
+            feedback.kind === 'ok' ? 'border-ok text-ok' : 'border-danger text-danger'
           }`}
         >
           {feedback.text}
@@ -889,7 +889,7 @@ export function NysorLobbyPanel() {
 
       {/* AUTHOR / DECOMPOSE QUEST COMPOSER */}
       {composerOpen && view === 'quests' && canCreateAny ? (
-        <form onSubmit={handleCreateQuest} className="rounded-xl border border-line bg-surface p-5 md:p-6 space-y-4">
+        <form onSubmit={handleCreateQuest} className="border-y border-line py-6 space-y-5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-base font-semibold text-ink">
               {qParentId ? 'Decompose parent objective into child quest' : 'Author an engineering quest'}
@@ -911,16 +911,16 @@ export function NysorLobbyPanel() {
               onChange={(e) => setQTitle(e.target.value)}
               placeholder="Quest title (concise engineering outcome)"
               aria-label="Quest title"
-              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+              className="h-9 text-sm nocturne-field"
             />
             <select
               value={qSpec}
               onChange={(e) => setQSpec(e.target.value as NysorSpecializationId)}
               aria-label="Specialization"
-              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+              className="h-9 text-sm nocturne-field"
             >
               {NYSOR_SPECIALIZATIONS.map((s) => (
-                <option key={s.id} value={s.id}>
+                <option key={s.id} value={s.id} className="bg-canvas text-ink">
                   {s.label}
                 </option>
               ))}
@@ -933,27 +933,27 @@ export function NysorLobbyPanel() {
                 setQReward(NYSOR_DIFFICULTY_META[d].minReward);
               }}
               aria-label="Difficulty"
-              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+              className="h-9 text-sm nocturne-field"
             >
-              <option value="beginner" disabled={!permissions.canCreateBeginner}>
+              <option value="beginner" disabled={!permissions.canCreateBeginner} className="bg-canvas text-ink">
                 Beginner (20–70 XP)
               </option>
-              <option value="intermediate" disabled={!permissions.canCreateIntermediate}>
+              <option value="intermediate" disabled={!permissions.canCreateIntermediate} className="bg-canvas text-ink">
                 Intermediate (75–160 XP)
               </option>
-              <option value="advanced" disabled={!permissions.canCreateAdvanced}>
+              <option value="advanced" disabled={!permissions.canCreateAdvanced} className="bg-canvas text-ink">
                 Advanced (165–320 XP)
               </option>
             </select>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-4">
               <select
                 value={qMinRank}
                 onChange={(e) => setQMinRank(e.target.value as NysorRankId)}
                 aria-label="Minimum target rank"
-                className="h-9 px-2.5 rounded-md border border-line bg-canvas text-sm text-ink"
+                className="h-9 text-sm nocturne-field"
               >
                 {NYSOR_RANK_TIERS.map((r) => (
-                  <option key={r.id} value={r.id}>
+                  <option key={r.id} value={r.id} className="bg-canvas text-ink">
                     Min: {r.label}
                   </option>
                 ))}
@@ -962,10 +962,10 @@ export function NysorLobbyPanel() {
                 value={qMaxRank}
                 onChange={(e) => setQMaxRank(e.target.value as NysorRankId)}
                 aria-label="Maximum target rank"
-                className="h-9 px-2.5 rounded-md border border-line bg-canvas text-sm text-ink"
+                className="h-9 text-sm nocturne-field"
               >
                 {NYSOR_RANK_TIERS.map((r) => (
-                  <option key={r.id} value={r.id}>
+                  <option key={r.id} value={r.id} className="bg-canvas text-ink">
                     Max: {r.label}
                   </option>
                 ))}
@@ -975,11 +975,11 @@ export function NysorLobbyPanel() {
               value={qReviewTier}
               onChange={(e) => setQReviewTier(e.target.value as NysorReviewTier)}
               aria-label="Review requirement"
-              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+              className="h-9 text-sm nocturne-field"
             >
-              <option value="peer_and_mod">Review: Peer specialist or moderator</option>
-              <option value="domain_specialist">Review: Domain specialist (Lv. 2+)</option>
-              <option value="maintainer">Review: Maintainer / Steward required</option>
+              <option value="peer_and_mod" className="bg-canvas text-ink">Review: Peer specialist or moderator</option>
+              <option value="domain_specialist" className="bg-canvas text-ink">Review: Domain specialist (Lv. 2+)</option>
+              <option value="maintainer" className="bg-canvas text-ink">Review: Maintainer / Steward required</option>
             </select>
             <input
               type="number"
@@ -988,7 +988,7 @@ export function NysorLobbyPanel() {
               value={qReward}
               onChange={(e) => setQReward(Number(e.target.value))}
               aria-label="Reward progression points"
-              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink font-mono"
+              className="h-9 text-sm font-mono nocturne-field"
             />
             <input
               type="text"
@@ -996,16 +996,16 @@ export function NysorLobbyPanel() {
               onChange={(e) => setQRepoPaths(e.target.value)}
               placeholder="Repo paths (comma-separated, e.g. include/nysor/runtime.hpp)"
               aria-label="Repository paths"
-              className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink font-mono"
+              className="h-9 text-sm font-mono nocturne-field"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-4">
               <input
                 type="text"
                 value={qCmakeTarget}
                 onChange={(e) => setQCmakeTarget(e.target.value)}
                 placeholder="CMake target (optional)"
                 aria-label="CMake test target"
-                className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink font-mono"
+                className="h-9 text-sm font-mono nocturne-field"
               />
               <input
                 type="number"
@@ -1014,7 +1014,7 @@ export function NysorLobbyPanel() {
                 onChange={(e) => setQIssueNum(e.target.value)}
                 placeholder="Issue # (optional)"
                 aria-label="GitHub issue number"
-                className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink font-mono"
+                className="h-9 text-sm font-mono nocturne-field"
               />
             </div>
           </div>
@@ -1026,7 +1026,7 @@ export function NysorLobbyPanel() {
             onChange={(e) => setQObjective(e.target.value)}
             placeholder="Engineering objective (what problem does this solve?)"
             aria-label="Objective"
-            className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
+            className="w-full py-2 text-sm nocturne-field resize-y"
           />
           <textarea
             required
@@ -1036,7 +1036,7 @@ export function NysorLobbyPanel() {
             onChange={(e) => setQOutcome(e.target.value)}
             placeholder="Expected outcome"
             aria-label="Expected outcome"
-            className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
+            className="w-full py-2 text-sm nocturne-field resize-y"
           />
           <textarea
             required
@@ -1045,7 +1045,7 @@ export function NysorLobbyPanel() {
             onChange={(e) => setQCriteria(e.target.value)}
             placeholder="Acceptance criteria (one per line)"
             aria-label="Acceptance criteria"
-            className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
+            className="w-full py-2 text-sm nocturne-field resize-y"
           />
           <input
             type="url"
@@ -1053,7 +1053,7 @@ export function NysorLobbyPanel() {
             onChange={(e) => setQDocUrl(e.target.value)}
             placeholder="https://github.com/cold-owl/project-nysor"
             aria-label="Documentation URL"
-            className="w-full h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+            className="w-full h-9 text-sm nocturne-field"
           />
           <Button type="submit" size="sm" variant="primary" disabled={busy}>
             Publish quest
@@ -1064,38 +1064,38 @@ export function NysorLobbyPanel() {
       {/* VIEW 1: QUEST HIERARCHY */}
       {view === 'quests' ? (
         <section role="tabpanel" aria-label="Nysor quest hierarchy" className="space-y-5">
-          <div className="flex flex-col md:flex-row md:items-center gap-3">
+          <div className="flex flex-col md:flex-row md:items-end gap-5 pb-4 border-b border-line">
             <div className="relative flex-1 max-w-sm">
-              <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-ink-muted absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search objectives, files, CMake targets..."
                 aria-label="Search Nysor quests"
-                className="w-full h-9 pl-9 pr-3 rounded-md border border-line bg-surface text-sm text-ink placeholder:text-ink-muted"
+                className="w-full h-9 pl-6 text-sm nocturne-field"
               />
             </div>
             <select
               value={diffFilter}
               onChange={(e) => setDiffFilter(e.target.value as 'all' | NysorQuestDifficulty)}
               aria-label="Filter by difficulty"
-              className="h-9 px-2.5 rounded-md border border-line bg-surface text-sm text-ink"
+              className="h-9 text-sm nocturne-field"
             >
-              <option value="all">All difficulties</option>
-              <option value="beginner">Beginner (Recruit – Initiate)</option>
-              <option value="intermediate">Intermediate (Engineer)</option>
-              <option value="advanced">Advanced (Specialist – Principal)</option>
+              <option value="all" className="bg-canvas text-ink">All difficulties</option>
+              <option value="beginner" className="bg-canvas text-ink">Beginner (Recruit – Initiate)</option>
+              <option value="intermediate" className="bg-canvas text-ink">Intermediate (Engineer)</option>
+              <option value="advanced" className="bg-canvas text-ink">Advanced (Specialist – Principal)</option>
             </select>
             <select
               value={specFilter}
               onChange={(e) => setSpecFilter(e.target.value as 'all' | NysorSpecializationId)}
               aria-label="Filter by specialization"
-              className="h-9 px-2.5 rounded-md border border-line bg-surface text-sm text-ink"
+              className="h-9 text-sm nocturne-field"
             >
-              <option value="all">All specializations</option>
+              <option value="all" className="bg-canvas text-ink">All specializations</option>
               {NYSOR_SPECIALIZATIONS.map((s) => (
-                <option key={s.id} value={s.id}>
+                <option key={s.id} value={s.id} className="bg-canvas text-ink">
                   {s.shortLabel}
                 </option>
               ))}
@@ -1105,20 +1105,20 @@ export function NysorLobbyPanel() {
           {loading ? (
             <SkeletonRow />
           ) : questsError ? (
-            <div className="rounded-xl border border-line bg-surface p-6 text-center space-y-2">
+            <div className="border-l-2 border-danger pl-4 py-2 space-y-2">
               <p className="text-sm text-danger">{questsError}</p>
               <Button type="button" size="sm" variant="secondary" onClick={() => void loadQuests()}>
                 Retry
               </Button>
             </div>
           ) : orderedQuests.length === 0 ? (
-            <p className="rounded-xl border border-line bg-surface p-8 text-center text-sm text-ink-secondary">
+            <p className="border-y border-line py-8 text-sm text-ink-secondary">
               No quests match these filters.
             </p>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left: Tree List */}
-              <div className="lg:col-span-5 divide-y divide-line rounded-xl border border-line bg-surface overflow-hidden">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+              {/* Left: Open hairline tree list */}
+              <div className="lg:col-span-5 divide-y divide-line border-y border-line">
                 {orderedQuests.map(({ quest: q, isChildIndent }) => {
                   const selected = selectedSlug === q.slug;
                   return (
@@ -1129,9 +1129,9 @@ export function NysorLobbyPanel() {
                         setSelectedSlug(q.slug);
                         void loadDetail(q.slug);
                       }}
-                      className={`w-full text-left p-4 transition-colors cursor-pointer ${
-                        isChildIndent ? 'pl-8 bg-canvas-subtle/50' : ''
-                      } ${selected ? 'bg-accent-soft/60' : 'hover:bg-surface-hover'}`}
+                      className={`w-full text-left py-4 px-3 -mx-3 transition-colors cursor-pointer border-l-2 ${
+                        isChildIndent ? 'pl-8' : ''
+                      } ${selected ? 'border-accent bg-accent-soft/45' : 'border-transparent hover:border-line-strong hover:bg-accent-soft/20'}`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span className="font-mono text-[11px] text-ink-muted flex items-center gap-1">
@@ -1169,8 +1169,8 @@ export function NysorLobbyPanel() {
                 })}
               </div>
 
-              {/* Right: Quest Inspector */}
-              <div className="lg:col-span-7 rounded-xl border border-line bg-surface p-5 md:p-7 lg:sticky lg:top-[76px]">
+              {/* Right: Open Quest Inspector */}
+              <div className="lg:col-span-7 lg:border-l lg:border-line lg:pl-8 lg:sticky lg:top-[24px]">
                 {detailLoading && !detail ? (
                   <SkeletonRow />
                 ) : detail ? (
@@ -1214,7 +1214,7 @@ export function NysorLobbyPanel() {
 
                     {/* Real Repository References */}
                     {(detail.quest.repoPaths.length > 0 || detail.quest.cmakeTestTarget || detail.quest.githubIssueNumber) ? (
-                      <div className="rounded-lg border border-line bg-canvas-subtle p-3.5 text-xs space-y-1.5">
+                      <div className="border-l-2 border-line-strong pl-4 py-1 text-xs space-y-1.5">
                         {detail.quest.repoPaths.length > 0 ? (
                           <p className="font-mono text-ink-secondary">
                             <span className="text-ink font-semibold font-sans">Source paths: </span>
@@ -1245,16 +1245,16 @@ export function NysorLobbyPanel() {
 
                     {/* Parent Objective Progress Bar */}
                     {detail.children.length > 0 ? (
-                      <div className="rounded-lg border border-line bg-canvas-subtle p-3.5 space-y-2">
+                      <div className="border-y border-line py-4 space-y-2.5">
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <span className="font-semibold text-ink">Parent objective progress</span>
                           <span className="font-mono text-ink-secondary tabular-nums">
                             {detail.quest.childrenCompletedCount ?? 0} / {detail.children.length} child quests accepted
                           </span>
                         </div>
-                        <div className="h-1.5 w-full rounded-full bg-surface-hover overflow-hidden">
+                        <div className="h-[2px] w-full bg-line overflow-hidden">
                           <div
-                            className="h-full bg-accent-solid transition-all duration-300"
+                            className="h-full bg-accent transition-all duration-300"
                             style={{ width: `${detail.quest.childrenProgressPercent ?? 0}%` }}
                           />
                         </div>
@@ -1280,7 +1280,7 @@ export function NysorLobbyPanel() {
                     ) : null}
 
                     {/* Claim / Active Participation */}
-                    <div className="rounded-lg border border-line p-3.5 space-y-2.5">
+                    <div className="border-t border-line pt-4 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
                           <Users className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
@@ -1316,7 +1316,7 @@ export function NysorLobbyPanel() {
                             onChange={(e) => setClaimNote(e.target.value)}
                             placeholder="Optional note (e.g., testing on Linux GCC 13)"
                             aria-label="Participation note"
-                            className="flex-1 h-8 px-2.5 rounded-md border border-line bg-canvas text-xs text-ink"
+                            className="flex-1 h-8 text-xs nocturne-field"
                           />
                           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void handleClaim()}>
                             Claim quest
@@ -1352,7 +1352,7 @@ export function NysorLobbyPanel() {
                       </ul>
                     </div>
 
-                    <div className="rounded-lg border border-line bg-canvas-subtle p-3.5 text-xs text-ink-secondary">
+                    <div className="border-l-2 border-accent pl-4 py-1 text-xs text-ink-secondary">
                       <span className="font-semibold text-ink">
                         Verification ({(NYSOR_REVIEW_TIER_META[detail.quest.reviewTier] ?? NYSOR_REVIEW_TIER_META.peer_and_mod).label}):{' '}
                       </span>
@@ -1378,7 +1378,7 @@ export function NysorLobbyPanel() {
                           ) : null}
                         </div>
                         {detail.children.length > 0 ? (
-                          <div className="divide-y divide-line rounded-lg border border-line overflow-hidden">
+                          <div className="divide-y divide-line border-y border-line">
                             {detail.children.map((child) => (
                               <button
                                 key={child.id}
@@ -1387,7 +1387,7 @@ export function NysorLobbyPanel() {
                                   setSelectedSlug(child.slug);
                                   void loadDetail(child.slug);
                                 }}
-                                className="w-full text-left px-3.5 py-2.5 hover:bg-surface-hover flex items-center justify-between gap-3 text-sm cursor-pointer"
+                                className="w-full text-left py-2.5 hover:text-accent flex items-center justify-between gap-3 text-sm cursor-pointer transition-colors"
                               >
                                 <span className="text-ink truncate">
                                   {child.title}
@@ -1423,7 +1423,7 @@ export function NysorLobbyPanel() {
                                 setActiveRoomId(disc.roomId);
                                 setView('rooms');
                               }}
-                              className="w-full text-left rounded-lg border border-line px-3 py-2 text-xs hover:bg-surface-hover flex items-center justify-between gap-2 cursor-pointer"
+                              className="w-full text-left border-b border-line py-2.5 text-xs hover:text-accent flex items-center justify-between gap-2 cursor-pointer transition-colors"
                             >
                               <span className="text-ink font-medium truncate">
                                 [{POST_KIND_LABELS[disc.postKind]}] {disc.title}
@@ -1466,7 +1466,7 @@ export function NysorLobbyPanel() {
                               onChange={(e) => setSubUrl(e.target.value)}
                               placeholder="https://github.com/cold-owl/project-nysor/pull/..."
                               aria-label="Evidence URL"
-                              className="w-full h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+                              className="w-full h-9 text-sm nocturne-field"
                             />
                             <textarea
                               required
@@ -1476,7 +1476,7 @@ export function NysorLobbyPanel() {
                               onChange={(e) => setSubSummary(e.target.value)}
                               placeholder="Describe what changed, exact ctest commands run, and any limitations..."
                               aria-label="Solution summary"
-                              className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
+                              className="w-full py-2 text-sm nocturne-field resize-y"
                             />
                             <Button type="submit" size="sm" variant="primary" disabled={busy}>
                               Submit for independent review
@@ -1565,7 +1565,7 @@ export function NysorLobbyPanel() {
                                     }
                                     placeholder="Review note (required context for requester)"
                                     aria-label={`Review note for ${sub.displayName}`}
-                                    className="w-full h-8 px-2.5 rounded-md border border-line bg-canvas text-xs text-ink"
+                                    className="w-full h-8 text-xs nocturne-field"
                                   />
                                   <div className="flex flex-wrap gap-2">
                                     <Button
@@ -1636,19 +1636,19 @@ export function NysorLobbyPanel() {
                     nextLevelPoints: 35,
                     progressPercent: 0,
                   }))).map((spec) => (
-                <div key={spec.id} className="rounded-xl border border-line bg-surface p-4">
+                <div key={spec.id} className="py-5 border-t border-line">
                   <div className="flex items-baseline justify-between gap-2">
                     <p className="text-sm font-semibold text-ink">{spec.shortLabel}</p>
                     <span className="font-mono text-xs text-ink-muted tabular-nums">
                       Lv. {spec.level} · {spec.levelLabel}
                     </span>
                   </div>
-                  <p className="mt-1 text-xs text-ink-secondary leading-relaxed">
+                  <p className="mt-1.5 text-xs text-ink-secondary leading-relaxed">
                     {getNysorSpecializationMeta(spec.id).description}
                   </p>
-                  <div className="mt-3 h-1.5 w-full rounded-full bg-surface-hover overflow-hidden">
+                  <div className="mt-3 h-[2px] w-full bg-line overflow-hidden">
                     <div
-                      className="h-full bg-accent-solid transition-all duration-300"
+                      className="h-full bg-accent transition-all duration-300"
                       style={{ width: `${spec.progressPercent}%` }}
                     />
                   </div>
@@ -1661,13 +1661,13 @@ export function NysorLobbyPanel() {
           </div>
 
           {user && me?.rank?.nextRank ? (
-            <div className="rounded-xl border border-line bg-surface p-5">
+            <div className="border-t border-line pt-6">
               <h3 className="text-base font-semibold text-ink">
                 Path from {me.rank.rank?.label ?? 'Recruit'} to {me.rank.nextRank.label}
               </h3>
-              <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
+              <ul className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-sm">
                 {(Array.isArray(me.rank.nextRankCriteria) ? me.rank.nextRankCriteria : []).map((c) => (
-                  <li key={c.label} className="flex items-center justify-between gap-3 rounded-lg bg-canvas-subtle px-3.5 py-2">
+                  <li key={c.label} className="flex items-center justify-between gap-3 border-b border-line py-2">
                     <span className={c.met ? 'text-ok font-medium' : 'text-ink-secondary'}>{c.label}</span>
                     <span className="font-mono text-xs text-ink tabular-nums">
                       {c.current} / {c.target}
@@ -1680,9 +1680,9 @@ export function NysorLobbyPanel() {
 
           <div>
             <h3 className="text-base font-semibold text-ink">Rank progression &amp; earned responsibility</h3>
-            <div className="mt-3 divide-y divide-line rounded-xl border border-line bg-surface">
+            <div className="mt-3 divide-y divide-line border-y border-line">
               {NYSOR_RANK_TIERS.map((tier) => (
-                <div key={tier.id} className="p-4 flex flex-col md:flex-row md:items-start justify-between gap-4">
+                <div key={tier.id} className="py-4 flex flex-col md:flex-row md:items-start justify-between gap-4">
                   <div className="max-w-xl">
                     <p className="text-sm font-semibold text-ink">
                       {tier.label}
@@ -1716,9 +1716,9 @@ export function NysorLobbyPanel() {
             <p className="mt-1 text-xs text-ink-muted">
               Shows demonstrated ranks and domain readiness for mentorship — not vanity rankings.
             </p>
-            <div className="mt-3 rounded-xl border border-line bg-surface overflow-x-auto">
+            <div className="mt-3 border-y border-line overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-line bg-canvas-subtle text-xs text-ink-muted">
+                <thead className="border-b border-line text-[11px] font-mono uppercase tracking-[0.08em] text-ink-muted">
                   <tr>
                     <th className="py-3 px-4 font-medium">Contributor</th>
                     <th className="py-3 px-4 font-medium">Rank</th>
@@ -1763,8 +1763,8 @@ export function NysorLobbyPanel() {
 
       {/* VIEW 3: RANK-BASED DISCUSSIONS WITH QUEST LINKS & REPLIES */}
       {view === 'rooms' ? (
-        <section role="tabpanel" aria-label="Rank-based Nysor discussions" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-4 divide-y divide-line rounded-xl border border-line bg-surface overflow-hidden">
+        <section role="tabpanel" aria-label="Rank-based Nysor discussions" className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+          <div className="lg:col-span-4 divide-y divide-line border-y border-line">
             {(rooms.length > 0
               ? rooms
               : NYSOR_DISCUSSION_ROOMS.map((r) => ({
@@ -1779,8 +1779,8 @@ export function NysorLobbyPanel() {
                   key={room.id}
                   type="button"
                   onClick={() => setActiveRoomId(room.id)}
-                  className={`w-full text-left p-4 transition-colors cursor-pointer ${
-                    active ? 'bg-accent-soft/60' : 'hover:bg-surface-hover'
+                  className={`w-full text-left py-4 px-3 -mx-3 transition-colors cursor-pointer border-l-2 ${
+                    active ? 'border-accent bg-accent-soft/45' : 'border-transparent hover:border-line-strong hover:bg-accent-soft/20'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -1806,7 +1806,7 @@ export function NysorLobbyPanel() {
             })}
           </div>
 
-          <div className="lg:col-span-8 rounded-xl border border-line bg-surface p-5 md:p-6 space-y-5">
+          <div className="lg:col-span-8 lg:border-l lg:border-line lg:pl-8 space-y-5">
             {(() => {
               const meta = NYSOR_DISCUSSION_ROOMS.find((r) => r.id === activeRoomId) ?? NYSOR_DISCUSSION_ROOMS[0];
               return (
@@ -1818,24 +1818,24 @@ export function NysorLobbyPanel() {
                       Rank unlocks posting responsibility — never makes an opinion automatically correct.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-3 shrink-0">
                     <input
                       type="search"
                       value={roomSearch}
                       onChange={(e) => setRoomSearch(e.target.value)}
                       placeholder="Filter threads..."
                       aria-label="Filter room threads"
-                      className="h-8 px-2.5 w-36 rounded-md border border-line bg-canvas text-xs text-ink"
+                      className="h-8 w-36 text-xs nocturne-field"
                     />
                     <select
                       value={roomKindFilter}
                       onChange={(e) => setRoomKindFilter(e.target.value as 'all' | PostKind)}
                       aria-label="Filter post type"
-                      className="h-8 px-2 rounded-md border border-line bg-canvas text-xs text-ink"
+                      className="h-8 text-xs nocturne-field"
                     >
-                      <option value="all">All types</option>
+                      <option value="all" className="bg-canvas text-ink">All types</option>
                       {(Object.keys(POST_KIND_LABELS) as PostKind[]).map((k) => (
-                        <option key={k} value={k}>
+                        <option key={k} value={k} className="bg-canvas text-ink">
                           {POST_KIND_LABELS[k]}
                         </option>
                       ))}
@@ -1846,7 +1846,7 @@ export function NysorLobbyPanel() {
             })()}
 
             {roomError ? (
-              <div className="rounded-lg border border-line bg-canvas-subtle p-4 text-sm text-ink-secondary flex items-center gap-2">
+              <div className="border-l-2 border-line-strong pl-4 py-1.5 text-sm text-ink-secondary flex items-center gap-2">
                 <Lock className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
                 <span>{roomError}</span>
               </div>
@@ -1906,7 +1906,7 @@ export function NysorLobbyPanel() {
                               onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))}
                               placeholder="Write a reply..."
                               aria-label={`Reply to ${post.title}`}
-                              className="flex-1 h-8 px-2.5 rounded-md border border-line bg-canvas text-xs text-ink"
+                              className="flex-1 h-8 text-xs nocturne-field"
                             />
                             <Button
                               type="button"
@@ -1924,10 +1924,10 @@ export function NysorLobbyPanel() {
                   )}
                 </div>
 
-                <div className="pt-4 border-t border-line">
+                <div className="pt-5 border-t border-line">
                   {roomCanPost.ok ? (
-                    <form onSubmit={handleCreatePost} className="space-y-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <form onSubmit={handleCreatePost} className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         <input
                           type="text"
                           required
@@ -1936,31 +1936,31 @@ export function NysorLobbyPanel() {
                           onChange={(e) => setPostTitle(e.target.value)}
                           placeholder="Discussion title"
                           aria-label="Discussion title"
-                          className="sm:col-span-2 h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
+                          className="sm:col-span-2 h-9 text-sm nocturne-field"
                         />
                         <select
                           value={postKind}
                           onChange={(e) => setPostKind(e.target.value as PostKind)}
                           aria-label="Post type"
-                          className="h-9 px-2.5 rounded-md border border-line bg-canvas text-sm text-ink"
+                          className="h-9 text-sm nocturne-field"
                         >
                           {(Object.keys(POST_KIND_LABELS) as PostKind[]).map((k) => (
-                            <option key={k} value={k}>
+                            <option key={k} value={k} className="bg-canvas text-ink">
                               {POST_KIND_LABELS[k]}
                             </option>
                           ))}
                         </select>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <select
                           value={postSpec}
                           onChange={(e) => setPostSpec(e.target.value as '' | NysorSpecializationId)}
                           aria-label="Topic specialization"
-                          className="h-9 px-2.5 rounded-md border border-line bg-canvas text-sm text-ink"
+                          className="h-9 text-sm nocturne-field"
                         >
-                          <option value="">General topic</option>
+                          <option value="" className="bg-canvas text-ink">General topic</option>
                           {NYSOR_SPECIALIZATIONS.map((s) => (
-                            <option key={s.id} value={s.id}>
+                            <option key={s.id} value={s.id} className="bg-canvas text-ink">
                               {s.shortLabel}
                             </option>
                           ))}
@@ -1969,11 +1969,11 @@ export function NysorLobbyPanel() {
                           value={postLinkedQuestId}
                           onChange={(e) => setPostLinkedQuestId(e.target.value)}
                           aria-label="Link to quest"
-                          className="h-9 px-2.5 rounded-md border border-line bg-canvas text-sm text-ink"
+                          className="h-9 text-sm nocturne-field"
                         >
-                          <option value="">No linked quest</option>
+                          <option value="" className="bg-canvas text-ink">No linked quest</option>
                           {quests.map((q) => (
-                            <option key={q.id} value={q.id}>
+                            <option key={q.id} value={q.id} className="bg-canvas text-ink">
                               {q.title.slice(0, 56)}
                             </option>
                           ))}
@@ -1987,7 +1987,7 @@ export function NysorLobbyPanel() {
                         onChange={(e) => setPostBody(e.target.value)}
                         placeholder="Share trade-offs, reproducible notes, or a welcoming question..."
                         aria-label="Discussion message"
-                        className="w-full px-3 py-2 rounded-md border border-line bg-canvas text-sm text-ink"
+                        className="w-full py-2 text-sm nocturne-field resize-y"
                       />
                       <Button type="submit" size="sm" variant="primary" disabled={busy}>
                         Post in room
@@ -2017,14 +2017,14 @@ export function NysorLobbyPanel() {
               Records quest creation, decompositions, claims, GitHub checks, submissions, reviews, and objective closures transparently.
             </p>
           </div>
-          <div className="rounded-xl border border-line bg-surface divide-y divide-line">
+          <div className="border-y border-line divide-y divide-line">
             {auditEvents.length === 0 ? (
-              <p className="p-6 text-sm text-ink-secondary">
+              <p className="py-6 text-sm text-ink-secondary">
                 No live session events recorded yet. Claim a quest, post a discussion, or submit evidence to populate the audit trail.
               </p>
             ) : (
               auditEvents.map((ev) => (
-                <div key={ev.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
+                <div key={ev.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
                   <div className="min-w-0">
                     <p className="text-ink">
                       <span className="font-medium">{ev.actorLabel}</span>{' '}

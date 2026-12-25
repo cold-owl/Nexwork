@@ -53,623 +53,422 @@ function track<T extends THREE.BufferGeometry>(list: THREE.BufferGeometry[], g: 
   return g;
 }
 
-/** Create a clean chamfered/beveled architectural block centered at XZ origin, bottom at y = 0 */
-function createBeveledBox(
-  geos: THREE.BufferGeometry[],
-  w: number,
-  h: number,
-  d: number,
-  bevel = 0.04,
-): THREE.BufferGeometry {
-  const hw = Math.max(0.05, w * 0.5 - bevel);
-  const hd = Math.max(0.05, d * 0.5 - bevel);
-  const shape = new THREE.Shape();
-  shape.moveTo(-hw, -hd);
-  shape.lineTo(hw, -hd);
-  shape.lineTo(hw, hd);
-  shape.lineTo(-hw, hd);
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: Math.max(0.04, h - bevel * 2),
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelSegments: 2,
-    curveSegments: 1,
-  });
-  geo.rotateX(-Math.PI / 2);
-  geo.translate(0, bevel, 0);
-  geo.computeVertexNormals();
-  return track(geos, geo);
-}
-
-/** Create a tapered architectural fin/blade extruded horizontally along Z, bottom at y = 0 */
-function createCantedMonolith(
-  geos: THREE.BufferGeometry[],
-  bottomW: number,
-  topW: number,
-  height: number,
-  depth: number,
-  skewX = 0,
-  bevel = 0.05,
-): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  shape.moveTo(-bottomW * 0.5, 0);
-  shape.lineTo(bottomW * 0.5, 0);
-  shape.lineTo(topW * 0.5 + skewX, height);
-  shape.lineTo(-topW * 0.5 + skewX, height);
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: Math.max(0.08, depth - bevel * 2),
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelSegments: 2,
-  });
-  geo.translate(0, 0, -(depth - bevel * 2) * 0.5);
-  geo.computeVertexNormals();
-  return track(geos, geo);
-}
-
-/** Helper to place a crisp architectural mesh grounded with shadows */
-function addSolid(
-  parent: THREE.Group,
-  geo: THREE.BufferGeometry,
-  mat: THREE.Material,
-  x: number,
-  y: number,
-  z: number,
-  rotY = 0,
-  cast = true,
-  receive = true,
-): THREE.Mesh {
-  const m = new THREE.Mesh(geo, mat);
-  m.position.set(x, y, z);
-  if (rotY !== 0) m.rotation.y = rotY;
-  m.castShadow = cast;
-  m.receiveShadow = receive;
-  parent.add(m);
-  return m;
-}
-
-/** Stepped monumental basalt plinth with recessed cove reveal & aluminum trim */
-function addMonumentalPlinth(
+/** Grounded obsidian sanctuary dais with recessed ultraviolet halo rim */
+function addSanctuaryPool(
   group: THREE.Group,
   palette: WorldPalette,
   geos: THREE.BufferGeometry[],
   radius: number,
-  segments = 16,
+  ringMat: THREE.Material,
 ): THREE.Mesh {
-  // Soft ambient occlusion shadow grounded beneath podium
-  const shadow = new THREE.Mesh(
-    track(geos, new THREE.PlaneGeometry(radius * 3.3, radius * 3.3)),
-    palette.contactShadow,
-  );
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.015;
-  group.add(shadow);
-
-  // Broad lower basalt apron
-  addSolid(
-    group,
-    track(geos, new THREE.CylinderGeometry(radius, radius * 1.08, 0.22, segments)),
-    palette.basaltMatte,
-    0, 0.11, 0, 0, false, true,
-  );
-
-  // Recessed shadow reveal step
-  addSolid(
-    group,
-    track(geos, new THREE.CylinderGeometry(radius * 0.84, radius * 0.86, 0.08, segments)),
-    palette.obsidianMirror,
-    0, 0.25, 0, 0, false, true,
-  );
-
-  // Main upper podium terrace
-  addSolid(
-    group,
-    track(geos, new THREE.CylinderGeometry(radius * 0.82, radius * 0.85, 0.18, segments)),
-    palette.obsidian,
-    0, 0.37, 0, 0, true, true,
-  );
-
-  // Razor-thin recessed active datum ring flush into podium lip
-  const ring = new THREE.Mesh(
-    track(geos, new THREE.TorusGeometry(radius * 0.825, 0.026, 6, Math.max(segments * 2, 48))),
-    palette.cobaltSoft,
-  );
-  ring.rotation.x = Math.PI / 2;
-  ring.position.y = 0.46;
-  group.add(ring);
-
-  // Outer machined aluminum chamfer curb
-  const curb = new THREE.Mesh(
-    track(geos, new THREE.TorusGeometry(radius * 0.995, 0.02, 6, Math.max(segments * 2, 48))),
-    palette.brushedAluminum,
-  );
-  curb.rotation.x = Math.PI / 2;
-  curb.position.y = 0.225;
-  group.add(curb);
-
-  return ring;
-}
-
-function registerHitProxy(
-  group: THREE.Group,
-  palette: WorldPalette,
-  geos: THREE.BufferGeometry[],
-  interactables: THREE.Object3D[],
-  meta: WorldEntityMeta,
-  dims: { radius: number; height: number },
-) {
-  const proxy = new THREE.Mesh(
-    track(geos, new THREE.CylinderGeometry(dims.radius, dims.radius, dims.height, 10)),
-    palette.hitProxy,
-  );
-  proxy.position.y = dims.height * 0.5;
-  proxy.layers.set(1);
-  proxy.userData.entity = meta;
-  group.add(proxy);
-  interactables.push(proxy);
-}
-
-/**
- * 01 — CENTRAL HUB: The Draftwork Sovereign Atrium
- * Iconic twin canted basalt-and-titanium monolith towers framing a razor-thin
- * vertical cobalt light aperture, bridged by a cantilevered brushed-aluminum
- * collar and reflecting obsidian water basin. ZERO cones, hoops, or diamonds.
- */
-function buildCentralHub(
-  group: THREE.Group,
-  palette: WorldPalette,
-  geos: THREE.BufferGeometry[],
-  _animated: AnimatedRef[],
-) {
-  const baseY = 0.46;
-
-  // Reflecting obsidian water basin sunk into central terrace
-  addSolid(
-    group,
-    track(geos, new THREE.CylinderGeometry(3.45, 3.45, 0.06, 48)),
-    palette.obsidianMirror,
-    0, baseY + 0.03, 0, 0, false, true,
-  );
-  // Subtle recessed brushed aluminum perimeter lip around basin
-  const basinLip = new THREE.Mesh(
-    track(geos, new THREE.TorusGeometry(3.46, 0.03, 6, 64)),
-    palette.brushedAluminum,
-  );
-  basinLip.rotation.x = Math.PI / 2;
-  basinLip.position.y = baseY + 0.065;
-  group.add(basinLip);
-
-  // Twin monumental canted split towers rising on either side of a central void slit
-  const leftTowerGeo = createCantedMonolith(geos, 2.3, 1.35, 9.6, 1.75, 0.55, 0.06);
-  const rightTowerGeo = createCantedMonolith(geos, 2.3, 1.35, 9.6, 1.75, -0.55, 0.06);
-  addSolid(group, leftTowerGeo, palette.obsidian, -1.65, baseY + 0.02, 0);
-  addSolid(group, rightTowerGeo, palette.obsidian, 1.65, baseY + 0.02, 0);
-
-  // Sculpted outer titanium structural ribs cladding each monolith flank
-  const ribGeo = createCantedMonolith(geos, 0.42, 0.24, 8.8, 2.02, 0.35, 0.03);
-  const ribGeoR = createCantedMonolith(geos, 0.42, 0.24, 8.8, 2.02, -0.35, 0.03);
-  addSolid(group, ribGeo, palette.titanium, -2.52, baseY + 0.02, 0);
-  addSolid(group, ribGeoR, palette.titanium, 2.52, baseY + 0.02, 0);
-
-  // Subtle horizontal precast cladding reveal bands adding architectural scale
-  for (const bandY of [2.15, 6.95]) {
-    addSolid(group, createBeveledBox(geos, 2.15, 0.045, 1.88, 0.006), palette.basaltMatte, -1.62, baseY + bandY, 0);
-    addSolid(group, createBeveledBox(geos, 2.15, 0.045, 1.88, 0.006), palette.basaltMatte, 1.62, baseY + bandY, 0);
-  }
-
-  // Razor-thin vertical interior brushed-aluminum inner edge plates lining the light slit
-  const edgePlateGeo = createBeveledBox(geos, 0.09, 9.2, 1.88, 0.015);
-  addSolid(group, edgePlateGeo, palette.brushedAluminum, -0.52, baseY + 0.15, 0);
-  addSolid(group, edgePlateGeo, palette.brushedAluminum, 0.52, baseY + 0.15, 0);
-
-  // The single signature focal aperture: restrained vertical cobalt architectural light slit
-  const slitGeo = track(geos, new THREE.BoxGeometry(0.08, 8.5, 0.22));
-  addSolid(group, slitGeo, palette.cobaltSlit, 0, baseY + 4.75, 0, 0, false, false);
-
-  // Horizontal precision smoked-glass & aluminum sky-gallery bridge bisecting mid-height
-  const bridgeFrameGeo = createBeveledBox(geos, 5.2, 0.38, 2.45, 0.03);
-  addSolid(group, bridgeFrameGeo, palette.titanium, 0, baseY + 4.2, 0);
-  addSolid(group, createBeveledBox(geos, 4.9, 0.06, 2.52, 0.01), palette.brushedAluminum, 0, baseY + 4.58, 0);
-  addSolid(group, createBeveledBox(geos, 4.4, 0.04, 1.9, 0.01), palette.coveWhite, 0, baseY + 4.16, 0, 0, false, false);
-
-  // Crown lintel locking the split towers into one serene sovereign portal silhouette
-  addSolid(group, createBeveledBox(geos, 3.6, 0.42, 1.65, 0.04), palette.titanium, 0, baseY + 9.48, 0);
-  addSolid(group, createBeveledBox(geos, 3.3, 0.05, 1.4, 0.01), palette.coveWhite, 0, baseY + 9.43, 0, 0, false, false);
-
-  // Flank approach colonnade buttresses grounding the monument horizontally
-  const buttressGeo = createBeveledBox(geos, 0.58, 2.4, 2.8, 0.035);
-  for (const x of [-4.1, 4.1]) {
-    addSolid(group, buttressGeo, palette.basaltMatte, x, baseY, 0);
-    addSolid(group, createBeveledBox(geos, 0.62, 0.08, 2.86, 0.01), palette.brushedAluminum, x, baseY + 2.4, 0);
-  }
-
-  // Stepped entry slabs facing the hero camera
-  for (const z of [4.2, -4.2]) {
-    addSolid(group, createBeveledBox(geos, 3.8, 0.22, 1.15, 0.025), palette.basaltMatte, 0, baseY - 0.08, z);
-    addSolid(group, createBeveledBox(geos, 2.6, 0.03, 0.14, 0.005), palette.coveWhite, 0, baseY + 0.14, z + (z > 0 ? 0.52 : -0.52), 0, false, false);
-  }
-
-  // Low smoked-glass atrium gallery tucked cleanly between lower tower bases
-  addSolid(group, createBeveledBox(geos, 2.65, 2.8, 1.35, 0.02), palette.smokedGlass, 0, baseY + 0.06, 0, 0, false, true);
-}
-
-/**
- * 02 — DASHBOARD: Low-slung cantilevered concrete & smoked-glass Command Pavilion
- */
-function buildCommandDistrict(
-  group: THREE.Group,
-  palette: WorldPalette,
-  geos: THREE.BufferGeometry[],
-  _animated: AnimatedRef[],
-) {
-  const baseY = 0.46;
-  // Grounded concrete core anchoring a wide cantilevered roof deck
-  addSolid(group, createBeveledBox(geos, 2.8, 2.4, 2.4, 0.04), palette.basaltMatte, -0.7, baseY, -0.4);
-  addSolid(group, createBeveledBox(geos, 5.8, 0.48, 3.6, 0.04), palette.obsidian, 0.2, baseY + 2.4, 0.2);
-  addSolid(group, createBeveledBox(geos, 5.86, 0.07, 3.66, 0.01), palette.brushedAluminum, 0.2, baseY + 2.88, 0.2);
-  // Warm recessed soffit strip under cantilever
-  addSolid(group, createBeveledBox(geos, 4.9, 0.04, 0.18, 0.005), palette.coveWhite, 0.2, baseY + 2.36, 1.65, 0, false, false);
-
-  // Smoked-glass studio curtain wall recessed under roof
-  addSolid(group, createBeveledBox(geos, 3.8, 2.15, 2.3, 0.02), palette.smokedGlass, 0.85, baseY + 0.2, 0.35, 0, false, true);
-
-  // Precision aluminum vertical mullions rhythmically dividing glass wall
-  const mullionGeo = createBeveledBox(geos, 0.09, 2.32, 0.16, 0.01);
-  for (let i = 0; i < 5; i++) {
-    addSolid(group, mullionGeo, palette.brushedAluminum, -0.6 + i * 0.86, baseY + 0.08, 1.5);
-  }
-
-  // Secondary vertical stair/archive monolith slab piercing canopy
-  addSolid(group, createBeveledBox(geos, 0.9, 4.6, 1.65, 0.04), palette.titanium, -1.65, baseY, -0.4);
-  addSolid(group, createBeveledBox(geos, 0.08, 3.4, 0.12, 0.01), palette.cobaltSlit, -1.18, baseY + 0.9, 0.36, 0, false, false);
-}
-
-/**
- * 03 — DISCOVER: Open Museum Exhibition Colonnade framing real project steles
- */
-function buildDiscoverDistrict(
-  group: THREE.Group,
-  palette: WorldPalette,
-  geos: THREE.BufferGeometry[],
-  _animated: AnimatedRef[],
-) {
-  const baseY = 0.46;
-  // Sweeping monumental horizontal gallery portal framing open plaza
-  const colGeo = createBeveledBox(geos, 0.56, 3.9, 0.72, 0.035);
-  for (const x of [-2.4, -0.8, 0.8, 2.4]) {
-    addSolid(group, colGeo, palette.basaltMatte, x, baseY, -1.85);
-  }
-  // Cantilevered brushed-aluminum exhibition cornice resting cleanly on colonnade
-  addSolid(group, createBeveledBox(geos, 6.2, 0.52, 2.1, 0.04), palette.obsidian, 0, baseY + 3.9, -1.55);
-  addSolid(group, createBeveledBox(geos, 6.26, 0.07, 2.16, 0.01), palette.brushedAluminum, 0, baseY + 4.42, -1.55);
-  addSolid(group, createBeveledBox(geos, 5.4, 0.04, 0.14, 0.005), palette.coveWhite, 0, baseY + 3.86, -0.78, 0, false, false);
-
-  // Quiet stone reflection bench in foreground
-  addSolid(group, createBeveledBox(geos, 3.2, 0.34, 0.7, 0.025), palette.obsidianMirror, 0, baseY, 0.2);
-}
-
-/**
- * 04 — PROJECTS: Modular Creative Fabrication Hall with interlocking cantilevered bays
- */
-function buildProjectsDistrict(
-  group: THREE.Group,
-  palette: WorldPalette,
-  geos: THREE.BufferGeometry[],
-  _animated: AnimatedRef[],
-) {
-  const baseY = 0.46;
-  // Central vertical structural core
-  addSolid(group, createBeveledBox(geos, 1.85, 5.8, 1.85, 0.04), palette.basaltMatte, 0, baseY, 0);
-
-  // Three stepped interlocking modular studio bays cantilevering along orthogonal axes
-  addSolid(group, createBeveledBox(geos, 4.4, 1.3, 2.2, 0.035), palette.obsidian, 0.85, baseY + 0.55, 0.2);
-  addSolid(group, createBeveledBox(geos, 2.4, 1.3, 4.2, 0.035), palette.titanium, -0.35, baseY + 2.1, 0.55);
-  addSolid(group, createBeveledBox(geos, 4.0, 1.25, 2.0, 0.035), palette.obsidian, 0.65, baseY + 3.65, -0.35);
-
-  // Smoked-glass studio window bands inset cleanly
-  addSolid(group, createBeveledBox(geos, 4.46, 0.68, 1.65, 0.01), palette.smokedGlass, 0.85, baseY + 0.86, 0.2, 0, false, true);
-  addSolid(group, createBeveledBox(geos, 1.8, 0.68, 4.26, 0.01), palette.smokedGlass, -0.35, baseY + 2.41, 0.55, 0, false, true);
-  addSolid(group, createBeveledBox(geos, 4.06, 0.62, 1.45, 0.01), palette.smokedGlass, 0.65, baseY + 3.96, -0.35, 0, false, true);
-
-  // Crisp aluminum edge fascia plates finishing each bay
-  addSolid(group, createBeveledBox(geos, 4.46, 0.07, 2.26, 0.01), palette.brushedAluminum, 0.85, baseY + 1.85, 0.2);
-  addSolid(group, createBeveledBox(geos, 2.46, 0.07, 4.26, 0.01), palette.brushedAluminum, -0.35, baseY + 3.4, 0.55);
-  addSolid(group, createBeveledBox(geos, 4.06, 0.07, 2.06, 0.01), palette.brushedAluminum, 0.65, baseY + 4.9, -0.35);
-
-  // Warm recessed soffit light under top overhang
-  addSolid(group, createBeveledBox(geos, 2.2, 0.04, 0.14, 0.005), palette.coveWhite, 1.35, baseY + 3.61, 0.45, 0, false, false);
-}
-
-/**
- * 05 — COMMUNITY: Open Forum Terrace with opposing curved stone galleries & skybridge
- */
-function buildCommunityDistrict(
-  group: THREE.Group,
-  palette: WorldPalette,
-  geos: THREE.BufferGeometry[],
-  _animated: AnimatedRef[],
-) {
-  const baseY = 0.46;
-  // Two opposing curved amphitheater wall segments framing a gathering court
-  const arcGeo = track(geos, new THREE.CylinderGeometry(2.85, 2.95, 2.1, 24, 1, true, 0, Math.PI * 0.62));
-  const arcMat = palette.basaltMatte.clone();
-  arcMat.side = THREE.DoubleSide;
-  const arcA = addSolid(group, arcGeo, arcMat, 0, baseY + 1.05, 0, Math.PI * 0.19);
-  arcA.castShadow = true;
-  const arcB = addSolid(group, arcGeo, arcMat, 0, baseY + 1.05, 0, Math.PI * 1.19);
-  arcB.castShadow = true;
-
-  // Stone coping ring capping amphitheater wall
-  const capA = new THREE.Mesh(
-    track(geos, new THREE.TorusGeometry(2.86, 0.12, 8, 28, Math.PI * 0.62)),
-    palette.brushedAluminum,
-  );
-  capA.rotation.x = Math.PI / 2;
-  capA.rotation.z = -Math.PI * 0.19;
-  capA.position.y = baseY + 2.12;
-  group.add(capA);
-
-  const capB = new THREE.Mesh(
-    track(geos, new THREE.TorusGeometry(2.86, 0.12, 8, 28, Math.PI * 0.62)),
-    palette.brushedAluminum,
-  );
-  capB.rotation.x = Math.PI / 2;
-  capB.rotation.z = -Math.PI * 1.19;
-  capB.position.y = baseY + 2.12;
-  group.add(capB);
-
-  // Twin slender portal piers supporting an elevated horizontal gathering sky-gallery
-  addSolid(group, createBeveledBox(geos, 0.65, 4.4, 0.85, 0.03), palette.titanium, -1.75, baseY, 0);
-  addSolid(group, createBeveledBox(geos, 0.65, 4.4, 0.85, 0.03), palette.titanium, 1.75, baseY, 0);
-  addSolid(group, createBeveledBox(geos, 5.2, 0.42, 1.45, 0.035), palette.obsidian, 0, baseY + 4.4, 0);
-  addSolid(group, createBeveledBox(geos, 5.26, 0.06, 1.5, 0.01), palette.brushedAluminum, 0, baseY + 4.82, 0);
-  addSolid(group, createBeveledBox(geos, 3.6, 0.04, 0.12, 0.005), palette.coveWhite, 0, baseY + 4.36, 0, 0, false, false);
-
-  // Central hearth reflection disc
-  addSolid(group, track(geos, new THREE.CylinderGeometry(1.15, 1.25, 0.18, 32)), palette.obsidianMirror, 0, baseY + 0.09, 0, 0, false, true);
-}
-
-/**
- * 06 — PROFILE: Tadao-Ando-Inspired Quiet Slit Monolith Sanctuary
- */
-function buildProfileDistrict(
-  group: THREE.Group,
-  palette: WorldPalette,
-  geos: THREE.BufferGeometry[],
-  _animated: AnimatedRef[],
-) {
-  const baseY = 0.46;
-  // Twin serene monolith walls with precision vertical light aperture
-  addSolid(group, createBeveledBox(geos, 1.65, 6.2, 0.62, 0.04), palette.basaltMatte, -1.05, baseY, 0);
-  addSolid(group, createBeveledBox(geos, 1.65, 6.2, 0.62, 0.04), palette.basaltMatte, 1.05, baseY, 0);
-  addSolid(group, createBeveledBox(geos, 0.06, 5.4, 0.14, 0.01), palette.coveWhite, 0, baseY + 3.0, 0, 0, false, false);
-
-  // Flanking perpendicular enclosure walls forming quiet architectural courtyard
-  addSolid(group, createBeveledBox(geos, 0.48, 3.4, 3.4, 0.03), palette.obsidian, -2.05, baseY, 1.1);
-  addSolid(group, createBeveledBox(geos, 0.48, 3.4, 3.4, 0.03), palette.obsidian, 2.05, baseY, 1.1);
-  addSolid(group, createBeveledBox(geos, 4.6, 0.28, 0.72, 0.02), palette.brushedAluminum, 0, baseY + 6.2, 0);
-
-  // Polished obsidian reflection slab anchored in courtyard
-  addSolid(group, createBeveledBox(geos, 2.2, 0.16, 2.2, 0.02), palette.obsidianMirror, 0, baseY, 1.55, 0, false, true);
-}
-
-/**
- * 07 — WALLET: Precision-Engineered Monolithic Vault Terminal
- * Five strictly separated architectural ledger galleries recessed inside twin
- * heavy titanium buttress walls — solid, grounded, unmistakable permanence.
- */
-function buildWalletDistrict(
-  group: THREE.Group,
-  palette: WorldPalette,
-  geos: THREE.BufferGeometry[],
-  _animated: AnimatedRef[],
-) {
-  const baseY = 0.46;
-  // Twin heavy obsidian vault side-walls grounding the entire structure
-  for (const x of [-2.45, 2.45]) {
-    addSolid(group, createBeveledBox(geos, 0.72, 5.5, 2.8, 0.04), palette.basaltMatte, x, baseY, 0);
-    addSolid(group, createBeveledBox(geos, 0.78, 0.08, 2.86, 0.01), palette.brushedAluminum, x, baseY + 5.5, 0);
-  }
-  // Solid rear core spine tying every isolated vault plane structurally
-  addSolid(group, createBeveledBox(geos, 4.4, 5.1, 0.55, 0.03), palette.obsidian, 0, baseY, -0.95);
-
-  // 5 strictly separated horizontal vault gallery drawers (DP, PR, Gaming XP, Nysor XP, Commerce)
-  const layers: Array<{ y: number; h: number; d: number; trim: THREE.Material }> = [
-    { y: 0.35, h: 0.62, d: 2.35, trim: palette.emeraldVault },
-    { y: 1.32, h: 0.58, d: 2.15, trim: palette.cobaltSlit },
-    { y: 2.26, h: 0.54, d: 1.98, trim: palette.coveWhite },
-    { y: 3.16, h: 0.5, d: 1.82, trim: palette.brushedAluminum },
-    { y: 4.02, h: 0.46, d: 1.66, trim: palette.brushedAluminum },
+  const profile = [
+    new THREE.Vector2(0, 0.02),
+    new THREE.Vector2(radius * 0.72, 0.025),
+    new THREE.Vector2(radius * 0.88, 0.11),
+    new THREE.Vector2(radius * 0.96, 0.085),
+    new THREE.Vector2(radius * 1.1, 0.0),
   ];
-  for (const l of layers) {
-    addSolid(group, createBeveledBox(geos, 4.2, l.h, l.d, 0.028), palette.titanium, 0, baseY + l.y, 0.08);
-    // Razor-thin precision status reveal inset along front edge of each vault drawer
-    addSolid(group, createBeveledBox(geos, 3.8, 0.055, 0.06, 0.008), l.trim, 0, baseY + l.y + l.h * 0.5, 0.08 + l.d * 0.5 + 0.01, 0, false, false);
-  }
+  const base = new THREE.Mesh(track(geos, new THREE.LatheGeometry(profile, 64)), palette.poolDisc);
+  base.receiveShadow = true;
+  group.add(base);
 
-  // Heavy top vault cornice
-  addSolid(group, createBeveledBox(geos, 5.75, 0.42, 3.05, 0.04), palette.obsidian, 0, baseY + 5.12, 0);
+  // Inner subtle architectural hairline groove
+  const innerLine = new THREE.Mesh(
+    track(geos, new THREE.TorusGeometry(radius * 0.62, 0.014, 8, 64)),
+    palette.brushedSilver,
+  );
+  innerLine.rotation.x = Math.PI / 2;
+  innerLine.position.y = 0.032;
+  group.add(innerLine);
+
+  // Outer luminous electric-violet halo activated on focus or proximity
+  const halo = new THREE.Mesh(
+    track(geos, new THREE.TorusGeometry(radius * 0.9, 0.028, 12, 72)),
+    ringMat,
+  );
+  halo.rotation.x = Math.PI / 2;
+  halo.position.y = 0.115;
+  group.add(halo);
+
+  return halo;
+}
+
+function addSculpture(
+  parent: THREE.Object3D,
+  geo: THREE.BufferGeometry,
+  mat: THREE.Material,
+  x = 0,
+  y = 0,
+  z = 0,
+  castShadow = true,
+): THREE.Mesh {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = castShadow;
+  m.receiveShadow = true;
+  parent.add(m);
+  return m;
 }
 
 /**
- * 08 — GAMING: Monumental Ribbed Brutalist Arena Rotunda
- * 16 angled chamfered buttress fins cradling a recessed drum & cobalt track ring.
+ * 01 — ATRIUM (Home): The Obsidian Aperture
+ * Monumental smoked-glass twisted aperture framed by dark obsidian crescents,
+ * brushed silver meridian rings, and a focused electric-violet core orb.
  */
-function buildGamingDistrict(
+function buildAtriumInstallation(
   group: THREE.Group,
   palette: WorldPalette,
   geos: THREE.BufferGeometry[],
-  _animated: AnimatedRef[],
+  animated: AnimatedRef[],
 ) {
-  const baseY = 0.46;
-  // Inner recessed dark arena bowl wall
-  addSolid(
+  // Grounded obsidian crescent cradles anchoring the monument to the dais
+  const crescentGeo = track(geos, new THREE.TorusGeometry(3.45, 0.22, 18, 64, Math.PI * 0.72));
+  const c1 = addSculpture(group, crescentGeo, palette.obsidianMatte, 0, 1.48, 0, true);
+  c1.rotation.set(Math.PI * 0.42, 0.35, 0.22);
+  const c2 = addSculpture(group, crescentGeo, palette.nightVioletMatte, 0, 1.98, 0, true);
+  c2.rotation.set(-Math.PI * 0.38, -2.5, 0.4);
+
+  // Centerpiece floating smoked-glass trefoil aperture with sharp electric-violet Fresnel edge
+  const knotGeo = track(geos, new THREE.TorusKnotGeometry(2.18, 0.42, 168, 30, 2, 3));
+  const knot = addSculpture(group, knotGeo, palette.smokedViolet, 0, 4.5, 0, false);
+  animated.push({ obj: knot, kind: 'spinY', speed: 0.08 });
+  animated.push({ obj: knot, kind: 'bob', speed: 0.52, amp: 0.14, baseY: 4.5, phase: 0 });
+
+  // Precision brushed-silver inner meridian
+  const meridian = addSculpture(
     group,
-    track(geos, new THREE.CylinderGeometry(3.05, 3.35, 2.2, 32, 1, false)),
-    palette.obsidian,
-    0, baseY + 1.1, 0,
+    track(geos, new THREE.TorusGeometry(3.48, 0.032, 10, 96)),
+    palette.brushedSilver,
+    0, 4.5, 0, false,
   );
-  // Recessed interior floor & subtle glowing perimeter track ring
-  addSolid(
+  meridian.rotation.set(Math.PI * 0.28, 0.55, 0.25);
+  animated.push({ obj: meridian, kind: 'spinZ', speed: 0.048 });
+
+  // Razor-thin electric violet outer orbital ring
+  const outerHalo = addSculpture(
     group,
-    track(geos, new THREE.CylinderGeometry(2.65, 2.65, 0.08, 32)),
-    palette.obsidianMirror,
-    0, baseY + 2.21, 0, 0, false, true,
+    track(geos, new THREE.TorusGeometry(4.12, 0.024, 10, 96)),
+    palette.electricVioletGlow,
+    0, 4.5, 0, false,
   );
-  const trackRing = new THREE.Mesh(
-    track(geos, new THREE.TorusGeometry(2.2, 0.05, 8, 48)),
-    palette.cobaltSlit,
+  outerHalo.rotation.set(-Math.PI * 0.34, 0.85, -0.18);
+  animated.push({ obj: outerHalo, kind: 'spinY', speed: -0.038 });
+
+  // Luminous cool-silver heart suspended within the smoked glass knot
+  const core = addSculpture(
+    group,
+    track(geos, new THREE.SphereGeometry(0.66, 40, 28)),
+    palette.silverGlow,
+    0, 4.5, 0, false,
   );
-  trackRing.rotation.x = Math.PI / 2;
-  trackRing.position.y = baseY + 2.26;
-  group.add(trackRing);
+  animated.push({ obj: core, kind: 'bob', speed: 0.62, amp: 0.1, baseY: 4.5, phase: 1.2 });
 
-  // 16 monumental chamfered radial buttress fins
-  const finGeo = createCantedMonolith(geos, 0.36, 0.22, 3.85, 1.15, 0.26, 0.03);
-  const finCount = 16;
-  for (let i = 0; i < finCount; i++) {
-    const a = (i / finCount) * Math.PI * 2;
-    const fin = addSolid(group, finGeo, i % 2 === 0 ? palette.basaltMatte : palette.titanium, Math.cos(a) * 3.55, baseY, Math.sin(a) * 3.55, -a + Math.PI * 0.5);
-    fin.castShadow = true;
-  }
-
-  // Precision-machined architectural compression collar locking all 16 buttresses together
-  const crown = new THREE.Mesh(
-    track(geos, new THREE.TorusGeometry(3.52, 0.22, 10, 64)),
-    palette.titanium,
-  );
-  crown.rotation.x = Math.PI / 2;
-  crown.scale.set(1, 1, 0.46);
-  crown.position.y = baseY + 3.88;
-  crown.castShadow = true;
-  group.add(crown);
-
-  const crownEdge = new THREE.Mesh(
-    track(geos, new THREE.TorusGeometry(3.74, 0.028, 6, 64)),
-    palette.brushedAluminum,
-  );
-  crownEdge.rotation.x = Math.PI / 2;
-  crownEdge.position.y = baseY + 3.93;
-  group.add(crownEdge);
-}
-
-/**
- * 09 — NYSOR: Five-Tier Stepped Ascent Ziggurat (Recruit → Steward)
- * Offset basalt-and-titanium terraces with warm recessed riser illumination.
- */
-function buildNysorDistrict(
-  group: THREE.Group,
-  palette: WorldPalette,
-  geos: THREE.BufferGeometry[],
-  _animated: AnimatedRef[],
-) {
-  const baseY = 0.46;
-  const tiers = [
-    { w: 5.4, d: 5.4, h: 0.72, ox: 0, oz: 0, mat: palette.basaltMatte },
-    { w: 4.3, d: 4.3, h: 0.74, ox: -0.22, oz: 0.16, mat: palette.obsidian },
-    { w: 3.3, d: 3.3, h: 0.78, ox: 0.18, oz: -0.18, mat: palette.titanium },
-    { w: 2.35, d: 2.35, h: 0.82, ox: -0.12, oz: -0.1, mat: palette.graphite },
-    { w: 1.45, d: 1.45, h: 0.96, ox: 0, oz: 0, mat: palette.obsidian },
+  // Three poised satellite pearls — minimal, restrained ultraviolet hierarchy
+  const pearlSpecs: Array<[number, number, number, number, THREE.Material, number]> = [
+    [-3.15, 6.25, 1.35, 0.22, palette.highlightVioletGlow, 0.4],
+    [3.38, 3.28, -1.18, 0.19, palette.neonVioletGlow, 2.1],
+    [1.62, 7.15, 1.88, 0.17, palette.silverGlow, 3.8],
   ];
+  for (const [x, y, z, r, mat, phase] of pearlSpecs) {
+    const p = addSculpture(group, track(geos, new THREE.SphereGeometry(r, 24, 18)), mat, x, y, z, false);
+    animated.push({ obj: p, kind: 'bob', speed: 0.68, amp: 0.19, baseY: y, phase });
+  }
+}
 
-  let yCursor = baseY;
-  tiers.forEach((t, i) => {
-    addSolid(group, createBeveledBox(geos, t.w, t.h, t.d, 0.035), t.mat, t.ox, yCursor, t.oz);
-    // Razor-thin recessed step illumination lining each rank terrace
-    addSolid(
-      group,
-      createBeveledBox(geos, t.w * 0.78, 0.035, 0.06, 0.005),
-      i === 4 ? palette.cobaltSlit : palette.coveWhite,
-      t.ox, yCursor + t.h + 0.005, t.oz + t.d * 0.5 - 0.08,
-      0, false, false,
+/**
+ * 02 — DASHBOARD: The Obsidian Lens
+ * Precision stacked obsidian, smoked-silver, and brushed titanium rings.
+ */
+function buildDashboardInstallation(
+  group: THREE.Group,
+  palette: WorldPalette,
+  geos: THREE.BufferGeometry[],
+  animated: AnimatedRef[],
+) {
+  const rings: Array<[number, number, THREE.Material, number, number]> = [
+    [2.58, 0.16, palette.obsidianMatte, 0.35, 0.04],
+    [1.94, 0.22, palette.smokedSilver, -0.45, -0.055],
+    [1.34, 0.08, palette.brushedSilver, 0.62, 0.075],
+  ];
+  for (const [r, tube, mat, tilt, spd] of rings) {
+    const ring = addSculpture(group, track(geos, new THREE.TorusGeometry(r, tube, 16, 72)), mat, 0, 3.12, 0, false);
+    ring.rotation.set(Math.PI * 0.4 + tilt, tilt * 0.8, 0);
+    animated.push({ obj: ring, kind: 'spinY', speed: spd });
+  }
+  const lens = addSculpture(group, track(geos, new THREE.SphereGeometry(0.52, 32, 24)), palette.silverGlow, 0, 3.12, 0, false);
+  animated.push({ obj: lens, kind: 'bob', speed: 0.58, amp: 0.11, baseY: 3.12, phase: 0.5 });
+}
+
+/**
+ * 03 — DISCOVER: The Ultraviolet Arch
+ * Sweeping smoked-glass canopy arching gracefully over real-data project monoliths.
+ */
+function buildDiscoverInstallation(
+  group: THREE.Group,
+  palette: WorldPalette,
+  geos: THREE.BufferGeometry[],
+  animated: AnimatedRef[],
+) {
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24;
+    const angle = (t - 0.5) * Math.PI * 1.15;
+    pts.push(
+      new THREE.Vector3(
+        Math.sin(angle) * 3.85,
+        2.2 + Math.cos(angle) * 2.45 + Math.sin(t * Math.PI * 2) * 0.32,
+        Math.sin(t * Math.PI) * -0.9,
+      ),
     );
-    yCursor += t.h;
-  });
+  }
+  const archCurve = new THREE.CatmullRomCurve3(pts);
+  const arch = addSculpture(
+    group,
+    track(geos, new THREE.TubeGeometry(archCurve, 64, 0.38, 18, false)),
+    palette.smokedViolet,
+    0, 0.4, 0, false,
+  );
+  animated.push({ obj: arch, kind: 'bob', speed: 0.44, amp: 0.1, baseY: 0.4, phase: 1.0 });
 
-  // Grounded Steward apex sanctuary stele (solid, never floating)
-  addSolid(group, createBeveledBox(geos, 0.76, 1.85, 0.34, 0.03), palette.brushedAluminum, 0, yCursor, 0);
-  addSolid(group, createBeveledBox(geos, 0.08, 1.35, 0.38, 0.01), palette.cobaltSlit, 0, yCursor + 0.32, 0, 0, false, false);
+  const ribbonCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-3.45, 1.3, -1.6),
+    new THREE.Vector3(-1.1, 4.95, 0.2),
+    new THREE.Vector3(1.8, 4.45, 0.8),
+    new THREE.Vector3(3.45, 1.2, -1.2),
+  ]);
+  addSculpture(
+    group,
+    track(geos, new THREE.TubeGeometry(ribbonCurve, 48, 0.048, 10, false)),
+    palette.brushedSilver,
+    0, 0, 0, false,
+  );
+
+  const focal = addSculpture(group, track(geos, new THREE.SphereGeometry(0.42, 28, 22)), palette.electricVioletGlow, 0, 4.9, 0, false);
+  animated.push({ obj: focal, kind: 'bob', speed: 0.68, amp: 0.16, baseY: 4.9, phase: 2.0 });
 }
 
 /**
- * 10 — SETTINGS: Precision-Machined Calibration Chamber
- * Grounded anodized aluminum instrument cube inside a louvered basalt recess.
+ * 04 — PROJECTS: The Cantilever Shells
+ * Interlocking carved obsidian and smoked-ultraviolet architectural shells.
  */
-function buildSettingsDistrict(
+function buildProjectsInstallation(
   group: THREE.Group,
   palette: WorldPalette,
   geos: THREE.BufferGeometry[],
-  _animated: AnimatedRef[],
+  animated: AnimatedRef[],
 ) {
-  const baseY = 0.46;
-  // Circular dark recessed instrument collar
-  addSolid(group, track(geos, new THREE.CylinderGeometry(2.4, 2.55, 0.32, 32)), palette.basaltMatte, 0, baseY + 0.16, 0);
-  // Central machined calibration monolith
-  addSolid(group, createBeveledBox(geos, 2.2, 2.9, 2.2, 0.05), palette.obsidian, 0, baseY + 0.3, 0);
-  addSolid(group, createBeveledBox(geos, 2.26, 0.07, 2.26, 0.01), palette.brushedAluminum, 0, baseY + 3.2, 0);
+  const shellGeo = track(geos, new THREE.SphereGeometry(2.18, 36, 20, 0, Math.PI * 1.15, 0.35, Math.PI * 0.52));
+  const s1 = addSculpture(group, shellGeo, palette.smokedUltraviolet, -0.5, 2.55, 0, false);
+  s1.rotation.set(0.3, 0.5, -0.4);
+  animated.push({ obj: s1, kind: 'spinY', speed: 0.052 });
 
-  // Horizontal precision cooling/shadow louvers wrapping front & back faces
-  const louverGeo = createBeveledBox(geos, 2.32, 0.07, 2.32, 0.01);
-  for (let i = 0; i < 6; i++) {
-    addSolid(group, louverGeo, palette.titanium, 0, baseY + 0.78 + i * 0.36, 0);
-  }
-  // Single precision vertical cobalt calibration datum slit
-  addSolid(group, createBeveledBox(geos, 0.08, 2.15, 0.12, 0.01), palette.cobaltSlit, 0, baseY + 0.72, 1.14, 0, false, false);
+  const s2 = addSculpture(group, shellGeo, palette.nightVioletMatte, 0.5, 3.68, 0.2, false);
+  s2.scale.setScalar(0.82);
+  s2.rotation.set(-0.35, 2.8, 0.45);
+  animated.push({ obj: s2, kind: 'spinY', speed: -0.044 });
+
+  const heart = addSculpture(group, track(geos, new THREE.SphereGeometry(0.46, 28, 22)), palette.highlightVioletGlow, 0, 3.22, 0, false);
+  animated.push({ obj: heart, kind: 'bob', speed: 0.62, amp: 0.14, baseY: 3.22, phase: 0.8 });
 }
 
-/** Monumental distant architectural horizon walls, viaduct slabs & stepped citadel silhouettes */
-function buildHorizonArchitecture(
+/**
+ * 05 — COMMUNITY: The Signal Amphora
+ * Luminous ultraviolet highlight core embraced by dark obsidian & smoked-glass petals.
+ */
+function buildCommunityInstallation(
+  group: THREE.Group,
+  palette: WorldPalette,
+  geos: THREE.BufferGeometry[],
+  animated: AnimatedRef[],
+) {
+  const petalGeo = track(geos, new THREE.TorusGeometry(2.38, 0.26, 16, 60, Math.PI * 0.88));
+  const p1 = addSculpture(group, petalGeo, palette.obsidianMatte, 0, 2.75, 0, false);
+  p1.rotation.set(0.45, 0.6, Math.PI * 0.08);
+  const p2 = addSculpture(group, petalGeo, palette.smokedViolet, 0, 2.85, 0, false);
+  p2.rotation.set(-0.55, Math.PI + 0.5, -Math.PI * 0.08);
+  animated.push({ obj: p1, kind: 'spinY', speed: 0.038 });
+  animated.push({ obj: p2, kind: 'spinY', speed: -0.048 });
+
+  const hearth = addSculpture(group, track(geos, new THREE.SphereGeometry(0.76, 36, 26)), palette.highlightVioletGlow, 0, 2.88, 0, false);
+  animated.push({ obj: hearth, kind: 'bob', speed: 0.55, amp: 0.13, baseY: 2.88, phase: 1.5 });
+
+  const halo = addSculpture(group, track(geos, new THREE.TorusGeometry(3.18, 0.028, 8, 72)), palette.brushedSilver, 0, 2.2, 0, false);
+  halo.rotation.x = Math.PI / 2;
+}
+
+/**
+ * 06 — PROFILE: The Mirror Spire
+ * Carved smoked-silver teardrop poised within a whisper-thin electric collar.
+ */
+function buildProfileInstallation(
+  group: THREE.Group,
+  palette: WorldPalette,
+  geos: THREE.BufferGeometry[],
+  animated: AnimatedRef[],
+) {
+  const pts = [
+    new THREE.Vector2(0.01, 0),
+    new THREE.Vector2(0.92, 0.75),
+    new THREE.Vector2(1.18, 1.85),
+    new THREE.Vector2(0.82, 3.25),
+    new THREE.Vector2(0.3, 4.45),
+    new THREE.Vector2(0.01, 5.2),
+  ];
+  const drop = addSculpture(group, track(geos, new THREE.LatheGeometry(pts, 48)), palette.smokedSilver, 0, 0.85, 0, false);
+  animated.push({ obj: drop, kind: 'bob', speed: 0.5, amp: 0.13, baseY: 0.85, phase: 0.3 });
+
+  const collar = addSculpture(group, track(geos, new THREE.TorusGeometry(1.98, 0.036, 10, 72)), palette.electricVioletGlow, 0, 2.95, 0, false);
+  collar.rotation.set(Math.PI * 0.42, 0.35, 0);
+  animated.push({ obj: collar, kind: 'spinZ', speed: 0.056 });
+}
+
+/**
+ * 07 — WALLET: The Nocturne Astrolabe
+ * Five strictly separated instrument rings (DP, PR, Gaming XP, Nysor XP, Commerce)
+ * sealed inside a dark smoked-chrome glass sanctuary dome.
+ */
+function buildWalletInstallation(
+  group: THREE.Group,
+  palette: WorldPalette,
+  geos: THREE.BufferGeometry[],
+  animated: AnimatedRef[],
+) {
+  const layers: Array<[number, number, THREE.Material, number, number]> = [
+    [2.65, 0.068, palette.highlightVioletGlow, 0.0, 0.042],   // Spendable DP
+    [2.22, 0.06, palette.silverGlow, 0.28, -0.052],           // Non-spendable PR
+    [1.82, 0.052, palette.indigoVioletGlow, -0.35, 0.062],    // Gaming XP
+    [1.42, 0.052, palette.neonVioletGlow, 0.52, -0.068],      // Nysor XP
+    [1.02, 0.044, palette.brushedSilver, -0.22, 0.075],       // Commerce
+  ];
+  for (const [r, tube, mat, tilt, spd] of layers) {
+    const ring = addSculpture(group, track(geos, new THREE.TorusGeometry(r, tube, 14, 72)), mat, 0, 3.25, 0, false);
+    ring.rotation.set(Math.PI * 0.48 + tilt, tilt * 0.7, 0);
+    animated.push({ obj: ring, kind: 'spinY', speed: spd });
+  }
+  const dome = addSculpture(group, track(geos, new THREE.SphereGeometry(2.96, 36, 24)), palette.darkChrome, 0, 3.25, 0, false);
+  dome.material = palette.darkChrome;
+
+  addSculpture(group, track(geos, new THREE.SphereGeometry(0.4, 24, 18)), palette.silverGlow, 0, 3.25, 0, false);
+}
+
+/**
+ * 08 — GAMING: The Kinetic Helix
+ * Braided electric-indigo & smoked-violet vortex strands around a crisp luminous core.
+ */
+function buildGamingInstallation(
+  group: THREE.Group,
+  palette: WorldPalette,
+  geos: THREE.BufferGeometry[],
+  animated: AnimatedRef[],
+) {
+  const helixGroup = new THREE.Group();
+  helixGroup.position.y = 0.5;
+  for (let strand = 0; strand < 2; strand++) {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 40; i++) {
+      const t = i / 40;
+      const a = t * Math.PI * 3.0 + strand * Math.PI;
+      const r = 2.08 * (1.0 - 0.35 * Math.sin(t * Math.PI));
+      pts.push(new THREE.Vector3(Math.cos(a) * r, 0.6 + t * 4.9, Math.sin(a) * r));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const mat = strand === 0 ? palette.smokedIndigo : palette.smokedViolet;
+    addSculpture(helixGroup, track(geos, new THREE.TubeGeometry(curve, 64, 0.24, 14, false)), mat, 0, 0, 0, false);
+  }
+  animated.push({ obj: helixGroup, kind: 'spinY', speed: 0.14 });
+  group.add(helixGroup);
+
+  const pulseCore = addSculpture(group, track(geos, new THREE.SphereGeometry(0.62, 32, 24)), palette.indigoVioletGlow, 0, 3.2, 0, false);
+  animated.push({ obj: pulseCore, kind: 'bob', speed: 0.8, amp: 0.2, baseY: 3.2, phase: 0 });
+}
+
+/**
+ * 09 — NYSOR: The Ascending Sanctuary
+ * Five obsidian & smoked-ultraviolet lotus tiers rising to a cool silver Steward apex.
+ */
+function buildNysorInstallation(
+  group: THREE.Group,
+  palette: WorldPalette,
+  geos: THREE.BufferGeometry[],
+  animated: AnimatedRef[],
+) {
+  const tiers = 5;
+  for (let i = 0; i < tiers; i++) {
+    const r = 2.95 - i * 0.46;
+    const y = 0.85 + i * 0.96;
+    const profile = [
+      new THREE.Vector2(r * 0.32, -0.06),
+      new THREE.Vector2(r * 0.78, -0.02),
+      new THREE.Vector2(r, 0.14),
+      new THREE.Vector2(r * 0.85, 0.18),
+      new THREE.Vector2(r * 0.32, 0.04),
+    ];
+    const discMat = i % 2 === 0 ? palette.smokedUltraviolet : palette.obsidianMatte;
+    const disc = addSculpture(group, track(geos, new THREE.LatheGeometry(profile, 48)), discMat, 0, y, 0, false);
+    animated.push({ obj: disc, kind: 'bob', speed: 0.52, amp: 0.085, baseY: y, phase: i * 0.6 });
+  }
+  const apex = addSculpture(group, track(geos, new THREE.SphereGeometry(0.46, 32, 24)), palette.silverGlow, 0, 5.95, 0, false);
+  animated.push({ obj: apex, kind: 'bob', speed: 0.62, amp: 0.16, baseY: 5.95, phase: 2.2 });
+}
+
+/**
+ * 10 — SETTINGS: The Calibration Gimbal
+ * Frosted smoked-silver sphere enclosed by thin brushed titanium meridians.
+ */
+function buildSettingsInstallation(
+  group: THREE.Group,
+  palette: WorldPalette,
+  geos: THREE.BufferGeometry[],
+  animated: AnimatedRef[],
+) {
+  addSculpture(group, track(geos, new THREE.SphereGeometry(1.42, 36, 26)), palette.smokedSilver, 0, 2.75, 0, false);
+
+  const m1 = addSculpture(group, track(geos, new THREE.TorusGeometry(2.15, 0.042, 10, 64)), palette.brushedSilver, 0, 2.75, 0, false);
+  m1.rotation.set(Math.PI * 0.35, 0.4, 0);
+  animated.push({ obj: m1, kind: 'spinY', speed: 0.056 });
+
+  const m2 = addSculpture(group, track(geos, new THREE.TorusGeometry(2.45, 0.032, 10, 64)), palette.deepUltraMatte, 0, 2.75, 0, false);
+  m2.rotation.set(-Math.PI * 0.42, 1.1, 0.2);
+  animated.push({ obj: m2, kind: 'spinX', speed: 0.048 });
+}
+
+/** Sleek low-slung curved architectural perimeter fins framing the obsidian sanctuary */
+function buildHorizonMonolithRing(
   root: THREE.Group,
   palette: WorldPalette,
   geos: THREE.BufferGeometry[],
 ) {
-  const group = new THREE.Group();
+  const count = 48;
+  const finGeo = track(geos, new THREE.BoxGeometry(0.18, 1, 5.2));
+  const inst = new THREE.InstancedMesh(finGeo, palette.monolithFin, count);
+  const dummy = new THREE.Object3D();
 
-  // Continuous low perimeter retaining wall ringing the plateau edge (grounds the world!)
-  const wallSegments = 24;
-  const wallRadius = 56;
-  const segLen = (2 * Math.PI * wallRadius) / wallSegments + 0.4;
-  const wallGeo = createBeveledBox(geos, segLen, 2.2, 2.4, 0.08);
-  for (let i = 0; i < wallSegments; i++) {
-    const a = (i / wallSegments) * Math.PI * 2;
-    const hScale = i % 3 === 0 ? 1.55 : i % 2 === 0 ? 1.0 : 0.72;
-    const m = new THREE.Mesh(wallGeo, palette.horizonMass);
-    m.position.set(Math.cos(a) * wallRadius, 0, Math.sin(a) * wallRadius);
-    m.rotation.y = -a + Math.PI * 0.5;
-    m.scale.set(1, hScale, 1);
-    m.receiveShadow = true;
-    group.add(m);
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2;
+    const radius = 54;
+    const wave = Math.sin(a * 3.0) * 0.5 + 0.5;
+    const h = 0.85 + wave * 2.4;
+    dummy.position.set(Math.cos(a) * radius, h * 0.5 - 0.05, Math.sin(a) * radius);
+    dummy.rotation.set(0, -a, 0);
+    dummy.scale.set(1, h, 1);
+    dummy.updateMatrix();
+    inst.setMatrixAt(i, dummy.matrix);
   }
+  inst.instanceMatrix.needsUpdate = true;
+  root.add(inst);
 
-  // Low, broad distant architectural horizon ridges fading seamlessly into sky mist
-  const silhouettes: Array<[number, number, number, number, number]> = [
-    [-86, -68, 46, 8.5, 16],
-    [-46, -98, 52, 6.5, 14],
-    [16, -104, 48, 10.5, 18],
-    [76, -78, 44, 7.5, 16],
-    [98, -20, 32, 9.0, 42],
-    [92, 56, 44, 6.8, 22],
-    [-98, 18, 30, 7.8, 38],
-    [-76, 76, 46, 8.0, 18],
-    [12, 104, 58, 6.0, 14],
-  ];
-  for (const [x, z, w, h, d] of silhouettes) {
-    const m = addSolid(group, createBeveledBox(geos, w, h, d, 0.14), palette.horizonMass, x, 0, z, Math.atan2(x, z), false, false);
-    m.matrixAutoUpdate = false;
-    m.updateMatrix();
-  }
-
-  root.add(group);
+  // Subtle recessed horizon perimeter ring grounding the architectural circle
+  const outerRing = new THREE.Mesh(
+    track(geos, new THREE.TorusGeometry(53.2, 0.065, 8, 128)),
+    palette.poolRing,
+  );
+  outerRing.rotation.x = Math.PI / 2;
+  outerRing.position.y = 0.06;
+  root.add(outerRing);
 }
 
-/** Flush honed basalt avenues bordered by twin machined aluminum curbs & hairline slit */
-function buildCauseways(
+/** Flowing luminous curved electric-violet passage ribbons linking every space */
+function buildLightRibbons(
   root: THREE.Group,
   palette: WorldPalette,
   geos: THREE.BufferGeometry[],
@@ -678,47 +477,49 @@ function buildCauseways(
   const edgeRefs: CausewayEdgeRef[] = [];
 
   for (const { from, to } of edges) {
-    const dx = to.position.x - from.position.x;
-    const dz = to.position.z - from.position.z;
-    const len = Math.hypot(dx, dz);
-    const angle = Math.atan2(dx, dz);
-    const mx = (from.position.x + to.position.x) * 0.5;
-    const mz = (from.position.z + to.position.z) * 0.5;
-    const span = Math.max(1, len - 2.4);
+    const p0 = new THREE.Vector3(from.position.x, 0.16, from.position.z);
+    const p2 = new THREE.Vector3(to.position.x, 0.16, to.position.z);
+    const mid = p0.clone().add(p2).multiplyScalar(0.5);
+    const dist = p0.distanceTo(p2);
+    mid.y = Math.min(2.4, 0.58 + dist * 0.04);
 
-    const avenue = new THREE.Group();
-    avenue.position.set(mx, 0, mz);
-    avenue.rotation.y = angle;
-
-    // Dark honed stone roadway slab
-    const slab = new THREE.Mesh(
-      track(geos, new THREE.BoxGeometry(1.55, 0.05, span)),
-      palette.causeway,
-    );
-    slab.position.y = 0.025;
-    slab.receiveShadow = true;
-    avenue.add(slab);
-
-    // Twin precision aluminum side curbs
-    const curbGeo = track(geos, new THREE.BoxGeometry(0.06, 0.08, span));
-    for (const sx of [-0.79, 0.79]) {
-      const curb = new THREE.Mesh(curbGeo, palette.causewayCurb);
-      curb.position.set(sx, 0.04, 0);
-      avenue.add(curb);
-    }
-
-    // Razor-thin recessed centerline slit (lights softly cobalt when active)
+    const curve = new THREE.QuadraticBezierCurve3(p0, mid, p2);
     const rail = new THREE.Mesh(
-      track(geos, new THREE.BoxGeometry(0.035, 0.062, span)),
-      palette.causewayRail,
+      track(geos, new THREE.TubeGeometry(curve, 36, 0.036, 6, false)),
+      palette.ribbonInactive,
     );
-    rail.position.y = 0.031;
-    avenue.add(rail);
-
-    root.add(avenue);
+    root.add(rail);
     edgeRefs.push({ from: from.id, to: to.id, rail });
   }
   return edgeRefs;
+}
+
+/** Whisper-subtle drifting ultraviolet & silver motes providing spatial parallax depth */
+function buildAmbientOrbs(
+  root: THREE.Group,
+  palette: WorldPalette,
+  geos: THREE.BufferGeometry[],
+  animated: AnimatedRef[],
+) {
+  const specs: Array<[number, number, number, number, THREE.Material, number]> = [
+    [-16, 11.2, -18, 0.17, palette.highlightVioletGlow, 0.2],
+    [19, 13.0, -12, 0.14, palette.silverGlow, 1.4],
+    [-26, 9.6, 14, 0.16, palette.neonVioletGlow, 2.7],
+    [25, 10.6, 16, 0.13, palette.silverGlow, 4.1],
+    [4, 14.5, 22, 0.16, palette.electricVioletGlow, 5.2],
+    [-10, 12.2, 26, 0.14, palette.indigoVioletGlow, 0.9],
+    [14, 9.8, -26, 0.15, palette.highlightVioletGlow, 3.3],
+    [-34, 11.0, -4, 0.13, palette.silverGlow, 2.2],
+    [35, 11.8, -2, 0.15, palette.neonVioletGlow, 4.8],
+  ];
+  const orbGeo = track(geos, new THREE.SphereGeometry(1, 14, 10));
+  for (const [x, y, z, s, mat, phase] of specs) {
+    const m = new THREE.Mesh(orbGeo, mat);
+    m.position.set(x, y, z);
+    m.scale.setScalar(s);
+    root.add(m);
+    animated.push({ obj: m, kind: 'bob', speed: 0.4, amp: 0.48, baseY: y, phase });
+  }
 }
 
 export function buildDraftworkWorld(
@@ -732,78 +533,72 @@ export function buildDraftworkWorld(
   const districtGroups = {} as Record<WorldDistrictId, THREE.Group>;
   const beaconRings = {} as Record<WorldDistrictId, THREE.Mesh>;
 
-  // Atmospheric gradient sky dome wrapping entire world seamlessly
+  // Void-black to deep-ultraviolet animated atmospheric sky dome
   const skyDome = new THREE.Mesh(
-    track(geometries, new THREE.SphereGeometry(190, 32, 20)),
+    track(geometries, new THREE.SphereGeometry(190, 36, 24)),
     palette.skyMaterial,
   );
   root.add(skyDome);
 
-  // Expansive honed basalt paving ground fading gracefully into atmospheric horizon
-  const ground = new THREE.Mesh(
-    track(geometries, new THREE.CircleGeometry(155, 72)),
-    palette.ground,
+  // Seamless reflective obsidian basin
+  const liquidFloor = new THREE.Mesh(
+    track(geometries, new THREE.CircleGeometry(165, 72)),
+    palette.liquidFloorMaterial,
   );
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  root.add(ground);
+  liquidFloor.rotation.x = -Math.PI / 2;
+  liquidFloor.receiveShadow = true;
+  root.add(liquidFloor);
 
-  // Subtle inlaid architectural brass/aluminum datum rings on the plaza floor
-  for (const r of [14, 30, 46]) {
-    const inlay = new THREE.Mesh(
-      track(geometries, new THREE.TorusGeometry(r, 0.025, 6, 128)),
-      palette.causewayCurb,
-    );
-    inlay.rotation.x = Math.PI / 2;
-    inlay.position.y = 0.018;
-    root.add(inlay);
-  }
+  // Monumental perimeter architecture reinforcing unified world scale
+  buildHorizonMonolithRing(root, palette, geometries);
+  const causewayEdges = buildLightRibbons(root, palette, geometries);
+  buildAmbientOrbs(root, palette, geometries, animated);
 
-  const causewayEdges = buildCauseways(root, palette, geometries);
-  buildHorizonArchitecture(root, palette, geometries);
-
-  // Build all 10 distinct architectural districts
   const builders: Record<WorldDistrictId, (g: THREE.Group) => void> = {
-    home: (g) => buildCentralHub(g, palette, geometries, animated),
-    dashboard: (g) => buildCommandDistrict(g, palette, geometries, animated),
-    discover: (g) => buildDiscoverDistrict(g, palette, geometries, animated),
-    projects: (g) => buildProjectsDistrict(g, palette, geometries, animated),
-    community: (g) => buildCommunityDistrict(g, palette, geometries, animated),
-    profile: (g) => buildProfileDistrict(g, palette, geometries, animated),
-    wallet: (g) => buildWalletDistrict(g, palette, geometries, animated),
-    gaming: (g) => buildGamingDistrict(g, palette, geometries, animated),
-    nysor: (g) => buildNysorDistrict(g, palette, geometries, animated),
-    settings: (g) => buildSettingsDistrict(g, palette, geometries, animated),
+    home: (g) => buildAtriumInstallation(g, palette, geometries, animated),
+    dashboard: (g) => buildDashboardInstallation(g, palette, geometries, animated),
+    discover: (g) => buildDiscoverInstallation(g, palette, geometries, animated),
+    projects: (g) => buildProjectsInstallation(g, palette, geometries, animated),
+    community: (g) => buildCommunityInstallation(g, palette, geometries, animated),
+    profile: (g) => buildProfileInstallation(g, palette, geometries, animated),
+    wallet: (g) => buildWalletInstallation(g, palette, geometries, animated),
+    gaming: (g) => buildGamingInstallation(g, palette, geometries, animated),
+    nysor: (g) => buildNysorInstallation(g, palette, geometries, animated),
+    settings: (g) => buildSettingsInstallation(g, palette, geometries, animated),
   };
 
   for (const d of WORLD_DISTRICTS) {
     const g = new THREE.Group();
     g.position.set(d.position.x, d.position.y, d.position.z);
-    const ring = addMonumentalPlinth(g, palette, geometries, d.plinthRadius, d.id === 'home' ? 32 : 20);
-    beaconRings[d.id] = ring;
+
+    const halo = addSanctuaryPool(g, palette, geometries, d.plinthRadius, palette.poolRing);
+    beaconRings[d.id] = halo;
+
     builders[d.id](g);
-    registerHitProxy(
-      g,
-      palette,
-      geometries,
-      interactables,
-      {
-        kind: 'district',
-        id: d.id,
-        label: d.label,
-        subtitle: d.purpose,
-        route: d.route,
-      },
-      {
-        radius: d.plinthRadius * 0.92,
-        height: d.id === 'home' ? 10.6 : 6.2,
-      },
+
+    const hitRadius = d.plinthRadius * 0.96;
+    const hitHeight = Math.max(6.5, d.labelHeight - 0.8);
+    const proxy = new THREE.Mesh(
+      track(geometries, new THREE.CylinderGeometry(hitRadius, hitRadius, hitHeight, 14)),
+      palette.hitProxy,
     );
+    proxy.position.y = hitHeight * 0.5;
+    proxy.layers.set(1);
+    proxy.userData.entity = {
+      kind: 'district',
+      id: d.id,
+      label: d.label,
+      subtitle: d.purpose,
+      route: d.route,
+    } satisfies WorldEntityMeta;
+    g.add(proxy);
+    interactables.push(proxy);
+
     districtGroups[d.id] = g;
     root.add(g);
   }
 
-  // Dynamic real-data node containers (sculpted gallery steles & grounded forum lanterns)
+  // Dynamic real-data sculptural node containers
   const dynamicProjectGroup = new THREE.Group();
   const dynamicCommunityGroup = new THREE.Group();
   root.add(dynamicProjectGroup);
@@ -811,7 +606,6 @@ export function buildDraftworkWorld(
 
   const projectGeos: THREE.BufferGeometry[] = [];
   const projectInteractables: THREE.Object3D[] = [];
-
   const communityGeos: THREE.BufferGeometry[] = [];
   const communityInteractables: THREE.Object3D[] = [];
 
@@ -836,30 +630,28 @@ export function buildDraftworkWorld(
   const rebuildProjectNodes = (projects: WorldProjectNodeInput[]) => {
     clearDynamic(dynamicProjectGroup, projectGeos, projectInteractables);
     const layout = computeProjectNodePositions(projects);
-    for (const node of layout) {
+    const dropGeo = track(projectGeos, new THREE.SphereGeometry(0.4, 20, 16));
+    layout.forEach((node, idx) => {
       const g = new THREE.Group();
       g.position.set(node.position.x, node.position.y, node.position.z);
 
-      // Grounded museum exhibition stele with brushed-aluminum top cap
-      const stele = addSolid(
-        g,
-        createBeveledBox(projectGeos, 0.56, node.height, 0.34, 0.02),
-        palette.titanium,
-        0, 0.46, 0, -node.angle,
-      );
-      stele.castShadow = true;
-      addSolid(
-        g,
-        createBeveledBox(projectGeos, 0.58, 0.05, 0.36, 0.008),
-        palette.brushedAluminum,
-        0, 0.46 + node.height, 0, -node.angle, false, false,
-      );
+      const mat =
+        idx % 3 === 0
+          ? palette.smokedViolet
+          : idx % 3 === 1
+            ? palette.smokedIndigo
+            : palette.smokedSilver;
+      const drop = new THREE.Mesh(dropGeo, mat);
+      const scaleY = 0.9 + node.height * 0.25;
+      drop.position.y = 0.8 + scaleY * 0.4;
+      drop.scale.set(0.84, scaleY, 0.84);
+      g.add(drop);
 
       const proxy = new THREE.Mesh(
-        track(projectGeos, new THREE.BoxGeometry(1.05, node.height + 0.7, 1.05)),
+        track(projectGeos, new THREE.SphereGeometry(0.95, 10, 8)),
         palette.hitProxy,
       );
-      proxy.position.y = 0.46 + (node.height + 0.7) * 0.5;
+      proxy.position.y = 1.2 + scaleY * 0.4;
       proxy.layers.set(1);
       proxy.userData.entity = {
         kind: 'project',
@@ -873,57 +665,46 @@ export function buildDraftworkWorld(
       interactables.push(proxy);
       projectInteractables.push(proxy);
       dynamicProjectGroup.add(g);
-    }
+    });
   };
 
   const rebuildCommunityNodes = (nodes: WorldCommunityNodeInput[]) => {
     clearDynamic(dynamicCommunityGroup, communityGeos, communityInteractables);
     const layout = computeCommunityNodePositions(nodes);
     const centerDistrict: WorldDistrict = WORLD_DISTRICTS.find((d) => d.id === 'community')!;
+    const orbGeo = track(communityGeos, new THREE.SphereGeometry(0.22, 18, 14));
 
     for (const node of layout) {
-      const bollardH = 1.15 + (node.position.y - 1.1) * 0.35;
       const g = new THREE.Group();
       g.position.set(node.position.x, 0, node.position.z);
+      const h = 1.15 + (node.position.y - 1.1) * 0.65;
 
-      // Grounded architectural stone bollard lantern (zero floating orbs!)
-      addSolid(
-        g,
-        createBeveledBox(communityGeos, 0.28, bollardH, 0.28, 0.02),
-        palette.titanium,
-        0, 0.46, 0,
-      );
-      addSolid(
-        g,
-        createBeveledBox(communityGeos, 0.22, 0.14, 0.22, 0.01),
-        palette.coveWhite,
-        0, 0.46 + bollardH, 0, 0, false, false,
-      );
-      addSolid(
-        g,
-        createBeveledBox(communityGeos, 0.32, 0.05, 0.32, 0.01),
-        palette.brushedAluminum,
-        0, 0.46 + bollardH + 0.14, 0,
-      );
+      const orb = new THREE.Mesh(orbGeo, palette.highlightVioletGlow);
+      orb.position.y = h;
+      g.add(orb);
 
-      // Floor inlay connecting bollard to central Forum hearth
-      const dx = centerDistrict.position.x - node.position.x;
-      const dz = centerDistrict.position.z - node.position.z;
-      const len = Math.hypot(dx, dz);
-      const inlay = new THREE.Mesh(
-        track(communityGeos, new THREE.BoxGeometry(0.03, 0.02, Math.max(0.5, len - 1.2))),
-        palette.causewayCurb,
+      const p0 = new THREE.Vector3(0, h, 0);
+      const p2 = new THREE.Vector3(
+        centerDistrict.position.x - node.position.x,
+        2.6,
+        centerDistrict.position.z - node.position.z,
       );
-      inlay.position.set(dx * 0.5, 0.47, dz * 0.5);
-      inlay.rotation.y = Math.atan2(dx, dz);
-      g.add(inlay);
+      const mid = p0.clone().add(p2).multiplyScalar(0.5);
+      mid.y += 0.45;
+      const curve = new THREE.QuadraticBezierCurve3(p0, mid, p2);
+      g.add(
+        new THREE.Mesh(
+          track(communityGeos, new THREE.TubeGeometry(curve, 16, 0.016, 5, false)),
+          palette.ribbonInactive,
+        ),
+      );
 
       if (node.username) {
         const proxy = new THREE.Mesh(
-          track(communityGeos, new THREE.CylinderGeometry(0.55, 0.55, bollardH + 0.8, 8)),
+          track(communityGeos, new THREE.SphereGeometry(0.65, 8, 8)),
           palette.hitProxy,
         );
-        proxy.position.y = 0.46 + (bollardH + 0.8) * 0.5;
+        proxy.position.y = h;
         proxy.layers.set(1);
         proxy.userData.entity = {
           kind: 'community',

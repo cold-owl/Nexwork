@@ -1,5 +1,5 @@
 /**
- * Connected 3D World Topology for Draftwork.
+ * Connected 3D World Topology for Draftwork — NOCTURNE Edition.
  *
  * Pure module (zero Three.js or DOM imports) defining the 10 architectural
  * districts, camera poses, pathway geometry, real-data project/community
@@ -41,13 +41,23 @@ export interface WorldDistrict {
   cameraOffset: Vec3;
   /** Offset from district origin where the camera looks */
   lookOffset: Vec3;
-  /** Accent hex color strictly within obsidian/gunmetal/silver/electric-blue palette */
+  /** Accent hex color strictly within Draftwork's Nocturne electric-violet & silver palette */
   accentHex: number;
-  /** Approximate vertical beacon/label anchor above ground */
+  /** CSS accent color matching destination atmosphere (dark theme) */
+  accentCss: string;
+  /** CSS accent color matching destination atmosphere (light theme) */
+  accentCssLight: string;
+  /** Subtle sky zenith tint for smooth environmental cross-fade */
+  moodSkyHex: number;
+  /** Subtle sky horizon atmospheric tint */
+  moodHorizonHex: number;
+  /** Subtle ambient light aura hex */
+  moodGlowHex: number;
+  /** Approximate vertical label anchor above sculptural centerpiece */
   labelHeight: number;
-  /** Radius of district ground plinth */
+  /** Radius of district ground sanctuary ring */
   plinthRadius: number;
-  /** Connected sibling districts linked by physical causeways/bridges */
+  /** Connected sibling districts linked by luminous passages */
   connections: WorldDistrictId[];
 }
 
@@ -121,34 +131,39 @@ export const WORLD_PAN_LIMIT = 46;
 export const WORLD_DEFAULT_FOV = 38;
 
 export const OVERVIEW_CAMERA_DESKTOP: WorldCameraPose = {
-  position: { x: 0, y: 62, z: 74 },
+  position: { x: 0, y: 60, z: 72 },
   target: { x: 0, y: 0, z: 2 },
 };
 
 export const OVERVIEW_CAMERA_MOBILE: WorldCameraPose = {
-  position: { x: 0, y: 80, z: 92 },
+  position: { x: 0, y: 78, z: 90 },
   target: { x: 0, y: 0, z: 2 },
 };
 
 /**
- * 10 distinct architectural districts positioned on a continuous obsidian
- * terrain plateau. Minimum pairwise center separation is >= 14.5m so no
- * landmark structures or plinths ever collide.
+ * 10 distinct Nocturne architectural destinations positioned on one continuous
+ * void-obsidian basin. Minimum pairwise center separation is >= 14.5m so no
+ * monuments or sanctuary rings ever collide.
  */
 export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
   {
     id: 'home',
     index: '01',
-    label: 'Central Hub',
-    shortLabel: 'Hub',
+    label: 'Atrium',
+    shortLabel: 'Atrium',
     purpose: 'Home & orientation',
-    subtitle: 'Overview nexus connecting every Draftwork workspace',
+    subtitle: 'Obsidian aperture connecting every Draftwork space',
     route: '/',
     hotkey: '1',
     position: { x: 0, y: 0, z: 0 },
-    cameraOffset: { x: 10.6, y: 5.9, z: 23.6 },
-    lookOffset: { x: -3.8, y: 4.1, z: -1.0 },
-    accentHex: 0x5f97ff,
+    cameraOffset: { x: 9.8, y: 5.2, z: 22.4 },
+    lookOffset: { x: -3.5, y: 4.1, z: -0.6 },
+    accentHex: 0xa855f7,
+    accentCss: '#a855f7',
+    accentCssLight: '#6d28d9',
+    moodSkyHex: 0x06040a,
+    moodHorizonHex: 0x170b26,
+    moodGlowHex: 0x7629d9,
     labelHeight: 11.4,
     plinthRadius: 6.4,
     connections: ['dashboard', 'discover', 'community', 'wallet', 'gaming', 'nysor'],
@@ -163,10 +178,15 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
     route: '/dashboard',
     hotkey: '2',
     position: { x: 0, y: 0, z: -24 },
-    cameraOffset: { x: 10.5, y: 6.8, z: 12.2 },
-    lookOffset: { x: 0, y: 2.3, z: 0 },
-    accentHex: 0x6ea0ff,
-    labelHeight: 7.2,
+    cameraOffset: { x: 9.6, y: 5.8, z: 12.6 },
+    lookOffset: { x: 0, y: 2.8, z: 0 },
+    accentHex: 0xd8d2e2,
+    accentCss: '#d8d2e2',
+    accentCssLight: '#4c3f63',
+    moodSkyHex: 0x090710,
+    moodHorizonHex: 0x1d132e,
+    moodGlowHex: 0x9b8cf8,
+    labelHeight: 7.4,
     plinthRadius: 4.8,
     connections: ['home', 'discover', 'community'],
   },
@@ -180,10 +200,15 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
     route: '/discover',
     hotkey: '3',
     position: { x: -22, y: 0, z: -15 },
-    cameraOffset: { x: 11.2, y: 7.6, z: 13.8 },
-    lookOffset: { x: 0, y: 2.1, z: 0 },
-    accentHex: 0x76a9ff,
-    labelHeight: 6.8,
+    cameraOffset: { x: 10.4, y: 6.4, z: 13.6 },
+    lookOffset: { x: 0, y: 2.6, z: 0 },
+    accentHex: 0xa855f7,
+    accentCss: '#a855f7',
+    accentCssLight: '#6d28d9',
+    moodSkyHex: 0x08060e,
+    moodHorizonHex: 0x281140,
+    moodGlowHex: 0xa855f7,
+    labelHeight: 7.2,
     plinthRadius: 5.4,
     connections: ['home', 'dashboard', 'projects', 'settings'],
   },
@@ -197,10 +222,15 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
     route: '/discover',
     hotkey: '4',
     position: { x: -29, y: 0, z: 6 },
-    cameraOffset: { x: 11.0, y: 6.5, z: 11.8 },
-    lookOffset: { x: 0, y: 2.5, z: 0 },
-    accentHex: 0x8bb8ff,
-    labelHeight: 7.5,
+    cameraOffset: { x: 10.2, y: 5.8, z: 12.2 },
+    lookOffset: { x: 0, y: 2.8, z: 0 },
+    accentHex: 0xc084fc,
+    accentCss: '#c084fc',
+    accentCssLight: '#7c3aed',
+    moodSkyHex: 0x0a0712,
+    moodHorizonHex: 0x26103d,
+    moodGlowHex: 0x8b3bea,
+    labelHeight: 7.6,
     plinthRadius: 4.8,
     connections: ['discover', 'wallet', 'settings'],
   },
@@ -214,9 +244,14 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
     route: '/community',
     hotkey: '5',
     position: { x: 22, y: 0, z: -15 },
-    cameraOffset: { x: -10.8, y: 7.2, z: 12.6 },
-    lookOffset: { x: 0, y: 2.4, z: 0 },
-    accentHex: 0x62a8d8,
+    cameraOffset: { x: -10.2, y: 6.2, z: 12.8 },
+    lookOffset: { x: 0, y: 2.6, z: 0 },
+    accentHex: 0xc084fc,
+    accentCss: '#c084fc',
+    accentCssLight: '#7c3aed',
+    moodSkyHex: 0x0a0610,
+    moodHorizonHex: 0x2a1242,
+    moodGlowHex: 0xc084fc,
     labelHeight: 7.4,
     plinthRadius: 5.0,
     connections: ['home', 'dashboard', 'profile'],
@@ -231,10 +266,15 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
     route: '/login',
     hotkey: '6',
     position: { x: 29, y: 0, z: 6 },
-    cameraOffset: { x: -10.2, y: 6.2, z: 11.4 },
-    lookOffset: { x: 0, y: 2.8, z: 0 },
-    accentHex: 0x99b3d9,
-    labelHeight: 8.1,
+    cameraOffset: { x: -9.8, y: 5.8, z: 11.8 },
+    lookOffset: { x: 0, y: 3.1, z: 0 },
+    accentHex: 0xd8d2e2,
+    accentCss: '#d8d2e2',
+    accentCssLight: '#5b4c70',
+    moodSkyHex: 0x0a0611,
+    moodHorizonHex: 0x211134,
+    moodGlowHex: 0xa855f7,
+    labelHeight: 8.2,
     plinthRadius: 4.5,
     connections: ['community', 'nysor'],
   },
@@ -248,10 +288,15 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
     route: '/wallet',
     hotkey: '7',
     position: { x: -18, y: 0, z: 21 },
-    cameraOffset: { x: 10.6, y: 6.4, z: 12.4 },
-    lookOffset: { x: 0, y: 2.4, z: 0 },
-    accentHex: 0x62bc94,
-    labelHeight: 7.4,
+    cameraOffset: { x: 10.2, y: 5.6, z: 12.6 },
+    lookOffset: { x: 0, y: 2.9, z: 0 },
+    accentHex: 0xd8d2e2,
+    accentCss: '#d8d2e2',
+    accentCssLight: '#4c3f63',
+    moodSkyHex: 0x08060d,
+    moodHorizonHex: 0x1d0f30,
+    moodGlowHex: 0xc084fc,
+    labelHeight: 7.8,
     plinthRadius: 5.0,
     connections: ['home', 'projects', 'gaming'],
   },
@@ -265,26 +310,36 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
     route: '/gaming',
     hotkey: '8',
     position: { x: 0, y: 0, z: 27 },
-    cameraOffset: { x: 11.5, y: 7.2, z: 12.8 },
-    lookOffset: { x: 0, y: 2.2, z: 0 },
-    accentHex: 0x5f97ff,
-    labelHeight: 7.0,
+    cameraOffset: { x: 10.8, y: 6.2, z: 13.0 },
+    lookOffset: { x: 0, y: 2.9, z: 0 },
+    accentHex: 0x8b5cf6,
+    accentCss: '#a78bfa',
+    accentCssLight: '#5b21b6',
+    moodSkyHex: 0x07060f,
+    moodHorizonHex: 0x201242,
+    moodGlowHex: 0x7629d9,
+    labelHeight: 7.8,
     plinthRadius: 5.4,
     connections: ['home', 'wallet', 'nysor'],
   },
   {
     id: 'nysor',
     index: '09',
-    label: 'Nysor Lobby',
+    label: 'Nysor Sanctuary',
     shortLabel: 'Nysor',
     purpose: 'Ranked contributor track',
     subtitle: 'Five-tier progression ascending from Recruit to Steward',
     route: '/nysor',
     hotkey: '9',
     position: { x: 20, y: 0, z: 22 },
-    cameraOffset: { x: -11.0, y: 7.6, z: 12.5 },
-    lookOffset: { x: 0, y: 2.8, z: 0 },
-    accentHex: 0x68c2d8,
+    cameraOffset: { x: -10.6, y: 6.8, z: 13.0 },
+    lookOffset: { x: 0, y: 3.1, z: 0 },
+    accentHex: 0xa855f7,
+    accentCss: '#c084fc',
+    accentCssLight: '#6d28d9',
+    moodSkyHex: 0x090510,
+    moodHorizonHex: 0x2d104a,
+    moodGlowHex: 0x7629d9,
     labelHeight: 8.6,
     plinthRadius: 5.2,
     connections: ['home', 'gaming', 'profile'],
@@ -299,10 +354,15 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
     route: '/settings',
     hotkey: '0',
     position: { x: -34, y: 0, z: -26 },
-    cameraOffset: { x: 9.8, y: 6.2, z: 10.6 },
-    lookOffset: { x: 0, y: 2.1, z: 0 },
-    accentHex: 0xaab4c4,
-    labelHeight: 6.2,
+    cameraOffset: { x: 9.4, y: 5.6, z: 10.8 },
+    lookOffset: { x: 0, y: 2.5, z: 0 },
+    accentHex: 0xb9b0c9,
+    accentCss: '#d8d2e2',
+    accentCssLight: '#534768',
+    moodSkyHex: 0x08060c,
+    moodHorizonHex: 0x1a0e29,
+    moodGlowHex: 0x7629d9,
+    labelHeight: 6.6,
     plinthRadius: 4.2,
     connections: ['discover', 'projects'],
   },
@@ -370,12 +430,12 @@ export function getCameraPoseForDistrict(
   }
 
   const d = getDistrictById(id);
-  const distScale = isMobile ? 1.38 : 1.0;
-  const heightBonus = isMobile ? 1.9 : 0;
+  const distScale = isMobile ? (id === 'home' ? 1.64 : 1.38) : 1.0;
+  const heightBonus = isMobile ? (id === 'home' ? 2.4 : 1.9) : 0;
 
-  // On mobile Hub, center horizontally and shift target down so monolith rises in upper half above headline
+  // On mobile Atrium, center horizontally and shift target down so sculpture rises in upper half above headline
   const mobileHomeCenterX = isMobile && id === 'home' ? -d.lookOffset.x : 0;
-  const mobileHomeShiftY = isMobile && id === 'home' ? -2.9 : 0;
+  const mobileHomeShiftY = isMobile && id === 'home' ? -3.1 : 0;
   // Offset target horizontally away from the right-hand workspace drawer on desktop
   const panelTargetShiftX = !isMobile && panelOpen ? 3.8 : 0;
   const panelTargetShiftY = isMobile && panelOpen ? -1.4 : 0;
@@ -443,7 +503,7 @@ export function computeWorldPathWaypoints(from: Vec3, to: Vec3, segments = 8): V
   return pts;
 }
 
-/** Compute real-data project monolith positions ringing the Exploration Field */
+/** Compute real-data project monolith positions ringing Discover */
 export function computeProjectNodePositions(
   projects: WorldProjectNodeInput[],
   center: Vec3 = DISTRICT_MAP.discover.position,
@@ -473,7 +533,7 @@ export function computeProjectNodePositions(
   });
 }
 
-/** Compute real-data community contributor nodes around The Network lattice */
+/** Compute real-data community contributor nodes around Community */
 export function computeCommunityNodePositions(
   nodes: WorldCommunityNodeInput[],
   center: Vec3 = DISTRICT_MAP.community.position,

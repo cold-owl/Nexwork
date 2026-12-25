@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, LayoutGrid, Link2, List, Search, X } from 'lucide-react';
+import { Check, Link2, Search, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
@@ -103,7 +103,6 @@ export default function DiscoverPage() {
   const [copiedLink, setCopiedLink] = useState(false);
   const [showRecommendations, setShowRecommendations] = useState(true);
   const [criteria, setCriteria] = useState<ProjectFilterCriteria>(() => readInitialCriteria(searchParams));
-  const [layout, setLayout] = useState<'grid' | 'list'>('list');
   const [selectedNodeIdx, setSelectedNodeIdx] = useState<number>(-1);
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 12;
@@ -273,13 +272,16 @@ export default function DiscoverPage() {
 
   return (
     <div className="min-h-full">
-      {/* Compact architectural Discover masthead (persistent 3D world sits behind the panel) */}
-      <section className="relative border-b border-line bg-canvas-subtle">
-        <div className="max-w-[1360px] w-full mx-auto px-5 md:px-8 py-5 sm:py-6 space-y-4">
+      {/* NOCTURNE editorial Discover masthead with restrained electric violet horizon glow */}
+      <section className="relative border-b border-line bg-[radial-gradient(ellipse_90%_85%_at_18%_0%,rgba(118,41,217,0.14)_0%,transparent_72%)]">
+        <div className="max-w-[1360px] w-full mx-auto px-5 md:px-8 py-6 sm:py-7 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-ink-muted">
-              <span className="text-accent whitespace-nowrap">03 · Discover</span>
-              <span aria-hidden="true" className="hidden sm:inline">/</span>
+              <span className="text-accent whitespace-nowrap inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-accent" />
+                Discover
+              </span>
+              <span aria-hidden="true" className="hidden sm:inline opacity-50">/</span>
               <nav aria-label="Discovery sections" className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
                 <span className="text-ink font-medium">Projects</span>
                 <Link to="/network?tab=discover" className="hover:text-accent transition-colors">
@@ -295,7 +297,7 @@ export default function DiscoverPage() {
             </div>
             <Link
               to="/settings#spatial"
-              className="hidden sm:inline text-[11px] font-mono text-ink-muted hover:text-accent transition-colors whitespace-nowrap"
+              className="hidden sm:inline text-[11px] font-mono text-ink-muted hover:text-teal transition-colors whitespace-nowrap"
             >
               Display settings
             </Link>
@@ -317,10 +319,10 @@ export default function DiscoverPage() {
                   to={`/projects/${encodeURIComponent(activeAtlasProject.slug)}`}
                   className="group text-right hidden md:block pr-3 border-r border-line"
                 >
-                  <p className="text-[10px] font-mono text-accent">
+                  <p className="text-[10px] font-mono text-teal">
                     Featured · 0{activeAtlasIdx + 1}
                   </p>
-                  <p className="text-xs font-medium text-ink group-hover:text-accent transition-colors max-w-[160px] truncate">
+                  <p className="text-xs font-medium text-ink group-hover:text-teal transition-colors max-w-[160px] truncate">
                     {activeAtlasProject.name}
                   </p>
                 </Link>
@@ -332,13 +334,13 @@ export default function DiscoverPage() {
           </div>
         </div>
 
-        {/* Interactive node selector strip wired directly to 3D atlas focus */}
+        {/* Calm horizontal editorial index tabs wired to featured project focus */}
         {atlasNodes.length > 0 ? (
-          <div className="border-t border-line bg-canvas/90 overflow-x-auto">
+          <div className="border-t border-line overflow-x-auto no-scrollbar">
             <div
               role="group"
               aria-label="Focus project node in spatial atlas"
-              className="max-w-[1360px] mx-auto px-5 md:px-10 flex items-stretch divide-x divide-line min-w-max"
+              className="max-w-[1360px] mx-auto px-5 md:px-8 flex items-stretch gap-5 min-w-max"
             >
               {atlasNodes.map((proj, idx) => {
                 const active = idx === activeAtlasIdx;
@@ -348,19 +350,19 @@ export default function DiscoverPage() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => setSelectedNodeIdx(idx)}
-                    className={`relative px-4 py-3 text-left transition-colors cursor-pointer whitespace-nowrap ${
-                      active ? 'text-ink bg-surface/60' : 'text-ink-muted hover:text-ink-secondary'
+                    className={`relative py-3 text-left transition-colors cursor-pointer whitespace-nowrap ${
+                      active ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary'
                     }`}
                   >
-                    {active ? (
-                      <span className="absolute inset-x-0 top-0 h-[2px] bg-accent" aria-hidden="true" />
-                    ) : null}
-                    <span className="block font-mono text-[10px] tracking-wider text-ink-muted">
-                      0{idx + 1} · {proj.maturityLevel}
+                    <span className={`block font-mono text-[10px] tracking-[0.04em] ${active ? 'text-teal font-medium' : 'opacity-75'}`}>
+                      {proj.maturityLevel}
                     </span>
-                    <span className="block text-xs font-medium mt-0.5 max-w-[160px] truncate">
+                    <span className={`block text-[12.5px] mt-0.5 max-w-[155px] truncate ${active ? 'font-semibold' : 'font-medium'}`}>
                       {proj.name}
                     </span>
+                    {active ? (
+                      <span className="absolute inset-x-0 bottom-0 h-[2.5px] bg-teal" aria-hidden="true" />
+                    ) : null}
                   </button>
                 );
               })}
@@ -389,13 +391,11 @@ export default function DiscoverPage() {
             </button>
           </div>
           {showRecommendations ? (
-            <div className="mt-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="mt-4 border-t border-line">
               {recommendations.map((rec) => (
                 <ProjectCard
                   key={rec.project.id}
                   project={rec.project}
-                  layout="grid"
-                  showArtwork={false}
                   matchReasons={rec.reasons}
                   onToggleBookmark={handleToggleBookmark}
                 />
@@ -457,31 +457,6 @@ export default function DiscoverPage() {
               {copiedLink ? <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" /> : <Link2 className="w-3.5 h-3.5" aria-hidden="true" />}
               <span className="whitespace-nowrap">{copiedLink ? 'Copied' : 'Share view'}</span>
             </button>
-
-            <div className="flex items-center gap-1 border-l border-line pl-4" role="group" aria-label="View layout">
-              <button
-                type="button"
-                onClick={() => setLayout('list')}
-                aria-pressed={layout === 'list'}
-                aria-label="Compact list view"
-                className={`p-1.5 rounded-[2px] transition-colors cursor-pointer ${
-                  layout === 'list' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                <List className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setLayout('grid')}
-                aria-pressed={layout === 'grid'}
-                aria-label="Grid view"
-                className={`p-1.5 rounded-[2px] transition-colors cursor-pointer ${
-                  layout === 'grid' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
-            </div>
           </div>
         </div>
 
@@ -704,12 +679,20 @@ export default function DiscoverPage() {
           }
         />
       ) : loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mt-2">
+        <div className="mt-2 border-t border-line divide-y divide-line">
           {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="border border-line rounded-lg p-5 space-y-3">
-              <SkeletonRow className="h-36 w-full" />
-              <SkeletonRow className="h-5 w-2/3" />
-              <SkeletonRow className="h-4 w-full" />
+            <div key={i} className="py-7 grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+              <div className="md:col-span-7 space-y-2.5">
+                <SkeletonRow className="h-3 w-36" />
+                <SkeletonRow className="h-5 w-1/2" />
+                <SkeletonRow className="h-4 w-5/6" />
+              </div>
+              <div className="md:col-span-2 hidden md:block">
+                <SkeletonRow className="h-3 w-24" />
+              </div>
+              <div className="md:col-span-3 flex md:justify-end gap-4">
+                <SkeletonRow className="h-3 w-20" />
+              </div>
             </div>
           ))}
         </div>
@@ -731,24 +714,12 @@ export default function DiscoverPage() {
             )
           }
         />
-      ) : layout === 'grid' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mt-2">
-          {paginatedProjects.map((project) => (
-            <ProjectCard
-              key={project.id}
-              project={project}
-              layout="grid"
-              onToggleBookmark={handleToggleBookmark}
-            />
-          ))}
-        </div>
       ) : (
         <div className="mt-2 border-t border-line">
           {paginatedProjects.map((project) => (
             <ProjectCard
               key={project.id}
               project={project}
-              layout="list"
               onToggleBookmark={handleToggleBookmark}
             />
           ))}

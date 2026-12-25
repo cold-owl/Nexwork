@@ -33,9 +33,9 @@ export function WalletTimelineSection({
   const visible = maxVisible ? filtered.slice(0, maxVisible) : filtered;
 
   return (
-    <section className="space-y-4" aria-labelledby="timeline-section-heading">
+    <section className="space-y-5" aria-labelledby="timeline-section-heading">
       <div className="space-y-1">
-        <h2 id="timeline-section-heading" className="text-xl font-semibold tracking-tight text-ink">
+        <h2 id="timeline-section-heading" className="font-display text-2xl font-semibold tracking-tight text-ink">
           Activity timeline
         </h2>
         <p className="text-xs text-ink-secondary">
@@ -43,9 +43,9 @@ export function WalletTimelineSection({
         </p>
       </div>
 
-      <div className="overflow-x-auto pb-1">
+      <div className="overflow-x-auto border-b border-line">
         <div
-          className="inline-flex items-center gap-1 p-1 rounded-lg bg-canvas-subtle border border-line"
+          className="inline-flex items-center gap-6"
           role="group"
           aria-label="Filter unified activity timeline"
         >
@@ -56,11 +56,14 @@ export function WalletTimelineSection({
                 key={id}
                 type="button"
                 onClick={() => onFilterChange(id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer transition-colors ${
-                  active ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                className={`relative pb-3 text-xs font-mono uppercase tracking-[0.06em] whitespace-nowrap cursor-pointer transition-colors ${
+                  active ? 'text-ink font-medium' : 'text-ink-muted hover:text-ink'
                 }`}
               >
                 {label}
+                {active ? (
+                  <span className="absolute inset-x-0 -bottom-px h-[2px] bg-accent" aria-hidden="true" />
+                ) : null}
               </button>
             );
           })}
@@ -73,15 +76,15 @@ export function WalletTimelineSection({
           description="Verified platform actions, rewards, progression awards, and marketplace orders will appear here in chronological order."
         />
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+        <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-line bg-canvas-subtle text-ink-muted">
+            <thead className="border-b border-line text-[11px] font-mono uppercase tracking-[0.08em] text-ink-muted">
               <tr>
-                <th className="py-2.5 px-4 font-medium">Date</th>
-                <th className="py-2.5 px-4 font-medium">System</th>
-                <th className="py-2.5 px-4 font-medium">Event</th>
-                <th className="py-2.5 px-4 font-medium">Status</th>
-                <th className="py-2.5 px-4 font-medium text-right">Value</th>
+                <th className="py-2.5 pr-4 font-normal">Date</th>
+                <th className="py-2.5 px-4 font-normal">System</th>
+                <th className="py-2.5 px-4 font-normal">Event</th>
+                <th className="py-2.5 px-4 font-normal">Status</th>
+                <th className="py-2.5 pl-4 font-normal text-right">Value</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -106,21 +109,21 @@ export function WalletTimelineSection({
                             : 'text-ink-secondary';
 
                 return (
-                  <tr key={ev.id} className="hover:bg-surface-hover/60 transition-colors">
-                    <td className="py-3 px-4 font-mono text-ink-muted whitespace-nowrap tabular-nums">
+                  <tr key={ev.id} className="hover:bg-accent-soft/40 transition-colors">
+                    <td className="py-3.5 pr-4 font-mono text-ink-muted whitespace-nowrap tabular-nums">
                       {formatShortDate(ev.createdAt)}
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap text-ink-secondary font-medium">
+                    <td className="py-3.5 px-4 whitespace-nowrap text-ink-secondary font-medium">
                       {ev.systemLabel}
                     </td>
-                    <td className="py-3 px-4 max-w-md">
+                    <td className="py-3.5 px-4 max-w-md">
                       <p className="text-ink font-medium">{ev.description}</p>
                       <p className="text-[11px] text-ink-muted capitalize">{ev.sourceLabel}</p>
                     </td>
-                    <td className="py-3 px-4 text-ink-muted capitalize whitespace-nowrap">
+                    <td className="py-3.5 px-4 text-ink-muted capitalize whitespace-nowrap">
                       {ev.status}
                     </td>
-                    <td className={`py-3 px-4 font-mono font-semibold text-right whitespace-nowrap tabular-nums ${valueTone}`}>
+                    <td className={`py-3.5 pl-4 font-mono font-semibold text-right whitespace-nowrap tabular-nums ${valueTone}`}>
                       {formatted}
                     </td>
                   </tr>

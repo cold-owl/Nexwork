@@ -298,72 +298,68 @@ export default function WalletPage() {
 
   return (
     <div className="min-h-full">
-      {/* Full-bleed interactive Economy Vault chamber */}
-      <section className="relative bg-canvas-subtle overflow-hidden">
-        <div className="relative h-[300px] sm:h-[340px] lg:h-[380px] w-full">
-          <div className="absolute inset-0 lg:left-[28%]">
-            <SpatialStage
-              kind="wallet"
-              frameless
-              data={{
-                seed: user?.id ?? 'wallet-vault',
-                focusTarget: section,
-                economy: {
-                  dpBalance: wallet?.balance.availableBalance ?? 0,
-                  prScore: reputationTotal ?? 0,
-                  gamingXp: gaming?.progression.totalPoints ?? 0,
-                  nysorXp: nysor?.rank.totalPoints ?? 0,
-                  commerceOrderCount: commerceOrders.length,
-                },
-              }}
-              heightClass="h-full"
-            />
-          </div>
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 via-35% to-transparent" />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-transparent to-canvas/20" />
+      {/* Open NOCTURNE editorial Economy Vault masthead */}
+      <section className="relative overflow-hidden border-b border-line bg-[radial-gradient(ellipse_90%_85%_at_18%_0%,rgba(118,41,217,0.14)_0%,transparent_72%)]">
+        <div className="pointer-events-none absolute inset-0 lg:left-[30%] opacity-35">
+          <SpatialStage
+            kind="wallet"
+            frameless
+            data={{
+              seed: user?.id ?? 'wallet-vault',
+              focusTarget: section,
+              economy: {
+                dpBalance: wallet?.balance.availableBalance ?? 0,
+                prScore: reputationTotal ?? 0,
+                gamingXp: gaming?.progression.totalPoints ?? 0,
+                nysorXp: nysor?.rank.totalPoints ?? 0,
+                commerceOrderCount: commerceOrders.length,
+              },
+            }}
+            heightClass="h-full"
+          />
+        </div>
 
-          <div className="absolute inset-0 max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10 flex flex-col justify-between">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-ink-muted">
-                <span className="text-accent">02 / Vault</span>
-                <span className="mx-2">·</span>
-                Focus: <span className="text-ink">{SECTION_TABS.find(([id]) => id === section)?.[1] ?? section}</span>
-              </p>
-              <div className="flex items-center gap-4">
-                <Link to="/leaderboards" className="text-[11px] font-mono text-ink-secondary hover:text-accent inline-flex items-center gap-1 whitespace-nowrap">
-                  Leaderboards <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                </Link>
-                {user ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={loadAll}
-                    disabled={loading}
-                    className="shrink-0"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-                    Refresh
-                  </Button>
-                ) : null}
-              </div>
+        <div className="relative max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-ink-muted">
+              <span className="text-accent">02 / Vault</span>
+              <span className="mx-2">·</span>
+              Focus: <span className="text-ink">{SECTION_TABS.find(([id]) => id === section)?.[1] ?? section}</span>
+            </p>
+            <div className="flex items-center gap-4">
+              <Link to="/leaderboards" className="text-[11px] font-mono text-ink-secondary hover:text-accent inline-flex items-center gap-1 whitespace-nowrap">
+                Leaderboards <ArrowRight className="w-3 h-3" aria-hidden="true" />
+              </Link>
+              {user ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={loadAll}
+                  disabled={loading}
+                  className="shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  Refresh
+                </Button>
+              ) : null}
             </div>
+          </div>
 
-            <div className="max-w-xl">
-              <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[0.98] text-ink">
-                Economy vault
-              </h1>
-              <p className="mt-3 text-sm text-ink-secondary leading-relaxed max-w-lg">
-                Spendable <strong>Draft Points (DP)</strong> stay structurally isolated from evidence-based <strong>Platform Reputation (PR)</strong>, progression XP, and real-money <strong>Commerce</strong>.
-              </p>
-              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-ink-muted">
-                <span>Cash-out: Disabled</span>
-                <span aria-hidden="true">·</span>
-                <span>Transfers: Disabled</span>
-                <span aria-hidden="true">·</span>
-                <span>Conversions: None</span>
-                <span aria-hidden="true">·</span>
-                <span>Payments: Unconfigured</span>
-              </div>
+          <div className="max-w-xl">
+            <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[0.98] text-ink">
+              Economy vault
+            </h1>
+            <p className="mt-3 text-sm text-ink-secondary leading-relaxed max-w-lg">
+              Spendable <strong>Draft Points (DP)</strong> stay structurally isolated from evidence-based <strong>Platform Reputation (PR)</strong>, progression XP, and real-money <strong>Commerce</strong>.
+            </p>
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-ink-muted">
+              <span>Cash-out: Disabled</span>
+              <span aria-hidden="true">·</span>
+              <span>Transfers: Disabled</span>
+              <span aria-hidden="true">·</span>
+              <span>Conversions: None</span>
+              <span aria-hidden="true">·</span>
+              <span>Payments: Unconfigured</span>
             </div>
           </div>
         </div>
@@ -386,8 +382,8 @@ export default function WalletPage() {
       {notice ? (
         <div
           role={notice.kind === 'error' ? 'alert' : 'status'}
-          className={`border-l-2 px-4 py-3 text-xs ${
-            notice.kind === 'error' ? 'border-danger text-danger bg-surface/60' : 'border-ok text-ok bg-surface/60'
+          className={`border-l-2 pl-4 py-1.5 text-xs ${
+            notice.kind === 'error' ? 'border-danger text-danger' : 'border-ok text-ok'
           }`}
         >
           {notice.text}
@@ -448,7 +444,7 @@ export default function WalletPage() {
 
       {/* Migration pending notice */}
       {user && !loading && migrationPending && (section === 'overview' || section === 'dp') ? (
-        <div className="rounded-lg border border-warn/40 bg-surface p-5 space-y-2">
+        <div className="border-l-2 border-warn pl-4 py-2 space-y-1.5">
           <h2 className="text-sm font-semibold text-ink">Draft Points ledger awaiting database migration</h2>
           <p className="text-xs text-ink-secondary leading-relaxed">
             This environment has not yet applied the unified economy migrations (<span className="font-mono">0022</span>–<span className="font-mono">0025</span>). Apply migrations on the backend to activate live DP balances and transaction history.
@@ -458,7 +454,7 @@ export default function WalletPage() {
 
       {/* Wallet load error */}
       {user && !loading && walletError && (section === 'overview' || section === 'dp') ? (
-        <div className="rounded-lg border border-danger/40 bg-surface p-5 flex items-center justify-between gap-4 text-xs text-danger">
+        <div className="border-l-2 border-danger pl-4 py-2 flex items-center justify-between gap-4 text-xs text-danger">
           <span>{walletError}</span>
           <Button size="sm" variant="secondary" onClick={loadAll}>Retry</Button>
         </div>

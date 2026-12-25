@@ -21,8 +21,8 @@ interface EcosystemUserSummary {
 }
 
 /**
- * Displays a user's professional Draftwork Ecosystem summary (reputation, accepted solutions,
- * guilds, and ecosystem achievements). Silently omits itself if migration 0021 is not applied.
+ * Open hairline profile summary displaying ecosystem reputation, accepted solutions,
+ * guilds, and achievements without boxed card framing.
  */
 export function EcosystemSummaryBlock({ username }: { username: string }) {
   const [data, setData] = useState<EcosystemUserSummary | null>(null);
@@ -55,44 +55,44 @@ export function EcosystemSummaryBlock({ username }: { username: string }) {
   if (!hasActivity) return null;
 
   return (
-    <section className="border border-line bg-surface rounded-lg p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+    <section className="border-t border-b border-line py-6 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Trophy className="w-4 h-4 text-accent" />
-          <h2 className="text-sm font-semibold text-ink">Ecosystem reputation &amp; standing</h2>
+          <Trophy className="w-4 h-4 text-accent" aria-hidden="true" />
+          <h2 className="font-display text-base font-semibold text-ink">Ecosystem reputation &amp; standing</h2>
         </div>
-        <Link to="/leaderboards" className="text-xs text-accent hover:underline">
+        <Link to="/leaderboards" className="text-xs font-mono text-accent hover:underline">
           View leaderboards
         </Link>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-8 gap-y-4">
         <div>
-          <p className="text-ink-muted">Reputation</p>
-          <p className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">{data.reputation.total}</p>
+          <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted">Reputation</p>
+          <p className="mt-1 font-display text-xl font-semibold text-ink tabular-nums">{data.reputation.total}</p>
         </div>
         <div>
-          <p className="text-ink-muted">Accepted solutions</p>
-          <p className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">{data.challenges.acceptedSolutionsCount}</p>
+          <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted">Accepted solutions</p>
+          <p className="mt-1 font-display text-xl font-semibold text-ink tabular-nums">{data.challenges.acceptedSolutionsCount}</p>
         </div>
         <div>
-          <p className="text-ink-muted">Challenges created</p>
-          <p className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">{data.challenges.createdCount}</p>
+          <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted">Challenges created</p>
+          <p className="mt-1 font-display text-xl font-semibold text-ink tabular-nums">{data.challenges.createdCount}</p>
         </div>
         <div>
-          <p className="text-ink-muted">Roles accepted</p>
-          <p className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">{data.collaborationsAccepted}</p>
+          <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted">Roles accepted</p>
+          <p className="mt-1 font-display text-xl font-semibold text-ink tabular-nums">{data.collaborationsAccepted}</p>
         </div>
       </div>
 
       {data.guilds.length > 0 ? (
-        <div className="border-t border-line pt-3 space-y-2">
-          <p className="text-xs text-ink-muted flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5" /> Guilds
+        <div className="border-t border-line pt-4 space-y-2">
+          <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted flex items-center gap-1.5">
+            <Users className="w-3.5 h-3.5" aria-hidden="true" /> Guilds
           </p>
-          <div className="flex flex-wrap gap-3 text-xs">
+          <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
             {data.guilds.map((g) => (
-              <Link key={g.slug} to={`/guilds/${g.slug}`} className="text-ink hover:text-accent">
+              <Link key={g.slug} to={`/guilds/${g.slug}`} className="text-ink hover:text-accent transition-colors">
                 {g.name} <span className="font-mono text-ink-muted">({g.role})</span>
               </Link>
             ))}
@@ -101,11 +101,11 @@ export function EcosystemSummaryBlock({ username }: { username: string }) {
       ) : null}
 
       {data.achievements.length > 0 ? (
-        <div className="border-t border-line pt-3 space-y-2">
-          <p className="text-xs text-ink-muted flex items-center gap-1.5">
-            <Award className="w-3.5 h-3.5" /> Achievements
+        <div className="border-t border-line pt-4 space-y-2">
+          <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted flex items-center gap-1.5">
+            <Award className="w-3.5 h-3.5" aria-hidden="true" /> Achievements
           </p>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-secondary">
+          <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-ink-secondary">
             {data.achievements.map((a) => (
               <span key={a.key} title={a.description}>{a.title}</span>
             ))}

@@ -95,12 +95,10 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
     }
   }, [activeDistrict, capabilities.reducedMotion]);
 
-  // Close mobile menu on district/mode transitions
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [activeDistrict, viewMode]);
 
-  // Global spatial keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -190,20 +188,30 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
     navigate('/');
   };
 
-  const surfaceCls =
-    theme === 'dark'
-      ? 'bg-[#0b0f17] text-ink border-white/[0.12]'
-      : 'bg-[#f4f7fb] text-ink border-[#0f172a]/[0.13]';
-
   const subtleBtnCls =
     theme === 'dark'
-      ? 'text-[#edf1f7]/80 hover:text-white hover:bg-white/[0.08]'
-      : 'text-[#0f131a]/80 hover:text-[#0f131a] hover:bg-[#0f131a]/[0.06]';
+      ? 'text-[#d8d2e2]/78 hover:text-[#eae5f2]'
+      : 'text-[#160d25]/76 hover:text-[#0f0a17]';
 
   const labelShadow =
     theme === 'dark'
-      ? '0 1px 10px rgba(4, 7, 12, 0.92), 0 0 2px rgba(4, 7, 12, 0.95)'
-      : '0 1px 8px rgba(240, 244, 250, 0.96), 0 0 2px rgba(255, 255, 255, 0.95)';
+      ? '0 1px 14px rgba(8, 6, 13, 0.96), 0 0 4px rgba(8, 6, 13, 0.92)'
+      : '0 1px 10px rgba(243, 241, 247, 0.96), 0 0 2px rgba(255, 255, 255, 0.95)';
+
+  const atlasScrim =
+    theme === 'dark'
+      ? 'linear-gradient(90deg, rgba(6,4,10,0.95) 0%, rgba(8,6,13,0.86) 68%, rgba(8,6,13,0) 100%)'
+      : 'linear-gradient(90deg, rgba(243,241,247,0.96) 0%, rgba(243,241,247,0.86) 68%, rgba(243,241,247,0) 100%)';
+
+  const bottomScrim =
+    theme === 'dark'
+      ? 'linear-gradient(to top, rgba(6,4,10,0.94) 0%, rgba(8,6,13,0.58) 54%, rgba(8,6,13,0) 100%)'
+      : 'linear-gradient(to top, rgba(243,241,247,0.95) 0%, rgba(243,241,247,0.6) 54%, rgba(243,241,247,0) 100%)';
+
+  const sheetBg =
+    theme === 'dark'
+      ? 'bg-[#0b0712]/96 text-ink'
+      : 'bg-[#f6f4fa]/97 text-ink';
 
   const vpW = typeof window !== 'undefined' ? window.innerWidth : 1440;
   const vpH = typeof window !== 'undefined' ? window.innerHeight : 900;
@@ -215,6 +223,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
         {WORLD_DISTRICTS.map((d) => {
           const isActive = d.id === activeDistrict;
           const isRecent = recentDistricts.includes(d.id);
+          const dAccent = theme === 'dark' ? d.accentCss : d.accentCssLight;
           return (
             <button
               key={d.id}
@@ -223,19 +232,19 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
               }}
               type="button"
               onClick={() => flyToDistrict(d.id)}
-              style={{ opacity: 0, pointerEvents: 'none' }}
-              className={`group fixed top-0 left-0 will-change-transform flex flex-col items-center gap-1 cursor-pointer whitespace-nowrap bg-transparent border-0 p-1 focus-visible:outline-none ${
+              style={{ opacity: 0, pointerEvents: 'none', color: isActive ? dAccent : undefined }}
+              className={`group fixed top-0 left-0 will-change-transform flex flex-col items-center gap-1 cursor-pointer whitespace-nowrap bg-transparent border-0 p-1 focus-visible:outline-none transition-opacity duration-300 ${
                 isActive
-                  ? 'text-accent'
+                  ? ''
                   : theme === 'dark'
-                    ? 'text-[#eef2f8]/88 hover:text-white'
-                    : 'text-[#111827]/85 hover:text-[#0f172a]'
+                    ? 'text-[#d8d2e2]/88 hover:text-[#eae5f2]'
+                    : 'text-[#160d25]/84 hover:text-[#0f0a17]'
               }`}
               aria-label={`Open ${d.label} — ${d.purpose}`}
               title={`${d.label}: ${d.purpose}`}
             >
               <span
-                className={`text-[11.5px] tracking-[0.025em] transition-transform duration-150 group-hover:-translate-y-0.5 ${
+                className={`text-[11.5px] tracking-[0.03em] transition-transform duration-200 group-hover:-translate-y-0.5 ${
                   isActive ? 'font-semibold' : 'font-medium'
                 }`}
                 style={{ textShadow: labelShadow }}
@@ -244,45 +253,42 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
               </span>
               <span
                 aria-hidden="true"
-                className={`w-[5px] h-[5px] rotate-45 transition-colors ${
-                  isActive
-                    ? 'bg-accent shadow-[0_0_8px_rgba(95,151,255,0.7)]'
-                    : isRecent
-                      ? 'bg-accent/70'
-                      : theme === 'dark'
-                        ? 'bg-white/45 group-hover:bg-accent'
-                        : 'bg-[#0f172a]/35 group-hover:bg-accent'
-                }`}
+                className="w-[5px] h-[5px] rotate-45 transition-transform duration-200 group-hover:scale-125"
+                style={{
+                  backgroundColor: isActive || isRecent ? dAccent : theme === 'dark' ? 'rgba(216,210,226,0.42)' : 'rgba(22,13,37,0.34)',
+                  boxShadow: isActive ? `0 0 10px ${dAccent}` : undefined,
+                }}
               />
             </button>
           );
         })}
       </div>
 
-      {/* Viewport-aware Desktop Hover Tooltip */}
+      {/* Unboxed Floating Typographic Hover Caption */}
       {hoveredEntity && !hudHidden && !capabilities.coarsePointer ? (
         <div
-          className={`pointer-events-none fixed z-30 max-w-[240px] px-3 py-2 border ${surfaceCls}`}
+          className="pointer-events-none fixed z-30 max-w-[240px] pl-3 border-l-2 border-accent"
           style={{
-            left: Math.min(vpW - 256, Math.max(12, hoveredEntity.x + 14)),
-            top: Math.min(vpH - 130, Math.max(58, hoveredEntity.y - 52)),
+            left: Math.min(vpW - 256, Math.max(12, hoveredEntity.x + 16)),
+            top: Math.min(vpH - 120, Math.max(58, hoveredEntity.y - 44)),
+            textShadow: labelShadow,
           }}
         >
           <p className="text-xs font-display font-semibold text-ink truncate">
             {hoveredEntity.label}
           </p>
-          <p className="text-[11px] text-ink-muted line-clamp-2 mt-0.5">
+          <p className="text-[11px] text-ink-secondary line-clamp-2 mt-0.5">
             {hoveredEntity.subtitle}
           </p>
         </div>
       ) : null}
 
-      {/* Minimal Show-HUD Restore Button when H is toggled */}
+      {/* Minimal Show-HUD Restore Trigger when H is toggled */}
       {hudHidden ? (
         <button
           type="button"
           onClick={toggleHudHidden}
-          className={`fixed top-4 right-4 z-40 h-10 px-3.5 border flex items-center gap-2 text-xs font-mono cursor-pointer ${surfaceCls} hover:border-accent`}
+          className="fixed top-4 right-5 z-40 h-9 px-1 flex items-center gap-2 text-xs font-mono text-ink hover:text-accent border-b border-line-strong hover:border-accent cursor-pointer transition-colors"
           aria-label="Show world interface"
         >
           <Eye className="w-3.5 h-3.5" />
@@ -290,7 +296,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
         </button>
       ) : null}
 
-      {/* Serene Top Architectural Bar (No boxed borders or debug coordinates) */}
+      {/* Serene Top Architectural Bar */}
       {!hudHidden ? (
         <>
           <div
@@ -299,407 +305,443 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
             style={{
               background:
                 theme === 'dark'
-                  ? 'linear-gradient(to bottom, rgba(7,12,22,0.72) 0%, rgba(7,12,22,0.28) 58%, rgba(7,12,22,0) 100%)'
-                  : 'linear-gradient(to bottom, rgba(226,233,242,0.78) 0%, rgba(226,233,242,0.28) 60%, rgba(226,233,242,0) 100%)',
+                  ? 'linear-gradient(to bottom, rgba(6,4,10,0.88) 0%, rgba(8,6,13,0.34) 58%, rgba(8,6,13,0) 100%)'
+                  : 'linear-gradient(to bottom, rgba(243,241,247,0.9) 0%, rgba(243,241,247,0.3) 60%, rgba(243,241,247,0) 100%)',
             }}
           />
           <header
-            className="fixed top-0 inset-x-0 z-30 px-4 sm:px-7 pt-3 sm:pt-4 flex items-center justify-between gap-4 pointer-events-none"
+            className="fixed top-0 inset-x-0 z-30 px-5 sm:px-8 pt-3 sm:pt-3.5 flex items-center justify-between gap-4 pointer-events-none"
             aria-label="Draftwork spatial controls"
           >
-          {/* Left: Clean Brand Wordmark + Quiet Active Space Context */}
-          <div className="pointer-events-auto flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={returnToHub}
-              className={`h-9 px-1.5 flex items-center gap-2.5 font-display text-[15px] font-semibold tracking-[-0.025em] transition-opacity hover:opacity-80 cursor-pointer shrink-0 ${
-                theme === 'dark' ? 'text-[#f3f6fb]' : 'text-[#0f131a]'
-              }`}
-              aria-label="Return to Central Hub"
-            >
-              <DraftworkMonolithMark />
-              <span className={`whitespace-nowrap ${activeDistrict !== 'home' ? 'hidden sm:inline' : 'inline'}`}>
-                {BRAND_CONFIG.name}
-              </span>
-            </button>
-
-            <span
-              aria-hidden="true"
-              className={`hidden sm:block w-px h-3.5 ${
-                theme === 'dark' ? 'bg-white/20' : 'bg-[#0f131a]/18'
-              }`}
-            />
-
-            <div className="hidden sm:flex items-center gap-2 text-[12.5px] min-w-0">
-              <span
-                className={`font-medium tracking-[-0.01em] truncate ${
-                  theme === 'dark' ? 'text-[#edf1f7]/92' : 'text-[#0f131a]/90'
-                }`}
-              >
-                {viewMode === 'overview' ? 'World Atlas' : current.label}
-              </span>
-              <span
-                className={`hidden lg:inline text-[12px] truncate ${
-                  theme === 'dark' ? 'text-[#a8b3c7]/75' : 'text-[#475569]/85'
-                }`}
-              >
-                {viewMode === 'overview' ? '— Select a space' : `— ${current.purpose}`}
-              </span>
-            </div>
-          </div>
-
-          {/* Right: Quiet Borderless Utility Actions + Crisp Sign In */}
-          <div className="pointer-events-auto relative flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={handleOpenSearch}
-              className={`h-9 px-2.5 flex items-center gap-2 text-[12px] font-medium transition-colors cursor-pointer ${subtleBtnCls}`}
-              aria-label="Search and quick jump (Ctrl+K or Cmd+K)"
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Jump</span>
-              <span className="hidden lg:inline text-[10.5px] opacity-55 font-mono">⌘K</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleOverview}
-              aria-pressed={viewMode === 'overview'}
-              className={`h-9 px-2.5 flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
-                viewMode === 'overview'
-                  ? 'bg-accent-solid text-white'
-                  : subtleBtnCls
-              }`}
-              aria-label={viewMode === 'overview' ? 'Close world map' : 'Open world map atlas'}
-              title="World map (O)"
-            >
-              <MapIcon className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{viewMode === 'overview' ? 'Close' : 'Atlas'}</span>
-            </button>
-
-            {activeDistrict !== 'home' ? (
+            {/* Left: Clean Brand Wordmark + Quiet Active Space Context */}
+            <div className="pointer-events-auto flex items-center gap-3 min-w-0">
               <button
                 type="button"
-                onClick={togglePanel}
-                className={`h-9 px-2.5 flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
-                  panelOpen
-                    ? subtleBtnCls
-                    : 'bg-accent-solid text-white'
+                onClick={returnToHub}
+                className={`h-9 px-0.5 flex items-center gap-2.5 font-display text-[15px] font-semibold tracking-[-0.025em] transition-opacity hover:opacity-80 cursor-pointer shrink-0 ${
+                  theme === 'dark' ? 'text-[#eae5f2]' : 'text-[#0f0a17]'
                 }`}
-                aria-label={panelOpen ? 'Hide workspace panel to explore 3D' : 'Open workspace panel'}
+                aria-label="Return to Atrium"
               >
-                {panelOpen ? (
-                  <>
-                    <PanelRightClose className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">Explore 3D</span>
-                  </>
-                ) : (
-                  <>
-                    <PanelRightOpen className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">Panel</span>
-                  </>
-                )}
+                <DraftworkMonolithMark />
+                <span className={`whitespace-nowrap ${activeDistrict !== 'home' ? 'hidden sm:inline' : 'inline'}`}>
+                  {BRAND_CONFIG.name}
+                </span>
               </button>
-            ) : null}
 
-            <button
-              type="button"
-              onClick={requestCameraReset}
-              className={`hidden md:flex h-9 w-9 items-center justify-center transition-colors cursor-pointer ${subtleBtnCls}`}
-              aria-label="Reset camera view (R)"
-              title="Reset camera (R)"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
+              <span
+                aria-hidden="true"
+                className={`hidden sm:block w-px h-3.5 ${
+                  theme === 'dark' ? 'bg-[#d8d2e2]/20' : 'bg-[#160d25]/18'
+                }`}
+              />
 
-            <button
-              type="button"
-              onClick={toggleShortcuts}
-              className={`hidden md:flex h-9 w-9 items-center justify-center transition-colors cursor-pointer ${subtleBtnCls}`}
-              aria-label="Keyboard and navigation help (?)"
-              title="Controls & shortcuts (?)"
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleHudHidden}
-              className={`hidden lg:flex h-9 w-9 items-center justify-center transition-colors cursor-pointer ${subtleBtnCls}`}
-              aria-label="Hide HUD (H)"
-              title="Hide HUD (H)"
-            >
-              <EyeOff className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className={`h-9 w-9 flex items-center justify-center transition-colors cursor-pointer ${subtleBtnCls}`}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            >
-              {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              aria-expanded={mobileMenuOpen}
-              aria-label="More navigation options"
-              className={`md:hidden h-9 w-9 flex items-center justify-center transition-colors cursor-pointer ${subtleBtnCls}`}
-            >
-              {mobileMenuOpen ? <X className="w-4 h-4" /> : <MoreHorizontal className="w-4 h-4" />}
-            </button>
-
-            {user ? (
-              <div className="hidden md:flex items-center gap-1 ml-1">
-                <Link
-                  to="/notifications"
-                  aria-label="Notifications"
-                  className={`h-9 w-9 flex items-center justify-center transition-colors ${subtleBtnCls}`}
-                >
-                  <Bell className="w-3.5 h-3.5" />
-                </Link>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className={`h-9 px-3 text-[12px] font-medium transition-colors cursor-pointer border ${surfaceCls} hover:border-accent`}
-                >
-                  Sign out
-                </button>
-              </div>
-            ) : (
-              <Link
-                to="/login"
-                className="ml-1.5 h-9 px-3.5 bg-accent-solid hover:bg-accent-solid-hover text-white flex items-center text-[12px] font-medium tracking-[-0.01em] whitespace-nowrap transition-colors"
-              >
-                Sign in
-              </Link>
-            )}
-
-            {/* Mobile More Menu Sheet */}
-            {mobileMenuOpen ? (
-              <div
-                role="menu"
-                aria-label="Additional controls"
-                className={`md:hidden absolute right-0 top-12 w-56 border shadow-lg divide-y divide-line ${surfaceCls}`}
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    requestCameraReset();
-                  }}
-                  className="w-full h-11 px-3.5 flex items-center gap-2.5 text-xs text-ink hover:bg-surface-hover cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-ink-muted" />
-                  <span>Reset camera view</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    toggleShortcuts();
-                  }}
-                  className="w-full h-11 px-3.5 flex items-center gap-2.5 text-xs text-ink hover:bg-surface-hover cursor-pointer"
-                >
-                  <HelpCircle className="w-3.5 h-3.5 text-ink-muted" />
-                  <span>Navigation help</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    toggleHudHidden();
-                  }}
-                  className="w-full h-11 px-3.5 flex items-center gap-2.5 text-xs text-ink hover:bg-surface-hover cursor-pointer"
-                >
-                  <EyeOff className="w-3.5 h-3.5 text-ink-muted" />
-                  <span>Hide interface</span>
-                </button>
-                {user ? (
-                  <>
-                    <Link
-                      to="/notifications"
-                      role="menuitem"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="w-full h-11 px-3.5 flex items-center gap-2.5 text-xs text-ink hover:bg-surface-hover"
-                    >
-                      <Bell className="w-3.5 h-3.5 text-ink-muted" />
-                      <span>Notifications</span>
-                    </Link>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={handleLogout}
-                      className="w-full h-11 px-3.5 flex items-center gap-2.5 text-xs text-ink hover:bg-surface-hover cursor-pointer"
-                    >
-                      <LogOut className="w-3.5 h-3.5 text-ink-muted" />
-                      <span>Sign out</span>
-                    </button>
-                  </>
+              <div className="hidden sm:flex items-center gap-2 text-[12.5px] min-w-0">
+                {viewMode !== 'overview' ? (
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full shrink-0 transition-colors duration-300"
+                    style={{ backgroundColor: theme === 'dark' ? current.accentCss : current.accentCssLight }}
+                  />
                 ) : null}
+                <span
+                  className={`font-medium tracking-[-0.01em] truncate ${
+                    theme === 'dark' ? 'text-[#eae5f2]/92' : 'text-[#0f0a17]/90'
+                  }`}
+                >
+                  {viewMode === 'overview' ? 'World Atlas' : current.label}
+                </span>
+                <span
+                  className={`hidden lg:inline text-[12px] truncate ${
+                    theme === 'dark' ? 'text-[#b9b0c9]/70' : 'text-[#3b3349]/80'
+                  }`}
+                >
+                  — {viewMode === 'overview' ? 'Select a destination' : current.purpose}
+                </span>
               </div>
-            ) : null}
-          </div>
+            </div>
+
+            {/* Right: Pure Typographic Utility Actions */}
+            <div className="pointer-events-auto relative flex items-center gap-2 sm:gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={handleOpenSearch}
+                className={`h-9 px-1 flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer ${subtleBtnCls}`}
+                aria-label="Search and quick jump (Ctrl+K or Cmd+K)"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Jump</span>
+                <span className="hidden lg:inline text-[10.5px] opacity-55 font-mono">⌘K</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleOverview}
+                aria-pressed={viewMode === 'overview'}
+                className={`relative h-9 px-1 flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
+                  viewMode === 'overview'
+                    ? 'text-accent'
+                    : subtleBtnCls
+                }`}
+                aria-label={viewMode === 'overview' ? 'Close world map' : 'Open world map atlas'}
+                title="World map (O)"
+              >
+                <MapIcon className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{viewMode === 'overview' ? 'Close' : 'Atlas'}</span>
+                {viewMode === 'overview' ? (
+                  <span className="absolute bottom-1 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" />
+                ) : null}
+              </button>
+
+              {activeDistrict !== 'home' ? (
+                <button
+                  type="button"
+                  onClick={togglePanel}
+                  className={`relative h-9 px-1 flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
+                    panelOpen ? subtleBtnCls : 'text-accent'
+                  }`}
+                  aria-label={panelOpen ? 'Hide workspace panel to explore 3D' : 'Open workspace panel'}
+                >
+                  {panelOpen ? (
+                    <>
+                      <PanelRightClose className="w-3.5 h-3.5" />
+                      <span className="hidden md:inline">Explore 3D</span>
+                    </>
+                  ) : (
+                    <>
+                      <PanelRightOpen className="w-3.5 h-3.5" />
+                      <span className="hidden md:inline">Panel</span>
+                      <span className="absolute bottom-1 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" />
+                    </>
+                  )}
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={requestCameraReset}
+                className={`hidden md:flex h-9 w-7 items-center justify-center transition-colors cursor-pointer ${subtleBtnCls}`}
+                aria-label="Reset camera view (R)"
+                title="Reset camera (R)"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleShortcuts}
+                className={`hidden md:flex h-9 w-7 items-center justify-center transition-colors cursor-pointer ${subtleBtnCls}`}
+                aria-label="Keyboard and navigation help (?)"
+                title="Controls & shortcuts (?)"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleHudHidden}
+                className={`hidden lg:flex h-9 w-7 items-center justify-center transition-colors cursor-pointer ${subtleBtnCls}`}
+                aria-label="Hide HUD (H)"
+                title="Hide HUD (H)"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className={`h-9 w-7 flex items-center justify-center transition-colors cursor-pointer ${subtleBtnCls}`}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              >
+                {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                aria-expanded={mobileMenuOpen}
+                aria-label="More navigation options"
+                className={`md:hidden h-9 w-8 flex items-center justify-center transition-colors cursor-pointer ${subtleBtnCls}`}
+              >
+                {mobileMenuOpen ? <X className="w-4 h-4" /> : <MoreHorizontal className="w-4 h-4" />}
+              </button>
+
+              {user ? (
+                <div className="hidden md:flex items-center gap-3 ml-1 pl-3 border-l border-line">
+                  <Link
+                    to="/notifications"
+                    aria-label="Notifications"
+                    className={`h-9 w-7 flex items-center justify-center transition-colors ${subtleBtnCls}`}
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="h-9 text-[12px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+                  >
+                    Sign out
+                  </button>
+                </div>
+              ) : (
+                <Link
+                  to="/login"
+                  className="ml-1.5 h-8 px-3.5 bg-accent-solid hover:bg-accent-solid-hover text-white flex items-center text-[12px] font-medium tracking-[-0.01em] whitespace-nowrap transition-colors"
+                >
+                  Sign in
+                </Link>
+              )}
+
+              {/* Open Mobile Sheet */}
+              {mobileMenuOpen ? (
+                <div
+                  role="menu"
+                  aria-label="Additional controls"
+                  className={`md:hidden absolute right-0 top-11 w-56 border-l border-line pl-1 divide-y divide-line ${sheetBg}`}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      requestCameraReset();
+                    }}
+                    className="w-full h-11 px-3 flex items-center gap-2.5 text-xs text-ink hover:text-accent cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-ink-muted" />
+                    <span>Reset camera view</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      toggleShortcuts();
+                    }}
+                    className="w-full h-11 px-3 flex items-center gap-2.5 text-xs text-ink hover:text-accent cursor-pointer"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 text-ink-muted" />
+                    <span>Navigation help</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      toggleHudHidden();
+                    }}
+                    className="w-full h-11 px-3 flex items-center gap-2.5 text-xs text-ink hover:text-accent cursor-pointer"
+                  >
+                    <EyeOff className="w-3.5 h-3.5 text-ink-muted" />
+                    <span>Hide interface</span>
+                  </button>
+                  {user ? (
+                    <>
+                      <Link
+                        to="/notifications"
+                        role="menuitem"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="w-full h-11 px-3 flex items-center gap-2.5 text-xs text-ink hover:text-accent"
+                      >
+                        <Bell className="w-3.5 h-3.5 text-ink-muted" />
+                        <span>Notifications</span>
+                      </Link>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleLogout}
+                        className="w-full h-11 px-3 flex items-center gap-2.5 text-xs text-ink hover:text-accent cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5 text-ink-muted" />
+                        <span>Sign out</span>
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </header>
         </>
       ) : null}
 
-      {/* Sleek World Atlas Directory Overlay */}
+      {/* Open Borderless World Atlas Directory (Feathered Left Scrim, Zero Box) */}
       {!hudHidden && viewMode === 'overview' ? (
-        <aside
-          aria-label="World atlas directory"
-          className={`fixed left-3 right-3 sm:right-auto sm:left-6 bottom-[70px] sm:bottom-[76px] z-20 sm:w-[300px] max-h-[42vh] sm:max-h-[calc(100vh-156px)] border flex flex-col overflow-hidden ${surfaceCls}`}
-        >
-          <div className="px-4 py-3 border-b border-line flex items-center justify-between gap-2 shrink-0">
-            <div>
-              <p className="text-[13px] font-display font-semibold tracking-[-0.015em] text-ink">World Atlas</p>
-              <p className="text-[11px] text-ink-muted">Choose a destination</p>
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-y-0 left-0 w-[min(440px,88vw)] z-10"
+            style={{ background: atlasScrim }}
+          />
+          <aside
+            aria-label="World atlas directory"
+            className="fixed left-5 sm:left-8 top-[76px] bottom-[66px] z-20 w-[min(290px,calc(100vw-40px))] flex flex-col overflow-hidden"
+          >
+            <div className="pb-3 border-b border-line flex items-baseline justify-between gap-2 shrink-0">
+              <div>
+                <p className="text-[13px] font-display font-semibold tracking-[-0.015em] text-ink">World Atlas</p>
+                <p className="text-[11px] text-ink-muted">Choose a destination</p>
+              </div>
+              <button
+                type="button"
+                onClick={toggleOverview}
+                aria-label="Close world map"
+                className="w-8 h-8 -mr-2 flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={toggleOverview}
-              aria-label="Close world map"
-              className="w-8 h-8 -mr-1 flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
 
-          <div className="overflow-y-auto divide-y divide-line">
-            {WORLD_DISTRICTS.map((d) => {
-              const isCurrent = d.id === activeDistrict;
-              const isRecent = recentDistricts.includes(d.id);
-              const countNote =
-                d.id === 'discover' && projects.length > 0
-                  ? `${projects.length}`
-                  : d.id === 'community' && posts.length > 0
-                    ? `${posts.length}`
-                    : null;
-              return (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => flyToDistrict(d.id)}
-                  className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                    isCurrent ? 'bg-accent-soft/70 text-ink' : 'hover:bg-surface-hover/55 text-ink-secondary'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[12.5px] font-medium text-ink truncate">{d.label}</span>
-                      {countNote ? (
-                        <span className="font-mono text-[10px] text-ink-muted tabular-nums">{countNote}</span>
-                      ) : isRecent && !isCurrent ? (
-                        <span className="w-1.5 h-1.5 bg-accent rounded-full shrink-0" aria-hidden="true" />
-                      ) : null}
-                    </div>
-                    <p className="text-[11px] text-ink-muted truncate">{d.purpose}</p>
-                  </div>
-                  <ChevronRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                </button>
-              );
-            })}
-          </div>
-        </aside>
-      ) : null}
-
-      {/* Minimal Architectural Floating Navigation Rail (Zero spreadsheet borders or numeric prefixes) */}
-      {!hudHidden ? (
-        <nav
-          aria-label="World district navigation"
-          className="fixed bottom-3 sm:bottom-4 inset-x-0 z-30 px-2.5 sm:px-6 flex justify-center pointer-events-none"
-        >
-          <div className={`pointer-events-auto max-w-full flex items-center border ${surfaceCls}`}>
-            <button
-              type="button"
-              onClick={() => flyToDistrict(getAdjacentDistrict(activeDistrict, -1).id)}
-              className="h-10 w-9 flex items-center justify-center text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
-              aria-label="Previous space"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-
-            <div
-              ref={dockScrollRef}
-              className="flex items-center overflow-x-auto no-scrollbar max-w-[calc(100vw-92px)] sm:max-w-[calc(100vw-132px)]"
-            >
+            <div className="overflow-y-auto divide-y divide-line no-scrollbar">
               {WORLD_DISTRICTS.map((d) => {
-                const active = d.id === activeDistrict && viewMode !== 'overview';
-                const recent = !active && recentDistricts.includes(d.id);
+                const isCurrent = d.id === activeDistrict;
+                const isRecent = recentDistricts.includes(d.id);
+                const dAccent = theme === 'dark' ? d.accentCss : d.accentCssLight;
+                const countNote =
+                  d.id === 'discover' && projects.length > 0
+                    ? `${projects.length}`
+                    : d.id === 'community' && posts.length > 0
+                      ? `${posts.length}`
+                      : null;
                 return (
                   <button
                     key={d.id}
                     type="button"
-                    data-district-nav={d.id}
                     onClick={() => flyToDistrict(d.id)}
-                    aria-current={active ? 'location' : undefined}
-                    title={`${d.label}: ${d.purpose}`}
-                    className={`relative h-10 px-3 sm:px-3.5 flex items-center text-[11.5px] font-medium tracking-[0.005em] whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-                      active
-                        ? 'text-ink'
-                        : 'text-ink-muted hover:text-ink'
+                    className={`group relative w-full py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                      isCurrent ? 'text-ink' : 'text-ink-secondary hover:text-ink'
                     }`}
                   >
-                    <span>{d.shortLabel}</span>
-                    {active ? (
+                    <div className="flex items-center gap-3 min-w-0">
                       <span
-                        className="absolute bottom-0 inset-x-2.5 h-[2px] bg-accent"
                         aria-hidden="true"
+                        className="w-1.5 h-1.5 rounded-full shrink-0 transition-transform group-hover:scale-125"
+                        style={{
+                          backgroundColor: dAccent,
+                          opacity: isCurrent || isRecent ? 1 : 0.45,
+                          boxShadow: isCurrent ? `0 0 8px ${dAccent}` : undefined,
+                        }}
                       />
-                    ) : recent ? (
-                      <span
-                        className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-1 h-1 bg-accent/65"
-                        aria-hidden="true"
-                      />
-                    ) : null}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className={`text-[13px] truncate ${isCurrent ? 'font-semibold text-ink' : 'font-medium'}`}>
+                            {d.label}
+                          </span>
+                          {countNote ? (
+                            <span className="font-mono text-[10px] text-ink-muted tabular-nums">{countNote}</span>
+                          ) : null}
+                        </div>
+                        <p className="text-[11px] text-ink-muted truncate">{d.purpose}</p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-3.5 h-3.5 text-ink-muted group-hover:text-accent group-hover:translate-x-0.5 transition-all shrink-0" />
                   </button>
                 );
               })}
             </div>
+          </aside>
+        </>
+      ) : null}
 
-            <button
-              type="button"
-              onClick={() => flyToDistrict(getAdjacentDistrict(activeDistrict, 1).id)}
-              className="h-10 w-9 flex items-center justify-center text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
-              aria-label="Next space"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </nav>
+      {/* Open Full-Bleed Horizon Navigation Rail (Zero Floating Box) */}
+      {!hudHidden ? (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-x-0 bottom-0 h-20 z-20"
+            style={{ background: bottomScrim }}
+          />
+          <nav
+            aria-label="World district navigation"
+            className="fixed bottom-0 inset-x-0 z-30 border-t border-line/70 flex justify-center pointer-events-none"
+          >
+            <div className="pointer-events-auto max-w-full flex items-center px-2 sm:px-6">
+              <button
+                type="button"
+                onClick={() => flyToDistrict(getAdjacentDistrict(activeDistrict, -1).id)}
+                className="h-12 w-9 flex items-center justify-center text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
+                aria-label="Previous space"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+
+              <div
+                ref={dockScrollRef}
+                className="flex items-center overflow-x-auto no-scrollbar max-w-[calc(100vw-88px)] sm:max-w-[calc(100vw-136px)]"
+              >
+                {WORLD_DISTRICTS.map((d) => {
+                  const active = d.id === activeDistrict && viewMode !== 'overview';
+                  const recent = !active && recentDistricts.includes(d.id);
+                  const dAccent = theme === 'dark' ? d.accentCss : d.accentCssLight;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      data-district-nav={d.id}
+                      onClick={() => flyToDistrict(d.id)}
+                      aria-current={active ? 'location' : undefined}
+                      title={`${d.label}: ${d.purpose}`}
+                      className={`relative h-12 px-3 sm:px-4 flex items-center text-[11.5px] font-medium tracking-[0.015em] whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                        active ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      <span>{d.shortLabel}</span>
+                      {active ? (
+                        <span
+                          className="absolute top-[-1px] inset-x-3 h-[2px] transition-all duration-300"
+                          style={{ backgroundColor: dAccent, boxShadow: `0 0 12px ${dAccent}` }}
+                          aria-hidden="true"
+                        />
+                      ) : recent ? (
+                        <span
+                          className="absolute bottom-2 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full"
+                          style={{ backgroundColor: dAccent, opacity: 0.7 }}
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => flyToDistrict(getAdjacentDistrict(activeDistrict, 1).id)}
+                className="h-12 w-9 flex items-center justify-center text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
+                aria-label="Next space"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </nav>
+        </>
       ) : null}
 
       {/* Whisper-Quiet Desktop Interaction Cue */}
       {!hudHidden && activeDistrict === 'home' && viewMode === 'district' && !panelOpen ? (
         <div
-          className={`hidden lg:flex fixed bottom-[20px] right-7 z-20 items-center gap-2 text-[11px] font-medium tracking-[0.01em] pointer-events-none ${
-            theme === 'dark' ? 'text-[#a8b3c7]/62' : 'text-[#334155]/65'
+          className={`hidden lg:flex fixed bottom-[58px] right-8 z-20 items-center gap-2 text-[11px] font-medium tracking-[0.01em] pointer-events-none ${
+            theme === 'dark' ? 'text-[#b9b0c9]/55' : 'text-[#3b3349]/65'
           }`}
         >
           <Compass className="w-3 h-3 opacity-70" />
-          <span>Drag to orbit · Scroll to zoom</span>
+          <span>Click basin to ripple · Drag to orbit · Scroll to zoom</span>
         </div>
       ) : null}
 
-      {/* Accessible Navigation & Shortcuts Dialog */}
+      {/* Accessible Navigation & Shortcuts Dialog (Minimalist Hairline Sheet) */}
       {shortcutsOpen ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="shortcuts-dialog-title"
           onClick={() => setShortcutsOpen(false)}
         >
           <div
-            className={`w-full max-w-md border shadow-xl overflow-hidden ${surfaceCls}`}
+            className={`w-full max-w-md border-t-2 border-accent p-6 ${sheetBg}`}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="h-12 px-4 border-b border-line flex items-center justify-between">
+            <div className="pb-3 border-b border-line flex items-center justify-between">
               <h2 id="shortcuts-dialog-title" className="font-display text-sm font-semibold text-ink">
                 Navigation &amp; controls
               </h2>
@@ -707,18 +749,18 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
                 type="button"
                 onClick={() => setShortcutsOpen(false)}
                 aria-label="Close navigation help"
-                className="w-10 h-10 -mr-2 flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer"
+                className="w-8 h-8 -mr-2 flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 space-y-4 text-xs">
+            <div className="pt-4 space-y-4 text-xs">
               <div className="space-y-2">
                 <p className="font-mono text-[11px] text-accent">Pointer &amp; touch</p>
                 <ul className="space-y-1.5 text-ink-secondary">
+                  <li className="flex justify-between gap-4"><span>Ripple basin / open space</span><span className="font-mono text-ink">Click / Tap</span></li>
                   <li className="flex justify-between gap-4"><span>Orbit around landmark</span><span className="font-mono text-ink">Drag</span></li>
                   <li className="flex justify-between gap-4"><span>Zoom in or out</span><span className="font-mono text-ink">Scroll / Pinch</span></li>
-                  <li className="flex justify-between gap-4"><span>Open space or project</span><span className="font-mono text-ink">Click / Tap</span></li>
                 </ul>
               </div>
               <div className="space-y-2 pt-3 border-t border-line">

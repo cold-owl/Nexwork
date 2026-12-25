@@ -1,12 +1,15 @@
 import { useState } from 'react';
+import { useTheme } from '../../app/ThemeContext';
 import { useWorld } from '../../app/WorldContext';
 import { WORLD_DISTRICTS, getDistrictById, getUniqueWorldEdges, type WorldDistrictId } from '../../lib/spatialWorld';
 
 /**
- * Accessible interactive SVG architectural world atlas used automatically when
+ * Accessible interactive SVG world atlas used automatically when
  * the user selects Lite rendering mode or when WebGL is unavailable/lost.
+ * Matches the NOCTURNE void-black, obsidian & electric-violet identity.
  */
 export function SpatialLiteWorldMap() {
+  const { theme } = useTheme();
   const { activeDistrict, recentDistricts, flyToDistrict } = useWorld();
   const [focusedId, setFocusedId] = useState<WorldDistrictId>(activeDistrict);
   const edges = getUniqueWorldEdges();
@@ -15,44 +18,67 @@ export function SpatialLiteWorldMap() {
   const ty = (z: number) => 320 + z * 8.4;
 
   const preview = getDistrictById(focusedId);
+  const isDark = theme === 'dark';
+  const getAccent = (id: WorldDistrictId) => {
+    const d = getDistrictById(id);
+    return isDark ? d.accentCss : d.accentCssLight;
+  };
+  const previewAccent = getAccent(focusedId);
 
   return (
-    <div className="absolute inset-0 bg-canvas draft-grid flex flex-col items-center justify-center overflow-hidden">
+    <div
+      className="absolute inset-0 flex flex-col items-center justify-center overflow-hidden"
+      style={{
+        background: isDark
+          ? 'radial-gradient(ellipse 76% 68% at 52% 45%, rgba(118,41,217,0.22) 0%, rgba(38,16,61,0.28) 40%, #08060d 84%)'
+          : 'radial-gradient(ellipse 78% 68% at 52% 45%, rgba(109,40,217,0.09) 0%, rgba(216,210,226,0.28) 42%, #f3f1f7 84%)',
+      }}
+    >
       <svg
-        viewBox="0 0 1000 640"
-        className="w-full h-full max-w-[1400px] max-h-[900px]"
+        viewBox={activeDistrict === 'home' ? '-220 0 1160 640' : '0 0 1000 640'}
+        className="w-full h-full max-w-[1440px] max-h-[900px]"
         role="group"
         aria-label="Draftwork interactive atlas map"
       >
-        {/* Concentric compass rings */}
-        <circle cx="500" cy="320" r="130" fill="none" stroke="var(--border)" strokeWidth="1" />
-        <circle cx="500" cy="320" r="260" fill="none" stroke="var(--border)" strokeWidth="1" strokeDasharray="4 6" />
-        <circle cx="500" cy="320" r="380" fill="none" stroke="var(--border)" strokeWidth="1" opacity="0.55" />
+        {/* Subtle concentric ultraviolet calibration rings */}
+        <circle cx="500" cy="320" r="130" fill="none" stroke={isDark ? 'rgba(216,210,226,0.08)' : 'rgba(22,13,37,0.08)'} strokeWidth="1" />
+        <circle cx="500" cy="320" r="256" fill="none" stroke={isDark ? 'rgba(192,132,252,0.1)' : 'rgba(109,40,217,0.1)'} strokeWidth="1" strokeDasharray="3 8" />
+        <circle cx="500" cy="320" r="378" fill="none" stroke={isDark ? 'rgba(216,210,226,0.05)' : 'rgba(22,13,37,0.05)'} strokeWidth="1" />
 
-        {/* Causeway connections (highlight edges linked to active district) */}
+        {/* Luminous electric-violet curved passages connecting destinations */}
         {edges.map(({ from, to }) => {
           const connected = from.id === activeDistrict || to.id === activeDistrict;
+          const x1 = tx(from.position.x);
+          const y1 = ty(from.position.z);
+          const x2 = tx(to.position.x);
+          const y2 = ty(to.position.z);
+          const mx = (x1 + x2) / 2;
+          const my = (y1 + y2) / 2 - 14;
+          const strokeColor = connected
+            ? getAccent(activeDistrict)
+            : isDark
+              ? 'rgba(168,85,247,0.22)'
+              : 'rgba(109,40,217,0.16)';
           return (
-            <line
+            <path
               key={`${from.id}-${to.id}`}
-              x1={tx(from.position.x)}
-              y1={ty(from.position.z)}
-              x2={tx(to.position.x)}
-              y2={ty(to.position.z)}
-              stroke="var(--accent)"
-              strokeOpacity={connected ? 0.72 : 0.25}
-              strokeWidth={connected ? 2.2 : 1.3}
+              d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
+              fill="none"
+              stroke={strokeColor}
+              strokeOpacity={connected ? 0.78 : 0.45}
+              strokeWidth={connected ? 2.0 : 1.1}
             />
           );
         })}
 
-        {/* District architectural markers (full keyboard + pointer support) */}
+        {/* Obsidian destination markers */}
         {WORLD_DISTRICTS.map((d) => {
           const cx = tx(d.position.x);
           const cy = ty(d.position.z);
           const active = d.id === activeDistrict;
           const isFocused = d.id === focusedId;
           const isRecent = recentDistricts.includes(d.id);
+          const accent = isDark ? d.accentCss : d.accentCssLight;
           return (
             <g
               key={d.id}
@@ -70,33 +96,41 @@ export function SpatialLiteWorldMap() {
               tabIndex={0}
               aria-label={`Open ${d.label} — ${d.purpose}`}
             >
-              {/* Invisible generous hit area for comfortable mobile tapping */}
-              <circle cx={cx} cy={cy} r={30} fill="transparent" />
+              <circle
+                cx={cx}
+                cy={cy}
+                r={active ? 38 : 26}
+                fill={accent}
+                fillOpacity={active ? (isDark ? 0.18 : 0.12) : isFocused ? 0.12 : 0.04}
+              />
+              <circle cx={cx} cy={cy} r={32} fill="transparent" />
               {isFocused && !active ? (
                 <circle
                   cx={cx}
                   cy={cy}
                   r={22}
                   fill="none"
-                  stroke="var(--accent)"
-                  strokeWidth="1.5"
-                  strokeDasharray="3 3"
+                  stroke={accent}
+                  strokeOpacity={0.72}
+                  strokeWidth="1.3"
+                  strokeDasharray="3 4"
                 />
               ) : null}
               <circle
                 cx={cx}
                 cy={cy}
-                r={active ? 22 : 15}
-                fill={active ? 'var(--accent-soft)' : 'var(--surface)'}
-                stroke={active ? 'var(--accent)' : isRecent ? 'var(--accent)' : 'var(--border-strong)'}
-                strokeOpacity={active ? 1 : isRecent ? 0.65 : 1}
-                strokeWidth={active ? 2.2 : 1.4}
+                r={active ? 21 : 14}
+                fill={isDark ? '#100b16' : '#faf9fc'}
+                stroke={accent}
+                strokeOpacity={active ? 0.95 : isRecent ? 0.78 : 0.42}
+                strokeWidth={active ? 2.0 : 1.2}
               />
               <circle
                 cx={cx}
                 cy={cy}
-                r={active ? 5 : 3.2}
-                fill={active || isRecent ? 'var(--accent)' : 'var(--text-secondary)'}
+                r={active ? 5.0 : 3.2}
+                fill={accent}
+                fillOpacity={active || isRecent ? 1 : 0.78}
               />
               <text
                 x={cx}
@@ -106,7 +140,7 @@ export function SpatialLiteWorldMap() {
                 fontSize={active ? 13.5 : 11.5}
                 fontFamily="Manrope, system-ui, sans-serif"
                 fontWeight={active ? 600 : 500}
-                letterSpacing="0.02em"
+                letterSpacing="0.025em"
               >
                 {d.shortLabel}
               </text>
@@ -115,11 +149,13 @@ export function SpatialLiteWorldMap() {
         })}
       </svg>
 
-      {/* Lightweight Lite-Mode Focus Readout */}
-      <div className="pointer-events-none hidden sm:flex fixed top-[62px] left-7 z-10 px-3 py-1.5 border border-line bg-surface/92 items-center gap-2 text-xs">
-        <span className="font-medium text-ink">{preview.label}</span>
-        <span className="text-ink-muted">— {preview.purpose}</span>
-      </div>
+      {focusedId !== activeDistrict ? (
+        <div className="pointer-events-none hidden sm:flex fixed top-[62px] left-7 z-10 px-3.5 py-1.5 rounded-sm border border-line bg-surface items-center gap-2.5 text-xs shadow-sm">
+          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: previewAccent }} aria-hidden="true" />
+          <span className="font-medium text-ink">{preview.label}</span>
+          <span className="text-ink-muted">— {preview.purpose}</span>
+        </div>
+      ) : null}
     </div>
   );
 }

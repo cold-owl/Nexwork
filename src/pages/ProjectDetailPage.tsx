@@ -717,8 +717,8 @@ export default function ProjectDetailPage() {
   return (
     <div className="min-h-full">
       {!focusMode ? (
-        <section className="relative bg-canvas-subtle border-b border-line overflow-hidden">
-          <div className="relative h-[220px] sm:h-[250px] lg:h-[270px] w-full">
+        <section className="relative overflow-hidden border-b border-line bg-[radial-gradient(ellipse_90%_85%_at_18%_0%,rgba(118,41,217,0.14)_0%,transparent_72%)]">
+          <div className="pointer-events-none absolute inset-0 lg:left-[28%] opacity-35">
             <SpatialStage
               kind="projects"
               frameless
@@ -730,20 +730,16 @@ export default function ProjectDetailPage() {
               }}
               heightClass="h-full"
             />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-canvas/35 to-canvas/20" />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas/85 via-canvas/30 to-transparent" />
-            <div className="absolute inset-0 max-w-[1360px] mx-auto px-5 md:px-10 py-6 flex flex-col justify-between">
-              <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">
-                <span>
-                  <span className="text-accent">Project</span> · {project.maturityLevel} architecture
-                </span>
-                <span>
-                  {activeMembers.length} members · {project.tasks.length} tasks
-                </span>
-              </div>
-              <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-ink-muted">
-                /{project.slug}
-              </p>
+          </div>
+          <div className="relative max-w-[1360px] mx-auto px-5 md:px-10 py-6 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">
+            <span>
+              <span className="text-accent">Project</span> · {project.maturityLevel} architecture
+            </span>
+            <div className="flex flex-wrap items-center gap-4">
+              <span>
+                {activeMembers.length} members · {project.tasks.length} tasks
+              </span>
+              <span className="text-ink-secondary">/{project.slug}</span>
             </div>
           </div>
         </section>

@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Flag, MessageSquare, Pencil, Search, ThumbsUp, Trash2 } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
+import { useSpatial } from '../app/SpatialContext';
+import { useOptionalWorld } from '../app/WorldContext';
 import { COMMUNITY_CATEGORIES, type CommunityCategory, type CommunityPost, type ProjectSummary } from '../types/domain';
 import { formatRelativeDate } from '../lib/format';
 import { Button } from '../components/ui/Button';
@@ -12,6 +14,9 @@ import { SpatialStage } from '../components/spatial/SpatialStage';
 
 export default function CommunityPage() {
   const { user } = useAuth();
+  const { tierConfig } = useSpatial();
+  const world = useOptionalWorld();
+  const showInlineStage = !world || !tierConfig.useWebGL;
   const navigate = useNavigate();
 
   const [posts, setPosts] = useState<CommunityPost[]>([]);
@@ -244,7 +249,10 @@ export default function CommunityPage() {
         {/* Sticky Left Column: Masthead + Frameless 3D Constellation + Vertical Topic Rail */}
         <aside className="lg:col-span-4 lg:sticky lg:top-8 space-y-6">
           <div>
-            <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-accent">04 / Dispatches</p>
+            <p className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.16em] text-amber">
+              <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-amber" />
+              Dispatches
+            </p>
             <h1 className="mt-2 font-display text-4xl font-semibold tracking-[-0.03em] leading-[1.0] text-ink">
               Community
             </h1>
@@ -258,19 +266,21 @@ export default function CommunityPage() {
             </div>
           </div>
 
-          <div className="border-y border-line py-2">
-            <SpatialStage
-              kind="community"
-              frameless
-              data={{
-                seed: `community:${activeCategory}`,
-                primaryCount: visiblePosts.length,
-                activeLabel: activeCategory,
-              }}
-              caption={`${visiblePosts.length} active ${visiblePosts.length === 1 ? 'thread' : 'threads'} · ${activeCategory}`}
-              heightClass="h-[220px] lg:h-[240px]"
-            />
-          </div>
+          {showInlineStage ? (
+            <div className="border-y border-line py-2">
+              <SpatialStage
+                kind="community"
+                frameless
+                data={{
+                  seed: `community:${activeCategory}`,
+                  primaryCount: visiblePosts.length,
+                  activeLabel: activeCategory,
+                }}
+                caption={`${visiblePosts.length} active ${visiblePosts.length === 1 ? 'thread' : 'threads'} · ${activeCategory}`}
+                heightClass="h-[220px] lg:h-[240px]"
+              />
+            </div>
+          ) : null}
 
           <CommunityTopicBar signedIn={Boolean(user)} />
         </aside>
@@ -279,11 +289,11 @@ export default function CommunityPage() {
         <div className="lg:col-span-8 min-w-0">
           <div className="pb-4 border-b border-line space-y-3">
             <div className="overflow-x-auto">
-              <div className="flex items-center gap-x-5 gap-y-2 min-w-max">
+              <div className="flex items-center gap-x-4 gap-y-2 min-w-max">
                 <button
                   type="button"
                   onClick={() => setActiveCategory('all')}
-                  className={`relative pb-2 text-xs font-mono uppercase tracking-[0.1em] transition-colors cursor-pointer tabular-nums ${
+                  className={`relative pb-2 text-[11px] font-mono uppercase tracking-[0.08em] transition-colors cursor-pointer tabular-nums ${
                     activeCategory === 'all'
                       ? 'text-ink'
                       : 'text-ink-muted hover:text-ink-secondary'
@@ -291,7 +301,7 @@ export default function CommunityPage() {
                 >
                   All <span className="ml-1 text-ink-muted">{posts.length}</span>
                   {activeCategory === 'all' ? (
-                    <span className="absolute inset-x-0 bottom-0 h-[2px] bg-accent" aria-hidden="true" />
+                    <span className="absolute inset-x-0 bottom-0 h-[2px] bg-amber" aria-hidden="true" />
                   ) : null}
                 </button>
                 {COMMUNITY_CATEGORIES.map((cat) => {
@@ -302,14 +312,14 @@ export default function CommunityPage() {
                       key={cat.id}
                       type="button"
                       onClick={() => setActiveCategory(cat.id)}
-                      className={`relative pb-2 text-xs font-mono uppercase tracking-[0.1em] transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
+                      className={`relative pb-2 text-[11px] font-mono uppercase tracking-[0.08em] transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
                         isActive ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary'
                       }`}
                     >
                       {cat.label}
                       {count > 0 ? <span className="ml-1 text-ink-muted">{count}</span> : null}
                       {isActive ? (
-                        <span className="absolute inset-x-0 bottom-0 h-[2px] bg-accent" aria-hidden="true" />
+                        <span className="absolute inset-x-0 bottom-0 h-[2px] bg-amber" aria-hidden="true" />
                       ) : null}
                     </button>
                   );
@@ -333,36 +343,36 @@ export default function CommunityPage() {
           </div>
 
       {statusNotice ? (
-        <div role="status" className="mt-4 px-4 py-2.5 border border-line-strong bg-surface rounded-md text-xs text-ink">
+        <div role="status" className="mt-4 pl-4 py-1.5 border-l-2 border-accent text-xs text-ink">
           {statusNotice}
         </div>
       ) : null}
 
       {actionError ? (
-        <div role="alert" className="mt-4 px-4 py-2.5 border border-danger/50 bg-surface rounded-md text-xs text-danger">
+        <div role="alert" className="mt-4 pl-4 py-1.5 border-l-2 border-danger text-xs text-danger">
           {actionError}
         </div>
       ) : null}
 
       {composerOpen ? (
-        <form onSubmit={handlePublish} className="my-6 border border-line bg-surface rounded-lg p-6 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+        <form onSubmit={handlePublish} className="my-6 border-y border-line py-6 space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-5">
             <input
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Clear, descriptive headline..."
               aria-label="Post title"
-              className="sm:col-span-8 h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              className="sm:col-span-8 h-10 text-sm nocturne-field"
             />
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value as CommunityCategory)}
               aria-label="Post category"
-              className="sm:col-span-4 h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              className="sm:col-span-4 h-10 text-sm nocturne-field"
             >
               {COMMUNITY_CATEGORIES.map((cat) => (
-                <option key={cat.id} value={cat.id}>
+                <option key={cat.id} value={cat.id} className="bg-canvas text-ink">
                   {cat.label}
                 </option>
               ))}
@@ -377,11 +387,11 @@ export default function CommunityPage() {
                 id="community-project"
                 value={projectId}
                 onChange={(e) => setProjectId(e.target.value)}
-                className="w-full sm:w-auto sm:min-w-[260px] h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink-secondary"
+                className="w-full sm:w-auto sm:min-w-[260px] h-9 text-xs nocturne-field"
               >
-                <option value="">No linked project (optional)</option>
+                <option value="" className="bg-canvas text-ink">No linked project (optional)</option>
                 {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
+                  <option key={p.id} value={p.id} className="bg-canvas text-ink">
                     Project: {p.name}
                   </option>
                 ))}
@@ -395,7 +405,7 @@ export default function CommunityPage() {
             onChange={(e) => setContent(e.target.value)}
             placeholder="Share context, findings, or the specific question you want feedback on."
             aria-label="Post content"
-            className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+            className="w-full py-2 text-sm nocturne-field resize-y"
           />
           {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
           <div className="flex justify-end gap-2">
@@ -441,14 +451,24 @@ export default function CommunityPage() {
             const isAuthorOrAdmin = user && (user.id === post.userId || user.platformRole === 'admin');
             const isEditing = editingPostId === post.id;
             return (
-            <article key={post.id} className="py-7">
+            <article key={post.id} data-nocturne-row className="py-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted font-mono">
-                  <span>{COMMUNITY_CATEGORIES.find((c) => c.id === post.category)?.label ?? post.category}</span>
-                  <span>&middot;</span>
-                  <Link to={`/u/${post.username}`} className="text-ink-secondary hover:text-ink font-sans font-medium">
+                <div className="flex flex-wrap items-center gap-2.5 text-xs text-ink-muted font-mono">
+                  <span
+                    aria-hidden="true"
+                    className="w-6 h-6 rounded-full bg-amber/15 border border-amber/35 text-amber text-[10px] font-display font-semibold inline-flex items-center justify-center shrink-0"
+                  >
+                    {(post.displayName || post.username || 'D')
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((part) => part[0]?.toUpperCase() ?? '')
+                      .join('')}
+                  </span>
+                  <Link to={`/u/${post.username}`} className="text-ink hover:text-amber font-sans font-medium transition-colors">
                     {post.displayName}
                   </Link>
+                  <span>&middot;</span>
+                  <span className="text-amber/85">{COMMUNITY_CATEGORIES.find((c) => c.id === post.category)?.label ?? post.category}</span>
                   <span>&middot;</span>
                   <span>{formatRelativeDate(post.createdAt)}</span>
                   {post.isDemo ? (
@@ -500,23 +520,23 @@ export default function CommunityPage() {
               </div>
 
               {isEditing ? (
-                <form onSubmit={(e) => handleSavePostEdit(e, post.id)} className="mt-3 space-y-3 border border-line bg-surface rounded-lg p-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <form onSubmit={(e) => handleSavePostEdit(e, post.id)} className="mt-4 space-y-4 border-l-2 border-accent pl-4 py-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
                     <input
                       required
                       value={editTitle}
                       onChange={(e) => setEditTitle(e.target.value)}
                       aria-label="Edit post title"
-                      className="sm:col-span-8 h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                      className="sm:col-span-8 h-9 text-sm nocturne-field"
                     />
                     <select
                       value={editCategory}
                       onChange={(e) => setEditCategory(e.target.value as CommunityCategory)}
                       aria-label="Edit post category"
-                      className="sm:col-span-4 h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink"
+                      className="sm:col-span-4 h-9 text-xs nocturne-field"
                     >
                       {COMMUNITY_CATEGORIES.map((cat) => (
-                        <option key={cat.id} value={cat.id}>
+                        <option key={cat.id} value={cat.id} className="bg-canvas text-ink">
                           {cat.label}
                         </option>
                       ))}
@@ -528,7 +548,7 @@ export default function CommunityPage() {
                     value={editContent}
                     onChange={(e) => setEditContent(e.target.value)}
                     aria-label="Edit post content"
-                    className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                    className="w-full py-2 text-sm nocturne-field resize-y"
                   />
                   <div className="flex justify-end gap-2">
                     <Button variant="secondary" size="sm" onClick={() => setEditingPostId(null)}>
@@ -541,22 +561,22 @@ export default function CommunityPage() {
                 </form>
               ) : (
                 <>
-                  <h2 className="mt-2 text-lg font-semibold tracking-tight text-ink">{post.title}</h2>
+                  <h2 className="mt-2 font-display text-xl font-semibold tracking-tight text-ink">{post.title}</h2>
                   <p className="mt-2 text-sm leading-relaxed text-ink-secondary whitespace-pre-line">
                     {post.content}
                   </p>
                 </>
               )}
 
-              <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-ink-muted">
+              <div className="mt-4 flex flex-wrap items-center gap-5 text-xs text-ink-muted">
                 <button
                   type="button"
                   onClick={() => handleReact(post.id)}
                   aria-pressed={post.viewerReacted}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors cursor-pointer tabular-nums ${
+                  className={`inline-flex items-center gap-1.5 py-0.5 transition-colors cursor-pointer tabular-nums ${
                     post.viewerReacted
-                      ? 'border-accent text-accent bg-accent-soft'
-                      : 'border-line text-ink-secondary hover:text-ink hover:bg-surface'
+                      ? 'text-amber font-medium'
+                      : 'text-ink-secondary hover:text-ink'
                   }`}
                 >
                   <ThumbsUp className="w-3.5 h-3.5" aria-hidden="true" />
@@ -589,7 +609,7 @@ export default function CommunityPage() {
               {reportingPostId === post.id ? (
                 <form
                   onSubmit={(e) => handleSubmitReport(e, post.id)}
-                  className="mt-3 max-w-xl border border-line bg-surface rounded-md p-3 flex flex-col sm:flex-row gap-2"
+                  className="mt-4 max-w-xl border-l-2 border-danger pl-4 py-1 flex flex-col sm:flex-row gap-3 items-start sm:items-end"
                 >
                   <input
                     required
@@ -598,7 +618,7 @@ export default function CommunityPage() {
                     onChange={(e) => setReportReason(e.target.value)}
                     placeholder="Briefly describe the issue (min. 10 characters)..."
                     aria-label="Report reason"
-                    className="flex-1 h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink"
+                    className="flex-1 w-full h-9 text-xs nocturne-field"
                   />
                   <div className="flex items-center gap-2 shrink-0">
                     <Button type="submit" size="sm">
@@ -674,7 +694,7 @@ export default function CommunityPage() {
                         }
                         placeholder="Add a constructive reply..."
                         aria-label={`Reply to ${post.title}`}
-                        className="flex-1 h-9 px-3 text-xs bg-surface border border-line rounded-md text-ink"
+                        className="flex-1 h-9 text-xs nocturne-field"
                       />
                       <Button type="submit" variant="secondary" size="sm">
                         Reply
