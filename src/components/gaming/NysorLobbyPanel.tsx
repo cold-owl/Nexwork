@@ -746,7 +746,7 @@ export function NysorLobbyPanel() {
             Quests reference real files, CMake test targets, and GitHub issues (#22–#28) from{' '}
             <span className="text-ink font-medium">project-nysor</span>. Nysor stays an independent
             project — rank never buys authority, makes an opinion automatically correct, or converts
-            into Credits or automatic reputation.
+            into automatic Professional Reputation. Eligible accepted quests also award universal DP.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
             <a
@@ -760,8 +760,11 @@ export function NysorLobbyPanel() {
             </a>
             <span className="inline-flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-              Separate from GP, Credits &amp; Reputation
+              NP tracks Nysor rank · separate from GP, real money &amp; PR
             </span>
+            <Link to="/wallet" className="text-ink-secondary hover:text-ink underline underline-offset-4">
+              DP Wallet
+            </Link>
           </div>
         </div>
 

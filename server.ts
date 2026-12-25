@@ -1115,6 +1115,17 @@ async function startServer() {
     },
   );
 
+  // Unified economy routes (migration 0022_unified_draftwork_economy.sql) run in Cloudflare Workers + D1.
+  app.use(
+    ['/api/economy', '/api/wallet', '/api/admin/economy'],
+    (_req, res) => {
+      res.status(501).json({
+        error: 'The unified Draftwork Points (DP) wallet requires additive D1 migration 0022_unified_draftwork_economy.sql on the Cloudflare Workers + D1 backend.',
+        status: 'migration_pending',
+      });
+    },
+  );
+
   // Vite dev middleware or static dist serve
   if (!isProduction) {
     const vite = await createViteServer({

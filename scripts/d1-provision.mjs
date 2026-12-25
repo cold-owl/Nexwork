@@ -282,10 +282,11 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
   '0019_github_oauth_connections.sql',
   '0020_github_ecosystem_integration.sql',
   '0021_draftwork_ecosystem.sql',
+  '0022_unified_draftwork_economy.sql',
 ]);
 
-export const EXPECTED_FULL_INDEX_COUNT = 190;
-export const EXPECTED_FULL_TRIGGER_COUNT = 36;
+export const EXPECTED_FULL_INDEX_COUNT = 202;
+export const EXPECTED_FULL_TRIGGER_COUNT = 40;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
   'account_restrictions', 'ai_usage_logs', 'api_keys', 'async_team_updates',
@@ -340,6 +341,10 @@ export const EXPECTED_FULL_TABLES = Object.freeze([
   'guild_challenge_entries', 'guild_invitations', 'guild_members',
   'guild_membership_events', 'guilds', 'reputation_ledger',
   'squad_members', 'squads',
+  'dp_fraud_signals', 'dp_legacy_migration_batches', 'dp_legacy_migration_snapshots',
+  'dp_pending_rewards', 'dp_reward_policies', 'dp_spend_catalog',
+  'dp_user_entitlements', 'draftwork_points_balances', 'draftwork_points_ledger',
+  'economy_audit_log',
   'task_dependencies', 'task_templates', 'task_watchers',
   'user_coordination_preferences', 'user_eligibility_declarations', 'users',
 ]);

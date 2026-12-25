@@ -603,11 +603,11 @@ export default function GamingPage() {
         <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-ink-muted">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
-            Gaming Points track progression &amp; gaming leaderboards only
+            GP tracks gaming progression &amp; levels only — accepted missions also award universal Draftwork Points (DP)
           </span>
-          <span>Separate from Draftwork Credits, real money, and Professional Reputation</span>
-          <Link to="/credits" className="text-ink-secondary hover:text-ink underline underline-offset-4">
-            Credits ledger
+          <span>Separate from real money and Professional Reputation (PR)</span>
+          <Link to="/wallet" className="text-ink-secondary hover:text-ink underline underline-offset-4">
+            DP Wallet
           </Link>
         </div>
 

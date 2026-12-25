@@ -22,6 +22,8 @@ import {
   type NysorSpecializationId,
   type NysorSubmissionStatus,
 } from '../../src/lib/nysorLobby.ts';
+import { computeNysorQuestDp } from '../../src/lib/unifiedEconomy.ts';
+import { tryAwardDpNonFatal } from './dpService.ts';
 import { isSafeHttpUrl } from '../../src/lib/validation.ts';
 import { isMissingSchemaError, isUniqueConstraintError, normalizeSlug, safeJsonParse } from './d1Compat.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
@@ -751,6 +753,19 @@ export async function handleV8NysorLobbyWorkerRoute(
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             ).bind(`npl-${crypto.randomUUID()}`, sub.user_id, Number(sub.reward_points), sub.specialization, sub.difficulty, sub.quest_id, sub.id, `Accepted quest: ${sub.title}`, key, now),
           ]);
+          // Additive unified Draftwork Points (DP) award under pilot policy (10–50 DP)
+          await tryAwardDpNonFatal(env.DB, {
+            userId: sub.user_id,
+            policyKey: 'nysor_contribution',
+            requestedAmount: computeNysorQuestDp(sub.difficulty),
+            sourceSystem: 'nysor',
+            sourceEventId: sub.id,
+            idempotencyKey: `dp-nysor:${sub.id}`,
+            description: `Accepted Nysor quest: ${sub.title}`,
+            metadata: { questId: sub.quest_id, specialization: sub.specialization, difficulty: sub.difficulty },
+            actorUserId: user.id,
+            actorService: 'nysor_quest_review',
+          });
         } else {
           await env.DB.prepare(
             `UPDATE nysor_quest_submissions SET status = ?, reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ?`,

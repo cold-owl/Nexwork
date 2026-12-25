@@ -19,6 +19,7 @@ import {
   type RewardAllocationInput,
 } from '../../src/lib/ecosystemPlatform.ts';
 import { isMissingSchemaError, isUniqueConstraintError } from './d1Compat.ts';
+import { tryAwardDpNonFatal } from './dpService.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
 import {
   type OptionalUserFn,
@@ -866,6 +867,19 @@ export async function handleChallengeRoutes(
           reason: `Rank #${awardRank} solution for "${String(challenge.title)}"${recipient.note ? ` (${recipient.note})` : ''}`,
           idempotencyKey: `challenge_award:${awardId}:${recipient.userId}`,
           createdByUserId: auth.user.id,
+        });
+        // Additive unified Draftwork Points (DP) award — completely separate from PR ledger
+        await tryAwardDpNonFatal(env.DB, {
+          userId: recipient.userId,
+          policyKey: awardRank === 1 ? 'challenge_solution_exceptional' : 'challenge_solution_accepted',
+          requestedAmount: awardRank === 1 ? 200 : 100,
+          sourceSystem: 'challenges',
+          sourceEventId: awardId,
+          idempotencyKey: `dp-challenge:${awardId}:${recipient.userId}`,
+          description: `Rank #${awardRank} challenge solution: "${String(challenge.title)}"`,
+          metadata: { challengeId: String(challenge.id), awardRank, submissionId },
+          actorUserId: auth.user.id,
+          actorService: 'challenge_award',
         });
         await maybeAwardAchievement(env.DB, recipient.userId, 'first_accepted_solution', 'challenge_award', awardId, auth.user.id);
         if (awardRank === 1) {

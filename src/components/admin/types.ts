@@ -4,6 +4,7 @@ export type AdminSection =
   | 'organizations'
   | 'moderation'
   | 'ecosystem'
+  | 'economy'
   | 'integrations'
   | 'health'
   | 'security'

@@ -29,7 +29,7 @@ const PortfolioPage = lazy(() => import('./pages/PortfolioPage'));
 const ServicesPage = lazy(() => import('./pages/ServicesPage'));
 const EcosystemPage = lazy(() => import('./pages/EcosystemPage'));
 const ExtensionsPage = lazy(() => import('./pages/ExtensionsPage'));
-const CreditsPage = lazy(() => import('./pages/CreditsPage'));
+const WalletPage = lazy(() => import('./pages/WalletPage'));
 const CloudPage = lazy(() => import('./pages/CloudPage'));
 const AchievementsPage = lazy(() => import('./pages/AchievementsPage'));
 const GamingPage = lazy(() => import('./pages/GamingPage'));
@@ -103,7 +103,8 @@ export default function App() {
                     <Route path="/orders" element={<ServicesPage />} />
                     <Route path="/ecosystem" element={<EcosystemPage />} />
                     <Route path="/extensions" element={<ExtensionsPage />} />
-                    <Route path="/credits" element={<CreditsPage />} />
+                    <Route path="/wallet" element={<WalletPage />} />
+                    <Route path="/credits" element={<WalletPage />} />
                     <Route path="/cloud" element={<CloudPage />} />
                     <Route path="/achievements" element={<AchievementsPage />} />
                     <Route path="/gaming" element={<GamingPage />} />

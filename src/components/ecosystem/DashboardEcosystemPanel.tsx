@@ -54,7 +54,7 @@ export function DashboardEcosystemPanel() {
         <div>
           <h2 className="text-base font-semibold text-ink">Ecosystem activity</h2>
           <p className="text-xs text-ink-secondary">
-            Challenges, guilds, collaboration roles, and professional reputation (separate from GP &amp; NP).
+            Challenges, guilds, collaboration roles, and Professional Reputation (strictly separate from DP, GP &amp; NP).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

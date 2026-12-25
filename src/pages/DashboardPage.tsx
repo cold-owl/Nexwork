@@ -507,7 +507,7 @@ export default function DashboardPage() {
           <span className="text-ink-muted" aria-hidden="true">·</span>
           <Link to="/extensions" className="hover:text-ink transition-colors">Extensions</Link>
           <span className="text-ink-muted" aria-hidden="true">·</span>
-          <Link to="/credits" className="hover:text-ink transition-colors">Credits</Link>
+          <Link to="/wallet" className="hover:text-ink transition-colors">DP Wallet</Link>
           <span className="text-ink-muted" aria-hidden="true">·</span>
           <Link to="/achievements" className="hover:text-ink transition-colors">Achievements</Link>
           <span className="text-ink-muted" aria-hidden="true">·</span>

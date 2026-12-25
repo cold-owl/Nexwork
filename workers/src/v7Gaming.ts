@@ -13,6 +13,8 @@ import {
 import { isSafeHttpUrl } from '../../src/lib/validation.ts';
 import { isMissingSchemaError, isUniqueConstraintError, safeJsonParse } from './d1Compat.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
+import { computeGamingMissionDp } from '../../src/lib/unifiedEconomy.ts';
+import { tryAwardDpNonFatal } from './dpService.ts';
 import type { UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
 
@@ -172,7 +174,7 @@ export async function handleV7GamingWorkerRoute(
       const submissionId = decodeURIComponent(reviewMatch[1]);
       const sub = await env.DB.prepare(
         `SELECT s.id, s.mission_id, s.user_id, s.team_id, s.summary, s.evidence_url, s.status, s.created_at,
-                m.track, m.season_id, m.points_reward, m.title,
+                m.track, m.difficulty, m.season_id, m.points_reward, m.title,
                 u.username, u.display_name, t.name AS team_name
          FROM gaming_submissions s
          JOIN gaming_missions m ON m.id = s.mission_id
@@ -191,6 +193,7 @@ export async function handleV7GamingWorkerRoute(
           status: SubmissionStatus;
           created_at: string;
           track: MissionTrack;
+          difficulty: string;
           season_id: string;
           points_reward: number;
           title: string;
@@ -260,6 +263,22 @@ export async function handleV7GamingWorkerRoute(
         await env.DB.batch(statements);
         awardedUserIds = recipients;
         pointsAwardedTotal = reward * recipients.length;
+        // Additive unified Draftwork Points (DP) award under pilot policy (2–10 DP)
+        const dpAmount = computeGamingMissionDp(String(sub.difficulty), reward);
+        for (const recipientId of recipients) {
+          await tryAwardDpNonFatal(env.DB, {
+            userId: recipientId,
+            policyKey: 'gaming_mission',
+            requestedAmount: dpAmount,
+            sourceSystem: 'gaming',
+            sourceEventId: sub.id,
+            idempotencyKey: `dp-gaming:${sub.id}:${recipientId}`,
+            description: `Accepted gaming mission: ${sub.title}`,
+            metadata: { missionId: sub.mission_id, track: sub.track, legacyGpAwarded: reward },
+            actorUserId: user.id,
+            actorService: 'gaming_mission_review',
+          });
+        }
       } else {
         await env.DB.prepare(
           `UPDATE gaming_submissions SET status = ?, reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ?`,

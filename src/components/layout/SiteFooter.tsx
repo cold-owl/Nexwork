@@ -41,7 +41,7 @@ export function SiteFooter() {
               <li><Link to="/opportunities" className="hover:text-ink transition-colors">Opportunities</Link></li>
               <li><Link to="/services" className="hover:text-ink transition-colors">Services &amp; orders</Link></li>
               <li><Link to="/extensions" className="hover:text-ink transition-colors">Extensions &amp; tools</Link></li>
-              <li><Link to="/credits" className="hover:text-ink transition-colors">Credits ledger</Link></li>
+              <li><Link to="/wallet" className="hover:text-ink transition-colors">DP Wallet</Link></li>
               <li><Link to="/cloud" className="hover:text-ink transition-colors">Draftwork Cloud</Link></li>
               <li><Link to="/achievements" className="hover:text-ink transition-colors">Achievements</Link></li>
               <li><Link to="/ecosystem" className="hover:text-ink transition-colors">Ecosystem &amp; modularity</Link></li>

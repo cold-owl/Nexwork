@@ -26,6 +26,7 @@ import { AdminUsersPanel } from '../components/admin/AdminUsersPanel';
 import { AdminOrganizationsPanel } from '../components/admin/AdminOrganizationsPanel';
 import { AdminModerationPanel } from '../components/admin/AdminModerationPanel';
 import { AdminEcosystemPanel } from '../components/admin/AdminEcosystemPanel';
+import { AdminEconomyPanel } from '../components/admin/AdminEconomyPanel';
 import { AdminNoticesPanel } from '../components/admin/AdminNoticesPanel';
 import {
   AdminHealthPanel,
@@ -56,6 +57,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'organizations', label: 'Organizations', icon: Building2 },
       { id: 'moderation', label: 'Moderation & safety', icon: ShieldAlert },
       { id: 'ecosystem', label: 'Ecosystem & rep', icon: ShieldCheck },
+      { id: 'economy', label: 'Economy (DP)', icon: Activity },
       { id: 'notices', label: 'Announcements', icon: Megaphone },
     ],
   },
@@ -90,6 +92,10 @@ const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = 
   ecosystem: {
     title: 'Ecosystem & reputation',
     subtitle: 'Moderate challenge disputes, ecosystem reports, and issue audited compensating reputation reversals.',
+  },
+  economy: {
+    title: 'Unified Economy (DP)',
+    subtitle: 'Monitor Draftwork Points supply, reconcile wallets, adjust pilot policies, and preview legacy conversions.',
   },
   notices: {
     title: 'Announcements',
@@ -560,6 +566,10 @@ export default function AdminPage() {
 
           {section === 'ecosystem' ? (
             <AdminEcosystemPanel isAdmin={isAdmin} />
+          ) : null}
+
+          {section === 'economy' ? (
+            <AdminEconomyPanel isAdmin={isAdmin} />
           ) : null}
 
           {section === 'notices' ? (

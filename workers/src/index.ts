@@ -126,6 +126,7 @@ import { handleV6WorkerRoute } from './v6.ts';
 import { handleV7GamingWorkerRoute } from './v7Gaming.ts';
 import { handleV8NysorLobbyWorkerRoute } from './v8NysorLobby.ts';
 import { handleEcosystemWorkerRoute } from './ecosystem.ts';
+import { handleEconomyWorkerRoute } from './economy.ts';
 import type { Env } from './types.ts';
 
 function getIntegrationStatus(env: Env): IntegrationStatus {
@@ -1281,6 +1282,15 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     () => resolveSessionUser(env.DB, token),
   );
   if (ecosystemResponse) return ecosystemResponse;
+
+  const economyResponse = await handleEconomyWorkerRoute(
+    request,
+    env,
+    pathname,
+    method,
+    requireAuth,
+  );
+  if (economyResponse) return economyResponse;
 
   return jsonResponse({ error: 'Not found', path: pathname }, 404, request, env);
 }

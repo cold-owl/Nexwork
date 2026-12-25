@@ -10,6 +10,8 @@ const EXPECTED_APPEND_ONLY_TABLES = [
   { table: 'nysor_progression_ledger', migration: '0015_v8_nysor_lobby.sql' },
   { table: 'nysor_lobby_audit_events', migration: '0016_v9_nysor_engineering_sync.sql' },
   { table: 'reputation_ledger', migration: '0021_draftwork_ecosystem.sql' },
+  { table: 'draftwork_points_ledger', migration: '0022_unified_draftwork_economy.sql' },
+  { table: 'economy_audit_log', migration: '0022_unified_draftwork_economy.sql' },
 ];
 
 export function rehearseMigrations() {
@@ -88,6 +90,10 @@ export function rehearseMigrations() {
     VALUES ('nla-1', 'u-rehearsal', 'Rehearsal User', 'probe.event', 'nysor_quest', 'nq-1', 'ok', '2026-01-01T00:00:00Z');
     INSERT INTO reputation_ledger (id, user_id, guild_id, squad_id, entry_type, category, source_type, source_id, amount, reason, idempotency_key, reverses_entry_id, created_by_user_id, created_at)
     VALUES ('rep-1', 'u-rehearsal', NULL, NULL, 'award', 'challenge_solver', 'probe', 'p-1', 50, 'probe award', 'probe-rep-1', NULL, 'u-rehearsal', '2026-01-01T00:00:00Z');
+    INSERT INTO draftwork_points_ledger (id, user_id, amount, transaction_type, source_system, source_event_id, idempotency_key, description, metadata_json, reverses_entry_id, actor_user_id, actor_service, created_at)
+    VALUES ('dpl-1', 'u-rehearsal', 10, 'earn', 'community', 'p-1', 'probe-dp-1', 'probe dp award', '{}', NULL, 'u-rehearsal', 'rehearsal', '2026-01-01T00:00:00Z');
+    INSERT INTO economy_audit_log (id, actor_user_id, actor_role, action, target_type, target_id, detail_json, created_at)
+    VALUES ('eal-1', 'u-rehearsal', 'system', 'probe.event', 'dp_ledger', 'dpl-1', '{}', '2026-01-01T00:00:00Z');
   `);
 
   const immutabilityProbes = [];
@@ -97,6 +103,8 @@ export function rehearseMigrations() {
     ['nysor_progression_ledger', "UPDATE nysor_progression_ledger SET delta = 999 WHERE id = 'npl-1'", "DELETE FROM nysor_progression_ledger WHERE id = 'npl-1'"],
     ['nysor_lobby_audit_events', "UPDATE nysor_lobby_audit_events SET action = 'x' WHERE id = 'nla-1'", "DELETE FROM nysor_lobby_audit_events WHERE id = 'nla-1'"],
     ['reputation_ledger', "UPDATE reputation_ledger SET amount = 999 WHERE id = 'rep-1'", "DELETE FROM reputation_ledger WHERE id = 'rep-1'"],
+    ['draftwork_points_ledger', "UPDATE draftwork_points_ledger SET amount = 999 WHERE id = 'dpl-1'", "DELETE FROM draftwork_points_ledger WHERE id = 'dpl-1'"],
+    ['economy_audit_log', "UPDATE economy_audit_log SET action = 'x' WHERE id = 'eal-1'", "DELETE FROM economy_audit_log WHERE id = 'eal-1'"],
   ];
 
   for (const [table, updateSql, deleteSql] of probes) {
