@@ -731,9 +731,6 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
   // The separate destructive approval is still required by migrate mode.
   let cleanupPreflight = null;
   if (cleanupPending) {
-    const cleanup = evaluate0023CleanupPreconditions({  // empty and has no inbound FK from an active table before declaring the plan ready.
-  // The separate destructive approval is still required by migrate mode.
-  if (cleanupPending) {
     const cleanup = evaluate0023CleanupPreconditions({
       objects,
       migrationNames,
