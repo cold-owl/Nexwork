@@ -1,61 +1,53 @@
-# Economy Migration Runbook (`0022` & `0023`)
+# Economy Migration Runbook (`0022`, `0023`, & `0024`)
 
-> **Status:** Migrations `0022_unified_draftwork_economy.sql` and `0023_remove_legacy_currencies.sql` are implemented and rehearsed locally on in-memory SQLite only (`bun run db:rehearse`: 23 migrations, 174 tables, 198 indexes, 34 triggers, 0 FK issues). **Production D1 has not been modified.**
+> **Status:** Migrations `0022_unified_draftwork_economy.sql`, `0023_remove_legacy_currencies.sql`, and `0024_economy_hardening.sql` are implemented and rehearsed locally on in-memory SQLite only (`bun run db:rehearse`: 24 migrations, 175 tables, 205 indexes, 35 triggers, 0 FK issues). **Production D1 has not been modified.**
 
-## 1. Preconditions
+## 1. Preconditions & Durable Backup Policy
 
 Before applying anything to staging or production:
 
-1. Local verification passes (`bun run db:rehearse`, `bun run test:all`, typecheck, frontend build, Worker bundle check).
-2. Full remote D1 backup/export is captured and stored safely outside the repository.
-3. Confirm remote migration state (`npx wrangler d1 migrations list draftwork-db --remote`) shows `0001`–`0021` applied contiguously with no gaps.
+1. Local verification passes (`bun install --frozen-lockfile`, `bun run db:rehearse`, `bun run test:all`, `bun run lint`, `bun run build`, Worker bundle check).
+2. Confirm remote migration state (`npx wrangler d1 migrations list draftwork-db --remote`) shows a contiguous prefix with no gaps or unexpected entries.
+3. Capture a full remote D1 export (`wrangler d1 export draftwork-db --remote --output=...`).
+   - **Important:** The 14-day GitHub Actions workflow artifact in `d1-provision-once.yml` is a **temporary convenience copy only**. Store a copy in durable external backup storage (with access control and retention matching your compliance policy) and **rehearse restoring it into an isolated D1/SQLite database** before running destructive migration `0023`.
 
 ## 2. Step 1 — Apply `0022` to Staging
 
-Apply `0022_unified_draftwork_economy.sql` first so the unified DP schema exists cleanly before cleanup:
+If `0022_unified_draftwork_economy.sql` is not yet applied on the target environment, apply it first and verify all DP tables exist.
 
-```bash
-npx wrangler d1 migrations apply draftwork-db --env staging --remote
-```
+Because remote application state of `0022` cannot be confirmed offline, `0022` is intentionally left unmodified; `0024_economy_hardening.sql` enforces all final invariants forward-only.
 
-Verify all DP tables exist (`draftwork_points_ledger`, `draftwork_points_balances`, `dp_reward_policies`, `dp_spend_catalog`, `dp_user_entitlements`, `dp_pending_rewards`, `dp_fraud_signals`, `economy_audit_log`).
+## 3. Step 2 — Mandatory `0023` Legacy Cleanup Gate
 
-## 3. Step 2 — Check `0023` Preconditions
+`scripts/d1-provision.mjs` automatically enforces ALL of the following preconditions whenever `0023_remove_legacy_currencies.sql` is pending, and **cannot be bypassed with `--force` or `APPROVE_MIGRATE_DRAFTWORK_DB`**:
 
-Run this read-only check against the target database **before** applying `0023`:
+1. Contiguous migration ledger with no gaps, duplicates, or out-of-order entries.
+2. All 5 retired tables (`credit_ledger_entries`, `gaming_points_ledger`, `nysor_progression_ledger`, `dp_legacy_migration_batches`, `dp_legacy_migration_snapshots`) present (when `0022` is applied) and verified to contain **0 rows**.
+3. **Zero** external foreign-key references from non-retired tables pointing into any of the 5 retired tables.
+4. Separate destructive approval phrase passed via `--approve-cleanup=APPROVE_CLEANUP_LEGACY_CURRENCIES` or GitHub workflow input `confirm_legacy_cleanup`.
 
-```sql
-SELECT 'credit_ledger_entries' AS tbl, COUNT(*) AS cnt FROM credit_ledger_entries
-UNION ALL SELECT 'gaming_points_ledger', COUNT(*) FROM gaming_points_ledger
-UNION ALL SELECT 'nysor_progression_ledger', COUNT(*) FROM nysor_progression_ledger
-UNION ALL SELECT 'dp_legacy_migration_batches', COUNT(*) FROM dp_legacy_migration_batches
-UNION ALL SELECT 'dp_legacy_migration_snapshots', COUNT(*) FROM dp_legacy_migration_snapshots;
-```
+If any check fails, the script aborts before executing `wrangler d1 migrations apply`.
 
-**Gate:** All counts must be `0` (or explicitly signed off as disposable test rows) before proceeding. If any non-zero production records exist, halt and archive them externally before dropping tables.
+## 4. Step 3 — Apply `0023` & `0024` to Staging
 
-## 4. Step 3 — Apply `0023` to Staging
+Deploy the updated application code alongside or before applying `0023` and `0024`.
 
-Deploy the updated application code (which removes all runtime queries to the 5 dropped tables) **before or alongside** applying `0023_remove_legacy_currencies.sql`:
+After applying:
+- Verify the 5 retired tables are absent.
+- Verify `dp_reward_events`, `request_fingerprint`, `idx_dp_ledger_unique_reversal`, `idx_dp_entitlements_active_non_consumable`, and `trg_dp_ledger_block_legacy_migration` are present.
+- Run `node scripts/d1-provision.mjs --remote --mode=verify-full` to verify all 175 tables, 205 indexes, 35 triggers, every trigger in `APPEND_ONLY_TABLES`, and zero FK violations.
 
-```bash
-npx wrangler d1 migrations apply draftwork-db --env staging --remote
-```
-
-Verify:
-- The 5 dropped tables (`dp_legacy_migration_snapshots`, `dp_legacy_migration_batches`, `credit_ledger_entries`, `gaming_points_ledger`, `nysor_progression_ledger`) are absent.
-- Preserved DP, PR, Gaming submission/mission, Nysor quest/submission/rank, and Commerce tables remain intact with unchanged row counts.
-
-## 5. Step 4 — Smoke Check & Reconciliation
+## 5. Step 4 — Smoke Check & Paginated Reconciliation
 
 1. Confirm `GET /api/credits/policy` and `POST /api/admin/economy/migration/preview` return `404`.
-2. Confirm `GET /api/economy/overview` returns DP + `commerce` data and `GET /api/admin/economy/overview` returns `totals`, `reputation`, and `commerce`.
-3. Confirm `GET /api/admin/economy/reconcile` reports zero mismatched or negative balances.
-4. Spot-check `/wallet` (no Legacy Balances tab; Draftwork Commerce tab loads) and `/admin` → Economy & Commerce (3 tabs).
+2. Confirm `GET /api/economy/overview` returns DP + `commerce` data and `GET /api/admin/economy/overview` returns `totals`, `rewardEvents`, `reputation`, and `commerce`.
+3. Paginate `GET /api/admin/economy/reconcile?limit=100` (following `nextCursor` until `hasMore === false`) and confirm zero drift and zero missing cache rows across every eligible wallet.
+4. Spot-check `/wallet`, `/gaming` (including Nysor Lobby), and `/admin` → Economy & Commerce (3 tabs).
 
 ## 6. Production Promotion & Rollback
 
 Promote to production only after staging smoke checks pass and written approval is recorded.
 
-- **Do not** manually alter or delete rows in `draftwork_points_ledger` or `reputation_ledger`.
-- If a post-release defect occurs, roll back the Worker/Pages deployment; DP/PR ledger integrity remains intact. Restoring dropped legacy tables requires the pre-migration backup snapshot.
+- **Do not** manually alter or delete rows in `draftwork_points_ledger`, `reputation_ledger`, `economy_audit_log`, or `nysor_lobby_audit_events`.
+- Hard deletion of users with financial/PR history is intentionally blocked by append-only triggers; use soft-deactivation instead.
+- If a post-release defect occurs, roll back the Worker/Pages deployment first. Restoring dropped legacy tables requires the verified durable backup export captured before `0023`.

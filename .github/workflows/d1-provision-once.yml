@@ -1,11 +1,14 @@
 name: Draftwork D1 One-Time Provisioning
 
 # Manual trigger ONLY. Never runs on push, pull_request, schedule, or Worker deploys.
+# IMPORTANT: The 14-day workflow artifact backup below is a temporary convenience copy only.
+# Before applying migrations to production D1, also store a verified export in durable external
+# backup storage and rehearse a restore onto an isolated database.
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Run plan-upgrade first; migrate applies the contiguous 0001-0020 chain after approval."
+        description: "Run plan-upgrade first; migrate applies the contiguous 0001-0024 chain after approval."
         required: true
         type: choice
         default: inspect
@@ -20,6 +23,11 @@ on:
           - seed
       confirm_action:
         description: "Required only for writes: APPROVE_MIGRATE_DRAFTWORK_DB or APPROVE_SEED_DRAFTWORK_DB"
+        required: false
+        type: string
+        default: ""
+      confirm_legacy_cleanup:
+        description: "Required separately ONLY if 0023_remove_legacy_currencies.sql is pending: APPROVE_CLEANUP_LEGACY_CURRENCIES"
         required: false
         type: string
         default: ""
@@ -64,6 +72,7 @@ jobs:
           BACKUP_FILE="draftwork-db-pre-migration-${GITHUB_RUN_ID}.sql"
           npx --yes wrangler d1 export draftwork-db --remote --skip-confirmation --output="$BACKUP_FILE"
           test -s "$BACKUP_FILE"
+          echo "::warning::Temporary 14-day artifact created. Copy to durable external backup storage and verify restore before relying on it for rollback."
 
       - name: Run safe D1 provisioning step
         env:
@@ -71,10 +80,11 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           D1_MODE: ${{ inputs.mode }}
           D1_APPROVAL_PHRASE: ${{ inputs.confirm_action }}
+          D1_LEGACY_CLEANUP_APPROVAL: ${{ inputs.confirm_legacy_cleanup }}
           CI: "true"
         run: node scripts/d1-provision.mjs --remote --mode="$D1_MODE"
 
-      - name: Upload pre-migration D1 backup
+      - name: Upload temporary pre-migration D1 backup artifact (14-day retention)
         if: always() && inputs.mode == 'migrate'
         uses: actions/upload-artifact@v4
         with:

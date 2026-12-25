@@ -1,23 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { APPEND_ONLY_TABLES, RETIRED_TABLES_IN_0023 } from './schema-invariants.mjs';
 
 const MIGRATIONS_DIR = path.resolve(process.cwd(), 'database', 'migrations');
-
-const RETIRED_TABLES_IN_0023 = new Set([
-  'dp_legacy_migration_snapshots',
-  'dp_legacy_migration_batches',
-  'credit_ledger_entries',
-  'gaming_points_ledger',
-  'nysor_progression_ledger',
-]);
-
-const EXPECTED_APPEND_ONLY_TABLES = [
-  { table: 'nysor_lobby_audit_events', migration: '0016_v9_nysor_engineering_sync.sql' },
-  { table: 'reputation_ledger', migration: '0021_draftwork_ecosystem.sql' },
-  { table: 'draftwork_points_ledger', migration: '0022_unified_draftwork_economy.sql' },
-  { table: 'economy_audit_log', migration: '0022_unified_draftwork_economy.sql' },
-];
+const RETIRED_SET = new Set(RETIRED_TABLES_IN_0023);
 
 export function rehearseMigrations() {
   const files = fs
@@ -33,7 +20,7 @@ export function rehearseMigrations() {
     if (file === '0023_remove_legacy_currencies.sql') {
       const drops = [...sql.matchAll(/\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)/gi)].map((m) => m[1]);
       for (const tbl of drops) {
-        if (!RETIRED_TABLES_IN_0023.has(tbl)) {
+        if (!RETIRED_SET.has(tbl)) {
           additiveViolations.push(`${file}: unexpected DROP TABLE ${tbl}`);
         }
       }
@@ -81,10 +68,10 @@ export function rehearseMigrations() {
     .all();
 
   const triggerChecks = [];
-  for (const item of EXPECTED_APPEND_ONLY_TABLES) {
+  for (const item of APPEND_ONLY_TABLES) {
     const matching = triggers.filter((t) => t.tbl_name === item.table).map((t) => t.name);
-    const hasNoUpdate = matching.some((n) => /no_update/i.test(n));
-    const hasNoDelete = matching.some((n) => /no_delete/i.test(n));
+    const hasNoUpdate = matching.includes(item.updateTrigger);
+    const hasNoDelete = matching.includes(item.deleteTrigger);
     triggerChecks.push({
       table: item.table,
       migration: item.migration,
@@ -95,11 +82,12 @@ export function rehearseMigrations() {
     });
   }
 
-  const removedTablesStillPresent = [...RETIRED_TABLES_IN_0023].filter((tbl) => tables.includes(tbl));
+  const removedTablesStillPresent = RETIRED_TABLES_IN_0023.filter((tbl) => tables.includes(tbl));
   const preservedRequired = [
     'draftwork_points_ledger',
     'draftwork_points_balances',
     'dp_reward_policies',
+    'dp_reward_events',
     'dp_spend_catalog',
     'dp_user_entitlements',
     'dp_pending_rewards',
@@ -124,8 +112,8 @@ export function rehearseMigrations() {
     VALUES ('nla-1', 'u-rehearsal', 'Rehearsal User', 'probe.event', 'nysor_quest', 'nq-1', 'ok', '2026-01-01T00:00:00Z');
     INSERT INTO reputation_ledger (id, user_id, guild_id, squad_id, entry_type, category, source_type, source_id, amount, reason, idempotency_key, reverses_entry_id, created_by_user_id, created_at)
     VALUES ('rep-1', 'u-rehearsal', NULL, NULL, 'award', 'challenge_solver', 'probe', 'p-1', 50, 'probe award', 'probe-rep-1', NULL, 'u-rehearsal', '2026-01-01T00:00:00Z');
-    INSERT INTO draftwork_points_ledger (id, user_id, amount, transaction_type, source_system, source_event_id, idempotency_key, description, metadata_json, reverses_entry_id, actor_user_id, actor_service, created_at)
-    VALUES ('dpl-1', 'u-rehearsal', 10, 'earn', 'community', 'p-1', 'probe-dp-1', 'probe dp award', '{}', NULL, 'u-rehearsal', 'rehearsal', '2026-01-01T00:00:00Z');
+    INSERT INTO draftwork_points_ledger (id, user_id, amount, transaction_type, source_system, source_event_id, idempotency_key, request_fingerprint, description, metadata_json, reverses_entry_id, actor_user_id, actor_service, created_at)
+    VALUES ('dpl-1', 'u-rehearsal', 10, 'earn', 'community', 'p-1', 'probe-dp-1', 'fp-1', 'probe dp award', '{}', NULL, 'u-rehearsal', 'rehearsal', '2026-01-01T00:00:00Z');
     INSERT INTO economy_audit_log (id, actor_user_id, actor_role, action, target_type, target_id, detail_json, created_at)
     VALUES ('eal-1', 'u-rehearsal', 'system', 'probe.event', 'dp_ledger', 'dpl-1', '{}', '2026-01-01T00:00:00Z');
   `);
@@ -154,6 +142,25 @@ export function rehearseMigrations() {
     immutabilityProbes.push({ table, updateBlocked, deleteBlocked, ok: updateBlocked && deleteBlocked });
   }
 
+  // Probe hard-deletion block on users with financial/PR ledger records
+  let userHardDeleteBlocked = false;
+  try {
+    db.exec("DELETE FROM users WHERE id = 'u-rehearsal'");
+  } catch {
+    userHardDeleteBlocked = true;
+  }
+
+  // Probe retired legacy migration insert block trigger
+  let legacyMigrationInsertBlocked = false;
+  try {
+    db.exec(`
+      INSERT INTO draftwork_points_ledger (id, user_id, amount, transaction_type, source_system, source_event_id, idempotency_key, request_fingerprint, description, metadata_json, reverses_entry_id, actor_user_id, actor_service, created_at)
+      VALUES ('dpl-mig', 'u-rehearsal', 10, 'migration', 'legacy_migration', 'm-1', 'probe-mig-1', 'fp-mig', 'retired', '{}', NULL, 'u-rehearsal', 'rehearsal', '2026-01-01T00:00:00Z');
+    `);
+  } catch {
+    legacyMigrationInsertBlocked = true;
+  }
+
   db.close();
 
   const ok =
@@ -162,7 +169,9 @@ export function rehearseMigrations() {
     removedTablesStillPresent.length === 0 &&
     preservedRequired.length === 0 &&
     triggerChecks.every((c) => c.ok) &&
-    immutabilityProbes.every((p) => p.ok);
+    immutabilityProbes.every((p) => p.ok) &&
+    userHardDeleteBlocked &&
+    legacyMigrationInsertBlocked;
 
   return {
     ok,
@@ -180,6 +189,8 @@ export function rehearseMigrations() {
     fkIssues,
     triggerChecks,
     immutabilityProbes,
+    userHardDeleteBlocked,
+    legacyMigrationInsertBlocked,
   };
 }
 

@@ -25,10 +25,13 @@ import {
   getReputationAdminSummary,
   getUserDpBalance,
   getUserReputationSnapshot,
+  listRewardEvents,
   listUserDpEntries,
   loadRewardPolicies,
   logEconomyAudit,
+  reconcileAllDpBalances,
   reconcileUserDpBalance,
+  retryRewardEvent,
   reverseDpEntry,
   spendDpOnCatalogItem,
 } from './dpService.ts';
@@ -393,7 +396,7 @@ export async function handleEconomyWorkerRoute(
 
     try {
       if (pathname === '/api/admin/economy/overview' && method === 'GET') {
-        const [totals, policies, pendingRes, fraudRes, auditRes, reputation, commerce] = await Promise.all([
+        const [totals, policies, pendingRes, fraudRes, auditRes, reputation, commerce, rewardEvents] = await Promise.all([
           env.DB.prepare(
             `SELECT
                COUNT(DISTINCT user_id) AS active_wallets,
@@ -426,6 +429,7 @@ export async function handleEconomyWorkerRoute(
           ).all(),
           getReputationAdminSummary(env.DB),
           getDraftworkCommerceSummary(env.DB),
+          listRewardEvents(env.DB, { limit: 40 }).catch(() => []),
         ]);
 
         return jsonResponse(
@@ -450,6 +454,7 @@ export async function handleEconomyWorkerRoute(
               active: Boolean(p.active),
             })),
             pendingRewards: pendingRes.results ?? [],
+            rewardEvents,
             fraudSignals: fraudRes.results ?? [],
             auditLog: auditRes.results ?? [],
             reputation,
@@ -614,31 +619,44 @@ export async function handleEconomyWorkerRoute(
         return jsonResponse({ ok: true, status: 'issued', entry: awarded.entry }, 200, request, env, { noStore: true });
       }
 
-      if (pathname === '/api/admin/economy/reconcile' && method === 'GET') {
-        const usersRes = await env.DB.prepare(
-          `SELECT DISTINCT user_id FROM draftwork_points_ledger LIMIT 500`,
-        ).all<{ user_id: string }>();
-        const reports = [];
-        let driftCount = 0;
-        for (const u of usersRes.results ?? []) {
-          const rec = await reconcileUserDpBalance(env.DB, u.user_id);
-          if (!rec.inSync) driftCount += 1;
-          reports.push({
-            userId: u.user_id,
-            ledgerBalance: rec.ledger.availableBalance,
-            cachedBalance: rec.cachedBalance,
-            drift: rec.drift,
-            inSync: rec.inSync,
-            invariantOk: rec.ledger.invariantOk,
-          });
+      if (pathname === '/api/admin/economy/events' && method === 'GET') {
+        const url = new URL(request.url);
+        const status = url.searchParams.get('status') ?? undefined;
+        const limit = Number.parseInt(url.searchParams.get('limit') ?? '50', 10);
+        const offset = Number.parseInt(url.searchParams.get('offset') ?? '0', 10);
+        const events = await listRewardEvents(env.DB, { status, limit, offset });
+        return jsonResponse({ events, limit, offset }, 200, request, env, { noStore: true });
+      }
+
+      const eventRetryMatch = pathname.match(/^\/api\/admin\/economy\/events\/([^/]+)\/retry$/);
+      if (eventRetryMatch && method === 'POST') {
+        const eventId = decodeURIComponent(eventRetryMatch[1]);
+        const res = await retryRewardEvent(env.DB, {
+          eventId,
+          actorUserId: user.id,
+          actorRole: user.platform_role,
+        });
+        if (!res.ok) {
+          return jsonResponse(
+            { error: res.error, code: res.code, eventStatus: res.eventStatus },
+            res.status,
+            request,
+            env,
+            { noStore: true },
+          );
         }
-        return jsonResponse(
-          { checkedUsers: reports.length, driftCount, allInSync: driftCount === 0, reports },
-          200,
-          request,
-          env,
-          { noStore: true },
-        );
+        return jsonResponse(res, 200, request, env, { noStore: true });
+      }
+
+      if (pathname === '/api/admin/economy/reconcile' && method === 'GET') {
+        const url = new URL(request.url);
+        const afterUserId = url.searchParams.get('afterUserId') ?? '';
+        const limit = Number.parseInt(url.searchParams.get('limit') ?? '100', 10);
+        const result = await reconcileAllDpBalances(env.DB, {
+          afterUserId,
+          limit: Number.isFinite(limit) ? limit : 100,
+        });
+        return jsonResponse(result, 200, request, env, { noStore: true });
       }
 
       return jsonResponse({ error: 'Unknown economy admin route.' }, 404, request, env);

@@ -1,33 +1,45 @@
 /**
  * Centralized Draftwork Points (DP) Ledger Service — Single Source of Truth.
  *
- * All earning, spending, refunds, reversals, legacy migrations, and administrative
- * adjustments for Draftwork Points MUST flow through this service.
+ * All earning, spending, refunds, reversals, and administrative adjustments
+ * for Draftwork Points MUST flow through this service.
  *
- * Security & correctness invariants:
+ * Hardening & security invariants:
  * - Append-only ledger (`draftwork_points_ledger`) enforced by DB triggers.
- * - Atomic SQL balance guard prevents concurrent spends from driving balances negative.
- * - Unique `idempotency_key` blocks duplicate rewards, double spends, and migration replays.
- * - Derived balance cache (`draftwork_points_balances`) recomputed directly from the ledger.
- * - Never touches `reputation_ledger` (PR), gaming rank progression, or real-money records.
- * - Never trusts caller-supplied reward amounts for policy-backed rewards; enforces policy bounds.
+ * - Retired `migration` / `legacy_migration` inserts blocked in code and DB triggers.
+ * - Deterministic SHA-256 `request_fingerprint` binds every `idempotency_key` to its
+ *   exact payload; mismatched replays are rejected with HTTP 409.
+ * - Atomic SQL daily (150 DP) and rolling 7-day (600 DP) earn cap checks eliminate
+ *   read-then-write concurrency races.
+ * - Atomic `db.batch()` commits ledger debit + entitlement insert + balance cache
+ *   together for spends, and reversal insert + entitlement refund + balance cache
+ *   together for refunds/reversals.
+ * - Partial unique indexes enforce DB-level uniqueness for reversals and active
+ *   non-consumable entitlements.
+ * - Durable retryable `dp_reward_events` outbox replaces lossy DP hooks.
+ * - Paginated reconciliation covers all ledger and balance-cache users and flags
+ *   missing cache rows explicitly.
  */
 
 import {
   DP_ISSUANCE_LIMITS,
   DP_REWARD_POLICY,
+  DP_SOURCE_SYSTEMS,
+  DP_TRANSACTION_TYPES,
   DRAFTWORK_COMMERCE_CONFIG,
   DRAFTWORK_COMMERCE_STREAMS,
+  canonicalizeDpRequestPayload,
   clampRewardToPolicy,
   foldDpLedger,
   getRewardPolicyByKey,
   type DpBalanceSummary,
+  type DpFingerprintInput,
   type DpLedgerEntry,
   type DpRewardPolicyKey,
   type DpSourceSystem,
   type DpTransactionType,
 } from '../../src/lib/unifiedEconomy.ts';
-import type { D1Database } from './types.ts';
+import type { D1Database, D1PreparedStatement } from './types.ts';
 import { isMissingSchemaError, isUniqueConstraintError } from './d1Compat.ts';
 
 interface RawLedgerRow {
@@ -38,6 +50,7 @@ interface RawLedgerRow {
   source_system: DpSourceSystem;
   source_event_id: string;
   idempotency_key: string;
+  request_fingerprint?: string | null;
   description: string;
   metadata_json: string;
   reverses_entry_id: string | null;
@@ -74,6 +87,30 @@ interface RawPolicyRow {
   updated_at: string;
 }
 
+export interface DpRewardEventRow {
+  id: string;
+  user_id: string;
+  policy_key: string;
+  source_system: DpSourceSystem;
+  source_event_id: string;
+  requested_dp: number;
+  idempotency_key: string;
+  request_fingerprint: string;
+  description: string;
+  metadata_json: string;
+  actor_user_id: string | null;
+  actor_service: string;
+  status: 'pending' | 'issued' | 'cap_blocked' | 'failed' | 'cancelled';
+  attempts: number;
+  max_attempts: number;
+  last_error_code: string | null;
+  last_error: string | null;
+  next_retry_at: string | null;
+  issued_entry_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface DpMutationResult {
   ok: true;
   replayed: boolean;
@@ -87,6 +124,8 @@ export interface DpMutationError {
   code: string;
   error: string;
 }
+
+const OUTBOX_DEFAULT_MAX_ATTEMPTS = 5;
 
 function safeParseObject(raw: string | null | undefined): Record<string, unknown> {
   if (!raw) return {};
@@ -116,6 +155,78 @@ export function mapLedgerRow(row: RawLedgerRow): DpLedgerEntry {
     actorService: row.actor_service,
     createdAt: row.created_at,
   };
+}
+
+export async function computeDpRequestFingerprint(input: DpFingerprintInput): Promise<string> {
+  const canonical = canonicalizeDpRequestPayload(input);
+  const bytes = new TextEncoder().encode(canonical);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function buildBalanceCacheSyncStatement(db: D1Database, userId: string, anchorEntryId: string, now: string): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO draftwork_points_balances (
+         user_id, available_balance, lifetime_earned, lifetime_spent, lifetime_refunded,
+         lifetime_migrated, lifetime_adjusted, lifetime_reversed, last_entry_id, updated_at
+       )
+       SELECT
+         ?,
+         COALESCE((SELECT SUM(amount) FROM draftwork_points_ledger WHERE user_id = ?), 0),
+         COALESCE((SELECT SUM(amount) FROM draftwork_points_ledger WHERE user_id = ? AND transaction_type = 'earn'), 0),
+         COALESCE((SELECT SUM(ABS(amount)) FROM draftwork_points_ledger WHERE user_id = ? AND transaction_type = 'spend'), 0),
+         COALESCE((SELECT SUM(amount) FROM draftwork_points_ledger WHERE user_id = ? AND transaction_type = 'refund'), 0),
+         0,
+         COALESCE((SELECT SUM(amount) FROM draftwork_points_ledger WHERE user_id = ? AND transaction_type = 'admin_adjustment'), 0),
+         COALESCE((SELECT SUM(amount) FROM draftwork_points_ledger WHERE user_id = ? AND transaction_type = 'reversal'), 0),
+         ?,
+         ?
+       WHERE EXISTS (SELECT 1 FROM draftwork_points_ledger WHERE id = ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         available_balance = excluded.available_balance,
+         lifetime_earned = excluded.lifetime_earned,
+         lifetime_spent = excluded.lifetime_spent,
+         lifetime_refunded = excluded.lifetime_refunded,
+         lifetime_migrated = excluded.lifetime_migrated,
+         lifetime_adjusted = excluded.lifetime_adjusted,
+         lifetime_reversed = excluded.lifetime_reversed,
+         last_entry_id = excluded.last_entry_id,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(userId, userId, userId, userId, userId, userId, userId, anchorEntryId, now, anchorEntryId);
+}
+
+function replayMatchesExpected(existing: RawLedgerRow, expected: DpFingerprintInput, expectedFingerprint: string): boolean {
+  if (existing.user_id !== expected.userId) return false;
+  if (existing.transaction_type !== expected.transactionType) return false;
+  if (Number(existing.amount) !== Math.trunc(expected.amount)) return false;
+  if (existing.source_system !== expected.sourceSystem) return false;
+  if (existing.source_event_id !== String(expected.sourceEventId).slice(0, 140)) return false;
+  if ((existing.reverses_entry_id ?? null) !== (expected.reversesEntryId ?? null)) return false;
+  const storedFp = String(existing.request_fingerprint ?? '').trim();
+  if (storedFp.length > 0) {
+    return storedFp === expectedFingerprint;
+  }
+  const existingMeta = safeParseObject(existing.metadata_json);
+  const expectedMeta = expected.metadata ?? {};
+  if (
+    expected.catalogItemId !== undefined &&
+    existingMeta.catalogItemId !== expected.catalogItemId
+  ) {
+    return false;
+  }
+  return JSON.stringify(sortSimpleObject(existingMeta)) === JSON.stringify(sortSimpleObject(expectedMeta));
+}
+
+function sortSimpleObject(obj: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(obj).sort()) {
+    if (obj[key] !== undefined) out[key] = obj[key];
+  }
+  return out;
 }
 
 export async function logEconomyAudit(
@@ -189,14 +300,11 @@ export async function listUserDpEntries(
 ): Promise<DpLedgerEntry[]> {
   const clauses = ['user_id = ?'];
   const params: unknown[] = [userId];
-  if (opts?.type && ['earn', 'spend', 'refund', 'reversal', 'admin_adjustment'].includes(opts.type)) {
+  if (opts?.type && (DP_TRANSACTION_TYPES as readonly string[]).includes(opts.type)) {
     clauses.push('transaction_type = ?');
     params.push(opts.type);
   }
-  if (
-    opts?.source &&
-    ['gaming', 'nysor', 'challenges', 'community', 'contributions', 'marketplace', 'guild', 'admin', 'system'].includes(opts.source)
-  ) {
+  if (opts?.source && (DP_SOURCE_SYSTEMS as readonly string[]).includes(opts.source)) {
     clauses.push('source_system = ?');
     params.push(opts.source);
   }
@@ -224,7 +332,7 @@ export async function refreshDpBalanceCache(db: D1Database, userId: string, last
   const now = new Date().toISOString();
   const latestId = lastEntryId ?? entries[entries.length - 1]?.id ?? null;
 
-  if (summary.availableBalance >= 0) {
+  if (summary.availableBalance >= 0 && entries.length > 0) {
     await db
       .prepare(
         `INSERT INTO draftwork_points_balances (
@@ -271,6 +379,7 @@ export async function reconcileUserDpBalance(db: D1Database, userId: string): Pr
   userId: string;
   ledger: DpBalanceSummary;
   cachedBalance: number | null;
+  missingCacheRow: boolean;
   drift: number;
   inSync: boolean;
 }> {
@@ -279,9 +388,103 @@ export async function reconcileUserDpBalance(db: D1Database, userId: string): Pr
     db.prepare(`SELECT * FROM draftwork_points_balances WHERE user_id = ?`).bind(userId).first<RawBalanceRow>(),
   ]);
   const cachedBalance = cacheRow ? Number(cacheRow.available_balance) : null;
-  const drift = cachedBalance === null ? 0 : ledger.availableBalance - cachedBalance;
-  const inSync = ledger.invariantOk && (cachedBalance === null || drift === 0);
-  return { userId, ledger, cachedBalance, drift, inSync };
+  const missingCacheRow = ledger.entryCount > 0 && cachedBalance === null;
+  const drift = cachedBalance === null ? ledger.availableBalance : ledger.availableBalance - cachedBalance;
+  const inSync =
+    ledger.invariantOk &&
+    !missingCacheRow &&
+    (cachedBalance === null ? ledger.entryCount === 0 : drift === 0);
+  return { userId, ledger, cachedBalance, missingCacheRow, drift, inSync };
+}
+
+export async function reconcileAllDpBalances(
+  db: D1Database,
+  opts?: { afterUserId?: string; limit?: number },
+): Promise<{
+  totalEligibleUsers: number;
+  checkedUsers: number;
+  driftCount: number;
+  missingCacheCount: number;
+  pageAllInSync: boolean;
+  allInSync: boolean | null;
+  hasMore: boolean;
+  nextCursor: string | null;
+  reports: Array<{
+    userId: string;
+    ledgerBalance: number;
+    cachedBalance: number | null;
+    missingCacheRow: boolean;
+    drift: number;
+    inSync: boolean;
+    invariantOk: boolean;
+    violations: string[];
+  }>;
+}> {
+  const afterUserId = (opts?.afterUserId ?? '').trim();
+  const limit = Math.max(1, Math.min(200, Math.trunc(opts?.limit ?? 100)));
+
+  const totalRow = await db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM (
+         SELECT user_id FROM draftwork_points_ledger
+         UNION
+         SELECT user_id FROM draftwork_points_balances
+       )`,
+    )
+    .first<{ cnt: number }>();
+  const totalEligibleUsers = Number(totalRow?.cnt ?? 0);
+
+  const usersRes = await db
+    .prepare(
+      `SELECT user_id FROM (
+         SELECT user_id FROM draftwork_points_ledger
+         UNION
+         SELECT user_id FROM draftwork_points_balances
+       )
+       WHERE (? = '' OR user_id > ?)
+       ORDER BY user_id ASC
+       LIMIT ?`,
+    )
+    .bind(afterUserId, afterUserId, limit + 1)
+    .all<{ user_id: string }>();
+
+  const rawUsers = usersRes.results ?? [];
+  const hasMore = rawUsers.length > limit;
+  const pageUsers = hasMore ? rawUsers.slice(0, limit) : rawUsers;
+  const nextCursor = hasMore ? pageUsers[pageUsers.length - 1]?.user_id ?? null : null;
+
+  const reports = [];
+  let driftCount = 0;
+  let missingCacheCount = 0;
+  for (const u of pageUsers) {
+    const rec = await reconcileUserDpBalance(db, u.user_id);
+    if (!rec.inSync) driftCount += 1;
+    if (rec.missingCacheRow) missingCacheCount += 1;
+    reports.push({
+      userId: u.user_id,
+      ledgerBalance: rec.ledger.availableBalance,
+      cachedBalance: rec.cachedBalance,
+      missingCacheRow: rec.missingCacheRow,
+      drift: rec.drift,
+      inSync: rec.inSync,
+      invariantOk: rec.ledger.invariantOk,
+      violations: rec.ledger.violations,
+    });
+  }
+
+  const pageAllInSync = driftCount === 0;
+  const fullCoverage = afterUserId === '' && !hasMore && reports.length === totalEligibleUsers;
+  return {
+    totalEligibleUsers,
+    checkedUsers: reports.length,
+    driftCount,
+    missingCacheCount,
+    pageAllInSync,
+    allInSync: fullCoverage ? pageAllInSync : null,
+    hasMore,
+    nextCursor,
+    reports,
+  };
 }
 
 export async function loadRewardPolicies(db: D1Database): Promise<RawPolicyRow[]> {
@@ -330,9 +533,30 @@ function validateIdempotencyKey(key: string): boolean {
   return /^[A-Za-z0-9:._\-/]{6,160}$/.test(key);
 }
 
+function rejectUnsupportedTypeOrSource(transactionType: string, sourceSystem: string): DpMutationError | null {
+  if (!(DP_TRANSACTION_TYPES as readonly string[]).includes(transactionType)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'unsupported_transaction_type',
+      error: `Unsupported DP transaction type: ${transactionType}.`,
+    };
+  }
+  if (!(DP_SOURCE_SYSTEMS as readonly string[]).includes(sourceSystem)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'unsupported_source_system',
+      error: `Unsupported DP source system: ${sourceSystem}.`,
+    };
+  }
+  return null;
+}
+
 /**
  * Core atomic ledger writer for all DP transactions.
- * Enforces idempotency, sign constraints, and SQL-level nonnegative balance protection.
+ * Enforces fingerprint-bound idempotency, sign constraints, atomic balance guard,
+ * optional atomic daily/weekly earn cap guards, and atomic balance cache sync.
  */
 async function commitLedgerEntry(
   db: D1Database,
@@ -346,11 +570,21 @@ async function commitLedgerEntry(
     description: string;
     metadata?: Record<string, unknown>;
     reversesEntryId?: string | null;
+    catalogItemId?: string | null;
     actorUserId?: string | null;
     actorService: string;
     allowNegativeBalanceCheck?: boolean;
+    earnCaps?: {
+      dailyCap: number;
+      weeklyCap: number;
+      dayStartIso: string;
+      weekStartIso: string;
+    };
   },
 ): Promise<DpMutationResult | DpMutationError> {
+  const unsupported = rejectUnsupportedTypeOrSource(input.transactionType, input.sourceSystem);
+  if (unsupported) return unsupported;
+
   const key = input.idempotencyKey.trim();
   if (!validateIdempotencyKey(key)) {
     return { ok: false, status: 400, code: 'invalid_idempotency_key', error: 'Idempotency key must be 6–160 safe characters.' };
@@ -365,12 +599,32 @@ async function commitLedgerEntry(
   if (input.transactionType === 'spend' && amount >= 0) {
     return { ok: false, status: 400, code: 'invalid_sign', error: 'Spend amount must be negative.' };
   }
+  if (input.transactionType === 'reversal' && !input.reversesEntryId) {
+    return { ok: false, status: 400, code: 'missing_reversal_target', error: 'Reversal entry must reference reversesEntryId.' };
+  }
 
-  // Fast idempotent replay check
+  const fpInput: DpFingerprintInput = {
+    userId: input.userId,
+    transactionType: input.transactionType,
+    amount,
+    sourceSystem: input.sourceSystem,
+    sourceEventId: input.sourceEventId,
+    reversesEntryId: input.reversesEntryId ?? null,
+    catalogItemId: input.catalogItemId ?? null,
+    metadata: input.metadata ?? {},
+  };
+  const fingerprint = await computeDpRequestFingerprint(fpInput);
+
+  // Fast idempotent replay check with full payload fingerprint verification
   const existing = await findByIdempotencyKey(db, key);
   if (existing) {
-    if (existing.user_id !== input.userId) {
-      return { ok: false, status: 409, code: 'idempotency_conflict', error: 'Idempotency key already used by another transaction.' };
+    if (!replayMatchesExpected(existing, fpInput, fingerprint)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'idempotency_payload_mismatch',
+        error: 'Idempotency key was already used with a different transaction payload.',
+      };
     }
     const balance = await getUserDpBalance(db, input.userId);
     return { ok: true, replayed: true, entry: mapLedgerRow(existing), balance };
@@ -382,17 +636,35 @@ async function commitLedgerEntry(
   const metadataJson = JSON.stringify(input.metadata ?? {});
   const needsBalanceGuard = amount < 0 && input.allowNegativeBalanceCheck !== false;
 
-  try {
-    const res = needsBalanceGuard
-      ? await db
+  const whereClauses: string[] = [];
+  const whereParams: unknown[] = [];
+
+  if (needsBalanceGuard) {
+    whereClauses.push(`(SELECT COALESCE(SUM(amount), 0) FROM draftwork_points_ledger WHERE user_id = ?) + ? >= 0`);
+    whereParams.push(input.userId, amount);
+  }
+  if (input.earnCaps) {
+    whereClauses.push(
+      `(SELECT COALESCE(SUM(amount), 0) FROM draftwork_points_ledger WHERE user_id = ? AND transaction_type = 'earn' AND created_at >= ?) + ? <= ?`,
+    );
+    whereParams.push(input.userId, input.earnCaps.dayStartIso, amount, input.earnCaps.dailyCap);
+    whereClauses.push(
+      `(SELECT COALESCE(SUM(amount), 0) FROM draftwork_points_ledger WHERE user_id = ? AND transaction_type = 'earn' AND created_at >= ?) + ? <= ?`,
+    );
+    whereParams.push(input.userId, input.earnCaps.weekStartIso, amount, input.earnCaps.weeklyCap);
+  }
+
+  const insertStmt =
+    whereClauses.length > 0
+      ? db
           .prepare(
             `INSERT INTO draftwork_points_ledger (
                id, user_id, amount, transaction_type, source_system, source_event_id,
-               idempotency_key, description, metadata_json, reverses_entry_id,
+               idempotency_key, request_fingerprint, description, metadata_json, reverses_entry_id,
                actor_user_id, actor_service, created_at
              )
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-             WHERE (SELECT COALESCE(SUM(amount), 0) FROM draftwork_points_ledger WHERE user_id = ?) + ? >= 0`,
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             WHERE ${whereClauses.join(' AND ')}`,
           )
           .bind(
             id,
@@ -402,23 +674,22 @@ async function commitLedgerEntry(
             input.sourceSystem,
             input.sourceEventId.slice(0, 140),
             key,
+            fingerprint,
             description,
             metadataJson,
             input.reversesEntryId ?? null,
             input.actorUserId ?? null,
             input.actorService.slice(0, 60),
             now,
-            input.userId,
-            amount,
+            ...whereParams,
           )
-          .run()
-      : await db
+      : db
           .prepare(
             `INSERT INTO draftwork_points_ledger (
                id, user_id, amount, transaction_type, source_system, source_event_id,
-               idempotency_key, description, metadata_json, reverses_entry_id,
+               idempotency_key, request_fingerprint, description, metadata_json, reverses_entry_id,
                actor_user_id, actor_service, created_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             id,
@@ -428,37 +699,82 @@ async function commitLedgerEntry(
             input.sourceSystem,
             input.sourceEventId.slice(0, 140),
             key,
+            fingerprint,
             description,
             metadataJson,
             input.reversesEntryId ?? null,
             input.actorUserId ?? null,
             input.actorService.slice(0, 60),
             now,
-          )
-          .run();
+          );
 
-    if (needsBalanceGuard && Number(res.meta?.changes ?? 0) === 0) {
-      const current = await getUserDpBalance(db, input.userId);
-      return {
-        ok: false,
-        status: 409,
-        code: 'insufficient_dp',
-        error: `Insufficient Draftwork Points. Available: ${current.availableBalance} DP, required: ${Math.abs(amount)} DP.`,
-      };
+  try {
+    const batchResults = await db.batch([
+      insertStmt,
+      buildBalanceCacheSyncStatement(db, input.userId, id, now),
+    ]);
+    const changes = Number(batchResults[0]?.meta?.changes ?? 0);
+
+    if (changes === 0) {
+      if (input.earnCaps) {
+        const [earnedToday, earnedWeek] = await Promise.all([
+          sumRecentEarnDp(db, input.userId, input.earnCaps.dayStartIso),
+          sumRecentEarnDp(db, input.userId, input.earnCaps.weekStartIso),
+        ]);
+        if (earnedToday + amount > input.earnCaps.dailyCap) {
+          return {
+            ok: false,
+            status: 429,
+            code: 'daily_cap_reached',
+            error: `Daily Draftwork Points cap (${input.earnCaps.dailyCap} DP/day) reached. Remaining today: ${Math.max(0, input.earnCaps.dailyCap - earnedToday)} DP.`,
+          };
+        }
+        return {
+          ok: false,
+          status: 429,
+          code: 'weekly_cap_reached',
+          error: `Weekly Draftwork Points cap (${input.earnCaps.weeklyCap} DP/7 days) reached. Remaining this window: ${Math.max(0, input.earnCaps.weeklyCap - earnedWeek)} DP.`,
+        };
+      }
+      if (needsBalanceGuard) {
+        const current = await getUserDpBalance(db, input.userId);
+        return {
+          ok: false,
+          status: 409,
+          code: 'insufficient_dp',
+          error: `Insufficient Draftwork Points. Available: ${current.availableBalance} DP, required: ${Math.abs(amount)} DP.`,
+        };
+      }
     }
   } catch (err) {
     if (isUniqueConstraintError(err)) {
       const replay = await findByIdempotencyKey(db, key);
-      if (replay && replay.user_id === input.userId) {
+      if (replay) {
+        if (!replayMatchesExpected(replay, fpInput, fingerprint)) {
+          return {
+            ok: false,
+            status: 409,
+            code: 'idempotency_payload_mismatch',
+            error: 'Idempotency key was already used with a different transaction payload.',
+          };
+        }
         const balance = await getUserDpBalance(db, input.userId);
         return { ok: true, replayed: true, entry: mapLedgerRow(replay), balance };
+      }
+      if (input.reversesEntryId) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'already_reversed',
+          error: 'This DP ledger entry has already been reversed or refunded.',
+        };
       }
       return { ok: false, status: 409, code: 'duplicate_transaction', error: 'This DP transaction has already been recorded.' };
     }
     throw err;
   }
 
-  const balance = await refreshDpBalanceCache(db, input.userId, id);
+  const balance = await getUserDpBalance(db, input.userId);
   const insertedRow: RawLedgerRow = {
     id,
     user_id: input.userId,
@@ -467,6 +783,7 @@ async function commitLedgerEntry(
     source_system: input.sourceSystem,
     source_event_id: input.sourceEventId.slice(0, 140),
     idempotency_key: key,
+    request_fingerprint: fingerprint,
     description,
     metadata_json: metadataJson,
     reverses_entry_id: input.reversesEntryId ?? null,
@@ -479,7 +796,8 @@ async function commitLedgerEntry(
 
 /**
  * Award Draftwork Points (DP) via a trusted server-side reward policy.
- * Enforces policy active flag, min/max bounds, daily cap, weekly cap, and idempotency.
+ * Enforces policy active flag, min/max bounds, atomic SQL daily/weekly caps,
+ * velocity burst signals, and fingerprint-bound idempotency.
  */
 export async function awardDp(
   db: D1Database,
@@ -496,20 +814,14 @@ export async function awardDp(
     actorService: string;
   },
 ): Promise<DpMutationResult | DpMutationError> {
-  const existing = await findByIdempotencyKey(db, input.idempotencyKey.trim());
-  if (existing && existing.user_id === input.userId) {
-    const balance = await getUserDpBalance(db, input.userId);
-    return { ok: true, replayed: true, entry: mapLedgerRow(existing), balance };
-  }
+  const unsupported = rejectUnsupportedTypeOrSource('earn', input.sourceSystem);
+  if (unsupported) return unsupported;
 
   const policies = await loadRewardPolicies(db);
   const dbPolicy = policies.find((p) => p.policy_key === input.policyKey);
   const fallback = getRewardPolicyByKey(input.policyKey);
   if (!dbPolicy && !fallback) {
     return { ok: false, status: 400, code: 'unknown_policy', error: `Unknown reward policy: ${input.policyKey}` };
-  }
-  if (dbPolicy && !dbPolicy.active) {
-    return { ok: false, status: 403, code: 'policy_paused', error: `Reward policy ${input.policyKey} is currently paused.` };
   }
 
   const minDp = dbPolicy ? Number(dbPolicy.min_dp) : fallback!.minDp;
@@ -527,67 +839,44 @@ export async function awardDp(
     return { ok: false, status: 400, code: 'zero_reward', error: 'Policy resolved to zero DP.' };
   }
 
+  const metadata = { policyKey: input.policyKey, ...(input.metadata ?? {}) };
+  const fpInput: DpFingerprintInput = {
+    userId: input.userId,
+    transactionType: 'earn',
+    amount,
+    sourceSystem: input.sourceSystem,
+    sourceEventId: input.sourceEventId,
+    reversesEntryId: null,
+    catalogItemId: null,
+    metadata,
+  };
+  const fingerprint = await computeDpRequestFingerprint(fpInput);
+
+  // Check replay BEFORE policy-paused check so genuine past awards remain safely idempotent,
+  // while mismatched replays are always rejected with 409.
+  const existing = await findByIdempotencyKey(db, input.idempotencyKey.trim());
+  if (existing) {
+    if (!replayMatchesExpected(existing, fpInput, fingerprint)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'idempotency_payload_mismatch',
+        error: 'Idempotency key was already used with a different reward payload.',
+      };
+    }
+    const balance = await getUserDpBalance(db, input.userId);
+    return { ok: true, replayed: true, entry: mapLedgerRow(existing), balance };
+  }
+
+  if (dbPolicy && !dbPolicy.active) {
+    return { ok: false, status: 403, code: 'policy_paused', error: `Reward policy ${input.policyKey} is currently paused.` };
+  }
+
   const now = Date.now();
-  const dayStart = new Date(now).toISOString().slice(0, 10) + 'T00:00:00.000Z';
-  const weekStart = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const dayStartIso = new Date(now).toISOString().slice(0, 10) + 'T00:00:00.000Z';
+  const weekStartIso = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
 
-  const [earnedToday, earnedWeek] = await Promise.all([
-    sumRecentEarnDp(db, input.userId, dayStart),
-    sumRecentEarnDp(db, input.userId, weekStart),
-  ]);
-
-  if (earnedToday + amount > dailyCap) {
-    await recordFraudSignal(db, {
-      userId: input.userId,
-      signalType: 'daily_earn_cap_hit',
-      severity: 'low',
-      sourceSystem: input.sourceSystem,
-      detail: `Blocked ${amount} DP (${input.policyKey}); daily earned ${earnedToday}/${dailyCap} DP.`,
-    });
-    return {
-      ok: false,
-      status: 429,
-      code: 'daily_cap_reached',
-      error: `Daily Draftwork Points cap (${dailyCap} DP/day) reached. Remaining today: ${Math.max(0, dailyCap - earnedToday)} DP.`,
-    };
-  }
-
-  if (earnedWeek + amount > weeklyCap) {
-    await recordFraudSignal(db, {
-      userId: input.userId,
-      signalType: 'weekly_earn_cap_hit',
-      severity: 'medium',
-      sourceSystem: input.sourceSystem,
-      detail: `Blocked ${amount} DP (${input.policyKey}); weekly earned ${earnedWeek}/${weeklyCap} DP.`,
-    });
-    return {
-      ok: false,
-      status: 429,
-      code: 'weekly_cap_reached',
-      error: `Weekly Draftwork Points cap (${weeklyCap} DP/7 days) reached. Remaining this window: ${Math.max(0, weeklyCap - earnedWeek)} DP.`,
-    };
-  }
-
-  // Flag high-frequency award bursts for review without blocking legitimate work below caps
-  const hourAgo = new Date(now - 60 * 60 * 1000).toISOString();
-  const burstRow = await db
-    .prepare(
-      `SELECT COUNT(*) AS cnt FROM draftwork_points_ledger
-       WHERE user_id = ? AND transaction_type = 'earn' AND created_at >= ?`,
-    )
-    .bind(input.userId, hourAgo)
-    .first<{ cnt: number }>();
-  if (Number(burstRow?.cnt ?? 0) >= DP_ISSUANCE_LIMITS.duplicateBurstThresholdPerHour) {
-    await recordFraudSignal(db, {
-      userId: input.userId,
-      signalType: 'earn_velocity_burst',
-      severity: 'medium',
-      sourceSystem: input.sourceSystem,
-      detail: `${Number(burstRow?.cnt ?? 0) + 1} DP earn entries within 1 hour.`,
-    });
-  }
-
-  return commitLedgerEntry(db, {
+  const res = await commitLedgerEntry(db, {
     userId: input.userId,
     amount,
     transactionType: 'earn',
@@ -595,15 +884,61 @@ export async function awardDp(
     sourceEventId: input.sourceEventId,
     idempotencyKey: input.idempotencyKey,
     description: input.description,
-    metadata: { policyKey: input.policyKey, ...(input.metadata ?? {}) },
+    metadata,
     actorUserId: input.actorUserId ?? null,
     actorService: input.actorService,
+    earnCaps: { dailyCap, weeklyCap, dayStartIso, weekStartIso },
   });
+
+  if (!res.ok) {
+    if (res.code === 'daily_cap_reached') {
+      await recordFraudSignal(db, {
+        userId: input.userId,
+        signalType: 'daily_earn_cap_hit',
+        severity: 'low',
+        sourceSystem: input.sourceSystem,
+        detail: `Blocked ${amount} DP (${input.policyKey}): ${res.error}`,
+      });
+    } else if (res.code === 'weekly_cap_reached') {
+      await recordFraudSignal(db, {
+        userId: input.userId,
+        signalType: 'weekly_earn_cap_hit',
+        severity: 'medium',
+        sourceSystem: input.sourceSystem,
+        detail: `Blocked ${amount} DP (${input.policyKey}): ${res.error}`,
+      });
+    }
+    return res;
+  }
+
+  if (!res.replayed) {
+    // Flag high-frequency award bursts for review without blocking legitimate work below caps
+    const hourAgo = new Date(now - 60 * 60 * 1000).toISOString();
+    const burstRow = await db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM draftwork_points_ledger
+         WHERE user_id = ? AND transaction_type = 'earn' AND created_at >= ?`,
+      )
+      .bind(input.userId, hourAgo)
+      .first<{ cnt: number }>();
+    if (Number(burstRow?.cnt ?? 0) > DP_ISSUANCE_LIMITS.duplicateBurstThresholdPerHour) {
+      await recordFraudSignal(db, {
+        userId: input.userId,
+        signalType: 'earn_velocity_burst',
+        severity: 'medium',
+        sourceSystem: input.sourceSystem,
+        detail: `${Number(burstRow?.cnt ?? 0)} DP earn entries within 1 hour.`,
+      });
+    }
+  }
+
+  return res;
 }
 
 /**
  * Atomically spend DP on an approved non-financial catalog item.
- * Always looks up the price server-side from `dp_spend_catalog`.
+ * Commits ledger debit, entitlement creation, and balance cache update in a single
+ * D1 batch transaction. Always looks up price server-side from `dp_spend_catalog`.
  */
 export async function spendDpOnCatalogItem(
   db: D1Database,
@@ -612,7 +947,12 @@ export async function spendDpOnCatalogItem(
     itemId: string;
     idempotencyKey: string;
   },
-): Promise<(DpMutationResult & { entitlementId?: string }) | DpMutationError> {
+): Promise<(DpMutationResult & { entitlementId?: string | null }) | DpMutationError> {
+  const key = input.idempotencyKey.trim();
+  if (!validateIdempotencyKey(key)) {
+    return { ok: false, status: 400, code: 'invalid_idempotency_key', error: 'Idempotency key must be 6–160 safe characters.' };
+  }
+
   const item = await db
     .prepare(`SELECT * FROM dp_spend_catalog WHERE id = ? AND active = 1 LIMIT 1`)
     .bind(input.itemId)
@@ -636,49 +976,168 @@ export async function spendDpOnCatalogItem(
     };
   }
 
-  if (!item.consumable) {
-    const owned = await db
-      .prepare(
-        `SELECT id FROM dp_user_entitlements
-         WHERE user_id = ? AND catalog_item_id = ? AND status = 'active' LIMIT 1`,
-      )
-      .bind(input.userId, item.id)
-      .first<{ id: string }>();
-    if (owned) {
-      return { ok: false, status: 409, code: 'already_owned', error: 'You already own this non-consumable item.' };
-    }
-  }
-
-  const tx = await commitLedgerEntry(db, {
+  const amount = -Number(item.cost_dp);
+  const metadata = { catalogItemId: item.id, category: item.category, unitCostDp: Number(item.cost_dp) };
+  const fpInput: DpFingerprintInput = {
     userId: input.userId,
-    amount: -Number(item.cost_dp),
     transactionType: 'spend',
+    amount,
     sourceSystem: 'marketplace',
     sourceEventId: item.id,
-    idempotencyKey: input.idempotencyKey,
-    description: `Spent on: ${item.title}`,
-    metadata: { catalogItemId: item.id, category: item.category, unitCostDp: Number(item.cost_dp) },
-    actorUserId: input.userId,
-    actorService: 'wallet_spend',
-  });
-  if (!tx.ok) return tx;
+    reversesEntryId: null,
+    catalogItemId: item.id,
+    metadata,
+  };
+  const fingerprint = await computeDpRequestFingerprint(fpInput);
 
-  if (!tx.replayed) {
-    const entitlementId = `dpe-${crypto.randomUUID()}`;
-    await db
-      .prepare(
-        `INSERT INTO dp_user_entitlements (id, user_id, catalog_item_id, ledger_entry_id, status, created_at)
-         VALUES (?, ?, ?, ?, 'active', ?)`,
-      )
-      .bind(entitlementId, input.userId, item.id, tx.entry.id, new Date().toISOString())
-      .run();
-    return { ...tx, entitlementId };
+  // Check idempotent replay first with strict payload fingerprint comparison
+  const existing = await findByIdempotencyKey(db, key);
+  if (existing) {
+    if (!replayMatchesExpected(existing, fpInput, fingerprint)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'idempotency_payload_mismatch',
+        error: 'Idempotency key was already used with a different purchase payload.',
+      };
+    }
+    const [balance, entRow] = await Promise.all([
+      getUserDpBalance(db, input.userId),
+      db.prepare(`SELECT id FROM dp_user_entitlements WHERE ledger_entry_id = ? LIMIT 1`).bind(existing.id).first<{ id: string }>(),
+    ]);
+    return { ok: true, replayed: true, entry: mapLedgerRow(existing), balance, entitlementId: entRow?.id ?? null };
   }
-  return tx;
+
+  const ledgerId = `dp-${crypto.randomUUID()}`;
+  const entitlementId = `dpe-${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
+  const description = `Spent on: ${item.title}`.slice(0, 280);
+  const metadataJson = JSON.stringify(metadata);
+  const isConsumable = item.consumable ? 1 : 0;
+
+  try {
+    const results = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO draftwork_points_ledger (
+             id, user_id, amount, transaction_type, source_system, source_event_id,
+             idempotency_key, request_fingerprint, description, metadata_json, reverses_entry_id,
+             actor_user_id, actor_service, created_at
+           )
+           SELECT ?, ?, ?, 'spend', 'marketplace', ?, ?, ?, ?, ?, NULL, ?, 'wallet_spend', ?
+           WHERE (SELECT COALESCE(SUM(amount), 0) FROM draftwork_points_ledger WHERE user_id = ?) + ? >= 0
+             AND (? = 1 OR NOT EXISTS (
+               SELECT 1 FROM dp_user_entitlements
+               WHERE user_id = ? AND catalog_item_id = ? AND status = 'active' AND consumable = 0
+             ))`,
+        )
+        .bind(
+          ledgerId,
+          input.userId,
+          amount,
+          item.id,
+          key,
+          fingerprint,
+          description,
+          metadataJson,
+          input.userId,
+          now,
+          input.userId,
+          amount,
+          isConsumable,
+          input.userId,
+          item.id,
+        ),
+      db
+        .prepare(
+          `INSERT INTO dp_user_entitlements (
+             id, user_id, catalog_item_id, ledger_entry_id, status, consumable, created_at
+           )
+           SELECT ?, ?, ?, ?, 'active', ?, ?
+           WHERE EXISTS (SELECT 1 FROM draftwork_points_ledger WHERE id = ?)`,
+        )
+        .bind(entitlementId, input.userId, item.id, ledgerId, isConsumable, now, ledgerId),
+      buildBalanceCacheSyncStatement(db, input.userId, ledgerId, now),
+    ]);
+
+    const debitChanges = Number(results[0]?.meta?.changes ?? 0);
+    if (debitChanges === 0) {
+      if (!isConsumable) {
+        const owned = await db
+          .prepare(
+            `SELECT id FROM dp_user_entitlements
+             WHERE user_id = ? AND catalog_item_id = ? AND status = 'active' AND consumable = 0 LIMIT 1`,
+          )
+          .bind(input.userId, item.id)
+          .first<{ id: string }>();
+        if (owned) {
+          return { ok: false, status: 409, code: 'already_owned', error: 'You already own this non-consumable item.' };
+        }
+      }
+      const current = await getUserDpBalance(db, input.userId);
+      return {
+        ok: false,
+        status: 409,
+        code: 'insufficient_dp',
+        error: `Insufficient Draftwork Points. Available: ${current.availableBalance} DP, required: ${Number(item.cost_dp)} DP.`,
+      };
+    }
+
+    const entChanges = Number(results[1]?.meta?.changes ?? 0);
+    if (entChanges === 0) {
+      throw new Error('Entitlement creation failed unexpectedly inside atomic spend batch.');
+    }
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      const replay = await findByIdempotencyKey(db, key);
+      if (replay) {
+        if (!replayMatchesExpected(replay, fpInput, fingerprint)) {
+          return {
+            ok: false,
+            status: 409,
+            code: 'idempotency_payload_mismatch',
+            error: 'Idempotency key was already used with a different purchase payload.',
+          };
+        }
+        const [balance, entRow] = await Promise.all([
+          getUserDpBalance(db, input.userId),
+          db.prepare(`SELECT id FROM dp_user_entitlements WHERE ledger_entry_id = ? LIMIT 1`).bind(replay.id).first<{ id: string }>(),
+        ]);
+        return { ok: true, replayed: true, entry: mapLedgerRow(replay), balance, entitlementId: entRow?.id ?? null };
+      }
+      return { ok: false, status: 409, code: 'already_owned', error: 'You already own this non-consumable item.' };
+    }
+    throw err;
+  }
+
+  const balance = await getUserDpBalance(db, input.userId);
+  return {
+    ok: true,
+    replayed: false,
+    entitlementId,
+    entry: mapLedgerRow({
+      id: ledgerId,
+      user_id: input.userId,
+      amount,
+      transaction_type: 'spend',
+      source_system: 'marketplace',
+      source_event_id: item.id,
+      idempotency_key: key,
+      request_fingerprint: fingerprint,
+      description,
+      metadata_json: metadataJson,
+      reverses_entry_id: null,
+      actor_user_id: input.userId,
+      actor_service: 'wallet_spend',
+      created_at: now,
+    }),
+    balance,
+  };
 }
 
 /**
- * Append a compensating reversal or refund entry without deleting or editing history.
+ * Atomically append a compensating reversal or refund entry without deleting or editing history.
+ * Protected against concurrent double-reversal by DB unique partial index `idx_dp_ledger_unique_reversal`.
  */
 export async function reverseDpEntry(
   db: D1Database,
@@ -689,6 +1148,7 @@ export async function reverseDpEntry(
     reason: string;
     kind?: 'reversal' | 'refund';
     idempotencyKey?: string;
+    expectedUserId?: string;
   },
 ): Promise<DpMutationResult | DpMutationError> {
   const orig = await db
@@ -698,6 +1158,65 @@ export async function reverseDpEntry(
   if (!orig) {
     return { ok: false, status: 404, code: 'entry_not_found', error: 'Original DP ledger entry was not found.' };
   }
+  if (input.expectedUserId && orig.user_id !== input.expectedUserId) {
+    return { ok: false, status: 403, code: 'user_mismatch', error: 'Target entry does not belong to the specified user.' };
+  }
+  if (orig.transaction_type === 'reversal' || orig.transaction_type === 'refund') {
+    return {
+      ok: false,
+      status: 400,
+      code: 'cannot_reverse_reversal',
+      error: `Entries of type "${orig.transaction_type}" cannot be reversed or refunded.`,
+    };
+  }
+
+  const kind: 'reversal' | 'refund' = input.kind ?? (orig.transaction_type === 'spend' ? 'refund' : 'reversal');
+  if (kind === 'refund' && orig.transaction_type !== 'spend') {
+    return { ok: false, status: 400, code: 'invalid_refund', error: 'Only spend debits can be refunded.' };
+  }
+
+  const delta = -Number(orig.amount);
+  if (kind === 'refund' && delta <= 0) {
+    return { ok: false, status: 400, code: 'invalid_refund', error: 'Refund amount must be positive.' };
+  }
+
+  const explicitKey = input.idempotencyKey?.trim() ?? '';
+  const key = explicitKey || `dp-rev:${orig.id}`;
+  if (!validateIdempotencyKey(key)) {
+    return { ok: false, status: 400, code: 'invalid_idempotency_key', error: 'Idempotency key must be 6–160 safe characters.' };
+  }
+
+  const metadata = { reversesEntryId: orig.id, originalType: orig.transaction_type };
+  const fpInput: DpFingerprintInput = {
+    userId: orig.user_id,
+    transactionType: kind,
+    amount: delta,
+    sourceSystem: 'admin',
+    sourceEventId: orig.id,
+    reversesEntryId: orig.id,
+    catalogItemId: null,
+    metadata,
+  };
+  const fingerprint = await computeDpRequestFingerprint(fpInput);
+
+  // Only treat as idempotent replay when the caller explicitly passed an idempotencyKey.
+  // Fresh duplicate reversal calls targeting an already-reversed entry return 409 already_reversed.
+  if (explicitKey) {
+    const keyReplay = await findByIdempotencyKey(db, explicitKey);
+    if (keyReplay) {
+      if (!replayMatchesExpected(keyReplay, fpInput, fingerprint)) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'idempotency_payload_mismatch',
+          error: 'Idempotency key was already used with a different reversal payload.',
+        };
+      }
+      const balance = await getUserDpBalance(db, orig.user_id);
+      return { ok: true, replayed: true, entry: mapLedgerRow(keyReplay), balance };
+    }
+  }
+
   const existingRev = await db
     .prepare(`SELECT id FROM draftwork_points_ledger WHERE reverses_entry_id = ? LIMIT 1`)
     .bind(orig.id)
@@ -706,45 +1225,137 @@ export async function reverseDpEntry(
     return { ok: false, status: 409, code: 'already_reversed', error: 'This DP ledger entry has already been reversed or refunded.' };
   }
 
-  const kind: 'reversal' | 'refund' = input.kind ?? (orig.transaction_type === 'spend' ? 'refund' : 'reversal');
-  const delta = -Number(orig.amount);
-  if (kind === 'refund' && delta <= 0) {
-    return { ok: false, status: 400, code: 'invalid_refund', error: 'Only spend debits can be refunded.' };
+  const newId = `dp-${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
+  const description = input.reason.trim().slice(0, 240) || `${kind === 'refund' ? 'Refund' : 'Reversal'} of ${orig.id}`;
+  const metadataJson = JSON.stringify(metadata);
+  const needsBalanceGuard = delta < 0;
+
+  const insertStmt = needsBalanceGuard
+    ? db
+        .prepare(
+          `INSERT INTO draftwork_points_ledger (
+             id, user_id, amount, transaction_type, source_system, source_event_id,
+             idempotency_key, request_fingerprint, description, metadata_json, reverses_entry_id,
+             actor_user_id, actor_service, created_at
+           )
+           SELECT ?, ?, ?, ?, 'admin', ?, ?, ?, ?, ?, ?, ?, 'admin_reversal', ?
+           WHERE (SELECT COALESCE(SUM(amount), 0) FROM draftwork_points_ledger WHERE user_id = ?) + ? >= 0`,
+        )
+        .bind(
+          newId,
+          orig.user_id,
+          delta,
+          kind,
+          orig.id,
+          key,
+          fingerprint,
+          description,
+          metadataJson,
+          orig.id,
+          input.actorUserId,
+          now,
+          orig.user_id,
+          delta,
+        )
+    : db
+        .prepare(
+          `INSERT INTO draftwork_points_ledger (
+             id, user_id, amount, transaction_type, source_system, source_event_id,
+             idempotency_key, request_fingerprint, description, metadata_json, reverses_entry_id,
+             actor_user_id, actor_service, created_at
+           ) VALUES (?, ?, ?, ?, 'admin', ?, ?, ?, ?, ?, ?, ?, 'admin_reversal', ?)`,
+        )
+        .bind(
+          newId,
+          orig.user_id,
+          delta,
+          kind,
+          orig.id,
+          key,
+          fingerprint,
+          description,
+          metadataJson,
+          orig.id,
+          input.actorUserId,
+          now,
+        );
+
+  const stmts: D1PreparedStatement[] = [insertStmt];
+  if (orig.transaction_type === 'spend') {
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE dp_user_entitlements SET status = 'refunded'
+           WHERE ledger_entry_id = ? AND EXISTS (SELECT 1 FROM draftwork_points_ledger WHERE id = ?)`,
+        )
+        .bind(orig.id, newId),
+    );
+  }
+  stmts.push(buildBalanceCacheSyncStatement(db, orig.user_id, newId, now));
+
+  try {
+    const batchResults = await db.batch(stmts);
+    if (needsBalanceGuard && Number(batchResults[0]?.meta?.changes ?? 0) === 0) {
+      const current = await getUserDpBalance(db, orig.user_id);
+      return {
+        ok: false,
+        status: 409,
+        code: 'insufficient_dp',
+        error: `Cannot reverse entry because user balance (${current.availableBalance} DP) would become negative.`,
+      };
+    }
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      const replay = await findByIdempotencyKey(db, key);
+      if (replay) {
+        if (!replayMatchesExpected(replay, fpInput, fingerprint)) {
+          return {
+            ok: false,
+            status: 409,
+            code: 'idempotency_payload_mismatch',
+            error: 'Idempotency key was already used with a different reversal payload.',
+          };
+        }
+        const balance = await getUserDpBalance(db, orig.user_id);
+        return { ok: true, replayed: true, entry: mapLedgerRow(replay), balance };
+      }
+      return { ok: false, status: 409, code: 'already_reversed', error: 'This DP ledger entry has already been reversed or refunded.' };
+    }
+    throw err;
   }
 
-  const key = (input.idempotencyKey ?? `dp-rev:${orig.id}`).trim();
-  const tx = await commitLedgerEntry(db, {
-    userId: orig.user_id,
-    amount: delta,
-    transactionType: kind,
-    sourceSystem: 'admin',
-    sourceEventId: orig.id,
-    idempotencyKey: key,
-    description: input.reason.trim().slice(0, 240) || `${kind === 'refund' ? 'Refund' : 'Reversal'} of ${orig.id}`,
-    metadata: { reversesEntryId: orig.id, originalType: orig.transaction_type },
-    reversesEntryId: orig.id,
+  await logEconomyAudit(db, {
     actorUserId: input.actorUserId,
-    actorService: 'admin_reversal',
+    actorRole: input.actorRole,
+    action: `dp.${kind}`,
+    targetType: 'dp_ledger_entry',
+    targetId: orig.id,
+    detail: { newEntryId: newId, userId: orig.user_id, amount: delta, reason: input.reason.slice(0, 160) },
   });
-  if (!tx.ok) return tx;
 
-  if (!tx.replayed && orig.transaction_type === 'spend') {
-    await db
-      .prepare(`UPDATE dp_user_entitlements SET status = 'refunded' WHERE ledger_entry_id = ?`)
-      .bind(orig.id)
-      .run();
-  }
-  if (!tx.replayed) {
-    await logEconomyAudit(db, {
-      actorUserId: input.actorUserId,
-      actorRole: input.actorRole,
-      action: `dp.${kind}`,
-      targetType: 'dp_ledger_entry',
-      targetId: orig.id,
-      detail: { newEntryId: tx.entry.id, userId: orig.user_id, amount: delta, reason: input.reason.slice(0, 160) },
-    });
-  }
-  return tx;
+  const balance = await getUserDpBalance(db, orig.user_id);
+  return {
+    ok: true,
+    replayed: false,
+    entry: mapLedgerRow({
+      id: newId,
+      user_id: orig.user_id,
+      amount: delta,
+      transaction_type: kind,
+      source_system: 'admin',
+      source_event_id: orig.id,
+      idempotency_key: key,
+      request_fingerprint: fingerprint,
+      description,
+      metadata_json: metadataJson,
+      reverses_entry_id: orig.id,
+      actor_user_id: input.actorUserId,
+      actor_service: 'admin_reversal',
+      created_at: now,
+    }),
+    balance,
+  };
 }
 
 /**
@@ -795,6 +1406,313 @@ export async function adminAdjustDp(
     });
   }
   return tx;
+}
+
+/**
+ * Durable retryable DP reward outbox — replaces lossy silent catch hooks.
+ * Persists the intent in `dp_reward_events` first so transient D1 failures never
+ * silently drop earned DP and cap rejections are recorded explicitly as `cap_blocked`.
+ */
+export async function recordAndProcessRewardEvent(
+  db: D1Database,
+  input: Parameters<typeof awardDp>[1],
+): Promise<{
+  awarded: boolean;
+  amount: number;
+  replayed?: boolean;
+  eventId?: string;
+  status: 'issued' | 'pending' | 'cap_blocked' | 'failed' | 'conflict' | 'migration_pending';
+  note?: string;
+}> {
+  const key = input.idempotencyKey.trim();
+  const policies = await loadRewardPolicies(db);
+  const dbPolicy = policies.find((p) => p.policy_key === input.policyKey);
+  const fallback = getRewardPolicyByKey(input.policyKey);
+  const minDp = dbPolicy ? Number(dbPolicy.min_dp) : fallback?.minDp ?? 1;
+  const maxDp = dbPolicy ? Number(dbPolicy.max_dp) : fallback?.maxDp ?? 250;
+  const defaultDp = dbPolicy ? Number(dbPolicy.default_dp) : fallback?.defaultDp ?? 10;
+  const requestedDp = Math.max(
+    1,
+    input.requestedAmount !== undefined ? clampRewardToPolicy({ minDp, maxDp }, input.requestedAmount) : defaultDp,
+  );
+  const metadata = { policyKey: input.policyKey, ...(input.metadata ?? {}) };
+  const metadataJson = JSON.stringify(metadata);
+  const fingerprint = await computeDpRequestFingerprint({
+    userId: input.userId,
+    transactionType: 'earn',
+    amount: requestedDp,
+    sourceSystem: input.sourceSystem,
+    sourceEventId: input.sourceEventId,
+    reversesEntryId: null,
+    catalogItemId: null,
+    metadata,
+  });
+
+  const now = new Date().toISOString();
+  const eventId = `dpevt-${crypto.randomUUID()}`;
+
+  try {
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO dp_reward_events (
+           id, user_id, policy_key, source_system, source_event_id, requested_dp,
+           idempotency_key, request_fingerprint, description, metadata_json,
+           actor_user_id, actor_service, status, attempts, max_attempts, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`,
+      )
+      .bind(
+        eventId,
+        input.userId,
+        input.policyKey,
+        input.sourceSystem,
+        input.sourceEventId.slice(0, 140),
+        requestedDp,
+        key,
+        fingerprint,
+        input.description.trim().slice(0, 280),
+        metadataJson,
+        input.actorUserId ?? null,
+        input.actorService.slice(0, 60),
+        OUTBOX_DEFAULT_MAX_ATTEMPTS,
+        now,
+        now,
+      )
+      .run();
+
+    const row = await db
+      .prepare(`SELECT * FROM dp_reward_events WHERE idempotency_key = ? LIMIT 1`)
+      .bind(key)
+      .first<DpRewardEventRow>();
+    if (!row) {
+      return { awarded: false, amount: 0, status: 'failed', note: 'Failed to persist reward event.' };
+    }
+    if (row.request_fingerprint && row.request_fingerprint !== fingerprint) {
+      return {
+        awarded: false,
+        amount: 0,
+        eventId: row.id,
+        status: 'conflict',
+        note: 'Idempotency key already bound to a different reward event payload.',
+      };
+    }
+    if (row.status === 'issued') {
+      return { awarded: false, amount: Number(row.requested_dp), replayed: true, eventId: row.id, status: 'issued' };
+    }
+
+    return processPersistedRewardEvent(db, row, input);
+  } catch (err) {
+    if (isMissingSchemaError(err)) {
+      return { awarded: false, amount: 0, status: 'migration_pending', note: 'migration_0024_pending' };
+    }
+    return {
+      awarded: false,
+      amount: 0,
+      status: 'failed',
+      note: err instanceof Error ? err.message.slice(0, 200) : 'reward_outbox_error',
+    };
+  }
+}
+
+async function processPersistedRewardEvent(
+  db: D1Database,
+  row: DpRewardEventRow,
+  originalInput?: Parameters<typeof awardDp>[1],
+): Promise<{
+  awarded: boolean;
+  amount: number;
+  replayed?: boolean;
+  eventId: string;
+  status: 'issued' | 'pending' | 'cap_blocked' | 'failed';
+  note?: string;
+}> {
+  const nextAttempts = Number(row.attempts) + 1;
+  const maxAttempts = Number(row.max_attempts || OUTBOX_DEFAULT_MAX_ATTEMPTS);
+  const meta = safeParseObject(row.metadata_json);
+  // Strip duplicate policyKey added when persisting so awardDp computes identical fingerprint
+  const baseMetadata: Record<string, unknown> = { ...meta };
+  delete baseMetadata.policyKey;
+
+  const awardInput: Parameters<typeof awardDp>[1] = originalInput ?? {
+    userId: row.user_id,
+    policyKey: row.policy_key as DpRewardPolicyKey,
+    requestedAmount: Number(row.requested_dp),
+    sourceSystem: row.source_system,
+    sourceEventId: row.source_event_id,
+    idempotencyKey: row.idempotency_key,
+    description: row.description,
+    metadata: baseMetadata,
+    actorUserId: row.actor_user_id,
+    actorService: row.actor_service,
+  };
+
+  try {
+    const res = await awardDp(db, awardInput);
+    const updatedAt = new Date().toISOString();
+    if (res.ok) {
+      await db
+        .prepare(
+          `UPDATE dp_reward_events
+           SET status = 'issued', attempts = ?, issued_entry_id = ?, last_error_code = NULL,
+               last_error = NULL, next_retry_at = NULL, updated_at = ?
+           WHERE id = ?`,
+        )
+        .bind(nextAttempts, res.entry.id, updatedAt, row.id)
+        .run();
+      return {
+        awarded: !res.replayed,
+        amount: res.entry.amount,
+        replayed: res.replayed,
+        eventId: row.id,
+        status: 'issued',
+      };
+    }
+
+    if (res.code === 'daily_cap_reached' || res.code === 'weekly_cap_reached' || res.code === 'policy_paused') {
+      await db
+        .prepare(
+          `UPDATE dp_reward_events
+           SET status = 'cap_blocked', attempts = ?, last_error_code = ?, last_error = ?,
+               next_retry_at = NULL, updated_at = ?
+           WHERE id = ?`,
+        )
+        .bind(nextAttempts, res.code, res.error.slice(0, 280), updatedAt, row.id)
+        .run();
+      return { awarded: false, amount: 0, eventId: row.id, status: 'cap_blocked', note: res.error };
+    }
+
+    const exhausted = nextAttempts >= maxAttempts;
+    const backoffMs = Math.min(60 * 60 * 1000, 30_000 * 2 ** Math.max(0, nextAttempts - 1));
+    const nextRetryAt = exhausted ? null : new Date(Date.now() + backoffMs).toISOString();
+    await db
+      .prepare(
+        `UPDATE dp_reward_events
+         SET status = ?, attempts = ?, last_error_code = ?, last_error = ?,
+             next_retry_at = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .bind(exhausted ? 'failed' : 'pending', nextAttempts, res.code, res.error.slice(0, 280), nextRetryAt, updatedAt, row.id)
+      .run();
+    return {
+      awarded: false,
+      amount: 0,
+      eventId: row.id,
+      status: exhausted ? 'failed' : 'pending',
+      note: res.error,
+    };
+  } catch (err) {
+    const updatedAt = new Date().toISOString();
+    const msg = err instanceof Error ? err.message.slice(0, 280) : 'transient_error';
+    const exhausted = nextAttempts >= maxAttempts;
+    const backoffMs = Math.min(60 * 60 * 1000, 30_000 * 2 ** Math.max(0, nextAttempts - 1));
+    const nextRetryAt = exhausted ? null : new Date(Date.now() + backoffMs).toISOString();
+    await db
+      .prepare(
+        `UPDATE dp_reward_events
+         SET status = ?, attempts = ?, last_error_code = 'transient_error', last_error = ?,
+             next_retry_at = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .bind(exhausted ? 'failed' : 'pending', nextAttempts, msg, nextRetryAt, updatedAt, row.id)
+      .run();
+    return {
+      awarded: false,
+      amount: 0,
+      eventId: row.id,
+      status: exhausted ? 'failed' : 'pending',
+      note: msg,
+    };
+  }
+}
+
+export async function listRewardEvents(
+  db: D1Database,
+  opts?: { status?: string; limit?: number; offset?: number },
+): Promise<DpRewardEventRow[]> {
+  const allowedStatuses = ['pending', 'issued', 'cap_blocked', 'failed', 'cancelled'];
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (opts?.status && allowedStatuses.includes(opts.status)) {
+    clauses.push('status = ?');
+    params.push(opts.status);
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const limit = Math.max(1, Math.min(200, Math.trunc(opts?.limit ?? 50)));
+  const offset = Math.max(0, Math.trunc(opts?.offset ?? 0));
+  const res = await db
+    .prepare(`SELECT * FROM dp_reward_events ${where} ORDER BY updated_at DESC, created_at DESC LIMIT ? OFFSET ?`)
+    .bind(...params, limit, offset)
+    .all<DpRewardEventRow>();
+  return res.results ?? [];
+}
+
+export async function retryRewardEvent(
+  db: D1Database,
+  input: { eventId: string; actorUserId: string; actorRole: string },
+): Promise<{
+  ok: boolean;
+  status: number;
+  eventStatus?: string;
+  awarded?: boolean;
+  amount?: number;
+  replayed?: boolean;
+  error?: string;
+  code?: string;
+}> {
+  const row = await db
+    .prepare(`SELECT * FROM dp_reward_events WHERE id = ? LIMIT 1`)
+    .bind(input.eventId)
+    .first<DpRewardEventRow>();
+  if (!row) {
+    return { ok: false, status: 404, code: 'event_not_found', error: 'Reward event not found.' };
+  }
+  if (row.status === 'issued') {
+    return { ok: true, status: 200, eventStatus: 'issued', awarded: false, replayed: true, amount: Number(row.requested_dp) };
+  }
+  if (row.status === 'cancelled') {
+    return { ok: false, status: 409, code: 'event_cancelled', error: 'Cancelled reward events cannot be retried.' };
+  }
+  if (Number(row.attempts) >= Number(row.max_attempts)) {
+    return {
+      ok: false,
+      status: 429,
+      code: 'retry_limit_reached',
+      error: `Reward event has reached its maximum retry limit (${row.max_attempts}).`,
+    };
+  }
+
+  const outcome = await processPersistedRewardEvent(db, row);
+  await logEconomyAudit(db, {
+    actorUserId: input.actorUserId,
+    actorRole: input.actorRole,
+    action: 'dp.reward_event.retry',
+    targetType: 'dp_reward_event',
+    targetId: row.id,
+    detail: {
+      outcomeStatus: outcome.status,
+      awarded: outcome.awarded,
+      amount: outcome.amount,
+      attempt: Number(row.attempts) + 1,
+      note: outcome.note?.slice(0, 160),
+    },
+  });
+
+  if (outcome.status === 'issued') {
+    return {
+      ok: true,
+      status: 200,
+      eventStatus: outcome.status,
+      awarded: outcome.awarded,
+      replayed: outcome.replayed,
+      amount: outcome.amount,
+    };
+  }
+  return {
+    ok: false,
+    status: outcome.status === 'cap_blocked' ? 429 : 409,
+    code: outcome.status,
+    eventStatus: outcome.status,
+    error: outcome.note ?? `Retry ended with status ${outcome.status}.`,
+  };
 }
 
 /**
@@ -910,21 +1828,20 @@ export async function getDraftworkCommerceSummary(db: D1Database): Promise<{
 }
 
 /**
- * Non-fatal additive DP hook for event integrations (Gaming, Nysor, Challenges, Contributions).
- * Keeps existing systems working even when migration 0022 has not yet been applied remotely.
+ * Backwards-compatible alias delegating to the durable retryable outbox.
+ * Accepted submissions never fail on transient DP errors, and cap rejections
+ * or failures are recorded explicitly in `dp_reward_events`.
  */
 export async function tryAwardDpNonFatal(
   db: D1Database,
   input: Parameters<typeof awardDp>[1],
-): Promise<{ awarded: boolean; amount: number; replayed?: boolean; note?: string }> {
-  try {
-    const res = await awardDp(db, input);
-    if (!res.ok) return { awarded: false, amount: 0, note: res.error };
-    return { awarded: !res.replayed, amount: res.entry.amount, replayed: res.replayed };
-  } catch (err) {
-    if (isMissingSchemaError(err)) {
-      return { awarded: false, amount: 0, note: 'migration_0022_pending' };
-    }
-    return { awarded: false, amount: 0, note: 'dp_hook_deferred' };
-  }
+): Promise<{
+  awarded: boolean;
+  amount: number;
+  replayed?: boolean;
+  eventId?: string;
+  status?: string;
+  note?: string;
+}> {
+  return recordAndProcessRewardEvent(db, input);
 }

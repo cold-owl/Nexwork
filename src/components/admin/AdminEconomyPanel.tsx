@@ -31,6 +31,20 @@ interface AdminEconomyOverview {
     weeklyCap: number;
     active: boolean;
   }>;
+  rewardEvents?: Array<{
+    id: string;
+    user_id: string;
+    policy_key: string;
+    source_system: string;
+    source_event_id: string;
+    requested_dp: number;
+    status: string;
+    attempts: number;
+    max_attempts: number;
+    last_error_code: string | null;
+    last_error: string | null;
+    updated_at: string;
+  }>;
   fraudSignals: Array<{
     id: string;
     user_id: string;
@@ -47,9 +61,9 @@ interface AdminEconomyOverview {
     recentEntries: Array<{
       id: string;
       user_id: string;
-      username?: string;
-      delta: number;
-      source_type: string;
+      entry_type: string;
+      category: string;
+      amount: number;
       reason: string;
       created_at: string;
     }>;
@@ -61,7 +75,7 @@ interface AdminEconomyOverview {
     paymentProviderConfigured: boolean;
     escrowEnabled: boolean;
     custodyEnabled: boolean;
-    activeListings: number;
+    activeServiceListings?: number;
     recordedOrders: number;
   };
 }
@@ -122,16 +136,59 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
   const handleReconcile = async () => {
     setReconcileResult(null);
     try {
-      const res = await apiRequest<{ checkedUsers: number; driftCount: number; allInSync: boolean }>(
-        '/api/admin/economy/reconcile',
-      );
-      setReconcileResult(
-        res.allInSync
-          ? `All ${res.checkedUsers} wallet(s) reconciled with 0 drift.`
-          : `Drift detected on ${res.driftCount} of ${res.checkedUsers} wallet(s).`,
-      );
+      let cursor = '';
+      let totalChecked = 0;
+      let totalDrift = 0;
+      let totalMissingCache = 0;
+      let totalEligible = 0;
+      let hasMore = true;
+      let pages = 0;
+      while (hasMore && pages < 50) {
+        const qs = cursor ? `?afterUserId=${encodeURIComponent(cursor)}&limit=100` : '?limit=100';
+        const res = await apiRequest<{
+          totalEligibleUsers: number;
+          checkedUsers: number;
+          driftCount: number;
+          missingCacheCount: number;
+          hasMore: boolean;
+          nextCursor: string | null;
+        }>(`/api/admin/economy/reconcile${qs}`);
+        totalEligible = res.totalEligibleUsers;
+        totalChecked += res.checkedUsers;
+        totalDrift += res.driftCount;
+        totalMissingCache += res.missingCacheCount;
+        hasMore = res.hasMore && Boolean(res.nextCursor);
+        cursor = res.nextCursor ?? '';
+        pages += 1;
+      }
+      if (hasMore) {
+        setReconcileResult(
+          `Checked ${totalChecked}/${totalEligible} wallet(s) (partial — ${totalDrift} drift found so far).`,
+        );
+      } else if (totalDrift === 0) {
+        setReconcileResult(`All ${totalChecked}/${totalEligible} wallet(s) reconciled with 0 drift.`);
+      } else {
+        setReconcileResult(
+          `Drift detected on ${totalDrift} of ${totalChecked} wallet(s) (${totalMissingCache} missing balance cache row(s)).`,
+        );
+      }
     } catch (err) {
       setReconcileResult(err instanceof Error ? err.message : 'Reconciliation unavailable.');
+    }
+  };
+
+  const handleRetryEvent = async (eventId: string) => {
+    setNotice(null);
+    try {
+      const res = await apiRequest<{ eventStatus?: string; amount?: number }>(
+        `/api/admin/economy/events/${encodeURIComponent(eventId)}/retry`,
+        { method: 'POST' },
+      );
+      setNotice(`Reward event ${eventId} resolved with status "${res.eventStatus ?? 'issued'}".`);
+      await load();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Retry failed.');
+      await load();
     }
   };
 
@@ -279,6 +336,39 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
           </section>
 
           <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+            <h3 className="text-sm font-semibold text-ink">
+              Durable reward outbox ({(data.rewardEvents ?? []).length})
+            </h3>
+            <p className="text-xs text-ink-secondary">
+              Tracks every automated DP award intent across Gaming, Nysor, and Challenges so transient errors and cap blocks are never silently dropped.
+            </p>
+            {(data.rewardEvents ?? []).length === 0 ? (
+              <p className="text-xs text-ink-muted">No reward outbox events recorded yet.</p>
+            ) : (
+              <div className="divide-y divide-line text-xs">
+                {(data.rewardEvents ?? []).map((ev) => (
+                  <div key={ev.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <span className="font-mono text-ink">
+                        [{ev.status}] {ev.source_system} · {ev.policy_key} ({ev.requested_dp} DP)
+                      </span>
+                      <p className="text-ink-muted">
+                        Attempts: {ev.attempts}/{ev.max_attempts}
+                        {ev.last_error ? ` · ${ev.last_error}` : ''}
+                      </p>
+                    </div>
+                    {ev.status !== 'issued' && ev.status !== 'cancelled' && ev.attempts < ev.max_attempts ? (
+                      <Button size="sm" variant="secondary" onClick={() => handleRetryEvent(ev.id)}>
+                        Retry
+                      </Button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
             <h3 className="text-sm font-semibold text-ink inline-flex items-center gap-1.5">
               <ShieldAlert className="w-4 h-4 text-ink-muted" aria-hidden="true" />
               Open anti-farming &amp; fraud signals ({data.fraudSignals.length})
@@ -347,12 +437,12 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
                           {formatShortDate(r.created_at)}
                         </td>
                         <td className="py-2.5 px-4 font-mono text-ink whitespace-nowrap">
-                          {r.username ? `@${r.username}` : r.user_id}
+                          {r.user_id}
                         </td>
-                        <td className="py-2.5 px-4 font-mono text-ink-muted whitespace-nowrap">{r.source_type}</td>
+                        <td className="py-2.5 px-4 font-mono text-ink-muted whitespace-nowrap">{r.category || r.entry_type}</td>
                         <td className="py-2.5 px-4 text-ink-secondary">{r.reason}</td>
-                        <td className={`py-2.5 px-4 font-mono font-semibold text-right tabular-nums ${r.delta >= 0 ? 'text-ok' : 'text-danger'}`}>
-                          {r.delta > 0 ? `+${r.delta}` : r.delta} PR
+                        <td className={`py-2.5 px-4 font-mono font-semibold text-right tabular-nums ${r.amount >= 0 ? 'text-ok' : 'text-danger'}`}>
+                          {r.amount > 0 ? `+${r.amount}` : r.amount} PR
                         </td>
                       </tr>
                     ))}
@@ -379,7 +469,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
               ['Payment provider', data.commerce.paymentProviderConfigured ? 'Configured' : 'Disabled'],
               ['Escrow & custody', data.commerce.escrowEnabled || data.commerce.custodyEnabled ? 'Enabled' : 'Disabled'],
               ['ISO currencies', data.commerce.supportedCurrencies.join(' / ') || DRAFTWORK_COMMERCE_CONFIG.supportedCurrencies.join(' / ')],
-              ['Listings / orders', `${data.commerce.activeListings} / ${data.commerce.recordedOrders}`],
+              ['Listings / orders', `${data.commerce.activeServiceListings ?? 0} / ${data.commerce.recordedOrders}`],
             ].map(([label, value]) => (
               <div key={String(label)} className="rounded-md border border-line bg-surface p-4">
                 <p className="text-[11px] text-ink-muted">{label}</p>

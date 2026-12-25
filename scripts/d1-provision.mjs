@@ -6,15 +6,17 @@
  *   inspect      (default, read-only)  List migrations + inspect remote tables & row counts.
  *   verify       (read-only)           Verify all 19 tables, 32 FKs, 59 indexes, 23 triggers & FK integrity.
  *   verify-v3    (read-only)           Verify full additive 0001-0010 Draftwork 3.x schema & FK integrity.
- *   plan-upgrade (read-only)           Pre-flight check for contiguous additive upgrade to 0001-0020 (blocks gaps/out-of-order).
- *   verify-full  (read-only)           Verify full additive 0001-0020 schema, contiguous ledger & FK integrity.
+ *   plan-upgrade (read-only)           Pre-flight check for contiguous additive upgrade (blocks gaps/out-of-order).
+ *   verify-full  (read-only)           Verify full schema (0001-0024), contiguous ledger, append-only triggers & FK integrity.
  *   verify-seed  (read-only)           Verify demo row counts, is_demo safety invariants & FK integrity.
- *   migrate      (requires approval)   Pre-flight inspect -> apply pending migrations -> verify schema.
+ *   migrate      (requires approval)   Pre-flight inspect -> 0023 cleanup gate (if pending) -> apply pending migrations -> verify schema.
  *   seed         (requires approval)   Verify schema -> skip if already seeded -> run seed.sql -> verify-seed.
  *
  * Safety guarantees:
  *   - Never prints API tokens, secrets, or environment variable values.
  *   - Never executes automatically on push/deploy; requires explicit approval strings for writes.
+ *   - Applying 0023 requires a SEPARATE destructive phrase (APPROVE_CLEANUP_LEGACY_CURRENCIES)
+ *     plus verified zero rows and zero incoming FKs across all 5 retired tables.
  *   - Refuses to proceed if unexpected tables, inconsistent migrations, or FK violations exist.
  *   - Verifies wrangler.toml matches draftwork-db / 9cc4c558-81e7-4e24-bd7c-67262d55850f before running.
  */
@@ -23,6 +25,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  APPEND_ONLY_TABLES,
+  LEGACY_CLEANUP_APPROVAL_PHRASE,
+  RETIRED_TABLES_IN_0023,
+} from './schema-invariants.mjs';
 
 export const DATABASE_NAME = 'draftwork-db';
 export const DATABASE_ID = '9cc4c558-81e7-4e24-bd7c-67262d55850f';
@@ -33,6 +40,7 @@ export const SEED_FILE = 'database/seed.sql';
 export const APPROVAL_PHRASES = Object.freeze({
   migrate: 'APPROVE_MIGRATE_DRAFTWORK_DB',
   seed: 'APPROVE_SEED_DRAFTWORK_DB',
+  cleanupLegacyCurrencies: LEGACY_CLEANUP_APPROVAL_PHRASE,
 });
 
 export const EXPECTED_MIGRATIONS = Object.freeze([
@@ -284,10 +292,12 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
   '0021_draftwork_ecosystem.sql',
   '0022_unified_draftwork_economy.sql',
   '0023_remove_legacy_currencies.sql',
+  '0024_economy_hardening.sql',
 ]);
 
-export const EXPECTED_FULL_INDEX_COUNT = 198;
-export const EXPECTED_FULL_TRIGGER_COUNT = 34;
+export const MIGRATION_RANGE_LABEL = `0001-${String(ALL_MIGRATIONS_FULL.length).padStart(4, '0')}`;
+export const EXPECTED_FULL_INDEX_COUNT = 205;
+export const EXPECTED_FULL_TRIGGER_COUNT = 35;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
   'account_restrictions', 'ai_usage_logs', 'api_keys', 'async_team_updates',
@@ -343,7 +353,7 @@ export const EXPECTED_FULL_TABLES = Object.freeze([
   'guild_membership_events', 'guilds', 'reputation_ledger',
   'squad_members', 'squads',
   'dp_fraud_signals',
-  'dp_pending_rewards', 'dp_reward_policies', 'dp_spend_catalog',
+  'dp_pending_rewards', 'dp_reward_events', 'dp_reward_policies', 'dp_spend_catalog',
   'dp_user_entitlements', 'draftwork_points_balances', 'draftwork_points_ledger',
   'economy_audit_log',
   'task_dependencies', 'task_templates', 'task_watchers',
@@ -437,13 +447,7 @@ export function validateMigrationFileSequence(dirPath = path.resolve(process.cwd
           .replace(/--.*$/gm, '')
           .replace(/\/\*[\s\S]*?\*\//g, '');
         if (file === '0023_remove_legacy_currencies.sql') {
-          const allowedDrops = new Set([
-            'dp_legacy_migration_snapshots',
-            'dp_legacy_migration_batches',
-            'credit_ledger_entries',
-            'gaming_points_ledger',
-            'nysor_progression_ledger',
-          ]);
+          const allowedDrops = new Set(RETIRED_TABLES_IN_0023);
           const dropped = [...stripped.matchAll(/\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)/gi)].map((m) => m[1]);
           if (
             dropped.some((t) => !allowedDrops.has(t)) ||
@@ -509,11 +513,22 @@ export function evaluateFullSchemaVerification(objects, fkViolations = [], migra
       ? []
       : migrationNames.filter((name) => !ALL_MIGRATIONS_FULL.includes(name));
 
+  const missingAppendOnlyTriggers = [];
+  for (const item of APPEND_ONLY_TABLES) {
+    if (!triggerNames.has(item.updateTrigger)) {
+      missingAppendOnlyTriggers.push(`${item.table}:${item.updateTrigger}`);
+    }
+    if (!triggerNames.has(item.deleteTrigger)) {
+      missingAppendOnlyTriggers.push(`${item.table}:${item.deleteTrigger}`);
+    }
+  }
+
   const ok =
     missingTables.length === 0 &&
     unexpectedTables.length === 0 &&
     indexNames.size >= EXPECTED_FULL_INDEX_COUNT &&
     triggerNames.size >= EXPECTED_FULL_TRIGGER_COUNT &&
+    missingAppendOnlyTriggers.length === 0 &&
     ledger.ok &&
     missingMigrations.length === 0 &&
     unexpectedMigrations.length === 0 &&
@@ -529,6 +544,7 @@ export function evaluateFullSchemaVerification(objects, fkViolations = [], migra
     expectedIndexCount: EXPECTED_FULL_INDEX_COUNT,
     triggerCount: triggerNames.size,
     expectedTriggerCount: EXPECTED_FULL_TRIGGER_COUNT,
+    missingAppendOnlyTriggers,
     migrationsChecked: migrationNames !== null,
     migrationCount: migrationNames === null ? null : migrationNames.length,
     expectedMigrationCount: ALL_MIGRATIONS_FULL.length,
@@ -540,8 +556,86 @@ export function evaluateFullSchemaVerification(objects, fkViolations = [], migra
 }
 
 /**
+ * Mandatory preflight gate before executing destructive legacy table removal in
+ * `0023_remove_legacy_currencies.sql`. Cannot be bypassed by generic migrate approval
+ * or `--force`.
+ */
+export function evaluate0023CleanupPreconditions({
+  objects = [],
+  migrationNames = [],
+  legacyRowCounts = {},
+  incomingFkRefs = [],
+  cleanupApproval = '',
+}) {
+  const ledger = validateMigrationLedgerOrder(migrationNames, ALL_MIGRATIONS_FULL);
+  const targetMigration = '0023_remove_legacy_currencies.sql';
+  const alreadyApplied = migrationNames.includes(targetMigration);
+  if (alreadyApplied) {
+    return {
+      ok: true,
+      required: false,
+      alreadyApplied: true,
+      blockers: [],
+      legacyRowCounts,
+      incomingFkRefs,
+    };
+  }
+
+  const blockers = [];
+  if (!ledger.isContiguousPrefix) {
+    blockers.push('Migration ledger is not a contiguous valid prefix.');
+  }
+
+  const tableSet = new Set(
+    objects.filter((o) => o.type === 'table' && isUserTable(String(o.name))).map((o) => String(o.name)),
+  );
+  const has0022 = migrationNames.includes('0022_unified_draftwork_economy.sql');
+
+  for (const tbl of RETIRED_TABLES_IN_0023) {
+    if (!tableSet.has(tbl)) {
+      // Missing retired table is only allowed on pre-0022 databases for legacy conversion tables
+      if (has0022 || (tbl !== 'dp_legacy_migration_batches' && tbl !== 'dp_legacy_migration_snapshots')) {
+        blockers.push(`Expected legacy table "${tbl}" is missing before 0023 preflight verification.`);
+      }
+      continue;
+    }
+    const count = legacyRowCounts[tbl];
+    if (count === undefined || count === null || !Number.isFinite(Number(count))) {
+      blockers.push(`Row count for legacy table "${tbl}" was not verified.`);
+    } else if (Number(count) !== 0) {
+      blockers.push(`Legacy table "${tbl}" is NOT empty (${Number(count)} row(s)). Archive/resolve before 0023.`);
+    }
+  }
+
+  const retiredSet = new Set(RETIRED_TABLES_IN_0023);
+  const externalFkRefs = (incomingFkRefs ?? []).filter(
+    (ref) => ref && retiredSet.has(String(ref.toTable)) && !retiredSet.has(String(ref.fromTable)),
+  );
+  if (externalFkRefs.length > 0) {
+    blockers.push(
+      `External foreign key reference(s) target retired tables: ${externalFkRefs.map((r) => `${r.fromTable}.${r.fromColumn}->${r.toTable}`).join(', ')}`,
+    );
+  }
+
+  if (cleanupApproval !== LEGACY_CLEANUP_APPROVAL_PHRASE) {
+    blockers.push(
+      `Separate destructive cleanup approval required: "${LEGACY_CLEANUP_APPROVAL_PHRASE}".`,
+    );
+  }
+
+  return {
+    ok: blockers.length === 0,
+    required: true,
+    alreadyApplied: false,
+    blockers,
+    legacyRowCounts,
+    incomingFkRefs: externalFkRefs,
+  };
+}
+
+/**
  * Evaluates whether a production D1 database (e.g. baseline 0001-0004) can safely run
- * `wrangler d1 migrations apply` to reach the full contiguous 0001-0020 schema.
+ * `wrangler d1 migrations apply` to reach the full contiguous migration sequence.
  * Explicitly blocks skipped/out-of-order migration ledgers such as [0001..0004, 0018].
  */
 export function evaluateAdditiveUpgradeState(objects, migrationNames = [], tableRowCounts = {}) {
@@ -636,7 +730,7 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
     return {
       status: 'FULL_SCHEMA_UP_TO_DATE',
       safeToMigrate: false,
-      reasons: [`All ${ALL_MIGRATIONS_FULL.length} contiguous migrations (0001-0020) and ${EXPECTED_FULL_TABLES.length} expected tables are already present.`],
+      reasons: [`All ${ALL_MIGRATIONS_FULL.length} contiguous migrations (${MIGRATION_RANGE_LABEL}) and ${EXPECTED_FULL_TABLES.length} expected tables are already present.`],
       tableNames,
       unexpectedTables,
       appliedMigrations: migrationNames,
@@ -1291,12 +1385,13 @@ function runVerifySeed(targetFlag) {
 }
 
 function parseCliArgs(argv) {
-  const args = { mode: 'inspect', target: 'remote', approve: '' };
+  const args = { mode: 'inspect', target: 'remote', approve: '', approveCleanup: '' };
   for (const raw of argv) {
     if (raw.startsWith('--mode=')) args.mode = raw.slice('--mode='.length);
     else if (raw === '--local') args.target = 'local';
     else if (raw === '--remote') args.target = 'remote';
     else if (raw.startsWith('--approve=')) args.approve = raw.slice('--approve='.length);
+    else if (raw.startsWith('--approve-cleanup=')) args.approveCleanup = raw.slice('--approve-cleanup='.length);
     else throw new Error(`Unknown argument: ${raw}`);
   }
   return args;
@@ -1348,8 +1443,23 @@ function runPlanUpgrade(targetFlag) {
   return { ...plan, seqOk: seq.ok };
 }
 
+function collectLegacyIncomingFkRefs(userTables, targetFlag) {
+  const retiredSet = new Set(RETIRED_TABLES_IN_0023);
+  const refs = [];
+  for (const tbl of userTables) {
+    if (!SAFE_IDENTIFIER_RE.test(tbl) || retiredSet.has(tbl)) continue;
+    const fks = executeSqlJson(`PRAGMA foreign_key_list("${tbl}");`, targetFlag);
+    for (const fk of fks) {
+      if (retiredSet.has(String(fk.table))) {
+        refs.push({ fromTable: tbl, fromColumn: String(fk.from), toTable: String(fk.table) });
+      }
+    }
+  }
+  return refs;
+}
+
 function runVerifyFull(targetFlag) {
-  console.log(`\n=== Draftwork D1 Full 0001-0020 Schema Verification (${DATABASE_NAME} / ${targetFlag}) ===`);
+  console.log(`\n=== Draftwork D1 Full ${MIGRATION_RANGE_LABEL} Schema Verification (${DATABASE_NAME} / ${targetFlag}) ===`);
   const seq = validateMigrationFileSequence();
   if (!seq.ok) {
     console.error('Migration file sequence check FAILED:', JSON.stringify(seq));
@@ -1364,6 +1474,9 @@ function runVerifyFull(targetFlag) {
   console.log(`Migrations:     ${report.migrationCount ?? 0}/${report.expectedMigrationCount}`);
   console.log(`Ledger OK:      ${report.ledger.ok}`);
   console.log(`FK violations:  ${report.fkViolations.length}`);
+  if (report.missingAppendOnlyTriggers.length > 0) {
+    console.error(`Missing append-only triggers: ${report.missingAppendOnlyTriggers.join(', ')}`);
+  }
   if (report.missingTables.length > 0) console.error(`Missing tables: ${report.missingTables.join(', ')}`);
   if (report.unexpectedTables.length > 0) console.error(`Unexpected tables: ${report.unexpectedTables.join(', ')}`);
   if (report.missingMigrations.length > 0) console.error(`Missing migrations: ${report.missingMigrations.join(', ')}`);
@@ -1374,7 +1487,7 @@ function runVerifyFull(targetFlag) {
 }
 
 function main() {
-  const { mode, target, approve } = parseCliArgs(process.argv.slice(2));
+  const { mode, target, approve, approveCleanup } = parseCliArgs(process.argv.slice(2));
   const validModes = new Set([
     'inspect',
     'verify',
@@ -1442,7 +1555,7 @@ function main() {
   if (mode === 'verify-full') {
     const report = runVerifyFull(targetFlag);
     if (!report.ok) process.exit(1);
-    console.log('\nFull Draftwork 0001-0020 schema verification PASSED.');
+    console.log(`\nFull Draftwork ${MIGRATION_RANGE_LABEL} schema verification PASSED.`);
     return;
   }
 
@@ -1454,9 +1567,7 @@ function main() {
   }
 
   if (mode === 'migrate') {
-    // The production upgrade target is the complete contiguous 0001-0020 sequence.
-    // Do not use the legacy 0001-0004 inspector/verifier here: it treats later
-    // additive tables and migration ledger entries as unexpected.
+    // The production upgrade target is the complete contiguous sequence (0001-0024).
     const plan = runPlanUpgrade(targetFlag);
     if (!plan.seqOk) {
       console.error('\nSTOPPED: Migration files are not a valid contiguous sequence.');
@@ -1468,7 +1579,7 @@ function main() {
         console.error('\nSTOPPED: Full schema verification FAILED for an already-migrated database.');
         process.exit(1);
       }
-      console.log('\nAll 0001-0020 migrations are already applied and verified; nothing to do.');
+      console.log(`\nAll ${MIGRATION_RANGE_LABEL} migrations are already applied and verified; nothing to do.`);
       return;
     }
     if (!plan.safeToMigrate) {
@@ -1477,14 +1588,39 @@ function main() {
       );
       process.exit(1);
     }
+
+    // Mandatory destructive cleanup gate before 0023_remove_legacy_currencies.sql can ever execute
+    if (plan.pendingMigrations.includes('0023_remove_legacy_currencies.sql')) {
+      const objects = collectRemoteObjects(targetFlag);
+      const userTables = objects
+        .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
+        .map((o) => String(o.name));
+      const existingRetired = RETIRED_TABLES_IN_0023.filter((t) => userTables.includes(t));
+      const legacyRowCounts = collectRowCounts(existingRetired, targetFlag);
+      const incomingFkRefs = collectLegacyIncomingFkRefs(userTables, targetFlag);
+      const preflight = evaluate0023CleanupPreconditions({
+        objects,
+        migrationNames: plan.appliedMigrations,
+        legacyRowCounts,
+        incomingFkRefs,
+        cleanupApproval: approveCleanup || process.env.D1_LEGACY_CLEANUP_APPROVAL || '',
+      });
+      if (!preflight.ok) {
+        console.error('\nSTOPPED: 0023 legacy currency cleanup precondition check FAILED:');
+        for (const blocker of preflight.blockers) console.error(`  - ${blocker}`);
+        process.exit(1);
+      }
+      console.log('\n0023 legacy cleanup preconditions PASSED (all retired tables empty, 0 external FKs, separate approval verified).');
+    }
+
     console.log(`\nApplying pending migrations to ${DATABASE_NAME} (${targetFlag})...`);
     runWrangler(['d1', 'migrations', 'apply', DATABASE_NAME, targetFlag, '--force'], { inheritOutput: true });
     const verifyReport = runVerifyFull(targetFlag);
     if (!verifyReport.ok) {
-      console.error('\nSTOPPED: Post-migration full 0001-0020 verification FAILED.');
+      console.error(`\nSTOPPED: Post-migration full ${MIGRATION_RANGE_LABEL} verification FAILED.`);
       process.exit(1);
     }
-    console.log('\nAll pending migrations applied and full 0001-0020 schema verification PASSED.');
+    console.log(`\nAll pending migrations applied and full ${MIGRATION_RANGE_LABEL} schema verification PASSED.`);
     return;
   }
 

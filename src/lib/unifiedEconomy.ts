@@ -28,23 +28,29 @@ export const DP_CURRENCY = Object.freeze({
   hiringPriorityPurchasable: false as const,
 });
 
-export type DpTransactionType =
-  | 'earn'
-  | 'spend'
-  | 'refund'
-  | 'reversal'
-  | 'admin_adjustment';
+export const DP_TRANSACTION_TYPES = Object.freeze([
+  'earn',
+  'spend',
+  'refund',
+  'reversal',
+  'admin_adjustment',
+] as const);
 
-export type DpSourceSystem =
-  | 'gaming'
-  | 'nysor'
-  | 'challenges'
-  | 'community'
-  | 'contributions'
-  | 'marketplace'
-  | 'guild'
-  | 'admin'
-  | 'system';
+export type DpTransactionType = (typeof DP_TRANSACTION_TYPES)[number];
+
+export const DP_SOURCE_SYSTEMS = Object.freeze([
+  'gaming',
+  'nysor',
+  'challenges',
+  'community',
+  'contributions',
+  'marketplace',
+  'guild',
+  'admin',
+  'system',
+] as const);
+
+export type DpSourceSystem = (typeof DP_SOURCE_SYSTEMS)[number];
 
 export type DpRewardPolicyKey =
   | 'verified_daily_quest'
@@ -286,6 +292,14 @@ export function foldDpLedger(entries: readonly DpLedgerEntry[]): DpBalanceSummar
       violations.push(`Duplicate idempotency key ${e.idempotencyKey}`);
       continue;
     }
+    if (!(DP_TRANSACTION_TYPES as readonly string[]).includes(e.transactionType)) {
+      violations.push(`Unsupported transaction type "${String(e.transactionType)}" on ${e.id}`);
+      continue;
+    }
+    if (!(DP_SOURCE_SYSTEMS as readonly string[]).includes(e.sourceSystem)) {
+      violations.push(`Unsupported source system "${String(e.sourceSystem)}" on ${e.id}`);
+      continue;
+    }
     seenIds.add(e.id);
     seenKeys.add(e.idempotencyKey);
 
@@ -333,6 +347,47 @@ export function foldDpLedger(entries: readonly DpLedgerEntry[]): DpBalanceSummar
     invariantOk: violations.length === 0,
     violations,
   };
+}
+
+function sortJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortJsonValue);
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      if (record[key] !== undefined) {
+        sorted[key] = sortJsonValue(record[key]);
+      }
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export interface DpFingerprintInput {
+  userId: string;
+  transactionType: string;
+  amount: number;
+  sourceSystem: string;
+  sourceEventId: string;
+  reversesEntryId?: string | null;
+  catalogItemId?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+export function canonicalizeDpRequestPayload(input: DpFingerprintInput): string {
+  return JSON.stringify(
+    sortJsonValue({
+      userId: String(input.userId),
+      transactionType: String(input.transactionType),
+      amount: Math.trunc(input.amount),
+      sourceSystem: String(input.sourceSystem),
+      sourceEventId: String(input.sourceEventId).slice(0, 140),
+      reversesEntryId: input.reversesEntryId ?? null,
+      catalogItemId: input.catalogItemId ?? null,
+      metadata: input.metadata ?? {},
+    }),
+  );
 }
 
 export function getRewardPolicyByKey(key: string): DpRewardPolicyItem | undefined {

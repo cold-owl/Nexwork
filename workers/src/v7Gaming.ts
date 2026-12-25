@@ -260,14 +260,23 @@ export async function handleV7GamingWorkerRoute(
             isTeamAward = true;
           }
         }
-        await env.DB.prepare(
+        const updateRes = await env.DB.prepare(
           `UPDATE gaming_submissions SET status = 'accepted', reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ? AND status != 'accepted'`,
         )
           .bind(user.id, note, now, sub.id)
           .run();
+        if (Number(updateRes.meta?.changes ?? 0) === 0) {
+          return jsonResponse(
+            { error: 'This mission submission has already been accepted.' },
+            409,
+            request,
+            env,
+            { noStore: true },
+          );
+        }
         awardedUserIds = recipients;
         pointsAwardedTotal = reward * recipients.length;
-        // Award universal Draftwork Points (DP) via the centralized DP service (2–10 DP)
+        // Record durable DP reward event outbox entry and process immediately (2–10 DP)
         const dpAmount = computeGamingMissionDp(String(sub.difficulty));
         for (const recipientId of recipients) {
           await tryAwardDpNonFatal(env.DB, {

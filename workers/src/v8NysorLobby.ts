@@ -757,12 +757,21 @@ export async function handleV8NysorLobbyWorkerRoute(
         const note = String(body.data.reviewNote ?? body.data.note ?? '').trim().slice(0, 500);
         const now = new Date().toISOString();
         if (decision === 'accepted') {
-          await env.DB.prepare(
+          const updateRes = await env.DB.prepare(
             `UPDATE nysor_quest_submissions SET status = 'accepted', reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ? AND status != 'accepted'`,
           )
             .bind(user.id, note, now, sub.id)
             .run();
-          // Award universal Draftwork Points (DP) via the centralized DP service (10–50 DP)
+          if (Number(updateRes.meta?.changes ?? 0) === 0) {
+            return jsonResponse(
+              { error: 'This Nysor quest submission has already been accepted.' },
+              409,
+              request,
+              env,
+              { noStore: true },
+            );
+          }
+          // Record durable DP reward event outbox entry and process immediately (10–50 DP)
           await tryAwardDpNonFatal(env.DB, {
             userId: sub.user_id,
             policyKey: 'nysor_contribution',
