@@ -4,48 +4,56 @@ Draftwork is a project-centred collaborative developer ecosystem for taking work
 
 `IDEA → PROJECT → COLLABORATORS → TEAM → DEVELOPMENT → CONTRIBUTIONS → VERIFIED EXPERIENCE`
 
-## Architecture
+## Current architecture
 
-- **Frontend**: React 19, Vite 8, Tailwind CSS v4, TypeScript, React Router (`src/`).
-- **Production Backend**: Cloudflare Workers (`workers/src/`) + **Cloudflare D1** (`draftwork-db`, ID `9cc4c558-81e7-4e24-bd7c-67262d55850f`, binding `DB`). Worker name: `draftwork-api`.
-- **Preview Fallback Backend**: Express (`server.ts`, `server/store.ts`, `server/seedData.ts`) running on port 3000 with matching API contracts, validation, and privacy checks.
-- **Database Migrations**: Additive forward-only SQL migrations in `database/migrations/` (`0001`–`0004`) plus idempotent `is_demo = 1` seed data in `database/seed.sql`.
+- **Frontend:** React 19, Vite 8, Tailwind CSS v4, TypeScript, React Router (`src/`).
+- **Production API runtime:** Cloudflare Workers (`workers/src/index.ts`), Worker name `draftwork-api`.
+- **Database:** Cloudflare D1, database `draftwork-db`, binding `DB`, configured ID `9cc4c558-81e7-4e24-bd7c-67262d55850f`.
+- **Preview/local fallback:** Express (`server.ts`, `server/store.ts` and supporting stores), normally on port 3000.
+- **Migrations:** Forward-only SQL sequence `database/migrations/0001` through `0025`. The current full-schema rehearsal is performed against in-memory SQLite; it is not evidence that production D1 has those migrations.
+- **Provisioning:** `scripts/d1-provision.mjs` and the manual-only `.github/workflows/d1-provision-once.yml` provide read-only checks and separately approved write gates.
 
-## Key Features (v1.0)
+## Product areas
 
-- **Accounts & Security**: Registration, login, PBKDF2-SHA256 (100,000 iterations on Workers) password hashing, hashed opaque sessions (in-memory bearer cross-origin or `HttpOnly; Secure; SameSite=None; Partitioned` cookies), change password (revokes other sessions), sign out everywhere, non-destructive account deactivation, open-redirect sanitization on `?next=`, and honest email/GitHub integration status.
-- **Project Lifecycle**: Create projects without a GitHub repository (Level 1 Idea → Level 2 Active → Level 3 Established), edit metadata/guidelines/visibility/repo URL, non-destructive archive/restore, draft privacy, and owner/maintainer/member RBAC.
-- **Team Collaboration**: Join requests with motivation note & skills, request withdrawal, maintainer role management & member removal (owner protected), tasks with full editing/deletion/comments/milestone links, roadmap milestones with honest linked-task progress (`X/Y completed`), discussions with edit/delete/replies, and moderation reporting with duplicate suppression.
-- **Contributions**: Self-reported logging with optional evidence URL, maintainer approval or rejection with review note, strict DB triggers blocking self-approval and demo contribution verification.
-- **Discovery & Workspace**: Paginated `/discover` with URL-synced multi-facet filters, global `/search` (projects, developers, discussions, community posts), `/dashboard` (pending join requests for owners & maintainers, upcoming milestones, tasks, bookmarks, contributions), `/notifications`, `/community` (category tabs, search, reactions, replies, inline edit/delete/report), and `/settings`.
+The repository includes core project collaboration, community and mentorship, organizations and opportunities, professional profiles and services, the Draftwork Network, extensions, Gaming, Nysor progression/lobby features, GitHub integrations, and the unified economy. Treat feature availability as runtime- and database-dependent: code being present does not prove a production route is enabled or its schema has been applied.
 
-## Deferred Services & Known Limits
+## Economy invariants
 
-- **R2**, **KV**, and **Durable Objects** are intentionally deferred. Production runs on Workers + D1 only.
-- **Rate limiting** is currently per-isolate in memory; configure Cloudflare WAF Rate Limiting Rules before public launch.
-- **GitHub OAuth**: `/api/github/status` reports configuration state and `/api/github/callback` returns `501` until OAuth credentials and callback exchange are enabled.
-- **Transactional Email**: Password reset and email verification stay honestly marked unconfigured until `RESEND_API_KEY` is wired.
+Draftwork has three strictly isolated economic pillars:
 
-## Development & Verification
+- **DP (Draftwork Points):** the only spendable in-platform points currency. It is not cash, cannot be redeemed, transferred, or converted.
+- **PR (Professional Reputation):** non-spendable, non-purchasable, non-transferable evidence-based credibility. It never converts to DP or money.
+- **Draftwork Commerce:** separate real-money transactions denominated explicitly in supported ISO currencies such as INR and USD. A payment does not silently issue DP or PR.
+
+Gaming XP/levels/leaderboards and Nysor Rank XP/ranks/specializations remain progression systems, not spendable currencies. Legacy GP, NP, DWC and their conversion path are retired in the current schema design. Payment provider and escrow/custody operations remain disabled until separately selected, configured, tested, and approved.
+
+## Production safety boundary
+
+**Do not infer production D1 state from source code, local tests, or CI migration rehearsal.** The latest documented full migration rehearsal is local/in-memory SQLite only. Verify the remote `d1_migrations` ledger and schema read-only before any production change.
+
+Never apply remote D1 migrations, run demo seeds against production, deploy Worker code, enable payment/payout/escrow operations, or change production records without explicit approval. Migration `0023_remove_legacy_currencies.sql` is destructive and has an additional independent approval phrase plus zero-row and zero-incoming-FK preconditions.
+
+## Development and verification
+
+Use the package scripts defined in `package.json`; the current CI workflow is the authoritative source for the automated check sequence. Common checks include:
 
 ```bash
-# Start preview dev server (Express + Vite on port 3000)
-npm run dev
-
-# Build production frontend bundle
-npm run build
-
-# Type check
-npm run lint
-
-# Run all automated test suites (lib, Worker D1, Express parity, D1 provisioning)
-npm run test:all
+bun install --frozen-lockfile
+bun run db:rehearse
+bun run test:all
+bun run lint
+bun run build
 ```
+
+CI also performs the Worker bundle check and Playwright desktop/mobile end-to-end tests. A passing CI run validates the tested commit and its test environment; it does not deploy the application or migrate production D1.
 
 ## Documentation
 
-- `docs/D1_PROVISIONING_WORKFLOW.md` — Manual, approval-gated GitHub Actions D1 provisioning sequence (including applying `0004_v1_completion.sql` on top of `0001`–`0003`).
-- `docs/DATABASE_ARCHITECTURE.md` — Complete 19-table D1 schema, foreign keys, indexes, triggers, and backup/recovery commands.
-- `docs/CLOUDFLARE_SETUP.md` — Cloudflare Workers deployment settings, optional secrets, and deferred bindings.
-
-<!-- CI verification trigger: lockfile synchronization -->
+- `docs/ECOSYSTEM_ARCHITECTURE.md` — product boundaries and implementation/production status.
+- `docs/economy/ECONOMY_ARCHITECTURE.md` — DP, PR, Commerce and progression invariants.
+- `docs/economy/MIGRATION_RUNBOOK.md` — migration 0022–0025 safety and promotion gates.
+- `docs/CLOUDFLARE_SETUP.md` — Worker configuration, integrations and deployment boundary.
+- `docs/D1_PROVISIONING_WORKFLOW.md` — manual-only remote D1 inspection and approval gates.
+- `docs/OPERATIONS_AND_BACKUP.md` — backup, restore, operations and release checks.
+- `docs/DATABASE_ARCHITECTURE.md` — historical schema reference; verify against migrations before using it as a current inventory.
+- `docs/AUTOMATED_TESTING_AND_READINESS.md` — automated validation guidance.
