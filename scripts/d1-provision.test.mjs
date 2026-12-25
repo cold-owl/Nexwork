@@ -425,6 +425,104 @@ test('evaluateAdditiveUpgradeState approves contiguous baseline upgrade and bloc
   assert.deepEqual(baselineVerify.unexpectedMigrations, ['0018_gmail_oauth_launch_tickets.sql']);
 });
 
+test('0023 cleanup preflight allows retired tables to be absent only before their creating migration', async () => {
+  const { evaluate0023CleanupPreconditions, APPROVAL_PHRASES } = await import('./d1-provision.mjs');
+  const baseline = ALL_MIGRATIONS_FULL.slice(0, 4);
+  const beforeLegacyTablesExist = evaluate0023CleanupPreconditions({
+    objects: [],
+    migrationNames: baseline,
+    legacyRowCounts: {},
+    incomingFkRefs: [],
+    cleanupApproval: APPROVAL_PHRASES.cleanupLegacyCurrencies,
+  });
+  assert.equal(beforeLegacyTablesExist.ok, true, JSON.stringify(beforeLegacyTablesExist));
+
+  const afterCreditLedgerCreation = ALL_MIGRATIONS_FULL.slice(0, 13);
+  const missingCreditLedger = evaluate0023CleanupPreconditions({
+    objects: [],
+    migrationNames: afterCreditLedgerCreation,
+    legacyRowCounts: {},
+    incomingFkRefs: [],
+    cleanupApproval: APPROVAL_PHRASES.cleanupLegacyCurrencies,
+  });
+  assert.equal(missingCreditLedger.ok, false);
+  assert.ok(missingCreditLedger.blockers.some((reason) => reason.includes('credit_ledger_entries')));
+});
+
+test('upgrade preflight permits only the declared pre-0023 legacy tables and proves cleanup readiness', async () => {
+  const { RETIRED_TABLES_IN_0023 } = await import('./schema-invariants.mjs');
+  const through0021 = ALL_MIGRATIONS_FULL.slice(0, 21);
+  const through0022 = ALL_MIGRATIONS_FULL.slice(0, 22);
+  const legacyAt0021 = ['credit_ledger_entries', 'gaming_points_ledger', 'nysor_progression_ledger'];
+  const baseObjects = EXPECTED_FULL_TABLES.map((name) => ({ type: 'table', name }));
+  const objects0021 = [
+    ...baseObjects,
+    ...legacyAt0021.map((name) => ({ type: 'table', name })),
+    { type: 'table', name: 'd1_migrations' },
+  ];
+  const zeroLegacyCounts = Object.fromEntries(legacyAt0021.map((name) => [name, 0]));
+
+  const ready0021 = evaluateAdditiveUpgradeState(objects0021, through0021, zeroLegacyCounts, []);
+  assert.equal(ready0021.status, 'READY_FULL_UPGRADE', JSON.stringify(ready0021));
+  assert.equal(ready0021.safeToMigrate, true);
+  assert.deepEqual(ready0021.unexpectedTables, []);
+
+  const unknownTable = evaluateAdditiveUpgradeState(
+    [...objects0021, { type: 'table', name: 'unrecognized_custom_table' }],
+    through0021,
+    zeroLegacyCounts,
+    [],
+  );
+  assert.equal(unknownTable.status, 'UNEXPECTED_TABLES');
+  assert.equal(unknownTable.safeToMigrate, false);
+  assert.deepEqual(unknownTable.unexpectedTables, ['unrecognized_custom_table']);
+
+  const nonEmptyLegacy = evaluateAdditiveUpgradeState(
+    objects0021,
+    through0021,
+    { ...zeroLegacyCounts, credit_ledger_entries: 2 },
+    [],
+  );
+  assert.equal(nonEmptyLegacy.status, 'LEGACY_CLEANUP_BLOCKED');
+  assert.equal(nonEmptyLegacy.safeToMigrate, false);
+  assert.ok(nonEmptyLegacy.reasons.some((reason) => reason.includes('credit_ledger_entries')));
+
+  const inboundReference = evaluateAdditiveUpgradeState(
+    objects0021,
+    through0021,
+    zeroLegacyCounts,
+    [{ fromTable: 'active_table', fromColumn: 'legacy_id', toTable: 'credit_ledger_entries' }],
+  );
+  assert.equal(inboundReference.status, 'LEGACY_CLEANUP_BLOCKED');
+  assert.equal(inboundReference.safeToMigrate, false);
+  assert.ok(inboundReference.reasons.some((reason) => reason.includes('active_table')));
+
+  const objects0022 = [
+    ...objects0021,
+    ...RETIRED_TABLES_IN_0023
+      .filter((name) => !legacyAt0021.includes(name))
+      .map((name) => ({ type: 'table', name })),
+  ];
+  const zeroAllRetiredCounts = Object.fromEntries(RETIRED_TABLES_IN_0023.map((name) => [name, 0]));
+  const ready0022 = evaluateAdditiveUpgradeState(objects0022, through0022, zeroAllRetiredCounts, []);
+  assert.equal(ready0022.status, 'READY_FULL_UPGRADE', JSON.stringify(ready0022));
+  assert.equal(ready0022.safeToMigrate, true);
+  assert.deepEqual(ready0022.cleanupPreflight.incomingFkRefs, []);
+
+  const staleRetiredAfter0023 = evaluateAdditiveUpgradeState(
+    objects0022,
+    [...through0022, '0023_remove_legacy_currencies.sql'],
+    zeroAllRetiredCounts,
+    [],
+  );
+  assert.equal(staleRetiredAfter0023.status, 'UNEXPECTED_TABLES');
+  assert.equal(staleRetiredAfter0023.safeToMigrate, false);
+  assert.deepEqual(
+    staleRetiredAfter0023.unexpectedTables.sort(),
+    RETIRED_TABLES_IN_0023.slice().sort(),
+  );
+});
+
 test('full 0001-0025 SQLite migration sequence passes evaluateFullSchemaVerification with 175 tables, append-only triggers, and 0 FK issues', () => {
   const db = loadLocalMigratedDbThrough(ALL_MIGRATIONS_FULL);
   try {
