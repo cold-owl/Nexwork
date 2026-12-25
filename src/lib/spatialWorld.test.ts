@@ -15,6 +15,11 @@ import {
   getDistrictById,
   getDistrictForRoute,
   getUniqueWorldEdges,
+  parseRecentWorldHistory,
+  recordRecentDistrict,
+  recordRecentProject,
+  resolveCollidingLabels,
+  resolveDistrictRoute,
 } from './spatialWorld';
 
 test('defines all 10 unique well-separated districts with zero colliding plinths', () => {
@@ -117,4 +122,75 @@ test('clamps free-roam XZ coordinates and locates nearest district accurately', 
   assert.equal(findNearestDistrict(-18, 22).id, 'wallet');
   assert.equal(findNearestDistrict(20, 21).id, 'nysor');
   assert.equal(formatDistrictCoords(getDistrictById('home')), '+0E / +0N');
+});
+
+test('resolves Projects and Profile routes dynamically without hardcoded demo slugs', () => {
+  assert.equal(resolveDistrictRoute('projects'), '/discover');
+  assert.equal(
+    resolveDistrictRoute('projects', { firstProjectSlug: 'atlas-core' }),
+    '/projects/atlas-core',
+  );
+  assert.equal(
+    resolveDistrictRoute('projects', {
+      recentProjectSlug: 'my-active-build',
+      firstProjectSlug: 'atlas-core',
+    }),
+    '/projects/my-active-build',
+  );
+  assert.equal(resolveDistrictRoute('profile'), '/login');
+  assert.equal(resolveDistrictRoute('profile', { username: 'saikia' }), '/u/saikia');
+  assert.equal(resolveDistrictRoute('wallet'), '/wallet');
+});
+
+test('parses and updates real recent-world history safely and deduplicates entries', () => {
+  assert.deepEqual(parseRecentWorldHistory(null), { recentDistricts: [], recentProjects: [] });
+  assert.deepEqual(parseRecentWorldHistory('{not-json'), { recentDistricts: [], recentProjects: [] });
+
+  let state = parseRecentWorldHistory(
+    JSON.stringify({
+      recentDistricts: ['wallet', 'invalid-id', 'gaming'],
+      recentProjects: [{ slug: 'alpha', name: 'Alpha', visitedAt: 100 }, { bad: true }],
+    }),
+  );
+  assert.deepEqual(state.recentDistricts, ['wallet', 'gaming']);
+  assert.equal(state.recentProjects.length, 1);
+
+  state = recordRecentDistrict(state, 'home');
+  assert.deepEqual(state.recentDistricts, ['wallet', 'gaming']);
+
+  state = recordRecentDistrict(state, 'gaming');
+  assert.deepEqual(state.recentDistricts, ['gaming', 'wallet']);
+
+  state = recordRecentProject(state, { slug: 'beta', name: 'Beta' }, 200);
+  state = recordRecentProject(state, { slug: 'alpha', name: 'Alpha Updated' }, 300);
+  assert.equal(state.recentProjects[0].slug, 'alpha');
+  assert.equal(state.recentProjects[0].name, 'Alpha Updated');
+  assert.equal(state.recentProjects.length, 2);
+});
+
+test('separates overlapping 3D-projected district labels deterministically', () => {
+  const placed = resolveCollidingLabels(
+    [
+      { id: 'discover', x: 420, y: 310, width: 96, height: 28, priority: 180, visible: true },
+      { id: 'settings', x: 428, y: 314, width: 96, height: 28, priority: 120, visible: true },
+      { id: 'wallet', x: 180, y: 500, width: 88, height: 28, priority: 150, visible: true },
+      { id: 'home', x: 700, y: 400, width: 76, height: 28, priority: 900, visible: false },
+    ],
+    { viewportHeight: 900 },
+  );
+
+  assert.equal(placed.home.visible, false);
+  assert.equal(placed.discover.visible, true);
+  assert.equal(placed.settings.visible, true);
+  assert.ok(
+    Math.abs(placed.discover.y - placed.settings.y) >= 28,
+    'Colliding labels must separate vertically by at least one label height',
+  );
+  assert.equal(placed.wallet.y, 500, 'Non-overlapping labels remain anchored');
+});
+
+test('every district exposes a concise plain-language purpose for first-time users', () => {
+  for (const d of WORLD_DISTRICTS) {
+    assert.ok(d.purpose.trim().length >= 8 && d.purpose.trim().length <= 40, `${d.id} purpose: ${d.purpose}`);
+  }
 });

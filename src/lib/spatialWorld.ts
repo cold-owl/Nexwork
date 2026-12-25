@@ -31,6 +31,8 @@ export interface WorldDistrict {
   index: string;
   label: string;
   shortLabel: string;
+  /** Plain-language functional cue so first-time users instantly understand each space */
+  purpose: string;
   subtitle: string;
   route: string;
   hotkey: string;
@@ -48,6 +50,37 @@ export interface WorldDistrict {
   /** Connected sibling districts linked by physical causeways/bridges */
   connections: WorldDistrictId[];
 }
+
+export interface RecentProjectItem {
+  slug: string;
+  name: string;
+  visitedAt: number;
+}
+
+export interface WorldHistoryState {
+  recentDistricts: WorldDistrictId[];
+  recentProjects: RecentProjectItem[];
+}
+
+export interface ProjectedLabelCandidate {
+  id: WorldDistrictId;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  priority: number;
+  visible: boolean;
+}
+
+export interface ResolvedLabelPlacement {
+  id: WorldDistrictId;
+  x: number;
+  y: number;
+  visible: boolean;
+  dimmed: boolean;
+}
+
+export const WORLD_HISTORY_STORAGE_KEY = 'draftwork_world_history_v1';
 
 export interface WorldCameraPose {
   position: Vec3;
@@ -85,15 +118,15 @@ export interface WorldCommunityNodeLayout {
 /** Playable world plateau radius and free-roam pan bounds */
 export const WORLD_RADIUS = 64;
 export const WORLD_PAN_LIMIT = 46;
-export const WORLD_DEFAULT_FOV = 44;
+export const WORLD_DEFAULT_FOV = 38;
 
 export const OVERVIEW_CAMERA_DESKTOP: WorldCameraPose = {
-  position: { x: 0, y: 58, z: 66 },
+  position: { x: 0, y: 62, z: 74 },
   target: { x: 0, y: 0, z: 2 },
 };
 
 export const OVERVIEW_CAMERA_MOBILE: WorldCameraPose = {
-  position: { x: 0, y: 74, z: 82 },
+  position: { x: 0, y: 80, z: 92 },
   target: { x: 0, y: 0, z: 2 },
 };
 
@@ -108,12 +141,13 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
     index: '01',
     label: 'Central Hub',
     shortLabel: 'Hub',
-    subtitle: 'Monumental nexus linking every Draftwork district',
+    purpose: 'Home & orientation',
+    subtitle: 'Overview nexus connecting every Draftwork workspace',
     route: '/',
     hotkey: '1',
     position: { x: 0, y: 0, z: 0 },
-    cameraOffset: { x: 11.5, y: 7.4, z: 16.5 },
-    lookOffset: { x: 0, y: 3.8, z: 0 },
+    cameraOffset: { x: 10.6, y: 5.9, z: 23.6 },
+    lookOffset: { x: -3.8, y: 4.1, z: -1.0 },
     accentHex: 0x5f97ff,
     labelHeight: 11.4,
     plinthRadius: 6.4,
@@ -122,9 +156,10 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
   {
     id: 'dashboard',
     index: '02',
-    label: 'Command Environment',
-    shortLabel: 'Command',
-    subtitle: 'Active workspaces, tasks, collaborators, and daily focus',
+    label: 'Dashboard',
+    shortLabel: 'Dashboard',
+    purpose: 'Tasks & daily focus',
+    subtitle: 'Active workspaces, tasks, invitations, and daily focus',
     route: '/dashboard',
     hotkey: '2',
     position: { x: 0, y: 0, z: -24 },
@@ -138,9 +173,10 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
   {
     id: 'discover',
     index: '03',
-    label: 'Exploration Field',
+    label: 'Discover',
     shortLabel: 'Discover',
-    subtitle: 'Spatial field of live ideas, systems, and open projects',
+    purpose: 'Browse projects & ideas',
+    subtitle: 'Explore live ideas, teams, and open-source systems',
     route: '/discover',
     hotkey: '3',
     position: { x: -22, y: 0, z: -15 },
@@ -154,10 +190,11 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
   {
     id: 'projects',
     index: '04',
-    label: 'Project District',
+    label: 'Projects',
     shortLabel: 'Projects',
-    subtitle: 'Architectural pavilions for repositories, roles, and milestones',
-    route: '/projects/kestrel-spatial-engine',
+    purpose: 'Workspaces & repositories',
+    subtitle: 'Repositories, tasks, milestones, and collaboration roles',
+    route: '/discover',
     hotkey: '4',
     position: { x: -29, y: 0, z: 6 },
     cameraOffset: { x: 11.0, y: 6.5, z: 11.8 },
@@ -170,9 +207,10 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
   {
     id: 'community',
     index: '05',
-    label: 'The Network',
+    label: 'Community',
     shortLabel: 'Community',
-    subtitle: 'Living lattice of engineers, dispatches, and collaborations',
+    purpose: 'Discussions & people',
+    subtitle: 'Engineers, technical discussions, spaces, and collaborations',
     route: '/community',
     hotkey: '5',
     position: { x: 22, y: 0, z: -15 },
@@ -186,10 +224,11 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
   {
     id: 'profile',
     index: '06',
-    label: 'Personal Space',
+    label: 'Profile',
     shortLabel: 'Profile',
-    subtitle: 'Identity rotunda shaped by verified work and reputation',
-    route: '/u/elena-vance',
+    purpose: 'Identity & verified work',
+    subtitle: 'Personal portfolio, reputation, and contribution history',
+    route: '/login',
     hotkey: '6',
     position: { x: 29, y: 0, z: 6 },
     cameraOffset: { x: -10.2, y: 6.2, z: 11.4 },
@@ -202,9 +241,10 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
   {
     id: 'wallet',
     index: '07',
-    label: 'Financial Terminal',
+    label: 'Wallet & Economy',
     shortLabel: 'Wallet',
-    subtitle: 'Separated planes for DP, PR, Gaming XP, Nysor XP, and Commerce',
+    purpose: 'DP, reputation & orders',
+    subtitle: 'Separate balances for DP, PR, Gaming XP, Nysor XP, and Commerce',
     route: '/wallet',
     hotkey: '7',
     position: { x: -18, y: 0, z: 21 },
@@ -218,9 +258,10 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
   {
     id: 'gaming',
     index: '08',
-    label: 'The Arena',
+    label: 'Gaming Hub',
     shortLabel: 'Gaming',
-    subtitle: 'Competitive colosseum for missions, tracks, and leaderboards',
+    purpose: 'Missions & leaderboards',
+    subtitle: 'Competitive missions, seasonal tracks, and team challenges',
     route: '/gaming',
     hotkey: '8',
     position: { x: 0, y: 0, z: 27 },
@@ -234,9 +275,10 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
   {
     id: 'nysor',
     index: '09',
-    label: 'Progression Sanctuary',
+    label: 'Nysor Lobby',
     shortLabel: 'Nysor',
-    subtitle: 'Five-tier terraced world ascending from Recruit to Steward',
+    purpose: 'Ranked contributor track',
+    subtitle: 'Five-tier progression ascending from Recruit to Steward',
     route: '/nysor',
     hotkey: '9',
     position: { x: 20, y: 0, z: 22 },
@@ -250,9 +292,10 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
   {
     id: 'settings',
     index: '10',
-    label: 'Control Chamber',
+    label: 'Settings',
     shortLabel: 'Settings',
-    subtitle: 'Calibrate quality tier, appearance, security, and account state',
+    purpose: 'Display, privacy & account',
+    subtitle: 'Adjust 3D quality, theme, motion comfort, security, and integrations',
     route: '/settings',
     hotkey: '0',
     position: { x: -34, y: 0, z: -26 },
@@ -330,6 +373,9 @@ export function getCameraPoseForDistrict(
   const distScale = isMobile ? 1.38 : 1.0;
   const heightBonus = isMobile ? 1.9 : 0;
 
+  // On mobile Hub, center horizontally and shift target down so monolith rises in upper half above headline
+  const mobileHomeCenterX = isMobile && id === 'home' ? -d.lookOffset.x : 0;
+  const mobileHomeShiftY = isMobile && id === 'home' ? -2.9 : 0;
   // Offset target horizontally away from the right-hand workspace drawer on desktop
   const panelTargetShiftX = !isMobile && panelOpen ? 3.8 : 0;
   const panelTargetShiftY = isMobile && panelOpen ? -1.4 : 0;
@@ -341,8 +387,8 @@ export function getCameraPoseForDistrict(
       z: d.position.z + d.cameraOffset.z * distScale,
     },
     target: {
-      x: d.position.x + d.lookOffset.x + panelTargetShiftX,
-      y: d.position.y + d.lookOffset.y + panelTargetShiftY,
+      x: d.position.x + d.lookOffset.x + mobileHomeCenterX + panelTargetShiftX,
+      y: d.position.y + d.lookOffset.y + mobileHomeShiftY + panelTargetShiftY,
       z: d.position.z + d.lookOffset.z,
     },
   };
@@ -482,4 +528,150 @@ export function findNearestDistrict(x: number, z: number): WorldDistrict {
 export function formatDistrictCoords(district: WorldDistrict): string {
   const fmt = (n: number) => `${n >= 0 ? '+' : ''}${Math.round(n)}`;
   return `${fmt(district.position.x)}E / ${fmt(-district.position.z)}N`;
+}
+
+/**
+ * Resolve destination URL dynamically from live user & project context so no
+ * district ever navigates to a hardcoded demo slug or demo profile.
+ */
+export function resolveDistrictRoute(
+  id: WorldDistrictId,
+  context: {
+    username?: string | null;
+    recentProjectSlug?: string | null;
+    firstProjectSlug?: string | null;
+  } = {},
+): string {
+  if (id === 'projects') {
+    const slug = context.recentProjectSlug || context.firstProjectSlug;
+    return slug ? `/projects/${encodeURIComponent(slug)}` : '/discover';
+  }
+  if (id === 'profile') {
+    return context.username ? `/u/${encodeURIComponent(context.username)}` : '/login';
+  }
+  return getDistrictById(id).route;
+}
+
+const VALID_DISTRICT_IDS = new Set<string>(WORLD_DISTRICTS.map((d) => d.id));
+
+export function parseRecentWorldHistory(raw: string | null | undefined): WorldHistoryState {
+  if (!raw) return { recentDistricts: [], recentProjects: [] };
+  try {
+    const parsed = JSON.parse(raw) as Partial<WorldHistoryState>;
+    const recentDistricts = Array.isArray(parsed.recentDistricts)
+      ? parsed.recentDistricts
+          .filter((id): id is WorldDistrictId => typeof id === 'string' && VALID_DISTRICT_IDS.has(id))
+          .slice(0, 5)
+      : [];
+    const recentProjects = Array.isArray(parsed.recentProjects)
+      ? parsed.recentProjects
+          .filter(
+            (p): p is RecentProjectItem =>
+              Boolean(p) &&
+              typeof p.slug === 'string' &&
+              p.slug.length > 0 &&
+              typeof p.name === 'string' &&
+              p.name.length > 0 &&
+              typeof p.visitedAt === 'number' &&
+              Number.isFinite(p.visitedAt),
+          )
+          .slice(0, 5)
+      : [];
+    return { recentDistricts, recentProjects };
+  } catch {
+    return { recentDistricts: [], recentProjects: [] };
+  }
+}
+
+export function recordRecentDistrict(
+  history: WorldHistoryState,
+  id: WorldDistrictId,
+  maxItems = 5,
+): WorldHistoryState {
+  if (id === 'home') return history;
+  const next = [id, ...history.recentDistricts.filter((item) => item !== id)].slice(0, maxItems);
+  return { ...history, recentDistricts: next };
+}
+
+export function recordRecentProject(
+  history: WorldHistoryState,
+  project: { slug: string; name: string },
+  now = Date.now(),
+  maxItems = 5,
+): WorldHistoryState {
+  const slug = project.slug.trim();
+  const name = project.name.trim();
+  if (!slug || !name) return history;
+  const next: RecentProjectItem[] = [
+    { slug, name, visitedAt: now },
+    ...history.recentProjects.filter((item) => item.slug !== slug),
+  ].slice(0, maxItems);
+  return { ...history, recentProjects: next };
+}
+
+/**
+ * Deterministic screen-space bounding-box resolver for 3D-projected district
+ * labels so distant landmarks never overlap awkwardly on top of one another.
+ */
+export function resolveCollidingLabels(
+  candidates: ProjectedLabelCandidate[],
+  options: { padX?: number; padY?: number; viewportHeight?: number } = {},
+): Record<WorldDistrictId, ResolvedLabelPlacement> {
+  const padX = options.padX ?? 6;
+  const padY = options.padY ?? 4;
+  const maxY = (options.viewportHeight ?? 900) - 78;
+  const minY = 66;
+
+  const result = {} as Record<WorldDistrictId, ResolvedLabelPlacement>;
+  const visible = candidates
+    .filter((c) => c.visible)
+    .sort((a, b) => b.priority - a.priority);
+
+  const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+
+  for (const c of candidates) {
+    if (!c.visible) {
+      result[c.id] = { id: c.id, x: c.x, y: c.y, visible: false, dimmed: false };
+    }
+  }
+
+  for (const c of visible) {
+    const halfW = c.width * 0.5 + padX;
+    let y = c.y;
+    let dimmed = false;
+
+    const overlaps = (testY: number) => {
+      const left = c.x - halfW;
+      const right = c.x + halfW;
+      const top = testY - c.height - padY;
+      const bottom = testY + padY;
+      return placed.some(
+        (box) => left < box.right && right > box.left && top < box.bottom && bottom > box.top,
+      );
+    };
+
+    if (overlaps(y)) {
+      const step = c.height + 6;
+      if (y - step >= minY && !overlaps(y - step)) {
+        y -= step;
+      } else if (y + step <= maxY && !overlaps(y + step)) {
+        y += step;
+      } else {
+        dimmed = true;
+      }
+    }
+
+    if (!dimmed) {
+      placed.push({
+        left: c.x - halfW,
+        right: c.x + halfW,
+        top: y - c.height - padY,
+        bottom: y + padY,
+      });
+    }
+
+    result[c.id] = { id: c.id, x: c.x, y, visible: true, dimmed };
+  }
+
+  return result;
 }

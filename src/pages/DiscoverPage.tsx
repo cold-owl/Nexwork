@@ -26,7 +26,6 @@ import { formatProjectTypeLabel } from '../lib/format';
 import { ProjectCard } from '../components/projects/ProjectCard';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
-import { SpatialStage } from '../components/spatial/SpatialStage';
 
 const ACTIVITY_LABELS: Record<ProjectActivityStatus, string> = {
   recently_active: 'Recently active (7d)',
@@ -274,86 +273,61 @@ export default function DiscoverPage() {
 
   return (
     <div className="min-h-full">
-      {/* Full-bleed obsidian Spatial Atlas masthead */}
-      <section className="relative border-b border-line bg-canvas-subtle overflow-hidden">
-        <div className="relative min-h-[300px] sm:min-h-[340px] lg:h-[370px] w-full flex flex-col justify-between">
-          <div className="absolute inset-0 lg:left-[28%]">
-            <SpatialStage
-              kind="discover"
-              frameless
-              data={{
-                seed: criteria.category + ':' + criteria.maturity,
-                primaryCount: filteredProjects.length,
-                selectedIndex: activeAtlasIdx,
-                nodes: filteredProjects.slice(0, 20).map((p) => ({
-                  id: p.id,
-                  label: p.name,
-                  group: p.category,
-                  weight: p.maturityLevel === 'established' ? 0.95 : p.maturityLevel === 'active' ? 0.62 : 0.3,
-                  highlighted: Boolean(p.isBookmarked) || p.openTaskCount > 0,
-                })),
-              }}
-              heightClass="h-full"
-            />
+      {/* Compact architectural Discover masthead (persistent 3D world sits behind the panel) */}
+      <section className="relative border-b border-line bg-canvas-subtle">
+        <div className="max-w-[1360px] w-full mx-auto px-5 md:px-8 py-5 sm:py-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-ink-muted">
+              <span className="text-accent whitespace-nowrap">03 · Discover</span>
+              <span aria-hidden="true" className="hidden sm:inline">/</span>
+              <nav aria-label="Discovery sections" className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+                <span className="text-ink font-medium">Projects</span>
+                <Link to="/network?tab=discover" className="hover:text-accent transition-colors">
+                  People
+                </Link>
+                <Link to="/opportunities" className="hover:text-accent transition-colors">
+                  Opportunities
+                </Link>
+                <Link to="/services" className="hover:text-accent transition-colors">
+                  Services
+                </Link>
+              </nav>
+            </div>
+            <Link
+              to="/settings#spatial"
+              className="hidden sm:inline text-[11px] font-mono text-ink-muted hover:text-accent transition-colors whitespace-nowrap"
+            >
+              Display settings
+            </Link>
           </div>
-          {/* Architectural typography scrims */}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 via-35% to-transparent" />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas via-transparent to-canvas/20" />
 
-          <div className="relative z-10 max-w-[1360px] w-full mx-auto px-5 md:px-10 py-6 sm:py-8 lg:py-10 flex flex-1 flex-col justify-between gap-6">
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">
-                <span className="text-accent whitespace-nowrap">01 / Atlas</span>
-                <span aria-hidden="true" className="hidden sm:inline">·</span>
-                <nav aria-label="Discovery sections" className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="text-ink">Projects</span>
-                  <Link to="/network?tab=discover" className="hover:text-accent transition-colors">
-                    People
-                  </Link>
-                  <Link to="/opportunities" className="hover:text-accent transition-colors">
-                    Opportunities
-                  </Link>
-                  <Link to="/services" className="hover:text-accent transition-colors">
-                    Services
-                  </Link>
-                </nav>
-              </div>
-              <Link
-                to="/settings#spatial"
-                className="hidden sm:inline text-[11px] font-mono text-ink-muted hover:text-accent transition-colors whitespace-nowrap"
-              >
-                Display settings
-              </Link>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="max-w-lg">
+              <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-[-0.03em] leading-[1.02] text-ink">
+                Projects
+              </h1>
+              <p className="mt-1.5 text-sm text-ink-secondary leading-relaxed">
+                Early ideas, active builds, and established open-source repositories.
+              </p>
             </div>
 
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-              <div className="max-w-xl">
-                <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[0.98] text-ink">
-                  Project atlas
-                </h1>
-                <p className="mt-3 text-sm text-ink-secondary leading-relaxed max-w-lg">
-                  Early ideas without a repository yet, active teams, and established open-source systems mapped spatially by maturity.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4 shrink-0">
-                {activeAtlasProject ? (
-                  <Link
-                    to={`/projects/${activeAtlasProject.slug}`}
-                    className="group text-right hidden sm:block pr-4 border-r border-line"
-                  >
-                    <p className="text-[10px] font-mono uppercase tracking-[0.14em] text-accent">
-                      Focused node · 0{activeAtlasIdx + 1}
-                    </p>
-                    <p className="text-sm font-medium text-ink group-hover:text-accent transition-colors">
-                      {activeAtlasProject.name}
-                    </p>
-                  </Link>
-                ) : null}
-                <LinkButton to="/projects/create" variant="primary" size="md">
-                  Start a project
-                </LinkButton>
-              </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              {activeAtlasProject ? (
+                <Link
+                  to={`/projects/${encodeURIComponent(activeAtlasProject.slug)}`}
+                  className="group text-right hidden md:block pr-3 border-r border-line"
+                >
+                  <p className="text-[10px] font-mono text-accent">
+                    Featured · 0{activeAtlasIdx + 1}
+                  </p>
+                  <p className="text-xs font-medium text-ink group-hover:text-accent transition-colors max-w-[160px] truncate">
+                    {activeAtlasProject.name}
+                  </p>
+                </Link>
+              ) : null}
+              <LinkButton to="/projects/create" variant="primary" size="md">
+                Start a project
+              </LinkButton>
             </div>
           </div>
         </div>
@@ -451,7 +425,7 @@ export default function DiscoverPage() {
                   sortBy: value.trim() && prev.sortBy === 'activity' ? 'relevance' : prev.sortBy,
                 }));
               }}
-              placeholder="Search projects, technologies, roles, or maintainers..."
+              placeholder="Search projects, tech, or roles…"
               className="w-full h-10 pl-7 pr-3 text-sm bg-transparent border-0 text-ink placeholder:text-ink-muted focus:outline-none focus:ring-0"
             />
           </div>

@@ -10,6 +10,8 @@ import {
   clampPanTarget,
   getCameraPoseForDistrict,
   getDistrictById,
+  resolveCollidingLabels,
+  type ProjectedLabelCandidate,
   type WorldDistrictId,
 } from '../../lib/spatialWorld';
 import { createWorldPalette } from './worldMaterials';
@@ -132,7 +134,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     renderer.domElement.setAttribute('data-testid', 'draftwork-world-canvas');
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = isSw ? 1.08 : 1.04;
     renderer.shadowMap.enabled = !isSw && initialTier.shadows;
     if (renderer.shadowMap.enabled) {
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -143,9 +145,9 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const scene = new THREE.Scene();
     const isDarkInit = themeRef.current === 'dark';
-    const bgHex = isDarkInit ? 0x070a0f : 0xe3e8f0;
+    const bgHex = isDarkInit ? 0x1c2b42 : 0xe9eef4;
     scene.background = new THREE.Color(bgHex);
-    scene.fog = new THREE.FogExp2(bgHex, isDarkInit ? 0.0115 : 0.0095);
+    scene.fog = new THREE.FogExp2(bgHex, isDarkInit ? 0.0092 : 0.0076);
 
     const camera = new THREE.PerspectiveCamera(WORLD_DEFAULT_FOV, width / height, 0.4, 260);
     const initialMobile = width < 960;
@@ -166,36 +168,39 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     scene.environment = envTarget.texture;
     pmrem.dispose();
 
-    // Deliberate warm/cool architectural lighting contrast
+    // Dramatic architectural lighting: low warm raking key + cool indigo sky + crisp back rim
     const hemi = new THREE.HemisphereLight(
-      isDarkInit ? 0xaecbff : 0xeff4ff,
-      isDarkInit ? 0x161b26 : 0x6b788e,
-      isDarkInit ? 0.95 : 1.05,
+      isDarkInit ? 0x8eaee0 : 0xf4f7fc,
+      isDarkInit ? 0x0c1018 : 0x5c687c,
+      isDarkInit ? 0.56 : 0.96,
     );
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1dc, isDarkInit ? 2.45 : 2.15);
-    keyLight.position.set(36, 54, 42);
+    const keyLight = new THREE.DirectionalLight(0xffead2, isDarkInit ? 2.85 : 2.35);
+    keyLight.position.set(42, 34, 38);
     if (renderer.shadowMap.enabled) {
       keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.mapSize.set(2048, 2048);
       keyLight.shadow.camera.near = 10;
-      keyLight.shadow.camera.far = 150;
-      const d = 48;
+      keyLight.shadow.camera.far = 165;
+      const d = 54;
       keyLight.shadow.camera.left = -d;
       keyLight.shadow.camera.right = d;
       keyLight.shadow.camera.top = d;
       keyLight.shadow.camera.bottom = -d;
-      keyLight.shadow.bias = -0.0005;
+      keyLight.shadow.bias = -0.0004;
+      keyLight.shadow.normalBias = 0.025;
     }
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x7caaff, isDarkInit ? 1.15 : 0.65);
-    rimLight.position.set(-42, 26, -38);
+    // Cool architectural back-rim carving brushed aluminum edges cleanly from obsidian mass
+    const rimLight = new THREE.DirectionalLight(0x6b9cff, isDarkInit ? 1.55 : 0.72);
+    rimLight.position.set(-38, 28, -42);
     scene.add(rimLight);
 
-    const hubPoint = new THREE.PointLight(0x5f97ff, isDarkInit ? 42 : 12, 34, 1.8);
-    hubPoint.position.set(0, 10.5, 0);
+    // Gentle cool atmospheric wash positioned clear of the monolith plates (no wall hotspot!)
+    const hubPoint = new THREE.PointLight(0x6d9eff, isDarkInit ? 11 : 3, 28, 2.0);
+    hubPoint.position.set(0, 7.6, 3.2);
     scene.add(hubPoint);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy?.() ?? 1;
@@ -230,18 +235,19 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const applyThemeToWorld = (next: 'dark' | 'light') => {
       const dark = next === 'dark';
-      const nextBg = dark ? 0x070a0f : 0xe3e8f0;
+      const nextBg = dark ? 0x1c2b42 : 0xe9eef4;
       (scene.background as THREE.Color).setHex(nextBg);
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.setHex(nextBg);
-        scene.fog.density = dark ? 0.0115 : 0.0095;
+        scene.fog.density = dark ? 0.0092 : 0.0076;
       }
-      hemi.color.setHex(dark ? 0xaecbff : 0xeff4ff);
-      hemi.groundColor.setHex(dark ? 0x161b26 : 0x6b788e);
-      hemi.intensity = dark ? 0.95 : 1.05;
-      keyLight.intensity = dark ? 2.45 : 2.15;
-      rimLight.intensity = dark ? 1.15 : 0.65;
-      hubPoint.intensity = dark ? 42 : 12;
+      renderer.toneMappingExposure = dark ? (isSw ? 1.08 : 1.04) : 1.0;
+      hemi.color.setHex(dark ? 0x8eaee0 : 0xf4f7fc);
+      hemi.groundColor.setHex(dark ? 0x0c1018 : 0x5c687c);
+      hemi.intensity = dark ? 0.56 : 0.96;
+      keyLight.intensity = dark ? 2.85 : 2.35;
+      rimLight.intensity = dark ? 1.55 : 0.72;
+      hubPoint.intensity = dark ? 11 : 3;
       palette.applyTheme(next);
     };
     applyThemeRef.current = applyThemeToWorld;
@@ -250,13 +256,18 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       renderer.compile(scene, camera);
     }
 
-    // Highlight active district ring & target pose
+    // Highlight active district datum ring & connected avenue slit for serene spatial wayfinding
     const updateActiveRing = () => {
+      const current = districtRef.current;
       for (const d of WORLD_DISTRICTS) {
         const ring = world.beaconRings[d.id];
         if (ring) {
-          ring.material = d.id === districtRef.current ? palette.electricAccent : palette.electricSoft;
+          ring.material = d.id === current ? palette.cobaltSlit : palette.cobaltSoft;
         }
+      }
+      for (const edge of world.causewayEdges) {
+        const linked = edge.from === current || edge.to === current;
+        edge.rail.material = linked ? palette.cobaltSlit : palette.causewayRail;
       }
     };
 
@@ -282,6 +293,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     let lastPY = 0;
     let pinchDist = 0;
     let lastHoverCheck = 0;
+    const activePointers = new Set<number>();
     const keys = new Set<string>();
 
     // Scratch math objects (zero allocations in animation loop)
@@ -300,6 +312,9 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       const ch = container.clientHeight || window.innerHeight;
       const hideAll = hudHiddenRef.current;
 
+      const candidates: ProjectedLabelCandidate[] = [];
+      const distMap = new Map<WorldDistrictId, number>();
+
       for (const d of WORLD_DISTRICTS) {
         const el = labelRefs.current[d.id];
         if (!el) continue;
@@ -310,23 +325,44 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         }
         projVec.set(d.position.x, d.position.y + d.labelHeight, d.position.z);
         const dist = camera.position.distanceTo(projVec);
+        distMap.set(d.id, dist);
         projVec.project(camera);
 
         const inFront = projVec.z >= -1 && projVec.z <= 1;
         const sx = (projVec.x * 0.5 + 0.5) * cw;
         const sy = (-projVec.y * 0.5 + 0.5) * ch;
-        const onScreen = sx > 44 && sx < cw - 44 && sy > 60 && sy < ch - 78;
+        const onScreen = sx > 52 && sx < cw - 52 && sy > 66 && sy < ch - 80;
 
         // Avoid cluttering right behind open workspace panel on desktop
         const behindPanel =
-          cw >= 960 && panelOpenRef.current && viewModeRef.current === 'district' && sx > cw * 0.5;
+          cw >= 960 && panelOpenRef.current && viewModeRef.current === 'district' && sx > cw * 0.44;
 
         const isCurrent = d.id === districtRef.current && viewModeRef.current !== 'overview';
         const show = inFront && onScreen && !behindPanel && (!isCurrent || viewModeRef.current === 'explore');
 
-        if (show) {
-          el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
-          const fade = viewModeRef.current === 'overview' ? 1 : Math.max(0.45, Math.min(1, 1.25 - dist / 95));
+        const approxWidth = Math.max(60, d.shortLabel.length * 7.8 + 14);
+        candidates.push({
+          id: d.id,
+          x: sx,
+          y: sy,
+          width: approxWidth,
+          height: 24,
+          priority: d.id === districtRef.current ? 1000 : Math.max(1, 200 - dist),
+          visible: show,
+        });
+      }
+
+      if (hideAll) return;
+
+      const resolved = resolveCollidingLabels(candidates, { viewportHeight: ch });
+      for (const d of WORLD_DISTRICTS) {
+        const el = labelRefs.current[d.id];
+        if (!el) continue;
+        const placement = resolved[d.id];
+        if (placement && placement.visible && !placement.dimmed) {
+          const dist = distMap.get(d.id) ?? 40;
+          el.style.transform = `translate3d(${placement.x.toFixed(1)}px, ${placement.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+          const fade = viewModeRef.current === 'overview' ? 1 : Math.max(0.58, Math.min(1, 1.3 - dist / 95));
           el.style.opacity = fade.toFixed(2);
           el.style.pointerEvents = 'auto';
         } else {
@@ -404,13 +440,13 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       lastTime = now;
       elapsed += dt;
 
-      // WASD / Arrow free-roam movement on the XZ plateau
+      // WASD free-roam movement on the XZ plateau (ArrowLeft/Right step districts in HUD)
       let moveX = 0;
       let moveZ = 0;
-      if (keys.has('KeyW') || keys.has('ArrowUp')) moveZ += 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) moveZ -= 1;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) moveX -= 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) moveX += 1;
+      if (keys.has('KeyW')) moveZ += 1;
+      if (keys.has('KeyS')) moveZ -= 1;
+      if (keys.has('KeyA')) moveX -= 1;
+      if (keys.has('KeyD')) moveX += 1;
 
       if (moveX !== 0 || moveZ !== 0) {
         orbitUserActive = true;
@@ -500,6 +536,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      activePointers.add(e.pointerId);
+      if (activePointers.size > 1) {
+        // Second finger down: defer to pinch zoom cleanly without fighting orbit drag
+        pointerDown = false;
+        return;
+      }
       pointerDown = true;
       pointerMoved = 0;
       lastPX = e.clientX;
@@ -507,7 +549,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (pointerDown) {
+      if (pointerDown && activePointers.size === 1) {
         const dx = e.clientX - lastPX;
         const dy = e.clientY - lastPY;
         lastPX = e.clientX;
@@ -527,7 +569,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       }
 
       // Throttled hover raycast (<= 16Hz) for desktop pointers
-      if (e.pointerType === 'mouse') {
+      if (e.pointerType === 'mouse' && activePointers.size === 0) {
         const now = performance.now();
         if (now - lastHoverCheck < 60) return;
         lastHoverCheck = now;
@@ -543,7 +585,9 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      if (pointerDown && pointerMoved < 6) {
+      const wasSingleClick = pointerDown && activePointers.size === 1 && pointerMoved < 6;
+      activePointers.delete(e.pointerId);
+      if (wasSingleClick) {
         const entity = getEntityAtClientPoint(e.clientX, e.clientY);
         if (entity) {
           hoverCbRef.current(null);
@@ -556,7 +600,16 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           }
         }
       }
-      pointerDown = false;
+      if (activePointers.size === 0) {
+        pointerDown = false;
+      }
+    };
+
+    const onPointerCancel = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size === 0) {
+        pointerDown = false;
+      }
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -640,6 +693,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     canvas.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('touchstart', onTouchStart, { passive: true });
     canvas.addEventListener('touchmove', onTouchMove, { passive: false });
@@ -655,6 +709,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       canvas.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('touchstart', onTouchStart);
       canvas.removeEventListener('touchmove', onTouchMove);

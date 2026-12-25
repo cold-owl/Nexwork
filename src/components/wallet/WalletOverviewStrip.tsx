@@ -82,18 +82,20 @@ export function WalletOverviewStrip({
   return (
     <section
       aria-label="Economy balances and progression overview"
-      className="border-y border-line grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line"
+      className="border-y border-line grid grid-cols-1 sm:grid-cols-2 bg-surface/20"
     >
-      {pillars.map((pillar) => {
+      {pillars.map((pillar, idx) => {
         const isActive = activeSection === pillar.id;
+        const borderRightCls = idx % 2 === 0 ? 'sm:border-r sm:border-line' : '';
+        const borderBottomCls = idx < 2 ? 'border-b border-line' : idx === 2 ? 'border-b sm:border-b-0 border-line' : '';
         return (
           <button
             key={pillar.id}
             type="button"
             aria-pressed={isActive}
             onClick={() => onSelectSection(pillar.id)}
-            className={`group relative flex flex-col justify-between text-left px-5 py-6 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-accent ${
-              isActive ? 'bg-surface/70' : 'hover:bg-surface/35'
+            className={`group relative flex flex-col justify-between text-left px-5 py-5 transition-colors cursor-pointer min-w-0 focus-visible:outline-2 focus-visible:outline-accent ${borderRightCls} ${borderBottomCls} ${
+              isActive ? 'bg-surface/80' : 'hover:bg-surface/40'
             }`}
           >
             {isActive ? (
@@ -101,18 +103,18 @@ export function WalletOverviewStrip({
             ) : (
               <span className="absolute inset-x-0 top-0 h-[1px] bg-transparent group-hover:bg-line-strong transition-colors" aria-hidden="true" />
             )}
-            <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-              <span className="text-ink-muted">
-                <span className={isActive ? 'text-accent mr-2' : 'mr-2'}>{pillar.index}</span>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[11px] font-mono min-w-0">
+              <span className="text-ink-secondary font-medium">
+                <span className={isActive ? 'text-accent mr-2' : 'text-ink-muted mr-2'}>{pillar.index}</span>
                 {pillar.label}
               </span>
-              <span className="text-[10px] uppercase tracking-[0.12em] text-ink-muted shrink-0">
+              <span className="text-[10px] tracking-[0.04em] text-ink-muted">
                 {pillar.tag}
               </span>
             </div>
 
-            <div className="mt-5 flex items-baseline justify-between gap-3">
-              <p className="font-display text-3xl font-semibold text-ink tabular-nums tracking-[-0.025em] leading-none">
+            <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <p className="font-display text-2xl sm:text-[26px] font-semibold text-ink tabular-nums tracking-[-0.025em] leading-none">
                 {pillar.value}
               </p>
               {pillar.secondary ? (
@@ -122,7 +124,7 @@ export function WalletOverviewStrip({
               ) : null}
             </div>
 
-            <p className="mt-3 text-xs text-ink-muted tabular-nums truncate">
+            <p className="mt-2.5 text-xs text-ink-muted tabular-nums">
               {pillar.meta}
             </p>
           </button>
