@@ -425,6 +425,30 @@ test('evaluateAdditiveUpgradeState approves contiguous baseline upgrade and bloc
   assert.deepEqual(baselineVerify.unexpectedMigrations, ['0018_gmail_oauth_launch_tickets.sql']);
 });
 
+test('0023 cleanup preflight allows retired tables to be absent only before their creating migration', async () => {
+  const { evaluate0023CleanupPreconditions, APPROVAL_PHRASES } = await import('./d1-provision.mjs');
+  const baseline = ALL_MIGRATIONS_FULL.slice(0, 4);
+  const beforeLegacyTablesExist = evaluate0023CleanupPreconditions({
+    objects: [],
+    migrationNames: baseline,
+    legacyRowCounts: {},
+    incomingFkRefs: [],
+    cleanupApproval: APPROVAL_PHRASES.cleanupLegacyCurrencies,
+  });
+  assert.equal(beforeLegacyTablesExist.ok, true, JSON.stringify(beforeLegacyTablesExist));
+
+  const afterCreditLedgerCreation = ALL_MIGRATIONS_FULL.slice(0, 13);
+  const missingCreditLedger = evaluate0023CleanupPreconditions({
+    objects: [],
+    migrationNames: afterCreditLedgerCreation,
+    legacyRowCounts: {},
+    incomingFkRefs: [],
+    cleanupApproval: APPROVAL_PHRASES.cleanupLegacyCurrencies,
+  });
+  assert.equal(missingCreditLedger.ok, false);
+  assert.ok(missingCreditLedger.blockers.some((reason) => reason.includes('credit_ledger_entries')));
+});
+
 test('upgrade preflight permits only the declared pre-0023 legacy tables and proves cleanup readiness', async () => {
   const { RETIRED_TABLES_IN_0023 } = await import('./schema-invariants.mjs');
   const through0021 = ALL_MIGRATIONS_FULL.slice(0, 21);
