@@ -15,7 +15,7 @@ interface EcosystemOverview {
 
 /**
  * Compact Dashboard panel displaying personal ecosystem activity, professional reputation
- * (strictly separate from GP/NP), pending guild invitations, and quick navigation.
+ * (strictly separate from DP and Draftwork Commerce), pending guild invitations, and quick navigation.
  */
 export function DashboardEcosystemPanel() {
   const [data, setData] = useState<EcosystemOverview | null>(null);
@@ -54,7 +54,7 @@ export function DashboardEcosystemPanel() {
         <div>
           <h2 className="text-base font-semibold text-ink">Ecosystem activity</h2>
           <p className="text-xs text-ink-secondary">
-            Challenges, guilds, collaboration roles, and Professional Reputation (strictly separate from DP, GP &amp; NP).
+            Challenges, guilds, collaboration roles, and Professional Reputation (strictly separate from DP &amp; Draftwork Commerce).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

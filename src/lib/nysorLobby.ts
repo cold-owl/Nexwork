@@ -7,7 +7,7 @@
  * - Hierarchical quest decomposition & rank-gated quest creation
  * - Anti-farming, domain-scoped review rules (no self-review, no unilateral creator approval)
  * - Transparent rank-based discussion rooms (non-sensitive knowledge stays readable to all)
- * - Strict separation from Gaming Points (GP), Draftwork Credits, real money, and Professional Reputation
+ * - Strict separation from Draftwork Points (DP), Draftwork Commerce, and Professional Reputation
  */
 
 export type NysorRankId =
@@ -486,9 +486,9 @@ export function computeContributorRank(input: {
   if (nextRank) {
     if (nextRank.minPoints > 0) {
       nextRankCriteria.push({
-        label: 'Progression points',
-        current: `${totalPoints} NP`,
-        target: `${nextRank.minPoints} NP`,
+        label: 'Progression XP',
+        current: `${totalPoints} XP`,
+        target: `${nextRank.minPoints} XP`,
         met: totalPoints >= nextRank.minPoints,
       });
     }

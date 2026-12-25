@@ -1,40 +1,24 @@
-# Unified Economy Operations Guide
+# Economy Operations Guide
 
-## 1. Routine Admin Monitoring (`/admin` → Economy (DP))
+## Monitoring & Reconciliation
 
-Administrators and moderators monitor economy health from the **Economy (DP)** panel in the Admin Control Center:
+Admins operate the unified economy from **Admin → Economy & Commerce** (`/admin`), backed by `workers/src/economy.ts`:
 
-- **Total DP Supply & Flow**: Track total minted DP, total spent DP, total active wallets, and net circulation.
-- **Reconciliation Check**: Verify materialized balances in `draftwork_points_balances` match summed entries in `draftwork_points_ledger`. Trigger on-demand via `GET /api/admin/economy/reconcile`.
-- **Open Fraud Signals**: Review burst earning alerts and cap-hit signals recorded in `dp_fraud_signals`.
-- **Pending Rewards**: Approve or reject queued rewards with mandatory reviewer separation (no self-approval).
+- `GET /api/admin/economy/overview` — returns DP totals (including `totalRefunded`), policy configs, open fraud signals, Professional Reputation summary & recent ledger entries, and Draftwork Commerce configuration/counts.
+- `GET /api/admin/economy/reconcile` — verifies every user's `draftwork_points_balances` row matches the exact sum of `draftwork_points_ledger` and checks for negative balances.
+- `POST /api/admin/economy/adjust` — audited admin adjustment (`admin_adjustment` ledger entry with required reason).
+- `POST /api/admin/economy/reverse` — compensating reversal/refund linked to an existing DP ledger entry.
+- `POST /api/admin/economy/policies/:key` — update reward policy `defaultDp` within hard min/max bounds.
 
-## 2. Adjusting Pilot Reward Policies
+## Incident Response
 
-Use `PATCH /api/admin/economy/policies/:key` (admin only):
-- Tune `minDp`, `maxDp`, and `active` state without redeploying code.
-- Changes take effect on the next `awardDp()` call.
-- Every policy change writes an immutable record to `economy_audit_log`.
+1. **Balance mismatch detected:** Freeze manual adjustments, inspect `economy_audit_log` and recent `draftwork_points_ledger` rows for the affected user, and verify no failed migration step occurred.
+2. **Erroneous reward grant:** Issue a compensating reversal via `POST /api/admin/economy/reverse`. Never run `DELETE` or `UPDATE` on `draftwork_points_ledger` or `reputation_ledger`.
+3. **Fraud signal spike:** Review open signals under **Admin → Economy & Commerce → Draftwork Points**, inspect the underlying submission evidence, and reverse invalid grants if confirmed.
+4. **PR dispute:** Handle exclusively via **Admin → Ecosystem & rep** compensating reversals; never compensate PR disputes with DP or commerce credits.
 
-## 3. Issuing Adjustments & Reversals
+## API Surface Summary
 
-- **Reversal (preferred for mistakes)**: `POST /api/admin/economy/reverse` with `entryId` and `reason`. Automatically updates linked non-refunded entitlements to `refunded`.
-- **Manual Adjustment**: `POST /api/admin/economy/adjust` with `userId`, signed `amount`, `reason`, and `idempotencyKey`. Avoid ad-hoc adjustments unless tied to an incident ticket.
-
-## 4. Incident Playbook
-
-| Symptom | First Action | Escalation |
-|---|---|---|
-| Balance discrepancy reported | Run `GET /api/wallet/reconcile?userId=...` and `GET /api/admin/economy/reconcile` | Recompute cache via `refreshDpBalanceCache`; investigate any non-service insert |
-| Spike in `dp_fraud_signals` | Inspect offending `user_id` ledger history & submission sources | Temporarily set offending policy `active: false`, review/reverse abusive entries |
-| Double-spend report | Inspect `draftwork_points_ledger` for duplicate `idempotency_key` | Unique constraint prevents duplicates; verify client sends unique keys per action |
-| Migration preview looks high | Do **not** execute; re-run preview with adjusted conversion scenario | Get stakeholder sign-off before using `APPROVE_EXECUTE_DP_MIGRATION` |
-
-## 5. Production Readiness Checklist
-
-- [ ] `0022_unified_draftwork_economy.sql` applied to staging and verified with `bun run db:rehearse` parity.
-- [ ] Remote D1 backup taken prior to applying `0022`.
-- [ ] Legacy balance snapshot exported and conversion rates approved.
-- [ ] Dry-run preview verified with zero unexpected anomalies.
-- [ ] GitHub Actions CI passes on latest commit.
-- [ ] Legal/policy confirmation that DP is non-cash and non-transferable.
+- **Retained user routes:** `GET /api/economy/overview`, `GET /api/economy/ledger`, `GET /api/economy/catalog`, `POST /api/economy/spend`
+- **Retained admin routes:** `GET /api/admin/economy/overview`, `GET /api/admin/economy/reconcile`, `POST /api/admin/economy/adjust`, `POST /api/admin/economy/reverse`, `POST /api/admin/economy/policies/:key`
+- **Removed routes (404):** `/api/credits/*`, `/api/admin/economy/migration/preview`, `/api/admin/economy/migration/execute`

@@ -15,10 +15,10 @@
 
 import {
   DP_ISSUANCE_LIMITS,
-  DP_MIGRATION_APPROVAL_PHRASE,
   DP_REWARD_POLICY,
+  DRAFTWORK_COMMERCE_CONFIG,
+  DRAFTWORK_COMMERCE_STREAMS,
   clampRewardToPolicy,
-  computeConversionRateAmount,
   foldDpLedger,
   getRewardPolicyByKey,
   type DpBalanceSummary,
@@ -189,13 +189,13 @@ export async function listUserDpEntries(
 ): Promise<DpLedgerEntry[]> {
   const clauses = ['user_id = ?'];
   const params: unknown[] = [userId];
-  if (opts?.type && ['earn', 'spend', 'refund', 'reversal', 'migration', 'admin_adjustment'].includes(opts.type)) {
+  if (opts?.type && ['earn', 'spend', 'refund', 'reversal', 'admin_adjustment'].includes(opts.type)) {
     clauses.push('transaction_type = ?');
     params.push(opts.type);
   }
   if (
     opts?.source &&
-    ['gaming', 'nysor', 'challenges', 'community', 'contributions', 'marketplace', 'guild', 'legacy_migration', 'admin', 'system'].includes(opts.source)
+    ['gaming', 'nysor', 'challenges', 'community', 'contributions', 'marketplace', 'guild', 'admin', 'system'].includes(opts.source)
   ) {
     clauses.push('source_system = ?');
     params.push(opts.source);
@@ -248,7 +248,7 @@ export async function refreshDpBalanceCache(db: D1Database, userId: string, last
         summary.lifetimeEarned,
         summary.lifetimeSpent,
         summary.lifetimeRefunded,
-        summary.lifetimeMigrated,
+        0,
         summary.lifetimeAdjusted,
         summary.lifetimeReversed,
         latestId,
@@ -359,7 +359,7 @@ async function commitLedgerEntry(
   if (!Number.isInteger(amount) || amount === 0) {
     return { ok: false, status: 400, code: 'invalid_amount', error: 'DP amount must be a non-zero integer.' };
   }
-  if ((input.transactionType === 'earn' || input.transactionType === 'refund' || input.transactionType === 'migration') && amount <= 0) {
+  if ((input.transactionType === 'earn' || input.transactionType === 'refund') && amount <= 0) {
     return { ok: false, status: 400, code: 'invalid_sign', error: `${input.transactionType} amount must be positive.` };
   }
   if (input.transactionType === 'spend' && amount >= 0) {
@@ -798,319 +798,115 @@ export async function adminAdjustDp(
 }
 
 /**
- * Safely query a user's read-only legacy balances (DWC, GP, NP) + separate PR total.
+ * Read-only Professional Reputation (PR) summary for a user.
+ * Strictly independent from DP and Draftwork Commerce — never mutates `reputation_ledger`.
  */
-export async function getLegacyAndReputationSnapshot(db: D1Database, userId: string): Promise<{
-  dwc: { available: number; earned: number; spent: number; present: boolean };
-  gp: { total: number; present: boolean };
-  np: { total: number; present: boolean };
-  reputation: { total: number; present: boolean };
+export async function getUserReputationSnapshot(db: D1Database, userId: string): Promise<{
+  total: number;
+  present: boolean;
 }> {
-  const dwc = { available: 0, earned: 0, spent: 0, present: false };
-  const gp = { total: 0, present: false };
-  const np = { total: 0, present: false };
-  const reputation = { total: 0, present: false };
-
-  try {
-    const r = await db
-      .prepare(
-        `SELECT COALESCE(SUM(delta), 0) AS avail,
-                COALESCE(SUM(CASE WHEN kind = 'earn' THEN delta ELSE 0 END), 0) AS earned,
-                COALESCE(SUM(CASE WHEN kind = 'spend' THEN ABS(delta) ELSE 0 END), 0) AS spent
-         FROM credit_ledger_entries WHERE user_id = ?`,
-      )
-      .bind(userId)
-      .first<{ avail: number; earned: number; spent: number }>();
-    dwc.available = Number(r?.avail ?? 0);
-    dwc.earned = Number(r?.earned ?? 0);
-    dwc.spent = Number(r?.spent ?? 0);
-    dwc.present = true;
-  } catch {
-    // Table unavailable
-  }
-
-  try {
-    const r = await db
-      .prepare(`SELECT COALESCE(SUM(delta), 0) AS total FROM gaming_points_ledger WHERE user_id = ?`)
-      .bind(userId)
-      .first<{ total: number }>();
-    gp.total = Number(r?.total ?? 0);
-    gp.present = true;
-  } catch {
-    // Table unavailable
-  }
-
-  try {
-    const r = await db
-      .prepare(`SELECT COALESCE(SUM(delta), 0) AS total FROM nysor_progression_ledger WHERE user_id = ?`)
-      .bind(userId)
-      .first<{ total: number }>();
-    np.total = Number(r?.total ?? 0);
-    np.present = true;
-  } catch {
-    // Table unavailable
-  }
-
   try {
     const r = await db
       .prepare(`SELECT COALESCE(SUM(amount), 0) AS total FROM reputation_ledger WHERE user_id = ?`)
       .bind(userId)
       .first<{ total: number }>();
-    reputation.total = Number(r?.total ?? 0);
-    reputation.present = true;
+    return { total: Number(r?.total ?? 0), present: true };
   } catch {
-    // Table unavailable
+    return { total: 0, present: false };
   }
-
-  return { dwc, gp, np, reputation };
 }
 
 /**
- * Create a READ-ONLY dry-run legacy migration snapshot batch.
- * Never mutates `draftwork_points_ledger` or legacy ledgers.
+ * Read-only Professional Reputation (PR) aggregate snapshot for Admin Economy overview.
  */
-export async function createLegacyMigrationPreview(
-  db: D1Database,
-  input: {
-    actorUserId: string;
-    dwc: { numerator: number; denominator: number };
-    gp: { numerator: number; denominator: number };
-    np: { numerator: number; denominator: number };
-  },
-): Promise<{
-  batchId: string;
-  usersSnapshotted: number;
-  totals: {
-    dwcBalance: number;
-    gpBalance: number;
-    npBalance: number;
-    projectedDwcDp: number;
-    projectedGpDp: number;
-    projectedNpDp: number;
-    projectedTotalDp: number;
-  };
+export async function getReputationAdminSummary(db: D1Database): Promise<{
+  present: boolean;
+  totalEntries: number;
+  totalReputation: number;
+  uniqueUsers: number;
+  recentEntries: Array<{
+    id: string;
+    user_id: string;
+    entry_type: string;
+    category: string;
+    amount: number;
+    reason: string;
+    created_at: string;
+  }>;
 }> {
-  const batchId = `dpmig-${crypto.randomUUID()}`;
-  const now = new Date().toISOString();
-
-  const dwcRows = await db
-    .prepare(
-      `SELECT user_id,
-              COALESCE(SUM(delta), 0) AS bal,
-              COALESCE(SUM(CASE WHEN kind = 'earn' THEN delta ELSE 0 END), 0) AS earned,
-              COALESCE(SUM(CASE WHEN kind = 'spend' THEN ABS(delta) ELSE 0 END), 0) AS spent
-       FROM credit_ledger_entries GROUP BY user_id`,
-    )
-    .all<{ user_id: string; bal: number; earned: number; spent: number }>()
-    .catch(() => ({ results: [] }));
-
-  const gpRows = await db
-    .prepare(`SELECT user_id, COALESCE(SUM(delta), 0) AS bal FROM gaming_points_ledger GROUP BY user_id`)
-    .all<{ user_id: string; bal: number }>()
-    .catch(() => ({ results: [] }));
-
-  const npRows = await db
-    .prepare(`SELECT user_id, COALESCE(SUM(delta), 0) AS bal FROM nysor_progression_ledger GROUP BY user_id`)
-    .all<{ user_id: string; bal: number }>()
-    .catch(() => ({ results: [] }));
-
-  const userIds = new Set<string>();
-  let dwcBalance = 0;
-  let gpBalance = 0;
-  let npBalance = 0;
-  let projectedDwcDp = 0;
-  let projectedGpDp = 0;
-  let projectedNpDp = 0;
-
-  const snapInserts: Array<{
-    userId: string;
-    currency: 'DWC' | 'GP' | 'NP';
-    bal: number;
-    earned: number;
-    spent: number;
-    converted: number;
-  }> = [];
-
-  for (const r of dwcRows.results ?? []) {
-    const bal = Math.max(0, Number(r.bal ?? 0));
-    const converted = computeConversionRateAmount(bal, input.dwc.numerator, input.dwc.denominator);
-    userIds.add(r.user_id);
-    dwcBalance += bal;
-    projectedDwcDp += converted;
-    snapInserts.push({ userId: r.user_id, currency: 'DWC', bal, earned: Number(r.earned ?? 0), spent: Number(r.spent ?? 0), converted });
+  try {
+    const [totals, recent] = await Promise.all([
+      db
+        .prepare(
+          `SELECT COUNT(*) AS total_entries,
+                  COALESCE(SUM(amount), 0) AS total_reputation,
+                  COUNT(DISTINCT user_id) AS unique_users
+           FROM reputation_ledger`,
+        )
+        .first<{ total_entries: number; total_reputation: number; unique_users: number }>(),
+      db
+        .prepare(
+          `SELECT id, user_id, entry_type, category, amount, reason, created_at
+           FROM reputation_ledger
+           ORDER BY created_at DESC LIMIT 20`,
+        )
+        .all<{
+          id: string;
+          user_id: string;
+          entry_type: string;
+          category: string;
+          amount: number;
+          reason: string;
+          created_at: string;
+        }>(),
+    ]);
+    return {
+      present: true,
+      totalEntries: Number(totals?.total_entries ?? 0),
+      totalReputation: Number(totals?.total_reputation ?? 0),
+      uniqueUsers: Number(totals?.unique_users ?? 0),
+      recentEntries: recent.results ?? [],
+    };
+  } catch {
+    return { present: false, totalEntries: 0, totalReputation: 0, uniqueUsers: 0, recentEntries: [] };
   }
-  for (const r of gpRows.results ?? []) {
-    const bal = Math.max(0, Number(r.bal ?? 0));
-    const converted = computeConversionRateAmount(bal, input.gp.numerator, input.gp.denominator);
-    userIds.add(r.user_id);
-    gpBalance += bal;
-    projectedGpDp += converted;
-    snapInserts.push({ userId: r.user_id, currency: 'GP', bal, earned: bal, spent: 0, converted });
-  }
-  for (const r of npRows.results ?? []) {
-    const bal = Math.max(0, Number(r.bal ?? 0));
-    const converted = computeConversionRateAmount(bal, input.np.numerator, input.np.denominator);
-    userIds.add(r.user_id);
-    npBalance += bal;
-    projectedNpDp += converted;
-    snapInserts.push({ userId: r.user_id, currency: 'NP', bal, earned: bal, spent: 0, converted });
-  }
-
-  const projectedTotalDp = projectedDwcDp + projectedGpDp + projectedNpDp;
-
-  await db
-    .prepare(
-      `INSERT INTO dp_legacy_migration_batches (
-         id, mode, status, dwc_rate_num, dwc_rate_den, gp_rate_num, gp_rate_den, np_rate_num, np_rate_den,
-         users_snapshotted, total_dp_projected, total_dp_migrated, approved_by_user_id, approval_note, created_at
-       ) VALUES (?, 'dry_run', 'verified', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'Read-only dry-run preview', ?)`,
-    )
-    .bind(
-      batchId,
-      input.dwc.numerator,
-      input.dwc.denominator,
-      input.gp.numerator,
-      input.gp.denominator,
-      input.np.numerator,
-      input.np.denominator,
-      userIds.size,
-      projectedTotalDp,
-      input.actorUserId,
-      now,
-    )
-    .run();
-
-  for (const s of snapInserts) {
-    await db
-      .prepare(
-        `INSERT INTO dp_legacy_migration_snapshots (
-           id, batch_id, user_id, source_currency, original_balance, original_earned, original_spent,
-           converted_dp, migration_entry_id, reconciled, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)`,
-      )
-      .bind(`dpsnap-${crypto.randomUUID()}`, batchId, s.userId, s.currency, s.bal, s.earned, s.spent, s.converted, now)
-      .run();
-  }
-
-  await logEconomyAudit(db, {
-    actorUserId: input.actorUserId,
-    actorRole: 'admin',
-    action: 'dp.migration.preview',
-    targetType: 'dp_migration_batch',
-    targetId: batchId,
-    detail: { users: userIds.size, projectedTotalDp },
-  });
-
-  return {
-    batchId,
-    usersSnapshotted: userIds.size,
-    totals: { dwcBalance, gpBalance, npBalance, projectedDwcDp, projectedGpDp, projectedNpDp, projectedTotalDp },
-  };
 }
 
 /**
- * Execute an approved legacy migration batch into `draftwork_points_ledger`.
- * Strictly gated by exact approval phrase and idempotent per-user/per-currency keys.
+ * Read-only Draftwork Commerce status summary.
+ * Real-money payments, custody, and escrow remain honestly disabled until configured.
  */
-export async function executeLegacyMigrationBatch(
-  db: D1Database,
-  input: {
-    batchId: string;
-    approvalPhrase: string;
-    approvalNote: string;
-    actorUserId: string;
-  },
-): Promise<
-  | { ok: true; batchId: string; migratedEntries: number; replayedEntries: number; totalDpMigrated: number }
-  | DpMutationError
-> {
-  if (input.approvalPhrase !== DP_MIGRATION_APPROVAL_PHRASE) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'approval_required',
-      error: `Explicit approval phrase required (${DP_MIGRATION_APPROVAL_PHRASE}).`,
-    };
+export async function getDraftworkCommerceSummary(db: D1Database): Promise<{
+  brandName: string;
+  paymentProviderConfigured: false;
+  escrowEnabled: false;
+  custodyEnabled: false;
+  dpExchangeAllowed: false;
+  reputationPurchasable: false;
+  defaultCurrency: 'INR';
+  supportedCurrencies: readonly ('INR' | 'USD')[];
+  activeServiceListings: number;
+  recordedOrders: number;
+  streams: typeof DRAFTWORK_COMMERCE_STREAMS;
+}> {
+  let activeServiceListings = 0;
+  let recordedOrders = 0;
+  try {
+    const [listingsRow, ordersRow] = await Promise.all([
+      db.prepare(`SELECT COUNT(*) AS cnt FROM service_listings WHERE status = 'published'`).first<{ cnt: number }>(),
+      db.prepare(`SELECT COUNT(*) AS cnt FROM service_orders`).first<{ cnt: number }>(),
+    ]);
+    activeServiceListings = Number(listingsRow?.cnt ?? 0);
+    recordedOrders = Number(ordersRow?.cnt ?? 0);
+  } catch {
+    // Marketplace tables optional on minimal staging DB
   }
-  const batch = await db
-    .prepare(`SELECT * FROM dp_legacy_migration_batches WHERE id = ? LIMIT 1`)
-    .bind(input.batchId)
-    .first<{ id: string; mode: string; status: string }>();
-  if (!batch) {
-    return { ok: false, status: 404, code: 'batch_not_found', error: 'Migration preview batch not found.' };
-  }
-  if (batch.status === 'executed') {
-    return { ok: false, status: 409, code: 'already_executed', error: 'This migration batch has already been executed.' };
-  }
-
-  const snaps = await db
-    .prepare(
-      `SELECT id, user_id, source_currency, original_balance, converted_dp
-       FROM dp_legacy_migration_snapshots WHERE batch_id = ?`,
-    )
-    .bind(batch.id)
-    .all<{ id: string; user_id: string; source_currency: 'DWC' | 'GP' | 'NP'; original_balance: number; converted_dp: number }>();
-
-  let migratedEntries = 0;
-  let replayedEntries = 0;
-  let totalDpMigrated = 0;
-
-  for (const snap of snaps.results ?? []) {
-    if (Number(snap.converted_dp) <= 0) {
-      await db.prepare(`UPDATE dp_legacy_migration_snapshots SET reconciled = 1 WHERE id = ?`).bind(snap.id).run();
-      continue;
-    }
-    // Global deterministic idempotency key per user + currency so even a second batch cannot double-convert!
-    const key = `legacy-mig-v1:${snap.user_id}:${snap.source_currency}`;
-    const res = await commitLedgerEntry(db, {
-      userId: snap.user_id,
-      amount: Number(snap.converted_dp),
-      transactionType: 'migration',
-      sourceSystem: 'legacy_migration',
-      sourceEventId: batch.id,
-      idempotencyKey: key,
-      description: `Legacy ${snap.source_currency} conversion (${snap.original_balance} ${snap.source_currency} → ${snap.converted_dp} DP)`,
-      metadata: {
-        batchId: batch.id,
-        sourceCurrency: snap.source_currency,
-        originalBalance: Number(snap.original_balance),
-      },
-      actorUserId: input.actorUserId,
-      actorService: 'legacy_migration',
-    });
-    if (!res.ok) return res;
-    if (res.replayed) replayedEntries += 1;
-    else {
-      migratedEntries += 1;
-      totalDpMigrated += Number(snap.converted_dp);
-    }
-    await db
-      .prepare(`UPDATE dp_legacy_migration_snapshots SET migration_entry_id = ?, reconciled = 1 WHERE id = ?`)
-      .bind(res.entry.id, snap.id)
-      .run();
-  }
-
-  const now = new Date().toISOString();
-  await db
-    .prepare(
-      `UPDATE dp_legacy_migration_batches
-       SET mode = 'live', status = 'executed', total_dp_migrated = ?,
-           approved_by_user_id = ?, approval_note = ?, executed_at = ?
-       WHERE id = ?`,
-    )
-    .bind(totalDpMigrated, input.actorUserId, input.approvalNote.slice(0, 240), now, batch.id)
-    .run();
-
-  await logEconomyAudit(db, {
-    actorUserId: input.actorUserId,
-    actorRole: 'admin',
-    action: 'dp.migration.execute',
-    targetType: 'dp_migration_batch',
-    targetId: batch.id,
-    detail: { migratedEntries, replayedEntries, totalDpMigrated },
-  });
-
-  return { ok: true, batchId: batch.id, migratedEntries, replayedEntries, totalDpMigrated };
+  return {
+    ...DRAFTWORK_COMMERCE_CONFIG,
+    activeServiceListings,
+    recordedOrders,
+    streams: DRAFTWORK_COMMERCE_STREAMS,
+  };
 }
 
 /**

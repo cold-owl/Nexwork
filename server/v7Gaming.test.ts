@@ -62,7 +62,14 @@ test('Draftwork Gaming lifecycle: teams, evidence review, anti-farming, contextu
       const headers: Record<string, string> = { 'content-type': 'application/json' };
       if (token) headers.authorization = `Bearer ${token}`;
       const r = await fetch(`${baseUrl}${path}`, { ...opts, headers });
-      return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+      const text = await r.text();
+      let body: Record<string, unknown> = {};
+      try {
+        body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      } catch {
+        body = { raw: text };
+      }
+      return { status: r.status, body };
     };
 
     // Public metadata & missions catalog work unauthenticated
@@ -196,12 +203,9 @@ test('Draftwork Gaming lifecycle: teams, evidence review, anti-farming, contextu
     assert.ok(lbEntries.some((r) => r.username === 'alice-gm' && r.scopedPoints === 110));
     assert.ok(lbEntries.some((r) => r.username === 'bob-gm' && r.scopedPoints === 110));
 
-    // Strict separation: Draftwork Credits balance remains 0
+    // Legacy /api/credits/* routes are permanently removed
     const creditsRes = await reqJson('/api/credits/ledger', {}, regAlice.token);
-    assert.equal(creditsRes.status, 200);
-    const creditsBalance = creditsRes.body.balance as { available: number; totalEarned: number };
-    assert.equal(creditsBalance.available, 0);
-    assert.equal(creditsBalance.totalEarned, 0);
+    assert.equal(creditsRes.status, 404);
   } finally {
     server.close();
   }

@@ -13,15 +13,6 @@ import {
   type ExtensionPermissionScope,
   type PermissionRisk,
 } from '../../src/lib/ecoExtensions.ts';
-import {
-  CREDIT_POLICY,
-  computeBalanceFromLedger,
-  getRewardForContributionType,
-  validateNewLedgerEntry,
-  type CreditEntryKind,
-  type CreditEntryReason,
-  type CreditLedgerRecord,
-} from '../../src/lib/ecoCredits.ts';
 import { getCloudProviderRegistry, validateCloudGuardrails } from '../../src/lib/ecoCloud.ts';
 import {
   EXTENSION_QUALIFICATION_TIERS,
@@ -65,25 +56,10 @@ interface ExtensionRow {
   updated_at: string;
 }
 
-interface CreditRow {
-  id: string;
-  user_id: string;
-  kind: CreditEntryKind;
-  delta: number;
-  reason: CreditEntryReason;
-  reference_type: CreditLedgerRecord['referenceType'];
-  reference_id: string;
-  note: string;
-  idempotency_key: string;
-  reverses_entry_id: string | null;
-  created_by_user_id: string;
-  created_at: string;
-}
-
 function migrationPendingResponse(request: Request, env: Env, feature: string): Response {
   return jsonResponse(
     {
-      error: `${feature} requires D1 migration 0013 (Extensions & Credits), which has not been applied to this production database yet.`,
+      error: `${feature} requires D1 migration 0013 (Extensions Registry), which has not been applied to this production database yet.`,
       status: 'migration_pending',
       requiredMigration: '0013_v6_extensions_credits.sql',
     },
@@ -92,23 +68,6 @@ function migrationPendingResponse(request: Request, env: Env, feature: string): 
     env,
     { noStore: true },
   );
-}
-
-function mapCreditRow(row: CreditRow): CreditLedgerRecord {
-  return {
-    id: row.id,
-    userId: row.user_id,
-    kind: row.kind,
-    delta: Number(row.delta),
-    reason: row.reason,
-    referenceType: row.reference_type,
-    referenceId: row.reference_id,
-    note: row.note,
-    idempotencyKey: row.idempotency_key,
-    reversesEntryId: row.reverses_entry_id,
-    createdByUserId: row.created_by_user_id,
-    createdAt: row.created_at,
-  };
 }
 
 function mapExtensionRow(row: ExtensionRow, viewerInstalledVersion?: string | null) {
@@ -169,18 +128,12 @@ function parseOptionalBearerSession(env: Env, requireAuth: RequireAuthFn) {
   };
 }
 
-async function listCreditEntries(env: Env, userId: string): Promise<CreditLedgerRecord[]> {
-  const res = await env.DB.prepare(
-    `SELECT * FROM credit_ledger_entries WHERE user_id = ? ORDER BY created_at DESC, id DESC`,
-  )
-    .bind(userId)
-    .all<CreditRow>();
-  return (res.results ?? []).map(mapCreditRow);
-}
-
 /**
- * Cloudflare Worker handler for Extensions Registry (/api/extensions/*),
- * Draftwork Credits (/api/credits/*), and Draftwork Cloud control-plane (/api/cloud/*).
+ * Cloudflare Worker handler for Extensions Registry (/api/extensions/*)
+ * and Draftwork Cloud control-plane (/api/cloud/*).
+ *
+ * Legacy /api/credits/* routes have been permanently removed; Draftwork Points (DP)
+ * are served exclusively through /api/economy/*.
  *
  * - Enforces 401/403 authentication and role checks FIRST.
  * - Executes real parameterized D1 SQL when migration 0013 is applied.
@@ -194,9 +147,8 @@ export async function handleV6WorkerRoute(
   requireAuth: RequireAuthFn,
 ): Promise<Response | null> {
   const isExtensions = pathname.startsWith('/api/extensions');
-  const isCredits = pathname.startsWith('/api/credits');
   const isCloud = pathname.startsWith('/api/cloud');
-  if (!isExtensions && !isCredits && !isCloud) return null;
+  if (!isExtensions && !isCloud) return null;
 
   const envMap = env as unknown as Record<string, string | undefined>;
   const getOptionalUser = parseOptionalBearerSession(env, requireAuth);
@@ -218,20 +170,6 @@ export async function handleV6WorkerRoute(
       env,
     );
   }
-
-  if (pathname === '/api/credits/policy' && method === 'GET') {
-    return jsonResponse(
-      {
-        policy: CREDIT_POLICY,
-        separationNote:
-          'Draftwork Credits are a non-cash internal contribution economy. They never purchase developer reputation or qualification status and are completely separate from real-money freelance orders.',
-      },
-      200,
-      request,
-      env,
-    );
-  }
-
   if (pathname === '/api/cloud/providers' && method === 'GET') {
     return jsonResponse(
       {
@@ -277,108 +215,6 @@ export async function handleV6WorkerRoute(
       { noStore: true },
     );
   }
-
-  // Admin-only credit routes: verify 401 then 403 before DB
-  if (pathname.startsWith('/api/credits/admin/')) {
-    const { user, response } = await requireAuth();
-    if (response || !user) return response!;
-    if (user.platform_role !== 'admin') {
-      return jsonResponse({ error: 'Administrator role required.' }, 403, request, env, { noStore: true });
-    }
-    if (!env.DB) return migrationPendingResponse(request, env, 'Draftwork Credits admin operations');
-    try {
-      const body = await readJsonBody<{
-        userId?: string;
-        username?: string;
-        delta?: number;
-        note?: string;
-        idempotencyKey?: string;
-        reversesEntryId?: string;
-      }>(request);
-      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
-
-      if (pathname === '/api/credits/admin/grant' && method === 'POST') {
-        const target = body.data.userId
-          ? await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(body.data.userId).first<{ id: string }>()
-          : body.data.username
-            ? await env.DB.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').bind(body.data.username).first<{ id: string }>()
-            : null;
-        if (!target) return jsonResponse({ error: 'Target user not found.' }, 404, request, env);
-        const delta = Math.trunc(Number(body.data.delta));
-        const key = String(body.data.idempotencyKey ?? `admin-grant-${crypto.randomUUID()}`).trim();
-        const existing = await listCreditEntries(env, target.id);
-        const check = validateNewLedgerEntry({
-          existingEntries: existing,
-          candidate: {
-            userId: target.id,
-            kind: 'earn',
-            delta,
-            reason: 'admin_grant',
-            referenceType: 'admin',
-            referenceId: user.id,
-            note: String(body.data.note ?? 'Administrative credit grant').trim().slice(0, 240),
-            idempotencyKey: key,
-            reversesEntryId: null,
-            createdByUserId: user.id,
-          },
-        });
-        if (!check.ok) return jsonResponse({ error: check.error }, check.status, request, env);
-        const id = `cle-${crypto.randomUUID()}`;
-        const now = new Date().toISOString();
-        await env.DB.prepare(
-          `INSERT INTO credit_ledger_entries (id, user_id, kind, delta, reason, reference_type, reference_id, note, idempotency_key, reverses_entry_id, created_by_user_id, created_at)
-           VALUES (?, ?, 'earn', ?, 'admin_grant', 'admin', ?, ?, ?, NULL, ?, ?)`,
-        )
-          .bind(id, target.id, delta, user.id, String(body.data.note ?? 'Administrative credit grant').trim().slice(0, 240), key, user.id, now)
-          .run();
-        const entries = await listCreditEntries(env, target.id);
-        return jsonResponse({ balance: computeBalanceFromLedger(entries), entryId: id }, 201, request, env, { noStore: true });
-      }
-
-      if (pathname === '/api/credits/admin/reverse' && method === 'POST') {
-        const entryId = String(body.data.reversesEntryId ?? '').trim();
-        if (!entryId) return jsonResponse({ error: 'reversesEntryId is required.' }, 400, request, env);
-        const orig = await env.DB.prepare('SELECT * FROM credit_ledger_entries WHERE id = ?')
-          .bind(entryId)
-          .first<CreditRow>();
-        if (!orig) return jsonResponse({ error: 'Original ledger entry not found.' }, 404, request, env);
-        const existing = await listCreditEntries(env, orig.user_id);
-        const key = String(body.data.idempotencyKey ?? `reversal-${orig.id}`).trim();
-        const check = validateNewLedgerEntry({
-          existingEntries: existing,
-          candidate: {
-            userId: orig.user_id,
-            kind: 'reversal',
-            delta: -Number(orig.delta),
-            reason: 'refund',
-            referenceType: 'reversal',
-            referenceId: orig.id,
-            note: String(body.data.note ?? `Reversal of ${orig.id}`).trim().slice(0, 240),
-            idempotencyKey: key,
-            reversesEntryId: orig.id,
-            createdByUserId: user.id,
-          },
-        });
-        if (!check.ok) return jsonResponse({ error: check.error }, check.status, request, env);
-        const id = `cle-${crypto.randomUUID()}`;
-        const now = new Date().toISOString();
-        await env.DB.prepare(
-          `INSERT INTO credit_ledger_entries (id, user_id, kind, delta, reason, reference_type, reference_id, note, idempotency_key, reverses_entry_id, created_by_user_id, created_at)
-           VALUES (?, ?, 'reversal', ?, 'refund', 'reversal', ?, ?, ?, ?, ?, ?)`,
-        )
-          .bind(id, orig.user_id, -Number(orig.delta), orig.id, String(body.data.note ?? `Reversal of ${orig.id}`).trim().slice(0, 240), key, orig.id, user.id, now)
-          .run();
-        const entries = await listCreditEntries(env, orig.user_id);
-        return jsonResponse({ balance: computeBalanceFromLedger(entries), entryId: id }, 201, request, env, { noStore: true });
-      }
-      return migrationPendingResponse(request, env, 'Draftwork Credits admin operations');
-    } catch (err) {
-      if (isMissingSchemaError(err)) return migrationPendingResponse(request, env, 'Draftwork Credits admin operations');
-      if (isUniqueConstraintError(err)) return jsonResponse({ error: 'Duplicate credit transaction.' }, 409, request, env);
-      throw err;
-    }
-  }
-
   // Cloud provisioning stays honestly unconfigured (never fakes containers)
   if (isCloud && method === 'POST') {
     const { user, response } = await requireAuth();
@@ -407,166 +243,6 @@ export async function handleV6WorkerRoute(
       { noStore: true },
     );
   }
-
-  // Credits user routes (401 before DB)
-  if (isCredits) {
-    const { user, response } = await requireAuth();
-    if (response || !user) return response!;
-    if (!env.DB) return migrationPendingResponse(request, env, 'Draftwork Credits');
-    try {
-      if (pathname === '/api/credits/ledger' && method === 'GET') {
-        const entries = await listCreditEntries(env, user.id);
-        const claimedIds = new Set(
-          entries.filter((e) => e.referenceType === 'contribution').map((e) => e.referenceId),
-        );
-        const contribRows = await env.DB.prepare(
-          `SELECT c.id, c.contribution_type, c.verification_status, c.description, c.is_demo,
-                  p.name AS project_name, p.slug AS project_slug
-           FROM contributions c
-           JOIN projects p ON p.id = c.project_id
-           WHERE c.user_id = ? AND c.verification_status IN ('maintainer_approved', 'automatically_verified')
-           ORDER BY c.created_at DESC
-           LIMIT 50`,
-        )
-          .bind(user.id)
-          .all<{
-            id: string;
-            contribution_type: string;
-            verification_status: string;
-            description: string;
-            is_demo: number;
-            project_name: string;
-            project_slug: string;
-          }>();
-        const eligibleContributions = (contribRows.results ?? [])
-          .filter((r) => !claimedIds.has(r.id))
-          .map((r) => ({
-            id: r.id,
-            projectName: r.project_name,
-            projectSlug: r.project_slug,
-            contributionType: r.contribution_type,
-            verificationStatus: r.verification_status,
-            description: r.description,
-            isDemo: Boolean(r.is_demo),
-            rewardCredits: getRewardForContributionType(r.contribution_type),
-          }));
-        return jsonResponse(
-          {
-            balance: computeBalanceFromLedger(entries),
-            entries,
-            eligibleContributions,
-            policy: {
-              dailyEarnCap: CREDIT_POLICY.dailyEarnCap,
-              directCashEquivalent: false,
-              reputationPurchasable: false,
-              spendCatalog: CREDIT_POLICY.spendCatalog,
-            },
-          },
-          200,
-          request,
-          env,
-          { noStore: true },
-        );
-      }
-
-      if (pathname === '/api/credits/verify' && method === 'GET') {
-        const entries = await listCreditEntries(env, user.id);
-        return jsonResponse(computeBalanceFromLedger(entries), 200, request, env, { noStore: true });
-      }
-
-      if (pathname === '/api/credits/claim-contribution' && method === 'POST') {
-        const body = await readJsonBody<{ contributionId?: string }>(request);
-        if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
-        const contributionId = String(body.data.contributionId ?? '').trim();
-        const contrib = await env.DB.prepare(
-          `SELECT id, user_id, contribution_type, verification_status, description
-           FROM contributions WHERE id = ?`,
-        )
-          .bind(contributionId)
-          .first<{ id: string; user_id: string; contribution_type: string; verification_status: string; description: string }>();
-        if (!contrib) return jsonResponse({ error: 'Contribution not found.' }, 404, request, env);
-        if (contrib.user_id !== user.id) {
-          return jsonResponse({ error: 'You can only claim credits for your own verified contributions.' }, 403, request, env);
-        }
-        if (contrib.verification_status !== 'maintainer_approved' && contrib.verification_status !== 'automatically_verified') {
-          return jsonResponse({ error: 'Only maintainer-approved or automatically verified contributions can mint credits.' }, 409, request, env);
-        }
-        const delta = getRewardForContributionType(contrib.contribution_type);
-        const idempotencyKey = `contrib-claim:${contrib.id}`;
-        const existing = await listCreditEntries(env, user.id);
-        const check = validateNewLedgerEntry({
-          existingEntries: existing,
-          candidate: {
-            userId: user.id,
-            kind: 'earn',
-            delta,
-            reason: 'verified_contribution',
-            referenceType: 'contribution',
-            referenceId: contrib.id,
-            note: `Verified ${contrib.contribution_type}: ${contrib.description.slice(0, 80)}`,
-            idempotencyKey,
-            reversesEntryId: null,
-            createdByUserId: user.id,
-          },
-        });
-        if (!check.ok) return jsonResponse({ error: check.error }, check.status, request, env);
-        const id = `cle-${crypto.randomUUID()}`;
-        const now = new Date().toISOString();
-        await env.DB.prepare(
-          `INSERT INTO credit_ledger_entries (id, user_id, kind, delta, reason, reference_type, reference_id, note, idempotency_key, reverses_entry_id, created_by_user_id, created_at)
-           VALUES (?, ?, 'earn', ?, 'verified_contribution', 'contribution', ?, ?, ?, NULL, ?, ?)`,
-        )
-          .bind(id, user.id, delta, contrib.id, `Verified ${contrib.contribution_type}`, idempotencyKey, user.id, now)
-          .run();
-        const entries = await listCreditEntries(env, user.id);
-        return jsonResponse({ balance: computeBalanceFromLedger(entries), entryId: id }, 201, request, env, { noStore: true });
-      }
-
-      if (pathname === '/api/credits/spend' && method === 'POST') {
-        const body = await readJsonBody<{ itemId?: string; idempotencyKey?: string }>(request);
-        if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
-        const item = CREDIT_POLICY.spendCatalog.find((s) => s.id === body.data.itemId);
-        if (!item) return jsonResponse({ error: 'Unknown spend catalog item.' }, 404, request, env);
-        if (item.availableOnRuntime === 'requires_cloud_provider') {
-          return jsonResponse({ error: 'Cloud compute reservations require a configured external provider.' }, 501, request, env);
-        }
-        const existing = await listCreditEntries(env, user.id);
-        const key = String(body.data.idempotencyKey ?? `spend:${user.id}:${item.id}:${crypto.randomUUID()}`).trim();
-        const check = validateNewLedgerEntry({
-          existingEntries: existing,
-          candidate: {
-            userId: user.id,
-            kind: 'spend',
-            delta: -item.costCredits,
-            reason: item.reason,
-            referenceType: 'tool',
-            referenceId: item.id,
-            note: item.label,
-            idempotencyKey: key,
-            reversesEntryId: null,
-            createdByUserId: user.id,
-          },
-        });
-        if (!check.ok) return jsonResponse({ error: check.error }, check.status, request, env);
-        const id = `cle-${crypto.randomUUID()}`;
-        const now = new Date().toISOString();
-        await env.DB.prepare(
-          `INSERT INTO credit_ledger_entries (id, user_id, kind, delta, reason, reference_type, reference_id, note, idempotency_key, reverses_entry_id, created_by_user_id, created_at)
-           VALUES (?, ?, 'spend', ?, ?, 'tool', ?, ?, ?, NULL, ?, ?)`,
-        )
-          .bind(id, user.id, -item.costCredits, item.reason, item.id, item.label, key, user.id, now)
-          .run();
-        const entries = await listCreditEntries(env, user.id);
-        return jsonResponse({ balance: computeBalanceFromLedger(entries), entryId: id }, 201, request, env, { noStore: true });
-      }
-      return migrationPendingResponse(request, env, 'Draftwork Credits');
-    } catch (err) {
-      if (isMissingSchemaError(err)) return migrationPendingResponse(request, env, 'Draftwork Credits');
-      if (isUniqueConstraintError(err)) return jsonResponse({ error: 'This credit transaction has already been recorded.' }, 409, request, env);
-      throw err;
-    }
-  }
-
   // Extensions Registry routes
   if (isExtensions) {
     // Protected checks before DB

@@ -57,7 +57,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'organizations', label: 'Organizations', icon: Building2 },
       { id: 'moderation', label: 'Moderation & safety', icon: ShieldAlert },
       { id: 'ecosystem', label: 'Ecosystem & rep', icon: ShieldCheck },
-      { id: 'economy', label: 'Economy (DP)', icon: Activity },
+      { id: 'economy', label: 'Economy', icon: Activity },
       { id: 'notices', label: 'Announcements', icon: Megaphone },
     ],
   },
@@ -94,8 +94,8 @@ const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = 
     subtitle: 'Moderate challenge disputes, ecosystem reports, and issue audited compensating reputation reversals.',
   },
   economy: {
-    title: 'Unified Economy (DP)',
-    subtitle: 'Monitor Draftwork Points supply, reconcile wallets, adjust pilot policies, and preview legacy conversions.',
+    title: 'Economy & Commerce',
+    subtitle: 'Manage Draftwork Points (DP), inspect Professional Reputation (PR), and review Draftwork Commerce status.',
   },
   notices: {
     title: 'Announcements',

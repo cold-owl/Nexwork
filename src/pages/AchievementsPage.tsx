@@ -118,7 +118,7 @@ export default function AchievementsPage() {
           Achievements
         </h1>
         <p className="mt-3 text-base leading-relaxed text-ink-secondary max-w-[65ch]">
-          Recognition for things you actually build, learn, ship, and contribute — never arbitrary XP or click-farming. Achievements stay separate from Draftwork Credits, community ratings, and developer reputation.
+          Recognition for things you actually build, learn, ship, and contribute — never arbitrary XP or click-farming. Achievements stay separate from Draftwork Points (DP), community ratings, and developer reputation.
         </p>
         <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-muted tabular-nums">
           {user ? (
@@ -127,8 +127,8 @@ export default function AchievementsPage() {
             <span>Catalog of {evaluated.length} evidence-backed milestones</span>
           )}
           <span aria-hidden="true">·</span>
-          <Link to="/credits" className="text-accent hover:text-accent-hover inline-flex items-center gap-1">
-            Credits ledger (separate)
+          <Link to="/wallet" className="text-accent hover:text-accent-hover inline-flex items-center gap-1">
+            DP Wallet (separate)
             <ArrowRight className="w-3 h-3" aria-hidden="true" />
           </Link>
           <span aria-hidden="true">·</span>

@@ -665,7 +665,7 @@ export function NysorLobbyPanel() {
         kind: 'ok',
         text:
           decision === 'accepted'
-            ? `Accepted. Awarded ${awarded} Nysor Progression points (NP).`
+            ? `Accepted. Awarded ${awarded} Nysor Rank XP.`
             : `Marked as ${(STATUS_STYLE[decision] ?? STATUS_STYLE.submitted).label.toLowerCase()}.`,
       });
       await Promise.all([loadDetail(detail.quest.slug), loadQuests(), loadMe(), loadRoster()]);
@@ -760,7 +760,7 @@ export function NysorLobbyPanel() {
             </a>
             <span className="inline-flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-              NP tracks Nysor rank · separate from GP, real money &amp; PR
+              Rank XP tracks Nysor rank · separate from Gaming XP, real money &amp; PR
             </span>
             <Link to="/wallet" className="text-ink-secondary hover:text-ink underline underline-offset-4">
               DP Wallet
@@ -782,7 +782,7 @@ export function NysorLobbyPanel() {
                 </p>
               </div>
               <p className="font-mono text-sm font-semibold text-ink tabular-nums">
-                {me.rank.totalPoints ?? 0} <span className="text-xs font-normal text-ink-muted">NP</span>
+                {me.rank.totalPoints ?? 0} <span className="text-xs font-normal text-ink-muted">XP</span>
               </p>
             </div>
             <div className="mt-3 h-1.5 w-full rounded-full bg-surface-hover overflow-hidden">
@@ -936,13 +936,13 @@ export function NysorLobbyPanel() {
               className="h-9 px-3 rounded-md border border-line bg-canvas text-sm text-ink"
             >
               <option value="beginner" disabled={!permissions.canCreateBeginner}>
-                Beginner (20–70 NP)
+                Beginner (20–70 XP)
               </option>
               <option value="intermediate" disabled={!permissions.canCreateIntermediate}>
-                Intermediate (75–160 NP)
+                Intermediate (75–160 XP)
               </option>
               <option value="advanced" disabled={!permissions.canCreateAdvanced}>
-                Advanced (165–320 NP)
+                Advanced (165–320 XP)
               </option>
             </select>
             <div className="grid grid-cols-2 gap-2">
@@ -1143,7 +1143,7 @@ export function NysorLobbyPanel() {
                           {q.githubIssueNumber ? ` · #${q.githubIssueNumber}` : ''}
                         </span>
                         <span className="font-mono text-xs font-semibold text-ink tabular-nums shrink-0">
-                          {q.rewardPoints} NP
+                          {q.rewardPoints} XP
                         </span>
                       </div>
                       <h3 className="mt-1 text-sm font-semibold text-ink leading-snug">{q.title}</h3>
@@ -1208,7 +1208,7 @@ export function NysorLobbyPanel() {
                         <p className="font-mono text-2xl font-semibold text-ink tabular-nums">
                           {detail.quest.rewardPoints}
                         </p>
-                        <p className="text-xs text-ink-muted">Nysor NP</p>
+                        <p className="text-xs text-ink-muted">Rank XP</p>
                       </div>
                     </div>
 
@@ -1399,7 +1399,7 @@ export function NysorLobbyPanel() {
                                   ) : null}
                                 </span>
                                 <span className="font-mono text-xs text-ink-secondary tabular-nums shrink-0">
-                                  {child.rewardPoints} NP
+                                  {child.rewardPoints} XP
                                 </span>
                               </button>
                             ))}
@@ -1575,7 +1575,7 @@ export function NysorLobbyPanel() {
                                       disabled={busy}
                                       onClick={() => void handleReview(sub.id, 'accepted')}
                                     >
-                                      Accept &amp; award {detail.quest.rewardPoints} NP
+                                      Accept &amp; award {detail.quest.rewardPoints} XP
                                     </Button>
                                     <Button
                                       type="button"
@@ -1653,7 +1653,7 @@ export function NysorLobbyPanel() {
                     />
                   </div>
                   <p className="mt-1.5 font-mono text-[11px] text-ink-muted tabular-nums">
-                    {spec.points} NP · {spec.acceptedQuests} accepted
+                    {spec.points} XP · {spec.acceptedQuests} accepted
                   </p>
                 </div>
               ))}
@@ -1690,7 +1690,7 @@ export function NysorLobbyPanel() {
                         <span className="ml-2 text-xs font-normal text-ink-muted">Maintainer-appointed only</span>
                       ) : tier.minPoints > 0 ? (
                         <span className="ml-2 font-mono text-xs font-normal text-ink-muted tabular-nums">
-                          {tier.minPoints}+ NP · {tier.minAcceptedQuests}+ quests
+                          {tier.minPoints}+ XP · {tier.minAcceptedQuests}+ quests
                         </span>
                       ) : (
                         <span className="ml-2 text-xs font-normal text-ink-muted">Entry rank</span>

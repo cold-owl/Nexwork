@@ -1006,7 +1006,7 @@ export default function ProjectDetailPage() {
             <span className="text-ink-muted" aria-hidden="true">·</span>
             <Link to="/extensions" className="hover:text-ink transition-colors">Extensions &amp; templates</Link>
             <span className="text-ink-muted" aria-hidden="true">·</span>
-            <Link to="/credits" className="hover:text-ink transition-colors">Credits ledger</Link>
+            <Link to="/wallet" className="hover:text-ink transition-colors">DP Wallet</Link>
             <span className="text-ink-muted" aria-hidden="true">·</span>
             <Link to="/mentorship" className="hover:text-ink transition-colors">Learning &amp; mentors</Link>
             <span className="text-ink-muted" aria-hidden="true">·</span>

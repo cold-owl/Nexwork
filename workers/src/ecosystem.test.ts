@@ -187,7 +187,7 @@ test('Challenges lifecycle, self-submit/self-star blocks, GitHub cache flag, mul
       )
       .run(solverA.user.id);
 
-    // Seed Gaming Points & Nysor Points to prove strict separation from professional reputation
+    // Seed Gaming XP (via accepted submission) and DP (500) to prove strict separation from Professional Reputation (PR)
     db.raw
       .prepare(
         `INSERT INTO gaming_missions (id, slug, title, track, difficulty, summary, description, points_reward, season_id, created_by_user_id, created_at)
@@ -202,8 +202,8 @@ test('Challenges lifecycle, self-submit/self-star blocks, GitHub cache flag, mul
       .run(solverA.user.id);
     db.raw
       .prepare(
-        `INSERT INTO gaming_points_ledger (id, user_id, delta, track, season_id, mission_id, submission_id, reason, idempotency_key, created_at)
-         VALUES ('gpl-sep', ?, 500, 'engineering', '2026-s1', 'gm-sep', 'gs-sep', 'gp test', 'gp-sep-1', '2026-01-01T00:00:00Z')`,
+        `INSERT INTO draftwork_points_ledger (id, user_id, amount, transaction_type, source_system, source_event_id, idempotency_key, description, metadata_json, reverses_entry_id, actor_user_id, actor_service, created_at)
+         VALUES ('dpl-sep', ?, 500, 'earn', 'gaming', 'gs-sep', 'dp-sep-1', 'dp isolation test', '{}', NULL, NULL, 'test', '2026-01-01T00:00:00Z')`,
       )
       .run(solverA.user.id);
 

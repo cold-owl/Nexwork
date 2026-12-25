@@ -81,16 +81,15 @@ interface QuestRow {
   closed_at?: string | null;
 }
 
-interface ProgRow {
-  id: string;
+interface DerivedNysorRow {
+  submission_id: string;
   user_id: string;
-  delta: number;
+  quest_id: string;
+  title: string;
   specialization: NysorSpecializationId;
   difficulty: NysorQuestDifficulty;
-  quest_id: string;
-  submission_id: string;
-  reason: string;
-  idempotency_key: string;
+  reward_points: number;
+  reviewed_at: string | null;
   created_at: string;
 }
 
@@ -114,24 +113,33 @@ function toRole(user: UserRow): 'user' | 'moderator' | 'admin' {
   return 'user';
 }
 
-function mapProgRow(r: ProgRow): NysorProgressionEntry {
+function mapDerivedNysorRow(r: DerivedNysorRow): NysorProgressionEntry {
   return {
-    id: r.id,
+    id: `nxp-${r.submission_id}`,
     userId: r.user_id,
-    delta: Number(r.delta),
+    delta: Number(r.reward_points),
     specialization: r.specialization,
     difficulty: r.difficulty,
     questId: r.quest_id,
     submissionId: r.submission_id,
-    reason: r.reason,
-    idempotencyKey: r.idempotency_key,
-    createdAt: r.created_at,
+    reason: `Accepted quest: ${r.title}`,
+    idempotencyKey: `nysor-accept:${r.submission_id}`,
+    createdAt: r.reviewed_at || r.created_at,
   };
 }
 
 async function computeUserRankFromDb(env: Env, userId: string) {
   const [progRes, revCountRow, rankRow] = await Promise.all([
-    env.DB.prepare('SELECT * FROM nysor_progression_ledger WHERE user_id = ?').bind(userId).all<ProgRow>(),
+    env.DB.prepare(
+      `SELECT s.id AS submission_id, s.user_id, s.quest_id, q.title, q.specialization,
+              q.difficulty, q.reward_points, s.reviewed_at, s.created_at
+       FROM nysor_quest_submissions s
+       JOIN nysor_quests q ON q.id = s.quest_id
+       WHERE s.user_id = ? AND s.status = 'accepted'
+       ORDER BY COALESCE(s.reviewed_at, s.created_at) DESC, s.id DESC`,
+    )
+      .bind(userId)
+      .all<DerivedNysorRow>(),
     env.DB.prepare('SELECT COUNT(*) AS cnt FROM nysor_quest_submissions WHERE reviewer_user_id = ? AND status = ?')
       .bind(userId, 'accepted')
       .first<{ cnt: number }>(),
@@ -139,7 +147,7 @@ async function computeUserRankFromDb(env: Env, userId: string) {
       .bind(userId)
       .first<{ appointed_rank: NysorRankId | null }>(),
   ]);
-  const entries = (progRes.results ?? []).map(mapProgRow);
+  const entries = (progRes.results ?? []).map(mapDerivedNysorRow);
   return {
     entries,
     computed: computeContributorRank({
@@ -179,9 +187,15 @@ async function resolveRankMapForUsers(
   if (uniqueIds.length === 0) return rankMap;
   const placeholders = uniqueIds.map(() => '?').join(', ');
   const [progRes, revRes, appRes] = await Promise.all([
-    env.DB.prepare(`SELECT * FROM nysor_progression_ledger WHERE user_id IN (${placeholders})`)
+    env.DB.prepare(
+      `SELECT s.id AS submission_id, s.user_id, s.quest_id, q.title, q.specialization,
+              q.difficulty, q.reward_points, s.reviewed_at, s.created_at
+       FROM nysor_quest_submissions s
+       JOIN nysor_quests q ON q.id = s.quest_id
+       WHERE s.status = 'accepted' AND s.user_id IN (${placeholders})`,
+    )
       .bind(...uniqueIds)
-      .all<ProgRow>()
+      .all<DerivedNysorRow>()
       .catch(() => ({ results: [] })),
     env.DB.prepare(
       `SELECT reviewer_user_id, COUNT(*) AS cnt FROM nysor_quest_submissions
@@ -198,7 +212,7 @@ async function resolveRankMapForUsers(
   const entriesByUser = new Map<string, NysorProgressionEntry[]>();
   for (const r of progRes.results ?? []) {
     const list = entriesByUser.get(r.user_id) ?? [];
-    list.push(mapProgRow(r));
+    list.push(mapDerivedNysorRow(r));
     entriesByUser.set(r.user_id, list);
   }
   const revCounts = new Map((revRes.results ?? []).map((r) => [r.reviewer_user_id, Number(r.cnt)]));
@@ -311,7 +325,7 @@ export async function handleV8NysorLobbyWorkerRoute(
         invariants: NYSOR_LOBBY_INVARIANTS,
         repoSnapshot: NYSOR_REPO_SNAPSHOT,
         note:
-          'Nysor remains an independent engineering project. Progression ranks organize mentorship and quest responsibility — they never purchase authority, guarantee an opinion is correct, or convert into Credits or automatic Professional Reputation.',
+          'Nysor remains an independent engineering project. Progression ranks organize mentorship and quest responsibility — they never purchase authority, guarantee an opinion is correct, or convert into Draftwork Points (DP) or automatic Professional Reputation. Eligible accepted quests award DP via the centralized DP service.',
       },
       200,
       request,
@@ -743,17 +757,12 @@ export async function handleV8NysorLobbyWorkerRoute(
         const note = String(body.data.reviewNote ?? body.data.note ?? '').trim().slice(0, 500);
         const now = new Date().toISOString();
         if (decision === 'accepted') {
-          const key = `nysor-accept:${sub.id}`;
-          await env.DB.batch([
-            env.DB.prepare(
-              `UPDATE nysor_quest_submissions SET status = 'accepted', reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ?`,
-            ).bind(user.id, note, now, sub.id),
-            env.DB.prepare(
-              `INSERT INTO nysor_progression_ledger (id, user_id, delta, specialization, difficulty, quest_id, submission_id, reason, idempotency_key, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            ).bind(`npl-${crypto.randomUUID()}`, sub.user_id, Number(sub.reward_points), sub.specialization, sub.difficulty, sub.quest_id, sub.id, `Accepted quest: ${sub.title}`, key, now),
-          ]);
-          // Additive unified Draftwork Points (DP) award under pilot policy (10–50 DP)
+          await env.DB.prepare(
+            `UPDATE nysor_quest_submissions SET status = 'accepted', reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ? AND status != 'accepted'`,
+          )
+            .bind(user.id, note, now, sub.id)
+            .run();
+          // Award universal Draftwork Points (DP) via the centralized DP service (10–50 DP)
           await tryAwardDpNonFatal(env.DB, {
             userId: sub.user_id,
             policyKey: 'nysor_contribution',
@@ -762,7 +771,7 @@ export async function handleV8NysorLobbyWorkerRoute(
             sourceEventId: sub.id,
             idempotencyKey: `dp-nysor:${sub.id}`,
             description: `Accepted Nysor quest: ${sub.title}`,
-            metadata: { questId: sub.quest_id, specialization: sub.specialization, difficulty: sub.difficulty },
+            metadata: { questId: sub.quest_id, specialization: sub.specialization, difficulty: sub.difficulty, progressionXp: Number(sub.reward_points) },
             actorUserId: user.id,
             actorService: 'nysor_quest_review',
           });
@@ -1345,7 +1354,14 @@ export async function handleV8NysorLobbyWorkerRoute(
 
     if (pathname === '/api/nysor/lobby/roster' && method === 'GET') {
       const [progRes, ranksRes, reviewsRes, usersRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM nysor_progression_ledger ORDER BY created_at DESC').all<ProgRow>(),
+        env.DB.prepare(
+          `SELECT s.id AS submission_id, s.user_id, s.quest_id, q.title, q.specialization,
+                  q.difficulty, q.reward_points, s.reviewed_at, s.created_at
+           FROM nysor_quest_submissions s
+           JOIN nysor_quests q ON q.id = s.quest_id
+           WHERE s.status = 'accepted'
+           ORDER BY COALESCE(s.reviewed_at, s.created_at) DESC`,
+        ).all<DerivedNysorRow>(),
         env.DB.prepare('SELECT user_id, appointed_rank FROM nysor_contributor_ranks').all<{ user_id: string; appointed_rank: NysorRankId | null }>().catch(() => ({ results: [] })),
         env.DB.prepare("SELECT reviewer_user_id, COUNT(*) AS cnt FROM nysor_quest_submissions WHERE status = 'accepted' AND reviewer_user_id IS NOT NULL GROUP BY reviewer_user_id")
           .all<{ reviewer_user_id: string; cnt: number }>().catch(() => ({ results: [] })),
@@ -1356,7 +1372,7 @@ export async function handleV8NysorLobbyWorkerRoute(
       for (const r of progRes.results ?? []) {
         userIds.add(r.user_id);
         const list = progByUser.get(r.user_id) ?? [];
-        list.push(mapProgRow(r));
+        list.push(mapDerivedNysorRow(r));
         progByUser.set(r.user_id, list);
       }
       const appointedByUser = new Map<string, NysorRankId | null>();

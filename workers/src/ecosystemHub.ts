@@ -2,7 +2,7 @@
  * Cloudflare Workers + D1 handler for Ecosystem Leaderboards, Achievements,
  * Reputation Ledger, Personal Overview, Explainable Recommendations, Reports,
  * and Admin Moderation / Compensating Reputation Reversals.
- * Strictly separates professional Draftwork reputation from GP and NP.
+ * Strictly separates Professional Reputation (PR) from Draftwork Points (DP), Gaming XP, and Nysor Rank XP.
  */
 import {
   PROFESSIONAL_REPUTATION_RULES,
@@ -56,7 +56,7 @@ export async function handleEcosystemHubRoutes(
       );
     }
 
-    // 5 Separate professional leaderboards (never mixed with GP or NP)
+    // 5 Separate professional leaderboards (never mixed with DP, Gaming XP, or Nysor Rank XP)
     if (pathname === '/api/ecosystem/leaderboards' && method === 'GET') {
       const limit = clampInt(url.searchParams.get('limit'), 20, 1, 50);
       const [solvers, creators, collaborators, guilds, squads] = await Promise.all([

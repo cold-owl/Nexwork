@@ -446,7 +446,7 @@ export default function GamingPage() {
         { method: 'POST', body: JSON.stringify({ responsibility }) },
       );
       setJoinRoleByTeam((prev) => ({ ...prev, [teamId]: '' }));
-      setFeedback({ kind: 'ok', text: 'Joined team. Any accepted team submission will award GP to each member once.' });
+      setFeedback({ kind: 'ok', text: 'Joined team. Any accepted team submission awards Gaming XP and eligible DP to each member once.' });
       await Promise.all([loadDetail(detail.mission.slug), loadMissions(), loadMyProgress()]);
     } catch (err) {
       setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Unable to join team.' });
@@ -473,7 +473,7 @@ export default function GamingPage() {
       setSubUrl('');
       setFeedback({
         kind: 'ok',
-        text: 'Submission sent for moderator review. Gaming Points are awarded only after verification.',
+        text: 'Submission sent for moderator review. Gaming XP and eligible DP are awarded only after verification.',
       });
       await Promise.all([loadDetail(detail.mission.slug), loadMissions(), loadMyProgress()]);
     } catch (err) {
@@ -509,7 +509,7 @@ export default function GamingPage() {
         kind: 'ok',
         text:
           decision === 'accepted'
-            ? `Accepted. Awarded ${totalAwarded} GP across ${memberCount} member(s).`
+            ? `Accepted. Awarded ${totalAwarded} Gaming XP across ${memberCount} member(s).`
             : `Marked as ${decisionLabel.toLowerCase()}.`,
       });
       await Promise.all([
@@ -549,7 +549,7 @@ export default function GamingPage() {
             <p className="mt-3 text-base leading-relaxed text-ink-secondary max-w-[65ch]">
               Structured missions, collaborative team quests, and independent{' '}
               <span className="text-ink font-medium">cold-owl/project-nysor</span> contribution
-              challenges. Earn Gaming Points (GP) through reviewed evidence — built for curiosity
+              challenges. Earn Gaming XP and universal Draftwork Points (DP) through reviewed evidence — built for curiosity
               and teamwork without turning Draftwork into noise.
             </p>
           </div>
@@ -563,7 +563,7 @@ export default function GamingPage() {
                   <p className="text-sm font-semibold text-ink">{myData.progression.levelTitle}</p>
                 </div>
                 <p className="font-mono text-sm font-semibold text-ink tabular-nums">
-                  {myData.progression.seasonPoints} <span className="text-xs font-normal text-ink-muted">season GP</span>
+                  {myData.progression.seasonPoints} <span className="text-xs font-normal text-ink-muted">season XP</span>
                 </p>
               </div>
               <div
@@ -580,14 +580,14 @@ export default function GamingPage() {
                 />
               </div>
               <div className="mt-2 flex items-center justify-between text-[11px] text-ink-muted font-mono tabular-nums">
-                <span>{myData.progression.totalPoints} total GP</span>
-                <span>Next level: {myData.progression.nextLevelPoints} GP</span>
+                <span>{myData.progression.totalPoints} total XP</span>
+                <span>Next level: {myData.progression.nextLevelPoints} XP</span>
               </div>
             </div>
           ) : !user ? (
             <div className="flex flex-wrap items-center gap-3">
               <LinkButton to="/login" variant="primary" size="sm">
-                Sign in to track GP
+                Sign in to track XP
               </LinkButton>
               <Link
                 to="/achievements"
@@ -603,7 +603,7 @@ export default function GamingPage() {
         <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-ink-muted">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
-            GP tracks gaming progression &amp; levels only — accepted missions also award universal Draftwork Points (DP)
+            Gaming XP tracks levels &amp; leaderboards only — accepted missions award universal Draftwork Points (DP)
           </span>
           <span>Separate from real money and Professional Reputation (PR)</span>
           <Link to="/wallet" className="text-ink-secondary hover:text-ink underline underline-offset-4">
@@ -781,7 +781,7 @@ export default function GamingPage() {
                           {MISSION_TRACK_META[m.track]?.label ?? m.track} · {MISSION_DIFFICULTY_META[m.difficulty]?.label ?? m.difficulty}
                         </span>
                         <span className="font-mono text-xs font-semibold text-ink tabular-nums shrink-0">
-                          {m.pointsReward} GP
+                          {m.pointsReward} XP
                         </span>
                       </div>
 
@@ -839,7 +839,7 @@ export default function GamingPage() {
                         <p className="font-mono text-2xl font-semibold text-ink tabular-nums">
                           {detail.mission.pointsReward}
                         </p>
-                        <p className="text-xs text-ink-muted">Gaming Points</p>
+                        <p className="text-xs text-ink-muted">Gaming XP</p>
                       </div>
                     </div>
 
@@ -1006,7 +1006,7 @@ export default function GamingPage() {
                       <h3 className="text-sm font-semibold text-ink">Submit mission evidence</h3>
                       <p className="mt-1 text-xs text-ink-secondary">
                         Submissions enter <span className="font-medium text-ink">Pending review</span>. Only a
-                        moderator or admin (never the submitter) can verify evidence and award Gaming Points.
+                        moderator or admin (never the submitter) can verify evidence and award Gaming XP and eligible DP.
                       </p>
 
                       {user ? (
@@ -1115,7 +1115,7 @@ export default function GamingPage() {
                                       disabled={busy}
                                       onClick={() => void handleReviewSubmission(sub.id, 'accepted')}
                                     >
-                                      Accept &amp; award {detail.mission.pointsReward} GP
+                                      Accept &amp; award {detail.mission.pointsReward} XP
                                     </Button>
                                     <Button
                                       type="button"
@@ -1163,7 +1163,7 @@ export default function GamingPage() {
                 Contextual leaderboards
               </h2>
               <p className="mt-1 text-sm text-ink-secondary">
-                Ranked strictly by reviewed Gaming Points — newcomer-friendly seasonal scopes keep
+                Ranked strictly by reviewed Gaming XP — newcomer-friendly seasonal scopes keep
                 participation open without rewarding popularity or spending.
               </p>
             </div>
@@ -1190,7 +1190,7 @@ export default function GamingPage() {
               </div>
             ) : lbRows.length === 0 ? (
               <p className="p-8 text-sm text-ink-secondary text-center">
-                No verified Gaming Points recorded for this scope yet. Complete a mission to appear here.
+                No verified Gaming XP recorded for this scope yet. Complete a mission to appear here.
               </p>
             ) : (
               <table className="w-full text-left text-sm">
@@ -1200,9 +1200,9 @@ export default function GamingPage() {
                     <th className="py-3 px-4 font-medium">Participant</th>
                     <th className="py-3 px-4 font-medium">Level</th>
                     <th className="py-3 px-4 font-medium text-right">
-                      {LEADERBOARD_SCOPES.find((s) => s.value === lbScope)?.label ?? 'Points'} GP
+                      {LEADERBOARD_SCOPES.find((s) => s.value === lbScope)?.label ?? 'Points'} XP
                     </th>
-                    <th className="py-3 px-4 font-medium text-right">All-time GP</th>
+                    <th className="py-3 px-4 font-medium text-right">All-time XP</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -1239,7 +1239,7 @@ export default function GamingPage() {
           </div>
           <p className="mt-3 text-xs text-ink-muted">
             Preview entries marked <span className="text-ink-secondary">Sample</span> demonstrate how
-            reviewed Gaming Points populate contextual leaderboards locally.
+            reviewed Gaming XP populates contextual leaderboards locally.
           </p>
         </section>
       ) : null}
@@ -1251,7 +1251,7 @@ export default function GamingPage() {
             <div className="rounded-xl border border-line bg-surface p-10 text-center">
               <h2 className="text-lg font-semibold text-ink">Sign in to track your mission progress</h2>
               <p className="mt-2 text-sm text-ink-secondary max-w-md mx-auto">
-                Your Gaming Points ledger, level progression, team memberships, and gaming
+                Your Gaming XP history, level progression, team memberships, and gaming
                 achievements stay tied to your existing Draftwork account.
               </p>
               <div className="mt-5 flex items-center justify-center gap-3">
@@ -1275,7 +1275,7 @@ export default function GamingPage() {
                     <p className="mt-1.5 font-mono text-2xl font-semibold text-ink tabular-nums">
                       {myData.progression?.pointsByTrack?.[track] ?? 0}
                     </p>
-                    <p className="text-[11px] text-ink-muted">GP</p>
+                    <p className="text-[11px] text-ink-muted">XP</p>
                   </div>
                 ))}
               </div>
@@ -1340,12 +1340,12 @@ export default function GamingPage() {
                 )}
               </div>
 
-              {/* Append-only GP Ledger */}
+              {/* Derived Gaming XP History */}
               <div>
-                <h2 className="text-base font-semibold text-ink mb-3">Gaming Points ledger</h2>
+                <h2 className="text-base font-semibold text-ink mb-3">Gaming XP history</h2>
                 {myData.ledger.length === 0 ? (
                   <p className="rounded-xl border border-line bg-surface p-6 text-sm text-ink-secondary">
-                    Your GP ledger is empty. Points appear here once a moderator verifies a mission submission.
+                    No Gaming XP recorded yet. XP appears here once a moderator verifies a mission submission.
                   </p>
                 ) : (
                   <div className="divide-y divide-line rounded-xl border border-line bg-surface">
@@ -1363,7 +1363,7 @@ export default function GamingPage() {
                           </p>
                         </div>
                         <span className="font-mono font-semibold text-ok tabular-nums shrink-0">
-                          +{entry.delta} GP
+                          +{entry.delta} XP
                         </span>
                       </div>
                     ))}

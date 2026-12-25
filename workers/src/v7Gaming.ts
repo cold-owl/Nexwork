@@ -54,16 +54,15 @@ interface MissionRow {
   created_at: string;
 }
 
-interface GamingLedgerRow {
-  id: string;
+interface DerivedGamingSubmissionRow {
+  submission_id: string;
   user_id: string;
-  delta: number;
+  mission_id: string;
+  title: string;
   track: MissionTrack;
   season_id: string;
-  mission_id: string;
-  submission_id: string;
-  reason: string;
-  idempotency_key: string;
+  points_reward: number;
+  reviewed_at: string | null;
   created_at: string;
 }
 
@@ -81,19 +80,43 @@ function migrationPendingResponse(request: Request, env: Env, feature: string): 
   );
 }
 
-function mapLedgerRow(r: GamingLedgerRow): GamingPointEntry {
+function mapDerivedEntry(r: DerivedGamingSubmissionRow): GamingPointEntry {
   return {
-    id: r.id,
+    id: `xp-${r.submission_id}-${r.user_id}`,
     userId: r.user_id,
-    delta: Number(r.delta),
+    delta: Number(r.points_reward),
     track: r.track,
     seasonId: r.season_id,
     missionId: r.mission_id,
     submissionId: r.submission_id,
-    reason: r.reason,
-    idempotencyKey: r.idempotency_key,
-    createdAt: r.created_at,
+    reason: `Accepted mission: ${r.title}`,
+    idempotencyKey: `mission:${r.submission_id}:${r.user_id}`,
+    createdAt: r.reviewed_at || r.created_at,
   };
+}
+
+/**
+ * Derive non-currency Gaming XP progression entries for a single user from
+ * accepted solo and team mission submissions.
+ */
+async function listDerivedGamingXpForUser(env: Env, userId: string): Promise<GamingPointEntry[]> {
+  const res = await env.DB.prepare(
+    `SELECT DISTINCT s.id AS submission_id, ? AS user_id, s.mission_id, m.title, m.track,
+            m.season_id, m.points_reward, s.reviewed_at, s.created_at
+     FROM gaming_submissions s
+     JOIN gaming_missions m ON m.id = s.mission_id
+     LEFT JOIN gaming_mission_team_members tm ON tm.team_id = s.team_id
+     WHERE s.status = 'accepted'
+       AND (
+         (s.team_id IS NULL AND s.user_id = ?)
+         OR (s.team_id IS NOT NULL AND tm.user_id = ?)
+         OR (s.team_id IS NOT NULL AND s.user_id = ?)
+       )
+     ORDER BY COALESCE(s.reviewed_at, s.created_at) DESC, s.id DESC`,
+  )
+    .bind(userId, userId, userId, userId)
+    .all<DerivedGamingSubmissionRow>();
+  return (res.results ?? []).map(mapDerivedEntry);
 }
 
 function mapMissionRow(r: MissionRow) {
@@ -145,7 +168,7 @@ export async function handleV7GamingWorkerRoute(
         difficulties: MISSION_DIFFICULTY_META,
         invariants: GAMING_SEPARATION_INVARIANTS,
         separationNote:
-          'Gaming Points (GP) track mission progression, levels, and contextual leaderboards only. GP is never redeemable as cash, never converts to Draftwork Credits, cannot be purchased, and never modifies Professional Reputation or platform-wide Achievements.',
+          'Gaming XP tracks mission progression, levels, and contextual leaderboards only. Spendable rewards are issued exclusively as Draftwork Points (DP) via the centralized DP service. Gaming XP is never redeemable as cash, cannot be purchased, and never modifies Professional Reputation or platform-wide Achievements.',
         nysorNote:
           'Nysor missions link externally to cold-owl/project-nysor. Draftwork Gaming does not execute Nysor runtimes or perform live GitHub sync in this environment.',
       },
@@ -162,7 +185,7 @@ export async function handleV7GamingWorkerRoute(
     if (response || !user) return response!;
     if (user.platform_role !== 'moderator' && user.platform_role !== 'admin') {
       return jsonResponse(
-        { error: 'Only moderators or administrators can verify mission submissions and award Gaming Points.' },
+        { error: 'Only moderators or administrators can verify mission submissions and award progression XP.' },
         403,
         request,
         env,
@@ -237,34 +260,15 @@ export async function handleV7GamingWorkerRoute(
             isTeamAward = true;
           }
         }
-        const statements = [
-          env.DB.prepare(
-            `UPDATE gaming_submissions SET status = 'accepted', reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ?`,
-          ).bind(user.id, note, now, sub.id),
-          ...recipients.map((recipientId) => {
-            const key = isTeamAward ? `mission:${sub.id}:${recipientId}` : `gaming-accept:${sub.id}`;
-            return env.DB.prepare(
-              `INSERT INTO gaming_points_ledger (id, user_id, delta, track, season_id, mission_id, submission_id, reason, idempotency_key, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            ).bind(
-              `gpl-${crypto.randomUUID()}`,
-              recipientId,
-              reward,
-              sub.track,
-              sub.season_id,
-              sub.mission_id,
-              sub.id,
-              `Accepted mission: ${sub.title}`,
-              key,
-              now,
-            );
-          }),
-        ];
-        await env.DB.batch(statements);
+        await env.DB.prepare(
+          `UPDATE gaming_submissions SET status = 'accepted', reviewer_user_id = ?, review_note = ?, reviewed_at = ? WHERE id = ? AND status != 'accepted'`,
+        )
+          .bind(user.id, note, now, sub.id)
+          .run();
         awardedUserIds = recipients;
         pointsAwardedTotal = reward * recipients.length;
-        // Additive unified Draftwork Points (DP) award under pilot policy (2–10 DP)
-        const dpAmount = computeGamingMissionDp(String(sub.difficulty), reward);
+        // Award universal Draftwork Points (DP) via the centralized DP service (2–10 DP)
+        const dpAmount = computeGamingMissionDp(String(sub.difficulty));
         for (const recipientId of recipients) {
           await tryAwardDpNonFatal(env.DB, {
             userId: recipientId,
@@ -274,7 +278,7 @@ export async function handleV7GamingWorkerRoute(
             sourceEventId: sub.id,
             idempotencyKey: `dp-gaming:${sub.id}:${recipientId}`,
             description: `Accepted gaming mission: ${sub.title}`,
-            metadata: { missionId: sub.mission_id, track: sub.track, legacyGpAwarded: reward },
+            metadata: { missionId: sub.mission_id, track: sub.track, progressionXp: reward, isTeamAward },
             actorUserId: user.id,
             actorService: 'gaming_mission_review',
           });
@@ -318,7 +322,7 @@ export async function handleV7GamingWorkerRoute(
       );
     } catch (err) {
       if (isMissingSchemaError(err)) return migrationPendingResponse(request, env, 'Draftwork Gaming mission review');
-      if (isUniqueConstraintError(err)) return jsonResponse({ error: 'Gaming Points for this submission were already awarded.' }, 409, request, env);
+      if (isUniqueConstraintError(err)) return jsonResponse({ error: 'Progression reward for this submission was already recorded.' }, 409, request, env);
       throw err;
     }
   }
@@ -330,8 +334,8 @@ export async function handleV7GamingWorkerRoute(
     if (!env.DB) return migrationPendingResponse(request, env, 'Draftwork Gaming');
     try {
       if (pathname === '/api/gaming/me' && method === 'GET') {
-        const [ledgerRes, subsRes, myTeamsRes] = await Promise.all([
-          env.DB.prepare(`SELECT * FROM gaming_points_ledger WHERE user_id = ? ORDER BY created_at DESC`).bind(user.id).all<GamingLedgerRow>(),
+        const [ledger, subsRes, myTeamsRes] = await Promise.all([
+          listDerivedGamingXpForUser(env, user.id),
           env.DB.prepare(
             `SELECT s.*, m.slug AS mission_slug, m.title AS mission_title, m.track AS mission_track, m.points_reward,
                     t.name AS team_name, r.username AS reviewer_username
@@ -401,7 +405,6 @@ export async function handleV7GamingWorkerRoute(
             membersByTeam.set(m.team_id, list);
           }
         }
-        const ledger = (ledgerRes.results ?? []).map(mapLedgerRow);
         const progression = computePlayerProgression(ledger);
         const subs = subsRes.results ?? [];
         const acceptedSubmissions = subs.filter((s) => s.status === 'accepted').length;
@@ -906,75 +909,90 @@ export async function handleV7GamingWorkerRoute(
           : rawScope === 'overall' || rawScope === 'season' || validTracks.has(rawScope)
             ? rawScope
             : 'season';
-      const clauses: string[] = ['1 = 1'];
-      const binds: unknown[] = [];
-      if (effectiveScope === 'season') {
-        clauses.push('g.season_id = ?');
-        binds.push(GAMING_SEPARATION_INVARIANTS.currentSeasonId);
-      } else if (validTracks.has(effectiveScope)) {
-        clauses.push('g.track = ?');
-        binds.push(effectiveScope);
+      // Derive leaderboards strictly from accepted solo & team submissions joined with missions.
+      const [acceptedSubsRes, teamMembersRes, usersRes] = await Promise.all([
+        env.DB.prepare(
+          `SELECT s.id AS submission_id, s.user_id, s.team_id, s.mission_id, m.title, m.track,
+                  m.season_id, m.points_reward, s.reviewed_at, s.created_at
+           FROM gaming_submissions s
+           JOIN gaming_missions m ON m.id = s.mission_id
+           WHERE s.status = 'accepted'`,
+        ).all<DerivedGamingSubmissionRow & { team_id: string | null }>(),
+        env.DB.prepare(`SELECT team_id, user_id FROM gaming_mission_team_members`).all<{ team_id: string; user_id: string }>(),
+        env.DB.prepare(`SELECT id, username, display_name FROM users`).all<{ id: string; username: string; display_name: string }>(),
+      ]);
+      const membersByTeam = new Map<string, string[]>();
+      for (const tm of teamMembersRes.results ?? []) {
+        const list = membersByTeam.get(tm.team_id) ?? [];
+        list.push(tm.user_id);
+        membersByTeam.set(tm.team_id, list);
       }
-      const rows = await env.DB.prepare(
-        `SELECT u.id AS user_id, u.username, u.display_name,
-                SUM(g.delta) AS scoped_points,
-                COUNT(DISTINCT g.submission_id) AS completed_missions,
-                (SELECT COALESCE(SUM(g2.delta), 0) FROM gaming_points_ledger g2 WHERE g2.user_id = u.id AND g2.delta > 0) AS total_points
-         FROM gaming_points_ledger g
-         JOIN users u ON u.id = g.user_id
-         WHERE ${clauses.join(' AND ')}
-         GROUP BY u.id, u.username, u.display_name
-         HAVING scoped_points > 0
-         ORDER BY scoped_points DESC, u.display_name ASC
-         LIMIT 50`,
-      )
-        .bind(...binds)
-        .all<{
-          user_id: string;
-          username: string;
-          display_name: string;
-          scoped_points: number;
-          total_points: number;
-          completed_missions: number;
-        }>();
+      const userMap = new Map((usersRes.results ?? []).map((u) => [u.id, u]));
+      const byUser = new Map<string, { scopedPoints: number; totalPoints: number; submissionIds: Set<string> }>();
+      for (const s of acceptedSubsRes.results ?? []) {
+        const recipients =
+          s.team_id && (membersByTeam.get(s.team_id)?.length ?? 0) > 0
+            ? Array.from(new Set(membersByTeam.get(s.team_id)!))
+            : [s.user_id];
+        const matchesScope =
+          effectiveScope === 'overall' ||
+          (effectiveScope === 'season' && s.season_id === GAMING_SEPARATION_INVARIANTS.currentSeasonId) ||
+          (validTracks.has(effectiveScope) && s.track === effectiveScope);
+        const pts = Number(s.points_reward ?? 0);
+        for (const uid of recipients) {
+          const agg = byUser.get(uid) ?? { scopedPoints: 0, totalPoints: 0, submissionIds: new Set<string>() };
+          agg.totalPoints += pts;
+          if (matchesScope) {
+            agg.scopedPoints += pts;
+            agg.submissionIds.add(s.submission_id);
+          }
+          byUser.set(uid, agg);
+        }
+      }
+      const sorted = Array.from(byUser.entries())
+        .filter(([, agg]) => agg.scopedPoints > 0)
+        .map(([uid, agg]) => {
+          const u = userMap.get(uid);
+          const displayName = u?.display_name ?? 'Member';
+          const username = u?.username ?? uid;
+          const progression = computePlayerProgression([
+            {
+              id: 'lb-total',
+              userId: uid,
+              delta: agg.totalPoints,
+              track: 'engineering',
+              seasonId: GAMING_SEPARATION_INVARIANTS.currentSeasonId,
+              missionId: '',
+              submissionId: '',
+              reason: '',
+              idempotencyKey: `lb:${uid}`,
+              createdAt: '',
+            },
+          ]);
+          return {
+            userId: uid,
+            username,
+            displayName,
+            scopedPoints: agg.scopedPoints,
+            totalPoints: agg.totalPoints,
+            points: agg.scopedPoints,
+            level: progression.level,
+            levelTitle: progression.levelTitle,
+            completedMissions: agg.submissionIds.size,
+            isSample: false,
+          };
+        })
+        .sort((a, b) => b.scopedPoints - a.scopedPoints || a.displayName.localeCompare(b.displayName))
+        .slice(0, 50)
+        .map((row, i) => ({ rank: i + 1, ...row }));
       return jsonResponse(
         {
           scope: effectiveScope,
           track: validTracks.has(effectiveScope) ? effectiveScope : rawTrack || null,
           seasonId: GAMING_SEPARATION_INVARIANTS.currentSeasonId,
           seasonLabel: GAMING_SEPARATION_INVARIANTS.currentSeasonLabel,
-          entries: (rows.results ?? []).map((r, i) => {
-            const scopedPoints = Number(r.scoped_points ?? 0);
-            const totalPoints = Number(r.total_points ?? scopedPoints);
-            const progression = computePlayerProgression([
-              {
-                id: 'lb-total',
-                userId: r.user_id,
-                delta: totalPoints,
-                track: 'engineering',
-                seasonId: GAMING_SEPARATION_INVARIANTS.currentSeasonId,
-                missionId: '',
-                submissionId: '',
-                reason: '',
-                idempotencyKey: `lb:${r.user_id}`,
-                createdAt: '',
-              },
-            ]);
-            return {
-              rank: i + 1,
-              userId: r.user_id,
-              username: r.username,
-              displayName: r.display_name,
-              scopedPoints,
-              totalPoints,
-              points: scopedPoints,
-              level: progression.level,
-              levelTitle: progression.levelTitle,
-              completedMissions: Number(r.completed_missions ?? 0),
-              isSample: false,
-            };
-          }),
-          note: 'Contextual leaderboards reflect reviewed Gaming Points only — never Draftwork Credits, popularity, or Professional Reputation.',
+          entries: sorted,
+          note: 'Contextual leaderboards reflect verified Gaming XP from accepted mission submissions only — never Draftwork Points (DP), popularity, or Professional Reputation.',
         },
         200,
         request,

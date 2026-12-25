@@ -15,10 +15,10 @@ import { apiRequest } from '../services/api';
 import { formatShortDate } from '../lib/format';
 import { updatePageSeo } from '../lib/seo';
 import {
-  CONVERSION_SCENARIOS,
   DP_REWARD_POLICY,
   DP_SPEND_CATALOG,
-  MONETIZATION_STREAMS,
+  DRAFTWORK_COMMERCE_CONFIG,
+  DRAFTWORK_COMMERCE_STREAMS,
   formatDp,
   getDpSourceLabel,
   getDpTransactionLabel,
@@ -30,7 +30,7 @@ import {
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
 
-type WalletTab = 'overview' | 'earn' | 'spend' | 'legacy' | 'commercial';
+type WalletTab = 'overview' | 'earn' | 'spend' | 'commerce';
 
 interface EligibleContribution {
   id: string;
@@ -68,12 +68,6 @@ interface WalletPayload {
   pendingRewards: PendingRewardItem[];
   eligibleContributions: EligibleContribution[];
   entitlements: EntitlementItem[];
-  legacyReadOnly: {
-    dwc: { available: number; earned: number; spent: number; present: boolean };
-    gp: { total: number; present: boolean };
-    np: { total: number; present: boolean };
-    note: string;
-  };
   professionalReputation: {
     total: number;
     independentFromDp: boolean;
@@ -82,6 +76,14 @@ interface WalletPayload {
   limits: {
     dailyEarnCap: number;
     weeklyEarnCap: number;
+  };
+  commerce?: {
+    brandName: string;
+    defaultCurrency: string;
+    supportedCurrencies: string[];
+    paymentProviderConfigured: boolean;
+    escrowEnabled: boolean;
+    custodyEnabled: boolean;
   };
 }
 
@@ -116,7 +118,7 @@ export default function WalletPage() {
     updatePageSeo({
       title: 'Draftwork Points Wallet',
       description:
-        'Canonical wallet for Draftwork Points (DP) — the sole spendable in-platform currency, strictly separate from Professional Reputation (PR) and real-money payments.',
+        'Canonical wallet for Draftwork Points (DP) — the sole spendable in-platform currency, strictly separate from Professional Reputation (PR) and Draftwork Commerce.',
       path: '/wallet',
     });
   }, []);
@@ -250,7 +252,7 @@ export default function WalletPage() {
             Draftwork Points wallet
           </h1>
           <p className="text-sm md:text-base leading-relaxed text-ink-secondary">
-            <strong>Draftwork Points (DP)</strong> is the sole spendable in-platform currency—unifying eligible rewards from Gaming, Nysor, Challenges, and verified contributions. <strong>Professional Reputation (PR)</strong> and real-money commercial plans remain strictly independent.
+            <strong>Draftwork Points (DP)</strong> is the sole spendable in-platform currency—unifying eligible rewards from Gaming, Nysor, Challenges, and verified contributions. <strong>Professional Reputation (PR)</strong> and <strong>Draftwork Commerce</strong> remain strictly independent.
           </p>
           <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-ink-muted">
             <span>Cash redemption: Disabled</span>
@@ -308,10 +310,10 @@ export default function WalletPage() {
         <div className="rounded-lg border border-line bg-surface p-4 space-y-1">
           <p className="text-xs font-semibold text-ink inline-flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
-            3. Real-money economy
+            3. Draftwork Commerce
           </p>
           <p className="text-xs text-ink-secondary leading-relaxed">
-            Commercial memberships, sponsorships, hiring tools, and commissions. Completely separate from DP &amp; PR.
+            Real-money services ({DRAFTWORK_COMMERCE_CONFIG.supportedCurrencies.join('/')}), sponsorships, hiring tools, and memberships. Strictly separate from DP &amp; PR.
           </p>
         </div>
       </section>
@@ -328,14 +330,13 @@ export default function WalletPage() {
       ) : null}
 
       {/* Tabs */}
-      <div role="tablist" className="flex items-center gap-5 border-b border-line overflow-x-auto" aria-label="Wallet sections">
+      <div role="tablist" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line" aria-label="Wallet sections">
         {(
           [
             ['overview', 'Balance & History'],
             ['earn', 'Earn DP'],
             ['spend', 'Spend DP'],
-            ['legacy', 'Legacy Balances'],
-            ['commercial', 'Commercial Plans'],
+            ['commerce', 'Draftwork Commerce'],
           ] as Array<[WalletTab, string]>
         ).map(([id, label]) => {
           const active = tab === id;
@@ -357,38 +358,37 @@ export default function WalletPage() {
         })}
       </div>
 
-      {!user && (tab === 'overview' || tab === 'legacy') ? (
+      {!user && tab === 'overview' ? (
         <EmptyState
           title="Sign in to view your Draftwork Points wallet"
-          description="Your append-only DP balance, transaction history, pending rewards, and read-only legacy balances are private to your account."
+          description="Your append-only DP balance, transaction history, and pending rewards are private to your account."
           action={<LinkButton to="/login">Sign in</LinkButton>}
         />
-      ) : migrationPending && (tab === 'overview' || tab === 'legacy') ? (
+      ) : migrationPending && tab === 'overview' ? (
         <div className="rounded-lg border border-line bg-surface p-6 space-y-2">
           <h2 className="text-sm font-semibold text-ink">Canonical DP ledger awaiting migration 0022</h2>
           <p className="text-xs text-ink-secondary leading-relaxed">
             The unified Draftwork Points wallet is ready in code and verified against an in-memory D1 rehearsal. Apply additive migration <span className="font-mono">0022_unified_draftwork_economy.sql</span> on the Cloudflare Workers + D1 backend to activate live DP balances and history.
           </p>
         </div>
-      ) : loading && user && (tab === 'overview' || tab === 'legacy') ? (
+      ) : loading && user && tab === 'overview' ? (
         <div className="space-y-3">
           <SkeletonRow />
           <SkeletonRow />
           <SkeletonRow />
         </div>
-      ) : error && (tab === 'overview' || tab === 'legacy') ? (
+      ) : error && tab === 'overview' ? (
         <div className="rounded-lg border border-danger/40 bg-surface p-5 text-xs text-danger">{error}</div>
       ) : null}
 
       {/* TAB 1: Overview & History */}
       {tab === 'overview' && wallet ? (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             {[
               ['Earned', wallet.balance.lifetimeEarned],
               ['Spent', wallet.balance.lifetimeSpent],
               ['Refunded', wallet.balance.lifetimeRefunded],
-              ['Migrated', wallet.balance.lifetimeMigrated],
               ['Net adjustments', wallet.balance.lifetimeAdjusted + wallet.balance.lifetimeReversed],
             ].map(([label, val]) => (
               <div key={String(label)} className="rounded-md border border-line bg-surface p-3.5">
@@ -409,7 +409,7 @@ export default function WalletPage() {
                 className="h-9 rounded-md border border-line bg-canvas px-2.5 text-xs text-ink"
               >
                 <option value="all">All types</option>
-                {(['earn', 'spend', 'refund', 'reversal', 'migration', 'admin_adjustment'] as DpTransactionType[]).map((t) => (
+                {(['earn', 'spend', 'refund', 'reversal', 'admin_adjustment'] as DpTransactionType[]).map((t) => (
                   <option key={t} value={t}>{getDpTransactionLabel(t)}</option>
                 ))}
               </select>
@@ -420,7 +420,7 @@ export default function WalletPage() {
                 className="h-9 rounded-md border border-line bg-canvas px-2.5 text-xs text-ink"
               >
                 <option value="all">All sources</option>
-                {(['gaming', 'nysor', 'challenges', 'community', 'contributions', 'marketplace', 'guild', 'legacy_migration', 'admin'] as DpSourceSystem[]).map((s) => (
+                {(['gaming', 'nysor', 'challenges', 'community', 'contributions', 'marketplace', 'guild', 'admin'] as DpSourceSystem[]).map((s) => (
                   <option key={s} value={s}>{getDpSourceLabel(s)}</option>
                 ))}
               </select>
@@ -629,64 +629,25 @@ export default function WalletPage() {
         </div>
       ) : null}
 
-      {/* TAB 4: Legacy Balances */}
-      {tab === 'legacy' && wallet ? (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="rounded-lg border border-line bg-surface p-5 space-y-1">
-              <p className="text-xs text-ink-muted">Legacy Draftwork Credits (DWC)</p>
-              <p className="font-mono text-2xl font-semibold text-ink tabular-nums">
-                {wallet.legacyReadOnly.dwc.available.toLocaleString()} DWC
-              </p>
-              <p className="text-[11px] text-ink-muted">Baseline anchor: 1 DWC = 1 DP (read-only historical ledger)</p>
-            </div>
-            <div className="rounded-lg border border-line bg-surface p-5 space-y-1">
-              <p className="text-xs text-ink-muted">Gaming Points (GP — progression)</p>
-              <p className="font-mono text-2xl font-semibold text-ink tabular-nums">
-                {wallet.legacyReadOnly.gp.total.toLocaleString()} GP
-              </p>
-              <p className="text-[11px] text-ink-muted">Retained for Gaming levels &amp; seasonal leaderboards only.</p>
-            </div>
-            <div className="rounded-lg border border-line bg-surface p-5 space-y-1">
-              <p className="text-xs text-ink-muted">Nysor Points (NP — rank progression)</p>
-              <p className="font-mono text-2xl font-semibold text-ink tabular-nums">
-                {wallet.legacyReadOnly.np.total.toLocaleString()} NP
-              </p>
-              <p className="text-[11px] text-ink-muted">Retained for Nysor ranks &amp; specialization competency only.</p>
-            </div>
-          </div>
-
-          <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-ink">Proposed legacy conversion scenarios (gated)</h2>
-            <p className="text-xs text-ink-secondary">
-              One-time conversion into DP requires verified production snapshot review and explicit admin approval. No live balances are altered automatically.
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-              {CONVERSION_SCENARIOS.map((s) => (
-                <div key={s.id} className="rounded-md border border-line bg-canvas p-3.5 space-y-1">
-                  <p className="font-semibold text-ink">{s.label}</p>
-                  <p className="font-mono text-[11px] text-ink-secondary">
-                    DWC {s.dwc.denominator}:1 · GP {s.gp.denominator}:1 · NP {s.np.denominator}:1
-                  </p>
-                  <p className="text-[11px] text-ink-muted">{s.description}</p>
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
-      ) : null}
-
-      {/* TAB 5: Commercial Plans */}
-      {tab === 'commercial' ? (
+      {/* TAB 4: Draftwork Commerce */}
+      {tab === 'commerce' ? (
         <div className="space-y-5">
-          <div className="rounded-lg border border-line bg-surface p-5 space-y-1.5">
-            <h2 className="text-sm font-semibold text-ink">Real-money commercial economy (separate from DP)</h2>
-            <p className="text-xs text-ink-secondary">
-              No payment processor, escrow, or custody service is currently active on this environment. Commercial products will never sell Professional Reputation, challenge wins, or direct DP exchange.
+          <div className="rounded-lg border border-line bg-surface p-5 space-y-2">
+            <h2 className="text-sm font-semibold text-ink">
+              {DRAFTWORK_COMMERCE_CONFIG.brandName} — real-money layer (separate from DP &amp; PR)
+            </h2>
+            <p className="text-xs text-ink-secondary leading-relaxed">
+              No payment processor, escrow, or custody service is currently active on this environment. All real-money transactions use explicit ISO currency codes ({DRAFTWORK_COMMERCE_CONFIG.supportedCurrencies.join(' / ')}). Draftwork Commerce never sells Professional Reputation, challenge victories, or direct DP exchange.
             </p>
+            <div className="pt-2 flex flex-wrap gap-x-5 gap-y-1 text-[11px] font-mono text-ink-muted">
+              <span>Default currency: {DRAFTWORK_COMMERCE_CONFIG.defaultCurrency}</span>
+              <span>Supported: {DRAFTWORK_COMMERCE_CONFIG.supportedCurrencies.join(', ')}</span>
+              <span>Payment provider: {DRAFTWORK_COMMERCE_CONFIG.paymentProviderConfigured ? 'Configured' : 'Disabled (unconfigured)'}</span>
+              <span>Escrow / custody: {DRAFTWORK_COMMERCE_CONFIG.escrowEnabled ? 'Enabled' : 'Disabled'}</span>
+            </div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {MONETIZATION_STREAMS.map((m) => (
+            {DRAFTWORK_COMMERCE_STREAMS.map((m) => (
               <div key={m.id} className="rounded-lg border border-line bg-surface p-5 space-y-2">
                 <div className="flex items-center justify-between text-[11px] font-mono text-ink-muted">
                   <span>Priority #{m.priority}</span>
@@ -694,7 +655,7 @@ export default function WalletPage() {
                 </div>
                 <h3 className="text-sm font-semibold text-ink">{m.title}</h3>
                 <p className="text-xs text-ink-secondary leading-relaxed">{m.summary}</p>
-                <p className="text-[11px] text-ink-muted pt-1">Status: Architecture ready (provider unconfigured)</p>
+                <p className="text-[11px] text-ink-muted pt-1">Status: Architecture ready (provider disabled)</p>
               </div>
             ))}
           </div>

@@ -528,24 +528,24 @@ export default function EcosystemPage() {
             </ol>
           </div>
 
-          {/* Three separated economic systems + independent progression tracks */}
+          {/* Three independent economic pillars + progression tracks */}
           <div className="lg:col-span-5">
-            <h3 className="text-sm font-semibold text-ink">Three separated economic systems</h3>
+            <h3 className="text-sm font-semibold text-ink">Three independent economic pillars</h3>
             <p className="mt-1 text-xs text-ink-secondary">
-              DP, Professional Reputation, and real-money commerce stay strictly separated. Gaming GP and Nysor NP track progression only.
+              DP, Professional Reputation, and Draftwork Commerce stay strictly separated. Gaming XP and Nysor Rank XP track progression only.
             </p>
             <dl className="mt-4 divide-y divide-line border-t border-b border-line text-sm">
               <div className="py-3">
                 <dt className="font-medium text-ink">
-                  <Link to="/wallet" className="hover:text-accent">Draftwork Points (DP)</Link>
+                  <Link to="/wallet" className="hover:text-accent">1. Draftwork Points (DP)</Link>
                 </dt>
                 <dd className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
-                  The single spendable in-platform points currency for non-financial customization and convenience items. Direct cash equivalent: {creditsCashEquivalent ? 'Yes' : 'No'}. Historical DWC balances stay preserved read-only pending approved conversion.
+                  The sole spendable in-platform points currency for non-financial customization and convenience items. Direct cash equivalent: {creditsCashEquivalent ? 'Yes' : 'No'}.
                 </dd>
               </div>
               <div className="py-3">
                 <dt className="font-medium text-ink">
-                  <Link to="/achievements" className="hover:text-accent">Professional Reputation (PR)</Link>
+                  <Link to="/achievements" className="hover:text-accent">2. Professional Reputation (PR)</Link>
                 </dt>
                 <dd className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
                   Earned strictly from reviewed contributions, maintenance, and shipped work. Purchasable with DP or money: {reputationPurchasable ? 'Yes' : 'No'}.
@@ -553,26 +553,26 @@ export default function EcosystemPage() {
               </div>
               <div className="py-3">
                 <dt className="font-medium text-ink">
-                  <Link to="/services" className="hover:text-accent">Real-money economy &amp; commercial plans</Link>
+                  <Link to="/services" className="hover:text-accent">3. Draftwork Commerce</Link>
                 </dt>
                 <dd className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
-                  Scoped freelance orders, memberships, and sponsored challenges run strictly outside DP and PR. Payment processing and seller payouts remain unconfigured until explicitly approved.
+                  Real-money services (INR/USD), memberships, hiring tools, and sponsored challenges run strictly outside DP and PR. Payment processing remains disabled until explicitly approved.
                 </dd>
               </div>
               <div className="py-3">
                 <dt className="font-medium text-ink">
-                  <Link to="/gaming" className="hover:text-accent">Gaming progression (GP)</Link>
+                  <Link to="/gaming" className="hover:text-accent">Gaming progression (XP)</Link>
                 </dt>
                 <dd className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
-                  Tracks levels and leaderboards in Draftwork Gaming. Eligible accepted missions also award universal DP under pilot policy.
+                  Tracks levels and leaderboards in Draftwork Gaming. Eligible accepted missions award universal DP via the centralized DP service.
                 </dd>
               </div>
               <div className="py-3">
                 <dt className="font-medium text-ink">
-                  <Link to="/nysor" className="hover:text-accent">Nysor progression (NP)</Link>
+                  <Link to="/nysor" className="hover:text-accent">Nysor progression (Rank XP)</Link>
                 </dt>
                 <dd className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
-                  Tracks contributor rank (Recruit → Steward) across 6 Nysor specializations. Eligible accepted quests also award universal DP; maintainer authority stays separate.
+                  Tracks contributor rank (Recruit → Steward) across 6 Nysor specializations. Eligible accepted quests award universal DP via the centralized DP service; maintainer authority stays separate.
                 </dd>
               </div>
             </dl>

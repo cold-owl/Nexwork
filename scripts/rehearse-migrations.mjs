@@ -4,10 +4,15 @@ import { DatabaseSync } from 'node:sqlite';
 
 const MIGRATIONS_DIR = path.resolve(process.cwd(), 'database', 'migrations');
 
+const RETIRED_TABLES_IN_0023 = new Set([
+  'dp_legacy_migration_snapshots',
+  'dp_legacy_migration_batches',
+  'credit_ledger_entries',
+  'gaming_points_ledger',
+  'nysor_progression_ledger',
+]);
+
 const EXPECTED_APPEND_ONLY_TABLES = [
-  { table: 'credit_ledger_entries', migration: '0013_v6_extensions_credits.sql' },
-  { table: 'gaming_points_ledger', migration: '0014_v7_draftwork_gaming.sql' },
-  { table: 'nysor_progression_ledger', migration: '0015_v8_nysor_lobby.sql' },
   { table: 'nysor_lobby_audit_events', migration: '0016_v9_nysor_engineering_sync.sql' },
   { table: 'reputation_ledger', migration: '0021_draftwork_ecosystem.sql' },
   { table: 'draftwork_points_ledger', migration: '0022_unified_draftwork_economy.sql' },
@@ -25,6 +30,17 @@ export function rehearseMigrations() {
     if (file <= '0004_v1_completion.sql') continue;
     const raw = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
     const sql = raw.replace(/--.*$/gm, '');
+    if (file === '0023_remove_legacy_currencies.sql') {
+      const drops = [...sql.matchAll(/\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)/gi)].map((m) => m[1]);
+      for (const tbl of drops) {
+        if (!RETIRED_TABLES_IN_0023.has(tbl)) {
+          additiveViolations.push(`${file}: unexpected DROP TABLE ${tbl}`);
+        }
+      }
+      if (/\bDROP\s+COLUMN\b/i.test(sql)) additiveViolations.push(`${file}: contains DROP COLUMN`);
+      if (/\bTRUNCATE\b/i.test(sql)) additiveViolations.push(`${file}: contains TRUNCATE`);
+      continue;
+    }
     if (/\bDROP\s+TABLE\b/i.test(sql)) additiveViolations.push(`${file}: contains DROP TABLE`);
     if (/\bDROP\s+COLUMN\b/i.test(sql)) additiveViolations.push(`${file}: contains DROP COLUMN`);
     if (/\bTRUNCATE\b/i.test(sql)) additiveViolations.push(`${file}: contains TRUNCATE`);
@@ -34,7 +50,18 @@ export function rehearseMigrations() {
   db.exec('PRAGMA foreign_keys = ON;');
 
   const applied = [];
+  const preconditionCounts = {};
   for (const file of files) {
+    if (file === '0023_remove_legacy_currencies.sql') {
+      for (const tbl of RETIRED_TABLES_IN_0023) {
+        const row = db.prepare(`SELECT COUNT(*) AS cnt FROM ${tbl}`).get();
+        preconditionCounts[tbl] = Number(row?.cnt ?? 0);
+      }
+      const nonEmpty = Object.entries(preconditionCounts).filter(([, c]) => c > 0);
+      if (nonEmpty.length > 0) {
+        additiveViolations.push(`0023 precondition failed: non-empty legacy tables ${JSON.stringify(nonEmpty)}`);
+      }
+    }
     const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
     db.exec(sql);
     applied.push(file);
@@ -68,24 +95,31 @@ export function rehearseMigrations() {
     });
   }
 
+  const removedTablesStillPresent = [...RETIRED_TABLES_IN_0023].filter((tbl) => tables.includes(tbl));
+  const preservedRequired = [
+    'draftwork_points_ledger',
+    'draftwork_points_balances',
+    'dp_reward_policies',
+    'dp_spend_catalog',
+    'dp_user_entitlements',
+    'dp_pending_rewards',
+    'dp_fraud_signals',
+    'economy_audit_log',
+    'reputation_ledger',
+    'gaming_missions',
+    'gaming_submissions',
+    'nysor_quests',
+    'nysor_quest_submissions',
+    'nysor_contributor_ranks',
+    'challenges',
+    'contributions',
+    'users',
+  ].filter((tbl) => !tables.includes(tbl));
+
   // Probe actual UPDATE/DELETE enforcement with synthetic fixture rows in memory only
   db.exec(`
     INSERT INTO users (id, username, display_name, email, password_hash, bio, location, availability, platform_role, is_demo, created_at, updated_at)
     VALUES ('u-rehearsal', 'rehearsal', 'Rehearsal User', 'rehearsal@example.com', 'hash', '', '', 'open', 'user', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
-    INSERT INTO credit_ledger_entries (id, user_id, kind, delta, reason, reference_type, reference_id, note, idempotency_key, created_by_user_id, created_at)
-    VALUES ('cle-1', 'u-rehearsal', 'earn', 25, 'verified_contribution', 'contribution', 'c-1', 'probe', 'probe-credit-1', 'u-rehearsal', '2026-01-01T00:00:00Z');
-    INSERT INTO gaming_missions (id, slug, title, track, difficulty, summary, description, points_reward, season_id, created_by_user_id, created_at)
-    VALUES ('gm-1', 'probe-mission', 'Probe', 'engineering', 'starter', 'Summary', 'Description text', 20, '2026-s1', 'u-rehearsal', '2026-01-01T00:00:00Z');
-    INSERT INTO gaming_submissions (id, mission_id, user_id, summary, evidence_url, status, created_at)
-    VALUES ('gs-1', 'gm-1', 'u-rehearsal', 'Probe submission', 'https://example.com', 'accepted', '2026-01-01T00:00:00Z');
-    INSERT INTO gaming_points_ledger (id, user_id, delta, track, season_id, mission_id, submission_id, reason, idempotency_key, created_at)
-    VALUES ('gpl-1', 'u-rehearsal', 20, 'engineering', '2026-s1', 'gm-1', 'gs-1', 'probe', 'probe-gp-1', '2026-01-01T00:00:00Z');
-    INSERT INTO nysor_quests (id, slug, title, specialization, difficulty, target_min_rank, target_max_rank, objective, context, expected_outcome, verification_requirements, reward_points, created_by_user_id, created_at)
-    VALUES ('nq-1', 'probe-quest', 'Probe Quest', 'graphs', 'beginner', 'recruit', 'initiate', 'Obj', 'Ctx', 'Out', 'Peer', 40, 'u-rehearsal', '2026-01-01T00:00:00Z');
-    INSERT INTO nysor_quest_submissions (id, quest_id, user_id, summary, evidence_url, status, created_at)
-    VALUES ('nqs-1', 'nq-1', 'u-rehearsal', 'Probe', 'https://example.com', 'accepted', '2026-01-01T00:00:00Z');
-    INSERT INTO nysor_progression_ledger (id, user_id, delta, specialization, difficulty, quest_id, submission_id, reason, idempotency_key, created_at)
-    VALUES ('npl-1', 'u-rehearsal', 40, 'graphs', 'beginner', 'nq-1', 'nqs-1', 'probe', 'probe-np-1', '2026-01-01T00:00:00Z');
     INSERT INTO nysor_lobby_audit_events (id, actor_user_id, actor_label, action, target_type, target_id, detail, created_at)
     VALUES ('nla-1', 'u-rehearsal', 'Rehearsal User', 'probe.event', 'nysor_quest', 'nq-1', 'ok', '2026-01-01T00:00:00Z');
     INSERT INTO reputation_ledger (id, user_id, guild_id, squad_id, entry_type, category, source_type, source_id, amount, reason, idempotency_key, reverses_entry_id, created_by_user_id, created_at)
@@ -98,9 +132,6 @@ export function rehearseMigrations() {
 
   const immutabilityProbes = [];
   const probes = [
-    ['credit_ledger_entries', "UPDATE credit_ledger_entries SET delta = 999 WHERE id = 'cle-1'", "DELETE FROM credit_ledger_entries WHERE id = 'cle-1'"],
-    ['gaming_points_ledger', "UPDATE gaming_points_ledger SET delta = 999 WHERE id = 'gpl-1'", "DELETE FROM gaming_points_ledger WHERE id = 'gpl-1'"],
-    ['nysor_progression_ledger', "UPDATE nysor_progression_ledger SET delta = 999 WHERE id = 'npl-1'", "DELETE FROM nysor_progression_ledger WHERE id = 'npl-1'"],
     ['nysor_lobby_audit_events', "UPDATE nysor_lobby_audit_events SET action = 'x' WHERE id = 'nla-1'", "DELETE FROM nysor_lobby_audit_events WHERE id = 'nla-1'"],
     ['reputation_ledger', "UPDATE reputation_ledger SET amount = 999 WHERE id = 'rep-1'", "DELETE FROM reputation_ledger WHERE id = 'rep-1'"],
     ['draftwork_points_ledger', "UPDATE draftwork_points_ledger SET amount = 999 WHERE id = 'dpl-1'", "DELETE FROM draftwork_points_ledger WHERE id = 'dpl-1'"],
@@ -128,6 +159,8 @@ export function rehearseMigrations() {
   const ok =
     additiveViolations.length === 0 &&
     fkIssues.length === 0 &&
+    removedTablesStillPresent.length === 0 &&
+    preservedRequired.length === 0 &&
     triggerChecks.every((c) => c.ok) &&
     immutabilityProbes.every((p) => p.ok);
 
@@ -140,6 +173,9 @@ export function rehearseMigrations() {
     tableCount: tables.length,
     indexCount: indexes.length,
     triggerCount: triggers.length,
+    preconditionCounts,
+    removedTablesStillPresent,
+    preservedRequiredMissing: preservedRequired,
     additiveViolations,
     fkIssues,
     triggerChecks,

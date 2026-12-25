@@ -325,8 +325,8 @@ export function registerV7GamingRoutes(
   const submissions: MissionSubmissionRecord[] = [];
   const ledger: GamingLedgerRecord[] = [];
 
-  // Seed clearly labeled sample team + accepted GP ledger entries for realistic leaderboards.
-  // Strictly isolated in gaming_points_ledger — zero effect on Credits or Professional Reputation.
+  // Seed clearly labeled sample team + accepted Gaming XP history for realistic leaderboards.
+  // Strictly isolated from spendable Draftwork Points (DP) and Professional Reputation.
   const elena = store.findUserByUsername('elena-vance');
   const marcus = store.findUserByUsername('marcus-chen');
   const priya = store.findUserByUsername('priya-raman');
@@ -481,7 +481,7 @@ export function registerV7GamingRoutes(
       difficulties: MISSION_DIFFICULTY_META,
       invariants: GAMING_SEPARATION_INVARIANTS,
       separationNote:
-        'Gaming Points (GP) track mission progression, levels, and contextual leaderboards only. GP is never redeemable as cash, never converts to Draftwork Credits, cannot be purchased, and never modifies Professional Reputation or platform-wide Achievements.',
+        'Gaming XP tracks mission progression, levels, and contextual leaderboards only. Spendable rewards are issued exclusively as Draftwork Points (DP). Gaming XP is never redeemable as cash, cannot be purchased, and never modifies Professional Reputation or platform-wide Achievements.',
       nysorNote:
         'Nysor missions link externally to cold-owl/project-nysor. Draftwork Gaming does not execute Nysor runtimes or perform live GitHub sync in this environment.',
     });
@@ -733,7 +733,7 @@ export function registerV7GamingRoutes(
     audit(user, 'gaming.submission.created', 'gaming_submission', submission.id);
     res.status(201).json({
       submission,
-      note: 'Submission recorded for moderator or admin review. Gaming Points are awarded only after verification.',
+      note: 'Submission recorded for moderator or admin review. Gaming XP and eligible Draftwork Points (DP) are awarded only after verification.',
     });
   });
 
@@ -862,7 +862,7 @@ export function registerV7GamingRoutes(
   });
 
   // -------------------------------------------------------------------------
-  // Contextual leaderboards (GP only — never Credits, followers, or reputation)
+  // Contextual leaderboards (Gaming XP only — never DP, followers, or reputation)
   // -------------------------------------------------------------------------
   app.get('/api/gaming/leaderboards', (req, res) => {
     const scopeParam = typeof req.query.scope === 'string' ? req.query.scope.trim().toLowerCase() : 'season';
@@ -917,7 +917,7 @@ export function registerV7GamingRoutes(
       seasonId,
       seasonLabel: GAMING_SEPARATION_INVARIANTS.currentSeasonLabel,
       entries: rows,
-      note: 'Contextual leaderboards reflect reviewed Gaming Points only — never Draftwork Credits, popularity, or Professional Reputation.',
+      note: 'Contextual leaderboards reflect verified Gaming XP only — never Draftwork Points (DP), popularity, or Professional Reputation.',
     });
   });
 }

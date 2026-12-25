@@ -91,15 +91,15 @@ test('Workers gracefully return 401/403 then 501 migration_pending on baseline-o
   const alice = makeAuth({ id: 'u-alice', username: 'alice', display_name: 'Alice', platform_role: 'user' });
   const unauth = makeAuth(null);
 
-  assert.equal((await handleV6WorkerRoute(jsonReq('/api/credits/ledger'), env, '/api/credits/ledger', 'GET', unauth))?.status, 401);
-  assert.equal((await handleV6WorkerRoute(jsonReq('/api/credits/ledger'), env, '/api/credits/ledger', 'GET', alice))?.status, 501);
+  assert.equal(await handleV6WorkerRoute(jsonReq('/api/credits/ledger'), env, '/api/credits/ledger', 'GET', unauth), null);
+  assert.equal(await handleV6WorkerRoute(jsonReq('/api/credits/ledger'), env, '/api/credits/ledger', 'GET', alice), null);
   assert.equal((await handleV7GamingWorkerRoute(jsonReq('/api/gaming/missions'), env, '/api/gaming/missions', 'GET', unauth))?.status, 501);
   assert.equal((await handleV8NysorLobbyWorkerRoute(jsonReq('/api/nysor/lobby/quests'), env, '/api/nysor/lobby/quests', 'GET', unauth))?.status, 501);
   assert.equal((await handleV8NysorLobbyWorkerRoute(jsonReq('/api/nysor/lobby/rooms/steward-notes/posts'), env, '/api/nysor/lobby/rooms/steward-notes/posts', 'GET', alice))?.status, 403);
   db.close();
 });
 
-test('Workers execute full real D1 SQL parity across 0001–0016 with strict separation of DWC, GP, and NP', async () => {
+test('Workers execute full real D1 SQL parity across 0001–0023 with strict separation of Gaming XP, Nysor Rank XP, and retired /api/credits/*', async () => {
   const { db, d1 } = createSqliteD1(ALL_MIGRATIONS);
   const env = { DB: d1, ALLOWED_ORIGINS: 'http://localhost:3000' } as unknown as Env;
 
@@ -158,25 +158,11 @@ test('Workers execute full real D1 SQL parity across 0001–0016 with strict sep
   assert.equal((await handleV6WorkerRoute(jsonReq('/api/extensions/sprint-checklist/rate', 'POST', { quality: 5, maintenance: 4, compatibility: 5, security: 5, comment: 'Clear docs' }), env, '/api/extensions/sprint-checklist/rate', 'POST', bob))?.status, 200);
   assert.equal((await handleV6WorkerRoute(jsonReq('/api/extensions/sprint-checklist/qualify', 'POST', { status: 'verified', note: 'Reviewed permissions' }), env, '/api/extensions/sprint-checklist/qualify', 'POST', mod))?.status, 200);
 
-  // --- V6 Credits ---
-  const claim = await handleV6WorkerRoute(jsonReq('/api/credits/claim-contribution', 'POST', { contributionId: 'c-1' }), env, '/api/credits/claim-contribution', 'POST', alice);
-  assert.equal(claim?.status, 201);
-  assert.equal(((await claim?.json()) as { balance: { available: number } }).balance.available, 40);
-  // Duplicate claim blocked
-  assert.equal((await handleV6WorkerRoute(jsonReq('/api/credits/claim-contribution', 'POST', { contributionId: 'c-1' }), env, '/api/credits/claim-contribution', 'POST', alice))?.status, 409);
-  // Spend 30 leaves 10; spending another 30 fails with 409
-  assert.equal((await handleV6WorkerRoute(jsonReq('/api/credits/spend', 'POST', { itemId: 'tool_access_monthly' }), env, '/api/credits/spend', 'POST', alice))?.status, 201);
-  assert.equal((await handleV6WorkerRoute(jsonReq('/api/credits/spend', 'POST', { itemId: 'tool_access_monthly' }), env, '/api/credits/spend', 'POST', alice))?.status, 409);
-  // Cloud spend blocked with 501
-  assert.equal((await handleV6WorkerRoute(jsonReq('/api/credits/spend', 'POST', { itemId: 'cloud_dev_credit_pack' }), env, '/api/credits/spend', 'POST', alice))?.status, 501);
-  // Admin grant + exact reversal + verify
-  const grant = await handleV6WorkerRoute(jsonReq('/api/credits/admin/grant', 'POST', { username: 'alice', delta: 25, note: 'Test grant' }), env, '/api/credits/admin/grant', 'POST', admin);
-  assert.equal(grant?.status, 201);
-  const grantBody = (await grant?.json()) as { entryId: string; balance: { available: number } };
-  assert.equal(grantBody.balance.available, 35);
-  assert.equal((await handleV6WorkerRoute(jsonReq('/api/credits/admin/reverse', 'POST', { reversesEntryId: grantBody.entryId }), env, '/api/credits/admin/reverse', 'POST', admin))?.status, 201);
-  const verify = await handleV6WorkerRoute(jsonReq('/api/credits/verify'), env, '/api/credits/verify', 'GET', alice);
-  assert.equal(((await verify?.json()) as { invariantOk: boolean; available: number }).available, 10);
+  // --- Legacy /api/credits/* routes permanently removed ---
+  assert.equal(await handleV6WorkerRoute(jsonReq('/api/credits/claim-contribution', 'POST', { contributionId: 'c-1' }), env, '/api/credits/claim-contribution', 'POST', alice), null);
+  assert.equal(await handleV6WorkerRoute(jsonReq('/api/credits/spend', 'POST', { itemId: 'tool_access_monthly' }), env, '/api/credits/spend', 'POST', alice), null);
+  assert.equal(await handleV6WorkerRoute(jsonReq('/api/credits/admin/grant', 'POST', { username: 'alice', delta: 25, note: 'Test grant' }), env, '/api/credits/admin/grant', 'POST', admin), null);
+  assert.equal(await handleV6WorkerRoute(jsonReq('/api/credits/verify'), env, '/api/credits/verify', 'GET', alice), null);
 
   // --- V7 Gaming ---
   const gSub = await handleV7GamingWorkerRoute(
@@ -273,13 +259,13 @@ test('Workers execute full real D1 SQL parity across 0001–0016 with strict sep
   const audit = await handleV8NysorLobbyWorkerRoute(jsonReq('/api/nysor/lobby/audit'), env, '/api/nysor/lobby/audit', 'GET', unauth);
   assert.ok(((await audit?.json()) as { events: unknown[] }).events.length >= 5);
 
-  // Strict independence check: Alice's three ledgers remain completely distinct!
-  const aliceDwc = ((await (await handleV6WorkerRoute(jsonReq('/api/credits/verify'), env, '/api/credits/verify', 'GET', alice))?.json()) as { available: number }).available;
-  const aliceGp = ((await (await handleV7GamingWorkerRoute(jsonReq('/api/gaming/me'), env, '/api/gaming/me', 'GET', alice))?.json()) as { progression: { totalPoints: number } }).progression.totalPoints;
-  const aliceNp = ((await (await handleV8NysorLobbyWorkerRoute(jsonReq('/api/nysor/lobby/me'), env, '/api/nysor/lobby/me', 'GET', alice))?.json()) as { rank: { totalPoints: number } }).rank.totalPoints;
-  assert.equal(aliceDwc, 10);
-  assert.equal(aliceGp, 50);
-  assert.equal(aliceNp, 40);
+  // Strict independence check: derived Gaming XP and Nysor Rank XP remain completely distinct, and DP ledger is unified
+  const aliceDpRow = db.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM draftwork_points_ledger WHERE user_id = ?').get('u-alice') as { total: number };
+  const aliceXp = ((await (await handleV7GamingWorkerRoute(jsonReq('/api/gaming/me'), env, '/api/gaming/me', 'GET', alice))?.json()) as { progression: { totalPoints: number } }).progression.totalPoints;
+  const aliceNysorXp = ((await (await handleV8NysorLobbyWorkerRoute(jsonReq('/api/nysor/lobby/me'), env, '/api/nysor/lobby/me', 'GET', alice))?.json()) as { rank: { totalPoints: number } }).rank.totalPoints;
+  assert.equal(Number(aliceDpRow.total), 16); // starter gaming (4) + beginner nysor (12)
+  assert.equal(aliceXp, 50);
+  assert.equal(aliceNysorXp, 40);
 
   db.close();
 });

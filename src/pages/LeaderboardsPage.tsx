@@ -114,12 +114,12 @@ export default function LeaderboardsPage() {
           <p className="font-mono text-xs uppercase tracking-wider text-ink-muted">Ecosystem · Reputation</p>
           <h1 className="text-3xl font-semibold tracking-tight text-ink">Leaderboards &amp; Recognition</h1>
           <p className="max-w-2xl text-sm text-ink-secondary leading-relaxed">
-            Professional Draftwork reputation derived solely from an append-only ledger — strictly separate from Gaming Points (GP) and Nysor Points (NP).
+            Professional Draftwork reputation derived solely from an append-only ledger — strictly separate from Draftwork Points (DP), Draftwork Commerce, and progression XP.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <LinkButton to="/gaming" variant="secondary" size="sm">Gaming Hub (GP)</LinkButton>
-          <LinkButton to="/nysor" variant="secondary" size="sm">Nysor Lobby (NP)</LinkButton>
+          <LinkButton to="/gaming" variant="secondary" size="sm">Gaming Hub (XP)</LinkButton>
+          <LinkButton to="/nysor" variant="secondary" size="sm">Nysor Lobby (Rank XP)</LinkButton>
         </div>
       </div>
 

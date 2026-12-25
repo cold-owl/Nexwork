@@ -1,5 +1,5 @@
 /**
- * Unified Draftwork Economy API routes:
+ * Draftwork Economy API routes (3 independent pillars):
  * - Public policy:  GET  /api/economy/overview
  * - User wallet:    GET  /api/wallet, /api/wallet/transactions, /api/wallet/catalog, /api/wallet/reconcile
  *                   POST /api/wallet/spend, /api/wallet/claim-contribution
@@ -7,25 +7,24 @@
  *                   PATCH /api/admin/economy/policies/:key
  *                   POST /api/admin/economy/adjust, /api/admin/economy/reverse
  *                   POST /api/admin/economy/pending/:id/review
- *                   POST /api/admin/economy/migration/preview, /api/admin/economy/migration/execute
  */
 
 import {
-  CONVERSION_SCENARIOS,
   DP_CURRENCY,
   DP_ISSUANCE_LIMITS,
   DP_REWARD_POLICY,
   DP_SPEND_CATALOG,
-  MONETIZATION_STREAMS,
-  computeLegacyContributionDp,
+  DRAFTWORK_COMMERCE_CONFIG,
+  DRAFTWORK_COMMERCE_STREAMS,
+  computeContributionDp,
 } from '../../src/lib/unifiedEconomy.ts';
 import {
   adminAdjustDp,
   awardDp,
-  createLegacyMigrationPreview,
-  executeLegacyMigrationBatch,
-  getLegacyAndReputationSnapshot,
+  getDraftworkCommerceSummary,
+  getReputationAdminSummary,
   getUserDpBalance,
+  getUserReputationSnapshot,
   listUserDpEntries,
   loadRewardPolicies,
   logEconomyAudit,
@@ -104,11 +103,10 @@ export async function handleEconomyWorkerRoute(
           active: Boolean(p.active),
         })),
         spendCatalog: DP_SPEND_CATALOG,
-        conversionScenarios: CONVERSION_SCENARIOS,
-        monetization: {
-          paymentProviderConfigured: false,
-          note: 'Commercial real-money plans remain strictly separated from Draftwork Points (DP) and Professional Reputation (PR). No live payment processing or escrow is enabled.',
-          streams: MONETIZATION_STREAMS,
+        commerce: {
+          ...DRAFTWORK_COMMERCE_CONFIG,
+          note: 'Draftwork Commerce handles real-money transactions in explicit ISO currencies (INR/USD), strictly separate from DP and PR. Payment processing, custody, and escrow remain disabled until configured.',
+          streams: DRAFTWORK_COMMERCE_STREAMS,
         },
       },
       200,
@@ -127,7 +125,7 @@ export async function handleEconomyWorkerRoute(
 
     try {
       if (pathname === '/api/wallet' && method === 'GET') {
-        const [balance, recentEntries, pendingRes, legacy, entitlementsRes, contribRows] = await Promise.all([
+        const [balance, recentEntries, pendingRes, reputation, entitlementsRes, contribRows] = await Promise.all([
           getUserDpBalance(env.DB, user.id),
           listUserDpEntries(env.DB, user.id, { limit: 25 }),
           env.DB.prepare(
@@ -147,7 +145,7 @@ export async function handleEconomyWorkerRoute(
               status: string;
               created_at: string;
             }>(),
-          getLegacyAndReputationSnapshot(env.DB, user.id),
+          getUserReputationSnapshot(env.DB, user.id),
           env.DB.prepare(
             `SELECT e.id, e.catalog_item_id, e.status, e.created_at, c.title, c.category
              FROM dp_user_entitlements e
@@ -193,7 +191,7 @@ export async function handleEconomyWorkerRoute(
             contributionType: r.contribution_type,
             verificationStatus: r.verification_status,
             description: r.description,
-            rewardDp: computeLegacyContributionDp(r.contribution_type),
+            rewardDp: computeContributionDp(r.contribution_type),
           }));
 
         return jsonResponse(
@@ -220,16 +218,10 @@ export async function handleEconomyWorkerRoute(
               status: e.status,
               createdAt: e.created_at,
             })),
-            legacyReadOnly: {
-              dwc: legacy.dwc,
-              gp: legacy.gp,
-              np: legacy.np,
-              note: 'Historical balances are preserved read-only. DP is the sole spendable currency.',
-            },
             professionalReputation: {
-              total: legacy.reputation.total,
+              total: reputation.total,
               independentFromDp: true,
-              note: 'Professional Reputation is strictly evidence-based and cannot be bought or exchanged for DP.',
+              note: 'Professional Reputation (PR) is strictly evidence-based and cannot be bought or exchanged for DP.',
             },
             limits: DP_ISSUANCE_LIMITS,
           },
@@ -353,7 +345,7 @@ export async function handleEconomyWorkerRoute(
           );
         }
 
-        const rewardDp = computeLegacyContributionDp(contrib.contribution_type);
+        const rewardDp = computeContributionDp(contrib.contribution_type);
         const res = await awardDp(env.DB, {
           userId: user.id,
           policyKey: 'community_contribution',
@@ -401,14 +393,14 @@ export async function handleEconomyWorkerRoute(
 
     try {
       if (pathname === '/api/admin/economy/overview' && method === 'GET') {
-        const [totals, policies, pendingRes, fraudRes, batchesRes, auditRes] = await Promise.all([
+        const [totals, policies, pendingRes, fraudRes, auditRes, reputation, commerce] = await Promise.all([
           env.DB.prepare(
             `SELECT
                COUNT(DISTINCT user_id) AS active_wallets,
                COUNT(*) AS total_entries,
                COALESCE(SUM(CASE WHEN transaction_type = 'earn' THEN amount ELSE 0 END), 0) AS total_earned,
                COALESCE(SUM(CASE WHEN transaction_type = 'spend' THEN ABS(amount) ELSE 0 END), 0) AS total_spent,
-               COALESCE(SUM(CASE WHEN transaction_type = 'migration' THEN amount ELSE 0 END), 0) AS total_migrated,
+               COALESCE(SUM(CASE WHEN transaction_type = 'refund' THEN amount ELSE 0 END), 0) AS total_refunded,
                COALESCE(SUM(amount), 0) AS net_supply
              FROM draftwork_points_ledger`,
           ).first<{
@@ -416,7 +408,7 @@ export async function handleEconomyWorkerRoute(
             total_entries: number;
             total_earned: number;
             total_spent: number;
-            total_migrated: number;
+            total_refunded: number;
             net_supply: number;
           }>(),
           loadRewardPolicies(env.DB),
@@ -429,12 +421,11 @@ export async function handleEconomyWorkerRoute(
              FROM dp_fraud_signals WHERE status = 'open' ORDER BY created_at DESC LIMIT 50`,
           ).all(),
           env.DB.prepare(
-            `SELECT * FROM dp_legacy_migration_batches ORDER BY created_at DESC LIMIT 20`,
-          ).all(),
-          env.DB.prepare(
             `SELECT id, actor_user_id, actor_role, action, target_type, target_id, detail_json, created_at
              FROM economy_audit_log ORDER BY created_at DESC LIMIT 30`,
           ).all(),
+          getReputationAdminSummary(env.DB),
+          getDraftworkCommerceSummary(env.DB),
         ]);
 
         return jsonResponse(
@@ -444,7 +435,7 @@ export async function handleEconomyWorkerRoute(
               totalEntries: Number(totals?.total_entries ?? 0),
               totalEarned: Number(totals?.total_earned ?? 0),
               totalSpent: Number(totals?.total_spent ?? 0),
-              totalMigrated: Number(totals?.total_migrated ?? 0),
+              totalRefunded: Number(totals?.total_refunded ?? 0),
               netSupply: Number(totals?.net_supply ?? 0),
             },
             policies: policies.map((p) => ({
@@ -460,12 +451,9 @@ export async function handleEconomyWorkerRoute(
             })),
             pendingRewards: pendingRes.results ?? [],
             fraudSignals: fraudRes.results ?? [],
-            migrationBatches: batchesRes.results ?? [],
             auditLog: auditRes.results ?? [],
-            monetization: {
-              paymentProviderConfigured: false,
-              streams: MONETIZATION_STREAMS,
-            },
+            reputation,
+            commerce,
           },
           200,
           request,
@@ -651,38 +639,6 @@ export async function handleEconomyWorkerRoute(
           env,
           { noStore: true },
         );
-      }
-
-      if (pathname === '/api/admin/economy/migration/preview' && method === 'POST') {
-        const body = await readJsonBody<{
-          scenarioId?: 'conservative' | 'balanced' | 'generous';
-        }>(request);
-        const scenarioId = body.ok && body.data.scenarioId ? body.data.scenarioId : 'balanced';
-        const scenario = CONVERSION_SCENARIOS.find((s) => s.id === scenarioId) ?? CONVERSION_SCENARIOS[1];
-        const preview = await createLegacyMigrationPreview(env.DB, {
-          actorUserId: user.id,
-          dwc: scenario.dwc,
-          gp: scenario.gp,
-          np: scenario.np,
-        });
-        return jsonResponse({ mode: 'dry_run', scenario, ...preview }, 201, request, env, { noStore: true });
-      }
-
-      if (pathname === '/api/admin/economy/migration/execute' && method === 'POST') {
-        const body = await readJsonBody<{
-          batchId?: string;
-          approvalPhrase?: string;
-          approvalNote?: string;
-        }>(request);
-        if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
-        const res = await executeLegacyMigrationBatch(env.DB, {
-          batchId: String(body.data.batchId ?? '').trim(),
-          approvalPhrase: String(body.data.approvalPhrase ?? ''),
-          approvalNote: String(body.data.approvalNote ?? 'Approved legacy migration'),
-          actorUserId: user.id,
-        });
-        if (!res.ok) return jsonResponse({ error: res.error, code: res.code }, res.status, request, env, { noStore: true });
-        return jsonResponse(res, 200, request, env, { noStore: true });
       }
 
       return jsonResponse({ error: 'Unknown economy admin route.' }, 404, request, env);

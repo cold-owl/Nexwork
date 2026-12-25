@@ -21,7 +21,7 @@ function createTestServer() {
   return { app, store };
 }
 
-test('v6 Extensions Registry, append-only Credits ledger, and honest Cloud endpoints end-to-end', async () => {
+test('v6 Extensions Registry, honest Cloud endpoints, and removal of legacy /api/credits/* routes', async () => {
   const { app, store } = createTestServer();
   const server = app.listen(0);
   const addr = server.address();
@@ -50,11 +50,21 @@ test('v6 Extensions Registry, append-only Credits ledger, and honest Cloud endpo
       const headers: Record<string, string> = { 'content-type': 'application/json' };
       if (token) headers.authorization = `Bearer ${token}`;
       const r = await fetch(`${baseUrl}${path}`, { ...opts, headers });
-      return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+      const text = await r.text();
+      let body: Record<string, unknown> = {};
+      try {
+        body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      } catch {
+        body = { raw: text };
+      }
+      return { status: r.status, body };
     };
 
-    // Unauthenticated users cannot read credits or publish extensions
-    assert.equal((await reqJson('/api/credits/ledger')).status, 401);
+    // Retired /api/credits/* endpoints return 404
+    assert.equal((await reqJson('/api/credits/ledger', {}, aliceToken)).status, 404);
+    assert.equal((await reqJson('/api/credits/policy')).status, 404);
+
+    // Unauthenticated users cannot publish extensions
     assert.equal((await reqJson('/api/extensions', { method: 'POST', body: '{}' })).status, 401);
 
     // Public metadata & honest unconfigured cloud providers
@@ -138,85 +148,6 @@ test('v6 Extensions Registry, append-only Credits ledger, and honest Cloud endpo
       ).status,
       403,
     );
-
-    // Credits: create a project + submit + approve a contribution for Bob, then claim once
-    const proj = store.createProject(regBob.user.id, {
-      name: 'Ledger Test Project',
-      shortDescription: 'Testing real verified contribution credit claims safely.',
-      fullDescription: 'Project created inside the v6 integration test suite.',
-      category: 'Developer tools',
-      projectType: 'new_idea',
-      difficulty: 'beginner',
-      technologies: ['TypeScript'],
-      requiredRoles: ['Maintainer'],
-      collaboratorsSought: 1,
-      beginnersWelcome: true,
-      acceptingContributors: true,
-      goals: ['Verify credit claims'],
-      gettingStarted: 'Run the test suite.',
-      visibility: 'public',
-      license: 'MIT',
-      contributionGuidelines: 'Open a reviewed pull request.',
-      codeOfConduct: 'Be respectful and evidence-based.',
-      isDraft: false,
-    });
-    assert.ok(proj && 'id' in proj);
-    const contrib = store.submitContribution(proj.id, regBob.user.id, {
-      contributionType: 'pull_request',
-      description: 'Implemented strict ledger invariant verification.',
-      evidenceUrl: 'https://github.com/example/repo/pull/1',
-    });
-    assert.ok(contrib && 'id' in contrib);
-
-    // Pending contribution cannot claim credits
-    const earlyClaim = await reqJson(
-      '/api/credits/claim-contribution',
-      { method: 'POST', body: JSON.stringify({ contributionId: contrib.id }) },
-      bobToken,
-    );
-    assert.equal(earlyClaim.status, 403);
-
-    // Approve contribution -> claim succeeds -> duplicate claim returns 409
-    store.approveContribution(contrib.id, regBob.user.id);
-    const claimOk = await reqJson(
-      '/api/credits/claim-contribution',
-      { method: 'POST', body: JSON.stringify({ contributionId: contrib.id }) },
-      bobToken,
-    );
-    assert.equal(claimOk.status, 201);
-    const claimDup = await reqJson(
-      '/api/credits/claim-contribution',
-      { method: 'POST', body: JSON.stringify({ contributionId: contrib.id }) },
-      bobToken,
-    );
-    assert.equal(claimDup.status, 409);
-
-    // Spend on cloud reservation is honestly blocked with 501
-    const cloudSpend = await reqJson(
-      '/api/credits/spend',
-      { method: 'POST', body: JSON.stringify({ itemId: 'cloud_dev_credit_pack' }) },
-      bobToken,
-    );
-    assert.equal(cloudSpend.status, 501);
-
-    // Spend on local tool bundle succeeds (40 - 30 = 10) and overspend fails (409)
-    const toolSpend = await reqJson(
-      '/api/credits/spend',
-      { method: 'POST', body: JSON.stringify({ itemId: 'tool_access_monthly', idempotencyKey: 'spend:test-1' }) },
-      bobToken,
-    );
-    assert.equal(toolSpend.status, 201);
-    const overspend = await reqJson(
-      '/api/credits/spend',
-      { method: 'POST', body: JSON.stringify({ itemId: 'tool_access_monthly', idempotencyKey: 'spend:test-2' }) },
-      bobToken,
-    );
-    assert.equal(overspend.status, 409);
-
-    const verify = await reqJson('/api/credits/verify', {}, bobToken);
-    assert.equal(verify.status, 200);
-    assert.equal(verify.body.invariantOk, true);
-    assert.equal(verify.body.available, 10);
   } finally {
     server.close();
   }

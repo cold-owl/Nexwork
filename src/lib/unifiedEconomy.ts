@@ -1,15 +1,16 @@
 /**
- * Unified Draftwork Economy — Canonical Domain Contracts & Pure Policy Engine.
+ * Draftwork Economy — Canonical Domain Contracts & Pure Policy Engine.
  *
- * Draftwork maintains exactly three strictly separated economic systems:
- * 1. Draftwork Points (DP) — the ONLY spendable in-platform points currency
- *    (unifies legacy DWC, GP, and NP spending/reward value; non-cash, non-transferable).
- * 2. Professional Reputation (PR) — independent, evidence-based credibility ledger
- *    (never purchasable, never transferable, never exchanged with DP).
- * 3. Real-Money Economy — independent commercial revenue streams
- *    (subscriptions, sponsorships, hiring tools, commissions; never mixed with DP).
+ * Draftwork operates exactly three strictly separated economic pillars:
+ * 1. DP — Draftwork Points: the ONLY spendable in-platform points currency
+ *    (non-cash, non-transferable, earned through verified activity across the platform).
+ * 2. PR — Professional Reputation: independent, evidence-based credibility ledger
+ *    (never purchasable, never transferable, never exchanged with DP or money).
+ * 3. Draftwork Commerce: real-money business and transaction layer
+ *    (explicit ISO currencies, subscriptions, sponsorships, hiring tools, commissions;
+ *     strictly isolated from DP and PR).
  *
- * Gaming levels and Nysor ranks remain independent progression metrics.
+ * Gaming levels and Nysor ranks remain independent non-currency progression systems.
  */
 
 export const DP_CURRENCY = Object.freeze({
@@ -32,7 +33,6 @@ export type DpTransactionType =
   | 'spend'
   | 'refund'
   | 'reversal'
-  | 'migration'
   | 'admin_adjustment';
 
 export type DpSourceSystem =
@@ -43,7 +43,6 @@ export type DpSourceSystem =
   | 'contributions'
   | 'marketplace'
   | 'guild'
-  | 'legacy_migration'
   | 'admin'
   | 'system';
 
@@ -69,7 +68,7 @@ export interface DpRewardPolicyItem {
 }
 
 /**
- * Pilot reward policy ranges (proposed starting values — NOT historical production rates).
+ * Active pilot reward policy ranges.
  * Configurable server-side via `dp_reward_policies` within min/max guardrails.
  */
 export const DP_REWARD_POLICY: readonly DpRewardPolicyItem[] = Object.freeze([
@@ -255,7 +254,6 @@ export interface DpBalanceSummary {
   lifetimeEarned: number;
   lifetimeSpent: number;
   lifetimeRefunded: number;
-  lifetimeMigrated: number;
   lifetimeAdjusted: number;
   lifetimeReversed: number;
   entryCount: number;
@@ -272,7 +270,6 @@ export function foldDpLedger(entries: readonly DpLedgerEntry[]): DpBalanceSummar
   let lifetimeEarned = 0;
   let lifetimeSpent = 0;
   let lifetimeRefunded = 0;
-  let lifetimeMigrated = 0;
   let lifetimeAdjusted = 0;
   let lifetimeReversed = 0;
 
@@ -305,10 +302,6 @@ export function foldDpLedger(entries: readonly DpLedgerEntry[]): DpBalanceSummar
         if (e.amount <= 0) violations.push(`Refund entry ${e.id} must be positive`);
         lifetimeRefunded += e.amount;
         break;
-      case 'migration':
-        if (e.amount <= 0) violations.push(`Migration entry ${e.id} must be positive`);
-        lifetimeMigrated += e.amount;
-        break;
       case 'admin_adjustment':
         lifetimeAdjusted += e.amount;
         break;
@@ -321,7 +314,7 @@ export function foldDpLedger(entries: readonly DpLedgerEntry[]): DpBalanceSummar
   }
 
   const expected =
-    lifetimeEarned - lifetimeSpent + lifetimeRefunded + lifetimeMigrated + lifetimeAdjusted + lifetimeReversed;
+    lifetimeEarned - lifetimeSpent + lifetimeRefunded + lifetimeAdjusted + lifetimeReversed;
   if (availableBalance !== expected) {
     violations.push(`Balance mismatch: folded=${availableBalance}, expected=${expected}`);
   }
@@ -334,7 +327,6 @@ export function foldDpLedger(entries: readonly DpLedgerEntry[]): DpBalanceSummar
     lifetimeEarned,
     lifetimeSpent,
     lifetimeRefunded,
-    lifetimeMigrated,
     lifetimeAdjusted,
     lifetimeReversed,
     entryCount: entries.length,
@@ -353,7 +345,7 @@ export function clampRewardToPolicy(policy: Pick<DpRewardPolicyItem, 'minDp' | '
   return Math.max(policy.minDp, Math.min(policy.maxDp, n));
 }
 
-export function computeLegacyContributionDp(contributionType: string): number {
+export function computeContributionDp(contributionType: string): number {
   switch (contributionType) {
     case 'pull_request':
     case 'research':
@@ -370,7 +362,7 @@ export function computeLegacyContributionDp(contributionType: string): number {
   }
 }
 
-export function computeGamingMissionDp(difficulty: string, rawLegacyPoints?: number): number {
+export function computeGamingMissionDp(difficulty: string): number {
   switch (difficulty) {
     case 'research':
       return 10;
@@ -381,9 +373,6 @@ export function computeGamingMissionDp(difficulty: string, rawLegacyPoints?: num
     case 'starter':
       return 4;
     default:
-      if (typeof rawLegacyPoints === 'number' && rawLegacyPoints > 0) {
-        return Math.max(2, Math.min(10, Math.round(rawLegacyPoints / 30)));
-      }
       return 6;
   }
 }
@@ -400,69 +389,12 @@ export function computeNysorQuestDp(difficulty: string): number {
   }
 }
 
-export function computeConversionRateAmount(
-  balance: number,
-  numerator: number,
-  denominator: number,
-): number {
-  if (!Number.isFinite(balance) || balance <= 0) return 0;
-  if (!Number.isInteger(numerator) || !Number.isInteger(denominator) || numerator < 0 || denominator <= 0) {
-    return 0;
-  }
-  return Math.floor((Math.trunc(balance) * numerator) / denominator);
-}
-
-export interface ConversionScenario {
-  id: 'conservative' | 'balanced' | 'generous';
-  label: string;
-  description: string;
-  dwc: { numerator: number; denominator: number };
-  gp: { numerator: number; denominator: number };
-  np: { numerator: number; denominator: number };
-}
-
-export const CONVERSION_SCENARIOS: readonly ConversionScenario[] = Object.freeze([
-  {
-    id: 'conservative',
-    label: 'Conservative',
-    description: 'Minimizes initial DP supply while honoring 1 DWC = 1 DP.',
-    dwc: { numerator: 1, denominator: 1 },
-    gp: { numerator: 1, denominator: 10 },
-    np: { numerator: 1, denominator: 10 },
-  },
-  {
-    id: 'balanced',
-    label: 'Balanced (recommended)',
-    description: 'Aligns historical GP (2–10 DP/mission) and NP (10–50 DP/quest) with pilot DP reward rates.',
-    dwc: { numerator: 1, denominator: 1 },
-    gp: { numerator: 1, denominator: 20 },
-    np: { numerator: 1, denominator: 5 },
-  },
-  {
-    id: 'generous',
-    label: 'Generous',
-    description: 'Higher conversion of legacy progression-only balances; carries higher inflation risk.',
-    dwc: { numerator: 1, denominator: 1 },
-    gp: { numerator: 1, denominator: 5 },
-    np: { numerator: 1, denominator: 2 },
-  },
-]);
-
-export function simulateLegacyConversion(
-  balances: { dwc: number; gp: number; np: number },
-  scenario: ConversionScenario,
-): { dwcDp: number; gpDp: number; npDp: number; totalDp: number } {
-  const dwcDp = computeConversionRateAmount(balances.dwc, scenario.dwc.numerator, scenario.dwc.denominator);
-  const gpDp = computeConversionRateAmount(balances.gp, scenario.gp.numerator, scenario.gp.denominator);
-  const npDp = computeConversionRateAmount(balances.np, scenario.np.numerator, scenario.np.denominator);
-  return { dwcDp, gpDp, npDp, totalDp: dwcDp + gpDp + npDp };
-}
-
 export function isSpendAllowedForCurrency(target: string): { allowed: boolean; reason: string } {
   const forbidden = new Set([
     'professional_reputation',
     'reputation',
     'gaming_rank',
+    'gaming_level',
     'nysor_rank',
     'challenge_victory',
     'hiring_priority',
@@ -483,88 +415,131 @@ export function isSpendAllowedForCurrency(target: string): { allowed: boolean; r
   return { allowed: true, reason: 'Eligible non-financial DP utility.' };
 }
 
-export interface MonetizationStream {
+export const DRAFTWORK_COMMERCE_CONFIG = Object.freeze({
+  brandName: 'Draftwork Commerce',
+  paymentProviderConfigured: false as const,
+  escrowEnabled: false as const,
+  custodyEnabled: false as const,
+  dpExchangeAllowed: false as const,
+  reputationPurchasable: false as const,
+  defaultCurrency: 'INR' as const,
+  supportedCurrencies: Object.freeze(['INR', 'USD'] as const),
+});
+
+export interface DraftworkCommerceStream {
   id: string;
   title: string;
   priority: number;
-  category: 'subscription' | 'sponsorship' | 'hiring' | 'commission' | 'customization';
+  category: 'subscription' | 'sponsorship' | 'hiring' | 'commission' | 'services' | 'customization';
   summary: string;
+  supportedCurrencies: readonly ('INR' | 'USD')[];
   paymentProviderRequired: true;
   dpExchangeAllowed: false;
-  status: 'boundary_ready_unconfigured';
+  affectsReputation: false;
+  status: 'provider_unconfigured';
 }
 
 /**
- * Commercial real-money revenue streams — strictly isolated from DP and PR.
+ * Draftwork Commerce revenue streams — strictly isolated from DP and PR.
  * No credentials, no fake checkout, no custody/escrow until an approved provider is integrated.
  */
-export const MONETIZATION_STREAMS: readonly MonetizationStream[] = Object.freeze([
+export const DRAFTWORK_COMMERCE_STREAMS: readonly DraftworkCommerceStream[] = Object.freeze([
   {
     id: 'premium_membership',
-    title: 'Premium memberships',
+    title: 'Premium plans & memberships',
     priority: 1,
     category: 'subscription',
-    summary: 'Recurring billing for advanced portfolio analytics, workspace conveniences, and extended tooling.',
+    summary: 'Recurring billing in explicit fiat currencies (INR/USD) for advanced workspace analytics and tooling.',
+    supportedCurrencies: ['INR', 'USD'],
     paymentProviderRequired: true,
     dpExchangeAllowed: false,
-    status: 'boundary_ready_unconfigured',
+    affectsReputation: false,
+    status: 'provider_unconfigured',
   },
   {
     id: 'sponsored_challenges',
     title: 'Sponsored challenges',
     priority: 2,
     category: 'sponsorship',
-    summary: 'Organizations fund challenge hosting and external prizes paid directly outside DP.',
+    summary: 'Organizations fund real-world challenges and external prizes billed outside DP and PR.',
+    supportedCurrencies: ['INR', 'USD'],
     paymentProviderRequired: true,
     dpExchangeAllowed: false,
-    status: 'boundary_ready_unconfigured',
+    affectsReputation: false,
+    status: 'provider_unconfigured',
+  },
+  {
+    id: 'professional_services',
+    title: 'Professional services & marketplace',
+    priority: 3,
+    category: 'services',
+    summary: 'Direct scoped service agreements using explicit ISO currency amounts. No escrow or custody is active.',
+    supportedCurrencies: ['INR', 'USD'],
+    paymentProviderRequired: true,
+    dpExchangeAllowed: false,
+    affectsReputation: false,
+    status: 'provider_unconfigured',
   },
   {
     id: 'hiring_discovery',
-    title: 'Professional discovery & hiring tools',
-    priority: 3,
+    title: 'Hiring & partnership tools',
+    priority: 4,
     category: 'hiring',
-    summary: 'Recruiter search filters, team seats, and verified talent outreach tooling.',
+    summary: 'Recruiter discovery filters, team seats, and business partnership workflows (never alters candidate PR).',
+    supportedCurrencies: ['INR', 'USD'],
     paymentProviderRequired: true,
     dpExchangeAllowed: false,
-    status: 'boundary_ready_unconfigured',
+    affectsReputation: false,
+    status: 'provider_unconfigured',
   },
   {
     id: 'guild_team_subscriptions',
-    title: 'Guild & team subscriptions',
-    priority: 4,
+    title: 'Team & guild subscriptions',
+    priority: 5,
     category: 'subscription',
     summary: 'Shared collaboration quotas, organization governance controls, and private guild tooling.',
+    supportedCurrencies: ['INR', 'USD'],
     paymentProviderRequired: true,
     dpExchangeAllowed: false,
-    status: 'boundary_ready_unconfigured',
+    affectsReputation: false,
+    status: 'provider_unconfigured',
   },
   {
     id: 'marketplace_commissions',
     title: 'Marketplace commissions',
-    priority: 5,
+    priority: 6,
     category: 'commission',
     summary: 'Platform fee boundary on verified real-money service orders once a payment processor is enabled.',
+    supportedCurrencies: ['INR', 'USD'],
     paymentProviderRequired: true,
     dpExchangeAllowed: false,
-    status: 'boundary_ready_unconfigured',
+    affectsReputation: false,
+    status: 'provider_unconfigured',
   },
   {
     id: 'premium_customization',
     title: 'Premium customization',
-    priority: 6,
+    priority: 7,
     category: 'customization',
-    summary: 'Optional paid cosmetic bundles strictly separate from PR, ranks, and challenge judging.',
+    summary: 'Optional paid cosmetic bundles strictly separate from DP catalog pricing, PR, ranks, and challenge judging.',
+    supportedCurrencies: ['INR', 'USD'],
     paymentProviderRequired: true,
     dpExchangeAllowed: false,
-    status: 'boundary_ready_unconfigured',
+    affectsReputation: false,
+    status: 'provider_unconfigured',
   },
 ]);
 
-export const DP_MIGRATION_APPROVAL_PHRASE = 'APPROVE_EXECUTE_DP_MIGRATION';
-
 export function formatDp(amount: number): string {
   return `${Math.trunc(amount).toLocaleString()} DP`;
+}
+
+export function formatMoney(amountMinorOrMajor: number, currency: 'INR' | 'USD' = 'INR'): string {
+  return new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', {
+    style: 'currency',
+    currency,
+    maximumFractionDigits: 2,
+  }).format(amountMinorOrMajor);
 }
 
 export function getDpTransactionLabel(type: DpTransactionType): string {
@@ -577,8 +552,6 @@ export function getDpTransactionLabel(type: DpTransactionType): string {
       return 'Refund';
     case 'reversal':
       return 'Reversal';
-    case 'migration':
-      return 'Legacy migration';
     case 'admin_adjustment':
       return 'Admin adjustment';
   }
@@ -600,8 +573,6 @@ export function getDpSourceLabel(source: DpSourceSystem): string {
       return 'Marketplace';
     case 'guild':
       return 'Guilds';
-    case 'legacy_migration':
-      return 'Legacy conversion';
     case 'admin':
       return 'Administration';
     case 'system':

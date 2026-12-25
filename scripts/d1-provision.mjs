@@ -283,10 +283,11 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
   '0020_github_ecosystem_integration.sql',
   '0021_draftwork_ecosystem.sql',
   '0022_unified_draftwork_economy.sql',
+  '0023_remove_legacy_currencies.sql',
 ]);
 
-export const EXPECTED_FULL_INDEX_COUNT = 202;
-export const EXPECTED_FULL_TRIGGER_COUNT = 40;
+export const EXPECTED_FULL_INDEX_COUNT = 198;
+export const EXPECTED_FULL_TRIGGER_COUNT = 34;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
   'account_restrictions', 'ai_usage_logs', 'api_keys', 'async_team_updates',
@@ -295,13 +296,13 @@ export const EXPECTED_FULL_TABLES = Object.freeze([
   'community_post_comments', 'community_post_reactions', 'community_post_revisions',
   'community_post_tags', 'community_posts', 'community_topic_subscriptions',
   'contract_applications', 'contract_milestones', 'contribution_review_history',
-  'contributions', 'credit_ledger_entries', 'discussion_comments',
+  'contributions', 'discussion_comments',
   'discussion_reactions', 'dm_conversations', 'dm_messages', 'dm_participants',
   'dm_reactions', 'email_verification_tokens', 'extension_installations',
   'extension_qualification_reviews', 'extension_ratings', 'extension_versions',
   'extensions', 'external_achievements', 'external_provider_connections',
   'external_webhooks', 'freelance_seller_profiles', 'gaming_mission_team_members',
-  'gaming_mission_teams', 'gaming_missions', 'gaming_points_ledger',
+  'gaming_mission_teams', 'gaming_missions',
   'gaming_submissions', 'github_api_cache', 'github_identities', 'github_links',
   'github_oauth_credentials', 'github_oauth_states', 'github_oauth_transactions',
   'github_project_links', 'github_repo_cache', 'github_repositories',
@@ -318,7 +319,7 @@ export const EXPECTED_FULL_TABLES = Object.freeze([
   'network_reports', 'network_space_invites', 'network_space_members',
   'network_spaces', 'notification_preferences', 'notifications',
   'nysor_contributor_ranks', 'nysor_discussion_posts', 'nysor_discussion_replies',
-  'nysor_lobby_audit_events', 'nysor_progression_ledger', 'nysor_quest_claims',
+  'nysor_lobby_audit_events', 'nysor_quest_claims',
   'nysor_quest_submissions', 'nysor_quests', 'oauth_identities', 'oauth_states',
   'onboarding_items', 'onboarding_progress', 'opportunities',
   'opportunity_applications', 'organization_announcements', 'organization_members',
@@ -341,7 +342,7 @@ export const EXPECTED_FULL_TABLES = Object.freeze([
   'guild_challenge_entries', 'guild_invitations', 'guild_members',
   'guild_membership_events', 'guilds', 'reputation_ledger',
   'squad_members', 'squads',
-  'dp_fraud_signals', 'dp_legacy_migration_batches', 'dp_legacy_migration_snapshots',
+  'dp_fraud_signals',
   'dp_pending_rewards', 'dp_reward_policies', 'dp_spend_catalog',
   'dp_user_entitlements', 'draftwork_points_balances', 'draftwork_points_ledger',
   'economy_audit_log',
@@ -435,7 +436,23 @@ export function validateMigrationFileSequence(dirPath = path.resolve(process.cwd
         const stripped = content
           .replace(/--.*$/gm, '')
           .replace(/\/\*[\s\S]*?\*\//g, '');
-        if (
+        if (file === '0023_remove_legacy_currencies.sql') {
+          const allowedDrops = new Set([
+            'dp_legacy_migration_snapshots',
+            'dp_legacy_migration_batches',
+            'credit_ledger_entries',
+            'gaming_points_ledger',
+            'nysor_progression_ledger',
+          ]);
+          const dropped = [...stripped.matchAll(/\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)/gi)].map((m) => m[1]);
+          if (
+            dropped.some((t) => !allowedDrops.has(t)) ||
+            /\bDROP\s+COLUMN\b/i.test(stripped) ||
+            /\bTRUNCATE\b/i.test(stripped)
+          ) {
+            destructiveHits.push(file);
+          }
+        } else if (
           /\bDROP\s+TABLE\b/i.test(stripped) ||
           /\bDROP\s+COLUMN\b/i.test(stripped) ||
           /\bTRUNCATE\b/i.test(stripped)

@@ -72,7 +72,14 @@ test('Nysor Ranked Contributor Lobby end-to-end: quest hierarchy, rank gates, do
       const headers: Record<string, string> = { 'content-type': 'application/json' };
       if (token) headers.authorization = `Bearer ${token}`;
       const r = await fetch(`${baseUrl}${path}`, { ...opts, headers });
-      return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+      const text = await r.text();
+      let body: Record<string, unknown> = {};
+      try {
+        body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      } catch {
+        body = { raw: text };
+      }
+      return { status: r.status, body };
     };
 
     // Real repo snapshot metadata works without login
@@ -278,10 +285,9 @@ test('Nysor Ranked Contributor Lobby end-to-end: quest hierarchy, rank gates, do
     assert.equal(specs.find((s) => s.id === 'docs_qa')?.level, 1);
     assert.equal(specs.find((s) => s.id === 'graphs')?.level, 0);
 
-    // Strict separation: Draftwork Credits balance remains 0
+    // Legacy /api/credits/* routes are permanently removed
     const credits = await reqJson('/api/credits/ledger', {}, regRecruit.token);
-    assert.equal(credits.status, 200);
-    assert.equal((credits.body.balance as { available: number }).available, 0);
+    assert.equal(credits.status, 404);
   } finally {
     server.close();
   }

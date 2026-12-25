@@ -1,46 +1,23 @@
-# Unified Economy Security Model
+# Economy Security Model
 
-## 1. Ledger Integrity & Immutability
+Draftwork's economy enforces server-side authority, append-only accounting, atomic spending, and strict role-based access control.
 
-- `draftwork_points_ledger` and `economy_audit_log` are append-only tables guarded by SQLite triggers (`trg_dp_ledger_no_update`, `trg_dp_ledger_no_delete`, `trg_economy_audit_no_update`, `trg_economy_audit_no_delete`).
-- Any direct `UPDATE` or `DELETE` attempt fails at the database engine level.
-- Errors are corrected exclusively via compensating `reversal` entries linking `reverses_entry_id` to the original ledger record. Double reversals are rejected.
+## Ledger Integrity & Atomicity
 
-## 2. Atomic Balance & Race-Condition Protection
+- **Append-only DP ledger:** SQLite triggers on `draftwork_points_ledger` reject `UPDATE` and `DELETE`. Every correction is a compensating `reversal`, `refund`, or `admin_adjustment` row.
+- **Atomic balance updates:** Spending debits verify sufficient available balance in an atomic database statement and never allow negative balances.
+- **Idempotency:** Earn, spend, and team award operations require deterministic idempotency keys so retries or double-clicks cannot duplicate rewards or charges.
+- **Reconciliation:** `GET /api/admin/economy/reconcile` detects any discrepancy between ledger sums and `draftwork_points_balances`, plus any negative balance anomalies.
 
-- Spending executes a single atomic SQL insert:
-  `INSERT INTO draftwork_points_ledger (...) SELECT ... WHERE (COALESCE(SUM(amount), 0) + ?) >= 0`
-- The materialized cache table `draftwork_points_balances` also enforces `CHECK (available_balance >= 0)`.
-- Concurrent spend requests from the same user cannot push the balance below zero (resolving the legacy read-then-write race identified as `ECO-01` for canonical DP spending).
+## Authorization & RBAC
 
-## 3. Idempotency & Replay Prevention
+- **Authentication required:** Wallet and spend endpoints require a verified user session.
+- **Admin-only controls:** Policy updates, manual DP adjustments, reversals, reconciliation, fraud signal review, and `GET /api/admin/economy/overview` require server-verified `admin` role independent of UI visibility.
+- **Self-review prevention:** Mission and quest review endpoints reject attempts by a submitter to approve their own submission (`status != 'accepted'` guard prevents double-awards).
+- **Parameterized SQL:** All D1/SQLite queries bind parameters explicitly; no string-interpolated user inputs.
+- **Fraud signals:** Suspicious earning patterns, cap hits, or anomalies log to `dp_fraud_signals` for moderator/admin review.
+- **Audit trail:** Privileged economy actions record actor ID, `actor_role`, action type, target, and `detail_json` in `economy_audit_log`.
 
-- Every spend (`POST /api/wallet/spend`) requires a client-provided `idempotencyKey`.
-- Replaying the same key returns the original ledger result without charging again.
-- Legacy conversion uses deterministic keys (`legacy-mig-v1:${userId}:${currency}`) so repeated batches or retries cannot double-convert a user's historical balance.
-- Automated earning hooks use event-scoped keys (`dp-gaming:${subId}:${userId}`, `dp-nysor:${subId}:${userId}`, `dp-challenge:${awardId}:${userId}`).
+## Removed Attack Surfaces
 
-## 4. Server-Side Authority & Input Validation
-
-- Item costs are looked up solely from `dp_spend_catalog` on the server; client-supplied prices or balances are ignored.
-- Items marked `requires_external_provider` cannot be purchased (`501`) until an external provider is live.
-- Non-consumable items enforce duplicate-ownership checks.
-- Reward policy updates (`PATCH /api/admin/economy/policies/:key`) enforce positive integer bounds and `minDp <= maxDp`.
-- Admin adjustments require an explicit reason and bounded signed integer amounts.
-
-## 5. Authorization & Self-Approval Prevention
-
-- All `/api/wallet/*` endpoints require an authenticated session (`401` otherwise) and scope reads/writes strictly to the signed-in user.
-- All `/api/admin/economy/*` endpoints enforce server-side `platform_role` checks (`admin` or `moderator` as appropriate; `403` otherwise).
-- Policy edits, manual DP adjustments, reversals, and migration execution require `admin` role.
-- Pending reward reviews (`POST /api/admin/economy/pending/:id/review`) forbid reviewers from approving their own submissions.
-
-## 6. Anti-Abuse & Fraud Signals
-
-- Rolling 24-hour (150 DP) and 7-day (600 DP) earning caps prevent farm loops.
-- Rapid burst earning events record structured entries in `dp_fraud_signals` for moderator/admin review inside the Admin Control Center (`Economy (DP)` panel).
-
-## 7. Secret Hygiene & Separation
-
-- Zero payment secrets, webhook keys, or private credentials are stored in source code or frontend bundles.
-- Payment-provider integrations remain disabled/unconfigured until approved.
+Retiring legacy currencies (`0023_remove_legacy_currencies.sql`) eliminated conversion preview/execute endpoints (`/api/admin/economy/migration/*`), obsolete `/api/credits/*` routes, and redundant writable currency ledgers (`credit_ledger_entries`, `gaming_points_ledger`, `nysor_progression_ledger`), leaving a single authoritative DP balance and spend path.

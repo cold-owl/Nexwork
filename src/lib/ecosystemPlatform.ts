@@ -1,7 +1,7 @@
 /**
  * Pure domain constants, validation helpers, lifecycle guards, reward allocation math,
  * and explainable recommendation scoring for the Draftwork Ecosystem.
- * Strictly separated from Gaming Points (GP) and Nysor Points (NP).
+ * Strictly separated from Draftwork Points (DP), Draftwork Commerce, and progression XP.
  */
 
 export const CHALLENGE_CATEGORIES = [
@@ -260,7 +260,7 @@ export function isValidOptionalHttpUrl(raw: unknown): raw is string | null | und
 }
 
 export const PROFESSIONAL_REPUTATION_RULES = [
-  'Draftwork reputation is strictly separate from Gaming Points (GP) and Nysor Points (NP).',
+  'Draftwork Professional Reputation (PR) is strictly separate from Draftwork Points (DP), Draftwork Commerce, and progression XP.',
   'Solvers earn reputation points only when a challenge creator accepts or awards a validated submission.',
   'Challenge creators earn 25 reputation points once when their published challenge receives its first accepted solution.',
   'Collaborators earn 20 reputation points when accepted onto an open project role; project owners earn 15 points when building a team.',

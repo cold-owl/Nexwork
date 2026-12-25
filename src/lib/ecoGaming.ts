@@ -2,12 +2,12 @@
  * Draftwork Gaming domain contracts.
  *
  * Pure, dependency-free rules enforcing strict separation between:
- * - Gaming Points (GP): progression, levels, seasonal & contextual leaderboards ONLY
- * - Draftwork Credits: separate append-only contribution economy
- * - Professional Reputation: separate verified evidence history
+ * - Gaming XP: mission progression, levels, seasonal & contextual leaderboards ONLY
+ * - Draftwork Points (DP): sole spendable in-platform currency (awarded via dpService)
+ * - Professional Reputation (PR): separate verified evidence history
  * - Achievements: separate specific accomplishments
  *
- * Gaming Points are NEVER redeemable as cash, NEVER purchase credits, and NEVER determine reputation.
+ * Gaming XP is NEVER redeemable as cash, cannot be purchased, and NEVER determines reputation.
  */
 
 export type MissionTrack = 'engineering' | 'nysor' | 'team' | 'community' | 'seasonal';
@@ -199,9 +199,9 @@ export function evaluateGamingAchievements(input: {
     {
       id: 'level_three_builder',
       title: 'Reached Level 3 — Contributor',
-      requirement: 'Accumulate 250 Gaming Points through verified mission completions.',
+      requirement: 'Accumulate 250 Gaming XP through verified mission completions.',
       earned: input.level >= 3,
-      progress: `${input.totalPoints} / 250 GP`,
+      progress: `${input.totalPoints} / 250 XP`,
     },
   ];
 }
@@ -215,7 +215,7 @@ export function canReviewMissionSubmission(input: {
   if (input.reviewerRole !== 'moderator' && input.reviewerRole !== 'admin') {
     return {
       ok: false,
-      reason: 'Only moderators or administrators can verify mission submissions and award Gaming Points.',
+      reason: 'Only moderators or administrators can verify mission submissions and award progression XP.',
     };
   }
   if (input.reviewerUserId === input.submitterUserId) {

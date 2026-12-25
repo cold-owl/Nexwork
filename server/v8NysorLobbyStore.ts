@@ -805,7 +805,7 @@ export function registerV8NysorLobbyRoutes(
       invariants: NYSOR_LOBBY_INVARIANTS,
       repoSnapshot: NYSOR_REPO_SNAPSHOT,
       note:
-        'Nysor remains an independent engineering project. Progression ranks organize mentorship and quest responsibility — they never purchase authority, guarantee an opinion is correct, or convert into Credits or automatic Professional Reputation.',
+        'Nysor remains an independent engineering project. Progression ranks organize mentorship and quest responsibility — they never purchase authority, guarantee an opinion is correct, or convert into Draftwork Points (DP) or automatic Professional Reputation.',
     });
   });
 

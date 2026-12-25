@@ -288,7 +288,7 @@ function ChallengeListView() {
           <p className="font-mono text-xs uppercase tracking-wider text-ink-muted">Ecosystem · Challenges</p>
           <h1 className="text-3xl font-semibold tracking-tight text-ink">Problem Solving &amp; Challenges</h1>
           <p className="max-w-2xl text-sm text-ink-secondary leading-relaxed">
-            Present real engineering problems, submit verified solutions, and earn professional reputation points separate from Gaming (GP) and Nysor (NP).
+            Present real engineering problems, submit verified solutions, and earn Professional Reputation (PR) separate from Draftwork Points (DP) and Draftwork Commerce.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">

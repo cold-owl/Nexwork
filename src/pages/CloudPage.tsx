@@ -180,8 +180,8 @@ export default function CloudPage() {
           <span aria-hidden="true">·</span>
           <span>Storage metered separately</span>
           <span aria-hidden="true">·</span>
-          <Link to="/credits" className="text-accent hover:text-accent-hover inline-flex items-center gap-1">
-            Credits ledger (DWC)
+          <Link to="/wallet" className="text-accent hover:text-accent-hover inline-flex items-center gap-1">
+            Draftwork Points wallet (DP)
             <ArrowRight className="w-3 h-3" aria-hidden="true" />
           </Link>
         </div>
@@ -275,7 +275,7 @@ export default function CloudPage() {
                 Workspace policy &amp; spending limits
               </h2>
               <p className="mt-1 text-xs text-ink-secondary">
-                Every workspace request is validated server-side against hard safety limits before reaching any compute provider. Submitting here calls the real control-plane endpoint and never charges credits.
+                Every workspace request is validated server-side against hard safety limits before reaching any compute provider. Submitting here calls the real control-plane endpoint and never charges DP.
               </p>
             </div>
           </div>
@@ -333,7 +333,7 @@ export default function CloudPage() {
               />
             </label>
             <label className="block space-y-1 text-xs">
-              <span className="font-medium text-ink-secondary">Hard spending cap (10–5,000 DWC)</span>
+              <span className="font-medium text-ink-secondary">Hard spending cap (10–5,000 DP)</span>
               <input
                 type="number"
                 min={10}
@@ -387,15 +387,15 @@ export default function CloudPage() {
             <dl className="divide-y divide-line border-t border-line text-xs">
               <div className="py-2.5 flex justify-between gap-2">
                 <dt className="text-ink-secondary">Single max session (est.)</dt>
-                <dd className="font-mono text-ink tabular-nums">~{estimatedPolicyRange.maxSessionUnits} DWC</dd>
+                <dd className="font-mono text-ink tabular-nums">~{estimatedPolicyRange.maxSessionUnits} DP</dd>
               </div>
               <div className="py-2.5 flex justify-between gap-2">
                 <dt className="text-ink-secondary">Persistent storage ({storageQuotaGb} GB / mo est.)</dt>
-                <dd className="font-mono text-ink tabular-nums">~{estimatedPolicyRange.storageMonthlyUnits} DWC</dd>
+                <dd className="font-mono text-ink tabular-nums">~{estimatedPolicyRange.storageMonthlyUnits} DP</dd>
               </div>
               <div className="py-2.5 flex justify-between gap-2">
                 <dt className="text-ink-secondary">Hard cutoff ceiling</dt>
-                <dd className="font-mono font-medium text-ink tabular-nums">{hardCreditCap} DWC</dd>
+                <dd className="font-mono font-medium text-ink tabular-nums">{hardCreditCap} DP</dd>
               </div>
               <div className="py-2.5 flex justify-between gap-2">
                 <dt className="text-ink-secondary">Idle auto-shutdown</dt>
@@ -407,7 +407,7 @@ export default function CloudPage() {
           <section className="border-t border-line pt-4 text-xs text-ink-secondary space-y-2 leading-relaxed">
             <h3 className="text-xs font-semibold text-ink">Safety &amp; architecture boundaries</h3>
             <p>Cloudflare Workers &amp; D1 hold control-plane state only — never arbitrary containers or untrusted user processes.</p>
-            <p>Draftwork Credits (DWC) cannot create negative balances or silently spend on background jobs without explicit user approval.</p>
+            <p>Draftwork Points (DP) cannot create negative balances or silently spend on background jobs without explicit user approval.</p>
             <p>Windows remote workstations remain deferred until proper commercial licensing is approved.</p>
           </section>
         </aside>

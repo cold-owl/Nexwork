@@ -1,29 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  CONVERSION_SCENARIOS,
   DP_CURRENCY,
   DP_ISSUANCE_LIMITS,
-  DP_MIGRATION_APPROVAL_PHRASE,
   DP_REWARD_POLICY,
   DP_SPEND_CATALOG,
-  MONETIZATION_STREAMS,
+  DRAFTWORK_COMMERCE_CONFIG,
+  DRAFTWORK_COMMERCE_STREAMS,
   clampRewardToPolicy,
-  computeConversionRateAmount,
+  computeContributionDp,
   computeGamingMissionDp,
-  computeLegacyContributionDp,
   computeNysorQuestDp,
   foldDpLedger,
   formatDp,
+  formatMoney,
   getDpSourceLabel,
   getDpTransactionLabel,
   getRewardPolicyByKey,
   isSpendAllowedForCurrency,
-  simulateLegacyConversion,
   type DpLedgerEntry,
 } from './unifiedEconomy.ts';
 
-function makeEntry(overrides: Partial<DpLedgerEntry> & Pick<DpLedgerEntry, 'id' | 'amount' | 'transactionType' | 'idempotencyKey'>): DpLedgerEntry {
+function makeEntry(
+  overrides: Partial<DpLedgerEntry> & Pick<DpLedgerEntry, 'id' | 'amount' | 'transactionType' | 'idempotencyKey'>,
+): DpLedgerEntry {
   return {
     userId: 'u-1',
     sourceSystem: 'community',
@@ -48,7 +48,6 @@ test('DP_CURRENCY enforces strict non-cash, non-transferable, and separation inv
   assert.equal(DP_CURRENCY.rankPurchasable, false);
   assert.equal(DP_CURRENCY.challengeVictoryPurchasable, false);
   assert.equal(DP_CURRENCY.hiringPriorityPurchasable, false);
-  assert.equal(DP_MIGRATION_APPROVAL_PHRASE, 'APPROVE_EXECUTE_DP_MIGRATION');
 });
 
 test('DP_REWARD_POLICY matches exact pilot ranges and issuance limits', () => {
@@ -78,24 +77,21 @@ test('DP_REWARD_POLICY matches exact pilot ranges and issuance limits', () => {
 test('foldDpLedger computes exact lifetime totals and detects integrity violations', () => {
   const valid = foldDpLedger([
     makeEntry({ id: 'e1', amount: 100, transactionType: 'earn', idempotencyKey: 'k1' }),
-    makeEntry({ id: 'e2', amount: 50, transactionType: 'migration', idempotencyKey: 'k2' }),
-    makeEntry({ id: 'e3', amount: -40, transactionType: 'spend', idempotencyKey: 'k3' }),
-    makeEntry({ id: 'e4', amount: 40, transactionType: 'refund', reversesEntryId: 'e3', idempotencyKey: 'k4' }),
-    makeEntry({ id: 'e5', amount: 25, transactionType: 'admin_adjustment', idempotencyKey: 'k5' }),
-    makeEntry({ id: 'e6', amount: -10, transactionType: 'reversal', reversesEntryId: 'e5', idempotencyKey: 'k6' }),
+    makeEntry({ id: 'e2', amount: -40, transactionType: 'spend', idempotencyKey: 'k2' }),
+    makeEntry({ id: 'e3', amount: 40, transactionType: 'refund', reversesEntryId: 'e2', idempotencyKey: 'k3' }),
+    makeEntry({ id: 'e4', amount: 25, transactionType: 'admin_adjustment', idempotencyKey: 'k4' }),
+    makeEntry({ id: 'e5', amount: -10, transactionType: 'reversal', reversesEntryId: 'e4', idempotencyKey: 'k5' }),
   ]);
   assert.equal(valid.invariantOk, true);
   assert.equal(valid.violations.length, 0);
-  assert.equal(valid.availableBalance, 165);
+  assert.equal(valid.availableBalance, 115);
   assert.equal(valid.lifetimeEarned, 100);
-  assert.equal(valid.lifetimeMigrated, 50);
   assert.equal(valid.lifetimeSpent, 40);
   assert.equal(valid.lifetimeRefunded, 40);
   assert.equal(valid.lifetimeAdjusted, 25);
   assert.equal(valid.lifetimeReversed, -10);
-  assert.equal(valid.entryCount, 6);
+  assert.equal(valid.entryCount, 5);
 
-  // Detects negative balance
   const neg = foldDpLedger([
     makeEntry({ id: 'n1', amount: 10, transactionType: 'earn', idempotencyKey: 'nk1' }),
     makeEntry({ id: 'n2', amount: -25, transactionType: 'spend', idempotencyKey: 'nk2' }),
@@ -103,7 +99,6 @@ test('foldDpLedger computes exact lifetime totals and detects integrity violatio
   assert.equal(neg.invariantOk, false);
   assert.ok(neg.violations.some((v) => /Negative DP balance/i.test(v)));
 
-  // Detects duplicate idempotency key & missing reversesEntryId
   const bad = foldDpLedger([
     makeEntry({ id: 'b1', amount: 10, transactionType: 'earn', idempotencyKey: 'dup' }),
     makeEntry({ id: 'b2', amount: 10, transactionType: 'earn', idempotencyKey: 'dup' }),
@@ -113,7 +108,6 @@ test('foldDpLedger computes exact lifetime totals and detects integrity violatio
   assert.ok(bad.violations.some((v) => /Duplicate idempotency key/i.test(v)));
   assert.ok(bad.violations.some((v) => /missing reversesEntryId/i.test(v)));
 
-  // Detects wrong sign on earn/spend
   const badSign = foldDpLedger([
     makeEntry({ id: 's1', amount: -5, transactionType: 'earn', idempotencyKey: 'sk1' }),
     makeEntry({ id: 's2', amount: 5, transactionType: 'spend', idempotencyKey: 'sk2' }),
@@ -133,46 +127,23 @@ test('clampRewardToPolicy and domain reward mappers enforce pilot bounds', () =>
   assert.equal(computeGamingMissionDp('intermediate'), 6);
   assert.equal(computeGamingMissionDp('advanced'), 8);
   assert.equal(computeGamingMissionDp('research'), 10);
-  assert.equal(computeGamingMissionDp('unknown', 9999), 10);
-  assert.equal(computeGamingMissionDp('unknown', 5), 2);
 
   assert.equal(computeNysorQuestDp('beginner'), 12);
   assert.equal(computeNysorQuestDp('intermediate'), 25);
   assert.equal(computeNysorQuestDp('advanced'), 45);
 
-  assert.equal(computeLegacyContributionDp('pull_request'), 25);
-  assert.equal(computeLegacyContributionDp('task_completion'), 20);
-  assert.equal(computeLegacyContributionDp('documentation'), 15);
-  assert.equal(computeLegacyContributionDp('other'), 10);
+  assert.equal(computeContributionDp('pull_request'), 25);
+  assert.equal(computeContributionDp('task_completion'), 20);
+  assert.equal(computeContributionDp('documentation'), 15);
+  assert.equal(computeContributionDp('other'), 10);
 });
 
-test('conversion scenarios preserve 1 DWC = 1 DP baseline and floor safely', () => {
-  assert.equal(CONVERSION_SCENARIOS.length, 3);
-  for (const s of CONVERSION_SCENARIOS) {
-    assert.deepEqual(s.dwc, { numerator: 1, denominator: 1 });
-  }
-  const sample = { dwc: 120, gp: 400, np: 150 };
-  const [conservative, balanced, generous] = CONVERSION_SCENARIOS;
-  const c = simulateLegacyConversion(sample, conservative);
-  const b = simulateLegacyConversion(sample, balanced);
-  const g = simulateLegacyConversion(sample, generous);
-
-  assert.equal(c.dwcDp, 120);
-  assert.equal(b.dwcDp, 120);
-  assert.equal(g.dwcDp, 120);
-  assert.equal(c.totalDp, 120 + 40 + 15);
-  assert.equal(b.totalDp, 120 + 20 + 30);
-  assert.equal(g.totalDp, 120 + 80 + 75);
-  assert.equal(computeConversionRateAmount(-10, 1, 1), 0);
-  assert.equal(computeConversionRateAmount(100, 1, 0), 0);
-  assert.equal(computeConversionRateAmount(100, -1, 1), 0);
-});
-
-test('spend prohibitions and monetization stream boundaries remain strict', () => {
+test('spend prohibitions and Draftwork Commerce isolation boundaries remain strict', () => {
   const forbiddenTargets = [
     'professional_reputation',
     'reputation',
     'gaming_rank',
+    'gaming_level',
     'nysor_rank',
     'challenge_victory',
     'hiring_priority',
@@ -193,16 +164,30 @@ test('spend prohibitions and monetization stream boundaries remain strict', () =
   assert.ok(DP_SPEND_CATALOG.some((i) => i.id === 'cloud_compute_reservation' && i.runtimeMode === 'requires_external_provider'));
   assert.ok(DP_SPEND_CATALOG.every((i) => i.costDp > 0 && Number.isInteger(i.costDp)));
 
-  assert.equal(MONETIZATION_STREAMS.length, 6);
-  for (const stream of MONETIZATION_STREAMS) {
+  assert.equal(DRAFTWORK_COMMERCE_CONFIG.brandName, 'Draftwork Commerce');
+  assert.equal(DRAFTWORK_COMMERCE_CONFIG.paymentProviderConfigured, false);
+  assert.equal(DRAFTWORK_COMMERCE_CONFIG.escrowEnabled, false);
+  assert.equal(DRAFTWORK_COMMERCE_CONFIG.custodyEnabled, false);
+  assert.equal(DRAFTWORK_COMMERCE_CONFIG.dpExchangeAllowed, false);
+  assert.equal(DRAFTWORK_COMMERCE_CONFIG.reputationPurchasable, false);
+  assert.equal(DRAFTWORK_COMMERCE_CONFIG.defaultCurrency, 'INR');
+  assert.deepEqual(DRAFTWORK_COMMERCE_CONFIG.supportedCurrencies, ['INR', 'USD']);
+
+  assert.equal(DRAFTWORK_COMMERCE_STREAMS.length, 7);
+  for (const stream of DRAFTWORK_COMMERCE_STREAMS) {
     assert.equal(stream.paymentProviderRequired, true);
     assert.equal(stream.dpExchangeAllowed, false);
-    assert.equal(stream.status, 'boundary_ready_unconfigured');
+    assert.equal(stream.affectsReputation, false);
+    assert.equal(stream.status, 'provider_unconfigured');
+    assert.deepEqual(stream.supportedCurrencies, ['INR', 'USD']);
   }
 });
 
-test('formatting and label helpers produce clean copy', () => {
+test('formatting and label helpers produce clean DP and ISO currency copy', () => {
   assert.equal(formatDp(1234.9), '1,234 DP');
-  assert.equal(getDpTransactionLabel('migration'), 'Legacy migration');
+  assert.match(formatMoney(1500, 'INR'), /1,500/);
+  assert.match(formatMoney(49.5, 'USD'), /\$49\.50/);
+  assert.equal(getDpTransactionLabel('refund'), 'Refund');
+  assert.equal(getDpTransactionLabel('admin_adjustment'), 'Admin adjustment');
   assert.equal(getDpSourceLabel('nysor'), 'Nysor');
 });

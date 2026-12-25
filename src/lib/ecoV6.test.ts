@@ -7,12 +7,6 @@ import {
   validateExtensionManifest,
 } from './ecoExtensions';
 import {
-  CREDIT_POLICY,
-  computeBalanceFromLedger,
-  validateNewLedgerEntry,
-  type CreditLedgerRecord,
-} from './ecoCredits';
-import {
   canTransitionCloudWorkspace,
   getCloudProviderRegistry,
   validateCloudGuardrails,
@@ -94,96 +88,6 @@ test('qualification ladder prevents creator self-verification and enforces seque
     canTransitionQualification({ from: 'verified', to: 'featured', actorRole: 'admin' }).ok,
     true,
   );
-});
-
-test('credits ledger enforces integer append-only accounting, idempotency, caps, and non-negative balance', () => {
-  assert.equal(CREDIT_POLICY.directCashEquivalent, false);
-  assert.equal(CREDIT_POLICY.reputationPurchasable, false);
-
-  const earn1: CreditLedgerRecord = {
-    id: 'cl-1',
-    userId: 'u1',
-    kind: 'earn',
-    delta: 40,
-    reason: 'verified_contribution',
-    referenceType: 'contribution',
-    referenceId: 'contrib-1',
-    note: 'Approved code contribution',
-    idempotencyKey: 'contrib:contrib-1',
-    reversesEntryId: null,
-    createdByUserId: 'u1',
-    createdAt: '2026-12-22T09:00:00Z',
-  };
-
-  // Duplicate idempotency key rejected
-  const dup = validateNewLedgerEntry({
-    existingEntries: [earn1],
-    candidate: { ...earn1 },
-    nowIso: '2026-12-22T09:05:00Z',
-  });
-  assert.equal(dup.ok, false);
-  if (!dup.ok) assert.equal(dup.status, 409);
-
-  // Overspend rejected
-  const overspend = validateNewLedgerEntry({
-    existingEntries: [earn1],
-    candidate: {
-      userId: 'u1',
-      kind: 'spend',
-      delta: -60,
-      reason: 'tool_access',
-      referenceType: 'tool',
-      referenceId: 'tool_access_monthly',
-      note: 'Too expensive',
-      idempotencyKey: 'spend:tool-1',
-      reversesEntryId: null,
-      createdByUserId: 'u1',
-    },
-    nowIso: '2026-12-22T09:05:00Z',
-  });
-  assert.equal(overspend.ok, false);
-  if (!overspend.ok) assert.equal(overspend.status, 409);
-
-  // Valid spend succeeds & balances cleanly
-  const spend1: CreditLedgerRecord = {
-    id: 'cl-2',
-    userId: 'u1',
-    kind: 'spend',
-    delta: -30,
-    reason: 'tool_access',
-    referenceType: 'tool',
-    referenceId: 'tool_access_monthly',
-    note: 'Optional bundle',
-    idempotencyKey: 'spend:tool-ok',
-    reversesEntryId: null,
-    createdByUserId: 'u1',
-    createdAt: '2026-12-22T09:10:00Z',
-  };
-  const balanced = computeBalanceFromLedger([earn1, spend1]);
-  assert.equal(balanced.invariantOk, true);
-  assert.equal(balanced.available, 10);
-  assert.equal(balanced.totalEarned, 40);
-  assert.equal(balanced.totalSpent, 30);
-
-  // Daily earn cap enforced
-  const overCap = validateNewLedgerEntry({
-    existingEntries: [earn1],
-    candidate: {
-      userId: 'u1',
-      kind: 'earn',
-      delta: CREDIT_POLICY.dailyEarnCap,
-      reason: 'verified_contribution',
-      referenceType: 'contribution',
-      referenceId: 'contrib-2',
-      note: 'Exceeds daily cap',
-      idempotencyKey: 'contrib:contrib-2',
-      reversesEntryId: null,
-      createdByUserId: 'u1',
-    },
-    nowIso: '2026-12-22T09:15:00Z',
-  });
-  assert.equal(overCap.ok, false);
-  if (!overCap.ok) assert.equal(overCap.status, 429);
 });
 
 test('cloud guardrails enforce hard limits, valid transitions, and honest unconfigured providers', () => {

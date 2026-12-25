@@ -3,7 +3,7 @@
  *
  * Pure, dependency-free evaluator deriving accomplishments strictly from real platform facts:
  * - Zero arbitrary XP or click-farming rewards
- * - Strictly separate from Draftwork Credits, Community Ratings, Qualification, and Reputation
+ * - Strictly separate from Draftwork Points (DP), Community Ratings, Qualification, and Reputation
  * - Every achievement carries a transparent requirement, significance tier, and evidence link
  */
 
@@ -143,7 +143,7 @@ export const ACHIEVEMENT_DEFINITIONS: readonly AchievementDefinition[] = Object.
     significance: 'notable',
     requirement: 'Earn 1 maintainer-approved or automatically verified contribution.',
     description: 'Shipped real work reviewed and verified inside a Draftwork project.',
-    evidenceRoute: '/credits',
+    evidenceRoute: '/wallet',
     evaluate: (f) => ({
       earned: f.verifiedContributionsCount >= 1,
       current: Math.min(f.verifiedContributionsCount, 1),
