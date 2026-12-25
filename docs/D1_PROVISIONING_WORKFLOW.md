@@ -1,107 +1,91 @@
-# Draftwork One-Time Remote D1 Provisioning Workflow
+# Draftwork Remote D1 Provisioning & Migration Workflow
 
-This guide defines the **safe, manual, one-time provisioning workflow** for Draftwork's remote Cloudflare D1 database without changing the Express preview backend, the frontend API URL, or the normal Worker deployment command.
+This guide documents the manual, approval-gated workflow for the configured remote Cloudflare D1 database. It is not a deployment workflow.
 
-## Target Identifiers
-- **Database name**: `draftwork-db`
-- **Database ID**: `9cc4c558-81e7-4e24-bd7c-67262d55850f`
-- **D1 binding**: `DB`
-- **Migrations**: `database/migrations/` (`0001_initial_schema.sql`, `0002_schema_parity.sql`, `0003_schema_hardening.sql`, `0004_v1_completion.sql`)
-- **Demo seed**: `database/seed.sql` (one-time only, all rows `is_demo = 1`)
-- **Worker name**: `draftwork-api`
-- **Normal Worker deploy command**: `npx wrangler deploy` (unchanged)
+## Target identifiers
 
----
+- **Database:** `draftwork-db`
+- **Database ID in `wrangler.toml`:** `9cc4c558-81e7-4e24-bd7c-67262d55850f`
+- **Binding:** `DB`
+- **Worker:** `draftwork-api`
+- **Migrations directory:** `database/migrations/`
+- **Provisioning script:** `scripts/d1-provision.mjs`
+- **Manual workflow:** `.github/workflows/d1-provision-once.yml`
 
-## 1. Workers Builds Assessment (Why a Separate Manual Workflow Is Used)
+The repository currently defines a contiguous migration sequence from `0001_initial_schema.sql` through `0025_atomic_review_outbox.sql`. The script also retains legacy baseline and v3 verification modes. Use `verify-full` for the current full-schema assertion; do not mistake the historical `verify` (19-table) or `verify-v3` modes for full-schema verification.
 
-Inspection of this repository and Cloudflare Workers Builds behavior shows:
+**Critical distinction:** CI's 25-migration in-memory SQLite rehearsal is not a remote D1 inspection. The remote production migration ledger and schema remain unverified until the read-only workflow is run against the actual database.
 
-1. **Repository state**: Only `wrangler.toml` exists for Cloudflare; there were no `.github/workflows/` files previously. Your live Cloudflare Dashboard **Workers Builds** settings cannot be inspected directly from this sandbox.
-2. **Default Workers Builds token limitation**: Cloudflare Workers Builds automatically provisions a scoped build token meant for deploying Worker code/assets (`npx wrangler deploy`). By default, that token **does not** grant `Account -> D1 -> Edit` permissions required to execute `wrangler d1 migrations apply --remote` or `wrangler d1 execute --remote`.
-3. **No built-in manual approval gate**: Workers Builds runs on Git pushes; it does not provide a separate button for one-time inspection -> stop -> approve migration -> approve seed steps.
+## 1. Workflow safety
 
-Therefore, this workflow keeps **Workers Builds untouched** for ordinary deployments (`npx wrangler deploy`) and adds a **manual-only** GitHub Actions workflow (`.github/workflows/d1-provision-once.yml`, triggered solely via `workflow_dispatch`) backed by `scripts/d1-provision.mjs`. It never runs on `push`, `pull_request`, schedule, or normal deploys.
+`.github/workflows/d1-provision-once.yml` is triggered only by `workflow_dispatch`. It does not run on push, pull request, schedule, or ordinary Worker deployment. It serializes provisioning runs and requires Cloudflare credentials from GitHub Actions secrets.
 
-> **Alternative if you insist on running strictly inside Workers Builds**: You would have to replace/upgrade the Workers Builds API token (`Settings > Build > API token`) with one granting `Account > D1 > Edit` (plus `Workers Scripts > Edit`), temporarily override the Build/Deploy command one step at a time, and immediately revert the Deploy command back to `npx wrangler deploy` so migrations/seeds never re-run on ordinary pushes. The manual GitHub Actions workflow below is much safer and auditable.
+The workflow supports these modes:
 
----
+| Mode | Effect |
+|---|---|
+| `inspect` | Read-only remote migration/table inspection |
+| `verify` | Historical initial 19-table baseline verification |
+| `verify-v3` | Historical additive 0001–0010 verification |
+| `plan-upgrade` | Read-only contiguous-upgrade preflight |
+| `verify-full` | Read-only full 0001–0025 schema, ledger, append-only and FK verification |
+| `verify-seed` | Read-only demo-seed invariant verification |
+| `migrate` | Writes remote D1; requires the migration approval phrase and, when 0023 is pending, a separate destructive cleanup phrase |
+| `seed` | Writes demo data; requires its separate seed approval phrase |
 
-## 2. One-Time GitHub Repository Secrets Setup
+## 2. Required credentials
 
-Never commit or paste tokens/secrets in chat or repo files. In your GitHub repository:
+Configure `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as repository Actions secrets only if and when a remote inspection or operation is authorized. The token should be restricted to the intended Cloudflare account and the minimum D1 permissions needed. Never paste credentials into chat, commit them, or expose them in logs.
 
-1. Open **Cloudflare Dashboard -> My Profile -> API Tokens -> Create Token -> Create Custom Token**.
-   - Permissions:
-     - `Account` -> `D1` -> `Edit`
-   - Account Resources: restrict to your single Draftwork Cloudflare account.
-   - *(Optional: you may revoke or delete this token right after one-time provisioning completes.)*
-2. Open your **GitHub repository -> Settings -> Secrets and variables -> Actions -> New repository secret** and add:
-   - `CLOUDFLARE_API_TOKEN` — the custom token above
-   - `CLOUDFLARE_ACCOUNT_ID` — your Cloudflare Account ID (visible in the Workers & Pages dashboard sidebar)
+## 3. Read-only assessment first
 
----
+Run the workflow on `main` with:
 
-## 3. Step-by-Step Gated Provisioning Sequence
+- `mode = inspect`
+- `confirm_action` blank
+- `confirm_legacy_cleanup` blank
 
-Open **GitHub -> Actions -> Draftwork D1 One-Time Provisioning -> Run workflow** on `main` and execute strictly one step at a time:
+Then run `plan-upgrade` and, where appropriate, `verify-full`. Review the complete output and reconcile the remote `d1_migrations` ledger, table inventory, unexpected objects, and foreign-key integrity. Stop on gaps, unknown migrations, unexpected tables, partial schema, or FK violations.
 
-### Step A — Read-Only Inspection (run FIRST)
-- `mode`: **`inspect`**
-- `confirm_action`: *(leave blank)*
+Do not infer a production baseline from older operations notes that state migrations 0001–0004 were applied. That statement is historical documentation, not a current remote verification result.
 
-What it does:
-1. Validates `wrangler.toml` matches `draftwork-api`, `draftwork-db`, `9cc4c558-81e7-4e24-bd7c-67262d55850f`, and `database/migrations`.
-2. Runs `npx --yes wrangler d1 migrations list draftwork-db --remote`.
-3. Queries `sqlite_master`, `d1_migrations`, and existing row counts (read-only).
-4. **Stops with non-zero exit code** if it detects:
-   - `UNEXPECTED_TABLES` (any non-Draftwork table)
-   - `INCONSISTENT_STATE` (`d1_migrations` has entries while 0 tables exist)
-   - `ALREADY_PARTIAL_SCHEMA` (only some Draftwork tables exist or unexpected migration names)
+## 4. Migration approval gates
 
-**Review Gate 1**: Do **not** proceed to Step B unless Step A reports `READY_EMPTY`, `READY_MIGRATIONS_ONLY`, or `READY_INCREMENTAL_MIGRATION` (when `0001`–`0003` are already applied and `0004_v1_completion.sql` is pending) with `Safe to migrate now: YES`.
+Do not run `migrate` without explicit approval for the target environment and exact migration operation.
 
-### Step B — Apply Migrations & Verify Schema (only after explicit approval)
-- `mode`: **`migrate`**
-- `confirm_action`: **`APPROVE_MIGRATE_DRAFTWORK_DB`**
+The workflow requires:
 
-What it does:
-1. Re-runs Step A inspection and refuses to proceed unless `safeToMigrate === true`.
-2. Executes `npx --yes wrangler d1 migrations apply draftwork-db --remote` (`0001` -> `0002` -> `0003` -> `0004`, or just pending `0004` if `0001`–`0003` are already applied).
-3. Immediately runs full schema verification checking:
-   - **19/19** expected tables
-   - **32/32** foreign-key constraints
-   - **59/59** named indexes
-   - **23/23** integrity triggers
-   - **0** `PRAGMA foreign_key_check` violations
+- `confirm_action = APPROVE_MIGRATE_DRAFTWORK_DB`
+- If `0023_remove_legacy_currencies.sql` is pending, the separate `confirm_legacy_cleanup = APPROVE_CLEANUP_LEGACY_CURRENCIES`
 
-### Step C — One-Time Demo Seed & Integrity Verification (only after explicit approval)
-- `mode`: **`seed`**
-- `confirm_action`: **`APPROVE_SEED_DRAFTWORK_DB`**
+Migration 0023 drops five legacy/conversion tables: `dp_legacy_migration_snapshots`, `dp_legacy_migration_batches`, `credit_ledger_entries`, `gaming_points_ledger`, and `nysor_progression_ledger`. Before allowing it, the script requires its explicit destructive approval and verifies zero rows and zero incoming foreign-key references across all five retired tables. Any failure must stop the operation for manual review.
 
-What it does:
-1. Runs schema verification first and aborts if anything is missing.
-2. Checks existing `is_demo = 1` row counts:
-   - If all 13 seeded tables already have exact demo counts, prints `SKIP_ALREADY_SEEDED` and **does not re-run `seed.sql`**.
-   - If partial demo rows exist, **stops** for manual review.
-3. Executes `npx --yes wrangler d1 execute draftwork-db --remote --file=database/seed.sql`.
-4. Immediately runs `verify-seed` checking:
-   - Exact `is_demo = 1` counts across all 13 tables (`users: 6`, `projects: 6`, `project_skills: 40`, `project_members: 11`, `project_tasks: 9`, `project_milestones: 6`, `project_discussions: 3`, `discussion_comments: 3`, `contributions: 4`, `community_posts: 3`, `community_post_reactions: 6`, `community_post_comments: 1`, `project_activity: 5`)
-   - `0` demo users with `password_hash` or `email_verified_at`
-   - `0` demo contributions outside `self_reported` or having a reviewer
-   - `0` `PRAGMA foreign_key_check` violations
-   - Reports any existing `is_demo = 0` rows separately
+Migrations 0022 and 0024–0025 establish/harden the current DP reward ledger and atomic reward outbox. The current rehearsal expects a full 25-migration schema of 175 tables, 208 indexes and 35 triggers with zero FK violations. Those are rehearsal assertions, not claims about production.
 
-### Read-Only Re-Checks Anytime
-- `mode`: **`verify`** (schema/FK/index/trigger check)
-- `mode`: **`verify-seed`** (demo counts & safety invariant check)
+## 5. Backup and restore gate
 
----
+Before a remote migration:
 
-## 4. Ongoing Deployments (Unchanged)
+1. Export the remote D1 database and confirm the export is non-empty.
+2. Store a copy in durable, access-controlled backup storage outside this repository.
+3. Rehearse restoring the export into an isolated database and verify the restored schema/data.
+4. Record the remote migration ledger and current Worker deployment identifier.
+5. Confirm the backup is usable before proceeding.
 
-Keep Cloudflare Workers Builds configured normally:
-- **Worker name**: `draftwork-api`
-- **Deploy command**: `npx wrangler deploy`
-- **Do NOT** add `database/seed.sql` or `d1 migrations apply` to ordinary deploy runs.
-- Once one-time provisioning succeeds, you may optionally delete the temporary `CLOUDFLARE_API_TOKEN` secret and revoke the token in Cloudflare until the next future migration (`0005_*.sql`).
+The workflow's uploaded backup artifact has 14-day retention and is only a temporary convenience copy. It is not the durable backup or a proven restore.
+
+## 6. Demo seed
+
+The `seed` mode is separate from migration and requires:
+
+`confirm_action = APPROVE_SEED_DRAFTWORK_DB`
+
+It verifies schema first, skips when the expected demo data is already present, stops on partial seed state, and verifies demo-data safety invariants after insertion. Do not run seed against production unless the user explicitly authorizes that exact action and the target data policy permits demo records.
+
+## 7. Ordinary deployments
+
+Keep Worker deployment separate:
+
+- Do not put `wrangler d1 migrations apply` or `database/seed.sql` into ordinary push/deploy automation.
+- Documentation updates and CI do not authorize a Worker deployment.
+- Do not deploy or change production D1 as part of this guide's documentation work.
