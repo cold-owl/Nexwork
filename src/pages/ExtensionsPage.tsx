@@ -19,6 +19,7 @@ import {
 import type { ExtensionQualificationStatus } from '../lib/ecosystem';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
+import { GithubRepoPicker } from '../components/github/GithubRepoPicker';
 
 type ExtensionsTab = 'browse' | 'installed' | 'publish';
 
@@ -655,8 +656,15 @@ export default function ExtensionsPage() {
                   <textarea id="ext-desc" required rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Document behavior, compatibility expectations, and update cadence…" className="w-full px-3 py-2 text-xs bg-canvas border border-line rounded-md text-ink" />
                 </div>
                 <div>
-                  <label htmlFor="ext-repo" className="block text-xs font-medium text-ink-secondary mb-1">Repository URL (optional https://)</label>
-                  <input id="ext-repo" type="url" value={repositoryUrl} onChange={(e) => setRepositoryUrl(e.target.value)} placeholder="https://github.com/..." className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
+                  <label htmlFor="ext-repo" className="block text-xs font-medium text-ink-secondary mb-1">Repository (optional)</label>
+                  <GithubRepoPicker
+                    id="ext-repo"
+                    value={repositoryUrl}
+                    onChange={setRepositoryUrl}
+                    compact
+                    placeholder="Select a GitHub repository (optional)…"
+                    manualPlaceholder="https://github.com/..."
+                  />
                 </div>
                 <fieldset>
                   <legend className="text-xs font-medium text-ink-secondary mb-2">Declared permission scopes</legend>

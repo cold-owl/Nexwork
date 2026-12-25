@@ -13,6 +13,7 @@ import {
 import type { ProjectDetail } from '../../types/domain';
 import { Button } from '../ui/Button';
 import { RichMarkdownEditor, SafeMarkdown } from '../ui/SafeMarkdown';
+import { GithubRepoPicker } from '../github/GithubRepoPicker';
 
 type KnowledgeSection = 'docs' | 'architecture' | 'adrs' | 'rfcs' | 'changelog' | 'calendar' | 'attachments' | 'github';
 
@@ -515,14 +516,16 @@ export function WorkspaceKnowledgeTab({
           ) : null}
           {isMaintainer ? (
             <form onSubmit={handleLinkGithub} className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="url"
+              <GithubRepoPicker
                 value={ghUrl}
-                onChange={(e) => setGhUrl(e.target.value)}
-                placeholder="https://github.com/owner/repository"
-                className="flex-1 rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink font-mono"
+                onChange={setGhUrl}
+                compact
+                placeholder="Select a GitHub repository…"
+                className="flex-1 min-w-0"
               />
-              <Button type="submit" size="sm" variant="secondary">Link repository</Button>
+              <Button type="submit" size="sm" variant="secondary" disabled={!ghUrl.trim()} className="shrink-0">
+                Link repository
+              </Button>
             </form>
           ) : null}
           {ghMsg ? <p className="text-xs text-ink-secondary">{ghMsg}</p> : null}

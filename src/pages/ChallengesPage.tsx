@@ -22,6 +22,7 @@ import {
 import { updatePageSeo } from '../lib/seo';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState, SkeletonRow } from '../components/ui/StateViews';
+import { GithubRepoPicker } from '../components/github/GithubRepoPicker';
 
 interface ChallengeRecord {
   id: string;
@@ -379,8 +380,15 @@ function ChallengeListView() {
               <input id="ch-skills" className={inputCls} value={newSkills} onChange={(e) => setNewSkills(e.target.value)} placeholder="TypeScript, SQLite, Performance" />
             </div>
             <div>
-              <label className={labelCls} htmlFor="ch-repo">Reference GitHub repo URL (optional)</label>
-              <input id="ch-repo" type="url" className={inputCls} value={newRepoUrl} onChange={(e) => setNewRepoUrl(e.target.value)} placeholder="https://github.com/org/repo" />
+              <label className={labelCls} htmlFor="ch-repo">Reference GitHub repo (optional)</label>
+              <GithubRepoPicker
+                id="ch-repo"
+                value={newRepoUrl}
+                onChange={setNewRepoUrl}
+                compact
+                placeholder="Select a GitHub repository (optional)…"
+                manualPlaceholder="https://github.com/org/repo"
+              />
             </div>
             <div>
               <label className={labelCls} htmlFor="ch-expected">Expected outcome</label>
@@ -1116,8 +1124,15 @@ function ChallengeDetailView({ slug }: { slug: string }) {
                 <textarea id="sub-summary" className={`${inputCls} min-h-[100px]`} required minLength={15} value={subSummary} onChange={(e) => setSubSummary(e.target.value)} placeholder="Explain your solution and reproducible results..." />
               </div>
               <div>
-                <label className={labelCls} htmlFor="sub-repo">GitHub repository URL</label>
-                <input id="sub-repo" type="url" className={inputCls} value={subRepo} onChange={(e) => setSubRepo(e.target.value)} placeholder="https://github.com/user/repo" />
+                <label className={labelCls} htmlFor="sub-repo">GitHub repository</label>
+                <GithubRepoPicker
+                  id="sub-repo"
+                  value={subRepo}
+                  onChange={setSubRepo}
+                  compact
+                  placeholder="Select a GitHub repository…"
+                  manualPlaceholder="https://github.com/user/repo"
+                />
               </div>
               <div>
                 <label className={labelCls} htmlFor="sub-pr">GitHub PR URL (optional)</label>

@@ -22,6 +22,7 @@ import { formatRelativeDate } from '../../lib/format';
 import type { ProjectDetail } from '../../types/domain';
 import { Button } from '../ui/Button';
 import { SafeMarkdown } from '../ui/SafeMarkdown';
+import { GithubRepoPicker } from '../github/GithubRepoPicker';
 
 type DevSubTab = 'overview' | 'branches' | 'issues' | 'pulls' | 'releases' | 'actions' | 'security' | 'automations';
 
@@ -225,6 +226,10 @@ export function WorkspaceGithubTab({
 
   const handleLinkRepo = async (e: FormEvent) => {
     e.preventDefault();
+    if (!linkUrl.trim()) {
+      setNotice({ kind: 'error', text: 'Select a GitHub repository or paste a valid URL first.' });
+      return;
+    }
     setBusy('link');
     setNotice(null);
     try {
@@ -488,15 +493,14 @@ export function WorkspaceGithubTab({
           </div>
           {isMaintainer ? (
             <form onSubmit={handleLinkRepo} className="flex flex-col sm:flex-row gap-2 max-w-2xl">
-              <input
-                type="url"
-                required
+              <GithubRepoPicker
                 value={linkUrl}
-                onChange={(e) => setLinkUrl(e.target.value)}
-                placeholder="https://github.com/owner/repository"
-                className="flex-1 rounded-md border border-line bg-canvas px-3 py-2 text-sm font-mono text-ink"
+                onChange={setLinkUrl}
+                required
+                placeholder="Select a GitHub repository…"
+                className="flex-1 min-w-0"
               />
-              <Button type="submit" size="sm" variant="primary" disabled={busy === 'link'}>
+              <Button type="submit" size="sm" variant="primary" disabled={busy === 'link' || !linkUrl.trim()} className="shrink-0">
                 {busy === 'link' ? 'Linking...' : 'Link repository'}
               </Button>
             </form>

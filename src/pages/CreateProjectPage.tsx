@@ -15,6 +15,7 @@ import { evaluateProjectReadiness } from '../lib/readiness';
 import { createProjectSchema, isSafeHttpUrl } from '../lib/validation';
 import { parseGithubRepoUrl } from '../lib/phase4';
 import { Button, LinkButton } from '../components/ui/Button';
+import { GithubRepoPicker } from '../components/github/GithubRepoPicker';
 
 const STEPS = [
   { id: 1, label: 'Basics' },
@@ -547,15 +548,19 @@ export default function CreateProjectPage() {
                 Repository URL (optional)
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
-                <input
+                <GithubRepoPicker
                   id="proj-repo"
                   value={repositoryUrl}
-                  onChange={(e) => {
-                    setRepositoryUrl(e.target.value);
+                  onChange={(nextUrl) => {
+                    setRepositoryUrl(nextUrl);
                     if (previewMessage) setPreviewMessage(null);
                   }}
-                  placeholder="https://github.com/org/repo"
-                  className="flex-1 h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                  onSelectRepo={() => {
+                    setProjectType('existing_repo');
+                  }}
+                  placeholder="Select a GitHub repository (optional)…"
+                  manualPlaceholder="https://github.com/org/repo"
+                  className="flex-1 min-w-0"
                 />
                 <Button
                   type="button"
