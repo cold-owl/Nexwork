@@ -590,13 +590,21 @@ export function evaluate0023CleanupPreconditions({
   const tableSet = new Set(
     objects.filter((o) => o.type === 'table' && isUserTable(String(o.name))).map((o) => String(o.name)),
   );
-  const has0022 = migrationNames.includes('0022_unified_draftwork_economy.sql');
+  const creationMigrationByRetiredTable = {
+    credit_ledger_entries: '0013_v6_extensions_credits.sql',
+    gaming_points_ledger: '0014_v7_draftwork_gaming.sql',
+    nysor_progression_ledger: '0015_v8_nysor_lobby.sql',
+    dp_legacy_migration_batches: '0022_unified_draftwork_economy.sql',
+    dp_legacy_migration_snapshots: '0022_unified_draftwork_economy.sql',
+  };
 
   for (const tbl of RETIRED_TABLES_IN_0023) {
     if (!tableSet.has(tbl)) {
-      // Missing retired table is only allowed on pre-0022 databases for legacy conversion tables
-      if (has0022 || (tbl !== 'dp_legacy_migration_batches' && tbl !== 'dp_legacy_migration_snapshots')) {
-        blockers.push(`Expected legacy table "${tbl}" is missing before 0023 preflight verification.`);
+      // A retired table may be absent only while its creating migration is still
+      // pending. Once that migration is recorded, absence is schema drift.
+      const creatingMigration = creationMigrationByRetiredTable[tbl];
+      if (!ledger.pending.includes(creatingMigration)) {
+        blockers.push(`Expected legacy table "${tbl}" is missing after its creating migration was applied.`);
       }
       continue;
     }
