@@ -639,7 +639,7 @@ export function evaluate0023CleanupPreconditions({
  * `wrangler d1 migrations apply` to reach the full contiguous migration sequence.
  * Explicitly blocks skipped/out-of-order migration ledgers such as [0001..0004, 0018].
  */
-export function evaluateAdditiveUpgradeState(objects, migrationNames = [], tableRowCounts = {}) {
+export function evaluateAdditiveUpgradeState(objects, migrationNames = [], tableRowCounts = {}, incomingFkRefs = []) {
   const tableNames = objects
     .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
     .map((o) => String(o.name))
@@ -648,12 +648,18 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
     (o) => o.type === 'table' && String(o.name) === 'd1_migrations',
   );
   const fullTableSet = new Set(EXPECTED_FULL_TABLES);
-  const unexpectedTables = tableNames.filter((name) => !fullTableSet.has(name));
+  const ledger = validateMigrationLedgerOrder(migrationNames, ALL_MIGRATIONS_FULL);
+  // The three legacy ledgers exist on the live 0021 schema and are intentionally
+  // removed by 0023. Permit only this explicit set while 0023 is still pending.
+  const cleanupPending = ledger.pending.includes('0023_remove_legacy_currencies.sql');
+  const preCleanupAllowed = new Set(cleanupPending ? RETIRED_TABLES_IN_0023 : []);
+  const unexpectedTables = tableNames.filter(
+    (name) => !fullTableSet.has(name) && !preCleanupAllowed.has(name),
+  );
   const nonEmptyTables = Object.entries(tableRowCounts)
     .filter(([, count]) => Number(count) > 0)
     .map(([name, count]) => ({ table: name, count: Number(count) }));
 
-  const ledger = validateMigrationLedgerOrder(migrationNames, ALL_MIGRATIONS_FULL);
   const reasons = [];
 
   if (unexpectedTables.length > 0) {
@@ -710,6 +716,34 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
       ledger,
       nonEmptyTables,
     };
+  }
+
+  // Read-only 0023 preflight: prove every currently required retired table is
+  // empty and has no inbound FK from an active table before declaring the plan ready.
+  // The separate destructive approval is still required by migrate mode.
+  if (cleanupPending) {
+    const cleanup = evaluate0023CleanupPreconditions({
+      objects,
+      migrationNames,
+      legacyRowCounts: tableRowCounts,
+      incomingFkRefs,
+      cleanupApproval: LEGACY_CLEANUP_APPROVAL_PHRASE,
+    });
+    if (!cleanup.ok) {
+      reasons.push(...cleanup.blockers);
+      return {
+        status: 'LEGACY_CLEANUP_BLOCKED',
+        safeToMigrate: false,
+        reasons,
+        tableNames,
+        unexpectedTables,
+        appliedMigrations: migrationNames,
+        pendingMigrations: ledger.pending,
+        ledger,
+        nonEmptyTables,
+        cleanupPreflight: cleanup,
+      };
+    }
   }
 
   if (ledger.pending.length === 0) {
@@ -1432,7 +1466,8 @@ function runPlanUpgrade(targetFlag) {
     .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
     .map((o) => String(o.name));
   const rowCounts = collectRowCounts(userTables, targetFlag);
-  const plan = evaluateAdditiveUpgradeState(objects, migrationNames, rowCounts);
+  const incomingFkRefs = collectLegacyIncomingFkRefs(userTables, targetFlag);
+  const plan = evaluateAdditiveUpgradeState(objects, migrationNames, rowCounts, incomingFkRefs);
   console.log(`Status:              ${plan.status}`);
   console.log(`Safe to upgrade:     ${plan.safeToMigrate && seq.ok ? 'YES (contiguous additive sequence)' : 'NO'}`);
   console.log(`Applied migrations:  ${plan.appliedMigrations.length}/${ALL_MIGRATIONS_FULL.length}`);
@@ -1441,6 +1476,14 @@ function runPlanUpgrade(targetFlag) {
     for (const name of plan.pendingMigrations) console.log(`  - ${name}`);
   }
   for (const r of plan.reasons) console.log(`Note: ${r}`);
+  if (plan.cleanupPreflight) {
+    console.log('0023 cleanup read-only preflight:');
+    for (const [table, count] of Object.entries(plan.cleanupPreflight.legacyRowCounts ?? {})) {
+      console.log(`  - ${table}: ${Number(count)} row(s)`);
+    }
+    console.log(`  - Incoming active-table FK references: ${plan.cleanupPreflight.incomingFkRefs.length}`);
+    console.log('  - Separate destructive approval is still required when running migrate mode.');
+  }
   return { ...plan, seqOk: seq.ok };
 }
 
