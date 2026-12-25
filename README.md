@@ -47,3 +47,5 @@ npm run test:all
 - `docs/D1_PROVISIONING_WORKFLOW.md` — Manual, approval-gated GitHub Actions D1 provisioning sequence (including applying `0004_v1_completion.sql` on top of `0001`–`0003`).
 - `docs/DATABASE_ARCHITECTURE.md` — Complete 19-table D1 schema, foreign keys, indexes, triggers, and backup/recovery commands.
 - `docs/CLOUDFLARE_SETUP.md` — Cloudflare Workers deployment settings, optional secrets, and deferred bindings.
+
+<!-- CI verification trigger: lockfile synchronization -->
