@@ -1,116 +1,52 @@
 # Cloudflare Infrastructure & Deployment Setup
 
-The approved initial Cloudflare deployment uses **Cloudflare Workers + D1 only**. R2, KV, and Durable Objects are intentionally deferred.
+## Runtime topology
 
-In the AI Studio preview environment, `server.ts` runs an Express API on port 3000 as a fallback with matching route contracts and server-side validation.
+- **Worker:** `draftwork-api`
+- **Entrypoint:** `workers/src/index.ts`
+- **D1 binding:** `DB`
+- **D1 database:** `draftwork-db`
+- **Configured database ID:** `9cc4c558-81e7-4e24-bd7c-67262d55850f`
+- **Migrations directory:** `database/migrations/`
+- **Preview fallback:** Express API in `server.ts` and supporting `server/` stores; this is not the production Worker runtime.
 
-See `docs/DATABASE_ARCHITECTURE.md` for the full 19-table inventory, foreign keys, indexes, triggers, demo-data rules, and backup/recovery procedures.
+The repository currently contains migrations `0001`–`0025`. Their presence in Git does **not** establish which migrations are applied to remote D1. The current full-schema rehearsal is local/in-memory SQLite only. Confirm the remote migration ledger and schema with read-only checks before making any production decision.
 
-For the safe, manual-only, approval-gated remote provisioning workflow (without modifying ordinary `npx wrangler deploy` builds), see `docs/D1_PROVISIONING_WORKFLOW.md`.
+> **Safety:** Do not run remote migrations, remote seed commands, or deployments unless the user has explicitly approved that exact operation. The separate D1 provisioning guide describes the gates. Migration `0023_remove_legacy_currencies.sql` is destructive and requires its own additional approval.
 
-## 1. Configured Cloudflare D1 Resource
+## Local development and checks
 
-`wrangler.toml` is already configured with the provisioned D1 database:
+Use the package manager and scripts declared by the current `package.json`. The main CI workflow is authoritative for the current validation sequence. The repository's current verification includes the frozen Bun lockfile install, tests, lint/typecheck, build, migration rehearsal, Worker bundle validation, and Playwright desktop/mobile end-to-end tests.
 
-- **Worker name**: `draftwork-api`
-- **Entrypoint**: `workers/src/index.ts`
-- **Binding**: `DB`
-- **Database name**: `draftwork-db`
-- **Database ID**: `9cc4c558-81e7-4e24-bd7c-67262d55850f`
-- **Migrations directory**: `database/migrations`
+Local or CI success does not prove remote D1 schema state or production deployment status.
 
-> Do **not** run remote migrations or deployments until explicitly approved.
+## Worker configuration and deployment
 
-## 2. Apply schema migrations and demo seed
+Review `wrangler.toml` before any deployment. Confirm the Worker name, entrypoint, D1 binding and database ID, compatibility settings, and allowed origins against the intended environment.
 
-Four additive migrations must be applied in order (`0001_initial_schema.sql`, `0002_schema_parity.sql`, `0003_schema_hardening.sql`, `0004_v1_completion.sql`), followed by the idempotent `is_demo = 1` dataset:
+A normal Worker deployment is a separate operation from D1 migration. Never add migration or seed commands to ordinary push/deploy automation. Do not deploy as part of documentation maintenance.
 
-### Local D1 verification
-```bash
-npx wrangler d1 migrations apply draftwork-db --local
-npx wrangler d1 execute draftwork-db --local --file=database/seed.sql
-```
+## Optional integrations and secrets
 
-### Remote D1 (after approval)
-```bash
-# Review pending migrations
-npx wrangler d1 migrations list draftwork-db --remote
+Never commit secrets or expose them through frontend `VITE_*` variables. Configure only after the integration is selected and its callback/origin settings have been verified.
 
-# Export a safety snapshot if production data already exists
-npx wrangler d1 export draftwork-db --remote --output=backup-$(date +%Y%m%d-%H%M%S).sql
+Potential server-side integration credentials include:
 
-# Apply 0001 -> 0002 -> 0003 -> 0004
-npx wrangler d1 migrations apply draftwork-db --remote
+- GitHub OAuth client credentials and token-encryption key.
+- GitHub webhook signing secret.
+- Email provider credentials.
+- Turnstile secret key.
 
-# Seed idempotent demo records (all marked is_demo = 1)
-npx wrangler d1 execute draftwork-db --remote --file=database/seed.sql
-```
+The Worker source contains GitHub OAuth handling with the canonical callback path `/api/github/oauth/callback`; the legacy `/api/github/callback` path deliberately returns an explicit not-implemented response. Do not copy old callback instructions without checking the current source and OAuth configuration.
 
-### Verify remote schema & row counts
-```bash
-node scripts/d1-provision.mjs --remote --mode=verify
-node scripts/d1-provision.mjs --remote --mode=verify-seed
-```
+## Deferred / disabled infrastructure
 
-## 3. Configure optional server-side secrets
+R2, KV and Durable Objects are not assumed to be configured merely because code or documentation mentions them. Verify `wrangler.toml` and the Cloudflare dashboard before relying on any binding.
 
-Never commit secrets or prefix them with `VITE_`. Configure only the integrations you enable:
+Real-money payment processing, payouts, and escrow/custody must remain disabled until a provider and operating model are explicitly selected, configured, legally reviewed, and tested. No payment operation may silently create DP or PR.
 
-```bash
-npx wrangler secret put TURNSTILE_SECRET_KEY
-npx wrangler secret put GITHUB_CLIENT_ID
-npx wrangler secret put GITHUB_CLIENT_SECRET
-# Generate a 32-byte key with: openssl rand -base64 32 (or openssl rand -hex 32)
-npx wrangler secret put GITHUB_TOKEN_ENCRYPTION_KEY
-npx wrangler secret put RESEND_API_KEY
-```
+## Safe operational references
 
-### GitHub OAuth App configuration
-
-Register a GitHub OAuth App (Settings → Developer settings → OAuth Apps) with these exact URLs:
-
-- **Homepage URL**: `https://draftwork-ewr.pages.dev`
-- **Authorization callback URL**: `https://draftwork-api.saikiadhrishit.workers.dev/api/github/oauth/callback`
-- **Requested scopes**: `read:user user:email` (minimum identity scopes; no repository scopes)
-
-Apply the additive D1 migration before enabling GitHub account linking in production:
-
-```bash
-npx wrangler d1 migrations apply draftwork-db --remote
-```
-
-This applies `database/migrations/0019_github_oauth_connections.sql` (`github_oauth_transactions`, `github_oauth_credentials`, and safe `IF NOT EXISTS` guard for `github_identities`) and `database/migrations/0020_github_ecosystem_integration.sql` (`github_repo_cache`, `github_project_links`, `github_task_links`, `github_sync_logs`, `github_api_cache`).
-
-Optional scope upgrade tiers (configured inside **Settings → GitHub OAuth**; default remains minimum identity scopes `read:user user:email`):
-
-- **Identity**: `read:user user:email`
-- **Public development**: `read:user user:email public_repo read:org`
-- **Full repositories & CI**: `read:user user:email repo workflow notifications read:org`
-- **Org, Projects & Security**: `read:user user:email repo workflow notifications read:org read:project security_events`
-
-To process real-time webhook events (`push`, `issues`, `pull_request`, `release`, `workflow_run`, `repository`), also configure:
-
-```bash
-npx wrangler secret put GITHUB_WEBHOOK_SECRET
-```
-and point your repository webhook URL to `https://draftwork-api.saikiadhrishit.workers.dev/api/webhooks/github` (`application/json`).
-
-## 4. Deploy Worker & verify dashboard settings
-
-`wrangler.toml` sets the Worker name to `draftwork-api`. In the Cloudflare Dashboard:
-
-1. Confirm your **Workers Builds** project (if connected to Git) uses Worker name **`draftwork-api`** (not `nexwork`).
-2. Confirm the D1 database binding **`DB`** is mapped to **`draftwork-db`** (`9cc4c558-81e7-4e24-bd7c-67262d55850f`) with no KV, R2, or Durable Object bindings attached.
-3. Confirm `ALLOWED_ORIGINS` matches your exact frontend origin(s) with no wildcards.
-
-```bash
-npx wrangler deploy
-```
-
-## 5. Deferred capabilities
-
-- **R2** (avatars, banners, attachments): deferred.
-- **KV** (distributed caching and rate limiting): deferred. Current rate limiting is per-isolate in memory; pair with Cloudflare WAF Rate Limiting Rules before public launch.
-- **Durable Objects** (real-time collaboration): deferred.
-- **Legacy GitHub callback**: `/api/github/callback` remains `501` and points to `/api/github/oauth/callback`.
-- **Email delivery**: `/api/auth/forgot-password` reports honest delivery status until Gmail OAuth or `RESEND_API_KEY` is configured and verified live.
+- `docs/D1_PROVISIONING_WORKFLOW.md` — remote D1 read-only inspection and separately approved migration/seed steps.
+- `docs/OPERATIONS_AND_BACKUP.md` — backup, restore and release procedure.
+- `docs/economy/MIGRATION_RUNBOOK.md` — economy migrations and destructive cleanup gate.
