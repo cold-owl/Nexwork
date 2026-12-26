@@ -402,6 +402,24 @@ test('AI-authored Academy plans are generated from profile, persisted, safely pr
     assert.equal(reloadedBody.plan.id, body.plan.id);
     assert.equal(reloadedBody.plan.tracks[0].lessons[0].id, firstLesson.id);
 
+    const secondLesson = body.plan.tracks[0].lessons[1];
+    const blockedProgress = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(secondLesson.id)}/progress`, 'POST', {
+      status: 'in_progress',
+    });
+    assert.equal(blockedProgress.status, 409);
+    const blockedProgressBody = await readJson<{ code: string; prerequisiteLessonIds: string[] }>(blockedProgress);
+    assert.equal(blockedProgressBody.code, 'PREREQUISITES_REQUIRED');
+    assert.deepEqual(blockedProgressBody.prerequisiteLessonIds, [firstLesson.id]);
+
+    const blockedSubmission = await invoke(d1, user, '/api/academy/submissions', 'POST', {
+      lessonId: secondLesson.id,
+      codeOrAnswer: 'The learner must complete the first lesson before this assessment.',
+      mcqSelectedIndex: 1,
+      hintsUsed: 0,
+    });
+    assert.equal(blockedSubmission.status, 409);
+    assert.equal((await readJson<{ code: string }>(blockedSubmission)).code, 'PREREQUISITES_REQUIRED');
+
     const submission = await invoke(d1, user, '/api/academy/submissions', 'POST', {
       lessonId: firstLesson.id,
       codeOrAnswer: 'Read a chapter',
@@ -414,6 +432,11 @@ test('AI-authored Academy plans are generated from profile, persisted, safely pr
     assert.equal(submissionBody.submission.score, 100);
     assert.match(submissionBody.submission.feedback, /print evaluates the variable/i);
     assert.equal(submissionBody.progress.status, 'completed');
+
+    const unlockedProgress = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(secondLesson.id)}/progress`, 'POST', {
+      status: 'in_progress',
+    });
+    assert.equal(unlockedProgress.status, 200);
 
     const overview = await invoke(d1, user, '/api/academy/overview');
     const overviewBody = await readJson<{ recommendations: { nextLessonId: string | null; totalPlanLessons: number; completedLessons: number } }>(overview);
