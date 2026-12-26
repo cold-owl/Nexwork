@@ -29,6 +29,8 @@ test('exposes all 9 real districts with real floors, rooms, and zero orphan dest
   for (const b of buildings) {
     assert.ok(b.floors.length >= 2, `${b.districtId} must have real multi-floor metadata`);
     assert.ok(b.totalRooms >= 1, `${b.districtId} must expose at least one real room`);
+    assert.ok(b.primaryFunction.trim().length > 0, `${b.districtId} must expose a purpose`);
+    assert.ok(b.description.trim().length > 0, `${b.districtId} must expose a description`);
     assert.ok(
       b.floors.some((f) => f.rooms.some((r) => r.roomId === b.mainEntranceRoomId)),
       `${b.districtId} mainEntranceRoomId must resolve to an actual room`,
