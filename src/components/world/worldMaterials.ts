@@ -104,15 +104,16 @@ export const NocturnePostShader = {
       vec2 centered = vUv - 0.5;
       float r = length(centered);
 
-      // Subtle fluid lens displacement during fast camera flights & scroll inertia
-      float waveAmp = uVelocity * 0.0045;
+      // Restrained fluid lens displacement strictly during fast camera flights
+      float velMask = smoothstep(0.02, 0.25, uVelocity);
+      float waveAmp = velMask * uVelocity * 0.0032;
       vec2 waveOffset = vec2(
-        sin(vUv.y * 16.0 + uTime * 3.8) * waveAmp,
-        cos(vUv.x * 14.0 - uTime * 3.2) * waveAmp * 0.7
+        sin(vUv.y * 16.0 + uTime * 2.4) * waveAmp,
+        cos(vUv.x * 14.0 - uTime * 2.0) * waveAmp * 0.7
       ) * smoothstep(0.05, 0.65, r);
 
-      // Restrained RGB chromatic aberration tied strictly to camera flight velocity + edge radial factor
-      float chromaAmt = (0.00045 + uVelocity * 0.0038) * (0.35 + r * 1.45);
+      // RGB chromatic aberration applied strictly during active camera flight (zero resting fringe)
+      float chromaAmt = velMask * uVelocity * 0.0028 * (0.35 + r * 1.45);
       vec2 dir = r > 0.0001 ? centered / r : vec2(0.0);
 
       vec2 uvR = clamp(vUv + waveOffset + dir * chromaAmt, 0.0, 1.0);
@@ -124,15 +125,15 @@ export const NocturnePostShader = {
       col.g = texture2D(tDiffuse, uvG).g;
       col.b = texture2D(tDiffuse, uvB).b;
 
-      // Delicate film grain so dark void black feels rich rather than flat #000
-      float g = (grainHash(vUv * 920.0 + fract(uTime) * 41.0) - 0.5) * mix(0.022, 0.012, uIsLight);
+      // Static spatial micro-dither (eliminates per-frame film grain flicker)
+      float g = (grainHash(vUv * 920.0) - 0.5) * mix(0.011, 0.006, uIsLight);
       col += g;
 
-      // Cinematic deep-violet perimeter vignette breathing slightly with scroll progress
-      float vigOuter = mix(0.86, 0.94, uIsLight) - uScroll * 0.05;
-      float vignette = smoothstep(0.28, vigOuter, r);
+      // Steady deep-violet perimeter vignette
+      float vigOuter = mix(0.88, 0.95, uIsLight) - uScroll * 0.03;
+      float vignette = smoothstep(0.32, vigOuter, r);
       vec3 vigTint = mix(vec3(0.024, 0.012, 0.045), vec3(0.88, 0.85, 0.93), uIsLight);
-      col = mix(col, vigTint, vignette * mix(0.46, 0.16, uIsLight));
+      col = mix(col, vigTint, vignette * mix(0.42, 0.14, uIsLight));
 
       gl_FragColor = vec4(col, 1.0);
     }
@@ -260,12 +261,12 @@ function createObsidianFloorMaterial(isDark: boolean): THREE.ShaderMaterial {
       void main() {
         vec2 p = vWorldPos.xz;
         float dist = length(p);
-        float t = uTime * 0.24 + uScroll * 1.4;
+        float t = uTime * 0.05 + uScroll * 0.45;
 
-        // Subtle fluid obsidian caustic noise (ShaderToy inspired)
-        float w1 = fbm(p * 0.055 + vec2(t * 0.14, -t * 0.09));
-        float w2 = fbm(p * 0.105 + vec2(-t * 0.11, t * 0.12) + 5.1);
-        float caustic = smoothstep(0.58, 0.92, abs(w1 - w2) * 2.4);
+        // Calm mineral-obsidian variation (no periodic pulsing wave)
+        float w1 = fbm(p * 0.055 + vec2(t * 0.12, -t * 0.07));
+        float w2 = fbm(p * 0.105 + vec2(-t * 0.09, t * 0.10) + 5.1);
+        float caustic = smoothstep(0.62, 0.94, abs(w1 - w2) * 2.2);
 
         // Razor-thin architectural radial calibration rings (museum floor precision)
         float r1 = smoothstep(0.11, 0.0, abs(dist - 15.0));
@@ -282,14 +283,13 @@ function createObsidianFloorMaterial(isDark: boolean): THREE.ShaderMaterial {
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
         float fresnel = pow(1.0 - max(0.0, viewDir.y), 2.35);
 
-        vec3 col = mix(uBaseColor, uMidTone, smoothstep(0.32, 0.86, w1) * mix(0.68, 0.42, uIsLight));
-        col = mix(col, uDeepGlow, smoothstep(0.42, 0.92, w2) * mix(0.48, 0.26, uIsLight));
-        col += uMoodGlow * caustic * mix(0.045, 0.02, uIsLight);
+        vec3 col = mix(uBaseColor, uMidTone, smoothstep(0.32, 0.86, w1) * mix(0.64, 0.40, uIsLight));
+        col = mix(col, uDeepGlow, smoothstep(0.42, 0.92, w2) * mix(0.42, 0.24, uIsLight));
+        col += uMoodGlow * caustic * mix(0.032, 0.014, uIsLight);
 
-        // Ambient breathing pulse radiating outward from the Atrium nexus
-        float ambientWave = sin(dist * 0.46 - uTime * 0.58 - uScroll * 3.0 + w1 * 2.2) * 0.5 + 0.5;
-        float ambientMask = smoothstep(6.0, 12.0, dist) * (1.0 - smoothstep(28.0, 62.0, dist));
-        col += uMoodGlow * ambientWave * ambientMask * mix(0.052 + uScroll * 0.03, 0.024, uIsLight);
+        // Steady atmospheric radial falloff anchoring the Atrium basin
+        float basinDepth = smoothstep(6.0, 14.0, dist) * (1.0 - smoothstep(28.0, 62.0, dist));
+        col += uMoodGlow * basinDepth * mix(0.024, 0.012, uIsLight);
 
         // ShaderToy-inspired click shockwave ripple across the obsidian basin
         float rd = length(p - uRippleCenter);
@@ -360,12 +360,12 @@ function createSmokedGlassMaterial(
       varying vec3 vPos;
       varying float vMorph;
       void main() {
-        float t = uTime * 0.72 + uScroll * 2.1;
-        // Layered organic 3D surface morphing
-        float w1 = sin(position.y * 1.5 + t) * cos(position.x * 1.25 - t * 0.7);
-        float w2 = sin(position.z * 1.8 - t * 0.85) * sin(position.y * 2.1 + t * 0.55);
+        float t = uTime * 0.16 + uScroll * 0.8;
+        // Whisper-gentle organic relief (no synchronized global pumping)
+        float w1 = sin(position.y * 1.4 + t) * cos(position.x * 1.15 - t * 0.65);
+        float w2 = sin(position.z * 1.6 - t * 0.55) * sin(position.y * 1.9 + t * 0.4);
         float morph = (w1 * 0.65 + w2 * 0.35);
-        float amp = uBreathe * (1.0 + uTransition * 2.2 + uHoverPulse * 1.15);
+        float amp = uBreathe * (1.0 + uTransition * 1.2 + uHoverPulse * 0.8);
         vec3 displaced = position + normal * morph * amp;
         vec4 wp = modelMatrix * vec4(displaced, 1.0);
         vPos = wp.xyz;
@@ -397,25 +397,25 @@ function createSmokedGlassMaterial(
         float fresnelSoft = pow(1.0 - ndotv, 1.95);
         float fresnelSharp = pow(1.0 - ndotv, 4.2);
 
-        // Traveling vertical sheen & morph-driven subtle iridescence
-        float band = 0.5 + 0.5 * sin(vPos.y * 0.78 - uTime * 0.44 + ndotv * 3.2 + vMorph * 1.4);
-        vec3 rimCol = mix(uRim, uHighlight, clamp(fresnelSharp * 0.92 + band * 0.28 + uTransition * 0.35, 0.0, 1.0));
+        // Steady elevation-graded sheen (no traveling brightness wave)
+        float elev = clamp((vPos.y - 0.5) * 0.14, 0.0, 1.0);
+        vec3 rimCol = mix(uRim, uHighlight, clamp(fresnelSharp * 0.86 + elev * 0.18 + uTransition * 0.22, 0.0, 1.0));
 
         // Precision museum overhead key & cool silver back-specular
         vec3 L1 = normalize(vec3(0.45, 0.78, 0.42));
         vec3 H1 = normalize(L1 + V);
-        float spec1 = pow(max(0.0, dot(N, H1)), 42.0) * 0.78;
+        float spec1 = pow(max(0.0, dot(N, H1)), 42.0) * 0.72;
 
         vec3 L2 = normalize(vec3(-0.62, 0.48, -0.58));
         vec3 H2 = normalize(L2 + V);
-        float spec2 = pow(max(0.0, dot(N, H2)), 26.0) * 0.38;
+        float spec2 = pow(max(0.0, dot(N, H2)), 26.0) * 0.34;
 
-        float boost = 1.0 + uHoverPulse * 0.28 + uTransition * 0.22;
-        vec3 col = mix(uCore, rimCol, fresnelSoft * 0.90 + 0.07) * boost;
-        col += mix(uHighlight, vec3(0.847, 0.824, 0.886), 0.5) * spec1 * mix(1.0, 0.55, uIsLight);
-        col += uRim * spec2 * mix(0.92, 0.45, uIsLight);
+        float boost = 1.0 + uHoverPulse * 0.18 + uTransition * 0.12;
+        vec3 col = mix(uCore, rimCol, fresnelSoft * 0.86 + 0.06) * boost;
+        col += mix(uHighlight, vec3(0.847, 0.824, 0.886), 0.5) * spec1 * mix(0.95, 0.52, uIsLight);
+        col += uRim * spec2 * mix(0.86, 0.42, uIsLight);
 
-        float alpha = clamp(uOpacity * (0.34 + fresnelSoft * 0.94 + uHoverPulse * 0.08), 0.14, 0.96);
+        float alpha = clamp(uOpacity * (0.36 + fresnelSoft * 0.90 + uHoverPulse * 0.06), 0.16, 0.96);
         gl_FragColor = vec4(col, alpha);
         #include <colorspace_fragment>
       }
@@ -449,10 +449,10 @@ function createLightRibbonMaterial(colorHex: number, isActive: boolean, isDark: 
       uniform float uActive;
       varying vec2 vUv;
       void main() {
-        float pulse = pow(0.5 + 0.5 * sin(vUv.x * 12.566 - uTime * 1.55), 7.0);
-        float ends = smoothstep(0.0, 0.12, vUv.x) * (1.0 - smoothstep(0.88, 1.0, vUv.x));
-        vec3 col = mix(uColor, uHighlight, pulse * mix(0.22, 0.66, uActive));
-        float alpha = ends * mix(0.15 + pulse * 0.18, 0.56 + pulse * 0.36, uActive);
+        float ends = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
+        float crest = smoothstep(0.0, 0.5, vUv.x) * (1.0 - smoothstep(0.5, 1.0, vUv.x));
+        vec3 col = mix(uColor, uHighlight, crest * mix(0.12, 0.34, uActive));
+        float alpha = ends * mix(0.17, 0.52, uActive);
         gl_FragColor = vec4(col, alpha);
         #include <colorspace_fragment>
       }
@@ -617,7 +617,7 @@ export function createWorldPalette(
     isDark ? 0xc084fc : 0x4c1d95,
     0.84,
     isDark,
-    0.036,
+    0.009,
   );
   const smokedUltraviolet = createSmokedGlassMaterial(
     isDark ? 0x120820 : 0xdcd3ec,
@@ -625,7 +625,7 @@ export function createWorldPalette(
     isDark ? 0xa855f7 : 0x6d28d9,
     0.82,
     isDark,
-    0.032,
+    0.008,
   );
   const smokedIndigo = createSmokedGlassMaterial(
     isDark ? 0x0c071b : 0xd3d0ec,
@@ -633,7 +633,7 @@ export function createWorldPalette(
     isDark ? 0xa78bfa : 0x5b21b6,
     0.82,
     isDark,
-    0.038,
+    0.009,
   );
   const smokedSilver = createSmokedGlassMaterial(
     isDark ? 0x140e1e : 0xe4e0ec,
@@ -641,7 +641,7 @@ export function createWorldPalette(
     isDark ? 0xd8d2e2 : 0x3b314a,
     0.78,
     isDark,
-    0.028,
+    0.007,
   );
 
   const smokedGlassList = [smokedViolet, smokedUltraviolet, smokedIndigo, smokedSilver];

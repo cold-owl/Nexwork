@@ -78,6 +78,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
     projects,
     posts,
     isProjectSanctuary,
+    sanctuarySelection,
   } = useWorld();
   const isFocusedMode = workspaceMode === 'focused' && activeDistrict !== 'home' && viewMode === 'district';
 
@@ -146,7 +147,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
         } else if (lowerS === 'h') {
           e.preventDefault();
           toggleHudHidden();
-        } else if (lowerS === 'r') {
+        } else if (lowerS === 'r' && (sanctuarySelection.zone !== 'tasks' || e.shiftKey)) {
           e.preventDefault();
           requestCameraReset();
         }
@@ -198,6 +199,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
     mobileMenuOpen,
     requestCameraReset,
     returnToHub,
+    sanctuarySelection.zone,
     setShortcutsOpen,
     setWorkspaceMode,
     shortcutsOpen,
@@ -301,7 +303,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
       !capabilities.coarsePointer &&
       !(isProjectSanctuary && hoveredEntity.kind === 'district') ? (
         <div
-          className="pointer-events-none fixed z-30 max-w-[240px] pl-3 border-l-2 border-accent"
+          className="pointer-events-none fixed z-30 max-w-[240px] pl-2.5 border-l border-accent/60"
           style={{
             left: Math.min(vpW - 256, Math.max(12, hoveredEntity.x + 16)),
             top: Math.min(vpH - 120, Math.max(58, hoveredEntity.y - 44)),
@@ -791,7 +793,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
                   <li className="flex justify-between gap-4"><span>Toggle world map atlas</span><span className="font-mono text-ink">O</span></li>
                   <li className="flex justify-between gap-4"><span>Toggle focused workspace</span><span className="font-mono text-ink">F</span></li>
                   <li className="flex justify-between gap-4"><span>Toggle Explore 3D / Stage</span><span className="font-mono text-ink">E</span></li>
-                  <li className="flex justify-between gap-4"><span>Reset camera framing</span><span className="font-mono text-ink">R</span></li>
+                  <li className="flex justify-between gap-4"><span>Reset camera framing</span><span className="font-mono text-ink">R (Shift+R in Tasks)</span></li>
                   <li className="flex justify-between gap-4"><span>Hide or show interface</span><span className="font-mono text-ink">H</span></li>
                   <li className="flex justify-between gap-4"><span>Step back or return</span><span className="font-mono text-ink">Esc</span></li>
                 </ul>

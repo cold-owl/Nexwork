@@ -22,9 +22,22 @@ export interface SanctuarySelection {
 export interface SanctuaryTaskInput {
   id: string;
   title: string;
+  description?: string;
   status: string;
   priority: string;
+  difficulty?: string;
+  assignedUserId?: string | null;
+  assignedUserName?: string | null;
+  assignedUsername?: string | null;
   milestoneId: string | null;
+  labels?: string[];
+  updatedAt?: string;
+}
+
+export interface SanctuaryTaskDependencyInput {
+  id: string;
+  taskId: string;
+  dependsOnTaskId: string;
 }
 
 export interface SanctuaryMilestoneInput {
@@ -54,6 +67,7 @@ export interface SanctuarySceneData {
   maturityLevel: string;
   hasRepository: boolean;
   tasks: SanctuaryTaskInput[];
+  taskDependencies?: SanctuaryTaskDependencyInput[];
   milestones: SanctuaryMilestoneInput[];
   documents: SanctuaryDocumentInput[];
   members: SanctuaryMemberInput[];

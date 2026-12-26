@@ -60,9 +60,15 @@ export interface BuiltWorld {
   rebuildProjectNodes: (projects: WorldProjectNodeInput[]) => void;
   highlightProjectNode: (slug: string | null) => void;
   rebuildActiveProjectSanctuary: (telemetry: ActiveProjectTelemetry | null) => void;
-  rebuildInteractiveProjectSanctuary: (data: SanctuarySceneData | null, selection: SanctuarySelection | null) => void;
+  rebuildInteractiveProjectSanctuary: (
+    data: SanctuarySceneData | null,
+    selection: SanctuarySelection | null,
+    taskPositions?: Record<string, { x: number; y: number; z: number }>,
+  ) => void;
   highlightSanctuarySelection: (selection: SanctuarySelection | null) => void;
   rebuildCommunityNodes: (nodes: WorldCommunityNodeInput[]) => void;
+  registerInteractable: (obj: THREE.Object3D) => void;
+  unregisterInteractable: (obj: THREE.Object3D) => void;
 }
 
 function track<T extends THREE.BufferGeometry>(list: THREE.BufferGeometry[], g: T): T {
@@ -148,8 +154,7 @@ function buildAtriumInstallation(
   // Centerpiece floating smoked-glass trefoil aperture with sharp electric-violet Fresnel edge
   const knotGeo = track(geos, new THREE.TorusKnotGeometry(2.18, 0.42, 168, 30, 2, 3));
   const knot = addSculpture(group, knotGeo, palette.smokedViolet, 0, 4.5, 0, false);
-  animated.push({ obj: knot, kind: 'spinY', speed: 0.08 });
-  animated.push({ obj: knot, kind: 'bob', speed: 0.52, amp: 0.14, baseY: 4.5, phase: 0 });
+  animated.push({ obj: knot, kind: 'spinY', speed: 0.055 });
 
   // Precision brushed-silver inner meridian
   const meridian = addSculpture(
@@ -159,7 +164,7 @@ function buildAtriumInstallation(
     0, 4.5, 0, false,
   );
   meridian.rotation.set(Math.PI * 0.28, 0.55, 0.25);
-  animated.push({ obj: meridian, kind: 'spinZ', speed: 0.048 });
+  animated.push({ obj: meridian, kind: 'spinZ', speed: 0.036 });
 
   // Razor-thin electric violet outer orbital ring
   const outerHalo = addSculpture(
@@ -169,18 +174,17 @@ function buildAtriumInstallation(
     0, 4.5, 0, false,
   );
   outerHalo.rotation.set(-Math.PI * 0.34, 0.85, -0.18);
-  animated.push({ obj: outerHalo, kind: 'spinY', speed: -0.038 });
+  animated.push({ obj: outerHalo, kind: 'spinY', speed: -0.028 });
 
   // Luminous cool-silver heart suspended within the smoked glass knot
-  const core = addSculpture(
+  addSculpture(
     group,
     track(geos, new THREE.SphereGeometry(0.66, 40, 28)),
     palette.silverGlow,
     0, 4.5, 0, false,
   );
-  animated.push({ obj: core, kind: 'bob', speed: 0.62, amp: 0.1, baseY: 4.5, phase: 1.2 });
 
-  // Three poised satellite pearls — minimal, restrained ultraviolet hierarchy
+  // Three poised satellite pearls — whisper-subtle phased drift
   const pearlSpecs: Array<[number, number, number, number, THREE.Material, number]> = [
     [-3.15, 6.25, 1.35, 0.22, palette.highlightVioletGlow, 0.4],
     [3.38, 3.28, -1.18, 0.19, palette.neonVioletGlow, 2.1],
@@ -188,7 +192,7 @@ function buildAtriumInstallation(
   ];
   for (const [x, y, z, r, mat, phase] of pearlSpecs) {
     const p = addSculpture(group, track(geos, new THREE.SphereGeometry(r, 24, 18)), mat, x, y, z, false);
-    animated.push({ obj: p, kind: 'bob', speed: 0.68, amp: 0.19, baseY: y, phase });
+    animated.push({ obj: p, kind: 'bob', speed: 0.28, amp: 0.08, baseY: y, phase });
   }
 }
 
@@ -212,8 +216,7 @@ function buildDashboardInstallation(
     ring.rotation.set(Math.PI * 0.4 + tilt, tilt * 0.8, 0);
     animated.push({ obj: ring, kind: 'spinY', speed: spd });
   }
-  const lens = addSculpture(group, track(geos, new THREE.SphereGeometry(0.52, 32, 24)), palette.silverGlow, 0, 3.12, 0, false);
-  animated.push({ obj: lens, kind: 'bob', speed: 0.58, amp: 0.11, baseY: 3.12, phase: 0.5 });
+  addSculpture(group, track(geos, new THREE.SphereGeometry(0.52, 32, 24)), palette.silverGlow, 0, 3.12, 0, false);
 }
 
 /**
@@ -239,13 +242,12 @@ function buildDiscoverInstallation(
     );
   }
   const archCurve = new THREE.CatmullRomCurve3(pts);
-  const arch = addSculpture(
+  addSculpture(
     group,
     track(geos, new THREE.TubeGeometry(archCurve, 64, 0.38, 18, false)),
     palette.smokedViolet,
     0, 0.4, 0, false,
   );
-  animated.push({ obj: arch, kind: 'bob', speed: 0.44, amp: 0.1, baseY: 0.4, phase: 1.0 });
 
   const ribbonCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-3.45, 1.3, -1.6),
@@ -260,8 +262,7 @@ function buildDiscoverInstallation(
     0, 0, 0, false,
   );
 
-  const focal = addSculpture(group, track(geos, new THREE.SphereGeometry(0.42, 28, 22)), palette.electricVioletGlow, 0, 4.9, 0, false);
-  animated.push({ obj: focal, kind: 'bob', speed: 0.68, amp: 0.16, baseY: 4.9, phase: 2.0 });
+  addSculpture(group, track(geos, new THREE.SphereGeometry(0.42, 28, 22)), palette.electricVioletGlow, 0, 4.9, 0, false);
 }
 
 /**
@@ -284,8 +285,7 @@ function buildProjectsInstallation(
   s2.rotation.set(-0.35, 2.8, 0.45);
   animated.push({ obj: s2, kind: 'spinY', speed: -0.044 });
 
-  const heart = addSculpture(group, track(geos, new THREE.SphereGeometry(0.46, 28, 22)), palette.highlightVioletGlow, 0, 3.22, 0, false);
-  animated.push({ obj: heart, kind: 'bob', speed: 0.62, amp: 0.14, baseY: 3.22, phase: 0.8 });
+  addSculpture(group, track(geos, new THREE.SphereGeometry(0.46, 28, 22)), palette.highlightVioletGlow, 0, 3.22, 0, false);
 }
 
 /**
@@ -306,8 +306,7 @@ function buildCommunityInstallation(
   animated.push({ obj: p1, kind: 'spinY', speed: 0.038 });
   animated.push({ obj: p2, kind: 'spinY', speed: -0.048 });
 
-  const hearth = addSculpture(group, track(geos, new THREE.SphereGeometry(0.76, 36, 26)), palette.highlightVioletGlow, 0, 2.88, 0, false);
-  animated.push({ obj: hearth, kind: 'bob', speed: 0.55, amp: 0.13, baseY: 2.88, phase: 1.5 });
+  addSculpture(group, track(geos, new THREE.SphereGeometry(0.76, 36, 26)), palette.highlightVioletGlow, 0, 2.88, 0, false);
 
   const halo = addSculpture(group, track(geos, new THREE.TorusGeometry(3.18, 0.028, 8, 72)), palette.brushedSilver, 0, 2.2, 0, false);
   halo.rotation.x = Math.PI / 2;
@@ -331,12 +330,11 @@ function buildProfileInstallation(
     new THREE.Vector2(0.3, 4.45),
     new THREE.Vector2(0.01, 5.2),
   ];
-  const drop = addSculpture(group, track(geos, new THREE.LatheGeometry(pts, 48)), palette.smokedSilver, 0, 0.85, 0, false);
-  animated.push({ obj: drop, kind: 'bob', speed: 0.5, amp: 0.13, baseY: 0.85, phase: 0.3 });
+  addSculpture(group, track(geos, new THREE.LatheGeometry(pts, 48)), palette.smokedSilver, 0, 0.85, 0, false);
 
   const collar = addSculpture(group, track(geos, new THREE.TorusGeometry(1.98, 0.036, 10, 72)), palette.electricVioletGlow, 0, 2.95, 0, false);
   collar.rotation.set(Math.PI * 0.42, 0.35, 0);
-  animated.push({ obj: collar, kind: 'spinZ', speed: 0.056 });
+  animated.push({ obj: collar, kind: 'spinZ', speed: 0.04 });
 }
 
 /**
@@ -392,11 +390,10 @@ function buildGamingInstallation(
     const mat = strand === 0 ? palette.smokedIndigo : palette.smokedViolet;
     addSculpture(helixGroup, track(geos, new THREE.TubeGeometry(curve, 64, 0.24, 14, false)), mat, 0, 0, 0, false);
   }
-  animated.push({ obj: helixGroup, kind: 'spinY', speed: 0.14 });
+  animated.push({ obj: helixGroup, kind: 'spinY', speed: 0.095 });
   group.add(helixGroup);
 
-  const pulseCore = addSculpture(group, track(geos, new THREE.SphereGeometry(0.62, 32, 24)), palette.indigoVioletGlow, 0, 3.2, 0, false);
-  animated.push({ obj: pulseCore, kind: 'bob', speed: 0.8, amp: 0.2, baseY: 3.2, phase: 0 });
+  addSculpture(group, track(geos, new THREE.SphereGeometry(0.62, 32, 24)), palette.indigoVioletGlow, 0, 3.2, 0, false);
 }
 
 /**
@@ -421,11 +418,9 @@ function buildNysorInstallation(
       new THREE.Vector2(r * 0.32, 0.04),
     ];
     const discMat = i % 2 === 0 ? palette.smokedUltraviolet : palette.obsidianMatte;
-    const disc = addSculpture(group, track(geos, new THREE.LatheGeometry(profile, 48)), discMat, 0, y, 0, false);
-    animated.push({ obj: disc, kind: 'bob', speed: 0.52, amp: 0.085, baseY: y, phase: i * 0.6 });
+    addSculpture(group, track(geos, new THREE.LatheGeometry(profile, 48)), discMat, 0, y, 0, false);
   }
-  const apex = addSculpture(group, track(geos, new THREE.SphereGeometry(0.46, 32, 24)), palette.silverGlow, 0, 5.95, 0, false);
-  animated.push({ obj: apex, kind: 'bob', speed: 0.62, amp: 0.16, baseY: 5.95, phase: 2.2 });
+  addSculpture(group, track(geos, new THREE.SphereGeometry(0.46, 32, 24)), palette.silverGlow, 0, 5.95, 0, false);
 }
 
 /**
@@ -535,7 +530,7 @@ function buildAmbientOrbs(
     m.position.set(x, y, z);
     m.scale.setScalar(s);
     root.add(m);
-    animated.push({ obj: m, kind: 'bob', speed: 0.4, amp: 0.48, baseY: y, phase });
+    animated.push({ obj: m, kind: 'bob', speed: 0.22, amp: 0.14, baseY: y, phase });
   }
 }
 
@@ -804,6 +799,7 @@ export function buildDraftworkWorld(
   const rebuildInteractiveProjectSanctuary = (
     data: SanctuarySceneData | null,
     selection: SanctuarySelection | null,
+    taskPositions?: Record<string, { x: number; y: number; z: number }>,
   ) => {
     clearDynamic(dynamicProjectSanctuaryGroup, sanctuaryGeos, sanctuaryInteractables);
     sanctuarySelectionRings.clear();
@@ -959,87 +955,10 @@ export function buildDraftworkWorld(
       sanctuaryInteractables.push(padProxy);
     };
 
-    addSectorPad('tasks', 'Tasks', `${layout.tasksCompleted}/${layout.tasksTotal} completed`, 5.55, 0, 2.9, 5.8, 0);
+    // Tasks sector pad & artifacts are owned by the dedicated 4-region Spatial Task Court controller
     addSectorPad('roadmap', 'Roadmap', `${layout.milestoneNodes.length} milestones`, 0, -5.8, 5.6, 2.2, 0);
     addSectorPad('knowledge', 'Knowledge', `${layout.documentNodes.length} documents`, -5.55, 0, 2.4, 5.2, 0);
     addSectorPad('team', 'Team', `${layout.memberNodes.length} active members`, 0, 5.35, 5.4, 2.1, 0);
-
-    // 2. TASKS SECTOR — grounded 4-part beveled tablets per real task
-    const tabletBaseGeo = track(sanctuaryGeos, new THREE.BoxGeometry(0.68, 0.08, 0.88));
-    const tabletBodyGeo = track(sanctuaryGeos, new THREE.BoxGeometry(0.58, 0.12, 0.78));
-    const tabletBarGeo = track(sanctuaryGeos, new THREE.BoxGeometry(0.52, 0.03, 0.08));
-    const taskRingGeo = track(sanctuaryGeos, new THREE.TorusGeometry(0.58, 0.022, 8, 28));
-
-    for (const tn of layout.taskNodes) {
-      const tg = new THREE.Group();
-      tg.position.set(tn.position.x, 0.08, tn.position.z);
-      tg.rotation.y = tn.rotationY;
-
-      // Grounded riser stem reaching from deck to status elevation
-      const riserH = Math.max(0.06, tn.elevation);
-      const riser = new THREE.Mesh(
-        track(sanctuaryGeos, new THREE.CylinderGeometry(0.08, 0.14, riserH, 10)),
-        palette.obsidianMatte,
-      );
-      riser.position.y = riserH * 0.5;
-      tg.add(riser);
-
-      const base = new THREE.Mesh(tabletBaseGeo, palette.obsidianMatte);
-      base.position.y = riserH;
-      tg.add(base);
-
-      const bodyMat =
-        tn.status === 'completed'
-          ? palette.nightVioletMatte
-          : tn.status === 'in_review'
-            ? palette.smokedSilver
-            : tn.status === 'in_progress'
-              ? palette.smokedViolet
-              : palette.smokedIndigo;
-      const body = new THREE.Mesh(tabletBodyGeo, bodyMat);
-      body.position.set(0, riserH + 0.09, 0);
-      body.rotation.x = tn.status === 'completed' ? 0 : -0.18;
-      tg.add(body);
-
-      const barMat =
-        tn.status === 'completed'
-          ? palette.highlightVioletGlow
-          : tn.status === 'in_progress'
-            ? palette.electricVioletGlow
-            : tn.status === 'in_review'
-              ? palette.silverGlow
-              : palette.brushedSilver;
-      const statusBar = new THREE.Mesh(tabletBarGeo, barMat);
-      statusBar.position.set(0, riserH + 0.16, -0.28);
-      statusBar.rotation.x = tn.status === 'completed' ? 0 : -0.18;
-      tg.add(statusBar);
-
-      const selRing = new THREE.Mesh(taskRingGeo, palette.poolRing);
-      selRing.rotation.x = Math.PI / 2;
-      selRing.position.y = 0.02;
-      tg.add(selRing);
-      sanctuarySelectionRings.set(makeSanctuaryKey('task', tn.id), selRing);
-
-      const proxy = new THREE.Mesh(
-        track(sanctuaryGeos, new THREE.BoxGeometry(0.95, riserH + 0.65, 1.1)),
-        palette.hitProxy,
-      );
-      proxy.position.y = (riserH + 0.45) * 0.5;
-      proxy.layers.set(1);
-      proxy.userData.entity = {
-        kind: 'sanctuary',
-        id: tn.id,
-        label: tn.title,
-        subtitle: `Task · ${tn.status.replace('_', ' ')} · ${tn.priority} priority`,
-        route: `${projectRoute}?tab=tasks`,
-        zone: 'tasks',
-        entityType: 'task',
-      } satisfies WorldEntityMeta;
-      tg.add(proxy);
-      interactables.push(proxy);
-      sanctuaryInteractables.push(proxy);
-      dynamicProjectSanctuaryGroup.add(tg);
-    }
 
     // 3. ROADMAP SECTOR — chronological portal arches along North timeline rail
     if (layout.milestoneNodes.length > 1) {
@@ -1108,17 +1027,21 @@ export function buildDraftworkWorld(
       dynamicProjectSanctuaryGroup.add(mg);
     }
 
-    // Real relational filaments connecting milestone arches to linked task tablets
+    // Real relational filaments connecting milestone arches to linked task artifacts inside the Task Court
     for (const link of layout.milestoneTaskLinks) {
+      const targetPos = taskPositions?.[link.taskId] ?? link.to;
       const start = new THREE.Vector3(link.from.x, link.from.y, link.from.z);
-      const end = new THREE.Vector3(link.to.x, link.to.y, link.to.z);
+      const end = new THREE.Vector3(targetPos.x, targetPos.y + 0.45, targetPos.z);
       const mid = start.clone().add(end).multiplyScalar(0.5);
-      mid.y += 1.15;
+      mid.y += 1.45;
       const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+      const isSelectedLink =
+        (selection?.entityType === 'task' && selection.entityId === link.taskId) ||
+        (selection?.entityType === 'milestone' && selection.entityId === link.milestoneId);
       dynamicProjectSanctuaryGroup.add(
         new THREE.Mesh(
-          track(sanctuaryGeos, new THREE.TubeGeometry(curve, 24, 0.014, 6, false)),
-          palette.ribbonInactive,
+          track(sanctuaryGeos, new THREE.TubeGeometry(curve, 24, isSelectedLink ? 0.022 : 0.012, 6, false)),
+          isSelectedLink ? palette.ribbonActive : palette.ribbonInactive,
         ),
       );
     }
@@ -1348,5 +1271,12 @@ export function buildDraftworkWorld(
     rebuildInteractiveProjectSanctuary,
     highlightSanctuarySelection,
     rebuildCommunityNodes,
+    registerInteractable: (obj: THREE.Object3D) => {
+      if (!interactables.includes(obj)) interactables.push(obj);
+    },
+    unregisterInteractable: (obj: THREE.Object3D) => {
+      const idx = interactables.indexOf(obj);
+      if (idx !== -1) interactables.splice(idx, 1);
+    },
   };
 }

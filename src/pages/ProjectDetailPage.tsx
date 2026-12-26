@@ -19,6 +19,14 @@ import {
   type SanctuaryZoneId,
 } from '../lib/projectSanctuary';
 import {
+  EMPTY_TASK_FILTER,
+  computeTaskCourtLayout,
+  matchesTaskCourtFilter,
+  type TaskCourtFilter,
+  type TaskDependencyEdgeInput,
+  type TaskRegionId,
+} from '../lib/spatialTaskCourt';
+import {
   canArchiveProject,
   canEditProject,
   canManageMembers,
@@ -43,6 +51,8 @@ export default function ProjectDetailPage() {
 
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [docs, setDocs] = useState<SpatialDocItem[]>([]);
+  const [taskDependencies, setTaskDependencies] = useState<TaskDependencyEdgeInput[]>([]);
+  const [dependenciesError, setDependenciesError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'status' | 'error'; text: string } | null>(null);
@@ -50,25 +60,57 @@ export default function ProjectDetailPage() {
 
   const [localSelection, setLocalSelection] = useState<SanctuarySelection>(EMPTY_SANCTUARY_SELECTION);
   const [localEditing, setLocalEditing] = useState(false);
+  const [localFocusedTaskRegion, setLocalFocusedTaskRegion] = useState<TaskRegionId | null>(null);
+  const [localTaskCourtFilter, setLocalTaskCourtFilter] = useState<TaskCourtFilter>(EMPTY_TASK_FILTER);
   const localLabelRefs = useRef<Partial<Record<SanctuaryZoneId, HTMLButtonElement | null>>>({});
+  const localTaskRegionLabelRefs = useRef<Partial<Record<TaskRegionId, HTMLButtonElement | null>>>({});
 
   const selection = world ? world.sanctuarySelection : localSelection;
   const editing = world ? world.sanctuaryEditing : localEditing;
+  const focusedTaskRegion = world ? world.focusedTaskRegion : localFocusedTaskRegion;
+  const taskCourtFilter = world ? world.taskCourtFilter : localTaskCourtFilter;
   const labelRefs = world ? world.sanctuaryLabelRefs : localLabelRefs;
+  const taskRegionLabelRefs = world ? world.taskRegionLabelRefs : localTaskRegionLabelRefs;
 
   const setProjectSanctuaryData = world?.setProjectSanctuaryData;
   const setActiveProjectTelemetry = world?.setActiveProjectTelemetry;
   const setSanctuarySelection = world?.setSanctuarySelection;
   const setSanctuaryEditing = world?.setSanctuaryEditing;
+  const setFocusedTaskRegionCtx = world?.setFocusedTaskRegion;
+  const setTaskCourtFilterCtx = world?.setTaskCourtFilter;
   const emitWorldEvent = world?.emitWorldEvent;
   const returnToPreviousContext = world?.returnToPreviousContext;
   const previousContext = world?.previousContext;
 
+  const applyFocusedTaskRegion = useCallback(
+    (next: TaskRegionId | null) => {
+      if (setFocusedTaskRegionCtx) setFocusedTaskRegionCtx(next);
+      else setLocalFocusedTaskRegion(next);
+    },
+    [setFocusedTaskRegionCtx],
+  );
+
+  const applyTaskCourtFilter = useCallback(
+    (next: TaskCourtFilter) => {
+      if (setTaskCourtFilterCtx) setTaskCourtFilterCtx(next);
+      else setLocalTaskCourtFilter(next);
+    },
+    [setTaskCourtFilterCtx],
+  );
+
   const noticeTimerRef = useRef<number | null>(null);
   const selectionRef = useRef(selection);
   const editingRef = useRef(editing);
+  const focusedTaskRegionRef = useRef(focusedTaskRegion);
+  const taskCourtFilterRef = useRef(taskCourtFilter);
+  const projectRef = useRef(project);
+  const taskDepsRef = useRef(taskDependencies);
   selectionRef.current = selection;
   editingRef.current = editing;
+  focusedTaskRegionRef.current = focusedTaskRegion;
+  taskCourtFilterRef.current = taskCourtFilter;
+  projectRef.current = project;
+  taskDepsRef.current = taskDependencies;
 
   const showNotice = useCallback((text: string, kind: 'status' | 'error' = 'status') => {
     setNotice({ kind, text });
@@ -126,6 +168,19 @@ export default function ProjectDetailPage() {
     }
   }, []);
 
+  const loadTaskDependencies = useCallback(async (targetSlug: string) => {
+    try {
+      const res = await apiRequest<{ dependencies: TaskDependencyEdgeInput[] }>(
+        `/api/projects/${targetSlug}/tasks/dependencies`,
+      );
+      setTaskDependencies(Array.isArray(res.dependencies) ? res.dependencies : []);
+      setDependenciesError(null);
+    } catch (err) {
+      setTaskDependencies([]);
+      setDependenciesError(err instanceof Error ? err.message : 'Could not load dependencies.');
+    }
+  }, []);
+
   const loadProject = useCallback(
     async (showSpinner = false) => {
       if (!slug) return;
@@ -145,16 +200,23 @@ export default function ProjectDetailPage() {
 
   useEffect(() => {
     setNotice(null);
+    setTaskDependencies([]);
+    setDependenciesError(null);
+    applyFocusedTaskRegion(null);
+    applyTaskCourtFilter(EMPTY_TASK_FILTER);
     if (setSanctuarySelection) setSanctuarySelection(EMPTY_SANCTUARY_SELECTION);
     else setLocalSelection(EMPTY_SANCTUARY_SELECTION);
     if (setSanctuaryEditing) setSanctuaryEditing(false);
     else setLocalEditing(false);
-  }, [slug, setSanctuarySelection, setSanctuaryEditing]);
+  }, [slug, setSanctuarySelection, setSanctuaryEditing, applyFocusedTaskRegion, applyTaskCourtFilter]);
 
   useEffect(() => {
     loadProject(true);
-    if (slug) void loadDocs(slug);
-  }, [loadProject, loadDocs, slug, user]);
+    if (slug) {
+      void loadDocs(slug);
+      void loadTaskDependencies(slug);
+    }
+  }, [loadProject, loadDocs, loadTaskDependencies, slug, user]);
 
   // Sync URL ?tab= into sanctuarySelection when zone differs (without wiping entityId on same zone)
   const rawTabParam = searchParams.get('tab');
@@ -217,9 +279,21 @@ export default function ProjectDetailPage() {
       tasks: project.tasks.map((t) => ({
         id: t.id,
         title: t.title,
+        description: t.description,
         status: t.status,
         priority: t.priority,
+        difficulty: t.difficulty,
+        assignedUserId: t.assignedUserId,
+        assignedUserName: t.assignedUserName,
+        assignedUsername: t.assignedUsername,
         milestoneId: t.milestoneId ?? null,
+        labels: t.labels,
+        updatedAt: t.updatedAt,
+      })),
+      taskDependencies: taskDependencies.map((d) => ({
+        id: d.id,
+        taskId: d.taskId,
+        dependsOnTaskId: d.dependsOnTaskId,
       })),
       milestones: project.milestones.map((m) => ({
         id: m.id,
@@ -241,7 +315,7 @@ export default function ProjectDetailPage() {
       discussionsCount: project.discussions.length,
       activityCount: project.activity.length,
     });
-  }, [project, docs, activeMembers, selection.zone, setActiveProjectTelemetry, setProjectSanctuaryData]);
+  }, [project, docs, taskDependencies, activeMembers, selection.zone, setActiveProjectTelemetry, setProjectSanctuaryData]);
 
   useEffect(() => {
     return () => {
@@ -265,6 +339,8 @@ export default function ProjectDetailPage() {
           applyEditing(false);
         } else if (selectionRef.current.entityId) {
           applySelection({ zone: selectionRef.current.zone, entityType: 'none', entityId: null });
+        } else if (selectionRef.current.zone === 'tasks' && focusedTaskRegionRef.current) {
+          applyFocusedTaskRegion(null);
         } else if (selectionRef.current.zone !== 'core') {
           applySelection(EMPTY_SANCTUARY_SELECTION);
         } else if (returnToPreviousContext) {
@@ -287,8 +363,63 @@ export default function ProjectDetailPage() {
       if (zoneKeyMap[event.key]) {
         event.preventDefault();
         applyEditing(false);
+        if (zoneKeyMap[event.key] !== 'tasks') applyFocusedTaskRegion(null);
         applySelection({ zone: zoneKeyMap[event.key], entityType: 'none', entityId: null });
         return;
+      }
+
+      if (selectionRef.current.zone === 'tasks' && !editingRef.current) {
+        const regionKeyMap: Record<string, TaskRegionId> = {
+          b: 'open',
+          i: 'in_progress',
+          r: 'in_review',
+          c: 'completed',
+        };
+        const regionHotkey = regionKeyMap[event.key.toLowerCase()];
+        if (regionHotkey) {
+          event.preventDefault();
+          applySelection({ zone: 'tasks', entityType: 'none', entityId: null });
+          applyFocusedTaskRegion(focusedTaskRegionRef.current === regionHotkey ? null : regionHotkey);
+          return;
+        }
+        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+          const curProj = projectRef.current;
+          if (curProj && curProj.tasks.length > 0) {
+            event.preventDefault();
+            const layout = computeTaskCourtLayout(
+              curProj.tasks.map((t) => ({
+                id: t.id,
+                title: t.title,
+                description: t.description,
+                status: t.status,
+                priority: t.priority,
+                difficulty: t.difficulty,
+                assignedUserId: t.assignedUserId,
+                assignedUserName: t.assignedUserName,
+                assignedUsername: t.assignedUsername,
+                milestoneId: t.milestoneId,
+                labels: t.labels,
+                updatedAt: t.updatedAt,
+              })),
+              taskDepsRef.current,
+              curProj.milestones.map((m) => ({
+                id: m.id,
+                title: m.title,
+                status: m.status,
+                dueDate: m.dueDate,
+              })),
+              { x: 0, y: 0, z: 0 },
+            );
+            const pool = layout.nodes.filter((n) => matchesTaskCourtFilter(n, taskCourtFilterRef.current));
+            const list = pool.length > 0 ? pool : layout.nodes;
+            const curId = selectionRef.current.entityType === 'task' ? selectionRef.current.entityId : null;
+            const idx = curId ? list.findIndex((n) => n.id === curId) : -1;
+            const delta = event.key === 'ArrowRight' ? 1 : -1;
+            const nextIdx = idx === -1 ? (delta > 0 ? 0 : list.length - 1) : (idx + delta + list.length) % list.length;
+            applySelection({ zone: 'tasks', entityType: 'task', entityId: list[nextIdx].id });
+            return;
+          }
+        }
       }
 
       if (event.key.toLowerCase() === 'f') {
@@ -302,7 +433,7 @@ export default function ProjectDetailPage() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [applyEditing, applySelection, returnToPreviousContext, navigate]);
+  }, [applyEditing, applySelection, applyFocusedTaskRegion, returnToPreviousContext, navigate]);
 
   const requireSignIn = useCallback(() => {
     const tabParam = getTabParamFromSanctuaryZone(selectionRef.current.zone);
@@ -410,8 +541,8 @@ export default function ProjectDetailPage() {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      showNotice('Task created.');
-      await loadProject();
+      showNotice('Task created on Backlog terrace.');
+      await Promise.all([loadProject(), loadTaskDependencies(project.slug)]);
       return true;
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Failed to create task.', 'error');
@@ -435,16 +566,25 @@ export default function ProjectDetailPage() {
     },
   ): Promise<boolean> => {
     if (!project || !user) return false;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      showNotice('You appear to be offline. Reconnect before saving changes.', 'error');
+      return false;
+    }
+    const previousStatus = project.tasks.find((t) => t.id === taskId)?.status;
     setBusyAction(`task-${taskId}`);
     try {
       await apiRequest(`/api/projects/${project.slug}/tasks/${taskId}`, {
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
+      // Wait for real backend confirmation before updating local scene & triggering completion ripple
+      await Promise.all([loadProject(), loadTaskDependencies(project.slug)]);
       if (patch.status === 'completed') {
         emitWorldEvent?.({ type: 'task_completed', targetId: taskId });
+        showNotice('Task confirmed complete.');
+      } else if (previousStatus === 'completed' && patch.status) {
+        showNotice('Task reopened.');
       }
-      await loadProject();
       return true;
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Could not update task.', 'error');
@@ -460,9 +600,46 @@ export default function ProjectDetailPage() {
     try {
       await apiRequest(`/api/projects/${project.slug}/tasks/${taskId}`, { method: 'DELETE' });
       showNotice('Task deleted.');
-      await loadProject();
+      await Promise.all([loadProject(), loadTaskDependencies(project.slug)]);
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Could not delete task.', 'error');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleAddTaskDependency = async (taskId: string, dependsOnTaskId: string): Promise<boolean> => {
+    if (!project || !user) return false;
+    setBusyAction(`dep-${taskId}`);
+    try {
+      await apiRequest(`/api/projects/${project.slug}/tasks/${taskId}/dependencies`, {
+        method: 'POST',
+        body: JSON.stringify({ dependsOnTaskId }),
+      });
+      await loadTaskDependencies(project.slug);
+      showNotice('Dependency linked.');
+      return true;
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Could not link dependency.', 'error');
+      return false;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRemoveTaskDependency = async (taskId: string, depId: string): Promise<boolean> => {
+    if (!project || !user) return false;
+    setBusyAction(`dep-${taskId}`);
+    try {
+      await apiRequest(`/api/projects/${project.slug}/tasks/${taskId}/dependencies/${depId}`, {
+        method: 'DELETE',
+      });
+      await loadTaskDependencies(project.slug);
+      showNotice('Dependency removed.');
+      return true;
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Could not remove dependency.', 'error');
+      return false;
     } finally {
       setBusyAction(null);
     }
@@ -855,6 +1032,16 @@ export default function ProjectDetailPage() {
       onSaveSettings={handleSaveSettings}
       onToggleArchive={handleToggleArchive}
       onReloadProject={() => loadProject(false)}
+      taskDependencies={taskDependencies}
+      dependenciesError={dependenciesError}
+      focusedTaskRegion={focusedTaskRegion}
+      onFocusTaskRegion={applyFocusedTaskRegion}
+      taskCourtFilter={taskCourtFilter}
+      onTaskCourtFilterChange={applyTaskCourtFilter}
+      taskRegionLabelRefs={taskRegionLabelRefs}
+      worldFallback={world?.worldFallback ?? false}
+      onAddTaskDependency={handleAddTaskDependency}
+      onRemoveTaskDependency={handleRemoveTaskDependency}
     />
   );
 }

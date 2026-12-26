@@ -24,8 +24,16 @@ import {
   getSanctuaryCameraPose,
   type SanctuaryZoneId,
 } from '../../lib/projectSanctuary';
+import {
+  TASK_REGION_ORDER,
+  getFocusedTaskCameraPose,
+  getTaskCourtOverviewCameraPose,
+  type TaskRegionId,
+} from '../../lib/spatialTaskCourt';
+import { getDistrictById as getWorldDistrict } from '../../lib/spatialWorld';
 import { NocturnePostShader, createWorldPalette } from './worldMaterials';
 import { buildDraftworkWorld, type WorldEntityMeta } from './worldBuilders';
+import { createSpatialTaskCourtController } from './spatialTaskBuilders';
 import { SpatialLiteWorldMap } from './SpatialLiteWorldMap';
 import { NOCTURNE_SCROLL_EVENT } from '../motion/NocturneScrollChoreography';
 
@@ -60,6 +68,10 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     sanctuarySelection,
     sanctuaryEditing,
     sanctuaryLabelRefs,
+    focusedTaskRegion,
+    setFocusedTaskRegion,
+    taskCourtFilter,
+    taskRegionLabelRefs,
   } = useWorld();
 
   const [contextLost, setContextLost] = useState(false);
@@ -83,7 +95,10 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   const sanctuaryDataRef = useRef(projectSanctuaryData);
   const sanctuarySelRef = useRef(sanctuarySelection);
   const sanctuaryEditRef = useRef(sanctuaryEditing);
+  const focusedRegionRef = useRef(focusedTaskRegion);
+  const taskFilterRef = useRef(taskCourtFilter);
   const onSanctuarySelectRef = useRef(setSanctuarySelection);
+  const onFocusRegionRef = useRef(setFocusedTaskRegion);
   const requestRenderRef = useRef<() => void>(() => {});
   const snapTargetRef = useRef<() => void>(() => {});
   const rebuildDataRef = useRef<() => void>(() => {});
@@ -91,7 +106,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   const rebuildInteractiveSanctuaryRef = useRef<() => void>(() => {});
   const highlightSanctuaryRef = useRef<() => void>(() => {});
   const highlightDiscoverRef = useRef<(slug: string | null) => void>(() => {});
-  const triggerWorldEventRef = useRef<(type: string) => void>(() => {});
+  const triggerWorldEventRef = useRef<(type: string, targetId?: string) => void>(() => {});
   const applyThemeRef = useRef<(t: 'dark' | 'light') => void>(() => {});
 
   themeRef.current = theme;
@@ -113,7 +128,10 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   sanctuaryDataRef.current = projectSanctuaryData;
   sanctuarySelRef.current = sanctuarySelection;
   sanctuaryEditRef.current = sanctuaryEditing;
+  focusedRegionRef.current = focusedTaskRegion;
+  taskFilterRef.current = taskCourtFilter;
   onSanctuarySelectRef.current = setSanctuarySelection;
+  onFocusRegionRef.current = setFocusedTaskRegion;
 
   const shouldUseWebGL = tierConfig.useWebGL && !contextLost;
 
@@ -143,6 +161,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     sanctuarySelection.entityType,
     sanctuarySelection.entityId,
     sanctuaryEditing,
+    focusedTaskRegion,
     activeProjectTelemetry?.activeTab,
   ]);
 
@@ -165,7 +184,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   useEffect(() => {
     highlightSanctuaryRef.current();
     requestRenderRef.current();
-  }, [sanctuarySelection]);
+  }, [sanctuarySelection, focusedTaskRegion, taskCourtFilter, theme]);
 
   useEffect(() => {
     highlightDiscoverRef.current(selectedDiscoverSlug);
@@ -174,7 +193,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
   useEffect(() => {
     if (!lastWorldEvent) return;
-    triggerWorldEventRef.current(lastWorldEvent.type);
+    triggerWorldEventRef.current(lastWorldEvent.type, lastWorldEvent.targetId);
     requestRenderRef.current();
   }, [lastWorldEvent]);
 
@@ -235,6 +254,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       activeTab: telemetryRef.current?.activeTab,
     });
     camera.position.set(initPose.position.x, initPose.position.y, initPose.position.z);
+    const baseCameraPos = camera.position.clone();
     const currentTarget = new THREE.Vector3(initPose.target.x, initPose.target.y, initPose.target.z);
     const desiredPos = new THREE.Vector3(initPose.position.x, initPose.position.y, initPose.position.z);
     const desiredTarget = new THREE.Vector3(initPose.target.x, initPose.target.y, initPose.target.z);
@@ -275,25 +295,40 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     scene.add(keyLight);
 
     // Controlled electric-violet back-rim separating obsidian silhouettes from the void
-    const rimLight = new THREE.DirectionalLight(0xa855f7, isDarkInit ? 2.2 : 0.65);
+    const rimLight = new THREE.DirectionalLight(0xa855f7, isDarkInit ? 1.95 : 0.6);
     rimLight.position.set(-34, 24, -36);
     scene.add(rimLight);
 
     // Movable active-zone spotlight softly tinting surrounding obsidian geometry
-    const hubPoint = new THREE.PointLight(0x7629d9, isDarkInit ? 18 : 6, 44, 1.8);
+    const hubPoint = new THREE.PointLight(0x7629d9, isDarkInit ? 16 : 5, 44, 1.8);
     hubPoint.position.set(0, 8.2, 4.5);
     scene.add(hubPoint);
 
     // Subtle cursor-reactive electric violet light floating over the obsidian basin
-    const cursorLight = new THREE.PointLight(0xa855f7, isDarkInit ? 9 : 0, 22, 1.8);
+    const cursorLight = new THREE.PointLight(0xa855f7, 0, 22, 1.8);
     cursorLight.position.set(0, 2.2, 0);
     scene.add(cursorLight);
+
+    let targetHubIntensity = isDarkInit ? 16 : 5;
+    let targetRimIntensity = isDarkInit ? 1.95 : 0.6;
+    let targetBloomStrength = isDarkInit ? 0.13 : 0.035;
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy?.() ?? 1;
     const palette = createWorldPalette(themeRef.current, maxAniso, isSw);
     const particleCount = isSw ? 140 : Math.round(360 * initialTier.particleFactor);
     const world = buildDraftworkWorld(palette, particleCount);
     scene.add(world.root);
+
+    const projectsOrigin = getWorldDistrict('projects').position;
+    const taskCourt = createSpatialTaskCourtController(
+      palette,
+      projectsOrigin,
+      world.registerInteractable,
+      world.unregisterInteractable,
+      maxAniso,
+    );
+    taskCourt.group.position.set(projectsOrigin.x, projectsOrigin.y, projectsOrigin.z);
+    scene.add(taskCourt.group);
 
     const syncDynamicData = () => {
       world.rebuildProjectNodes(
@@ -325,23 +360,54 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     let cachedSanctuaryLayout = sanctuaryDataRef.current
       ? computeProjectSanctuaryLayout(sanctuaryDataRef.current)
       : null;
+    const getTaskPositionsMap = (): Record<string, { x: number; y: number; z: number }> | undefined => {
+      const tcLayout = taskCourt.getLayout();
+      if (!tcLayout) return undefined;
+      const map: Record<string, { x: number; y: number; z: number }> = {};
+      for (const n of tcLayout.nodes) {
+        map[n.id] = { x: n.position.x, y: n.position.y + n.spineHeight * 0.6, z: n.position.z };
+      }
+      return map;
+    };
+
+    const syncInteractiveSanctuary = () => {
+      cachedSanctuaryLayout = sanctuaryDataRef.current
+        ? computeProjectSanctuaryLayout(sanctuaryDataRef.current)
+        : null;
+      taskCourt.sync(
+        sanctuaryDataRef.current,
+        sanctuarySelRef.current,
+        focusedRegionRef.current,
+        taskFilterRef.current,
+        themeRef.current,
+        capsRef.current.reducedMotion,
+      );
+      world.rebuildInteractiveProjectSanctuary(
+        sanctuaryDataRef.current,
+        sanctuarySelRef.current,
+        getTaskPositionsMap(),
+      );
+    };
+
     if (sanctuaryDataRef.current) {
-      world.rebuildInteractiveProjectSanctuary(sanctuaryDataRef.current, sanctuarySelRef.current);
+      syncInteractiveSanctuary();
     } else {
+      taskCourt.sync(null, null, null, taskFilterRef.current, themeRef.current, true);
       world.rebuildActiveProjectSanctuary(telemetryRef.current);
     }
     rebuildDataRef.current = syncDynamicData;
     rebuildSanctuaryRef.current = () => {
       world.rebuildActiveProjectSanctuary(telemetryRef.current);
     };
-    rebuildInteractiveSanctuaryRef.current = () => {
-      cachedSanctuaryLayout = sanctuaryDataRef.current
-        ? computeProjectSanctuaryLayout(sanctuaryDataRef.current)
-        : null;
-      world.rebuildInteractiveProjectSanctuary(sanctuaryDataRef.current, sanctuarySelRef.current);
-    };
+    rebuildInteractiveSanctuaryRef.current = syncInteractiveSanctuary;
     highlightSanctuaryRef.current = () => {
       world.highlightSanctuarySelection(sanctuarySelRef.current);
+      taskCourt.updateSelectionAndFilter(
+        sanctuarySelRef.current,
+        focusedRegionRef.current,
+        taskFilterRef.current,
+        themeRef.current,
+      );
     };
     highlightDiscoverRef.current = (slug: string | null) => {
       world.highlightProjectNode(slug);
@@ -358,9 +424,9 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       composer.addPass(new RenderPass(scene, camera));
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        isDarkInit ? 0.24 : 0.08,
-        0.46,
-        0.78,
+        isDarkInit ? 0.13 : 0.035,
+        0.38,
+        0.92,
       );
       composer.addPass(bloomPass);
       filmPass = new ShaderPass(NocturnePostShader);
@@ -390,12 +456,15 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       hemi.groundColor.setHex(dark ? 0x0d0716 : 0x766c8c);
       hemi.intensity = dark ? 0.46 : 1.05;
       keyLight.color.setHex(dark ? 0xeae5f2 : 0xfffdff);
-      keyLight.intensity = dark ? 1.75 : 1.75;
-      rimLight.intensity = dark ? 2.2 : 0.65;
-      hubPoint.intensity = dark ? 18 : 6;
-      cursorLight.intensity = dark ? 9 : 0;
+      keyLight.intensity = 1.75;
+      targetRimIntensity = dark ? 1.95 : 0.6;
+      targetHubIntensity = dark ? 16 : 5;
+      targetBloomStrength = dark ? 0.13 : 0.035;
+      rimLight.intensity = targetRimIntensity;
+      hubPoint.intensity = targetHubIntensity;
+      cursorLight.intensity = dark ? cursorCurrentStrength * 9 : 0;
       if (bloomPass) {
-        bloomPass.strength = dark ? 0.24 : 0.08;
+        bloomPass.strength = targetBloomStrength;
       }
       if (filmPass) {
         filmPass.uniforms.uIsLight.value = dark ? 0.0 : 1.0;
@@ -447,34 +516,47 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         viewModeRef.current === 'district' &&
         cachedSanctuaryLayout !== null;
 
-      const pose = useSanctuaryPose
-        ? getSanctuaryCameraPose(sanctuarySelRef.current, cachedSanctuaryLayout!, {
-            isMobile: mobile,
-            editing: sanctuaryEditRef.current,
-          })
-        : getCameraPoseForDistrict(districtRef.current, {
-            isMobile: mobile,
-            viewMode: viewModeRef.current,
-            workspaceMode: wMode,
-            panelOpen: panelOpenRef.current,
-            activeTab: telemetryRef.current?.activeTab,
-          });
-      flightStartPos.copy(camera.position);
+      const inTaskCourt = useSanctuaryPose && sanctuarySelRef.current.zone === 'tasks' && !sanctuaryEditRef.current;
+      const tcLayout = inTaskCourt ? taskCourt.getLayout() : null;
+      const focusedTaskNode =
+        inTaskCourt && sanctuarySelRef.current.entityType === 'task' && sanctuarySelRef.current.entityId && tcLayout
+          ? tcLayout.nodesById[sanctuarySelRef.current.entityId] ?? null
+          : null;
+
+      const pose = focusedTaskNode
+        ? getFocusedTaskCameraPose(focusedTaskNode, projectsOrigin, { isMobile: mobile })
+        : inTaskCourt
+          ? getTaskCourtOverviewCameraPose(projectsOrigin, {
+              isMobile: mobile,
+              focusedRegion: focusedRegionRef.current,
+            })
+          : useSanctuaryPose
+            ? getSanctuaryCameraPose(sanctuarySelRef.current, cachedSanctuaryLayout!, {
+                isMobile: mobile,
+                editing: sanctuaryEditRef.current,
+              })
+            : getCameraPoseForDistrict(districtRef.current, {
+                isMobile: mobile,
+                viewMode: viewModeRef.current,
+                workspaceMode: wMode,
+                panelOpen: panelOpenRef.current,
+                activeTab: telemetryRef.current?.activeTab,
+              });
+      flightStartPos.copy(baseCameraPos);
       desiredPos.set(pose.position.x, pose.position.y, pose.position.z);
       desiredTarget.set(pose.target.x, pose.target.y, pose.target.z);
       flightTotalDist = flightStartPos.distanceTo(desiredPos);
       applyHighlightDistrict(districtRef.current, true);
 
-      // Calm lighting & bloom in focused/editing modes without destroying the 3D scene
+      // Smoothly damp lighting & bloom targets in tick() (zero abrupt snaps)
       const dark = themeRef.current === 'dark';
       const isCalm =
         (wMode === 'focused' && !isSanctuaryRef.current && viewModeRef.current === 'district' && districtRef.current !== 'home') ||
-        (isSanctuaryRef.current && sanctuaryEditRef.current);
-      hubPoint.intensity = dark ? (isCalm ? 10 : isSanctuaryRef.current ? 24 : 18) : (isCalm ? 4 : 6);
-      rimLight.intensity = dark ? (isCalm ? 1.4 : isSanctuaryRef.current ? 2.5 : 2.2) : (isCalm ? 0.5 : 0.65);
-      if (bloomPass) {
-        bloomPass.strength = dark ? (isCalm ? 0.14 : 0.24) : (isCalm ? 0.05 : 0.08);
-      }
+        (isSanctuaryRef.current && sanctuaryEditRef.current) ||
+        inTaskCourt;
+      targetHubIntensity = dark ? (isCalm ? 11 : isSanctuaryRef.current ? 18 : 16) : (isCalm ? 4 : 5);
+      targetRimIntensity = dark ? (isCalm ? 1.35 : isSanctuaryRef.current ? 2.1 : 1.95) : (isCalm ? 0.48 : 0.6);
+      targetBloomStrength = dark ? (isCalm ? 0.08 : 0.13) : (isCalm ? 0.025 : 0.035);
     };
     snapTargetRef.current = setCameraTargetFromState;
     applyHighlightDistrict(districtRef.current, true);
@@ -528,12 +610,51 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         viewModeRef.current === 'district' &&
         cachedSanctuaryLayout !== null;
 
+      const inTaskCourtView =
+        inSanctuary &&
+        sanctuarySelRef.current.zone === 'tasks' &&
+        !sanctuaryEditRef.current &&
+        !hudHiddenRef.current;
+
+      // Project interactive 4-region Task Court headers (zero React re-renders per frame)
+      const tcLayout = taskCourt.getLayout();
+      for (const rId of TASK_REGION_ORDER) {
+        const rEl = taskRegionLabelRefs.current[rId];
+        if (!rEl) continue;
+        const rData = tcLayout?.regions.find((r) => r.id === rId);
+        if (!inTaskCourtView || !rData) {
+          rEl.style.opacity = '0';
+          rEl.style.pointerEvents = 'none';
+          continue;
+        }
+        projVec.set(rData.anchorWorld.x, rData.anchorWorld.y, rData.anchorWorld.z);
+        projVec.project(camera);
+        const inFront = projVec.z >= -1 && projVec.z <= 1;
+        const sx = (projVec.x * 0.5 + 0.5) * cw;
+        const sy = (-projVec.y * 0.5 + 0.5) * ch;
+        const onScreen = sx > 44 && sx < cw - 44 && sy > 110 && sy < ch - 190;
+        if (inFront && onScreen) {
+          rEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+          const isFocusedRegion = focusedRegionRef.current === rId;
+          rEl.style.opacity =
+            sanctuarySelRef.current.entityType === 'task'
+              ? '0.42'
+              : focusedRegionRef.current && !isFocusedRegion
+                ? '0.52'
+                : '0.96';
+          rEl.style.pointerEvents = 'auto';
+        } else {
+          rEl.style.opacity = '0';
+          rEl.style.pointerEvents = 'none';
+        }
+      }
+
       // Project interactive 3D sector anchors when inside a Project Sanctuary
       const sanctuaryZones: SanctuaryZoneId[] = ['core', 'tasks', 'roadmap', 'knowledge', 'team'];
       for (const zId of sanctuaryZones) {
         const sEl = sanctuaryLabelRefs.current[zId];
         if (!sEl) continue;
-        if (!inSanctuary || hudHiddenRef.current || sanctuaryEditRef.current) {
+        if (!inSanctuary || hudHiddenRef.current || sanctuaryEditRef.current || inTaskCourtView) {
           sEl.style.opacity = '0';
           sEl.style.pointerEvents = 'none';
           continue;
@@ -647,7 +768,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     let timerId = 0;
     let needsRender = true;
     let lastTime = performance.now();
-    let elapsed = 0;
+    let shaderTime = 1.2;
     const gl = renderer.getContext();
     const isGl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
 
@@ -707,7 +828,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       const now = performance.now();
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
-      elapsed += dt;
 
       // WASD free-roam movement on the continuous obsidian basin
       let moveX = 0;
@@ -743,55 +863,74 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         needsRender = true;
       }
 
-      // Exponential frame-rate-independent damping with graceful arc elevation during long flights
-      const posDist = camera.position.distanceTo(desiredPos);
+      // Exponential frame-rate-independent damping on baseCameraPos (never accumulates offsets)
+      const posDist = baseCameraPos.distanceTo(desiredPos);
       const tgtDist = currentTarget.distanceTo(desiredTarget);
-      const moving = posDist > 0.03 || tgtDist > 0.03;
+      const moving = posDist > 0.025 || tgtDist > 0.025;
+      let arcOffsetY = 0;
 
       if (moving) {
         const k = capsRef.current.reducedMotion ? 1 : 1 - Math.exp(-5.4 * dt);
-        camera.position.lerp(desiredPos, k);
+        baseCameraPos.lerp(desiredPos, k);
         currentTarget.lerp(desiredTarget, k);
 
-        // Subtle arched ascent during cross-world transitions (> 14m) so travel feels soaring & intentional
+        // Subtle arched ascent during cross-world transitions (> 14m) applied as a pure offset
         if (!capsRef.current.reducedMotion && flightTotalDist > 14) {
-          const progress = Math.max(0, Math.min(1, 1 - posDist / flightTotalDist));
-          const arcLift = Math.sin(progress * Math.PI) * Math.min(7.5, flightTotalDist * 0.11);
-          camera.position.y += arcLift * k * 0.55;
+          const progress = Math.max(0, Math.min(1, 1 - baseCameraPos.distanceTo(desiredPos) / flightTotalDist));
+          arcOffsetY = Math.sin(progress * Math.PI) * Math.min(5.5, flightTotalDist * 0.09);
         }
-
-        camera.lookAt(currentTarget);
         needsRender = true;
-      } else if (orbitUserActive && !pointerDown && moveX === 0 && moveZ === 0) {
-        orbitUserActive = false;
+      } else {
+        baseCameraPos.copy(desiredPos);
+        currentTarget.copy(desiredTarget);
+        if (orbitUserActive && !pointerDown && moveX === 0 && moveZ === 0) {
+          orbitUserActive = false;
+        }
       }
 
-      // Calm decorative intensity when working inside Focused workspace mode
+      // Calm decorative intensity when working inside Focused workspace or Task Court
       const isFocusedMode =
-        workspaceModeRef.current === 'focused' &&
-        viewModeRef.current === 'district' &&
-        districtRef.current !== 'home';
+        (workspaceModeRef.current === 'focused' &&
+          viewModeRef.current === 'district' &&
+          districtRef.current !== 'home') ||
+        (isSanctuaryRef.current && sanctuaryEditRef.current);
       const motionScale = isFocusedMode ? 0.25 : 1.0;
 
-      // Organic shader motion, cursor spotlight smoothing & subtle sculpture breathing
+      // Smoothly damp lighting & bloom intensities (zero abrupt jumps)
+      const lightLerp = Math.min(1, dt * 3.5);
+      if (Math.abs(hubPoint.intensity - targetHubIntensity) > 0.05) {
+        hubPoint.intensity += (targetHubIntensity - hubPoint.intensity) * lightLerp;
+        needsRender = true;
+      }
+      if (Math.abs(rimLight.intensity - targetRimIntensity) > 0.01) {
+        rimLight.intensity += (targetRimIntensity - rimLight.intensity) * lightLerp;
+        needsRender = true;
+      }
+      if (bloomPass && Math.abs(bloomPass.strength - targetBloomStrength) > 0.002) {
+        bloomPass.strength += (targetBloomStrength - bloomPass.strength) * lightLerp;
+        needsRender = true;
+      }
+
+      // Continuous shader time accumulation (never jumps when toggling Focus)
       const idleAnim = tierRef.current.idleAnimation && !isSw;
       if (idleAnim) {
-        palette.setTime(1.2 + elapsed * (isFocusedMode ? 0.45 : 1.0));
+        shaderTime += dt * (isFocusedMode ? 0.35 : 0.72);
+        palette.setTime(shaderTime);
         const curMeta = getDistrictById(highlightedDistrict);
-        palette.setMood(curMeta.moodSkyHex, curMeta.moodHorizonHex, curMeta.moodGlowHex, Math.min(1, dt * 1.6));
-        smoothPX += (parallaxX - smoothPX) * Math.min(1, dt * 3.0);
-        smoothPY += (parallaxY - smoothPY) * Math.min(1, dt * 3.0);
+        palette.setMood(curMeta.moodSkyHex, curMeta.moodHorizonHex, curMeta.moodGlowHex, Math.min(1, dt * 1.4));
+
+        const targetPX = pointerDown || orbitUserActive ? 0 : parallaxX;
+        const targetPY = pointerDown || orbitUserActive ? 0 : parallaxY;
+        smoothPX += (targetPX - smoothPX) * Math.min(1, dt * 2.8);
+        smoothPY += (targetPY - smoothPY) * Math.min(1, dt * 2.8);
 
         cursorCurrentX += (cursorTargetX - cursorCurrentX) * Math.min(1, dt * 6.0);
         cursorCurrentZ += (cursorTargetZ - cursorCurrentZ) * Math.min(1, dt * 6.0);
         cursorCurrentStrength += (cursorTargetStrength - cursorCurrentStrength) * Math.min(1, dt * 4.0);
         palette.setCursorWorld(cursorCurrentX, cursorCurrentZ, cursorCurrentStrength * motionScale);
         cursorLight.position.set(cursorCurrentX, 2.2, cursorCurrentZ);
-        if (themeRef.current === 'dark') {
-          cursorLight.intensity = 11 * cursorCurrentStrength * motionScale;
-        }
+        cursorLight.intensity = themeRef.current === 'dark' ? 9 * cursorCurrentStrength * motionScale : 0;
 
-        // Scroll-linked camera breathing + post-FX velocity & Fresnel transition surge
         scrollCurrent += (scrollTarget - scrollCurrent) * Math.min(1, dt * 4.5);
         const targetVel = moving ? Math.min(1, posDist / 24) : 0;
         transitionVel += (targetVel - transitionVel) * Math.min(1, dt * 6.5);
@@ -802,27 +941,37 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         palette.setTransitionPulse(transitionVel);
         palette.setHoverPulse(hoverPulse);
         if (filmPass) {
-          filmPass.uniforms.uTime.value = elapsed;
+          filmPass.uniforms.uTime.value = shaderTime;
           filmPass.uniforms.uVelocity.value = transitionVel;
           filmPass.uniforms.uScroll.value = scrollCurrent;
         }
 
-        if (!moving && !pointerDown && !orbitUserActive) {
-          camera.position.x = desiredPos.x + smoothPX * 0.85 * motionScale;
-          camera.position.y = desiredPos.y + smoothPY * 0.45 * motionScale + scrollCurrent * 1.45 * motionScale;
-          camera.lookAt(currentTarget);
-        }
+        // Compose final camera pose cleanly from base + damped offsets (zero end-of-flight snap)
+        camera.position.set(
+          baseCameraPos.x + smoothPX * 0.65 * motionScale,
+          baseCameraPos.y + arcOffsetY + smoothPY * 0.35 * motionScale + scrollCurrent * 1.15 * motionScale,
+          baseCameraPos.z,
+        );
+        camera.lookAt(currentTarget);
+
         for (const a of world.animated) {
           if (a.kind === 'spinY') a.obj.rotation.y += a.speed * dt * motionScale;
           else if (a.kind === 'spinX') a.obj.rotation.x += a.speed * dt * motionScale;
           else if (a.kind === 'spinZ') a.obj.rotation.z += a.speed * dt * motionScale;
           else if (a.kind === 'bob' && typeof a.baseY === 'number') {
             a.obj.position.y =
-              a.baseY + Math.sin(elapsed * a.speed + (a.phase ?? 0)) * (a.amp ?? 0.14) * motionScale;
+              a.baseY + Math.sin(shaderTime * a.speed + (a.phase ?? 0)) * (a.amp ?? 0.08) * motionScale;
           }
         }
         needsRender = true;
+      } else if (moving) {
+        camera.position.set(baseCameraPos.x, baseCameraPos.y + arcOffsetY, baseCameraPos.z);
+        camera.lookAt(currentTarget);
       }
+
+      // Advance damped spatial task artifact transitions (back-end confirmed status/completion moves)
+      const tasksMoving = taskCourt.animate(dt, capsRef.current.reducedMotion);
+      if (tasksMoving) needsRender = true;
 
       if (needsRender) {
         const renderStart = performance.now();
@@ -833,21 +982,29 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         needsRender = false;
       }
 
-      if (moving || idleAnim || keys.size > 0) {
+      if (moving || tasksMoving || idleAnim || keys.size > 0) {
         afterDraw(tick);
       }
     };
 
-    triggerWorldEventRef.current = (type: string) => {
-      if (type === 'task_completed' || type === 'milestone_updated' || type === 'document_opened') {
+    triggerWorldEventRef.current = (type: string, targetId?: string) => {
+      const rippleNow = shaderTime - 1.2;
+      if (type === 'task_completed') {
+        const node = targetId ? taskCourt.getLayout()?.nodesById[targetId] : null;
+        if (node) {
+          palette.triggerRipple(projectsOrigin.x + node.position.x, projectsOrigin.z + node.position.z, rippleNow);
+        } else {
+          palette.triggerRipple(projectsOrigin.x + 15.6, projectsOrigin.z + 1.7, rippleNow);
+        }
+      } else if (type === 'milestone_updated' || type === 'document_opened') {
         const pd = getDistrictById('projects');
-        palette.triggerRipple(pd.position.x, pd.position.z, elapsed);
+        palette.triggerRipple(pd.position.x, pd.position.z, rippleNow);
       } else if (type === 'project_created') {
         const dd = getDistrictById('discover');
-        palette.triggerRipple(dd.position.x, dd.position.z, elapsed);
+        palette.triggerRipple(dd.position.x, dd.position.z, rippleNow);
       } else if (type === 'destination_entered') {
         const cur = getDistrictById(districtRef.current);
-        palette.triggerRipple(cur.position.x, cur.position.z, elapsed);
+        palette.triggerRipple(cur.position.x, cur.position.z, rippleNow);
       }
       needsRender = true;
       scheduleTick();
@@ -960,7 +1117,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       if (wasSingleClick) {
         // Trigger a luminous concentric shockwave ripple on the obsidian basin at click origin
         updateCursorWorldPoint(e.clientX, e.clientY);
-        palette.triggerRipple(cursorTargetX, cursorTargetZ, elapsed);
+        palette.triggerRipple(cursorTargetX, cursorTargetZ, shaderTime - 1.2);
         needsRender = true;
         scheduleTick();
 
@@ -969,20 +1126,32 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           hoverCbRef.current(null);
           if (entity.kind === 'district') {
             const dMeta = getDistrictById(entity.id as WorldDistrictId);
-            palette.triggerRipple(dMeta.position.x, dMeta.position.z, elapsed);
+            palette.triggerRipple(dMeta.position.x, dMeta.position.z, shaderTime - 1.2);
             flyToRef.current(entity.id as WorldDistrictId);
           } else if (entity.kind === 'project') {
             flyToRef.current('projects', { openPanel: true, routeOverride: entity.route });
           } else if (entity.kind === 'community') {
             flyToRef.current('profile', { openPanel: true, routeOverride: entity.route });
           } else if (entity.kind === 'sanctuary' && entity.zone) {
-            onSanctuarySelectRef.current({
-              zone: entity.zone,
-              entityType: entity.entityType ?? 'none',
-              entityId: entity.entityType && entity.entityType !== 'none' ? entity.id : null,
-            });
+            if (entity.id.startsWith('region:')) {
+              const regionId = entity.id.slice('region:'.length) as TaskRegionId;
+              onFocusRegionRef.current(focusedRegionRef.current === regionId ? null : regionId);
+              onSanctuarySelectRef.current({ zone: 'tasks', entityType: 'none', entityId: null });
+            } else {
+              if (entity.entityType === 'task') {
+                onFocusRegionRef.current(null);
+              }
+              onSanctuarySelectRef.current({
+                zone: entity.zone,
+                entityType: entity.entityType ?? 'none',
+                entityId: entity.entityType && entity.entityType !== 'none' ? entity.id : null,
+              });
+            }
           }
         }
+      }
+      if (e.pointerType !== 'mouse') {
+        cursorTargetStrength = 0;
       }
       if (activePointers.size === 0) {
         pointerDown = false;
@@ -1127,6 +1296,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       window.removeEventListener(NOCTURNE_SCROLL_EVENT, onWorkspaceScroll);
       if (bloomPass) bloomPass.dispose();
       if (composer) composer.dispose();
+      taskCourt.dispose();
       envTarget.dispose();
       for (const g of world.geometries) g.dispose();
       for (const d of palette.disposables) d.dispose();

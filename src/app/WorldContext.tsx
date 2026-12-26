@@ -37,6 +37,11 @@ import {
   type SanctuarySelection,
   type SanctuaryZoneId,
 } from '../lib/projectSanctuary';
+import {
+  EMPTY_TASK_FILTER,
+  type TaskCourtFilter,
+  type TaskRegionId,
+} from '../lib/spatialTaskCourt';
 
 export interface ProjectedDistrictLabel {
   id: WorldDistrictId;
@@ -129,6 +134,11 @@ interface WorldContextValue {
   sanctuaryEditing: boolean;
   setSanctuaryEditing: (editing: boolean) => void;
   sanctuaryLabelRefs: React.MutableRefObject<Partial<Record<SanctuaryZoneId, HTMLButtonElement | null>>>;
+  focusedTaskRegion: TaskRegionId | null;
+  setFocusedTaskRegion: (region: TaskRegionId | null) => void;
+  taskCourtFilter: TaskCourtFilter;
+  setTaskCourtFilter: (filter: TaskCourtFilter) => void;
+  taskRegionLabelRefs: React.MutableRefObject<Partial<Record<TaskRegionId, HTMLButtonElement | null>>>;
 }
 
 const WorldContext = createContext<WorldContextValue | null>(null);
@@ -180,6 +190,8 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const [projectSanctuaryData, setProjectSanctuaryDataState] = useState<SanctuarySceneData | null>(null);
   const [sanctuarySelection, setSanctuarySelectionState] = useState<SanctuarySelection>(EMPTY_SANCTUARY_SELECTION);
   const [sanctuaryEditing, setSanctuaryEditing] = useState(false);
+  const [focusedTaskRegion, setFocusedTaskRegion] = useState<TaskRegionId | null>(null);
+  const [taskCourtFilter, setTaskCourtFilter] = useState<TaskCourtFilter>(EMPTY_TASK_FILTER);
 
   const isProjectSanctuary = useMemo(
     () => /^\/projects\/(?!create$)[^/]+\/?$/.test(pathname),
@@ -187,6 +199,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   );
 
   const sanctuaryLabelRefs = useRef<Partial<Record<SanctuaryZoneId, HTMLButtonElement | null>>>({});
+  const taskRegionLabelRefs = useRef<Partial<Record<TaskRegionId, HTMLButtonElement | null>>>({});
   const prevRouteRef = useRef<{ route: string; districtId: WorldDistrictId; label: string } | null>(null);
   const poppingRef = useRef(false);
   const eventSeqRef = useRef(0);
@@ -239,6 +252,8 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       setProjectSanctuaryDataState(null);
       setSanctuarySelectionState(EMPTY_SANCTUARY_SELECTION);
       setSanctuaryEditing(false);
+      setFocusedTaskRegion(null);
+      setTaskCourtFilter(EMPTY_TASK_FILTER);
     }
   }, [isProjectSanctuary]);
 
@@ -519,6 +534,11 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       sanctuaryEditing,
       setSanctuaryEditing,
       sanctuaryLabelRefs,
+      focusedTaskRegion,
+      setFocusedTaskRegion,
+      taskCourtFilter,
+      setTaskCourtFilter,
+      taskRegionLabelRefs,
     }),
     [
       activeDistrict,
@@ -566,6 +586,8 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       sanctuarySelection,
       setSanctuarySelection,
       sanctuaryEditing,
+      focusedTaskRegion,
+      taskCourtFilter,
     ],
   );
 

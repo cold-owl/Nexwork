@@ -32,10 +32,18 @@ import {
   type SanctuarySelection,
   type SanctuaryZoneId,
 } from '../../lib/projectSanctuary';
+import {
+  EMPTY_TASK_FILTER,
+  TASK_REGION_ORDER,
+  type TaskCourtFilter,
+  type TaskDependencyEdgeInput,
+  type TaskRegionId,
+} from '../../lib/spatialTaskCourt';
 import { formatDifficultyLabel, formatRelativeDate, formatShortDate } from '../../lib/format';
 import { canDeleteTask, canEditTask } from '../../lib/permissions';
 import { Button } from '../ui/Button';
 import { RichMarkdownEditor, SafeMarkdown } from '../ui/SafeMarkdown';
+import { SpatialTaskSurface } from './SpatialTaskSurface';
 import { WorkspaceDiscussionsTab } from './WorkspaceDiscussionsTab';
 import { WorkspaceGithubTab } from './WorkspaceGithubTab';
 import { WorkspaceActivityTab } from './WorkspaceActivityTab';
@@ -155,6 +163,16 @@ export interface SpatialProjectSanctuaryProps {
     summary: string;
     referenceUrl?: string;
   }) => Promise<boolean>;
+  taskDependencies?: TaskDependencyEdgeInput[];
+  dependenciesError?: string | null;
+  focusedTaskRegion?: TaskRegionId | null;
+  onFocusTaskRegion?: (region: TaskRegionId | null) => void;
+  taskCourtFilter?: TaskCourtFilter;
+  onTaskCourtFilterChange?: (next: TaskCourtFilter) => void;
+  taskRegionLabelRefs?: React.MutableRefObject<Partial<Record<TaskRegionId, HTMLButtonElement | null>>>;
+  worldFallback?: boolean;
+  onAddTaskDependency?: (taskId: string, dependsOnTaskId: string) => Promise<boolean>;
+  onRemoveTaskDependency?: (taskId: string, depId: string) => Promise<boolean>;
 }
 
 const STATUS_ACTIONS: Array<{ status: TaskStatus; label: string }> = [
@@ -229,6 +247,16 @@ export function SpatialProjectSanctuary({
   onSaveSettings,
   onToggleArchive,
   onReloadProject,
+  taskDependencies = [],
+  dependenciesError = null,
+  focusedTaskRegion = null,
+  onFocusTaskRegion,
+  taskCourtFilter = EMPTY_TASK_FILTER,
+  onTaskCourtFilterChange,
+  taskRegionLabelRefs,
+  worldFallback = false,
+  onAddTaskDependency,
+  onRemoveTaskDependency,
 }: SpatialProjectSanctuaryProps) {
   // Contextual form states
   const [joinOpen, setJoinOpen] = useState(false);
@@ -266,6 +294,17 @@ export function SpatialProjectSanctuary({
   const [docDraftTitle, setDocDraftTitle] = useState('');
   const [docDraftSection, setDocDraftSection] = useState('');
   const [docDraftBody, setDocDraftBody] = useState('');
+
+  const [taskFocusTitle, setTaskFocusTitle] = useState('');
+  const [taskFocusDesc, setTaskFocusDesc] = useState('');
+  const [taskFocusPriority, setTaskFocusPriority] = useState<TaskPriority>('medium');
+  const [taskFocusDifficulty, setTaskFocusDifficulty] = useState<DifficultyLevel>('intermediate');
+  const [taskFocusStatus, setTaskFocusStatus] = useState<TaskStatus>('open');
+  const [taskFocusAssignee, setTaskFocusAssignee] = useState('');
+  const [taskFocusMilestone, setTaskFocusMilestone] = useState('');
+  const [taskFocusLabels, setTaskFocusLabels] = useState('');
+  const [taskFocusBlockerId, setTaskFocusBlockerId] = useState('');
+  const [localTaskRegionLabelRefs] = useState<React.MutableRefObject<Partial<Record<TaskRegionId, HTMLButtonElement | null>>>>(() => ({ current: {} }));
 
   const tasksCompleted = useMemo(
     () => project.tasks.filter((t) => t.status === 'completed').length,
@@ -313,6 +352,20 @@ export function SpatialProjectSanctuary({
     setDocDraftBody(selectedDoc.contentMarkdown);
   }, [editing, selectedDoc]);
 
+  // Hydrate full precision task editor fields whenever a task enters focused editing
+  useEffect(() => {
+    if (!editing || !selectedTask) return;
+    setTaskFocusTitle(selectedTask.title);
+    setTaskFocusDesc(selectedTask.description);
+    setTaskFocusPriority(selectedTask.priority);
+    setTaskFocusDifficulty(selectedTask.difficulty);
+    setTaskFocusStatus(selectedTask.status);
+    setTaskFocusAssignee(selectedTask.assignedUserId ?? '');
+    setTaskFocusMilestone(selectedTask.milestoneId ?? '');
+    setTaskFocusLabels((selectedTask.labels ?? []).join(', '));
+    setTaskFocusBlockerId('');
+  }, [editing, selectedTask]);
+
   const filteredDocs = useMemo(() => {
     const q = docSearch.trim().toLowerCase();
     if (!q) return docs;
@@ -356,7 +409,8 @@ export function SpatialProjectSanctuary({
     { zone: 'team', label: activeMembers.length > 0 ? `Team · ${activeMembers.length}` : 'Team' },
   ];
 
-  const isDrawerOpen = selection.zone !== 'core' && !editing;
+  // Tasks zone uses its dedicated contextual spatial Task Court bottom surface — never the right-side drawer
+  const isDrawerOpen = selection.zone !== 'core' && selection.zone !== 'tasks' && !editing;
   const openDocEditor = (doc: SpatialDocItem, expand = false) => {
     setDocDraftTitle(doc.title);
     setDocDraftSection(doc.section);
@@ -504,8 +558,31 @@ export function SpatialProjectSanctuary({
         })}
       </div>
 
-      {/* Minimal Top-Left Unboxed Project Identity Plate (hidden in focused editor so titles never collide) */}
+      {/* Minimal Top-Left Unboxed Project Identity Plate (compact while inside Task Court so 3D canvas dominates) */}
       {!editing ? (
+        selection.zone === 'tasks' ? (
+          <div className="pointer-events-auto fixed top-[68px] left-4 sm:left-8 z-20 flex items-center gap-2.5 max-w-[min(58vw,460px)]">
+            <button
+              type="button"
+              onClick={onReturnPrevious}
+              className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
+              aria-label={`Return to ${previousLabel ?? 'Discover'}`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{previousLabel ?? 'Discover'}</span>
+            </button>
+            <span aria-hidden="true" className="text-ink-muted/40">/</span>
+            <h1
+              className="font-display text-sm sm:text-base font-semibold tracking-[-0.02em] text-ink truncate"
+              style={{ textShadow: '0 1px 12px rgba(6,4,10,0.92)' }}
+            >
+              {project.name}
+            </h1>
+            <span className="hidden md:inline font-mono text-[11px] text-ink-muted tabular-nums shrink-0">
+              {progressPct}%
+            </span>
+          </div>
+        ) : (
         <div className="pointer-events-none fixed top-[68px] left-5 sm:left-8 right-5 sm:right-auto z-20 flex flex-col items-start gap-1.5 max-w-[min(460px,calc(100vw-40px))]">
           <div className="pointer-events-auto flex items-center gap-2 text-[11px] font-mono text-ink-muted">
             <button
@@ -554,7 +631,7 @@ export function SpatialProjectSanctuary({
                 setJoinSkills('');
               }
             }}
-            className="pointer-events-auto mt-2 w-full max-w-sm p-3.5 border-l-2 border-accent space-y-2.5"
+            className="pointer-events-auto mt-2 w-full max-w-sm p-3.5 border-t border-accent/70 space-y-2.5"
             style={{ backgroundColor: 'rgba(10, 6, 17, 0.94)' }}
           >
             <div className="flex items-center justify-between">
@@ -582,13 +659,14 @@ export function SpatialProjectSanctuary({
           </form>
         ) : null}
         </div>
+        )
       ) : null}
 
       {/* Transient crisp inline feedback toast */}
       {notice ? (
         <div
           role={notice.kind === 'error' ? 'alert' : 'status'}
-          className={`pointer-events-auto fixed top-[60px] left-1/2 -translate-x-1/2 z-40 px-4 py-2 border-l-2 text-xs flex items-center gap-3 ${
+          className={`pointer-events-auto fixed top-[60px] left-1/2 -translate-x-1/2 z-40 px-4 py-2 border-t text-xs flex items-center gap-3 ${
             notice.kind === 'error' ? 'border-danger text-danger' : 'border-accent text-ink'
           }`}
           style={{ backgroundColor: 'rgba(10, 6, 17, 0.96)' }}
@@ -607,7 +685,37 @@ export function SpatialProjectSanctuary({
         </div>
       ) : null}
 
-      {/* CONTEXTUAL RIGHT-EDGE WORK SURFACE (slides open only on sector/entity selection; leaves >60% 3D scene live!) */}
+      {/* DEDICATED SPATIAL TASK COURT SURFACE (bottom work deck + 3D region anchors + zero-WebGL fallback) */}
+      {selection.zone === 'tasks' && !editing ? (
+        <SpatialTaskSurface
+          project={project}
+          activeMembers={activeMembers}
+          currentUserId={currentUserId}
+          platformRole={platformRole}
+          isSignedIn={isSignedIn}
+          isActiveMember={isActiveMember}
+          isMaintainer={isMaintainer}
+          busyAction={busyAction}
+          selection={selection}
+          onSelect={onSelect}
+          onOpenFocusedEditor={() => onSetEditing(true)}
+          taskDependencies={taskDependencies}
+          dependenciesError={dependenciesError}
+          focusedTaskRegion={focusedTaskRegion}
+          onFocusTaskRegion={onFocusTaskRegion ?? (() => {})}
+          taskCourtFilter={taskCourtFilter}
+          onTaskCourtFilterChange={onTaskCourtFilterChange ?? (() => {})}
+          taskRegionLabelRefs={taskRegionLabelRefs ?? localTaskRegionLabelRefs}
+          worldFallback={worldFallback}
+          onCreateTask={onCreateTask}
+          onUpdateTask={onUpdateTask}
+          onDeleteTask={onDeleteTask}
+          onAddTaskDependency={onAddTaskDependency}
+          onRemoveTaskDependency={onRemoveTaskDependency}
+        />
+      ) : null}
+
+      {/* CONTEXTUAL RIGHT-EDGE WORK SURFACE (slides open only on non-task sector selection; leaves >60% 3D scene live!) */}
       {isDrawerOpen ? (
         <aside
           aria-label={`${selection.zone} contextual work surface`}
@@ -1504,34 +1612,430 @@ export function SpatialProjectSanctuary({
                   <SafeMarkdown content={selectedDoc.contentMarkdown} />
                 </div>
               )
-            ) : selectedTask ? (
-              <div className="space-y-4 max-w-2xl">
-                <h3 className="font-display text-2xl font-semibold text-ink">{selectedTask.title}</h3>
-                <p className="text-sm text-ink-secondary whitespace-pre-wrap leading-relaxed">
-                  {selectedTask.description || 'No additional description yet.'}
-                </p>
-                <div className="flex flex-wrap gap-2 pt-2">
-                  {STATUS_ACTIONS.map((opt) => (
-                    <button
-                      key={opt.status}
-                      type="button"
-                      disabled={
-                        !currentUserId ||
-                        !canEditTask(project.viewerMembership, currentUserId, selectedTask.assignedUserId, platformRole)
-                      }
-                      onClick={() => onUpdateTask(selectedTask.id, { status: opt.status })}
-                      className={`h-9 px-3 text-xs font-medium border cursor-pointer ${
-                        selectedTask.status === opt.status
-                          ? 'border-accent text-ink bg-accent/15'
-                          : 'border-line text-ink-secondary hover:text-ink'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+            ) : selectedTask ? (() => {
+              const allowedEdit =
+                Boolean(currentUserId) &&
+                canEditTask(
+                  project.viewerMembership,
+                  currentUserId!,
+                  selectedTask.assignedUserId,
+                  platformRole,
+                );
+              const allowedDelete =
+                Boolean(currentUserId) &&
+                canDeleteTask(
+                  project.viewerMembership,
+                  currentUserId!,
+                  selectedTask.creatorId,
+                  platformRole,
+                );
+              const busyThis = busyAction === `task-${selectedTask.id}`;
+              const taskBlockers = taskDependencies
+                .filter((d) => d.taskId === selectedTask.id)
+                .map((edge) => ({
+                  edge,
+                  task: project.tasks.find((t) => t.id === edge.dependsOnTaskId) ?? null,
+                }))
+                .filter((x): x is { edge: TaskDependencyEdgeInput; task: ProjectTask } => Boolean(x.task));
+              const taskDependents = project.tasks.filter((t) =>
+                taskDependencies.some((d) => d.dependsOnTaskId === selectedTask.id && d.taskId === t.id),
+              );
+              const blockerOptions = project.tasks.filter(
+                (t) => t.id !== selectedTask.id && !taskBlockers.some((b) => b.task.id === t.id),
+              );
+              const linkedMs = selectedTask.milestoneId
+                ? project.milestones.find((m) => m.id === selectedTask.milestoneId) ?? null
+                : null;
+              const focusStatusLabels: Record<TaskStatus, string> = {
+                open: 'Backlog',
+                in_progress: 'Active',
+                in_review: 'In review',
+                completed: 'Completed',
+              };
+              const assigneeMissing = Boolean(
+                selectedTask.assignedUserId &&
+                  !activeMembers.some((m) => m.userId === selectedTask.assignedUserId),
+              );
+              return (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                  {/* Left column: Writing & acceptance criteria */}
+                  <div className="lg:col-span-7 space-y-6">
+                    {allowedEdit ? (
+                      <form
+                        id="focused-task-form"
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const parsedLabels = taskFocusLabels
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean)
+                            .slice(0, 6);
+                          const ok = await onUpdateTask(selectedTask.id, {
+                            title: taskFocusTitle.trim() || selectedTask.title,
+                            description: taskFocusDesc.trim(),
+                            priority: taskFocusPriority,
+                            difficulty: taskFocusDifficulty,
+                            status: taskFocusStatus,
+                            assignedUserId: taskFocusAssignee || null,
+                            milestoneId: taskFocusMilestone || null,
+                            labels: parsedLabels,
+                          });
+                          if (ok) onSetEditing(false);
+                        }}
+                        className="space-y-5"
+                      >
+                        <div className="space-y-1.5">
+                          <label className="block text-xs text-ink-muted">Title</label>
+                          <input
+                            required
+                            minLength={3}
+                            maxLength={120}
+                            value={taskFocusTitle}
+                            onChange={(e) => setTaskFocusTitle(e.target.value)}
+                            className="w-full pb-2 text-2xl font-display font-semibold tracking-[-0.025em] bg-transparent border-b border-line focus:border-accent text-ink focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="block text-xs text-ink-muted">
+                            Description &amp; acceptance criteria
+                          </label>
+                          <textarea
+                            maxLength={1500}
+                            rows={10}
+                            value={taskFocusDesc}
+                            onChange={(e) => setTaskFocusDesc(e.target.value)}
+                            placeholder="Describe scope, architecture notes, and completion criteria…"
+                            className="w-full py-2 text-[14.5px] bg-transparent border-b border-line focus:border-accent text-ink-secondary leading-relaxed resize-y focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <Button type="submit" variant="primary" disabled={busyThis}>
+                              {busyThis ? 'Saving…' : 'Save & return'}
+                            </Button>
+                            {selectedTask.status !== 'completed' ? (
+                              <button
+                                type="button"
+                                disabled={busyThis}
+                                onClick={async () => {
+                                  const ok = await onUpdateTask(selectedTask.id, { status: 'completed' });
+                                  if (ok) onSetEditing(false);
+                                }}
+                                className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:text-ink border-b border-accent cursor-pointer disabled:opacity-50"
+                              >
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Complete task</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyThis}
+                                onClick={async () => {
+                                  const ok = await onUpdateTask(selectedTask.id, { status: 'in_progress' });
+                                  if (ok) onSetEditing(false);
+                                }}
+                                className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:text-ink border-b border-accent cursor-pointer disabled:opacity-50"
+                              >
+                                <span>Reopen task</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onSetEditing(false)}
+                              className="text-xs text-ink-muted hover:text-ink cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                          {allowedDelete ? (
+                            <button
+                              type="button"
+                              disabled={busyThis}
+                              onClick={async () => {
+                                await onDeleteTask(selectedTask.id);
+                                onSetEditing(false);
+                                onSelect({ zone: 'tasks', entityType: 'none', entityId: null });
+                              }}
+                              className="inline-flex items-center gap-1.5 text-xs text-ink-muted hover:text-danger cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="space-y-4">
+                        <h3 className="font-display text-2xl font-semibold tracking-[-0.025em] text-ink">
+                          {selectedTask.title}
+                        </h3>
+                        <p className="text-[14.5px] text-ink-secondary whitespace-pre-wrap leading-relaxed">
+                          {selectedTask.description || 'No description provided yet.'}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Discussion */}
+                    <div className="pt-6 border-t border-line/60 space-y-3">
+                      <p className="text-xs font-medium text-ink-muted">
+                        Discussion ({(selectedTask.comments ?? []).length})
+                      </p>
+                      {(selectedTask.comments ?? []).length === 0 ? (
+                        <p className="text-xs text-ink-muted/70">No notes yet.</p>
+                      ) : (
+                        (selectedTask.comments ?? []).map((c) => (
+                          <div key={c.id} className="pb-2.5 border-b border-line/45 text-xs">
+                            <div className="flex items-center justify-between text-ink-muted">
+                              <span className="text-ink-secondary font-medium">{c.displayName}</span>
+                              <span>{formatRelativeDate(c.createdAt)}</span>
+                            </div>
+                            <p className="mt-1 text-ink-secondary leading-relaxed">{c.content}</p>
+                          </div>
+                        ))
+                      )}
+                      {isSignedIn ? (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!taskComment.trim()) return;
+                            const ok = await onAddTaskComment(selectedTask.id, taskComment.trim());
+                            if (ok) setTaskComment('');
+                          }}
+                          className="flex gap-3 pt-1"
+                        >
+                          <input
+                            value={taskComment}
+                            onChange={(e) => setTaskComment(e.target.value)}
+                            placeholder="Add a technical note…"
+                            className="flex-1 h-9 px-0 text-xs bg-transparent border-b border-line focus:border-accent text-ink focus:outline-none"
+                          />
+                          <Button type="submit" size="sm" variant="secondary">
+                            Post
+                          </Button>
+                        </form>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {/* Right column: Quiet hairline metadata & dependencies */}
+                  <div className="lg:col-span-5 space-y-6 lg:pl-6 lg:border-l lg:border-line/50">
+                    {allowedEdit ? (
+                      <div className="space-y-4">
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-ink-muted">Status</span>
+                          <select
+                            form="focused-task-form"
+                            value={taskFocusStatus}
+                            onChange={(e) => setTaskFocusStatus(e.target.value as TaskStatus)}
+                            className="w-full h-9 bg-transparent border-b border-line focus:border-accent text-sm text-ink focus:outline-none"
+                          >
+                            {TASK_REGION_ORDER.map((st) => (
+                              <option key={st} value={st} className="bg-[#0d0914]">
+                                {focusStatusLabels[st]}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <div className="grid grid-cols-2 gap-4">
+                          <label className="block space-y-1">
+                            <span className="text-[11px] text-ink-muted">Priority</span>
+                            <select
+                              form="focused-task-form"
+                              value={taskFocusPriority}
+                              onChange={(e) => setTaskFocusPriority(e.target.value as TaskPriority)}
+                              className="w-full h-9 bg-transparent border-b border-line focus:border-accent text-xs text-ink focus:outline-none"
+                            >
+                              <option value="low" className="bg-[#0d0914]">Low</option>
+                              <option value="medium" className="bg-[#0d0914]">Medium</option>
+                              <option value="high" className="bg-[#0d0914]">High</option>
+                            </select>
+                          </label>
+
+                          <label className="block space-y-1">
+                            <span className="text-[11px] text-ink-muted">Difficulty</span>
+                            <select
+                              form="focused-task-form"
+                              value={taskFocusDifficulty}
+                              onChange={(e) => setTaskFocusDifficulty(e.target.value as DifficultyLevel)}
+                              className="w-full h-9 bg-transparent border-b border-line focus:border-accent text-xs text-ink focus:outline-none"
+                            >
+                              <option value="beginner" className="bg-[#0d0914]">Beginner</option>
+                              <option value="intermediate" className="bg-[#0d0914]">Intermediate</option>
+                              <option value="advanced" className="bg-[#0d0914]">Advanced</option>
+                            </select>
+                          </label>
+                        </div>
+
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-ink-muted">Owner</span>
+                          <select
+                            form="focused-task-form"
+                            value={taskFocusAssignee}
+                            onChange={(e) => setTaskFocusAssignee(e.target.value)}
+                            className="w-full h-9 bg-transparent border-b border-line focus:border-accent text-xs text-ink focus:outline-none"
+                          >
+                            <option value="" className="bg-[#0d0914]">Unassigned</option>
+                            {assigneeMissing && selectedTask.assignedUserId ? (
+                              <option value={selectedTask.assignedUserId} className="bg-[#0d0914]">
+                                {selectedTask.assignedUserName ?? 'Former member'} (inactive)
+                              </option>
+                            ) : null}
+                            {activeMembers.map((m) => (
+                              <option key={m.userId} value={m.userId} className="bg-[#0d0914]">
+                                {m.displayName}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-ink-muted">
+                            Linked milestone (sets target due date)
+                          </span>
+                          <select
+                            form="focused-task-form"
+                            value={taskFocusMilestone}
+                            onChange={(e) => setTaskFocusMilestone(e.target.value)}
+                            className="w-full h-9 bg-transparent border-b border-line focus:border-accent text-xs text-ink focus:outline-none"
+                          >
+                            <option value="" className="bg-[#0d0914]">No milestone</option>
+                            {project.milestones.map((m) => (
+                              <option key={m.id} value={m.id} className="bg-[#0d0914]">
+                                {m.title}
+                                {m.dueDate ? ` · Due ${formatShortDate(m.dueDate)}` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-ink-muted">Labels (comma separated)</span>
+                          <input
+                            form="focused-task-form"
+                            value={taskFocusLabels}
+                            onChange={(e) => setTaskFocusLabels(e.target.value)}
+                            placeholder="ui, shader, api"
+                            className="w-full h-9 px-0 bg-transparent border-b border-line focus:border-accent text-xs text-ink focus:outline-none"
+                          />
+                        </label>
+                      </div>
+                    ) : (
+                      <dl className="space-y-3 text-xs">
+                        <div className="flex justify-between border-b border-line/45 pb-2">
+                          <dt className="text-ink-muted">Status</dt>
+                          <dd className="text-ink font-medium">{formatTaskStatusLabel(selectedTask.status)}</dd>
+                        </div>
+                        <div className="flex justify-between border-b border-line/45 pb-2">
+                          <dt className="text-ink-muted">Priority</dt>
+                          <dd className="text-ink">{formatPriorityLabel(selectedTask.priority)}</dd>
+                        </div>
+                        <div className="flex justify-between border-b border-line/45 pb-2">
+                          <dt className="text-ink-muted">Difficulty</dt>
+                          <dd className="text-ink">{formatDifficultyLabel(selectedTask.difficulty)}</dd>
+                        </div>
+                        <div className="flex justify-between border-b border-line/45 pb-2">
+                          <dt className="text-ink-muted">Owner</dt>
+                          <dd className="text-ink">{selectedTask.assignedUserName ?? 'Unassigned'}</dd>
+                        </div>
+                        {linkedMs ? (
+                          <div className="flex justify-between border-b border-line/45 pb-2">
+                            <dt className="text-ink-muted">Milestone</dt>
+                            <dd className="text-ink">
+                              {linkedMs.title}
+                              {linkedMs.dueDate ? ` · ${formatShortDate(linkedMs.dueDate)}` : ''}
+                            </dd>
+                          </div>
+                        ) : null}
+                      </dl>
+                    )}
+
+                    {/* Dependencies */}
+                    <div className="pt-4 border-t border-line/60 space-y-3">
+                      <p className="text-xs font-medium text-ink-muted">Dependencies</p>
+                      <div className="space-y-2 text-xs">
+                        {taskBlockers.map(({ edge, task }) => (
+                          <div key={edge.id} className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSetEditing(false);
+                                onSelect({ zone: 'tasks', entityType: 'task', entityId: task.id });
+                              }}
+                              className={`text-left hover:text-ink cursor-pointer truncate ${
+                                task.status === 'completed' ? 'text-ink-muted line-through' : 'text-accent'
+                              }`}
+                            >
+                              Blocked by: {task.title}
+                            </button>
+                            {(isActiveMember || isMaintainer) && onRemoveTaskDependency ? (
+                              <button
+                                type="button"
+                                aria-label={`Remove blocker ${task.title}`}
+                                onClick={() => void onRemoveTaskDependency(selectedTask.id, edge.id)}
+                                className="text-ink-muted hover:text-danger cursor-pointer shrink-0"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            ) : null}
+                          </div>
+                        ))}
+                        {taskDependents.map((depTask) => (
+                          <button
+                            key={depTask.id}
+                            type="button"
+                            onClick={() => {
+                              onSetEditing(false);
+                              onSelect({ zone: 'tasks', entityType: 'task', entityId: depTask.id });
+                            }}
+                            className="block text-left text-ink-secondary hover:text-accent cursor-pointer truncate"
+                          >
+                            Blocks: {depTask.title}
+                          </button>
+                        ))}
+                        {taskBlockers.length === 0 && taskDependents.length === 0 ? (
+                          <p className="text-xs text-ink-muted/70">No dependencies linked.</p>
+                        ) : null}
+                      </div>
+                      {(isActiveMember || isMaintainer) && onAddTaskDependency && blockerOptions.length > 0 ? (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!taskFocusBlockerId) return;
+                            const ok = await onAddTaskDependency(selectedTask.id, taskFocusBlockerId);
+                            if (ok) setTaskFocusBlockerId('');
+                          }}
+                          className="flex items-center gap-2 pt-1"
+                        >
+                          <select
+                            aria-label="Add blocker task"
+                            value={taskFocusBlockerId}
+                            onChange={(e) => setTaskFocusBlockerId(e.target.value)}
+                            className="flex-1 h-8 bg-transparent border-b border-line text-xs text-ink focus:outline-none"
+                          >
+                            <option value="" className="bg-[#0d0914]">Add blocker task…</option>
+                            {blockerOptions.map((t) => (
+                              <option key={t.id} value={t.id} className="bg-[#0d0914]">
+                                {t.title}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="submit"
+                            disabled={!taskFocusBlockerId}
+                            className="text-xs font-medium text-accent hover:text-ink disabled:opacity-40 cursor-pointer"
+                          >
+                            Link
+                          </button>
+                        </form>
+                      ) : null}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ) : selection.zone === 'settings' && canEdit ? (
+              );
+            })() : selection.zone === 'settings' && canEdit ? (
               <WorkspaceSettingsTab
                 project={project}
                 canArchive={canArchive}
