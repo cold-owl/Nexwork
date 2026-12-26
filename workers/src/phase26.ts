@@ -394,21 +394,23 @@ export async function handlePhase26WorkerRoute(
   if (pathname === '/api/users/me/export' && method === 'GET') {
     const auth = await requireAuth();
     if (!auth.user) return auth.response;
-    const memberships = await env.DB.prepare(
-      'SELECT project_id, role, membership_status, joined_at FROM project_members WHERE user_id = ?'
-    ).bind(auth.user.id).all();
-    const contributions = await env.DB.prepare(
-      'SELECT id, project_id, contribution_type, description, verification_status, review_status, created_at FROM contributions WHERE user_id = ?'
-    ).bind(auth.user.id).all();
-    const bookmarks = await env.DB.prepare(
-      'SELECT project_id, created_at FROM bookmarks WHERE user_id = ?'
-    ).bind(auth.user.id).all();
+    const [memberships, contributions, bookmarks] = await env.DB.batch([
+      env.DB.prepare(
+        'SELECT project_id, role, membership_status, joined_at FROM project_members WHERE user_id = ?',
+      ).bind(auth.user.id),
+      env.DB.prepare(
+        'SELECT id, project_id, contribution_type, description, verification_status, review_status, created_at FROM contributions WHERE user_id = ?',
+      ).bind(auth.user.id),
+      env.DB.prepare(
+        'SELECT project_id, created_at FROM bookmarks WHERE user_id = ?',
+      ).bind(auth.user.id),
+    ]);
 
     // Export post-Phase-26 user-owned data too. The AI-authored plan JSON is
     // intentionally included for its owner (including private answer keys),
     // but is never returned by the public Academy plan endpoint.
     const [
-      academyProfile,
+      academyProfileRows,
       academyProgress,
       academyMastery,
       academySubmissions,
@@ -418,23 +420,24 @@ export async function handlePhase26WorkerRoute(
       academyForumReports,
       academyGeneratedPlans,
       aiUsageLogs,
-    ] = await Promise.all([
-      env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(auth.user.id).first(),
-      env.DB.prepare('SELECT * FROM academy_lesson_progress WHERE user_id = ? ORDER BY updated_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM academy_concept_mastery WHERE user_id = ? ORDER BY concept ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM academy_submissions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM academy_mentor_messages WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM academy_forum_posts WHERE author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM academy_forum_replies WHERE author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM academy_forum_reports WHERE reporter_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM academy_generated_plans WHERE user_id = ? ORDER BY version ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM ai_usage_logs WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
+    ] = await env.DB.batch([
+      env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM academy_lesson_progress WHERE user_id = ? ORDER BY updated_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM academy_concept_mastery WHERE user_id = ? ORDER BY concept ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM academy_submissions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM academy_mentor_messages WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM academy_forum_posts WHERE author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM academy_forum_replies WHERE author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM academy_forum_reports WHERE reporter_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM academy_generated_plans WHERE user_id = ? ORDER BY version ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM ai_usage_logs WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
     ]);
+    const academyProfile = academyProfileRows.results[0] ?? null;
 
     // Professional identity, freelance activity and marketplace participation.
     // Credential references and payment-provider reference strings are excluded.
     const [
-      portfolioProfile,
+      portfolioProfileRows,
       portfolioCaseStudies,
       portfolioExperience,
       portfolioEducation,
@@ -442,21 +445,21 @@ export async function handlePhase26WorkerRoute(
       portfolioRecommendations,
       externalProviderConnections,
       externalAchievements,
-      recruiterAccess,
-      sellerProfile,
+      recruiterAccessRows,
+      sellerProfileRows,
       serviceListings,
       serviceOrders,
       serviceOrderMessages,
       serviceDeliveries,
       serviceReviews,
       savedServices,
-      eligibilityDeclaration,
+      eligibilityDeclarationRows,
       projectContracts,
       contractApplications,
       contractMilestones,
       marketplaceDisputes,
-    ] = await Promise.all([
-      env.DB.prepare('SELECT * FROM portfolio_profiles WHERE user_id = ?').bind(auth.user.id).first(),
+    ] = await env.DB.batch([
+      env.DB.prepare('SELECT * FROM portfolio_profiles WHERE user_id = ?').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM portfolio_case_studies WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM portfolio_experience WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM portfolio_education WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
@@ -483,7 +486,7 @@ export async function handlePhase26WorkerRoute(
     // where the exporting user is a participant; channel messages are limited
     // to content authored by that user.
     const [
-      networkProfile,
+      networkProfileRows,
       networkHiddenRecommendations,
       networkMatchFeedback,
       networkConnections,
@@ -498,8 +501,8 @@ export async function handlePhase26WorkerRoute(
       hostedEvents,
       eventRegistrations,
       networkReports,
-    ] = await Promise.all([
-      env.DB.prepare('SELECT * FROM network_profiles WHERE user_id = ?').bind(auth.user.id).first(),
+    ] = await env.DB.batch([
+      env.DB.prepare('SELECT * FROM network_profiles WHERE user_id = ?').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM network_hidden_recommendations WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM network_match_feedback WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM network_connections WHERE requester_id = ? OR recipient_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id).all(),
@@ -529,7 +532,7 @@ export async function handlePhase26WorkerRoute(
       gamingSubmissions,
       gamingTeams,
       gamingTeamMemberships,
-      nysorRank,
+      nysorRankRows,
       createdNysorQuests,
       nysorQuestSubmissions,
       nysorDiscussionPosts,
@@ -546,7 +549,7 @@ export async function handlePhase26WorkerRoute(
       collaborationRoles,
       collaborationApplications,
       ecosystemReports,
-    ] = await Promise.all([
+    ] = await env.DB.batch([
       env.DB.prepare('SELECT * FROM extensions WHERE creator_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM extension_installations WHERE user_id = ? ORDER BY installed_at ASC').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM extension_versions WHERE published_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
@@ -556,7 +559,7 @@ export async function handlePhase26WorkerRoute(
       env.DB.prepare('SELECT * FROM gaming_submissions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM gaming_mission_teams WHERE created_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM gaming_mission_team_members WHERE user_id = ? ORDER BY joined_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM nysor_contributor_ranks WHERE user_id = ?').bind(auth.user.id).first(),
+      env.DB.prepare('SELECT * FROM nysor_contributor_ranks WHERE user_id = ?').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM nysor_quests WHERE created_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM nysor_quest_submissions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
       env.DB.prepare('SELECT * FROM nysor_discussion_posts WHERE author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
