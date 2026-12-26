@@ -27,6 +27,8 @@ import {
   getTrackById,
   type AcademyChamberId,
   type AcademyForumPostRecord,
+  type AcademyGeneratedPlan,
+  type AcademyLanguageTrack,
   type ConceptMasteryRecord,
   type ExperienceLevel,
   type ExplanationStyle,
@@ -103,6 +105,9 @@ export default function AcademyPage() {
     youtubeConfigured: false,
   });
   const [profile, setProfile] = useState<LearnerProfile | null>(null);
+  const [generatedPlan, setGeneratedPlan] = useState<AcademyGeneratedPlan | null>(null);
+  const [planTracks, setPlanTracks] = useState<AcademyLanguageTrack[]>([]);
+  const [generatingPlan, setGeneratingPlan] = useState(false);
   const [progress, setProgress] = useState<Record<string, LessonProgressRecord>>({});
   const [mastery, setMastery] = useState<Record<string, ConceptMasteryRecord>>({});
   const [recs, setRecs] = useState<AcademyOverviewResponse['recommendations']>({
@@ -135,8 +140,8 @@ export default function AcademyPage() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const activeTrack = useMemo(
-    () => getTrackById(selectedTrackId) ?? ACADEMY_LANGUAGE_TRACKS[0],
-    [selectedTrackId],
+    () => planTracks.find((track) => track.id === selectedTrackId) ?? planTracks[0] ?? ACADEMY_LANGUAGE_TRACKS[0],
+    [planTracks, selectedTrackId],
   );
   const activeLesson = useMemo(
     () => activeTrack.lessons.find((l) => l.id === selectedLessonId) ?? activeTrack.lessons[0],
@@ -154,13 +159,25 @@ export default function AcademyPage() {
 
   const loadOverview = useCallback(async () => {
     try {
-      const data = await apiRequest<AcademyOverviewResponse>('/api/academy/overview');
+      const [data, planData] = await Promise.all([
+        apiRequest<AcademyOverviewResponse>('/api/academy/overview'),
+        apiRequest<{ plan: AcademyGeneratedPlan | null }>('/api/academy/plan'),
+      ]);
       setStatus(data.status);
       setProfile(data.profile);
       setProgress(data.progress);
       setMastery(data.mastery);
       setRecs(data.recommendations);
       setMentorMessages(data.recentMentor);
+      setGeneratedPlan(planData.plan);
+      setPlanTracks(planData.plan?.tracks ?? []);
+      if (planData.plan?.tracks.length) {
+        const currentTrack = planData.plan.tracks.find((track) => track.id === selectedTrackId);
+        const nextTrack = currentTrack ?? planData.plan.tracks[0];
+        const currentLesson = nextTrack.lessons.find((lesson) => lesson.id === selectedLessonId);
+        setSelectedTrackId(nextTrack.id);
+        setSelectedLessonId(currentLesson?.id ?? nextTrack.lessons[0].id);
+      }
       setErrorBanner(null);
     } catch {
       setErrorBanner('Could not refresh Academy progress right now.');
@@ -269,11 +286,33 @@ export default function AcademyPage() {
     dailyMinutes: number;
     explanationStyle: ExplanationStyle;
   }) => {
-    await apiRequest('/api/academy/profile', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-    await loadOverview();
+    setGeneratingPlan(true);
+    setErrorBanner(null);
+    try {
+      await apiRequest('/api/academy/profile', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      const result = await apiRequest<{ plan: AcademyGeneratedPlan; statusNote: string | null }>('/api/academy/plan/generate', {
+        method: 'POST',
+        body: JSON.stringify({ focus: payload.customGoal }),
+      });
+      setGeneratedPlan(result.plan);
+      setPlanTracks(result.plan.tracks);
+      const firstTrack = result.plan.tracks[0];
+      if (firstTrack) {
+        setSelectedTrackId(firstTrack.id);
+        setSelectedLessonId(firstTrack.lessons[0].id);
+      }
+      await loadOverview();
+      goChamber('languages');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Academy could not generate a plan.';
+      setErrorBanner(message);
+      throw error;
+    } finally {
+      setGeneratingPlan(false);
+    }
   };
 
   const handleSubmitSolution = async (payload: {
@@ -393,6 +432,7 @@ export default function AcademyPage() {
   }, [quickQuery]);
 
   const activeGoal = getGoalById(profile?.goalId ?? 'python-zero');
+  const displayTracks = planTracks;
 
   return (
     <div className={focusedWide ? 'mx-auto w-full max-w-[920px] px-5 sm:px-7 pt-5 pb-8 space-y-3.5' : 'px-5 sm:px-7 pt-5 pb-8 space-y-3.5'}>
