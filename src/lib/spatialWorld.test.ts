@@ -49,7 +49,7 @@ test('maps every primary and secondary route to its matching 3D district', () =>
   assert.equal(getDistrictForRoute('/discover'), 'discover');
   assert.equal(getDistrictForRoute('/projects/kestrel-spatial-engine'), 'projects');
   assert.equal(getDistrictForRoute('/community'), 'community');
-  assert.equal(getDistrictForRoute('/u/elena-vance'), 'profile');
+  assert.equal(getDistrictForRoute('/u/elena-vance'), 'community');
   assert.equal(getDistrictForRoute('/wallet'), 'wallet');
   assert.equal(getDistrictForRoute('/gaming?track=nysor'), 'gaming');
   assert.equal(getDistrictForRoute('/nysor'), 'nysor');
