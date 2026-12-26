@@ -12,9 +12,9 @@ This guide documents the manual, approval-gated workflow for the configured remo
 - **Provisioning script:** `scripts/d1-provision.mjs`
 - **Manual workflow:** `.github/workflows/d1-provision-once.yml`
 
-The repository currently defines a contiguous migration sequence from `0001_initial_schema.sql` through `0026_the_academy.sql`. The script also retains legacy baseline and v3 verification modes. Use `verify-full` for the current full-schema assertion; do not mistake the historical `verify` (19-table) or `verify-v3` modes for full-schema verification.
+The repository currently defines a contiguous migration sequence from `0001_initial_schema.sql` through `0027_ai_authored_academy_plans.sql`. The script also retains legacy baseline and v3 verification modes. Use `verify-full` for the current full-schema assertion; do not mistake the historical `verify` (19-table) or `verify-v3` modes for full-schema verification.
 
-**Critical distinction:** The documented 25-migration in-memory SQLite rehearsal predates migration 0026 and is not a remote D1 inspection. The updated 26-migration provisioning expectations require a fresh rehearsal. The remote production migration ledger and schema remain unverified until the read-only workflow is run against the actual database.
+**Critical distinction:** The documented 25-migration in-memory SQLite rehearsal predates migrations 0026 and 0027 and is not a remote D1 inspection. The updated 27-migration provisioning expectations require a fresh rehearsal. The remote production migration ledger and schema remain unverified until the read-only workflow is run against the actual database.
 
 ## 1. Workflow safety
 
@@ -28,7 +28,7 @@ The workflow supports these modes:
 | `verify` | Historical initial 19-table baseline verification |
 | `verify-v3` | Historical additive 0001–0010 verification |
 | `plan-upgrade` | Read-only contiguous-upgrade preflight |
-| `verify-full` | Read-only full 0001–0026 schema, ledger, append-only and FK verification |
+| `verify-full` | Read-only full 0001–0027 schema, ledger, append-only and FK verification |
 | `verify-seed` | Read-only demo-seed invariant verification |
 | `migrate` | Writes remote D1; requires the migration approval phrase and, when 0023 is pending, a separate destructive cleanup phrase |
 | `seed` | Writes demo data; requires its separate seed approval phrase |
@@ -60,7 +60,7 @@ The workflow requires:
 
 Migration 0023 drops five legacy/conversion tables: `dp_legacy_migration_snapshots`, `dp_legacy_migration_batches`, `credit_ledger_entries`, `gaming_points_ledger`, and `nysor_progression_ledger`. Before allowing it, the script requires its explicit destructive approval and verifies zero rows and zero incoming foreign-key references across all five retired tables. Any failure must stop the operation for manual review.
 
-Migrations 0022 and 0024–0025 establish/harden the current DP reward ledger and atomic reward outbox. The last recorded rehearsal covered migrations 0001–0025 and reported 175 tables, 208 indexes and 35 triggers with zero FK violations. Migration 0026 adds 8 tables and 5 indexes, so the updated 26-migration verifier expects 183 tables, 213 indexes and 35 triggers. The updated expectations have not yet been confirmed by a new rehearsal, and none of these local figures establish production state.
+Migrations 0022 and 0024–0025 establish/harden the current DP reward ledger and atomic reward outbox. The last recorded rehearsal covered migrations 0001–0025 and reported 175 tables, 208 indexes and 35 triggers with zero FK violations. Migration 0026 adds 8 tables and 5 indexes. Migration 0027 adds the generated-plan table and 2 indexes. The updated 27-migration verifier therefore expects 184 tables, 215 indexes and 35 triggers. These updated expectations still require a fresh rehearsal; none of these local figures establish production state.
 
 ## 5. Backup and restore gate
 
