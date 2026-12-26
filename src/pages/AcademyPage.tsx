@@ -263,13 +263,17 @@ export default function AcademyPage() {
   };
 
   const openLesson = (lessonId: string, chamberTarget: AcademyChamberId = 'languages') => {
-    const found = getLessonById(lessonId);
-    if (!found) return;
-    setSelectedTrackId(found.track.id);
-    setSelectedLessonId(found.lesson.id);
+    const generatedTrack = planTracks.find((track) => track.lessons.some((lesson) => lesson.id === lessonId));
+    const generatedLesson = generatedTrack?.lessons.find((lesson) => lesson.id === lessonId);
+    const legacy = generatedLesson ? null : getLessonById(lessonId);
+    const lesson = generatedLesson ?? legacy?.lesson;
+    const trackId = generatedTrack?.id ?? legacy?.track.id;
+    if (!lesson || !trackId) return;
+    setSelectedTrackId(trackId);
+    setSelectedLessonId(lesson.id);
     goChamber(chamberTarget);
     if (signedIn) {
-      void apiRequest(`/api/academy/lessons/${encodeURIComponent(found.lesson.id)}/progress`, {
+      void apiRequest(`/api/academy/lessons/${encodeURIComponent(lesson.id)}/progress`, {
         method: 'POST',
         body: JSON.stringify({ status: 'in_progress' }),
       }).catch(() => {});
@@ -379,7 +383,7 @@ export default function AcademyPage() {
   const libraryItems = useMemo(() => {
     const q = libraryFilter.trim().toLowerCase();
     const items = [
-      ...ACADEMY_LANGUAGE_TRACKS.flatMap((t) =>
+      ...planTracks.flatMap((t) =>
         t.lessons.map((l) => ({
           id: l.id,
           kind: 'Lesson',
@@ -402,7 +406,7 @@ export default function AcademyPage() {
     if (!q) return items.slice(0, 18);
     return items.filter((it) => `${it.label} ${it.summary}`.toLowerCase().includes(q)).slice(0, 24);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [libraryFilter]);
+  }, [libraryFilter, planTracks]);
 
   const quickResults = useMemo(() => {
     const q = quickQuery.trim().toLowerCase();
@@ -415,7 +419,7 @@ export default function AcademyPage() {
         setQuickOpen(false);
       },
     }));
-    const lessons = ACADEMY_LANGUAGE_TRACKS.flatMap((t) =>
+    const lessons = planTracks.flatMap((t) =>
       t.lessons.map((l) => ({
         id: `ls-${l.id}`,
         group: t.name,
@@ -429,7 +433,7 @@ export default function AcademyPage() {
     const all = [...chambers, ...lessons];
     return q ? all.filter((r) => `${r.group} ${r.label}`.toLowerCase().includes(q)).slice(0, 12) : chambers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quickQuery]);
+  }, [planTracks, quickQuery]);
 
   const activeGoal = getGoalById(profile?.goalId ?? 'python-zero');
   const displayTracks = planTracks;
@@ -541,6 +545,8 @@ export default function AcademyPage() {
             </div>
           </div>
 
+          {generatedPlan && <div className="border border-white/10 bg-[#121526]/92 p-3 text-xs"><p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#a78bfa]">Your AI-authored curriculum · v{generatedPlan.version}</p><h2 className="mt-1 text-sm font-semibold text-[#f1f0f7]">{generatedPlan.title}</h2><p className="mt-1 text-[#c6cde4]">{generatedPlan.summary}</p><p className="mt-1 text-[11px] text-[#9da7cb]">Outcome: {generatedPlan.targetOutcome} · {generatedPlan.estimatedWeeks} weeks · {planTracks.reduce((sum, track) => sum + track.lessons.length, 0)} lessons</p></div>}
+
           {recs.nextLessonId && (
             <div className="flex items-center justify-between gap-3 border border-[#a78bfa]/45 bg-[#1b1836] p-3">
               <div>
@@ -548,7 +554,7 @@ export default function AcademyPage() {
                   Recommended Next Step
                 </p>
                 <p className="mt-0.5 text-sm font-medium text-[#f1f0f7]">
-                  {getLessonById(recs.nextLessonId)?.lesson.title ?? recs.nextLessonId}
+                  {planTracks.flatMap((track) => track.lessons).find((lesson) => lesson.id === recs.nextLessonId)?.title ?? getLessonById(recs.nextLessonId)?.lesson.title ?? recs.nextLessonId}
                 </p>
                 <p className="text-[11px] text-[#a7b0cf]">{recs.nextLessonReason}</p>
               </div>
@@ -572,14 +578,11 @@ export default function AcademyPage() {
             <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#8f99bd]">
               {ACADEMY_GOAL_TEMPLATES.length} Structured Learning Paths
             </p>
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              {ACADEMY_GOAL_TEMPLATES.map((g) => (
-                <div key={g.id} className="border border-white/8 bg-[#0d101f] p-2.5 text-xs">
-                  <p className="font-medium text-[#f1f0f7]">{g.title}</p>
-                  <p className="mt-0.5 text-[11px] text-[#9da7cb]">{g.summary}</p>
-                </div>
-              ))}
-            </div>
+            <p className="text-xs text-[#9da7cb]">
+              {generatedPlan
+                ? `The current plan was written by ${generatedPlan.provider}. Generate a new version after changing your goal or profile; earlier versions remain archived in D1.`
+                : 'Set your goal, experience, time budget and teaching style. The configured AI teacher will create the sequence, lessons, questions, answer keys and feedback.'}
+            </p>
           </div>
         </div>
       )}
@@ -587,8 +590,14 @@ export default function AcademyPage() {
       {/* 02 — Language Atrium */}
       {activeChamber === 'languages' && (
         <div className="space-y-3">
+          {displayTracks.length === 0 ? (
+            <div className="border border-white/10 bg-[#121526]/92 p-4 text-xs text-[#a7b0cf]">
+              No AI-generated curriculum yet. Open the Grand Entrance and generate your personalized plan first.
+            </div>
+          ) : (
+            <>
           <div className="flex flex-wrap gap-1.5">
-            {ACADEMY_LANGUAGE_TRACKS.map((t) => (
+            {displayTracks.map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -725,6 +734,8 @@ export default function AcademyPage() {
               </button>
             </div>
           </article>
+            </>
+          )}
         </div>
       )}
 
@@ -818,7 +829,7 @@ export default function AcademyPage() {
               aria-label="Select track"
               value={activeTrack.id}
               onChange={(e) => {
-                const next = getTrackById(e.target.value);
+                const next = displayTracks.find((track) => track.id === e.target.value);
                 if (next) {
                   setSelectedTrackId(next.id);
                   setSelectedLessonId(next.lessons[0].id);
@@ -826,7 +837,7 @@ export default function AcademyPage() {
               }}
               className="border border-white/12 bg-[#0d101f] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
             >
-              {ACADEMY_LANGUAGE_TRACKS.map((t) => (
+              {displayTracks.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
                 </option>
@@ -846,12 +857,16 @@ export default function AcademyPage() {
             </select>
           </div>
 
-          <AcademyLab
-            track={activeTrack}
-            lesson={activeLesson}
-            signedIn={signedIn}
-            onSubmitSolution={handleSubmitSolution}
-          />
+          {displayTracks.length > 0 ? (
+            <AcademyLab
+              track={activeTrack}
+              lesson={activeLesson}
+              signedIn={signedIn}
+              onSubmitSolution={handleSubmitSolution}
+            />
+          ) : (
+            <p className="border border-white/10 bg-[#121526]/92 p-4 text-xs text-[#a7b0cf]">Generate your AI learning plan in the Grand Entrance before starting assignments.</p>
+          )}
         </div>
       )}
 
