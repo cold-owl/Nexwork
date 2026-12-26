@@ -295,6 +295,54 @@ test('Phase 2 & 3 project routes: task dependencies (with cycle block), watch to
     body: { title: 'x' },
   });
   assert.equal(invalidDocUpdate.status, 400);
+
+  // ADR lifecycle updates are maintainer-only and match the preview contract.
+  const createdAdr = await api(env, 'POST', '/api/projects/alpha-proj/adrs', {
+    cookie: owner.cookie,
+    body: {
+      title: 'Use D1 for project knowledge',
+      context: 'The application needs durable project documentation.',
+      problem: 'Process-local stores are not durable across Worker isolates.',
+      decision: 'Persist project records in D1.',
+    },
+  });
+  assert.equal(createdAdr.status, 201, createdAdr.text);
+  const adrId = String(createdAdr.json.adr.id);
+  const forbiddenAdrUpdate = await api(env, 'PATCH', `/api/projects/alpha-proj/adrs/${encodeURIComponent(adrId)}`, {
+    cookie: member.cookie,
+    body: { status: 'accepted' },
+  });
+  assert.equal(forbiddenAdrUpdate.status, 403);
+  const acceptedAdr = await api(env, 'PATCH', `/api/projects/alpha-proj/adrs/${encodeURIComponent(adrId)}`, {
+    cookie: owner.cookie,
+    body: { status: 'accepted' },
+  });
+  assert.equal(acceptedAdr.status, 200, acceptedAdr.text);
+  assert.equal(acceptedAdr.json.adr.status, 'accepted');
+
+  // RFC creation defaults to draft in both preview and Worker; maintainers control lifecycle.
+  const createdRfc = await api(env, 'POST', '/api/projects/alpha-proj/rfcs', {
+    cookie: owner.cookie,
+    body: {
+      title: 'Adopt a versioned API contract',
+      summary: 'Define stable request and response shapes.',
+      bodyMarkdown: '# Proposal\\n\\nDocument API contracts before implementation.',
+    },
+  });
+  assert.equal(createdRfc.status, 201, createdRfc.text);
+  assert.equal(createdRfc.json.rfc.status, 'draft');
+  const rfcId = String(createdRfc.json.rfc.id);
+  const forbiddenRfcUpdate = await api(env, 'PATCH', `/api/projects/alpha-proj/rfcs/${encodeURIComponent(rfcId)}`, {
+    cookie: member.cookie,
+    body: { status: 'accepted' },
+  });
+  assert.equal(forbiddenRfcUpdate.status, 403);
+  const acceptedRfc = await api(env, 'PATCH', `/api/projects/alpha-proj/rfcs/${encodeURIComponent(rfcId)}`, {
+    cookie: owner.cookie,
+    body: { status: 'accepted' },
+  });
+  assert.equal(acceptedRfc.status, 200, acceptedRfc.text);
+  assert.equal(acceptedRfc.json.rfc.status, 'accepted');
 });
 
 test('v4 Marketplace: eligibility, service publish, order lifecycle RBAC, review triggers, reputation & disputes', async () => {
