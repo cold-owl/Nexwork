@@ -735,8 +735,35 @@ test('personal data export includes the owner’s Academy and AI usage records w
     "INSERT INTO community_posts (id, user_id, project_id, category, title, content, created_at, updated_at) VALUES ('community-export', ?, NULL, 'show_and_tell', 'My community post', 'Post content', ?, ?)",
   ).run(owner.userId, now, now);
   db.prepare(
+    "INSERT INTO community_post_revisions (id, post_id, editor_id, version_number, title, content, category, edit_summary, created_at) VALUES ('community-revision-export', 'community-export', ?, 1, 'My earlier title', 'Earlier content', 'show_and_tell', 'Initial post', ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO community_bookmarks (id, user_id, post_id, created_at) VALUES ('community-bookmark-export', ?, 'community-export', ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO community_topic_subscriptions (id, user_id, topic_slug, created_at) VALUES ('community-topic-export', ?, 'engineering', ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO community_accepted_answers (post_id, comment_id, accepted_by_user_id, accepted_at) VALUES ('community-export', 'answer-1', ?, ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO community_post_tags (id, post_id, tag) VALUES ('community-tag-export', 'community-export', 'backend')",
+  );
+  db.prepare(
     "INSERT INTO notifications (id, user_id, type, content, link_path, read_at, created_at) VALUES ('notification-export', ?, 'system', 'Your profile was updated', '/profile', NULL, ?)",
   ).run(owner.userId, now);
+  db.prepare(
+    'INSERT INTO notification_preferences (user_id, updated_at) VALUES (?, ?)',
+  ).run(owner.userId, now);
+  db.prepare(
+    'INSERT INTO user_coordination_preferences (user_id, timezone, preferred_hours, updated_at) VALUES (?, ?, ?, ?)',
+  ).run(owner.userId, 'Asia/Kolkata', 'Evenings', now);
+  db.prepare(
+    'INSERT INTO async_team_updates (id, project_id, user_id, completed_summary, working_on_summary, blocked_summary, needs_help, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
+  ).run('async-export', 'project-export', owner.userId, 'Finished export tests', 'Reviewing docs', '', now);
+  db.prepare(
+    "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, metadata_json, created_at) VALUES ('audit-export', ?, 'updated_profile', 'user', ?, '{}', ?)",
+  ).run(owner.userId, owner.userId, now);
   db.prepare(
     "INSERT INTO api_keys (id, user_id, label, key_prefix, key_hash, scopes_json, last_used_at, expires_at, revoked_at, created_at) VALUES ('api-key-export', ?, 'CI integration', 'dw_live_abc', 'never-export-this-api-key-hash', '[\"read:projects\"]', ?, ?, NULL, ?)",
   ).run(owner.userId, now, new Date(Date.now() + 86_400_000).toISOString(), now);
@@ -803,6 +830,12 @@ test('personal data export includes the owner’s Academy and AI usage records w
     "INSERT INTO external_provider_connections (id, user_id, provider_id, external_handle, profile_url, integration_mode, connection_status, granted_scopes_json, token_ref, created_at, updated_at) VALUES ('provider-export', ?, 'github', 'exportowner', 'https://github.com/exportowner', 'profile_link_only', 'connected', '[]', 'very-secret-token-reference', ?, ?)",
   ).run(owner.userId, now, now);
   db.prepare(
+    "INSERT INTO oauth_identities (id, user_id, provider, provider_user_id, provider_username, avatar_url, linked_at, updated_at) VALUES ('oauth-identity-export', ?, 'github', 'github-id-1', 'exportowner', NULL, ?, ?)",
+  ).run(owner.userId, now, now);
+  db.prepare(
+    "INSERT INTO github_identities (id, user_id, github_user_id, github_username, github_url, created_at, updated_at) VALUES ('github-identity-export', ?, 'github-id-1', 'exportowner', 'https://github.com/exportowner', ?, ?)",
+  ).run(owner.userId, now, now);
+  db.prepare(
     "INSERT INTO cloud_workspace_records (id, user_id, provider_id, state, max_session_minutes, idle_shutdown_minutes, storage_quota_gb, hard_credit_cap, unlimited_plan, created_at, updated_at, external_workspace_id) VALUES ('workspace-export', ?, 'coder_linux', 'stopped', 120, 15, 5, 100, 0, ?, ?, 'external-workspace-secret')",
   ).run(owner.userId, now, now);
   db.prepare(
@@ -817,6 +850,27 @@ test('personal data export includes the owner’s Academy and AI usage records w
   db.prepare(
     "INSERT INTO network_connections (id, requester_id, recipient_id, status, intro_message, created_at, updated_at) VALUES ('connection-export', ?, ?, 'accepted', 'Let us collaborate', ?, ?)",
   ).run(owner.userId, other.userId, now, now);
+  db.prepare(
+    "INSERT INTO mentorship_profiles (user_id, role_mode, declared_expertise_json, learning_goals, availability_status, preferred_cadence, max_mentees, allow_contact_requests, updated_at) VALUES (?, 'both', '[\"typescript\"]', 'Improve distributed systems skills', 'open', 'weekly', 3, 1, ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO mentorship_requests (id, mentor_id, learner_id, topic, goals_summary, status, created_at) VALUES ('mentorship-export', ?, ?, 'Distributed systems', 'Build stronger fundamentals', 'accepted', ?)",
+  ).run(owner.userId, other.userId, now);
+  db.prepare(
+    "INSERT INTO mentorship_goals (id, mentorship_id, title, status, created_at) VALUES ('mentorship-goal-export', 'mentorship-export', 'Study consensus protocols', 'in_progress', ?)",
+  ).run(now);
+  db.prepare(
+    "INSERT INTO mentorship_sessions (id, mentorship_id, scheduled_at, summary, feedback, recorded_by_user_id, created_at) VALUES ('mentorship-session-export', 'mentorship-export', ?, 'Discussed replication', 'Good progress', ?, ?)",
+  ).run(now, owner.userId, now);
+  db.prepare(
+    "INSERT INTO learning_plans (id, user_id, title, focus_area, project_id, milestones_json, progress_percent, created_at, updated_at) VALUES ('learning-plan-export', ?, 'My plan', 'Distributed systems', NULL, '[]', 20, ?, ?)",
+  ).run(owner.userId, now, now);
+  db.prepare(
+    "INSERT INTO learning_resources (id, title, topic, resource_type, url, difficulty, summary, submitted_by_user_id, created_at) VALUES ('learning-resource-export', 'Consensus notes', 'distributed systems', 'article', 'https://example.com/consensus', 'intermediate', 'My resource', ?, ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO talent_discovery_opt_in (user_id, discoverable, desired_roles_json, compensation_preferences_json, show_verified_only, updated_at) VALUES (?, 1, '[\"mentor\"]', '[]', 1, ?)",
+  ).run(owner.userId, now);
   db.prepare(
     "INSERT INTO nysor_contributor_ranks (user_id, appointed_rank, appointment_note, updated_at) VALUES (?, 'principal', 'My appointed rank', ?)",
   ).run(owner.userId, now);
@@ -837,6 +891,23 @@ test('personal data export includes the owner’s Academy and AI usage records w
   assert.equal(response.json.accountActivity.apiKeys.length, 1);
   assert.equal(response.json.accountActivity.apiKeys[0].key_prefix, 'dw_live_abc');
   assert.equal(Object.hasOwn(response.json.accountActivity.apiKeys[0], 'key_hash'), false);
+  assert.equal(response.json.accountActivity.notificationPreferences.user_id, owner.userId);
+  assert.equal(response.json.accountActivity.coordinationPreferences.timezone, 'Asia/Kolkata');
+  assert.equal(response.json.accountActivity.asyncTeamUpdates[0].id, 'async-export');
+  assert.equal(response.json.accountActivity.githubOAuthIdentity[0].id, 'oauth-identity-export');
+  assert.equal(response.json.accountActivity.githubAccount.id, 'github-identity-export');
+  assert.equal(response.json.mentorship.profile.user_id, owner.userId);
+  assert.equal(response.json.mentorship.requests[0].id, 'mentorship-export');
+  assert.equal(response.json.mentorship.goals[0].id, 'mentorship-goal-export');
+  assert.equal(response.json.mentorship.sessions[0].id, 'mentorship-session-export');
+  assert.equal(response.json.mentorship.learningPlans[0].id, 'learning-plan-export');
+  assert.equal(response.json.mentorship.submittedResources[0].id, 'learning-resource-export');
+  assert.equal(response.json.community.postRevisions[0].id, 'community-revision-export');
+  assert.equal(response.json.community.bookmarks[0].id, 'community-bookmark-export');
+  assert.equal(response.json.community.topicSubscriptions[0].id, 'community-topic-export');
+  assert.equal(response.json.community.acceptedAnswers[0].post_id, 'community-export');
+  assert.equal(response.json.community.postTags[0].id, 'community-tag-export');
+  assert.equal(response.json.organizationsAndOpportunities.talentDiscoveryPreferences.user_id, owner.userId);
   assert.equal(response.json.academy.profile.user_id, owner.userId);
   assert.equal(response.json.academy.lessonProgress.length, 1);
   assert.equal(response.json.academy.conceptMastery.length, 1);
