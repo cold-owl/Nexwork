@@ -12,7 +12,6 @@ import {
   ACADEMY_LANGUAGE_TRACKS,
   buildAdaptiveRecommendations,
   getLessonById,
-  updateConceptMastery,
   type AcademyForumPostRecord,
   type AssignmentSubmissionRecord,
   type ConceptMasteryRecord,
