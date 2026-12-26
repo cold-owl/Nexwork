@@ -179,26 +179,59 @@ function pickPalette(spec: MegabuildingSpec, mats: NocturneMaterialLibrary) {
   }
 }
 
-/** Generate a crisp canvas signage texture for building entrances & directory stations */
+/** Generate a crisp brushed-anodized architectural signage plate texture for entrances & directory stations */
 function makeSignageTexture(title: string, subtitle: string, accentCss: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 768;
-  c.height = 96;
+  c.width = 1024;
+  c.height = 128;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#0d131d';
+
+  // Subtle brushed-anodized dark slate gradient (avoids stark pitch-black sticker look)
+  const bg = ctx.createLinearGradient(0, 0, 0, c.height);
+  bg.addColorStop(0, '#1c2330');
+  bg.addColorStop(0.5, '#131924');
+  bg.addColorStop(1, '#0e131c');
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, c.width, c.height);
+
+  // Subtle horizontal brushed-metal sheen lines
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.022)';
+  for (let y = 4; y < c.height; y += 6) {
+    ctx.fillRect(0, y, c.width, 1);
+  }
+
+  // Fine inset metallic border bevel
+  ctx.strokeStyle = 'rgba(210, 224, 242, 0.24)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(10, 10, c.width - 20, c.height - 20);
+
+  // Restrained accent vertical keyline & fine bottom hairline
   ctx.fillStyle = accentCss;
-  ctx.fillRect(0, 0, 6, c.height);
-  ctx.fillRect(0, c.height - 3, c.width, 3);
-  ctx.font = '600 30px Inter, system-ui, sans-serif';
-  ctx.fillStyle = '#f2f5fa';
+  ctx.fillRect(10, 10, 5, c.height - 20);
+  ctx.globalAlpha = 0.72;
+  ctx.fillRect(10, c.height - 13, c.width - 20, 2);
+  ctx.globalAlpha = 1;
+
+  // Dynamic font fit so long titles retain generous horizontal breathing room
+  const upperTitle = title.toUpperCase();
+  const maxTextW = c.width - 96;
+  let titlePx = 38;
+  ctx.font = `600 ${titlePx}px Inter, system-ui, sans-serif`;
+  while (titlePx > 24 && ctx.measureText(upperTitle).width > maxTextW) {
+    titlePx -= 2;
+    ctx.font = `600 ${titlePx}px Inter, system-ui, sans-serif`;
+  }
+  ctx.fillStyle = '#edf2f8';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title.toUpperCase(), 26, 39);
-  ctx.font = '400 15px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#8fa1ba';
-  ctx.fillText(subtitle, 26, 70);
+  ctx.fillText(upperTitle, 42, 50);
+
+  ctx.font = '500 18px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#9aaec8';
+  ctx.fillText(subtitle.toUpperCase(), 42, 88);
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
 }
@@ -378,27 +411,91 @@ export function buildEnclosedMegabuilding(
     porticoGroup.position.set(-hw, 0, 0);
     porticoGroup.rotation.y = -Math.PI * 0.5;
   }
-  // Overhanging portico roof canopy
-  addBox(porticoGroup, geos, porticoWidth, 1.35, porticoDepth, pal.secondary, 0, porticoH + 0.5, porticoDepth * 0.5, true, true);
-  // Crisp structural soffit cove light under canopy
-  addBox(porticoGroup, geos, porticoWidth - 2.4, 0.14, porticoDepth - 2.4, mats.lightPrimaryWarm, 0, porticoH - 0.18, porticoDepth * 0.5, false, false);
-  // Twin flanking monumental entrance piers
-  for (const sgn of [-1, 1]) {
-    addBox(porticoGroup, geos, 1.6, porticoH + 0.2, 1.6, pal.trim, sgn * (porticoWidth * 0.5 - 1.1), porticoH * 0.5, porticoDepth - 1.1, true, true);
-    // Low entrance bollard lights flanking the plaza path
-    addBox(porticoGroup, geos, 0.34, 1.25, 0.34, pal.fin, sgn * (spec.doorWidthM * 0.5 + 1.8), 0.62, porticoDepth + 5.5, true, false);
-    addBox(porticoGroup, geos, 0.36, 0.14, 0.36, pal.accent, sgn * (spec.doorWidthM * 0.5 + 1.8), 1.28, porticoDepth + 5.5, false, false);
+  // Overhanging multi-layered portico roof canopy with fascia drip trim
+  addBox(porticoGroup, geos, porticoWidth, 1.38, porticoDepth, pal.secondary, 0, porticoH + 0.54, porticoDepth * 0.5, true, true);
+  addBox(porticoGroup, geos, porticoWidth + 0.28, 0.16, porticoDepth + 0.24, pal.trim, 0, porticoH + 1.28, porticoDepth * 0.5, true, true);
+  addBox(porticoGroup, geos, porticoWidth + 0.16, 0.12, porticoDepth + 0.12, pal.fin, 0, porticoH - 0.16, porticoDepth * 0.5, false, true);
+
+  // Dark anodized recessed soffit with transverse architectural coffer ribs & dual linear cove lights
+  addBox(porticoGroup, geos, porticoWidth - 1.2, 0.08, porticoDepth - 1.0, pal.fin, 0, porticoH - 0.21, porticoDepth * 0.5, false, true);
+  const ribCount = 5;
+  for (let ri = 0; ri < ribCount; ri++) {
+    const rx = -porticoWidth * 0.36 + (ri / (ribCount - 1)) * (porticoWidth * 0.72);
+    addBox(porticoGroup, geos, 0.22, 0.16, porticoDepth - 1.3, pal.trim, rx, porticoH - 0.26, porticoDepth * 0.5, false, false);
   }
-  // Crisp architectural entrance fascia sign mounted FLUSH on front lip of overhanging portico canopy
+  for (const lz of [porticoDepth * 0.34, porticoDepth * 0.68]) {
+    addBox(porticoGroup, geos, porticoWidth - 3.0, 0.07, 0.24, mats.lightPrimaryWarm, 0, porticoH - 0.25, lz, false, false);
+  }
+
+  // Twin flanking monumental entrance piers with stepped stone plinths, metallic reveal grooves & tapered cylindrical luminaires
+  for (const sgn of [-1, 1]) {
+    const pierX = sgn * (porticoWidth * 0.5 - 1.1);
+    addBox(porticoGroup, geos, 1.56, porticoH + 0.08, 1.56, pal.trim, pierX, porticoH * 0.5, porticoDepth - 1.1, true, true);
+    // Stepped plinth base & brushed-metal collar
+    addBox(porticoGroup, geos, 2.24, 0.52, 2.24, pal.secondary, pierX, 0.26, porticoDepth - 1.1, true, true);
+    addBox(porticoGroup, geos, 1.88, 0.14, 1.88, pal.fin, pierX, 0.58, porticoDepth - 1.1, true, false);
+    // Outer vertical architectural reveal groove
+    addBox(porticoGroup, geos, 0.16, porticoH - 1.2, 0.12, pal.fin, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.3, false, false);
+    addBox(porticoGroup, geos, 0.06, porticoH - 1.8, 0.05, pal.accent, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.24, false, false);
+
+    // Tapered cylindrical brushed-gunmetal architectural bollard luminaire with louvered warm-indirect diffuser ring
+    const bolX = sgn * (spec.doorWidthM * 0.5 + 2.05);
+    const bolZ = porticoDepth + 5.6;
+    const bolBase = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.19, 0.23, 0.1, 16)), pal.secondary);
+    bolBase.position.set(bolX, 0.05, bolZ);
+    bolBase.receiveShadow = true;
+    porticoGroup.add(bolBase);
+
+    const bolStem = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.105, 0.145, 0.88, 16)), pal.fin);
+    bolStem.position.set(bolX, 0.54, bolZ);
+    bolStem.castShadow = true;
+    bolStem.receiveShadow = true;
+    porticoGroup.add(bolStem);
+
+    const bolDiffuser = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.092, 0.092, 0.12, 16)), mats.lightPrimaryWarm);
+    bolDiffuser.position.set(bolX, 1.03, bolZ);
+    porticoGroup.add(bolDiffuser);
+
+    const bolAccentRing = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(0.112, 0.012, 8, 20)), pal.accent);
+    bolAccentRing.rotation.x = Math.PI / 2;
+    bolAccentRing.position.set(bolX, 0.96, bolZ);
+    porticoGroup.add(bolAccentRing);
+
+    const bolCap = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.16, 0.09, 16)), pal.trim);
+    bolCap.position.set(bolX, 1.13, bolZ);
+    bolCap.castShadow = true;
+    porticoGroup.add(bolCap);
+  }
+
+  // Recessed beveled metallic fascia housing + physical entrance signage plate
+  const signW = Math.min(porticoWidth - 3.8, 13.6);
+  const signH = 1.48;
+  const signY = porticoH + 0.54;
+  const signZ = porticoDepth + 0.11;
+  // Backing plate & perimeter machined bezel frame
+  addBox(porticoGroup, geos, signW + 0.36, signH + 0.24, 0.18, pal.trim, 0, signY, signZ - 0.05, true, false);
+  addBox(porticoGroup, geos, signW + 0.44, 0.08, 0.24, pal.fin, 0, signY + signH * 0.5 + 0.1, signZ - 0.01, false, false);
+  addBox(porticoGroup, geos, signW + 0.44, 0.08, 0.24, pal.fin, 0, signY - signH * 0.5 - 0.1, signZ - 0.01, false, false);
+  addBox(porticoGroup, geos, 0.1, signH + 0.24, 0.24, pal.fin, -signW * 0.5 - 0.17, signY, signZ - 0.01, false, false);
+  addBox(porticoGroup, geos, 0.1, signH + 0.24, 0.24, pal.fin, signW * 0.5 + 0.17, signY, signZ - 0.01, false, false);
+
   const signTex = makeSignageTexture(spec.name, `L1–L${spec.floors.length} · PUBLIC ENTRY`, accentHex);
   disposables.push(signTex);
-  const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+  const signMat = new THREE.MeshStandardMaterial({
+    map: signTex,
+    roughness: 0.42,
+    metalness: 0.25,
+    emissive: new THREE.Color('#dbe7f8'),
+    emissiveMap: signTex,
+    emissiveIntensity: 0.48,
+  });
   disposables.push(signMat);
-  const signMesh = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(Math.min(porticoWidth - 3.6, 13.5), 1.32)), signMat);
-  signMesh.position.set(0, porticoH + 0.5, porticoDepth + 0.08);
+  const signMesh = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(signW, signH)), signMat);
+  signMesh.position.set(0, signY, signZ + 0.045);
   porticoGroup.add(signMesh);
-  // Stage 5: single crisp hairline accent strip along upper edge of canopy lip
-  addBox(porticoGroup, geos, porticoWidth + 0.2, 0.14, 0.16, pal.accent, 0, porticoH + 1.22, porticoDepth + 0.05, false, false);
+
+  // Subtle single hairline accent strip tucked along upper canopy cornice edge
+  addBox(porticoGroup, geos, porticoWidth + 0.22, 0.08, 0.12, pal.accent, 0, porticoH + 1.38, porticoDepth + 0.08, false, false);
   lod1Group.add(porticoGroup);
 
   // Distinct Architectural Crown Silhouettes per District (Mechanical Floors, Rotundas, Towers, Domes)
@@ -509,12 +606,23 @@ export function buildEnclosedMegabuilding(
     frameTop.position.y = leafH * 0.5 - 0.11;
     const frameBot = frameTop.clone();
     frameBot.position.y = -leafH * 0.5 + 0.11;
-    const handle = new THREE.Mesh(
-      trackGeo(geos, new THREE.BoxGeometry(isEntH ? 0.1 : 0.28, 1.35, isEntH ? 0.28 : 0.1)),
-      pal.accent,
+    const handleBar = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(0.032, 0.032, 1.48, 12)),
+      pal.trim,
     );
-    handle.position.y = -0.5;
-    g.add(glass, frameTop, frameBot, handle);
+    handleBar.position.set(isEntH ? 0 : 0.16, -0.45, isEntH ? 0.16 : 0);
+    const handleBarBack = handleBar.clone();
+    handleBarBack.position.set(isEntH ? 0 : -0.16, -0.45, isEntH ? -0.16 : 0);
+    const mountTop = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(0.02, 0.02, 0.34, 8)),
+      pal.fin,
+    );
+    mountTop.rotation.z = isEntH ? 0 : Math.PI * 0.5;
+    mountTop.rotation.x = isEntH ? Math.PI * 0.5 : 0;
+    mountTop.position.y = 0.08;
+    const mountBot = mountTop.clone();
+    mountBot.position.y = -0.98;
+    g.add(glass, frameTop, frameBot, handleBar, handleBarBack, mountTop, mountBot);
     return g;
   };
   const leftLeaf = makeDoorLeaf();

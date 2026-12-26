@@ -4,11 +4,15 @@ import { ArrowRight, Clock, Footprints, Map as MapIcon, Plus } from 'lucide-reac
 import { useWorld } from '../app/WorldContext';
 import { useTheme } from '../app/ThemeContext';
 import { NOCTURNE_PLACES } from '../lib/nocturneNavigation';
+import { resolveMasterplanDistrictForRoute } from '../lib/nocturneNavigation';
 import {
   NOCTURNE_HOME_ROAM_EVENT,
+  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
+  NOCTURNE_TRANSITION_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
   type NocturneOrientationSnapshot,
+  type SpatialTransitionSnapshot,
   type TransitJourneySnapshot,
 } from '../lib/nocturneEvents';
 
@@ -79,6 +83,24 @@ export default function LandingPage() {
     window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }));
   };
 
+  const announceRouteTransition = (route: string, label: string) => {
+    const toDistrictId = resolveMasterplanDistrictForRoute(route, '');
+    window.dispatchEvent(
+      new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId: toDistrictId } }),
+    );
+    window.dispatchEvent(
+      new CustomEvent<SpatialTransitionSnapshot>(NOCTURNE_TRANSITION_EVENT, {
+        detail: {
+          type: 'environmental',
+          phase: 'transitioning',
+          label,
+          toDistrictId,
+          progress: 0.25,
+        },
+      }),
+    );
+  };
+
   return (
     <div className="relative h-full w-full pointer-events-none">
       {/* Seamless atmospheric edge scrim keeping the architectural rotunda open */}
@@ -113,6 +135,7 @@ export default function LandingPage() {
         <div className="editorial-rise-delay-3 mt-6 flex flex-wrap items-center gap-4">
           <Link
             to="/dashboard"
+            onClick={() => announceRouteTransition('/dashboard', 'Task Court')}
             className="h-10 px-5 bg-accent-solid hover:bg-accent-solid-hover text-[#f5f2fb] text-[13px] font-medium tracking-[-0.01em] inline-flex items-center gap-2 transition-colors"
           >
             Open dashboard
@@ -121,6 +144,7 @@ export default function LandingPage() {
 
           <Link
             to="/discover"
+            onClick={() => announceRouteTransition('/discover', 'Project District')}
             className="h-10 px-1 text-[13px] font-medium tracking-[-0.01em] text-ink border-b border-line-strong hover:border-accent hover:text-accent inline-flex items-center gap-1.5 transition-colors"
           >
             Projects{projects.length > 0 ? ` (${projects.length})` : ''}
@@ -128,6 +152,7 @@ export default function LandingPage() {
 
           <Link
             to="/projects/create"
+            onClick={() => announceRouteTransition('/projects/create', 'Project Foundry')}
             className="h-10 px-1 text-[12.5px] font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -176,6 +201,7 @@ export default function LandingPage() {
             <Link
               key={place.id}
               to={place.route}
+              onClick={() => announceRouteTransition(place.route, place.label)}
               className="text-ink-secondary hover:text-ink transition-colors"
             >
               {place.label}

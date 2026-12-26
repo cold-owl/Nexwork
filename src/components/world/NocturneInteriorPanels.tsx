@@ -13,6 +13,7 @@ import {
   getMasterplanDistrictById,
   type MasterplanDistrictId,
 } from '../../lib/nocturneMasterplan';
+import { DISTRICT_SPATIAL_THEMES } from '../../lib/spatialTransitionManager';
 
 export interface NocturneInteriorPanelsProps {
   districtId: MasterplanDistrictId;
@@ -47,6 +48,7 @@ export function NocturneInteriorPanels({
 
   const district = getMasterplanDistrictById(districtId);
   const spec = DISTRICT_ARCHITECTURE_SPECS[districtId];
+  const theme = DISTRICT_SPATIAL_THEMES[districtId];
   const activeAnchor =
     spec.anchors.find((a) => a.id === activeAnchorId) ?? spec.anchors[0] ?? null;
 
@@ -102,10 +104,10 @@ export function NocturneInteriorPanels({
               </p>
               <button
                 type="button"
-                onClick={() => onOpenRoute('/profile')}
+                onClick={() => onOpenRoute(user ? `/u/${encodeURIComponent(user.username)}` : '/login')}
                 className="mt-3 font-mono text-[10.5px] text-accent hover:underline cursor-pointer inline-flex items-center gap-1"
               >
-                Open profile <ArrowRight className="w-3 h-3" />
+                {user ? 'Open profile' : 'Sign in'} <ArrowRight className="w-3 h-3" />
               </button>
             </div>
             <div className="border-t border-[#d8d2e2]/25 pt-3">
@@ -415,7 +417,7 @@ export function NocturneInteriorPanels({
               </p>
               <button
                 type="button"
-                onClick={() => onOpenRoute('/wallet')}
+                onClick={() => onOpenRoute('/wallet?section=dp')}
                 className="mt-3 font-mono text-[10.5px] text-[#c4a168] hover:underline cursor-pointer inline-flex items-center gap-1"
               >
                 Inspect DP Ledger <ArrowRight className="w-3 h-3" />
@@ -430,7 +432,7 @@ export function NocturneInteriorPanels({
               </p>
               <button
                 type="button"
-                onClick={() => onOpenRoute('/wallet')}
+                onClick={() => onOpenRoute('/wallet?section=commerce')}
                 className="mt-3 font-mono text-[10.5px] text-[#dce6f2] hover:underline cursor-pointer inline-flex items-center gap-1"
               >
                 Open Commerce View <ArrowRight className="w-3 h-3" />
@@ -449,7 +451,7 @@ export function NocturneInteriorPanels({
               { label: 'Coding Labs', route: '/academy/labs', note: 'Sandboxed' },
               { label: 'AI Mentor Spire', route: '/academy/mentor', note: 'Socratic' },
               { label: 'Knowledge Library', route: '/academy/library', note: 'Docs' },
-              { label: 'Lecture Theatre', route: '/academy/lectures', note: 'Videos' },
+              { label: 'Lecture Theatre', route: '/academy/theatre', note: 'Videos' },
               { label: 'Assignments', route: '/academy/assignments', note: 'Practice' },
               { label: 'Forum', route: '/academy/forum', note: 'Q&A' },
             ].map((wing) => (
@@ -471,27 +473,33 @@ export function NocturneInteriorPanels({
   return (
     <section
       aria-label={`${district.name} architectural interior interface`}
-      className={`fixed z-30 left-4 right-4 sm:left-6 sm:right-6 bottom-14 mx-auto border-t-2 border-accent bg-[#0e1019]/92 text-[#eae5f2] transition-all ${
-        focusedExpanded ? 'max-w-5xl top-16 bottom-16 flex flex-col' : 'max-w-4xl'
+      className={`fixed z-30 left-3 right-3 sm:left-6 sm:right-6 bottom-12 mx-auto rounded-t-sm border-x border-b border-white/10 bg-[#0d1018]/94 text-[#eae5f2] transition-all duration-300 ease-out motion-reduce:transition-none ${
+        focusedExpanded ? 'max-w-5xl top-16 bottom-14 flex flex-col' : 'max-w-4xl'
       }`}
     >
+      {/* Recessed district-keyed architectural fascia rail */}
+      <div
+        className="h-[2px] w-full"
+        style={{ background: `linear-gradient(90deg, transparent 0%, ${theme.accentHex} 18%, ${theme.accentHex} 82%, transparent 100%)` }}
+        aria-hidden="true"
+      />
       {/* Header strip — state, title, anchor selectors & portal controls */}
-      <div className="px-4 sm:px-5 py-3 border-b border-white/12 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 sm:px-6 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 font-mono text-[10px] tracking-[0.12em] uppercase">
-            <Compass className="w-3 h-3 text-accent" />
-            <span className="text-accent">{choreographyState}</span>
-            <span className="text-[#b9b0c9]">·</span>
-            <span className="text-[#d8d2e2]">{district.code} {district.name}</span>
+          <div className="flex items-center gap-2 font-mono text-[10px] tracking-[0.14em] uppercase">
+            <Compass className="w-3 h-3" style={{ color: theme.accentHex }} />
+            <span style={{ color: theme.accentHex }}>{choreographyState}</span>
+            <span className="text-[#8e86a0]">/</span>
+            <span className="text-[#e2dced]">{district.code} {district.name}</span>
           </div>
-          <p className="text-[11.5px] text-[#b9b0c9] truncate mt-0.5">{spec.interiorTheme}</p>
+          <p className="text-[11.5px] text-[#aea5bf] truncate mt-0.5">{spec.interiorTheme}</p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-4 shrink-0">
           <button
             type="button"
             onClick={() => setFocusedExpanded((v) => !v)}
-            className="font-mono text-[10.5px] text-[#d8d2e2] hover:text-accent inline-flex items-center gap-1 cursor-pointer"
+            className="font-mono text-[10.5px] text-[#d8d2e2] hover:text-white inline-flex items-center gap-1 cursor-pointer transition-colors"
           >
             {focusedExpanded ? <X className="w-3.5 h-3.5" /> : <Maximize2 className="w-3 h-3" />}
             <span>{focusedExpanded ? 'Return' : 'Focus'}</span>
@@ -499,7 +507,8 @@ export function NocturneInteriorPanels({
           <button
             type="button"
             onClick={onExitPortal}
-            className="font-mono text-[10.5px] text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
+            className="font-mono text-[10.5px] hover:underline inline-flex items-center gap-1 cursor-pointer transition-opacity"
+            style={{ color: theme.accentHex }}
           >
             <DoorOpen className="w-3.5 h-3.5" />
             <span>Exit Portal</span>
@@ -508,7 +517,7 @@ export function NocturneInteriorPanels({
       </div>
 
       {/* Interior camera anchor stations */}
-      <div className="px-4 sm:px-5 py-2 border-b border-white/10 flex flex-wrap items-center gap-4">
+      <div className="px-4 sm:px-6 py-2 border-b border-white/8 flex flex-wrap items-center gap-5 bg-white/[0.015]">
         {spec.anchors.map((a) => {
           const isActive = activeAnchor?.id === a.id;
           return (
@@ -518,9 +527,10 @@ export function NocturneInteriorPanels({
               onClick={() => onSelectAnchor(a)}
               className={`font-mono text-[10.5px] pb-0.5 border-b cursor-pointer transition-colors ${
                 isActive
-                  ? 'text-[#eae5f2] border-accent'
-                  : 'text-[#b9b0c9] border-transparent hover:text-[#eae5f2]'
+                  ? 'text-[#f2eef9]'
+                  : 'text-[#9f96b0] border-transparent hover:text-[#eae5f2]'
               }`}
+              style={isActive ? { borderColor: theme.accentHex } : undefined}
             >
               {a.label}
             </button>
@@ -529,7 +539,7 @@ export function NocturneInteriorPanels({
       </div>
 
       {/* District-specific functional interface bay */}
-      <div className={`px-4 sm:px-5 py-4 ${focusedExpanded ? 'flex-1 overflow-y-auto' : 'max-h-[42vh] overflow-y-auto'}`}>
+      <div className={`px-4 sm:px-6 py-4 ${focusedExpanded ? 'flex-1 overflow-y-auto' : 'max-h-[42vh] overflow-y-auto'}`}>
         {renderDistrictSurface()}
       </div>
     </section>

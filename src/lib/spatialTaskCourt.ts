@@ -126,11 +126,11 @@ export const TASK_REGION_SPECS: ReadonlyArray<TaskRegionSpec> = [
     shortLabel: 'Backlog',
     hotkey: 'B',
     description: 'Scoped tasks awaiting execution',
-    center: { x: 4.9, y: 0, z: 2.3 },
-    width: 3.1,
-    depth: 5.2,
-    elevation: 0.08,
-    rotationY: 0.24,
+    center: { x: 6.0, y: 0, z: 2.15 },
+    width: 2.16,
+    depth: 4.15,
+    elevation: 0.1,
+    rotationY: 0.16,
   },
   {
     id: 'in_progress',
@@ -138,11 +138,11 @@ export const TASK_REGION_SPECS: ReadonlyArray<TaskRegionSpec> = [
     shortLabel: 'Active',
     hotkey: 'I',
     description: 'Active work currently being built',
-    center: { x: 8.6, y: 0, z: 0.5 },
-    width: 3.3,
-    depth: 5.6,
-    elevation: 0.24,
-    rotationY: 0.06,
+    center: { x: 8.85, y: 0, z: 1.05 },
+    width: 2.24,
+    depth: 4.35,
+    elevation: 0.22,
+    rotationY: 0.05,
   },
   {
     id: 'in_review',
@@ -150,11 +150,11 @@ export const TASK_REGION_SPECS: ReadonlyArray<TaskRegionSpec> = [
     shortLabel: 'Review',
     hotkey: 'R',
     description: 'Ready for critique and verification',
-    center: { x: 12.2, y: 0, z: -1.1 },
-    width: 3.1,
-    depth: 5.2,
-    elevation: 0.38,
-    rotationY: -0.14,
+    center: { x: 11.75, y: 0, z: 0.9 },
+    width: 2.24,
+    depth: 4.25,
+    elevation: 0.34,
+    rotationY: -0.05,
   },
   {
     id: 'completed',
@@ -162,11 +162,11 @@ export const TASK_REGION_SPECS: ReadonlyArray<TaskRegionSpec> = [
     shortLabel: 'Done',
     hotkey: 'C',
     description: 'Confirmed and archived outcomes',
-    center: { x: 15.6, y: 0, z: 1.7 },
-    width: 3.2,
-    depth: 5.4,
-    elevation: 0.05,
-    rotationY: -0.34,
+    center: { x: 14.6, y: 0, z: 1.95 },
+    width: 2.16,
+    depth: 4.15,
+    elevation: 0.08,
+    rotationY: -0.16,
   },
 ];
 
@@ -432,7 +432,7 @@ export function computeTaskCourtLayout(
     const depthDelta = effectiveDepth - spec.depth;
     const anchorLocal: Vec3 = {
       x: spec.center.x,
-      y: spec.elevation + 2.25 + (depthDelta > 2 ? 0.55 : 0),
+      y: spec.elevation + 1.85 + (depthDelta > 2 ? 0.55 : 0),
       z: spec.center.z - spec.depth * 0.42 - depthDelta * 0.35,
     };
     return {
@@ -512,27 +512,31 @@ export function getTaskCourtOverviewCameraPose(
   if (options.focusedRegion) {
     const spec = getTaskRegionSpec(options.focusedRegion);
     const mobile = Boolean(options.isMobile);
-    const dist = mobile ? 9.6 : 7.8;
-    const height = mobile ? 5.6 : 4.4;
+    const dist = mobile ? 7.4 : 6.4;
+    const height = mobile ? 3.55 : 2.95;
     const sin = Math.sin(spec.rotationY);
     const cos = Math.cos(spec.rotationY);
-    // Offset camera perpendicular to terrace face looking cleanly onto the deck
+    // Offset camera cleanly perpendicular to curved terrace face inside atrium clearance
     return {
-      position: toWorld(spec.center.x + sin * dist * 0.72, spec.elevation + height, spec.center.z + cos * dist),
-      target: toWorld(spec.center.x, spec.elevation + 0.55, spec.center.z + 0.15),
+      position: toWorld(
+        Math.max(4.5, Math.min(16.2, spec.center.x + sin * dist * 0.55)),
+        Math.min(4.55, spec.elevation + height),
+        Math.min(12.25, spec.center.z + cos * dist),
+      ),
+      target: toWorld(spec.center.x, spec.elevation + 0.65, spec.center.z + 0.15),
     };
   }
 
   if (options.isMobile) {
     return {
-      position: toWorld(10.5, 11.8, 18.8),
-      target: toWorld(10.1, 0.25, 0.8),
+      position: toWorld(10.3, 4.65, 12.4),
+      target: toWorld(10.3, 0.35, 1.4),
     };
   }
 
   return {
-    position: toWorld(10.35, 7.6, 14.6),
-    target: toWorld(10.15, 0.45, 0.55),
+    position: toWorld(10.3, 4.6, 12.4),
+    target: toWorld(10.3, 0.42, 1.45),
   };
 }
 
@@ -556,15 +560,15 @@ export function getFocusedTaskCameraPose(
   const cos = Math.cos(node.rotationY);
   const s = Math.max(0.65, node.scale);
   const focusY = node.position.y + (node.spineHeight + 0.42) * s;
-  const dist = (mobile ? 5.8 : 4.35) * Math.max(0.85, s);
-  const lift = (mobile ? 2.5 : 1.85) * Math.max(0.85, s);
-  const targetDrop = mobile ? -0.95 : -0.58;
+  const dist = (mobile ? 5.2 : 3.95) * Math.max(0.85, s);
+  const lift = (mobile ? 1.75 : 1.35) * Math.max(0.85, s);
+  const targetDrop = mobile ? -0.78 : -0.45;
 
   return {
     position: toWorld(
-      node.position.x + sin * dist + 0.45,
-      focusY + lift,
-      node.position.z + cos * dist,
+      Math.max(4.4, Math.min(16.2, node.position.x + sin * dist + 0.35)),
+      Math.min(4.55, focusY + lift),
+      Math.min(12.25, node.position.z + cos * dist),
     ),
     target: toWorld(
       node.position.x,

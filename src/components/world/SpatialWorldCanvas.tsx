@@ -82,12 +82,14 @@ import {
   getBuildingRoomCameraPose,
   getEndpointRoomByRoomId,
 } from '../../lib/nocturneEndpointRegistry';
+import { resolveMasterplanDistrictForRoute } from '../../lib/nocturneNavigation';
 import {
   NOCTURNE_BOARD_TRANSIT_EVENT,
   NOCTURNE_CHOREOGRAPHY_EXIT_EVENT,
   NOCTURNE_CHOREOGRAPHY_STATE_EVENT,
   NOCTURNE_ELEVATOR_COMMAND_EVENT,
   NOCTURNE_INTERACT_EVENT,
+  NOCTURNE_INTERACTION_STATE_EVENT,
   NOCTURNE_INTERIOR_ANCHOR_EVENT,
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_OPEN_TERMINAL_EVENT,
@@ -97,6 +99,7 @@ import {
   NOCTURNE_PROXIMITY_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
   NOCTURNE_STREAMING_SNAPSHOT_EVENT,
+  NOCTURNE_TRANSITION_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
   NOCTURNE_TRANSIT_SKIP_EVENT,
   NOCTURNE_TRANSIT_STATUS_EVENT,
@@ -104,6 +107,8 @@ import {
   type ElevatorHudState,
   type NearbyInteractableSnapshot,
   type NocturneOrientationSnapshot,
+  type SpatialInteractionStateSnapshot,
+  type SpatialTransitionSnapshot,
   type TransitBoardRequest,
   type TransitJourneySnapshot,
   type TransitLiveStatusSnapshot,
@@ -257,6 +262,11 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   }, [renderSettings]);
 
   useEffect(() => {
+    rebuildInteractiveSanctuaryRef.current();
+    requestRenderRef.current();
+  }, [projectSanctuaryData]);
+
+  useEffect(() => {
     snapTargetRef.current();
     requestRenderRef.current();
   }, [
@@ -266,6 +276,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     panelOpen,
     cameraResetSeq,
     isProjectSanctuary,
+    projectSanctuaryData?.slug,
     sanctuarySelection.zone,
     sanctuarySelection.entityType,
     sanctuarySelection.entityId,
@@ -284,11 +295,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     rebuildSanctuaryRef.current();
     requestRenderRef.current();
   }, [activeProjectTelemetry, projectSanctuaryData]);
-
-  useEffect(() => {
-    rebuildInteractiveSanctuaryRef.current();
-    requestRenderRef.current();
-  }, [projectSanctuaryData]);
 
   useEffect(() => {
     highlightSanctuaryRef.current();
@@ -565,15 +571,19 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       scheduleTick();
     };
 
-    // Physical human-scale player capsule spawned cleanly on Central Nexus North Entrance Plaza
-    const initPlazaSpawn = getPlazaSpawnWorld('central-nexus');
+    // Physical human-scale player capsule spawned cleanly on the active route's civic plaza
+    const initRouteDistrict = resolveMasterplanDistrictForRoute(
+      window.location.pathname,
+      window.location.search,
+    );
+    const initPlazaSpawn = getPlazaSpawnWorld(initRouteDistrict);
     let playerState: PlayerPhysicsState = createInitialPlayerState(
       initPlazaSpawn.x,
       initPlazaSpawn.y,
       initPlazaSpawn.z,
       initPlazaSpawn.yaw,
     );
-    if (settingsRef.current.cameraMode === 'first-person' && viewModeRef.current !== 'overview') {
+    if (settingsRef.current.cameraMode === 'first-person' && viewModeRef.current !== 'overview' && !isSanctuaryRef.current) {
       camera.position.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
       baseCameraPos.copy(camera.position);
       desiredPos.copy(camera.position);
@@ -615,6 +625,33 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           detail: { state, districtId, anchorId },
         }),
       );
+      if (districtId) {
+        if (state === 'approach' || state === 'enter' || state === 'exit') {
+          window.dispatchEvent(
+            new CustomEvent<SpatialTransitionSnapshot>(NOCTURNE_TRANSITION_EVENT, {
+              detail: {
+                type: 'environmental',
+                phase: 'transitioning',
+                label: getMasterplanDistrictById(districtId).name,
+                toDistrictId: districtId,
+                progress: state === 'approach' ? 0.35 : state === 'enter' ? 0.72 : 0.65,
+              },
+            }),
+          );
+        } else if (state === 'reveal' || state === 'engage' || state === 'focus' || state === 'explore') {
+          window.dispatchEvent(
+            new CustomEvent<SpatialTransitionSnapshot>(NOCTURNE_TRANSITION_EVENT, {
+              detail: {
+                type: 'environmental',
+                phase: 'complete',
+                label: getMasterplanDistrictById(districtId).name,
+                toDistrictId: districtId,
+                progress: 1,
+              },
+            }),
+          );
+        }
+      }
     };
 
     const interruptChoreography = () => {
@@ -689,12 +726,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     scene.add(taskCourt.group);
 
     let cachedSanctuaryLayout = sanctuaryDataRef.current
-      ? computeProjectSanctuaryLayout(sanctuaryDataRef.current)
+      ? computeProjectSanctuaryLayout(sanctuaryDataRef.current, projectsOrigin)
       : null;
 
     const syncInteractiveSanctuary = () => {
       cachedSanctuaryLayout = sanctuaryDataRef.current
-        ? computeProjectSanctuaryLayout(sanctuaryDataRef.current)
+        ? computeProjectSanctuaryLayout(sanctuaryDataRef.current, projectsOrigin)
         : null;
       taskCourt.sync(
         sanctuaryDataRef.current,
@@ -942,22 +979,23 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
               ? getSanctuaryCameraPose(sanctuarySelRef.current, cachedSanctuaryLayout!, {
                   isMobile: mobile,
                   editing: sanctuaryEditRef.current,
+                  origin: projectsOrigin,
                 })
               : districtRef.current === 'academy' && nextViewMode === 'district'
                 ? (() => {
                     const seg = window.location.pathname.split('/')[2];
                     const ch = getChamberById(seg);
-                    const origin = getDistrictById('academy').position;
+                    const acadCenter = getMasterplanCenterWorld(getMasterplanDistrictById('the-academy'));
                     return {
                       position: {
-                        x: origin.x + ch.cameraPosOffset.x,
-                        y: origin.y + (mobile ? ch.cameraPosOffset.y * 1.18 : ch.cameraPosOffset.y),
-                        z: origin.z + ch.cameraPosOffset.z,
+                        x: acadCenter.x + ch.cameraPosOffset.x,
+                        y: Math.max(2.2, ch.cameraPosOffset.y),
+                        z: acadCenter.z + ch.cameraPosOffset.z,
                       },
                       target: {
-                        x: origin.x + ch.cameraLookOffset.x + (mobile ? 0 : 2.2),
-                        y: origin.y + ch.cameraLookOffset.y,
-                        z: origin.z + ch.cameraLookOffset.z,
+                        x: acadCenter.x + ch.cameraLookOffset.x + (mobile ? 0 : 12),
+                        y: Math.max(2.0, ch.cameraLookOffset.y),
+                        z: acadCenter.z + ch.cameraLookOffset.z,
                       },
                     };
                   })()
@@ -979,20 +1017,38 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         flightStartPos.copy(baseCameraPos);
         desiredPos.set(pose.position.x, Math.max(2.0, pose.position.y), pose.position.z);
         desiredTarget.set(pose.target.x, pose.target.y, pose.target.z);
-        flightTotalDist = flightStartPos.distanceTo(desiredPos);
+        const entryDist = flightStartPos.distanceTo(desiredPos);
+        flightTotalDist = entryDist;
         targetFov = focusedTaskNode ? 36 : WORLD_DEFAULT_FOV;
+        if (entryDist > 35 || isSw || capsRef.current.reducedMotion) {
+          baseCameraPos.copy(desiredPos);
+          currentTarget.copy(desiredTarget);
+          camera.position.copy(desiredPos);
+          camera.lookAt(currentTarget);
+          camera.fov = targetFov + (camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0);
+          camera.updateProjectionMatrix();
+          flightTotalDist = 0;
+          runMasterplanStreaming(performance.now(), true);
+        }
       } else if (settingsRef.current.cameraMode === 'first-person') {
         // In Walk mode, changing routes NEVER teleports through walls; preserve valid physical capsule!
         masterplanRoamActive = true;
         activeChoreography = null;
+        const splitDesktop = !mobile && wMode === 'destination' && panelOpenRef.current;
+        const fx = Math.sin(playerState.yaw);
+        const fz = Math.cos(playerState.yaw);
+        // Screen-right vector (forward × up) shifts the building left into the open Split viewport
+        const rx = -fz;
+        const rz = fx;
+        const splitShift = splitDesktop ? 13.2 : 0;
         desiredPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
         const cosP = Math.cos(playerState.pitch);
         desiredTarget.set(
-          playerState.x + Math.sin(playerState.yaw) * cosP * 24,
-          playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24,
-          playerState.z + Math.cos(playerState.yaw) * cosP * 24,
+          playerState.x + fx * cosP * 24 + rx * splitShift,
+          playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24 + 2.4,
+          playerState.z + fz * cosP * 24 + rz * splitShift,
         );
-        targetFov = 62;
+        targetFov = 58;
       } else {
         flightStartPos.copy(baseCameraPos);
         desiredPos.set(playerState.x - 42, Math.max(38, playerState.y + 44), playerState.z - 68);
@@ -1290,7 +1346,15 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       lastTime = now;
 
       // Movement: true First-Person (1.72 m eye height, mouse-look, walk/sprint, virtual joystick) OR Orbit free-roam
-      const isFP = settingsRef.current.cameraMode === 'first-person' && viewModeRef.current !== 'overview';
+      // Never override Project Sanctuary / Task Court camera when inside a project workspace
+      const inSanctuaryCamera =
+        isSanctuaryRef.current &&
+        viewModeRef.current === 'district' &&
+        cachedSanctuaryLayout !== null;
+      const isFP =
+        settingsRef.current.cameraMode === 'first-person' &&
+        viewModeRef.current !== 'overview' &&
+        !inSanctuaryCamera;
       let moveX = virtualMoveX;
       let moveZ = virtualMoveZ;
       if (keys.has('KeyW')) moveZ += 1;
@@ -1317,10 +1381,23 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         desiredPos.set(playerState.x, eyeY, playerState.z);
         baseCameraPos.set(playerState.x, eyeY, playerState.z);
         const cosP = Math.cos(playerState.pitch);
+        const fx = Math.sin(playerState.yaw);
+        const fz = Math.cos(playerState.yaw);
+        const viewW = container.clientWidth || window.innerWidth;
+        const splitDesktop =
+          viewW >= 960 &&
+          workspaceModeRef.current === 'destination' &&
+          panelOpenRef.current &&
+          !activeInteriorDistrictId;
+        const splitShift = splitDesktop ? 13.2 : 0;
+        const tiltY = splitDesktop ? 1.9 : 0;
+        // Screen-right vector (forward × up) centers the portico cleanly inside the left Split viewport
+        const rx = -fz;
+        const rz = fx;
         desiredTarget.set(
-          playerState.x + Math.sin(playerState.yaw) * cosP * 24,
-          eyeY + Math.sin(playerState.pitch) * 24,
-          playerState.z + Math.cos(playerState.yaw) * cosP * 24,
+          playerState.x + fx * cosP * 24 + rx * splitShift,
+          eyeY + Math.sin(playerState.pitch) * 24 + tiltY,
+          playerState.z + fz * cosP * 24 + rz * splitShift,
         );
         currentTarget.copy(desiredTarget);
         flightTotalDist = 0;
@@ -1792,11 +1869,10 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         if (node) {
           palette.triggerRipple(projectsOrigin.x + node.position.x, projectsOrigin.z + node.position.z, rippleNow);
         } else {
-          palette.triggerRipple(projectsOrigin.x + 15.6, projectsOrigin.z + 1.7, rippleNow);
+          palette.triggerRipple(projectsOrigin.x + 14.55, projectsOrigin.z + 2.1, rippleNow);
         }
       } else if (type === 'milestone_updated' || type === 'document_opened') {
-        const pd = getDistrictById('projects');
-        palette.triggerRipple(pd.position.x, pd.position.z, rippleNow);
+        palette.triggerRipple(projectsOrigin.x, projectsOrigin.z, rippleNow);
       } else if (type === 'project_created') {
         const dd = getDistrictById('discover');
         palette.triggerRipple(dd.position.x, dd.position.z, rippleNow);
@@ -1808,6 +1884,11 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       scheduleTick();
     };
 
+    // Frame active Sanctuary / Task Court immediately on mount if data is already ready
+    if (isSanctuaryRef.current && cachedSanctuaryLayout !== null) {
+      setCameraTargetFromState();
+    }
+
     // Initial synchronous draw so first frame is immediately populated
     renderFrame();
     projectDistrictLabels();
@@ -1818,6 +1899,26 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     }
 
     const canvas = renderer.domElement;
+
+    let hoveredInteractableId: string | null = null;
+
+    const getBuildingInteractableAtClientPoint = (
+      clientX: number,
+      clientY: number,
+    ): WorldBuildingInteractable | null => {
+      if (masterplan.interactableMeshes.length === 0) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(masterplan.interactableMeshes, false);
+      if (hits.length > 0) {
+        const hitId = hits[0].object.userData?.interactableId as string | undefined;
+        if (hitId) return interactablesById.get(hitId) ?? null;
+      }
+      return null;
+    };
 
     const getEntityAtClientPoint = (clientX: number, clientY: number): WorldEntityMeta | null => {
       if (!isSanctuaryRef.current || taskCourtInteractables.length === 0) return null;
@@ -1926,6 +2027,14 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         if (entity) {
           canvas.style.cursor = 'pointer';
           hoverCbRef.current({ ...entity, x: e.clientX, y: e.clientY });
+          if (hoveredInteractableId !== null) {
+            hoveredInteractableId = null;
+            window.dispatchEvent(
+              new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+                detail: { id: '', state: 'idle', label: '' },
+              }),
+            );
+          }
           if (entity.kind === 'district') {
             const nextHover = entity.id as WorldDistrictId;
             if (hoveredDistrictId !== nextHover) {
@@ -1934,11 +2043,38 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
             }
           }
         } else {
-          canvas.style.cursor = 'grab';
+          const buildingItem = !isSanctuaryRef.current
+            ? getBuildingInteractableAtClientPoint(e.clientX, e.clientY)
+            : null;
           hoverCbRef.current(null);
           if (hoveredDistrictId !== null) {
             hoveredDistrictId = null;
             applyHighlightDistrict(districtRef.current, false);
+          }
+          if (buildingItem) {
+            canvas.style.cursor = 'pointer';
+            if (hoveredInteractableId !== buildingItem.id) {
+              hoveredInteractableId = buildingItem.id;
+              window.dispatchEvent(
+                new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+                  detail: {
+                    id: buildingItem.id,
+                    state: 'hover',
+                    label: `${buildingItem.actionLabel} · ${buildingItem.label}`,
+                  },
+                }),
+              );
+            }
+          } else {
+            canvas.style.cursor = 'grab';
+            if (hoveredInteractableId !== null) {
+              hoveredInteractableId = null;
+              window.dispatchEvent(
+                new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+                  detail: { id: '', state: 'idle', label: '' },
+                }),
+              );
+            }
           }
         }
       }
@@ -1980,6 +2116,11 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
                 entityId: entity.entityType && entity.entityType !== 'none' ? entity.id : null,
               });
             }
+          }
+        } else if (!isSanctuaryRef.current) {
+          const buildingItem = getBuildingInteractableAtClientPoint(e.clientX, e.clientY);
+          if (buildingItem) {
+            activateInteractable(buildingItem);
           }
         }
       }
@@ -2053,9 +2194,17 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       }
     };
 
-    const performInteract = () => {
-      const target = currentNearbyInteractable;
-      if (!target) return;
+    const activateInteractable = (
+      target: Pick<
+        NearbyInteractableSnapshot,
+        'id' | 'kind' | 'label' | 'route' | 'doorId' | 'elevatorId' | 'targetFloor' | 'stationId' | 'destinationStationId' | 'lineId' | 'districtId'
+      >,
+    ) => {
+      window.dispatchEvent(
+        new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+          detail: { id: target.id, state: 'activated', label: target.label },
+        }),
+      );
       if (target.kind === 'door' && target.doorId) {
         const door = physicsWorld.doors.find((d) => d.id === target.doorId);
         if (door) door.manualOpen = !door.manualOpen;
@@ -2065,6 +2214,17 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           callElevatorToFloor(el, target.targetFloor);
         }
       } else if ((target.kind === 'workstation' || target.kind === 'display') && target.route) {
+        window.dispatchEvent(
+          new CustomEvent<SpatialTransitionSnapshot>(NOCTURNE_TRANSITION_EVENT, {
+            detail: {
+              type: target.kind === 'display' ? 'display' : 'unfold',
+              phase: 'transitioning',
+              label: target.label,
+              toDistrictId: target.districtId,
+              progress: 0.4,
+            },
+          }),
+        );
         window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: target.route }));
       } else if (target.kind === 'transit-terminal' && target.stationId) {
         window.dispatchEvent(new CustomEvent(NOCTURNE_OPEN_TERMINAL_EVENT, { detail: { stationId: target.stationId } }));
@@ -2079,6 +2239,11 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       }
       needsRender = true;
       scheduleTick();
+    };
+
+    const performInteract = () => {
+      if (!currentNearbyInteractable) return;
+      activateInteractable(currentNearbyInteractable);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2158,16 +2323,32 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       activeChoreography = null;
       emitChoreographyState('explore', d.id, null);
 
+      if (isSanctuaryRef.current && viewModeRef.current === 'district') {
+        lastOrientationEmit = 0;
+        needsRender = true;
+        scheduleTick();
+        return;
+      }
+
       if (settingsRef.current.cameraMode === 'first-person') {
+        const mobile = (container.clientWidth || window.innerWidth) < 960;
+        const splitDesktop = !mobile && workspaceModeRef.current === 'destination' && panelOpenRef.current;
+        const fx = Math.sin(playerState.yaw);
+        const fz = Math.cos(playerState.yaw);
+        const rx = -fz;
+        const rz = fx;
+        const splitShift = splitDesktop ? 13.2 : 0;
         baseCameraPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
         desiredPos.copy(baseCameraPos);
         desiredTarget.set(
-          playerState.x + Math.sin(playerState.yaw) * 24,
-          playerState.y + PLAYER_EYE_HEIGHT_M,
-          playerState.z + Math.cos(playerState.yaw) * 24,
+          playerState.x + fx * 24 + rx * splitShift,
+          playerState.y + PLAYER_EYE_HEIGHT_M + 2.4,
+          playerState.z + fz * 24 + rz * splitShift,
         );
         currentTarget.copy(desiredTarget);
-        targetFov = 62;
+        camera.position.copy(baseCameraPos);
+        camera.lookAt(currentTarget);
+        targetFov = 58;
       } else {
         const center = getMasterplanCenterWorld(d);
         desiredPos.set(

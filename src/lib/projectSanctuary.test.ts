@@ -104,3 +104,30 @@ test('maps URL tab params bidirectionally to sanctuary zones', () => {
   assert.equal(getTabParamFromSanctuaryZone('core'), null);
   assert.equal(getTabParamFromSanctuaryZone('tasks'), 'tasks');
 });
+
+test('keeps every sanctuary zone camera pose inside project-district hollow atrium bounds', () => {
+  const origin = { x: 290, y: 0, z: -35 };
+  const layout = computeProjectSanctuaryLayout(SAMPLE_DATA, origin);
+  const zones = [
+    'core',
+    'tasks',
+    'roadmap',
+    'knowledge',
+    'team',
+    'github',
+    'discussions',
+    'activity',
+    'settings',
+  ] as const;
+
+  for (const zone of zones) {
+    const pose = getSanctuaryCameraPose({ zone, entityType: 'none', entityId: null }, layout, { origin });
+    const dx = pose.position.x - origin.x;
+    const dz = pose.position.z - origin.z;
+    assert.ok(Math.abs(dx) <= 16.5, `${zone} camera dx=${dx} exceeds atrium width`);
+    assert.ok(dz >= -12.5 && dz <= 12.6, `${zone} camera dz=${dz} exceeds atrium depth`);
+    assert.ok(pose.position.y > 0.5 && pose.position.y <= 4.75, `${zone} camera y=${pose.position.y} exceeds atrium clearance`);
+    assert.ok(Math.abs(pose.target.x - origin.x) <= 16.5, `${zone} target outside project-district`);
+    assert.ok(Math.abs(pose.target.z - origin.z) <= 12.5, `${zone} target outside project-district`);
+  }
+});

@@ -665,7 +665,7 @@ export function NocturneSpatialShell() {
           </div>
 
           <Link
-            to={user ? '/profile' : '/login'}
+            to={user ? `/u/${encodeURIComponent(user.username)}` : '/login'}
             className="h-8 px-2 inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-secondary hover:text-ink transition-colors border-l border-line ml-0.5 pl-2.5"
             aria-label={user ? 'Open profile' : 'Sign in'}
           >

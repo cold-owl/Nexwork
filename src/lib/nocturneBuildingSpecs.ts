@@ -962,10 +962,10 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
   // 10. Plaza spawn point placed comfortably outside entrance facing directly INTO the portal doors
   const doorId = `${t.districtId}:door:main`;
   const elId = `${t.districtId}:elevator:main`;
-  let plazaSpawnLocal = { x: 0, z: -(hd + 26), yaw: 0 };
-  if (t.entranceSide === 'south') plazaSpawnLocal = { x: 0, z: hd + 26, yaw: Math.PI };
-  if (t.entranceSide === 'west') plazaSpawnLocal = { x: -(hw + 26), z: 0, yaw: Math.PI * 0.5 };
-  if (t.entranceSide === 'east') plazaSpawnLocal = { x: hw + 26, z: 0, yaw: -Math.PI * 0.5 };
+  let plazaSpawnLocal = { x: 0, z: -(hd + 40), yaw: 0 };
+  if (t.entranceSide === 'south') plazaSpawnLocal = { x: 0, z: hd + 40, yaw: Math.PI };
+  if (t.entranceSide === 'west') plazaSpawnLocal = { x: -(hw + 40), z: 0, yaw: Math.PI * 0.5 };
+  if (t.entranceSide === 'east') plazaSpawnLocal = { x: hw + 40, z: 0, yaw: -Math.PI * 0.5 };
 
   // Interactables: Door, Elevator Call buttons on each floor, Workspace Stations
   const doorLocalX = t.entranceSide === 'west' ? -hw : t.entranceSide === 'east' ? hw : 0;

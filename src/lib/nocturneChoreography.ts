@@ -180,7 +180,7 @@ export const DISTRICT_ARCHITECTURE_SPECS: Record<MasterplanDistrictId, DistrictA
           localCamPos: { x: -12, y: 7, z: -52 },
           localLookAt: { x: -24, y: 7.5, z: -68 },
           surfaceSizeM: { w: 12, h: 6.5 },
-          focusRoute: '/profile',
+          focusRoute: '/dashboard',
         },
         {
           id: 'nexus-activity',

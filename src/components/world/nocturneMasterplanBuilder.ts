@@ -50,6 +50,8 @@ export interface NocturneMasterplanRuntime {
   doorRigs: Map<string, SlidingDoorRig>;
   elevatorRigs: Map<string, ElevatorRig>;
   interactableMeshes: THREE.Mesh[];
+  buildingSelectionMeshes: THREE.Mesh[];
+  setBuildingHighlight: (districtId: MasterplanDistrictId | null, mode: 'none' | 'hover' | 'selected') => void;
   syncMechanicals: (doors: DoorState[], elevators: ElevatorState[], playerX: number, playerZ: number) => void;
   syncTransit: (trains: MaglevTrainState[], pods: PrtPodState[], timeSec: number) => void;
   updateStreaming: (params: {
@@ -603,10 +605,10 @@ function buildAmbientCrowd(
     }
   }
 
-  const bodyGeo = trackGeo(geos, new THREE.CylinderGeometry(0.18, 0.23, 1.38, 6));
-  const headGeo = trackGeo(geos, new THREE.SphereGeometry(0.13, 6, 5));
+  const bodyGeo = trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.2, 1.42, 12));
+  const headGeo = trackGeo(geos, new THREE.SphereGeometry(0.115, 12, 10));
   const mesh = new THREE.InstancedMesh(bodyGeo, mats.ambientCitizen, agents.length);
-  const headMesh = new THREE.InstancedMesh(headGeo, mats.lightSecondarySilver, agents.length);
+  const headMesh = new THREE.InstancedMesh(headGeo, mats.titanium, agents.length);
   mesh.frustumCulled = false;
   headMesh.frustumCulled = false;
   return { mesh, headMesh, agents };
@@ -729,6 +731,11 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   const doorRigs = new Map<string, SlidingDoorRig>();
   const elevatorRigs = new Map<string, ElevatorRig>();
   const interactableMeshes: THREE.Mesh[] = [];
+  const buildingSelectionMeshes: THREE.Mesh[] = [];
+  const buildingHighlightFrames = new Map<
+    MasterplanDistrictId,
+    { group: THREE.Group; mat: THREE.MeshBasicMaterial; beaconMat: THREE.MeshBasicMaterial }
+  >();
   const builtBuildings: BuiltMegabuilding[] = [];
   const rng = makeRng(90210);
 
@@ -901,8 +908,112 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     interactableMeshes.push(...built.interactableMeshes);
     if (ripple) fountains.push({ ripple, phase: i * 0.37 });
     root.add(handle.root, plazaGroup);
+
+    // Invisible building-footprint raycast proxy on layer 1 (strictly real building dimensions)
+    const spec = handle.spec;
+    const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
+    extraDisposables.push(proxyMat);
+    const proxyMesh = new THREE.Mesh(
+      trackGeo(geos, new THREE.BoxGeometry(spec.widthM + 6, spec.shellHeightM + 8, spec.depthM + 6)),
+      proxyMat,
+    );
+    proxyMesh.position.set(spec.worldCenterX, (spec.shellHeightM + 8) * 0.5, spec.worldCenterZ);
+    proxyMesh.layers.set(1);
+    proxyMesh.userData.atlasDistrictId = d.id;
+    root.add(proxyMesh);
+    buildingSelectionMeshes.push(proxyMesh);
+
+    // Subtle crisp architectural ground perimeter frame & crown rim for Atlas hover/selection
+    const accentHexMap: Record<MegabuildingSpec['accentKey'], number> = {
+      violet: 0xa855f7,
+      cyan: 0x22d3ee,
+      blue: 0x3b82f6,
+      amber: 0xf59e0b,
+      white: 0xdbeafe,
+    };
+    const hlColor = accentHexMap[spec.accentKey] ?? 0xa855f7;
+    const hlMat = new THREE.MeshBasicMaterial({
+      color: hlColor,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: hlColor,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    extraDisposables.push(hlMat, beaconMat);
+    const hlGroup = new THREE.Group();
+    hlGroup.position.set(spec.worldCenterX, 0, spec.worldCenterZ);
+    hlGroup.visible = false;
+    const padX = spec.widthM * 0.5 + 5.5;
+    const padZ = spec.depthM * 0.5 + 5.5;
+    const barW = 1.65;
+    const barH = 0.28;
+    const northBar = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(padX * 2 + barW, barH, barW)), hlMat);
+    northBar.position.set(0, 0.36, -padZ);
+    const southBar = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(padX * 2 + barW, barH, barW)), hlMat);
+    southBar.position.set(0, 0.36, padZ);
+    const westBar = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(barW, barH, padZ * 2)), hlMat);
+    westBar.position.set(-padX, 0.36, 0);
+    const eastBar = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(barW, barH, padZ * 2)), hlMat);
+    eastBar.position.set(padX, 0.36, 0);
+    hlGroup.add(northBar, southBar, westBar, eastBar);
+    // Subtle roofline crown halo matching the real building silhouette
+    const roofY = spec.shellHeightM + 1.2;
+    const rBarW = 0.9;
+    const rNorth = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(spec.widthM + 2, 0.55, rBarW)), beaconMat);
+    rNorth.position.set(0, roofY, -spec.depthM * 0.5 - 1);
+    const rSouth = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(spec.widthM + 2, 0.55, rBarW)), beaconMat);
+    rSouth.position.set(0, roofY, spec.depthM * 0.5 + 1);
+    const rWest = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(rBarW, 0.55, spec.depthM + 2)), beaconMat);
+    rWest.position.set(-spec.widthM * 0.5 - 1, roofY, 0);
+    const rEast = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(rBarW, 0.55, spec.depthM + 2)), beaconMat);
+    rEast.position.set(spec.widthM * 0.5 + 1, roofY, 0);
+    hlGroup.add(rNorth, rSouth, rWest, rEast);
+    root.add(hlGroup);
+    buildingHighlightFrames.set(d.id, { group: hlGroup, mat: hlMat, beaconMat });
+
     streamer.retainAsset(`district:${d.id}:lod3`);
   }
+
+  let activeHoveredId: MasterplanDistrictId | null = null;
+  let activeSelectedId: MasterplanDistrictId | null = null;
+
+  const refreshHighlightFrames = () => {
+    for (const [id, frame] of buildingHighlightFrames.entries()) {
+      if (id === activeSelectedId) {
+        frame.group.visible = true;
+        frame.mat.opacity = 0.92;
+        frame.beaconMat.opacity = 0.72;
+      } else if (id === activeHoveredId) {
+        frame.group.visible = true;
+        frame.mat.opacity = 0.74;
+        frame.beaconMat.opacity = 0.5;
+      } else {
+        frame.group.visible = false;
+      }
+    }
+  };
+
+  const setBuildingHighlight: NocturneMasterplanRuntime['setBuildingHighlight'] = (districtId, mode) => {
+    if (mode === 'selected') {
+      activeSelectedId = districtId;
+    } else if (mode === 'hover') {
+      activeHoveredId = districtId;
+    } else {
+      if (districtId === null) {
+        activeHoveredId = null;
+        activeSelectedId = null;
+      } else {
+        if (activeHoveredId === districtId) activeHoveredId = null;
+        if (activeSelectedId === districtId) activeSelectedId = null;
+      }
+    }
+    refreshHighlightFrames();
+  };
 
   const syncMechanicals: NocturneMasterplanRuntime['syncMechanicals'] = (doors, elevators, playerX, playerZ) => {
     for (const d of doors) {
@@ -1088,6 +1199,8 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     doorRigs,
     elevatorRigs,
     interactableMeshes,
+    buildingSelectionMeshes,
+    setBuildingHighlight,
     syncMechanicals,
     syncTransit: physicalTransit.syncVehicles,
     updateStreaming,

@@ -199,8 +199,9 @@ function getRoleRank(role: string): 1 | 2 | 3 {
  */
 export function computeProjectSanctuaryLayout(
   data: SanctuarySceneData | null | undefined,
+  originOverride?: Vec3,
 ): ProjectSanctuaryLayout {
-  const origin = getDistrictById('projects').position;
+  const origin = originOverride ?? getDistrictById('projects').position;
   const maturityRaw = String(data?.maturityLevel || '').toLowerCase();
   const maturityTiers: 1 | 2 | 3 =
     maturityRaw === 'established' || maturityRaw === '3'
@@ -413,9 +414,9 @@ export function findSanctuaryEntityLocalPos(
 export function getSanctuaryCameraPose(
   selection: SanctuarySelection,
   layout: ProjectSanctuaryLayout,
-  options: { isMobile?: boolean; editing?: boolean } = {},
+  options: { isMobile?: boolean; editing?: boolean; origin?: Vec3 } = {},
 ): WorldCameraPose {
-  const origin = getDistrictById('projects').position;
+  const origin = options.origin ?? getDistrictById('projects').position;
   const isMobile = Boolean(options.isMobile);
   const editing = Boolean(options.editing);
   const itemLocal = findSanctuaryEntityLocalPos(layout, selection);
@@ -426,46 +427,51 @@ export function getSanctuaryCameraPose(
     z: origin.z + lz,
   });
 
-  // Wide establishing sanctuary overview when at Core (no side drawer blocking the world!)
+  // Deliberate establishing atrium overview when at Core (inside hollow atrium cutout |z|<13, y<4.75)
   if (selection.zone === 'core' && !editing) {
     if (isMobile) {
       return {
-        position: toWorld(10.5, 9.2, 16.5),
-        target: toWorld(0, 0.9, -0.4),
+        position: toWorld(10.6, 4.55, 12.1),
+        target: toWorld(7.8, 1.15, 0.2),
       };
     }
     return {
-      position: toWorld(9.4, 7.6, 13.8),
-      target: toWorld(0, 1.35, -0.4),
+      position: toWorld(10.4, 4.45, 12.2),
+      target: toWorld(8.6, 1.25, 0.8),
     };
   }
 
-  // Serene elevated wide framing when precision editor expands
+  // Serene elevated wide framing inside atrium when precision editor expands
   if (editing) {
     return {
-      position: toWorld(11.8, 10.6, 16.4),
-      target: toWorld(0, 1.4, 0),
+      position: toWorld(11.4, 4.55, 11.8),
+      target: toWorld(8.8, 1.1, 1.0),
     };
   }
 
-  // Helper that computes a contextual offset shifting target right (for desktop right-edge inspector)
+  // Shift target slightly right on desktop when contextual inspector rests on the right edge
   const applyDrawerOffset = (camLocal: Vec3, tgtLocal: Vec3): WorldCameraPose => {
+    const safeCamY = Math.min(4.62, Math.max(2.1, camLocal.y));
+    const safeCamX = Math.max(-15.5, Math.min(15.5, camLocal.x));
+    const safeCamZ = Math.max(-11.8, Math.min(12.2, camLocal.z));
     if (isMobile) {
-      // Shift target down on mobile so 3D subject sits above bottom sheet
       return {
-        position: toWorld(camLocal.x, camLocal.y + 0.6, camLocal.z),
-        target: toWorld(tgtLocal.x, tgtLocal.y - 1.35, tgtLocal.z),
+        position: toWorld(safeCamX, safeCamY, safeCamZ),
+        target: toWorld(tgtLocal.x, tgtLocal.y - 0.85, tgtLocal.z),
       };
     }
-    const dx = tgtLocal.x - camLocal.x;
-    const dz = tgtLocal.z - camLocal.z;
+    const dx = tgtLocal.x - safeCamX;
+    const dz = tgtLocal.z - safeCamZ;
     const len = Math.hypot(dx, dz) || 1;
-    // Screen-right unit vector = forward x up = (-dz, dx)
     const rx = -dz / len;
     const rz = dx / len;
-    const shiftRight = 1.85;
+    const shiftRight = 1.45;
     return {
-      position: toWorld(camLocal.x + rx * shiftRight * 0.45, camLocal.y, camLocal.z + rz * shiftRight * 0.45),
+      position: toWorld(
+        Math.max(-15.5, Math.min(15.5, safeCamX + rx * shiftRight * 0.35)),
+        safeCamY,
+        Math.max(-11.8, Math.min(12.2, safeCamZ + rz * shiftRight * 0.35)),
+      ),
       target: toWorld(tgtLocal.x + rx * shiftRight, tgtLocal.y, tgtLocal.z + rz * shiftRight),
     };
   };
@@ -473,59 +479,62 @@ export function getSanctuaryCameraPose(
   if (selection.zone === 'tasks') {
     if (itemLocal) {
       return applyDrawerOffset(
-        { x: itemLocal.x + 3.6, y: itemLocal.y + 2.75, z: itemLocal.z + 4.4 },
-        { x: itemLocal.x, y: itemLocal.y + 0.35, z: itemLocal.z },
+        { x: itemLocal.x + 2.8, y: itemLocal.y + 2.4, z: itemLocal.z + 4.4 },
+        { x: itemLocal.x, y: itemLocal.y + 0.45, z: itemLocal.z },
       );
     }
     return applyDrawerOffset(
-      { x: 10.2, y: 5.9, z: 7.8 },
-      { x: 5.0, y: 0.65, z: 0.1 },
+      { x: 10.4, y: 4.35, z: 11.4 },
+      { x: 10.2, y: 0.65, z: 1.4 },
     );
   }
 
   if (selection.zone === 'roadmap') {
     if (itemLocal) {
       return applyDrawerOffset(
-        { x: itemLocal.x + 2.8, y: 3.1, z: itemLocal.z + 5.8 },
+        { x: itemLocal.x + 2.2, y: 3.1, z: itemLocal.z + 5.6 },
         { x: itemLocal.x, y: 1.25, z: itemLocal.z },
       );
     }
+    // Frame the north-facing atrium skylight colonnade & Task Court horizon together
     return applyDrawerOffset(
-      { x: 4.2, y: 5.1, z: 2.2 },
-      { x: 0, y: 1.35, z: -5.5 },
+      { x: 7.4, y: 3.85, z: 8.6 },
+      { x: 10.0, y: 1.4, z: -2.4 },
     );
   }
 
   if (selection.zone === 'knowledge' || selection.zone === 'github') {
     if (itemLocal) {
       return applyDrawerOffset(
-        { x: itemLocal.x + 4.2, y: 3.0, z: itemLocal.z + 4.6 },
+        { x: itemLocal.x + 3.2, y: 2.9, z: itemLocal.z + 4.8 },
         { x: itemLocal.x, y: 1.15, z: itemLocal.z },
       );
     }
+    // Frame the west exhibition colonnade & sculptural stairwell from inside the open atrium
     return applyDrawerOffset(
-      { x: -1.4, y: 4.8, z: 6.2 },
-      { x: -5.2, y: 1.2, z: -0.2 },
+      { x: 9.8, y: 3.9, z: 9.4 },
+      { x: -1.8, y: 1.9, z: -1.2 },
     );
   }
 
   if (selection.zone === 'team' || selection.zone === 'discussions') {
     if (itemLocal) {
       return applyDrawerOffset(
-        { x: itemLocal.x + 2.8, y: 2.9, z: itemLocal.z + 4.9 },
+        { x: itemLocal.x + 2.4, y: 2.8, z: itemLocal.z + 4.9 },
         { x: itemLocal.x, y: 1.0, z: itemLocal.z },
       );
     }
+    // Frame the south-east studio atrium & collaboration wing
     return applyDrawerOffset(
-      { x: 4.8, y: 4.9, z: 11.4 },
-      { x: 0, y: 1.0, z: 4.6 },
+      { x: 5.2, y: 3.95, z: 10.8 },
+      { x: 10.4, y: 1.1, z: 1.6 },
     );
   }
 
-  // Activity / Settings: elevated overview framing
+  // Activity / Settings: serene elevated overview framing inside the atrium
   return applyDrawerOffset(
-    { x: 9.8, y: 7.4, z: 12.6 },
-    { x: 0, y: 1.2, z: 0 },
+    { x: 10.6, y: 4.5, z: 12.1 },
+    { x: 9.8, y: 0.9, z: 1.4 },
   );
 }
 

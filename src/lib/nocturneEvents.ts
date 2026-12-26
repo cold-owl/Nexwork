@@ -26,6 +26,69 @@ export const NOCTURNE_TRANSIT_SKIP_EVENT = 'nocturne:transit-skip';
 export const NOCTURNE_TRANSIT_STATUS_EVENT = 'nocturne:transit-status';
 export const NOCTURNE_HOME_ROAM_EVENT = 'nocturne:home-roam';
 export const NOCTURNE_ROOM_TRAVEL_EVENT = 'nocturne:room-travel';
+export const NOCTURNE_TRANSITION_EVENT = 'nocturne:spatial-transition';
+export const NOCTURNE_INTERACTION_STATE_EVENT = 'nocturne:interaction-state';
+export const NOCTURNE_ATLAS_STATE_EVENT = 'nocturne:atlas-state';
+export const NOCTURNE_ATLAS_COMMAND_EVENT = 'nocturne:atlas-command';
+export const NOCTURNE_ATLAS_HOVER_EVENT = 'nocturne:atlas-hover';
+export const NOCTURNE_OPEN_SETTINGS_EVENT = 'nocturne:open-settings';
+
+export type SpatialUIVisibilityMode =
+  | 'CITY_ATLAS'
+  | 'BUILDING_APPROACH'
+  | 'BUILDING_OVERVIEW'
+  | 'ROOM_ENTRY'
+  | 'ROOM_ACTIVE'
+  | 'OBJECT_INTERACTION'
+  | 'FOCUSED_WORKSPACE'
+  | 'ROOM_EXIT';
+
+export interface AtlasStateSnapshot {
+  state:
+    | 'CITY_ATLAS'
+    | 'BUILDING_HOVER'
+    | 'BUILDING_SELECTED'
+    | 'BUILDING_APPROACH'
+    | 'BUILDING_OVERVIEW'
+    | 'FLOOR_SELECTION'
+    | 'ROOM_SELECTION'
+    | 'ROOM_ENTRY'
+    | 'FIRST_PERSON_INTERIOR'
+    | 'RETURN_TO_BUILDING'
+    | 'RETURN_TO_ATLAS';
+  uiMode: SpatialUIVisibilityMode;
+  hoveredDistrictId: MasterplanDistrictId | null;
+  selectedDistrictId: MasterplanDistrictId | null;
+  selectedFloorIndex: number;
+  selectedRoomId: string | null;
+  activeBuildingName: string | null;
+  activeRoomName: string | null;
+  progress: number;
+}
+
+export interface AtlasHoverPayload {
+  districtId: MasterplanDistrictId | null;
+  x: number;
+  y: number;
+}
+
+export interface AtlasCommandDetail {
+  type:
+    | 'select-building'
+    | 'hover-building'
+    | 'set-floor'
+    | 'set-room'
+    | 'enter-room'
+    | 'return-building'
+    | 'return-atlas'
+    | 'open-workspace'
+    | 'close-workspace'
+    | 'cancel';
+  districtId?: MasterplanDistrictId;
+  floorIndex?: number;
+  roomId?: string;
+  route?: string;
+}
 
 export type InteractableKind =
   | 'door'
@@ -119,3 +182,18 @@ export interface NocturneOrientationSnapshot {
   isRunning: boolean;
   pointerLocked: boolean;
 }
+
+export interface SpatialTransitionSnapshot {
+  type: 'environmental' | 'unfold' | 'display' | 'focused' | 'micro';
+  phase: 'idle' | 'transitioning' | 'settling' | 'complete';
+  label: string;
+  toDistrictId: MasterplanDistrictId;
+  progress: number;
+}
+
+export interface SpatialInteractionStateSnapshot {
+  id: string;
+  state: 'idle' | 'hover' | 'focus' | 'selected' | 'activated' | 'loading' | 'completed' | 'disabled' | 'error';
+  label: string;
+}
+

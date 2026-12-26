@@ -80,6 +80,132 @@ export interface SpatialTaskCourtHandle {
 
 const _tmpVec = new THREE.Vector3();
 
+function createRoundedRectShape(width: number, height: number, radius: number): THREE.Shape {
+  const s = new THREE.Shape();
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const r = Math.min(radius, hw * 0.48, hh * 0.48);
+  s.moveTo(-hw + r, -hh);
+  s.lineTo(hw - r, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  s.lineTo(hw, hh - r);
+  s.quadraticCurveTo(hw, hh, hw - r, hh);
+  s.lineTo(-hw + r, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  s.lineTo(-hw, -hh + r);
+  s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  return s;
+}
+
+/** Rounded beveled terrace slab rotated cleanly onto XZ plane sitting from y=0 to y=height */
+function createTerraceSlabGeometry(width: number, depth: number, height: number, radius: number): THREE.BufferGeometry {
+  const bevel = Math.min(0.022, height * 0.25);
+  const coreDepth = Math.max(0.015, height - bevel * 2);
+  const shape = createRoundedRectShape(width - bevel * 2, depth - bevel * 2, Math.max(0.06, radius - bevel));
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: coreDepth,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 3,
+    curveSegments: 12,
+  });
+  geo.rotateX(-Math.PI / 2);
+  geo.computeBoundingBox();
+  if (geo.boundingBox) {
+    geo.translate(0, -geo.boundingBox.min.y, 0);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Hollow rounded-rectangle perimeter inlay ring sitting flat atop a terrace */
+function createTerraceTrimRingGeometry(width: number, depth: number, radius: number, borderW: number): THREE.BufferGeometry {
+  const outer = createRoundedRectShape(width + borderW, depth + borderW, radius + borderW * 0.4);
+  const innerW = width - borderW;
+  const innerD = depth - borderW;
+  const innerR = Math.max(0.04, radius - borderW * 0.5);
+  const hw = innerW * 0.5;
+  const hh = innerD * 0.5;
+  const hole = new THREE.Path();
+  hole.moveTo(-hw + innerR, -hh);
+  hole.lineTo(hw - innerR, -hh);
+  hole.quadraticCurveTo(hw, -hh, hw, -hh + innerR);
+  hole.lineTo(hw, hh - innerR);
+  hole.quadraticCurveTo(hw, hh, hw - innerR, hh);
+  hole.lineTo(-hw + innerR, hh);
+  hole.quadraticCurveTo(-hw, hh, -hw, hh - innerR);
+  hole.lineTo(-hw, -hh + innerR);
+  hole.quadraticCurveTo(-hw, -hh, -hw + innerR, -hh);
+  outer.holes.push(hole);
+
+  const geo = new THREE.ExtrudeGeometry(outer, {
+    depth: 0.012,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 2,
+    curveSegments: 12,
+  });
+  geo.rotateX(-Math.PI / 2);
+  geo.computeBoundingBox();
+  if (geo.boundingBox) {
+    geo.translate(0, -geo.boundingBox.min.y, 0);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Sleek beveled rounded-corner anodized display housing centered at origin */
+function createBeveledBladeGeometry(width: number, height: number, depth: number, radius: number): THREE.BufferGeometry {
+  const bevel = 0.016;
+  const core = Math.max(0.014, depth - bevel * 2);
+  const shape = createRoundedRectShape(width - bevel * 2, height - bevel * 2, Math.max(0.02, radius - bevel));
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: core,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 3,
+    curveSegments: 10,
+  });
+  geo.center();
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Rounded display face plane with normalized [0..1] UVs */
+function createRoundedFaceGeometry(width: number, height: number, radius: number): THREE.BufferGeometry {
+  const shape = createRoundedRectShape(width, height, radius);
+  const geo = new THREE.ShapeGeometry(shape, 10);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    uv.setXY(i, x / width + 0.5, y / height + 0.5);
+  }
+  uv.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Tapered machined pedestal shaft profile (unit height y ∈ [-0.5, 0.5]) */
+function createSculptedSpineGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.068, -0.5),
+    new THREE.Vector2(0.056, -0.44),
+    new THREE.Vector2(0.036, -0.25),
+    new THREE.Vector2(0.031, 0.0),
+    new THREE.Vector2(0.034, 0.3),
+    new THREE.Vector2(0.052, 0.45),
+    new THREE.Vector2(0.06, 0.5),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 18);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function makeFaceKey(node: TaskCourtNode, theme: string, selected: boolean, dimmed: boolean): string {
   return [
     node.id,
@@ -100,8 +226,8 @@ function makeFaceKey(node: TaskCourtNode, theme: string, selected: boolean, dimm
 
 /**
  * Builds and manages the persistent 4-region Spatial Task Court inside the Projects Sanctuary.
- * Uses calm architectural obsidian slabs, restrained electric violet strictly on focus/selection,
- * adaptive depth scaling for up to 100+ tasks, and zero duplicated floor text decals.
+ * Sculpted rounded beveled stone terraces, hollow metallic perimeter inlays, lathed pedestal stems,
+ * and beveled anodized display cradles with zero harsh card boxes or legacy decals.
  */
 export function createSpatialTaskCourtController(
   palette: WorldPalette,
@@ -124,54 +250,60 @@ export function createSpatialTaskCourtController(
     return g;
   };
 
-  // Shared artifact sub-part geometries (allocated once, reused across every real task)
-  const plinthGeo = trackGeo(new THREE.BoxGeometry(0.86, 0.065, 0.56));
-  const collarGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.14, 0.04, 16));
-  const spineGeo = trackGeo(new THREE.BoxGeometry(0.085, 1.0, 0.085));
-  const bladeBodyGeo = trackGeo(new THREE.BoxGeometry(1.16, 0.86, 0.075));
-  const faceGeo = trackGeo(new THREE.PlaneGeometry(1.12, 0.82));
-  const crestGeo = trackGeo(new THREE.BoxGeometry(1.18, 0.028, 0.095));
-  const bracketGeo = trackGeo(new THREE.BoxGeometry(1.22, 0.045, 0.12));
-  const ringGeo = trackGeo(new THREE.TorusGeometry(0.64, 0.018, 8, 36));
-  const proxyGeo = trackGeo(new THREE.BoxGeometry(1.36, 1.82, 0.92));
-  const arrowGeo = trackGeo(new THREE.ConeGeometry(0.048, 0.14, 8));
+  // Sculpted shared artifact sub-part geometries
+  const plinthGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.37, 0.048, 24));
+  plinthGeo.scale(1.26, 1, 0.88);
+  const collarGeo = trackGeo(new THREE.CylinderGeometry(0.082, 0.122, 0.042, 20));
+  const spineGeo = trackGeo(createSculptedSpineGeometry());
+  const yokeGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.045, 0.095));
 
-  // Calm matte architectural materials (zero constant neon glow wash)
+  const bladeW = 1.08;
+  const bladeH = 0.78;
+  const bladeBodyGeo = trackGeo(createBeveledBladeGeometry(bladeW, bladeH, 0.068, 0.065));
+  const faceGeo = trackGeo(createRoundedFaceGeometry(bladeW - 0.075, bladeH - 0.075, 0.045));
+  const crestGeo = trackGeo(createBeveledBladeGeometry(bladeW * 0.44, 0.024, 0.056, 0.012));
+  const bracketGeo = trackGeo(createBeveledBladeGeometry(bladeW * 0.56, 0.032, 0.064, 0.014));
+  const ringGeo = trackGeo(new THREE.TorusGeometry(0.47, 0.014, 10, 40));
+  ringGeo.scale(1.18, 0.88, 1);
+  const proxyGeo = trackGeo(new THREE.BoxGeometry(1.22, 1.72, 0.82));
+  const arrowGeo = trackGeo(new THREE.ConeGeometry(0.044, 0.13, 10));
+
+  // Calm matte architectural materials (subtle contrast, restrained violet strictly on focus/selection)
   const terraceDeckMat = new THREE.MeshStandardMaterial({
-    color: 0x0d0914,
-    roughness: 0.78,
-    metalness: 0.18,
+    color: 0x110e19,
+    roughness: 0.72,
+    metalness: 0.2,
   });
   const terraceFocusMat = new THREE.MeshStandardMaterial({
-    color: 0x150e23,
-    roughness: 0.68,
-    metalness: 0.24,
+    color: 0x1b132b,
+    roughness: 0.6,
+    metalness: 0.28,
   });
   const terraceDoneMat = new THREE.MeshStandardMaterial({
-    color: 0x09070f,
-    roughness: 0.86,
-    metalness: 0.12,
+    color: 0x0c0a12,
+    roughness: 0.82,
+    metalness: 0.14,
   });
   const trimIdleMat = new THREE.MeshStandardMaterial({
-    color: 0x453b57,
-    roughness: 0.48,
-    metalness: 0.62,
+    color: 0x5c526e,
+    roughness: 0.4,
+    metalness: 0.68,
   });
   const trimFocusMat = new THREE.MeshStandardMaterial({
     color: 0xb46bfa,
     emissive: 0x7629d9,
-    emissiveIntensity: 0.72,
-    roughness: 0.24,
-    metalness: 0.42,
+    emissiveIntensity: 0.64,
+    roughness: 0.22,
+    metalness: 0.44,
   });
   const depActiveMat = new THREE.MeshStandardMaterial({
     color: 0x9b6ae0,
     emissive: 0x5b21b6,
-    emissiveIntensity: 0.42,
+    emissiveIntensity: 0.36,
     roughness: 0.36,
     metalness: 0.38,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.58,
   });
   const depQuietMat = new THREE.MeshStandardMaterial({
     color: 0x6b5c85,
@@ -197,7 +329,7 @@ export function createSpatialTaskCourtController(
   const depHighlightMat = new THREE.MeshStandardMaterial({
     color: 0xd8b4fe,
     emissive: 0xa855f7,
-    emissiveIntensity: 1.05,
+    emissiveIntensity: 0.95,
     roughness: 0.2,
     metalness: 0.4,
     transparent: true,
@@ -206,7 +338,7 @@ export function createSpatialTaskCourtController(
   const blockedBracketMat = new THREE.MeshStandardMaterial({
     color: 0xd66d86,
     emissive: 0x8a2840,
-    emissiveIntensity: 0.38,
+    emissiveIntensity: 0.32,
     roughness: 0.38,
     metalness: 0.48,
   });
@@ -225,7 +357,7 @@ export function createSpatialTaskCourtController(
     blockedBracketMat,
   );
 
-  // Build 4 persistent terraced status courts (no redundant floor decal text — HTML anchors own labels)
+  // Build 4 sculpted rounded-corner terraced status courts
   const terraces = new Map<TaskRegionId, TerraceHandle>();
   const terraceProxies: THREE.Mesh[] = [];
 
@@ -234,29 +366,30 @@ export function createSpatialTaskCourtController(
     tg.position.set(spec.center.x, 0, spec.center.z);
     tg.rotation.y = spec.rotationY;
 
-    const padH = Math.max(0.06, spec.elevation);
+    const padH = Math.max(0.08, spec.elevation);
     const pad = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(spec.width, padH, spec.depth)),
+      trackGeo(createTerraceSlabGeometry(spec.width, spec.depth, padH, 0.28)),
       spec.id === 'completed' ? terraceDoneMat : terraceDeckMat,
     );
-    pad.position.y = padH * 0.5;
     pad.receiveShadow = true;
+    pad.castShadow = true;
     tg.add(pad);
 
-    // Subtle metallic perimeter hairline (lit with electric violet ONLY when region is focused)
+    // True hollow rounded perimeter metallic inlay frame (never covers deck surface)
     const trim = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(spec.width + 0.05, 0.014, spec.depth + 0.05)),
+      trackGeo(createTerraceTrimRingGeometry(spec.width - 0.08, spec.depth - 0.08, 0.24, 0.055)),
       trimIdleMat,
     );
-    trim.position.y = padH + 0.002;
+    trim.position.y = padH - 0.002;
     tg.add(trim);
 
-    // Single front architectural step index bar
+    // Sleek front datum index rail
     const stepBar = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(spec.width * 0.52, 0.02, 0.04)),
+      trackGeo(createBeveledBladeGeometry(spec.width * 0.42, 0.018, 0.044, 0.01)),
       palette.brushedSilver,
     );
-    stepBar.position.set(0, padH + 0.01, spec.depth * 0.5 - 0.14);
+    stepBar.rotation.x = Math.PI / 2;
+    stepBar.position.set(0, padH + 0.008, spec.depth * 0.5 - 0.16);
     tg.add(stepBar);
 
     const proxy = new THREE.Mesh(
@@ -289,17 +422,21 @@ export function createSpatialTaskCourtController(
     });
   }
 
-  // Quiet brushed-silver progression rails connecting Backlog -> Active -> Review -> Done
+  // Quiet flush metallic conduit arcs connecting Backlog -> Active -> Review -> Done
   for (let i = 0; i < TASK_REGION_SPECS.length - 1; i++) {
     const a = TASK_REGION_SPECS[i];
     const b = TASK_REGION_SPECS[i + 1];
-    const p0 = new THREE.Vector3(a.center.x + Math.cos(a.rotationY) * (a.width * 0.46), a.elevation + 0.02, a.center.z);
-    const p2 = new THREE.Vector3(b.center.x - Math.cos(b.rotationY) * (b.width * 0.46), b.elevation + 0.02, b.center.z);
+    const ax = a.center.x + Math.cos(a.rotationY) * (a.width * 0.48);
+    const az = a.center.z - Math.sin(a.rotationY) * (a.width * 0.48);
+    const bx = b.center.x - Math.cos(b.rotationY) * (b.width * 0.48);
+    const bz = b.center.z + Math.sin(b.rotationY) * (b.width * 0.48);
+    const p0 = new THREE.Vector3(ax, Math.max(0.05, a.elevation * 0.55), az);
+    const p2 = new THREE.Vector3(bx, Math.max(0.05, b.elevation * 0.55), bz);
     const mid = p0.clone().add(p2).multiplyScalar(0.5);
-    mid.y = Math.max(a.elevation, b.elevation) + 0.03;
+    mid.y = Math.min(a.elevation, b.elevation) * 0.4 + 0.03;
     const curve = new THREE.QuadraticBezierCurve3(p0, mid, p2);
     const bridge = new THREE.Mesh(
-      trackGeo(new THREE.TubeGeometry(curve, 16, 0.02, 6, false)),
+      trackGeo(new THREE.TubeGeometry(curve, 16, 0.018, 10, false)),
       trimIdleMat,
     );
     terraceGroup.add(bridge);
@@ -341,16 +478,16 @@ export function createSpatialTaskCourtController(
   const rebuildEdges = (layout: TaskCourtLayout) => {
     clearEdges();
     const dense = layout.dependencyLinks.length > 24;
-    const radius = dense ? 0.011 : 0.018;
+    const radius = dense ? 0.01 : 0.016;
     for (const link of layout.dependencyLinks) {
       const start = new THREE.Vector3(link.from.x, link.from.y, link.from.z);
       const end = new THREE.Vector3(link.to.x, link.to.y, link.to.z);
       const mid = start.clone().add(end).multiplyScalar(0.5);
       const dist = start.distanceTo(end);
-      mid.y += Math.min(1.65, 0.45 + dist * 0.14);
+      mid.y += Math.min(1.5, 0.42 + dist * 0.12);
 
       const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
-      const tubeGeo = new THREE.TubeGeometry(curve, dense ? 14 : 22, radius, 6, false);
+      const tubeGeo = new THREE.TubeGeometry(curve, dense ? 14 : 22, radius, 8, false);
       edgeGeos.push(tubeGeo);
       const baseMat = link.resolved ? depResolvedMat : dense ? depQuietMat : depActiveMat;
       const mesh = new THREE.Mesh(tubeGeo, baseMat);
@@ -359,7 +496,7 @@ export function createSpatialTaskCourtController(
       const conePos = curve.getPoint(0.84);
       const tangent = curve.getTangent(0.84).normalize();
       const cone = new THREE.Mesh(arrowGeo, baseMat);
-      cone.scale.setScalar(dense ? 0.72 : 0.92);
+      cone.scale.setScalar(dense ? 0.72 : 0.9);
       cone.position.copy(conePos);
       cone.quaternion.setFromUnitVectors(_tmpVec.set(0, 1, 0), tangent);
       edgeGroup.add(cone);
@@ -381,10 +518,10 @@ export function createSpatialTaskCourtController(
     theme: 'dark' | 'light',
   ) => {
     const isDark = theme === 'dark';
-    terraceDeckMat.color.setHex(isDark ? 0x0d0914 : 0xe5e0ef);
-    terraceFocusMat.color.setHex(isDark ? 0x160e26 : 0xdad0ec);
-    terraceDoneMat.color.setHex(isDark ? 0x09070f : 0xedeaf4);
-    trimIdleMat.color.setHex(isDark ? 0x453b57 : 0x9b90ad);
+    terraceDeckMat.color.setHex(isDark ? 0x110e19 : 0xe5e0ef);
+    terraceFocusMat.color.setHex(isDark ? 0x1b132b : 0xdad0ec);
+    terraceDoneMat.color.setHex(isDark ? 0x0c0a12 : 0xedeaf4);
+    trimIdleMat.color.setHex(isDark ? 0x5c526e : 0x9b90ad);
 
     for (const spec of TASK_REGION_SPECS) {
       const th = terraces.get(spec.id);
@@ -439,7 +576,7 @@ export function createSpatialTaskCourtController(
           dimmed: isDimmed,
         });
         inst.faceMat.map = inst.faceTex;
-        inst.faceMat.emissiveIntensity = isSelected ? 0.28 : isDimmed ? 0.03 : node.status === 'completed' ? 0.08 : 0.14;
+        inst.faceMat.emissiveIntensity = isSelected ? 0.24 : isDimmed ? 0.03 : node.status === 'completed' ? 0.08 : 0.14;
         inst.faceMat.needsUpdate = true;
         inst.faceKey = nextKey;
         prevTex.dispose();
@@ -450,7 +587,7 @@ export function createSpatialTaskCourtController(
         : selectedNode && relatedIds.has(node.id)
           ? palette.silverGlow
           : trimIdleMat;
-      inst.selRing.scale.setScalar(isSelected ? 1.18 : 1.0);
+      inst.selRing.scale.set(isSelected ? 1.16 : 1.0, isSelected ? 1.16 : 1.0, 1);
       inst.crestBar.material =
         isSelected
           ? trimFocusMat
@@ -535,25 +672,32 @@ export function createSpatialTaskCourtController(
         g.scale.setScalar(node.scale);
 
         const plinth = new THREE.Mesh(plinthGeo, palette.obsidianMatte);
-        plinth.position.y = 0.032;
+        plinth.position.y = 0.024;
         plinth.receiveShadow = true;
+        plinth.castShadow = true;
         g.add(plinth);
 
         const collar = new THREE.Mesh(collarGeo, palette.brushedSilver);
-        collar.position.y = 0.08;
+        collar.position.y = 0.068;
         g.add(collar);
 
-        const spine = new THREE.Mesh(spineGeo, palette.obsidianMatte);
+        const spine = new THREE.Mesh(spineGeo, palette.brushedSilver);
         spine.scale.set(1, node.spineHeight, 1);
-        spine.position.y = 0.065 + node.spineHeight * 0.5;
+        spine.position.y = 0.048 + node.spineHeight * 0.5;
+        spine.castShadow = true;
         g.add(spine);
 
         const bladePivot = new THREE.Group();
-        bladePivot.position.set(0, 0.065 + node.spineHeight + 0.34, 0);
+        bladePivot.position.set(0, 0.048 + node.spineHeight + 0.3, 0);
         bladePivot.rotation.x = node.tiltX;
         g.add(bladePivot);
 
+        const yoke = new THREE.Mesh(yokeGeo, palette.obsidianMatte);
+        yoke.position.set(0, -bladeH * 0.48, -0.02);
+        bladePivot.add(yoke);
+
         const bodyMesh = new THREE.Mesh(bladeBodyGeo, palette.nightVioletMatte);
+        bodyMesh.castShadow = true;
         bladePivot.add(bodyMesh);
 
         const faceTex = createTaskArtifactFaceTexture(node, theme, maxAnisotropy);
@@ -562,29 +706,29 @@ export function createSpatialTaskCourtController(
           emissive: 0xffffff,
           emissiveMap: faceTex,
           emissiveIntensity: node.status === 'completed' ? 0.08 : 0.14,
-          roughness: 0.42,
-          metalness: 0.14,
+          roughness: 0.46,
+          metalness: 0.1,
         });
         const faceMesh = new THREE.Mesh(faceGeo, faceMat);
-        faceMesh.position.z = 0.04;
+        faceMesh.position.z = 0.036;
         bladePivot.add(faceMesh);
 
         const crestBar = new THREE.Mesh(crestGeo, palette.brushedSilver);
-        crestBar.position.set(0, 0.44, 0);
+        crestBar.position.set(0, bladeH * 0.5 + 0.008, 0.004);
         bladePivot.add(crestBar);
 
         const blockerBracket = new THREE.Mesh(bracketGeo, blockedBracketMat);
-        blockerBracket.position.set(0, -0.44, 0.015);
+        blockerBracket.position.set(0, -bladeH * 0.5 - 0.012, 0.012);
         blockerBracket.visible = node.blocked;
         bladePivot.add(blockerBracket);
 
         const selRing = new THREE.Mesh(ringGeo, trimIdleMat);
         selRing.rotation.x = Math.PI / 2;
-        selRing.position.y = 0.018;
+        selRing.position.y = 0.014;
         g.add(selRing);
 
         const proxy = new THREE.Mesh(proxyGeo, palette.hitProxy);
-        proxy.position.y = node.spineHeight + 0.34;
+        proxy.position.y = node.spineHeight + 0.3;
         proxy.layers.set(1);
         g.add(proxy);
 
@@ -622,9 +766,9 @@ export function createSpatialTaskCourtController(
       inst.targetTiltX = node.tiltX;
       inst.targetScale = node.scale;
       inst.spine.scale.set(1, node.spineHeight, 1);
-      inst.spine.position.y = 0.065 + node.spineHeight * 0.5;
-      inst.bladePivot.position.y = 0.065 + node.spineHeight + 0.34;
-      inst.proxy.position.y = node.spineHeight + 0.34;
+      inst.spine.position.y = 0.048 + node.spineHeight * 0.5;
+      inst.bladePivot.position.y = 0.048 + node.spineHeight + 0.3;
+      inst.proxy.position.y = node.spineHeight + 0.3;
       inst.proxy.userData.entity = {
         kind: 'sanctuary',
         id: node.id,
@@ -690,7 +834,7 @@ export function createSpatialTaskCourtController(
         inst.currentLift = THREE.MathUtils.damp(inst.currentLift, inst.targetLift, 7.5, dt);
         const node = currentLayout?.nodesById[inst.id];
         if (node) {
-          inst.bladePivot.position.y = 0.065 + node.spineHeight + 0.34 + inst.currentLift;
+          inst.bladePivot.position.y = 0.048 + node.spineHeight + 0.3 + inst.currentLift;
         }
         moving = true;
       }

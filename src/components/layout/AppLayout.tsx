@@ -16,16 +16,29 @@ import { AlertTriangle, Info, X } from 'lucide-react';
 import { SiteFooter } from './SiteFooter';
 import { CommandPalette } from '../ui/CommandPalette';
 import { NocturneSpatialShell } from '../world/NocturneSpatialShell';
+import { SpatialInterfaceHost } from '../world/SpatialInterfaceHost';
 import { SpatialLiteWorldMap } from '../world/SpatialLiteWorldMap';
 import { WorldProvider, useWorld } from '../../app/WorldContext';
+import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
 import { apiRequest } from '../../services/api';
 import { useAuth } from '../../app/AuthContext';
 import { getDistrictById, type WorldDistrictId } from '../../lib/spatialWorld';
 import { resolveMasterplanDistrictForRoute } from '../../lib/nocturneNavigation';
-import { NOCTURNE_MASTERPLAN_TRAVEL_EVENT, NOCTURNE_ROOM_TRAVEL_EVENT } from '../../lib/nocturneEvents';
-import { getEndpointRoomByRoomId } from '../../lib/nocturneEndpointRegistry';
+import {
+  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
+  NOCTURNE_ROOM_TRAVEL_EVENT,
+  NOCTURNE_TRANSITION_EVENT,
+  type SpatialTransitionSnapshot,
+} from '../../lib/nocturneEvents';
+import { getEndpointRoomByRoomId, resolveEndpointRoomForUrl } from '../../lib/nocturneEndpointRegistry';
 import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
+import { formatEconomyBoundaryLabel } from '../../lib/spatialInteractionRegistry';
+import {
+  DISTRICT_SPATIAL_THEMES,
+  classifyTransitionType,
+  resolveSurfacePresentation,
+} from '../../lib/spatialTransitionManager';
 import { useNocturneScrollChoreography } from '../motion/NocturneScrollChoreography';
 
 const SpatialWorldCanvas = lazy(() => import('../world/SpatialWorldCanvas'));
@@ -77,11 +90,15 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     toggleFocusedWorkspace,
     hudHidden,
     isProjectSanctuary,
+    worldFallback,
   } = useWorld();
+  const { capabilities } = useSpatial();
   const labelRefs = useRef<Partial<Record<WorldDistrictId, HTMLButtonElement | null>>>({});
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
   const lastSyncedDistrictRef = useRef<MasterplanDistrictId | null>(null);
   const lastRoomTravelAtRef = useRef<number>(0);
+  const lastWorkspaceModeRef = useRef<'explore' | 'destination' | 'focused'>(workspaceMode);
+  const lastRoomIdRef = useRef<string | null>(null);
 
   const [notice, setNotice] = useState<ActiveNotice | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
@@ -95,6 +112,23 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const isAdminShell = isPrivileged && (pathname === '/admin' || pathname.startsWith('/admin/'));
   const isHomeHub = activeDistrict === 'home' && pathname === '/';
   const currentDistrict = getDistrictById(activeDistrict);
+  const currentMasterplanDistrict = useMemo(
+    () => resolveMasterplanDistrictForRoute(pathname, search),
+    [pathname, search],
+  );
+  const currentRoom = useMemo(
+    () => resolveEndpointRoomForUrl(pathname, search),
+    [pathname, search],
+  );
+  const spatialTheme = DISTRICT_SPATIAL_THEMES[currentMasterplanDistrict];
+  const economyLabel = formatEconomyBoundaryLabel(currentRoom.economyBoundary ?? null);
+  const presentation = resolveSurfacePresentation({
+    districtId: currentMasterplanDistrict,
+    workspaceMode,
+    isProjectSanctuary,
+    roomInterfaceMode: currentRoom.interfaceMode,
+    worldFallback,
+  });
 
   const setFocusMode = useCallback(
     (value: boolean) => {
@@ -126,12 +160,43 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       panelScrollRef.current.scrollTop = 0;
     }
     const targetDistrict = resolveMasterplanDistrictForRoute(pathname, search);
+    const targetRoom = resolveEndpointRoomForUrl(pathname, search);
+    const prevDistrict = lastSyncedDistrictRef.current;
+    const prevMode = lastWorkspaceModeRef.current;
+    const prevRoomId = lastRoomIdRef.current;
+    const isInitialLoad = prevDistrict === null;
+
+    lastWorkspaceModeRef.current = workspaceMode;
+    lastRoomIdRef.current = targetRoom.roomId;
+
+    if (!isInitialLoad && (prevDistrict !== targetDistrict || prevMode !== workspaceMode || prevRoomId !== targetRoom.roomId)) {
+      const transitionType = classifyTransitionType({
+        fromDistrictId: prevDistrict,
+        toDistrictId: targetDistrict,
+        fromWorkspaceMode: prevMode,
+        toWorkspaceMode: workspaceMode,
+        sameRoomEntityChange: prevRoomId !== targetRoom.roomId && prevDistrict === targetDistrict,
+      });
+      if (!capabilities.reducedMotion) {
+        window.dispatchEvent(
+          new CustomEvent<SpatialTransitionSnapshot>(NOCTURNE_TRANSITION_EVENT, {
+            detail: {
+              type: transitionType,
+              phase: 'transitioning',
+              label: transitionType === 'environmental' ? targetRoom.buildingName : targetRoom.roomName,
+              toDistrictId: targetDistrict,
+              progress: transitionType === 'environmental' ? 0.28 : 0.45,
+            },
+          }),
+        );
+      }
+    }
+
     if (lastSyncedDistrictRef.current === targetDistrict) return;
     if (performance.now() - lastRoomTravelAtRef.current < 1200) {
       lastSyncedDistrictRef.current = targetDistrict;
       return;
     }
-    const isInitialLoad = lastSyncedDistrictRef.current === null;
     lastSyncedDistrictRef.current = targetDistrict;
     if (isInitialLoad && targetDistrict === 'central-nexus') return;
     const timer = window.setTimeout(
@@ -144,7 +209,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       isInitialLoad ? 220 : 0,
     );
     return () => window.clearTimeout(timer);
-  }, [pathname, search]);
+  }, [pathname, search, workspaceMode, capabilities.reducedMotion]);
 
   // Toggle Focus / Split via 'F' when not typing inside an input
   useEffect(() => {
@@ -190,13 +255,13 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     !hudHidden;
   const isFocused = showStage && workspaceMode === 'focused';
   const showNotice = !isFocused && !isAdminShell && !hudHidden && Boolean(notice && notice.id !== dismissedId);
-  const panelAccent = theme === 'dark' ? currentDistrict.accentCss : currentDistrict.accentCssLight;
+  const panelAccent = spatialTheme.accentHex || (theme === 'dark' ? currentDistrict.accentCss : currentDistrict.accentCssLight);
 
-  // Feathered edge scrim keeping the left ~45% viewport open to the illuminated 3D district on desktop
+  // Feathered edge scrim keeping the left ~35–42% viewport open to the illuminated 3D district on desktop
   const destinationScrim =
     theme === 'dark'
-      ? 'linear-gradient(90deg, rgba(16,14,28,0) 24%, rgba(16,14,28,0.52) 44%, rgba(12,10,22,0.92) 100%)'
-      : 'linear-gradient(90deg, rgba(243,241,247,0) 24%, rgba(243,241,247,0.56) 44%, rgba(243,241,247,0.95) 100%)';
+      ? 'linear-gradient(90deg, rgba(16,14,28,0) 20%, rgba(16,14,28,0.48) 40%, rgba(12,10,22,0.92) 100%)'
+      : 'linear-gradient(90deg, rgba(243,241,247,0) 20%, rgba(243,241,247,0.52) 40%, rgba(243,241,247,0.95) 100%)';
 
   const focusedBackdrop =
     theme === 'dark'
@@ -206,11 +271,18 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const stageSurfaceStyle =
     theme === 'dark'
       ? isFocused
-        ? { backgroundColor: 'rgba(16, 13, 26, 0.96)' }
-        : { backgroundColor: 'rgba(14, 11, 24, 0.94)' }
-      : isFocused
-        ? { backgroundColor: 'rgba(248, 246, 252, 0.98)' }
-        : { backgroundColor: 'rgba(245, 243, 250, 0.96)' };
+        ? { backgroundColor: spatialTheme.surfaceTintDark }
+        : { backgroundColor: spatialTheme.surfaceTintDark }
+      : { backgroundColor: spatialTheme.surfaceTintLight };
+
+  const bayPlacementClass =
+    spatialTheme.panelPlacement === 'wide-pavilion'
+      ? 'lg:w-[min(920px,64vw)] xl:w-[min(980px,61vw)]'
+      : spatialTheme.panelPlacement === 'horizon-deck'
+        ? 'lg:w-[min(880px,62vw)] xl:w-[min(940px,59vw)]'
+        : spatialTheme.panelPlacement === 'split-vault'
+          ? 'lg:w-[min(940px,65vw)] xl:w-[min(1000px,62vw)]'
+          : 'lg:w-[min(820px,59vw)] xl:w-[min(900px,56vw)]';
 
   const noticeBanner = showNotice && notice ? (
     <div
@@ -277,6 +349,9 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         {/* New 3-Layer NOCTURNE Spatial Operating Environment */}
         {!isAdminShell ? <NocturneSpatialShell /> : null}
 
+        {/* Unified Interior Bays, Transition Hairline & Pointer Interaction Cues */}
+        {!isAdminShell ? <SpatialInterfaceHost /> : null}
+
         {/* Platform Notice on Atrium / Open 3D Explore Mode */}
         {showNotice && !showStage && notice ? (
           <div
@@ -333,34 +408,58 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
             <section
               aria-label={`${currentDistrict.label} ${isFocused ? 'focused workspace' : 'workspace'}`}
+              data-spatial-presentation={presentation}
+              data-masterplan-district={currentMasterplanDistrict}
+              data-bay-placement={spatialTheme.panelPlacement}
               className={
                 isFocused
                   ? 'fixed z-20 inset-x-0 top-[48px] bottom-0 flex flex-col overflow-hidden text-ink transition-[inset,background-color] duration-300 motion-reduce:transition-none'
-                  : 'fixed z-20 inset-x-0 top-[48px] bottom-0 lg:left-auto lg:right-0 lg:w-[min(820px,59vw)] xl:w-[min(900px,56vw)] flex flex-col overflow-hidden text-ink lg:border-l lg:border-line transition-[inset,width,background-color] duration-300 motion-reduce:transition-none'
+                  : `fixed z-20 inset-x-0 top-[48px] bottom-0 lg:left-auto lg:right-0 ${bayPlacementClass} flex flex-col overflow-hidden text-ink lg:border-l lg:border-line transition-[inset,width,background-color] duration-300 motion-reduce:transition-none`
               }
               style={stageSurfaceStyle}
             >
-              {/* Accent top hairline connecting workspace cleanly to active district */}
+              {/* Accent top hairline connecting architectural bay to active megastructure lighting */}
               <span
                 aria-hidden="true"
                 className="h-[2px] w-full shrink-0"
                 style={{
-                  background: `linear-gradient(90deg, ${panelAccent} 0%, transparent 65%)`,
+                  background: `linear-gradient(90deg, ${panelAccent} 0%, transparent 72%)`,
                 }}
               />
 
-              {/* Compact mobile-only world shortcut (mobile workspaces use full width) */}
-              <div className="md:hidden h-9 px-4 border-b border-line flex items-center justify-between gap-2 shrink-0 text-[11.5px]">
-                <span className="font-mono text-[10.5px] text-ink-muted truncate">
-                  {currentDistrict.purpose}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceMode('explore')}
-                  className="text-accent font-medium hover:underline cursor-pointer shrink-0"
-                >
-                  View city
-                </button>
+              {/* Architectural room & economy boundary strip */}
+              <div className="h-9 px-4 sm:px-6 border-b border-line flex items-center justify-between gap-3 shrink-0 text-[11px]">
+                <div className="font-mono text-[10px] tracking-[0.06em] uppercase text-ink-muted truncate flex items-center gap-1.5 min-w-0">
+                  <span style={{ color: panelAccent }} className="shrink-0">{spatialTheme.bayLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="shrink-0 hidden sm:inline">{currentRoom.floorLabel}</span>
+                  <span aria-hidden="true" className="hidden sm:inline">·</span>
+                  <span className="text-ink-secondary truncate">{currentRoom.roomName}</span>
+                  {currentRoom.workstationLabel ? (
+                    <>
+                      <span aria-hidden="true" className="hidden lg:inline">·</span>
+                      <span className="hidden lg:inline truncate text-ink-muted">{currentRoom.workstationLabel}</span>
+                    </>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  {economyLabel ? (
+                    <span
+                      className="hidden sm:inline font-mono text-[10px] tracking-[0.04em] uppercase"
+                      style={{ color: panelAccent }}
+                    >
+                      {economyLabel}
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceMode('explore')}
+                    className="md:hidden font-medium hover:underline cursor-pointer shrink-0"
+                    style={{ color: panelAccent }}
+                  >
+                    View city
+                  </button>
+                </div>
               </div>
 
               {noticeBanner}

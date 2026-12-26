@@ -52,35 +52,49 @@ function getPriorityLabel(priority: string): string {
 function getPalette(status: string, priority: string, isDark: boolean) {
   if (status === 'completed') {
     return {
-      bg: isDark ? '#0c0912' : '#ece9f2',
-      bgBottom: isDark ? '#100c18' : '#e3deec',
-      hairline: isDark ? 'rgba(216,210,226,0.16)' : 'rgba(22,13,37,0.14)',
-      crest: isDark ? 'rgba(192,132,252,0.52)' : 'rgba(109,40,217,0.48)',
-      title: isDark ? '#b5acc4' : '#3d334e',
-      meta: isDark ? '#786e8c' : '#655a78',
-      accent: isDark ? '#b490e8' : '#6d28d9',
+      bgTop: isDark ? '#110f1a' : '#efecf5',
+      bgBot: isDark ? '#0b0a12' : '#e4dfed',
+      hairline: isDark ? 'rgba(216,210,226,0.12)' : 'rgba(22,13,37,0.12)',
+      border: isDark ? 'rgba(180,168,204,0.18)' : 'rgba(22,13,37,0.16)',
+      accent: isDark ? '#9e88c2' : '#6d28d9',
+      title: isDark ? '#bfb8cf' : '#3d334e',
+      meta: isDark ? '#827996' : '#655a78',
     };
   }
-  const crest =
+  const accent =
     priority === 'high'
       ? (isDark ? '#c084fc' : '#6d28d9')
       : priority === 'low'
-        ? (isDark ? 'rgba(216,210,226,0.42)' : 'rgba(22,13,37,0.34)')
-        : (isDark ? '#9a6be2' : '#5b21b6');
+        ? (isDark ? '#70b7cf' : '#0e7490')
+        : (isDark ? '#9d76de' : '#5b21b6');
   return {
-    bg: isDark ? '#0e0916' : '#f7f5fa',
-    bgBottom: isDark ? '#140e20' : '#eeeaf5',
-    hairline: isDark ? 'rgba(216,210,226,0.14)' : 'rgba(22,13,37,0.12)',
-    crest,
-    title: isDark ? '#f2eff8' : '#120b1c',
-    meta: isDark ? '#9b91b0' : '#5d5270',
-    accent: crest,
+    bgTop: isDark ? '#161322' : '#f8f6fc',
+    bgBot: isDark ? '#0e0b16' : '#ede8f5',
+    hairline: isDark ? 'rgba(216,210,226,0.12)' : 'rgba(22,13,37,0.12)',
+    border: isDark ? 'rgba(210,198,232,0.18)' : 'rgba(22,13,37,0.14)',
+    accent,
+    title: isDark ? '#f4f2f9' : '#120b1c',
+    meta: isDark ? '#a096b5' : '#5d5270',
   };
 }
 
+function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
 /**
- * Generates an engraved matte-obsidian face texture for each 3D Task Artifact.
- * Natural-case editorial typography, hairline dividers, zero card-box chrome or shouting caps.
+ * Generates an engraved matte-slate display face texture for each sculpted 3D Task Artifact.
+ * Soft rounded inset bezel line, refined dot accent, natural-case typography, zero harsh white top bars.
  */
 export function createTaskArtifactFaceTexture(
   node: TaskCourtNode,
@@ -95,78 +109,93 @@ export function createTaskArtifactFaceTexture(
   const ctx = canvas.getContext('2d')!;
   const p = getPalette(node.status, node.priority, isDark);
 
-  // Matte architectural obsidian stone backing
+  // Matte architectural obsidian/slate vertical gradient
   const grad = ctx.createLinearGradient(0, 0, 0, FACE_H);
-  grad.addColorStop(0, p.bg);
-  grad.addColorStop(1, p.bgBottom);
+  grad.addColorStop(0, p.bgTop);
+  grad.addColorStop(1, p.bgBot);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, FACE_W, FACE_H);
 
-  // Razor-thin top edge inlay (no thick card stripe or heavy outer box)
-  ctx.fillStyle = options.selected ? (isDark ? '#c084fc' : '#6d28d9') : p.crest;
-  ctx.fillRect(0, 0, FACE_W, options.selected ? 6 : 4);
+  // Soft inset rounded bezel hairline
+  drawRoundedRect(ctx, 14, 14, FACE_W - 28, FACE_H - 28, 20);
+  ctx.strokeStyle = options.selected
+    ? (isDark ? 'rgba(192,132,252,0.85)' : 'rgba(109,40,217,0.72)')
+    : p.border;
+  ctx.lineWidth = options.selected ? 3 : 1.5;
+  ctx.stroke();
 
-  // Quiet selection edge sheen only when selected
-  if (options.selected) {
-    ctx.strokeStyle = isDark ? 'rgba(192,132,252,0.72)' : 'rgba(109,40,217,0.62)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(2, 2, FACE_W - 4, FACE_H - 4);
-  }
+  // Subtle status dot + tracked metadata label
+  ctx.beginPath();
+  ctx.arc(46, 52, 5.5, 0, Math.PI * 2);
+  ctx.fillStyle = options.selected ? (isDark ? '#c084fc' : '#6d28d9') : p.accent;
+  ctx.fill();
 
-  // Calm natural-case status + priority metadata
-  ctx.textBaseline = 'top';
-  ctx.font = '500 22px "Manrope", system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.font = '500 21px "Manrope", system-ui, sans-serif';
   ctx.fillStyle = p.meta;
-  ctx.fillText(getStatusLabel(node.status), 38, 34);
+  ctx.fillText(getStatusLabel(node.status), 64, 52);
 
+  // Priority label right-aligned (quiet accent for high priority)
   const prioText = getPriorityLabel(node.priority);
   const prioW = ctx.measureText(prioText).width;
   ctx.fillStyle = node.priority === 'high' && node.status !== 'completed' ? p.accent : p.meta;
-  ctx.fillText(prioText, FACE_W - 38 - prioW, 34);
+  ctx.fillText(prioText, FACE_W - 42 - prioW, 52);
 
-  // Subtle top hairline
+  // Delicate top divider rule
   ctx.fillStyle = p.hairline;
-  ctx.fillRect(38, 74, FACE_W - 76, 1.5);
+  ctx.fillRect(40, 82, FACE_W - 80, 1);
 
   // Real task title — generous editorial leading
-  ctx.font = node.status === 'completed' ? '500 34px "Manrope", system-ui, sans-serif' : '600 36px "Manrope", system-ui, sans-serif';
+  ctx.textBaseline = 'top';
+  ctx.font = node.status === 'completed'
+    ? '500 33px "Manrope", system-ui, sans-serif'
+    : '600 35px "Manrope", system-ui, sans-serif';
   ctx.fillStyle = p.title;
-  const titleLines = wrapLines(ctx, node.title, FACE_W - 76, 3);
+  const titleLines = wrapLines(ctx, node.title, FACE_W - 84, 3);
   titleLines.forEach((line, idx) => {
-    ctx.fillText(line, 38, 102 + idx * 48);
+    ctx.fillText(line, 42, 108 + idx * 46);
   });
 
-  // Subtle lower hairline
+  // Delicate lower divider rule
   ctx.fillStyle = p.hairline;
-  ctx.fillRect(38, FACE_H - 86, FACE_W - 76, 1.5);
+  ctx.fillRect(40, FACE_H - 82, FACE_W - 80, 1);
 
   // Footer left: honest blocker / milestone due date / link count
-  ctx.font = '500 20px "JetBrains Mono", ui-monospace, monospace';
+  ctx.textBaseline = 'middle';
+  ctx.font = '500 19px "JetBrains Mono", ui-monospace, monospace';
+  const footerY = FACE_H - 50;
   if (node.blocked) {
     ctx.fillStyle = isDark ? '#e5869b' : '#a1324b';
-    ctx.fillText(`Blocked · ${node.incompleteBlockerCount}`, 38, FACE_H - 60);
+    ctx.fillText(`Blocked · ${node.incompleteBlockerCount}`, 42, footerY);
   } else if (node.status === 'completed') {
     ctx.fillStyle = p.accent;
-    ctx.fillText('Resolved', 38, FACE_H - 60);
+    ctx.fillText('Resolved', 42, footerY);
   } else if (node.milestoneDueDate) {
     ctx.fillStyle = p.meta;
-    ctx.fillText(`Due ${node.milestoneDueDate}`, 38, FACE_H - 60);
+    ctx.fillText(`Due ${node.milestoneDueDate}`, 42, footerY);
   } else if (node.blockerIds.length > 0 || node.dependentIds.length > 0) {
     const linkTotal = node.blockerIds.length + node.dependentIds.length;
     ctx.fillStyle = p.meta;
-    ctx.fillText(`${linkTotal} ${linkTotal === 1 ? 'link' : 'links'}`, 38, FACE_H - 60);
+    ctx.fillText(`${linkTotal} ${linkTotal === 1 ? 'link' : 'links'}`, 42, footerY);
   } else {
     ctx.fillStyle = p.meta;
-    ctx.fillText(node.milestoneTitle ? node.milestoneTitle.slice(0, 18) : 'Open', 38, FACE_H - 60);
+    ctx.fillText(node.milestoneTitle ? node.milestoneTitle.slice(0, 18) : 'Open', 42, footerY);
   }
 
-  // Footer right: clean typographic monogram (no rectangular chip box)
+  // Footer right: subtle ringed monogram medallion
   const initials = getInitialsFromName(node.assignedUserName);
   const badgeText = initials || '—';
-  ctx.font = '600 22px "JetBrains Mono", ui-monospace, monospace';
+  const cx = FACE_W - 58;
+  ctx.beginPath();
+  ctx.arc(cx, footerY, 18, 0, Math.PI * 2);
+  ctx.strokeStyle = initials ? p.border : p.hairline;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.font = '600 16px "JetBrains Mono", ui-monospace, monospace';
   ctx.fillStyle = initials ? p.title : p.meta;
   const bw = ctx.measureText(badgeText).width;
-  ctx.fillText(badgeText, FACE_W - 38 - bw, FACE_H - 61);
+  ctx.fillText(badgeText, cx - bw * 0.5, footerY + 1);
 
   if (options.dimmed) {
     ctx.fillStyle = isDark ? 'rgba(6,4,10,0.68)' : 'rgba(243,241,247,0.68)';

@@ -395,7 +395,7 @@ export default function AcademyPage() {
   const activeGoal = getGoalById(profile?.goalId ?? 'python-zero');
 
   return (
-    <div className={focusedWide ? 'mx-auto w-full max-w-[920px] space-y-3.5' : 'space-y-3.5'}>
+    <div className={focusedWide ? 'mx-auto w-full max-w-[920px] px-5 sm:px-7 pt-5 pb-8 space-y-3.5' : 'px-5 sm:px-7 pt-5 pb-8 space-y-3.5'}>
       {/* Header */}
       <div className="flex items-start justify-between gap-3 border-b border-white/12 pb-3">
         <div>

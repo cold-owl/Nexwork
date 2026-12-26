@@ -296,3 +296,27 @@ test('completed to reopened transition deterministically restores region and lea
   assert.notEqual(reopenedNode.tiltX, completedNode.tiltX);
   assert.notEqual(reopenedNode.position.x, completedNode.position.x);
 });
+
+test('all 4 Task Court terraces clear atrium stair:main (x > 3.8), east bench, and stay inside atrium walls', () => {
+  const realOrigin = { x: 290, y: 0, z: -35 };
+  for (const rId of TASK_REGION_ORDER) {
+    const spec = getTaskRegionSpec(rId);
+    const leftEdge = spec.center.x - spec.width * 0.5;
+    const rightEdge = spec.center.x + spec.width * 0.5;
+    const backEdge = spec.center.z - spec.depth * 0.5;
+    const frontEdge = spec.center.z + spec.depth * 0.5;
+    assert.ok(leftEdge > 3.8, `${rId} leftEdge=${leftEdge} overlaps stair:main (x<=3.8)`);
+    assert.ok(rightEdge < 16.6, `${rId} rightEdge=${rightEdge} clips east atrium wall (x=17)`);
+    assert.ok(backEdge > -5.5, `${rId} backEdge=${backEdge} risks colliding with east bench at z=-6`);
+    assert.ok(frontEdge < 12.6, `${rId} frontEdge=${frontEdge} clips south atrium wall (z=13)`);
+  }
+
+  for (const mobile of [false, true]) {
+    const pose = getTaskCourtOverviewCameraPose(realOrigin, { isMobile: mobile });
+    const dx = pose.position.x - realOrigin.x;
+    const dz = pose.position.z - realOrigin.z;
+    assert.ok(dx >= 4.4 && dx <= 16.2, `overview dx=${dx} outside atrium clearance`);
+    assert.ok(dz <= 12.5, `overview dz=${dz} outside south atrium wall`);
+    assert.ok(pose.position.y <= 4.65, `overview y=${pose.position.y} hits ceiling slab`);
+  }
+});
