@@ -10,7 +10,7 @@
 - **Migrations directory:** `database/migrations/`
 - **Preview fallback:** Express API in `server.ts` and supporting `server/` stores; this is not the production Worker runtime.
 
-The repository currently contains migrations `0001`–`0026`. Migration `0026_the_academy.sql` creates persistent learner profiles, lesson progress, concept mastery, submissions, mentor history, forum posts/replies, and reports. The production Worker routes live in `workers/src/academy.ts` and are dispatched from `workers/src/index.ts`. Their presence in Git does **not** establish which migrations are applied to remote D1. Confirm the remote migration ledger and schema with read-only checks before making any production decision.
+The repository currently contains migrations `0001`–`0027`. Migration `0026_the_academy.sql` creates persistent learner profiles, lesson progress, concept mastery, submissions, mentor history, forum posts/replies, and reports. Migration `0027_ai_authored_academy_plans.sql` adds versioned learner-specific plans authored by the configured AI provider, including their private assessment answer keys. The production Worker routes live in `workers/src/academy.ts` and are dispatched from `workers/src/index.ts`. Their presence in Git does **not** establish which migrations are applied to remote D1. Confirm the remote migration ledger and schema with read-only checks before making any production decision.
 
 > **Safety:** Do not run remote migrations, remote seed commands, or deployments unless the user has explicitly approved that exact operation. The separate D1 provisioning guide describes the gates. Migration `0023_remove_legacy_currencies.sql` is destructive and requires its own additional approval.
 
