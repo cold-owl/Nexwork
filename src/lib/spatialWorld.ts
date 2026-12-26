@@ -463,15 +463,14 @@ export function getDistrictForRoute(pathname: string): WorldDistrictId {
     return 'wallet';
   }
   if (path.startsWith('/community') || path.startsWith('/network') || path.startsWith('/guilds') ||
-      path.startsWith('/organizations') || path.startsWith('/collaboration') ||
+      path.startsWith('/collaboration') ||
       path.startsWith('/opportunities') || path.startsWith('/talent')) {
     return 'community';
   }
-  if (path.startsWith('/u/') || path.startsWith('/profile') || path.startsWith('/portfolio')) {
-    return 'profile';
-  }
+  if (path.startsWith('/u/') || path.startsWith('/portfolio')) return 'community';
+  if (path.startsWith('/profile')) return 'profile';
   if (path.startsWith('/projects')) return 'projects';
-  if (path.startsWith('/discover') || path.startsWith('/search') || path.startsWith('/repositories') ||
+  if (path.startsWith('/organizations') || path.startsWith('/discover') || path.startsWith('/search') || path.startsWith('/repositories') ||
       path.startsWith('/about') || path.startsWith('/privacy') || path.startsWith('/terms') ||
       path.startsWith('/guidelines') || path.startsWith('/extensions')) {
     return 'discover';
