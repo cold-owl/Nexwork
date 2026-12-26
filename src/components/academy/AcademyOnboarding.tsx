@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ACADEMY_GOAL_TEMPLATES,
   ACADEMY_LANGUAGE_TRACKS,
@@ -32,6 +32,18 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
   const [dailyMinutes, setDailyMinutes] = useState<number>(profile?.dailyMinutes ?? 45);
   const [explanationStyle, setExplanationStyle] = useState<ExplanationStyle>(profile?.explanationStyle ?? 'step_by_step');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!profile) return;
+    setExperienceLevel(profile.experienceLevel);
+    setKnownLanguages(profile.knownLanguages);
+    setGoalId(profile.goalId);
+    setCustomGoal(profile.customGoal);
+    setPace(profile.pace);
+    setDailyMinutes(profile.dailyMinutes);
+    setExplanationStyle(profile.explanationStyle);
+  }, [profile?.updatedAt]);
 
   const toggleKnown = (id: string) => {
     setKnownLanguages((prev) => (prev.includes(id) ? prev.filter((k) => k !== id) : [...prev, id]));
@@ -40,18 +52,24 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
   const handleSave = async () => {
     if (!signedIn) return;
     setSaving(true);
+    setSaveError(null);
     const goal = ACADEMY_GOAL_TEMPLATES.find((g) => g.id === goalId);
-    await onSave({
-      experienceLevel,
-      knownLanguages,
-      targetLanguages: goal?.targetTrackIds ?? ['python'],
-      goalId,
-      customGoal: customGoal.trim(),
-      pace,
-      dailyMinutes,
-      explanationStyle,
-    });
-    setSaving(false);
+    try {
+      await onSave({
+        experienceLevel,
+        knownLanguages,
+        targetLanguages: goal?.targetTrackIds ?? ['python'],
+        goalId,
+        customGoal: customGoal.trim(),
+        pace,
+        dailyMinutes,
+        explanationStyle,
+      });
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Could not generate your learning plan. Please retry.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -59,7 +77,7 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
       <div>
         <h3 className="text-sm font-medium text-[#f1f0f7]">Personalized Study Plan</h3>
         <p className="mt-0.5 text-[11px] text-[#9da7cb]">
-          Choose your goal and existing knowledge so The Academy skips redundant basics while honoring prerequisites.
+          The AI teacher designs your full curriculum, lesson sequence, practice questions, answer keys, hints and feedback from these settings.
         </p>
       </div>
 
@@ -165,13 +183,15 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
         className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7] placeholder:text-[#6f789a]"
       />
 
+      {saveError && <p role="alert" className="border border-[#f87171]/35 bg-[#2a151b] px-3 py-2 text-[11px] text-[#fecaca]">{saveError}</p>}
+
       <button
         type="button"
         onClick={() => void handleSave()}
         disabled={!signedIn || saving}
         className="w-full border border-[#c4b5fd]/60 bg-[#3a2f6e] py-2 text-xs font-medium text-white hover:bg-[#493b88] disabled:opacity-45"
       >
-        {saving ? 'Saving study plan…' : signedIn ? 'Save Personalized Plan' : 'Sign in to save your plan'}
+        {saving ? 'AI is designing your curriculum…' : signedIn ? 'Generate my AI learning plan' : 'Sign in to generate your plan'}
       </button>
     </div>
   );
