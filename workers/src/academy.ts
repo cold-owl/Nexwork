@@ -715,6 +715,8 @@ export async function handleAcademyWorkerRoute(
   const forumAiMatch = pathname.match(/^\/api\/academy\/forum\/([^/]+)\/ai-assist$/);
   const forumAcceptMatch = pathname.match(/^\/api\/academy\/forum\/([^/]+)\/accept$/);
   const forumReportMatch = pathname.match(/^\/api\/academy\/forum\/([^/]+)\/report$/);
+  const planGeneratePath = pathname === '/api/academy/plan/generate';
+  const planPath = pathname === '/api/academy/plan';
   const isKnownRoute = pathname === '/api/academy/status' ||
     pathname === '/api/academy/overview' ||
     pathname === '/api/academy/profile' ||
@@ -723,6 +725,7 @@ export async function handleAcademyWorkerRoute(
     pathname === '/api/academy/mentor/ask' ||
     pathname === '/api/academy/forum' ||
     pathname === '/api/academy/videos' ||
+    planGeneratePath || planPath ||
     Boolean(routeMatch || forumReplyMatch || forumAiMatch || forumAcceptMatch || forumReportMatch);
   if (!isKnownRoute) return null;
 
@@ -767,6 +770,112 @@ export async function handleAcademyWorkerRoute(
       } finally {
         clearTimeout(timer);
       }
+    }
+    if (planPath && method === 'GET') {
+      const auth = await requireAuth();
+      if (isAuthRejected(auth)) return auth.response;
+      const active = await loadActiveGeneratedPlan(env.DB, auth.user.id);
+      return jsonResponse({
+        plan: active ? publicGeneratedPlan(active.row, active.data) : null,
+      }, 200, request, env, { noStore: true });
+    }
+    if (planGeneratePath && method === 'POST') {
+      const auth = await requireAuth();
+      if (isAuthRejected(auth)) return auth.response;
+      if (!allowAcademyAiRequest(auth.user.id)) {
+        return jsonResponse({ error: 'Academy plan generation is rate limited. Please try again shortly.' }, 429, request, env, { noStore: true });
+      }
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+      const parsed = planGenerateSchema.safeParse(body.data ?? {});
+      if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid plan request.');
+      const profileRow = await env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(auth.user.id).first<ProfileRow>();
+      const profile = mapProfile(profileRow);
+      if (!profile) {
+        return jsonResponse({ error: 'Save your learning profile before generating a plan.', code: 'profile_required' }, 409, request, env, { noStore: true });
+      }
+      const config = resolveAiConfig(env);
+      if (!config.configured) {
+        return jsonResponse({ error: 'Configure an Academy AI provider in Worker secrets before generating a learning plan.', code: 'ai_not_configured' }, 503, request, env, { noStore: true });
+      }
+      const prompt = [
+        'Generate a complete, personalized learning curriculum for this learner. You are the curriculum author, not merely a tutor.',
+        'Use the supplied profile and the custom focus. Choose the right subjects, order, prerequisite graph, pace, practical examples, and assessments. Do not simply expand a canned template.',
+        'Return ONLY one valid JSON object. Do not use Markdown fences, commentary, or trailing commas.',
+        'The JSON shape is: {title, summary, targetOutcome, estimatedWeeks, tracks:[{name, paradigm, difficulty, summary, ecosystem, lessons:[{key,title,stage,difficulty,estimatedMinutes,prerequisiteKeys,objectives,explanation,codeLanguage,codeTitle,code,walkthrough,concepts,videoSearchQuery,question,options,answerIndex,answerExplanation,hints,evaluationCriteria,expectedOutputHint,starterCode}]}]}.',
+        'Create 1–3 tracks, each with 4–8 lessons (never more than 16). Each lesson needs one meaningful four-choice assessment question, exactly four distinct plausible options, and answerIndex as the zero-based index of the one correct option. Add an accurate answer explanation and 1–3 useful hints that do not reveal the answer.',
+        'Keys must be unique short slugs. prerequisiteKeys must refer only to earlier lesson keys in this plan. Use the seven learning stages: foundation, understanding, guided_practice, independent_practice, assessment, applied_project, mastery.',
+        'Teach with depth: concrete explanations, examples, walkthroughs, increasing difficulty, retrieval practice, spaced revision, and a coherent applied outcome. Do not claim code was executed. Do not invent sources, URLs, or video IDs; videoSearchQuery is only a search phrase.',
+        'Learner profile: ' + JSON.stringify({
+          experienceLevel: profile.experienceLevel,
+          knownLanguages: profile.knownLanguages,
+          targetLanguages: profile.targetLanguages,
+          goal: profile.goalId,
+          customGoal: profile.customGoal,
+          pace: profile.pace,
+          dailyMinutes: profile.dailyMinutes,
+          explanationStyle: profile.explanationStyle,
+          weakAreas: profile.weakAreas,
+          strengths: profile.strengths,
+        }),
+        'Additional learner focus: ' + (parsed.data.focus || profile.customGoal || 'No additional focus supplied.'),
+        'Estimated weeks preference: ' + (parsed.data.estimatedWeeks || 'Choose a realistic duration for the goal.'),
+        'Output every required lesson field. Keep total lesson count proportional to the time budget.',
+      ].join('\n\n');
+      const generated = await callAi(env, {
+        mode: 'explain',
+        style: profile.explanationStyle,
+        prompt,
+        lessonTitle: 'Curriculum generation',
+        lessonContext: 'Create a rigorous learning plan with complete lesson content and private answer keys.',
+        maxOutputTokens: 9000,
+        timeoutMs: 55_000,
+      });
+      if (!generated.isLiveAi) {
+        return jsonResponse({
+          error: generated.statusNote || 'The configured AI provider could not generate a curriculum.',
+          code: 'ai_generation_unavailable',
+        }, 503, request, env, { noStore: true });
+      }
+      let modelJson: unknown;
+      try {
+        const cleaned = generated.text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim();
+        const first = cleaned.indexOf('{');
+        const last = cleaned.lastIndexOf('}');
+        if (first < 0 || last <= first) throw new Error('The AI response did not contain a JSON object.');
+        modelJson = JSON.parse(cleaned.slice(first, last + 1));
+      } catch {
+        return jsonResponse({ error: 'The AI returned an invalid plan format. Please generate again.', code: 'invalid_ai_plan' }, 502, request, env, { noStore: true });
+      }
+      const planId = makeId('plan');
+      let planData: GeneratedPlanData;
+      try {
+        planData = mapGeneratedPlan(modelJson, planId);
+      } catch (error) {
+        const diagnostic = error instanceof Error ? error.message : String(error);
+        return jsonResponse({
+          error: 'The AI-generated curriculum failed validation. Please regenerate it.',
+          code: 'invalid_ai_plan',
+          ...(env.ENVIRONMENT === 'production' ? {} : { diagnostic }),
+        }, 502, request, env, { noStore: true });
+      }
+      const versionRow = await env.DB.prepare('SELECT COALESCE(MAX(version), 0) AS version FROM academy_generated_plans WHERE user_id = ?').bind(auth.user.id).first<{ version: number }>();
+      const version = Number(versionRow?.version || 0) + 1;
+      const createdAt = NOW();
+      const planJson = JSON.stringify(modelJson);
+      await env.DB.batch([
+        env.DB.prepare("UPDATE academy_generated_plans SET status = 'archived', updated_at = ? WHERE user_id = ? AND status = 'active'").bind(createdAt, auth.user.id),
+        env.DB.prepare(
+          "INSERT INTO academy_generated_plans (id, user_id, version, status, title, summary, target_outcome, estimated_weeks, plan_json, provider, model, created_at, updated_at) " +
+          "VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ).bind(planId, auth.user.id, version, planData.title, planData.summary, planData.targetOutcome, planData.estimatedWeeks, planJson, generated.provider, generated.model, createdAt, createdAt),
+      ]);
+      const row = await env.DB.prepare('SELECT * FROM academy_generated_plans WHERE id = ?').bind(planId).first<GeneratedPlanRow>();
+      if (!row) return jsonResponse({ error: 'The generated plan could not be saved.' }, 500, request, env, { noStore: true });
+      return jsonResponse({
+        plan: publicGeneratedPlan(row, planData),
+        statusNote: null,
+      }, 201, request, env, { noStore: true });
     }
     if (pathname === '/api/academy/overview' && method === 'GET') {
       const viewer = await resolveViewer();
@@ -846,8 +955,8 @@ export async function handleAcademyWorkerRoute(
       if (isAuthRejected(auth)) return auth.response;
       let lessonId: string;
       try { lessonId = decodeURIComponent(routeMatch[1]); } catch { return badInput(request, env, 'Invalid lesson identifier.'); }
-      const found = getLessonById(lessonId);
-      if (!found) return jsonResponse({ error: 'Lesson not found.' }, 404, request, env, { noStore: true });
+      const found = await findGeneratedLesson(env.DB, auth.user.id, lessonId) ?? getLessonById(lessonId);
+      if (!found) return jsonResponse({ error: 'Lesson not found in your active learning plan.' }, 404, request, env, { noStore: true });
       const body = await readJsonBody(request);
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
       const parsed = progressSchema.safeParse(body.data);
@@ -876,8 +985,8 @@ export async function handleAcademyWorkerRoute(
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
       const parsed = submissionSchema.safeParse(body.data);
       if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid submission.');
-      const found = getLessonById(parsed.data.lessonId);
-      if (!found) return jsonResponse({ error: 'Lesson not found.' }, 404, request, env, { noStore: true });
+      const found = await findGeneratedLesson(env.DB, auth.user.id, parsed.data.lessonId) ?? getLessonById(parsed.data.lessonId);
+      if (!found) return jsonResponse({ error: 'Lesson not found in your active learning plan.' }, 404, request, env, { noStore: true });
       const lesson = found.lesson;
       const exercise = lesson.exercise;
       const now = NOW();
