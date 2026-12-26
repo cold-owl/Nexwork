@@ -161,7 +161,7 @@ function mapGeneratedPlan(raw: unknown, planId: string): GeneratedPlanData {
           difficulty: lesson.difficulty,
           prompt: lesson.question,
           starterCode: lesson.starterCode,
-          expectedOutputHint: lesson.expectedOutputHint || lesson.answerExplanation,
+          expectedOutputHint: lesson.answerExplanation,
           hints: lesson.hints,
           evaluationCriteria: lesson.evaluationCriteria,
           testCases: [],
