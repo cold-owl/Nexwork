@@ -469,3 +469,60 @@ test('AI-authored Academy plans are generated from profile, persisted, safely pr
     db.close();
   }
 });
+
+
+test('Academy AI plan generation enforces the shared D1 hourly quota across isolates', async () => {
+  const { db, d1 } = createSqliteD1();
+  const user = makeUser('academy-quota-user');
+  const originalFetch = globalThis.fetch;
+  try {
+    db.prepare(
+      'INSERT INTO users (id,username,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+    ).run(user.id, user.username, user.email, user.display_name, user.created_at, user.updated_at);
+    const profileResponse = await invoke(d1, user, '/api/academy/profile', 'PUT', {
+      experienceLevel: 'beginner',
+      knownLanguages: [],
+      targetLanguages: ['python'],
+      goalId: 'python-zero',
+      customGoal: 'Build a tested application',
+      pace: 'steady',
+      dailyMinutes: 30,
+      explanationStyle: 'step_by_step',
+    });
+    assert.equal(profileResponse.status, 200);
+
+    const now = new Date().toISOString();
+    const insertUsage = db.prepare(
+      "INSERT INTO ai_usage_logs (id,user_id,project_id,task_id,provider_name,authorized_private_context,status,created_at) " +
+      "VALUES (?, ?, NULL, 'academy_plan_generate', 'gemini', 0, 'succeeded', ?)",
+    );
+    for (let index = 0; index < 5; index++) {
+      insertUsage.run('academy-plan-usage-' + index, user.id, now);
+    }
+
+    let providerCalled = false;
+    globalThis.fetch = (async () => {
+      providerCalled = true;
+      throw new Error('Provider must not run once the Academy quota is exhausted.');
+    }) as typeof fetch;
+
+    const response = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {
+      focus: 'Create a small tested command-line tool',
+    }, {
+      ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_API_KEY: 'quota-test-key',
+    });
+    assert.equal(response.status, 429);
+    const body = await readJson<{ code: string; retryAfterSeconds: number }>(response);
+    assert.equal(body.code, 'AI_CAPABILITY_RATE_LIMITED');
+    assert.ok(body.retryAfterSeconds > 0);
+    assert.equal(providerCalled, false);
+    const count = db.prepare(
+      "SELECT COUNT(*) AS count FROM ai_usage_logs WHERE user_id = ? AND task_id = 'academy_plan_generate'",
+    ).get(user.id) as { count: number };
+    assert.equal(Number(count.count), 5);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});
