@@ -264,6 +264,19 @@ export interface AcademyLanguageTrack {
   lessons: AcademyLesson[];
 }
 
+export interface AcademyGeneratedPlan {
+  id: string;
+  version: number;
+  title: string;
+  summary: string;
+  targetOutcome: string;
+  estimatedWeeks: number;
+  createdAt: string;
+  updatedAt: string;
+  provider: string;
+  tracks: AcademyLanguageTrack[];
+}
+
 export interface ArchitectureDiagramNode {
   id: string;
   label: string;
