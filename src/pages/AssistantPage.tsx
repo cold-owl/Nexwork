@@ -213,7 +213,10 @@ export default function AssistantPage() {
                 <input
                   type="text"
                   value={projectSlug}
-                  onChange={(e) => setProjectSlug(e.target.value)}
+                  onChange={(e) => {
+                    setProjectSlug(e.target.value);
+                    setAuthorized(false);
+                  }}
                   placeholder="Required project slug"
                   className="w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-xs font-mono text-ink placeholder:text-ink-muted"
                   aria-label="Required project slug"
@@ -225,7 +228,7 @@ export default function AssistantPage() {
               </div>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
-              <Button type="button" variant="primary" size="sm" disabled={running || !user} onClick={handleRun}>
+              <Button type="button" variant="primary" size="sm" disabled={running || !user || (selected.requiresProjectContext && (!projectSlug.trim() || !authorized))} onClick={handleRun}>
                 {running ? 'Generating…' : 'Run capability'}
               </Button>
               {!user ? (
