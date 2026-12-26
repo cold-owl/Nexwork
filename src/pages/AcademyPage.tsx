@@ -259,10 +259,10 @@ export default function AcademyPage() {
     const visitKey = `${user?.id ?? 'anonymous'}:${activeLesson.id}`;
     if (trackedLessonVisits.current.has(visitKey)) return;
     trackedLessonVisits.current.add(visitKey);
-    void apiRequest(`/api/academy/lessons/${encodeURIComponent(activeLesson.id)}/progress`, {
+    void apiRequest<{ progress?: LessonProgressRecord }>(`/api/academy/lessons/${encodeURIComponent(activeLesson.id)}/progress`, {
       method: 'POST',
       body: JSON.stringify({ status: 'in_progress' }),
-    }).then((result: { progress?: LessonProgressRecord }) => {
+    }).then((result) => {
       if (result?.progress) {
         setProgress((previous) => ({ ...previous, [activeLesson.id]: result.progress! }));
       }
