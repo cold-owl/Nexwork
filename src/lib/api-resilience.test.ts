@@ -129,6 +129,50 @@ test('apiRequest sends X-Draftwork-Cookie-Only on same-origin auth and handles b
   }
 });
 
+test('apiRequest rejects successful SPA HTML fallbacks instead of returning null', async () => {
+  const originalFetch = globalThis.fetch;
+  setAuthToken(null);
+  try {
+    globalThis.fetch = (async () => new Response(
+      '<!doctype html><html><body>Draftwork app</body></html>',
+      { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+    )) as typeof fetch;
+
+    await assert.rejects(
+      () => apiRequest('/api/projects?regression=spa-fallback'),
+      (err: unknown) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.status, 200);
+        assert.match(err.message, /non-JSON response/i);
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    setAuthToken(null);
+  }
+});
+
+test('apiRequest accepts valid JSON vendor content types and handles 204 responses', async () => {
+  const originalFetch = globalThis.fetch;
+  setAuthToken(null);
+  try {
+    globalThis.fetch = (async () => new Response('{"ok":true}', {
+      status: 200,
+      headers: { 'content-type': 'application/problem+json' },
+    })) as typeof fetch;
+    const value = await apiRequest<{ ok: boolean }>('/api/test/vendor-json');
+    assert.equal(value.ok, true);
+
+    globalThis.fetch = (async () => new Response(null, { status: 204 })) as typeof fetch;
+    const empty = await apiRequest<undefined>('/api/test/no-content');
+    assert.equal(empty, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+    setAuthToken(null);
+  }
+});
+
 test('public/_headers enforces connect-src self and removes obsolete interest-cohort directive', () => {
   const headersPath = path.resolve(process.cwd(), 'public/_headers');
   const content = fs.readFileSync(headersPath, 'utf8');
