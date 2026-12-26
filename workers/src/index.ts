@@ -259,6 +259,22 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     return jsonResponse(getIntegrationStatus(env), 200, request, env);
   }
 
+  // Compatibility route used by the Admin Control Center. Keep its values
+  // display-friendly; the canonical /api/config/integrations response stays typed.
+  if (pathname === '/api/integrations/health' && method === 'GET') {
+    const status = getIntegrationStatus(env);
+    return jsonResponse({
+      runtime: status.runtime,
+      database: status.database,
+      githubOAuth: status.githubOAuthConfigured ? 'configured' : 'not configured',
+      turnstile: status.turnstileConfigured ? 'configured' : 'not configured',
+      emailDelivery: status.emailDeliveryConfigured ? 'configured' : 'not configured',
+      emailProvider: status.emailProvider || 'not configured',
+      r2: status.r2Configured ? 'configured' : 'not configured',
+      realtime: status.realtimeDurableObjects,
+    }, 200, request, env, { noStore: true });
+  }
+
   // -------------------------------------------------------------------------
   // Auth & Account Security
   // -------------------------------------------------------------------------
