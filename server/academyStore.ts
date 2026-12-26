@@ -344,7 +344,7 @@ export function registerAcademyRoutes(
         revisionConcepts: recommendations.revisionConcepts,
         overallCompletionPct: recommendations.overallCompletionPct,
         totalPlanLessons: recommendations.planLessons.length,
-        completedLessons: recommendations.planLessons.filter((p) => p.status === 'completed').length,
+        completedLessons: recommendations.planLessons.filter((lesson) => progress[lesson.id]?.status === 'completed').length,
       },
       goalTemplatesCount: ACADEMY_GOAL_TEMPLATES.length,
       tracksCount: ACADEMY_LANGUAGE_TRACKS.length,
