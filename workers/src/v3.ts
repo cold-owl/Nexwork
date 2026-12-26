@@ -173,27 +173,9 @@ export async function handleV3WorkerRoute(
   }
 
   if (pathname === '/api/ai/execute' && method === 'POST') {
-    const auth = await requireAuth();
-    if (!auth.user) return auth.response;
-    const body = await readJsonBody<{ taskId?: string; includePrivateContext?: boolean; authorizedByUser?: boolean }>(request);
-    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
-    const spec = AI_CAPABILITY_REGISTRY.find((c) => c.id === String(body.data?.taskId ?? ''));
-    if (!spec) return jsonResponse({ error: 'Unknown AI capability.' }, 400, request, env);
-    if (spec.requiresProjectContext && body.data?.includePrivateContext && !body.data?.authorizedByUser) {
-      return jsonResponse({ error: 'Explicit user authorization is required for private project context.' }, 403, request, env);
-    }
-    return jsonResponse(
-      {
-        configured: Boolean(env.AI_PROVIDER && env.AI_API_KEY),
-        status: 'unconfigured',
-        taskId: spec.id,
-        error: 'No live AI provider adapter is enabled on this Worker. Draftwork does not fabricate AI outputs.',
-      },
-      501,
-      request,
-      env,
-      { noStore: true }
-    );
+    // The live, configured Worker provider adapter is registered after this
+    // legacy V3 route. Returning null hands execution to that implementation.
+    return null;
   }
 
   if (pathname === '/api/integrations/health' && method === 'GET') {
