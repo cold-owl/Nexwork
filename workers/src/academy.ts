@@ -665,6 +665,9 @@ export async function handleAcademyWorkerRoute(
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
       const parsed = progressSchema.safeParse(body.data);
       if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid progress update.');
+      if (parsed.data.status === 'completed') {
+        return badInput(request, env, 'Lesson completion is awarded only after a server-verified assessment.');
+      }
       const timestamp = NOW();
       const status = parsed.data.status || 'in_progress';
       await env.DB.prepare(
