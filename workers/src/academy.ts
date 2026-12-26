@@ -83,6 +83,19 @@ async function loadActiveGeneratedPlan(db: Env['DB'], userId: string): Promise<{
   const data = mapGeneratedAcademyPlan(raw, row.id);
   return { row, data };
 }
+async function findUncompletedPrerequisites(
+  db: Env['DB'],
+  userId: string,
+  lesson: AcademyLesson,
+): Promise<string[]> {
+  if (lesson.prerequisites.length === 0) return [];
+  const placeholders = lesson.prerequisites.map(() => '?').join(', ');
+  const result = await db.prepare(
+    "SELECT lesson_id FROM academy_lesson_progress WHERE user_id = ? AND status = 'completed' AND lesson_id IN (" + placeholders + ')',
+  ).bind(userId, ...lesson.prerequisites).all<{ lesson_id: string }>();
+  const completed = new Set(result.results.map((row) => row.lesson_id));
+  return lesson.prerequisites.filter((prerequisiteId) => !completed.has(prerequisiteId));
+}
 async function findGeneratedLesson(db: Env['DB'], userId: string, lessonId: string): Promise<{ track: AcademyLanguageTrack; lesson: AcademyLesson } | null> {
   const plan = await loadActiveGeneratedPlan(db, userId);
   if (!plan) return null;
@@ -901,6 +914,14 @@ export async function handleAcademyWorkerRoute(
       if (parsed.data.status === 'completed') {
         return badInput(request, env, 'Lesson completion is awarded only after a server-verified assessment.');
       }
+      const blockedBy = await findUncompletedPrerequisites(env.DB, auth.user.id, found.lesson);
+      if (blockedBy.length > 0) {
+        return jsonResponse({
+          error: 'Complete the prerequisite lessons before starting this lesson.',
+          code: 'PREREQUISITES_REQUIRED',
+          prerequisiteLessonIds: blockedBy,
+        }, 409, request, env, { noStore: true });
+      }
       const timestamp = NOW();
       const status = parsed.data.status || 'in_progress';
       await env.DB.prepare(
@@ -931,6 +952,14 @@ export async function handleAcademyWorkerRoute(
         }, 409, request, env, { noStore: true });
       }
       const lesson = found.lesson;
+      const blockedBy = await findUncompletedPrerequisites(env.DB, auth.user.id, lesson);
+      if (blockedBy.length > 0) {
+        return jsonResponse({
+          error: 'Complete the prerequisite lessons before submitting this assessment.',
+          code: 'PREREQUISITES_REQUIRED',
+          prerequisiteLessonIds: blockedBy,
+        }, 409, request, env, { noStore: true });
+      }
       const exercise = lesson.exercise;
       const now = NOW();
       let passed = false;
