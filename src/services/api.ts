@@ -133,8 +133,23 @@ export async function apiRequest<T>(
     }
 
     const requestId = response.headers.get('X-Request-Id') ?? undefined;
-    const isJson = response.headers.get('content-type')?.includes('application/json');
-    const payload = isJson ? await response.json() : null;
+    if (response.status === 204) return undefined as T;
+
+    const contentType = response.headers.get('content-type') ?? '';
+    const isJson = /(?:application\/json|[a-z0-9.+-]+\/[^;]+\+json)/i.test(contentType);
+    if (!isJson) {
+      const message = response.ok
+        ? 'The API returned a non-JSON response. The requested endpoint may be missing or the API proxy may be serving the application page instead.'
+        : `Request failed (${response.status})`;
+      throw new ApiError(message, response.status, requestId);
+    }
+
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new ApiError('The API returned malformed JSON. Please retry or contact support if this persists.', response.status, requestId);
+    }
 
     if (!response.ok) {
       const message =
@@ -144,6 +159,9 @@ export async function apiRequest<T>(
       throw new ApiError(message, response.status, requestId);
     }
 
+    if (payload === null || typeof payload !== 'object') {
+      throw new ApiError('The API returned an empty or invalid JSON payload.', response.status, requestId);
+    }
     return payload as T;
   })();
 
