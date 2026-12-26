@@ -29,6 +29,11 @@ export interface Env {
   AI_PROVIDER?: string;
   AI_API_KEY?: string;
   AI_MODEL?: string;
+  ACADEMY_AI_PROVIDER?: string;
+  ACADEMY_AI_ENDPOINT?: string;
+  ACADEMY_AI_API_KEY?: string;
+  ACADEMY_AI_MODEL?: string;
+  YOUTUBE_API_KEY?: string;
   // Optional Cloudflare R2 binding (unconfigured in current phase)
   R2_BUCKET?: unknown;
 }
