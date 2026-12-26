@@ -904,12 +904,23 @@ export async function handleAcademyWorkerRoute(
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
       const parsed = forumReportSchema.safeParse(body.data);
       if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Provide a short reason for reporting.');
-      const duplicate = await env.DB.prepare('SELECT id FROM academy_forum_reports WHERE post_id = ? AND reporter_user_id = ?').bind(postId, auth.user.id).first<{ id: string }>();
-      if (duplicate) return jsonResponse({ error: 'You have already reported this question.' }, 409, request, env, { noStore: true });
-      await env.DB.batch([
-        env.DB.prepare('INSERT INTO academy_forum_reports (id, post_id, reporter_user_id, reason, created_at) VALUES (?, ?, ?, ?, ?)').bind(makeId('rpt'), postId, auth.user.id, parsed.data.reason, NOW()),
-        env.DB.prepare('UPDATE academy_forum_posts SET reports_count = reports_count + 1 WHERE id = ?').bind(postId),
+      const reportId = makeId('rpt');
+      const writes = await env.DB.batch([
+        // Conditional insert makes duplicate prevention atomic even under concurrent submissions.
+        env.DB.prepare(
+          'INSERT INTO academy_forum_reports (id, post_id, reporter_user_id, reason, created_at) ' +
+          'SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (' +
+          'SELECT 1 FROM academy_forum_reports WHERE post_id = ? AND reporter_user_id = ?)',
+        ).bind(reportId, postId, auth.user.id, parsed.data.reason, NOW(), postId, auth.user.id),
+        // Increment only when this exact report was inserted in the same D1 batch.
+        env.DB.prepare(
+          'UPDATE academy_forum_posts SET reports_count = reports_count + 1 WHERE id = ? AND EXISTS (' +
+          'SELECT 1 FROM academy_forum_reports WHERE id = ?)',
+        ).bind(postId, reportId),
       ]);
+      if (Number(writes[0]?.meta?.changes ?? 0) === 0) {
+        return jsonResponse({ error: 'You have already reported this question.' }, 409, request, env, { noStore: true });
+      }
       const count = await env.DB.prepare('SELECT reports_count FROM academy_forum_posts WHERE id = ?').bind(postId).first<{ reports_count: number }>();
       return jsonResponse({ ok: true, reportsCount: Number(count?.reports_count || 0) }, 201, request, env, { noStore: true });
     }
