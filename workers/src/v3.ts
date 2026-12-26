@@ -1823,21 +1823,63 @@ export async function handleV3WorkerRoute(
         return jsonResponse({ error: 'Mentor not found.' }, 404, request, env, { noStore: true });
       }
       const mentorProfile = await env.DB.prepare(
-        'SELECT allow_contact_requests FROM mentorship_profiles WHERE user_id = ?'
+        'SELECT role_mode, availability_status, max_mentees, allow_contact_requests FROM mentorship_profiles WHERE user_id = ?'
       )
         .bind(mentor.id)
-        .first<{ allow_contact_requests: number }>();
-      if (mentorProfile && Number(mentorProfile.allow_contact_requests) === 0) {
-        return jsonResponse({ error: 'This mentor has paused incoming requests.' }, 403, request, env, { noStore: true });
+        .first<{
+          role_mode: string;
+          availability_status: string;
+          max_mentees: number;
+          allow_contact_requests: number;
+        }>();
+      if (!mentorProfile || !['mentor', 'both'].includes(mentorProfile.role_mode)) {
+        return jsonResponse({ error: 'This user has not enabled a mentor profile.' }, 409, request, env, { noStore: true });
       }
+      if (mentorProfile.availability_status === 'paused' || Number(mentorProfile.allow_contact_requests) !== 1) {
+        return jsonResponse({ error: 'This mentor is not accepting incoming requests.' }, 403, request, env, { noStore: true });
+      }
+
+      const duplicate = await env.DB.prepare(
+        "SELECT id FROM mentorship_requests WHERE mentor_id = ? AND learner_id = ? AND status IN ('pending', 'accepted') LIMIT 1"
+      )
+        .bind(mentor.id, auth.user.id)
+        .first<{ id: string }>();
+      if (duplicate) {
+        return jsonResponse({ error: 'You already have an active mentorship request with this mentor.' }, 409, request, env, { noStore: true });
+      }
+
+      const maxMentees = Math.max(0, Math.min(20, Number(mentorProfile.max_mentees ?? 0)));
+      const activeCount = await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM mentorship_requests WHERE mentor_id = ? AND status IN ('pending', 'accepted')"
+      )
+        .bind(mentor.id)
+        .first<{ count: number }>();
+      if (Number(activeCount?.count ?? 0) >= maxMentees) {
+        return jsonResponse({ error: 'This mentor has reached their current mentee capacity.' }, 409, request, env, { noStore: true });
+      }
+
       const id = `mreq-${crypto.randomUUID()}`;
       const createdAt = new Date().toISOString();
-      await env.DB.prepare(
+      // Enforce duplicate and capacity rules again in the INSERT itself so
+      // concurrent requests cannot bypass the profile's mentee limit.
+      const insertResult = await env.DB.prepare(
         `INSERT INTO mentorship_requests (id, mentor_id, learner_id, topic, goals_summary, status, created_at, responded_at)
-         VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL)`
+         SELECT ?, ?, ?, ?, ?, 'pending', ?, NULL
+         WHERE NOT EXISTS (
+           SELECT 1 FROM mentorship_requests
+           WHERE mentor_id = ? AND learner_id = ? AND status IN ('pending', 'accepted')
+         )
+         AND (
+           SELECT COUNT(*) FROM mentorship_requests
+           WHERE mentor_id = ? AND status IN ('pending', 'accepted')
+         ) < ?`
       )
-        .bind(id, mentor.id, auth.user.id, topic, goalsSummary, createdAt)
+        .bind(id, mentor.id, auth.user.id, topic, goalsSummary, createdAt,
+          mentor.id, auth.user.id, mentor.id, maxMentees)
         .run();
+      if (Number(insertResult.meta?.changes ?? 0) !== 1) {
+        return jsonResponse({ error: 'This mentor already has an active request from you or has reached their current mentee capacity.' }, 409, request, env, { noStore: true });
+      }
       try {
         await env.DB.prepare(
           `INSERT INTO notifications (id, user_id, type, message, link_path, is_read, created_at)
@@ -1896,7 +1938,7 @@ export async function handleV3WorkerRoute(
       const existing = await env.DB.prepare(
         `SELECT mr.id, mr.mentor_id, mu.username AS mentor_username,
                 mr.learner_id, lu.username AS learner_username,
-                mr.topic, mr.goals_summary, mr.created_at
+                mr.topic, mr.goals_summary, mr.status, mr.created_at
          FROM mentorship_requests mr
          INNER JOIN users mu ON mu.id = mr.mentor_id
          INNER JOIN users lu ON lu.id = mr.learner_id
@@ -1911,15 +1953,24 @@ export async function handleV3WorkerRoute(
           learner_username: string;
           topic: string;
           goals_summary: string;
+          status: string;
           created_at: string;
         }>();
       if (!existing || existing.mentor_id !== auth.user.id) {
         return jsonResponse({ error: 'Mentorship request not found.' }, 404, request, env, { noStore: true });
       }
+      if (existing.status !== 'pending') {
+        return jsonResponse({ error: 'This mentorship request has already been resolved.' }, 409, request, env, { noStore: true });
+      }
       const respondedAt = new Date().toISOString();
-      await env.DB.prepare('UPDATE mentorship_requests SET status = ?, responded_at = ? WHERE id = ?')
+      const updateResult = await env.DB.prepare(
+        "UPDATE mentorship_requests SET status = ?, responded_at = ? WHERE id = ? AND status = 'pending'"
+      )
         .bind(nextStatus, respondedAt, existing.id)
         .run();
+      if (Number(updateResult.meta?.changes ?? 0) !== 1) {
+        return jsonResponse({ error: 'This mentorship request has already been resolved.' }, 409, request, env, { noStore: true });
+      }
       return jsonResponse(
         {
           request: {
