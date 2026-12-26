@@ -150,10 +150,26 @@ test('Draftwork 3.0 Express API authorization & core invariants', async () => {
     });
     assert.equal(aiPrivateUnauth.status, 403);
 
-    const aiUnconfigured = await reqJson(baseUrl, '/api/ai/execute', {
+    const aiContextRequired = await reqJson(baseUrl, '/api/ai/execute', {
       method: 'POST',
       token: 'tok-member',
       body: { taskId: 'architecture_explain', includePrivateContext: false },
+    });
+    assert.equal(aiContextRequired.status, 400);
+    assert.equal(aiContextRequired.data.code, 'PROJECT_CONTEXT_REQUIRED');
+
+    const aiProjectRequired = await reqJson(baseUrl, '/api/ai/execute', {
+      method: 'POST',
+      token: 'tok-member',
+      body: { taskId: 'architecture_explain', includePrivateContext: true, authorizedByUser: true },
+    });
+    assert.equal(aiProjectRequired.status, 400);
+    assert.equal(aiProjectRequired.data.code, 'PROJECT_SLUG_REQUIRED');
+
+    const aiUnconfigured = await reqJson(baseUrl, '/api/ai/execute', {
+      method: 'POST',
+      token: 'tok-member',
+      body: { taskId: 'idea_refinement', includePrivateContext: false },
     });
     assert.equal(aiUnconfigured.status, 501);
     assert.equal(aiUnconfigured.data.status, 'unconfigured');
