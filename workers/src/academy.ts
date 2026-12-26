@@ -10,7 +10,6 @@ import { z } from 'zod';
 import {
   ACADEMY_GOAL_TEMPLATES,
   ACADEMY_LANGUAGE_TRACKS,
-  getLessonById,
   type AcademyForumPostRecord,
   type AssignmentSubmissionRecord,
   type ConceptMasteryRecord,
@@ -861,7 +860,7 @@ export async function handleAcademyWorkerRoute(
           completedLessons: recommendations.completedLessons,
         },
         goalTemplatesCount: ACADEMY_GOAL_TEMPLATES.length,
-        tracksCount: ACADEMY_LANGUAGE_TRACKS.length,
+        tracksCount: activePlan?.data.tracks.length ?? 0,
       }, 200, request, env, { noStore: true });
     }
     if (pathname === '/api/academy/profile' && method === 'PUT') {
