@@ -457,7 +457,10 @@ test('AI-authored Academy plans are generated from profile, persisted, safely pr
     const planRows = await d1.prepare(
       'SELECT version, status FROM academy_generated_plans WHERE user_id = ? ORDER BY version',
     ).bind(user.id).all<{ version: number; status: string }>();
-    assert.deepEqual(planRows.results, [
+    assert.deepEqual(planRows.results.map((row) => ({
+      version: Number(row.version),
+      status: String(row.status),
+    })), [
       { version: 1, status: 'archived' },
       { version: 2, status: 'active' },
     ]);
