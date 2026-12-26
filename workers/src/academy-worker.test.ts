@@ -283,7 +283,7 @@ test('Academy mentor, forum, replies, accepted answers, and reports persist with
 
 test('Academy video discovery degrades honestly without a YouTube key and detects missing migration 0026', async () => {
   const { db, d1 } = createSqliteD1();
-  const legacy = createSqliteD1(MIGRATIONS.slice(0, -1));
+  const legacy = createSqliteD1(MIGRATIONS.slice(0, -2));
   try {
     const videos = await invoke(d1, null, '/api/academy/videos?q=database%20indexes');
     assert.equal(videos.status, 200);
