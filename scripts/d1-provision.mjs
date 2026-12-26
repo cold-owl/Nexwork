@@ -299,7 +299,7 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
 ]);
 
 export const MIGRATION_RANGE_LABEL = `0001-${String(ALL_MIGRATIONS_FULL.length).padStart(4, '0')}`;
-export const EXPECTED_FULL_INDEX_COUNT = 214;
+export const EXPECTED_FULL_INDEX_COUNT = 215;
 export const EXPECTED_FULL_TRIGGER_COUNT = 35;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
