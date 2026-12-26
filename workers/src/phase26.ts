@@ -405,6 +405,7 @@ export async function handlePhase26WorkerRoute(
         'SELECT project_id, created_at FROM bookmarks WHERE user_id = ?',
       ).bind(auth.user.id),
     ]);
+    const nysorRank = nysorRankRows.results[0] ?? null;
 
     // Export post-Phase-26 user-owned data too. The AI-authored plan JSON is
     // intentionally included for its owner (including private answer keys),
@@ -459,30 +460,35 @@ export async function handlePhase26WorkerRoute(
       contractMilestones,
       marketplaceDisputes,
     ] = await env.DB.batch([
-      env.DB.prepare('SELECT * FROM portfolio_profiles WHERE user_id = ?').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM portfolio_case_studies WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM portfolio_experience WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM portfolio_education WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM portfolio_awards WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM portfolio_recommendations WHERE recipient_user_id = ? OR author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT id, user_id, provider_id, external_handle, profile_url, integration_mode, connection_status, granted_scopes_json, last_synced_at, created_at, updated_at FROM external_provider_connections WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM external_achievements WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM recruiter_access_controls WHERE user_id = ?').bind(auth.user.id).first(),
-      env.DB.prepare('SELECT * FROM freelance_seller_profiles WHERE user_id = ?').bind(auth.user.id).first(),
-      env.DB.prepare('SELECT * FROM service_listings WHERE seller_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM service_orders WHERE buyer_user_id = ? OR seller_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM service_order_messages WHERE sender_user_id = ? OR order_id IN (SELECT id FROM service_orders WHERE buyer_user_id = ? OR seller_user_id = ?) ORDER BY created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM service_deliveries WHERE seller_user_id = ? OR order_id IN (SELECT id FROM service_orders WHERE buyer_user_id = ? OR seller_user_id = ?) ORDER BY created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM service_reviews WHERE reviewer_user_id = ? OR subject_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM service_saved WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM user_eligibility_declarations WHERE user_id = ?').bind(auth.user.id).first(),
-      env.DB.prepare('SELECT * FROM project_contracts WHERE client_user_id = ? OR awarded_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT a.* FROM contract_applications a JOIN project_contracts c ON c.id = a.contract_id WHERE a.applicant_user_id = ? OR c.client_user_id = ? OR c.awarded_user_id = ? ORDER BY a.created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT m.* FROM contract_milestones m JOIN project_contracts c ON c.id = m.contract_id WHERE c.client_user_id = ? OR c.awarded_user_id = ? ORDER BY m.created_at ASC').bind(auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT d.* FROM marketplace_disputes d LEFT JOIN service_orders o ON o.id = d.order_id WHERE d.reporter_user_id = ? OR o.buyer_user_id = ? OR o.seller_user_id = ? ORDER BY d.created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id).all(),
+      env.DB.prepare('SELECT * FROM portfolio_profiles WHERE user_id = ?').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM portfolio_case_studies WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM portfolio_experience WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM portfolio_education WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM portfolio_awards WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM portfolio_recommendations WHERE recipient_user_id = ? OR author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT id, user_id, provider_id, external_handle, profile_url, integration_mode, connection_status, granted_scopes_json, last_synced_at, created_at, updated_at FROM external_provider_connections WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM external_achievements WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM recruiter_access_controls WHERE user_id = ?').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM freelance_seller_profiles WHERE user_id = ?').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM service_listings WHERE seller_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM service_orders WHERE buyer_user_id = ? OR seller_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM service_order_messages WHERE sender_user_id = ? OR order_id IN (SELECT id FROM service_orders WHERE buyer_user_id = ? OR seller_user_id = ?) ORDER BY created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM service_deliveries WHERE seller_user_id = ? OR order_id IN (SELECT id FROM service_orders WHERE buyer_user_id = ? OR seller_user_id = ?) ORDER BY created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM service_reviews WHERE reviewer_user_id = ? OR subject_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM service_saved WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM user_eligibility_declarations WHERE user_id = ?').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM project_contracts WHERE client_user_id = ? OR awarded_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT a.* FROM contract_applications a JOIN project_contracts c ON c.id = a.contract_id WHERE a.applicant_user_id = ? OR c.client_user_id = ? OR c.awarded_user_id = ? ORDER BY a.created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT m.* FROM contract_milestones m JOIN project_contracts c ON c.id = m.contract_id WHERE c.client_user_id = ? OR c.awarded_user_id = ? ORDER BY m.created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT d.* FROM marketplace_disputes d LEFT JOIN service_orders o ON o.id = d.order_id WHERE d.reporter_user_id = ? OR o.buyer_user_id = ? OR o.seller_user_id = ? ORDER BY d.created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id),
     ]);
 
-    // Network and direct collaboration data. Include messages only in DMs
+    // Network and direct collaboration data.    const portfolioProfile = portfolioProfileRows.results[0] ?? null;
+    const recruiterAccess = recruiterAccessRows.results[0] ?? null;
+    const sellerProfile = sellerProfileRows.results[0] ?? null;
+    const eligibilityDeclaration = eligibilityDeclarationRows.results[0] ?? null;
+
+ Include messages only in DMs
     // where the exporting user is a participant; channel messages are limited
     // to content authored by that user.
     const [
@@ -502,24 +508,26 @@ export async function handlePhase26WorkerRoute(
       eventRegistrations,
       networkReports,
     ] = await env.DB.batch([
-      env.DB.prepare('SELECT * FROM network_profiles WHERE user_id = ?').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM network_hidden_recommendations WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM network_match_feedback WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM network_connections WHERE requester_id = ? OR recipient_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM network_follows WHERE follower_id = ? OR target_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM network_blocks WHERE blocker_id = ? OR blocked_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT c.* FROM dm_conversations c JOIN dm_participants p ON p.conversation_id = c.id WHERE p.user_id = ? ORDER BY c.updated_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT m.* FROM dm_messages m WHERE m.conversation_id IN (SELECT conversation_id FROM dm_participants WHERE user_id = ?) ORDER BY m.created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM dm_reactions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM network_spaces WHERE owner_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM network_space_members WHERE user_id = ? ORDER BY joined_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM network_channel_messages WHERE sender_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM network_events WHERE host_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM network_event_registrations WHERE user_id = ? ORDER BY registered_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM network_reports WHERE reporter_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
+      env.DB.prepare('SELECT * FROM network_profiles WHERE user_id = ?').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM network_hidden_recommendations WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM network_match_feedback WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM network_connections WHERE requester_id = ? OR recipient_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM network_follows WHERE follower_id = ? OR target_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM network_blocks WHERE blocker_id = ? OR blocked_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT c.* FROM dm_conversations c JOIN dm_participants p ON p.conversation_id = c.id WHERE p.user_id = ? ORDER BY c.updated_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT m.* FROM dm_messages m WHERE m.conversation_id IN (SELECT conversation_id FROM dm_participants WHERE user_id = ?) ORDER BY m.created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM dm_reactions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM network_spaces WHERE owner_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM network_space_members WHERE user_id = ? ORDER BY joined_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM network_channel_messages WHERE sender_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM network_events WHERE host_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM network_event_registrations WHERE user_id = ? ORDER BY registered_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM network_reports WHERE reporter_id = ? ORDER BY created_at ASC').bind(auth.user.id),
     ]);
 
-    // Extensions, cloud workspace configuration, gaming, Nysor, guild and
+    // Extensions, cloud workspace configuration, gaming, Nysor, guild and    const networkProfile = networkProfileRows.results[0] ?? null;
+
+
     // ecosystem contributions. Omit external workspace identifiers and
     // append-only legacy reward tables that were retired in migration 0023.
     const [
@@ -550,32 +558,32 @@ export async function handlePhase26WorkerRoute(
       collaborationApplications,
       ecosystemReports,
     ] = await env.DB.batch([
-      env.DB.prepare('SELECT * FROM extensions WHERE creator_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM extension_installations WHERE user_id = ? ORDER BY installed_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM extension_versions WHERE published_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM extension_qualification_reviews WHERE reviewer_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT id, user_id, project_id, provider_id, state, max_session_minutes, idle_shutdown_minutes, storage_quota_gb, hard_credit_cap, unlimited_plan, created_at, updated_at FROM cloud_workspace_records WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM gaming_missions WHERE created_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM gaming_submissions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM gaming_mission_teams WHERE created_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM gaming_mission_team_members WHERE user_id = ? ORDER BY joined_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM nysor_contributor_ranks WHERE user_id = ?').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM nysor_quests WHERE created_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM nysor_quest_submissions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM nysor_discussion_posts WHERE author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM guilds WHERE owner_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM guild_members WHERE user_id = ? ORDER BY joined_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM guild_invitations WHERE invited_user_id = ? OR invited_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM squad_members WHERE user_id = ? ORDER BY joined_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM challenges WHERE creator_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM challenge_stars WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM challenge_submissions WHERE submitter_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM challenge_reviews WHERE reviewer_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM reputation_ledger WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM ecosystem_user_achievements WHERE user_id = ? ORDER BY awarded_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM collaboration_roles WHERE created_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM collaboration_applications WHERE applicant_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
-      env.DB.prepare('SELECT * FROM ecosystem_reports WHERE reporter_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
+      env.DB.prepare('SELECT * FROM extensions WHERE creator_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM extension_installations WHERE user_id = ? ORDER BY installed_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM extension_versions WHERE published_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM extension_qualification_reviews WHERE reviewer_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT id, user_id, project_id, provider_id, state, max_session_minutes, idle_shutdown_minutes, storage_quota_gb, hard_credit_cap, unlimited_plan, created_at, updated_at FROM cloud_workspace_records WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM gaming_missions WHERE created_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM gaming_submissions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM gaming_mission_teams WHERE created_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM gaming_mission_team_members WHERE user_id = ? ORDER BY joined_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM nysor_contributor_ranks WHERE user_id = ?').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM nysor_quests WHERE created_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM nysor_quest_submissions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM nysor_discussion_posts WHERE author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM guilds WHERE owner_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM guild_members WHERE user_id = ? ORDER BY joined_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM guild_invitations WHERE invited_user_id = ? OR invited_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM squad_members WHERE user_id = ? ORDER BY joined_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM challenges WHERE creator_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM challenge_stars WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM challenge_submissions WHERE submitter_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM challenge_reviews WHERE reviewer_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM reputation_ledger WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM ecosystem_user_achievements WHERE user_id = ? ORDER BY awarded_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM collaboration_roles WHERE created_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM collaboration_applications WHERE applicant_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM ecosystem_reports WHERE reporter_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
     ]);
 
     return jsonResponse(
