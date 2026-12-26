@@ -19,16 +19,14 @@ import {
   ACADEMY_ARCHITECTURE_TOPICS,
   ACADEMY_CHAMBERS,
   ACADEMY_GOAL_TEMPLATES,
-  ACADEMY_LANGUAGE_TRACKS,
   LEARNING_STAGE_LABEL,
   getChamberById,
   getGoalById,
-  getLessonById,
-  getTrackById,
   type AcademyChamberId,
   type AcademyForumPostRecord,
   type AcademyGeneratedPlan,
   type AcademyLanguageTrack,
+  type AcademyLesson,
   type ConceptMasteryRecord,
   type ExperienceLevel,
   type ExplanationStyle,
@@ -43,6 +41,46 @@ import { AcademyMentor } from '../components/academy/AcademyMentor';
 import { AcademyForum } from '../components/academy/AcademyForum';
 import { AcademySkillMap } from '../components/academy/AcademySkillMap';
 import { AcademyOnboarding } from '../components/academy/AcademyOnboarding';
+
+const EMPTY_ACADEMY_LESSON: AcademyLesson = {
+  id: 'no-generated-plan',
+  slug: 'no-generated-plan',
+  order: 0,
+  title: 'No AI curriculum generated',
+  stage: 'foundation',
+  difficulty: 'beginner',
+  estimatedMinutes: 0,
+  prerequisites: [],
+  objectives: [],
+  explanation: 'Generate a personalized AI learning plan in the Grand Entrance to begin.',
+  codeExample: { language: '', title: '', code: '', walkthrough: [] },
+  concepts: [],
+  videoSearchQuery: '',
+  exercise: {
+    id: 'no-generated-plan-assessment',
+    title: 'No assessment available',
+    kind: 'mcq',
+    difficulty: 'beginner',
+    prompt: 'Generate your personalized AI learning plan to receive lesson questions.',
+    starterCode: '',
+    expectedOutputHint: '',
+    hints: [],
+    evaluationCriteria: [],
+    testCases: [],
+    mcqOptions: [],
+  },
+};
+const EMPTY_ACADEMY_TRACK: AcademyLanguageTrack = {
+  id: 'no-generated-plan',
+  name: 'No AI curriculum',
+  paradigm: '',
+  difficulty: 'beginner',
+  summary: 'Your personalized lessons will appear here after generation.',
+  ecosystem: '',
+  executionSupport: 'guidance_only',
+  executionNote: 'Generate your plan to unlock lessons and assessments.',
+  lessons: [EMPTY_ACADEMY_LESSON],
+};
 
 interface AcademyStatus {
   aiConfigured: boolean;
@@ -140,11 +178,11 @@ export default function AcademyPage() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const activeTrack = useMemo(
-    () => planTracks.find((track) => track.id === selectedTrackId) ?? planTracks[0] ?? ACADEMY_LANGUAGE_TRACKS[0],
+    () => planTracks.find((track) => track.id === selectedTrackId) ?? planTracks[0] ?? EMPTY_ACADEMY_TRACK,
     [planTracks, selectedTrackId],
   );
   const activeLesson = useMemo(
-    () => activeTrack.lessons.find((l) => l.id === selectedLessonId) ?? activeTrack.lessons[0],
+    () => activeTrack.lessons.find((l) => l.id === selectedLessonId) ?? activeTrack.lessons[0] ?? EMPTY_ACADEMY_LESSON,
     [activeTrack, selectedLessonId],
   );
   const activeArch = useMemo(
@@ -270,11 +308,9 @@ export default function AcademyPage() {
 
   const openLesson = (lessonId: string, chamberTarget: AcademyChamberId = 'languages') => {
     const generatedTrack = planTracks.find((track) => track.lessons.some((lesson) => lesson.id === lessonId));
-    const generatedLesson = generatedTrack?.lessons.find((lesson) => lesson.id === lessonId);
-    const legacy = generatedLesson ? null : getLessonById(lessonId);
-    const lesson = generatedLesson ?? legacy?.lesson;
-    const trackId = generatedTrack?.id ?? legacy?.track.id;
-    if (!lesson || !trackId) return;
+    const lesson = generatedTrack?.lessons.find((item) => item.id === lessonId);
+    if (!generatedTrack || !lesson) return;
+    const trackId = generatedTrack.id;
     setSelectedTrackId(trackId);
     setSelectedLessonId(lesson.id);
     goChamber(chamberTarget);
@@ -560,7 +596,7 @@ export default function AcademyPage() {
                   Recommended Next Step
                 </p>
                 <p className="mt-0.5 text-sm font-medium text-[#f1f0f7]">
-                  {planTracks.flatMap((track) => track.lessons).find((lesson) => lesson.id === recs.nextLessonId)?.title ?? getLessonById(recs.nextLessonId)?.lesson.title ?? recs.nextLessonId}
+                  {planTracks.flatMap((track) => track.lessons).find((lesson) => lesson.id === recs.nextLessonId)?.title ?? recs.nextLessonId}
                 </p>
                 <p className="text-[11px] text-[#a7b0cf]">{recs.nextLessonReason}</p>
               </div>
@@ -582,7 +618,7 @@ export default function AcademyPage() {
 
           <div className="space-y-1.5 border border-white/10 bg-[#121526]/92 p-3">
             <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#8f99bd]">
-              {ACADEMY_GOAL_TEMPLATES.length} Structured Learning Paths
+              AI-authored Learning Plan
             </p>
             <p className="text-xs text-[#9da7cb]">
               {generatedPlan
