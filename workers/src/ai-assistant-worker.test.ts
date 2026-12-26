@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { resetRateLimiterForTests } from './rateLimit.ts';
 import { getAiAssistantProviderStatus, handleAiAssistantWorkerRoute } from './aiAssistant.ts';
@@ -43,6 +46,62 @@ function database(allowQuota = true): D1Database {
       return [];
     },
   };
+}
+
+const MIGRATIONS_DIR = path.resolve(process.cwd(), 'database', 'migrations');
+const MIGRATIONS = fs.readdirSync(MIGRATIONS_DIR)
+  .filter((file) => /^\d{4}_.+\.sql$/.test(file))
+  .sort();
+
+function sqliteDatabase(): { db: DatabaseSync; d1: D1Database } {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON;');
+  for (const file of MIGRATIONS) {
+    db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'));
+  }
+  const makeStatement = (sql: string, values: unknown[] = []): D1PreparedStatement => ({
+    bind(...next: unknown[]) { return makeStatement(sql, next); },
+    async all<T = unknown>() {
+      return { results: db.prepare(sql).all(...(values as never[])) as T[] };
+    },
+    async first<T = unknown>() {
+      return (db.prepare(sql).get(...(values as never[])) as T | undefined) ?? null;
+    },
+    async run() {
+      const result = db.prepare(sql).run(...(values as never[]));
+      return { success: true, meta: { changes: Number(result.changes ?? 0) } };
+    },
+  });
+  const d1: D1Database = {
+    prepare(sql: string) { return makeStatement(sql); },
+    async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+      db.exec('BEGIN');
+      try {
+        const results: D1Result<T>[] = [];
+        for (const statement of statements) {
+          const result = await statement.run();
+          results.push({ results: [], success: result.success, meta: result.meta });
+        }
+        db.exec('COMMIT');
+        return results;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  return { db, d1 };
+}
+
+function insertUser(db: DatabaseSync, value: UserRow): void {
+  db.prepare(
+    'INSERT INTO users (id,username,email,display_name,password_hash,bio,location,availability,platform_role,is_demo,skills_json,interests_json,created_at,updated_at) ' +
+    'VALUES (?,?,?,?,NULL,?,?,?, ?,0,?,?,?,?)',
+  ).run(
+    value.id, value.username, value.email, value.display_name, value.bio, value.location,
+    value.availability, value.platform_role, value.skills_json, value.interests_json,
+    value.created_at, value.updated_at,
+  );
 }
 
 function makeRequest(method = 'POST', body?: unknown): Request {
@@ -243,6 +302,83 @@ test('AI assistant uses the configured provider and returns a review-required dr
   } finally {
     globalThis.fetch = originalFetch;
     resetRateLimiterForTests();
+  }
+});
+
+test('AI assistant quota SQL reserves and records successful use in the real D1 schema', async () => {
+  resetRateLimiterForTests();
+  const { db, d1 } = sqliteDatabase();
+  const viewer = user();
+  const originalFetch = globalThis.fetch;
+  try {
+    insertUser(db, viewer);
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: 'D1-backed AI response.' }] } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+
+    const response = await invoke(viewer, 'POST', {
+      taskId: 'idea_refinement',
+      prompt: 'Improve this project concept.',
+    }, {
+      AI_PROVIDER: 'gemini',
+      AI_API_KEY: 'd1-test-key',
+    }, d1);
+    assert.equal(response?.status, 200, await response?.clone().text());
+
+    const rows = db.prepare(
+      'SELECT user_id, task_id, provider_name, authorized_private_context, status FROM ai_usage_logs',
+    ).all() as Array<Record<string, unknown>>;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].user_id, viewer.id);
+    assert.equal(rows[0].task_id, 'idea_refinement');
+    assert.equal(rows[0].provider_name, 'gemini');
+    assert.equal(rows[0].authorized_private_context, 0);
+    assert.equal(rows[0].status, 'succeeded');
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetRateLimiterForTests();
+    db.close();
+  }
+});
+
+test('AI assistant hourly quota is enforced atomically against D1 usage history', async () => {
+  resetRateLimiterForTests();
+  const { db, d1 } = sqliteDatabase();
+  const viewer = user();
+  const originalFetch = globalThis.fetch;
+  try {
+    insertUser(db, viewer);
+    const now = new Date().toISOString();
+    const insert = db.prepare(
+      "INSERT INTO ai_usage_logs (id,user_id,project_id,task_id,provider_name,authorized_private_context,status,created_at) " +
+      "VALUES (?, ?, NULL, 'idea_refinement', 'gemini', 0, 'succeeded', ?)",
+    );
+    for (let index = 0; index < 12; index++) {
+      insert.run('prior-ai-use-' + index, viewer.id, now);
+    }
+    globalThis.fetch = (async () => {
+      throw new Error('Provider must not be called after the quota is exhausted.');
+    }) as typeof fetch;
+
+    const response = await invoke(viewer, 'POST', {
+      taskId: 'idea_refinement',
+      prompt: 'Improve this project concept.',
+    }, {
+      AI_PROVIDER: 'gemini',
+      AI_API_KEY: 'quota-test-key',
+    }, d1);
+    assert.equal(response?.status, 429);
+    const body = await response?.json() as { code: string; retryAfterSeconds: number };
+    assert.equal(body.code, 'AI_CAPABILITY_RATE_LIMITED');
+    assert.ok(body.retryAfterSeconds > 0);
+    const count = db.prepare(
+      "SELECT COUNT(*) AS count FROM ai_usage_logs WHERE user_id = ? AND task_id = 'idea_refinement'",
+    ).get(viewer.id) as { count: number };
+    assert.equal(Number(count.count), 12);
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetRateLimiterForTests();
+    db.close();
   }
 });
 
