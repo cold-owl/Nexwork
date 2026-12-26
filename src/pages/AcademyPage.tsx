@@ -254,6 +254,20 @@ export default function AcademyPage() {
   }, [loadForum, loadOverview, signedIn]);
 
   useEffect(() => {
+    if (!signedIn || planTracks.length === 0 || !lessonIsUnlocked(activeLesson)) return;
+    void apiRequest(`/api/academy/lessons/${encodeURIComponent(activeLesson.id)}/progress`, {
+      method: 'POST',
+      body: JSON.stringify({ status: 'in_progress' }),
+    }).then((result: { progress?: LessonProgressRecord }) => {
+      if (result?.progress) {
+        setProgress((previous) => ({ ...previous, [activeLesson.id]: result.progress! }));
+      }
+    }).catch(() => {
+      // The lesson reader remains usable offline; the server rejects locked lessons.
+    });
+  }, [activeLesson, lessonIsUnlocked, planTracks.length, signedIn]);
+
+  useEffect(() => {
     if (!planTracks.length) return;
     const selectedTrack = planTracks.find((track) => track.id === selectedTrackId);
     if (!selectedTrack) {
@@ -326,12 +340,6 @@ export default function AcademyPage() {
     setSelectedTrackId(trackId);
     setSelectedLessonId(lesson.id);
     goChamber(chamberTarget);
-    if (signedIn) {
-      void apiRequest(`/api/academy/lessons/${encodeURIComponent(lesson.id)}/progress`, {
-        method: 'POST',
-        body: JSON.stringify({ status: 'in_progress' }),
-      }).catch(() => {});
-    }
   };
 
   const handleSaveProfile = async (payload: {
@@ -725,8 +733,8 @@ export default function AcademyPage() {
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  disabled={currentIdx <= 0}
-                  onClick={() => setSelectedLessonId(activeTrack.lessons[currentIdx - 1].id)}
+                  disabled={currentIdx <= 0 || !lessonIsUnlocked(activeTrack.lessons[currentIdx - 1] ?? EMPTY_ACADEMY_LESSON)}
+                  onClick={() => openLesson(activeTrack.lessons[currentIdx - 1].id, 'languages')}
                   className="border border-white/12 p-1 text-[#b9c1e0] disabled:opacity-35"
                   aria-label="Previous lesson"
                 >
@@ -734,8 +742,8 @@ export default function AcademyPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={currentIdx >= activeTrack.lessons.length - 1}
-                  onClick={() => setSelectedLessonId(activeTrack.lessons[currentIdx + 1].id)}
+                  disabled={currentIdx >= activeTrack.lessons.length - 1 || !lessonIsUnlocked(activeTrack.lessons[currentIdx + 1] ?? EMPTY_ACADEMY_LESSON)}
+                  onClick={() => openLesson(activeTrack.lessons[currentIdx + 1].id, 'languages')}
                   className="border border-white/12 p-1 text-[#b9c1e0] disabled:opacity-35"
                   aria-label="Next lesson"
                 >
@@ -893,7 +901,7 @@ export default function AcademyPage() {
                 const next = displayTracks.find((track) => track.id === e.target.value);
                 if (next) {
                   setSelectedTrackId(next.id);
-                  setSelectedLessonId(next.lessons[0].id);
+                  openLesson(next.lessons[0].id, 'labs');
                 }
               }}
               className="border border-white/12 bg-[#0d101f] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
@@ -907,7 +915,7 @@ export default function AcademyPage() {
             <select
               aria-label="Select lesson exercise"
               value={activeLesson.id}
-              onChange={(e) => setSelectedLessonId(e.target.value)}
+              onChange={(e) => openLesson(e.target.value, 'labs')}
               className="min-w-0 flex-1 border border-white/12 bg-[#0d101f] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
             >
               {activeTrack.lessons.map((l) => {
