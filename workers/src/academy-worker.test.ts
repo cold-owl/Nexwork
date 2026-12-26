@@ -286,6 +286,9 @@ test('AI-authored Academy plans are generated from profile, persisted, safely pr
   const originalFetch = globalThis.fetch;
   try {
     const user = makeUser('academy-ai-plan-user');
+    db.prepare(
+      'INSERT INTO users (id,username,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+    ).run(user.id, user.username, user.email, user.display_name, user.created_at, user.updated_at);
     const profile = await invoke(d1, user, '/api/academy/profile', 'PUT', {
       experienceLevel: 'beginner',
       knownLanguages: [],
