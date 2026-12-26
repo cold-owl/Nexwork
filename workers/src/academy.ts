@@ -10,7 +10,6 @@ import { z } from 'zod';
 import {
   ACADEMY_GOAL_TEMPLATES,
   ACADEMY_LANGUAGE_TRACKS,
-  buildAdaptiveRecommendations,
   getLessonById,
   type AcademyForumPostRecord,
   type AssignmentSubmissionRecord,
@@ -928,13 +927,15 @@ export async function handleAcademyWorkerRoute(
           completedLessons,
         };
       } else {
-        const legacy = buildAdaptiveRecommendations({ profile, progress, mastery });
         recommendations = {
-          nextLesson: legacy.nextLesson ? { lesson: legacy.nextLesson.lesson, reason: legacy.nextLesson.reason } : null,
-          revisionConcepts: legacy.revisionConcepts,
-          overallCompletionPct: legacy.overallCompletionPct,
-          totalPlanLessons: legacy.planLessons.length,
-          completedLessons: legacy.planLessons.filter((item) => item.status === 'completed').length,
+          nextLesson: null,
+          revisionConcepts: Object.values(mastery)
+            .filter((item) => item.attempts > 0 && (item.masteryScore < 65 || item.needsRevision))
+            .sort((a, b) => a.masteryScore - b.masteryScore)
+            .slice(0, 5),
+          overallCompletionPct: 0,
+          totalPlanLessons: 0,
+          completedLessons: 0,
         };
       }
       return jsonResponse({
@@ -1023,7 +1024,8 @@ export async function handleAcademyWorkerRoute(
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
       const parsed = submissionSchema.safeParse(body.data);
       if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid submission.');
-      const found = await findGeneratedLesson(env.DB, auth.user.id, parsed.data.lessonId) ?? getLessonById(parsed.data.lessonId);
+      const generatedLesson = await findGeneratedLesson(env.DB, auth.user.id, parsed.data.lessonId);
+      const found = generatedLesson ?? getLessonById(parsed.data.lessonId);
       if (!found) return jsonResponse({ error: 'Lesson not found in your active learning plan.' }, 404, request, env, { noStore: true });
       const lesson = found.lesson;
       const exercise = lesson.exercise;
@@ -1037,9 +1039,11 @@ export async function handleAcademyWorkerRoute(
         passed = parsed.data.mcqSelectedIndex === exercise.mcqAnswerIndex;
         score = passed ? Math.max(70, 100 - parsed.data.hintsUsed * 10) : 35;
         evaluatedBy = 'test_runner';
-        feedback = passed
-          ? 'Correct. This demonstrates solid intuition for: ' + (lesson.objectives[0] || lesson.title) + '.'
-          : 'Not quite yet. Review the walkthrough and try again. Key focus: ' + (exercise.evaluationCriteria[0] || exercise.expectedOutputHint);
+        feedback = generatedLesson
+          ? (passed ? 'Correct. ' : 'Not quite. Review this explanation: ') + exercise.expectedOutputHint
+          : passed
+            ? 'Correct. This demonstrates solid intuition for: ' + (lesson.objectives[0] || lesson.title) + '.'
+            : 'Not quite yet. Review the walkthrough and try again. Key focus: ' + (exercise.evaluationCriteria[0] || exercise.expectedOutputHint);
       } else {
         const trimmed = parsed.data.codeOrAnswer.trim();
         const hasSubstance = trimmed.length >= 24 && trimmed !== exercise.starterCode.trim();
