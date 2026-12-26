@@ -318,7 +318,7 @@ function loadLocalMigratedDbThrough(migrations) {
   return db;
 }
 
-test('validateMigrationFileSequence verifies contiguous 0001-0026 repository migrations', () => {
+test('validateMigrationFileSequence verifies contiguous 0001-0027 repository migrations', () => {
   const report = validateMigrationFileSequence(path.resolve(process.cwd(), MIGRATIONS_DIR));
   assert.equal(report.ok, true, JSON.stringify(report));
   assert.equal(report.missingFromDir.length, 0);
@@ -333,9 +333,9 @@ test('validateMigrationLedgerOrder rejects skipped gaps, out-of-order entries, d
   const okBaseline = validateMigrationLedgerOrder(baseline);
   assert.equal(okBaseline.ok, true);
   assert.equal(okBaseline.isContiguousPrefix, true);
-  assert.equal(okBaseline.pending.length, 22);
+  assert.equal(okBaseline.pending.length, 23);
   assert.equal(okBaseline.pending[0], '0005_phase2_collaboration.sql');
-  assert.equal(okBaseline.pending.at(-1), '0026_the_academy.sql');
+  assert.equal(okBaseline.pending.at(-1), '0027_ai_authored_academy_plans.sql');
 
   const okFull = validateMigrationLedgerOrder(ALL_MIGRATIONS_FULL);
   assert.equal(okFull.ok, true);
@@ -385,7 +385,7 @@ test('validateMigrationLedgerOrder rejects skipped gaps, out-of-order entries, d
   assert.deepEqual(unknown.unexpected, ['0099_unknown.sql']);
 });
 
-test('evaluateAdditiveUpgradeState approves contiguous baseline upgrade through 0026 and blocks skipped 0018 state', () => {
+test('evaluateAdditiveUpgradeState approves contiguous baseline upgrade through 0027 and blocks skipped 0018 state', () => {
   const baselineDb = loadLocalMigratedDbThrough(ALL_MIGRATIONS_FULL.slice(0, 4));
   const baselineObjects = baselineDb
     .prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index', 'trigger')")
@@ -397,9 +397,9 @@ test('evaluateAdditiveUpgradeState approves contiguous baseline upgrade through 
   const ready = evaluateAdditiveUpgradeState(baselineObjects, baselineMigrations, { users: 1 });
   assert.equal(ready.status, 'READY_FULL_UPGRADE');
   assert.equal(ready.safeToMigrate, true);
-  assert.equal(ready.pendingMigrations.length, 22);
+  assert.equal(ready.pendingMigrations.length, 23);
   assert.equal(ready.pendingMigrations[0], '0005_phase2_collaboration.sql');
-  assert.equal(ready.pendingMigrations.at(-1), '0026_the_academy.sql');
+  assert.equal(ready.pendingMigrations.at(-1), '0027_ai_authored_academy_plans.sql');
 
   // Simulate unsafe manual application of 0018 on top of 0001-0004
   const skippedObjects = [
@@ -523,7 +523,7 @@ test('upgrade preflight permits only the declared pre-0023 legacy tables and pro
   );
 });
 
-test('full 0001-0026 SQLite migration sequence passes evaluateFullSchemaVerification with 183 tables, append-only triggers, and 0 FK issues', () => {
+test('full 0001-0027 SQLite migration sequence passes evaluateFullSchemaVerification with 184 tables, append-only triggers, and 0 FK issues', () => {
   const db = loadLocalMigratedDbThrough(ALL_MIGRATIONS_FULL);
   try {
     const objects = db
@@ -534,8 +534,8 @@ test('full 0001-0026 SQLite migration sequence passes evaluateFullSchemaVerifica
     const report = evaluateFullSchemaVerification(objects, violations, [...ALL_MIGRATIONS_FULL]);
     assert.equal(report.ok, true, JSON.stringify(report));
     assert.equal(report.tableCount, EXPECTED_FULL_TABLES.length);
-    assert.equal(report.tableCount, 183);
-    assert.equal(report.migrationCount, 26);
+    assert.equal(report.tableCount, 184);
+    assert.equal(report.migrationCount, 27);
     assert.equal(report.indexCount, EXPECTED_FULL_INDEX_COUNT);
     assert.equal(report.triggerCount, EXPECTED_FULL_TRIGGER_COUNT);
     assert.deepEqual(report.missingAppendOnlyTriggers, []);
