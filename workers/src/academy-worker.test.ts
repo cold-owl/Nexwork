@@ -110,15 +110,10 @@ function firstLesson(
   return null;
 }
 
-test('Academy D1 profile, progress, submissions, and mastery persist across handler invocations', async () => {
+test('Academy refuses static sample curriculum as learner progress before an AI plan exists', async () => {
   const { db, d1 } = createSqliteD1();
   try {
     const user = makeUser();
-    const coding = firstLesson((track, lesson) => !lesson.exercise.mcqOptions && track.executionSupport !== 'guidance_only');
-    assert.ok(coding, 'curriculum must include a non-MCQ exercise');
-    const mcq = firstLesson((_track, lesson) =>
-      Boolean(lesson.exercise.mcqOptions?.length && typeof lesson.exercise.mcqAnswerIndex === 'number'));
-
     const profileResponse = await invoke(d1, user, '/api/academy/profile', 'PUT', {
       experienceLevel: 'intermediate',
       knownLanguages: ['python'],
@@ -131,71 +126,44 @@ test('Academy D1 profile, progress, submissions, and mastery persist across hand
     });
     assert.equal(profileResponse.status, 200, await profileResponse.clone().text());
 
-    const progressPath = '/api/academy/lessons/' + encodeURIComponent(coding.lesson.id) + '/progress';
-    const startResponse = await invoke(d1, user, progressPath, 'POST', {
-      status: 'in_progress', timeSpentSeconds: 30,
-    });
-    assert.equal(startResponse.status, 200);
+    const anonymousPlan = await invoke(d1, null, '/api/academy/plan');
+    assert.equal(anonymousPlan.status, 200);
+    const anonymousBody = await readJson<{ plan: null }>(anonymousPlan);
+    assert.equal(anonymousBody.plan, null);
 
-    // A client cannot award itself a completed lesson by calling the progress route.
-    const forgedCompletion = await invoke(d1, user, progressPath, 'POST', {
-      status: 'completed', timeSpentSeconds: 10,
+    // Hard-coded seed lessons are not available as a learner's curriculum or grading source.
+    const progress = await invoke(d1, user, '/api/academy/lessons/python-01/progress', 'POST', {
+      status: 'in_progress',
+      timeSpentSeconds: 30,
     });
-    assert.equal(forgedCompletion.status, 400);
+    assert.equal(progress.status, 409);
+    assert.equal((await readJson<{ code: string }>(progress)).code, 'PLAN_REQUIRED');
 
-    // Browser-supplied "all tests passed" is not authoritative grading evidence.
-    const unverifiedSubmission = await invoke(d1, user, '/api/academy/submissions', 'POST', {
-      lessonId: coding.lesson.id,
-      codeOrAnswer: 'function learnerSolution(input) { return input; } // submitted work',
-      workerTestResults: [{ name: coding.lesson.exercise.testCases[0]?.name ?? 'invented-test', passed: true }],
+    const submission = await invoke(d1, user, '/api/academy/submissions', 'POST', {
+      lessonId: 'python-01',
+      codeOrAnswer: 'function learnerSolution(input) { return input; }',
+      workerTestResults: [{ name: 'client-claimed-pass', passed: true }],
       hintsUsed: 0,
     });
-    assert.equal(unverifiedSubmission.status, 201);
-    const unverifiedBody = await readJson<{
-      submission: { passed: boolean; score: number; evaluatedBy: string };
-      progress: { status: string; attempts: number };
-      mastery: Record<string, { passes: number; masteryScore: number }>;
-    }>(unverifiedSubmission);
-    assert.equal(unverifiedBody.submission.passed, false);
-    assert.equal(unverifiedBody.submission.score, 0);
-    assert.equal(unverifiedBody.progress.status, 'in_progress');
-    assert.equal(unverifiedBody.progress.attempts, 1);
-    for (const concept of coding.lesson.concepts) {
-      assert.equal(unverifiedBody.mastery[concept]?.passes, 0);
-      assert.equal(unverifiedBody.mastery[concept]?.masteryScore, 0);
-    }
+    assert.equal(submission.status, 409);
+    assert.equal((await readJson<{ code: string }>(submission)).code, 'PLAN_REQUIRED');
 
-    if (mcq) {
-      const correct = await invoke(d1, user, '/api/academy/submissions', 'POST', {
-        lessonId: mcq.lesson.id,
-        codeOrAnswer: 'Selected the verified curriculum answer.',
-        mcqSelectedIndex: mcq.lesson.exercise.mcqAnswerIndex,
-        hintsUsed: 0,
-      });
-      assert.equal(correct.status, 201);
-      const correctBody = await readJson<{ submission: { passed: boolean }; progress: { status: string } }>(correct);
-      assert.equal(correctBody.submission.passed, true);
-      assert.equal(correctBody.progress.status, 'completed');
-    }
-
-    // A fresh request reads the same D1 state.
     const overview = await invoke(d1, user, '/api/academy/overview');
     assert.equal(overview.status, 200);
     const state = await readJson<{
       signedIn: boolean;
       profile: { targetLanguages: string[]; explanationStyle: string };
-      progress: Record<string, { status: string; timeSpentSeconds: number; attempts: number }>;
-      submissions: Array<{ passed: boolean }>;
-      mastery: Record<string, { attempts: number }>;
+      progress: Record<string, unknown>;
+      submissions: unknown[];
+      recommendations: { nextLessonId: string | null; totalPlanLessons: number };
     }>(overview);
     assert.equal(state.signedIn, true);
     assert.deepEqual(state.profile.targetLanguages, ['typescript']);
     assert.equal(state.profile.explanationStyle, 'code_first');
-    assert.equal(state.progress[coding.lesson.id].status, 'in_progress');
-    assert.equal(state.progress[coding.lesson.id].timeSpentSeconds, 30);
-    assert.equal(state.progress[coding.lesson.id].attempts, 1);
-    assert.equal(state.submissions.length, mcq ? 2 : 1);
-    assert.ok(state.mastery[coding.lesson.concepts[0]].attempts >= 1);
+    assert.deepEqual(state.progress, {});
+    assert.deepEqual(state.submissions, []);
+    assert.equal(state.recommendations.nextLessonId, null);
+    assert.equal(state.recommendations.totalPlanLessons, 0);
   } finally {
     db.close();
   }
