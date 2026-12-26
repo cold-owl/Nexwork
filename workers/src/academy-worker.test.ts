@@ -471,6 +471,45 @@ test('AI-authored Academy plans are generated from profile, persisted, safely pr
 });
 
 
+test('Academy never uses Gemini-only credentials with a different configured provider', async () => {
+  const { db, d1 } = createSqliteD1();
+  const user = makeUser('academy-provider-isolation-user');
+  const originalFetch = globalThis.fetch;
+  try {
+    const profileResponse = await invoke(d1, user, '/api/academy/profile', 'PUT', {
+      experienceLevel: 'beginner',
+      knownLanguages: [],
+      targetLanguages: ['python'],
+      goalId: 'python-zero',
+      customGoal: 'Build a small CLI',
+      pace: 'steady',
+      dailyMinutes: 30,
+      explanationStyle: 'step_by_step',
+    });
+    assert.equal(profileResponse.status, 200);
+
+    let providerCalled = false;
+    globalThis.fetch = (async () => {
+      providerCalled = true;
+      throw new Error('Gemini-only credentials must not be sent to OpenAI.');
+    }) as typeof fetch;
+
+    const response = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {
+      focus: 'Build a tested CLI',
+    }, {
+      AI_PROVIDER: 'openai',
+      GEMINI_API_KEY: 'gemini-only-secret',
+    });
+    assert.equal(response.status, 503);
+    const body = await readJson<{ code: string }>(response);
+    assert.equal(body.code, 'ai_not_configured');
+    assert.equal(providerCalled, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});
+
 test('Academy AI plan generation enforces the shared D1 hourly quota across isolates', async () => {
   const { db, d1 } = createSqliteD1();
   const user = makeUser('academy-quota-user');
