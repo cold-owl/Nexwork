@@ -64,7 +64,7 @@ function makeUser(id = 'academy-user'): UserRow {
 
 function makeHandlers(user: UserRow | null) {
   const requireAuth = async () => user
-    ? { user, response: null as Response | null }
+    ? { user, response: null }
     : { user: null, response: new Response(JSON.stringify({ error: 'Sign in required.' }), { status: 401 }) };
   const resolveViewer = async () => user;
   return { requireAuth, resolveViewer };
