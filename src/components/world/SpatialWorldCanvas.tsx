@@ -80,6 +80,7 @@ import {
 } from '../../lib/nocturneBuildingSpecs';
 import {
   getBuildingRoomCameraPose,
+  getConcreteNavigationRoute,
   getEndpointRoomByRoomId,
 } from '../../lib/nocturneEndpointRegistry';
 import { resolveMasterplanDistrictForRoute } from '../../lib/nocturneNavigation';
@@ -2594,7 +2595,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         const selected = districtId && atlasSelectedRoomId
           ? getAtlasRoom(districtId, atlasSelectedRoomId)
           : null;
-        const route = selected?.room.route;
+        // Use the registry's safe concrete route for parameterized destinations;
+        // never navigate to literal templates such as /projects/:slug.
+        const route = selected ? getConcreteNavigationRoute({
+          route: selected.room.route,
+          endpointId: selected.room.roomId,
+        } as Parameters<typeof getConcreteNavigationRoute>[0]) : undefined;
         if (
           selected &&
           route?.startsWith('/') &&
