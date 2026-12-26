@@ -26,20 +26,16 @@ function isPrivileged(user: UserRow): boolean {
 }
 function aiConfig(env: Env) {
   const providerRaw = (env.AI_PROVIDER || '').trim().toLowerCase();
-  const knownProviders = ['gemini', 'google', 'anthropic', 'openai', 'openai_compatible', 'openrouter', 'groq', 'deepseek'];
-  const explicitProvider = providerRaw.length > 0;
-  const supportedProvider = !explicitProvider || knownProviders.includes(providerRaw);
-  const provider = !supportedProvider
-    ? null
-    : providerRaw === 'anthropic'
-      ? 'anthropic'
-      : ['openai', 'openai_compatible', 'openrouter', 'groq', 'deepseek'].includes(providerRaw)
-        ? providerRaw
-        : (explicitProvider || env.AI_API_KEY || env.GEMINI_API_KEY)
-          ? 'gemini'
-          : null;
-  // Never mistake a Gemini credential for an OpenAI/Anthropic credential when
-  // an explicit non-Gemini provider was selected.
+  const knownCustomProviders = ['anthropic', 'openai', 'openai_compatible', 'openai-compatible', 'openrouter', 'groq', 'deepseek'];
+  const isGeminiProvider = providerRaw === '' || providerRaw === 'gemini' || providerRaw === 'google';
+  const normalizedCustomProvider = providerRaw === 'openai-compatible' ? 'openai_compatible' : providerRaw;
+  const provider = isGeminiProvider
+    ? 'gemini'
+    : knownCustomProviders.includes(providerRaw)
+      ? normalizedCustomProvider
+      : null;
+  // Only Gemini may fall back to GEMINI_API_KEY. A selected custom provider
+  // must have its own AI_API_KEY, otherwise a Gemini key could be leaked to it.
   const key = provider === 'gemini'
     ? (env.AI_API_KEY || env.GEMINI_API_KEY || '').trim()
     : provider
