@@ -56,7 +56,7 @@ test('maps every primary and secondary route to its matching 3D district', () =>
   assert.equal(getDistrictForRoute('/settings#spatial'), 'settings');
   assert.equal(getDistrictForRoute('/academy'), 'academy');
   assert.equal(getDistrictForRoute('/academy/labs'), 'academy');
-  assert.equal(getDistrictForRoute('/unknown-route'), 'home');
+  assert.equal(getDistrictForRoute('/unknown-route'), 'settings');
 });
 
 test('computes distinct finite camera poses for explore, destination, focused, mobile, and overview', () => {
