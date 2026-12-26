@@ -326,6 +326,9 @@ export async function runAcademyAi(params: {
   code?: string;
   lessonContext?: string | null;
   lessonTitle?: string | null;
+  systemPrompt?: string;
+  maxOutputTokens?: number;
+  timeoutMs?: number;
 }): Promise<AcademyAiReply> {
   const config = resolveAcademyAiConfig();
   if (!config.configured || !config.apiKey || !config.provider) {
@@ -338,7 +341,7 @@ export async function runAcademyAi(params: {
     });
   }
 
-  const systemInstruction = buildTeacherSystemPrompt(params.mode, params.style);
+  const systemInstruction = params.systemPrompt || buildTeacherSystemPrompt(params.mode, params.style);
   const parts: string[] = [];
   if (params.lessonContext) parts.push(`Current lesson context:\n${params.lessonContext}`);
   if (params.code?.trim()) parts.push(`Learner code:\n\`\`\`\n${params.code.slice(0, 8000)}\n\`\`\``);
@@ -358,7 +361,7 @@ export async function runAcademyAi(params: {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const timeoutPromise = new Promise<never>((_r, reject) => {
-          timer = setTimeout(() => reject(new Error('TIMEOUT')), 30_000);
+          timer = setTimeout(() => reject(new Error('TIMEOUT')), params.timeoutMs ?? 30_000);
         });
         const result = await Promise.race([
           cachedGeminiClient.interactions.create({
@@ -406,8 +409,8 @@ export async function runAcademyAi(params: {
             { role: 'system', content: systemInstruction },
             { role: 'user', content: userMessage },
           ],
-          temperature: 0.4,
-          max_tokens: 900,
+          temperature: 0.35,
+          max_tokens: params.maxOutputTokens ?? 900,
         }),
       });
       if (!resp.ok) {
@@ -451,7 +454,7 @@ export async function runAcademyAi(params: {
         },
         body: JSON.stringify({
           model,
-          max_tokens: 900,
+          max_tokens: params.maxOutputTokens ?? 900,
           system: systemInstruction,
           messages: [{ role: 'user', content: userMessage }],
         }),
