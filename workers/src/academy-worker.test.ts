@@ -249,9 +249,10 @@ test('Academy mentor, forum, replies, accepted answers, and reports persist with
   }
 });
 
-test('Academy video discovery degrades honestly without a YouTube key and detects missing migration 0026', async () => {
+test('Academy video discovery degrades honestly and migration errors identify 0026 versus 0027', async () => {
   const { db, d1 } = createSqliteD1();
   const legacy = createSqliteD1(MIGRATIONS.slice(0, -2));
+  const withoutPlans = createSqliteD1(MIGRATIONS.slice(0, -1));
   try {
     const videos = await invoke(d1, null, '/api/academy/videos?q=database%20indexes');
     assert.equal(videos.status, 200);
@@ -265,9 +266,17 @@ test('Academy video discovery degrades honestly without a YouTube key and detect
     const pendingBody = await readJson<{ status: string; requiredMigration: string }>(pending);
     assert.equal(pendingBody.status, 'migration_pending');
     assert.equal(pendingBody.requiredMigration, '0026_the_academy.sql');
+
+    // The base Academy schema can exist while the generated-plan tables still require 0027.
+    const planPending = await invoke(withoutPlans.d1, makeUser(), '/api/academy/plan');
+    assert.equal(planPending.status, 501);
+    const planPendingBody = await readJson<{ status: string; requiredMigration: string }>(planPending);
+    assert.equal(planPendingBody.status, 'migration_pending');
+    assert.equal(planPendingBody.requiredMigration, '0027_ai_authored_academy_plans.sql');
   } finally {
     db.close();
     legacy.db.close();
+    withoutPlans.db.close();
   }
 });
 
