@@ -75,6 +75,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     previousContext,
     returnToPreviousContext,
     activeProjectTelemetry,
+    isProjectSanctuary,
   } = useWorld();
   const labelRefs = useRef<Partial<Record<WorldDistrictId, HTMLButtonElement | null>>>({});
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
@@ -129,7 +130,13 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     [focusMode, setFocusMode, toggleFocusMode],
   );
 
-  const showStage = !isHomeHub && !isAdminShell && viewMode === 'district' && workspaceMode !== 'explore' && !hudHidden;
+  const showStage =
+    !isHomeHub &&
+    !isAdminShell &&
+    !isProjectSanctuary &&
+    viewMode === 'district' &&
+    workspaceMode !== 'explore' &&
+    !hudHidden;
   const isFocused = showStage && workspaceMode === 'focused';
   const showNotice = !isFocused && !isAdminShell && !hudHidden && Boolean(notice && notice.id !== dismissedId);
   const panelAccent = theme === 'dark' ? currentDistrict.accentCss : currentDistrict.accentCssLight;
@@ -260,6 +267,13 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
         {/* Atrium (/) — Unobstructed Live 3D World Entry Overlay */}
         {isHomeHub && !hudHidden && viewMode === 'district' ? (
+          <main id="main-content" tabIndex={-1} className="pointer-events-none fixed inset-0 z-20 focus:outline-none">
+            {children}
+          </main>
+        ) : null}
+
+        {/* Interactive 3D Project Sanctuary (/projects/:slug) — zero opaque webpage slab */}
+        {isProjectSanctuary && !isAdminShell && viewMode === 'district' ? (
           <main id="main-content" tabIndex={-1} className="pointer-events-none fixed inset-0 z-20 focus:outline-none">
             {children}
           </main>

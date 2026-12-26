@@ -68,6 +68,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
     setShortcutsOpen,
     toggleShortcuts,
     hoveredEntity,
+    sanctuaryEditing,
     flyToDistrict,
     toggleOverview,
     toggleHudHidden,
@@ -76,6 +77,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
     recentDistricts,
     projects,
     posts,
+    isProjectSanctuary,
   } = useWorld();
   const isFocusedMode = workspaceMode === 'focused' && activeDistrict !== 'home' && viewMode === 'district';
 
@@ -118,6 +120,8 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
         } else if (mobileMenuOpen) {
           e.preventDefault();
           setMobileMenuOpen(false);
+        } else if (isProjectSanctuary && viewMode !== 'overview') {
+          return;
         } else if (hudHidden) {
           toggleHudHidden();
         } else if (viewMode === 'overview') {
@@ -133,6 +137,21 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
       }
 
       if (shortcutsOpen) return;
+
+      if (isProjectSanctuary && viewMode !== 'overview') {
+        const lowerS = e.key.toLowerCase();
+        if (lowerS === 'o') {
+          e.preventDefault();
+          toggleOverview();
+        } else if (lowerS === 'h') {
+          e.preventDefault();
+          toggleHudHidden();
+        } else if (lowerS === 'r') {
+          e.preventDefault();
+          requestCameraReset();
+        }
+        return;
+      }
 
       const byNum = getDistrictByHotkey(e.key);
       if (byNum) {
@@ -175,6 +194,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
     activeDistrict,
     flyToDistrict,
     hudHidden,
+    isProjectSanctuary,
     mobileMenuOpen,
     requestCameraReset,
     returnToHub,
@@ -275,7 +295,11 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
       </div>
 
       {/* Unboxed Floating Typographic Hover Caption */}
-      {hoveredEntity && !hudHidden && !capabilities.coarsePointer ? (
+      {hoveredEntity &&
+      !hudHidden &&
+      !sanctuaryEditing &&
+      !capabilities.coarsePointer &&
+      !(isProjectSanctuary && hoveredEntity.kind === 'district') ? (
         <div
           className="pointer-events-none fixed z-30 max-w-[240px] pl-3 border-l-2 border-accent"
           style={{
@@ -636,8 +660,8 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
         </>
       ) : null}
 
-      {/* Open Full-Bleed Horizon Navigation Rail — gracefully recedes in Focused workspace mode */}
-      {!hudHidden && !isFocusedMode ? (
+      {/* Open Full-Bleed Horizon Navigation Rail — gracefully recedes in Focused workspace & Project Sanctuary */}
+      {!hudHidden && !isFocusedMode && !(isProjectSanctuary && viewMode !== 'overview') ? (
         <>
           <div
             aria-hidden="true"

@@ -12,6 +12,13 @@ import {
   type WorldDistrictId,
   type WorldProjectNodeInput,
 } from '../../lib/spatialWorld';
+import {
+  computeProjectSanctuaryLayout,
+  type SanctuaryEntityType,
+  type SanctuarySceneData,
+  type SanctuarySelection,
+  type SanctuaryZoneId,
+} from '../../lib/projectSanctuary';
 import type { WorldPalette } from './worldMaterials';
 
 export interface AnimatedRef {
@@ -24,11 +31,13 @@ export interface AnimatedRef {
 }
 
 export interface WorldEntityMeta {
-  kind: 'district' | 'project' | 'community';
+  kind: 'district' | 'project' | 'community' | 'sanctuary';
   id: string;
   label: string;
   subtitle: string;
   route: string;
+  zone?: SanctuaryZoneId;
+  entityType?: SanctuaryEntityType;
 }
 
 export interface CausewayEdgeRef {
@@ -51,6 +60,8 @@ export interface BuiltWorld {
   rebuildProjectNodes: (projects: WorldProjectNodeInput[]) => void;
   highlightProjectNode: (slug: string | null) => void;
   rebuildActiveProjectSanctuary: (telemetry: ActiveProjectTelemetry | null) => void;
+  rebuildInteractiveProjectSanctuary: (data: SanctuarySceneData | null, selection: SanctuarySelection | null) => void;
+  highlightSanctuarySelection: (selection: SanctuarySelection | null) => void;
   rebuildCommunityNodes: (nodes: WorldCommunityNodeInput[]) => void;
 }
 
@@ -625,6 +636,14 @@ export function buildDraftworkWorld(
   const communityGeos: THREE.BufferGeometry[] = [];
   const communityInteractables: THREE.Object3D[] = [];
   const sanctuaryGeos: THREE.BufferGeometry[] = [];
+  const sanctuaryInteractables: THREE.Object3D[] = [];
+  const sanctuarySelectionRings = new Map<string, THREE.Mesh>();
+  const sanctuaryZonePads = new Map<string, THREE.Mesh>();
+  const sectorDeckMat = new THREE.MeshStandardMaterial({
+    color: 0x0f0b17,
+    roughness: 0.78,
+    metalness: 0.14,
+  });
 
   const clearDynamic = (
     group: THREE.Group,
@@ -729,83 +748,533 @@ export function buildDraftworkWorld(
     }
   };
 
+  const makeSanctuaryKey = (entityType: SanctuaryEntityType, entityId: string | null) =>
+    `${entityType}:${entityId ?? 'none'}`;
+
+  const highlightSanctuarySelection = (selection: SanctuarySelection | null) => {
+    const activeKey = selection?.entityId ? makeSanctuaryKey(selection.entityType, selection.entityId) : null;
+    sanctuarySelectionRings.forEach((ring, key) => {
+      ring.material = activeKey && key === activeKey ? palette.electricVioletGlow : palette.poolRing;
+      ring.scale.setScalar(activeKey && key === activeKey ? 1.18 : 1.0);
+    });
+    sanctuaryZonePads.forEach((pad, zone) => {
+      pad.material =
+        selection && selection.zone === zone && zone !== 'core'
+          ? palette.nightVioletMatte
+          : palette.obsidianMatte;
+    });
+  };
+
   /**
-   * Data-driven architectural rig mounted inside the Projects sanctuary strictly from
-   * real activeProjectTelemetry. Zero fake progress, milestones, or collaborators.
+   * Compact fallback sanctuary rig (kept for lightweight telemetry previews when no full dataset is loaded).
    */
   const rebuildActiveProjectSanctuary = (telemetry: ActiveProjectTelemetry | null) => {
-    clearDynamic(dynamicProjectSanctuaryGroup, sanctuaryGeos, []);
-    if (!telemetry) return;
-
+    if (!telemetry) {
+      if (sanctuaryInteractables.length === 0) {
+        clearDynamic(dynamicProjectSanctuaryGroup, sanctuaryGeos, sanctuaryInteractables);
+        const pd = districtGroups.projects;
+        if (pd) pd.visible = true;
+      }
+      return;
+    }
+    if (sanctuaryInteractables.length > 0) return; // interactive sanctuary owns geometry
+    clearDynamic(dynamicProjectSanctuaryGroup, sanctuaryGeos, sanctuaryInteractables);
     const spec = computeProjectArchitectureSpec(telemetry);
-
-    // 1. Maturity tier plinth discs (1 = idea, 2 = active, 3 = established)
     for (let t = 0; t < spec.maturityTiers; t++) {
       const outerR = 3.6 - t * 0.62;
-      const tierGeo = track(sanctuaryGeos, new THREE.CylinderGeometry(outerR * 0.96, outerR, 0.14, 32));
       const tierMesh = new THREE.Mesh(
-        tierGeo,
+        track(sanctuaryGeos, new THREE.CylinderGeometry(outerR * 0.96, outerR, 0.14, 32)),
         t === spec.maturityTiers - 1 ? palette.nightVioletMatte : palette.obsidianMatte,
       );
       tierMesh.position.y = 0.07 + t * 0.15;
       tierMesh.receiveShadow = true;
       dynamicProjectSanctuaryGroup.add(tierMesh);
     }
+  };
 
-    // 2. Central real-progress column & brushed-silver completion collar
-    const colBaseY = spec.maturityTiers * 0.15;
-    const colH = spec.progressColumnHeight;
-    const colGeo = track(sanctuaryGeos, new THREE.CylinderGeometry(0.42, 0.56, colH, 16));
-    const colMat = spec.hasTasks && spec.completionRatio >= 0.75
-      ? palette.smokedViolet
-      : spec.hasTasks
-        ? palette.smokedIndigo
-        : palette.obsidianMatte;
-    const colMesh = new THREE.Mesh(colGeo, colMat);
-    colMesh.position.y = colBaseY + colH * 0.5;
-    dynamicProjectSanctuaryGroup.add(colMesh);
+  /**
+   * Full interactive Project Sanctuary built strictly from real project entities:
+   * - Central Core: maturity plinth tiers + real task completion spire + collar
+   * - East Sector (Tasks): grounded beveled tablets per real task (elevation = status)
+   * - North Sector (Roadmap): chronological portal arches per real milestone + curved rail
+   * - West Sector (Knowledge): vertical obsidian folio monoliths per real document + repo slab
+   * - South Sector (Team): real active collaborator obelisks with role collars
+   * - Real relational filaments linking assigned tasks directly to their milestone arches
+   */
+  const rebuildInteractiveProjectSanctuary = (
+    data: SanctuarySceneData | null,
+    selection: SanctuarySelection | null,
+  ) => {
+    clearDynamic(dynamicProjectSanctuaryGroup, sanctuaryGeos, sanctuaryInteractables);
+    sanctuarySelectionRings.clear();
+    sanctuaryZonePads.clear();
 
-    const collarGeo = track(sanctuaryGeos, new THREE.TorusGeometry(0.76, 0.036, 10, 48));
-    const collarMat = spec.hasTasks && spec.completionRatio > 0
-      ? palette.electricVioletGlow
-      : palette.brushedSilver;
-    const collar = new THREE.Mesh(collarGeo, collarMat);
-    collar.rotation.x = Math.PI / 2;
-    collar.position.y = colBaseY + colH;
-    dynamicProjectSanctuaryGroup.add(collar);
+    const projectsShell = districtGroups.projects;
+    if (!data) {
+      if (projectsShell) projectsShell.visible = true;
+      return;
+    }
+    if (projectsShell) projectsShell.visible = false;
 
-    // 3. Milestone architectural arc ribs (exact count up to 6 from real project milestones)
-    if (spec.milestoneArcs > 0) {
-      const arcGeo = track(sanctuaryGeos, new THREE.TorusGeometry(2.85, 0.032, 8, 36, Math.PI * 0.24));
-      for (let i = 0; i < spec.milestoneArcs; i++) {
-        const arc = new THREE.Mesh(arcGeo, i % 2 === 0 ? palette.brushedSilver : palette.highlightVioletGlow);
-        arc.position.y = 2.6 + (i % 2) * 0.35;
-        arc.rotation.set(
-          Math.PI * 0.42,
-          spec.focusPlaneAngle + (i / spec.milestoneArcs) * Math.PI * 2,
-          0.18,
-        );
-        dynamicProjectSanctuaryGroup.add(arc);
-      }
+    const layout = computeProjectSanctuaryLayout(data);
+    const projectRoute = `/projects/${encodeURIComponent(data.slug)}`;
+
+    // 0. Continuous sanctuary architectural floor datum rings + cardinal axis causeways
+    const outerCompass = new THREE.Mesh(
+      track(sanctuaryGeos, new THREE.TorusGeometry(5.55, 0.025, 8, 96)),
+      palette.poolRing,
+    );
+    outerCompass.rotation.x = Math.PI / 2;
+    outerCompass.position.y = 0.03;
+    dynamicProjectSanctuaryGroup.add(outerCompass);
+
+    const innerCompass = new THREE.Mesh(
+      track(sanctuaryGeos, new THREE.TorusGeometry(2.85, 0.018, 8, 72)),
+      palette.brushedSilver,
+    );
+    innerCompass.rotation.x = Math.PI / 2;
+    innerCompass.position.y = 0.035;
+    dynamicProjectSanctuaryGroup.add(innerCompass);
+
+    const railGeo = track(sanctuaryGeos, new THREE.BoxGeometry(0.08, 0.03, 2.7));
+    const cardinals: Array<[number, number, number]> = [
+      [0, -4.1, 0],             // Core -> Roadmap
+      [0, 4.1, 0],              // Core -> Team
+      [4.1, 0, Math.PI / 2],    // Core -> Tasks
+      [-4.1, 0, Math.PI / 2],   // Core -> Knowledge
+    ];
+    for (const [rx, rz, rot] of cardinals) {
+      const rMesh = new THREE.Mesh(railGeo, palette.brushedSilver);
+      rMesh.position.set(rx, 0.025, rz);
+      rMesh.rotation.y = rot;
+      dynamicProjectSanctuaryGroup.add(rMesh);
     }
 
-    // 4. Collaborator perimeter pylons (exact count up to 12 from real active members)
-    if (spec.memberPylons > 0) {
-      const pylonGeo = track(sanctuaryGeos, new THREE.CylinderGeometry(0.055, 0.08, 1.05, 8));
-      const beaconGeo = track(sanctuaryGeos, new THREE.SphereGeometry(0.085, 12, 10));
-      for (let i = 0; i < spec.memberPylons; i++) {
-        const a = (i / spec.memberPylons) * Math.PI * 2 + spec.focusPlaneAngle * 0.5;
-        const r = 4.18;
-        const px = Math.cos(a) * r;
-        const pz = Math.sin(a) * r;
-        const pylon = new THREE.Mesh(pylonGeo, palette.obsidianMatte);
-        pylon.position.set(px, 0.52, pz);
-        dynamicProjectSanctuaryGroup.add(pylon);
+    // 1. CENTRAL PROJECT CORE (maturity tiers + real progress spire)
+    for (let t = 0; t < layout.maturityTiers; t++) {
+      const outerR = 2.55 - t * 0.44;
+      const tierMesh = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.CylinderGeometry(outerR * 0.96, outerR, 0.14, 32)),
+        t === layout.maturityTiers - 1 ? palette.nightVioletMatte : palette.obsidianMatte,
+      );
+      tierMesh.position.y = 0.07 + t * 0.15;
+      tierMesh.receiveShadow = true;
+      dynamicProjectSanctuaryGroup.add(tierMesh);
+    }
 
-        const tip = new THREE.Mesh(beaconGeo, palette.silverGlow);
-        tip.position.set(px, 1.1, pz);
-        dynamicProjectSanctuaryGroup.add(tip);
-      }
+    const coreBaseY = layout.maturityTiers * 0.15;
+    const spireH = layout.progressSpireHeight;
+    const spireMesh = new THREE.Mesh(
+      track(sanctuaryGeos, new THREE.CylinderGeometry(0.28, 0.52, spireH, 16)),
+      layout.tasksTotal > 0 && layout.completionRatio >= 0.75
+        ? palette.smokedViolet
+        : layout.tasksTotal > 0
+          ? palette.smokedIndigo
+          : palette.smokedSilver,
+    );
+    spireMesh.position.y = coreBaseY + spireH * 0.5;
+    dynamicProjectSanctuaryGroup.add(spireMesh);
+
+    const collarMesh = new THREE.Mesh(
+      track(sanctuaryGeos, new THREE.TorusGeometry(0.86, 0.038, 12, 48)),
+      layout.completionRatio > 0 ? palette.electricVioletGlow : palette.brushedSilver,
+    );
+    collarMesh.rotation.x = Math.PI / 2;
+    collarMesh.position.y = coreBaseY + spireH * (0.28 + layout.completionRatio * 0.62);
+    dynamicProjectSanctuaryGroup.add(collarMesh);
+
+    const finial = new THREE.Mesh(
+      track(sanctuaryGeos, new THREE.OctahedronGeometry(0.24, 0)),
+      palette.silverGlow,
+    );
+    finial.position.y = coreBaseY + spireH + 0.34;
+    dynamicProjectSanctuaryGroup.add(finial);
+
+    const coreProxy = new THREE.Mesh(
+      track(sanctuaryGeos, new THREE.CylinderGeometry(1.4, 1.8, spireH + 1.0, 12)),
+      palette.hitProxy,
+    );
+    coreProxy.position.y = (spireH + 0.8) * 0.5;
+    coreProxy.layers.set(1);
+    coreProxy.userData.entity = {
+      kind: 'sanctuary',
+      id: 'core',
+      label: data.name,
+      subtitle: `${data.maturityLevel} · ${layout.tasksCompleted}/${layout.tasksTotal} tasks · ${data.members.length} members`,
+      route: projectRoute,
+      zone: 'core',
+      entityType: 'none',
+    } satisfies WorldEntityMeta;
+    dynamicProjectSanctuaryGroup.add(coreProxy);
+    interactables.push(coreProxy);
+    sanctuaryInteractables.push(coreProxy);
+
+    // Sector Ground Decks (clickable to jump to each zone) — matte architectural slate to prevent glare
+    const addSectorPad = (
+      zone: Exclude<SanctuaryZoneId, 'core' | 'discussions' | 'github' | 'activity' | 'settings'>,
+      label: string,
+      subtitle: string,
+      x: number,
+      z: number,
+      w: number,
+      d: number,
+      rotY: number,
+    ) => {
+      const pad = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(w, 0.08, d)),
+        sectorDeckMat,
+      );
+      pad.position.set(x, 0.04, z);
+      pad.rotation.y = rotY;
+      pad.receiveShadow = true;
+      dynamicProjectSanctuaryGroup.add(pad);
+      sanctuaryZonePads.set(zone, pad);
+
+      const trim = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(w + 0.06, 0.015, d + 0.06)),
+        palette.poolRing,
+      );
+      trim.position.set(x, 0.012, z);
+      trim.rotation.y = rotY;
+      dynamicProjectSanctuaryGroup.add(trim);
+
+      const padProxy = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(w, 0.45, d)),
+        palette.hitProxy,
+      );
+      padProxy.position.set(x, 0.22, z);
+      padProxy.rotation.y = rotY;
+      padProxy.layers.set(1);
+      padProxy.userData.entity = {
+        kind: 'sanctuary',
+        id: zone,
+        label,
+        subtitle,
+        route: `${projectRoute}?tab=${zone}`,
+        zone,
+        entityType: 'none',
+      } satisfies WorldEntityMeta;
+      dynamicProjectSanctuaryGroup.add(padProxy);
+      interactables.push(padProxy);
+      sanctuaryInteractables.push(padProxy);
+    };
+
+    addSectorPad('tasks', 'Tasks', `${layout.tasksCompleted}/${layout.tasksTotal} completed`, 5.55, 0, 2.9, 5.8, 0);
+    addSectorPad('roadmap', 'Roadmap', `${layout.milestoneNodes.length} milestones`, 0, -5.8, 5.6, 2.2, 0);
+    addSectorPad('knowledge', 'Knowledge', `${layout.documentNodes.length} documents`, -5.55, 0, 2.4, 5.2, 0);
+    addSectorPad('team', 'Team', `${layout.memberNodes.length} active members`, 0, 5.35, 5.4, 2.1, 0);
+
+    // 2. TASKS SECTOR — grounded 4-part beveled tablets per real task
+    const tabletBaseGeo = track(sanctuaryGeos, new THREE.BoxGeometry(0.68, 0.08, 0.88));
+    const tabletBodyGeo = track(sanctuaryGeos, new THREE.BoxGeometry(0.58, 0.12, 0.78));
+    const tabletBarGeo = track(sanctuaryGeos, new THREE.BoxGeometry(0.52, 0.03, 0.08));
+    const taskRingGeo = track(sanctuaryGeos, new THREE.TorusGeometry(0.58, 0.022, 8, 28));
+
+    for (const tn of layout.taskNodes) {
+      const tg = new THREE.Group();
+      tg.position.set(tn.position.x, 0.08, tn.position.z);
+      tg.rotation.y = tn.rotationY;
+
+      // Grounded riser stem reaching from deck to status elevation
+      const riserH = Math.max(0.06, tn.elevation);
+      const riser = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.CylinderGeometry(0.08, 0.14, riserH, 10)),
+        palette.obsidianMatte,
+      );
+      riser.position.y = riserH * 0.5;
+      tg.add(riser);
+
+      const base = new THREE.Mesh(tabletBaseGeo, palette.obsidianMatte);
+      base.position.y = riserH;
+      tg.add(base);
+
+      const bodyMat =
+        tn.status === 'completed'
+          ? palette.nightVioletMatte
+          : tn.status === 'in_review'
+            ? palette.smokedSilver
+            : tn.status === 'in_progress'
+              ? palette.smokedViolet
+              : palette.smokedIndigo;
+      const body = new THREE.Mesh(tabletBodyGeo, bodyMat);
+      body.position.set(0, riserH + 0.09, 0);
+      body.rotation.x = tn.status === 'completed' ? 0 : -0.18;
+      tg.add(body);
+
+      const barMat =
+        tn.status === 'completed'
+          ? palette.highlightVioletGlow
+          : tn.status === 'in_progress'
+            ? palette.electricVioletGlow
+            : tn.status === 'in_review'
+              ? palette.silverGlow
+              : palette.brushedSilver;
+      const statusBar = new THREE.Mesh(tabletBarGeo, barMat);
+      statusBar.position.set(0, riserH + 0.16, -0.28);
+      statusBar.rotation.x = tn.status === 'completed' ? 0 : -0.18;
+      tg.add(statusBar);
+
+      const selRing = new THREE.Mesh(taskRingGeo, palette.poolRing);
+      selRing.rotation.x = Math.PI / 2;
+      selRing.position.y = 0.02;
+      tg.add(selRing);
+      sanctuarySelectionRings.set(makeSanctuaryKey('task', tn.id), selRing);
+
+      const proxy = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(0.95, riserH + 0.65, 1.1)),
+        palette.hitProxy,
+      );
+      proxy.position.y = (riserH + 0.45) * 0.5;
+      proxy.layers.set(1);
+      proxy.userData.entity = {
+        kind: 'sanctuary',
+        id: tn.id,
+        label: tn.title,
+        subtitle: `Task · ${tn.status.replace('_', ' ')} · ${tn.priority} priority`,
+        route: `${projectRoute}?tab=tasks`,
+        zone: 'tasks',
+        entityType: 'task',
+      } satisfies WorldEntityMeta;
+      tg.add(proxy);
+      interactables.push(proxy);
+      sanctuaryInteractables.push(proxy);
+      dynamicProjectSanctuaryGroup.add(tg);
+    }
+
+    // 3. ROADMAP SECTOR — chronological portal arches along North timeline rail
+    if (layout.milestoneNodes.length > 1) {
+      const curvePts = layout.milestoneNodes.map((m) => new THREE.Vector3(m.position.x, 0.16, m.position.z));
+      const railCurve = new THREE.CatmullRomCurve3(curvePts);
+      dynamicProjectSanctuaryGroup.add(
+        new THREE.Mesh(
+          track(sanctuaryGeos, new THREE.TubeGeometry(railCurve, 40, 0.036, 8, false)),
+          palette.brushedSilver,
+        ),
+      );
+    }
+
+    const msRingGeo = track(sanctuaryGeos, new THREE.TorusGeometry(0.96, 0.028, 8, 32));
+    for (const mn of layout.milestoneNodes) {
+      const mg = new THREE.Group();
+      mg.position.set(mn.position.x, 0.08, mn.position.z);
+      mg.rotation.y = mn.rotationY;
+
+      const archMat =
+        mn.status === 'completed'
+          ? palette.silverGlow
+          : mn.status === 'in_progress'
+            ? palette.electricVioletGlow
+            : palette.brushedSilver;
+
+      const pierGeo = track(sanctuaryGeos, new THREE.BoxGeometry(0.18, mn.archHeight * 0.72, 0.24));
+      const leftPier = new THREE.Mesh(pierGeo, palette.obsidianMatte);
+      leftPier.position.set(-0.72, mn.archHeight * 0.36, 0);
+      mg.add(leftPier);
+      const rightPier = new THREE.Mesh(pierGeo, palette.obsidianMatte);
+      rightPier.position.set(0.72, mn.archHeight * 0.36, 0);
+      mg.add(rightPier);
+
+      const archSpan = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.TorusGeometry(0.72, 0.08, 12, 28, Math.PI)),
+        archMat,
+      );
+      archSpan.position.set(0, mn.archHeight * 0.72, 0);
+      mg.add(archSpan);
+
+      const selRing = new THREE.Mesh(msRingGeo, palette.poolRing);
+      selRing.rotation.x = Math.PI / 2;
+      selRing.position.y = 0.02;
+      mg.add(selRing);
+      sanctuarySelectionRings.set(makeSanctuaryKey('milestone', mn.id), selRing);
+
+      const proxy = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(1.85, mn.archHeight + 0.5, 0.9)),
+        palette.hitProxy,
+      );
+      proxy.position.y = (mn.archHeight + 0.4) * 0.5;
+      proxy.layers.set(1);
+      proxy.userData.entity = {
+        kind: 'sanctuary',
+        id: mn.id,
+        label: mn.title,
+        subtitle: `Milestone · ${mn.status.replace('_', ' ')}${mn.dueDate ? ` · Due ${mn.dueDate}` : ''}`,
+        route: `${projectRoute}?tab=roadmap`,
+        zone: 'roadmap',
+        entityType: 'milestone',
+      } satisfies WorldEntityMeta;
+      mg.add(proxy);
+      interactables.push(proxy);
+      sanctuaryInteractables.push(proxy);
+      dynamicProjectSanctuaryGroup.add(mg);
+    }
+
+    // Real relational filaments connecting milestone arches to linked task tablets
+    for (const link of layout.milestoneTaskLinks) {
+      const start = new THREE.Vector3(link.from.x, link.from.y, link.from.z);
+      const end = new THREE.Vector3(link.to.x, link.to.y, link.to.z);
+      const mid = start.clone().add(end).multiplyScalar(0.5);
+      mid.y += 1.15;
+      const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+      dynamicProjectSanctuaryGroup.add(
+        new THREE.Mesh(
+          track(sanctuaryGeos, new THREE.TubeGeometry(curve, 24, 0.014, 6, false)),
+          palette.ribbonInactive,
+        ),
+      );
+    }
+
+    // 4. KNOWLEDGE SECTOR — vertical obsidian reading folios per real document
+    const folioRingGeo = track(sanctuaryGeos, new THREE.TorusGeometry(0.62, 0.022, 8, 28));
+    for (const dn of layout.documentNodes) {
+      const dg = new THREE.Group();
+      dg.position.set(dn.position.x, 0.08, dn.position.z);
+      dg.rotation.y = dn.rotationY;
+
+      const folio = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(0.92, dn.height, 0.16)),
+        palette.obsidianMatte,
+      );
+      folio.position.y = dn.height * 0.5;
+      dg.add(folio);
+
+      const facet = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(0.84, dn.height - 0.16, 0.025)),
+        palette.smokedSilver,
+      );
+      facet.position.set(0, dn.height * 0.5, 0.092);
+      dg.add(facet);
+
+      const spine = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(0.055, dn.height + 0.04, 0.2)),
+        palette.electricVioletGlow,
+      );
+      spine.position.set(-0.44, dn.height * 0.5, 0);
+      dg.add(spine);
+
+      const selRing = new THREE.Mesh(folioRingGeo, palette.poolRing);
+      selRing.rotation.x = Math.PI / 2;
+      selRing.position.y = 0.02;
+      dg.add(selRing);
+      sanctuarySelectionRings.set(makeSanctuaryKey('document', dn.id), selRing);
+
+      const proxy = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(1.15, dn.height + 0.3, 0.65)),
+        palette.hitProxy,
+      );
+      proxy.position.y = (dn.height + 0.2) * 0.5;
+      proxy.layers.set(1);
+      proxy.userData.entity = {
+        kind: 'sanctuary',
+        id: dn.id,
+        label: dn.title,
+        subtitle: `Document · ${dn.section}`,
+        route: `${projectRoute}?tab=knowledge`,
+        zone: 'knowledge',
+        entityType: 'document',
+      } satisfies WorldEntityMeta;
+      dg.add(proxy);
+      interactables.push(proxy);
+      sanctuaryInteractables.push(proxy);
+      dynamicProjectSanctuaryGroup.add(dg);
+    }
+
+    if (layout.repoAnchor) {
+      const rg = new THREE.Group();
+      rg.position.set(layout.repoAnchor.x, 0.08, layout.repoAnchor.z);
+      const repoSlab = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(0.75, 1.35, 0.75)),
+        palette.smokedIndigo,
+      );
+      repoSlab.position.y = 0.68;
+      rg.add(repoSlab);
+      const repoCap = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(0.82, 0.08, 0.82)),
+        palette.electricVioletGlow,
+      );
+      repoCap.position.y = 1.38;
+      rg.add(repoCap);
+      const rProxy = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.BoxGeometry(1.05, 1.65, 1.05)),
+        palette.hitProxy,
+      );
+      rProxy.position.y = 0.82;
+      rProxy.layers.set(1);
+      rProxy.userData.entity = {
+        kind: 'sanctuary',
+        id: 'github',
+        label: 'GitHub Repository',
+        subtitle: 'Inspect linked repository & sync status',
+        route: `${projectRoute}?tab=github`,
+        zone: 'github',
+        entityType: 'none',
+      } satisfies WorldEntityMeta;
+      rg.add(rProxy);
+      interactables.push(rProxy);
+      sanctuaryInteractables.push(rProxy);
+      dynamicProjectSanctuaryGroup.add(rg);
+    }
+
+    // 5. TEAM SECTOR — grounded active collaborator obelisks with role collars
+    const memRingGeo = track(sanctuaryGeos, new THREE.TorusGeometry(0.46, 0.02, 8, 24));
+    for (const mem of layout.memberNodes) {
+      const mg = new THREE.Group();
+      mg.position.set(mem.position.x, 0.08, mem.position.z);
+
+      const pylon = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.CylinderGeometry(0.095, 0.165, mem.height, 8)),
+        palette.obsidianMatte,
+      );
+      pylon.position.y = mem.height * 0.5;
+      mg.add(pylon);
+
+      const roleCollar = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.TorusGeometry(0.16, 0.024, 8, 24)),
+        mem.roleRank === 3
+          ? palette.electricVioletGlow
+          : mem.roleRank === 2
+            ? palette.silverGlow
+            : palette.brushedSilver,
+      );
+      roleCollar.rotation.x = Math.PI / 2;
+      roleCollar.position.y = mem.height * 0.78;
+      mg.add(roleCollar);
+
+      const crown = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.SphereGeometry(mem.roleRank === 3 ? 0.115 : 0.085, 14, 12)),
+        mem.roleRank === 3 ? palette.highlightVioletGlow : palette.silverGlow,
+      );
+      crown.position.y = mem.height + 0.12;
+      mg.add(crown);
+
+      const selRing = new THREE.Mesh(memRingGeo, palette.poolRing);
+      selRing.rotation.x = Math.PI / 2;
+      selRing.position.y = 0.02;
+      mg.add(selRing);
+      sanctuarySelectionRings.set(makeSanctuaryKey('member', mem.id), selRing);
+
+      const proxy = new THREE.Mesh(
+        track(sanctuaryGeos, new THREE.CylinderGeometry(0.48, 0.48, mem.height + 0.4, 8)),
+        palette.hitProxy,
+      );
+      proxy.position.y = (mem.height + 0.3) * 0.5;
+      proxy.layers.set(1);
+      proxy.userData.entity = {
+        kind: 'sanctuary',
+        id: mem.id,
+        label: mem.displayName,
+        subtitle: `Team · ${mem.role}`,
+        route: `${projectRoute}?tab=team`,
+        zone: 'team',
+        entityType: 'member',
+      } satisfies WorldEntityMeta;
+      mg.add(proxy);
+      interactables.push(proxy);
+      sanctuaryInteractables.push(proxy);
+      dynamicProjectSanctuaryGroup.add(mg);
+    }
+
+    if (selection) {
+      highlightSanctuarySelection(selection);
     }
   };
 
@@ -876,6 +1345,8 @@ export function buildDraftworkWorld(
     rebuildProjectNodes,
     highlightProjectNode,
     rebuildActiveProjectSanctuary,
+    rebuildInteractiveProjectSanctuary,
+    highlightSanctuarySelection,
     rebuildCommunityNodes,
   };
 }

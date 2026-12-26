@@ -30,6 +30,13 @@ import {
   type WorldViewMode,
   type WorkspaceCompositionMode,
 } from '../lib/spatialWorld';
+import {
+  EMPTY_SANCTUARY_SELECTION,
+  type SanctuaryEntityType,
+  type SanctuarySceneData,
+  type SanctuarySelection,
+  type SanctuaryZoneId,
+} from '../lib/projectSanctuary';
 
 export interface ProjectedDistrictLabel {
   id: WorldDistrictId;
@@ -40,11 +47,13 @@ export interface ProjectedDistrictLabel {
 }
 
 export interface WorldHoveredEntity {
-  kind: 'district' | 'project' | 'community';
+  kind: 'district' | 'project' | 'community' | 'sanctuary';
   id: string;
   label: string;
   subtitle: string;
   route: string;
+  zone?: SanctuaryZoneId;
+  entityType?: SanctuaryEntityType;
   x: number;
   y: number;
 }
@@ -53,6 +62,7 @@ export type WorldEventType =
   | 'project_created'
   | 'project_selected'
   | 'task_completed'
+  | 'milestone_updated'
   | 'document_opened'
   | 'destination_entered';
 
@@ -111,6 +121,14 @@ interface WorldContextValue {
   setSelectedDiscoverSlug: (slug: string | null) => void;
   lastWorldEvent: WorldFeedbackEvent | null;
   emitWorldEvent: (event: Omit<WorldFeedbackEvent, 'seq'>) => void;
+  isProjectSanctuary: boolean;
+  projectSanctuaryData: SanctuarySceneData | null;
+  setProjectSanctuaryData: (data: SanctuarySceneData | null) => void;
+  sanctuarySelection: SanctuarySelection;
+  setSanctuarySelection: (selection: SanctuarySelection) => void;
+  sanctuaryEditing: boolean;
+  setSanctuaryEditing: (editing: boolean) => void;
+  sanctuaryLabelRefs: React.MutableRefObject<Partial<Record<SanctuaryZoneId, HTMLButtonElement | null>>>;
 }
 
 const WorldContext = createContext<WorldContextValue | null>(null);
@@ -159,12 +177,33 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const [selectedDiscoverSlug, setSelectedDiscoverSlug] = useState<string | null>(null);
   const [lastWorldEvent, setLastWorldEvent] = useState<WorldFeedbackEvent | null>(null);
   const [returnStack, setReturnStack] = useState<SpatialReturnPoint[]>([]);
+  const [projectSanctuaryData, setProjectSanctuaryDataState] = useState<SanctuarySceneData | null>(null);
+  const [sanctuarySelection, setSanctuarySelectionState] = useState<SanctuarySelection>(EMPTY_SANCTUARY_SELECTION);
+  const [sanctuaryEditing, setSanctuaryEditing] = useState(false);
 
+  const isProjectSanctuary = useMemo(
+    () => /^\/projects\/(?!create$)[^/]+\/?$/.test(pathname),
+    [pathname],
+  );
+
+  const sanctuaryLabelRefs = useRef<Partial<Record<SanctuaryZoneId, HTMLButtonElement | null>>>({});
   const prevRouteRef = useRef<{ route: string; districtId: WorldDistrictId; label: string } | null>(null);
   const poppingRef = useRef(false);
   const eventSeqRef = useRef(0);
 
-  const panelOpen = viewMode === 'district' && workspaceMode !== 'explore' && activeDistrict !== 'home';
+  const panelOpen =
+    viewMode === 'district' &&
+    workspaceMode !== 'explore' &&
+    activeDistrict !== 'home' &&
+    !isProjectSanctuary;
+
+  const setProjectSanctuaryData = useCallback((data: SanctuarySceneData | null) => {
+    setProjectSanctuaryDataState(data);
+  }, []);
+
+  const setSanctuarySelection = useCallback((selection: SanctuarySelection) => {
+    setSanctuarySelectionState(selection);
+  }, []);
 
   const emitWorldEvent = useCallback((event: Omit<WorldFeedbackEvent, 'seq'>) => {
     eventSeqRef.current += 1;
@@ -193,12 +232,15 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     prevRouteRef.current = { route: pathname, districtId: activeDistrict, label };
   }, [pathname, activeDistrict, activeProjectTelemetry?.name]);
 
-  // Clear project telemetry when leaving /projects/:slug
+  // Clear project telemetry & sanctuary state when leaving /projects/:slug
   useEffect(() => {
-    if (!/^\/projects\/(?!create$)[^/]+/.test(pathname)) {
+    if (!isProjectSanctuary) {
       setActiveProjectTelemetryState(null);
+      setProjectSanctuaryDataState(null);
+      setSanctuarySelectionState(EMPTY_SANCTUARY_SELECTION);
+      setSanctuaryEditing(false);
     }
-  }, [pathname]);
+  }, [isProjectSanctuary]);
 
   // Sync spatial composition state cleanly when navigating via real links or browser history
   useEffect(() => {
@@ -469,6 +511,14 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       setSelectedDiscoverSlug,
       lastWorldEvent,
       emitWorldEvent,
+      isProjectSanctuary,
+      projectSanctuaryData,
+      setProjectSanctuaryData,
+      sanctuarySelection,
+      setSanctuarySelection,
+      sanctuaryEditing,
+      setSanctuaryEditing,
+      sanctuaryLabelRefs,
     }),
     [
       activeDistrict,
@@ -510,6 +560,12 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       selectedDiscoverSlug,
       lastWorldEvent,
       emitWorldEvent,
+      isProjectSanctuary,
+      projectSanctuaryData,
+      setProjectSanctuaryData,
+      sanctuarySelection,
+      setSanctuarySelection,
+      sanctuaryEditing,
     ],
   );
 

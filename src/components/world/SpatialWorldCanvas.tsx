@@ -19,6 +19,11 @@ import {
   type ProjectedLabelCandidate,
   type WorldDistrictId,
 } from '../../lib/spatialWorld';
+import {
+  computeProjectSanctuaryLayout,
+  getSanctuaryCameraPose,
+  type SanctuaryZoneId,
+} from '../../lib/projectSanctuary';
 import { NocturnePostShader, createWorldPalette } from './worldMaterials';
 import { buildDraftworkWorld, type WorldEntityMeta } from './worldBuilders';
 import { SpatialLiteWorldMap } from './SpatialLiteWorldMap';
@@ -49,6 +54,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     activeProjectTelemetry,
     selectedDiscoverSlug,
     lastWorldEvent,
+    isProjectSanctuary,
+    projectSanctuaryData,
+    setSanctuarySelection,
+    sanctuarySelection,
+    sanctuaryEditing,
+    sanctuaryLabelRefs,
   } = useWorld();
 
   const [contextLost, setContextLost] = useState(false);
@@ -68,10 +79,17 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   const postsRef = useRef(posts);
   const telemetryRef = useRef(activeProjectTelemetry);
   const selectedDiscoverRef = useRef(selectedDiscoverSlug);
+  const isSanctuaryRef = useRef(isProjectSanctuary);
+  const sanctuaryDataRef = useRef(projectSanctuaryData);
+  const sanctuarySelRef = useRef(sanctuarySelection);
+  const sanctuaryEditRef = useRef(sanctuaryEditing);
+  const onSanctuarySelectRef = useRef(setSanctuarySelection);
   const requestRenderRef = useRef<() => void>(() => {});
   const snapTargetRef = useRef<() => void>(() => {});
   const rebuildDataRef = useRef<() => void>(() => {});
   const rebuildSanctuaryRef = useRef<() => void>(() => {});
+  const rebuildInteractiveSanctuaryRef = useRef<() => void>(() => {});
+  const highlightSanctuaryRef = useRef<() => void>(() => {});
   const highlightDiscoverRef = useRef<(slug: string | null) => void>(() => {});
   const triggerWorldEventRef = useRef<(type: string) => void>(() => {});
   const applyThemeRef = useRef<(t: 'dark' | 'light') => void>(() => {});
@@ -91,6 +109,11 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   postsRef.current = posts;
   telemetryRef.current = activeProjectTelemetry;
   selectedDiscoverRef.current = selectedDiscoverSlug;
+  isSanctuaryRef.current = isProjectSanctuary;
+  sanctuaryDataRef.current = projectSanctuaryData;
+  sanctuarySelRef.current = sanctuarySelection;
+  sanctuaryEditRef.current = sanctuaryEditing;
+  onSanctuarySelectRef.current = setSanctuarySelection;
 
   const shouldUseWebGL = tierConfig.useWebGL && !contextLost;
 
@@ -109,7 +132,19 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   useEffect(() => {
     snapTargetRef.current();
     requestRenderRef.current();
-  }, [activeDistrict, viewMode, workspaceMode, panelOpen, cameraResetSeq, activeProjectTelemetry?.activeTab]);
+  }, [
+    activeDistrict,
+    viewMode,
+    workspaceMode,
+    panelOpen,
+    cameraResetSeq,
+    isProjectSanctuary,
+    sanctuarySelection.zone,
+    sanctuarySelection.entityType,
+    sanctuarySelection.entityId,
+    sanctuaryEditing,
+    activeProjectTelemetry?.activeTab,
+  ]);
 
   useEffect(() => {
     rebuildDataRef.current();
@@ -117,9 +152,20 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   }, [projects, posts]);
 
   useEffect(() => {
+    if (projectSanctuaryData) return;
     rebuildSanctuaryRef.current();
     requestRenderRef.current();
-  }, [activeProjectTelemetry]);
+  }, [activeProjectTelemetry, projectSanctuaryData]);
+
+  useEffect(() => {
+    rebuildInteractiveSanctuaryRef.current();
+    requestRenderRef.current();
+  }, [projectSanctuaryData]);
+
+  useEffect(() => {
+    highlightSanctuaryRef.current();
+    requestRenderRef.current();
+  }, [sanctuarySelection]);
 
   useEffect(() => {
     highlightDiscoverRef.current(selectedDiscoverSlug);
@@ -276,10 +322,26 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       world.rebuildCommunityNodes(Array.from(uniquePeople.values()));
     };
     syncDynamicData();
-    world.rebuildActiveProjectSanctuary(telemetryRef.current);
+    let cachedSanctuaryLayout = sanctuaryDataRef.current
+      ? computeProjectSanctuaryLayout(sanctuaryDataRef.current)
+      : null;
+    if (sanctuaryDataRef.current) {
+      world.rebuildInteractiveProjectSanctuary(sanctuaryDataRef.current, sanctuarySelRef.current);
+    } else {
+      world.rebuildActiveProjectSanctuary(telemetryRef.current);
+    }
     rebuildDataRef.current = syncDynamicData;
     rebuildSanctuaryRef.current = () => {
       world.rebuildActiveProjectSanctuary(telemetryRef.current);
+    };
+    rebuildInteractiveSanctuaryRef.current = () => {
+      cachedSanctuaryLayout = sanctuaryDataRef.current
+        ? computeProjectSanctuaryLayout(sanctuaryDataRef.current)
+        : null;
+      world.rebuildInteractiveProjectSanctuary(sanctuaryDataRef.current, sanctuarySelRef.current);
+    };
+    highlightSanctuaryRef.current = () => {
+      world.highlightSanctuarySelection(sanctuarySelRef.current);
     };
     highlightDiscoverRef.current = (slug: string | null) => {
       world.highlightProjectNode(slug);
@@ -380,26 +442,38 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const setCameraTargetFromState = () => {
       const mobile = (container.clientWidth || window.innerWidth) < 960;
       const wMode = workspaceModeRef.current;
-      const pose = getCameraPoseForDistrict(districtRef.current, {
-        isMobile: mobile,
-        viewMode: viewModeRef.current,
-        workspaceMode: wMode,
-        panelOpen: panelOpenRef.current,
-        activeTab: telemetryRef.current?.activeTab,
-      });
+      const useSanctuaryPose =
+        isSanctuaryRef.current &&
+        viewModeRef.current === 'district' &&
+        cachedSanctuaryLayout !== null;
+
+      const pose = useSanctuaryPose
+        ? getSanctuaryCameraPose(sanctuarySelRef.current, cachedSanctuaryLayout!, {
+            isMobile: mobile,
+            editing: sanctuaryEditRef.current,
+          })
+        : getCameraPoseForDistrict(districtRef.current, {
+            isMobile: mobile,
+            viewMode: viewModeRef.current,
+            workspaceMode: wMode,
+            panelOpen: panelOpenRef.current,
+            activeTab: telemetryRef.current?.activeTab,
+          });
       flightStartPos.copy(camera.position);
       desiredPos.set(pose.position.x, pose.position.y, pose.position.z);
       desiredTarget.set(pose.target.x, pose.target.y, pose.target.z);
       flightTotalDist = flightStartPos.distanceTo(desiredPos);
       applyHighlightDistrict(districtRef.current, true);
 
-      // Calm lighting & bloom in focused workspace mode without destroying the 3D scene
+      // Calm lighting & bloom in focused/editing modes without destroying the 3D scene
       const dark = themeRef.current === 'dark';
-      const isFocused = wMode === 'focused' && viewModeRef.current === 'district' && districtRef.current !== 'home';
-      hubPoint.intensity = dark ? (isFocused ? 10 : 18) : (isFocused ? 4 : 6);
-      rimLight.intensity = dark ? (isFocused ? 1.45 : 2.2) : (isFocused ? 0.5 : 0.65);
+      const isCalm =
+        (wMode === 'focused' && !isSanctuaryRef.current && viewModeRef.current === 'district' && districtRef.current !== 'home') ||
+        (isSanctuaryRef.current && sanctuaryEditRef.current);
+      hubPoint.intensity = dark ? (isCalm ? 10 : isSanctuaryRef.current ? 24 : 18) : (isCalm ? 4 : 6);
+      rimLight.intensity = dark ? (isCalm ? 1.4 : isSanctuaryRef.current ? 2.5 : 2.2) : (isCalm ? 0.5 : 0.65);
       if (bloomPass) {
-        bloomPass.strength = dark ? (isFocused ? 0.14 : 0.24) : (isFocused ? 0.05 : 0.08);
+        bloomPass.strength = dark ? (isCalm ? 0.14 : 0.24) : (isCalm ? 0.05 : 0.08);
       }
     };
     snapTargetRef.current = setCameraTargetFromState;
@@ -449,7 +523,58 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       const cw = container.clientWidth || window.innerWidth;
       const ch = container.clientHeight || window.innerHeight;
       const wMode = workspaceModeRef.current;
-      const hideAll = hudHiddenRef.current || (wMode === 'focused' && viewModeRef.current === 'district');
+      const inSanctuary =
+        isSanctuaryRef.current &&
+        viewModeRef.current === 'district' &&
+        cachedSanctuaryLayout !== null;
+
+      // Project interactive 3D sector anchors when inside a Project Sanctuary
+      const sanctuaryZones: SanctuaryZoneId[] = ['core', 'tasks', 'roadmap', 'knowledge', 'team'];
+      for (const zId of sanctuaryZones) {
+        const sEl = sanctuaryLabelRefs.current[zId];
+        if (!sEl) continue;
+        if (!inSanctuary || hudHiddenRef.current || sanctuaryEditRef.current) {
+          sEl.style.opacity = '0';
+          sEl.style.pointerEvents = 'none';
+          continue;
+        }
+        const anchor = cachedSanctuaryLayout?.zoneAnchors.find((a) => a.zone === zId);
+        if (!anchor) {
+          sEl.style.opacity = '0';
+          sEl.style.pointerEvents = 'none';
+          continue;
+        }
+        const isSelectedZone = sanctuarySelRef.current.zone === zId;
+        const inInspectorMode = sanctuarySelRef.current.zone !== 'core';
+        // Avoid floating the active zone's own label over the background while its inspector is already open
+        if (inInspectorMode && isSelectedZone) {
+          sEl.style.opacity = '0';
+          sEl.style.pointerEvents = 'none';
+          continue;
+        }
+        projVec.set(anchor.worldPosition.x, anchor.worldPosition.y, anchor.worldPosition.z);
+        projVec.project(camera);
+        const inFront = projVec.z >= -1 && projVec.z <= 1;
+        const sx = (projVec.x * 0.5 + 0.5) * cw;
+        const sy = (-projVec.y * 0.5 + 0.5) * ch;
+        const isInspectorOpen = inInspectorMode && cw >= 1024;
+        const rightLimit = isInspectorOpen ? cw - 472 : cw - 52;
+        const overlapsTitlePlate = sx < 470 && sy < 176;
+        const onScreen = sx > 44 && sx < rightLimit && sy > 84 && sy < ch - 84 && !overlapsTitlePlate;
+        if (inFront && onScreen) {
+          sEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+          sEl.style.opacity = inInspectorMode ? '0.58' : isSelectedZone ? '1' : '0.88';
+          sEl.style.pointerEvents = 'auto';
+        } else {
+          sEl.style.opacity = '0';
+          sEl.style.pointerEvents = 'none';
+        }
+      }
+
+      const hideAll =
+        hudHiddenRef.current ||
+        inSanctuary ||
+        (wMode === 'focused' && viewModeRef.current === 'district');
 
       const candidates: ProjectedLabelCandidate[] = [];
       const distMap = new Map<WorldDistrictId, number>();
@@ -714,7 +839,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     };
 
     triggerWorldEventRef.current = (type: string) => {
-      if (type === 'task_completed' || type === 'document_opened') {
+      if (type === 'task_completed' || type === 'milestone_updated' || type === 'document_opened') {
         const pd = getDistrictById('projects');
         palette.triggerRipple(pd.position.x, pd.position.z, elapsed);
       } else if (type === 'project_created') {
@@ -850,6 +975,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
             flyToRef.current('projects', { openPanel: true, routeOverride: entity.route });
           } else if (entity.kind === 'community') {
             flyToRef.current('profile', { openPanel: true, routeOverride: entity.route });
+          } else if (entity.kind === 'sanctuary' && entity.zone) {
+            onSanctuarySelectRef.current({
+              zone: entity.zone,
+              entityType: entity.entityType ?? 'none',
+              entityId: entity.entityType && entity.entityType !== 'none' ? entity.id : null,
+            });
           }
         }
       }
