@@ -1039,6 +1039,9 @@ export async function unsealGmailOAuthLaunchTicket(
   }
   try {
     const combined = base64UrlDecodeBytes(ticket);
+    // Reject non-canonical base64url spellings. Otherwise two different final
+    // characters can decode to the same bytes when the unused trailing bits vary.
+    if (base64UrlEncodeBytes(combined) !== ticket) return null;
     if (combined.length <= 28) return null; // 12-byte IV + 16-byte GCM tag minimum
     const iv = new Uint8Array(combined.subarray(0, 12));
     const ciphertext = new Uint8Array(combined.subarray(12));
