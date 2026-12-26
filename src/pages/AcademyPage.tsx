@@ -111,11 +111,11 @@ export default function AcademyPage() {
   const [progress, setProgress] = useState<Record<string, LessonProgressRecord>>({});
   const [mastery, setMastery] = useState<Record<string, ConceptMasteryRecord>>({});
   const [recs, setRecs] = useState<AcademyOverviewResponse['recommendations']>({
-    nextLessonId: 'python-01',
-    nextLessonReason: 'Start your structured path from fundamentals',
+    nextLessonId: null,
+    nextLessonReason: null,
     revisionConcepts: [],
     overallCompletionPct: 0,
-    totalPlanLessons: 14,
+    totalPlanLessons: 0,
     completedLessons: 0,
   });
   const [mentorMessages, setMentorMessages] = useState<MentorMessageRecord[]>([]);
@@ -171,13 +171,6 @@ export default function AcademyPage() {
       setMentorMessages(data.recentMentor);
       setGeneratedPlan(planData.plan);
       setPlanTracks(planData.plan?.tracks ?? []);
-      if (planData.plan?.tracks.length) {
-        const currentTrack = planData.plan.tracks.find((track) => track.id === selectedTrackId);
-        const nextTrack = currentTrack ?? planData.plan.tracks[0];
-        const currentLesson = nextTrack.lessons.find((lesson) => lesson.id === selectedLessonId);
-        setSelectedTrackId(nextTrack.id);
-        setSelectedLessonId(currentLesson?.id ?? nextTrack.lessons[0].id);
-      }
       setErrorBanner(null);
     } catch {
       setErrorBanner('Could not refresh Academy progress right now.');
@@ -221,6 +214,19 @@ export default function AcademyPage() {
     void loadOverview();
     void loadForum();
   }, [loadForum, loadOverview, signedIn]);
+
+  useEffect(() => {
+    if (!planTracks.length) return;
+    const selectedTrack = planTracks.find((track) => track.id === selectedTrackId);
+    if (!selectedTrack) {
+      setSelectedTrackId(planTracks[0].id);
+      setSelectedLessonId(planTracks[0].lessons[0].id);
+      return;
+    }
+    if (!selectedTrack.lessons.some((lesson) => lesson.id === selectedLessonId)) {
+      setSelectedLessonId(selectedTrack.lessons[0].id);
+    }
+  }, [planTracks, selectedLessonId, selectedTrackId]);
 
   useEffect(() => {
     if (activeChamber === 'theatre') {
@@ -547,7 +553,7 @@ export default function AcademyPage() {
 
           {generatedPlan && <div className="border border-white/10 bg-[#121526]/92 p-3 text-xs"><p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#a78bfa]">Your AI-authored curriculum · v{generatedPlan.version}</p><h2 className="mt-1 text-sm font-semibold text-[#f1f0f7]">{generatedPlan.title}</h2><p className="mt-1 text-[#c6cde4]">{generatedPlan.summary}</p><p className="mt-1 text-[11px] text-[#9da7cb]">Outcome: {generatedPlan.targetOutcome} · {generatedPlan.estimatedWeeks} weeks · {planTracks.reduce((sum, track) => sum + track.lessons.length, 0)} lessons</p></div>}
 
-          {recs.nextLessonId && (
+          {generatedPlan && recs.nextLessonId && (
             <div className="flex items-center justify-between gap-3 border border-[#a78bfa]/45 bg-[#1b1836] p-3">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#c4b5fd]">
