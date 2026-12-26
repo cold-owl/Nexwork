@@ -183,7 +183,7 @@ test('Worker v3 parity: X-Request-Id, CORS expose, 401/403 before 501, real base
     const aiExec = await call(env, '/api/ai/execute', {
       method: 'POST',
       token: userToken,
-      body: { taskId: 'architecture_explain', prompt: 'Explain the difference between a queue and a database transaction.' },
+      body: { taskId: 'idea_refinement', prompt: 'Improve this project idea and identify its main risks.' },
     });
     assert.equal(aiExec.status, 503);
     assert.match(String(aiExec.json.error), /AI provider is not configured/i);
