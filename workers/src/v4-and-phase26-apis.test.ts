@@ -238,6 +238,63 @@ test('Phase 2 & 3 project routes: task dependencies (with cycle block), watch to
   const att = await api(env, 'GET', '/api/projects/alpha-proj/attachments');
   assert.equal(att.status, 200);
   assert.equal(att.json.r2Configured, false);
+
+  // Project documents: preview contract is supported by the production Worker too.
+  const createdDoc = await api(env, 'POST', '/api/projects/alpha-proj/docs', {
+    cookie: owner.cookie,
+    body: {
+      title: 'Architecture Notes',
+      section: 'Engineering',
+      contentMarkdown: '# Initial design\\n\\nDocument the system boundaries.',
+    },
+  });
+  assert.equal(createdDoc.status, 201, createdDoc.text);
+  const docId = String(createdDoc.json.doc.id);
+  assert.equal(createdDoc.json.doc.title, 'Architecture Notes');
+
+  // Active project members can edit document fields without changing its stable slug.
+  const originalSlug = String(createdDoc.json.doc.slug);
+  const editedDoc = await api(env, 'PATCH', `/api/projects/alpha-proj/docs/${encodeURIComponent(docId)}`, {
+    cookie: member.cookie,
+    body: {
+      title: 'Architecture and Runtime Notes',
+      section: 'Design',
+      contentMarkdown: '# Updated architecture\\n\\nDocument the current runtime.',
+    },
+  });
+  assert.equal(editedDoc.status, 200, editedDoc.text);
+  assert.equal(editedDoc.json.doc.title, 'Architecture and Runtime Notes');
+  assert.equal(editedDoc.json.doc.section, 'Design');
+  assert.equal(editedDoc.json.doc.slug, originalSlug);
+
+  // Archiving is a PATCH operation; archived documents no longer appear in the default list.
+  const archivedDoc = await api(env, 'PATCH', `/api/projects/alpha-proj/docs/${encodeURIComponent(docId)}`, {
+    cookie: owner.cookie,
+    body: { archived: true },
+  });
+  assert.equal(archivedDoc.status, 200, archivedDoc.text);
+  assert.ok(archivedDoc.json.doc.archivedAt);
+
+  const visibleDocs = await api(env, 'GET', '/api/projects/alpha-proj/docs');
+  assert.equal(visibleDocs.status, 200);
+  assert.equal(visibleDocs.json.docs.some((doc: { id: string }) => doc.id === docId), false);
+
+  // Archived documents can be restored without recreating their identity.
+  const restoredDoc = await api(env, 'PATCH', `/api/projects/alpha-proj/docs/${encodeURIComponent(docId)}`, {
+    cookie: member.cookie,
+    body: { archived: false },
+  });
+  assert.equal(restoredDoc.status, 200, restoredDoc.text);
+  assert.equal(restoredDoc.json.doc.archivedAt, null);
+
+  const restoredList = await api(env, 'GET', '/api/projects/alpha-proj/docs');
+  assert.equal(restoredList.json.docs.some((doc: { id: string }) => doc.id === docId), true);
+
+  const invalidDocUpdate = await api(env, 'PATCH', `/api/projects/alpha-proj/docs/${encodeURIComponent(docId)}`, {
+    cookie: member.cookie,
+    body: { title: 'x' },
+  });
+  assert.equal(invalidDocUpdate.status, 400);
 });
 
 test('v4 Marketplace: eligibility, service publish, order lifecycle RBAC, review triggers, reputation & disputes', async () => {
