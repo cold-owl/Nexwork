@@ -1019,7 +1019,7 @@ export async function handleAcademyWorkerRoute(
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
       const parsed = mentorAskSchema.safeParse(body.data);
       if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid mentor question.');
-      const lessonInfo = parsed.data.lessonId ? getLessonById(parsed.data.lessonId) : null;
+      const lessonInfo = parsed.data.lessonId ? await findGeneratedLesson(env.DB, auth.user.id, parsed.data.lessonId) : null;
       const profileRow = await env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(auth.user.id).first<ProfileRow>();
       const profile = mapProfile(profileRow);
       const review = await callAi(env, {
@@ -1098,7 +1098,7 @@ export async function handleAcademyWorkerRoute(
       if (!post) return jsonResponse({ error: 'Forum question not found.' }, 404, request, env, { noStore: true });
       const profileRow = await env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(auth.user.id).first<ProfileRow>();
       const profile = mapProfile(profileRow);
-      const lesson = post.lessonId ? getLessonById(post.lessonId) : null;
+      const lesson = post.lessonId ? await findGeneratedLesson(env.DB, auth.user.id, post.lessonId) : null;
       const review = await callAi(env, {
         mode: 'explain', style: profile?.explanationStyle || 'step_by_step',
         prompt: 'Forum question title: ' + post.title + '\nBody: ' + post.body,
