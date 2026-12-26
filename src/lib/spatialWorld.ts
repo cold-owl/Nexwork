@@ -454,7 +454,7 @@ export function getDistrictForRoute(pathname: string): WorldDistrictId {
     return 'dashboard';
   }
   if (path.startsWith('/nysor')) return 'nysor';
-  if (path.startsWith('/academy')) return 'academy';
+  if (path.startsWith('/academy') || path.startsWith('/mentorship')) return 'academy';
   if (path.startsWith('/gaming') || path.startsWith('/challenges') || path.startsWith('/leaderboards') || path.startsWith('/achievements')) {
     return 'gaming';
   }
@@ -463,7 +463,7 @@ export function getDistrictForRoute(pathname: string): WorldDistrictId {
     return 'wallet';
   }
   if (path.startsWith('/community') || path.startsWith('/network') || path.startsWith('/guilds') ||
-      path.startsWith('/organizations') || path.startsWith('/mentorship') || path.startsWith('/collaboration') ||
+      path.startsWith('/organizations') || path.startsWith('/collaboration') ||
       path.startsWith('/opportunities') || path.startsWith('/talent')) {
     return 'community';
   }
