@@ -295,16 +295,17 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
   '0024_economy_hardening.sql',
   '0025_atomic_review_outbox.sql',
   '0026_the_academy.sql',
+  '0027_ai_authored_academy_plans.sql',
 ]);
 
 export const MIGRATION_RANGE_LABEL = `0001-${String(ALL_MIGRATIONS_FULL.length).padStart(4, '0')}`;
-export const EXPECTED_FULL_INDEX_COUNT = 213;
+export const EXPECTED_FULL_INDEX_COUNT = 214;
 export const EXPECTED_FULL_TRIGGER_COUNT = 35;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
   'academy_concept_mastery', 'academy_forum_posts', 'academy_forum_replies',
   'academy_forum_reports', 'academy_lesson_progress', 'academy_learner_profiles',
-  'academy_mentor_messages', 'academy_submissions',
+  'academy_mentor_messages', 'academy_submissions', 'academy_generated_plans',
   'account_restrictions', 'ai_usage_logs', 'api_keys', 'async_team_updates',
   'attribution_disputes', 'audit_logs', 'automation_executions', 'bookmarks',
   'cloud_workspace_records', 'community_accepted_answers', 'community_bookmarks',
