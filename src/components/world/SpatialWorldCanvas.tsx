@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -19,6 +20,12 @@ import {
   type ProjectedLabelCandidate,
   type WorldDistrictId,
 } from '../../lib/spatialWorld';
+import { getChamberById } from '../../lib/academy';
+import {
+  getNearestProximityPrompt,
+  resolveWorldCollisions,
+  type ProximityPromptTarget,
+} from '../../lib/nocturneAssets';
 import {
   computeProjectSanctuaryLayout,
   getSanctuaryCameraPose,
@@ -36,6 +43,36 @@ import { buildDraftworkWorld, type WorldEntityMeta } from './worldBuilders';
 import { createSpatialTaskCourtController } from './spatialTaskBuilders';
 import { SpatialLiteWorldMap } from './SpatialLiteWorldMap';
 import { NOCTURNE_SCROLL_EVENT } from '../motion/NocturneScrollChoreography';
+import {
+  WORLD_ENVELOPE,
+  getMasterplanCenterWorld,
+  getMasterplanDistrictById,
+  selectNextQualityProfile,
+  type MasterplanDistrictId,
+  type QualityProfileId,
+} from '../../lib/nocturneMasterplan';
+import {
+  DISTRICT_ARCHITECTURE_SPECS,
+  buildDistrictChoreographyPath,
+  clampInsideInterior,
+  easeArchitectural,
+  getChoreographyPhase,
+  sampleSplinePolyline,
+  type ChoreographyState,
+  type WorldChoreographyPath,
+} from '../../lib/nocturneChoreography';
+import type { StreamingSnapshot } from '../../lib/worldStreaming';
+import { createNocturneMaterialLibrary } from './nocturneMaterials';
+import { buildNocturneMasterplan } from './nocturneMasterplanBuilder';
+
+export const NOCTURNE_POINTER_LOCK_EVENT = 'draftwork:toggle-pointer-lock';
+export const NOCTURNE_POINTER_LOCK_STATE_EVENT = 'draftwork:pointer-lock-state';
+export const NOCTURNE_PROXIMITY_EVENT = 'draftwork:proximity-prompt';
+export const NOCTURNE_MASTERPLAN_TRAVEL_EVENT = 'nocturne:masterplan-travel';
+export const NOCTURNE_STREAMING_SNAPSHOT_EVENT = 'nocturne:streaming-snapshot';
+export const NOCTURNE_CHOREOGRAPHY_EXIT_EVENT = 'nocturne:choreography-exit';
+export const NOCTURNE_INTERIOR_ANCHOR_EVENT = 'nocturne:interior-anchor';
+export const NOCTURNE_CHOREOGRAPHY_STATE_EVENT = 'nocturne:choreography-state';
 
 export interface SpatialWorldCanvasProps {
   /** DOM refs for zero-re-render 3D-projected district beacon labels */
@@ -229,7 +266,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     renderer.domElement.setAttribute('data-testid', 'draftwork-world-canvas');
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = isSw ? 1.12 : 1.06;
+    const isDarkInit = themeRef.current === 'dark';
+    renderer.toneMappingExposure = isDarkInit ? (isSw ? 1.28 : 1.24) : 1.02;
     renderer.shadowMap.enabled = !isSw && initialTier.shadows;
     if (renderer.shadowMap.enabled) {
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -239,12 +277,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const isDarkInit = themeRef.current === 'dark';
-    const bgHex = isDarkInit ? 0x06040a : 0xf0edf5;
+    const bgHex = isDarkInit ? 0x24213e : 0xf0edf5;
+    const fogHex = isDarkInit ? 0x3b335c : 0xe9e5f2;
     scene.background = new THREE.Color(bgHex);
-    scene.fog = new THREE.FogExp2(bgHex, isDarkInit ? 0.0072 : 0.0046);
+    scene.fog = new THREE.FogExp2(fogHex, isDarkInit ? 0.00052 : 0.00042);
 
-    const camera = new THREE.PerspectiveCamera(WORLD_DEFAULT_FOV, width / height, 0.4, 280);
+    const camera = new THREE.PerspectiveCamera(WORLD_DEFAULT_FOV, width / height, 0.4, 3600);
     const initialMobile = width < 960;
     const initPose = getCameraPoseForDistrict(districtRef.current, {
       isMobile: initialMobile,
@@ -260,64 +298,166 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const desiredTarget = new THREE.Vector3(initPose.target.x, initPose.target.y, initPose.target.z);
     const flightStartPos = desiredPos.clone();
     let flightTotalDist = 0;
+    let targetFov = WORLD_DEFAULT_FOV;
+    let lastViewMode: typeof viewModeRef.current = viewModeRef.current;
+    let preOverviewDistrict: WorldDistrictId | null = null;
+    let preOverviewPos: THREE.Vector3 | null = null;
+    let preOverviewTarget: THREE.Vector3 | null = null;
     camera.lookAt(currentTarget);
 
-    // PMREM environment reflections for dark obsidian, chrome & brushed silver
+    // PMREM environment reflections reading clearly across stone, steel & smoked glass
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.06);
+    const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.05);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = isDarkInit ? 0.48 : 0.82;
+    scene.environmentIntensity = isDarkInit ? 1.05 : 1.0;
     pmrem.dispose();
 
-    // Nocturne sculptural gallery lighting: deep void shadows + electric rim separation
+    // Three-layer architectural illumination:
+    // 1. Primary warm-white architectural key + bright indirect fill
     const hemi = new THREE.HemisphereLight(
-      isDarkInit ? 0xb7a7db : 0xf7f5fa,
-      isDarkInit ? 0x0d0716 : 0x766c8c,
-      isDarkInit ? 0.46 : 1.05,
+      isDarkInit ? 0xe8e4f8 : 0xfaf9fd,
+      isDarkInit ? 0x645c82 : 0x867ea0,
+      isDarkInit ? 1.35 : 1.15,
     );
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(isDarkInit ? 0xeae5f2 : 0xfffdff, isDarkInit ? 1.75 : 1.75);
-    keyLight.position.set(34, 42, 30);
+    const keyLight = new THREE.DirectionalLight(isDarkInit ? 0xfff2dc : 0xfffdf9, isDarkInit ? 2.95 : 2.15);
+    keyLight.position.set(42, 58, 38);
     if (renderer.shadowMap.enabled) {
       keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
+      const mapSize = initialTier.tier === 'full' ? 2048 : 1024;
+      keyLight.shadow.mapSize.set(mapSize, mapSize);
       keyLight.shadow.camera.near = 10;
-      keyLight.shadow.camera.far = 155;
-      const d = 52;
+      keyLight.shadow.camera.far = 200;
+      const d = 64;
       keyLight.shadow.camera.left = -d;
       keyLight.shadow.camera.right = d;
       keyLight.shadow.camera.top = d;
       keyLight.shadow.camera.bottom = -d;
-      keyLight.shadow.bias = -0.0005;
-      keyLight.shadow.normalBias = 0.025;
+      keyLight.shadow.bias = -0.0004;
+      keyLight.shadow.normalBias = 0.028;
     }
     scene.add(keyLight);
 
-    // Controlled electric-violet back-rim separating obsidian silhouettes from the void
-    const rimLight = new THREE.DirectionalLight(0xa855f7, isDarkInit ? 1.95 : 0.6);
-    rimLight.position.set(-34, 24, -36);
+    // Soft opposite cool-neutral architectural fill preventing crushed black shadows
+    const fillLight = new THREE.DirectionalLight(0xdde5f5, isDarkInit ? 0.78 : 0.6);
+    fillLight.position.set(-48, 28, 32);
+    scene.add(fillLight);
+
+    // 2. Secondary cool-lavender back-rim preserving the NOCTURNE twilight identity
+    const rimLight = new THREE.DirectionalLight(0xb89ef7, isDarkInit ? 1.45 : 0.58);
+    rimLight.position.set(-40, 34, -44);
     scene.add(rimLight);
 
-    // Movable active-zone spotlight softly tinting surrounding obsidian geometry
-    const hubPoint = new THREE.PointLight(0x7629d9, isDarkInit ? 16 : 5, 44, 1.8);
-    hubPoint.position.set(0, 8.2, 4.5);
+    // Subtle GPU-only architectural RectAreaLight ceiling panels inside the Central Nexus
+    let rectLightWarm: THREE.RectAreaLight | null = null;
+    let rectLightLavender: THREE.RectAreaLight | null = null;
+    if (!isSw && initialTier.tier === 'full') {
+      RectAreaLightUniformsLib.init();
+      rectLightWarm = new THREE.RectAreaLight(0xfff0d8, isDarkInit ? 4.5 : 1.1, 14, 7);
+      rectLightWarm.position.set(6.5, 13.5, 4.0);
+      rectLightWarm.lookAt(0, 4.5, 0);
+      scene.add(rectLightWarm);
+
+      rectLightLavender = new THREE.RectAreaLight(0xd8cff8, isDarkInit ? 2.8 : 0.85, 12, 6);
+      rectLightLavender.position.set(-6.5, 10.5, -2.5);
+      rectLightLavender.lookAt(0, 4.8, 0);
+      scene.add(rectLightLavender);
+    }
+
+    // 3. Restrained active-zone accent point light highlighting the current landmark
+    const hubPoint = new THREE.PointLight(0x9b6ae8, isDarkInit ? 18 : 6, 56, 1.65);
+    hubPoint.position.set(0, 11.2, 5.5);
     scene.add(hubPoint);
 
-    // Subtle cursor-reactive electric violet light floating over the obsidian basin
+    // Gentle cursor-reactive electric violet light floating over the stone basin
     const cursorLight = new THREE.PointLight(0xa855f7, 0, 22, 1.8);
-    cursorLight.position.set(0, 2.2, 0);
+    cursorLight.position.set(0, 2.4, 0);
     scene.add(cursorLight);
 
-    let targetHubIntensity = isDarkInit ? 16 : 5;
-    let targetRimIntensity = isDarkInit ? 1.95 : 0.6;
-    let targetBloomStrength = isDarkInit ? 0.13 : 0.035;
+    let targetHubIntensity = isDarkInit ? 18 : 6;
+    let targetRimIntensity = isDarkInit ? 1.45 : 0.58;
+    let targetBloomStrength = isDarkInit ? 0.08 : 0.025;
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy?.() ?? 1;
     const palette = createWorldPalette(themeRef.current, maxAniso, isSw);
     const particleCount = isSw ? 140 : Math.round(360 * initialTier.particleFactor);
     const world = buildDraftworkWorld(palette, particleCount);
     scene.add(world.root);
+
+    // Mount the continuous 2,400 x 2,000 m NOCTURNE masterplan (zero overlap with inner +/-42m hub)
+    const masterplanMats = createNocturneMaterialLibrary(maxAniso);
+    const masterplan = buildNocturneMasterplan(masterplanMats);
+    scene.add(masterplan.root);
+
+    // Streaming, portal choreography & adaptive quality governor state
+    let activeMasterplanDistrictId: MasterplanDistrictId | null = null;
+    let activeInteriorDistrictId: MasterplanDistrictId | null = null;
+    let activeAnchorId: string | null = null;
+    let masterplanRoamActive = false;
+    let choreographyState: ChoreographyState = 'explore';
+    let activeChoreography: { path: WorldChoreographyPath; elapsedSec: number } | null = null;
+
+    const emitChoreographyState = (
+      state: ChoreographyState,
+      districtId: MasterplanDistrictId | null,
+      anchorId: string | null = activeAnchorId,
+    ) => {
+      choreographyState = state;
+      activeAnchorId = anchorId;
+      window.dispatchEvent(
+        new CustomEvent(NOCTURNE_CHOREOGRAPHY_STATE_EVENT, {
+          detail: { state, districtId, anchorId },
+        }),
+      );
+    };
+
+    const interruptChoreography = () => {
+      if (activeChoreography) {
+        activeChoreography = null;
+        emitChoreographyState(activeInteriorDistrictId ? 'reveal' : 'explore', activeMasterplanDistrictId, activeAnchorId);
+      }
+    };
+
+    let currentQualityProfile: QualityProfileId = isSw
+      ? 'performance'
+      : initialMobile
+        ? 'mobile'
+        : initialTier.tier === 'full'
+          ? 'high'
+          : 'balanced';
+    let slowFrameStreak = 0;
+    let fastFrameStreak = 0;
+    let avgFrameMs = 16.0;
+    let lastStreamCamX = camera.position.x;
+    let lastStreamCamZ = camera.position.z;
+    let lastStreamTime = 0;
+    let lastSnapshotEmitTime = 0;
+
+    const runMasterplanStreaming = (nowMs: number, forceEmit = false) => {
+      const elapsedSec = lastStreamTime > 0 ? Math.max(0.016, (nowMs - lastStreamTime) / 1000) : 0.1;
+      const vx = (camera.position.x - lastStreamCamX) / elapsedSec;
+      const vz = (camera.position.z - lastStreamCamZ) / elapsedSec;
+      lastStreamCamX = camera.position.x;
+      lastStreamCamZ = camera.position.z;
+      lastStreamTime = nowMs;
+
+      const snapshot: StreamingSnapshot = masterplan.updateStreaming({
+        cameraX: camera.position.x,
+        cameraZ: camera.position.z,
+        velocityX: vx,
+        velocityZ: vz,
+        targetDistrictId: activeMasterplanDistrictId,
+        activeInteriorDistrictId,
+        profileId: currentQualityProfile,
+      });
+
+      if (forceEmit || nowMs - lastSnapshotEmitTime >= 400) {
+        lastSnapshotEmitTime = nowMs;
+        window.dispatchEvent(new CustomEvent<StreamingSnapshot>(NOCTURNE_STREAMING_SNAPSHOT_EVENT, { detail: snapshot }));
+      }
+    };
+    runMasterplanStreaming(performance.now(), true);
 
     const projectsOrigin = getWorldDistrict('projects').position;
     const taskCourt = createSpatialTaskCourtController(
@@ -424,9 +564,9 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       composer.addPass(new RenderPass(scene, camera));
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        isDarkInit ? 0.13 : 0.035,
-        0.38,
-        0.92,
+        isDarkInit ? 0.08 : 0.025,
+        0.34,
+        0.96,
       );
       composer.addPass(bloomPass);
       filmPass = new ShaderPass(NocturnePostShader);
@@ -444,25 +584,29 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const applyThemeToWorld = (next: 'dark' | 'light') => {
       const dark = next === 'dark';
-      const nextBg = dark ? 0x06040a : 0xf0edf5;
+      const nextBg = dark ? 0x24213e : 0xf0edf5;
+      const nextFog = dark ? 0x3b335c : 0xe9e5f2;
       (scene.background as THREE.Color).setHex(nextBg);
       if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.setHex(nextBg);
-        scene.fog.density = dark ? 0.0072 : 0.0046;
+        scene.fog.color.setHex(nextFog);
+        scene.fog.density = dark ? 0.0028 : 0.0026;
       }
-      scene.environmentIntensity = dark ? 0.48 : 0.82;
-      renderer.toneMappingExposure = dark ? (isSw ? 1.12 : 1.06) : 1.0;
-      hemi.color.setHex(dark ? 0xb7a7db : 0xf7f5fa);
-      hemi.groundColor.setHex(dark ? 0x0d0716 : 0x766c8c);
-      hemi.intensity = dark ? 0.46 : 1.05;
-      keyLight.color.setHex(dark ? 0xeae5f2 : 0xfffdff);
-      keyLight.intensity = 1.75;
-      targetRimIntensity = dark ? 1.95 : 0.6;
-      targetHubIntensity = dark ? 16 : 5;
-      targetBloomStrength = dark ? 0.13 : 0.035;
+      scene.environmentIntensity = dark ? 1.05 : 1.0;
+      renderer.toneMappingExposure = dark ? (isSw ? 1.28 : 1.24) : 1.02;
+      hemi.color.setHex(dark ? 0xe8e4f8 : 0xfaf9fd);
+      hemi.groundColor.setHex(dark ? 0x645c82 : 0x867ea0);
+      hemi.intensity = dark ? 1.35 : 1.15;
+      keyLight.color.setHex(dark ? 0xfff2dc : 0xfffdf9);
+      keyLight.intensity = dark ? 2.95 : 2.15;
+      fillLight.intensity = dark ? 0.78 : 0.6;
+      targetRimIntensity = dark ? 1.45 : 0.58;
+      targetHubIntensity = dark ? 18 : 6;
+      targetBloomStrength = dark ? 0.08 : 0.025;
       rimLight.intensity = targetRimIntensity;
       hubPoint.intensity = targetHubIntensity;
-      cursorLight.intensity = dark ? cursorCurrentStrength * 9 : 0;
+      if (rectLightWarm) rectLightWarm.intensity = dark ? 4.5 : 1.1;
+      if (rectLightLavender) rectLightLavender.intensity = dark ? 2.8 : 0.85;
+      cursorLight.intensity = dark ? cursorCurrentStrength * 8 : 0;
       if (bloomPass) {
         bloomPass.strength = targetBloomStrength;
       }
@@ -523,40 +667,89 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           ? tcLayout.nodesById[sanctuarySelRef.current.entityId] ?? null
           : null;
 
-      const pose = focusedTaskNode
-        ? getFocusedTaskCameraPose(focusedTaskNode, projectsOrigin, { isMobile: mobile })
-        : inTaskCourt
-          ? getTaskCourtOverviewCameraPose(projectsOrigin, {
-              isMobile: mobile,
-              focusedRegion: focusedRegionRef.current,
-            })
-          : useSanctuaryPose
-            ? getSanctuaryCameraPose(sanctuarySelRef.current, cachedSanctuaryLayout!, {
+      // Save exploration pose when entering Atlas overview so exiting returns cleanly
+      const nextViewMode = viewModeRef.current;
+      if (nextViewMode === 'overview' && lastViewMode !== 'overview') {
+        preOverviewDistrict = districtRef.current;
+        preOverviewPos = baseCameraPos.clone();
+        preOverviewTarget = currentTarget.clone();
+      }
+      const returningFromOverview =
+        lastViewMode === 'overview' &&
+        nextViewMode !== 'overview' &&
+        preOverviewDistrict === districtRef.current &&
+        preOverviewPos !== null &&
+        preOverviewTarget !== null;
+      lastViewMode = nextViewMode;
+
+      const pose = returningFromOverview
+        ? {
+            position: { x: preOverviewPos!.x, y: preOverviewPos!.y, z: preOverviewPos!.z },
+            target: { x: preOverviewTarget!.x, y: preOverviewTarget!.y, z: preOverviewTarget!.z },
+          }
+        : focusedTaskNode
+          ? getFocusedTaskCameraPose(focusedTaskNode, projectsOrigin, { isMobile: mobile })
+          : inTaskCourt
+            ? getTaskCourtOverviewCameraPose(projectsOrigin, {
                 isMobile: mobile,
-                editing: sanctuaryEditRef.current,
+                focusedRegion: focusedRegionRef.current,
               })
-            : getCameraPoseForDistrict(districtRef.current, {
-                isMobile: mobile,
-                viewMode: viewModeRef.current,
-                workspaceMode: wMode,
-                panelOpen: panelOpenRef.current,
-                activeTab: telemetryRef.current?.activeTab,
-              });
+            : useSanctuaryPose
+              ? getSanctuaryCameraPose(sanctuarySelRef.current, cachedSanctuaryLayout!, {
+                  isMobile: mobile,
+                  editing: sanctuaryEditRef.current,
+                })
+              : districtRef.current === 'academy' && nextViewMode === 'district'
+                ? (() => {
+                    const seg = window.location.pathname.split('/')[2];
+                    const ch = getChamberById(seg);
+                    const origin = getDistrictById('academy').position;
+                    return {
+                      position: {
+                        x: origin.x + ch.cameraPosOffset.x,
+                        y: origin.y + (mobile ? ch.cameraPosOffset.y * 1.18 : ch.cameraPosOffset.y),
+                        z: origin.z + ch.cameraPosOffset.z,
+                      },
+                      target: {
+                        x: origin.x + ch.cameraLookOffset.x + (mobile ? 0 : 2.2),
+                        y: origin.y + ch.cameraLookOffset.y,
+                        z: origin.z + ch.cameraLookOffset.z,
+                      },
+                    };
+                  })()
+                : getCameraPoseForDistrict(districtRef.current, {
+                  isMobile: mobile,
+                  viewMode: nextViewMode,
+                  workspaceMode: wMode,
+                  panelOpen: panelOpenRef.current,
+                  activeTab: telemetryRef.current?.activeTab,
+                });
+      if (nextViewMode !== 'overview') {
+        preOverviewPos = null;
+        preOverviewTarget = null;
+        preOverviewDistrict = null;
+      }
       flightStartPos.copy(baseCameraPos);
-      desiredPos.set(pose.position.x, pose.position.y, pose.position.z);
+      masterplanRoamActive = false;
+      activeMasterplanDistrictId = null;
+      activeInteriorDistrictId = null;
+      activeChoreography = null;
+      emitChoreographyState('explore', null, null);
+      desiredPos.set(pose.position.x, Math.max(1.6, pose.position.y), pose.position.z);
       desiredTarget.set(pose.target.x, pose.target.y, pose.target.z);
       flightTotalDist = flightStartPos.distanceTo(desiredPos);
+      targetFov = nextViewMode === 'overview' ? 42 : focusedTaskNode ? 36 : WORLD_DEFAULT_FOV;
       applyHighlightDistrict(districtRef.current, true);
 
       // Smoothly damp lighting & bloom targets in tick() (zero abrupt snaps)
       const dark = themeRef.current === 'dark';
       const isCalm =
-        (wMode === 'focused' && !isSanctuaryRef.current && viewModeRef.current === 'district' && districtRef.current !== 'home') ||
+        (wMode === 'focused' && !isSanctuaryRef.current && nextViewMode === 'district' && districtRef.current !== 'home') ||
         (isSanctuaryRef.current && sanctuaryEditRef.current) ||
         inTaskCourt;
-      targetHubIntensity = dark ? (isCalm ? 11 : isSanctuaryRef.current ? 18 : 16) : (isCalm ? 4 : 5);
-      targetRimIntensity = dark ? (isCalm ? 1.35 : isSanctuaryRef.current ? 2.1 : 1.95) : (isCalm ? 0.48 : 0.6);
-      targetBloomStrength = dark ? (isCalm ? 0.08 : 0.13) : (isCalm ? 0.025 : 0.035);
+      targetHubIntensity = dark ? (isCalm ? 12 : isSanctuaryRef.current ? 18 : 16) : (isCalm ? 4 : 5);
+      targetRimIntensity = dark ? (isCalm ? 1.15 : isSanctuaryRef.current ? 1.55 : 1.45) : (isCalm ? 0.45 : 0.58);
+      targetBloomStrength = dark ? (isCalm ? 0.05 : 0.08) : (isCalm ? 0.02 : 0.025);
     };
     snapTargetRef.current = setCameraTargetFromState;
     applyHighlightDistrict(districtRef.current, true);
@@ -586,6 +779,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     let hoveredDistrictId: WorldDistrictId | null = null;
     const activePointers = new Set<number>();
     const keys = new Set<string>();
+    let pointerLocked = false;
+    let lastProximityId: WorldDistrictId | null = null;
 
     // Scratch math objects (zero allocations in animation loop)
     const raycaster = new THREE.Raycaster();
@@ -718,9 +913,11 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         const sy = (-projVec.y * 0.5 + 0.5) * ch;
         const onScreen = sx > 52 && sx < cw - 52 && sy > 66 && sy < ch - 80;
 
-        // In destination mode, keep neighboring landmarks visible in the upper atmospheric sightline only
+        // In destination mode, avoid floating neighbor labels behind the right-anchored workspace wing (desktop) or lower sheet (mobile)
         const occludedByStage =
-          viewModeRef.current === 'district' && wMode === 'destination' && sy > ch * 0.4;
+          viewModeRef.current === 'district' &&
+          wMode === 'destination' &&
+          (cw >= 1024 ? sx > cw * 0.54 : sy > ch * 0.38);
 
         const isCurrent = d.id === districtRef.current && viewModeRef.current !== 'overview';
         const show = inFront && onScreen && !occludedByStage && (!isCurrent || wMode === 'explore');
@@ -843,22 +1040,80 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         forwardVec.y = 0;
         if (forwardVec.lengthSq() > 0.0001) forwardVec.normalize();
         rightVec.crossVectors(forwardVec, upVec).normalize();
-        const speed = 22 * dt;
+        const isSprinting = keys.has('ShiftLeft') || keys.has('ShiftRight');
+        const speed = (masterplanRoamActive ? (isSprinting ? 140 : 62) : (isSprinting ? 40 : 22)) * dt;
         const deltaX = (forwardVec.x * moveZ + rightVec.x * moveX) * speed;
         const deltaZ = (forwardVec.z * moveZ + rightVec.z * moveX) * speed;
-        const clamped = clampPanTarget(desiredTarget.x + deltaX, desiredTarget.z + deltaZ);
-        const appliedX = clamped.x - desiredTarget.x;
-        const appliedZ = clamped.z - desiredTarget.z;
-        desiredTarget.x = clamped.x;
-        desiredTarget.z = clamped.z;
+        let nextX: number;
+        let nextZ: number;
+        if (masterplanRoamActive) {
+          const halfL = WORLD_ENVELOPE.lengthM * 0.5 - 60;
+          const halfW = WORLD_ENVELOPE.widthM * 0.5 - 60;
+          nextX = Math.max(-halfL, Math.min(halfL, desiredTarget.x + deltaX));
+          nextZ = Math.max(-halfW, Math.min(halfW, desiredTarget.z + deltaZ));
+        } else {
+          const clamped = clampPanTarget(desiredTarget.x + deltaX, desiredTarget.z + deltaZ);
+          const resolved = resolveWorldCollisions(clamped.x, clamped.z, world.colliders, 1.5);
+          nextX = resolved.x;
+          nextZ = resolved.z;
+        }
+        const appliedX = nextX - desiredTarget.x;
+        const appliedZ = nextZ - desiredTarget.z;
+        desiredTarget.x = nextX;
+        desiredTarget.z = nextZ;
         desiredPos.x += appliedX;
         desiredPos.z += appliedZ;
         flightTotalDist = 0;
+        interruptChoreography();
 
-        // Proximity reaction: illuminate the nearest destination while roaming
+        // Proximity reaction: illuminate the nearest destination & emit prompt when entering reach
         const near = findNearestDistrict(desiredTarget.x, desiredTarget.z);
         if (near.id !== highlightedDistrict && !hoveredDistrictId) {
           applyHighlightDistrict(near.id, false);
+        }
+        const prompt: ProximityPromptTarget | null = getNearestProximityPrompt(
+          desiredTarget.x,
+          desiredTarget.z,
+          WORLD_DISTRICTS,
+          districtRef.current,
+        );
+        const nextPromptId = prompt?.districtId ?? null;
+        if (nextPromptId !== lastProximityId) {
+          lastProximityId = nextPromptId;
+          window.dispatchEvent(new CustomEvent<ProximityPromptTarget | null>(NOCTURNE_PROXIMITY_EVENT, { detail: prompt }));
+        }
+        needsRender = true;
+      }
+
+      // Advance continuous portal-aware spline camera choreography (interruptible anytime)
+      if (activeChoreography) {
+        const stepDt = capsRef.current.reducedMotion ? activeChoreography.path.durationSec : dt;
+        activeChoreography.elapsedSec += stepDt;
+        const rawT = Math.min(1, activeChoreography.elapsedSec / activeChoreography.path.durationSec);
+        const easedT = easeArchitectural(rawT);
+        const pos = sampleSplinePolyline(activeChoreography.path.positions, easedT);
+        const tgt = sampleSplinePolyline(activeChoreography.path.lookTargets, easedT);
+        desiredPos.set(pos.x, Math.max(2.6, pos.y), pos.z);
+        desiredTarget.set(tgt.x, Math.max(1.5, tgt.y), tgt.z);
+        baseCameraPos.copy(desiredPos);
+        currentTarget.copy(desiredTarget);
+        flightTotalDist = 0;
+        const phase = getChoreographyPhase(activeChoreography.path.kind, rawT);
+        if (phase !== choreographyState) {
+          emitChoreographyState(phase, activeChoreography.path.districtId, activeAnchorId);
+        }
+        if (rawT >= 1) {
+          const finished = activeChoreography.path;
+          activeChoreography = null;
+          if (finished.kind === 'exit') {
+            activeInteriorDistrictId = null;
+            emitChoreographyState('explore', finished.districtId, null);
+          } else {
+            activeInteriorDistrictId = finished.districtId;
+            const firstAnchor = DISTRICT_ARCHITECTURE_SPECS[finished.districtId].anchors[0]?.id ?? null;
+            emitChoreographyState(finished.targetStateAfter, finished.districtId, firstAnchor);
+          }
+          runMasterplanStreaming(now, true);
         }
         needsRender = true;
       }
@@ -866,7 +1121,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       // Exponential frame-rate-independent damping on baseCameraPos (never accumulates offsets)
       const posDist = baseCameraPos.distanceTo(desiredPos);
       const tgtDist = currentTarget.distanceTo(desiredTarget);
-      const moving = posDist > 0.025 || tgtDist > 0.025;
+      const moving = posDist > 0.025 || tgtDist > 0.025 || Boolean(activeChoreography);
       let arcOffsetY = 0;
 
       if (moving) {
@@ -886,6 +1141,28 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         if (orbitUserActive && !pointerDown && moveX === 0 && moveZ === 0) {
           orbitUserActive = false;
         }
+      }
+
+      // Enforce floor height clamp & gentle collider push-out so camera never clips into stone or goes underground
+      if (baseCameraPos.y < 1.6) {
+        baseCameraPos.y = 1.6;
+      }
+      if (baseCameraPos.y < 24 && world.colliders.length > 0) {
+        const camResolved = resolveWorldCollisions(baseCameraPos.x, baseCameraPos.z, world.colliders, 1.0);
+        if (Math.abs(camResolved.x - baseCameraPos.x) > 0.001 || Math.abs(camResolved.z - baseCameraPos.z) > 0.001) {
+          baseCameraPos.x = camResolved.x;
+          baseCameraPos.z = camResolved.z;
+          needsRender = true;
+        }
+      }
+
+      // Subtle damped FOV shift across Atlas / Focused / Explore compositions
+      const fovDiff = targetFov - camera.fov;
+      if (Math.abs(fovDiff) > 0.02) {
+        const fovLerp = capsRef.current.reducedMotion ? 1 : Math.min(1, dt * 4.2);
+        camera.fov += fovDiff * fovLerp;
+        camera.updateProjectionMatrix();
+        needsRender = true;
       }
 
       // Calm decorative intensity when working inside Focused workspace or Task Court
@@ -977,7 +1254,37 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         const renderStart = performance.now();
         renderFrame();
         const renderMs = performance.now() - renderStart;
-        if (!isSw) reportFrameRef.current(renderMs);
+        if (!isSw) {
+          reportFrameRef.current(renderMs);
+          avgFrameMs = avgFrameMs * 0.9 + renderMs * 0.1;
+          if (avgFrameMs > 28) {
+            slowFrameStreak += 1;
+            fastFrameStreak = 0;
+          } else if (avgFrameMs < 13) {
+            fastFrameStreak += 1;
+            slowFrameStreak = 0;
+          } else {
+            slowFrameStreak = Math.max(0, slowFrameStreak - 1);
+            fastFrameStreak = Math.max(0, fastFrameStreak - 1);
+          }
+          const governed = selectNextQualityProfile({
+            current: currentQualityProfile,
+            avgFrameMs,
+            consecutiveSlowFrames: slowFrameStreak,
+            consecutiveFastFrames: fastFrameStreak,
+          });
+          if (governed.next !== currentQualityProfile) {
+            currentQualityProfile = governed.next;
+          }
+          if (governed.resetCounters) {
+            slowFrameStreak = 0;
+            fastFrameStreak = 0;
+          }
+        }
+        const camMovedDist = Math.hypot(camera.position.x - lastStreamCamX, camera.position.z - lastStreamCamZ);
+        if (camMovedDist > 8 || now - lastStreamTime > 150) {
+          runMasterplanStreaming(now);
+        }
         projectDistrictLabels();
         needsRender = false;
       }
@@ -1057,9 +1364,23 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       pointerMoved = 0;
       lastPX = e.clientX;
       lastPY = e.clientY;
+      interruptChoreography();
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (pointerLocked) {
+        offsetVec.copy(desiredPos).sub(desiredTarget);
+        spherical.setFromVector3(offsetVec);
+        spherical.theta -= e.movementX * 0.0032;
+        spherical.phi = Math.max(0.22, Math.min(Math.PI * 0.47, spherical.phi - e.movementY * 0.0028));
+        offsetVec.setFromSpherical(spherical);
+        desiredPos.copy(desiredTarget).add(offsetVec);
+        flightTotalDist = 0;
+        needsRender = true;
+        scheduleTick();
+        return;
+      }
+
       if (pointerDown && activePointers.size === 1) {
         const dx = e.clientX - lastPX;
         const dy = e.clientY - lastPY;
@@ -1174,10 +1495,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       offsetVec.copy(desiredPos).sub(desiredTarget);
       spherical.setFromVector3(offsetVec);
       const factor = e.deltaY > 0 ? 1.09 : 0.91;
-      spherical.radius = Math.max(8, Math.min(110, spherical.radius * factor));
+      const maxZoom = masterplanRoamActive ? 380 : 165;
+      spherical.radius = Math.max(8, Math.min(maxZoom, spherical.radius * factor));
       offsetVec.setFromSpherical(spherical);
       desiredPos.copy(desiredTarget).add(offsetVec);
       flightTotalDist = 0;
+      interruptChoreography();
       needsRender = true;
       scheduleTick();
     };
@@ -1200,7 +1523,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           const factor = pinchDist / d;
           offsetVec.copy(desiredPos).sub(desiredTarget);
           spherical.setFromVector3(offsetVec);
-          spherical.radius = Math.max(8, Math.min(110, spherical.radius * factor));
+          const maxZoom = masterplanRoamActive ? 380 : 165;
+          spherical.radius = Math.max(8, Math.min(maxZoom, spherical.radius * factor));
           offsetVec.setFromSpherical(spherical);
           desiredPos.copy(desiredTarget).add(offsetVec);
           flightTotalDist = 0;
@@ -1220,7 +1544,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           target.tagName === 'SELECT' ||
           target.isContentEditable);
       if (editable || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
         keys.add(e.code);
         scheduleTick();
       }
@@ -1228,6 +1552,24 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const onKeyUp = (e: KeyboardEvent) => {
       keys.delete(e.code);
+    };
+
+    const onPointerLockChange = () => {
+      pointerLocked = document.pointerLockElement === canvas;
+      window.dispatchEvent(new CustomEvent<boolean>(NOCTURNE_POINTER_LOCK_STATE_EVENT, { detail: pointerLocked }));
+      canvas.style.cursor = pointerLocked ? 'none' : 'grab';
+    };
+
+    const onTogglePointerLock = () => {
+      if (document.pointerLockElement === canvas) {
+        document.exitPointerLock?.();
+      } else {
+        try {
+          canvas.requestPointerLock?.();
+        } catch {
+          // Pointer lock may be blocked in sandboxed iframes; drag-orbit remains available.
+        }
+      }
     };
 
     const onContextLost = (e: Event) => {
@@ -1243,6 +1585,118 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         needsRender = true;
         scheduleTick();
       }
+    };
+
+    const onAcademyChamberChange = () => {
+      if (districtRef.current === 'academy' && viewModeRef.current === 'district') {
+        setCameraTargetFromState();
+        needsRender = true;
+        scheduleTick();
+      }
+    };
+
+    const onMasterplanTravel = (e: Event) => {
+      const custom = e as CustomEvent<{ districtId?: MasterplanDistrictId | null; enter?: boolean }>;
+      const districtId = custom.detail?.districtId ?? null;
+      const shouldEnter = Boolean(custom.detail?.enter);
+      if (!districtId) {
+        masterplanRoamActive = false;
+        activeMasterplanDistrictId = null;
+        activeInteriorDistrictId = null;
+        activeChoreography = null;
+        emitChoreographyState('explore', null, null);
+        setCameraTargetFromState();
+        runMasterplanStreaming(performance.now(), true);
+        needsRender = true;
+        scheduleTick();
+        return;
+      }
+      const d = getMasterplanDistrictById(districtId);
+      if (!d) return;
+      masterplanRoamActive = true;
+      activeMasterplanDistrictId = d.id;
+
+      if (shouldEnter) {
+        activeInteriorDistrictId = d.id;
+        const path = buildDistrictChoreographyPath(d.id, 'enter', {
+          x: baseCameraPos.x,
+          y: baseCameraPos.y,
+          z: baseCameraPos.z,
+        });
+        activeChoreography = { path, elapsedSec: 0 };
+        emitChoreographyState('approach', d.id, null);
+        runMasterplanStreaming(performance.now(), true);
+        needsRender = true;
+        scheduleTick();
+        return;
+      }
+
+      const center = getMasterplanCenterWorld(d);
+      activeChoreography = null;
+      activeInteriorDistrictId = null;
+      emitChoreographyState('explore', d.id, null);
+      flightStartPos.copy(baseCameraPos);
+      desiredPos.set(
+        center.x + d.cameraApproachOffset.x,
+        Math.max(4.0, d.cameraApproachOffset.y),
+        center.z + d.cameraApproachOffset.z,
+      );
+      desiredTarget.set(
+        center.x + d.cameraLookOffset.x,
+        Math.max(2.0, d.cameraLookOffset.y),
+        center.z + d.cameraLookOffset.z,
+      );
+      flightTotalDist = flightStartPos.distanceTo(desiredPos);
+      targetFov = WORLD_DEFAULT_FOV;
+      runMasterplanStreaming(performance.now(), true);
+      needsRender = true;
+      scheduleTick();
+    };
+
+    const onChoreographyExit = () => {
+      const targetId = activeInteriorDistrictId ?? activeMasterplanDistrictId;
+      if (!targetId) return;
+      const path = buildDistrictChoreographyPath(targetId, 'exit', {
+        x: baseCameraPos.x,
+        y: baseCameraPos.y,
+        z: baseCameraPos.z,
+      });
+      activeChoreography = { path, elapsedSec: 0 };
+      emitChoreographyState('exit', targetId, null);
+      needsRender = true;
+      scheduleTick();
+    };
+
+    const onInteriorAnchor = (e: Event) => {
+      const custom = e as CustomEvent<{ districtId?: MasterplanDistrictId; anchorId?: string }>;
+      const targetId = custom.detail?.districtId ?? activeInteriorDistrictId;
+      const anchorId = custom.detail?.anchorId;
+      if (!targetId || !anchorId) return;
+      const d = getMasterplanDistrictById(targetId);
+      const spec = DISTRICT_ARCHITECTURE_SPECS[targetId];
+      const anchor = spec.anchors.find((a) => a.id === anchorId);
+      if (!anchor) return;
+      const center = getMasterplanCenterWorld(d);
+      const safeCam = clampInsideInterior(targetId, {
+        x: center.x + anchor.localCamPos.x,
+        y: anchor.localCamPos.y,
+        z: center.z + anchor.localCamPos.z,
+      });
+      activeChoreography = null;
+      activeInteriorDistrictId = targetId;
+      activeMasterplanDistrictId = targetId;
+      flightStartPos.copy(baseCameraPos);
+      desiredPos.set(safeCam.x, safeCam.y, safeCam.z);
+      desiredTarget.set(
+        center.x + anchor.localLookAt.x,
+        anchor.localLookAt.y,
+        center.z + anchor.localLookAt.z,
+      );
+      flightTotalDist = flightStartPos.distanceTo(desiredPos);
+      emitChoreographyState('engage', targetId, anchor.id);
+      runMasterplanStreaming(performance.now(), true);
+      needsRender = true;
+      scheduleTick();
     };
 
     const onResize = () => {
@@ -1276,11 +1730,20 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('resize', onResize);
     window.addEventListener(NOCTURNE_SCROLL_EVENT, onWorkspaceScroll);
+    window.addEventListener('academy:chamber-change', onAcademyChamberChange);
+    window.addEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
+    window.addEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
+    window.addEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);
+    window.addEventListener(NOCTURNE_POINTER_LOCK_EVENT, onTogglePointerLock);
+    document.addEventListener('pointerlockchange', onPointerLockChange);
 
     return () => {
       disposed = true;
       if (rafId) cancelAnimationFrame(rafId);
       if (timerId) window.clearTimeout(timerId);
+      if (document.pointerLockElement === canvas) {
+        document.exitPointerLock?.();
+      }
       canvas.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
@@ -1294,14 +1757,23 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', onResize);
       window.removeEventListener(NOCTURNE_SCROLL_EVENT, onWorkspaceScroll);
+      window.removeEventListener('academy:chamber-change', onAcademyChamberChange);
+      window.removeEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
+      window.removeEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
+      window.removeEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);
+      window.removeEventListener(NOCTURNE_POINTER_LOCK_EVENT, onTogglePointerLock);
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
       if (bloomPass) bloomPass.dispose();
       if (composer) composer.dispose();
       taskCourt.dispose();
+      masterplan.dispose();
+      masterplanMats.dispose();
       envTarget.dispose();
       for (const g of world.geometries) g.dispose();
       for (const d of palette.disposables) d.dispose();
       renderer.dispose();
       hoverCbRef.current(null);
+      window.dispatchEvent(new CustomEvent<ProximityPromptTarget | null>(NOCTURNE_PROXIMITY_EVENT, { detail: null }));
     };
   }, [shouldUseWebGL, labelRefs, setWorldFallback, setWorldReady]);
 

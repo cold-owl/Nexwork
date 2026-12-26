@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Bell,
+  Building2,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -31,6 +32,25 @@ import {
   getDistrictById,
   type WorldDistrictId,
 } from '../../lib/spatialWorld';
+import { NOCTURNE_SHORTCUTS, type ProximityPromptTarget } from '../../lib/nocturneAssets';
+import {
+  MASTERPLAN_DISTRICTS,
+  WORLD_ENVELOPE,
+  type MasterplanDistrictId,
+} from '../../lib/nocturneMasterplan';
+import type { ChoreographyState, InteriorAnchorSpec } from '../../lib/nocturneChoreography';
+import type { StreamingSnapshot } from '../../lib/worldStreaming';
+import {
+  NOCTURNE_CHOREOGRAPHY_EXIT_EVENT,
+  NOCTURNE_CHOREOGRAPHY_STATE_EVENT,
+  NOCTURNE_INTERIOR_ANCHOR_EVENT,
+  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
+  NOCTURNE_POINTER_LOCK_EVENT,
+  NOCTURNE_POINTER_LOCK_STATE_EVENT,
+  NOCTURNE_PROXIMITY_EVENT,
+  NOCTURNE_STREAMING_SNAPSHOT_EVENT,
+} from './SpatialWorldCanvas';
+import { NocturneInteriorPanels } from './NocturneInteriorPanels';
 
 function DraftworkMonolithMark() {
   return (
@@ -85,6 +105,58 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
   const current = getDistrictById(activeDistrict);
   const dockScrollRef = useRef<HTMLDivElement | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [pointerLocked, setPointerLocked] = useState(false);
+  const [proximityPrompt, setProximityPrompt] = useState<ProximityPromptTarget | null>(null);
+  const [masterplanOpen, setMasterplanOpen] = useState(false);
+  const [streamingSnapshot, setStreamingSnapshot] = useState<StreamingSnapshot | null>(null);
+  const [focusedMasterplanId, setFocusedMasterplanId] = useState<MasterplanDistrictId | null>(null);
+  const [choreoState, setChoreoState] = useState<ChoreographyState>('explore');
+  const [choreoDistrictId, setChoreoDistrictId] = useState<MasterplanDistrictId | null>(null);
+  const [choreoAnchorId, setChoreoAnchorId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onLockState = (e: Event) => {
+      const custom = e as CustomEvent<boolean>;
+      setPointerLocked(Boolean(custom.detail));
+    };
+    const onProximity = (e: Event) => {
+      const custom = e as CustomEvent<ProximityPromptTarget | null>;
+      setProximityPrompt(custom.detail ?? null);
+    };
+    const onStreaming = (e: Event) => {
+      const custom = e as CustomEvent<StreamingSnapshot | null>;
+      if (custom.detail) setStreamingSnapshot(custom.detail);
+    };
+    const onChoreo = (e: Event) => {
+      const custom = e as CustomEvent<{
+        state: ChoreographyState;
+        districtId: MasterplanDistrictId | null;
+        anchorId: string | null;
+      }>;
+      if (custom.detail) {
+        setChoreoState(custom.detail.state);
+        setChoreoDistrictId(custom.detail.districtId);
+        setChoreoAnchorId(custom.detail.anchorId);
+        if (custom.detail.districtId) setFocusedMasterplanId(custom.detail.districtId);
+      }
+    };
+    window.addEventListener(NOCTURNE_POINTER_LOCK_STATE_EVENT, onLockState);
+    window.addEventListener(NOCTURNE_PROXIMITY_EVENT, onProximity);
+    window.addEventListener(NOCTURNE_STREAMING_SNAPSHOT_EVENT, onStreaming);
+    window.addEventListener(NOCTURNE_CHOREOGRAPHY_STATE_EVENT, onChoreo);
+    return () => {
+      window.removeEventListener(NOCTURNE_POINTER_LOCK_STATE_EVENT, onLockState);
+      window.removeEventListener(NOCTURNE_PROXIMITY_EVENT, onProximity);
+      window.removeEventListener(NOCTURNE_STREAMING_SNAPSHOT_EVENT, onStreaming);
+      window.removeEventListener(NOCTURNE_CHOREOGRAPHY_STATE_EVENT, onChoreo);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (proximityPrompt?.districtId === activeDistrict) {
+      setProximityPrompt(null);
+    }
+  }, [activeDistrict, proximityPrompt]);
 
   // Scroll active district into view cleanly, respecting reduced motion
   useEffect(() => {
@@ -118,6 +190,9 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
         if (shortcutsOpen) {
           e.preventDefault();
           setShortcutsOpen(false);
+        } else if (masterplanOpen) {
+          e.preventDefault();
+          setMasterplanOpen(false);
         } else if (mobileMenuOpen) {
           e.preventDefault();
           setMobileMenuOpen(false);
@@ -141,12 +216,15 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
 
       if (isProjectSanctuary && viewMode !== 'overview') {
         const lowerS = e.key.toLowerCase();
-        if (lowerS === 'o') {
+        if (lowerS === 'o' || lowerS === 'g') {
           e.preventDefault();
           toggleOverview();
         } else if (lowerS === 'h') {
           e.preventDefault();
           toggleHudHidden();
+        } else if (lowerS === 'l') {
+          e.preventDefault();
+          window.dispatchEvent(new CustomEvent(NOCTURNE_POINTER_LOCK_EVENT));
         } else if (lowerS === 'r' && (sanctuarySelection.zone !== 'tasks' || e.shiftKey)) {
           e.preventDefault();
           requestCameraReset();
@@ -172,9 +250,15 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
         return;
       }
       const lower = e.key.toLowerCase();
-      if (lower === 'o') {
+      if (lower === 'o' || lower === 'g') {
         e.preventDefault();
         toggleOverview();
+      } else if (lower === 'm') {
+        e.preventDefault();
+        setMasterplanOpen((prev) => !prev);
+      } else if (lower === 'l') {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent(NOCTURNE_POINTER_LOCK_EVENT));
       } else if (lower === 'f' && activeDistrict !== 'home') {
         e.preventDefault();
         toggleFocusedWorkspace();
@@ -196,6 +280,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
     flyToDistrict,
     hudHidden,
     isProjectSanctuary,
+    masterplanOpen,
     mobileMenuOpen,
     requestCameraReset,
     returnToHub,
@@ -228,22 +313,22 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
 
   const labelShadow =
     theme === 'dark'
-      ? '0 1px 14px rgba(8, 6, 13, 0.96), 0 0 4px rgba(8, 6, 13, 0.92)'
+      ? '0 1px 14px rgba(18, 16, 32, 0.94), 0 0 4px rgba(18, 16, 32, 0.88)'
       : '0 1px 10px rgba(243, 241, 247, 0.96), 0 0 2px rgba(255, 255, 255, 0.95)';
 
   const atlasScrim =
     theme === 'dark'
-      ? 'linear-gradient(90deg, rgba(6,4,10,0.95) 0%, rgba(8,6,13,0.86) 68%, rgba(8,6,13,0) 100%)'
+      ? 'linear-gradient(90deg, rgba(22,22,42,0.92) 0%, rgba(22,20,38,0.78) 68%, rgba(22,20,38,0) 100%)'
       : 'linear-gradient(90deg, rgba(243,241,247,0.96) 0%, rgba(243,241,247,0.86) 68%, rgba(243,241,247,0) 100%)';
 
   const bottomScrim =
     theme === 'dark'
-      ? 'linear-gradient(to top, rgba(6,4,10,0.94) 0%, rgba(8,6,13,0.58) 54%, rgba(8,6,13,0) 100%)'
+      ? 'linear-gradient(to top, rgba(20,18,34,0.9) 0%, rgba(22,20,38,0.48) 54%, rgba(22,20,38,0) 100%)'
       : 'linear-gradient(to top, rgba(243,241,247,0.95) 0%, rgba(243,241,247,0.6) 54%, rgba(243,241,247,0) 100%)';
 
   const sheetBg =
     theme === 'dark'
-      ? 'bg-[#0b0712]/96 text-ink'
+      ? 'bg-[#161426]/96 text-ink'
       : 'bg-[#f6f4fa]/97 text-ink';
 
   const vpW = typeof window !== 'undefined' ? window.innerWidth : 1440;
@@ -303,7 +388,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
       !capabilities.coarsePointer &&
       !(isProjectSanctuary && hoveredEntity.kind === 'district') ? (
         <div
-          className="pointer-events-none fixed z-30 max-w-[240px] pl-2.5 border-l border-accent/60"
+          className="pointer-events-none fixed z-30 max-w-[240px] pb-1 border-b border-accent/60"
           style={{
             left: Math.min(vpW - 256, Math.max(12, hoveredEntity.x + 16)),
             top: Math.min(vpH - 120, Math.max(58, hoveredEntity.y - 44)),
@@ -316,6 +401,35 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
           <p className="text-[11px] text-ink-secondary line-clamp-2 mt-0.5">
             {hoveredEntity.subtitle}
           </p>
+        </div>
+      ) : null}
+
+      {/* Contextual Proximity Landmark Prompt while Free-Roaming */}
+      {proximityPrompt && !hudHidden && !isFocusedMode && !pointerLocked ? (
+        <div className="fixed bottom-[64px] left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => {
+              const targetId = proximityPrompt.districtId;
+              setProximityPrompt(null);
+              flyToDistrict(targetId);
+            }}
+            className="h-9 px-4 bg-[#0b0712]/90 text-[#eae5f2] hover:text-accent border-b-2 border-accent text-[12px] font-medium tracking-[0.01em] inline-flex items-center gap-2 cursor-pointer transition-colors"
+            style={{ textShadow: labelShadow }}
+          >
+            <Compass className="w-3.5 h-3.5 text-accent" />
+            <span>{proximityPrompt.actionLabel}</span>
+          </button>
+        </div>
+      ) : null}
+
+      {/* Subtle Pointer-Lock Active Cue */}
+      {pointerLocked && !hudHidden ? (
+        <div
+          className="pointer-events-none fixed top-[60px] left-1/2 -translate-x-1/2 z-30 text-[11.5px] font-mono text-[#eae5f2]/85"
+          style={{ textShadow: labelShadow }}
+        >
+          Free look active · Move mouse to look · Esc or L to release
         </div>
       ) : null}
 
@@ -337,16 +451,16 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
         <>
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed inset-x-0 top-0 h-20 z-20"
+            className="pointer-events-none fixed inset-x-0 top-0 h-16 z-20"
             style={{
               background:
                 theme === 'dark'
-                  ? 'linear-gradient(to bottom, rgba(6,4,10,0.88) 0%, rgba(8,6,13,0.34) 58%, rgba(8,6,13,0) 100%)'
+                  ? 'linear-gradient(to bottom, rgba(22,22,42,0.84) 0%, rgba(22,20,38,0.28) 58%, rgba(22,20,38,0) 100%)'
                   : 'linear-gradient(to bottom, rgba(243,241,247,0.9) 0%, rgba(243,241,247,0.3) 60%, rgba(243,241,247,0) 100%)',
             }}
           />
           <header
-            className="fixed top-0 inset-x-0 z-30 px-5 sm:px-8 pt-3 sm:pt-3.5 flex items-center justify-between gap-4 pointer-events-none"
+            className="fixed top-0 inset-x-0 z-30 h-11 px-4 sm:px-6 flex items-center justify-between gap-3 pointer-events-none"
             aria-label="Draftwork spatial controls"
           >
             {/* Left: Clean Brand Wordmark + Quiet Active Space Context */}
@@ -420,6 +534,23 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
                 <MapIcon className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">{viewMode === 'overview' ? 'Close' : 'Atlas'}</span>
                 {viewMode === 'overview' ? (
+                  <span className="absolute bottom-1 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" />
+                ) : null}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMasterplanOpen((prev) => !prev)}
+                aria-pressed={masterplanOpen}
+                className={`relative h-9 px-1 flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
+                  masterplanOpen ? 'text-accent' : subtleBtnCls
+                }`}
+                aria-label={masterplanOpen ? 'Close 4.8 km² masterplan' : 'Open 4.8 km² masterplan'}
+                title="Masterplan 2,400 × 2,000 m (M)"
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Masterplan</span>
+                {masterplanOpen ? (
                   <span className="absolute bottom-1 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" />
                 ) : null}
               </button>
@@ -667,18 +798,18 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
         <>
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed inset-x-0 bottom-0 h-20 z-20"
+            className="pointer-events-none fixed inset-x-0 bottom-0 h-16 z-20"
             style={{ background: bottomScrim }}
           />
           <nav
             aria-label="World district navigation"
             className="fixed bottom-0 inset-x-0 z-30 border-t border-line/70 flex justify-center pointer-events-none"
           >
-            <div className="pointer-events-auto max-w-full flex items-center px-2 sm:px-6">
+            <div className="pointer-events-auto max-w-full flex items-center px-2 sm:px-5">
               <button
                 type="button"
                 onClick={() => flyToDistrict(getAdjacentDistrict(activeDistrict, -1).id)}
-                className="h-12 w-9 flex items-center justify-center text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
+                className="h-10 w-8 flex items-center justify-center text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
                 aria-label="Previous space"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
@@ -686,7 +817,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
 
               <div
                 ref={dockScrollRef}
-                className="flex items-center overflow-x-auto no-scrollbar max-w-[calc(100vw-88px)] sm:max-w-[calc(100vw-136px)]"
+                className="flex items-center overflow-x-auto no-scrollbar max-w-[calc(100vw-80px)] sm:max-w-[calc(100vw-128px)]"
               >
                 {WORLD_DISTRICTS.map((d) => {
                   const active = d.id === activeDistrict && viewMode !== 'overview';
@@ -700,20 +831,20 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
                       onClick={() => flyToDistrict(d.id)}
                       aria-current={active ? 'location' : undefined}
                       title={`${d.label}: ${d.purpose}`}
-                      className={`relative h-12 px-3 sm:px-4 flex items-center text-[11.5px] font-medium tracking-[0.015em] whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                      className={`relative h-10 px-2.5 sm:px-3.5 flex items-center text-[11.5px] font-medium tracking-[0.015em] whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                         active ? 'text-ink' : 'text-ink-muted hover:text-ink'
                       }`}
                     >
                       <span>{d.shortLabel}</span>
                       {active ? (
                         <span
-                          className="absolute top-[-1px] inset-x-3 h-[2px] transition-all duration-300"
+                          className="absolute top-[-1px] inset-x-2.5 h-[2px] transition-all duration-300"
                           style={{ backgroundColor: dAccent }}
                           aria-hidden="true"
                         />
                       ) : recent ? (
                         <span
-                          className="absolute bottom-2 inset-x-4 h-[1px]"
+                          className="absolute bottom-1.5 inset-x-3.5 h-[1px]"
                           style={{ backgroundColor: dAccent, opacity: 0.45 }}
                           aria-hidden="true"
                         />
@@ -726,7 +857,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
               <button
                 type="button"
                 onClick={() => flyToDistrict(getAdjacentDistrict(activeDistrict, 1).id)}
-                className="h-12 w-9 flex items-center justify-center text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
+                className="h-10 w-8 flex items-center justify-center text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
                 aria-label="Next space"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -737,21 +868,21 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
       ) : null}
 
       {/* Whisper-Quiet Desktop Interaction Cue */}
-      {!hudHidden && activeDistrict === 'home' && viewMode === 'district' && workspaceMode === 'explore' ? (
+      {!hudHidden && activeDistrict === 'home' && viewMode === 'district' && workspaceMode === 'explore' && !pointerLocked ? (
         <div
           className={`hidden lg:flex fixed bottom-[58px] right-8 z-20 items-center gap-2 text-[11px] font-medium tracking-[0.01em] pointer-events-none ${
-            theme === 'dark' ? 'text-[#b9b0c9]/55' : 'text-[#3b3349]/65'
+            theme === 'dark' ? 'text-[#b9b0c9]/65' : 'text-[#3b3349]/70'
           }`}
         >
           <Compass className="w-3 h-3 opacity-70" />
-          <span>Click basin to ripple · Drag to orbit · Scroll to zoom</span>
+          <span>WASD move · Shift sprint · L look · Drag orbit</span>
         </div>
       ) : null}
 
-      {/* Accessible Navigation & Shortcuts Dialog (Minimalist Hairline Sheet) */}
+      {/* Accessible Navigation & Shortcuts Dialog (Unified Registry) */}
       {shortcutsOpen ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="shortcuts-dialog-title"
@@ -763,7 +894,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
           >
             <div className="pb-3 border-b border-line flex items-center justify-between">
               <h2 id="shortcuts-dialog-title" className="font-display text-sm font-semibold text-ink">
-                Navigation &amp; controls
+                Nocturne controls &amp; shortcuts
               </h2>
               <button
                 type="button"
@@ -774,36 +905,207 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="pt-4 space-y-4 text-xs">
-              <div className="space-y-2">
-                <p className="font-mono text-[11px] text-accent">Pointer &amp; touch</p>
-                <ul className="space-y-1.5 text-ink-secondary">
-                  <li className="flex justify-between gap-4"><span>Ripple basin / open space</span><span className="font-mono text-ink">Click / Tap</span></li>
-                  <li className="flex justify-between gap-4"><span>Orbit around landmark</span><span className="font-mono text-ink">Drag</span></li>
-                  <li className="flex justify-between gap-4"><span>Zoom in or out</span><span className="font-mono text-ink">Scroll / Pinch</span></li>
-                </ul>
-              </div>
-              <div className="space-y-2 pt-3 border-t border-line">
-                <p className="font-mono text-[11px] text-accent">Keyboard</p>
-                <ul className="space-y-1.5 text-ink-secondary">
-                  <li className="flex justify-between gap-4"><span>Jump to any page or project</span><span className="font-mono text-ink">Ctrl / ⌘K</span></li>
-                  <li className="flex justify-between gap-4"><span>Jump directly to space 1–10</span><span className="font-mono text-ink">1–9, 0</span></li>
-                  <li className="flex justify-between gap-4"><span>Previous / next space</span><span className="font-mono text-ink">← / →</span></li>
-                  <li className="flex justify-between gap-4"><span>Move across the plateau</span><span className="font-mono text-ink">W A S D</span></li>
-                  <li className="flex justify-between gap-4"><span>Toggle world map atlas</span><span className="font-mono text-ink">O</span></li>
-                  <li className="flex justify-between gap-4"><span>Toggle focused workspace</span><span className="font-mono text-ink">F</span></li>
-                  <li className="flex justify-between gap-4"><span>Toggle Explore 3D / Stage</span><span className="font-mono text-ink">E</span></li>
-                  <li className="flex justify-between gap-4"><span>Reset camera framing</span><span className="font-mono text-ink">R (Shift+R in Tasks)</span></li>
-                  <li className="flex justify-between gap-4"><span>Hide or show interface</span><span className="font-mono text-ink">H</span></li>
-                  <li className="flex justify-between gap-4"><span>Step back or return</span><span className="font-mono text-ink">Esc</span></li>
-                </ul>
-              </div>
+            <div className="pt-4 space-y-4 text-xs max-h-[70vh] overflow-y-auto no-scrollbar">
+              {(['Movement', 'Navigation', 'Application'] as const).map((groupName, gIdx) => {
+                const entries = NOCTURNE_SHORTCUTS.filter((s) => s.group === groupName);
+                return (
+                  <div key={groupName} className={`space-y-2 ${gIdx > 0 ? 'pt-3 border-t border-line' : ''}`}>
+                    <p className="font-mono text-[11px] text-accent">{groupName}</p>
+                    <ul className="space-y-1.5 text-ink-secondary">
+                      {entries.map((entry) => (
+                        <li key={entry.key} className="flex justify-between gap-4">
+                          <span>{entry.label}</span>
+                          <span className="font-mono text-ink text-right shrink-0">{entry.key}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
               <p className="pt-3 border-t border-line text-[11px] text-ink-muted">
                 Motion preference: <span className="font-mono text-ink">{capabilities.reducedMotion ? 'Reduced (instant transitions)' : 'Standard'}</span>. Switch to Lite 2D mode anytime in Settings.
               </p>
             </div>
           </div>
         </div>
+      ) : null}
+
+      {/* 2,400 × 2,000 m NOCTURNE Masterplan Fast-Travel & Streaming Drawer (zero blur) */}
+      {masterplanOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/55"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="masterplan-drawer-title"
+          onClick={() => setMasterplanOpen(false)}
+        >
+          <aside
+            className={`w-full max-w-md h-full border-l border-line flex flex-col ${sheetBg}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-line flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-mono text-[10px] tracking-[0.14em] uppercase text-accent">
+                  Masterplan · {WORLD_ENVELOPE.lengthM.toLocaleString()} × {WORLD_ENVELOPE.widthM.toLocaleString()} m
+                </p>
+                <h2 id="masterplan-drawer-title" className="font-display text-sm font-semibold text-ink mt-0.5">
+                  Nocturne architectural districts ({WORLD_ENVELOPE.areaKm2} km²)
+                </h2>
+                {streamingSnapshot ? (
+                  <p className="font-mono text-[10px] text-ink-muted mt-1">
+                    Profile: {streamingSnapshot.profile} · {streamingSnapshot.activeCells} active cells · {Math.round(streamingSnapshot.estimatedResidentMb)} MB est.
+                  </p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => setMasterplanOpen(false)}
+                aria-label="Close masterplan drawer"
+                className="w-8 h-8 -mr-2 flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-2.5 border-b border-line flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-ink-secondary">
+                1 unit = 1 m · Ground Y = {WORLD_ENVELOPE.groundElevationY} · Max {WORLD_ENVELOPE.maxLandmarkHeightM} m
+              </span>
+              {focusedMasterplanId ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusedMasterplanId(null);
+                    window.dispatchEvent(new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId: null } }));
+                  }}
+                  className="font-mono text-[10px] text-accent hover:underline cursor-pointer shrink-0"
+                >
+                  Return to Hub
+                </button>
+              ) : null}
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-line">
+              {MASTERPLAN_DISTRICTS.map((d) => {
+                const lodInfo = streamingSnapshot?.districtLods[d.id];
+                const isSelected = focusedMasterplanId === d.id;
+                return (
+                  <div
+                    key={d.id}
+                    className={`px-5 py-3.5 transition-colors ${isSelected ? 'bg-accent/8' : ''}`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[10px] text-accent">{d.code}</span>
+                          <span className="font-display text-xs font-semibold text-ink truncate">{d.name}</span>
+                        </div>
+                        <p className="font-mono text-[10px] text-ink-muted mt-0.5">
+                          SW ({d.planX}, {d.planZ}) · {d.widthM}×{d.depthM} m · {d.principalBuilding.floors} fl · {d.principalBuilding.maxHeightM} m
+                        </p>
+                      </div>
+                      {lodInfo ? (
+                        <div className="text-right shrink-0">
+                          <div className="font-mono text-[10px] text-ink">{lodInfo.lod}</div>
+                          <div className="font-mono text-[9.5px] text-ink-muted">
+                            {Math.round(lodInfo.distanceM)} m{lodInfo.predicted ? ' · preload' : ''}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <p className="text-[11px] text-ink-secondary mt-1.5 leading-snug">
+                      {d.materials.summary}
+                    </p>
+
+                    <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFocusedMasterplanId(d.id);
+                          window.dispatchEvent(
+                            new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId: d.id, enter: true } }),
+                          );
+                          setMasterplanOpen(false);
+                        }}
+                        className="font-mono text-[10.5px] text-accent font-medium hover:underline cursor-pointer"
+                      >
+                        Enter Portal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFocusedMasterplanId(d.id);
+                          window.dispatchEvent(
+                            new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId: d.id, enter: false } }),
+                          );
+                          setMasterplanOpen(false);
+                        }}
+                        className="font-mono text-[10.5px] text-ink hover:underline cursor-pointer"
+                      >
+                        Exterior View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFocusedMasterplanId(null);
+                          setMasterplanOpen(false);
+                          flyToDistrict(d.linkedAppDistrict);
+                        }}
+                        className="font-mono text-[10.5px] text-ink-secondary hover:text-ink cursor-pointer"
+                      >
+                        Open {d.route}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+        </div>
+      ) : null}
+
+      {/* Quiet traversal readout during continuous portal spline choreography */}
+      {!hudHidden && (choreoState === 'approach' || choreoState === 'enter' || choreoState === 'exit') && choreoDistrictId ? (
+        <div
+          className="fixed top-14 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 bg-[#0e1019]/90 border-b border-accent font-mono text-[10.5px] tracking-[0.12em] uppercase text-[#eae5f2] pointer-events-none"
+        >
+          {choreoState === 'approach'
+            ? `Approaching ${choreoDistrictId.replace('-', ' ')}`
+            : choreoState === 'enter'
+              ? 'Passing through entrance portal'
+              : 'Exiting to exterior'}
+          {' · '}Move or drag to take control
+        </div>
+      ) : null}
+
+      {/* Hybrid Architectural Interior Interface Suite (zero blur, real live data) */}
+      {!hudHidden && choreoDistrictId ? (
+        <NocturneInteriorPanels
+          districtId={choreoDistrictId}
+          choreographyState={choreoState}
+          activeAnchorId={choreoAnchorId}
+          onSelectAnchor={(anchor: InteriorAnchorSpec) => {
+            window.dispatchEvent(
+              new CustomEvent(NOCTURNE_INTERIOR_ANCHOR_EVENT, {
+                detail: { districtId: choreoDistrictId, anchorId: anchor.id },
+              }),
+            );
+          }}
+          onExitPortal={() => {
+            window.dispatchEvent(new CustomEvent(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT));
+          }}
+          onTravelDistrict={(districtId, enterImmediately) => {
+            window.dispatchEvent(
+              new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
+                detail: { districtId, enter: enterImmediately },
+              }),
+            );
+          }}
+          onOpenRoute={(route) => {
+            navigate(route);
+          }}
+        />
       ) : null}
     </>
   );

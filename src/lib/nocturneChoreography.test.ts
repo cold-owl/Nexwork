@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MASTERPLAN_DISTRICTS, getMasterplanCenterWorld } from './nocturneMasterplan';
+import {
+  DISTRICT_ARCHITECTURE_SPECS,
+  buildDistrictChoreographyPath,
+  clampInsideInterior,
+  easeArchitectural,
+  getAllArchitectureSpecs,
+  getChoreographyPhase,
+  sampleSplinePolyline,
+} from './nocturneChoreography';
+import { NOCTURNE_ASSET_MANIFEST } from './nocturneAssets';
+
+test('all 9 districts define unique futuristic concepts, real walkable portals, and distinct interior anchors', () => {
+  const specs = getAllArchitectureSpecs();
+  assert.equal(specs.length, 9);
+
+  const concepts = new Set(specs.map((s) => s.architecturalConcept));
+  assert.equal(concepts.size, 9, 'every district must have its own unique architectural identity');
+
+  const anchorIds = new Set<string>();
+  for (const s of specs) {
+    assert.ok(s.portal.widthM >= 18, `${s.districtId} portal too narrow for smooth camera pass-through`);
+    assert.ok(s.portal.heightM >= 20, `${s.districtId} portal too low`);
+    const nLen = Math.hypot(s.portal.outwardNormal.x, s.portal.outwardNormal.z);
+    assert.ok(Math.abs(nLen - 1) < 1e-4, `${s.districtId} portal outwardNormal must be unit length`);
+    assert.ok(s.anchors.length >= 2, `${s.districtId} must define at least 2 functional interior anchors`);
+
+    for (const a of s.anchors) {
+      assert.ok(!anchorIds.has(a.id), `duplicate anchor id ${a.id}`);
+      anchorIds.add(a.id);
+      const camR = Math.hypot(a.localCamPos.x, a.localCamPos.z);
+      assert.ok(
+        camR < s.interiorSafeRadiusM,
+        `${a.id} camera (${camR.toFixed(1)}m) must sit inside interiorSafeRadiusM (${s.interiorSafeRadiusM}m)`,
+      );
+      assert.ok(
+        a.localCamPos.y > 2.5 && a.localCamPos.y < s.atriumClearHeightM,
+        `${a.id} camera height must stay inside atrium void`,
+      );
+    }
+  }
+});
+
+test('enter and exit splines pass continuously through the real doorway portal without teleport jumps', () => {
+  for (const d of MASTERPLAN_DISTRICTS) {
+    const enterPath = buildDistrictChoreographyPath(d.id, 'enter');
+    assert.equal(enterPath.targetStateAfter, 'reveal');
+    assert.ok(enterPath.positions.length >= 5);
+
+    const exitPath = buildDistrictChoreographyPath(d.id, 'exit');
+    assert.equal(exitPath.targetStateAfter, 'explore');
+    assert.ok(exitPath.positions.length >= 5);
+
+    // Sample across spline verifying finite smooth steps
+    let prev = sampleSplinePolyline(enterPath.positions, 0);
+    for (let i = 1; i <= 40; i++) {
+      const p = sampleSplinePolyline(enterPath.positions, i / 40);
+      assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z));
+      const jump = Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z);
+      assert.ok(jump < 40, `${d.id} enter spline jumped ${jump.toFixed(1)}m in one step`);
+      prev = p;
+    }
+
+    // Verify phase progression matches approach -> enter -> reveal and exit -> explore
+    assert.equal(getChoreographyPhase('enter', 0.1), 'approach');
+    assert.equal(getChoreographyPhase('enter', 0.55), 'enter');
+    assert.equal(getChoreographyPhase('enter', 0.9), 'reveal');
+    assert.equal(getChoreographyPhase('exit', 0.5), 'exit');
+    assert.equal(getChoreographyPhase('exit', 1.0), 'explore');
+  }
+
+  assert.equal(easeArchitectural(0), 0);
+  assert.equal(easeArchitectural(1), 1);
+  assert.equal(easeArchitectural(0.5), 0.5);
+});
+
+test('clampInsideInterior keeps camera strictly inside atrium envelope and floor/ceiling bounds', () => {
+  const spec = DISTRICT_ARCHITECTURE_SPECS['the-academy'];
+  const d = MASTERPLAN_DISTRICTS.find((x) => x.id === 'the-academy')!;
+  const center = getMasterplanCenterWorld(d);
+
+  const clamped = clampInsideInterior('the-academy', {
+    x: center.x + 999,
+    y: 999,
+    z: center.z,
+  });
+  const dist = Math.hypot(clamped.x - center.x, clamped.z - center.z);
+  assert.ok(dist <= spec.interiorSafeRadiusM - 3.9);
+  assert.ok(clamped.y <= spec.atriumClearHeightM - 4);
+
+  const floorClamped = clampInsideInterior('the-academy', {
+    x: center.x,
+    y: -10,
+    z: center.z,
+  });
+  assert.ok(floorClamped.y >= 3.2);
+});
+
+test('asset manifest explicitly separates legacy background assets from primary futuristic megastructures', () => {
+  const legacy = NOCTURNE_ASSET_MANIFEST.filter((r) => r.role === 'legacy-background');
+  const primary = NOCTURNE_ASSET_MANIFEST.filter((r) => r.role === 'primary-megastructure');
+  assert.ok(legacy.length >= 4, 'legacy assets should be explicitly audited');
+  assert.ok(primary.length >= 2, 'primary megastructures and material library must be tagged primary');
+  assert.ok(
+    primary.some((r) => r.id === 'arch-masterplan-9-districts'),
+    '9 sculpted megastructures must be marked as primary-megastructure',
+  );
+  assert.ok(
+    legacy.some((r) => r.id === 'arch-10-monuments'),
+    'legacy worldBuilders.ts monuments must be marked legacy-background',
+  );
+});

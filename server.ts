@@ -15,6 +15,7 @@ import { registerNetworkRoutes } from './server/networkStore.ts';
 import { registerV6Routes } from './server/v6Store.ts';
 import { registerV7GamingRoutes } from './server/v7GamingStore.ts';
 import { registerV8NysorLobbyRoutes } from './server/v8NysorLobbyStore.ts';
+import { registerAcademyRoutes } from './server/academyStore.ts';
 import {
   canApproveContribution,
   canArchiveProject,
@@ -1102,6 +1103,8 @@ async function startServer() {
   registerV7GamingRoutes(app, store, requireAuth, { logAudit: phase26.logAudit });
   // Draftwork v8 Nysor Ranked Contributor Lobby, quest hierarchy, specializations & rank rooms
   registerV8NysorLobbyRoutes(app, store, requireAuth, { logAudit: phase26.logAudit });
+  // THE ACADEMY — Personal AI Teacher, Curricula, Progress, Mastery, Forum & Video Discovery
+  registerAcademyRoutes(app, store, requireAuth);
 
   // Ecosystem routes (migration 0021_draftwork_ecosystem.sql) run in Cloudflare Workers + D1.
   // Return an honest 501 JSON response in the local Express preview instead of falling through to SPA HTML.

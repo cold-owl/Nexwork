@@ -40,6 +40,7 @@ const GuildsPage = lazy(() => import('./pages/GuildsPage'));
 const CollaborationPage = lazy(() => import('./pages/CollaborationPage'));
 const LeaderboardsPage = lazy(() => import('./pages/LeaderboardsPage'));
 const TalentHubPage = lazy(() => import('./pages/TalentHubPage'));
+const AcademyPage = lazy(() => import('./pages/AcademyPage'));
 const LoginPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.LoginPage })));
 const RegisterPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.RegisterPage })));
 const ForgotPasswordPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })));
@@ -121,6 +122,8 @@ export default function App() {
                     <Route path="/assistant" element={<AssistantPage />} />
                     <Route path="/admin" element={<AdminPage />} />
                     <Route path="/network" element={<NetworkPage />} />
+                    <Route path="/academy" element={<AcademyPage />} />
+                    <Route path="/academy/:chamber" element={<AcademyPage />} />
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />

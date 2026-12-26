@@ -32,7 +32,7 @@ export function SpatialLiteWorldMap() {
       }`}
       style={{
         background: isDark
-          ? 'radial-gradient(ellipse 76% 68% at 52% 45%, rgba(118,41,217,0.22) 0%, rgba(38,16,61,0.28) 40%, #08060d 84%)'
+          ? 'radial-gradient(ellipse 76% 68% at 52% 45%, rgba(155,106,232,0.2) 0%, #24213e 44%, #16162a 88%)'
           : 'radial-gradient(ellipse 78% 68% at 52% 45%, rgba(109,40,217,0.09) 0%, rgba(216,210,226,0.28) 42%, #f3f1f7 84%)',
       }}
     >

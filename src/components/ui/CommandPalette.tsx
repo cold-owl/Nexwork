@@ -17,6 +17,7 @@ import { apiRequest } from '../../services/api';
 import { useTheme } from '../../app/ThemeContext';
 import { readSavedExperiencePreference, type CapabilityId } from '../../lib/ecosystem';
 import type { SearchResults } from '../../types/domain';
+import { NOCTURNE_POINTER_LOCK_EVENT } from '../world/SpatialWorldCanvas';
 
 interface PaletteItem {
   id: string;
@@ -96,6 +97,12 @@ export function CommandPalette() {
           }
           return !prev;
         });
+      } else if (!open && e.key === '/' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !isEditableTarget(e.target)) {
+        e.preventDefault();
+        if (document.activeElement instanceof HTMLElement) {
+          previousFocusRef.current = document.activeElement;
+        }
+        setOpen(true);
       } else if (e.key === 'Escape' && open) {
         e.preventDefault();
         setOpen(false);
@@ -172,7 +179,15 @@ export function CommandPalette() {
       group: 'Quick action',
     };
 
-    const allStatic = [...STATIC_COMMANDS, themeAction];
+    const freeLookAction: PaletteItem = {
+      id: 'act-freelook',
+      label: 'Toggle Free-Look Camera (L)',
+      subtitle: 'Lock cursor to look around the monumental 3D world',
+      action: () => window.dispatchEvent(new CustomEvent(NOCTURNE_POINTER_LOCK_EVENT)),
+      group: 'World',
+    };
+
+    const allStatic = [freeLookAction, ...STATIC_COMMANDS, themeAction];
     const filteredStatic = allStatic
       .filter((c) => !q || `${c.label} ${c.subtitle} ${c.group}`.toLowerCase().includes(q))
       .sort((a, b) => {
@@ -244,7 +259,7 @@ export function CommandPalette() {
       onClick={() => setOpen(false)}
     >
       <div
-        className="w-full max-w-xl rounded-lg border border-line-strong bg-surface shadow-xl overflow-hidden"
+        className="w-full max-w-xl border border-line-strong border-t-2 border-t-accent bg-surface shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
@@ -339,7 +354,7 @@ export function CommandPalette() {
 
         <div className="flex items-center justify-between border-t border-line bg-canvas-subtle px-3 py-1.5 text-[11px] text-ink-muted">
           <span>Use arrow keys and Enter to open</span>
-          <span className="font-mono">Esc to close · Ctrl/⌘K</span>
+          <span className="font-mono">Esc to close · Ctrl/⌘K or /</span>
         </div>
       </div>
     </div>

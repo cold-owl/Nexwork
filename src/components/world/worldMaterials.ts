@@ -7,7 +7,17 @@ export interface WorldPalette {
   deepUltraMatte: THREE.MeshStandardMaterial;
   brushedSilver: THREE.MeshStandardMaterial;
   darkChrome: THREE.MeshPhysicalMaterial;
-  /** Controlled selective electric-violet & silver illumination */
+  /** High-detail procedural PBR architectural materials (albedo + Sobel normal + roughness) */
+  basaltConcrete: THREE.MeshStandardMaterial;
+  flutedGranite: THREE.MeshStandardMaterial;
+  courtyardSlab: THREE.MeshStandardMaterial;
+  gunmetalSteel: THREE.MeshStandardMaterial;
+  facadeLouver: THREE.MeshStandardMaterial;
+  archGlass: THREE.MeshPhysicalMaterial;
+  /** Controlled selective architectural & NOCTURNE illumination */
+  warmArchLight: THREE.MeshStandardMaterial;
+  skylightPanel: THREE.MeshStandardMaterial;
+  coolStripLight: THREE.MeshStandardMaterial;
   silverGlow: THREE.MeshStandardMaterial;
   neonVioletGlow: THREE.MeshStandardMaterial;
   electricVioletGlow: THREE.MeshStandardMaterial;
@@ -22,11 +32,15 @@ export interface WorldPalette {
   smokedSilver: THREE.ShaderMaterial;
   ribbonInactive: THREE.ShaderMaterial;
   ribbonActive: THREE.ShaderMaterial;
+  volumetricShaftWarm: THREE.ShaderMaterial;
+  volumetricShaftViolet: THREE.ShaderMaterial;
+  volumetricShaftSilver: THREE.ShaderMaterial;
+  contactShadowMat: THREE.MeshBasicMaterial;
   poolDisc: THREE.MeshStandardMaterial;
   poolRing: THREE.MeshStandardMaterial;
   monolithFin: THREE.MeshStandardMaterial;
   hitProxy: THREE.MeshBasicMaterial;
-  /** Live uniforms updated per-frame for breathing, ripples, cursor lighting & mood transitions */
+  /** Live uniforms updated per-frame for gentle drift, ripples, cursor lighting & mood transitions */
   shaderMaterials: THREE.ShaderMaterial[];
   setTime: (t: number) => void;
   setCursorWorld: (x: number, z: number, strength: number) => void;
@@ -68,10 +82,473 @@ const GLSL_NOISE_CHUNK = /* glsl */ `
   }
 `;
 
+/** Deterministic PRNG for procedural PBR textures */
+function makeRng(seed: number): () => number {
+  let a = seed | 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Generate a seamless tangent-space normal map from a heightfield Float32Array via Sobel filter */
+function heightToNormalTexture(
+  height: Float32Array,
+  size: number,
+  strength: number,
+  repeatX: number,
+  repeatY: number,
+  maxAnisotropy: number,
+): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  const sample = (x: number, y: number) => {
+    const wx = ((x % size) + size) % size;
+    const wy = ((y % size) + size) % size;
+    return height[wy * size + wx];
+  };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const tl = sample(x - 1, y - 1);
+      const l = sample(x - 1, y);
+      const bl = sample(x - 1, y + 1);
+      const t = sample(x, y - 1);
+      const b = sample(x, y + 1);
+      const tr = sample(x + 1, y - 1);
+      const r = sample(x + 1, y);
+      const br = sample(x + 1, y + 1);
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+      const invLen = 1 / Math.hypot(dx, dy, dz);
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(((-dx * invLen) * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round(((-dy * invLen) * 0.5 + 0.5) * 255);
+      data[idx + 2] = Math.round(((dz * invLen) * 0.5 + 0.5) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = Math.min(8, maxAnisotropy);
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+interface PbrMapSet {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.DataTexture;
+  roughnessMap: THREE.CanvasTexture;
+  emissiveMap?: THREE.CanvasTexture;
+}
+
+function configureTex(tex: THREE.CanvasTexture, repeatX: number, repeatY: number, srgb: boolean, maxAniso: number): THREE.CanvasTexture {
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = Math.min(8, maxAniso);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Board-formed dark architectural basalt concrete PBR set */
+function createBasaltConcreteMaps(maxAniso: number): PbrMapSet {
+  const size = 256;
+  const rng = makeRng(44109);
+  const height = new Float32Array(size * size);
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const aCtx = albedoCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  const aImg = aCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  const bandRows = 4;
+  const bandH = size / bandRows;
+  for (let y = 0; y < size; y++) {
+    const band = Math.floor(y / bandH);
+    const localY = y % bandH;
+    const isHSeam = localY < 2 || localY === bandH - 1;
+    const bandTint = (band % 2 === 0 ? 1 : -1) * 0.04;
+    for (let x = 0; x < size; x++) {
+      const localX = (x + band * 64) % 128;
+      const isVSeam = localX < 2;
+      const grain = (rng() - 0.5) * 0.14;
+      const streak = Math.sin(x * 0.11 + band * 2.1) * 0.025 + Math.cos(y * 0.37) * 0.015;
+      const seamDip = isHSeam || isVSeam ? -0.35 : 0;
+      const hVal = 0.58 + bandTint + grain + streak + seamDip;
+      height[y * size + x] = Math.max(0, Math.min(1, hVal));
+
+      const baseLum = Math.max(76, Math.min(162, Math.round(118 + (hVal - 0.5) * 64)));
+      const idx = (y * size + x) * 4;
+      aImg.data[idx] = baseLum;
+      aImg.data[idx + 1] = Math.max(72, baseLum - 3);
+      aImg.data[idx + 2] = Math.min(176, baseLum + 10);
+      aImg.data[idx + 3] = 255;
+
+      const rVal = isHSeam || isVSeam ? 242 : Math.max(175, Math.min(238, Math.round(208 - grain * 110)));
+      rImg.data[idx] = rVal;
+      rImg.data[idx + 1] = rVal;
+      rImg.data[idx + 2] = rVal;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+  aCtx.putImageData(aImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  // Subtle architectural form-tie recesses
+  for (let band = 0; band < bandRows; band++) {
+    for (let col = 0; col < 2; col++) {
+      const cx = (col * 128 + 32 + band * 64) % size;
+      const cy = band * bandH + bandH * 0.5;
+      aCtx.fillStyle = '#0c0912';
+      aCtx.beginPath();
+      aCtx.arc(cx, cy, 3, 0, Math.PI * 2);
+      aCtx.fill();
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          if (dx * dx + dy * dy <= 9) {
+            const wx = (Math.round(cx + dx) + size) % size;
+            const wy = (Math.round(cy + dy) + size) % size;
+            height[wy * size + wx] = 0.08;
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    map: configureTex(new THREE.CanvasTexture(albedoCanvas), 2, 2, true, maxAniso),
+    normalMap: heightToNormalTexture(height, size, 1.9, 2, 2, maxAniso),
+    roughnessMap: configureTex(new THREE.CanvasTexture(roughCanvas), 2, 2, false, maxAniso),
+  };
+}
+
+/** Vertical fluted dark granite column PBR set */
+function createFlutedGraniteMaps(maxAniso: number): PbrMapSet {
+  const size = 256;
+  const rng = makeRng(82311);
+  const height = new Float32Array(size * size);
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const aCtx = albedoCanvas.getContext('2d')!;
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  const aImg = aCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  const flutes = 16;
+  for (let y = 0; y < size; y++) {
+    const courseJoint = y % 64 < 2 ? -0.28 : 0;
+    for (let x = 0; x < size; x++) {
+      const phase = (x / size) * flutes * Math.PI * 2;
+      const flute = Math.sin(phase) * 0.34;
+      const ridge = Math.pow(Math.max(0, Math.sin(phase)), 6.0) * 0.14;
+      const speck = (rng() - 0.5) * 0.08;
+      const hVal = Math.max(0, Math.min(1, 0.5 + flute + ridge + courseJoint + speck));
+      height[y * size + x] = hVal;
+
+      const idx = (y * size + x) * 4;
+      const lum = Math.max(92, Math.min(182, Math.round(138 + (hVal - 0.5) * 62)));
+      aImg.data[idx] = lum;
+      aImg.data[idx + 1] = Math.max(88, lum - 3);
+      aImg.data[idx + 2] = Math.min(194, lum + 10);
+      aImg.data[idx + 3] = 255;
+
+      const rVal = courseJoint < 0 ? 235 : Math.max(120, Math.min(220, Math.round(176 - ridge * 260 + speck * 90)));
+      rImg.data[idx] = rVal;
+      rImg.data[idx + 1] = rVal;
+      rImg.data[idx + 2] = rVal;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+  aCtx.putImageData(aImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  return {
+    map: configureTex(new THREE.CanvasTexture(albedoCanvas), 1, 2, true, maxAniso),
+    normalMap: heightToNormalTexture(height, size, 2.3, 1, 2, maxAniso),
+    roughnessMap: configureTex(new THREE.CanvasTexture(roughCanvas), 1, 2, false, maxAniso),
+  };
+}
+
+/** Large-format dark stone courtyard paving tiles */
+function createCourtyardSlabMaps(maxAniso: number): PbrMapSet {
+  const size = 256;
+  const rng = makeRng(19927);
+  const height = new Float32Array(size * size);
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const aCtx = albedoCanvas.getContext('2d')!;
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  const aImg = aCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  const tiles = 4;
+  const tileSize = size / tiles;
+  const tileTone = Array.from({ length: tiles * tiles }, () => (rng() - 0.5) * 0.14);
+  const tileRough = Array.from({ length: tiles * tiles }, () => Math.round(118 + rng() * 68));
+
+  for (let y = 0; y < size; y++) {
+    const ty = Math.floor(y / tileSize);
+    const ly = y % tileSize;
+    for (let x = 0; x < size; x++) {
+      const tx = Math.floor(x / tileSize);
+      const lx = x % tileSize;
+      const joint = lx < 2 || ly < 2 || lx === tileSize - 1 || ly === tileSize - 1;
+      const tIdx = ty * tiles + tx;
+      const speck = (rng() - 0.5) * 0.06;
+      const hVal = joint ? 0.12 : 0.65 + tileTone[tIdx] * 0.6 + speck;
+      height[y * size + x] = Math.max(0, Math.min(1, hVal));
+
+      const idx = (y * size + x) * 4;
+      const lum = joint ? 58 : Math.max(82, Math.min(148, Math.round(108 + tileTone[tIdx] * 68 + speck * 36)));
+      aImg.data[idx] = lum;
+      aImg.data[idx + 1] = Math.max(78, lum - 3);
+      aImg.data[idx + 2] = Math.min(162, lum + 10);
+      aImg.data[idx + 3] = 255;
+
+      const rVal = joint ? 240 : Math.max(85, Math.min(220, tileRough[tIdx] + Math.round(speck * 80)));
+      rImg.data[idx] = rVal;
+      rImg.data[idx + 1] = rVal;
+      rImg.data[idx + 2] = rVal;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+  aCtx.putImageData(aImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  return {
+    map: configureTex(new THREE.CanvasTexture(albedoCanvas), 6, 6, true, maxAniso),
+    normalMap: heightToNormalTexture(height, size, 1.8, 6, 6, maxAniso),
+    roughnessMap: configureTex(new THREE.CanvasTexture(roughCanvas), 6, 6, false, maxAniso),
+  };
+}
+
+/** Brushed dark architectural gunmetal steel PBR set */
+function createGunmetalMaps(maxAniso: number): PbrMapSet {
+  const size = 256;
+  const rng = makeRng(55021);
+  const height = new Float32Array(size * size);
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const aCtx = albedoCanvas.getContext('2d')!;
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  const aImg = aCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    const rowStreak = (rng() - 0.5) * 0.14;
+    const hSeam = y % 128 < 2 ? -0.35 : 0;
+    for (let x = 0; x < size; x++) {
+      const vSeam = x % 128 < 2 ? -0.3 : 0;
+      const micro = (rng() - 0.5) * 0.04;
+      const hVal = Math.max(0, Math.min(1, 0.55 + rowStreak * 0.6 + hSeam + vSeam + micro));
+      height[y * size + x] = hVal;
+
+      const idx = (y * size + x) * 4;
+      const lum = Math.max(96, Math.min(184, Math.round(146 + (hVal - 0.5) * 58)));
+      aImg.data[idx] = lum;
+      aImg.data[idx + 1] = Math.max(92, lum - 2);
+      aImg.data[idx + 2] = Math.min(198, lum + 11);
+      aImg.data[idx + 3] = 255;
+
+      const rVal = hSeam < 0 || vSeam < 0 ? 190 : Math.max(60, Math.min(148, Math.round(98 - rowStreak * 110)));
+      rImg.data[idx] = rVal;
+      rImg.data[idx + 1] = rVal;
+      rImg.data[idx + 2] = rVal;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+  aCtx.putImageData(aImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  return {
+    map: configureTex(new THREE.CanvasTexture(albedoCanvas), 2, 2, true, maxAniso),
+    normalMap: heightToNormalTexture(height, size, 1.4, 2, 2, maxAniso),
+    roughnessMap: configureTex(new THREE.CanvasTexture(roughCanvas), 2, 2, false, maxAniso),
+  };
+}
+
+/** Megastructure facade louvers + restrained sparse architectural slit lighting */
+function createFacadeLouverMaps(maxAniso: number): PbrMapSet {
+  const size = 256;
+  const rng = makeRng(77113);
+  const height = new Float32Array(size * size);
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const aCtx = albedoCanvas.getContext('2d')!;
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+  const emCanvas = document.createElement('canvas');
+  emCanvas.width = size;
+  emCanvas.height = size;
+  const eCtx = emCanvas.getContext('2d')!;
+
+  aCtx.fillStyle = '#312e45';
+  aCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#a8a8a8';
+  rCtx.fillRect(0, 0, size, size);
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, size, size);
+
+  const floors = 16;
+  const floorH = size / floors;
+  const bays = 8;
+  const bayW = size / bays;
+
+  for (let y = 0; y < size; y++) {
+    const fy = y % floorH;
+    const isSlab = fy < 6;
+    for (let x = 0; x < size; x++) {
+      const fx = x % bayW;
+      const isMullion = fx < 4;
+      height[y * size + x] = isSlab ? 0.85 : isMullion ? 0.78 : 0.25;
+    }
+  }
+
+  for (let f = 0; f < floors; f++) {
+    // Illuminated concrete slab ledge
+    aCtx.fillStyle = '#4e4a66';
+    aCtx.fillRect(0, f * floorH, size, 5);
+    rCtx.fillStyle = '#c8c8c8';
+    rCtx.fillRect(0, f * floorH, size, 5);
+
+    for (let b = 0; b < bays; b++) {
+      // Recessed dusk architectural glazing
+      aCtx.fillStyle = '#201e31';
+      aCtx.fillRect(b * bayW + 4, f * floorH + 6, bayW - 5, floorH - 7);
+      rCtx.fillStyle = '#383838';
+      rCtx.fillRect(b * bayW + 4, f * floorH + 6, bayW - 5, floorH - 7);
+
+      // Architectural window lighting: mostly warm-white interior glow, cool-silver & restrained violet
+      const roll = rng();
+      if (roll < 0.16) {
+        eCtx.fillStyle = roll < 0.11 ? '#f0dfc4' : '#c8cde0';
+        eCtx.fillRect(b * bayW + 6, f * floorH + 8, bayW - 9, 3.5);
+      } else if (roll < 0.20) {
+        eCtx.fillStyle = '#9e6af0';
+        eCtx.fillRect(b * bayW + 7, f * floorH + 8, bayW - 11, 2.5);
+      }
+    }
+  }
+
+  return {
+    map: configureTex(new THREE.CanvasTexture(albedoCanvas), 2, 4, true, maxAniso),
+    normalMap: heightToNormalTexture(height, size, 1.6, 2, 4, maxAniso),
+    roughnessMap: configureTex(new THREE.CanvasTexture(roughCanvas), 2, 4, false, maxAniso),
+    emissiveMap: configureTex(new THREE.CanvasTexture(emCanvas), 2, 4, true, maxAniso),
+  };
+}
+
+/** Soft radial grounded contact shadow decal eliminating floating architecture feel */
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  grad.addColorStop(0.0, 'rgba(3, 2, 6, 0.72)');
+  grad.addColorStop(0.45, 'rgba(3, 2, 6, 0.42)');
+  grad.addColorStop(0.78, 'rgba(3, 2, 6, 0.12)');
+  grad.addColorStop(1.0, 'rgba(3, 2, 6, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
- * Filmic Nocturne Post-Processing ShaderPass (Codrops / ShaderToy inspired).
- * Subtle velocity-driven fluid UV ripple, RGB chromatic aberration during transitions,
- * soft atmospheric vignette, and micro-grain for cinematic non-digital warmth.
+ * Steady atmospheric volumetric god-ray light shaft shader.
+ * Soft view-angle Fresnel edge fade + smooth axial attenuation = zero hard cone edges
+ * and ZERO rhythmic pulsing or flickering.
+ */
+function createVolumetricShaftMaterial(colorHex: number, opacity: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+      uOpacity: { value: opacity },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - wp.xyz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      void main() {
+        vec3 N = normalize(vNormalW);
+        vec3 V = normalize(vViewDir);
+        // Soft edge fade when looking across cone silhouettes
+        float edge = pow(abs(dot(N, V)), 2.2);
+        // Brighter near skylight source (vUv.y = 1), dissolving cleanly into haze at floor
+        float axial = smoothstep(0.0, 0.34, vUv.y) * smoothstep(1.0, 0.80, vUv.y);
+        float beam = edge * axial * uOpacity;
+        gl_FragColor = vec4(uColor * beam, beam);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Filmic Nocturne Post-Processing ShaderPass.
+ * Subtle velocity-driven fluid UV ripple and RGB aberration strictly during camera flights,
+ * static spatial micro-dither (zero boiling grain flicker), and steady deep-violet vignette.
  */
 export const NocturnePostShader = {
   uniforms: {
@@ -106,14 +583,14 @@ export const NocturnePostShader = {
 
       // Restrained fluid lens displacement strictly during fast camera flights
       float velMask = smoothstep(0.02, 0.25, uVelocity);
-      float waveAmp = velMask * uVelocity * 0.0032;
+      float waveAmp = velMask * uVelocity * 0.0028;
       vec2 waveOffset = vec2(
         sin(vUv.y * 16.0 + uTime * 2.4) * waveAmp,
         cos(vUv.x * 14.0 - uTime * 2.0) * waveAmp * 0.7
       ) * smoothstep(0.05, 0.65, r);
 
-      // RGB chromatic aberration applied strictly during active camera flight (zero resting fringe)
-      float chromaAmt = velMask * uVelocity * 0.0028 * (0.35 + r * 1.45);
+      // RGB chromatic aberration strictly during active flight (zero resting fringe)
+      float chromaAmt = velMask * uVelocity * 0.0024 * (0.35 + r * 1.45);
       vec2 dir = r > 0.0001 ? centered / r : vec2(0.0);
 
       vec2 uvR = clamp(vUv + waveOffset + dir * chromaAmt, 0.0, 1.0);
@@ -125,15 +602,15 @@ export const NocturnePostShader = {
       col.g = texture2D(tDiffuse, uvG).g;
       col.b = texture2D(tDiffuse, uvB).b;
 
-      // Static spatial micro-dither (eliminates per-frame film grain flicker)
-      float g = (grainHash(vUv * 920.0) - 0.5) * mix(0.011, 0.006, uIsLight);
+      // Static spatial micro-dither (eliminates per-frame grain flicker)
+      float g = (grainHash(vUv * 920.0) - 0.5) * mix(0.01, 0.005, uIsLight);
       col += g;
 
-      // Steady deep-violet perimeter vignette
-      float vigOuter = mix(0.88, 0.95, uIsLight) - uScroll * 0.03;
-      float vignette = smoothstep(0.32, vigOuter, r);
-      vec3 vigTint = mix(vec3(0.024, 0.012, 0.045), vec3(0.88, 0.85, 0.93), uIsLight);
-      col = mix(col, vigTint, vignette * mix(0.42, 0.14, uIsLight));
+      // Steady cinematic perimeter vignette
+      float vigOuter = mix(0.90, 0.96, uIsLight) - uScroll * 0.03;
+      float vignette = smoothstep(0.34, vigOuter, r);
+      vec3 vigTint = mix(vec3(0.02, 0.01, 0.04), vec3(0.88, 0.85, 0.93), uIsLight);
+      col = mix(col, vigTint, vignette * mix(0.38, 0.12, uIsLight));
 
       gl_FragColor = vec4(col, 1.0);
     }
@@ -149,12 +626,12 @@ function createNocturneSkyMaterial(isDark: boolean): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 1.2 },
       uScroll: { value: 0.0 },
-      uZenith: { value: new THREE.Color(isDark ? 0x06040a : 0xdad5e6) },
-      uMid: { value: new THREE.Color(isDark ? 0x0c0714 : 0xe9e4f2) },
-      uHorizon: { value: new THREE.Color(isDark ? 0x180b29 : 0xf4f1f8) },
-      uElectricShadow: { value: new THREE.Color(isDark ? 0x3b1566 : 0x9b7cc7) },
-      uNeonViolet: { value: new THREE.Color(isDark ? 0x7629d9 : 0x7c4fd1) },
-      uMoodGlow: { value: new THREE.Color(isDark ? 0x7629d9 : 0x7c4fd1) },
+      uZenith: { value: new THREE.Color(isDark ? 0x16162a : 0xdad5e6) },
+      uMid: { value: new THREE.Color(isDark ? 0x24213e : 0xe9e4f2) },
+      uHorizon: { value: new THREE.Color(isDark ? 0x3b335c : 0xf4f1f8) },
+      uElectricShadow: { value: new THREE.Color(isDark ? 0x564680 : 0x9b7cc7) },
+      uNeonViolet: { value: new THREE.Color(isDark ? 0x8b67d6 : 0x7c4fd1) },
+      uMoodGlow: { value: new THREE.Color(isDark ? 0x8b67d6 : 0x7c4fd1) },
       uIsLight: { value: isDark ? 0.0 : 1.0 },
     },
     vertexShader: /* glsl */ `
@@ -179,30 +656,29 @@ function createNocturneSkyMaterial(isDark: boolean): THREE.ShaderMaterial {
       ${GLSL_NOISE_CHUNK}
       void main() {
         float h = clamp(vDir.y, 0.0, 1.0);
-        float t = uTime * 0.12 + uScroll * 0.9;
+        float t = uTime * 0.08 + uScroll * 0.7;
 
-        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.22, h));
-        col = mix(col, uZenith, smoothstep(0.14, 0.62, h));
+        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.24, h));
+        col = mix(col, uZenith, smoothstep(0.16, 0.65, h));
 
-        // Restrained deep-ultraviolet volumetric wisps drifting across the horizon
-        vec2 skyUv = vDir.xz / (h + 0.56);
-        float n1 = fbm(skyUv * 1.15 + vec2(t * 0.36, -t * 0.18));
-        float n2 = fbm(skyUv * 1.7 + vec2(-t * 0.24, t * 0.30) + 6.7);
+        // High-altitude atmospheric violet overcast haze framing megastructure silhouettes
+        vec2 skyUv = vDir.xz / (h + 0.52);
+        float n1 = fbm(skyUv * 1.15 + vec2(t * 0.25, -t * 0.14));
+        float n2 = fbm(skyUv * 1.85 + vec2(-t * 0.18, t * 0.22) + 6.7);
 
-        float band = smoothstep(0.0, 0.14, h) * (1.0 - smoothstep(0.14, 0.45, h));
-        float wShadow = smoothstep(0.40, 0.88, n1) * band;
-        float wViolet = smoothstep(0.54, 0.94, n2) * band;
+        float band = smoothstep(0.0, 0.16, h) * (1.0 - smoothstep(0.16, 0.48, h));
+        float wShadow = smoothstep(0.36, 0.88, n1) * band;
+        float wViolet = smoothstep(0.52, 0.94, n2) * band;
 
-        // Faint horizon energy behind the far sanctuary, subtly intensified as users scroll
-        float azGlow = pow(max(0.0, dot(normalize(vec2(vDir.x, vDir.z) + 1e-4), normalize(vec2(-0.55, -0.83)))), 5.5);
-        float wAz = azGlow * (1.0 - smoothstep(0.0, 0.28, h));
+        // Crisp distant architectural skyline backlight behind the northern citadel
+        float azGlow = pow(max(0.0, dot(normalize(vec2(vDir.x, vDir.z) + 1e-4), normalize(vec2(-0.4, -0.92)))), 4.2);
+        float wAz = azGlow * (1.0 - smoothstep(0.0, 0.30, h));
 
-        float strength = mix(0.16 + uScroll * 0.06, 0.10, uIsLight);
-        col += uElectricShadow * wShadow * strength * 0.72;
-        col += uNeonViolet * wViolet * strength * 0.30;
-        col += uMoodGlow * (wAz * (0.095 + uScroll * 0.04) + band * mix(0.036, 0.025, uIsLight));
+        float strength = mix(0.22 + uScroll * 0.05, 0.10, uIsLight);
+        col += uElectricShadow * wShadow * strength * 0.78;
+        col += uNeonViolet * wViolet * strength * 0.28;
+        col += uMoodGlow * (wAz * 0.12 + band * mix(0.04, 0.025, uIsLight));
 
-        // Seamless horizon mirror dissolve matching the obsidian basin
         col = mix(uHorizon, col, smoothstep(-0.04, 0.04, vDir.y));
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
@@ -218,13 +694,13 @@ function createObsidianFloorMaterial(isDark: boolean): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 1.2 },
       uScroll: { value: 0.0 },
-      uBaseColor: { value: new THREE.Color(isDark ? 0x08050d : 0xe9e6f0) },
-      uMidTone: { value: new THREE.Color(isDark ? 0x120a1f : 0xdcd6e8) },
-      uDeepGlow: { value: new THREE.Color(isDark ? 0x26103d : 0xcfc4e3) },
+      uBaseColor: { value: new THREE.Color(isDark ? 0x262436 : 0xe9e6f0) },
+      uMidTone: { value: new THREE.Color(isDark ? 0x353149 : 0xdcd6e8) },
+      uDeepGlow: { value: new THREE.Color(isDark ? 0x463963 : 0xcfc4e3) },
       uAccent: { value: new THREE.Color(isDark ? 0xa855f7 : 0x6d28d9) },
-      uHighlight: { value: new THREE.Color(isDark ? 0xc084fc : 0x5b21b6) },
-      uMoodGlow: { value: new THREE.Color(isDark ? 0x7629d9 : 0x6d28d9) },
-      uHorizonColor: { value: new THREE.Color(isDark ? 0x180b29 : 0xf4f1f8) },
+      uHighlight: { value: new THREE.Color(isDark ? 0xf3ead8 : 0x5b21b6) },
+      uMoodGlow: { value: new THREE.Color(isDark ? 0x8b67d6 : 0x6d28d9) },
+      uHorizonColor: { value: new THREE.Color(isDark ? 0x3b335c : 0xf4f1f8) },
       uCursorWorld: { value: new THREE.Vector3(0, 0, 0) },
       uCursorStrength: { value: 0.0 },
       uRippleCenter: { value: new THREE.Vector2(0, 0) },
@@ -261,37 +737,41 @@ function createObsidianFloorMaterial(isDark: boolean): THREE.ShaderMaterial {
       void main() {
         vec2 p = vWorldPos.xz;
         float dist = length(p);
-        float t = uTime * 0.05 + uScroll * 0.45;
+        float t = uTime * 0.04 + uScroll * 0.3;
 
-        // Calm mineral-obsidian variation (no periodic pulsing wave)
-        float w1 = fbm(p * 0.055 + vec2(t * 0.12, -t * 0.07));
-        float w2 = fbm(p * 0.105 + vec2(-t * 0.09, t * 0.10) + 5.1);
-        float caustic = smoothstep(0.62, 0.94, abs(w1 - w2) * 2.2);
+        // Wet dark stone slab grid joints grounding architectural physical scale
+        vec2 tile = abs(fract(p / 4.0) - 0.5);
+        float seam = (1.0 - smoothstep(0.478, 0.495, max(tile.x, tile.y)));
+        float slabMask = 1.0 - seam;
+        float tileNoise = hash21(floor(p / 4.0));
 
-        // Razor-thin architectural radial calibration rings (museum floor precision)
+        // Subtle mineral-obsidian variation (zero periodic brightness wave)
+        float w1 = fbm(p * 0.05 + vec2(t * 0.08, -t * 0.05));
+        float w2 = fbm(p * 0.11 + vec2(-t * 0.06, t * 0.07) + 5.1);
+        float sheen = smoothstep(0.54, 0.92, abs(w1 - w2) * 2.0) * (0.5 + 0.5 * tileNoise);
+
+        // Razor-thin architectural radial datum inlays
         float r1 = smoothstep(0.11, 0.0, abs(dist - 15.0));
-        float r2 = smoothstep(0.13, 0.0, abs(dist - 29.0));
-        float r3 = smoothstep(0.15, 0.0, abs(dist - 44.0));
-        float rings = (r1 * 0.56 + r2 * 0.42 + r3 * 0.30) * (1.0 - smoothstep(46.0, 62.0, dist));
+        float r2 = smoothstep(0.13, 0.0, abs(dist - 30.5));
+        float r3 = smoothstep(0.15, 0.0, abs(dist - 50.0));
+        float r4 = smoothstep(0.18, 0.0, abs(dist - 66.0));
+        float rings = (r1 * 0.52 + r2 * 0.38 + r3 * 0.28 + r4 * 0.22) * (1.0 - smoothstep(68.0, 88.0, dist));
 
-        // Ultra-fine cross-axis architectural sightlines meeting at the Atrium
-        float axisX = smoothstep(0.06, 0.0, abs(p.x)) * (1.0 - smoothstep(10.0, 44.0, abs(p.y)));
-        float axisZ = smoothstep(0.06, 0.0, abs(p.y)) * (1.0 - smoothstep(10.0, 44.0, abs(p.x)));
-        float axes = max(axisX, axisZ) * 0.24 * smoothstep(6.0, 12.0, dist);
-
-        // View-dependent dark obsidian Fresnel sheen
+        // View-dependent damp basalt Fresnel sky sheen
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float fresnel = pow(1.0 - max(0.0, viewDir.y), 2.35);
+        float fresnel = pow(1.0 - max(0.0, viewDir.y), 2.5);
 
-        vec3 col = mix(uBaseColor, uMidTone, smoothstep(0.32, 0.86, w1) * mix(0.64, 0.40, uIsLight));
-        col = mix(col, uDeepGlow, smoothstep(0.42, 0.92, w2) * mix(0.42, 0.24, uIsLight));
-        col += uMoodGlow * caustic * mix(0.032, 0.014, uIsLight);
+        vec3 col = mix(uBaseColor, uMidTone, smoothstep(0.30, 0.85, w1) * mix(0.62, 0.36, uIsLight));
+        col *= mix(0.86, 1.06, tileNoise * 0.5 + 0.5);
+        col = mix(col, uBaseColor * 0.65, slabMask * mix(0.55, 0.18, uIsLight));
+        col = mix(col, uDeepGlow, smoothstep(0.45, 0.92, w2) * mix(0.36, 0.20, uIsLight));
+        col += uMoodGlow * sheen * mix(0.036, 0.015, uIsLight);
 
-        // Steady atmospheric radial falloff anchoring the Atrium basin
-        float basinDepth = smoothstep(6.0, 14.0, dist) * (1.0 - smoothstep(28.0, 62.0, dist));
-        col += uMoodGlow * basinDepth * mix(0.024, 0.012, uIsLight);
+        // Steady basin atmospheric falloff
+        float basinDepth = smoothstep(8.0, 18.0, dist) * (1.0 - smoothstep(38.0, 82.0, dist));
+        col += uMoodGlow * basinDepth * mix(0.024, 0.01, uIsLight);
 
-        // ShaderToy-inspired click shockwave ripple across the obsidian basin
+        // Click shockwave ripple
         float rd = length(p - uRippleCenter);
         float front = uRippleAge * 21.0;
         float env = exp(-pow(rd - front, 2.0) * 0.14) * exp(-uRippleAge * 1.15) * uRippleStrength;
@@ -299,18 +779,18 @@ function createObsidianFloorMaterial(isDark: boolean): THREE.ShaderMaterial {
         float shockRing = env * (0.48 + 0.52 * trail);
         col += mix(uAccent, uHighlight, 0.55) * shockRing * mix(0.62, 0.34, uIsLight);
 
-        // Crisp hairline architectural rings & subtle sightlines
-        col += mix(uAccent, vec3(0.847, 0.824, 0.886), 0.38) * (rings + axes) * mix(0.38, 0.24, uIsLight);
+        // Architectural hairline datum inlays
+        col += mix(uAccent, vec3(0.847, 0.824, 0.886), 0.42) * rings * mix(0.36, 0.22, uIsLight);
 
-        // Live cursor-reactive electric-violet light pool across the obsidian mirror
+        // Cursor-reactive violet light reflection pool
         float cDist = length(p - uCursorWorld.xz);
-        float cursorPool = exp(-cDist * cDist * 0.016) * uCursorStrength;
-        col += uAccent * cursorPool * mix(0.26, 0.14, uIsLight);
+        float cursorPool = exp(-cDist * cDist * 0.015) * uCursorStrength;
+        col += uAccent * cursorPool * mix(0.24, 0.12, uIsLight);
 
-        // Seamless horizon dissolution into the exact live sky horizon color
+        // Distance-matched soft twilight haze revealing monumental skyline silhouettes
         float viewDist = length(cameraPosition.xz - p);
-        float horizonFade = smoothstep(26.0, 126.0, viewDist);
-        col = mix(col, uHorizonColor, clamp(fresnel * 0.44 + horizonFade * 0.90, 0.0, 1.0));
+        float horizonFade = smoothstep(58.0, 210.0, viewDist);
+        col = mix(col, uHorizonColor, clamp(fresnel * 0.24 + horizonFade * 0.86, 0.0, 1.0));
 
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
@@ -319,18 +799,13 @@ function createObsidianFloorMaterial(isDark: boolean): THREE.ShaderMaterial {
   });
 }
 
-/**
- * Smoked Translucent Obsidian Glass Shader (Codrops + ShaderToy inspired).
- * Organic 3D trigonometric-noise vertex morphing, dual-slope electric-violet Fresnel edges,
- * hover/proximity energy surge, and flight-transition shimmer.
- */
 function createSmokedGlassMaterial(
   coreHex: number,
   rimHex: number,
   highlightHex: number,
   opacity: number,
   isDark: boolean,
-  breatheAmp = 0.032,
+  breatheAmp = 0.008,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -358,18 +833,15 @@ function createSmokedGlassMaterial(
       varying vec3 vNormalW;
       varying vec3 vViewDir;
       varying vec3 vPos;
-      varying float vMorph;
       void main() {
         float t = uTime * 0.16 + uScroll * 0.8;
-        // Whisper-gentle organic relief (no synchronized global pumping)
         float w1 = sin(position.y * 1.4 + t) * cos(position.x * 1.15 - t * 0.65);
         float w2 = sin(position.z * 1.6 - t * 0.55) * sin(position.y * 1.9 + t * 0.4);
         float morph = (w1 * 0.65 + w2 * 0.35);
-        float amp = uBreathe * (1.0 + uTransition * 1.2 + uHoverPulse * 0.8);
+        float amp = uBreathe * (1.0 + uTransition * 1.1 + uHoverPulse * 0.7);
         vec3 displaced = position + normal * morph * amp;
         vec4 wp = modelMatrix * vec4(displaced, 1.0);
         vPos = wp.xyz;
-        vMorph = morph;
         vNormalW = normalize(mat3(modelMatrix) * normal);
         vViewDir = normalize(cameraPosition - wp.xyz);
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -387,24 +859,20 @@ function createSmokedGlassMaterial(
       varying vec3 vNormalW;
       varying vec3 vViewDir;
       varying vec3 vPos;
-      varying float vMorph;
       void main() {
         vec3 N = normalize(gl_FrontFacing ? vNormalW : -vNormalW);
         vec3 V = normalize(vViewDir);
         float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
 
-        // Dual-slope Fresnel: broad deep-violet shoulder + razor-sharp electric highlight edge
         float fresnelSoft = pow(1.0 - ndotv, 1.95);
         float fresnelSharp = pow(1.0 - ndotv, 4.2);
 
-        // Steady elevation-graded sheen (no traveling brightness wave)
-        float elev = clamp((vPos.y - 0.5) * 0.14, 0.0, 1.0);
+        float elev = clamp((vPos.y - 0.5) * 0.12, 0.0, 1.0);
         vec3 rimCol = mix(uRim, uHighlight, clamp(fresnelSharp * 0.86 + elev * 0.18 + uTransition * 0.22, 0.0, 1.0));
 
-        // Precision museum overhead key & cool silver back-specular
         vec3 L1 = normalize(vec3(0.45, 0.78, 0.42));
         vec3 H1 = normalize(L1 + V);
-        float spec1 = pow(max(0.0, dot(N, H1)), 42.0) * 0.72;
+        float spec1 = pow(max(0.0, dot(N, H1)), 42.0) * 0.74;
 
         vec3 L2 = normalize(vec3(-0.62, 0.48, -0.58));
         vec3 H2 = normalize(L2 + V);
@@ -423,7 +891,6 @@ function createSmokedGlassMaterial(
   });
 }
 
-/** Luminous silk-thin electric violet passage ribbons linking connected destinations */
 function createLightRibbonMaterial(colorHex: number, isActive: boolean, isDark: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -443,7 +910,6 @@ function createLightRibbonMaterial(colorHex: number, isActive: boolean, isDark: 
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime;
       uniform vec3 uColor;
       uniform vec3 uHighlight;
       uniform float uActive;
@@ -451,8 +917,8 @@ function createLightRibbonMaterial(colorHex: number, isActive: boolean, isDark: 
       void main() {
         float ends = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
         float crest = smoothstep(0.0, 0.5, vUv.x) * (1.0 - smoothstep(0.5, 1.0, vUv.x));
-        vec3 col = mix(uColor, uHighlight, crest * mix(0.12, 0.34, uActive));
-        float alpha = ends * mix(0.17, 0.52, uActive);
+        vec3 col = mix(uColor, uHighlight, crest * mix(0.14, 0.36, uActive));
+        float alpha = ends * mix(0.18, 0.56, uActive);
         gl_FragColor = vec4(col, alpha);
         #include <colorspace_fragment>
       }
@@ -460,16 +926,9 @@ function createLightRibbonMaterial(colorHex: number, isActive: boolean, isDark: 
   });
 }
 
-/** Subtle micro-grain roughness map giving obsidian & brushed metal real tactile depth */
 function createMicroGrainTexture(): THREE.CanvasTexture {
   const size = 256;
-  let a = 918273;
-  const rng = () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  const rng = makeRng(918273);
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -493,121 +952,232 @@ function createMicroGrainTexture(): THREE.CanvasTexture {
 
 export function createWorldPalette(
   theme: 'dark' | 'light',
-  _maxAnisotropy: number,
-  _isSoftwareGl: boolean,
+  maxAnisotropy: number,
+  isSoftwareGl: boolean,
 ): WorldPalette {
   const isDark = theme === 'dark';
   const grain = createMicroGrainTexture();
+  const basaltMaps = createBasaltConcreteMaps(maxAnisotropy);
+  const flutedMaps = createFlutedGraniteMaps(maxAnisotropy);
+  const slabMaps = createCourtyardSlabMaps(maxAnisotropy);
+  const gunmetalMaps = createGunmetalMaps(maxAnisotropy);
+  const facadeMaps = createFacadeLouverMaps(maxAnisotropy);
+  const contactTex = createContactShadowTexture();
 
-  // Tactile obsidian, night violet, and cool brushed titanium-silver
+  // Tactile illuminated stone, slate-titanium, and cool brushed silver
   const obsidianMatte = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x100b16 : 0x3b314a,
-    metalness: 0.34,
-    roughness: 0.48,
+    color: isDark ? 0x353147 : 0x524863,
+    metalness: 0.28,
+    roughness: 0.56,
     roughnessMap: grain,
   });
 
   const nightVioletMatte = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x160d25 : 0x524568,
+    color: isDark ? 0x453a60 : 0x6b5c82,
+    metalness: 0.24,
+    roughness: 0.52,
+    roughnessMap: grain,
+  });
+
+  const deepUltraMatte = new THREE.MeshStandardMaterial({
+    color: isDark ? 0x4f3570 : 0x7b63a0,
     metalness: 0.28,
     roughness: 0.44,
     roughnessMap: grain,
   });
 
-  const deepUltraMatte = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x26103d : 0x6b568a,
-    metalness: 0.32,
-    roughness: 0.42,
-    roughnessMap: grain,
-  });
-
   const brushedSilver = new THREE.MeshStandardMaterial({
-    color: isDark ? 0xd8d2e2 : 0xcdc6da,
-    metalness: 0.92,
-    roughness: 0.24,
+    color: isDark ? 0xe5e0ee : 0xd3cde0,
+    metalness: 0.88,
+    roughness: 0.22,
     roughnessMap: grain,
   });
 
   const darkChrome = new THREE.MeshPhysicalMaterial({
-    color: isDark ? 0x26183b : 0x9b8bb8,
-    metalness: 0.85,
+    color: isDark ? 0x4a3d63 : 0xa596c0,
+    metalness: 0.82,
     roughness: 0.16,
     transparent: true,
-    opacity: isDark ? 0.56 : 0.48,
-    iridescence: 0.72,
+    opacity: isDark ? 0.54 : 0.44,
+    iridescence: 0.55,
     iridescenceIOR: 1.38,
   });
 
-  // Selective precision illumination — zero excessive neon wash or flat white discs
+  // High-detail procedural PBR architectural materials (clearly readable honed stone & satin metal)
+  const basaltConcrete = new THREE.MeshStandardMaterial({
+    color: isDark ? 0xd9d4e3 : 0xebe6f2,
+    map: basaltMaps.map,
+    normalMap: basaltMaps.normalMap,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: basaltMaps.roughnessMap,
+    roughness: 0.82,
+    metalness: 0.08,
+  });
+
+  const flutedGranite = new THREE.MeshStandardMaterial({
+    color: isDark ? 0xe4dfec : 0xf0ecf7,
+    map: flutedMaps.map,
+    normalMap: flutedMaps.normalMap,
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    roughnessMap: flutedMaps.roughnessMap,
+    roughness: 0.66,
+    metalness: 0.12,
+  });
+
+  const courtyardSlab = new THREE.MeshStandardMaterial({
+    color: isDark ? 0xd5cfdf : 0xebe7f2,
+    map: slabMaps.map,
+    normalMap: slabMaps.normalMap,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughnessMap: slabMaps.roughnessMap,
+    roughness: 0.62,
+    metalness: 0.18,
+  });
+
+  const gunmetalSteel = new THREE.MeshStandardMaterial({
+    color: isDark ? 0xdcd7e6 : 0xcfc8dc,
+    map: gunmetalMaps.map,
+    normalMap: gunmetalMaps.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: gunmetalMaps.roughnessMap,
+    roughness: 0.34,
+    metalness: 0.8,
+  });
+
+  const facadeLouver = new THREE.MeshStandardMaterial({
+    color: isDark ? 0xe2dde9 : 0xd9d3e3,
+    map: facadeMaps.map,
+    normalMap: facadeMaps.normalMap,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughnessMap: facadeMaps.roughnessMap,
+    emissive: new THREE.Color(isDark ? 0xfff8ed : 0x5c4f73),
+    emissiveMap: facadeMaps.emissiveMap,
+    emissiveIntensity: isDark ? 1.05 : 0.16,
+    roughness: 0.6,
+    metalness: 0.36,
+  });
+
+  const archGlass = new THREE.MeshPhysicalMaterial({
+    color: isDark ? 0x625a82 : 0xdad4e6,
+    metalness: 0.18,
+    roughness: 0.08,
+    transparent: true,
+    opacity: isDark ? 0.36 : 0.42,
+    clearcoat: 1.0,
+    ior: 1.52,
+    transmission: isSoftwareGl ? 0 : 0.0,
+    depthWrite: false,
+  });
+
+  // Primary architectural white/warm-neutral illumination fixtures
+  const warmArchLight = new THREE.MeshStandardMaterial({
+    color: isDark ? 0xfff3de : 0xfff7ea,
+    metalness: 0.08,
+    roughness: 0.18,
+    emissive: isDark ? 0xfce7c2 : 0xebd7b7,
+    emissiveIntensity: isDark ? 1.15 : 0.35,
+  });
+
+  const skylightPanel = new THREE.MeshStandardMaterial({
+    color: isDark ? 0xf3f0fa : 0xffffff,
+    metalness: 0.05,
+    roughness: 0.25,
+    emissive: isDark ? 0xe7e2f5 : 0xf4f0ff,
+    emissiveIntensity: isDark ? 0.88 : 0.28,
+  });
+
+  const coolStripLight = new THREE.MeshStandardMaterial({
+    color: isDark ? 0xe4e9f5 : 0xd3dbe8,
+    metalness: 0.2,
+    roughness: 0.2,
+    emissive: isDark ? 0xd0dcf2 : 0x8ea4c9,
+    emissiveIntensity: isDark ? 0.72 : 0.22,
+  });
+
+  // Controlled selective NOCTURNE secondary & accent illumination
   const silverGlow = new THREE.MeshStandardMaterial({
-    color: isDark ? 0xd8d2e2 : 0x4c3f63,
-    metalness: 0.84,
-    roughness: 0.22,
-    emissive: isDark ? 0x6b28d9 : 0x3b2f52,
-    emissiveIntensity: isDark ? 0.28 : 0.1,
+    color: isDark ? 0xebe6f2 : 0x4c3f63,
+    metalness: 0.78,
+    roughness: 0.2,
+    emissive: isDark ? 0xd8d2e8 : 0x3b2f52,
+    emissiveIntensity: isDark ? 0.62 : 0.12,
   });
 
   const neonVioletGlow = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x934ee6 : 0x5b21b6,
-    metalness: 0.24,
+    color: isDark ? 0x9b64e8 : 0x5b21b6,
+    metalness: 0.22,
     roughness: 0.22,
-    emissive: isDark ? 0x7629d9 : 0x4c1d95,
-    emissiveIntensity: isDark ? 1.05 : 0.3,
+    emissive: isDark ? 0x823ee0 : 0x4c1d95,
+    emissiveIntensity: isDark ? 0.92 : 0.26,
   });
 
   const electricVioletGlow = new THREE.MeshStandardMaterial({
-    color: isDark ? 0xb46bfa : 0x6d28d9,
-    metalness: 0.2,
-    roughness: 0.2,
-    emissive: isDark ? 0xa855f7 : 0x5b21b6,
-    emissiveIntensity: isDark ? 1.12 : 0.32,
-  });
-
-  const highlightVioletGlow = new THREE.MeshStandardMaterial({
-    color: isDark ? 0xd3a4ff : 0x7c3aed,
+    color: isDark ? 0xb778fa : 0x6d28d9,
     metalness: 0.18,
     roughness: 0.2,
-    emissive: isDark ? 0xc084fc : 0x6d28d9,
-    emissiveIntensity: isDark ? 0.92 : 0.28,
-  });
-
-  const indigoVioletGlow = new THREE.MeshStandardMaterial({
-    color: isDark ? 0xa78bfa : 0x4f46e5,
-    metalness: 0.2,
-    roughness: 0.22,
-    emissive: isDark ? 0x7c3aed : 0x4338ca,
+    emissive: isDark ? 0xa855f7 : 0x5b21b6,
     emissiveIntensity: isDark ? 0.96 : 0.28,
   });
 
+  const highlightVioletGlow = new THREE.MeshStandardMaterial({
+    color: isDark ? 0xd5b0ff : 0x7c3aed,
+    metalness: 0.16,
+    roughness: 0.2,
+    emissive: isDark ? 0xc084fc : 0x6d28d9,
+    emissiveIntensity: isDark ? 0.85 : 0.24,
+  });
+
+  const indigoVioletGlow = new THREE.MeshStandardMaterial({
+    color: isDark ? 0xaea0fc : 0x4f46e5,
+    metalness: 0.2,
+    roughness: 0.22,
+    emissive: isDark ? 0x8470f2 : 0x4338ca,
+    emissiveIntensity: isDark ? 0.88 : 0.24,
+  });
+
   const poolDisc = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x0e0817 : 0xe3deec,
-    metalness: 0.44,
-    roughness: 0.34,
+    color: isDark ? 0x2c293e : 0xe3deec,
+    map: slabMaps.map,
+    normalMap: slabMaps.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: slabMaps.roughnessMap,
+    metalness: 0.28,
+    roughness: 0.44,
     side: THREE.DoubleSide,
-    transparent: true,
-    opacity: isDark ? 0.86 : 0.72,
   });
 
   const poolRing = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x6e548f : 0x826ca3,
+    color: isDark ? 0x8e7dad : 0x826ca3,
     metalness: 0.72,
-    roughness: 0.28,
+    roughness: 0.26,
     transparent: true,
-    opacity: isDark ? 0.52 : 0.42,
-    emissive: isDark ? 0x471a78 : 0x5b21b6,
-    emissiveIntensity: isDark ? 0.34 : 0.08,
+    opacity: isDark ? 0.68 : 0.46,
+    emissive: isDark ? 0x735aa6 : 0x5b21b6,
+    emissiveIntensity: isDark ? 0.42 : 0.08,
   });
 
   const monolithFin = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x130b1f : 0xcfc7dd,
-    metalness: 0.62,
-    roughness: 0.42,
-    roughnessMap: grain,
-    emissive: isDark ? 0x1f0c36 : 0x000000,
-    emissiveIntensity: isDark ? 0.22 : 0.0,
+    color: isDark ? 0x423e57 : 0xcfc7dd,
+    map: basaltMaps.map,
+    normalMap: basaltMaps.normalMap,
+    roughnessMap: basaltMaps.roughnessMap,
+    metalness: 0.35,
+    roughness: 0.62,
+    emissive: isDark ? 0x231d36 : 0x000000,
+    emissiveIntensity: isDark ? 0.14 : 0.0,
   });
 
-  // Custom Nocturne GLSL shaders
+  const volumetricShaftWarm = createVolumetricShaftMaterial(isDark ? 0xffe8c4 : 0xfff3de, isDark ? 0.115 : 0.032);
+  const volumetricShaftViolet = createVolumetricShaftMaterial(isDark ? 0x9b6ae8 : 0x7c3aed, isDark ? 0.08 : 0.025);
+  const volumetricShaftSilver = createVolumetricShaftMaterial(isDark ? 0xdfe4f5 : 0xffffff, isDark ? 0.105 : 0.03);
+
+  const contactShadowMat = new THREE.MeshBasicMaterial({
+    map: contactTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: isDark ? 0.46 : 0.2,
+  });
+
   const skyMaterial = createNocturneSkyMaterial(isDark);
   const liquidFloorMaterial = createObsidianFloorMaterial(isDark);
 
@@ -617,7 +1187,7 @@ export function createWorldPalette(
     isDark ? 0xc084fc : 0x4c1d95,
     0.84,
     isDark,
-    0.009,
+    0.008,
   );
   const smokedUltraviolet = createSmokedGlassMaterial(
     isDark ? 0x120820 : 0xdcd3ec,
@@ -625,7 +1195,7 @@ export function createWorldPalette(
     isDark ? 0xa855f7 : 0x6d28d9,
     0.82,
     isDark,
-    0.008,
+    0.007,
   );
   const smokedIndigo = createSmokedGlassMaterial(
     isDark ? 0x0c071b : 0xd3d0ec,
@@ -633,7 +1203,7 @@ export function createWorldPalette(
     isDark ? 0xa78bfa : 0x5b21b6,
     0.82,
     isDark,
-    0.009,
+    0.008,
   );
   const smokedSilver = createSmokedGlassMaterial(
     isDark ? 0x140e1e : 0xe4e0ec,
@@ -641,7 +1211,7 @@ export function createWorldPalette(
     isDark ? 0xd8d2e2 : 0x3b314a,
     0.78,
     isDark,
-    0.007,
+    0.006,
   );
 
   const smokedGlassList = [smokedViolet, smokedUltraviolet, smokedIndigo, smokedSilver];
@@ -661,9 +1231,9 @@ export function createWorldPalette(
     ribbonActive,
   ];
 
-  const targetZenith = new THREE.Color(isDark ? 0x06040a : 0xdad5e6);
-  const targetHorizon = new THREE.Color(isDark ? 0x180b29 : 0xf4f1f8);
-  const targetGlow = new THREE.Color(isDark ? 0x7629d9 : 0x7c4fd1);
+  const targetZenith = new THREE.Color(isDark ? 0x16162a : 0xdad5e6);
+  const targetHorizon = new THREE.Color(isDark ? 0x3b335c : 0xf4f1f8);
+  const targetGlow = new THREE.Color(isDark ? 0x8b67d6 : 0x7c4fd1);
   let rippleStartElapsed = -10.0;
 
   const setTime = (t: number) => {
@@ -733,41 +1303,59 @@ export function createWorldPalette(
     const dark = nextTheme === 'dark';
     const lightFlag = dark ? 0.0 : 1.0;
 
-    obsidianMatte.color.setHex(dark ? 0x100b16 : 0x3b314a);
-    nightVioletMatte.color.setHex(dark ? 0x160d25 : 0x524568);
-    deepUltraMatte.color.setHex(dark ? 0x26103d : 0x6b568a);
-    brushedSilver.color.setHex(dark ? 0xd8d2e2 : 0xcdc6da);
-    darkChrome.color.setHex(dark ? 0x26183b : 0x9b8bb8);
+    obsidianMatte.color.setHex(dark ? 0x353147 : 0x524863);
+    nightVioletMatte.color.setHex(dark ? 0x453a60 : 0x6b5c82);
+    deepUltraMatte.color.setHex(dark ? 0x4f3570 : 0x7b63a0);
+    brushedSilver.color.setHex(dark ? 0xe5e0ee : 0xd3cde0);
+    darkChrome.color.setHex(dark ? 0x4a3d63 : 0xa596c0);
 
-    silverGlow.color.setHex(dark ? 0xd8d2e2 : 0x4c3f63);
-    silverGlow.emissive.setHex(dark ? 0x6b28d9 : 0x3b2f52);
-    silverGlow.emissiveIntensity = dark ? 0.28 : 0.1;
+    basaltConcrete.color.setHex(dark ? 0xd9d4e3 : 0xebe6f2);
+    flutedGranite.color.setHex(dark ? 0xe4dfec : 0xf0ecf7);
+    courtyardSlab.color.setHex(dark ? 0xd5cfdf : 0xebe7f2);
+    gunmetalSteel.color.setHex(dark ? 0xdcd7e6 : 0xcfc8dc);
+    facadeLouver.color.setHex(dark ? 0xe2dde9 : 0xd9d3e3);
+    facadeLouver.emissive.setHex(dark ? 0xfff8ed : 0x5c4f73);
+    facadeLouver.emissiveIntensity = dark ? 1.05 : 0.16;
+    archGlass.color.setHex(dark ? 0x625a82 : 0xdad4e6);
+    archGlass.opacity = dark ? 0.36 : 0.42;
 
-    neonVioletGlow.emissiveIntensity = dark ? 1.05 : 0.3;
-    electricVioletGlow.emissiveIntensity = dark ? 1.12 : 0.32;
-    highlightVioletGlow.emissiveIntensity = dark ? 0.92 : 0.28;
-    indigoVioletGlow.emissiveIntensity = dark ? 0.96 : 0.28;
+    warmArchLight.emissiveIntensity = dark ? 1.15 : 0.35;
+    skylightPanel.emissiveIntensity = dark ? 0.88 : 0.28;
+    coolStripLight.emissiveIntensity = dark ? 0.72 : 0.22;
 
-    poolDisc.color.setHex(dark ? 0x0e0817 : 0xe3deec);
-    poolDisc.opacity = dark ? 0.86 : 0.72;
-    poolRing.color.setHex(dark ? 0x6e548f : 0x826ca3);
-    poolRing.emissiveIntensity = dark ? 0.34 : 0.08;
-    monolithFin.color.setHex(dark ? 0x130b1f : 0xcfc7dd);
-    monolithFin.emissiveIntensity = dark ? 0.22 : 0.0;
+    silverGlow.color.setHex(dark ? 0xebe6f2 : 0x4c3f63);
+    silverGlow.emissive.setHex(dark ? 0xd8d2e8 : 0x3b2f52);
+    silverGlow.emissiveIntensity = dark ? 0.62 : 0.12;
 
-    skyMaterial.uniforms.uZenith.value.setHex(dark ? 0x06040a : 0xdad5e6);
-    skyMaterial.uniforms.uMid.value.setHex(dark ? 0x0c0714 : 0xe9e4f2);
-    skyMaterial.uniforms.uHorizon.value.setHex(dark ? 0x180b29 : 0xf4f1f8);
-    skyMaterial.uniforms.uElectricShadow.value.setHex(dark ? 0x3b1566 : 0x9b7cc7);
-    skyMaterial.uniforms.uNeonViolet.value.setHex(dark ? 0x7629d9 : 0x7c4fd1);
+    neonVioletGlow.emissiveIntensity = dark ? 0.92 : 0.26;
+    electricVioletGlow.emissiveIntensity = dark ? 0.96 : 0.28;
+    highlightVioletGlow.emissiveIntensity = dark ? 0.85 : 0.24;
+    indigoVioletGlow.emissiveIntensity = dark ? 0.88 : 0.24;
+
+    poolDisc.color.setHex(dark ? 0x2c293e : 0xe3deec);
+    poolRing.color.setHex(dark ? 0x8e7dad : 0x826ca3);
+    poolRing.emissiveIntensity = dark ? 0.42 : 0.08;
+    monolithFin.color.setHex(dark ? 0x423e57 : 0xcfc7dd);
+    monolithFin.emissiveIntensity = dark ? 0.14 : 0.0;
+
+    volumetricShaftWarm.uniforms.uOpacity.value = dark ? 0.115 : 0.032;
+    volumetricShaftViolet.uniforms.uOpacity.value = dark ? 0.08 : 0.025;
+    volumetricShaftSilver.uniforms.uOpacity.value = dark ? 0.105 : 0.03;
+    contactShadowMat.opacity = dark ? 0.46 : 0.2;
+
+    skyMaterial.uniforms.uZenith.value.setHex(dark ? 0x16162a : 0xdad5e6);
+    skyMaterial.uniforms.uMid.value.setHex(dark ? 0x24213e : 0xe9e4f2);
+    skyMaterial.uniforms.uHorizon.value.setHex(dark ? 0x3b335c : 0xf4f1f8);
+    skyMaterial.uniforms.uElectricShadow.value.setHex(dark ? 0x564680 : 0x9b7cc7);
+    skyMaterial.uniforms.uNeonViolet.value.setHex(dark ? 0x8b67d6 : 0x7c4fd1);
     skyMaterial.uniforms.uIsLight.value = lightFlag;
 
-    liquidFloorMaterial.uniforms.uBaseColor.value.setHex(dark ? 0x08050d : 0xe9e6f0);
-    liquidFloorMaterial.uniforms.uMidTone.value.setHex(dark ? 0x120a1f : 0xdcd6e8);
-    liquidFloorMaterial.uniforms.uDeepGlow.value.setHex(dark ? 0x26103d : 0xcfc4e3);
+    liquidFloorMaterial.uniforms.uBaseColor.value.setHex(dark ? 0x262436 : 0xe9e6f0);
+    liquidFloorMaterial.uniforms.uMidTone.value.setHex(dark ? 0x353149 : 0xdcd6e8);
+    liquidFloorMaterial.uniforms.uDeepGlow.value.setHex(dark ? 0x463963 : 0xcfc4e3);
     liquidFloorMaterial.uniforms.uAccent.value.setHex(dark ? 0xa855f7 : 0x6d28d9);
-    liquidFloorMaterial.uniforms.uHighlight.value.setHex(dark ? 0xc084fc : 0x5b21b6);
-    liquidFloorMaterial.uniforms.uHorizonColor.value.setHex(dark ? 0x180b29 : 0xf4f1f8);
+    liquidFloorMaterial.uniforms.uHighlight.value.setHex(dark ? 0xf3ead8 : 0x5b21b6);
+    liquidFloorMaterial.uniforms.uHorizonColor.value.setHex(dark ? 0x3b335c : 0xf4f1f8);
     liquidFloorMaterial.uniforms.uIsLight.value = lightFlag;
 
     smokedViolet.uniforms.uCore.value.setHex(dark ? 0x0d0715 : 0xd6cde6);
@@ -788,13 +1376,31 @@ export function createWorldPalette(
     ribbonActive.uniforms.uHighlight.value.setHex(dark ? 0xd8d2e2 : 0xffffff);
   };
 
+  const allMaps = [basaltMaps, flutedMaps, slabMaps, gunmetalMaps, facadeMaps];
+  const mapDisposables: Array<{ dispose: () => void }> = [];
+  for (const s of allMaps) {
+    mapDisposables.push(s.map, s.normalMap, s.roughnessMap);
+    if (s.emissiveMap) mapDisposables.push(s.emissiveMap);
+  }
+
   const disposables: Array<{ dispose: () => void }> = [
     grain,
+    contactTex,
+    ...mapDisposables,
     obsidianMatte,
     nightVioletMatte,
     deepUltraMatte,
     brushedSilver,
     darkChrome,
+    basaltConcrete,
+    flutedGranite,
+    courtyardSlab,
+    gunmetalSteel,
+    facadeLouver,
+    archGlass,
+    warmArchLight,
+    skylightPanel,
+    coolStripLight,
     silverGlow,
     neonVioletGlow,
     electricVioletGlow,
@@ -803,6 +1409,10 @@ export function createWorldPalette(
     poolDisc,
     poolRing,
     monolithFin,
+    volumetricShaftWarm,
+    volumetricShaftViolet,
+    volumetricShaftSilver,
+    contactShadowMat,
     hitProxy,
     ...shaderMaterials,
   ];
@@ -813,6 +1423,15 @@ export function createWorldPalette(
     deepUltraMatte,
     brushedSilver,
     darkChrome,
+    basaltConcrete,
+    flutedGranite,
+    courtyardSlab,
+    gunmetalSteel,
+    facadeLouver,
+    archGlass,
+    warmArchLight,
+    skylightPanel,
+    coolStripLight,
     silverGlow,
     neonVioletGlow,
     electricVioletGlow,
@@ -826,6 +1445,10 @@ export function createWorldPalette(
     smokedSilver,
     ribbonInactive,
     ribbonActive,
+    volumetricShaftWarm,
+    volumetricShaftViolet,
+    volumetricShaftSilver,
+    contactShadowMat,
     poolDisc,
     poolRing,
     monolithFin,

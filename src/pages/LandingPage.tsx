@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ArrowUpRight, Clock, Layers, Map as MapIcon, RefreshCw, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Clock, Compass, Layers, Map as MapIcon, RefreshCw, X } from 'lucide-react';
 import { useWorld } from '../app/WorldContext';
 import { useTheme } from '../app/ThemeContext';
 import { formatMaturityLabel } from '../lib/format';
 import { WORLD_DISTRICTS, getDistrictById } from '../lib/spatialWorld';
+import { NOCTURNE_POINTER_LOCK_EVENT } from '../components/world/SpatialWorldCanvas';
 
 export default function LandingPage() {
   const {
@@ -34,17 +35,17 @@ export default function LandingPage() {
 
   const scrimBg =
     theme === 'dark'
-      ? 'radial-gradient(ellipse 84% 78% at 0% 100%, rgba(6,4,10,0.95) 0%, rgba(10,6,18,0.72) 42%, rgba(38,16,61,0.16) 68%, rgba(6,4,10,0) 90%)'
-      : 'radial-gradient(ellipse 84% 78% at 0% 100%, rgba(243,241,247,0.96) 0%, rgba(235,231,243,0.74) 44%, rgba(226,220,238,0.22) 70%, rgba(243,241,247,0) 90%)';
+      ? 'radial-gradient(ellipse 72% 68% at 0% 100%, rgba(22,22,42,0.88) 0%, rgba(26,23,46,0.52) 40%, rgba(59,51,92,0.12) 66%, rgba(22,22,42,0) 86%)'
+      : 'radial-gradient(ellipse 76% 70% at 0% 100%, rgba(243,241,247,0.94) 0%, rgba(235,231,243,0.68) 44%, rgba(226,220,238,0.18) 70%, rgba(243,241,247,0) 88%)';
 
   const mobileScrimBg =
     theme === 'dark'
-      ? 'linear-gradient(to top, rgba(6,4,10,0.97) 0%, rgba(10,6,18,0.84) 34%, rgba(38,16,61,0.24) 54%, rgba(6,4,10,0) 72%)'
-      : 'linear-gradient(to top, rgba(243,241,247,0.96) 0%, rgba(235,231,243,0.84) 34%, rgba(226,220,238,0.24) 54%, rgba(243,241,247,0) 72%)';
+      ? 'linear-gradient(to top, rgba(22,22,42,0.92) 0%, rgba(26,23,46,0.7) 32%, rgba(59,51,92,0.18) 52%, rgba(22,22,42,0) 70%)'
+      : 'linear-gradient(to top, rgba(243,241,247,0.95) 0%, rgba(235,231,243,0.82) 32%, rgba(226,220,238,0.22) 52%, rgba(243,241,247,0) 70%)';
 
   const dossierScrim =
     theme === 'dark'
-      ? 'linear-gradient(90deg, rgba(6,4,10,0) 0%, rgba(8,6,13,0.88) 20%, rgba(8,6,13,0.97) 100%)'
+      ? 'linear-gradient(90deg, rgba(22,22,42,0) 0%, rgba(22,20,38,0.84) 20%, rgba(18,16,32,0.95) 100%)'
       : 'linear-gradient(90deg, rgba(243,241,247,0) 0%, rgba(243,241,247,0.9) 20%, rgba(243,241,247,0.98) 100%)';
 
   const latestProject = recentProjects[0] ?? null;
@@ -69,15 +70,15 @@ export default function LandingPage() {
         aria-label="Draftwork world entry"
         className="fixed left-5 right-5 sm:right-auto sm:left-10 bottom-[68px] sm:bottom-[86px] max-w-[460px] pointer-events-auto"
       >
-        <p className="editorial-rise flex items-center gap-2 text-[11px] font-medium tracking-[0.16em] uppercase mb-2 sm:mb-2.5 text-teal">
-          <span aria-hidden="true" className="w-4 h-[1px] bg-teal/70" />
-          Atrium · Draftwork
+        <p className="editorial-rise flex items-center gap-2 text-[12px] font-medium tracking-[0.06em] mb-2 sm:mb-2.5 text-teal">
+          <span aria-hidden="true" className="w-5 h-[1px] bg-teal/70" />
+          Nocturne · Central Nexus
         </p>
-        <h1 className="editorial-rise-delay-1 font-display text-[clamp(2.15rem,5.2vw,4.2rem)] font-semibold leading-[0.94] tracking-[-0.04em] text-ink [text-wrap:balance]">
+        <h1 className="editorial-rise-delay-1 font-display text-[clamp(2.2rem,5.4vw,4.35rem)] font-semibold leading-[0.94] tracking-[-0.04em] text-ink [text-wrap:balance]">
           Build, collaborate, and track real work.
         </h1>
-        <p className="editorial-rise-delay-2 mt-2.5 sm:mt-3.5 text-[13px] sm:text-[14.5px] leading-[1.58] text-ink-secondary max-w-[38ch]">
-          Ten connected spaces for live projects, teams, Wallet balances, Gaming missions, and Nysor ranks.
+        <p className="editorial-rise-delay-2 mt-2.5 sm:mt-3.5 text-[13px] sm:text-[14.5px] leading-[1.58] text-ink-secondary max-w-[40ch]">
+          Ten monumental architectural spaces for live projects, teams, Wallet balances, Gaming missions, and Nysor ranks.
         </p>
 
         <div className="editorial-rise-delay-3 mt-6 flex flex-wrap items-center gap-5">
@@ -101,6 +102,16 @@ export default function LandingPage() {
 
           <button
             type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_POINTER_LOCK_EVENT))}
+            className="hidden sm:inline-flex h-10 px-0.5 text-[12.5px] font-medium items-center gap-1.5 text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+            title="Toggle mouse-look free roam (L)"
+          >
+            <Compass className="w-3.5 h-3.5 opacity-75" />
+            <span>Free look</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setDossierOpen((v) => !v)}
             aria-expanded={dossierOpen}
             className={`h-10 px-0.5 text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer tabular-nums ${
@@ -120,33 +131,60 @@ export default function LandingPage() {
           </button>
         </div>
 
-        {/* Real returning-user continuity */}
-        {(latestProject || resumeDistricts.length > 0) ? (
-          <div className="editorial-rise-delay-3 mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11.5px] font-medium text-ink-secondary">
-            <span className="inline-flex items-center gap-1.5 text-ink-muted">
-              <Clock className="w-3 h-3 text-amber" />
-              Resume
-            </span>
-            {latestProject ? (
-              <Link
-                to={`/projects/${encodeURIComponent(latestProject.slug)}`}
-                className="text-ink hover:text-teal underline underline-offset-4 decoration-line-strong hover:decoration-teal transition-colors truncate max-w-[200px]"
-              >
-                {latestProject.name}
-              </Link>
-            ) : null}
-            {resumeDistricts.map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() => flyToDistrict(d.id)}
-                className="text-ink hover:text-teal underline underline-offset-4 decoration-line-strong hover:decoration-teal transition-colors cursor-pointer"
-              >
-                {d.shortLabel}
-              </button>
-            ))}
-          </div>
-        ) : null}
+        {/* Direct inline landmark jumps + returning-user continuity */}
+        <div className="editorial-rise-delay-3 mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px] font-medium text-ink-secondary">
+          {(latestProject || resumeDistricts.length > 0) ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 text-ink-muted">
+                <Clock className="w-3 h-3 text-amber" />
+                Resume
+              </span>
+              {latestProject ? (
+                <Link
+                  to={`/projects/${encodeURIComponent(latestProject.slug)}`}
+                  className="text-ink hover:text-teal underline underline-offset-4 decoration-line-strong hover:decoration-teal transition-colors truncate max-w-[200px]"
+                >
+                  {latestProject.name}
+                </Link>
+              ) : null}
+              {resumeDistricts.map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => flyToDistrict(d.id)}
+                  className="text-ink hover:text-teal underline underline-offset-4 decoration-line-strong hover:decoration-teal transition-colors cursor-pointer"
+                >
+                  {d.shortLabel}
+                </button>
+              ))}
+            </>
+          ) : (
+            <>
+              {(['projects', 'discover', 'community', 'wallet', 'gaming'] as const).map((id) => {
+                const label =
+                  id === 'projects'
+                    ? 'Task Court'
+                    : id === 'discover'
+                      ? 'Discover'
+                      : id === 'community'
+                        ? 'Commons'
+                        : id === 'wallet'
+                          ? 'Exchange'
+                          : 'Frontier';
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => flyToDistrict(id)}
+                    className="text-ink-secondary hover:text-ink underline underline-offset-4 decoration-line/80 hover:decoration-accent transition-colors cursor-pointer"
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </>
+          )}
+        </div>
       </section>
 
       {/* Borderless Open Ecosystem Index Sheet */}

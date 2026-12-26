@@ -141,26 +141,25 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const showNotice = !isFocused && !isAdminShell && !hudHidden && Boolean(notice && notice.id !== dismissedId);
   const panelAccent = theme === 'dark' ? currentDistrict.accentCss : currentDistrict.accentCssLight;
 
-  // Seamless full-width horizon scrim — keeps the upper 3D monument completely open & unobstructed
-  // while dissolving softly into the architectural stage deck across the viewport width
+  // Feathered edge scrim keeping the left 60% viewport open to the illuminated 3D monument on desktop
   const destinationScrim =
     theme === 'dark'
-      ? 'linear-gradient(180deg, rgba(6,4,10,0) 0%, rgba(6,4,10,0.04) 16%, rgba(7,4,12,0.34) 24%, rgba(8,5,13,0.88) 32%, rgba(8,5,13,0.97) 100%)'
-      : 'linear-gradient(180deg, rgba(243,241,247,0) 0%, rgba(243,241,247,0.06) 16%, rgba(243,241,247,0.42) 24%, rgba(243,241,247,0.92) 32%, rgba(243,241,247,0.99) 100%)';
+      ? 'linear-gradient(90deg, rgba(22,22,42,0) 48%, rgba(22,20,38,0.62) 72%, rgba(18,16,32,0.9) 100%)'
+      : 'linear-gradient(90deg, rgba(243,241,247,0) 48%, rgba(243,241,247,0.64) 72%, rgba(243,241,247,0.92) 100%)';
 
   const focusedBackdrop =
     theme === 'dark'
-      ? 'radial-gradient(ellipse 92% 78% at 50% 48%, rgba(8,5,13,0.90) 0%, rgba(6,4,10,0.82) 72%, rgba(6,4,10,0.68) 100%)'
-      : 'radial-gradient(ellipse 92% 78% at 50% 48%, rgba(243,241,247,0.94) 0%, rgba(243,241,247,0.88) 72%, rgba(243,241,247,0.78) 100%)';
+      ? 'radial-gradient(ellipse 92% 78% at 50% 48%, rgba(22,20,38,0.92) 0%, rgba(18,16,32,0.84) 72%, rgba(16,14,28,0.72) 100%)'
+      : 'radial-gradient(ellipse 92% 78% at 50% 48%, rgba(243,241,247,0.95) 0%, rgba(243,241,247,0.88) 72%, rgba(243,241,247,0.8) 100%)';
 
   const stageSurfaceStyle =
     theme === 'dark'
       ? isFocused
-        ? { backgroundColor: 'rgba(9, 6, 15, 0.92)' }
-        : { background: 'linear-gradient(180deg, rgba(8,5,13,0.62) 0px, rgba(8,5,13,0.88) 54px, rgba(8,5,13,0.93) 100%)' }
+        ? { backgroundColor: 'rgba(20, 18, 34, 0.94)' }
+        : { backgroundColor: 'rgba(18, 16, 32, 0.9)' }
       : isFocused
-        ? { backgroundColor: 'rgba(246, 244, 250, 0.96)' }
-        : { background: 'linear-gradient(180deg, rgba(244,241,249,0.74) 0px, rgba(244,241,249,0.92) 54px, rgba(244,241,249,0.96) 100%)' };
+        ? { backgroundColor: 'rgba(246, 244, 250, 0.97)' }
+        : { backgroundColor: 'rgba(244, 241, 249, 0.93)' };
 
   const activeTelemetryLabel = activeProjectTelemetry
     ? [
@@ -282,19 +281,34 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         {/* All Other Routes — Unified Full-Width Spatial Stage or Full-Viewport Focused Workspace */}
         {showStage ? (
           <>
-            {/* Atmospheric scrim keeping upper 3D sightline open in Stage mode, soft depth frame in Focused */}
+            {/* Mobile vertical horizon scrim */}
+            {!isFocused ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none fixed inset-0 z-10 lg:hidden transition-opacity duration-300"
+                style={{
+                  background:
+                    theme === 'dark'
+                      ? 'linear-gradient(180deg, rgba(22,22,42,0) 0%, rgba(22,20,38,0.18) 26%, rgba(18,16,32,0.84) 36%, rgba(18,16,32,0.96) 100%)'
+                      : 'linear-gradient(180deg, rgba(243,241,247,0) 0%, rgba(243,241,247,0.2) 26%, rgba(243,241,247,0.86) 36%, rgba(243,241,247,0.98) 100%)',
+                }}
+              />
+            ) : null}
+            {/* Desktop feathered right-edge scrim (leaves left 60% wide open to illuminated 3D monument) */}
             <div
               aria-hidden="true"
-              className="pointer-events-none fixed inset-0 z-10 transition-opacity duration-300"
+              className={`pointer-events-none fixed inset-0 z-10 transition-opacity duration-300 ${
+                isFocused ? 'block' : 'hidden lg:block'
+              }`}
               style={{ background: isFocused ? focusedBackdrop : destinationScrim }}
             />
 
             <section
-              aria-label={`${currentDistrict.label} ${isFocused ? 'focused workspace' : 'spatial stage'}`}
+              aria-label={`${currentDistrict.label} ${isFocused ? 'focused workspace' : 'spatial wing'}`}
               className={
                 isFocused
-                  ? 'fixed z-20 inset-x-2 sm:inset-x-4 lg:inset-x-6 top-[48px] bottom-[8px] flex flex-col overflow-hidden text-ink border-t border-line/60 transition-[inset,background-color] duration-300 motion-reduce:transition-none'
-                  : 'fixed z-20 inset-x-0 sm:inset-x-3 lg:inset-x-6 xl:inset-x-10 top-[54px] lg:top-[clamp(156px,24vh,228px)] bottom-[50px] flex flex-col overflow-hidden text-ink transition-[inset,background-color] duration-300 motion-reduce:transition-none'
+                  ? 'fixed z-20 inset-x-2 sm:inset-x-4 lg:inset-x-6 top-[46px] bottom-[8px] flex flex-col overflow-hidden text-ink border-t border-line/60 transition-[inset,background-color] duration-300 motion-reduce:transition-none'
+                  : 'fixed z-20 inset-x-0 top-[34vh] bottom-[44px] lg:top-[52px] lg:bottom-[46px] lg:left-auto lg:right-5 lg:w-[min(480px,41vw)] flex flex-col overflow-hidden text-ink border-t border-line/70 lg:border-l lg:border-line/70 transition-[inset,width,background-color] duration-300 motion-reduce:transition-none'
               }
               style={stageSurfaceStyle}
             >

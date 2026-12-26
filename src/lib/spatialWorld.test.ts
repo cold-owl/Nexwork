@@ -25,10 +25,10 @@ import {
   resolveDistrictRoute,
 } from './spatialWorld';
 
-test('defines all 10 unique well-separated districts with zero colliding plinths', () => {
-  assert.equal(WORLD_DISTRICTS.length, 10);
+test('defines all 11 unique well-separated districts with zero colliding plinths', () => {
+  assert.equal(WORLD_DISTRICTS.length, 11);
   const ids = new Set(WORLD_DISTRICTS.map((d) => d.id));
-  assert.equal(ids.size, 10);
+  assert.equal(ids.size, 11);
 
   for (let i = 0; i < WORLD_DISTRICTS.length; i++) {
     for (let j = i + 1; j < WORLD_DISTRICTS.length; j++) {
@@ -54,6 +54,8 @@ test('maps every primary and secondary route to its matching 3D district', () =>
   assert.equal(getDistrictForRoute('/gaming?track=nysor'), 'gaming');
   assert.equal(getDistrictForRoute('/nysor'), 'nysor');
   assert.equal(getDistrictForRoute('/settings#spatial'), 'settings');
+  assert.equal(getDistrictForRoute('/academy'), 'academy');
+  assert.equal(getDistrictForRoute('/academy/labs'), 'academy');
   assert.equal(getDistrictForRoute('/unknown-route'), 'home');
 });
 
@@ -138,11 +140,12 @@ test('manages spatial return-point navigation stack cleanly without consecutive 
 
 test('cycles districts forward/back and resolves numeric hotkeys cleanly', () => {
   assert.equal(getAdjacentDistrict('home', 1).id, 'dashboard');
-  assert.equal(getAdjacentDistrict('home', -1).id, 'settings');
-  assert.equal(getAdjacentDistrict('settings', 1).id, 'home');
+  assert.equal(getAdjacentDistrict('home', -1).id, 'academy');
+  assert.equal(getAdjacentDistrict('academy', 1).id, 'home');
   assert.equal(getDistrictByHotkey('1')?.id, 'home');
   assert.equal(getDistrictByHotkey('7')?.id, 'wallet');
   assert.equal(getDistrictByHotkey('0')?.id, 'settings');
+  assert.equal(getDistrictByHotkey('a')?.id, 'academy');
   assert.equal(getDistrictByHotkey('x'), null);
 });
 
