@@ -26,6 +26,8 @@ migrations_dir = "database/migrations"
 
 # Secrets (configure via `npx wrangler secret put <NAME>`, never commit values):
 # - GEMINI_API_KEY (optional; detected by Worker health status)
+# - ACADEMY_AI_API_KEY / ACADEMY_AI_PROVIDER / ACADEMY_AI_ENDPOINT / ACADEMY_AI_MODEL (optional Academy mentor provider; secrets are server-only)
+# - YOUTUBE_API_KEY (optional; enables live Academy lesson-video search)
 # - AI_PROVIDER / AI_API_KEY / AI_MODEL (optional; custom provider credentials)
 # - GITHUB_TOKEN (optional; read-only GitHub evidence API checks)
 # - GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET / GITHUB_TOKEN_ENCRYPTION_KEY (optional; GitHub OAuth; key must be 32-byte base64 or 64-char hex, callback https://draftwork-api.saikiadhrishit.workers.dev/api/github/oauth/callback)
