@@ -423,11 +423,26 @@ function resolveAiConfig(env: Env): AiConfig {
     };
   }
 
-  const endpoint = rawEndpoint || (
-    provider === 'anthropic'
-      ? 'https://api.anthropic.com/v1/messages'
-      : 'https://api.openai.com/v1/chat/completions'
-  );
+  const normalizedProviderName = rawProvider.toLowerCase();
+  const defaultModel = provider === 'anthropic'
+    ? 'claude-3-5-sonnet-latest'
+    : normalizedProviderName === 'openrouter'
+      ? 'openai/gpt-4o-mini'
+      : normalizedProviderName === 'groq'
+        ? 'llama-3.3-70b-versatile'
+        : normalizedProviderName === 'deepseek'
+          ? 'deepseek-chat'
+          : 'gpt-4o-mini';
+  const defaultEndpoint = provider === 'anthropic'
+    ? 'https://api.anthropic.com/v1/messages'
+    : normalizedProviderName === 'openrouter'
+      ? 'https://openrouter.ai/api/v1/chat/completions'
+      : normalizedProviderName === 'groq'
+        ? 'https://api.groq.com/openai/v1/chat/completions'
+        : normalizedProviderName === 'deepseek'
+          ? 'https://api.deepseek.com/chat/completions'
+          : 'https://api.openai.com/v1/chat/completions';
+  const endpoint = rawEndpoint || defaultEndpoint;
   try {
     const url = new URL(endpoint);
     if (url.protocol !== 'https:' || url.username || url.password || privateHost(url.hostname)) {
@@ -438,7 +453,7 @@ function resolveAiConfig(env: Env): AiConfig {
       provider,
       providerLabel: provider === 'anthropic' ? 'Anthropic' : (rawProvider || 'OpenAI-compatible'),
       endpoint: url.toString(),
-      model: fallbackModel || (provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini'),
+      model: fallbackModel || defaultModel,
       apiKey,
       warning: null,
     };
