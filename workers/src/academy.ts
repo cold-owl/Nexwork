@@ -762,16 +762,18 @@ export async function handleAcademyWorkerRoute(
           ...(env.ENVIRONMENT === 'production' ? {} : { diagnostic }),
         }, 502, request, env, { noStore: true });
       }
-      const versionRow = await env.DB.prepare('SELECT COALESCE(MAX(version), 0) AS version FROM academy_generated_plans WHERE user_id = ?').bind(auth.user.id).first<{ version: number }>();
-      const version = Number(versionRow?.version || 0) + 1;
       const createdAt = NOW();
       const planJson = JSON.stringify(modelJson);
+      // Allocate the version inside the same D1 batch as the archive/insert.
+      // Reading MAX(version) before the transaction allows concurrent generation
+      // requests to choose the same version and race on UNIQUE(user_id, version).
       await env.DB.batch([
         env.DB.prepare("UPDATE academy_generated_plans SET status = 'archived', updated_at = ? WHERE user_id = ? AND status = 'active'").bind(createdAt, auth.user.id),
         env.DB.prepare(
           "INSERT INTO academy_generated_plans (id, user_id, version, status, title, summary, target_outcome, estimated_weeks, plan_json, provider, model, created_at, updated_at) " +
-          "VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        ).bind(planId, auth.user.id, version, planData.title, planData.summary, planData.targetOutcome, planData.estimatedWeeks, planJson, generated.provider, generated.model, createdAt, createdAt),
+          "SELECT ?, ?, COALESCE(MAX(version), 0) + 1, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ? " +
+          "FROM academy_generated_plans WHERE user_id = ?",
+        ).bind(planId, auth.user.id, planData.title, planData.summary, planData.targetOutcome, planData.estimatedWeeks, planJson, generated.provider, generated.model, createdAt, createdAt, auth.user.id),
       ]);
       const row = await env.DB.prepare('SELECT * FROM academy_generated_plans WHERE id = ?').bind(planId).first<GeneratedPlanRow>();
       if (!row) return jsonResponse({ error: 'The generated plan could not be saved.' }, 500, request, env, { noStore: true });
