@@ -31,6 +31,7 @@ import {
   shouldShowWorldExplorationChrome,
 } from '../../lib/nocturneNavigation';
 import {
+  NOCTURNE_ATLAS_STATE_EVENT,
   NOCTURNE_ELEVATOR_COMMAND_EVENT,
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_INTERACT_EVENT,
@@ -39,6 +40,7 @@ import {
   NOCTURNE_ROOM_TRAVEL_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
   NOCTURNE_VIRTUAL_MOVE_EVENT,
+  type AtlasStateSnapshot,
   type NocturneOrientationSnapshot,
   type TransitJourneySnapshot,
 } from '../../lib/nocturneEvents';
@@ -50,19 +52,21 @@ import {
 } from '../../lib/nocturneEndpointRegistry';
 import { SpatialSettingsPanel } from '../settings/SpatialSettingsPanel';
 import NocturneTransitTerminal from './NocturneTransitTerminal';
+import NocturneAtlasInterface from './NocturneAtlasInterface';
+import type { AtlasCameraState } from '../../lib/nocturneAtlas';
 
 /**
  * NOCTURNE — Unified Spatial Computing Shell.
  *
- * Replaces the previous competing double headers with ONE calm, theme-aware
- * 48px navigation rail shared across both World Exploration and Focused Work:
- *  - Left:   Brand + Back + Unified Place Breadcrumb (clickable to switch places)
- *  - Center: World | Split | Focus viewpoint switch (on workspace routes)
- *  - Right:  Places · Search (⌘K) · Display · Profile
+ * Context-sensitive NOCTURNE shell.
  *
- * Game exploration chrome (gaze crosshair, WASD legend, touch joystick, gaze
- * prompt) is strictly gated by `shouldShowWorldExplorationChrome()` so it NEVER
- * appears on top of dashboards, documents, wallets, forms, or mobile panels.
+ * The persistent global navigation bar is intentionally absent: the city atlas,
+ * selected-building controls, interior work bays, elevator controls and app pages
+ * each expose only the interface relevant to the current physical context.
+ *
+ * Walking controls and proximity prompts are gated by
+ * `shouldShowWorldExplorationChrome()` so they never cover dashboards, documents,
+ * wallets, forms or focused workspace surfaces.
  */
 
 const INITIAL_ORIENTATION: NocturneOrientationSnapshot = {
@@ -114,6 +118,7 @@ export function NocturneSpatialShell() {
   } = useWorld();
 
   const [orientation, setOrientation] = useState<NocturneOrientationSnapshot>(INITIAL_ORIENTATION);
+  const [atlasState, setAtlasState] = useState<AtlasCameraState>('CITY_ATLAS');
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
@@ -150,6 +155,10 @@ export function NocturneSpatialShell() {
       const detail = (e as CustomEvent<TransitJourneySnapshot>).detail;
       setInTransit(Boolean(detail?.active));
     };
+    const onAtlasState = (e: Event) => {
+      const detail = (e as CustomEvent<AtlasStateSnapshot>).detail;
+      if (detail) setAtlasState(detail.state);
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (directoryOpen) setDirectoryOpen(false);
@@ -163,12 +172,14 @@ export function NocturneSpatialShell() {
     };
 
     window.addEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
+    window.addEventListener(NOCTURNE_ATLAS_STATE_EVENT, onAtlasState);
     window.addEventListener('nocturne:navigate', onNavigate);
     window.addEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
     window.addEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
+      window.removeEventListener(NOCTURNE_ATLAS_STATE_EVENT, onAtlasState);
       window.removeEventListener('nocturne:navigate', onNavigate);
       window.removeEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
       window.removeEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
@@ -197,6 +208,7 @@ export function NocturneSpatialShell() {
 
   const isTransitDeck =
     orientation.floorLabel.includes('Platform') || orientation.floorLabel.includes('Subway');
+  const spatialViewMode = atlasState === 'FIRST_PERSON_INTERIOR' ? 'district' : viewMode;
   const homeHeroVisible =
     isHomeRoute &&
     viewMode === 'district' &&
@@ -211,7 +223,7 @@ export function NocturneSpatialShell() {
 
   const showExplorationChrome = shouldShowWorldExplorationChrome({
     cameraMode: renderSettings.cameraMode,
-    viewMode,
+    viewMode: spatialViewMode,
     workspaceVisible,
     isProjectSanctuary,
     homeHeroVisible,
@@ -350,7 +362,7 @@ export function NocturneSpatialShell() {
 
   const TimeIcon =
     renderSettings.timeOfDay === 'day' ? Sun : renderSettings.timeOfDay === 'evening' ? Sunset : Moon;
-  const isWalkingCamera = renderSettings.cameraMode === 'first-person' && viewMode !== 'overview';
+  const isWalkingCamera = renderSettings.cameraMode === 'first-person' && spatialViewMode !== 'overview';
   const showViewSwitch = !isHomeRoute && !isProjectSanctuary && viewMode === 'district';
 
   const activeTelemetryLabel = activeProjectTelemetry
@@ -388,292 +400,21 @@ export function NocturneSpatialShell() {
       data-floor={orientation.floorLabel}
       data-exploration-chrome={String(showExplorationChrome)}
     >
-      {/* ── UNIFIED SINGLE TOP NAVIGATION BAR (Theme-Aware, 48px) ── */}
-      <header
-        aria-label="Nocturne unified navigation"
-        className="pointer-events-auto fixed top-0 inset-x-0 h-[48px] px-3 sm:px-5 flex items-center justify-between gap-2 bg-canvas/92 border-b border-line text-ink"
-        style={{ paddingTop: 'env(safe-area-inset-top)' }}
-      >
-        {/* Left: Brand + Back + Unified Context Breadcrumb */}
-        <div className="flex items-center gap-2 min-w-0">
-          <Link
-            to="/"
-            onClick={() => {
-              setHomeRoam(false);
-              window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
-            }}
-            className="font-display text-[13.5px] font-semibold tracking-[-0.025em] text-ink shrink-0 hover:text-accent transition-colors"
-          >
-            Draftwork
-          </Link>
+      {/* The global nav is retired; Atlas and interior surfaces are context-bound. */}
+      <NocturneAtlasInterface />
 
-          <span className="h-3.5 w-px bg-line shrink-0" aria-hidden="true" />
-
-          {previousContext && !isHomeRoute ? (
-            <button
-              type="button"
-              onClick={returnToPreviousContext}
-              className="h-7 px-1 -ml-1 inline-flex items-center gap-1 text-[11.5px] text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
-              aria-label={`Back to ${previousContext.label}`}
-              title={`Back to ${previousContext.label}`}
-            >
-              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          ) : null}
-
-          <button
-            type="button"
-            onClick={() => setDirectoryOpen((v) => !v)}
-            className="flex items-center gap-1.5 min-w-0 h-8 px-1.5 -mx-1 hover:bg-surface-hover transition-colors cursor-pointer text-left"
-            aria-label="Switch place"
-            aria-expanded={directoryOpen}
-          >
-            {workspaceVisible || isProjectSanctuary ? (
-              <>
-                <span className="text-[12.5px] font-medium text-ink truncate max-w-[140px] sm:max-w-[200px]">
-                  {routeLabel}
-                </span>
-                <span className="hidden md:inline font-mono text-[10.5px] text-ink-muted shrink-0">
-                  · {currentPlace.worldName}
-                </span>
-                <span className="hidden lg:inline font-mono text-[10.5px] text-ink-muted truncate max-w-[220px]">
-                  · {currentRoom.floorLabel} · {currentRoom.roomName}
-                </span>
-                {activeTelemetryLabel ? (
-                  <span className="hidden xl:inline font-mono text-[10.5px] text-ink-muted shrink-0 tabular-nums">
-                    · {activeTelemetryLabel}
-                  </span>
-                ) : null}
-              </>
-            ) : (
-              <>
-                <span className="text-[12.5px] font-medium text-ink truncate max-w-[140px] sm:max-w-none">
-                  {isHomeRoute && !homeRoam ? 'Home' : orientation.districtName}
-                </span>
-                {isHomeRoute && !homeRoam ? (
-                  <span className="hidden sm:inline font-mono text-[10.5px] text-ink-muted truncate">
-                    · {orientation.districtName}
-                  </span>
-                ) : orientation.roomName && showExplorationChrome ? (
-                  <span className="hidden sm:inline font-mono text-[10.5px] text-ink-muted truncate">
-                    · {orientation.roomName}
-                  </span>
-                ) : null}
-                {isTransitDeck ? (
-                  <span className="hidden md:inline font-mono text-[10.5px] text-accent shrink-0">
-                    · {orientation.floorLabel}
-                  </span>
-                ) : showExplorationChrome ? (
-                  <span className="hidden lg:inline font-mono text-[10.5px] text-ink-muted shrink-0 tabular-nums">
-                    · {orientation.floorLabel} · {formatHeadingCardinal(orientation.headingDeg)}
-                  </span>
-                ) : null}
-              </>
-            )}
-          </button>
+      {/* Compact keyboard legend exists only while physically walking in the 3D environment. */}
+      {showExplorationChrome && !orientation.activeElevator ? (
+        <div className="pointer-events-none fixed left-4 bottom-4 z-30 hidden sm:flex items-center gap-3 px-3 py-2 bg-[#0b1019]/72 border border-white/15 font-mono text-[9px] tracking-[0.08em] text-white/65">
+          <span>WASD MOVE</span>
+          <span className="text-white/30">·</span>
+          <span>SHIFT RUN</span>
+          <span className="text-white/30">·</span>
+          <span>CTRL SPRINT</span>
+          <span className="text-white/30">·</span>
+          <span>CTRL+SHIFT BURST</span>
         </div>
-
-        {/* Center: Unified Viewpoint Switch (World | Split | Focus) on Desktop Workspace Routes */}
-        {showViewSwitch ? (
-          <div
-            role="group"
-            aria-label="Workspace viewpoint"
-            className="hidden md:flex items-center border border-line bg-surface/80 p-0.5 shrink-0"
-          >
-            <button
-              type="button"
-              onClick={enterCurrentDistrictWorld}
-              aria-pressed={!workspaceVisible}
-              className={`h-7 px-3 text-[11.5px] font-medium transition-colors cursor-pointer ${
-                !workspaceVisible ? 'bg-accent-solid text-white' : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              World
-            </button>
-            <button
-              type="button"
-              onClick={() => setWorkspaceMode('destination')}
-              aria-pressed={workspaceVisible && workspaceMode === 'destination'}
-              className={`h-7 px-3 text-[11.5px] font-medium transition-colors cursor-pointer ${
-                workspaceVisible && workspaceMode === 'destination'
-                  ? 'bg-accent-solid text-white'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              Split
-            </button>
-            <button
-              type="button"
-              onClick={() => setWorkspaceMode('focused')}
-              aria-pressed={workspaceVisible && workspaceMode === 'focused'}
-              className={`h-7 px-3 text-[11.5px] font-medium transition-colors cursor-pointer ${
-                workspaceVisible && workspaceMode === 'focused'
-                  ? 'bg-accent-solid text-white'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-              title="Expand to focused workspace (F)"
-            >
-              Focus
-            </button>
-          </div>
-        ) : null}
-
-        {/* Right: Minimal Consistent Controls */}
-        <nav className="flex items-center gap-0.5 sm:gap-1 shrink-0" aria-label="Primary controls">
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsOpen(false);
-              setDisplayMenuOpen(false);
-              setDirectoryOpen((v) => !v);
-            }}
-            className={`h-8 px-2 text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-              directoryOpen ? 'text-accent bg-accent-soft' : 'text-ink-secondary hover:text-ink'
-            }`}
-            aria-expanded={directoryOpen}
-            aria-label="Open places directory"
-          >
-            <Compass className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Places</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={openCommandPalette}
-            className="h-8 px-2 text-[12px] font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            aria-label="Search and quick jump"
-            title="Search & jump (⌘K)"
-          >
-            <Search className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline font-mono text-[10.5px] text-ink-muted">⌘K</span>
-          </button>
-
-          {/* Compact Display & World Controls Popover */}
-          <div className="relative" ref={displayMenuRef}>
-            <button
-              type="button"
-              onClick={() => {
-                setDirectoryOpen(false);
-                setDisplayMenuOpen((v) => !v);
-              }}
-              className={`h-8 px-2 inline-flex items-center transition-colors cursor-pointer ${
-                displayMenuOpen || settingsOpen ? 'text-accent bg-accent-soft' : 'text-ink-secondary hover:text-ink'
-              }`}
-              aria-label="Display and world options"
-              aria-expanded={displayMenuOpen}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-            </button>
-
-            {displayMenuOpen ? (
-              <div
-                role="menu"
-                aria-label="Display and world options"
-                className="absolute right-0 top-[42px] w-[228px] bg-surface border border-line-strong shadow-xl py-1 text-[12px] text-ink z-50"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    viewMode === 'overview' ? setViewMode('district') : enterOverview();
-                    setDisplayMenuOpen(false);
-                  }}
-                  className="w-full px-3 py-2 flex items-center justify-between hover:bg-surface-hover cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <MapIcon className="w-3.5 h-3.5 text-ink-muted" />
-                    {viewMode === 'overview' ? 'Exit aerial atlas' : 'Aerial city atlas'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={toggleCameraMode}
-                  className="w-full px-3 py-2 flex items-center justify-between hover:bg-surface-hover cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    {isWalkingCamera ? <Eye className="w-3.5 h-3.5 text-ink-muted" /> : <Footprints className="w-3.5 h-3.5 text-ink-muted" />}
-                    {isWalkingCamera ? 'Inspection camera' : 'Ground walk camera'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={cycleTimeOfDay}
-                  className="w-full px-3 py-2 flex items-center justify-between hover:bg-surface-hover cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <TimeIcon className="w-3.5 h-3.5 text-ink-muted" />
-                    World lighting
-                  </span>
-                  <span className="font-mono text-[10.5px] text-ink-muted capitalize">{renderSettings.timeOfDay}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    toggleTheme();
-                    setDisplayMenuOpen(false);
-                  }}
-                  className="w-full px-3 py-2 flex items-center justify-between hover:bg-surface-hover cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-ink-muted" /> : <Moon className="w-3.5 h-3.5 text-ink-muted" />}
-                    Interface theme
-                  </span>
-                  <span className="font-mono text-[10.5px] text-ink-muted capitalize">{theme}</span>
-                </button>
-                <div className="my-1 border-t border-line" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setDisplayMenuOpen(false);
-                    setSettingsOpen(true);
-                  }}
-                  className="w-full px-3 py-2 flex items-center gap-2 hover:bg-surface-hover cursor-pointer"
-                >
-                  <Maximize2 className="w-3.5 h-3.5 text-ink-muted" />
-                  Rendering calibration
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setDisplayMenuOpen(false);
-                    navigate('/settings');
-                  }}
-                  className="w-full px-3 py-2 flex items-center gap-2 hover:bg-surface-hover cursor-pointer"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-ink-muted" />
-                  Account &amp; settings
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setDisplayMenuOpen(false);
-                    setHudHidden(true);
-                  }}
-                  className="w-full px-3 py-2 flex items-center gap-2 hover:bg-surface-hover text-ink-muted hover:text-ink cursor-pointer"
-                >
-                  <EyeOff className="w-3.5 h-3.5" />
-                  Hide interface
-                </button>
-              </div>
-            ) : null}
-          </div>
-
-          <Link
-            to={user ? `/u/${encodeURIComponent(user.username)}` : '/login'}
-            className="h-8 px-2 inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-secondary hover:text-ink transition-colors border-l border-line ml-0.5 pl-2.5"
-            aria-label={user ? 'Open profile' : 'Sign in'}
-          >
-            <User className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">{user ? user.displayName.split(' ')[0] : 'Sign in'}</span>
-          </Link>
-        </nav>
-      </header>
+      ) : null}
 
       {/* Subtle center gaze reticle — strictly ONLY when actively walking in the 3D world */}
       {showExplorationChrome && !orientation.activeElevator ? (

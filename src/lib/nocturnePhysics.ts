@@ -8,8 +8,8 @@
  * - Capsule height: 1.72 m
  * - Eye height above feet: 1.64 m
  * - Capsule radius: 0.30 m
- * - Walk speed: 1.4 m/s
- * - Run speed: 3.0 m/s
+ * - In-world paces: walk 2.0, run 3.2, sprint 5.5, burst 7.5 m/s
+ * - Legacy callers retain 1.4 / 3.0 m/s when no pace is provided
  * - Gravity: 9.81 m/s²
  * - Max step height: 0.42 m
  */
@@ -19,6 +19,14 @@ export const PLAYER_EYE_HEIGHT_M = 1.64;
 export const PLAYER_RADIUS_M = 0.30;
 export const WALK_SPEED_MPS = 1.4;
 export const RUN_SPEED_MPS = 3.0;
+/** Explicit in-world movement paces; legacy callers may omit pace. */
+export type PlayerMovementPace = 'walk' | 'run' | 'sprint' | 'burst';
+export const PLAYER_PACE_SPEEDS_MPS: Readonly<Record<PlayerMovementPace, number>> = {
+  walk: 2.0,
+  run: 3.2,
+  sprint: 5.5,
+  burst: 7.5,
+};
 export const GRAVITY_MPS2 = 9.81;
 export const MAX_STEP_HEIGHT_M = 0.42;
 export const MAX_SLOPE_RAD = Math.PI / 5; // 36 deg
@@ -130,6 +138,8 @@ export interface PlayerInput {
   /** Forward (+1) / backward (-1) */
   moveZ: number;
   run: boolean;
+  /** Explicit movement pace; omitted by legacy callers to preserve their existing speed contract. */
+  pace?: PlayerMovementPace;
   /** Optional horizontal world boundary clamp */
   worldHalfExtentM?: number;
 }
@@ -398,7 +408,7 @@ function sampleCeilingY(x: number, currentY: number, z: number, world: PhysicsWo
  * Guarantees:
  * - Zero flying, hovering, noclip, or wall phasing
  * - Wall sliding & jitter-free corners
- * - Exact walk (1.4 m/s) & run (3.0 m/s) speeds
+ * - Legacy pace-free inputs retain walk 1.4 / run 3.0 m/s; explicit paces are 2.0 / 3.2 / 5.5 / 7.5 m/s
  * - Gravity & clean landing
  * - Smooth stairs & elevator rides
  * - Door blocking when closed & clean passage when open
@@ -452,8 +462,12 @@ export function stepPlayerPhysics(
   const rawMag = Math.hypot(input.moveX, input.moveZ);
   const normX = rawMag > 1 ? input.moveX / rawMag : input.moveX;
   const normZ = rawMag > 1 ? input.moveZ / rawMag : input.moveZ;
-  const isRunning = input.run && rawMag > 0.05;
-  const maxSpeed = isRunning ? RUN_SPEED_MPS : WALK_SPEED_MPS;
+  const isRunning = (input.pace ? input.pace !== 'walk' : input.run) && rawMag > 0.05;
+  const maxSpeed = input.pace
+    ? PLAYER_PACE_SPEEDS_MPS[input.pace]
+    : input.run
+      ? RUN_SPEED_MPS
+      : WALK_SPEED_MPS;
 
   const sinY = Math.sin(state.yaw);
   const cosY = Math.cos(state.yaw);

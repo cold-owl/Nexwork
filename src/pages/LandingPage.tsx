@@ -28,6 +28,7 @@ export default function LandingPage() {
     projects,
     recentProjects,
     enterOverview,
+    viewMode,
   } = useWorld();
   const { theme } = useTheme();
   const [inTransit, setInTransit] = useState(false);
@@ -61,7 +62,7 @@ export default function LandingPage() {
     };
   }, []);
 
-  if (inTransit || awayFromArrival || roaming) {
+  if (inTransit || awayFromArrival || roaming || viewMode === 'overview') {
     return null;
   }
 

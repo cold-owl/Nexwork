@@ -84,6 +84,14 @@ import {
 } from '../../lib/nocturneEndpointRegistry';
 import { resolveMasterplanDistrictForRoute } from '../../lib/nocturneNavigation';
 import {
+  buildAtlasToBuildingPath, buildReturnToAtlasPath, buildReturnToBuildingPath, buildRoomEntryPath,
+  getAtlasBuilding, getAtlasRoom, getBuildingExteriorPose, getCityAtlasDefaultPose,
+  type AtlasCameraState, type AtlasTrajectory,
+} from '../../lib/nocturneAtlas';
+import {
+  NOCTURNE_ATLAS_COMMAND_EVENT,
+  NOCTURNE_ATLAS_HOVER_EVENT,
+  NOCTURNE_ATLAS_STATE_EVENT,
   NOCTURNE_BOARD_TRANSIT_EVENT,
   NOCTURNE_CHOREOGRAPHY_EXIT_EVENT,
   NOCTURNE_CHOREOGRAPHY_STATE_EVENT,
@@ -104,6 +112,9 @@ import {
   NOCTURNE_TRANSIT_SKIP_EVENT,
   NOCTURNE_TRANSIT_STATUS_EVENT,
   NOCTURNE_VIRTUAL_MOVE_EVENT,
+  type AtlasCommandDetail,
+  type AtlasHoverPayload,
+  type AtlasStateSnapshot,
   type ElevatorHudState,
   type NearbyInteractableSnapshot,
   type NocturneOrientationSnapshot,
@@ -151,7 +162,7 @@ export interface SpatialWorldCanvasProps {
 export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const { theme } = useTheme();
-  const { tierConfig, capabilities, reportFrameTime, renderSettings } = useSpatial();
+  const { tierConfig, capabilities, reportFrameTime, renderSettings, updateRenderSettings } = useSpatial();
   const {
     activeDistrict,
     viewMode,
@@ -366,7 +377,10 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     // Far plane 7,800 m encompasses full 6,000 x 6,000 m megacity & distant ridges
     const camera = new THREE.PerspectiveCamera(WORLD_DEFAULT_FOV, width / height, 0.35, 7800);
     const initialMobile = width < 960;
-    const initPose = getCameraPoseForDistrict(districtRef.current, {
+    const initialAtlasPose = viewModeRef.current === 'overview'
+      ? getCityAtlasDefaultPose({ isMobile: initialMobile })
+      : null;
+    const initPose = initialAtlasPose ?? getCameraPoseForDistrict(districtRef.current, {
       isMobile: initialMobile,
       viewMode: viewModeRef.current,
       workspaceMode: workspaceModeRef.current,
@@ -380,7 +394,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const desiredTarget = new THREE.Vector3(initPose.target.x, initPose.target.y, initPose.target.z);
     const flightStartPos = desiredPos.clone();
     let flightTotalDist = 0;
-    let targetFov = WORLD_DEFAULT_FOV;
+    let targetFov = initialAtlasPose?.fov ?? WORLD_DEFAULT_FOV;
     let lastViewMode: typeof viewModeRef.current = viewModeRef.current;
     let preOverviewDistrict: WorldDistrictId | null = null;
     let preOverviewPos: THREE.Vector3 | null = null;
@@ -515,6 +529,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       activeTransitJourney = j;
       markStationDiscovered(req.fromStationId);
       settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+          updateRenderSettings({ cameraMode: 'first-person' });
       window.dispatchEvent(
         new CustomEvent<TransitJourneySnapshot>(NOCTURNE_TRANSIT_JOURNEY_EVENT, {
           detail: {
@@ -612,6 +627,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     let masterplanRoamActive = false;
     let choreographyState: ChoreographyState = 'explore';
     let activeChoreography: { path: WorldChoreographyPath; elapsedSec: number } | null = null;
+    let atlasCameraState: AtlasCameraState = 'CITY_ATLAS';
+    let atlasSelectedDistrictId: MasterplanDistrictId | null = null;
+    let atlasHoveredDistrictId: MasterplanDistrictId | null = null;
+    let atlasSelectedFloorIndex = 0;
+    let atlasSelectedRoomId: string | null = null;
+    let activeAtlasTrajectory: { path: AtlasTrajectory; elapsedSec: number; doorOpened: boolean; lastSnapshotAt: number } | null = null;
 
     const emitChoreographyState = (
       state: ChoreographyState,
@@ -653,6 +674,33 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         }
       }
     };
+
+    const emitAtlasState = (
+      state: AtlasCameraState,
+      districtId: MasterplanDistrictId | null = atlasSelectedDistrictId,
+      floorIndex = atlasSelectedFloorIndex,
+      roomId: string | null = atlasSelectedRoomId,
+      progress = 1,
+      hoveredDistrictId: MasterplanDistrictId | null = atlasHoveredDistrictId,
+    ) => {
+      atlasCameraState = state;
+      const building = districtId ? getAtlasBuilding(districtId) : null;
+      const room = districtId && roomId ? getAtlasRoom(districtId, roomId)?.room ?? null : null;
+      const uiMode: AtlasStateSnapshot['uiMode'] =
+        state === 'CITY_ATLAS' || state === 'BUILDING_HOVER' ? 'CITY_ATLAS' :
+        state === 'BUILDING_SELECTED' || state === 'BUILDING_APPROACH' ? 'BUILDING_APPROACH' :
+        state === 'BUILDING_OVERVIEW' || state === 'FLOOR_SELECTION' || state === 'ROOM_SELECTION' ? 'BUILDING_OVERVIEW' :
+        state === 'ROOM_ENTRY' ? 'ROOM_ENTRY' : state === 'FIRST_PERSON_INTERIOR' ? 'ROOM_ACTIVE' :
+        state === 'RETURN_TO_ATLAS' || state === 'RETURN_TO_BUILDING' ? 'ROOM_EXIT' : 'FOCUSED_WORKSPACE';
+      window.dispatchEvent(new CustomEvent<AtlasStateSnapshot>(NOCTURNE_ATLAS_STATE_EVENT, {
+        detail: {
+          state, uiMode, hoveredDistrictId, selectedDistrictId: districtId,
+          selectedFloorIndex: floorIndex, selectedRoomId: roomId,
+          activeBuildingName: building?.name ?? null, activeRoomName: room?.name ?? null, progress,
+        },
+      }));
+    };
+    if (viewModeRef.current === 'overview') emitAtlasState('CITY_ATLAS', null, 0, null, 1, null);
 
     const interruptChoreography = () => {
       if (activeChoreography) {
@@ -1007,12 +1055,26 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
                   activeTab: telemetryRef.current?.activeTab,
                 });
       if (viewModeRef.current === 'overview') {
-        const overviewPos = mobile ? { x: -165, y: 122, z: -245 } : { x: -148, y: 84, z: -215 };
-        desiredPos.set(overviewPos.x, overviewPos.y, overviewPos.z);
-        desiredTarget.set(22, 16, 20);
-        flightStartPos.copy(baseCameraPos);
-        flightTotalDist = flightStartPos.distanceTo(desiredPos);
-        targetFov = 48;
+        if (atlasCameraState === 'CITY_ATLAS' || atlasCameraState === 'BUILDING_HOVER') {
+          const atlasPose = getCityAtlasDefaultPose({ isMobile: mobile });
+          desiredPos.set(atlasPose.position.x, atlasPose.position.y, atlasPose.position.z);
+          desiredTarget.set(atlasPose.target.x, atlasPose.target.y, atlasPose.target.z);
+          flightStartPos.copy(baseCameraPos);
+          flightTotalDist = flightStartPos.distanceTo(desiredPos);
+          targetFov = atlasPose.fov;
+        } else if (atlasCameraState === 'FIRST_PERSON_INTERIOR') {
+          desiredPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
+          desiredTarget.set(
+            playerState.x + Math.sin(playerState.yaw) * 24,
+            playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24,
+            playerState.z + Math.cos(playerState.yaw) * 24,
+          );
+          targetFov = 58;
+        } else {
+          desiredPos.copy(baseCameraPos);
+          desiredTarget.copy(currentTarget);
+          flightTotalDist = 0;
+        }
       } else if (useSanctuaryPose) {
         flightStartPos.copy(baseCameraPos);
         desiredPos.set(pose.position.x, Math.max(2.0, pose.position.y), pose.position.z);
@@ -1351,9 +1413,10 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         isSanctuaryRef.current &&
         viewModeRef.current === 'district' &&
         cachedSanctuaryLayout !== null;
+      const isAtlasInterior = atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory;
       const isFP =
         settingsRef.current.cameraMode === 'first-person' &&
-        viewModeRef.current !== 'overview' &&
+        (viewModeRef.current !== 'overview' || isAtlasInterior) &&
         !inSanctuaryCamera;
       let moveX = virtualMoveX;
       let moveZ = virtualMoveZ;
@@ -1363,10 +1426,13 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       if (keys.has('KeyD')) moveX += 1;
 
       if (isFP) {
-        const isRunning = keys.has('ShiftLeft') || keys.has('ShiftRight');
+        const holdingRun = keys.has('ShiftLeft') || keys.has('ShiftRight');
+        const holdingSprint = keys.has('ControlLeft') || keys.has('ControlRight');
+        const pace = holdingSprint ? (holdingRun ? 'burst' : 'sprint') : holdingRun ? 'run' : 'walk';
+        const isRunning = pace !== 'walk';
         playerState = stepPlayerPhysics(
           playerState,
-          { moveX, moveZ, run: isRunning, worldHalfExtentM: WORLD_ENVELOPE.lengthM * 0.5 - 80 },
+          { moveX, moveZ, run: isRunning, pace, worldHalfExtentM: WORLD_ENVELOPE.lengthM * 0.5 - 80 },
           physicsWorld,
           dt,
         );
@@ -1689,6 +1755,91 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         needsRender = true;
       }
 
+      if (activeAtlasTrajectory) {
+        const trajectory = activeAtlasTrajectory;
+        trajectory.elapsedSec += capsRef.current.reducedMotion ? trajectory.path.durationSec : dt;
+        const rawT = Math.min(1, trajectory.elapsedSec / trajectory.path.durationSec);
+        const easedT = easeArchitectural(rawT);
+        const pos = sampleSplinePolyline(trajectory.path.positions, easedT);
+        const tgt = sampleSplinePolyline(trajectory.path.lookTargets, easedT);
+        desiredPos.set(pos.x, pos.y, pos.z);
+        desiredTarget.set(tgt.x, tgt.y, tgt.z);
+        baseCameraPos.copy(desiredPos);
+        currentTarget.copy(desiredTarget);
+        flightTotalDist = 0;
+        if (!trajectory.doorOpened && trajectory.path.doorOpenAtProgress !== undefined && rawT >= trajectory.path.doorOpenAtProgress) {
+          const door = physicsWorld.doors.find((item) => item.id === trajectory.path.districtId + ':door:main');
+          if (door) door.manualOpen = true;
+          trajectory.doorOpened = true;
+        }
+        if (rawT >= 1) {
+          const finished = trajectory.path;
+          activeAtlasTrajectory = null;
+          const door = physicsWorld.doors.find((item) => item.id === finished.districtId + ':door:main');
+          if (door) door.manualOpen = false;
+          if (finished.kind === 'approach') {
+            activeMasterplanDistrictId = finished.districtId;
+            activeInteriorDistrictId = null;
+            masterplanRoamActive = true;
+            settingsRef.current = { ...settingsRef.current, cameraMode: 'orbit' };
+            updateRenderSettings({ cameraMode: 'orbit' });
+            targetFov = getBuildingExteriorPose(finished.districtId, { isMobile: (container.clientWidth || window.innerWidth) < 960 }).fov;
+            emitChoreographyState('explore', finished.districtId, null);
+            emitAtlasState('BUILDING_OVERVIEW', finished.districtId);
+          } else if (finished.kind === 'room-entry') {
+            const arrival = finished.arrivalPlayerState;
+            if (arrival) {
+              playerState = createInitialPlayerState(arrival.x, arrival.y, arrival.z, arrival.yaw);
+              baseCameraPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
+              desiredPos.copy(baseCameraPos);
+              const fx = Math.sin(playerState.yaw);
+              const fz = Math.cos(playerState.yaw);
+              desiredTarget.set(playerState.x + fx * 14, playerState.y + PLAYER_EYE_HEIGHT_M + 0.15, playerState.z + fz * 14);
+              currentTarget.copy(desiredTarget);
+            }
+            activeMasterplanDistrictId = finished.districtId;
+            activeInteriorDistrictId = finished.districtId;
+            masterplanRoamActive = true;
+            settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+          updateRenderSettings({ cameraMode: 'first-person' });
+            targetFov = 58;
+            emitChoreographyState('engage', finished.districtId, null);
+            emitAtlasState('FIRST_PERSON_INTERIOR', finished.districtId, atlasSelectedFloorIndex, finished.roomId);
+          } else if (finished.kind === 'return-building') {
+            activeMasterplanDistrictId = finished.districtId;
+            activeInteriorDistrictId = null;
+            masterplanRoamActive = true;
+            settingsRef.current = { ...settingsRef.current, cameraMode: 'orbit' };
+            updateRenderSettings({ cameraMode: 'orbit' });
+            targetFov = getBuildingExteriorPose(finished.districtId, { isMobile: (container.clientWidth || window.innerWidth) < 960 }).fov;
+            emitChoreographyState('explore', finished.districtId, null);
+            emitAtlasState('BUILDING_OVERVIEW', finished.districtId);
+          } else {
+            activeMasterplanDistrictId = null;
+            activeInteriorDistrictId = null;
+            masterplanRoamActive = false;
+            settingsRef.current = { ...settingsRef.current, cameraMode: 'orbit' };
+            updateRenderSettings({ cameraMode: 'orbit' });
+            masterplan.setBuildingHighlight(null, 'none');
+            atlasSelectedDistrictId = null;
+            atlasHoveredDistrictId = null;
+            atlasSelectedFloorIndex = 0;
+            atlasSelectedRoomId = null;
+            targetFov = getCityAtlasDefaultPose({ isMobile: (container.clientWidth || window.innerWidth) < 960 }).fov;
+            emitChoreographyState('explore', null, null);
+            emitAtlasState('CITY_ATLAS', null, 0, null, 1, null);
+          }
+          runMasterplanStreaming(now, true);
+        } else if (now - trajectory.lastSnapshotAt > 140) {
+          trajectory.lastSnapshotAt = now;
+          const state = trajectory.path.kind === 'approach' ? 'BUILDING_APPROACH' :
+            trajectory.path.kind === 'room-entry' ? 'ROOM_ENTRY' :
+            trajectory.path.kind === 'return-building' ? 'RETURN_TO_BUILDING' : 'RETURN_TO_ATLAS';
+          emitAtlasState(state, trajectory.path.districtId, atlasSelectedFloorIndex, atlasSelectedRoomId, rawT);
+        }
+        needsRender = true;
+      }
+
       // Exponential frame-rate-independent damping on baseCameraPos (never accumulates offsets)
       const posDist = baseCameraPos.distanceTo(desiredPos);
       const tgtDist = currentTarget.distanceTo(desiredTarget);
@@ -1857,7 +2008,17 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         needsRender = false;
       }
 
-      if (moving || tasksMoving || idleAnim || keys.size > 0 || activeTransitJourney !== null) {
+      const doorsAnimating = physicsWorld.doors.some((door) => {
+        const playerNearDoor = Math.hypot(playerState.x - door.centerX, playerState.z - door.centerZ) <= door.autoOpenRadiusM;
+        const targetOpen = door.manualOpen || playerNearDoor;
+        return Math.abs(door.openProgress - (targetOpen ? 1 : 0)) > 0.01;
+      });
+      const elevatorsMoving = physicsWorld.elevators.some((elevator) => elevator.moving);
+      if (
+        moving || tasksMoving || idleAnim || keys.size > 0 ||
+        activeTransitJourney !== null || activeAtlasTrajectory !== null ||
+        doorsAnimating || elevatorsMoving
+      ) {
         afterDraw(tick);
       }
     };
@@ -1901,6 +2062,16 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const canvas = renderer.domElement;
 
     let hoveredInteractableId: string | null = null;
+
+    const getAtlasBuildingAtClientPoint = (clientX: number, clientY: number): MasterplanDistrictId | null => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(masterplan.buildingSelectionMeshes, false);
+      return (hits[0]?.object.userData?.atlasDistrictId as MasterplanDistrictId | undefined) ?? null;
+    };
 
     const getBuildingInteractableAtClientPoint = (
       clientX: number,
@@ -1961,7 +2132,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      const isFP = settingsRef.current.cameraMode === 'first-person' && viewModeRef.current !== 'overview';
+      const isFP = settingsRef.current.cameraMode === 'first-person' &&
+        (viewModeRef.current !== 'overview' || (atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory));
       if (pointerLocked) {
         if (isFP) {
           playerState.yaw -= e.movementX * 0.0028;
@@ -2014,13 +2186,29 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         const now = performance.now();
         if (now - lastHoverCheck < 60) return;
         lastHoverCheck = now;
-        if (e.clientY < 56 || e.clientY > vh - 50) {
+        if ((viewModeRef.current !== 'overview' && e.clientY < 56) || e.clientY > vh - 50) {
           canvas.style.cursor = 'grab';
           hoverCbRef.current(null);
           if (hoveredDistrictId !== null) {
             hoveredDistrictId = null;
             applyHighlightDistrict(districtRef.current, false);
           }
+          return;
+        }
+        if (viewModeRef.current === 'overview') {
+          const buildingId = atlasCameraState === 'CITY_ATLAS' || atlasCameraState === 'BUILDING_HOVER'
+            ? getAtlasBuildingAtClientPoint(e.clientX, e.clientY) : null;
+          if (buildingId !== atlasHoveredDistrictId) {
+            if (atlasHoveredDistrictId) masterplan.setBuildingHighlight(atlasHoveredDistrictId, 'none');
+            atlasHoveredDistrictId = buildingId;
+            if (buildingId) masterplan.setBuildingHighlight(buildingId, 'hover');
+            window.dispatchEvent(new CustomEvent<AtlasHoverPayload>(NOCTURNE_ATLAS_HOVER_EVENT, {
+              detail: { districtId: buildingId, x: e.clientX, y: e.clientY },
+            }));
+            emitAtlasState(buildingId ? 'BUILDING_HOVER' : 'CITY_ATLAS', atlasSelectedDistrictId, atlasSelectedFloorIndex, atlasSelectedRoomId, 1, buildingId);
+          }
+          canvas.style.cursor = buildingId ? 'pointer' : 'grab';
+          hoverCbRef.current(null);
           return;
         }
         const entity = getEntityAtClientPoint(e.clientX, e.clientY);
@@ -2083,7 +2271,29 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const onPointerUp = (e: PointerEvent) => {
       const wasSingleClick = pointerDown && activePointers.size === 1 && pointerMoved < 6;
       activePointers.delete(e.pointerId);
-      if (wasSingleClick) {
+      if (wasSingleClick && viewModeRef.current === 'overview') {
+        const buildingId = getAtlasBuildingAtClientPoint(e.clientX, e.clientY);
+        if (buildingId && (atlasCameraState === 'CITY_ATLAS' || atlasCameraState === 'BUILDING_HOVER')) {
+          atlasSelectedDistrictId = buildingId;
+          atlasHoveredDistrictId = null;
+          atlasSelectedFloorIndex = 0;
+          atlasSelectedRoomId = getAtlasBuilding(buildingId).mainEntranceRoomId;
+          masterplan.setBuildingHighlight(null, 'none');
+          masterplan.setBuildingHighlight(buildingId, 'selected');
+          const path = buildAtlasToBuildingPath(
+            buildingId,
+            { x: baseCameraPos.x, y: baseCameraPos.y, z: baseCameraPos.z },
+            { x: currentTarget.x, y: currentTarget.y, z: currentTarget.z },
+            { isMobile: (container.clientWidth || window.innerWidth) < 960 },
+          );
+          activeChoreography = null;
+          activeAtlasTrajectory = { path, elapsedSec: 0, doorOpened: false, lastSnapshotAt: 0 };
+          emitAtlasState('BUILDING_APPROACH', buildingId, atlasSelectedFloorIndex, atlasSelectedRoomId, 0, null);
+          flightTotalDist = 0;
+          needsRender = true;
+          scheduleTick();
+        }
+      } else if (wasSingleClick) {
         // Trigger a luminous concentric shockwave ripple on the obsidian basin at click origin
         updateCursorWorldPoint(e.clientX, e.clientY);
         palette.triggerRipple(cursorTargetX, cursorTargetZ, shaderTime - 1.2);
@@ -2145,14 +2355,16 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      if (settingsRef.current.cameraMode === 'first-person' && viewModeRef.current !== 'overview') {
-        return;
-      }
+      if (settingsRef.current.cameraMode === 'first-person' &&
+        (viewModeRef.current !== 'overview' || atlasCameraState === 'FIRST_PERSON_INTERIOR')) return;
       offsetVec.copy(desiredPos).sub(desiredTarget);
       spherical.setFromVector3(offsetVec);
       const factor = e.deltaY > 0 ? 1.09 : 0.91;
-      const maxZoom = masterplanRoamActive ? 380 : 165;
-      spherical.radius = Math.max(8, Math.min(maxZoom, spherical.radius * factor));
+      const inCityAtlas = viewModeRef.current === 'overview' &&
+        (atlasCameraState === 'CITY_ATLAS' || atlasCameraState === 'BUILDING_HOVER');
+      const minZoom = inCityAtlas ? 120 : 8;
+      const maxZoom = inCityAtlas ? 1480 : masterplanRoamActive ? 380 : 165;
+      spherical.radius = Math.max(minZoom, Math.min(maxZoom, spherical.radius * factor));
       offsetVec.setFromSpherical(spherical);
       desiredPos.copy(desiredTarget).add(offsetVec);
       flightTotalDist = 0;
@@ -2172,9 +2384,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const onTouchMove = (e: TouchEvent) => {
       if (e.touches.length === 2) {
         e.preventDefault();
-        if (settingsRef.current.cameraMode === 'first-person' && viewModeRef.current !== 'overview') {
-          return;
-        }
+        if (settingsRef.current.cameraMode === 'first-person' &&
+          (viewModeRef.current !== 'overview' || atlasCameraState === 'FIRST_PERSON_INTERIOR')) return;
         const t0 = e.touches[0];
         const t1 = e.touches[1];
         const d = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
@@ -2182,8 +2393,11 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           const factor = pinchDist / d;
           offsetVec.copy(desiredPos).sub(desiredTarget);
           spherical.setFromVector3(offsetVec);
-          const maxZoom = masterplanRoamActive ? 380 : 165;
-          spherical.radius = Math.max(8, Math.min(maxZoom, spherical.radius * factor));
+          const inCityAtlas = viewModeRef.current === 'overview' &&
+            (atlasCameraState === 'CITY_ATLAS' || atlasCameraState === 'BUILDING_HOVER');
+          const minZoom = inCityAtlas ? 120 : 8;
+          const maxZoom = inCityAtlas ? 1480 : masterplanRoamActive ? 380 : 165;
+          spherical.radius = Math.max(minZoom, Math.min(maxZoom, spherical.radius * factor));
           offsetVec.setFromSpherical(spherical);
           desiredPos.copy(desiredTarget).add(offsetVec);
           flightTotalDist = 0;
@@ -2254,8 +2468,9 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable);
-      if (editable || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
+      if (editable || e.metaKey || e.altKey) return;
+      if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].includes(e.code)) {
         keys.add(e.code);
         scheduleTick();
       } else if (e.code === 'KeyE') {
@@ -2306,6 +2521,82 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         needsRender = true;
         scheduleTick();
       }
+    };
+
+    const onAtlasCommand = (e: Event) => {
+      const command = (e as CustomEvent<AtlasCommandDetail>).detail;
+      if (!command) return;
+      const districtId = command.districtId ?? atlasSelectedDistrictId;
+      const mobile = (container.clientWidth || window.innerWidth) < 960;
+      const startPos = { x: baseCameraPos.x, y: baseCameraPos.y, z: baseCameraPos.z };
+      const startTarget = { x: currentTarget.x, y: currentTarget.y, z: currentTarget.z };
+      if (command.type === 'select-building' && command.districtId) {
+        const building = getAtlasBuilding(command.districtId);
+        atlasSelectedDistrictId = building.districtId;
+        atlasSelectedFloorIndex = 0;
+        atlasSelectedRoomId = building.mainEntranceRoomId;
+        masterplan.setBuildingHighlight(null, 'none');
+        masterplan.setBuildingHighlight(building.districtId, 'selected');
+        const path = buildAtlasToBuildingPath(building.districtId, startPos, startTarget, { isMobile: mobile });
+        activeChoreography = null;
+        activeAtlasTrajectory = { path, elapsedSec: 0, doorOpened: false, lastSnapshotAt: 0 };
+        emitAtlasState('BUILDING_APPROACH', building.districtId, atlasSelectedFloorIndex, atlasSelectedRoomId, 0, null);
+      } else if (command.type === 'set-floor' && districtId && typeof command.floorIndex === 'number') {
+        const floor = getAtlasBuilding(districtId).floors.find((item) => item.index === command.floorIndex);
+        if (!floor) return;
+        atlasSelectedFloorIndex = floor.index;
+        atlasSelectedRoomId = floor.rooms[0]?.roomId ?? null;
+        emitAtlasState('FLOOR_SELECTION', districtId);
+      } else if (command.type === 'set-room' && districtId && command.roomId) {
+        const match = getAtlasRoom(districtId, command.roomId);
+        if (!match) return;
+        atlasSelectedFloorIndex = match.floor.index;
+        atlasSelectedRoomId = match.room.roomId;
+        emitAtlasState('ROOM_SELECTION', districtId);
+      } else if (command.type === 'enter-room' && districtId) {
+        const roomId = command.roomId ?? atlasSelectedRoomId ?? getAtlasBuilding(districtId).mainEntranceRoomId;
+        const match = getAtlasRoom(districtId, roomId);
+        if (!match) return;
+        atlasSelectedFloorIndex = match.floor.index;
+        atlasSelectedRoomId = match.room.roomId;
+        const path = buildRoomEntryPath(districtId, match.room.roomId, startPos, startTarget);
+        activeChoreography = null;
+        activeAtlasTrajectory = { path, elapsedSec: 0, doorOpened: false, lastSnapshotAt: 0 };
+        emitAtlasState('ROOM_ENTRY', districtId, atlasSelectedFloorIndex, atlasSelectedRoomId, 0, null);
+      } else if (command.type === 'return-building' && districtId) {
+        const path = buildReturnToBuildingPath(districtId, startPos, startTarget, { isMobile: mobile });
+        activeChoreography = null;
+        activeAtlasTrajectory = { path, elapsedSec: 0, doorOpened: false, lastSnapshotAt: 0 };
+        emitAtlasState('RETURN_TO_BUILDING', districtId, atlasSelectedFloorIndex, atlasSelectedRoomId, 0, null);
+      } else if (command.type === 'return-atlas' && districtId) {
+        const path = buildReturnToAtlasPath(districtId, startPos, startTarget, { isMobile: mobile });
+        activeChoreography = null;
+        activeAtlasTrajectory = { path, elapsedSec: 0, doorOpened: false, lastSnapshotAt: 0 };
+        emitAtlasState('RETURN_TO_ATLAS', districtId, atlasSelectedFloorIndex, atlasSelectedRoomId, 0, null);
+      } else if (command.type === 'open-workspace') {
+        const route = command.route ?? (districtId && atlasSelectedRoomId
+          ? getAtlasRoom(districtId, atlasSelectedRoomId)?.room.route : undefined);
+        if (route?.startsWith('/')) {
+          masterplan.setBuildingHighlight(null, 'none');
+          atlasSelectedDistrictId = null;
+          atlasHoveredDistrictId = null;
+          atlasSelectedRoomId = null;
+          atlasSelectedFloorIndex = 0;
+          emitAtlasState('CITY_ATLAS', null, 0, null, 1, null);
+          window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: route }));
+        }
+      } else if (command.type === 'cancel') {
+        if (districtId && atlasCameraState === 'ROOM_SELECTION') emitAtlasState('BUILDING_OVERVIEW', districtId);
+        else if (districtId) {
+          const path = buildReturnToAtlasPath(districtId, startPos, startTarget, { isMobile: mobile });
+          activeChoreography = null;
+          activeAtlasTrajectory = { path, elapsedSec: 0, doorOpened: false, lastSnapshotAt: 0 };
+          emitAtlasState('RETURN_TO_ATLAS', districtId, atlasSelectedFloorIndex, atlasSelectedRoomId, 0, null);
+        }
+      } else return;
+      flightTotalDist = 0;
+      needsRender = true;
+      scheduleTick();
     };
 
     const onMasterplanTravel = (e: Event) => {
@@ -2398,6 +2689,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
       playerState = createInitialPlayerState(worldX, floorY, worldZ, yaw);
       settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+          updateRenderSettings({ cameraMode: 'first-person' });
       masterplanRoamActive = true;
       activeMasterplanDistrictId = spec.districtId;
       activeInteriorDistrictId = spec.districtId;
@@ -2525,6 +2817,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     window.addEventListener(NOCTURNE_SCROLL_EVENT, onWorkspaceScroll);
     window.addEventListener('academy:chamber-change', onAcademyChamberChange);
     window.addEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
+    window.addEventListener(NOCTURNE_ATLAS_COMMAND_EVENT, onAtlasCommand);
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
     window.addEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
     window.addEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);
@@ -2566,6 +2859,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       window.removeEventListener(NOCTURNE_SCROLL_EVENT, onWorkspaceScroll);
       window.removeEventListener('academy:chamber-change', onAcademyChamberChange);
       window.removeEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
+      window.removeEventListener(NOCTURNE_ATLAS_COMMAND_EVENT, onAtlasCommand);
       window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
       window.removeEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
       window.removeEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);

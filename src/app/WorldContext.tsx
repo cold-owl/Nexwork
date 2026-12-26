@@ -169,7 +169,9 @@ export function WorldProvider({ children }: { children: ReactNode }) {
 
   const activeDistrict = useMemo(() => getDistrictForRoute(pathname), [pathname]);
 
-  const [viewMode, setViewModeState] = useState<WorldViewMode>('district');
+  const [viewMode, setViewModeState] = useState<WorldViewMode>(() =>
+    getDistrictForRoute(pathname) === 'home' ? 'overview' : 'district',
+  );
   const [workspaceMode, setWorkspaceModeState] = useState<WorkspaceCompositionMode>(() =>
     getDistrictForRoute(pathname) === 'home' ? 'explore' : 'destination',
   );
@@ -270,7 +272,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
 
   // Sync spatial composition state cleanly when navigating via real links or browser history
   useEffect(() => {
-    setViewModeState('district');
+    setViewModeState(activeDistrict === 'home' ? 'overview' : 'district');
     setWorkspaceModeState((prev) => {
       if (activeDistrict === 'home') return 'explore';
       if (performance.now() < preserveExploreUntilRef.current) return 'explore';
@@ -435,7 +437,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
         });
       setHudHidden(false);
       setShortcutsOpen(false);
-      setViewModeState('district');
+      setViewModeState(id === 'home' ? 'overview' : 'district');
       const nextMode: WorkspaceCompositionMode =
         id === 'home'
           ? 'explore'
@@ -460,7 +462,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const returnToHub = useCallback(() => {
     setHudHidden(false);
     setShortcutsOpen(false);
-    setViewModeState('district');
+    setViewModeState('overview');
     setWorkspaceModeState('explore');
     if (pathname === '/') {
       setCameraResetSeq((n) => n + 1);
@@ -479,7 +481,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     setReturnStack(rest);
     setHudHidden(false);
     setShortcutsOpen(false);
-    setViewModeState('district');
+    setViewModeState(target.districtId === 'home' ? 'overview' : 'district');
     setWorkspaceModeState(target.districtId === 'home' ? 'explore' : 'destination');
     navigate(target.route);
   }, [navigate, returnStack, returnToHub]);
