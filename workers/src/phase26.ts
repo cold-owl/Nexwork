@@ -1538,7 +1538,7 @@ export async function handlePhase26WorkerRoute(
         title?: string; status?: string; context?: string; problem?: string; decision?: string; alternatives?: string; consequences?: string;
       }>(request);
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
-      const title = String(body.data?.title ?? '').trim().slice(0, 160);
+      const title = String(body.data?.title ?? '').trim().slice(0, 140);
       if (title.length < 3) return jsonResponse({ error: 'ADR title is required.' }, 400, request, env);
       const status = ['proposed', 'accepted', 'deprecated', 'superseded'].includes(String(body.data?.status ?? 'proposed'))
         ? String(body.data?.status ?? 'proposed')
@@ -1627,12 +1627,12 @@ export async function handlePhase26WorkerRoute(
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
       const title = String(body.data?.title ?? '').trim().slice(0, 160);
       if (title.length < 3) return jsonResponse({ error: 'RFC title is required.' }, 400, request, env);
-      const status = ['draft', 'open', 'accepted', 'rejected', 'withdrawn'].includes(String(body.data?.status ?? 'open'))
-        ? String(body.data?.status ?? 'open')
-        : 'open';
+      const status = ['draft', 'open', 'accepted', 'rejected', 'withdrawn'].includes(String(body.data?.status ?? 'draft'))
+        ? String(body.data?.status ?? 'draft')
+        : 'draft';
       const id = `rfc-${crypto.randomUUID()}`;
       const now = new Date().toISOString();
-      const summary = String(body.data?.summary ?? '').slice(0, 1000);
+      const summary = String(body.data?.summary ?? '').slice(0, 500);
       const bodyMarkdown = String(body.data?.bodyMarkdown ?? '').slice(0, 20000);
       await env.DB.prepare(
         `INSERT INTO project_rfcs (id, project_id, title, summary, body_markdown, status, author_id, created_at, updated_at)
@@ -1647,6 +1647,126 @@ export async function handlePhase26WorkerRoute(
         env,
         { noStore: true }
       );
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0006_phase3_knowledge.sql');
+      throw err;
+    }
+  }
+
+  // Maintainers can update ADR lifecycle status.
+  const adrItemMatch = /^\/api\/projects\/([^/]+)\/adrs\/([^/]+)$/.exec(pathname);
+  if (adrItemMatch) {
+    if (method !== 'PATCH') return jsonResponse({ error: 'Method not allowed.' }, 405, request, env, { noStore: true });
+    let projectSlug: string;
+    let adrId: string;
+    try {
+      projectSlug = decodeURIComponent(adrItemMatch[1]);
+      adrId = decodeURIComponent(adrItemMatch[2]);
+    } catch {
+      return jsonResponse({ error: 'Invalid ADR route.' }, 400, request, env, { noStore: true });
+    }
+    const project = await getProjectBySlug(projectSlug);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const role = await getMemberRole(project.id, auth.user.id, project.owner_id);
+    if (!isMaintainer(role)) {
+      return jsonResponse({ error: 'Only maintainers can update ADR lifecycle status.' }, 403, request, env, { noStore: true });
+    }
+    const body = await readJsonBody<{ status?: string }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const status = String(body.data?.status ?? '');
+    if (!['proposed', 'accepted', 'deprecated', 'superseded'].includes(status)) {
+      return jsonResponse({ error: 'Invalid ADR status.' }, 400, request, env, { noStore: true });
+    }
+    try {
+      const existing = await env.DB.prepare(
+        'SELECT id FROM project_adrs WHERE id = ? AND project_id = ?',
+      ).bind(adrId, project.id).first<{ id: string }>();
+      if (!existing) return jsonResponse({ error: 'ADR not found.' }, 404, request, env, { noStore: true });
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        'UPDATE project_adrs SET status = ?, updated_at = ? WHERE id = ? AND project_id = ?',
+      ).bind(status, now, adrId, project.id).run();
+      const updated = await env.DB.prepare(
+        'SELECT * FROM project_adrs WHERE id = ? AND project_id = ?',
+      ).bind(adrId, project.id).first<Record<string, unknown>>();
+      if (!updated) return jsonResponse({ error: 'ADR could not be updated.' }, 500, request, env, { noStore: true });
+      return jsonResponse({
+        adr: {
+          id: updated.id,
+          projectId: updated.project_id,
+          adrNumber: Number(updated.adr_number),
+          title: updated.title,
+          status: updated.status,
+          context: updated.context,
+          problem: updated.problem,
+          decision: updated.decision,
+          alternatives: updated.alternatives,
+          consequences: updated.consequences,
+          authorId: updated.author_id,
+          createdAt: updated.created_at,
+          updatedAt: updated.updated_at,
+        },
+      }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0006_phase3_knowledge.sql');
+      throw err;
+    }
+  }
+
+  // Maintainers can update RFC lifecycle status.
+  const rfcItemMatch = /^\/api\/projects\/([^/]+)\/rfcs\/([^/]+)$/.exec(pathname);
+  if (rfcItemMatch) {
+    if (method !== 'PATCH') return jsonResponse({ error: 'Method not allowed.' }, 405, request, env, { noStore: true });
+    let projectSlug: string;
+    let rfcId: string;
+    try {
+      projectSlug = decodeURIComponent(rfcItemMatch[1]);
+      rfcId = decodeURIComponent(rfcItemMatch[2]);
+    } catch {
+      return jsonResponse({ error: 'Invalid RFC route.' }, 400, request, env, { noStore: true });
+    }
+    const project = await getProjectBySlug(projectSlug);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const role = await getMemberRole(project.id, auth.user.id, project.owner_id);
+    if (!isMaintainer(role)) {
+      return jsonResponse({ error: 'Only maintainers can update RFC status.' }, 403, request, env, { noStore: true });
+    }
+    const body = await readJsonBody<{ status?: string }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const status = String(body.data?.status ?? '');
+    if (!['draft', 'open', 'accepted', 'rejected', 'withdrawn'].includes(status)) {
+      return jsonResponse({ error: 'Invalid RFC status.' }, 400, request, env, { noStore: true });
+    }
+    try {
+      const existing = await env.DB.prepare(
+        'SELECT id FROM project_rfcs WHERE id = ? AND project_id = ?',
+      ).bind(rfcId, project.id).first<{ id: string }>();
+      if (!existing) return jsonResponse({ error: 'RFC not found.' }, 404, request, env, { noStore: true });
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        'UPDATE project_rfcs SET status = ?, updated_at = ? WHERE id = ? AND project_id = ?',
+      ).bind(status, now, rfcId, project.id).run();
+      const updated = await env.DB.prepare(
+        'SELECT * FROM project_rfcs WHERE id = ? AND project_id = ?',
+      ).bind(rfcId, project.id).first<Record<string, unknown>>();
+      if (!updated) return jsonResponse({ error: 'RFC could not be updated.' }, 500, request, env, { noStore: true });
+      return jsonResponse({
+        rfc: {
+          id: updated.id,
+          projectId: updated.project_id,
+          title: updated.title,
+          summary: updated.summary,
+          bodyMarkdown: updated.body_markdown,
+          status: updated.status,
+          authorId: updated.author_id,
+          createdAt: updated.created_at,
+          updatedAt: updated.updated_at,
+        },
+      }, 200, request, env, { noStore: true });
     } catch (err) {
       if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0006_phase3_knowledge.sql');
       throw err;
