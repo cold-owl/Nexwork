@@ -444,39 +444,47 @@ export function getDistrictById(id: WorldDistrictId): WorldDistrict {
  * Resolve any real Draftwork URL pathname into its connected 3D district.
  */
 export function getDistrictForRoute(pathname: string): WorldDistrictId {
-  const path = (pathname || '/').toLowerCase().split('?')[0].split('#')[0];
-  if (path === '/' || path === '') return 'home';
+  const path = (pathname || '/').toLowerCase().split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+  if (path === '/') return 'home';
+
+  // Handle route aliases and secondary pages before broad prefixes. A route that
+  // is not the home route must never fall through to "home", which activates the
+  // city overview and overlays the Atlas on ordinary application pages.
   if (path.startsWith('/dashboard') || path.startsWith('/notifications') || path.startsWith('/assistant')) {
     return 'dashboard';
   }
-  if (path.startsWith('/discover') || path.startsWith('/search') || path.startsWith('/opportunities') || path.startsWith('/services') || path.startsWith('/extensions')) {
-    return 'discover';
-  }
-  if (path.startsWith('/projects')) {
-    return 'projects';
-  }
-  if (path.startsWith('/community') || path.startsWith('/network') || path.startsWith('/guilds') || path.startsWith('/organizations') || path.startsWith('/mentorship')) {
-    return 'community';
-  }
-  if (path.startsWith('/u/') || path.startsWith('/profile') || path.startsWith('/talent') || path.startsWith('/achievements')) {
-    return 'profile';
-  }
-  if (path.startsWith('/wallet') || path.startsWith('/credits') || path.startsWith('/commerce') || path.startsWith('/cloud')) {
-    return 'wallet';
-  }
-  if (path.startsWith('/gaming') || path.startsWith('/challenges') || path.startsWith('/leaderboards')) {
+  if (path.startsWith('/nysor')) return 'nysor';
+  if (path.startsWith('/academy')) return 'academy';
+  if (path.startsWith('/gaming') || path.startsWith('/challenges') || path.startsWith('/leaderboards') || path.startsWith('/achievements')) {
     return 'gaming';
   }
-  if (path.startsWith('/nysor')) {
-    return 'nysor';
+  if (path.startsWith('/wallet') || path.startsWith('/credits') || path.startsWith('/commerce') ||
+      path.startsWith('/cloud') || path.startsWith('/services') || path.startsWith('/orders')) {
+    return 'wallet';
   }
-  if (path.startsWith('/academy')) {
-    return 'academy';
+  if (path.startsWith('/community') || path.startsWith('/network') || path.startsWith('/guilds') ||
+      path.startsWith('/organizations') || path.startsWith('/mentorship') || path.startsWith('/collaboration') ||
+      path.startsWith('/opportunities') || path.startsWith('/talent')) {
+    return 'community';
   }
-  if (path.startsWith('/settings') || path.startsWith('/ecosystem') || path.startsWith('/admin') || path.startsWith('/login') || path.startsWith('/register')) {
+  if (path.startsWith('/u/') || path.startsWith('/profile') || path.startsWith('/portfolio')) {
+    return 'profile';
+  }
+  if (path.startsWith('/projects')) return 'projects';
+  if (path.startsWith('/discover') || path.startsWith('/search') || path.startsWith('/repositories') ||
+      path.startsWith('/about') || path.startsWith('/privacy') || path.startsWith('/terms') ||
+      path.startsWith('/guidelines') || path.startsWith('/extensions')) {
+    return 'discover';
+  }
+  if (path.startsWith('/settings') || path.startsWith('/ecosystem') || path.startsWith('/admin') ||
+      path.startsWith('/login') || path.startsWith('/register') || path.startsWith('/verify-email') ||
+      path.startsWith('/forgot-password') || path.startsWith('/reset-password') || path.startsWith('/contact')) {
     return 'settings';
   }
-  return 'home';
+
+  // Unknown non-home routes should remain in a neutral app district, not activate
+  // the city Atlas. Settings is the safest non-game fallback for future routes.
+  return 'settings';
 }
 
 const TAB_ORBIT_OFFSETS: Record<string, { yaw: number; elev: number; dist: number }> = {
