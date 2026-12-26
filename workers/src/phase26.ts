@@ -414,6 +414,73 @@ export async function handlePhase26WorkerRoute(
       env.DB.prepare('SELECT id, user_id, label, key_prefix, scopes_json, last_used_at, expires_at, revoked_at, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
     ]);
 
+    // Early platform preferences, mentorship, learning, organization,
+    // opportunity and linked GitHub account data.
+    const [
+      notificationPreferencesRows,
+      coordinationPreferencesRows,
+      asyncTeamUpdates,
+      authoredAuditEvents,
+      oauthIdentities,
+      githubIdentities,
+      linkedGithubRepositories,
+      mentorshipProfileRows,
+      mentorshipRequests,
+      mentorshipGoals,
+      mentorshipSessions,
+      learningPlans,
+      submittedLearningResources,
+      organizationMemberships,
+      authoredOrganizationAnnouncements,
+      organizationProjectAssignments,
+      opportunityApplications,
+      talentDiscoveryPreferencesRows,
+    ] = await env.DB.batch([
+      env.DB.prepare('SELECT * FROM notification_preferences WHERE user_id = ?').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM user_coordination_preferences WHERE user_id = ?').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM async_team_updates WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM audit_logs WHERE actor_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT id, user_id, provider, provider_user_id, provider_username, avatar_url, linked_at, updated_at FROM oauth_identities WHERE user_id = ? ORDER BY linked_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM github_identities WHERE user_id = ?').bind(auth.user.id),
+      env.DB.prepare('SELECT id, project_id, owner, repo_name, repo_url, default_branch, visibility, sync_status, last_synced_at, linked_by_user_id, created_at, updated_at FROM github_repositories WHERE linked_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM mentorship_profiles WHERE user_id = ?').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM mentorship_requests WHERE mentor_id = ? OR learner_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT g.* FROM mentorship_goals g JOIN mentorship_requests r ON r.id = g.mentorship_id WHERE r.mentor_id = ? OR r.learner_id = ? ORDER BY g.created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT s.* FROM mentorship_sessions s JOIN mentorship_requests r ON r.id = s.mentorship_id WHERE r.mentor_id = ? OR r.learner_id = ? OR s.recorded_by_user_id = ? ORDER BY s.created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM learning_plans WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM learning_resources WHERE submitted_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM organization_members WHERE user_id = ? ORDER BY joined_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM organization_announcements WHERE author_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM organization_projects WHERE assigned_by_user_id = ? ORDER BY assigned_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM opportunity_applications WHERE applicant_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM talent_discovery_opt_in WHERE user_id = ?').bind(auth.user.id),
+    ]);
+    const notificationPreferences = notificationPreferencesRows.results[0] ?? null;
+    const coordinationPreferences = coordinationPreferencesRows.results[0] ?? null;
+    const mentorshipProfile = mentorshipProfileRows.results[0] ?? null;
+    const talentDiscoveryPreferences = talentDiscoveryPreferencesRows.results[0] ?? null;
+
+    // Community revisions, bookmarks, subscriptions, accepted answers and tags.
+    const [
+      communityPostRevisions,
+      communityBookmarks,
+      communityTopicSubscriptions,
+      acceptedCommunityAnswers,
+      communityPostTags,
+      nysorQuestClaims,
+      nysorDiscussionReplies,
+      nysorLobbyAuditEvents,
+    ] = await env.DB.batch([
+      env.DB.prepare('SELECT r.* FROM community_post_revisions r WHERE r.editor_id = ? OR r.post_id IN (SELECT id FROM community_posts WHERE user_id = ?) ORDER BY r.created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM community_bookmarks WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM community_topic_subscriptions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT a.* FROM community_accepted_answers a WHERE a.accepted_by_user_id = ? OR a.post_id IN (SELECT id FROM community_posts WHERE user_id = ?) ORDER BY a.accepted_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM community_post_tags WHERE post_id IN (SELECT id FROM community_posts WHERE user_id = ?) ORDER BY tag ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM nysor_quest_claims WHERE user_id = ? ORDER BY claimed_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM nysor_discussion_replies WHERE author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT id, actor_user_id, actor_label, action, target_type, target_id, detail, created_at FROM nysor_lobby_audit_events WHERE actor_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+    ]);
+
     // Core project collaboration and knowledge authored, assigned or accessed
     // by this account. Invitation hashes and storage object keys are excluded.
     const [
@@ -694,6 +761,40 @@ export async function handlePhase26WorkerRoute(
           communityPosts: communityPosts.results,
           notifications: notifications.results,
           apiKeys: apiKeyMetadata.results,
+          notificationPreferences,
+          coordinationPreferences,
+          auditEvents: authoredAuditEvents.results,
+          githubOAuthIdentity: oauthIdentities.results,
+          githubAccount: githubIdentities.results[0] ?? null,
+          linkedGithubRepositories: linkedGithubRepositories.results,
+          asyncTeamUpdates: asyncTeamUpdates.results,
+        },
+        mentorship: {
+          profile: mentorshipProfile,
+          requests: mentorshipRequests.results,
+          goals: mentorshipGoals.results,
+          sessions: mentorshipSessions.results,
+          learningPlans: learningPlans.results,
+          submittedResources: submittedLearningResources.results,
+        },
+        organizationsAndOpportunities: {
+          memberships: organizationMemberships.results,
+          authoredAnnouncements: authoredOrganizationAnnouncements.results,
+          projectAssignments: organizationProjectAssignments.results,
+          applications: opportunityApplications.results,
+          talentDiscoveryPreferences,
+        },
+        community: {
+          postRevisions: communityPostRevisions.results,
+          bookmarks: communityBookmarks.results,
+          topicSubscriptions: communityTopicSubscriptions.results,
+          acceptedAnswers: acceptedCommunityAnswers.results,
+          postTags: communityPostTags.results,
+        },
+        nysorActivity: {
+          questClaims: nysorQuestClaims.results,
+          discussionReplies: nysorDiscussionReplies.results,
+          auditEvents: nysorLobbyAuditEvents.results,
         },
         projectActivity: {
           projects: projectRecords.results,
