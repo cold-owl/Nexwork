@@ -31,7 +31,7 @@ export interface AcademyAiReply {
   statusNote?: string;
 }
 
-const DEFAULT_GEMINI_MODEL = 'gemini-helium';
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 const DEFAULT_OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
 const DEFAULT_ANTHROPIC_ENDPOINT = 'https://api.anthropic.com/v1/messages';
 
@@ -171,9 +171,27 @@ export function resolveAcademyAiConfig(): ResolvedAcademyAiConfig {
     };
   }
 
+  const normalizedProviderName = rawProvider.toLowerCase();
   const endpointCandidate = endpointRaw || (
-    provider === 'anthropic' ? DEFAULT_ANTHROPIC_ENDPOINT : DEFAULT_OPENAI_ENDPOINT
+    provider === 'anthropic'
+      ? DEFAULT_ANTHROPIC_ENDPOINT
+      : normalizedProviderName === 'openrouter'
+        ? 'https://openrouter.ai/api/v1/chat/completions'
+        : normalizedProviderName === 'groq'
+          ? 'https://api.groq.com/openai/v1/chat/completions'
+          : normalizedProviderName === 'deepseek'
+            ? 'https://api.deepseek.com/chat/completions'
+            : DEFAULT_OPENAI_ENDPOINT
   );
+  const defaultModel = provider === 'anthropic'
+    ? 'claude-3-5-sonnet-latest'
+    : normalizedProviderName === 'openrouter'
+      ? 'openai/gpt-4o-mini'
+      : normalizedProviderName === 'groq'
+        ? 'llama-3.3-70b-versatile'
+        : normalizedProviderName === 'deepseek'
+          ? 'deepseek-chat'
+          : 'gpt-4o-mini';
   const validated = validateExternalAiEndpoint(endpointCandidate);
   if (!validated.ok) {
     return {
@@ -194,7 +212,7 @@ export function resolveAcademyAiConfig(): ResolvedAcademyAiConfig {
     provider,
     providerLabel: provider === 'anthropic' ? 'Anthropic' : (rawProvider || 'OpenAI-compatible'),
     endpoint: validated.url,
-    model: model || (provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini'),
+    model: model || defaultModel,
     apiKey,
     endpointWarning: null,
   };
