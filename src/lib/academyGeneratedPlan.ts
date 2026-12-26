@@ -18,7 +18,7 @@ export const generatedAcademyPlanSchema = z.object({
       stage: z.enum(['foundation', 'understanding', 'guided_practice', 'independent_practice', 'assessment', 'applied_project', 'mastery']),
       difficulty: z.enum(['beginner', 'intermediate', 'advanced']),
       estimatedMinutes: z.number().int().min(5).max(240),
-      prerequisiteKeys: z.array(z.string().trim().min(2).max(48)).max(12).default([]),
+      prerequisiteKeys: z.array(z.string().trim().min(2).max(48)).max(12).default([]).refine((keys) => new Set(keys).size === keys.length, 'Prerequisite keys must be unique.'),
       objectives: z.array(z.string().trim().min(4).max(180)).min(2).max(6),
       explanation: z.string().trim().min(80).max(5000),
       codeLanguage: z.string().trim().min(2).max(40),
@@ -60,6 +60,7 @@ function slugPart(value: string): string {
 export function mapGeneratedAcademyPlan(raw: unknown, planId: string): GeneratedAcademyPlanData {
   const parsed = generatedAcademyPlanSchema.parse(raw);
   const allLessons = new Map<string, { id: string; order: number }>();
+  const generatedIds = new Set<string>();
   let curriculumOrder = 0;
 
   const trackSeeds = parsed.tracks.map((track, trackIndex) => {
@@ -67,6 +68,8 @@ export function mapGeneratedAcademyPlan(raw: unknown, planId: string): Generated
     const lessons = track.lessons.map((lesson, lessonIndex) => {
       const id = ('ap-' + planId.slice(-8) + '-' + slugPart(track.name).slice(0, 12) + '-' + slugPart(lesson.key)).slice(0, 80);
       if (allLessons.has(lesson.key)) throw new Error('Generated lesson keys must be unique across all tracks.');
+      if (generatedIds.has(id)) throw new Error('Generated lesson identifiers collide after normalization. Please regenerate the curriculum.');
+      generatedIds.add(id);
       allLessons.set(lesson.key, { id, order: curriculumOrder++ });
       return { id, lesson, lessonIndex };
     });
@@ -109,7 +112,7 @@ export function mapGeneratedAcademyPlan(raw: unknown, planId: string): Generated
           code: lesson.code,
           walkthrough: lesson.walkthrough,
         },
-        concepts: lesson.concepts.map(slugPart),
+        concepts: [...new Set(lesson.concepts.map(slugPart))],
         videoSearchQuery: lesson.videoSearchQuery,
         exercise: {
           id: id + '-assessment',
