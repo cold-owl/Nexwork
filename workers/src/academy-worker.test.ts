@@ -443,6 +443,24 @@ test('AI-authored Academy plans are generated from profile, persisted, safely pr
     assert.equal(overviewBody.recommendations.totalPlanLessons, 4);
     assert.equal(overviewBody.recommendations.completedLessons, 1);
     assert.ok(overviewBody.recommendations.nextLessonId);
+
+    const regenerated = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {
+      focus: 'Add a small REST API to the existing task manager',
+    }, {
+      ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_API_KEY: 'test-only-key',
+    });
+    assert.equal(regenerated.status, 201, await regenerated.clone().text());
+    const regeneratedBody = await readJson<{ plan: { id: string; version: number } }>(regenerated);
+    assert.equal(regeneratedBody.plan.version, 2);
+    assert.notEqual(regeneratedBody.plan.id, body.plan.id);
+    const planRows = await d1.prepare(
+      'SELECT version, status FROM academy_generated_plans WHERE user_id = ? ORDER BY version',
+    ).bind(user.id).all<{ version: number; status: string }>();
+    assert.deepEqual(planRows.results, [
+      { version: 1, status: 'archived' },
+      { version: 2, status: 'active' },
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
     db.close();
