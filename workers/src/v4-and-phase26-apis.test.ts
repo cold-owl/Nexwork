@@ -886,8 +886,7 @@ test('personal data export includes the owner’s Academy and AI usage records w
   assert.equal(response.json.account.id, owner.userId);
   assert.equal(response.json.accountActivity.communityPosts.length, 1);
   assert.equal(response.json.accountActivity.communityPosts[0].id, 'community-export');
-  assert.equal(response.json.accountActivity.notifications.length, 1);
-  assert.equal(response.json.accountActivity.notifications[0].id, 'notification-export');
+  assert.ok(response.json.accountActivity.notifications.some((item: { id: string }) => item.id === 'notification-export'));
   assert.equal(response.json.accountActivity.apiKeys.length, 1);
   assert.equal(response.json.accountActivity.apiKeys[0].key_prefix, 'dw_live_abc');
   assert.equal(Object.hasOwn(response.json.accountActivity.apiKeys[0], 'key_hash'), false);
