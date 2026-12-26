@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   NOCTURNE_PLACES,
+  getDistrictForRoute,
   getPlaceByMasterplanId,
   resolveHeaderRouteLabel,
   resolveMasterplanDistrictForRoute,
@@ -68,6 +69,30 @@ test('game exploration chrome (crosshair, WASD, joystick) never leaks onto works
   assert.equal(shouldShowWorldExplorationChrome({ ...base, inTransit: true }), false);
   assert.equal(shouldShowWorldExplorationChrome({ ...base, viewMode: 'overview' }), false);
   assert.equal(shouldShowWorldExplorationChrome({ ...base, cameraMode: 'orbit' }), false);
+});
+
+test('secondary and aliased routes never fall back to the city home overview', () => {
+  const cases: Array<[string, string]> = [
+    ['/repositories', 'discover'],
+    ['/search', 'discover'],
+    ['/about', 'discover'],
+    ['/guidelines', 'discover'],
+    ['/privacy', 'discover'],
+    ['/terms', 'discover'],
+    ['/collaboration', 'community'],
+    ['/opportunities', 'community'],
+    ['/talent', 'community'],
+    ['/services', 'wallet'],
+    ['/orders', 'wallet'],
+    ['/portfolio/example', 'profile'],
+    ['/achievements', 'gaming'],
+    ['/contact', 'settings'],
+    ['/forgot-password', 'settings'],
+    ['/verify-email', 'settings'],
+  ];
+  for (const [route, expected] of cases) {
+    assert.equal(getDistrictForRoute(route), expected, route + ' must resolve to ' + expected);
+  }
 });
 
 test('header labels and place helpers return clear plain-language labels', () => {
