@@ -406,6 +406,14 @@ export async function handlePhase26WorkerRoute(
       ).bind(auth.user.id),
     ]);
 
+    // Account-level community activity, notifications and safe API-key metadata.
+    // Raw API-key hashes are never exported; keys can only be revealed at creation.
+    const [communityPosts, notifications, apiKeyMetadata] = await env.DB.batch([
+      env.DB.prepare('SELECT * FROM community_posts WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT id, user_id, label, key_prefix, scopes_json, last_used_at, expires_at, revoked_at, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+    ]);
+
     // Core project collaboration and knowledge authored, assigned or accessed
     // by this account. Invitation hashes and storage object keys are excluded.
     const [
@@ -682,6 +690,11 @@ export async function handlePhase26WorkerRoute(
           generatedPlans: academyGeneratedPlans.results,
         },
         aiUsageLogs: aiUsageLogs.results,
+        accountActivity: {
+          communityPosts: communityPosts.results,
+          notifications: notifications.results,
+          apiKeys: apiKeyMetadata.results,
+        },
         projectActivity: {
           projects: projectRecords.results,
           tasks: authoredOrAssignedTasks.results,
