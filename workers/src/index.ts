@@ -128,7 +128,7 @@ import { handleV8NysorLobbyWorkerRoute } from './v8NysorLobby.ts';
 import { handleEcosystemWorkerRoute } from './ecosystem.ts';
 import { handleEconomyWorkerRoute } from './economy.ts';
 import { handleAcademyWorkerRoute } from './academy.ts';
-import { handleAiAssistantWorkerRoute } from './aiAssistant.ts';
+import { getAiAssistantProviderStatus, handleAiAssistantWorkerRoute } from './aiAssistant.ts';
 import type { Env } from './types.ts';
 
 function getIntegrationStatus(env: Env): IntegrationStatus {
@@ -270,7 +270,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       turnstile: status.turnstileConfigured ? 'configured' : 'not configured',
       emailDelivery: status.emailDeliveryConfigured ? 'configured' : 'not configured',
       emailProvider: status.emailProvider || 'not configured',
-      aiProvider: env.GEMINI_API_KEY || (env.AI_PROVIDER && env.AI_API_KEY) ? 'configured' : 'not configured',
+      aiProvider: getAiAssistantProviderStatus(env).configured ? 'configured' : 'not configured',
       r2: status.r2Configured ? 'configured' : 'not configured',
       realtime: status.realtimeDurableObjects,
     }, 200, request, env, { noStore: true });
