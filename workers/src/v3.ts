@@ -147,14 +147,17 @@ export async function handleV3WorkerRoute(
   }
 
   if (pathname === '/api/ai/status' && method === 'GET') {
-    const hasCustom = Boolean(env.AI_PROVIDER && env.AI_API_KEY);
-    const hasGemini = Boolean(env.GEMINI_API_KEY);
-    const configured = hasCustom || hasGemini;
+    const configuredProvider = (env.AI_PROVIDER || '').trim().toLowerCase();
+    const hasExplicitCustomProvider = Boolean(configuredProvider && configuredProvider !== 'gemini' && configuredProvider !== 'google');
+    const hasCustom = hasExplicitCustomProvider && Boolean(env.AI_API_KEY);
+    const hasGemini = Boolean(env.GEMINI_API_KEY) && !hasExplicitCustomProvider;
+    const hasImplicitGemini = !configuredProvider && Boolean(env.AI_API_KEY);
+    const configured = hasCustom || hasGemini || hasImplicitGemini;
     return jsonResponse(
       {
         configured,
-        provider: hasCustom ? env.AI_PROVIDER : hasGemini ? 'gemini' : null,
-        model: hasCustom ? env.AI_MODEL ?? 'configured-server-default' : hasGemini ? env.AI_MODEL ?? 'gemini-helium' : null,
+        provider: hasCustom ? env.AI_PROVIDER : (hasGemini || hasImplicitGemini) ? 'gemini' : null,
+        model: configured ? env.AI_MODEL ?? (hasCustom ? 'configured-server-default' : 'gemini-2.5-flash') : null,
         capabilitiesCount: AI_CAPABILITY_REGISTRY.length,
         safeguards: AI_SAFEGUARDS,
         message: configured
