@@ -33,6 +33,7 @@ import {
 import {
   NOCTURNE_ATLAS_STATE_EVENT,
   NOCTURNE_ATLAS_COMMAND_EVENT,
+  NOCTURNE_CHOREOGRAPHY_EXIT_EVENT,
   NOCTURNE_ELEVATOR_COMMAND_EVENT,
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_INTERACT_EVENT,
@@ -174,9 +175,9 @@ export function NocturneSpatialShell() {
           window.dispatchEvent(new CustomEvent(NOCTURNE_ATLAS_COMMAND_EVENT, {
             detail: { type: 'return-building', districtId: orientation.districtId },
           }));
-        } else if (viewMode === 'overview' && ['BUILDING_OVERVIEW', 'FLOOR_SELECTION', 'ROOM_SELECTION', 'BUILDING_APPROACH'].includes(atlasState)) {
+        } else if (viewMode === 'overview' && atlasState !== 'CITY_ATLAS' && atlasState !== 'BUILDING_HOVER') {
           window.dispatchEvent(new CustomEvent(NOCTURNE_ATLAS_COMMAND_EVENT, {
-            detail: { type: 'return-atlas', districtId: orientation.districtId },
+            detail: { type: 'cancel' },
           }));
         } else if (orientation.insideBuilding) {
           window.dispatchEvent(new CustomEvent(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT));
