@@ -4,7 +4,6 @@ import { z } from 'zod';
 import {
   ACADEMY_GOAL_TEMPLATES,
   ACADEMY_LANGUAGE_TRACKS,
-  getLessonById,
   updateConceptMastery,
   type AcademyForumPostRecord,
   type AcademyLesson,
@@ -350,7 +349,7 @@ export function registerAcademyRoutes(
         completedLessons: recommendations.planLessons.filter((lesson) => progress[lesson.id]?.status === 'completed').length,
       },
       goalTemplatesCount: ACADEMY_GOAL_TEMPLATES.length,
-      tracksCount: ACADEMY_LANGUAGE_TRACKS.length,
+      tracksCount: activePlan?.tracks.length ?? 0,
     });
   });
 
