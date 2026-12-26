@@ -158,7 +158,7 @@ export async function handleV3WorkerRoute(
         capabilitiesCount: AI_CAPABILITY_REGISTRY.length,
         safeguards: AI_SAFEGUARDS,
         message: configured
-          ? 'Server-side AI provider credentials detected. Live execution adapter runs on the Node/Express server.'
+          ? 'Server-side AI provider credentials detected. Live execution is handled by the Cloudflare Worker adapter; generated output remains a draft for human review.'
           : 'AI provider is not configured on this Worker. Set GEMINI_API_KEY or AI_PROVIDER and AI_API_KEY via wrangler secret put. No outputs are fabricated.',
       },
       200,
