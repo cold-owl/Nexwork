@@ -33,6 +33,7 @@ import {
   type SpatialEndpointRoom,
 } from './nocturneEndpointRegistry';
 import type { Vec3 } from './nocturneChoreography';
+import { getDistrictById } from './spatialWorld';
 
 export type AtlasCameraState =
   | 'CITY_ATLAS'
@@ -312,6 +313,7 @@ export function getAtlasBuildings(): readonly AtlasBuildingRecord[] {
   _cachedBuildings = MASTERPLAN_DISTRICTS.map((d) => {
     const spec = MEGABUILDING_SPECS.find((s) => s.districtId === d.id)!;
     const info = DISTRICT_BUILDING_INFO[d.id];
+    const appDistrict = getDistrictById(d.linkedAppDistrict);
     const endpoints = getEndpointRoomsByDistrict(d.id);
     const endpointsByRoomId = new Map<string, SpatialEndpointRoom>();
     for (const ep of endpoints) {
@@ -345,8 +347,8 @@ export function getAtlasBuildings(): readonly AtlasBuildingRecord[] {
       code: info.code,
       name: spec.name,
       districtName: info.districtName,
-      primaryFunction: d.subtitle,
-      description: d.description,
+      primaryFunction: appDistrict.purpose,
+      description: appDistrict.subtitle + ' ' + d.materials.summary,
       route: spec.route,
       accentHex: ACCENT_HEX_BY_KEY[spec.accentKey],
       accentKey: spec.accentKey,
