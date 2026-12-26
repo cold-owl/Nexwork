@@ -46,7 +46,7 @@ function createFullMigratedD1(): { db: DatabaseSync; d1: D1Database } {
       const out: D1Result<T>[] = [];
       for (const statement of statements) {
         const query = (statement as D1PreparedStatement & { __query?: string }).__query ?? '';
-        if (/^\\s*SELECT\\b/i.test(query)) {
+        if (/^\s*SELECT\b/i.test(query)) {
           const res = await statement.all<T>();
           out.push({ results: res.results, success: true, meta: { changes: 0 } });
         } else {
