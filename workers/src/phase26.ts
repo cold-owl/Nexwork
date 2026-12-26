@@ -1257,6 +1257,118 @@ export async function handlePhase26WorkerRoute(
     }
   }
 
+  // Update or archive a single project document (preview and Worker parity).
+  const docsItemMatch = /^\/api\/projects\/([^/]+)\/docs\/([^/]+)$/.exec(pathname);
+  if (docsItemMatch && method === 'PATCH') {
+    let projectSlug: string;
+    let docId: string;
+    try {
+      projectSlug = decodeURIComponent(docsItemMatch[1]);
+      docId = decodeURIComponent(docsItemMatch[2]);
+    } catch {
+      return jsonResponse({ error: 'Invalid document route.' }, 400, request, env, { noStore: true });
+    }
+    const project = await getProjectBySlug(projectSlug);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    if (!(await getMemberRole(project.id, auth.user.id, project.owner_id))) {
+      return jsonResponse({ error: 'Join this project before editing documentation.' }, 403, request, env, { noStore: true });
+    }
+
+    const body = await readJsonBody<Record<string, unknown>>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const data = body.data ?? {};
+    const hasSection = Object.hasOwn(data, 'section');
+    const hasTitle = Object.hasOwn(data, 'title');
+    const hasContent = Object.hasOwn(data, 'contentMarkdown');
+    const hasArchived = Object.hasOwn(data, 'archived');
+    if (!hasSection && !hasTitle && !hasContent && !hasArchived) {
+      return jsonResponse({ error: 'Provide at least one document field to update.' }, 400, request, env, { noStore: true });
+    }
+
+    let section: string | undefined;
+    let title: string | undefined;
+    let contentMarkdown: string | undefined;
+    if (hasSection) {
+      if (typeof data.section !== 'string' || data.section.trim().length < 1 || data.section.trim().length > 48) {
+        return jsonResponse({ error: 'Document section must be 1–48 characters.' }, 400, request, env, { noStore: true });
+      }
+      section = data.section.trim();
+    }
+    if (hasTitle) {
+      if (typeof data.title !== 'string' || data.title.trim().length < 2 || data.title.trim().length > 120) {
+        return jsonResponse({ error: 'Document title must be 2–120 characters.' }, 400, request, env, { noStore: true });
+      }
+      title = data.title.trim();
+    }
+    if (hasContent) {
+      if (typeof data.contentMarkdown !== 'string' || data.contentMarkdown.length > 20_000) {
+        return jsonResponse({ error: 'Document content must be text up to 20,000 characters.' }, 400, request, env, { noStore: true });
+      }
+      contentMarkdown = data.contentMarkdown;
+    }
+    if (hasArchived && typeof data.archived !== 'boolean') {
+      return jsonResponse({ error: 'The archived field must be a boolean.' }, 400, request, env, { noStore: true });
+    }
+
+    try {
+      const existing = await env.DB.prepare(
+        'SELECT d.id, d.project_id, d.section, d.title, d.slug, d.content_markdown, ' +
+        'd.sort_order, d.author_id, u.username AS author_username, d.archived_at, d.created_at, d.updated_at ' +
+        'FROM project_documents d LEFT JOIN users u ON u.id = d.author_id ' +
+        'WHERE d.id = ? AND d.project_id = ?',
+      ).bind(docId, project.id).first<Record<string, unknown>>();
+      if (!existing) return jsonResponse({ error: 'Document not found.' }, 404, request, env, { noStore: true });
+
+      const now = new Date().toISOString();
+      const archivedAt = hasArchived
+        ? (data.archived === true ? now : null)
+        : (existing.archived_at ? String(existing.archived_at) : null);
+      await env.DB.prepare(
+        'UPDATE project_documents SET section = ?, title = ?, content_markdown = ?, archived_at = ?, ' +
+        'updated_by_user_id = ?, updated_at = ? WHERE id = ? AND project_id = ?',
+      ).bind(
+        section ?? String(existing.section),
+        title ?? String(existing.title),
+        contentMarkdown ?? String(existing.content_markdown ?? ''),
+        archivedAt,
+        auth.user.id,
+        now,
+        docId,
+        project.id,
+      ).run();
+
+      const updated = await env.DB.prepare(
+        'SELECT d.id, d.project_id, d.section, d.title, d.slug, d.content_markdown, ' +
+        'd.sort_order, d.author_id, u.username AS author_username, d.archived_at, d.created_at, d.updated_at ' +
+        'FROM project_documents d LEFT JOIN users u ON u.id = d.author_id ' +
+        'WHERE d.id = ? AND d.project_id = ?',
+      ).bind(docId, project.id).first<Record<string, unknown>>();
+      if (!updated) return jsonResponse({ error: 'Document could not be updated.' }, 500, request, env, { noStore: true });
+      return jsonResponse({
+        doc: {
+          id: updated.id,
+          projectId: updated.project_id,
+          section: updated.section,
+          title: updated.title,
+          slug: updated.slug,
+          contentMarkdown: updated.content_markdown,
+          sortOrder: Number(updated.sort_order),
+          authorId: updated.author_id,
+          authorUsername: updated.author_username ?? 'member',
+          archivedAt: updated.archived_at ?? null,
+          createdAt: updated.created_at,
+          updatedAt: updated.updated_at,
+        },
+      }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0006_phase3_knowledge.sql');
+      throw err;
+    }
+  }
+
   // --- Phase 3 (0006): Docs, ADRs, RFCs, Changelog ---
   const docsMatch = /^\/api\/projects\/([^/]+)\/docs$/.exec(pathname);
   if (docsMatch && (method === 'GET' || method === 'POST')) {
