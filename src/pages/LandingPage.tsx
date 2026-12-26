@@ -70,7 +70,7 @@ export default function LandingPage() {
         className="fixed left-5 right-5 sm:right-auto sm:left-10 bottom-[68px] sm:bottom-[86px] max-w-[460px] pointer-events-auto"
       >
         <p className="editorial-rise flex items-center gap-2 text-[11px] font-medium tracking-[0.16em] uppercase mb-2 sm:mb-2.5 text-teal">
-          <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-teal" />
+          <span aria-hidden="true" className="w-4 h-[1px] bg-teal/70" />
           Atrium · Draftwork
         </p>
         <h1 className="editorial-rise-delay-1 font-display text-[clamp(2.15rem,5.2vw,4.2rem)] font-semibold leading-[0.94] tracking-[-0.04em] text-ink [text-wrap:balance]">
@@ -305,7 +305,7 @@ export default function LandingPage() {
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-medium text-ink group-hover:text-accent transition-colors">{d.shortLabel}</span>
                             {visited ? (
-                              <span className="w-1.5 h-1.5 bg-accent rounded-full shrink-0" aria-hidden="true" />
+                              <span className="font-mono text-[10px] text-accent/80 shrink-0">recent</span>
                             ) : null}
                           </div>
                           <p className="text-xs text-ink-muted truncate">{d.purpose}</p>

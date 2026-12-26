@@ -41,6 +41,22 @@ export type ChallengeStatus =
   | 'expired'
   | 'disputed';
 
+export const CHALLENGE_STATUS_LABELS: Record<ChallengeStatus, string> = {
+  draft: 'Draft',
+  open: 'Open',
+  in_progress: 'In progress',
+  review: 'Under review',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+  expired: 'Expired',
+  disputed: 'Disputed',
+};
+
+export function formatChallengeCategory(category: string | null | undefined): string {
+  if (!category) return 'General';
+  return CHALLENGE_CATEGORIES.find((c) => c.id === category)?.label ?? category.replace(/_/g, ' ');
+}
+
 export type CollaborationType =
   | 'open_source'
   | 'learning'
@@ -61,6 +77,35 @@ export const COLLABORATION_TYPE_LABELS: Record<CollaborationType, string> = {
   experimental: 'Experimental',
   commercial: 'Commercial',
 };
+
+export const COLLABORATION_TYPES: ReadonlyArray<{ id: CollaborationType; label: string }> = (
+  Object.entries(COLLABORATION_TYPE_LABELS) as Array<[CollaborationType, string]>
+).map(([id, label]) => ({ id, label }));
+
+export const COLLAB_ROLE_KINDS = [
+  { id: 'frontend', label: 'Frontend' },
+  { id: 'backend', label: 'Backend' },
+  { id: 'fullstack', label: 'Full-stack' },
+  { id: 'design', label: 'Design & UI/UX' },
+  { id: 'devops', label: 'DevOps & Infra' },
+  { id: 'ai_ml', label: 'AI / ML' },
+  { id: 'systems', label: 'Systems & Graphics' },
+  { id: 'mobile', label: 'Mobile' },
+  { id: 'qa', label: 'QA & Testing' },
+  { id: 'docs', label: 'Technical Writing' },
+  { id: 'product', label: 'Product & Ops' },
+  { id: 'research', label: 'Research' },
+] as const;
+
+export function formatCollabType(value: string | null | undefined): string {
+  if (!value) return 'Open source';
+  return COLLABORATION_TYPE_LABELS[value as CollaborationType] ?? value.replace(/_/g, ' ');
+}
+
+export function formatRoleKind(value: string | null | undefined): string {
+  if (!value) return 'Contributor';
+  return COLLAB_ROLE_KINDS.find((k) => k.id === value)?.label ?? value.replace(/_/g, ' ');
+}
 
 export type GuildRole = 'owner' | 'admin' | 'moderator' | 'recruiter' | 'member';
 

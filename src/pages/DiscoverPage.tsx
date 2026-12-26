@@ -3,6 +3,7 @@ import { Check, Link2, Search, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
+import { useOptionalWorld } from '../app/WorldContext';
 import {
   DEFAULT_PROJECT_FILTERS,
   countActiveProjectFilters,
@@ -95,6 +96,7 @@ function readInitialCriteria(params: URLSearchParams): ProjectFilterCriteria {
 export default function DiscoverPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const world = useOptionalWorld();
   const [searchParams, setSearchParams] = useSearchParams();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -267,18 +269,25 @@ export default function DiscoverPage() {
   }
 
   const atlasNodes = filteredProjects.slice(0, 8);
-  const activeAtlasIdx = atlasNodes.length > 0 ? Math.min(selectedNodeIdx, atlasNodes.length - 1) : 0;
+  const activeAtlasIdx = atlasNodes.length > 0 ? Math.min(Math.max(0, selectedNodeIdx), atlasNodes.length - 1) : 0;
   const activeAtlasProject = atlasNodes[activeAtlasIdx] ?? null;
+  const setSelectedDiscoverSlug = world?.setSelectedDiscoverSlug;
+
+  useEffect(() => {
+    setSelectedDiscoverSlug?.(activeAtlasProject?.slug ?? null);
+    return () => {
+      setSelectedDiscoverSlug?.(null);
+    };
+  }, [setSelectedDiscoverSlug, activeAtlasProject?.slug]);
 
   return (
     <div className="min-h-full">
-      {/* NOCTURNE editorial Discover masthead with restrained electric violet horizon glow */}
-      <section className="relative border-b border-line bg-[radial-gradient(ellipse_90%_85%_at_18%_0%,rgba(118,41,217,0.14)_0%,transparent_72%)]">
-        <div className="max-w-[1360px] w-full mx-auto px-5 md:px-8 py-6 sm:py-7 space-y-4">
+      {/* NOCTURNE editorial Discover masthead emerging directly from the live 3D Ultraviolet Arch */}
+      <section className="relative border-b border-line">
+        <div className="max-w-[1480px] w-full mx-auto px-5 md:px-8 lg:px-10 py-5 sm:py-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-ink-muted">
-              <span className="text-accent whitespace-nowrap inline-flex items-center gap-1.5">
-                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-accent" />
+              <span className="text-accent whitespace-nowrap">
                 Discover
               </span>
               <span aria-hidden="true" className="hidden sm:inline opacity-50">/</span>
@@ -339,8 +348,8 @@ export default function DiscoverPage() {
           <div className="border-t border-line overflow-x-auto no-scrollbar">
             <div
               role="group"
-              aria-label="Focus project node in spatial atlas"
-              className="max-w-[1360px] mx-auto px-5 md:px-8 flex items-stretch gap-5 min-w-max"
+              aria-label="Focus project monolith in 3D world"
+              className="max-w-[1480px] mx-auto px-5 md:px-8 lg:px-10 flex items-stretch gap-5 min-w-max"
             >
               {atlasNodes.map((proj, idx) => {
                 const active = idx === activeAtlasIdx;
@@ -371,7 +380,7 @@ export default function DiscoverPage() {
         ) : null}
       </section>
 
-      <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10">
+      <div className="max-w-[1480px] mx-auto px-5 md:px-8 lg:px-10 py-7 lg:py-9">
       {/* Personalized recommendations (based strictly on declared profile skills & interests) */}
       {!loading && !error && activeFilterCount === 0 && recommendations.length > 0 ? (
         <section className="pb-8 mb-8 border-b border-line">
@@ -460,7 +469,7 @@ export default function DiscoverPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 text-xs font-mono">
+        <div className="flex flex-wrap xl:flex-nowrap items-center gap-x-3 gap-y-2 text-[11.5px] font-mono">
           <select
             aria-label="Filter by category"
             value={criteria.category}

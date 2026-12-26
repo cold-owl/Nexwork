@@ -36,6 +36,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   const {
     activeDistrict,
     viewMode,
+    workspaceMode,
     panelOpen,
     hudHidden,
     flyToDistrict,
@@ -45,6 +46,9 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     projects,
     posts,
     cameraResetSeq,
+    activeProjectTelemetry,
+    selectedDiscoverSlug,
+    lastWorldEvent,
   } = useWorld();
 
   const [contextLost, setContextLost] = useState(false);
@@ -54,6 +58,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   const capsRef = useRef(capabilities);
   const districtRef = useRef(activeDistrict);
   const viewModeRef = useRef(viewMode);
+  const workspaceModeRef = useRef(workspaceMode);
   const panelOpenRef = useRef(panelOpen);
   const hudHiddenRef = useRef(hudHidden);
   const flyToRef = useRef(flyToDistrict);
@@ -61,9 +66,14 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   const hoverCbRef = useRef(setHoveredEntity);
   const projectsRef = useRef(projects);
   const postsRef = useRef(posts);
+  const telemetryRef = useRef(activeProjectTelemetry);
+  const selectedDiscoverRef = useRef(selectedDiscoverSlug);
   const requestRenderRef = useRef<() => void>(() => {});
   const snapTargetRef = useRef<() => void>(() => {});
   const rebuildDataRef = useRef<() => void>(() => {});
+  const rebuildSanctuaryRef = useRef<() => void>(() => {});
+  const highlightDiscoverRef = useRef<(slug: string | null) => void>(() => {});
+  const triggerWorldEventRef = useRef<(type: string) => void>(() => {});
   const applyThemeRef = useRef<(t: 'dark' | 'light') => void>(() => {});
 
   themeRef.current = theme;
@@ -71,6 +81,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   capsRef.current = capabilities;
   districtRef.current = activeDistrict;
   viewModeRef.current = viewMode;
+  workspaceModeRef.current = workspaceMode;
   panelOpenRef.current = panelOpen;
   hudHiddenRef.current = hudHidden;
   flyToRef.current = flyToDistrict;
@@ -78,6 +89,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   hoverCbRef.current = setHoveredEntity;
   projectsRef.current = projects;
   postsRef.current = posts;
+  telemetryRef.current = activeProjectTelemetry;
+  selectedDiscoverRef.current = selectedDiscoverSlug;
 
   const shouldUseWebGL = tierConfig.useWebGL && !contextLost;
 
@@ -96,12 +109,28 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   useEffect(() => {
     snapTargetRef.current();
     requestRenderRef.current();
-  }, [activeDistrict, viewMode, panelOpen, cameraResetSeq]);
+  }, [activeDistrict, viewMode, workspaceMode, panelOpen, cameraResetSeq, activeProjectTelemetry?.activeTab]);
 
   useEffect(() => {
     rebuildDataRef.current();
     requestRenderRef.current();
   }, [projects, posts]);
+
+  useEffect(() => {
+    rebuildSanctuaryRef.current();
+    requestRenderRef.current();
+  }, [activeProjectTelemetry]);
+
+  useEffect(() => {
+    highlightDiscoverRef.current(selectedDiscoverSlug);
+    requestRenderRef.current();
+  }, [selectedDiscoverSlug]);
+
+  useEffect(() => {
+    if (!lastWorldEvent) return;
+    triggerWorldEventRef.current(lastWorldEvent.type);
+    requestRenderRef.current();
+  }, [lastWorldEvent]);
 
   useEffect(() => {
     if (!shouldUseWebGL) return;
@@ -155,7 +184,9 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const initPose = getCameraPoseForDistrict(districtRef.current, {
       isMobile: initialMobile,
       viewMode: viewModeRef.current,
+      workspaceMode: workspaceModeRef.current,
       panelOpen: panelOpenRef.current,
+      activeTab: telemetryRef.current?.activeTab,
     });
     camera.position.set(initPose.position.x, initPose.position.y, initPose.position.z);
     const currentTarget = new THREE.Vector3(initPose.target.x, initPose.target.y, initPose.target.z);
@@ -225,8 +256,13 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           name: p.name,
           category: p.category,
           maturityLevel: p.maturityLevel,
+          openTaskCount: p.openTaskCount,
+          contributorCount: p.contributorCount,
         })),
       );
+      if (selectedDiscoverRef.current) {
+        world.highlightProjectNode(selectedDiscoverRef.current);
+      }
       const uniquePeople = new Map<string, { id: string; label: string; username: string }>();
       for (const post of postsRef.current) {
         if (!uniquePeople.has(post.username)) {
@@ -240,7 +276,14 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       world.rebuildCommunityNodes(Array.from(uniquePeople.values()));
     };
     syncDynamicData();
+    world.rebuildActiveProjectSanctuary(telemetryRef.current);
     rebuildDataRef.current = syncDynamicData;
+    rebuildSanctuaryRef.current = () => {
+      world.rebuildActiveProjectSanctuary(telemetryRef.current);
+    };
+    highlightDiscoverRef.current = (slug: string | null) => {
+      world.highlightProjectNode(slug);
+    };
 
     // Hardware-GPU selective post-processing pipeline (bypassed on SwiftShader software GL)
     let composer: EffectComposer | null = null;
@@ -336,16 +379,28 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const setCameraTargetFromState = () => {
       const mobile = (container.clientWidth || window.innerWidth) < 960;
+      const wMode = workspaceModeRef.current;
       const pose = getCameraPoseForDistrict(districtRef.current, {
         isMobile: mobile,
         viewMode: viewModeRef.current,
+        workspaceMode: wMode,
         panelOpen: panelOpenRef.current,
+        activeTab: telemetryRef.current?.activeTab,
       });
       flightStartPos.copy(camera.position);
       desiredPos.set(pose.position.x, pose.position.y, pose.position.z);
       desiredTarget.set(pose.target.x, pose.target.y, pose.target.z);
       flightTotalDist = flightStartPos.distanceTo(desiredPos);
       applyHighlightDistrict(districtRef.current, true);
+
+      // Calm lighting & bloom in focused workspace mode without destroying the 3D scene
+      const dark = themeRef.current === 'dark';
+      const isFocused = wMode === 'focused' && viewModeRef.current === 'district' && districtRef.current !== 'home';
+      hubPoint.intensity = dark ? (isFocused ? 10 : 18) : (isFocused ? 4 : 6);
+      rimLight.intensity = dark ? (isFocused ? 1.45 : 2.2) : (isFocused ? 0.5 : 0.65);
+      if (bloomPass) {
+        bloomPass.strength = dark ? (isFocused ? 0.14 : 0.24) : (isFocused ? 0.05 : 0.08);
+      }
     };
     snapTargetRef.current = setCameraTargetFromState;
     applyHighlightDistrict(districtRef.current, true);
@@ -393,7 +448,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const projectDistrictLabels = () => {
       const cw = container.clientWidth || window.innerWidth;
       const ch = container.clientHeight || window.innerHeight;
-      const hideAll = hudHiddenRef.current;
+      const wMode = workspaceModeRef.current;
+      const hideAll = hudHiddenRef.current || (wMode === 'focused' && viewModeRef.current === 'district');
 
       const candidates: ProjectedLabelCandidate[] = [];
       const distMap = new Map<WorldDistrictId, number>();
@@ -416,11 +472,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         const sy = (-projVec.y * 0.5 + 0.5) * ch;
         const onScreen = sx > 52 && sx < cw - 52 && sy > 66 && sy < ch - 80;
 
-        const behindPanel =
-          cw >= 960 && panelOpenRef.current && viewModeRef.current === 'district' && sx > cw * 0.44;
+        // In destination mode, keep neighboring landmarks visible in the upper atmospheric sightline only
+        const occludedByStage =
+          viewModeRef.current === 'district' && wMode === 'destination' && sy > ch * 0.4;
 
         const isCurrent = d.id === districtRef.current && viewModeRef.current !== 'overview';
-        const show = inFront && onScreen && !behindPanel && (!isCurrent || viewModeRef.current === 'explore');
+        const show = inFront && onScreen && !occludedByStage && (!isCurrent || wMode === 'explore');
 
         const approxWidth = Math.max(60, d.shortLabel.length * 7.8 + 14);
         candidates.push({
@@ -444,12 +501,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         if (placement && placement.visible && !placement.dimmed) {
           const dist = distMap.get(d.id) ?? 40;
           el.style.transform = `translate3d(${placement.x.toFixed(1)}px, ${placement.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-          const panelFocusFade =
-            panelOpenRef.current && viewModeRef.current === 'district' && d.id !== districtRef.current ? 0.42 : 1;
+          const stageFocusFade =
+            wMode === 'destination' && viewModeRef.current === 'district' && d.id !== districtRef.current ? 0.54 : 1;
           const fade =
             viewModeRef.current === 'overview'
               ? 1
-              : Math.max(0.36, Math.min(1, (1.3 - dist / 95) * panelFocusFade));
+              : Math.max(0.36, Math.min(1, (1.3 - dist / 95) * stageFocusFade));
           el.style.opacity = fade.toFixed(2);
           el.style.pointerEvents = 'auto';
         } else {
@@ -584,10 +641,17 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         orbitUserActive = false;
       }
 
+      // Calm decorative intensity when working inside Focused workspace mode
+      const isFocusedMode =
+        workspaceModeRef.current === 'focused' &&
+        viewModeRef.current === 'district' &&
+        districtRef.current !== 'home';
+      const motionScale = isFocusedMode ? 0.25 : 1.0;
+
       // Organic shader motion, cursor spotlight smoothing & subtle sculpture breathing
       const idleAnim = tierRef.current.idleAnimation && !isSw;
       if (idleAnim) {
-        palette.setTime(1.2 + elapsed);
+        palette.setTime(1.2 + elapsed * (isFocusedMode ? 0.45 : 1.0));
         const curMeta = getDistrictById(highlightedDistrict);
         palette.setMood(curMeta.moodSkyHex, curMeta.moodHorizonHex, curMeta.moodGlowHex, Math.min(1, dt * 1.6));
         smoothPX += (parallaxX - smoothPX) * Math.min(1, dt * 3.0);
@@ -596,10 +660,10 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         cursorCurrentX += (cursorTargetX - cursorCurrentX) * Math.min(1, dt * 6.0);
         cursorCurrentZ += (cursorTargetZ - cursorCurrentZ) * Math.min(1, dt * 6.0);
         cursorCurrentStrength += (cursorTargetStrength - cursorCurrentStrength) * Math.min(1, dt * 4.0);
-        palette.setCursorWorld(cursorCurrentX, cursorCurrentZ, cursorCurrentStrength);
+        palette.setCursorWorld(cursorCurrentX, cursorCurrentZ, cursorCurrentStrength * motionScale);
         cursorLight.position.set(cursorCurrentX, 2.2, cursorCurrentZ);
         if (themeRef.current === 'dark') {
-          cursorLight.intensity = 11 * cursorCurrentStrength;
+          cursorLight.intensity = 11 * cursorCurrentStrength * motionScale;
         }
 
         // Scroll-linked camera breathing + post-FX velocity & Fresnel transition surge
@@ -609,7 +673,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         const targetHover = hoveredDistrictId !== null ? 1.0 : 0.0;
         hoverPulse += (targetHover - hoverPulse) * Math.min(1, dt * 5.0);
 
-        palette.setScrollInfluence(scrollCurrent);
+        palette.setScrollInfluence(scrollCurrent * (isFocusedMode ? 0.4 : 1.0));
         palette.setTransitionPulse(transitionVel);
         palette.setHoverPulse(hoverPulse);
         if (filmPass) {
@@ -619,16 +683,17 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         }
 
         if (!moving && !pointerDown && !orbitUserActive) {
-          camera.position.x = desiredPos.x + smoothPX * 0.85;
-          camera.position.y = desiredPos.y + smoothPY * 0.45 + scrollCurrent * 2.1;
+          camera.position.x = desiredPos.x + smoothPX * 0.85 * motionScale;
+          camera.position.y = desiredPos.y + smoothPY * 0.45 * motionScale + scrollCurrent * 1.45 * motionScale;
           camera.lookAt(currentTarget);
         }
         for (const a of world.animated) {
-          if (a.kind === 'spinY') a.obj.rotation.y += a.speed * dt;
-          else if (a.kind === 'spinX') a.obj.rotation.x += a.speed * dt;
-          else if (a.kind === 'spinZ') a.obj.rotation.z += a.speed * dt;
+          if (a.kind === 'spinY') a.obj.rotation.y += a.speed * dt * motionScale;
+          else if (a.kind === 'spinX') a.obj.rotation.x += a.speed * dt * motionScale;
+          else if (a.kind === 'spinZ') a.obj.rotation.z += a.speed * dt * motionScale;
           else if (a.kind === 'bob' && typeof a.baseY === 'number') {
-            a.obj.position.y = a.baseY + Math.sin(elapsed * a.speed + (a.phase ?? 0)) * (a.amp ?? 0.14);
+            a.obj.position.y =
+              a.baseY + Math.sin(elapsed * a.speed + (a.phase ?? 0)) * (a.amp ?? 0.14) * motionScale;
           }
         }
         needsRender = true;
@@ -646,6 +711,21 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       if (moving || idleAnim || keys.size > 0) {
         afterDraw(tick);
       }
+    };
+
+    triggerWorldEventRef.current = (type: string) => {
+      if (type === 'task_completed' || type === 'document_opened') {
+        const pd = getDistrictById('projects');
+        palette.triggerRipple(pd.position.x, pd.position.z, elapsed);
+      } else if (type === 'project_created') {
+        const dd = getDistrictById('discover');
+        palette.triggerRipple(dd.position.x, dd.position.z, elapsed);
+      } else if (type === 'destination_entered') {
+        const cur = getDistrictById(districtRef.current);
+        palette.triggerRipple(cur.position.x, cur.position.z, elapsed);
+      }
+      needsRender = true;
+      scheduleTick();
     };
 
     // Initial synchronous draw so first frame is immediately populated
@@ -931,6 +1011,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         data-testid="draftwork-world-fallback"
         data-district={activeDistrict}
         data-mode={viewMode}
+        data-workspace-mode={workspaceMode}
+        data-project={activeProjectTelemetry?.slug ?? ''}
       >
         <SpatialLiteWorldMap />
       </div>
@@ -941,8 +1023,11 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     <div
       ref={mountRef}
       className="fixed inset-0 z-0 touch-none select-none"
+      data-testid="draftwork-world-root"
       data-district={activeDistrict}
       data-mode={viewMode}
+      data-workspace-mode={workspaceMode}
+      data-project={activeProjectTelemetry?.slug ?? ''}
       aria-label={`Draftwork 3D architectural world — currently at ${getDistrictById(activeDistrict).label}`}
     />
   );

@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useLocation } from 'react-router-dom';
-import { AlertTriangle, Compass, Info, PanelRightClose, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Info, Maximize2, Minimize2, X } from 'lucide-react';
 import { SiteFooter } from './SiteFooter';
 import { CommandPalette } from '../ui/CommandPalette';
 import { SpatialWorldHud } from '../world/SpatialWorldHud';
@@ -63,28 +63,48 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const { user } = useAuth();
   const { theme } = useTheme();
-  const { activeDistrict, viewMode, panelOpen, hudHidden, togglePanel, returnToHub } = useWorld();
+  const {
+    activeDistrict,
+    viewMode,
+    workspaceMode,
+    setWorkspaceMode,
+    enterFocusedWorkspace,
+    exitFocusedWorkspace,
+    toggleFocusedWorkspace,
+    hudHidden,
+    previousContext,
+    returnToPreviousContext,
+    activeProjectTelemetry,
+  } = useWorld();
   const labelRefs = useRef<Partial<Record<WorldDistrictId, HTMLButtonElement | null>>>({});
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [notice, setNotice] = useState<ActiveNotice | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
-  const [focusMode, setFocusMode] = useState(false);
+
+  const focusMode = workspaceMode === 'focused' && activeDistrict !== 'home' && viewMode === 'district';
 
   // Real GSAP + ScrollTrigger synchronization between workspace scroll & 3D Nocturne world
-  useNocturneScrollChoreography(panelScrollRef, `${pathname}:${panelOpen}`);
+  useNocturneScrollChoreography(panelScrollRef, `${pathname}:${workspaceMode}`);
 
   const isPrivileged = Boolean(user && (user.platformRole === 'admin' || user.platformRole === 'moderator'));
   const isAdminShell = isPrivileged && (pathname === '/admin' || pathname.startsWith('/admin/'));
   const isHomeHub = activeDistrict === 'home' && pathname === '/';
   const currentDistrict = getDistrictById(activeDistrict);
 
+  const setFocusMode = useCallback(
+    (value: boolean) => {
+      if (value) enterFocusedWorkspace();
+      else exitFocusedWorkspace();
+    },
+    [enterFocusedWorkspace, exitFocusedWorkspace],
+  );
+
   const toggleFocusMode = useCallback(() => {
-    setFocusMode((v) => !v);
-  }, []);
+    toggleFocusedWorkspace();
+  }, [toggleFocusedWorkspace]);
 
   useEffect(() => {
-    setFocusMode(false);
     if (panelScrollRef.current) {
       panelScrollRef.current.scrollTop = 0;
     }
@@ -106,24 +126,44 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
   const focusValue = useMemo(
     () => ({ focusMode, setFocusMode, toggleFocusMode }),
-    [focusMode, toggleFocusMode],
+    [focusMode, setFocusMode, toggleFocusMode],
   );
 
-  const hideChrome = focusMode || isAdminShell;
-  const showNotice = !hideChrome && !hudHidden && Boolean(notice && notice.id !== dismissedId);
-  const showFloatingPanel = !isHomeHub && !isAdminShell && viewMode === 'district' && panelOpen && !hudHidden;
+  const showStage = !isHomeHub && !isAdminShell && viewMode === 'district' && workspaceMode !== 'explore' && !hudHidden;
+  const isFocused = showStage && workspaceMode === 'focused';
+  const showNotice = !isFocused && !isAdminShell && !hudHidden && Boolean(notice && notice.id !== dismissedId);
   const panelAccent = theme === 'dark' ? currentDistrict.accentCss : currentDistrict.accentCssLight;
 
-  // Seamless open void scrim — NO boxed border, NO rounded rectangle frame, NO drop shadow, NO backdrop-filter
-  const openScrimDesktop =
+  // Seamless full-width horizon scrim — keeps the upper 3D monument completely open & unobstructed
+  // while dissolving softly into the architectural stage deck across the viewport width
+  const destinationScrim =
     theme === 'dark'
-      ? 'linear-gradient(90deg, rgba(6,4,10,0) 0%, rgba(8,6,13,0.72) 10%, rgba(8,6,13,0.92) 24%, rgba(8,6,13,0.97) 100%)'
-      : 'linear-gradient(90deg, rgba(243,241,247,0) 0%, rgba(243,241,247,0.82) 10%, rgba(243,241,247,0.96) 26%, rgba(243,241,247,0.99) 100%)';
+      ? 'linear-gradient(180deg, rgba(6,4,10,0) 0%, rgba(6,4,10,0.04) 16%, rgba(7,4,12,0.34) 24%, rgba(8,5,13,0.88) 32%, rgba(8,5,13,0.97) 100%)'
+      : 'linear-gradient(180deg, rgba(243,241,247,0) 0%, rgba(243,241,247,0.06) 16%, rgba(243,241,247,0.42) 24%, rgba(243,241,247,0.92) 32%, rgba(243,241,247,0.99) 100%)';
 
-  const openScrimMobile =
+  const focusedBackdrop =
     theme === 'dark'
-      ? 'linear-gradient(180deg, rgba(8,6,13,0.88) 0%, rgba(8,6,13,0.96) 14%, rgba(8,6,13,0.98) 100%)'
-      : 'linear-gradient(180deg, rgba(243,241,247,0.92) 0%, rgba(243,241,247,0.98) 14%, rgba(243,241,247,0.99) 100%)';
+      ? 'radial-gradient(ellipse 92% 78% at 50% 48%, rgba(8,5,13,0.90) 0%, rgba(6,4,10,0.82) 72%, rgba(6,4,10,0.68) 100%)'
+      : 'radial-gradient(ellipse 92% 78% at 50% 48%, rgba(243,241,247,0.94) 0%, rgba(243,241,247,0.88) 72%, rgba(243,241,247,0.78) 100%)';
+
+  const stageSurfaceStyle =
+    theme === 'dark'
+      ? isFocused
+        ? { backgroundColor: 'rgba(9, 6, 15, 0.92)' }
+        : { background: 'linear-gradient(180deg, rgba(8,5,13,0.62) 0px, rgba(8,5,13,0.88) 54px, rgba(8,5,13,0.93) 100%)' }
+      : isFocused
+        ? { backgroundColor: 'rgba(246, 244, 250, 0.96)' }
+        : { background: 'linear-gradient(180deg, rgba(244,241,249,0.74) 0px, rgba(244,241,249,0.92) 54px, rgba(244,241,249,0.96) 100%)' };
+
+  const activeTelemetryLabel = activeProjectTelemetry
+    ? [
+        activeProjectTelemetry.maturityLevel,
+        activeProjectTelemetry.tasksTotal > 0
+          ? `${activeProjectTelemetry.tasksCompleted}/${activeProjectTelemetry.tasksTotal} tasks`
+          : '0 tasks',
+        `${activeProjectTelemetry.membersCount} ${activeProjectTelemetry.membersCount === 1 ? 'member' : 'members'}`,
+      ].join(' · ')
+    : null;
 
   const noticeBanner = showNotice && notice ? (
     <div
@@ -168,7 +208,11 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
   return (
     <FocusModeContext.Provider value={focusValue}>
-      <div className="relative min-h-screen w-full overflow-hidden bg-canvas text-ink">
+      <div
+        className="relative min-h-screen w-full overflow-hidden bg-canvas text-ink"
+        data-workspace-mode={workspaceMode}
+        data-district={activeDistrict}
+      >
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-3.5 focus:py-2 focus:bg-accent-solid focus:text-white focus:text-sm focus:font-medium"
@@ -183,11 +227,11 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </Suspense>
         </WorldErrorBoundary>
 
-        {/* Minimal Floating Spatial HUD */}
-        {!hideChrome ? <SpatialWorldHud labelRefs={labelRefs} /> : null}
+        {/* Minimal Floating Spatial HUD — adapts smoothly per mode */}
+        {!isAdminShell ? <SpatialWorldHud labelRefs={labelRefs} /> : null}
 
-        {/* Platform Notice on Atrium / Open 3D Mode */}
-        {showNotice && !showFloatingPanel && notice ? (
+        {/* Platform Notice on Atrium / Open 3D Explore Mode */}
+        {showNotice && !showStage && notice ? (
           <div
             role="status"
             className="fixed top-[60px] left-1/2 -translate-x-1/2 z-30 max-w-xl w-[calc(100vw-32px)] border-b border-line-strong px-2 py-2 text-xs text-ink"
@@ -221,67 +265,128 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </main>
         ) : null}
 
-        {/* All Other Routes — Seamless Borderless Open Workspace Emerging From The Void */}
-        {showFloatingPanel ? (
+        {/* All Other Routes — Unified Full-Width Spatial Stage or Full-Viewport Focused Workspace */}
+        {showStage ? (
           <>
-            {/* Wide feathered void scrim — dissolves cleanly into the 3D scene with zero box edge */}
+            {/* Atmospheric scrim keeping upper 3D sightline open in Stage mode, soft depth frame in Focused */}
             <div
               aria-hidden="true"
-              className="pointer-events-none fixed inset-y-0 right-0 w-full lg:w-[70vw] xl:w-[68vw] z-10 hidden lg:block"
-              style={{ background: openScrimDesktop }}
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none fixed inset-0 z-10 lg:hidden"
-              style={{ background: openScrimMobile }}
+              className="pointer-events-none fixed inset-0 z-10 transition-opacity duration-300"
+              style={{ background: isFocused ? focusedBackdrop : destinationScrim }}
             />
 
-            <aside
-              key={activeDistrict}
-              aria-label={`${currentDistrict.label} workspace panel`}
-              className="panel-reveal fixed z-20 inset-x-0 top-[54px] bottom-[52px] lg:left-auto lg:right-0 lg:top-[58px] lg:bottom-[56px] lg:w-[min(860px,59vw)] xl:w-[min(960px,60vw)] flex flex-col overflow-hidden text-ink"
+            <section
+              aria-label={`${currentDistrict.label} ${isFocused ? 'focused workspace' : 'spatial stage'}`}
+              className={
+                isFocused
+                  ? 'fixed z-20 inset-x-2 sm:inset-x-4 lg:inset-x-6 top-[48px] bottom-[8px] flex flex-col overflow-hidden text-ink border-t border-line/60 transition-[inset,background-color] duration-300 motion-reduce:transition-none'
+                  : 'fixed z-20 inset-x-0 sm:inset-x-3 lg:inset-x-6 xl:inset-x-10 top-[54px] lg:top-[clamp(156px,24vh,228px)] bottom-[50px] flex flex-col overflow-hidden text-ink transition-[inset,background-color] duration-300 motion-reduce:transition-none'
+              }
+              style={stageSurfaceStyle}
             >
-              {/* Single minimalist top context datum line — zero rectangular frame */}
-              <div className="relative min-h-[46px] px-5 sm:px-8 lg:px-10 border-b border-line flex items-center justify-between gap-3 shrink-0">
+              {/* Single hairline spatial datum header — zero card frame, zero pulsing dots */}
+              <div className="relative min-h-[42px] px-4 sm:px-6 lg:px-8 border-b border-line/80 flex items-center justify-between gap-3 shrink-0">
                 <span
                   aria-hidden="true"
-                  className="absolute bottom-[-1px] left-5 sm:left-8 lg:left-10 w-24 h-[1.5px] transition-colors duration-300"
+                  className="absolute top-0 inset-x-0 h-px pointer-events-none"
+                  style={{
+                    background:
+                      theme === 'dark'
+                        ? 'linear-gradient(90deg, rgba(168,85,247,0) 0%, rgba(216,210,226,0.16) 24%, rgba(168,85,247,0.34) 50%, rgba(216,210,226,0.16) 76%, rgba(168,85,247,0) 100%)'
+                        : 'linear-gradient(90deg, rgba(109,40,217,0) 0%, rgba(22,13,37,0.12) 24%, rgba(109,40,217,0.28) 50%, rgba(22,13,37,0.12) 76%, rgba(109,40,217,0) 100%)',
+                  }}
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-[-1px] left-4 sm:left-6 lg:left-8 w-28 h-[1.5px] transition-colors duration-300"
                   style={{
                     background: `linear-gradient(90deg, ${panelAccent} 0%, transparent 100%)`,
                   }}
                 />
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    aria-hidden="true"
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: panelAccent }}
-                  />
-                  <span className="font-display text-[13.5px] font-semibold tracking-[-0.02em] text-ink truncate">
-                    {currentDistrict.label}
+                  {previousContext ? (
+                    <button
+                      type="button"
+                      onClick={returnToPreviousContext}
+                      className="h-7 px-1.5 -ml-1.5 inline-flex items-center gap-1 text-[11.5px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer shrink-0"
+                      aria-label={`Return to ${previousContext.label}`}
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span className="hidden sm:inline">{previousContext.label}</span>
+                    </button>
+                  ) : null}
+                  {previousContext ? (
+                    <span className="text-ink-muted/50 text-xs select-none" aria-hidden="true">/</span>
+                  ) : null}
+                  <span className="font-display text-[13px] font-semibold tracking-[-0.02em] text-ink truncate">
+                    {activeProjectTelemetry ? activeProjectTelemetry.name : currentDistrict.label}
                   </span>
-                  <span className="hidden sm:inline text-[12px] text-ink-muted truncate">
-                    / {currentDistrict.purpose}
-                  </span>
+                  {activeTelemetryLabel ? (
+                    <span className="hidden md:inline font-mono text-[11px] text-ink-muted truncate tabular-nums">
+                      {activeTelemetryLabel}
+                    </span>
+                  ) : (
+                    <span className="hidden md:inline text-[11.5px] text-ink-muted truncate">
+                      {currentDistrict.purpose}
+                    </span>
+                  )}
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <button
-                    type="button"
-                    onClick={returnToHub}
-                    className="h-8 px-1 flex items-center gap-1.5 text-[11.5px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
-                    aria-label="Return to Atrium"
+
+                <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+                  <div
+                    role="group"
+                    aria-label="Spatial workspace mode"
+                    className="flex items-center gap-1 text-[11.5px] font-medium"
                   >
-                    <Compass className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Atrium</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={togglePanel}
-                    className="h-8 px-1 flex items-center gap-1.5 text-[11.5px] font-medium text-ink-secondary hover:text-accent transition-colors cursor-pointer"
-                    aria-label="Collapse panel to explore 3D sculpture"
-                  >
-                    <PanelRightClose className="w-3.5 h-3.5" />
-                    <span>3D</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceMode('explore')}
+                      className="h-7 px-2 text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                      aria-label="Switch to Explore 3D mode"
+                    >
+                      Explore
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceMode('destination')}
+                      aria-pressed={!isFocused}
+                      className={`relative h-7 px-2 transition-colors cursor-pointer ${
+                        !isFocused ? 'text-ink font-semibold' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      Stage
+                      {!isFocused ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute bottom-0 inset-x-2 h-[1.5px]"
+                          style={{ backgroundColor: panelAccent }}
+                        />
+                      ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleFocusedWorkspace}
+                      aria-pressed={isFocused}
+                      className={`relative h-7 px-2 inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                        isFocused ? 'text-ink font-semibold' : 'text-ink-muted hover:text-ink'
+                      }`}
+                      title={isFocused ? 'Return to spatial stage (F)' : 'Expand to focused workspace (F)'}
+                    >
+                      {isFocused ? (
+                        <Minimize2 className="w-3 h-3" aria-hidden="true" />
+                      ) : (
+                        <Maximize2 className="w-3 h-3" aria-hidden="true" />
+                      )}
+                      <span>Focus</span>
+                      {isFocused ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute bottom-0 inset-x-2 h-[1.5px]"
+                          style={{ backgroundColor: panelAccent }}
+                        />
+                      ) : null}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -292,9 +397,9 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
                 <main id="main-content" tabIndex={-1} className="focus:outline-none min-w-0">
                   {children}
                 </main>
-                <SiteFooter />
+                {!isFocused ? <SiteFooter /> : null}
               </div>
-            </aside>
+            </section>
           </>
         ) : null}
 

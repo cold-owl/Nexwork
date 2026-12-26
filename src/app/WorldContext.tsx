@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -13,15 +14,21 @@ import { useAuth } from './AuthContext';
 import type { CommunityPost, ProjectSummary } from '../types/domain';
 import {
   WORLD_HISTORY_STORAGE_KEY,
+  getDistrictById,
   getDistrictForRoute,
   parseRecentWorldHistory,
+  popSpatialReturnPoint,
+  pushSpatialReturnPoint,
   recordRecentDistrict,
   recordRecentProject,
   resolveDistrictRoute,
+  type ActiveProjectTelemetry,
   type RecentProjectItem,
+  type SpatialReturnPoint,
   type WorldDistrictId,
   type WorldHistoryState,
   type WorldViewMode,
+  type WorkspaceCompositionMode,
 } from '../lib/spatialWorld';
 
 export interface ProjectedDistrictLabel {
@@ -42,12 +49,31 @@ export interface WorldHoveredEntity {
   y: number;
 }
 
+export type WorldEventType =
+  | 'project_created'
+  | 'project_selected'
+  | 'task_completed'
+  | 'document_opened'
+  | 'destination_entered';
+
+export interface WorldFeedbackEvent {
+  seq: number;
+  type: WorldEventType;
+  targetId?: string;
+  label?: string;
+}
+
 export type WorldDataStatus = 'loading' | 'ready' | 'error';
 
 interface WorldContextValue {
   activeDistrict: WorldDistrictId;
   viewMode: WorldViewMode;
   setViewMode: (mode: WorldViewMode) => void;
+  workspaceMode: WorkspaceCompositionMode;
+  setWorkspaceMode: (mode: WorkspaceCompositionMode) => void;
+  enterFocusedWorkspace: () => void;
+  exitFocusedWorkspace: () => void;
+  toggleFocusedWorkspace: () => void;
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
   togglePanel: () => void;
@@ -59,9 +85,11 @@ interface WorldContextValue {
   shortcutsOpen: boolean;
   setShortcutsOpen: (open: boolean) => void;
   toggleShortcuts: () => void;
-  flyToDistrict: (id: WorldDistrictId, options?: { openPanel?: boolean; routeOverride?: string }) => void;
+  flyToDistrict: (id: WorldDistrictId, options?: { openPanel?: boolean; routeOverride?: string; workspaceMode?: WorkspaceCompositionMode }) => void;
   enterOverview: () => void;
   returnToHub: () => void;
+  previousContext: SpatialReturnPoint | null;
+  returnToPreviousContext: () => void;
   worldReady: boolean;
   setWorldReady: (ready: boolean) => void;
   worldFallback: boolean;
@@ -77,6 +105,12 @@ interface WorldContextValue {
   recentProjects: RecentProjectItem[];
   cameraResetSeq: number;
   requestCameraReset: () => void;
+  activeProjectTelemetry: ActiveProjectTelemetry | null;
+  setActiveProjectTelemetry: (telemetry: ActiveProjectTelemetry | null) => void;
+  selectedDiscoverSlug: string | null;
+  setSelectedDiscoverSlug: (slug: string | null) => void;
+  lastWorldEvent: WorldFeedbackEvent | null;
+  emitWorldEvent: (event: Omit<WorldFeedbackEvent, 'seq'>) => void;
 }
 
 const WorldContext = createContext<WorldContextValue | null>(null);
@@ -100,14 +134,16 @@ function writeHistoryToStorage(history: WorldHistoryState): void {
 }
 
 export function WorldProvider({ children }: { children: ReactNode }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const { user } = useAuth();
 
   const activeDistrict = useMemo(() => getDistrictForRoute(pathname), [pathname]);
 
   const [viewMode, setViewModeState] = useState<WorldViewMode>('district');
-  const [panelOpen, setPanelOpen] = useState<boolean>(() => getDistrictForRoute(pathname) !== 'home');
+  const [workspaceMode, setWorkspaceModeState] = useState<WorkspaceCompositionMode>(() =>
+    getDistrictForRoute(pathname) === 'home' ? 'explore' : 'destination',
+  );
   const [hudHidden, setHudHidden] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [worldReady, setWorldReady] = useState(false);
@@ -119,13 +155,63 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const [dataLoadSeq, setDataLoadSeq] = useState(0);
   const [history, setHistory] = useState<WorldHistoryState>(readHistoryFromStorage);
   const [cameraResetSeq, setCameraResetSeq] = useState(0);
+  const [activeProjectTelemetry, setActiveProjectTelemetryState] = useState<ActiveProjectTelemetry | null>(null);
+  const [selectedDiscoverSlug, setSelectedDiscoverSlug] = useState<string | null>(null);
+  const [lastWorldEvent, setLastWorldEvent] = useState<WorldFeedbackEvent | null>(null);
+  const [returnStack, setReturnStack] = useState<SpatialReturnPoint[]>([]);
 
-  // Sync panel state cleanly when navigating via real links or browser history
+  const prevRouteRef = useRef<{ route: string; districtId: WorldDistrictId; label: string } | null>(null);
+  const poppingRef = useRef(false);
+  const eventSeqRef = useRef(0);
+
+  const panelOpen = viewMode === 'district' && workspaceMode !== 'explore' && activeDistrict !== 'home';
+
+  const emitWorldEvent = useCallback((event: Omit<WorldFeedbackEvent, 'seq'>) => {
+    eventSeqRef.current += 1;
+    setLastWorldEvent({ ...event, seq: eventSeqRef.current });
+  }, []);
+
+  const setActiveProjectTelemetry = useCallback((telemetry: ActiveProjectTelemetry | null) => {
+    setActiveProjectTelemetryState(telemetry);
+  }, []);
+
+  // Track real return-point stack across route destinations (ignoring same-page tab query changes)
+  useEffect(() => {
+    const districtMeta = getDistrictById(activeDistrict);
+    const label =
+      activeDistrict === 'projects' && pathname.startsWith('/projects/')
+        ? activeProjectTelemetry?.name || decodeURIComponent(pathname.replace('/projects/', '')).replaceAll('-', ' ')
+        : districtMeta.label;
+
+    if (prevRouteRef.current && prevRouteRef.current.route !== pathname) {
+      if (!poppingRef.current) {
+        const prev = prevRouteRef.current;
+        setReturnStack((stack) => pushSpatialReturnPoint(stack, prev));
+      }
+      poppingRef.current = false;
+    }
+    prevRouteRef.current = { route: pathname, districtId: activeDistrict, label };
+  }, [pathname, activeDistrict, activeProjectTelemetry?.name]);
+
+  // Clear project telemetry when leaving /projects/:slug
+  useEffect(() => {
+    if (!/^\/projects\/(?!create$)[^/]+/.test(pathname)) {
+      setActiveProjectTelemetryState(null);
+    }
+  }, [pathname]);
+
+  // Sync spatial composition state cleanly when navigating via real links or browser history
   useEffect(() => {
     setViewModeState('district');
-    setPanelOpen(activeDistrict !== 'home');
+    setWorkspaceModeState((prev) => {
+      if (activeDistrict === 'home') return 'explore';
+      return prev === 'focused' ? 'focused' : 'destination';
+    });
     setHoveredEntity(null);
-  }, [pathname, activeDistrict]);
+    if (activeDistrict !== 'home') {
+      emitWorldEvent({ type: 'destination_entered', targetId: activeDistrict });
+    }
+  }, [pathname, activeDistrict, emitWorldEvent]);
 
   // Persist real district visits (excluding home)
   useEffect(() => {
@@ -145,7 +231,9 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     const rawSlug = decodeURIComponent(match[1]);
     if (rawSlug === 'create') return;
     const found = projects.find((p) => p.slug === rawSlug);
-    const displayName = found?.name ?? rawSlug.replaceAll('-', ' ');
+    const displayName = activeProjectTelemetry?.slug === rawSlug
+      ? activeProjectTelemetry.name
+      : found?.name ?? rawSlug.replaceAll('-', ' ');
     setHistory((prev) => {
       if (prev.recentProjects[0]?.slug === rawSlug && prev.recentProjects[0]?.name === displayName) {
         return prev;
@@ -154,7 +242,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       writeHistoryToStorage(next);
       return next;
     });
-  }, [pathname, projects]);
+  }, [pathname, projects, activeProjectTelemetry]);
 
   // Fetch real live ecosystem records for spatial monoliths, network lattice, and quick resume
   useEffect(() => {
@@ -184,39 +272,75 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     setDataLoadSeq((n) => n + 1);
   }, []);
 
-  const setViewMode = useCallback((mode: WorldViewMode) => {
-    setViewModeState(mode);
-    if (mode === 'overview' || mode === 'explore') {
-      setPanelOpen(false);
-    }
-  }, []);
+  const setWorkspaceMode = useCallback(
+    (mode: WorkspaceCompositionMode) => {
+      setViewModeState('district');
+      setWorkspaceModeState(activeDistrict === 'home' ? 'explore' : mode);
+      setHoveredEntity(null);
+    },
+    [activeDistrict],
+  );
+
+  const setPanelOpen = useCallback(
+    (open: boolean) => {
+      setViewModeState('district');
+      setWorkspaceModeState(activeDistrict === 'home' || !open ? 'explore' : 'destination');
+    },
+    [activeDistrict],
+  );
+
+  const setViewMode = useCallback(
+    (mode: WorldViewMode) => {
+      setViewModeState(mode);
+      if (mode === 'explore') {
+        setWorkspaceModeState('explore');
+      } else if (mode === 'district' && activeDistrict !== 'home') {
+        setWorkspaceModeState((cur) => (cur === 'explore' ? 'destination' : cur));
+      }
+    },
+    [activeDistrict],
+  );
+
+  const enterFocusedWorkspace = useCallback(() => {
+    if (activeDistrict === 'home') return;
+    setViewModeState('district');
+    setWorkspaceModeState('focused');
+    setHoveredEntity(null);
+  }, [activeDistrict]);
+
+  const exitFocusedWorkspace = useCallback(() => {
+    if (activeDistrict === 'home') return;
+    setViewModeState('district');
+    setWorkspaceModeState('destination');
+  }, [activeDistrict]);
+
+  const toggleFocusedWorkspace = useCallback(() => {
+    if (activeDistrict === 'home') return;
+    setViewModeState('district');
+    setWorkspaceModeState((prev) => (prev === 'focused' ? 'destination' : 'focused'));
+  }, [activeDistrict]);
 
   const togglePanel = useCallback(() => {
+    if (activeDistrict === 'home') return;
     setViewModeState('district');
-    setPanelOpen((prev) => !prev);
-  }, []);
+    setWorkspaceModeState((prev) => (prev === 'explore' ? 'destination' : 'explore'));
+  }, [activeDistrict]);
 
   const toggleOverview = useCallback(() => {
     setViewModeState((prev) => {
       const next = prev === 'overview' ? 'district' : 'overview';
-      if (next === 'overview') {
-        setPanelOpen(false);
-      } else if (activeDistrict !== 'home') {
-        setPanelOpen(true);
+      if (next === 'district' && activeDistrict !== 'home') {
+        setWorkspaceModeState((cur) => (cur === 'explore' ? 'destination' : cur));
       }
       return next;
     });
   }, [activeDistrict]);
 
   const toggleExplore = useCallback(() => {
-    setViewModeState((prev) => {
-      const next = prev === 'explore' ? 'district' : 'explore';
-      if (next === 'explore') {
-        setPanelOpen(false);
-      } else if (activeDistrict !== 'home') {
-        setPanelOpen(true);
-      }
-      return next;
+    setViewModeState('district');
+    setWorkspaceModeState((prev) => {
+      if (activeDistrict === 'home') return 'explore';
+      return prev === 'explore' ? 'destination' : 'explore';
     });
   }, [activeDistrict]);
 
@@ -229,7 +353,10 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const flyToDistrict = useCallback(
-    (id: WorldDistrictId, options?: { openPanel?: boolean; routeOverride?: string }) => {
+    (
+      id: WorldDistrictId,
+      options?: { openPanel?: boolean; routeOverride?: string; workspaceMode?: WorkspaceCompositionMode },
+    ) => {
       const targetRoute =
         options?.routeOverride ??
         resolveDistrictRoute(id, {
@@ -240,13 +367,16 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       setHudHidden(false);
       setShortcutsOpen(false);
       setViewModeState('district');
-      const shouldOpen = options?.openPanel ?? id !== 'home';
+      const nextMode: WorkspaceCompositionMode =
+        id === 'home'
+          ? 'explore'
+          : options?.workspaceMode ?? (options?.openPanel === false ? 'explore' : 'destination');
       if (pathname === targetRoute) {
-        setPanelOpen(shouldOpen);
+        setWorkspaceModeState(nextMode);
         setCameraResetSeq((n) => n + 1);
       } else {
+        setWorkspaceModeState(nextMode);
         navigate(targetRoute);
-        window.setTimeout(() => setPanelOpen(shouldOpen), 0);
       }
     },
     [history.recentProjects, navigate, pathname, projects, user?.username],
@@ -256,14 +386,13 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     setHudHidden(false);
     setShortcutsOpen(false);
     setViewModeState('overview');
-    setPanelOpen(false);
   }, []);
 
   const returnToHub = useCallback(() => {
     setHudHidden(false);
     setShortcutsOpen(false);
     setViewModeState('district');
-    setPanelOpen(false);
+    setWorkspaceModeState('explore');
     if (pathname === '/') {
       setCameraResetSeq((n) => n + 1);
     } else {
@@ -271,17 +400,38 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     }
   }, [navigate, pathname]);
 
+  const returnToPreviousContext = useCallback(() => {
+    const { target, rest } = popSpatialReturnPoint(returnStack);
+    if (!target) {
+      returnToHub();
+      return;
+    }
+    poppingRef.current = true;
+    setReturnStack(rest);
+    setHudHidden(false);
+    setShortcutsOpen(false);
+    setViewModeState('district');
+    setWorkspaceModeState(target.districtId === 'home' ? 'explore' : 'destination');
+    navigate(target.route);
+  }, [navigate, returnStack, returnToHub]);
+
   const requestCameraReset = useCallback(() => {
     setCameraResetSeq((n) => n + 1);
   }, []);
 
   const isWorldActive = worldReady && !worldFallback;
+  const previousContext = returnStack.length > 0 ? returnStack[returnStack.length - 1] : null;
 
   const value = useMemo<WorldContextValue>(
     () => ({
       activeDistrict,
       viewMode,
       setViewMode,
+      workspaceMode,
+      setWorkspaceMode,
+      enterFocusedWorkspace,
+      exitFocusedWorkspace,
+      toggleFocusedWorkspace,
       panelOpen,
       setPanelOpen,
       togglePanel,
@@ -296,6 +446,8 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       flyToDistrict,
       enterOverview,
       returnToHub,
+      previousContext,
+      returnToPreviousContext,
       worldReady,
       setWorldReady,
       worldFallback,
@@ -311,12 +463,24 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       recentProjects: history.recentProjects,
       cameraResetSeq,
       requestCameraReset,
+      activeProjectTelemetry,
+      setActiveProjectTelemetry,
+      selectedDiscoverSlug,
+      setSelectedDiscoverSlug,
+      lastWorldEvent,
+      emitWorldEvent,
     }),
     [
       activeDistrict,
       viewMode,
       setViewMode,
+      workspaceMode,
+      setWorkspaceMode,
+      enterFocusedWorkspace,
+      exitFocusedWorkspace,
+      toggleFocusedWorkspace,
       panelOpen,
+      setPanelOpen,
       togglePanel,
       toggleOverview,
       toggleExplore,
@@ -327,6 +491,8 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       flyToDistrict,
       enterOverview,
       returnToHub,
+      previousContext,
+      returnToPreviousContext,
       worldReady,
       worldFallback,
       isWorldActive,
@@ -339,6 +505,11 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       history.recentProjects,
       cameraResetSeq,
       requestCameraReset,
+      activeProjectTelemetry,
+      setActiveProjectTelemetry,
+      selectedDiscoverSlug,
+      lastWorldEvent,
+      emitWorldEvent,
     ],
   );
 

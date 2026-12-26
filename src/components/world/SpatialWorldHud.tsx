@@ -60,7 +60,9 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
   const {
     activeDistrict,
     viewMode,
-    panelOpen,
+    workspaceMode,
+    setWorkspaceMode,
+    toggleFocusedWorkspace,
     hudHidden,
     shortcutsOpen,
     setShortcutsOpen,
@@ -68,7 +70,6 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
     hoveredEntity,
     flyToDistrict,
     toggleOverview,
-    togglePanel,
     toggleHudHidden,
     returnToHub,
     requestCameraReset,
@@ -76,6 +77,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
     projects,
     posts,
   } = useWorld();
+  const isFocusedMode = workspaceMode === 'focused' && activeDistrict !== 'home' && viewMode === 'district';
 
   const current = getDistrictById(activeDistrict);
   const dockScrollRef = useRef<HTMLDivElement | null>(null);
@@ -120,8 +122,10 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
           toggleHudHidden();
         } else if (viewMode === 'overview') {
           toggleOverview();
-        } else if (panelOpen) {
-          togglePanel();
+        } else if (workspaceMode === 'focused' && activeDistrict !== 'home') {
+          setWorkspaceMode('destination');
+        } else if (workspaceMode === 'destination' && activeDistrict !== 'home') {
+          setWorkspaceMode('explore');
         } else if (activeDistrict !== 'home') {
           returnToHub();
         }
@@ -151,6 +155,12 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
       if (lower === 'o') {
         e.preventDefault();
         toggleOverview();
+      } else if (lower === 'f' && activeDistrict !== 'home') {
+        e.preventDefault();
+        toggleFocusedWorkspace();
+      } else if (lower === 'e' && activeDistrict !== 'home') {
+        e.preventDefault();
+        setWorkspaceMode(workspaceMode === 'explore' ? 'destination' : 'explore');
       } else if (lower === 'h') {
         e.preventDefault();
         toggleHudHidden();
@@ -166,16 +176,17 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
     flyToDistrict,
     hudHidden,
     mobileMenuOpen,
-    panelOpen,
     requestCameraReset,
     returnToHub,
     setShortcutsOpen,
+    setWorkspaceMode,
     shortcutsOpen,
+    toggleFocusedWorkspace,
     toggleHudHidden,
     toggleOverview,
-    togglePanel,
     toggleShortcuts,
     viewMode,
+    workspaceMode,
   ]);
 
   const handleOpenSearch = () => {
@@ -253,10 +264,9 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
               </span>
               <span
                 aria-hidden="true"
-                className="w-[5px] h-[5px] rotate-45 transition-transform duration-200 group-hover:scale-125"
+                className="w-[4px] h-[4px] rotate-45 transition-transform duration-200 group-hover:scale-125"
                 style={{
                   backgroundColor: isActive || isRecent ? dAccent : theme === 'dark' ? 'rgba(216,210,226,0.42)' : 'rgba(22,13,37,0.34)',
-                  boxShadow: isActive ? `0 0 10px ${dAccent}` : undefined,
                 }}
               />
             </button>
@@ -337,13 +347,6 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
               />
 
               <div className="hidden sm:flex items-center gap-2 text-[12.5px] min-w-0">
-                {viewMode !== 'overview' ? (
-                  <span
-                    aria-hidden="true"
-                    className="w-1.5 h-1.5 rounded-full shrink-0 transition-colors duration-300"
-                    style={{ backgroundColor: theme === 'dark' ? current.accentCss : current.accentCssLight }}
-                  />
-                ) : null}
                 <span
                   className={`font-medium tracking-[-0.01em] truncate ${
                     theme === 'dark' ? 'text-[#eae5f2]/92' : 'text-[#0f0a17]/90'
@@ -351,13 +354,15 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
                 >
                   {viewMode === 'overview' ? 'World Atlas' : current.label}
                 </span>
-                <span
-                  className={`hidden lg:inline text-[12px] truncate ${
-                    theme === 'dark' ? 'text-[#b9b0c9]/70' : 'text-[#3b3349]/80'
-                  }`}
-                >
-                  — {viewMode === 'overview' ? 'Select a destination' : current.purpose}
-                </span>
+                {!isFocusedMode ? (
+                  <span
+                    className={`hidden lg:inline text-[12px] truncate ${
+                      theme === 'dark' ? 'text-[#b9b0c9]/70' : 'text-[#3b3349]/80'
+                    }`}
+                  >
+                    — {viewMode === 'overview' ? 'Select a destination' : current.purpose}
+                  </span>
+                ) : null}
               </div>
             </div>
 
@@ -393,27 +398,17 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
                 ) : null}
               </button>
 
-              {activeDistrict !== 'home' ? (
+              {activeDistrict !== 'home' && workspaceMode === 'explore' ? (
                 <button
                   type="button"
-                  onClick={togglePanel}
-                  className={`relative h-9 px-1 flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
-                    panelOpen ? subtleBtnCls : 'text-accent'
-                  }`}
-                  aria-label={panelOpen ? 'Hide workspace panel to explore 3D' : 'Open workspace panel'}
+                  onClick={() => setWorkspaceMode('destination')}
+                  className="relative h-9 px-1 flex items-center gap-1.5 text-[12px] font-medium text-accent transition-colors cursor-pointer"
+                  aria-label="Open workspace stage"
+                  title="Return to workspace stage (E)"
                 >
-                  {panelOpen ? (
-                    <>
-                      <PanelRightClose className="w-3.5 h-3.5" />
-                      <span className="hidden md:inline">Explore 3D</span>
-                    </>
-                  ) : (
-                    <>
-                      <PanelRightOpen className="w-3.5 h-3.5" />
-                      <span className="hidden md:inline">Panel</span>
-                      <span className="absolute bottom-1 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" />
-                    </>
-                  )}
+                  <PanelRightOpen className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Open stage</span>
+                  <span className="absolute bottom-1 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" />
                 </button>
               ) : null}
 
@@ -614,11 +609,10 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
                     <div className="flex items-center gap-3 min-w-0">
                       <span
                         aria-hidden="true"
-                        className="w-1.5 h-1.5 rounded-full shrink-0 transition-transform group-hover:scale-125"
+                        className="w-[3px] h-3 shrink-0 transition-opacity"
                         style={{
                           backgroundColor: dAccent,
-                          opacity: isCurrent || isRecent ? 1 : 0.45,
-                          boxShadow: isCurrent ? `0 0 8px ${dAccent}` : undefined,
+                          opacity: isCurrent ? 1 : isRecent ? 0.55 : 0.16,
                         }}
                       />
                       <div className="min-w-0">
@@ -642,8 +636,8 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
         </>
       ) : null}
 
-      {/* Open Full-Bleed Horizon Navigation Rail (Zero Floating Box) */}
-      {!hudHidden ? (
+      {/* Open Full-Bleed Horizon Navigation Rail — gracefully recedes in Focused workspace mode */}
+      {!hudHidden && !isFocusedMode ? (
         <>
           <div
             aria-hidden="true"
@@ -688,13 +682,13 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
                       {active ? (
                         <span
                           className="absolute top-[-1px] inset-x-3 h-[2px] transition-all duration-300"
-                          style={{ backgroundColor: dAccent, boxShadow: `0 0 12px ${dAccent}` }}
+                          style={{ backgroundColor: dAccent }}
                           aria-hidden="true"
                         />
                       ) : recent ? (
                         <span
-                          className="absolute bottom-2 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full"
-                          style={{ backgroundColor: dAccent, opacity: 0.7 }}
+                          className="absolute bottom-2 inset-x-4 h-[1px]"
+                          style={{ backgroundColor: dAccent, opacity: 0.45 }}
                           aria-hidden="true"
                         />
                       ) : null}
@@ -717,7 +711,7 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
       ) : null}
 
       {/* Whisper-Quiet Desktop Interaction Cue */}
-      {!hudHidden && activeDistrict === 'home' && viewMode === 'district' && !panelOpen ? (
+      {!hudHidden && activeDistrict === 'home' && viewMode === 'district' && workspaceMode === 'explore' ? (
         <div
           className={`hidden lg:flex fixed bottom-[58px] right-8 z-20 items-center gap-2 text-[11px] font-medium tracking-[0.01em] pointer-events-none ${
             theme === 'dark' ? 'text-[#b9b0c9]/55' : 'text-[#3b3349]/65'
@@ -771,9 +765,11 @@ export function SpatialWorldHud({ labelRefs }: SpatialWorldHudProps) {
                   <li className="flex justify-between gap-4"><span>Previous / next space</span><span className="font-mono text-ink">← / →</span></li>
                   <li className="flex justify-between gap-4"><span>Move across the plateau</span><span className="font-mono text-ink">W A S D</span></li>
                   <li className="flex justify-between gap-4"><span>Toggle world map atlas</span><span className="font-mono text-ink">O</span></li>
+                  <li className="flex justify-between gap-4"><span>Toggle focused workspace</span><span className="font-mono text-ink">F</span></li>
+                  <li className="flex justify-between gap-4"><span>Toggle Explore 3D / Stage</span><span className="font-mono text-ink">E</span></li>
                   <li className="flex justify-between gap-4"><span>Reset camera framing</span><span className="font-mono text-ink">R</span></li>
                   <li className="flex justify-between gap-4"><span>Hide or show interface</span><span className="font-mono text-ink">H</span></li>
-                  <li className="flex justify-between gap-4"><span>Close panel or return</span><span className="font-mono text-ink">Esc</span></li>
+                  <li className="flex justify-between gap-4"><span>Step back or return</span><span className="font-mono text-ink">Esc</span></li>
                 </ul>
               </div>
               <p className="pt-3 border-t border-line text-[11px] text-ink-muted">

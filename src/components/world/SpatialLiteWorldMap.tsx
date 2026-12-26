@@ -10,7 +10,7 @@ import { WORLD_DISTRICTS, getDistrictById, getUniqueWorldEdges, type WorldDistri
  */
 export function SpatialLiteWorldMap() {
   const { theme } = useTheme();
-  const { activeDistrict, recentDistricts, flyToDistrict } = useWorld();
+  const { activeDistrict, workspaceMode, recentDistricts, flyToDistrict } = useWorld();
   const [focusedId, setFocusedId] = useState<WorldDistrictId>(activeDistrict);
   const edges = getUniqueWorldEdges();
 
@@ -27,7 +27,9 @@ export function SpatialLiteWorldMap() {
 
   return (
     <div
-      className="absolute inset-0 flex flex-col items-center justify-center overflow-hidden"
+      className={`absolute inset-0 flex flex-col items-center justify-center overflow-hidden transition-opacity duration-300 ${
+        workspaceMode === 'focused' && activeDistrict !== 'home' ? 'opacity-45' : 'opacity-100'
+      }`}
       style={{
         background: isDark
           ? 'radial-gradient(ellipse 76% 68% at 52% 45%, rgba(118,41,217,0.22) 0%, rgba(38,16,61,0.28) 40%, #08060d 84%)'
@@ -35,7 +37,7 @@ export function SpatialLiteWorldMap() {
       }}
     >
       <svg
-        viewBox={activeDistrict === 'home' ? '-220 0 1160 640' : '0 0 1000 640'}
+        viewBox={workspaceMode === 'destination' ? '0 -70 1000 680' : '0 0 1000 640'}
         className="w-full h-full max-w-[1440px] max-h-[900px]"
         role="group"
         aria-label="Draftwork interactive atlas map"

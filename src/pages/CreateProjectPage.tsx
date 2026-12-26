@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, Circle } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
+import { useOptionalWorld } from '../app/WorldContext';
 import {
   PROJECT_CATEGORIES,
   type DifficultyLevel,
@@ -43,6 +44,7 @@ const MATURITY_LEVELS = [
 
 export default function CreateProjectPage() {
   const { user } = useAuth();
+  const world = useOptionalWorld();
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);
@@ -298,6 +300,14 @@ export default function CreateProjectPage() {
         method: 'POST',
         body: JSON.stringify(parsed.data),
       });
+      if (!isDraft) {
+        world?.retryWorldData();
+        world?.emitWorldEvent({
+          type: 'project_created',
+          targetId: res.project.slug,
+          label: res.project.name,
+        });
+      }
       navigate(isDraft ? '/dashboard' : `/projects/${res.project.slug}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not publish project.');

@@ -5,6 +5,7 @@ import {
   WORLD_PAN_LIMIT,
   clampPanTarget,
   computeCommunityNodePositions,
+  computeProjectArchitectureSpec,
   computeProjectNodePositions,
   computeWorldPathWaypoints,
   findNearestDistrict,
@@ -16,6 +17,8 @@ import {
   getDistrictForRoute,
   getUniqueWorldEdges,
   parseRecentWorldHistory,
+  popSpatialReturnPoint,
+  pushSpatialReturnPoint,
   recordRecentDistrict,
   recordRecentProject,
   resolveCollidingLabels,
@@ -54,20 +57,83 @@ test('maps every primary and secondary route to its matching 3D district', () =>
   assert.equal(getDistrictForRoute('/unknown-route'), 'home');
 });
 
-test('computes distinct finite camera poses for desktop, panel-open, mobile, and overview', () => {
+test('computes distinct finite camera poses for explore, destination, focused, mobile, and overview', () => {
   const hubDesk = getCameraPoseForDistrict('home');
   const hubMobile = getCameraPoseForDistrict('home', { isMobile: true });
   const overview = getCameraPoseForDistrict('home', { viewMode: 'overview' });
-  const walletPanel = getCameraPoseForDistrict('wallet', { panelOpen: true });
-  const walletOpen = getCameraPoseForDistrict('wallet', { panelOpen: false });
+  const walletDest = getCameraPoseForDistrict('wallet', { workspaceMode: 'destination' });
+  const walletFocus = getCameraPoseForDistrict('wallet', { workspaceMode: 'focused' });
+  const walletExplore = getCameraPoseForDistrict('wallet', { workspaceMode: 'explore' });
+  const projOverview = getCameraPoseForDistrict('projects', { workspaceMode: 'destination', activeTab: 'overview' });
+  const projTasks = getCameraPoseForDistrict('projects', { workspaceMode: 'destination', activeTab: 'tasks' });
 
-  for (const pose of [hubDesk, hubMobile, overview, walletPanel, walletOpen]) {
+  for (const pose of [hubDesk, hubMobile, overview, walletDest, walletFocus, walletExplore, projOverview, projTasks]) {
     assert.ok(Number.isFinite(pose.position.x) && Number.isFinite(pose.position.y) && Number.isFinite(pose.position.z));
     assert.ok(pose.position.y > 0);
   }
   assert.ok(hubMobile.position.y > hubDesk.position.y, 'Mobile camera frames higher/wider');
   assert.ok(overview.position.y > hubDesk.position.y * 4, 'Overview elevates into aerial atlas view');
-  assert.notEqual(walletPanel.target.x, walletOpen.target.x, 'Desktop panel mode offsets target to keep monument unobstructed');
+  assert.notEqual(walletDest.target.y, walletExplore.target.y, 'Destination mode frames monument above integrated stage');
+  assert.ok(walletFocus.position.y > walletDest.position.y, 'Focused mode steps camera back/higher for tranquil backdrop');
+  assert.notEqual(projOverview.position.x, projTasks.position.x, 'Switching project tabs shifts sanctuary camera orbit');
+});
+
+test('computes deterministic project architecture spec strictly from real telemetry', () => {
+  const emptySpec = computeProjectArchitectureSpec(null);
+  assert.equal(emptySpec.maturityTiers, 1);
+  assert.equal(emptySpec.hasTasks, false);
+  assert.equal(emptySpec.completionRatio, 0);
+  assert.equal(emptySpec.milestoneArcs, 0);
+  assert.equal(emptySpec.memberPylons, 0);
+
+  const ideaSpec = computeProjectArchitectureSpec({
+    slug: 'seed-idea',
+    name: 'Seed Idea',
+    maturityLevel: 'idea',
+    tasksTotal: 0,
+    tasksCompleted: 0,
+    milestonesCount: 0,
+    membersCount: 1,
+    activeTab: 'overview',
+  });
+  const activeSpec = computeProjectArchitectureSpec({
+    slug: 'kestrel',
+    name: 'Kestrel',
+    maturityLevel: 'established',
+    tasksTotal: 4,
+    tasksCompleted: 3,
+    milestonesCount: 4,
+    membersCount: 5,
+    activeTab: 'roadmap',
+  });
+
+  assert.equal(ideaSpec.maturityTiers, 1);
+  assert.equal(ideaSpec.memberPylons, 1);
+  assert.equal(activeSpec.maturityTiers, 3);
+  assert.equal(activeSpec.completionRatio, 0.75);
+  assert.ok(activeSpec.progressColumnHeight > ideaSpec.progressColumnHeight);
+  assert.equal(activeSpec.milestoneArcs, 4);
+  assert.equal(activeSpec.memberPylons, 5);
+  assert.notEqual(activeSpec.focusPlaneAngle, ideaSpec.focusPlaneAngle);
+});
+
+test('manages spatial return-point navigation stack cleanly without consecutive duplicates', () => {
+  let stack = pushSpatialReturnPoint([], { route: '/', districtId: 'home', label: 'Atrium' });
+  stack = pushSpatialReturnPoint(stack, { route: '/', districtId: 'home', label: 'Atrium' });
+  assert.equal(stack.length, 1);
+  stack = pushSpatialReturnPoint(stack, { route: '/discover', districtId: 'discover', label: 'Discover' });
+  assert.equal(stack.length, 2);
+
+  const firstPop = popSpatialReturnPoint(stack);
+  assert.equal(firstPop.target?.route, '/discover');
+  assert.equal(firstPop.rest.length, 1);
+
+  const secondPop = popSpatialReturnPoint(firstPop.rest);
+  assert.equal(secondPop.target?.route, '/');
+  assert.equal(secondPop.rest.length, 0);
+
+  const emptyPop = popSpatialReturnPoint([]);
+  assert.equal(emptyPop.target, null);
 });
 
 test('cycles districts forward/back and resolves numeric hotkeys cleanly', () => {

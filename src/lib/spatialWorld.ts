@@ -20,6 +20,45 @@ export type WorldDistrictId =
 
 export type WorldViewMode = 'district' | 'overview' | 'explore';
 
+/**
+ * Primary spatial composition state governing how the persistent 3D world
+ * and application workspace share the viewport:
+ * - explore:     World-first roaming, open landmarks, minimal UI chrome.
+ * - destination: Integrated open stage where sculpture frames the route directly.
+ * - focused:     Full-viewport work surface with calm architectural depth behind.
+ */
+export type WorkspaceCompositionMode = 'explore' | 'destination' | 'focused';
+
+export interface SpatialReturnPoint {
+  route: string;
+  districtId: WorldDistrictId;
+  label: string;
+}
+
+export interface ActiveProjectTelemetry {
+  slug: string;
+  name: string;
+  category?: string;
+  maturityLevel: 'idea' | 'active' | 'established' | string;
+  tasksTotal: number;
+  tasksCompleted: number;
+  milestonesCount: number;
+  membersCount: number;
+  activeTab: string;
+  updatedAt?: string;
+}
+
+export interface ProjectArchitectureSpec {
+  maturityTiers: 1 | 2 | 3;
+  completionRatio: number;
+  hasTasks: boolean;
+  progressColumnHeight: number;
+  milestoneArcs: number;
+  memberPylons: number;
+  focusPlaneAngle: number;
+  accentIntensity: number;
+}
+
 export interface Vec3 {
   x: number;
   y: number;
@@ -102,6 +141,8 @@ export interface WorldProjectNodeInput {
   name: string;
   category?: string;
   maturityLevel?: number | string;
+  openTaskCount?: number;
+  contributorCount?: number;
 }
 
 export interface WorldProjectNodeLayout {
@@ -412,18 +453,45 @@ export function getDistrictForRoute(pathname: string): WorldDistrictId {
   return 'home';
 }
 
+const TAB_ORBIT_OFFSETS: Record<string, { yaw: number; elev: number; dist: number }> = {
+  overview: { yaw: 0.0, elev: 0.0, dist: 1.0 },
+  tasks: { yaw: 0.28, elev: 0.8, dist: 0.96 },
+  discussions: { yaw: -0.32, elev: 0.3, dist: 1.02 },
+  github: { yaw: 0.56, elev: 0.5, dist: 0.98 },
+  knowledge: { yaw: -0.52, elev: 1.1, dist: 1.04 },
+  team: { yaw: 0.82, elev: 1.4, dist: 1.1 },
+  roadmap: { yaw: -0.84, elev: 1.6, dist: 1.12 },
+  activity: { yaw: 1.1, elev: 1.2, dist: 1.08 },
+  settings: { yaw: -1.18, elev: 0.9, dist: 1.06 },
+};
+
 /**
- * Compute camera pose for a given district or aerial overview.
- * Shifts framing slightly left on desktop when a right-side spatial panel is
- * open so the architectural monument remains clearly visible in open space.
+ * Compute camera pose for a given district, view mode, and spatial composition state.
+ * - explore:     Monument centered cleanly in open 3D space.
+ * - destination: Monument framed symmetrically above the integrated spatial stage
+ *                (no rigid half-screen horizontal shove).
+ * - focused:     Calm elevated wide sanctuary backdrop behind the near-full-viewport
+ *                work canvas so surrounding architecture stays present and tranquil.
  */
 export function getCameraPoseForDistrict(
   id: WorldDistrictId,
-  options: { isMobile?: boolean; viewMode?: WorldViewMode; panelOpen?: boolean } = {},
+  options: {
+    isMobile?: boolean;
+    viewMode?: WorldViewMode;
+    workspaceMode?: WorkspaceCompositionMode;
+    panelOpen?: boolean;
+    activeTab?: string;
+  } = {},
 ): WorldCameraPose {
   const isMobile = Boolean(options.isMobile);
   const viewMode = options.viewMode ?? 'district';
-  const panelOpen = Boolean(options.panelOpen) && id !== 'home' && viewMode === 'district';
+  const effectiveWorkspaceMode: WorkspaceCompositionMode =
+    options.workspaceMode ??
+    (viewMode === 'explore'
+      ? 'explore'
+      : options.panelOpen && id !== 'home'
+        ? 'destination'
+        : 'explore');
 
   if (viewMode === 'overview') {
     return isMobile ? OVERVIEW_CAMERA_MOBILE : OVERVIEW_CAMERA_DESKTOP;
@@ -436,22 +504,141 @@ export function getCameraPoseForDistrict(
   // On mobile Atrium, center horizontally and shift target down so sculpture rises in upper half above headline
   const mobileHomeCenterX = isMobile && id === 'home' ? -d.lookOffset.x : 0;
   const mobileHomeShiftY = isMobile && id === 'home' ? -3.1 : 0;
-  // Offset target horizontally away from the right-hand workspace drawer on desktop
-  const panelTargetShiftX = !isMobile && panelOpen ? 3.8 : 0;
-  const panelTargetShiftY = isMobile && panelOpen ? -1.4 : 0;
+
+  // Slight deterministic camera shift when switching project tabs within the persistent sanctuary
+  const tabSpec = id === 'projects' && options.activeTab ? TAB_ORBIT_OFFSETS[options.activeTab] : undefined;
+  const baseOx = d.cameraOffset.x * distScale;
+  const baseOz = d.cameraOffset.z * distScale;
+  const yaw = tabSpec?.yaw ?? 0;
+  const rotOx = yaw !== 0 ? baseOx * Math.cos(yaw) - baseOz * Math.sin(yaw) : baseOx;
+  const rotOz = yaw !== 0 ? baseOx * Math.sin(yaw) + baseOz * Math.cos(yaw) : baseOz;
+  const distMult = tabSpec?.dist ?? 1.0;
+  const elevBonus = tabSpec?.elev ?? 0;
+
+  if (effectiveWorkspaceMode === 'destination' && id !== 'home') {
+    // Integrated spatial framing: monument sits cleanly centered in the upper aperture sightline
+    const destDist = isMobile ? 1.24 : 1.16;
+    const destElev = isMobile ? 0.75 : 1.25;
+    const destTargetYShift = isMobile ? -2.2 : -2.45;
+    return {
+      position: {
+        x: d.position.x + rotOx * distMult * destDist,
+        y: d.position.y + d.cameraOffset.y * distScale + heightBonus + elevBonus + destElev,
+        z: d.position.z + rotOz * distMult * destDist,
+      },
+      target: {
+        x: d.position.x,
+        y: d.position.y + d.lookOffset.y + destTargetYShift,
+        z: d.position.z + d.lookOffset.z,
+      },
+    };
+  }
+
+  if (effectiveWorkspaceMode === 'focused' && id !== 'home') {
+    // Serene wide perimeter perspective behind the full-viewport work surface
+    const focusDist = isMobile ? 1.48 : 1.56;
+    const focusElev = isMobile ? 3.2 : 4.6;
+    return {
+      position: {
+        x: d.position.x + rotOx * distMult * focusDist,
+        y: d.position.y + d.cameraOffset.y * distScale + heightBonus + elevBonus + focusElev,
+        z: d.position.z + rotOz * distMult * focusDist,
+      },
+      target: {
+        x: d.position.x,
+        y: d.position.y + 1.4,
+        z: d.position.z,
+      },
+    };
+  }
 
   return {
     position: {
-      x: d.position.x + d.cameraOffset.x * distScale,
-      y: d.position.y + d.cameraOffset.y * distScale + heightBonus,
-      z: d.position.z + d.cameraOffset.z * distScale,
+      x: d.position.x + rotOx * distMult,
+      y: d.position.y + d.cameraOffset.y * distScale + heightBonus + elevBonus,
+      z: d.position.z + rotOz * distMult,
     },
     target: {
-      x: d.position.x + d.lookOffset.x + mobileHomeCenterX + panelTargetShiftX,
-      y: d.position.y + d.lookOffset.y + mobileHomeShiftY + panelTargetShiftY,
+      x: d.position.x + d.lookOffset.x + mobileHomeCenterX,
+      y: d.position.y + d.lookOffset.y + mobileHomeShiftY,
       z: d.position.z + d.lookOffset.z,
     },
   };
+}
+
+/**
+ * Deterministic mapping from real project state into 3D architectural geometry specs.
+ * Never invents progress, milestones, or collaborators — returns neutral base geometry when empty.
+ */
+export function computeProjectArchitectureSpec(
+  telemetry: ActiveProjectTelemetry | null | undefined,
+): ProjectArchitectureSpec {
+  if (!telemetry) {
+    return {
+      maturityTiers: 1,
+      completionRatio: 0,
+      hasTasks: false,
+      progressColumnHeight: 0.25,
+      milestoneArcs: 0,
+      memberPylons: 0,
+      focusPlaneAngle: 0,
+      accentIntensity: 0.45,
+    };
+  }
+
+  const maturityRaw = String(telemetry.maturityLevel || '').toLowerCase();
+  const maturityTiers: 1 | 2 | 3 =
+    maturityRaw === 'established' || maturityRaw === '3'
+      ? 3
+      : maturityRaw === 'active' || maturityRaw === '2'
+        ? 2
+        : 1;
+
+  const total = Math.max(0, Math.floor(telemetry.tasksTotal || 0));
+  const completed = Math.max(0, Math.min(total, Math.floor(telemetry.tasksCompleted || 0)));
+  const hasTasks = total > 0;
+  const completionRatio = hasTasks ? completed / total : 0;
+
+  // Height strictly reflects real maturity base + real task completion fill
+  const progressColumnHeight = 0.55 + (maturityTiers - 1) * 0.45 + completionRatio * 2.1;
+  const milestoneArcs = Math.min(6, Math.max(0, Math.floor(telemetry.milestonesCount || 0)));
+  const memberPylons = Math.min(12, Math.max(0, Math.floor(telemetry.membersCount || 0)));
+  const focusPlaneAngle = TAB_ORBIT_OFFSETS[telemetry.activeTab]?.yaw ?? 0;
+  const accentIntensity = Math.min(1, 0.42 + completionRatio * 0.4 + (maturityTiers - 1) * 0.09);
+
+  return {
+    maturityTiers,
+    completionRatio,
+    hasTasks,
+    progressColumnHeight,
+    milestoneArcs,
+    memberPylons,
+    focusPlaneAngle,
+    accentIntensity,
+  };
+}
+
+/** Deterministic spatial return-point stack helpers */
+export function pushSpatialReturnPoint(
+  stack: SpatialReturnPoint[],
+  point: SpatialReturnPoint,
+  maxItems = 8,
+): SpatialReturnPoint[] {
+  const cleanRoute = point.route.trim();
+  if (!cleanRoute) return stack;
+  if (stack.length > 0 && stack[stack.length - 1].route === cleanRoute) {
+    return stack;
+  }
+  const next = [...stack, { ...point, route: cleanRoute }];
+  return next.length > maxItems ? next.slice(next.length - maxItems) : next;
+}
+
+export function popSpatialReturnPoint(
+  stack: SpatialReturnPoint[],
+): { target: SpatialReturnPoint | null; rest: SpatialReturnPoint[] } {
+  if (stack.length === 0) return { target: null, rest: [] };
+  const target = stack[stack.length - 1];
+  return { target, rest: stack.slice(0, -1) };
 }
 
 /** Cycle districts deterministically (used by Arrow keys, swipe, and dock buttons) */
@@ -515,10 +702,19 @@ export function computeProjectNodePositions(
   return limited.map((proj, idx) => {
     const angle = (idx / Math.max(count, 1)) * Math.PI * 2 - Math.PI / 4;
     const radius = 3.2 + (idx % 2) * 1.15;
-    const maturityNum = typeof proj.maturityLevel === 'number'
-      ? proj.maturityLevel
-      : Number(proj.maturityLevel) || 2;
-    const height = 1.6 + Math.min(5, Math.max(1, maturityNum)) * 0.62;
+    const maturityRaw = proj.maturityLevel;
+    const maturityNum =
+      typeof maturityRaw === 'number'
+        ? maturityRaw
+        : maturityRaw === 'established'
+          ? 3
+          : maturityRaw === 'active'
+            ? 2
+            : maturityRaw === 'idea'
+              ? 1
+              : Number(maturityRaw) || 1;
+    const taskBoost = Math.min(1.0, Math.max(0, (proj.openTaskCount ?? 0) * 0.14));
+    const height = 1.15 + Math.min(5, Math.max(1, maturityNum)) * 0.52 + taskBoost;
     return {
       slug: proj.slug,
       name: proj.name,

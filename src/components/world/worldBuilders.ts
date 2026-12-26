@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import {
   WORLD_DISTRICTS,
   computeCommunityNodePositions,
+  computeProjectArchitectureSpec,
   computeProjectNodePositions,
+  getDistrictById,
   getUniqueWorldEdges,
+  type ActiveProjectTelemetry,
   type WorldCommunityNodeInput,
   type WorldDistrict,
   type WorldDistrictId,
@@ -40,11 +43,14 @@ export interface BuiltWorld {
   interactables: THREE.Object3D[];
   dynamicProjectGroup: THREE.Group;
   dynamicCommunityGroup: THREE.Group;
+  dynamicProjectSanctuaryGroup: THREE.Group;
   animated: AnimatedRef[];
   beaconRings: Record<WorldDistrictId, THREE.Mesh>;
   causewayEdges: CausewayEdgeRef[];
   geometries: THREE.BufferGeometry[];
   rebuildProjectNodes: (projects: WorldProjectNodeInput[]) => void;
+  highlightProjectNode: (slug: string | null) => void;
+  rebuildActiveProjectSanctuary: (telemetry: ActiveProjectTelemetry | null) => void;
   rebuildCommunityNodes: (nodes: WorldCommunityNodeInput[]) => void;
 }
 
@@ -601,13 +607,24 @@ export function buildDraftworkWorld(
   // Dynamic real-data sculptural node containers
   const dynamicProjectGroup = new THREE.Group();
   const dynamicCommunityGroup = new THREE.Group();
+  const dynamicProjectSanctuaryGroup = new THREE.Group();
+  const projectsDistrict = getDistrictById('projects');
+  dynamicProjectSanctuaryGroup.position.set(
+    projectsDistrict.position.x,
+    projectsDistrict.position.y,
+    projectsDistrict.position.z,
+  );
   root.add(dynamicProjectGroup);
   root.add(dynamicCommunityGroup);
+  root.add(dynamicProjectSanctuaryGroup);
 
   const projectGeos: THREE.BufferGeometry[] = [];
   const projectInteractables: THREE.Object3D[] = [];
+  const projectRings = new Map<string, THREE.Mesh>();
+  const projectCaps = new Map<string, THREE.Mesh>();
   const communityGeos: THREE.BufferGeometry[] = [];
   const communityInteractables: THREE.Object3D[] = [];
+  const sanctuaryGeos: THREE.BufferGeometry[] = [];
 
   const clearDynamic = (
     group: THREE.Group,
@@ -627,37 +644,77 @@ export function buildDraftworkWorld(
     }
   };
 
+  let highlightedProjectSlug: string | null = null;
+
+  const highlightProjectNode = (slug: string | null) => {
+    highlightedProjectSlug = slug;
+    projectRings.forEach((ring, key) => {
+      ring.material = slug && key === slug ? palette.electricVioletGlow : palette.poolRing;
+    });
+    projectCaps.forEach((cap, key) => {
+      cap.material = slug && key === slug ? palette.silverGlow : palette.brushedSilver;
+    });
+  };
+
   const rebuildProjectNodes = (projects: WorldProjectNodeInput[]) => {
     clearDynamic(dynamicProjectGroup, projectGeos, projectInteractables);
+    projectRings.clear();
+    projectCaps.clear();
     const layout = computeProjectNodePositions(projects);
-    const dropGeo = track(projectGeos, new THREE.SphereGeometry(0.4, 20, 16));
+
+    const plinthGeo = track(projectGeos, new THREE.CylinderGeometry(0.46, 0.56, 0.14, 16));
+    const coreGeo = track(projectGeos, new THREE.CylinderGeometry(0.24, 0.31, 1.0, 12));
+    const capGeo = track(projectGeos, new THREE.CylinderGeometry(0.28, 0.28, 0.06, 12));
+    const ringGeo = track(projectGeos, new THREE.TorusGeometry(0.62, 0.022, 8, 32));
+
     layout.forEach((node, idx) => {
       const g = new THREE.Group();
       g.position.set(node.position.x, node.position.y, node.position.z);
 
+      // Grounded obsidian plinth seated squarely at y = 0
+      const plinth = new THREE.Mesh(plinthGeo, palette.obsidianMatte);
+      plinth.position.y = 0.07;
+      plinth.receiveShadow = true;
+      g.add(plinth);
+
+      // Smoked-glass architectural monolith shaft scaled strictly by real maturity & open tasks
       const mat =
         idx % 3 === 0
           ? palette.smokedViolet
           : idx % 3 === 1
             ? palette.smokedIndigo
             : palette.smokedSilver;
-      const drop = new THREE.Mesh(dropGeo, mat);
-      const scaleY = 0.9 + node.height * 0.25;
-      drop.position.y = 0.8 + scaleY * 0.4;
-      drop.scale.set(0.84, scaleY, 0.84);
-      g.add(drop);
+      const shaftH = Math.max(0.85, node.height * 0.92);
+      const shaft = new THREE.Mesh(coreGeo, mat);
+      shaft.scale.set(1, shaftH, 1);
+      shaft.position.y = 0.14 + shaftH * 0.5;
+      shaft.castShadow = false;
+      g.add(shaft);
+
+      // Brushed-silver architectural crown collar
+      const cap = new THREE.Mesh(capGeo, palette.brushedSilver);
+      cap.position.y = 0.17 + shaftH;
+      g.add(cap);
+      projectCaps.set(node.slug, cap);
+
+      // Grounded sanctuary selection ring
+      const ring = new THREE.Mesh(ringGeo, palette.poolRing);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.04;
+      g.add(ring);
+      projectRings.set(node.slug, ring);
 
       const proxy = new THREE.Mesh(
-        track(projectGeos, new THREE.SphereGeometry(0.95, 10, 8)),
+        track(projectGeos, new THREE.CylinderGeometry(0.68, 0.68, shaftH + 0.6, 10)),
         palette.hitProxy,
       );
-      proxy.position.y = 1.2 + scaleY * 0.4;
+      proxy.position.y = (shaftH + 0.4) * 0.5;
       proxy.layers.set(1);
       proxy.userData.entity = {
         kind: 'project',
         id: node.slug,
         label: node.name,
-        subtitle: 'Open project workspace',
+        subtitle: 'Enter project spatial workspace',
         route: `/projects/${encodeURIComponent(node.slug)}`,
       } satisfies WorldEntityMeta;
       g.add(proxy);
@@ -666,6 +723,90 @@ export function buildDraftworkWorld(
       projectInteractables.push(proxy);
       dynamicProjectGroup.add(g);
     });
+
+    if (highlightedProjectSlug) {
+      highlightProjectNode(highlightedProjectSlug);
+    }
+  };
+
+  /**
+   * Data-driven architectural rig mounted inside the Projects sanctuary strictly from
+   * real activeProjectTelemetry. Zero fake progress, milestones, or collaborators.
+   */
+  const rebuildActiveProjectSanctuary = (telemetry: ActiveProjectTelemetry | null) => {
+    clearDynamic(dynamicProjectSanctuaryGroup, sanctuaryGeos, []);
+    if (!telemetry) return;
+
+    const spec = computeProjectArchitectureSpec(telemetry);
+
+    // 1. Maturity tier plinth discs (1 = idea, 2 = active, 3 = established)
+    for (let t = 0; t < spec.maturityTiers; t++) {
+      const outerR = 3.6 - t * 0.62;
+      const tierGeo = track(sanctuaryGeos, new THREE.CylinderGeometry(outerR * 0.96, outerR, 0.14, 32));
+      const tierMesh = new THREE.Mesh(
+        tierGeo,
+        t === spec.maturityTiers - 1 ? palette.nightVioletMatte : palette.obsidianMatte,
+      );
+      tierMesh.position.y = 0.07 + t * 0.15;
+      tierMesh.receiveShadow = true;
+      dynamicProjectSanctuaryGroup.add(tierMesh);
+    }
+
+    // 2. Central real-progress column & brushed-silver completion collar
+    const colBaseY = spec.maturityTiers * 0.15;
+    const colH = spec.progressColumnHeight;
+    const colGeo = track(sanctuaryGeos, new THREE.CylinderGeometry(0.42, 0.56, colH, 16));
+    const colMat = spec.hasTasks && spec.completionRatio >= 0.75
+      ? palette.smokedViolet
+      : spec.hasTasks
+        ? palette.smokedIndigo
+        : palette.obsidianMatte;
+    const colMesh = new THREE.Mesh(colGeo, colMat);
+    colMesh.position.y = colBaseY + colH * 0.5;
+    dynamicProjectSanctuaryGroup.add(colMesh);
+
+    const collarGeo = track(sanctuaryGeos, new THREE.TorusGeometry(0.76, 0.036, 10, 48));
+    const collarMat = spec.hasTasks && spec.completionRatio > 0
+      ? palette.electricVioletGlow
+      : palette.brushedSilver;
+    const collar = new THREE.Mesh(collarGeo, collarMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = colBaseY + colH;
+    dynamicProjectSanctuaryGroup.add(collar);
+
+    // 3. Milestone architectural arc ribs (exact count up to 6 from real project milestones)
+    if (spec.milestoneArcs > 0) {
+      const arcGeo = track(sanctuaryGeos, new THREE.TorusGeometry(2.85, 0.032, 8, 36, Math.PI * 0.24));
+      for (let i = 0; i < spec.milestoneArcs; i++) {
+        const arc = new THREE.Mesh(arcGeo, i % 2 === 0 ? palette.brushedSilver : palette.highlightVioletGlow);
+        arc.position.y = 2.6 + (i % 2) * 0.35;
+        arc.rotation.set(
+          Math.PI * 0.42,
+          spec.focusPlaneAngle + (i / spec.milestoneArcs) * Math.PI * 2,
+          0.18,
+        );
+        dynamicProjectSanctuaryGroup.add(arc);
+      }
+    }
+
+    // 4. Collaborator perimeter pylons (exact count up to 12 from real active members)
+    if (spec.memberPylons > 0) {
+      const pylonGeo = track(sanctuaryGeos, new THREE.CylinderGeometry(0.055, 0.08, 1.05, 8));
+      const beaconGeo = track(sanctuaryGeos, new THREE.SphereGeometry(0.085, 12, 10));
+      for (let i = 0; i < spec.memberPylons; i++) {
+        const a = (i / spec.memberPylons) * Math.PI * 2 + spec.focusPlaneAngle * 0.5;
+        const r = 4.18;
+        const px = Math.cos(a) * r;
+        const pz = Math.sin(a) * r;
+        const pylon = new THREE.Mesh(pylonGeo, palette.obsidianMatte);
+        pylon.position.set(px, 0.52, pz);
+        dynamicProjectSanctuaryGroup.add(pylon);
+
+        const tip = new THREE.Mesh(beaconGeo, palette.silverGlow);
+        tip.position.set(px, 1.1, pz);
+        dynamicProjectSanctuaryGroup.add(tip);
+      }
+    }
   };
 
   const rebuildCommunityNodes = (nodes: WorldCommunityNodeInput[]) => {
@@ -727,11 +868,14 @@ export function buildDraftworkWorld(
     interactables,
     dynamicProjectGroup,
     dynamicCommunityGroup,
+    dynamicProjectSanctuaryGroup,
     animated,
     beaconRings,
     causewayEdges,
     geometries,
     rebuildProjectNodes,
+    highlightProjectNode,
+    rebuildActiveProjectSanctuary,
     rebuildCommunityNodes,
   };
 }

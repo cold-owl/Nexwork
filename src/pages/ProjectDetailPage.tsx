@@ -3,7 +3,9 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ChevronDown, ChevronUp, Maximize2, Minimize2, X } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
+import { useOptionalWorld } from '../app/WorldContext';
 import { useFocusMode } from '../components/layout/AppLayout';
+import { CollaborationRolesPanel } from '../components/projects/CollaborationRolesPanel';
 import type {
   ContributionType,
   DifficultyLevel,
@@ -44,7 +46,6 @@ import {
   type TaskQuickFilter,
   type WorkspaceTabId,
 } from '../components/workspace/workspaceTypes';
-import { SpatialStage } from '../components/spatial/SpatialStage';
 
 const BASE_TABS: Array<{ id: WorkspaceTabId; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -62,6 +63,7 @@ export default function ProjectDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const world = useOptionalWorld();
   const { focusMode, setFocusMode, toggleFocusMode } = useFocusMode();
 
   const [project, setProject] = useState<ProjectDetail | null>(null);
@@ -167,6 +169,33 @@ export default function ProjectDetailPage() {
   );
 
   const activeTab = normalizeWorkspaceTab(searchParams.get('tab'), canEdit);
+  const setActiveProjectTelemetry = world?.setActiveProjectTelemetry;
+  const emitWorldEvent = world?.emitWorldEvent;
+
+  // Publish real project telemetry to the single persistent 3D world
+  useEffect(() => {
+    if (!setActiveProjectTelemetry || !project) return;
+    const completedCount = project.tasks.filter((t) => t.status === 'completed').length;
+    const activeMembersCount = project.members.filter((m) => m.membershipStatus === 'active').length;
+    setActiveProjectTelemetry({
+      slug: project.slug,
+      name: project.name,
+      category: project.category,
+      maturityLevel: project.maturityLevel,
+      tasksTotal: project.tasks.length,
+      tasksCompleted: completedCount,
+      milestonesCount: project.milestones.length,
+      membersCount: activeMembersCount,
+      activeTab,
+      updatedAt: project.lastActivityAt,
+    });
+  }, [setActiveProjectTelemetry, project, activeTab]);
+
+  useEffect(() => {
+    return () => {
+      setActiveProjectTelemetry?.(null);
+    };
+  }, [setActiveProjectTelemetry]);
 
   const selectTab = useCallback(
     (tab: WorkspaceTabId, opts?: { taskFilter?: TaskQuickFilter }) => {
@@ -180,8 +209,11 @@ export default function ProjectDetailPage() {
         next.set('tab', tab);
       }
       setSearchParams(next, { replace: true });
+      if (tab === 'knowledge' || tab === 'roadmap' || tab === 'github') {
+        emitWorldEvent?.({ type: 'document_opened', targetId: tab });
+      }
     },
-    [searchParams, setSearchParams],
+    [searchParams, setSearchParams, emitWorldEvent],
   );
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
@@ -371,6 +403,9 @@ export default function ProjectDetailPage() {
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
+      if (patch.status === 'completed') {
+        world?.emitWorldEvent({ type: 'task_completed', targetId: taskId });
+      }
       await loadProject();
       return true;
     } catch (err) {
@@ -717,35 +752,27 @@ export default function ProjectDetailPage() {
   return (
     <div className="min-h-full">
       {!focusMode ? (
-        <section className="relative overflow-hidden border-b border-line bg-[radial-gradient(ellipse_90%_85%_at_18%_0%,rgba(118,41,217,0.14)_0%,transparent_72%)]">
-          <div className="pointer-events-none absolute inset-0 lg:left-[28%] opacity-35">
-            <SpatialStage
-              kind="projects"
-              frameless
-              data={{
-                seed: project.slug,
-                stage: project.maturityLevel === 'established' ? 2 : project.maturityLevel === 'active' ? 1 : 0,
-                primaryCount: project.tasks.length,
-                secondaryCount: activeMembers.length,
-              }}
-              heightClass="h-full"
-            />
-          </div>
-          <div className="relative max-w-[1360px] mx-auto px-5 md:px-10 py-6 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono uppercase tracking-[0.14em] text-ink-muted">
-            <span>
-              <span className="text-accent">Project</span> · {project.maturityLevel} architecture
-            </span>
-            <div className="flex flex-wrap items-center gap-4">
-              <span>
-                {activeMembers.length} members · {project.tasks.length} tasks
+        <div className="hidden sm:block border-b border-line/70">
+          <div className="max-w-[1480px] mx-auto px-5 md:px-8 lg:px-10 py-2.5 flex items-center justify-between gap-4 text-[11px] font-mono text-ink-muted">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="text-accent shrink-0">{project.category}</span>
+              <span aria-hidden="true" className="opacity-50">/</span>
+              <span className="capitalize shrink-0">{project.maturityLevel} stage</span>
+              <span aria-hidden="true" className="opacity-50">/</span>
+              <span className="tabular-nums truncate">
+                {project.tasks.filter((t) => t.status === 'completed').length}/{project.tasks.length} tasks done
               </span>
+            </div>
+            <div className="flex items-center gap-4 tabular-nums shrink-0">
+              <span>{activeMembers.length} members</span>
+              <span>{project.milestones.length} milestones</span>
               <span className="text-ink-secondary">/{project.slug}</span>
             </div>
           </div>
-        </section>
+        </div>
       ) : null}
 
-      <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-8 lg:py-10">
+      <div className={focusMode ? 'w-full max-w-[1680px] mx-auto px-4 md:px-7 py-5 lg:py-6' : 'max-w-[1480px] mx-auto px-5 md:px-8 lg:px-10 py-6 lg:py-8'}>
       <WorkspaceHeader
         project={project}
         isSignedIn={Boolean(user)}
@@ -794,8 +821,8 @@ export default function ProjectDetailPage() {
       ) : null}
 
       {/* Workspace Navigation */}
-      <div className="border-b border-line mt-4 flex items-center justify-between gap-4">
-        <div className="overflow-x-auto min-w-0 flex-1">
+      <div className="relative border-b border-line mt-4 flex items-center">
+        <div className="overflow-x-auto no-scrollbar min-w-0 flex-1 pr-6 sm:pr-0">
           <div
             role="tablist"
             aria-label="Project workspace sections"
@@ -829,7 +856,7 @@ export default function ProjectDetailPage() {
                   tabIndex={selected ? 0 : -1}
                   onClick={() => selectTab(tab.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`relative py-3.5 text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`relative py-3.5 text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
                     selected ? 'text-ink' : 'text-ink-secondary hover:text-ink'
                   }`}
                 >
@@ -847,25 +874,10 @@ export default function ProjectDetailPage() {
             })}
           </div>
         </div>
-        <button
-          type="button"
-          onClick={toggleFocusMode}
-          aria-pressed={focusMode}
-          title={focusMode ? 'Exit focus view (Esc)' : 'Hide site header and footer for focus view'}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-ink whitespace-nowrap shrink-0 py-1.5 px-2 rounded-md hover:bg-surface-hover transition-colors cursor-pointer"
-        >
-          {focusMode ? (
-            <>
-              <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Exit focus</span>
-            </>
-          ) : (
-            <>
-              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Focus</span>
-            </>
-          )}
-        </button>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none sm:hidden absolute right-0 top-0 bottom-0 w-10 bg-gradient-to-l from-canvas/95 to-transparent"
+        />
       </div>
 
       {/* Active Panel */}
@@ -993,6 +1005,7 @@ export default function ProjectDetailPage() {
                 </div>
               ) : null}
             </div>
+            <CollaborationRolesPanel projectSlug={project.slug} canManage={canEdit} />
           </div>
         ) : null}
 
