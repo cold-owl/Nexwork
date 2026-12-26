@@ -302,3 +302,149 @@ test('Academy video discovery degrades honestly without a YouTube key and detect
     legacy.db.close();
   }
 });
+
+
+test('AI-authored Academy plans are generated from profile, persisted, safely projected, and server-graded', async () => {
+  const { db, d1 } = createSqliteD1();
+  const originalFetch = globalThis.fetch;
+  try {
+    const user = makeUser('academy-ai-plan-user');
+    const profile = await invoke(d1, user, '/api/academy/profile', 'PUT', {
+      experienceLevel: 'beginner',
+      knownLanguages: [],
+      targetLanguages: ['python'],
+      goalId: 'python-zero',
+      customGoal: 'Build a tested command-line task manager',
+      pace: 'steady',
+      dailyMinutes: 40,
+      explanationStyle: 'step_by_step',
+    });
+    assert.equal(profile.status, 200);
+
+    const modelPlan = {
+      title: 'Build a Reliable Python Task Manager',
+      summary: 'A practical path from Python fundamentals to a tested command-line application.',
+      targetOutcome: 'Design, implement, test and package a small maintainable task manager.',
+      estimatedWeeks: 4,
+      tracks: [{
+        name: 'Python Application Engineering',
+        paradigm: 'Procedural to modular programming',
+        difficulty: 'beginner',
+        summary: 'Learn Python by incrementally building a real task manager.',
+        ecosystem: 'Python 3 and the standard library',
+        lessons: [
+          {
+            key: 'values-and-output', title: 'Values and Program Output', stage: 'foundation', difficulty: 'beginner',
+            estimatedMinutes: 25, prerequisiteKeys: [],
+            objectives: ['Represent task names as strings', 'Print readable task summaries'],
+            explanation: 'Python programs transform values into useful results. A string is a sequence of characters, and print writes a readable representation to standard output. Start with a small task title and trace how the value moves from assignment to output.',
+            codeLanguage: 'python', codeTitle: 'A first task label', code: 'task = "Read a chapter"\\nprint(task)',
+            walkthrough: ['Assign a string to task.', 'Pass that value to print.', 'Observe the exact output.'],
+            concepts: ['strings', 'output'], videoSearchQuery: 'Python strings and print beginner tutorial',
+            question: 'What does print(task) display when task contains the string "Read a chapter"?',
+            options: ['The variable name task', 'Read a chapter', 'The number of characters only', 'An empty line'],
+            answerIndex: 1, answerExplanation: 'print evaluates the variable and displays the string value stored in it.',
+            hints: ['Trace the assignment before the print call.'], evaluationCriteria: ['Understands variable lookup and output'],
+            expectedOutputHint: 'Read a chapter', starterCode: 'task = "Read a chapter"\\n',
+          },
+          {
+            key: 'collections', title: 'Store Multiple Tasks', stage: 'understanding', difficulty: 'beginner',
+            estimatedMinutes: 30, prerequisiteKeys: ['values-and-output'],
+            objectives: ['Store multiple tasks in a list', 'Access an item by its zero-based index'],
+            explanation: 'A list keeps an ordered sequence of values. Indexing starts at zero, so the first item is at index 0 and the second item is at index 1. Lists are useful when the application must preserve the order in which tasks were added.',
+            codeLanguage: 'python', codeTitle: 'A small task list', code: 'tasks = ["Read", "Build", "Review"]\\nprint(tasks[1])',
+            walkthrough: ['Create the ordered list.', 'Select index 1.', 'Print the selected value.'],
+            concepts: ['lists', 'indexing'], videoSearchQuery: 'Python lists and indexing tutorial',
+            question: 'Which value is selected by tasks[1] in ["Read", "Build", "Review"]?',
+            options: ['Read', 'Build', 'Review', 'The list length'],
+            answerIndex: 1, answerExplanation: 'List indexing is zero-based: index 0 is Read and index 1 is Build.',
+            hints: ['Count indexes starting at zero.'], evaluationCriteria: ['Applies zero-based indexing'],
+            expectedOutputHint: 'Build', starterCode: '',
+          },
+          {
+            key: 'functions', title: 'Extract Reusable Operations', stage: 'guided_practice', difficulty: 'beginner',
+            estimatedMinutes: 35, prerequisiteKeys: ['collections'],
+            objectives: ['Define a function with def', 'Return a value for another part of the program'],
+            explanation: 'Functions give a name to a reusable operation. Parameters provide inputs and return sends a result back to the caller. A function that returns a value is easier to test and compose than one that only prints a message.',
+            codeLanguage: 'python', codeTitle: 'A task label helper', code: 'def format_task(name):\\n    return f"[ ] {name}"',
+            walkthrough: ['Define format_task.', 'Accept the task name.', 'Return the formatted label.'],
+            concepts: ['functions', 'return-values'], videoSearchQuery: 'Python functions parameters return tutorial',
+            question: 'What does return do inside a Python function?',
+            options: ['Always prints to the terminal', 'Sends a result back to the caller', 'Restarts the Python interpreter', 'Creates a new module'],
+            answerIndex: 1, answerExplanation: 'return ends the current function call and provides the specified value to the caller.',
+            hints: ['Think about the value assigned by result = format_task("Read").'], evaluationCriteria: ['Explains function return semantics'],
+            expectedOutputHint: 'It sends a result back to the caller.', starterCode: '',
+          },
+          {
+            key: 'testing', title: 'Test the Task Logic', stage: 'assessment', difficulty: 'beginner',
+            estimatedMinutes: 40, prerequisiteKeys: ['functions'],
+            objectives: ['Check a function against expected values', 'Include at least one boundary case'],
+            explanation: 'Tests turn assumptions into executable checks. A useful unit test gives the function a known input and compares its result with the exact expected output. Boundary cases such as empty strings reveal behavior that ordinary examples can miss.',
+            codeLanguage: 'python', codeTitle: 'An exact assertion', code: 'assert format_task("Read") == "[ ] Read"',
+            walkthrough: ['Call the helper with known input.', 'Compare actual and expected values.', 'Let the assertion fail when they differ.'],
+            concepts: ['unit-testing', 'assertions'], videoSearchQuery: 'Python unit testing assert beginner',
+            question: 'What happens when a Python assert condition evaluates to False?',
+            options: ['The test is silently marked as passed', 'An AssertionError is raised', 'The function returns None automatically', 'The program repeats the assertion forever'],
+            answerIndex: 1, answerExplanation: 'A failed assert raises AssertionError, making the unexpected behavior visible.',
+            hints: ['Recall the exception raised by a failed assertion.'], evaluationCriteria: ['Recognizes assertion failure behavior'],
+            expectedOutputHint: 'An AssertionError is raised.', starterCode: '',
+          },
+        ],
+      }],
+    };
+
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(modelPlan) }] } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    const generated = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {
+      focus: 'Build a tested command-line task manager',
+    }, {
+      ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_API_KEY: 'test-only-key',
+    });
+    assert.equal(generated.status, 201, await generated.clone().text());
+    const body = await readJson<{ plan: {
+      id: string;
+      version: number;
+      title: string;
+      tracks: Array<{ id: string; lessons: Array<{ id: string; exercise: { mcqOptions?: string[]; mcqAnswerIndex?: number; expectedOutputHint?: string } }> }>;
+    } }>(generated);
+    assert.equal(body.plan.title, modelPlan.title);
+    assert.equal(body.plan.version, 1);
+    assert.equal(body.plan.tracks.length, 1);
+    assert.equal(body.plan.tracks[0].lessons.length, 4);
+    const firstLesson = body.plan.tracks[0].lessons[0];
+    assert.equal(firstLesson.exercise.mcqOptions?.length, 4);
+    assert.equal(Object.hasOwn(firstLesson.exercise, 'mcqAnswerIndex'), false);
+    assert.equal(firstLesson.exercise.expectedOutputHint, 'Use the lesson explanation and your own reasoning; submit to receive feedback.');
+
+    const reloaded = await invoke(d1, user, '/api/academy/plan');
+    assert.equal(reloaded.status, 200);
+    const reloadedBody = await readJson<{ plan: { id: string; title: string; tracks: Array<{ lessons: Array<{ id: string }> }> } }>(reloaded);
+    assert.equal(reloadedBody.plan.id, body.plan.id);
+    assert.equal(reloadedBody.plan.tracks[0].lessons[0].id, firstLesson.id);
+
+    const submission = await invoke(d1, user, '/api/academy/submissions', 'POST', {
+      lessonId: firstLesson.id,
+      codeOrAnswer: 'Read a chapter',
+      mcqSelectedIndex: 1,
+      hintsUsed: 0,
+    });
+    assert.equal(submission.status, 201, await submission.clone().text());
+    const submissionBody = await readJson<{ submission: { passed: boolean; score: number; feedback: string }; progress: { status: string } }>(submission);
+    assert.equal(submissionBody.submission.passed, true);
+    assert.equal(submissionBody.submission.score, 100);
+    assert.match(submissionBody.submission.feedback, /print evaluates the variable/i);
+    assert.equal(submissionBody.progress.status, 'completed');
+
+    const overview = await invoke(d1, user, '/api/academy/overview');
+    const overviewBody = await readJson<{ recommendations: { nextLessonId: string | null; totalPlanLessons: number; completedLessons: number } }>(overview);
+    assert.equal(overviewBody.recommendations.totalPlanLessons, 4);
+    assert.equal(overviewBody.recommendations.completedLessons, 1);
+    assert.ok(overviewBody.recommendations.nextLessonId);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});
