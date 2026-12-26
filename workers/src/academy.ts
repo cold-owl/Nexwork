@@ -655,8 +655,7 @@ export async function handleAcademyWorkerRoute(
     }
     if (routeMatch && method === 'POST') {
       const auth = await requireAuth();
-      const rejected = authRequired(auth);
-      if (rejected) return rejected;
+      if (isAuthRejected(auth)) return auth.response;
       let lessonId: string;
       try { lessonId = decodeURIComponent(routeMatch[1]); } catch { return badInput(request, env, 'Invalid lesson identifier.'); }
       const found = getLessonById(lessonId);
@@ -684,8 +683,7 @@ export async function handleAcademyWorkerRoute(
     }
     if (pathname === '/api/academy/submissions' && method === 'POST') {
       const auth = await requireAuth();
-      const rejected = authRequired(auth);
-      if (rejected) return rejected;
+      if (isAuthRejected(auth)) return auth.response;
       const body = await readJsonBody(request);
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
       const parsed = submissionSchema.safeParse(body.data);
@@ -767,15 +765,13 @@ export async function handleAcademyWorkerRoute(
     }
     if (pathname === '/api/academy/mentor/messages' && method === 'GET') {
       const auth = await requireAuth();
-      const rejected = authRequired(auth);
-      if (rejected) return rejected;
+      if (isAuthRejected(auth)) return auth.response;
       const rows = await env.DB.prepare('SELECT id, role, content, lesson_id, provider, is_live_ai, created_at FROM academy_mentor_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 80').bind(auth.user.id).all<MentorRow>();
       return jsonResponse({ messages: rows.results.reverse().map(mapMentor), status: publicAiStatus(env) }, 200, request, env, { noStore: true });
     }
     if (pathname === '/api/academy/mentor/ask' && method === 'POST') {
       const auth = await requireAuth();
-      const rejected = authRequired(auth);
-      if (rejected) return rejected;
+      if (isAuthRejected(auth)) return auth.response;
       if (!allowAcademyAiRequest(auth.user.id)) return jsonResponse({ error: 'Rate limit reached for AI Mentor. Please wait before asking again.' }, 429, request, env, { noStore: true });
       const body = await readJsonBody(request);
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
@@ -818,8 +814,7 @@ export async function handleAcademyWorkerRoute(
     }
     if (pathname === '/api/academy/forum' && method === 'POST') {
       const auth = await requireAuth();
-      const rejected = authRequired(auth);
-      if (rejected) return rejected;
+      if (isAuthRejected(auth)) return auth.response;
       const body = await readJsonBody(request);
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
       const parsed = forumCreateSchema.safeParse(body.data);
@@ -835,8 +830,7 @@ export async function handleAcademyWorkerRoute(
     }
     if (forumReplyMatch && method === 'POST') {
       const auth = await requireAuth();
-      const rejected = authRequired(auth);
-      if (rejected) return rejected;
+      if (isAuthRejected(auth)) return auth.response;
       let postId: string;
       try { postId = decodeURIComponent(forumReplyMatch[1]); } catch { return badInput(request, env, 'Invalid forum post identifier.'); }
       const exists = await env.DB.prepare('SELECT id FROM academy_forum_posts WHERE id = ?').bind(postId).first<{ id: string }>();
@@ -854,8 +848,7 @@ export async function handleAcademyWorkerRoute(
     }
     if (forumAiMatch && method === 'POST') {
       const auth = await requireAuth();
-      const rejected = authRequired(auth);
-      if (rejected) return rejected;
+      if (isAuthRejected(auth)) return auth.response;
       if (!allowAcademyAiRequest(auth.user.id)) return jsonResponse({ error: 'Rate limit reached. Try again in a minute.' }, 429, request, env, { noStore: true });
       let postId: string;
       try { postId = decodeURIComponent(forumAiMatch[1]); } catch { return badInput(request, env, 'Invalid forum post identifier.'); }
@@ -878,8 +871,7 @@ export async function handleAcademyWorkerRoute(
     }
     if (forumAcceptMatch && method === 'POST') {
       const auth = await requireAuth();
-      const rejected = authRequired(auth);
-      if (rejected) return rejected;
+      if (isAuthRejected(auth)) return auth.response;
       let postId: string;
       try { postId = decodeURIComponent(forumAcceptMatch[1]); } catch { return badInput(request, env, 'Invalid forum post identifier.'); }
       const postRow = await env.DB.prepare('SELECT author_user_id FROM academy_forum_posts WHERE id = ?').bind(postId).first<{ author_user_id: string }>();
@@ -897,8 +889,7 @@ export async function handleAcademyWorkerRoute(
     }
     if (forumReportMatch && method === 'POST') {
       const auth = await requireAuth();
-      const rejected = authRequired(auth);
-      if (rejected) return rejected;
+      if (isAuthRejected(auth)) return auth.response;
       let postId: string;
       try { postId = decodeURIComponent(forumReportMatch[1]); } catch { return badInput(request, env, 'Invalid forum post identifier.'); }
       const post = await env.DB.prepare('SELECT reports_count FROM academy_forum_posts WHERE id = ?').bind(postId).first<{ reports_count: number }>();
