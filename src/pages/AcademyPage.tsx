@@ -313,13 +313,25 @@ export default function AcademyPage() {
         e.preventDefault();
         const nextIdx = e.key === 'ArrowRight' ? idx + 1 : idx - 1;
         if (nextIdx >= 0 && nextIdx < activeTrack.lessons.length) {
-          setSelectedLessonId(activeTrack.lessons[nextIdx].id);
+          const nextLesson = activeTrack.lessons[nextIdx];
+          const blockedBy = nextLesson.prerequisites.filter(
+            (prerequisiteId) => progress[prerequisiteId]?.status !== 'completed',
+          );
+          if (blockedBy.length === 0) {
+            setSelectedLessonId(nextLesson.id);
+            setErrorBanner(null);
+          } else {
+            const titles = blockedBy.map((id) =>
+              planTracks.flatMap((track) => track.lessons).find((lesson) => lesson.id === id)?.title ?? id,
+            );
+            setErrorBanner('Complete these prerequisite lessons first: ' + titles.join(', '));
+          }
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeLesson.id, activeTrack.lessons, quickOpen]);
+  }, [activeLesson.id, activeTrack.lessons, planTracks, progress, quickOpen]);
 
   const goChamber = (id: AcademyChamberId) => {
     navigate(id === 'entrance' ? '/academy' : `/academy/${id}`);
