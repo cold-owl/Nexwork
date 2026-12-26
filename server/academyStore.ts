@@ -3,7 +3,6 @@ import type express from 'express';
 import { z } from 'zod';
 import {
   ACADEMY_GOAL_TEMPLATES,
-  ACADEMY_LANGUAGE_TRACKS,
   updateConceptMastery,
   type AcademyForumPostRecord,
   type AcademyLesson,
