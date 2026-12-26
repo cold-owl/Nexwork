@@ -24,7 +24,6 @@ interface AcademyOnboardingProps {
 
 export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardingProps) {
   const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel>(profile?.experienceLevel ?? 'beginner');
-  const [knownLanguages, setKnownLanguages] = useState<string[]>(profile?.knownLanguages ?? []);
   const [knownLanguageInput, setKnownLanguageInput] = useState<string>((profile?.knownLanguages ?? []).join(', '));
   const [targetLanguageInput, setTargetLanguageInput] = useState<string>((profile?.targetLanguages ?? []).join(', '));
   const [goalId, setGoalId] = useState<string>(profile?.goalId ?? 'python-zero');
@@ -38,7 +37,6 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
   useEffect(() => {
     if (!profile) return;
     setExperienceLevel(profile.experienceLevel);
-    setKnownLanguages(profile.knownLanguages);
     setKnownLanguageInput(profile.knownLanguages.join(', '));
     setTargetLanguageInput(profile.targetLanguages.join(', '));
     setGoalId(profile.goalId);
