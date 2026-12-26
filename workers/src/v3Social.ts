@@ -6,7 +6,7 @@
  * must use relational state and session-derived identity.
  */
 import { z } from 'zod';
-import { canTransitionOpportunityStatus, explainTalentMatch } from '../../src/lib/v3OrgsOpportunities.ts';
+import { canTransitionOpportunityStatus, explainTalentMatch, type OpportunityStatus } from '../../src/lib/v3OrgsOpportunities.ts';
 import { AI_CAPABILITY_REGISTRY, AI_SAFEGUARDS } from '../../src/lib/v3AiAutomation.ts';
 import { checkRateLimit, RATE_LIMIT_POLICIES } from './rateLimit.ts';
 import { isUniqueConstraintError, normalizeSlug, safeJsonParse } from './d1Compat.ts';
@@ -45,6 +45,11 @@ function mapOrg(row: Record<string, unknown>) {
     memberCount: Number(row.member_count ?? 0), teamCount: Number(row.team_count ?? 0),
     createdAt: String(row.created_at), updatedAt: String(row.updated_at),
   };
+}
+async function projectSlugById(db: Env['DB'], projectId: string | null): Promise<string | null> {
+  if (!projectId) return null;
+  const row = await db.prepare('SELECT slug FROM projects WHERE id = ?').bind(projectId).first<{ slug: string }>();
+  return row?.slug ?? null;
 }
 function mapOpportunity(row: Record<string, unknown>) {
   return {
