@@ -755,6 +755,43 @@ test('personal data export includes the owner’s Academy and AI usage records w
     "INSERT INTO ai_usage_logs (id, user_id, project_id, task_id, provider_name, authorized_private_context, status, created_at) VALUES ('ai-usage-export', ?, NULL, 'idea_refinement', 'gemini', 0, 'succeeded', ?)",
   ).run(owner.userId, now);
 
+  db.prepare(
+    'INSERT INTO portfolio_profiles (user_id, headline, introduction, updated_at) VALUES (?, ?, ?, ?)',
+  ).run(owner.userId, 'Backend Engineer', 'I build resilient services.', now);
+  db.prepare(
+    'INSERT INTO portfolio_profiles (user_id, headline, introduction, updated_at) VALUES (?, ?, ?, ?)',
+  ).run(other.userId, 'Private Other Profile', 'Do not export this profile.', now);
+  db.prepare(
+    "INSERT INTO portfolio_case_studies (id, user_id, slug, title, created_at, updated_at) VALUES ('case-export', ?, 'case-export', 'My case study', ?, ?)",
+  ).run(owner.userId, now, now);
+  db.prepare(
+    "INSERT INTO external_provider_connections (id, user_id, provider_id, external_handle, profile_url, integration_mode, connection_status, granted_scopes_json, token_ref, created_at, updated_at) VALUES ('provider-export', ?, 'github', 'exportowner', 'https://github.com/exportowner', 'profile_link_only', 'connected', '[]', 'very-secret-token-reference', ?, ?)",
+  ).run(owner.userId, now, now);
+  db.prepare(
+    "INSERT INTO cloud_workspace_records (id, user_id, provider_id, state, max_session_minutes, idle_shutdown_minutes, storage_quota_gb, hard_credit_cap, unlimited_plan, created_at, updated_at, external_workspace_id) VALUES ('workspace-export', ?, 'coder_linux', 'stopped', 120, 15, 5, 100, 0, ?, ?, 'external-workspace-secret')",
+  ).run(owner.userId, now, now);
+  db.prepare(
+    "INSERT INTO service_orders (id, service_id, package_tier, buyer_user_id, seller_user_id, title, scope_summary, price_cents, currency, delivery_days, created_at, updated_at) VALUES ('order-export', NULL, NULL, ?, ?, 'My service order', 'Scoped service work', 5000, 'USD', 5, ?, ?)",
+  ).run(owner.userId, other.userId, now, now);
+  db.prepare(
+    "INSERT INTO service_order_messages (id, order_id, sender_user_id, body, created_at) VALUES ('order-message-export', 'order-export', ?, 'A message in my service order', ?)",
+  ).run(other.userId, now);
+  db.prepare(
+    "INSERT INTO network_profiles (user_id, natural_language_intro, updated_at) VALUES (?, 'My network introduction', ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO network_connections (id, requester_id, recipient_id, status, intro_message, created_at, updated_at) VALUES ('connection-export', ?, ?, 'accepted', 'Let us collaborate', ?, ?)",
+  ).run(owner.userId, other.userId, now, now);
+  db.prepare(
+    "INSERT INTO nysor_contributor_ranks (user_id, appointed_rank, appointment_note, updated_at) VALUES (?, 'principal', 'My appointed rank', ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO guilds (id, slug, name, owner_user_id, created_at, updated_at) VALUES ('guild-export', 'export-guild', 'My guild', ?, ?, ?)",
+  ).run(owner.userId, now, now);
+  db.prepare(
+    "INSERT INTO reputation_ledger (id, user_id, entry_type, category, source_type, source_id, amount, reason, idempotency_key, created_at) VALUES ('reputation-export', ?, 'award', 'guild_contribution', 'test', 'test-source', 10, 'My contribution', 'export-reputation-key', ?)",
+  ).run(owner.userId, now);
+
   const response = await api(env, 'GET', '/api/users/me/export', { cookie: owner.cookie });
   assert.equal(response.status, 200, response.text);
   assert.equal(response.json.account.id, owner.userId);
@@ -771,7 +808,17 @@ test('personal data export includes the owner’s Academy and AI usage records w
   assert.equal(response.json.academy.generatedPlans[0].plan_json, '{"privateAnswerKey":2}');
   assert.equal(response.json.aiUsageLogs.length, 1);
   assert.equal(response.json.aiUsageLogs[0].id, 'ai-usage-export');
-  assert.doesNotMatch(response.text, /post-other|Other question|Private other record/);
-  assert.doesNotMatch(response.text, /password_hash|token_hash|test-secret/);
+  assert.equal(response.json.professional.portfolioProfile.headline, 'Backend Engineer');
+  assert.equal(response.json.professional.caseStudies[0].id, 'case-export');
+  assert.equal(response.json.professional.externalProviderConnections[0].id, 'provider-export');
+  assert.equal(response.json.professional.serviceOrders[0].id, 'order-export');
+  assert.equal(response.json.professional.serviceOrderMessages[0].id, 'order-message-export');
+  assert.equal(response.json.network.profile.user_id, owner.userId);
+  assert.equal(response.json.network.connections[0].id, 'connection-export');
+  assert.equal(response.json.ecosystem.nysorRank.appointed_rank, 'principal');
+  assert.equal(response.json.ecosystem.ownedGuilds[0].id, 'guild-export');
+  assert.equal(response.json.ecosystem.reputationLedger[0].id, 'reputation-export');
+  assert.doesNotMatch(response.text, /post-other|Other question|Private other record|Private Other Profile/);
+  assert.doesNotMatch(response.text, /password_hash|token_hash|test-secret|very-secret-token-reference|external-workspace-secret/);
   db.close();
 });
