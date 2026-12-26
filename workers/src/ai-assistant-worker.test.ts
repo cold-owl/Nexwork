@@ -29,14 +29,14 @@ function user(): UserRow {
   };
 }
 
-function database(): D1Database {
+function database(allowQuota = true): D1Database {
   return {
     prepare(sql: string): D1PreparedStatement {
       return {
         bind() { return this; },
         async all<T = unknown>() { return { results: [] as T[] }; },
         async first<T = unknown>() { return null; },
-        async run() { return { success: true, meta: { changes: 0 } }; },
+        async run() { return { success: true, meta: { changes: sql.startsWith('INSERT INTO ai_usage_logs') ? (allowQuota ? 1 : 0) : 1 } }; },
       };
     },
     async batch<T = unknown>(_statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
@@ -61,6 +61,7 @@ async function invoke(
   method = 'POST',
   body?: unknown,
   overrides: Partial<Env> = {},
+  d1: D1Database = database(),
 ): Promise<Response | null> {
   const request = makeRequest(method, body);
   const requireAuth = async () => viewer
@@ -68,7 +69,7 @@ async function invoke(
     : { user: null, response: new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 }) };
   return handleAiAssistantWorkerRoute(
     request,
-    { DB: database(), APP_NAME: 'Draftwork', ENVIRONMENT: 'test', ...overrides } as Env,
+    { DB: d1, APP_NAME: 'Draftwork', ENVIRONMENT: 'test', ...overrides } as Env,
     new URL(request.url).pathname,
     method,
     requireAuth,
@@ -117,6 +118,45 @@ test('AI assistant enforces authentication, capability allowlist, prompt bounds 
   assert.equal(unconfigured?.status, 503);
   const unconfiguredBody = await unconfigured?.json() as { code: string };
   assert.equal(unconfiguredBody.code, 'ai_not_configured');
+});
+
+test('AI assistant requires project context for capabilities registered as context-dependent', async () => {
+  resetRateLimiterForTests();
+  const response = await invoke(user(), 'POST', {
+    taskId: 'task_breakdown',
+    prompt: 'Break the project into reviewable engineering tasks.',
+  }, { AI_PROVIDER: 'gemini', AI_API_KEY: 'test-key' });
+  assert.equal(response?.status, 400);
+  const body = await response?.json() as { code: string };
+  assert.equal(body.code, 'PROJECT_CONTEXT_REQUIRED');
+});
+
+test('AI assistant refuses to use a Gemini key for an explicitly different provider', async () => {
+  resetRateLimiterForTests();
+  const response = await invoke(user(), 'POST', {
+    taskId: 'idea_refinement',
+    prompt: 'Improve this project concept.',
+  }, {
+    AI_PROVIDER: 'openai',
+    GEMINI_API_KEY: 'gemini-only-secret',
+  });
+  assert.equal(response?.status, 503);
+  assert.equal((await response?.json() as { code: string }).code, 'ai_not_configured');
+});
+
+test('AI assistant enforces each capability hourly quota using D1 usage records', async () => {
+  resetRateLimiterForTests();
+  const response = await invoke(user(), 'POST', {
+    taskId: 'idea_refinement',
+    prompt: 'Improve this project concept.',
+  }, {
+    AI_PROVIDER: 'gemini',
+    AI_API_KEY: 'test-key',
+  }, database(false));
+  assert.equal(response?.status, 429);
+  const body = await response?.json() as { code: string; retryAfterSeconds: number };
+  assert.equal(body.code, 'AI_CAPABILITY_RATE_LIMITED');
+  assert.ok(body.retryAfterSeconds > 0);
 });
 
 test('AI assistant requires explicit private-context authorization before reading project records', async () => {
