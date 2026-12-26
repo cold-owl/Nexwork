@@ -1,7 +1,7 @@
 /**
  * THE ACADEMY — Cloudflare Workers + D1 production routes.
  *
- * All learner state is persisted in migration 0026 tables. Browser-reported
+ * Learner progress and community state use migration 0026; AI-authored versioned curricula and private answer keys use migration 0027. Browser-reported
  * execution results are deliberately not accepted as authoritative assessment
  * evidence; only answers that can be checked server-side (currently MCQ) can
  * complete a lesson or increase mastery.
@@ -76,11 +76,11 @@ function publicGeneratedPlan(row: GeneratedPlanRow, data: GeneratedAcademyPlanDa
     tracks,
   };
 }
-async function loadActiveGeneratedPlan(db: Env['DB'], userId: string): Promise<{ row: GeneratedPlanRow; data: GeneratedPlanData } | null> {
+async function loadActiveGeneratedPlan(db: Env['DB'], userId: string): Promise<{ row: GeneratedPlanRow; data: GeneratedAcademyPlanData } | null> {
   const row = await db.prepare("SELECT * FROM academy_generated_plans WHERE user_id = ? AND status = 'active' ORDER BY version DESC LIMIT 1").bind(userId).first<GeneratedPlanRow>();
   if (!row) return null;
   const raw = JSON.parse(row.plan_json) as unknown;
-  const data = mapGeneratedPlan(raw, row.id);
+  const data = mapGeneratedAcademyPlan(raw, row.id);
   return { row, data };
 }
 async function findGeneratedLesson(db: Env['DB'], userId: string, lessonId: string): Promise<{ track: AcademyLanguageTrack; lesson: AcademyLesson } | null> {
