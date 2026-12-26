@@ -19,6 +19,8 @@ import {
   type LessonProgressRecord,
   type MentorMessageRecord,
   type ExplanationStyle,
+  type AcademyLanguageTrack,
+  type AcademyLesson,
 } from '../../src/lib/academy.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
 import type { Env } from './types.ts';
@@ -40,6 +42,192 @@ const profileSchema = z.object({
   dailyMinutes: z.number().int().min(10).max(480).default(45),
   explanationStyle: z.enum(['step_by_step', 'visual_analogies', 'concise_technical', 'code_first']).default('step_by_step'),
 });
+const planGenerateSchema = z.object({
+  focus: z.string().trim().max(1000).optional(),
+  estimatedWeeks: z.number().int().min(1).max(104).optional(),
+});
+const generatedPlanSchema = z.object({
+  title: z.string().trim().min(4).max(140),
+  summary: z.string().trim().min(20).max(900),
+  targetOutcome: z.string().trim().min(10).max(500),
+  estimatedWeeks: z.number().int().min(1).max(104),
+  tracks: z.array(z.object({
+    name: z.string().trim().min(2).max(80),
+    paradigm: z.string().trim().min(2).max(100),
+    difficulty: z.enum(['beginner', 'intermediate', 'advanced']),
+    summary: z.string().trim().min(10).max(500),
+    ecosystem: z.string().trim().min(2).max(100),
+    lessons: z.array(z.object({
+      key: z.string().trim().min(2).max(48),
+      title: z.string().trim().min(4).max(120),
+      stage: z.enum(['foundation', 'understanding', 'guided_practice', 'independent_practice', 'assessment', 'applied_project', 'mastery']),
+      difficulty: z.enum(['beginner', 'intermediate', 'advanced']),
+      estimatedMinutes: z.number().int().min(5).max(240),
+      prerequisiteKeys: z.array(z.string().trim().min(2).max(48)).max(12).default([]),
+      objectives: z.array(z.string().trim().min(4).max(180)).min(2).max(6),
+      explanation: z.string().trim().min(80).max(5000),
+      codeLanguage: z.string().trim().min(2).max(40),
+      codeTitle: z.string().trim().min(3).max(120),
+      code: z.string().max(6000),
+      walkthrough: z.array(z.string().trim().min(4).max(260)).min(2).max(8),
+      concepts: z.array(z.string().trim().min(2).max(64)).min(1).max(10),
+      videoSearchQuery: z.string().trim().min(3).max(140),
+      question: z.string().trim().min(10).max(1200),
+      options: z.array(z.string().trim().min(1).max(400)).length(4),
+      answerIndex: z.number().int().min(0).max(3),
+      answerExplanation: z.string().trim().min(20).max(1200),
+      hints: z.array(z.string().trim().min(5).max(400)).min(1).max(4),
+      evaluationCriteria: z.array(z.string().trim().min(4).max(240)).min(1).max(6),
+      expectedOutputHint: z.string().trim().max(500).default(''),
+      starterCode: z.string().max(6000).default(''),
+    })).min(4).max(16),
+  })).min(1).max(3),
+});
+interface GeneratedPlanRow {
+  id: string;
+  user_id: string;
+  version: number;
+  status: 'active' | 'archived';
+  title: string;
+  summary: string;
+  target_outcome: string;
+  estimated_weeks: number;
+  plan_json: string;
+  provider: string;
+  model: string | null;
+  created_at: string;
+  updated_at: string;
+}
+interface GeneratedPlanData {
+  title: string;
+  summary: string;
+  targetOutcome: string;
+  estimatedWeeks: number;
+  tracks: AcademyLanguageTrack[];
+}
+function slugPart(value: string): string {
+  return value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'lesson';
+}
+function mapGeneratedPlan(raw: unknown, planId: string): GeneratedPlanData {
+  const parsed = generatedPlanSchema.parse(raw);
+  const allLessons = new Map<string, { id: string; key: string }>();
+  const trackSeeds = parsed.tracks.map((track, trackIndex) => {
+    const trackId = 'ai-' + slugPart(track.name) + '-' + (trackIndex + 1);
+    const lessons = track.lessons.map((lesson, lessonIndex) => {
+      const id = ('ap-' + planId.slice(-8) + '-' + slugPart(track.name).slice(0, 12) + '-' + slugPart(lesson.key)).slice(0, 80);
+      if (allLessons.has(lesson.key)) throw new Error('Generated lesson keys must be unique across all tracks.');
+      allLessons.set(lesson.key, { id, key: lesson.key });
+      return { id, lesson, lessonIndex };
+    });
+    return { track, trackId, lessons };
+  });
+  const tracks: AcademyLanguageTrack[] = trackSeeds.map(({ track, trackId, lessons }) => ({
+    id: trackId,
+    name: track.name,
+    paradigm: track.paradigm,
+    difficulty: track.difficulty,
+    summary: track.summary,
+    ecosystem: track.ecosystem,
+    executionSupport: 'guidance_only',
+    executionNote: 'This AI-authored lesson is evaluated by the Academy teacher. Do not treat browser-only test output as verified grading evidence.',
+    lessons: lessons.map(({ id, lesson, lessonIndex }) => {
+      const prerequisites = lesson.prerequisiteKeys.map((key) => {
+        const found = allLessons.get(key);
+        if (!found) throw new Error('Generated plan references an unknown prerequisite: ' + key);
+        return found.id;
+      });
+      return {
+        id,
+        slug: slugPart(lesson.key),
+        order: lessonIndex + 1,
+        title: lesson.title,
+        stage: lesson.stage,
+        difficulty: lesson.difficulty,
+        estimatedMinutes: lesson.estimatedMinutes,
+        prerequisites,
+        objectives: lesson.objectives,
+        explanation: lesson.explanation,
+        codeExample: {
+          language: lesson.codeLanguage,
+          title: lesson.codeTitle,
+          code: lesson.code,
+          walkthrough: lesson.walkthrough,
+        },
+        concepts: lesson.concepts.map((concept) => slugPart(concept)),
+        videoSearchQuery: lesson.videoSearchQuery,
+        exercise: {
+          id: id + '-assessment',
+          title: lesson.title + ' knowledge check',
+          kind: 'mcq',
+          difficulty: lesson.difficulty,
+          prompt: lesson.question,
+          starterCode: lesson.starterCode,
+          expectedOutputHint: lesson.expectedOutputHint || lesson.answerExplanation,
+          hints: lesson.hints,
+          evaluationCriteria: lesson.evaluationCriteria,
+          testCases: [],
+          mcqOptions: lesson.options,
+          mcqAnswerIndex: lesson.answerIndex,
+        },
+      };
+    }),
+  }));
+  for (const track of tracks) {
+    for (const lesson of track.lessons) {
+      if (lesson.prerequisites.includes(lesson.id)) throw new Error('A lesson cannot be its own prerequisite.');
+    }
+  }
+  return {
+    title: parsed.title,
+    summary: parsed.summary,
+    targetOutcome: parsed.targetOutcome,
+    estimatedWeeks: parsed.estimatedWeeks,
+    tracks,
+  };
+}
+function publicGeneratedPlan(row: GeneratedPlanRow, data: GeneratedPlanData) {
+  const tracks = data.tracks.map((track) => ({
+    ...track,
+    lessons: track.lessons.map((lesson) => ({
+      ...lesson,
+      exercise: {
+        ...lesson.exercise,
+        // Never send the answer key or grading rationale to the learner before submission.
+        mcqAnswerIndex: undefined,
+        expectedOutputHint: 'Use the lesson explanation and your own reasoning; submit to receive feedback.',
+      },
+    })),
+  }));
+  return {
+    id: row.id,
+    version: Number(row.version),
+    title: row.title,
+    summary: row.summary,
+    targetOutcome: row.target_outcome,
+    estimatedWeeks: Number(row.estimated_weeks),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    provider: row.provider,
+    tracks,
+  };
+}
+async function loadActiveGeneratedPlan(db: Env['DB'], userId: string): Promise<{ row: GeneratedPlanRow; data: GeneratedPlanData } | null> {
+  const row = await db.prepare("SELECT * FROM academy_generated_plans WHERE user_id = ? AND status = 'active' ORDER BY version DESC LIMIT 1").bind(userId).first<GeneratedPlanRow>();
+  if (!row) return null;
+  const raw = JSON.parse(row.plan_json) as unknown;
+  const data = mapGeneratedPlan(raw, row.id);
+  return { row, data };
+}
+async function findGeneratedLesson(db: Env['DB'], userId: string, lessonId: string): Promise<{ track: AcademyLanguageTrack; lesson: AcademyLesson } | null> {
+  const plan = await loadActiveGeneratedPlan(db, userId);
+  if (!plan) return null;
+  for (const track of plan.data.tracks) {
+    const lesson = track.lessons.find((item) => item.id === lessonId);
+    if (lesson) return { track, lesson };
+  }
+  return null;
+}
+
 const progressSchema = z.object({
   status: z.enum(['not_started', 'in_progress', 'completed']).optional(),
   timeSpentSeconds: z.number().int().min(0).max(14_400).optional(),
@@ -372,7 +560,7 @@ function localTeacherFallback(params: { mode: MentorMode; prompt: string; code?:
     statusNote: params.statusNote || 'Live AI is not configured. Configure ACADEMY_AI_API_KEY (and optional provider, endpoint, and model) in Worker secrets to enable it.',
   };
 }
-async function callAi(env: Env, params: { mode: MentorMode; style: ExplanationStyle; prompt: string; code?: string; lessonTitle?: string | null; lessonContext?: string | null }) {
+async function callAi(env: Env, params: { mode: MentorMode; style: ExplanationStyle; prompt: string; code?: string; lessonTitle?: string | null; lessonContext?: string | null; maxOutputTokens?: number; timeoutMs?: number }) {
   const config = resolveAiConfig(env);
   const fallback = (note?: string) => localTeacherFallback({ ...params, statusNote: note || config.warning || undefined });
   if (!config.configured || !config.apiKey || !config.provider) return fallback();
@@ -383,7 +571,7 @@ async function callAi(env: Env, params: { mode: MentorMode; style: ExplanationSt
   const userMessage = userParts.join('\n\n');
   const system = teacherPrompt(params.mode, params.style);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25_000);
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 25_000);
   try {
     let response: Response;
     let text = '';
@@ -395,7 +583,7 @@ async function callAi(env: Env, params: { mode: MentorMode; style: ExplanationSt
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents: [{ role: 'user', parts: [{ text: userMessage }] }],
-          generationConfig: { temperature: 0.4, maxOutputTokens: 900 },
+          generationConfig: { temperature: 0.4, maxOutputTokens: params.maxOutputTokens ?? 900 },
         }),
         signal: controller.signal,
       });
@@ -410,7 +598,7 @@ async function callAi(env: Env, params: { mode: MentorMode; style: ExplanationSt
           model: config.model,
           messages: [{ role: 'system', content: system }, { role: 'user', content: userMessage }],
           temperature: 0.4,
-          max_tokens: 900,
+          max_tokens: params.maxOutputTokens ?? 900,
         }),
         signal: controller.signal,
       });
@@ -421,7 +609,7 @@ async function callAi(env: Env, params: { mode: MentorMode; style: ExplanationSt
       response = await fetch(config.endpoint as string, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: config.model, max_tokens: 900, system, messages: [{ role: 'user', content: userMessage }] }),
+        body: JSON.stringify({ model: config.model, max_tokens: params.maxOutputTokens ?? 900, system, messages: [{ role: 'user', content: userMessage }] }),
         signal: controller.signal,
       });
       if (!response.ok) return fallback('Configured Anthropic endpoint returned HTTP ' + response.status + '. Showing local Socratic guidance instead.');
