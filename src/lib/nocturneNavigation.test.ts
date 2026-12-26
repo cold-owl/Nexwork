@@ -80,6 +80,7 @@ test('secondary and aliased routes never fall back to the city home overview', (
     ['/privacy', 'discover'],
     ['/terms', 'discover'],
     ['/collaboration', 'community'],
+    ['/mentorship', 'academy'],
     ['/opportunities', 'community'],
     ['/talent', 'community'],
     ['/services', 'wallet'],
