@@ -8,6 +8,7 @@
  */
 
 import type { MasterplanDistrictId } from './nocturneMasterplan';
+import { resolveEndpointRoomForUrl } from './nocturneEndpointRegistry';
 import type { WorldDistrictId, WorkspaceCompositionMode } from './spatialWorld';
 
 export interface UnifiedPlace {
@@ -154,6 +155,13 @@ export function resolveMasterplanDistrictForRoute(pathname: string, search = '')
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
   const tab = params.get('tab')?.toLowerCase() ?? null;
   const view = params.get('view')?.toLowerCase() ?? null;
+
+  // Prefer the complete endpoint registry so nested routes, aliases, and query tabs
+  // cannot silently fall back to Central Nexus. Keep the shared roadmap override
+  // because /discover?view=roadmap is a cross-project Observatory surface.
+  if (path.startsWith('/discover') && view === 'roadmap') return 'observatory';
+  const endpointRoom = resolveEndpointRoomForUrl(pathname, search);
+  if (path === '/' || endpointRoom.endpointId !== 'home') return endpointRoom.districtId;
 
   if (path === '/' || path === '' || path.startsWith('/notifications')) return 'central-nexus';
   if (path.startsWith('/wallet') || path.startsWith('/credits') || path.startsWith('/services') || path.startsWith('/orders')) {
