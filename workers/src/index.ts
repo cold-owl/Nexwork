@@ -270,6 +270,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       turnstile: status.turnstileConfigured ? 'configured' : 'not configured',
       emailDelivery: status.emailDeliveryConfigured ? 'configured' : 'not configured',
       emailProvider: status.emailProvider || 'not configured',
+      aiProvider: env.GEMINI_API_KEY || (env.AI_PROVIDER && env.AI_API_KEY) ? 'configured' : 'not configured',
       r2: status.r2Configured ? 'configured' : 'not configured',
       realtime: status.realtimeDurableObjects,
     }, 200, request, env, { noStore: true });
@@ -1245,16 +1246,6 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   );
   if (academyResponse) return academyResponse;
 
-  const v3SocialResponse = await handleV3SocialWorkerRoute(
-    request,
-    env,
-    pathname,
-    method,
-    requireAuth,
-    () => resolveSessionUser(env.DB, token),
-  );
-  if (v3SocialResponse) return v3SocialResponse;
-
   const phase26Response = await handlePhase26WorkerRoute(request, env, pathname, method, requireAuth);
   if (phase26Response) return phase26Response;
 
@@ -1267,6 +1258,16 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     () => resolveSessionUser(env.DB, token),
   );
   if (v3Response) return v3Response;
+
+  const v3SocialResponse = await handleV3SocialWorkerRoute(
+    request,
+    env,
+    pathname,
+    method,
+    requireAuth,
+    () => resolveSessionUser(env.DB, token),
+  );
+  if (v3SocialResponse) return v3SocialResponse;
 
   const v4Response = await handleV4WorkerRoute(
     request,
