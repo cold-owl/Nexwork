@@ -2597,10 +2597,10 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           : null;
         // Use the registry's safe concrete route for parameterized destinations;
         // never navigate to literal templates such as /projects/:slug.
-        const route = selected ? getConcreteNavigationRoute({
-          route: selected.room.route,
-          endpointId: selected.room.roomId,
-        } as Parameters<typeof getConcreteNavigationRoute>[0]) : undefined;
+        const endpoint = selected ? getEndpointRoomByRoomId(selected.room.roomId) : undefined;
+        const route = endpoint
+          ? getConcreteNavigationRoute(endpoint)
+          : selected?.room.route;
         if (
           selected &&
           route?.startsWith('/') &&
