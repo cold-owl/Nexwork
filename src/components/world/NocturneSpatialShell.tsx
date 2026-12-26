@@ -173,7 +173,7 @@ export function NocturneSpatialShell() {
           updateRenderSettings({ cameraMode: 'orbit' });
         } else if (viewMode === 'overview' && atlasState === 'FIRST_PERSON_INTERIOR') {
           window.dispatchEvent(new CustomEvent(NOCTURNE_ATLAS_COMMAND_EVENT, {
-            detail: { type: 'return-building', districtId: orientation.districtId },
+            detail: { type: 'return-building' },
           }));
         } else if (viewMode === 'overview' && atlasState !== 'CITY_ATLAS' && atlasState !== 'BUILDING_HOVER') {
           window.dispatchEvent(new CustomEvent(NOCTURNE_ATLAS_COMMAND_EVENT, {
