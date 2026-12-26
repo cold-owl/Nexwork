@@ -4,7 +4,6 @@ import { z } from 'zod';
 import {
   ACADEMY_GOAL_TEMPLATES,
   ACADEMY_LANGUAGE_TRACKS,
-  buildAdaptiveRecommendations,
   getLessonById,
   updateConceptMastery,
   type AcademyForumPostRecord,
