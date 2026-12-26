@@ -150,6 +150,20 @@ test('D1 v3 routes: community subscriptions, bookmarks, mentorship, organization
     assert.equal(bobReg.status, 201);
     const bobToken = String(bobReg.json.token);
 
+    const charlieReg = await call(env, '/api/auth/register', {
+      method: 'POST',
+      body: {
+        username: 'charlie-learner',
+        email: 'charlie-l@example.com',
+        password: 'StrongPassword123!',
+        displayName: 'Charlie Learner',
+        skills: ['SQL'],
+      },
+    });
+    assert.equal(charlieReg.status, 201);
+    const charlieToken = String(charlieReg.json.token);
+    const charlieId = String((charlieReg.json.user as Record<string, unknown>).id);
+
     // 1. Community topic subscriptions (previously 501 in production)
     assert.equal((await call(env, '/api/community/topics/subscriptions')).status, 401);
     const emptySubs = await call(env, '/api/community/topics/subscriptions', { token: bobToken });
@@ -201,6 +215,7 @@ test('D1 v3 routes: community subscriptions, bookmarks, mentorship, organization
         roleMode: 'mentor',
         declaredExpertise: ['Cloudflare Workers', 'TypeScript'],
         availabilityStatus: 'open',
+        maxMentees: 1,
         allowContactRequests: true,
       },
     });
@@ -217,6 +232,13 @@ test('D1 v3 routes: community subscriptions, bookmarks, mentorship, organization
     });
     assert.equal(selfReq.status, 400);
 
+    const noMentorProfile = await call(env, '/api/mentorship/requests', {
+      method: 'POST',
+      token: bobToken,
+      body: { mentorId: charlieId, topic: 'Request without a mentor profile' },
+    });
+    assert.equal(noMentorProfile.status, 409);
+
     const mReq = await call(env, '/api/mentorship/requests', {
       method: 'POST',
       token: bobToken,
@@ -224,6 +246,13 @@ test('D1 v3 routes: community subscriptions, bookmarks, mentorship, organization
     });
     assert.equal(mReq.status, 201);
     const reqId = String((mReq.json.request as Record<string, unknown>).id);
+
+    const duplicatePending = await call(env, '/api/mentorship/requests', {
+      method: 'POST',
+      token: bobToken,
+      body: { mentorId: aliceId, topic: 'Duplicate pending request' },
+    });
+    assert.equal(duplicatePending.status, 409);
 
     const bobReqs = await call(env, '/api/mentorship/requests', { token: bobToken });
     assert.equal(bobReqs.status, 200);
@@ -236,6 +265,20 @@ test('D1 v3 routes: community subscriptions, bookmarks, mentorship, organization
     });
     assert.equal(respond.status, 200);
     assert.equal((respond.json.request as Record<string, unknown>).status, 'accepted');
+
+    const replayRespond = await call(env, `/api/mentorship/requests/${reqId}/respond`, {
+      method: 'POST',
+      token: aliceToken,
+      body: { status: 'declined' },
+    });
+    assert.equal(replayRespond.status, 409);
+
+    const capacityReq = await call(env, '/api/mentorship/requests', {
+      method: 'POST',
+      token: charlieToken,
+      body: { mentorId: aliceId, topic: 'Request after mentor capacity was reached' },
+    });
+    assert.equal(capacityReq.status, 409);
 
     // Mentor who pauses requests blocks incoming requests
     await call(env, '/api/mentorship/profile', {
