@@ -759,6 +759,9 @@ test('personal data export includes the owner’s Academy and AI usage records w
     'INSERT INTO user_coordination_preferences (user_id, timezone, preferred_hours, updated_at) VALUES (?, ?, ?, ?)',
   ).run(owner.userId, 'Asia/Kolkata', 'Evenings', now);
   db.prepare(
+    'INSERT INTO projects (id, slug, owner_id, name, short_description, full_description, category, project_type, difficulty, last_activity_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run('project-export', 'export-project', owner.userId, 'My Export Project', 'Short summary', 'Full project description', 'developer-tools', 'new_idea', 'beginner', now, now, now);
+  db.prepare(
     'INSERT INTO async_team_updates (id, project_id, user_id, completed_summary, working_on_summary, blocked_summary, needs_help, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
   ).run('async-export', 'project-export', owner.userId, 'Finished export tests', 'Reviewing docs', '', now);
   db.prepare(
@@ -798,9 +801,6 @@ test('personal data export includes the owner’s Academy and AI usage records w
     "INSERT INTO ai_usage_logs (id, user_id, project_id, task_id, provider_name, authorized_private_context, status, created_at) VALUES ('ai-usage-export', ?, NULL, 'idea_refinement', 'gemini', 0, 'succeeded', ?)",
   ).run(owner.userId, now);
 
-  db.prepare(
-    'INSERT INTO projects (id, slug, owner_id, name, short_description, full_description, category, project_type, difficulty, last_activity_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run('project-export', 'export-project', owner.userId, 'My Export Project', 'Short summary', 'Full project description', 'developer-tools', 'new_idea', 'beginner', now, now, now);
   db.prepare(
     "INSERT INTO project_tasks (id, project_id, creator_id, assigned_user_id, title, description, difficulty, status, priority, labels_json, created_at, updated_at) VALUES ('task-export', 'project-export', ?, ?, 'My export task', 'A task owned by me', 'beginner', 'open', 'medium', '[]', ?, ?)",
   ).run(owner.userId, other.userId, now, now);
