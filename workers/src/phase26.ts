@@ -405,7 +405,6 @@ export async function handlePhase26WorkerRoute(
         'SELECT project_id, created_at FROM bookmarks WHERE user_id = ?',
       ).bind(auth.user.id),
     ]);
-    const nysorRank = nysorRankRows.results[0] ?? null;
 
     // Export post-Phase-26 user-owned data too. The AI-authored plan JSON is
     // intentionally included for its owner (including private answer keys),
@@ -482,13 +481,12 @@ export async function handlePhase26WorkerRoute(
       env.DB.prepare('SELECT m.* FROM contract_milestones m JOIN project_contracts c ON c.id = m.contract_id WHERE c.client_user_id = ? OR c.awarded_user_id = ? ORDER BY m.created_at ASC').bind(auth.user.id, auth.user.id),
       env.DB.prepare('SELECT d.* FROM marketplace_disputes d LEFT JOIN service_orders o ON o.id = d.order_id WHERE d.reporter_user_id = ? OR o.buyer_user_id = ? OR o.seller_user_id = ? ORDER BY d.created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id),
     ]);
-
-    // Network and direct collaboration data.    const portfolioProfile = portfolioProfileRows.results[0] ?? null;
+    const portfolioProfile = portfolioProfileRows.results[0] ?? null;
     const recruiterAccess = recruiterAccessRows.results[0] ?? null;
     const sellerProfile = sellerProfileRows.results[0] ?? null;
     const eligibilityDeclaration = eligibilityDeclarationRows.results[0] ?? null;
 
- Include messages only in DMs
+    // Network and direct collaboration data. Include messages only in DMs
     // where the exporting user is a participant; channel messages are limited
     // to content authored by that user.
     const [
@@ -524,10 +522,9 @@ export async function handlePhase26WorkerRoute(
       env.DB.prepare('SELECT * FROM network_event_registrations WHERE user_id = ? ORDER BY registered_at ASC').bind(auth.user.id),
       env.DB.prepare('SELECT * FROM network_reports WHERE reporter_id = ? ORDER BY created_at ASC').bind(auth.user.id),
     ]);
+    const networkProfile = networkProfileRows.results[0] ?? null;
 
-    // Extensions, cloud workspace configuration, gaming, Nysor, guild and    const networkProfile = networkProfileRows.results[0] ?? null;
-
-
+    // Extensions, cloud workspace configuration, gaming, Nysor, guild and
     // ecosystem contributions. Omit external workspace identifiers and
     // append-only legacy reward tables that were retired in migration 0023.
     const [
@@ -585,7 +582,7 @@ export async function handlePhase26WorkerRoute(
       env.DB.prepare('SELECT * FROM collaboration_applications WHERE applicant_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
       env.DB.prepare('SELECT * FROM ecosystem_reports WHERE reporter_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
     ]);
-
+    const nysorRank = nysorRankRows.results[0] ?? null;
     return jsonResponse(
       {
         exportedAt: new Date().toISOString(),
