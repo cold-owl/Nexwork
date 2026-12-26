@@ -65,6 +65,19 @@ function aiConfig(env: Env) {
   };
 }
 
+export function getAiAssistantProviderStatus(env: Env): {
+  configured: boolean;
+  provider: string | null;
+  model: string | null;
+} {
+  const config = aiConfig(env);
+  return {
+    configured: config.configured,
+    provider: config.configured ? config.provider : null,
+    model: config.configured ? config.model : null,
+  };
+}
+
 async function requestAi(config: Extract<ReturnType<typeof aiConfig>, { configured: true }>, prompt: string, system: string): Promise<string> {
   if (!config.configured || !config.key || !config.provider || !config.model) throw new Error('AI provider is not configured.');
   const controller = new AbortController();
