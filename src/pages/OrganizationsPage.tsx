@@ -62,7 +62,7 @@ export default function OrganizationsPage() {
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
   const [memberUsername, setMemberUsername] = useState('');
-  const [memberRole, setMemberRole] = useState<'admin' | 'manager' | 'member' | 'observer'>('member');
+  const [memberRole, setMemberRole] = useState<'admin' | 'member'>('member');
   const [linkProjectSlug, setLinkProjectSlug] = useState('');
 
   useEffect(() => {
@@ -287,13 +287,11 @@ export default function OrganizationsPage() {
                 />
                 <select
                   value={memberRole}
-                  onChange={(e) => setMemberRole(e.target.value as 'admin' | 'manager' | 'member' | 'observer')}
+                  onChange={(e) => setMemberRole(e.target.value as 'admin' | 'member')}
                   className="rounded-md border border-line bg-canvas px-2 py-1 text-xs text-ink"
                 >
                   <option value="member">member</option>
-                  <option value="manager">manager</option>
                   <option value="admin">admin</option>
-                  <option value="observer">observer</option>
                 </select>
                 <Button type="submit" size="sm" variant="secondary">Add</Button>
               </form>
