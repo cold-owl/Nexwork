@@ -458,6 +458,16 @@ export async function handlePhase26WorkerRoute(
       contractApplications,
       contractMilestones,
       marketplaceDisputes,
+      hiringRecruiterMemberships,
+      hiringShortlists,
+      hiringPipelineNotes,
+      recruiterBlocks,
+      servicePackages,
+      serviceFaqs,
+      serviceCustomOffers,
+      marketplacePaymentRecords,
+      marketplaceInvoices,
+      attributionDisputes,
     ] = await env.DB.batch([
       env.DB.prepare('SELECT * FROM portfolio_profiles WHERE user_id = ?').bind(auth.user.id),
       env.DB.prepare('SELECT * FROM portfolio_case_studies WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
@@ -480,6 +490,16 @@ export async function handlePhase26WorkerRoute(
       env.DB.prepare('SELECT a.* FROM contract_applications a JOIN project_contracts c ON c.id = a.contract_id WHERE a.applicant_user_id = ? OR c.client_user_id = ? OR c.awarded_user_id = ? ORDER BY a.created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id),
       env.DB.prepare('SELECT m.* FROM contract_milestones m JOIN project_contracts c ON c.id = m.contract_id WHERE c.client_user_id = ? OR c.awarded_user_id = ? ORDER BY m.created_at ASC').bind(auth.user.id, auth.user.id),
       env.DB.prepare('SELECT d.* FROM marketplace_disputes d LEFT JOIN service_orders o ON o.id = d.order_id WHERE d.reporter_user_id = ? OR o.buyer_user_id = ? OR o.seller_user_id = ? ORDER BY d.created_at ASC').bind(auth.user.id, auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM hiring_recruiters WHERE user_id = ? ORDER BY added_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM hiring_shortlists WHERE candidate_user_id = ? OR added_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM hiring_pipeline_notes WHERE author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM recruiter_blocks WHERE developer_user_id = ? OR blocked_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT p.* FROM service_packages p JOIN service_listings s ON s.id = p.service_id WHERE s.seller_user_id = ? ORDER BY p.service_id, p.tier').bind(auth.user.id),
+      env.DB.prepare('SELECT f.* FROM service_faqs f JOIN service_listings s ON s.id = f.service_id WHERE s.seller_user_id = ? ORDER BY f.service_id, f.sort_order').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM service_custom_offers WHERE seller_user_id = ? OR buyer_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT p.id, p.order_id, p.provider_name, p.currency, p.subtotal_cents, p.platform_fee_cents, p.total_cents, p.seller_net_cents, p.payment_status, p.payout_status, p.is_test_transaction, p.created_at, p.updated_at FROM marketplace_payment_records p JOIN service_orders o ON o.id = p.order_id WHERE o.buyer_user_id = ? OR o.seller_user_id = ? ORDER BY p.created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT i.* FROM marketplace_invoices i JOIN service_orders o ON o.id = i.order_id WHERE o.buyer_user_id = ? OR o.seller_user_id = ? ORDER BY i.issued_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM attribution_disputes WHERE requester_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
     ]);
     const portfolioProfile = portfolioProfileRows.results[0] ?? null;
     const recruiterAccess = recruiterAccessRows.results[0] ?? null;
@@ -505,6 +525,9 @@ export async function handlePhase26WorkerRoute(
       hostedEvents,
       eventRegistrations,
       networkReports,
+      dmParticipantSettings,
+      createdSpaceInvites,
+      channelReactions,
     ] = await env.DB.batch([
       env.DB.prepare('SELECT * FROM network_profiles WHERE user_id = ?').bind(auth.user.id),
       env.DB.prepare('SELECT * FROM network_hidden_recommendations WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
@@ -521,6 +544,9 @@ export async function handlePhase26WorkerRoute(
       env.DB.prepare('SELECT * FROM network_events WHERE host_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
       env.DB.prepare('SELECT * FROM network_event_registrations WHERE user_id = ? ORDER BY registered_at ASC').bind(auth.user.id),
       env.DB.prepare('SELECT * FROM network_reports WHERE reporter_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM dm_participants WHERE user_id = ? ORDER BY joined_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT id, space_id, created_by, max_uses, uses_count, expires_at, created_at FROM network_space_invites WHERE created_by = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM network_channel_reactions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
     ]);
     const networkProfile = networkProfileRows.results[0] ?? null;
 
@@ -554,6 +580,11 @@ export async function handlePhase26WorkerRoute(
       collaborationRoles,
       collaborationApplications,
       ecosystemReports,
+      createdSquads,
+      guildMembershipEvents,
+      guildChallengeEntries,
+      challengeAwards,
+      challengeReviewHistory,
     ] = await env.DB.batch([
       env.DB.prepare('SELECT * FROM extensions WHERE creator_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
       env.DB.prepare('SELECT * FROM extension_installations WHERE user_id = ? ORDER BY installed_at ASC').bind(auth.user.id),
@@ -581,6 +612,11 @@ export async function handlePhase26WorkerRoute(
       env.DB.prepare('SELECT * FROM collaboration_roles WHERE created_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
       env.DB.prepare('SELECT * FROM collaboration_applications WHERE applicant_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
       env.DB.prepare('SELECT * FROM ecosystem_reports WHERE reporter_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM squads WHERE leader_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT * FROM guild_membership_events WHERE user_id = ? OR actor_user_id = ? ORDER BY created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT * FROM guild_challenge_entries WHERE registered_by_user_id = ? ORDER BY created_at ASC').bind(auth.user.id),
+      env.DB.prepare('SELECT a.* FROM challenge_awards a LEFT JOIN challenge_submissions s ON s.id = a.submission_id WHERE a.awarded_by_user_id = ? OR s.submitter_user_id = ? ORDER BY a.created_at ASC').bind(auth.user.id, auth.user.id),
+      env.DB.prepare('SELECT r.* FROM challenge_reviews r LEFT JOIN challenge_submissions s ON s.id = r.submission_id WHERE r.reviewer_user_id = ? OR s.submitter_user_id = ? ORDER BY r.created_at ASC').bind(auth.user.id, auth.user.id),
     ]);
     const nysorRank = nysorRankRows.results[0] ?? null;
     return jsonResponse(
@@ -624,6 +660,16 @@ export async function handlePhase26WorkerRoute(
           contractApplications: contractApplications.results,
           contractMilestones: contractMilestones.results,
           marketplaceDisputes: marketplaceDisputes.results,
+          recruiterMemberships: hiringRecruiterMemberships.results,
+          hiringShortlists: hiringShortlists.results,
+          authoredHiringNotes: hiringPipelineNotes.results,
+          recruiterBlocks: recruiterBlocks.results,
+          servicePackages: servicePackages.results,
+          serviceFaqs: serviceFaqs.results,
+          customOffers: serviceCustomOffers.results,
+          paymentSummaries: marketplacePaymentRecords.results,
+          invoices: marketplaceInvoices.results,
+          attributionDisputes: attributionDisputes.results,
         },
         network: {
           profile: networkProfile,
@@ -641,6 +687,9 @@ export async function handlePhase26WorkerRoute(
           hostedEvents: hostedEvents.results,
           eventRegistrations: eventRegistrations.results,
           reports: networkReports.results,
+          dmParticipantSettings: dmParticipantSettings.results,
+          createdInvites: createdSpaceInvites.results,
+          channelReactions: channelReactions.results,
         },
         ecosystem: {
           createdExtensions: createdExtensions.results,
@@ -669,6 +718,11 @@ export async function handlePhase26WorkerRoute(
           collaborationRoles: collaborationRoles.results,
           collaborationApplications: collaborationApplications.results,
           reports: ecosystemReports.results,
+          createdSquads: createdSquads.results,
+          guildMembershipEvents: guildMembershipEvents.results,
+          guildChallengeEntries: guildChallengeEntries.results,
+          challengeAwards: challengeAwards.results,
+          challengeReviewHistory: challengeReviewHistory.results,
         },
         note: 'Sensitive authentication credentials, provider tokens/references, API-key hashes and payment-provider references are excluded. AI-generated plan contents and private assessment keys are included only in this authenticated export for the plan owner. Shared direct-message history is included only for conversations where this account is a participant.',
 
