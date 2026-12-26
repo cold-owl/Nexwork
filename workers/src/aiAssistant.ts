@@ -53,7 +53,7 @@ function aiConfig(env: Env) {
   };
 }
 
-async function requestAi(config: NonNullable<ReturnType<typeof aiConfig>>, prompt: string, system: string): Promise<string> {
+async function requestAi(config: Extract<ReturnType<typeof aiConfig>, { configured: true }>, prompt: string, system: string): Promise<string> {
   if (!config.configured || !config.key || !config.provider || !config.model) throw new Error('AI provider is not configured.');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25_000);
