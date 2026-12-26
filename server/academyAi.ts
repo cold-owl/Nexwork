@@ -345,7 +345,7 @@ export async function runAcademyAi(params: {
   const parts: string[] = [];
   if (params.lessonContext) parts.push(`Current lesson context:\n${params.lessonContext}`);
   if (params.code?.trim()) parts.push(`Learner code:\n\`\`\`\n${params.code.slice(0, 8000)}\n\`\`\``);
-  parts.push(`Learner request:\n${params.prompt.slice(0, 4000)}`);
+  parts.push(`Learner request:\n${params.prompt.slice(0, params.maxOutputTokens ? 12_000 : 4_000)}`);
   const userMessage = parts.join('\n\n');
 
   try {
@@ -412,7 +412,7 @@ export async function runAcademyAi(params: {
           temperature: 0.35,
           max_tokens: params.maxOutputTokens ?? 900,
         }),
-      });
+      }, params.timeoutMs ?? 30_000);
       if (!resp.ok) {
         return buildLocalSocraticFallback({
           mode: params.mode,
@@ -458,7 +458,7 @@ export async function runAcademyAi(params: {
           system: systemInstruction,
           messages: [{ role: 'user', content: userMessage }],
         }),
-      });
+      }, params.timeoutMs ?? 30_000);
       if (!resp.ok) {
         return buildLocalSocraticFallback({
           mode: params.mode,
