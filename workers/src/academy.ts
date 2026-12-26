@@ -898,7 +898,45 @@ export async function handleAcademyWorkerRoute(
         submissions = submissionRows.results.map(mapSubmission);
         recentMentor = mentorRows.results.reverse().map(mapMentor);
       }
-      const recommendations = buildAdaptiveRecommendations({ profile, progress, mastery });
+      const activePlan = viewer ? await loadActiveGeneratedPlan(env.DB, viewer.id) : null;
+      let recommendations: {
+        nextLesson: { lesson: AcademyLesson; reason: string } | null;
+        revisionConcepts: ConceptMasteryRecord[];
+        overallCompletionPct: number;
+        totalPlanLessons: number;
+        completedLessons: number;
+      };
+      if (activePlan) {
+        const plannedLessons = activePlan.data.tracks.flatMap((track) => track.lessons);
+        const completedLessons = plannedLessons.filter((lesson) => progress[lesson.id]?.status === 'completed').length;
+        const revisionConcepts = Object.values(mastery)
+          .filter((item) => item.attempts > 0 && (item.masteryScore < 65 || item.needsRevision))
+          .sort((a, b) => a.masteryScore - b.masteryScore)
+          .slice(0, 5);
+        const nextLesson = plannedLessons.find((lesson) => {
+          const status = progress[lesson.id]?.status;
+          return status !== 'completed' && lesson.prerequisites.every((id) => progress[id]?.status === 'completed');
+        });
+        recommendations = {
+          nextLesson: nextLesson ? {
+            lesson: nextLesson,
+            reason: progress[nextLesson.id]?.status === 'in_progress' ? 'Continue your AI-generated learning plan' : 'Next prerequisite-ready lesson in your plan',
+          } : null,
+          revisionConcepts,
+          overallCompletionPct: plannedLessons.length ? Math.round(completedLessons / plannedLessons.length * 100) : 0,
+          totalPlanLessons: plannedLessons.length,
+          completedLessons,
+        };
+      } else {
+        const legacy = buildAdaptiveRecommendations({ profile, progress, mastery });
+        recommendations = {
+          nextLesson: legacy.nextLesson ? { lesson: legacy.nextLesson.lesson, reason: legacy.nextLesson.reason } : null,
+          revisionConcepts: legacy.revisionConcepts,
+          overallCompletionPct: legacy.overallCompletionPct,
+          totalPlanLessons: legacy.planLessons.length,
+          completedLessons: legacy.planLessons.filter((item) => item.status === 'completed').length,
+        };
+      }
       return jsonResponse({
         signedIn: Boolean(viewer),
         status: publicAiStatus(env),
@@ -912,8 +950,8 @@ export async function handleAcademyWorkerRoute(
           nextLessonReason: recommendations.nextLesson?.reason ?? null,
           revisionConcepts: recommendations.revisionConcepts,
           overallCompletionPct: recommendations.overallCompletionPct,
-          totalPlanLessons: recommendations.planLessons.length,
-          completedLessons: recommendations.planLessons.filter((item) => item.status === 'completed').length,
+          totalPlanLessons: recommendations.totalPlanLessons,
+          completedLessons: recommendations.completedLessons,
         },
         goalTemplatesCount: ACADEMY_GOAL_TEMPLATES.length,
         tracksCount: ACADEMY_LANGUAGE_TRACKS.length,
