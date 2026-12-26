@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   ACADEMY_GOAL_TEMPLATES,
-  ACADEMY_LANGUAGE_TRACKS,
   type ExperienceLevel,
   type ExplanationStyle,
   type LearnerProfile,
@@ -26,6 +25,8 @@ interface AcademyOnboardingProps {
 export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardingProps) {
   const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel>(profile?.experienceLevel ?? 'beginner');
   const [knownLanguages, setKnownLanguages] = useState<string[]>(profile?.knownLanguages ?? []);
+  const [knownLanguageInput, setKnownLanguageInput] = useState<string>((profile?.knownLanguages ?? []).join(', '));
+  const [targetLanguageInput, setTargetLanguageInput] = useState<string>((profile?.targetLanguages ?? []).join(', '));
   const [goalId, setGoalId] = useState<string>(profile?.goalId ?? 'python-zero');
   const [customGoal, setCustomGoal] = useState<string>(profile?.customGoal ?? '');
   const [pace, setPace] = useState<StudyPace>(profile?.pace ?? 'steady');
@@ -38,6 +39,8 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
     if (!profile) return;
     setExperienceLevel(profile.experienceLevel);
     setKnownLanguages(profile.knownLanguages);
+    setKnownLanguageInput(profile.knownLanguages.join(', '));
+    setTargetLanguageInput(profile.targetLanguages.join(', '));
     setGoalId(profile.goalId);
     setCustomGoal(profile.customGoal);
     setPace(profile.pace);
@@ -45,20 +48,17 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
     setExplanationStyle(profile.explanationStyle);
   }, [profile?.updatedAt]);
 
-  const toggleKnown = (id: string) => {
-    setKnownLanguages((prev) => (prev.includes(id) ? prev.filter((k) => k !== id) : [...prev, id]));
-  };
-
   const handleSave = async () => {
     if (!signedIn) return;
     setSaving(true);
     setSaveError(null);
     const goal = ACADEMY_GOAL_TEMPLATES.find((g) => g.id === goalId);
+    const parseList = (value: string) => [...new Set(value.split(',').map((item) => item.trim()).filter(Boolean).map((item) => item.slice(0, 32)))].slice(0, 20);
     try {
       await onSave({
         experienceLevel,
-        knownLanguages,
-        targetLanguages: goal?.targetTrackIds ?? ['python'],
+        knownLanguages: parseList(knownLanguageInput),
+        targetLanguages: parseList(targetLanguageInput).length ? parseList(targetLanguageInput) : goal?.targetTrackIds ?? [],
         goalId,
         customGoal: customGoal.trim(),
         pace,
@@ -150,29 +150,27 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
         </label>
       </div>
 
-      <div className="space-y-1.5">
-        <span className="font-mono text-[10px] uppercase text-[#8f99bd]">
-          Languages You Already Know (skip redundant intro)
-        </span>
-        <div className="flex flex-wrap gap-1.5">
-          {ACADEMY_LANGUAGE_TRACKS.map((t) => {
-            const active = knownLanguages.includes(t.id);
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => toggleKnown(t.id)}
-                className={`border px-2 py-0.5 text-[10px] ${
-                  active
-                    ? 'border-[#a78bfa] bg-[#2a2350] text-[#f1f0f7]'
-                    : 'border-white/10 bg-[#0b0e1b] text-[#9da7cb] hover:border-white/25'
-                }`}
-              >
-                {t.name}
-              </button>
-            );
-          })}
-        </div>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <label className="space-y-1">
+          <span className="font-mono text-[10px] uppercase text-[#8f99bd]">Languages / Skills You Already Know</span>
+          <input
+            type="text"
+            value={knownLanguageInput}
+            onChange={(e) => setKnownLanguageInput(e.target.value)}
+            placeholder="e.g. Python, HTML, SQL"
+            className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="font-mono text-[10px] uppercase text-[#8f99bd]">Topics / Languages to Learn</span>
+          <input
+            type="text"
+            value={targetLanguageInput}
+            onChange={(e) => setTargetLanguageInput(e.target.value)}
+            placeholder="e.g. Rust, distributed systems, APIs"
+            className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
+          />
+        </label>
       </div>
 
       <input
