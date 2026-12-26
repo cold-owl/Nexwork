@@ -21,7 +21,8 @@ function createFullMigratedD1(): { db: DatabaseSync; d1: D1Database } {
     db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'));
   }
 
-  const makeStmt = (sql: string, bound: unknown[] = []): D1PreparedStatement => ({
+  const makeStmt = (sql: string, bound: unknown[] = []): D1PreparedStatement & { __query: string } => ({
+    __query: sql,
     bind(...values: unknown[]) {
       return makeStmt(sql, values);
     },
@@ -43,9 +44,15 @@ function createFullMigratedD1(): { db: DatabaseSync; d1: D1Database } {
     },
     async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
       const out: D1Result<T>[] = [];
-      for (const s of statements) {
-        const res = await s.run();
-        out.push({ results: [], success: res.success, meta: res.meta });
+      for (const statement of statements) {
+        const query = (statement as D1PreparedStatement & { __query?: string }).__query ?? '';
+        if (/^\\s*SELECT\\b/i.test(query)) {
+          const res = await statement.all<T>();
+          out.push({ results: res.results, success: true, meta: { changes: 0 } });
+        } else {
+          const res = await statement.run();
+          out.push({ results: [], success: res.success, meta: res.meta });
+        }
       }
       return out;
     },
