@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   NOCTURNE_PLACES,
-  getDistrictForRoute,
   getPlaceByMasterplanId,
   resolveHeaderRouteLabel,
   resolveMasterplanDistrictForRoute,
@@ -10,6 +9,7 @@ import {
   shouldShowWorldExplorationChrome,
 } from './nocturneNavigation';
 import { MASTERPLAN_DISTRICTS } from './nocturneMasterplan';
+import { getDistrictForRoute } from './spatialWorld';
 
 test('NOCTURNE_PLACES covers every single masterplan district exactly once', () => {
   const masterplanIds = new Set(MASTERPLAN_DISTRICTS.map((d) => d.id));
