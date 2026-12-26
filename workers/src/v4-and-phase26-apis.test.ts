@@ -661,3 +661,69 @@ test('v4 Achievements, Case Studies, Hiring Pipeline/Privacy/Blocks & Project Co
   assert.equal((db.prepare('SELECT COUNT(*) AS cnt FROM contract_applications').get() as { cnt: number }).cnt, 1);
   assert.equal((db.prepare('SELECT COUNT(*) AS cnt FROM hiring_pipeline_notes').get() as { cnt: number }).cnt, 1);
 });
+
+
+test('personal data export includes the owner’s Academy and AI usage records without leaking another user’s data', async () => {
+  const { db, d1 } = createFullMigratedD1();
+  const env = makeEnv(d1);
+  const owner = await registerUser(env, 'exportowner', 'export-owner@example.com', 'Export Owner');
+  const other = await registerUser(env, 'exportother', 'export-other@example.com', 'Other User');
+  const now = new Date().toISOString();
+
+  db.prepare(
+    "INSERT INTO academy_learner_profiles (user_id, experience_level, known_languages_json, target_languages_json, goal_id, custom_goal, pace, daily_minutes, explanation_style, weak_areas_json, strengths_json, updated_at) VALUES (?, 'beginner', '[]', '[\"python\"]', 'python-zero', 'Build a CLI', 'steady', 30, 'step_by_step', '[]', '[]', ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO academy_learner_profiles (user_id, experience_level, known_languages_json, target_languages_json, goal_id, custom_goal, pace, daily_minutes, explanation_style, weak_areas_json, strengths_json, updated_at) VALUES (?, 'advanced', '[\"rust\"]', '[\"go\"]', 'custom', 'Other user data', 'intensive', 60, 'code_first', '[]', '[]', ?)",
+  ).run(other.userId, now);
+  db.prepare(
+    "INSERT INTO academy_lesson_progress (user_id, lesson_id, status, time_spent_seconds, video_completed, attempts, updated_at) VALUES (?, 'lesson-1', 'completed', 240, 1, 1, ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO academy_concept_mastery (user_id, concept, attempts, passes, mastery_score, last_practiced_at, needs_revision) VALUES (?, 'variables', 1, 1, 100, ?, 0)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO academy_submissions (id, user_id, lesson_id, exercise_id, code_or_answer, passed, score, hints_used, feedback, evaluated_by, created_at) VALUES ('sub-export', ?, 'lesson-1', 'exercise-1', 'my answer', 1, 100, 0, 'Correct', 'local_rubric', ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO academy_mentor_messages (id, user_id, role, content, lesson_id, provider, is_live_ai, tokens_estimated, created_at) VALUES ('mentor-export', ?, 'assistant', 'Your explanation', 'lesson-1', 'gemini', 1, 50, ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO academy_forum_posts (id, author_user_id, author_name, author_username, title, body, tags_json, reports_count, created_at) VALUES ('post-export', ?, 'Export Owner', 'exportowner', 'My question', 'My forum content', '[]', 0, ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO academy_forum_posts (id, author_user_id, author_name, author_username, title, body, tags_json, reports_count, created_at) VALUES ('post-other', ?, 'Other User', 'exportother', 'Other question', 'Private other record', '[]', 0, ?)",
+  ).run(other.userId, now);
+  db.prepare(
+    "INSERT INTO academy_forum_replies (id, post_id, author_user_id, author_name, body, created_at) VALUES ('reply-export', 'post-export', ?, 'Export Owner', 'My reply', ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO academy_forum_reports (id, post_id, reporter_user_id, reason, created_at) VALUES ('report-export', 'post-export', ?, 'My report', ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO academy_generated_plans (id, user_id, version, status, title, summary, target_outcome, estimated_weeks, plan_json, provider, model, created_at, updated_at) VALUES ('plan-export', ?, 1, 'active', 'My plan', 'A personalized plan for learning.', 'Build a tested CLI application.', 4, '{\"privateAnswerKey\":2}', 'gemini', 'gemini-test', ?, ?)",
+  ).run(owner.userId, now, now);
+  db.prepare(
+    "INSERT INTO ai_usage_logs (id, user_id, project_id, task_id, provider_name, authorized_private_context, status, created_at) VALUES ('ai-usage-export', ?, NULL, 'idea_refinement', 'gemini', 0, 'succeeded', ?)",
+  ).run(owner.userId, now);
+
+  const response = await api(env, 'GET', '/api/users/me/export', { cookie: owner.cookie });
+  assert.equal(response.status, 200, response.text);
+  assert.equal(response.json.account.id, owner.userId);
+  assert.equal(response.json.academy.profile.user_id, owner.userId);
+  assert.equal(response.json.academy.lessonProgress.length, 1);
+  assert.equal(response.json.academy.conceptMastery.length, 1);
+  assert.equal(response.json.academy.submissions.length, 1);
+  assert.equal(response.json.academy.mentorMessages.length, 1);
+  assert.equal(response.json.academy.forumPosts.length, 1);
+  assert.equal(response.json.academy.forumPosts[0].id, 'post-export');
+  assert.equal(response.json.academy.forumReplies.length, 1);
+  assert.equal(response.json.academy.forumReports.length, 1);
+  assert.equal(response.json.academy.generatedPlans.length, 1);
+  assert.equal(response.json.academy.generatedPlans[0].plan_json, '{"privateAnswerKey":2}');
+  assert.equal(response.json.aiUsageLogs.length, 1);
+  assert.equal(response.json.aiUsageLogs[0].id, 'ai-usage-export');
+  assert.doesNotMatch(response.text, /post-other|Other question|Private other record/);
+  assert.doesNotMatch(response.text, /password_hash|token_hash|test-secret/);
+  db.close();
+});
