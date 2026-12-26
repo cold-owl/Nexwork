@@ -40,6 +40,14 @@ test('every application route resolves deterministically to its matching physica
   assert.equal(resolveMasterplanDistrictForRoute('/academy/labs'), 'the-academy');
   assert.equal(resolveMasterplanDistrictForRoute('/gaming'), 'frontier');
   assert.equal(resolveMasterplanDistrictForRoute('/nysor'), 'frontier');
+  assert.equal(resolveMasterplanDistrictForRoute('/academy/mentor'), 'the-academy');
+  assert.equal(resolveMasterplanDistrictForRoute('/wallet', '?section=reputation'), 'exchange');
+  assert.equal(resolveMasterplanDistrictForRoute('/network', '?tab=messages'), 'commons');
+  assert.equal(resolveMasterplanDistrictForRoute('/u/example'), 'commons');
+  assert.equal(resolveMasterplanDistrictForRoute('/u/example/portfolio'), 'commons');
+  assert.equal(resolveMasterplanDistrictForRoute('/admin'), 'central-nexus');
+  assert.equal(resolveMasterplanDistrictForRoute('/settings'), 'central-nexus');
+  assert.equal(resolveMasterplanDistrictForRoute('/projects/example', '?tab=tasks'), 'project-district');
 });
 
 test('game exploration chrome (crosshair, WASD, joystick) never leaks onto workspaces, hero, or overlays', () => {
