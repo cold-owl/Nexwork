@@ -14,7 +14,7 @@ This guide documents the manual, approval-gated workflow for the configured remo
 
 The repository currently defines a contiguous migration sequence from `0001_initial_schema.sql` through `0027_ai_authored_academy_plans.sql`. The script also retains legacy baseline and v3 verification modes. Use `verify-full` for the current full-schema assertion; do not mistake the historical `verify` (19-table) or `verify-v3` modes for full-schema verification.
 
-**Critical distinction:** The documented 25-migration in-memory SQLite rehearsal predates migrations 0026 and 0027 and is not a remote D1 inspection. The updated 27-migration provisioning expectations require a fresh rehearsal. The remote production migration ledger and schema remain unverified until the read-only workflow is run against the actual database.
+**Critical distinction:** CI now rehearses the complete 0001–0027 migration chain in an in-memory SQLite database and verifies the expected full schema. This is a local/CI validation only; it is not a remote D1 inspection. The remote production migration ledger and schema remain unverified until the read-only workflow is run against the actual database.
 
 ## 1. Workflow safety
 
@@ -60,7 +60,7 @@ The workflow requires:
 
 Migration 0023 drops five legacy/conversion tables: `dp_legacy_migration_snapshots`, `dp_legacy_migration_batches`, `credit_ledger_entries`, `gaming_points_ledger`, and `nysor_progression_ledger`. Before allowing it, the script requires its explicit destructive approval and verifies zero rows and zero incoming foreign-key references across all five retired tables. Any failure must stop the operation for manual review.
 
-Migrations 0022 and 0024–0025 establish/harden the current DP reward ledger and atomic reward outbox. The last recorded rehearsal covered migrations 0001–0025 and reported 175 tables, 208 indexes and 35 triggers with zero FK violations. Migration 0026 adds 8 tables and 5 indexes. Migration 0027 adds the generated-plan table and 2 indexes. The updated 27-migration verifier therefore expects 184 tables, 215 indexes and 35 triggers. These updated expectations still require a fresh rehearsal; none of these local figures establish production state.
+Migrations 0022 and 0024–0025 establish/harden the current DP reward ledger and atomic reward outbox. The current CI rehearsal covers migrations 0001–0027 and verifies 184 tables, 215 indexes, 35 triggers and zero FK violations. Migration 0026 adds 8 tables and 5 indexes. Migration 0027 adds the generated-plan table and 2 indexes. These local/CI results do not establish that the remote production database has applied the same migrations; none of these figures establish production state.
 
 ## 5. Backup and restore gate
 
