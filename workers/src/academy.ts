@@ -1,0 +1,924 @@
+/**
+ * THE ACADEMY — Cloudflare Workers + D1 production routes.
+ *
+ * All learner state is persisted in migration 0026 tables. Browser-reported
+ * execution results are deliberately not accepted as authoritative assessment
+ * evidence; only answers that can be checked server-side (currently MCQ) can
+ * complete a lesson or increase mastery.
+ */
+import { z } from 'zod';
+import {
+  ACADEMY_GOAL_TEMPLATES,
+  ACADEMY_LANGUAGE_TRACKS,
+  buildAdaptiveRecommendations,
+  getLessonById,
+  updateConceptMastery,
+  type AcademyForumPostRecord,
+  type AssignmentSubmissionRecord,
+  type ConceptMasteryRecord,
+  type LearnerProfile,
+  type LessonProgressRecord,
+  type MentorMessageRecord,
+  type ExplanationStyle,
+} from '../../src/lib/academy.ts';
+import { jsonResponse, readJsonBody } from './http.ts';
+import { checkRateLimit } from './rateLimit.ts';
+import type { Env } from './types.ts';
+import type { UserRow } from './mappers.ts';
+
+type RequireAuthFn = () => Promise<
+  { user: UserRow; response: null } | { user: null; response: Response }
+>;
+type ResolveViewerFn = () => Promise<UserRow | null>;
+type MentorMode = 'explain' | 'step_by_step' | 'debug' | 'line_by_line' | 'hint' | 'review';
+
+const profileSchema = z.object({
+  experienceLevel: z.enum(['beginner', 'intermediate', 'advanced']),
+  knownLanguages: z.array(z.string().trim().min(1).max(32)).max(20).default([]),
+  targetLanguages: z.array(z.string().trim().min(1).max(32)).max(20).default([]),
+  goalId: z.string().min(1).max(64).default('python-zero'),
+  customGoal: z.string().max(240).default(''),
+  pace: z.enum(['relaxed', 'steady', 'intensive']).default('steady'),
+  dailyMinutes: z.number().int().min(10).max(480).default(45),
+  explanationStyle: z.enum(['step_by_step', 'visual_analogies', 'concise_technical', 'code_first']).default('step_by_step'),
+});
+const progressSchema = z.object({
+  status: z.enum(['not_started', 'in_progress', 'completed']).optional(),
+  timeSpentSeconds: z.number().int().min(0).max(14_400).optional(),
+  videoCompleted: z.boolean().optional(),
+});
+const submissionSchema = z.object({
+  lessonId: z.string().min(1).max(80),
+  codeOrAnswer: z.string().min(1).max(12_000),
+  mcqSelectedIndex: z.number().int().min(0).max(10).optional(),
+  workerTestResults: z.array(z.object({ name: z.string().max(120), passed: z.boolean() })).max(20).optional(),
+  hintsUsed: z.number().int().min(0).max(20).default(0),
+});
+const mentorAskSchema = z.object({
+  mode: z.enum(['explain', 'step_by_step', 'debug', 'line_by_line', 'hint', 'review']).default('explain'),
+  prompt: z.string().trim().min(2).max(2000),
+  code: z.string().max(8000).optional(),
+  lessonId: z.string().max(80).nullable().optional(),
+});
+const forumCreateSchema = z.object({
+  title: z.string().trim().min(5).max(140),
+  body: z.string().trim().min(10).max(4000),
+  tags: z.array(z.string().trim().min(1).max(24)).max(6).default([]),
+  lessonId: z.string().max(80).nullable().optional(),
+});
+const forumReplySchema = z.object({ body: z.string().trim().min(2).max(3000) });
+const forumReportSchema = z.object({ reason: z.string().trim().min(4).max(300) });
+
+interface ProfileRow {
+  user_id: string;
+  experience_level: LearnerProfile['experienceLevel'];
+  known_languages_json: string;
+  target_languages_json: string;
+  goal_id: string;
+  custom_goal: string;
+  pace: LearnerProfile['pace'];
+  daily_minutes: number;
+  explanation_style: ExplanationStyle;
+  weak_areas_json: string;
+  strengths_json: string;
+  updated_at: string;
+}
+interface ProgressRow {
+  lesson_id: string;
+  status: LessonProgressRecord['status'];
+  completed_at: string | null;
+  time_spent_seconds: number;
+  video_completed: number;
+  last_score: number | null;
+  attempts: number;
+}
+interface MasteryRow {
+  concept: string;
+  attempts: number;
+  passes: number;
+  mastery_score: number;
+  last_practiced_at: string;
+  needs_revision: number;
+}
+interface SubmissionRow {
+  id: string;
+  user_id: string;
+  lesson_id: string;
+  exercise_id: string;
+  code_or_answer: string;
+  passed: number;
+  score: number;
+  hints_used: number;
+  feedback: string;
+  evaluated_by: AssignmentSubmissionRecord['evaluatedBy'];
+  created_at: string;
+}
+interface MentorRow {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  lesson_id: string | null;
+  provider: string;
+  is_live_ai: number;
+  created_at: string;
+}
+interface ForumPostRow {
+  id: string;
+  author_user_id: string;
+  author_name: string;
+  author_username: string;
+  is_ai: number;
+  title: string;
+  body: string;
+  tags_json: string;
+  lesson_id: string | null;
+  accepted_reply_id: string | null;
+  reports_count: number;
+  created_at: string;
+}
+interface ForumReplyRow {
+  id: string;
+  post_id: string;
+  author_user_id: string;
+  author_name: string;
+  is_ai: number;
+  body: string;
+  created_at: string;
+}
+interface AiConfig {
+  configured: boolean;
+  provider: 'gemini' | 'openai_compatible' | 'anthropic' | null;
+  providerLabel: string;
+  endpoint: string | null;
+  model: string | null;
+  apiKey: string | null;
+  warning: string | null;
+}
+
+const localRate = new Map<string, number[]>();
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQUESTS = 18;
+const NOW = () => new Date().toISOString();
+
+function parseJsonArray(value: string | null | undefined): string[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+function jsonStringify(value: unknown): string {
+  return JSON.stringify(value);
+}
+function makeId(prefix: string): string {
+  return prefix + '_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+}
+function mapProfile(row: ProfileRow | null): LearnerProfile | null {
+  if (!row) return null;
+  return {
+    userId: row.user_id,
+    experienceLevel: row.experience_level,
+    knownLanguages: parseJsonArray(row.known_languages_json),
+    targetLanguages: parseJsonArray(row.target_languages_json),
+    goalId: row.goal_id,
+    customGoal: row.custom_goal,
+    pace: row.pace,
+    dailyMinutes: Number(row.daily_minutes),
+    explanationStyle: row.explanation_style,
+    weakAreas: parseJsonArray(row.weak_areas_json),
+    strengths: parseJsonArray(row.strengths_json),
+    updatedAt: row.updated_at,
+  };
+}
+function mapProgress(row: ProgressRow): LessonProgressRecord {
+  return {
+    lessonId: row.lesson_id,
+    status: row.status,
+    completedAt: row.completed_at,
+    timeSpentSeconds: Number(row.time_spent_seconds ?? 0),
+    videoCompleted: Number(row.video_completed) === 1,
+    lastScore: row.last_score === null ? null : Number(row.last_score),
+    attempts: Number(row.attempts ?? 0),
+  };
+}
+function mapMastery(row: MasteryRow): ConceptMasteryRecord {
+  return {
+    concept: row.concept,
+    attempts: Number(row.attempts),
+    passes: Number(row.passes),
+    masteryScore: Number(row.mastery_score),
+    lastPracticedAt: row.last_practiced_at,
+    needsRevision: Number(row.needs_revision) === 1,
+  };
+}
+function mapSubmission(row: SubmissionRow): AssignmentSubmissionRecord {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    lessonId: row.lesson_id,
+    exerciseId: row.exercise_id,
+    codeOrAnswer: row.code_or_answer,
+    passed: Number(row.passed) === 1,
+    score: Number(row.score),
+    hintsUsed: Number(row.hints_used),
+    feedback: row.feedback,
+    evaluatedBy: row.evaluated_by,
+    createdAt: row.created_at,
+  };
+}
+function mapMentor(row: MentorRow): MentorMessageRecord {
+  return {
+    id: row.id,
+    role: row.role,
+    content: row.content,
+    lessonId: row.lesson_id,
+    provider: row.provider,
+    isLiveAi: Number(row.is_live_ai) === 1,
+    createdAt: row.created_at,
+  };
+}
+function mapForumPost(row: ForumPostRow, replies: ForumReplyRow[]): AcademyForumPostRecord {
+  return {
+    id: row.id,
+    authorUserId: row.author_user_id,
+    authorName: row.author_name,
+    authorUsername: row.author_username,
+    isAi: Number(row.is_ai) === 1,
+    title: row.title,
+    body: row.body,
+    tags: parseJsonArray(row.tags_json),
+    lessonId: row.lesson_id,
+    acceptedReplyId: row.accepted_reply_id,
+    replies: replies.map((reply) => ({
+      id: reply.id,
+      authorUserId: reply.author_user_id,
+      authorName: reply.author_name,
+      isAi: Number(reply.is_ai) === 1,
+      body: reply.body,
+      createdAt: reply.created_at,
+    })),
+    reportsCount: Number(row.reports_count),
+    createdAt: row.created_at,
+  };
+}
+function isMissingAcademySchema(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /no such table|no such column/i.test(message);
+}
+function migrationPending(request: Request, env: Env): Response {
+  return jsonResponse(
+    { error: 'THE ACADEMY requires D1 migration 0026_the_academy.sql. Apply and verify the migration before enabling these routes.', status: 'migration_pending', requiredMigration: '0026_the_academy.sql' },
+    501,
+    request,
+    env,
+    { noStore: true },
+  );
+}
+function badInput(request: Request, env: Env, message: string): Response {
+  return jsonResponse({ error: message }, 400, request, env, { noStore: true });
+}
+function authRequired(auth: Awaited<ReturnType<RequireAuthFn>>): Response | null {
+  return auth.user ? null : auth.response;
+}
+
+function normalizeProvider(value: string | undefined): AiConfig['provider'] {
+  const normalized = value?.trim().toLowerCase();
+  if (normalized === 'gemini' || normalized === 'google') return 'gemini';
+  if (normalized === 'anthropic' || normalized === 'claude') return 'anthropic';
+  if (['openai', 'openai_compatible', 'openai-compatible', 'custom', 'openrouter', 'groq', 'deepseek'].includes(normalized ?? '')) {
+    return 'openai_compatible';
+  }
+  return null;
+}
+function privateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host === '::1' || host === '0.0.0.0' || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:');
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+function resolveAiConfig(env: Env): AiConfig {
+  const explicitKey = env.ACADEMY_AI_API_KEY?.trim();
+  const sharedKey = env.AI_API_KEY?.trim() || env.GEMINI_API_KEY?.trim();
+  const apiKey = explicitKey || sharedKey || null;
+  const rawProvider = env.ACADEMY_AI_PROVIDER || env.AI_PROVIDER;
+  const rawEndpoint = env.ACADEMY_AI_ENDPOINT?.trim();
+  let provider = normalizeProvider(rawProvider) || (rawEndpoint ? 'openai_compatible' : apiKey ? 'gemini' : null);
+  if (!apiKey || !provider) {
+    return { configured: false, provider: null, providerLabel: 'Local Socratic Guide', endpoint: null, model: null, apiKey: null, warning: null };
+  }
+  const fallbackModel = env.ACADEMY_AI_MODEL?.trim() || env.AI_MODEL?.trim();
+  if (provider === 'gemini') {
+    return { configured: true, provider, providerLabel: rawProvider || 'Gemini', endpoint: null, model: fallbackModel || 'gemini-2.5-flash', apiKey, warning: null };
+  }
+  const endpoint = rawEndpoint || (provider === 'anthropic' ? 'https://api.anthropic.com/v1/messages' : 'https://api.openai.com/v1/chat/completions');
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== 'https:' || url.username || url.password || privateHost(url.hostname)) {
+      throw new Error('blocked');
+    }
+    return { configured: true, provider, providerLabel: provider === 'anthropic' ? 'Anthropic' : (rawProvider || 'OpenAI-compatible'), endpoint: url.toString(), model: fallbackModel || (provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini'), apiKey, warning: null };
+  } catch {
+    return { configured: false, provider, providerLabel: 'AI endpoint blocked', endpoint: null, model: fallbackModel || null, apiKey: null, warning: 'The configured AI endpoint must be an HTTPS public hostname without embedded credentials.' };
+  }
+}
+function teacherPrompt(mode: MentorMode, style: ExplanationStyle): string {
+  const modes: Record<MentorMode, string> = {
+    explain: 'Explain the concept clearly with intuition, core rules, and one concise runnable snippet.',
+    step_by_step: 'Guide the learner step by step and end with one check-for-understanding question.',
+    debug: 'Identify the likely root cause first, show how to inspect it, and propose a minimal fix.',
+    line_by_line: 'Walk through the submitted code line by line, explaining state changes and edge cases.',
+    hint: 'Do not reveal the final solution. Give one graduated conceptual hint and ask a guiding question.',
+    review: 'Review correctness, edge cases, readability, and architecture boundaries constructively.',
+  };
+  const styles: Record<ExplanationStyle, string> = {
+    step_by_step: 'Use patient sequential scaffolding.',
+    visual_analogies: 'Include concise mental models and structural analogies.',
+    concise_technical: 'Be crisp, precise, and technically dense.',
+    code_first: 'Lead with clean minimal code before explaining the theory.',
+  };
+  return [
+    'You are the personal AI programming teacher inside THE ACADEMY at Draftwork NOCTURNE.',
+    'Mode: ' + mode + '. ' + modes[mode],
+    'Style: ' + styles[style],
+    'Never fabricate URLs, YouTube video IDs, benchmarks, or test execution results.',
+    'Encourage learners to reason through edge cases and invariants.',
+  ].join('\n');
+}
+function localTeacherFallback(params: { mode: MentorMode; prompt: string; code?: string; lessonTitle?: string | null; statusNote?: string }): { text: string; provider: string; model: string; isLiveAi: boolean; tokensEstimated: number; statusNote: string | null } {
+  const title = params.lessonTitle ? 'Lesson context: ' + params.lessonTitle + '\n\n' : '';
+  const codeLines = (params.code || '').split('\n').map((line) => line.trimEnd()).filter(Boolean);
+  let text = '';
+  if (params.mode === 'line_by_line' && codeLines.length) {
+    text = title + 'Local line-by-line study checklist:\n' + codeLines.slice(0, 10).map((line, i) => (i + 1) + '. ' + line + ' — trace the values and test empty or null inputs.').join('\n');
+  } else if (params.mode === 'hint') {
+    text = title + 'Socratic hint (local mode):\n1. Restate the input and output contract.\n2. Test one smallest edge case by hand.\n3. Check loop boundaries and strict versus inclusive comparisons.';
+  } else if (params.mode === 'debug') {
+    text = title + 'Debugging checklist (local mode):\n1. Trace the exact input before the failing line.\n2. Confirm types and nullability.\n3. Isolate the smallest reproducible input.\n4. Check loop boundaries and early returns.';
+  } else if (params.mode === 'review') {
+    text = title + 'Review checklist (local mode):\n- Correctness: handle empty, zero, and malformed inputs.\n- Boundaries: separate pure rules from I/O.\n- Clarity: make each function contract obvious.\n- Tests: cover one normal path and one boundary.';
+  } else {
+    text = title + 'Local Socratic guidance for: ' + params.prompt.slice(0, 200) + '\n\n1. Break the problem into Input → Rule/Invariant → Output.\n2. Write down exact data types and a boundary case.\n3. Express the rule as a small pure function and trace two inputs.';
+  }
+  return {
+    text,
+    provider: 'local-socratic-guide',
+    model: 'deterministic-local',
+    isLiveAi: false,
+    tokensEstimated: 0,
+    statusNote: params.statusNote || 'Live AI is not configured. Configure ACADEMY_AI_API_KEY (and optional provider, endpoint, and model) in Worker secrets to enable it.',
+  };
+}
+async function callAi(env: Env, params: { mode: MentorMode; style: ExplanationStyle; prompt: string; code?: string; lessonTitle?: string | null; lessonContext?: string | null }) {
+  const config = resolveAiConfig(env);
+  const fallback = (note?: string) => localTeacherFallback({ ...params, statusNote: note || config.warning || undefined });
+  if (!config.configured || !config.apiKey || !config.provider) return fallback();
+  const userParts: string[] = [];
+  if (params.lessonContext) userParts.push('Current lesson context:\n' + params.lessonContext);
+  if (params.code?.trim()) userParts.push('Learner code:\n' + params.code.slice(0, 8000));
+  userParts.push('Learner request:\n' + params.prompt.slice(0, 4000));
+  const userMessage = userParts.join('\n\n');
+  const system = teacherPrompt(params.mode, params.style);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25_000);
+  try {
+    let response: Response;
+    let text = '';
+    if (config.provider === 'gemini') {
+      const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(config.model || 'gemini-2.5-flash') + ':generateContent?key=' + encodeURIComponent(config.apiKey);
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: 'user', parts: [{ text: userMessage }] }],
+          generationConfig: { temperature: 0.4, maxOutputTokens: 900 },
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) return fallback('Configured Gemini endpoint returned HTTP ' + response.status + '. Showing local Socratic guidance instead.');
+      const data = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+      text = (data.candidates?.[0]?.content?.parts ?? []).map((part) => part.text || '').join('').trim();
+    } else if (config.provider === 'openai_compatible' && config.endpoint) {
+      response = await fetch(config.endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + config.apiKey },
+        body: JSON.stringify({
+          model: config.model,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: userMessage }],
+          temperature: 0.4,
+          max_tokens: 900,
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) return fallback('Configured AI endpoint returned HTTP ' + response.status + '. Showing local Socratic guidance instead.');
+      const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+      text = data.choices?.[0]?.message?.content?.trim() || '';
+    } else {
+      response = await fetch(config.endpoint as string, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model: config.model, max_tokens: 900, system, messages: [{ role: 'user', content: userMessage }] }),
+        signal: controller.signal,
+      });
+      if (!response.ok) return fallback('Configured Anthropic endpoint returned HTTP ' + response.status + '. Showing local Socratic guidance instead.');
+      const data = await response.json() as { content?: Array<{ type?: string; text?: string }> };
+      text = data.content?.find((part) => part.type === 'text')?.text?.trim() || '';
+    }
+    if (!text) return fallback('The configured AI provider returned no text. Showing local Socratic guidance instead.');
+    return {
+      text,
+      provider: config.providerLabel,
+      model: config.model || 'configured-model',
+      isLiveAi: true,
+      tokensEstimated: Math.max(1, Math.ceil((userMessage.length + text.length) / 4)),
+      statusNote: null,
+    };
+  } catch {
+    return fallback('The upstream AI request failed or timed out. Showing local Socratic guidance instead.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function publicAiStatus(env: Env) {
+  const ai = resolveAiConfig(env);
+  return {
+    aiConfigured: ai.configured,
+    aiProviderLabel: ai.providerLabel,
+    aiModel: ai.configured ? ai.model : null,
+    aiEndpointWarning: ai.warning,
+    youtubeConfigured: Boolean(env.YOUTUBE_API_KEY?.trim()),
+    executionCapabilities: { javascript: 'browser_worker', htmlCss: 'sandboxed_iframe', otherLanguages: 'guidance_only' },
+  };
+}
+function allowAcademyAiRequest(userId: string): boolean {
+  const now = Date.now();
+  const recent = (localRate.get(userId) || []).filter((time) => now - time < RATE_WINDOW_MS);
+  if (recent.length >= RATE_MAX_REQUESTS) {
+    localRate.set(userId, recent);
+    return false;
+  }
+  recent.push(now);
+  localRate.set(userId, recent);
+  if (localRate.size > 3000) {
+    const oldest = localRate.keys().next().value;
+    if (oldest) localRate.delete(oldest);
+  }
+  return true;
+}
+
+async function loadProgress(db: Env['DB'], userId: string): Promise<Record<string, LessonProgressRecord>> {
+  const result = await db.prepare('SELECT lesson_id, status, completed_at, time_spent_seconds, video_completed, last_score, attempts FROM academy_lesson_progress WHERE user_id = ? ORDER BY lesson_id').bind(userId).all<ProgressRow>();
+  return Object.fromEntries(result.results.map((row) => [row.lesson_id, mapProgress(row)]));
+}
+async function loadMastery(db: Env['DB'], userId: string): Promise<Record<string, ConceptMasteryRecord>> {
+  const result = await db.prepare('SELECT concept, attempts, passes, mastery_score, last_practiced_at, needs_revision FROM academy_concept_mastery WHERE user_id = ? ORDER BY concept').bind(userId).all<MasteryRow>();
+  return Object.fromEntries(result.results.map((row) => [row.concept, mapMastery(row)]));
+}
+async function loadForumPosts(db: Env['DB'], search: string, tag: string): Promise<AcademyForumPostRecord[]> {
+  const where: string[] = [];
+  const bindings: string[] = [];
+  if (search) {
+    where.push('(lower(title) LIKE ? OR lower(body) LIKE ? OR lower(tags_json) LIKE ?)');
+    const pattern = '%' + search.toLowerCase() + '%';
+    bindings.push(pattern, pattern, pattern);
+  }
+  if (tag) {
+    where.push('lower(tags_json) LIKE ?');
+    bindings.push('%"' + tag.toLowerCase().replace(/[%_]/g, '') + '"%');
+  }
+  const sql = 'SELECT id, author_user_id, author_name, author_username, is_ai, title, body, tags_json, lesson_id, accepted_reply_id, reports_count, created_at FROM academy_forum_posts' +
+    (where.length ? ' WHERE ' + where.join(' AND ') : '') +
+    ' ORDER BY created_at DESC LIMIT 60';
+  const posts = await db.prepare(sql).bind(...bindings).all<ForumPostRow>();
+  if (!posts.results.length) return [];
+  const ids = posts.results.map((post) => post.id);
+  const placeholders = ids.map(() => '?').join(',');
+  const replyResult = await db.prepare('SELECT id, post_id, author_user_id, author_name, is_ai, body, created_at FROM academy_forum_replies WHERE post_id IN (' + placeholders + ') ORDER BY created_at ASC').bind(...ids).all<ForumReplyRow>();
+  const byPost = new Map<string, ForumReplyRow[]>();
+  for (const reply of replyResult.results) {
+    const list = byPost.get(reply.post_id) || [];
+    list.push(reply);
+    byPost.set(reply.post_id, list);
+  }
+  return posts.results.map((post) => mapForumPost(post, byPost.get(post.id) || []));
+}
+async function loadSingleForumPost(db: Env['DB'], id: string): Promise<AcademyForumPostRecord | null> {
+  const row = await db.prepare('SELECT id, author_user_id, author_name, author_username, is_ai, title, body, tags_json, lesson_id, accepted_reply_id, reports_count, created_at FROM academy_forum_posts WHERE id = ?').bind(id).first<ForumPostRow>();
+  if (!row) return null;
+  const replies = await db.prepare('SELECT id, post_id, author_user_id, author_name, is_ai, body, created_at FROM academy_forum_replies WHERE post_id = ? ORDER BY created_at ASC').bind(id).all<ForumReplyRow>();
+  return mapForumPost(row, replies.results);
+}
+
+export async function handleAcademyWorkerRoute(
+  request: Request,
+  env: Env,
+  pathname: string,
+  method: string,
+  requireAuth: RequireAuthFn,
+  resolveViewer: ResolveViewerFn,
+): Promise<Response | null> {
+  const url = new URL(request.url);
+  const routeMatch = pathname.match(/^\/api\/academy\/lessons\/([^/]+)\/progress$/);
+  const forumReplyMatch = pathname.match(/^\/api\/academy\/forum\/([^/]+)\/replies$/);
+  const forumAiMatch = pathname.match(/^\/api\/academy\/forum\/([^/]+)\/ai-assist$/);
+  const forumAcceptMatch = pathname.match(/^\/api\/academy\/forum\/([^/]+)\/accept$/);
+  const forumReportMatch = pathname.match(/^\/api\/academy\/forum\/([^/]+)\/report$/);
+  const isKnownRoute = pathname === '/api/academy/status' ||
+    pathname === '/api/academy/overview' ||
+    pathname === '/api/academy/profile' ||
+    pathname === '/api/academy/submissions' ||
+    pathname === '/api/academy/mentor/messages' ||
+    pathname === '/api/academy/mentor/ask' ||
+    pathname === '/api/academy/forum' ||
+    pathname === '/api/academy/videos' ||
+    Boolean(routeMatch || forumReplyMatch || forumAiMatch || forumAcceptMatch || forumReportMatch);
+  if (!isKnownRoute) return null;
+
+  try {
+    if (pathname === '/api/academy/status' && method === 'GET') {
+      return jsonResponse(publicAiStatus(env), 200, request, env, { noStore: true });
+    }
+    if (pathname === '/api/academy/videos' && method === 'GET') {
+      const query = (url.searchParams.get('q') || 'programming fundamentals').trim().slice(0, 120);
+      const searchUrl = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(query);
+      const key = env.YOUTUBE_API_KEY?.trim();
+      if (!key) {
+        return jsonResponse({ configured: false, query, videos: [], searchUrl, note: 'YouTube Data API is not configured. Zero fabricated videos are shown; use the direct search link instead.' }, 200, request, env);
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const api = new URL('https://www.googleapis.com/youtube/v3/search');
+        api.searchParams.set('part', 'snippet');
+        api.searchParams.set('type', 'video');
+        api.searchParams.set('maxResults', '6');
+        api.searchParams.set('safeSearch', 'strict');
+        api.searchParams.set('q', query);
+        api.searchParams.set('key', key);
+        const response = await fetch(api.toString(), { signal: controller.signal });
+        if (!response.ok) return jsonResponse({ configured: true, query, videos: [], searchUrl, note: 'YouTube API returned HTTP ' + response.status + '. Open the direct search link instead.' }, 200, request, env);
+        const data = await response.json() as { items?: Array<{ id?: { videoId?: string }; snippet?: { title?: string; channelTitle?: string; description?: string; publishedAt?: string } }> };
+        const videos = (data.items || []).map((item) => {
+          const id = item.id?.videoId;
+          if (!id || !/^[a-zA-Z0-9_-]{6,20}$/.test(id)) return null;
+          return {
+            videoId: id,
+            title: item.snippet?.title || 'Untitled lesson',
+            channelTitle: item.snippet?.channelTitle || 'Unknown creator',
+            description: item.snippet?.description || '',
+            publishedAt: item.snippet?.publishedAt || '',
+            url: 'https://www.youtube.com/watch?v=' + id,
+            embedUrl: 'https://www.youtube-nocookie.com/embed/' + id,
+          };
+        }).filter((item): item is NonNullable<typeof item> => Boolean(item));
+        return jsonResponse({ configured: true, query, videos, searchUrl, note: null }, 200, request, env);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    if (pathname === '/api/academy/overview' && method === 'GET') {
+      const viewer = await resolveViewer();
+      let profile: LearnerProfile | null = null;
+      let progress: Record<string, LessonProgressRecord> = {};
+      let mastery: Record<string, ConceptMasteryRecord> = {};
+      let submissions: AssignmentSubmissionRecord[] = [];
+      let recentMentor: MentorMessageRecord[] = [];
+      if (viewer) {
+        const [profileRow, progressData, masteryData, submissionRows, mentorRows] = await Promise.all([
+          env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(viewer.id).first<ProfileRow>(),
+          loadProgress(env.DB, viewer.id),
+          loadMastery(env.DB, viewer.id),
+          env.DB.prepare('SELECT id, user_id, lesson_id, exercise_id, code_or_answer, passed, score, hints_used, feedback, evaluated_by, created_at FROM academy_submissions WHERE user_id = ? ORDER BY created_at DESC LIMIT 25').bind(viewer.id).all<SubmissionRow>(),
+          env.DB.prepare('SELECT id, role, content, lesson_id, provider, is_live_ai, created_at FROM academy_mentor_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 12').bind(viewer.id).all<MentorRow>(),
+        ]);
+        profile = mapProfile(profileRow);
+        progress = progressData;
+        mastery = masteryData;
+        submissions = submissionRows.results.map(mapSubmission);
+        recentMentor = mentorRows.results.reverse().map(mapMentor);
+      }
+      const recommendations = buildAdaptiveRecommendations({ profile, progress, mastery });
+      return jsonResponse({
+        signedIn: Boolean(viewer),
+        status: publicAiStatus(env),
+        profile,
+        progress,
+        mastery,
+        submissions,
+        recentMentor,
+        recommendations: {
+          nextLessonId: recommendations.nextLesson?.lesson.id ?? null,
+          nextLessonReason: recommendations.nextLesson?.reason ?? null,
+          revisionConcepts: recommendations.revisionConcepts,
+          overallCompletionPct: recommendations.overallCompletionPct,
+          totalPlanLessons: recommendations.planLessons.length,
+          completedLessons: recommendations.planLessons.filter((item) => item.status === 'completed').length,
+        },
+        goalTemplatesCount: ACADEMY_GOAL_TEMPLATES.length,
+        tracksCount: ACADEMY_LANGUAGE_TRACKS.length,
+      }, 200, request, env, { noStore: true });
+    }
+    if (pathname === '/api/academy/profile' && method === 'PUT') {
+      const auth = await requireAuth();
+      const rejected = authRequired(auth);
+      if (rejected) return rejected;
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+      const parsed = profileSchema.safeParse(body.data);
+      if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid learner profile.');
+      const user = auth.user;
+      const validGoal = ACADEMY_GOAL_TEMPLATES.some((goal) => goal.id === parsed.data.goalId) ? parsed.data.goalId : 'python-zero';
+      const timestamp = NOW();
+      await env.DB.prepare(
+        'INSERT INTO academy_learner_profiles (user_id, experience_level, known_languages_json, target_languages_json, goal_id, custom_goal, pace, daily_minutes, explanation_style, weak_areas_json, strengths_json, updated_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+        'ON CONFLICT(user_id) DO UPDATE SET experience_level=excluded.experience_level, known_languages_json=excluded.known_languages_json, target_languages_json=excluded.target_languages_json, goal_id=excluded.goal_id, custom_goal=excluded.custom_goal, pace=excluded.pace, daily_minutes=excluded.daily_minutes, explanation_style=excluded.explanation_style, updated_at=excluded.updated_at',
+      ).bind(
+        user.id,
+        parsed.data.experienceLevel,
+        jsonStringify(parsed.data.knownLanguages),
+        jsonStringify(parsed.data.targetLanguages),
+        validGoal,
+        parsed.data.customGoal,
+        parsed.data.pace,
+        parsed.data.dailyMinutes,
+        parsed.data.explanationStyle,
+        '[]',
+        '[]',
+        timestamp,
+      ).run();
+      const row = await env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(user.id).first<ProfileRow>();
+      return jsonResponse({ profile: mapProfile(row) }, 200, request, env, { noStore: true });
+    }
+    if (routeMatch && method === 'POST') {
+      const auth = await requireAuth();
+      const rejected = authRequired(auth);
+      if (rejected) return rejected;
+      let lessonId: string;
+      try { lessonId = decodeURIComponent(routeMatch[1]); } catch { return badInput(request, env, 'Invalid lesson identifier.'); }
+      const found = getLessonById(lessonId);
+      if (!found) return jsonResponse({ error: 'Lesson not found.' }, 404, request, env, { noStore: true });
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+      const parsed = progressSchema.safeParse(body.data);
+      if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid progress update.');
+      const timestamp = NOW();
+      const status = parsed.data.status || 'in_progress';
+      await env.DB.prepare(
+        'INSERT INTO academy_lesson_progress (user_id, lesson_id, status, completed_at, time_spent_seconds, video_completed, last_score, attempts, updated_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?) ' +
+        'ON CONFLICT(user_id, lesson_id) DO UPDATE SET ' +
+        "status=CASE WHEN academy_lesson_progress.status='completed' OR excluded.status='completed' THEN 'completed' WHEN excluded.status='not_started' THEN academy_lesson_progress.status ELSE excluded.status END, " +
+        'completed_at=CASE WHEN excluded.status=\'completed\' THEN COALESCE(academy_lesson_progress.completed_at, excluded.completed_at) ELSE academy_lesson_progress.completed_at END, ' +
+        'time_spent_seconds=academy_lesson_progress.time_spent_seconds + excluded.time_spent_seconds, ' +
+        'video_completed=MAX(academy_lesson_progress.video_completed, excluded.video_completed), updated_at=excluded.updated_at',
+      ).bind(user.id, found.lesson.id, status, status === 'completed' ? timestamp : null, parsed.data.timeSpentSeconds || 0, parsed.data.videoCompleted ? 1 : 0, timestamp).run();
+      const row = await env.DB.prepare('SELECT lesson_id, status, completed_at, time_spent_seconds, video_completed, last_score, attempts FROM academy_lesson_progress WHERE user_id = ? AND lesson_id = ?').bind(user.id, found.lesson.id).first<ProgressRow>();
+      return jsonResponse({ progress: row ? mapProgress(row) : null }, 200, request, env, { noStore: true });
+    }
+    if (pathname === '/api/academy/submissions' && method === 'POST') {
+      const auth = await requireAuth();
+      const rejected = authRequired(auth);
+      if (rejected) return rejected;
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+      const parsed = submissionSchema.safeParse(body.data);
+      if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid submission.');
+      const found = getLessonById(parsed.data.lessonId);
+      if (!found) return jsonResponse({ error: 'Lesson not found.' }, 404, request, env, { noStore: true });
+      const lesson = found.lesson;
+      const exercise = lesson.exercise;
+      const now = NOW();
+      let passed = false;
+      let score = 0;
+      let feedback = '';
+      let evaluatedBy: AssignmentSubmissionRecord['evaluatedBy'] = 'local_rubric';
+      if (exercise.mcqOptions && typeof exercise.mcqAnswerIndex === 'number') {
+        if (typeof parsed.data.mcqSelectedIndex !== 'number') return badInput(request, env, 'Select an answer option before submitting.');
+        passed = parsed.data.mcqSelectedIndex === exercise.mcqAnswerIndex;
+        score = passed ? Math.max(70, 100 - parsed.data.hintsUsed * 10) : 35;
+        evaluatedBy = 'test_runner';
+        feedback = passed
+          ? 'Correct. This demonstrates solid intuition for: ' + (lesson.objectives[0] || lesson.title) + '.'
+          : 'Not quite yet. Review the walkthrough and try again. Key focus: ' + (exercise.evaluationCriteria[0] || exercise.expectedOutputHint);
+      } else {
+        const trimmed = parsed.data.codeOrAnswer.trim();
+        const hasSubstance = trimmed.length >= 24 && trimmed !== exercise.starterCode.trim();
+        if (!hasSubstance) {
+          feedback = 'Add more of your own solution or reasoning before requesting review.';
+        } else {
+          const profileRow = await env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(auth.user.id).first<ProfileRow>();
+          const profile = mapProfile(profileRow);
+          const review = await callAi(env, {
+            mode: 'review',
+            style: profile?.explanationStyle || 'step_by_step',
+            prompt: 'Review this learner submission against these criteria: ' + exercise.evaluationCriteria.join('; ') + '. Give specific feedback. Do not claim code was executed.',
+            code: trimmed,
+            lessonContext: lesson.title + ': ' + exercise.prompt,
+            lessonTitle: lesson.title,
+          });
+          evaluatedBy = review.isLiveAi ? 'ai_mentor' : 'local_rubric';
+          feedback = review.text + '\n\nThis review is advisory only. Client-side test results are not trusted as grading evidence, so this submission does not complete the lesson.';
+        }
+        passed = false;
+        score = 0;
+      }
+      const submissionId = makeId('sub');
+      const statements = [
+        env.DB.prepare('INSERT INTO academy_submissions (id, user_id, lesson_id, exercise_id, code_or_answer, passed, score, hints_used, feedback, evaluated_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(
+          submissionId, auth.user.id, lesson.id, exercise.id, parsed.data.codeOrAnswer.slice(0, 12_000), passed ? 1 : 0, score, parsed.data.hintsUsed, feedback, evaluatedBy, now,
+        ),
+        env.DB.prepare(
+          'INSERT INTO academy_lesson_progress (user_id, lesson_id, status, completed_at, time_spent_seconds, video_completed, last_score, attempts, updated_at) VALUES (?, ?, ?, ?, 0, 0, ?, 1, ?) ' +
+          'ON CONFLICT(user_id, lesson_id) DO UPDATE SET ' +
+          "status=CASE WHEN academy_lesson_progress.status='completed' OR excluded.status='completed' THEN 'completed' ELSE 'in_progress' END, " +
+          'completed_at=CASE WHEN excluded.status=\'completed\' THEN COALESCE(academy_lesson_progress.completed_at, excluded.completed_at) ELSE academy_lesson_progress.completed_at END, ' +
+          'last_score=excluded.last_score, attempts=academy_lesson_progress.attempts + 1, updated_at=excluded.updated_at',
+        ).bind(auth.user.id, lesson.id, passed ? 'completed' : 'in_progress', passed ? now : null, score, now),
+      ];
+      for (const concept of lesson.concepts) {
+        statements.push(env.DB.prepare(
+          'INSERT INTO academy_concept_mastery (user_id, concept, attempts, passes, mastery_score, last_practiced_at, needs_revision) VALUES (?, ?, 1, ?, ?, ?, ?) ' +
+          'ON CONFLICT(user_id, concept) DO UPDATE SET ' +
+          'mastery_score=CASE WHEN academy_concept_mastery.attempts=0 THEN excluded.mastery_score ELSE MAX(0, MIN(100, CAST(ROUND(academy_concept_mastery.mastery_score * 0.45 + excluded.mastery_score * 0.35 + ((academy_concept_mastery.passes + excluded.passes) * 100.0 / (academy_concept_mastery.attempts + 1)) * 0.2) AS INTEGER))) END, ' +
+          'attempts=academy_concept_mastery.attempts + 1, passes=academy_concept_mastery.passes + excluded.passes, last_practiced_at=excluded.last_practiced_at, ' +
+          'needs_revision=CASE WHEN excluded.passes=0 OR (CASE WHEN academy_concept_mastery.attempts=0 THEN excluded.mastery_score ELSE MAX(0, MIN(100, CAST(ROUND(academy_concept_mastery.mastery_score * 0.45 + excluded.mastery_score * 0.35 + ((academy_concept_mastery.passes + excluded.passes) * 100.0 / (academy_concept_mastery.attempts + 1)) * 0.2) AS INTEGER))) END) < 65 THEN 1 ELSE 0 END',
+        ).bind(auth.user.id, concept, passed ? 1 : 0, score, now, passed ? 0 : 1));
+      }
+      await env.DB.batch(statements);
+      const mastery = await loadMastery(env.DB, auth.user.id);
+      const scored = Object.values(mastery).filter((item) => item.attempts > 0);
+      const weak = scored.filter((item) => item.masteryScore < 65).map((item) => item.concept).slice(0, 6);
+      const strengths = scored.filter((item) => item.masteryScore >= 80).map((item) => item.concept).slice(0, 6);
+      await env.DB.prepare('UPDATE academy_learner_profiles SET weak_areas_json = ?, strengths_json = ?, updated_at = ? WHERE user_id = ?').bind(jsonStringify(weak), jsonStringify(strengths), now, auth.user.id).run();
+      const progressRow = await env.DB.prepare('SELECT lesson_id, status, completed_at, time_spent_seconds, video_completed, last_score, attempts FROM academy_lesson_progress WHERE user_id = ? AND lesson_id = ?').bind(auth.user.id, lesson.id).first<ProgressRow>();
+      const submissionRow = await env.DB.prepare('SELECT id, user_id, lesson_id, exercise_id, code_or_answer, passed, score, hints_used, feedback, evaluated_by, created_at FROM academy_submissions WHERE id = ?').bind(submissionId).first<SubmissionRow>();
+      return jsonResponse({
+        submission: submissionRow ? mapSubmission(submissionRow) : null,
+        progress: progressRow ? mapProgress(progressRow) : null,
+        mastery,
+      }, 201, request, env, { noStore: true });
+    }
+    if (pathname === '/api/academy/mentor/messages' && method === 'GET') {
+      const auth = await requireAuth();
+      const rejected = authRequired(auth);
+      if (rejected) return rejected;
+      const rows = await env.DB.prepare('SELECT id, role, content, lesson_id, provider, is_live_ai, created_at FROM academy_mentor_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 80').bind(auth.user.id).all<MentorRow>();
+      return jsonResponse({ messages: rows.results.reverse().map(mapMentor), status: publicAiStatus(env) }, 200, request, env, { noStore: true });
+    }
+    if (pathname === '/api/academy/mentor/ask' && method === 'POST') {
+      const auth = await requireAuth();
+      const rejected = authRequired(auth);
+      if (rejected) return rejected;
+      if (!allowAcademyAiRequest(auth.user.id)) return jsonResponse({ error: 'Rate limit reached for AI Mentor. Please wait before asking again.' }, 429, request, env, { noStore: true });
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+      const parsed = mentorAskSchema.safeParse(body.data);
+      if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid mentor question.');
+      const lessonInfo = parsed.data.lessonId ? getLessonById(parsed.data.lessonId) : null;
+      const profileRow = await env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(auth.user.id).first<ProfileRow>();
+      const profile = mapProfile(profileRow);
+      const review = await callAi(env, {
+        mode: parsed.data.mode,
+        style: profile?.explanationStyle || 'step_by_step',
+        prompt: parsed.data.prompt,
+        code: parsed.data.code,
+        lessonTitle: lessonInfo?.lesson.title || null,
+        lessonContext: lessonInfo
+          ? lessonInfo.track.name + ' — ' + lessonInfo.lesson.title + '\nObjectives: ' + lessonInfo.lesson.objectives.join('; ') + '\nExplanation: ' + lessonInfo.lesson.explanation
+          : null,
+      });
+      const userMessageId = makeId('msg');
+      const assistantMessageId = makeId('msg');
+      const userMessage: MentorMessageRecord = {
+        id: userMessageId, role: 'user', content: parsed.data.prompt, lessonId: lessonInfo?.lesson.id || null,
+        provider: 'learner', isLiveAi: false, createdAt: NOW(),
+      };
+      const assistantMessage: MentorMessageRecord = {
+        id: assistantMessageId, role: 'assistant', content: review.text, lessonId: lessonInfo?.lesson.id || null,
+        provider: review.provider, isLiveAi: review.isLiveAi, createdAt: NOW(),
+      };
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO academy_mentor_messages (id, user_id, role, content, lesson_id, provider, is_live_ai, tokens_estimated, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(userMessage.id, auth.user.id, 'user', userMessage.content, userMessage.lessonId, userMessage.provider, 0, Math.max(1, Math.ceil(userMessage.content.length / 4)), userMessage.createdAt),
+        env.DB.prepare('INSERT INTO academy_mentor_messages (id, user_id, role, content, lesson_id, provider, is_live_ai, tokens_estimated, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(assistantMessage.id, auth.user.id, 'assistant', assistantMessage.content, assistantMessage.lessonId, assistantMessage.provider, assistantMessage.isLiveAi ? 1 : 0, review.tokensEstimated, assistantMessage.createdAt),
+      ]);
+      return jsonResponse({ userMessage, assistantMessage, statusNote: review.statusNote, tokensEstimated: review.tokensEstimated }, 201, request, env, { noStore: true });
+    }
+    if (pathname === '/api/academy/forum' && method === 'GET') {
+      const search = (url.searchParams.get('q') || '').trim().slice(0, 100);
+      const tag = (url.searchParams.get('tag') || '').trim().slice(0, 24);
+      const posts = await loadForumPosts(env.DB, search, tag);
+      return jsonResponse({ posts }, 200, request, env, { noStore: true });
+    }
+    if (pathname === '/api/academy/forum' && method === 'POST') {
+      const auth = await requireAuth();
+      const rejected = authRequired(auth);
+      if (rejected) return rejected;
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+      const parsed = forumCreateSchema.safeParse(body.data);
+      if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid forum question.');
+      const postId = makeId('fp');
+      const timestamp = NOW();
+      await env.DB.prepare('INSERT INTO academy_forum_posts (id, author_user_id, author_name, author_username, is_ai, title, body, tags_json, lesson_id, accepted_reply_id, reports_count, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, NULL, 0, ?)').bind(
+        postId, auth.user.id, auth.user.display_name, auth.user.username, parsed.data.title, parsed.data.body,
+        jsonStringify(parsed.data.tags.map((tag) => tag.toLowerCase())), parsed.data.lessonId || null, timestamp,
+      ).run();
+      const post = await loadSingleForumPost(env.DB, postId);
+      return jsonResponse({ post }, 201, request, env, { noStore: true });
+    }
+    if (forumReplyMatch && method === 'POST') {
+      const auth = await requireAuth();
+      const rejected = authRequired(auth);
+      if (rejected) return rejected;
+      let postId: string;
+      try { postId = decodeURIComponent(forumReplyMatch[1]); } catch { return badInput(request, env, 'Invalid forum post identifier.'); }
+      const exists = await env.DB.prepare('SELECT id FROM academy_forum_posts WHERE id = ?').bind(postId).first<{ id: string }>();
+      if (!exists) return jsonResponse({ error: 'Forum question not found.' }, 404, request, env, { noStore: true });
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+      const parsed = forumReplySchema.safeParse(body.data);
+      if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid reply.');
+      const replyId = makeId('fr');
+      const timestamp = NOW();
+      await env.DB.prepare('INSERT INTO academy_forum_replies (id, post_id, author_user_id, author_name, is_ai, body, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)').bind(
+        replyId, postId, auth.user.id, auth.user.display_name, parsed.data.body, timestamp,
+      ).run();
+      return jsonResponse({ reply: { id: replyId, authorUserId: auth.user.id, authorName: auth.user.display_name, isAi: false, body: parsed.data.body, createdAt: timestamp }, post: await loadSingleForumPost(env.DB, postId) }, 201, request, env, { noStore: true });
+    }
+    if (forumAiMatch && method === 'POST') {
+      const auth = await requireAuth();
+      const rejected = authRequired(auth);
+      if (rejected) return rejected;
+      if (!allowAcademyAiRequest(auth.user.id)) return jsonResponse({ error: 'Rate limit reached. Try again in a minute.' }, 429, request, env, { noStore: true });
+      let postId: string;
+      try { postId = decodeURIComponent(forumAiMatch[1]); } catch { return badInput(request, env, 'Invalid forum post identifier.'); }
+      const post = await loadSingleForumPost(env.DB, postId);
+      if (!post) return jsonResponse({ error: 'Forum question not found.' }, 404, request, env, { noStore: true });
+      const profileRow = await env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(auth.user.id).first<ProfileRow>();
+      const profile = mapProfile(profileRow);
+      const lesson = post.lessonId ? getLessonById(post.lessonId) : null;
+      const review = await callAi(env, {
+        mode: 'explain', style: profile?.explanationStyle || 'step_by_step',
+        prompt: 'Forum question title: ' + post.title + '\nBody: ' + post.body,
+        lessonTitle: lesson?.lesson.title || null,
+      });
+      const replyId = makeId('fr');
+      const timestamp = NOW();
+      await env.DB.prepare('INSERT INTO academy_forum_replies (id, post_id, author_user_id, author_name, is_ai, body, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)').bind(
+        replyId, postId, 'academy-ai-teacher', review.isLiveAi ? 'AI Teacher (' + review.provider + ')' : 'AI Study Guide (Local)', review.text, timestamp,
+      ).run();
+      return jsonResponse({ reply: { id: replyId, authorUserId: 'academy-ai-teacher', authorName: review.isLiveAi ? 'AI Teacher (' + review.provider + ')' : 'AI Study Guide (Local)', isAi: true, body: review.text, createdAt: timestamp }, post: await loadSingleForumPost(env.DB, postId), isLiveAi: review.isLiveAi }, 201, request, env, { noStore: true });
+    }
+    if (forumAcceptMatch && method === 'POST') {
+      const auth = await requireAuth();
+      const rejected = authRequired(auth);
+      if (rejected) return rejected;
+      let postId: string;
+      try { postId = decodeURIComponent(forumAcceptMatch[1]); } catch { return badInput(request, env, 'Invalid forum post identifier.'); }
+      const postRow = await env.DB.prepare('SELECT author_user_id FROM academy_forum_posts WHERE id = ?').bind(postId).first<{ author_user_id: string }>();
+      if (!postRow) return jsonResponse({ error: 'Forum question not found.' }, 404, request, env, { noStore: true });
+      if (postRow.author_user_id !== auth.user.id && auth.user.platform_role !== 'admin') {
+        return jsonResponse({ error: 'Only the question author can accept a helpful answer.' }, 403, request, env, { noStore: true });
+      }
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+      const replyId = typeof (body.data as { replyId?: unknown })?.replyId === 'string' ? (body.data as { replyId: string }).replyId : '';
+      const reply = await env.DB.prepare('SELECT id FROM academy_forum_replies WHERE id = ? AND post_id = ?').bind(replyId, postId).first<{ id: string }>();
+      if (!reply) return jsonResponse({ error: 'Reply not found.' }, 404, request, env, { noStore: true });
+      await env.DB.prepare('UPDATE academy_forum_posts SET accepted_reply_id = ? WHERE id = ?').bind(replyId, postId).run();
+      return jsonResponse({ post: await loadSingleForumPost(env.DB, postId) }, 200, request, env, { noStore: true });
+    }
+    if (forumReportMatch && method === 'POST') {
+      const auth = await requireAuth();
+      const rejected = authRequired(auth);
+      if (rejected) return rejected;
+      let postId: string;
+      try { postId = decodeURIComponent(forumReportMatch[1]); } catch { return badInput(request, env, 'Invalid forum post identifier.'); }
+      const post = await env.DB.prepare('SELECT reports_count FROM academy_forum_posts WHERE id = ?').bind(postId).first<{ reports_count: number }>();
+      if (!post) return jsonResponse({ error: 'Forum question not found.' }, 404, request, env, { noStore: true });
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+      const parsed = forumReportSchema.safeParse(body.data);
+      if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Provide a short reason for reporting.');
+      const duplicate = await env.DB.prepare('SELECT id FROM academy_forum_reports WHERE post_id = ? AND reporter_user_id = ?').bind(postId, auth.user.id).first<{ id: string }>();
+      if (duplicate) return jsonResponse({ error: 'You have already reported this question.' }, 409, request, env, { noStore: true });
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO academy_forum_reports (id, post_id, reporter_user_id, reason, created_at) VALUES (?, ?, ?, ?, ?)').bind(makeId('rpt'), postId, auth.user.id, parsed.data.reason, NOW()),
+        env.DB.prepare('UPDATE academy_forum_posts SET reports_count = reports_count + 1 WHERE id = ?').bind(postId),
+      ]);
+      const count = await env.DB.prepare('SELECT reports_count FROM academy_forum_posts WHERE id = ?').bind(postId).first<{ reports_count: number }>();
+      return jsonResponse({ ok: true, reportsCount: Number(count?.reports_count || 0) }, 201, request, env, { noStore: true });
+    }
+    if (isKnownRoute) return jsonResponse({ error: 'Method not allowed.' }, 405, request, env, { noStore: true });
+    return null;
+  } catch (error) {
+    if (isMissingAcademySchema(error)) return migrationPending(request, env);
+    return jsonResponse({ error: 'Academy request failed. Please retry.' }, 500, request, env, { noStore: true });
+  }
+}
