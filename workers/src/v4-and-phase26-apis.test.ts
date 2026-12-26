@@ -732,6 +732,15 @@ test('personal data export includes the owner’s Academy and AI usage records w
     "INSERT INTO academy_learner_profiles (user_id, experience_level, known_languages_json, target_languages_json, goal_id, custom_goal, pace, daily_minutes, explanation_style, weak_areas_json, strengths_json, updated_at) VALUES (?, 'advanced', '[\"rust\"]', '[\"go\"]', 'custom', 'Other user data', 'intensive', 60, 'code_first', '[]', '[]', ?)",
   ).run(other.userId, now);
   db.prepare(
+    "INSERT INTO community_posts (id, user_id, project_id, category, title, content, created_at, updated_at) VALUES ('community-export', ?, NULL, 'show_and_tell', 'My community post', 'Post content', ?, ?)",
+  ).run(owner.userId, now, now);
+  db.prepare(
+    "INSERT INTO notifications (id, user_id, type, content, link_path, read_at, created_at) VALUES ('notification-export', ?, 'system', 'Your profile was updated', '/profile', NULL, ?)",
+  ).run(owner.userId, now);
+  db.prepare(
+    "INSERT INTO api_keys (id, user_id, label, key_prefix, key_hash, scopes_json, last_used_at, expires_at, revoked_at, created_at) VALUES ('api-key-export', ?, 'CI integration', 'dw_live_abc', 'never-export-this-api-key-hash', '[\"read:projects\"]', ?, ?, NULL, ?)",
+  ).run(owner.userId, now, new Date(Date.now() + 86_400_000).toISOString(), now);
+  db.prepare(
     "INSERT INTO academy_lesson_progress (user_id, lesson_id, status, time_spent_seconds, video_completed, attempts, updated_at) VALUES (?, 'lesson-1', 'completed', 240, 1, 1, ?)",
   ).run(owner.userId, now);
   db.prepare(
@@ -821,6 +830,13 @@ test('personal data export includes the owner’s Academy and AI usage records w
   const response = await api(env, 'GET', '/api/users/me/export', { cookie: owner.cookie });
   assert.equal(response.status, 200, response.text);
   assert.equal(response.json.account.id, owner.userId);
+  assert.equal(response.json.accountActivity.communityPosts.length, 1);
+  assert.equal(response.json.accountActivity.communityPosts[0].id, 'community-export');
+  assert.equal(response.json.accountActivity.notifications.length, 1);
+  assert.equal(response.json.accountActivity.notifications[0].id, 'notification-export');
+  assert.equal(response.json.accountActivity.apiKeys.length, 1);
+  assert.equal(response.json.accountActivity.apiKeys[0].key_prefix, 'dw_live_abc');
+  assert.equal(Object.hasOwn(response.json.accountActivity.apiKeys[0], 'key_hash'), false);
   assert.equal(response.json.academy.profile.user_id, owner.userId);
   assert.equal(response.json.academy.lessonProgress.length, 1);
   assert.equal(response.json.academy.conceptMastery.length, 1);
@@ -851,6 +867,6 @@ test('personal data export includes the owner’s Academy and AI usage records w
   assert.equal(response.json.ecosystem.ownedGuilds[0].id, 'guild-export');
   assert.equal(response.json.ecosystem.reputationLedger[0].id, 'reputation-export');
   assert.doesNotMatch(response.text, /post-other|Other question|Private other record|Private Other Profile/);
-  assert.doesNotMatch(response.text, /password_hash|token_hash|test-secret|very-secret-token-reference|external-workspace-secret|private-invitation-token-hash/);
+  assert.doesNotMatch(response.text, /password_hash|token_hash|test-secret|very-secret-token-reference|external-workspace-secret|private-invitation-token-hash|never-export-this-api-key-hash/);
   db.close();
 });
