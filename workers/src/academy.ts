@@ -542,6 +542,68 @@ function allowAcademyAiRequest(userId: string): boolean {
   return true;
 }
 
+type AcademyAiUsageReservation =
+  | { allowed: true; usageId: string }
+  | { allowed: false; retryAfterSeconds: number; migrationPending?: boolean };
+
+async function reserveAcademyAiUsage(
+  db: Env['DB'],
+  userId: string,
+  taskId: string,
+  provider: string,
+  maxRequestsPerHour: number,
+): Promise<AcademyAiUsageReservation> {
+  const usageId = makeId('aiuse');
+  const now = NOW();
+  const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  try {
+    const reservation = await db.prepare(
+      "INSERT INTO ai_usage_logs (id, user_id, project_id, task_id, provider_name, authorized_private_context, status, created_at) " +
+      "SELECT ?, ?, NULL, ?, ?, 0, 'failed', ? " +
+      "WHERE (SELECT COUNT(*) FROM ai_usage_logs WHERE user_id = ? AND task_id = ? AND created_at > ?) < ?",
+    ).bind(
+      usageId, userId, taskId, provider, now,
+      userId, taskId, hourAgo, maxRequestsPerHour,
+    ).run();
+    if (Number(reservation.meta?.changes ?? 0) === 1) return { allowed: true, usageId };
+  } catch (error) {
+    if (isMissingAcademySchema(error)) {
+      return { allowed: false, retryAfterSeconds: 0, migrationPending: true };
+    }
+    throw error;
+  }
+  const oldest = await db.prepare(
+    'SELECT created_at FROM ai_usage_logs WHERE user_id = ? AND task_id = ? AND created_at > ? ORDER BY created_at ASC LIMIT 1',
+  ).bind(userId, taskId, hourAgo).first<{ created_at: string }>();
+  const retryAfterSeconds = oldest
+    ? Math.max(1, Math.ceil((Date.parse(oldest.created_at) + 60 * 60 * 1000 - Date.now()) / 1000))
+    : 3600;
+  return { allowed: false, retryAfterSeconds };
+}
+
+async function finishAcademyAiUsage(
+  db: Env['DB'],
+  usageId: string,
+  status: 'succeeded' | 'failed',
+): Promise<void> {
+  await db.prepare('UPDATE ai_usage_logs SET status = ? WHERE id = ?').bind(status, usageId).run();
+}
+
+function academyAiQuotaResponse(request: Request, env: Env, reservation: Extract<AcademyAiUsageReservation, { allowed: false }>, taskLabel: string): Response {
+  if (reservation.migrationPending) {
+    return jsonResponse({
+      error: 'Academy AI usage metering requires D1 migration 0010_v3_ai_automation_admin.sql.',
+      status: 'migration_pending',
+      requiredMigration: '0010_v3_ai_automation_admin.sql',
+    }, 501, request, env, { noStore: true });
+  }
+  return jsonResponse({
+    error: taskLabel + ' has reached its hourly AI usage limit. Try again later.',
+    code: 'AI_CAPABILITY_RATE_LIMITED',
+    retryAfterSeconds: reservation.retryAfterSeconds,
+  }, 429, request, env, { noStore: true });
+}
+
 async function loadProgress(db: Env['DB'], userId: string): Promise<Record<string, LessonProgressRecord>> {
   const result = await db.prepare('SELECT lesson_id, status, completed_at, time_spent_seconds, video_completed, last_score, attempts FROM academy_lesson_progress WHERE user_id = ? ORDER BY lesson_id').bind(userId).all<ProgressRow>();
   return Object.fromEntries(result.results.map((row) => [row.lesson_id, mapProgress(row)]));
