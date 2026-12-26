@@ -779,9 +779,11 @@ export async function handleAcademyWorkerRoute(
       }
     }
     if (planPath && method === 'GET') {
-      const auth = await requireAuth();
-      if (isAuthRejected(auth)) return auth.response;
-      const active = await loadActiveGeneratedPlan(env.DB, auth.user.id);
+      const viewer = await resolveViewer();
+      if (!viewer) {
+        return jsonResponse({ plan: null }, 200, request, env, { noStore: true });
+      }
+      const active = await loadActiveGeneratedPlan(env.DB, viewer.id);
       return jsonResponse({
         plan: active ? publicGeneratedPlan(active.row, active.data) : null,
       }, 200, request, env, { noStore: true });
@@ -1002,8 +1004,13 @@ export async function handleAcademyWorkerRoute(
       if (isAuthRejected(auth)) return auth.response;
       let lessonId: string;
       try { lessonId = decodeURIComponent(routeMatch[1]); } catch { return badInput(request, env, 'Invalid lesson identifier.'); }
-      const found = await findGeneratedLesson(env.DB, auth.user.id, lessonId) ?? getLessonById(lessonId);
-      if (!found) return jsonResponse({ error: 'Lesson not found in your active learning plan.' }, 404, request, env, { noStore: true });
+      const found = await findGeneratedLesson(env.DB, auth.user.id, lessonId);
+      if (!found) {
+        return jsonResponse({
+          error: 'Generate your AI learning plan before recording lesson progress.',
+          code: 'PLAN_REQUIRED',
+        }, 409, request, env, { noStore: true });
+      }
       const body = await readJsonBody(request);
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
       const parsed = progressSchema.safeParse(body.data);
@@ -1033,8 +1040,13 @@ export async function handleAcademyWorkerRoute(
       const parsed = submissionSchema.safeParse(body.data);
       if (!parsed.success) return badInput(request, env, parsed.error.issues[0]?.message || 'Invalid submission.');
       const generatedLesson = await findGeneratedLesson(env.DB, auth.user.id, parsed.data.lessonId);
-      const found = generatedLesson ?? getLessonById(parsed.data.lessonId);
-      if (!found) return jsonResponse({ error: 'Lesson not found in your active learning plan.' }, 404, request, env, { noStore: true });
+      const found = generatedLesson;
+      if (!found) {
+        return jsonResponse({
+          error: 'This lesson is not part of your active AI learning plan. Generate or restore your plan before submitting.',
+          code: 'PLAN_REQUIRED',
+        }, 409, request, env, { noStore: true });
+      }
       const lesson = found.lesson;
       const exercise = lesson.exercise;
       const now = NOW();
