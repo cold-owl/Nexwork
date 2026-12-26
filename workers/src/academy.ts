@@ -22,7 +22,6 @@ import {
   type ExplanationStyle,
 } from '../../src/lib/academy.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
-import { checkRateLimit } from './rateLimit.ts';
 import type { Env } from './types.ts';
 import type { UserRow } from './mappers.ts';
 
