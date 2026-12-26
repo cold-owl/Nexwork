@@ -374,29 +374,87 @@ function privateHost(hostname: string): boolean {
 }
 function resolveAiConfig(env: Env): AiConfig {
   const explicitKey = env.ACADEMY_AI_API_KEY?.trim();
-  const sharedKey = env.AI_API_KEY?.trim() || env.GEMINI_API_KEY?.trim();
-  const apiKey = explicitKey || sharedKey || null;
-  const rawProvider = env.ACADEMY_AI_PROVIDER || env.AI_PROVIDER;
+  const rawProvider = (env.ACADEMY_AI_PROVIDER || env.AI_PROVIDER || '').trim();
   const rawEndpoint = env.ACADEMY_AI_ENDPOINT?.trim();
-  let provider = normalizeProvider(rawProvider) || (rawEndpoint ? 'openai_compatible' : apiKey ? 'gemini' : null);
-  if (!apiKey || !provider) {
-    return { configured: false, provider: null, providerLabel: 'Local Socratic Guide', endpoint: null, model: null, apiKey: null, warning: null };
+  const providerExplicit = rawProvider.length > 0;
+  const normalizedProvider = normalizeProvider(rawProvider);
+
+  // Never borrow GEMINI_API_KEY for an explicitly selected custom provider
+  // or custom endpoint. Only the matching shared/custom API key may be used.
+  let provider: AiConfig['provider'] = null;
+  if (providerExplicit) {
+    provider = normalizedProvider;
+  } else if (rawEndpoint) {
+    provider = 'openai_compatible';
+  } else if (explicitKey || env.AI_API_KEY?.trim() || env.GEMINI_API_KEY?.trim()) {
+    provider = 'gemini';
   }
+
+  const apiKey = explicitKey || (
+    provider === 'gemini'
+      ? (env.AI_API_KEY?.trim() || env.GEMINI_API_KEY?.trim())
+      : env.AI_API_KEY?.trim()
+  ) || null;
+
+  if (!apiKey || !provider) {
+    return {
+      configured: false,
+      provider,
+      providerLabel: providerExplicit && !normalizedProvider ? 'Unsupported AI provider' : 'Local Socratic Guide',
+      endpoint: null,
+      model: null,
+      apiKey: null,
+      warning: providerExplicit && !normalizedProvider
+        ? 'The configured Academy AI provider is not supported. Use Gemini, Anthropic, OpenAI-compatible, OpenRouter, Groq, or DeepSeek.'
+        : null,
+    };
+  }
+
   const fallbackModel = env.ACADEMY_AI_MODEL?.trim() || env.AI_MODEL?.trim();
   if (provider === 'gemini') {
-    return { configured: true, provider, providerLabel: rawProvider || 'Gemini', endpoint: null, model: fallbackModel || 'gemini-2.5-flash', apiKey, warning: null };
+    return {
+      configured: true,
+      provider,
+      providerLabel: rawProvider || 'Gemini',
+      endpoint: null,
+      model: fallbackModel || 'gemini-2.5-flash',
+      apiKey,
+      warning: null,
+    };
   }
-  const endpoint = rawEndpoint || (provider === 'anthropic' ? 'https://api.anthropic.com/v1/messages' : 'https://api.openai.com/v1/chat/completions');
+
+  const endpoint = rawEndpoint || (
+    provider === 'anthropic'
+      ? 'https://api.anthropic.com/v1/messages'
+      : 'https://api.openai.com/v1/chat/completions'
+  );
   try {
     const url = new URL(endpoint);
     if (url.protocol !== 'https:' || url.username || url.password || privateHost(url.hostname)) {
       throw new Error('blocked');
     }
-    return { configured: true, provider, providerLabel: provider === 'anthropic' ? 'Anthropic' : (rawProvider || 'OpenAI-compatible'), endpoint: url.toString(), model: fallbackModel || (provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini'), apiKey, warning: null };
+    return {
+      configured: true,
+      provider,
+      providerLabel: provider === 'anthropic' ? 'Anthropic' : (rawProvider || 'OpenAI-compatible'),
+      endpoint: url.toString(),
+      model: fallbackModel || (provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini'),
+      apiKey,
+      warning: null,
+    };
   } catch {
-    return { configured: false, provider, providerLabel: 'AI endpoint blocked', endpoint: null, model: fallbackModel || null, apiKey: null, warning: 'The configured AI endpoint must be an HTTPS public hostname without embedded credentials.' };
+    return {
+      configured: false,
+      provider,
+      providerLabel: 'AI endpoint blocked',
+      endpoint: null,
+      model: fallbackModel || null,
+      apiKey: null,
+      warning: 'The configured AI endpoint must be an HTTPS public hostname without embedded credentials.',
+    };
   }
 }
+
 function teacherPrompt(mode: MentorMode, style: ExplanationStyle): string {
   const modes: Record<MentorMode, string> = {
     explain: 'Explain the concept clearly with intuition, core rules, and one concise runnable snippet.',
