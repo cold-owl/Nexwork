@@ -1126,6 +1126,17 @@ export async function handleAcademyWorkerRoute(
       const lessonInfo = parsed.data.lessonId ? await findGeneratedLesson(env.DB, auth.user.id, parsed.data.lessonId) : null;
       const profileRow = await env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(auth.user.id).first<ProfileRow>();
       const profile = mapProfile(profileRow);
+      const mentorAiConfig = resolveAiConfig(env);
+      let mentorUsageId: string | null = null;
+      if (mentorAiConfig.configured) {
+        const reservation = await reserveAcademyAiUsage(
+          env.DB, auth.user.id, 'academy_mentor', mentorAiConfig.providerLabel, 30,
+        );
+        if (!reservation.allowed) {
+          return academyAiQuotaResponse(request, env, reservation, 'AI Mentor');
+        }
+        mentorUsageId = reservation.usageId;
+      }
       const review = await callAi(env, {
         mode: parsed.data.mode,
         style: profile?.explanationStyle || 'step_by_step',
@@ -1136,6 +1147,9 @@ export async function handleAcademyWorkerRoute(
           ? lessonInfo.track.name + ' — ' + lessonInfo.lesson.title + '\nObjectives: ' + lessonInfo.lesson.objectives.join('; ') + '\nExplanation: ' + lessonInfo.lesson.explanation
           : null,
       });
+      if (mentorUsageId) {
+        await finishAcademyAiUsage(env.DB, mentorUsageId, review.isLiveAi ? 'succeeded' : 'failed');
+      }
       const userMessageId = makeId('msg');
       const assistantMessageId = makeId('msg');
       const userMessage: MentorMessageRecord = {
@@ -1203,11 +1217,25 @@ export async function handleAcademyWorkerRoute(
       const profileRow = await env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(auth.user.id).first<ProfileRow>();
       const profile = mapProfile(profileRow);
       const lesson = post.lessonId ? await findGeneratedLesson(env.DB, auth.user.id, post.lessonId) : null;
+      const forumAiConfig = resolveAiConfig(env);
+      let forumUsageId: string | null = null;
+      if (forumAiConfig.configured) {
+        const reservation = await reserveAcademyAiUsage(
+          env.DB, auth.user.id, 'academy_forum_assist', forumAiConfig.providerLabel, 20,
+        );
+        if (!reservation.allowed) {
+          return academyAiQuotaResponse(request, env, reservation, 'Academy forum AI assistance');
+        }
+        forumUsageId = reservation.usageId;
+      }
       const review = await callAi(env, {
         mode: 'explain', style: profile?.explanationStyle || 'step_by_step',
         prompt: 'Forum question title: ' + post.title + '\nBody: ' + post.body,
         lessonTitle: lesson?.lesson.title || null,
       });
+      if (forumUsageId) {
+        await finishAcademyAiUsage(env.DB, forumUsageId, review.isLiveAi ? 'succeeded' : 'failed');
+      }
       const replyId = makeId('fr');
       const timestamp = NOW();
       await env.DB.prepare('INSERT INTO academy_forum_replies (id, post_id, author_user_id, author_name, is_ai, body, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)').bind(
