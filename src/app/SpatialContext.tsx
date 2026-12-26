@@ -14,6 +14,41 @@ import {
   type TierRenderConfig,
 } from '../lib/spatialEngine';
 
+export type NocturneTimeOfDay = 'day' | 'evening' | 'night';
+export type NocturneCameraMode = 'orbit' | 'first-person';
+export type NocturneCrowdDensity = 'off' | 'low' | 'medium' | 'high';
+export type NocturneDrawDistance = 'near' | 'medium' | 'far';
+
+export interface NocturneRenderSettings {
+  timeOfDay: NocturneTimeOfDay;
+  cameraMode: NocturneCameraMode;
+  resolutionScale: 0.65 | 0.85 | 1.0 | 1.25;
+  shadows: boolean;
+  reflections: boolean;
+  bloom: boolean;
+  particles: boolean;
+  crowdDensity: NocturneCrowdDensity;
+  drawDistance: NocturneDrawDistance;
+  ambientMotion: boolean;
+}
+
+export const NOCTURNE_SETTINGS_STORAGE_KEY = 'draftwork.nocturne.render-settings.v2';
+
+export const DEFAULT_RENDER_SETTINGS: NocturneRenderSettings = {
+  timeOfDay: 'evening',
+  cameraMode: 'first-person',
+  resolutionScale: 1.0,
+  shadows: true,
+  reflections: true,
+  bloom: true,
+  particles: true,
+  crowdDensity: 'medium',
+  drawDistance: 'far',
+  ambientMotion: true,
+};
+
+const TIME_OF_DAY_ORDER: readonly NocturneTimeOfDay[] = ['day', 'evening', 'night'];
+
 interface SpatialContextValue {
   preference: QualityPreference;
   setPreference: (pref: QualityPreference) => void;
@@ -24,6 +59,10 @@ interface SpatialContextValue {
   thermalStepDown: number;
   resetThermal: () => void;
   reportFrameTime: (frameMs: number) => void;
+  renderSettings: NocturneRenderSettings;
+  updateRenderSettings: (patch: Partial<NocturneRenderSettings>) => void;
+  resetRenderSettings: () => void;
+  cycleTimeOfDay: () => void;
 }
 
 const DEFAULT_CAPS: HardwareCapabilities = {
@@ -51,8 +90,54 @@ function readSavedPreference(): QualityPreference {
   }
 }
 
+function readSavedRenderSettings(): NocturneRenderSettings {
+  if (typeof window === 'undefined') return DEFAULT_RENDER_SETTINGS;
+  try {
+    const raw = window.localStorage.getItem(NOCTURNE_SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_RENDER_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<NocturneRenderSettings>;
+    return {
+      timeOfDay:
+        parsed.timeOfDay === 'day' || parsed.timeOfDay === 'evening' || parsed.timeOfDay === 'night'
+          ? parsed.timeOfDay
+          : DEFAULT_RENDER_SETTINGS.timeOfDay,
+      cameraMode:
+        parsed.cameraMode === 'first-person' || parsed.cameraMode === 'orbit'
+          ? parsed.cameraMode
+          : DEFAULT_RENDER_SETTINGS.cameraMode,
+      resolutionScale:
+        parsed.resolutionScale === 0.65 ||
+        parsed.resolutionScale === 0.85 ||
+        parsed.resolutionScale === 1.0 ||
+        parsed.resolutionScale === 1.25
+          ? parsed.resolutionScale
+          : DEFAULT_RENDER_SETTINGS.resolutionScale,
+      shadows: typeof parsed.shadows === 'boolean' ? parsed.shadows : DEFAULT_RENDER_SETTINGS.shadows,
+      reflections: typeof parsed.reflections === 'boolean' ? parsed.reflections : DEFAULT_RENDER_SETTINGS.reflections,
+      bloom: typeof parsed.bloom === 'boolean' ? parsed.bloom : DEFAULT_RENDER_SETTINGS.bloom,
+      particles: typeof parsed.particles === 'boolean' ? parsed.particles : DEFAULT_RENDER_SETTINGS.particles,
+      crowdDensity:
+        parsed.crowdDensity === 'off' ||
+        parsed.crowdDensity === 'low' ||
+        parsed.crowdDensity === 'medium' ||
+        parsed.crowdDensity === 'high'
+          ? parsed.crowdDensity
+          : DEFAULT_RENDER_SETTINGS.crowdDensity,
+      drawDistance:
+        parsed.drawDistance === 'near' || parsed.drawDistance === 'medium' || parsed.drawDistance === 'far'
+          ? parsed.drawDistance
+          : DEFAULT_RENDER_SETTINGS.drawDistance,
+      ambientMotion:
+        typeof parsed.ambientMotion === 'boolean' ? parsed.ambientMotion : DEFAULT_RENDER_SETTINGS.ambientMotion,
+    };
+  } catch {
+    return DEFAULT_RENDER_SETTINGS;
+  }
+}
+
 export function SpatialProvider({ children }: { children: ReactNode }) {
   const [preference, setPreferenceState] = useState<QualityPreference>(readSavedPreference);
+  const [renderSettings, setRenderSettings] = useState<NocturneRenderSettings>(readSavedRenderSettings);
   const [capabilities, setCapabilities] = useState<HardwareCapabilities>(DEFAULT_CAPS);
   const [thermalStepDown, setThermalStepDown] = useState(0);
   const budgetRef = useRef(createFrameBudgetState());
@@ -98,7 +183,44 @@ export function SpatialProvider({ children }: { children: ReactNode }) {
     root.dataset.spatialTier = effectiveTier;
     root.dataset.spatialPreference = preference;
     root.dataset.reducedMotion = capabilities.reducedMotion ? 'true' : 'false';
-  }, [effectiveTier, preference, capabilities.reducedMotion]);
+    root.dataset.timeOfDay = renderSettings.timeOfDay;
+    root.dataset.cameraMode = renderSettings.cameraMode;
+  }, [effectiveTier, preference, capabilities.reducedMotion, renderSettings.timeOfDay, renderSettings.cameraMode]);
+
+  const updateRenderSettings = useCallback((patch: Partial<NocturneRenderSettings>) => {
+    setRenderSettings((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        window.localStorage.setItem(NOCTURNE_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  const resetRenderSettings = useCallback(() => {
+    setRenderSettings(DEFAULT_RENDER_SETTINGS);
+    try {
+      window.localStorage.removeItem(NOCTURNE_SETTINGS_STORAGE_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
+
+  const cycleTimeOfDay = useCallback(() => {
+    setRenderSettings((prev) => {
+      const idx = TIME_OF_DAY_ORDER.indexOf(prev.timeOfDay);
+      const nextTime = TIME_OF_DAY_ORDER[(idx + 1) % TIME_OF_DAY_ORDER.length];
+      const next = { ...prev, timeOfDay: nextTime };
+      try {
+        window.localStorage.setItem(NOCTURNE_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
 
   const setPreference = useCallback((pref: QualityPreference) => {
     setPreferenceState(pref);
@@ -139,8 +261,26 @@ export function SpatialProvider({ children }: { children: ReactNode }) {
       thermalStepDown,
       resetThermal,
       reportFrameTime,
+      renderSettings,
+      updateRenderSettings,
+      resetRenderSettings,
+      cycleTimeOfDay,
     }),
-    [preference, setPreference, capabilities, detectedTier, effectiveTier, tierConfig, thermalStepDown, resetThermal, reportFrameTime],
+    [
+      preference,
+      setPreference,
+      capabilities,
+      detectedTier,
+      effectiveTier,
+      tierConfig,
+      thermalStepDown,
+      resetThermal,
+      reportFrameTime,
+      renderSettings,
+      updateRenderSettings,
+      resetRenderSettings,
+      cycleTimeOfDay,
+    ],
   );
 
   return <SpatialContext.Provider value={value}>{children}</SpatialContext.Provider>;

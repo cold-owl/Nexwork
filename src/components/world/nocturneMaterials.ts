@@ -56,6 +56,19 @@ export interface NocturneMaterialLibrary {
   darkBronzeFin: THREE.MeshStandardMaterial;
   interiorDisplayBacking: THREE.MeshStandardMaterial;
   interiorCoveWash: THREE.MeshStandardMaterial;
+  // Selective futuristic neon accents (violet signature + cyan / blue / amber)
+  neonCyan: THREE.MeshStandardMaterial;
+  neonBlue: THREE.MeshStandardMaterial;
+  neonAmber: THREE.MeshStandardMaterial;
+  // Megacity outer layer & living world materials
+  cityTowerFacade: THREE.MeshStandardMaterial;
+  arcologyCladding: THREE.MeshStandardMaterial;
+  distantMonolith: THREE.MeshStandardMaterial;
+  transitPodBody: THREE.MeshStandardMaterial;
+  ambientCitizen: THREE.MeshStandardMaterial;
+  fountainRipple: THREE.MeshStandardMaterial;
+  // Dynamic Day / Evening / Night material calibration (zero rebuilds)
+  applyTimeOfDay: (mode: 'day' | 'evening' | 'night') => void;
   // Lifecycle
   dispose: () => void;
 }
@@ -202,6 +215,99 @@ function createProceduralTextureSet(options: {
   };
 }
 
+/** Procedural illuminated curtain-wall skyscraper window facade for Layers B & C */
+function createCityFacadeTextures(
+  seed: number,
+  anisotropy: number,
+  disposables: Array<{ dispose: () => void }>,
+): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
+  const w = 256;
+  const h = 512;
+  const rng = makeRng(seed);
+
+  const aCanvas = document.createElement('canvas');
+  aCanvas.width = w;
+  aCanvas.height = h;
+  const aCtx = aCanvas.getContext('2d')!;
+
+  const eCanvas = document.createElement('canvas');
+  eCanvas.width = w;
+  eCanvas.height = h;
+  const eCtx = eCanvas.getContext('2d')!;
+
+  // Cool architectural gunmetal/slate mullion grid
+  aCtx.fillStyle = '#252c38';
+  aCtx.fillRect(0, 0, w, h);
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, w, h);
+
+  const cols = 16;
+  const rows = 48;
+  const cw = w / cols;
+  const ch = h / rows;
+
+  for (let r = 0; r < rows; r++) {
+    const floorBand = r % 12 === 0;
+    const floorLitBias = rng() > 0.35 ? 0.42 : 0.14;
+    for (let c = 0; c < cols; c++) {
+      const px = c * cw + 2;
+      const py = r * ch + 2;
+      const pw = cw - 4;
+      const ph = ch - 3.5;
+
+      if (floorBand) {
+        // Mechanical floor spandrel louver
+        aCtx.fillStyle = '#181e28';
+        aCtx.fillRect(px, py, pw, ph);
+        continue;
+      }
+
+      aCtx.fillStyle = '#38465a';
+      aCtx.fillRect(px, py, pw, ph);
+
+      const roll = rng();
+      if (roll < floorLitBias) {
+        const tone = rng();
+        // Mostly warm-white & soft cool-white interiors, rare subtle cyan/violet tech floor
+        const litHex =
+          tone < 0.56
+            ? '#ffe6be'
+            : tone < 0.88
+              ? '#cfe2ff'
+              : tone < 0.95
+                ? '#7ce2ff'
+                : '#b38aff';
+        aCtx.fillStyle = litHex;
+        aCtx.globalAlpha = 0.55;
+        aCtx.fillRect(px, py, pw, ph);
+        aCtx.globalAlpha = 1;
+
+        eCtx.fillStyle = litHex;
+        eCtx.globalAlpha = 0.65 + rng() * 0.35;
+        eCtx.fillRect(px, py, pw, ph);
+        eCtx.globalAlpha = 1;
+      }
+    }
+  }
+
+  const map = new THREE.CanvasTexture(aCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = Math.min(8, anisotropy);
+  map.needsUpdate = true;
+
+  const emissiveMap = new THREE.CanvasTexture(eCanvas);
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.anisotropy = Math.min(8, anisotropy);
+  emissiveMap.needsUpdate = true;
+
+  disposables.push(map, emissiveMap);
+  return { map, emissiveMap };
+}
+
 export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMaterialLibrary {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends THREE.Material>(m: T): T => {
@@ -211,9 +317,9 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
 
   const limeTex = createProceduralTextureSet({
     seed: 1011,
-    baseHex: '#cfc7b8',
-    altHex: '#dfd8ca',
-    seamHex: 'rgba(65,60,52,0.28)',
+    baseHex: '#7d8594',
+    altHex: '#8d96a6',
+    seamHex: 'rgba(20,25,35,0.34)',
     rows: 4,
     cols: 2,
     repeatX: 2,
@@ -227,32 +333,32 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
 
   const travTex = createProceduralTextureSet({
     seed: 2023,
-    baseHex: '#b9aa93',
-    altHex: '#cbbea8',
-    seamHex: 'rgba(72,62,48,0.26)',
+    baseHex: '#6c7380',
+    altHex: '#7b8392',
+    seamHex: 'rgba(20,24,34,0.32)',
     rows: 6,
     cols: 2,
     repeatX: 2,
     repeatY: 2,
     grain: 18,
-    roughMin: 170,
-    roughMax: 225,
+    roughMin: 175,
+    roughMax: 228,
     anisotropy: maxAnisotropy,
     disposables,
   });
 
   const concTex = createProceduralTextureSet({
     seed: 3037,
-    baseHex: '#7d828c',
-    altHex: '#9298a4',
-    seamHex: 'rgba(34,37,44,0.34)',
+    baseHex: '#4f5766',
+    altHex: '#5e6879',
+    seamHex: 'rgba(14,18,26,0.42)',
     rows: 4,
     cols: 2,
     repeatX: 2,
     repeatY: 2,
     grain: 20,
-    roughMin: 165,
-    roughMax: 228,
+    roughMin: 175,
+    roughMax: 232,
     anisotropy: maxAnisotropy,
     disposables,
   });
@@ -306,27 +412,273 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
     disposables,
   });
 
+  const cityFacadeTex = createCityFacadeTextures(7741, maxAnisotropy, disposables);
+  const arcologyFacadeTex = createCityFacadeTextures(8821, maxAnisotropy, disposables);
+
+  const neonCyan = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x67e8f9,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 1.45,
+      roughness: 0.25,
+      metalness: 0.1,
+    }),
+  );
+  const neonBlue = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x7ab4ff,
+      emissive: 0x3b82f6,
+      emissiveIntensity: 1.35,
+      roughness: 0.28,
+      metalness: 0.12,
+    }),
+  );
+  const neonAmber = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffd18a,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.2,
+      roughness: 0.3,
+      metalness: 0.12,
+    }),
+  );
+  const lightAccentViolet = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xc098ff,
+      emissive: 0x8b5cf6,
+      emissiveIntensity: 1.4,
+      roughness: 0.28,
+      metalness: 0.12,
+    }),
+  );
+  const lightPrimaryWarm = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff3de,
+      emissive: 0xffdfad,
+      emissiveIntensity: 1.35,
+      roughness: 0.35,
+    }),
+  );
+  const lightPrimaryWhite = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf7f9fc,
+      emissive: 0xeaf0fb,
+      emissiveIntensity: 1.25,
+      roughness: 0.35,
+    }),
+  );
+  const lightFunctionalPath = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf3e8d2,
+      emissive: 0xebd3a4,
+      emissiveIntensity: 0.95,
+      roughness: 0.38,
+    }),
+  );
+  const cityTowerFacade = track(
+    new THREE.MeshStandardMaterial({
+      map: cityFacadeTex.map,
+      emissive: 0xffffff,
+      emissiveMap: cityFacadeTex.emissiveMap,
+      emissiveIntensity: 0.92,
+      roughness: 0.42,
+      metalness: 0.56,
+    }),
+  );
+  const arcologyCladding = track(
+    new THREE.MeshStandardMaterial({
+      map: arcologyFacadeTex.map,
+      emissive: 0xffffff,
+      emissiveMap: arcologyFacadeTex.emissiveMap,
+      emissiveIntensity: 1.05,
+      roughness: 0.36,
+      metalness: 0.68,
+    }),
+  );
+  const terrainGround = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x262d3a,
+      roughness: 0.92,
+      metalness: 0.05,
+    }),
+  );
+  const horizonRidge = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e2532,
+      roughness: 0.96,
+      metalness: 0.02,
+    }),
+  );
+  const distantMonolith = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x232b3b,
+      roughness: 0.85,
+      metalness: 0.35,
+    }),
+  );
+  const waterSurface = track(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x2b506e,
+      roughness: 0.08,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.84,
+    }),
+  );
+  const fountainRipple = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xc2ecff,
+      emissive: 0x7dd3fc,
+      emissiveIntensity: 0.75,
+      transparent: true,
+      opacity: 0.5,
+      roughness: 0.2,
+    }),
+  );
+  const transitPodBody = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xe6ecf5,
+      emissive: 0xbae6fd,
+      emissiveIntensity: 0.55,
+      roughness: 0.24,
+      metalness: 0.72,
+    }),
+  );
+  const ambientCitizen = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x8b96a8,
+      roughness: 0.75,
+      metalness: 0.12,
+    }),
+  );
+
+  const limestoneMat = track(
+    new THREE.MeshStandardMaterial({
+      map: limeTex.map,
+      bumpMap: limeTex.bumpMap,
+      bumpScale: 0.08,
+      roughnessMap: limeTex.roughnessMap,
+      roughness: 0.84,
+      metalness: 0.08,
+    }),
+  );
+  const travertineMat = track(
+    new THREE.MeshStandardMaterial({
+      map: travTex.map,
+      bumpMap: travTex.bumpMap,
+      bumpScale: 0.07,
+      roughnessMap: travTex.roughnessMap,
+      roughness: 0.8,
+      metalness: 0.08,
+    }),
+  );
+  const sculptedStoneMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c6676,
+      bumpMap: limeTex.bumpMap,
+      bumpScale: 0.09,
+      roughness: 0.78,
+      metalness: 0.1,
+    }),
+  );
+  const satinAluminiumMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x6f7b8e,
+      roughness: 0.36,
+      metalness: 0.76,
+    }),
+  );
+  const lightSecondarySilverMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xbac7db,
+      emissive: 0x8ea2c8,
+      emissiveIntensity: 0.6,
+      roughness: 0.4,
+    }),
+  );
+  const lightSkylightMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xcbd9ec,
+      emissive: 0x9fb5d6,
+      emissiveIntensity: 0.65,
+      roughness: 0.3,
+    }),
+  );
+
+  const applyTimeOfDay = (mode: 'day' | 'evening' | 'night') => {
+    if (mode === 'day') {
+      terrainGround.color.setHex(0x6d7782);
+      horizonRidge.color.setHex(0x616d7a);
+      distantMonolith.color.setHex(0x738294);
+      waterSurface.color.setHex(0x2c6f9c);
+      limestoneMat.color.setHex(0xd4dce6);
+      travertineMat.color.setHex(0xc9d2de);
+      sculptedStoneMat.color.setHex(0x9ea8b8);
+      satinAluminiumMat.color.setHex(0xadb8c7);
+      cityTowerFacade.emissiveIntensity = 0.08;
+      arcologyCladding.emissiveIntensity = 0.12;
+      lightPrimaryWarm.emissiveIntensity = 0.25;
+      lightPrimaryWhite.emissiveIntensity = 0.2;
+      lightFunctionalPath.emissiveIntensity = 0.2;
+      lightSecondarySilverMat.emissiveIntensity = 0.18;
+      lightSkylightMat.emissiveIntensity = 0.22;
+      lightAccentViolet.emissiveIntensity = 0.42;
+      neonCyan.emissiveIntensity = 0.46;
+      neonBlue.emissiveIntensity = 0.42;
+      neonAmber.emissiveIntensity = 0.36;
+      transitPodBody.emissiveIntensity = 0.16;
+      fountainRipple.emissiveIntensity = 0.22;
+    } else if (mode === 'night') {
+      terrainGround.color.setHex(0x161d29);
+      horizonRidge.color.setHex(0x101621);
+      distantMonolith.color.setHex(0x151d2b);
+      waterSurface.color.setHex(0x18314a);
+      limestoneMat.color.setHex(0x525d6e);
+      travertineMat.color.setHex(0x4a5464);
+      sculptedStoneMat.color.setHex(0x424c5c);
+      satinAluminiumMat.color.setHex(0x556072);
+      cityTowerFacade.emissiveIntensity = 1.25;
+      arcologyCladding.emissiveIntensity = 1.4;
+      lightPrimaryWarm.emissiveIntensity = 1.4;
+      lightPrimaryWhite.emissiveIntensity = 1.2;
+      lightFunctionalPath.emissiveIntensity = 0.95;
+      lightSecondarySilverMat.emissiveIntensity = 0.62;
+      lightSkylightMat.emissiveIntensity = 0.68;
+      lightAccentViolet.emissiveIntensity = 1.65;
+      neonCyan.emissiveIntensity = 1.75;
+      neonBlue.emissiveIntensity = 1.6;
+      neonAmber.emissiveIntensity = 1.45;
+      transitPodBody.emissiveIntensity = 0.85;
+      fountainRipple.emissiveIntensity = 0.88;
+    } else {
+      // Balanced architectural blue-hour evening
+      terrainGround.color.setHex(0x212938);
+      horizonRidge.color.setHex(0x18202e);
+      distantMonolith.color.setHex(0x1d2636);
+      waterSurface.color.setHex(0x244763);
+      limestoneMat.color.setHex(0x6d788a);
+      travertineMat.color.setHex(0x636e80);
+      sculptedStoneMat.color.setHex(0x556073);
+      satinAluminiumMat.color.setHex(0x6a768a);
+      cityTowerFacade.emissiveIntensity = 0.95;
+      arcologyCladding.emissiveIntensity = 1.05;
+      lightPrimaryWarm.emissiveIntensity = 1.0;
+      lightPrimaryWhite.emissiveIntensity = 0.88;
+      lightFunctionalPath.emissiveIntensity = 0.72;
+      lightSecondarySilverMat.emissiveIntensity = 0.48;
+      lightSkylightMat.emissiveIntensity = 0.52;
+      lightAccentViolet.emissiveIntensity = 1.3;
+      neonCyan.emissiveIntensity = 1.35;
+      neonBlue.emissiveIntensity = 1.25;
+      neonAmber.emissiveIntensity = 1.12;
+      transitPodBody.emissiveIntensity = 0.55;
+      fountainRipple.emissiveIntensity = 0.72;
+    }
+  };
+
   return {
-    limestone: track(
-      new THREE.MeshStandardMaterial({
-        map: limeTex.map,
-        bumpMap: limeTex.bumpMap,
-        bumpScale: 0.08,
-        roughnessMap: limeTex.roughnessMap,
-        roughness: 0.84,
-        metalness: 0.05,
-      }),
-    ),
-    travertine: track(
-      new THREE.MeshStandardMaterial({
-        map: travTex.map,
-        bumpMap: travTex.bumpMap,
-        bumpScale: 0.07,
-        roughnessMap: travTex.roughnessMap,
-        roughness: 0.78,
-        metalness: 0.06,
-      }),
-    ),
+    limestone: limestoneMat,
+    travertine: travertineMat,
     basalt: track(
       new THREE.MeshStandardMaterial({
         color: 0x3b3e4b,
@@ -355,27 +707,19 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
         metalness: 0.06,
       }),
     ),
-    sculptedStone: track(
-      new THREE.MeshStandardMaterial({
-        color: 0x9ea2aa,
-        bumpMap: limeTex.bumpMap,
-        bumpScale: 0.09,
-        roughness: 0.74,
-        metalness: 0.08,
-      }),
-    ),
+    sculptedStone: sculptedStoneMat,
     brushedSteel: track(
       new THREE.MeshStandardMaterial({
-        color: 0xc2c8d1,
-        roughness: 0.34,
-        metalness: 0.82,
+        color: 0x768294,
+        roughness: 0.36,
+        metalness: 0.8,
       }),
     ),
     titanium: track(
       new THREE.MeshStandardMaterial({
-        color: 0xbac3cf,
-        roughness: 0.3,
-        metalness: 0.86,
+        color: 0x6f7b8e,
+        roughness: 0.32,
+        metalness: 0.84,
       }),
     ),
     gunmetal: track(
@@ -461,15 +805,7 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
         metalness: 0.0,
       }),
     ),
-    waterSurface: track(
-      new THREE.MeshPhysicalMaterial({
-        color: 0x36526d,
-        roughness: 0.08,
-        metalness: 0.25,
-        transparent: true,
-        opacity: 0.82,
-      }),
-    ),
+    waterSurface,
     ribbedPanel: track(
       new THREE.MeshStandardMaterial({
         map: ribbedTex.map,
@@ -503,76 +839,16 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
         metalness: 0.05,
       }),
     ),
-    terrainGround: track(
-      new THREE.MeshStandardMaterial({
-        color: 0x2a2f3d,
-        roughness: 0.94,
-        metalness: 0.04,
-      }),
-    ),
-    horizonRidge: track(
-      new THREE.MeshStandardMaterial({
-        color: 0x242838,
-        roughness: 0.96,
-        metalness: 0.02,
-      }),
-    ),
+    terrainGround,
+    horizonRidge,
     // 5-Layer Lighting Materials (steady, calm, architectural)
-    lightPrimaryWarm: track(
-      new THREE.MeshStandardMaterial({
-        color: 0xfff3de,
-        emissive: 0xffdfad,
-        emissiveIntensity: 1.35,
-        roughness: 0.35,
-      }),
-    ),
-    lightPrimaryWhite: track(
-      new THREE.MeshStandardMaterial({
-        color: 0xf7f9fc,
-        emissive: 0xeaf0fb,
-        emissiveIntensity: 1.25,
-        roughness: 0.35,
-      }),
-    ),
-    lightSecondarySilver: track(
-      new THREE.MeshStandardMaterial({
-        color: 0xd4dcf0,
-        emissive: 0xaab8dc,
-        emissiveIntensity: 0.95,
-        roughness: 0.4,
-      }),
-    ),
-    lightSkylight: track(
-      new THREE.MeshStandardMaterial({
-        color: 0xeaf1fa,
-        emissive: 0xcfdcf2,
-        emissiveIntensity: 1.05,
-        roughness: 0.28,
-      }),
-    ),
-    lightAccentViolet: track(
-      new THREE.MeshStandardMaterial({
-        color: 0xb58df5,
-        emissive: 0x8f5ce6,
-        emissiveIntensity: 1.05,
-        roughness: 0.32,
-      }),
-    ),
-    lightFunctionalPath: track(
-      new THREE.MeshStandardMaterial({
-        color: 0xf3e8d2,
-        emissive: 0xebd3a4,
-        emissiveIntensity: 1.0,
-        roughness: 0.38,
-      }),
-    ),
-    satinAluminium: track(
-      new THREE.MeshStandardMaterial({
-        color: 0xc9d0da,
-        roughness: 0.34,
-        metalness: 0.78,
-      }),
-    ),
+    lightPrimaryWarm,
+    lightPrimaryWhite,
+    lightSecondarySilver: lightSecondarySilverMat,
+    lightSkylight: lightSkylightMat,
+    lightAccentViolet,
+    lightFunctionalPath,
+    satinAluminium: satinAluminiumMat,
     compositePanel: track(
       new THREE.MeshStandardMaterial({
         color: 0x454d5c,
@@ -616,6 +892,16 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
         roughness: 0.45,
       }),
     ),
+    neonCyan,
+    neonBlue,
+    neonAmber,
+    cityTowerFacade,
+    arcologyCladding,
+    distantMonolith,
+    transitPodBody,
+    ambientCitizen,
+    fountainRipple,
+    applyTimeOfDay,
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

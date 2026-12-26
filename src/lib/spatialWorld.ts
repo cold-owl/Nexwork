@@ -173,12 +173,12 @@ export const WORLD_PAN_LIMIT = 46;
 export const WORLD_DEFAULT_FOV = 38;
 
 export const OVERVIEW_CAMERA_DESKTOP: WorldCameraPose = {
-  position: { x: 0, y: 74, z: 96 },
+  position: { x: 0, y: 112, z: 148 },
   target: { x: 0, y: 4, z: 0 },
 };
 
 export const OVERVIEW_CAMERA_MOBILE: WorldCameraPose = {
-  position: { x: 0, y: 94, z: 118 },
+  position: { x: 0, y: 138, z: 176 },
   target: { x: 0, y: 4, z: 0 },
 };
 
@@ -198,8 +198,8 @@ export const WORLD_DISTRICTS: readonly WorldDistrict[] = [
     route: '/',
     hotkey: '1',
     position: { x: 0, y: 0, z: 0 },
-    cameraOffset: { x: 13.8, y: 8.4, z: 31.2 },
-    lookOffset: { x: -4.2, y: 9.8, z: -0.6 },
+    cameraOffset: { x: 26, y: 20, z: 62 },
+    lookOffset: { x: -10, y: 12, z: -4 },
     accentHex: 0xa855f7,
     accentCss: '#a855f7',
     accentCssLight: '#6d28d9',
@@ -524,12 +524,12 @@ export function getCameraPoseForDistrict(
   }
 
   const d = getDistrictById(id);
-  const distScale = isMobile ? (id === 'home' ? 1.64 : 1.38) : 1.0;
-  const heightBonus = isMobile ? (id === 'home' ? 2.4 : 1.9) : 0;
+  const distScale = isMobile ? (id === 'home' ? 1.18 : 1.32) : 1.0;
+  const heightBonus = isMobile ? (id === 'home' ? 8.5 : 1.9) : 0;
 
   // On mobile Atrium, center horizontally and shift target down so sculpture rises in upper half above headline
   const mobileHomeCenterX = isMobile && id === 'home' ? -d.lookOffset.x : 0;
-  const mobileHomeShiftY = isMobile && id === 'home' ? -3.1 : 0;
+  const mobileHomeShiftY = isMobile && id === 'home' ? -1.8 : 0;
 
   // Slight deterministic camera shift when switching project tabs within the persistent sanctuary
   const tabSpec = id === 'projects' && options.activeTab ? TAB_ORBIT_OFFSETS[options.activeTab] : undefined;

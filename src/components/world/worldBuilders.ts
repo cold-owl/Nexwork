@@ -2097,9 +2097,9 @@ export function buildDraftworkWorld(
   const districtGroups = {} as Record<WorldDistrictId, THREE.Group>;
   const beaconRings = {} as Record<WorldDistrictId, THREE.Mesh>;
 
-  // Atmospheric Nocturne sky dome (expanded to enclose the full 2,400 × 2,000 m masterplan world)
+  // Atmospheric Nocturne sky dome (encloses full 6,000 × 6,000 m megacity and outer horizon ridges)
   const skyDome = new THREE.Mesh(
-    track(geometries, new THREE.SphereGeometry(2200, 40, 28)),
+    track(geometries, new THREE.SphereGeometry(4400, 40, 28)),
     palette.skyMaterial,
   );
   root.add(skyDome);

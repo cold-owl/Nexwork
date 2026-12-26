@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  NOCTURNE_PLACES,
+  getPlaceByMasterplanId,
+  resolveHeaderRouteLabel,
+  resolveMasterplanDistrictForRoute,
+  resolvePlaceForRoute,
+  shouldShowWorldExplorationChrome,
+} from './nocturneNavigation';
+import { MASTERPLAN_DISTRICTS } from './nocturneMasterplan';
+
+test('NOCTURNE_PLACES covers every single masterplan district exactly once', () => {
+  const masterplanIds = new Set(MASTERPLAN_DISTRICTS.map((d) => d.id));
+  const placeIds = new Set(NOCTURNE_PLACES.map((p) => p.id));
+  assert.equal(NOCTURNE_PLACES.length, MASTERPLAN_DISTRICTS.length);
+  assert.equal(placeIds.size, masterplanIds.size);
+  for (const id of masterplanIds) {
+    assert.ok(placeIds.has(id), `Missing unified place for district ${id}`);
+  }
+});
+
+test('every application route resolves deterministically to its matching physical 3D district', () => {
+  assert.equal(resolveMasterplanDistrictForRoute('/'), 'central-nexus');
+  assert.equal(resolveMasterplanDistrictForRoute('/dashboard'), 'task-court');
+  assert.equal(resolveMasterplanDistrictForRoute('/discover'), 'project-district');
+  assert.equal(resolveMasterplanDistrictForRoute('/projects/my-app'), 'project-district');
+  assert.equal(resolveMasterplanDistrictForRoute('/repositories'), 'archive');
+  assert.equal(resolveMasterplanDistrictForRoute('/search'), 'archive');
+  assert.equal(resolveMasterplanDistrictForRoute('/notifications'), 'observatory');
+  assert.equal(resolveMasterplanDistrictForRoute('/community'), 'commons');
+  assert.equal(resolveMasterplanDistrictForRoute('/network'), 'commons');
+  assert.equal(resolveMasterplanDistrictForRoute('/wallet'), 'exchange');
+  assert.equal(resolveMasterplanDistrictForRoute('/services'), 'exchange');
+  assert.equal(resolveMasterplanDistrictForRoute('/academy'), 'the-academy');
+  assert.equal(resolveMasterplanDistrictForRoute('/academy/labs'), 'the-academy');
+  assert.equal(resolveMasterplanDistrictForRoute('/gaming'), 'frontier');
+  assert.equal(resolveMasterplanDistrictForRoute('/nysor'), 'frontier');
+});
+
+test('game exploration chrome (crosshair, WASD, joystick) never leaks onto workspaces, hero, or overlays', () => {
+  const base = {
+    cameraMode: 'first-person' as const,
+    viewMode: 'district' as const,
+    workspaceVisible: false,
+    isProjectSanctuary: false,
+    homeHeroVisible: false,
+    overlayOpen: false,
+    inTransit: false,
+  };
+  assert.equal(shouldShowWorldExplorationChrome(base), true);
+  assert.equal(shouldShowWorldExplorationChrome({ ...base, workspaceVisible: true }), false);
+  assert.equal(shouldShowWorldExplorationChrome({ ...base, isProjectSanctuary: true }), false);
+  assert.equal(shouldShowWorldExplorationChrome({ ...base, homeHeroVisible: true }), false);
+  assert.equal(shouldShowWorldExplorationChrome({ ...base, overlayOpen: true }), false);
+  assert.equal(shouldShowWorldExplorationChrome({ ...base, inTransit: true }), false);
+  assert.equal(shouldShowWorldExplorationChrome({ ...base, viewMode: 'overview' }), false);
+  assert.equal(shouldShowWorldExplorationChrome({ ...base, cameraMode: 'orbit' }), false);
+});
+
+test('header labels and place helpers return clear plain-language labels', () => {
+  assert.equal(resolveHeaderRouteLabel('/wallet'), 'Wallet');
+  assert.equal(resolveHeaderRouteLabel('/settings'), 'Settings');
+  assert.equal(resolveHeaderRouteLabel('/projects/create'), 'New project');
+  assert.equal(resolvePlaceForRoute('/wallet').worldName, 'Exchange');
+  assert.equal(getPlaceByMasterplanId('task-court').label, 'Dashboard');
+});

@@ -1,0 +1,1246 @@
+/**
+ * NOCTURNE — Unified Architectural Specifications & Single-Source-of-Truth Colliders
+ * for all 9 Real Enclosed Multi-Floor Megabuildings.
+ *
+ * Pure TypeScript module (zero Three.js / DOM imports).
+ * Every building defines:
+ * - Substantial enclosed exterior shell walls with REAL doorway portal cutouts
+ * - Exact floor plate elevations matching exterior curtain-wall & window bands
+ * - Signature central atrium cutout with balcony floor plates & physical railings
+ * - ≥3 interior supporting rooms/wings separated by real partition walls with wide openings
+ * - Physical staircase flight(s) connecting Ground Floor (L1) to upper floor(s)
+ * - Working enclosed elevator shaft & cab serving all floors
+ * - Sliding monumental entrance doors (auto-open on approach or manual interact)
+ * - Furniture/workstation colliders + raycastable interaction stations
+ *
+ * The exact same numbers generate both rendered Three.js geometry AND physics colliders,
+ * guaranteeing zero desynchronization between visuals and collisions.
+ */
+
+import {
+  MASTERPLAN_DISTRICTS,
+  getMasterplanCenterWorld,
+  type MasterplanDistrictId,
+} from './nocturneMasterplan';
+import type {
+  AABBCollider,
+  DoorState,
+  ElevatorFloorStop,
+  ElevatorState,
+  PhysicsWorld,
+  StairVolume,
+} from './nocturnePhysics';
+import type { InteractableKind } from './nocturneEvents';
+import {
+  getConcreteNavigationRoute,
+  getEndpointRoomsByDistrict,
+  type RoomArchetype,
+  type RoomLightingMood,
+} from './nocturneEndpointRegistry';
+
+export type BuildingFacadeSide = 'north' | 'south' | 'east' | 'west';
+
+export interface FloorSpec {
+  index: number;
+  label: string;
+  elevationY: number;
+  slabThicknessM: number;
+}
+
+export interface RoomSpec {
+  id: string;
+  name: string;
+  floorIndex: number;
+  /** Building-local XZ bounds */
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  purpose: string;
+  endpointId?: string;
+  route?: string;
+  archetype?: RoomArchetype;
+  accentHex?: string;
+  lightingMood?: RoomLightingMood;
+  doorFacing?: 'north' | 'south' | 'east' | 'west';
+  workstationLabel?: string;
+}
+
+export interface FurnitureSpec {
+  id: string;
+  kind: 'desk' | 'table' | 'bench' | 'bookshelf' | 'kiosk' | 'console' | 'counter' | 'planter';
+  floorIndex: number;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  h: number;
+}
+
+export interface StairFlightSpec {
+  id: string;
+  /** Local XZ footprint of the staircase ramp */
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  axis: 'x' | 'z';
+  fromFloor: number;
+  toFloor: number;
+}
+
+export interface WallSegmentSpec {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  kind: 'exterior' | 'partition' | 'railing' | 'pillar' | 'spandrel' | 'slab';
+  /** Optional window glazing pattern flags for exterior facade rendering */
+  glazed?: boolean;
+  /** Optional accent colour strip flag (neon applied ONLY in stage 5) */
+  accent?: boolean;
+}
+
+export interface BuildingInteractableSpec {
+  id: string;
+  kind: InteractableKind;
+  label: string;
+  subtitle?: string;
+  actionLabel: string;
+  /** Building-local position */
+  localX: number;
+  localY: number;
+  localZ: number;
+  floorIndex: number;
+  route?: string;
+  roomId?: string;
+  doorId?: string;
+  elevatorId?: string;
+  targetFloor?: number;
+}
+
+export interface MegabuildingSpec {
+  districtId: MasterplanDistrictId;
+  name: string;
+  route: string;
+  worldCenterX: number;
+  worldCenterZ: number;
+  /** Exterior shell footprint (centered on local 0,0) */
+  widthM: number;
+  depthM: number;
+  wallThicknessM: number;
+  /** Height of full exterior architectural shell */
+  shellHeightM: number;
+  /** Which facade hosts the monumental public entrance doorway */
+  entranceSide: BuildingFacadeSide;
+  doorWidthM: number;
+  doorHeightM: number;
+  /** Atrium clear void cutout on upper floors */
+  atriumWidthM: number;
+  atriumDepthM: number;
+  /** Safe outdoor spawn on plaza facing the entrance door */
+  plazaSpawnLocal: { x: number; z: number; yaw: number };
+  /** District architectural personality */
+  style:
+    | 'rotunda-civic'
+    | 'cantilever-studio'
+    | 'terraced-court'
+    | 'clerestory-archive'
+    | 'panoramic-observatory'
+    | 'timber-commons'
+    | 'arena-frontier'
+    | 'vault-exchange'
+    | 'academy-quad';
+  accentKey: 'violet' | 'cyan' | 'blue' | 'amber' | 'white';
+  floors: FloorSpec[];
+  rooms: RoomSpec[];
+  walls: WallSegmentSpec[];
+  stairs: StairFlightSpec[];
+  furniture: FurnitureSpec[];
+  elevator: {
+    id: string;
+    label: string;
+    localMinX: number;
+    localMaxX: number;
+    localMinZ: number;
+    localMaxZ: number;
+    doorSide: 'north' | 'south' | 'east' | 'west';
+  };
+  interactables: BuildingInteractableSpec[];
+}
+
+interface BuildingTemplate {
+  districtId: MasterplanDistrictId;
+  name: string;
+  route: string;
+  widthM: number;
+  depthM: number;
+  floorsCount: number;
+  floorHeightM: number;
+  entranceSide: BuildingFacadeSide;
+  style: MegabuildingSpec['style'];
+  accentKey: MegabuildingSpec['accentKey'];
+  wingNames: [string, string, string, string];
+  atriumName: string;
+  upperName: string;
+}
+
+const BUILDING_TEMPLATES: readonly BuildingTemplate[] = [
+  {
+    districtId: 'central-nexus',
+    name: 'Central Nexus Civic Hall',
+    route: '/',
+    widthM: 92,
+    depthM: 76,
+    floorsCount: 3,
+    floorHeightM: 5.4,
+    entranceSide: 'north',
+    style: 'rotunda-civic',
+    accentKey: 'violet',
+    atriumName: 'Grand Civic Atrium',
+    wingNames: ['Arrival Foyer', 'Navigation Hall', 'Identity Gallery', 'Bulletin Chamber'],
+    upperName: 'Panoramic Concourse',
+  },
+  {
+    districtId: 'project-district',
+    name: 'Project District Pavilion',
+    route: '/discover',
+    widthM: 108,
+    depthM: 82,
+    floorsCount: 3,
+    floorHeightM: 5.2,
+    entranceSide: 'west',
+    style: 'cantilever-studio',
+    accentKey: 'cyan',
+    atriumName: 'Exhibition Atrium',
+    wingNames: ['Discovery Hall', 'Creation Studio', 'Collaboration Wing', 'Showcase Gallery'],
+    upperName: 'Studio Mezzanine',
+  },
+  {
+    districtId: 'task-court',
+    name: 'Task Court Operations Hall',
+    route: '/dashboard',
+    widthM: 98,
+    depthM: 84,
+    floorsCount: 3,
+    floorHeightM: 5.0,
+    entranceSide: 'north',
+    style: 'terraced-court',
+    accentKey: 'violet',
+    atriumName: 'Central Workflow Court',
+    wingNames: ['Backlog Territory', 'In Progress Territory', 'In Review Territory', 'Completed Territory'],
+    upperName: 'Operations Gallery',
+  },
+  {
+    districtId: 'archive',
+    name: 'Archive Knowledge Library',
+    route: '/repositories',
+    widthM: 90,
+    depthM: 74,
+    floorsCount: 3,
+    floorHeightM: 5.6,
+    entranceSide: 'east',
+    style: 'clerestory-archive',
+    accentKey: 'amber',
+    atriumName: 'Reading Rotunda',
+    wingNames: ['Repository Stacks', 'Reading Chamber', 'Document Vault', 'Research Hall'],
+    upperName: 'Archive Stacks Gallery',
+  },
+  {
+    districtId: 'observatory',
+    name: 'Observatory Horizon Complex',
+    route: '/dashboard',
+    widthM: 80,
+    depthM: 72,
+    floorsCount: 4,
+    floorHeightM: 5.0,
+    entranceSide: 'south',
+    style: 'panoramic-observatory',
+    accentKey: 'blue',
+    atriumName: 'Celestial Observation Hall',
+    wingNames: ['Timeline Gallery', 'Milestone Chamber', 'Roadmap Hall', 'Telemetry Desk'],
+    upperName: 'Panoramic Deck',
+  },
+  {
+    districtId: 'commons',
+    name: 'Commons Civic House',
+    route: '/community',
+    widthM: 108,
+    depthM: 82,
+    floorsCount: 3,
+    floorHeightM: 5.4,
+    entranceSide: 'east',
+    style: 'timber-commons',
+    accentKey: 'amber',
+    atriumName: 'Gathering Courtyard Hall',
+    wingNames: ['Forum Lounge', 'Meeting Pavilion', 'Member Gallery', 'Discussion Hall'],
+    upperName: 'Guilds & Talent Mezzanine',
+  },
+  {
+    districtId: 'frontier',
+    name: 'Frontier Competition Arena',
+    route: '/gaming',
+    widthM: 106,
+    depthM: 84,
+    floorsCount: 3,
+    floorHeightM: 5.6,
+    entranceSide: 'west',
+    style: 'arena-frontier',
+    accentKey: 'cyan',
+    atriumName: 'Main Arena Floor',
+    wingNames: ['Match Lobby', 'Nysor Rank Hall', 'Control Room', 'Trophy Gallery'],
+    upperName: 'Spectator Gallery',
+  },
+  {
+    districtId: 'exchange',
+    name: 'Exchange Reserve Hall',
+    route: '/wallet',
+    widthM: 84,
+    depthM: 68,
+    floorsCount: 3,
+    floorHeightM: 5.2,
+    entranceSide: 'west',
+    style: 'vault-exchange',
+    accentKey: 'amber',
+    atriumName: 'Main Exchange Hall',
+    wingNames: ['DP Ledger Desk', 'PR Credential Gallery', 'Commerce Advisory', 'Vault Foyer'],
+    upperName: 'Private Consultation Tier',
+  },
+  {
+    districtId: 'the-academy',
+    name: 'Academy University Complex',
+    route: '/academy',
+    widthM: 112,
+    depthM: 86,
+    floorsCount: 3,
+    floorHeightM: 5.4,
+    entranceSide: 'south',
+    style: 'academy-quad',
+    accentKey: 'blue',
+    atriumName: 'Grand Academy Atrium',
+    wingNames: ['Lecture Hall', 'CS & Dev Labs', 'Language Wing', 'Mentor & Library'],
+    upperName: 'Achievement Gallery',
+  },
+];
+
+function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
+  const dMeta = MASTERPLAN_DISTRICTS.find((d) => d.id === t.districtId)!;
+  const center = getMasterplanCenterWorld(dMeta);
+  const w = t.widthM;
+  const d = t.depthM;
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const wt = 1.6;
+  const doorW = 8.4;
+  const doorH = 4.6;
+  const shellH = t.floorsCount * t.floorHeightM + 2.4;
+
+  const floors: FloorSpec[] = [];
+  for (let i = 0; i < t.floorsCount; i++) {
+    floors.push({
+      index: i,
+      label: i === 0 ? 'Ground · L1' : `Level ${i + 1}`,
+      elevationY: i * t.floorHeightM,
+      slabThicknessM: 0.48,
+    });
+  }
+
+  // Clear monumental atrium void in center of upper floors
+  const atriumW = Math.min(34, w * 0.36);
+  const atriumD = Math.min(26, d * 0.36);
+  const ahw = atriumW * 0.5;
+  const ahd = atriumD * 0.5;
+
+  const walls: WallSegmentSpec[] = [];
+  const furniture: FurnitureSpec[] = [];
+  const rooms: RoomSpec[] = [];
+  const stairs: StairFlightSpec[] = [];
+  const interactables: BuildingInteractableSpec[] = [];
+
+  // 1. Ground floor slab (solid full footprint, top at Y = 0)
+  walls.push({
+    id: `${t.districtId}:slab:ground`,
+    x: 0,
+    y: -0.24,
+    z: 0,
+    w: w + wt,
+    h: 0.48,
+    d: d + wt,
+    kind: 'slab',
+  });
+
+  // 2. Upper floor slabs built as 4 strips around the open atrium cutout + railings
+  for (let fi = 1; fi < t.floorsCount; fi++) {
+    const flY = floors[fi].elevationY;
+    const thick = floors[fi].slabThicknessM;
+    const slabCenterY = flY - thick * 0.5;
+
+    // North strip (minZ to -ahd)
+    const northD = hd - ahd;
+    if (northD > 1) {
+      walls.push({
+        id: `${t.districtId}:slab:f${fi}:n`,
+        x: 0,
+        y: slabCenterY,
+        z: -(ahd + northD * 0.5),
+        w: w - wt * 0.5,
+        h: thick,
+        d: northD,
+        kind: 'slab',
+      });
+    }
+    // South strip (+ahd to maxZ) — leaves stairwell cutout on the right side for L1->L2
+    const southD = hd - ahd;
+    if (southD > 1) {
+      walls.push({
+        id: `${t.districtId}:slab:f${fi}:s`,
+        x: 0,
+        y: slabCenterY,
+        z: ahd + southD * 0.5,
+        w: w - wt * 0.5,
+        h: thick,
+        d: southD,
+        kind: 'slab',
+      });
+    }
+    // West strip (-hw to -ahw, between -ahd and +ahd)
+    const westW = hw - ahw;
+    if (westW > 1) {
+      walls.push({
+        id: `${t.districtId}:slab:f${fi}:w`,
+        x: -(ahw + westW * 0.5),
+        y: slabCenterY,
+        z: 0,
+        w: westW,
+        h: thick,
+        d: atriumD,
+        kind: 'slab',
+      });
+    }
+    // East strip (+ahw to +hw, between -ahd and +ahd)
+    const eastW = hw - ahw;
+    if (eastW > 1) {
+      walls.push({
+        id: `${t.districtId}:slab:f${fi}:e`,
+        x: ahw + eastW * 0.5,
+        y: slabCenterY,
+        z: 0,
+        w: eastW,
+        h: thick,
+        d: atriumD,
+        kind: 'slab',
+      });
+    }
+
+    // Physical waist-high glass/metal atrium railings around balcony cutout
+    const railH = 1.1;
+    const railT = 0.24;
+    const railY = flY + railH * 0.5;
+    // Skip railing on the side where staircase arrives at L2? Place stairs inside the atrium edge cleanly
+    const stairLandingGapMinX = -4.2;
+    const stairLandingGapMaxX = 4.2;
+    const leaveNorthGap = fi === 1;
+    if (leaveNorthGap) {
+      // North balcony railing split cleanly around staircase landing
+      const segW = ahw - stairLandingGapMaxX;
+      if (segW > 0.5) {
+        walls.push({
+          id: `${t.districtId}:rail:f${fi}:nl`,
+          x: -(stairLandingGapMaxX + segW * 0.5),
+          y: railY,
+          z: -ahd,
+          w: segW,
+          h: railH,
+          d: railT,
+          kind: 'railing',
+        });
+        walls.push({
+          id: `${t.districtId}:rail:f${fi}:nr`,
+          x: stairLandingGapMaxX + segW * 0.5,
+          y: railY,
+          z: -ahd,
+          w: segW,
+          h: railH,
+          d: railT,
+          kind: 'railing',
+        });
+      }
+      void stairLandingGapMinX;
+    } else {
+      walls.push({
+        id: `${t.districtId}:rail:f${fi}:n`,
+        x: 0,
+        y: railY,
+        z: -ahd,
+        w: atriumW,
+        h: railH,
+        d: railT,
+        kind: 'railing',
+      });
+    }
+    walls.push({
+      id: `${t.districtId}:rail:f${fi}:s`,
+      x: 0,
+      y: railY,
+      z: ahd,
+      w: atriumW,
+      h: railH,
+      d: railT,
+      kind: 'railing',
+    });
+    walls.push({
+      id: `${t.districtId}:rail:f${fi}:w`,
+      x: -ahw,
+      y: railY,
+      z: 0,
+      w: railT,
+      h: railH,
+      d: atriumD,
+      kind: 'railing',
+    });
+    walls.push({
+      id: `${t.districtId}:rail:f${fi}:e`,
+      x: ahw,
+      y: railY,
+      z: 0,
+      w: railT,
+      h: railH,
+      d: atriumD,
+      kind: 'railing',
+    });
+  }
+
+  // 3. Enclosed exterior shell walls with real portal doorway cutout on entranceSide
+  const addExteriorSide = (side: BuildingFacadeSide) => {
+    const isHorizontal = side === 'north' || side === 'south';
+    const span = isHorizontal ? w : d;
+    const isEntrance = side === t.entranceSide;
+    const fixedPos =
+      side === 'north' ? -hd : side === 'south' ? hd : side === 'west' ? -hw : hw;
+
+    if (!isEntrance) {
+      walls.push({
+        id: `${t.districtId}:ext:${side}`,
+        x: isHorizontal ? 0 : fixedPos,
+        y: shellH * 0.5,
+        z: isHorizontal ? fixedPos : 0,
+        w: isHorizontal ? w : wt,
+        h: shellH,
+        d: isHorizontal ? wt : d,
+        kind: 'exterior',
+        glazed: true,
+      });
+      return;
+    }
+
+    // Split wall into Left pier + Right pier + Lintel header above doorway
+    const wingLen = (span - doorW) * 0.5;
+    for (const sign of [-1, 1]) {
+      const offset = sign * (doorW * 0.5 + wingLen * 0.5);
+      walls.push({
+        id: `${t.districtId}:ext:${side}:pier:${sign > 0 ? 'p' : 'n'}`,
+        x: isHorizontal ? offset : fixedPos,
+        y: shellH * 0.5,
+        z: isHorizontal ? fixedPos : offset,
+        w: isHorizontal ? wingLen : wt,
+        h: shellH,
+        d: isHorizontal ? wt : wingLen,
+        kind: 'exterior',
+        glazed: true,
+      });
+    }
+    const lintelH = shellH - doorH;
+    if (lintelH > 0.2) {
+      walls.push({
+        id: `${t.districtId}:ext:${side}:lintel`,
+        x: isHorizontal ? 0 : fixedPos,
+        y: doorH + lintelH * 0.5,
+        z: isHorizontal ? fixedPos : 0,
+        w: isHorizontal ? doorW + 0.4 : wt,
+        h: lintelH,
+        d: isHorizontal ? wt : doorW + 0.4,
+        kind: 'exterior',
+        glazed: false,
+      });
+    }
+  };
+  addExteriorSide('north');
+  addExteriorSide('south');
+  addExteriorSide('west');
+  addExteriorSide('east');
+
+  // 4. Interior structural columns ringing the atrium perimeter (matching architectural grid)
+  const colPositions: Array<[number, number]> = [
+    [-ahw - 1.4, -ahd - 1.4],
+    [ahw + 1.4, -ahd - 1.4],
+    [-ahw - 1.4, ahd + 1.4],
+    [ahw + 1.4, ahd + 1.4],
+  ];
+  colPositions.forEach(([cx, cz], idx) => {
+    walls.push({
+      id: `${t.districtId}:col:${idx}`,
+      x: cx,
+      y: shellH * 0.5,
+      z: cz,
+      w: 1.5,
+      h: shellH,
+      d: 1.5,
+      kind: 'pillar',
+    });
+  });
+
+  // 5. Legacy 4-quadrant generic wing partitions replaced below by dedicated per-endpoint
+  // room dividers and framed portals derived directly from NOCTURNE_ENDPOINT_ROOMS.
+
+  // 6. Monumental Central Staircase rising cleanly from Ground Floor (z = +5) to L2 north balcony (z = -ahd)
+  const stairLen = ahd + 5.0;
+  // Note: axis='z', startY at minZ (-ahd) is L2 elevationY, endY at maxZ (+5) is Ground (0)
+  stairs.push({
+    id: `${t.districtId}:stair:main`,
+    minX: -3.8,
+    maxX: 3.8,
+    minZ: -ahd - 0.5,
+    maxZ: 5.0,
+    axis: 'z',
+    fromFloor: 0,
+    toFloor: 1,
+  });
+
+  // 7. Enclosed Glass Elevator Shaft on the NE side of the atrium serving ALL floors
+  const elMinX = ahw + 2.2;
+  const elMaxX = ahw + 6.6;
+  const elMinZ = -2.2;
+  const elMaxZ = 2.2;
+  const elCenterX = (elMinX + elMaxX) * 0.5;
+  const elCenterZ = (elMinZ + elMaxZ) * 0.5;
+
+  // Solid side walls of elevator shaft (west side left open as doorSide = 'west')
+  const elH = shellH - 1.2;
+  walls.push(
+    { id: `${t.districtId}:el:n`, x: elCenterX, y: elH * 0.5, z: elMinZ, w: 4.4, h: elH, d: 0.35, kind: 'partition' },
+    { id: `${t.districtId}:el:s`, x: elCenterX, y: elH * 0.5, z: elMaxZ, w: 4.4, h: elH, d: 0.35, kind: 'partition' },
+    { id: `${t.districtId}:el:e`, x: elMaxX, y: elH * 0.5, z: elCenterZ, w: 0.35, h: elH, d: 4.4, kind: 'partition' },
+  );
+
+  // 8. Dedicated Endpoint Rooms, Partition Dividers, Archetype-Matched Furniture & Workstations
+  const districtEndpoints = getEndpointRoomsByDistrict(t.districtId);
+
+  // Atrium seating benches kept well clear of entrance portal & staircase
+  furniture.push(
+    { id: `${t.districtId}:f:bench-w`, kind: 'bench', floorIndex: 0, x: -12, z: -6, w: 0.9, d: 3.2, h: 0.55 },
+    { id: `${t.districtId}:f:bench-e`, kind: 'bench', floorIndex: 0, x: 12, z: -6, w: 0.9, d: 3.2, h: 0.55 },
+  );
+
+  // Group endpoint rooms by floor so adjacent rooms on the same band receive real dividing walls
+  const usableHW = hw - wt - 1.2;
+  const usableHD = hd - wt - 1.2;
+  const clearAHW = ahw + 2.4;
+  const clearAHD = ahd + 2.4;
+
+  for (let fi = 0; fi < t.floorsCount; fi++) {
+    const flY = floors[fi].elevationY;
+    const flRooms = districtEndpoints.filter((r) => r.floorIndex === fi);
+    const perimeter = flRooms.filter((r) => r.roomId !== 'cn-arrival-atrium' && r.roomId !== 'ac-entrance');
+    const northCount = Math.ceil(perimeter.length / 2);
+
+    // Build real interior atrium arrival rooms if present on this floor
+    for (const r of flRooms) {
+      if (r.roomId === 'cn-arrival-atrium' || r.roomId === 'ac-entrance') {
+        const wsX = -11.5;
+        const wsZ = r.roomId === 'cn-arrival-atrium' ? 4.5 : -4.5;
+        rooms.push({
+          id: r.roomId,
+          name: r.roomName,
+          floorIndex: fi,
+          minX: -clearAHW,
+          maxX: clearAHW,
+          minZ: -clearAHD,
+          maxZ: clearAHD,
+          purpose: r.roomPurpose,
+          endpointId: r.endpointId,
+          route: r.route,
+          archetype: r.roomArchetype,
+          accentHex: r.accentHex,
+          lightingMood: r.lightingMood,
+          doorFacing: r.roomId === 'cn-arrival-atrium' ? 'north' : 'south',
+          workstationLabel: r.workstationLabel,
+        });
+        furniture.push({
+          id: `${r.roomId}:ws-desk`,
+          kind: 'console',
+          floorIndex: fi,
+          x: wsX,
+          z: wsZ,
+          w: 3.8,
+          d: 1.4,
+          h: 1.15,
+        });
+        interactables.push({
+          id: `${r.roomId}:int:ws`,
+          kind: 'workstation',
+          label: r.workstationLabel,
+          subtitle: `${r.roomName} · ${r.floorLabel}`,
+          actionLabel: r.workstationActionLabel,
+          localX: wsX,
+          localY: flY + 1.35,
+          localZ: wsZ,
+          floorIndex: fi,
+          route: getConcreteNavigationRoute(r),
+          roomId: r.roomId,
+        });
+      }
+    }
+
+    // Build every dedicated perimeter room on this floor with divider partitions & archetype furniture
+    perimeter.forEach((r, pIdx) => {
+      const isNorthBand = pIdx < northCount;
+      const bandIdx = isNorthBand ? pIdx : pIdx - northCount;
+      const bandCount = isNorthBand ? northCount : Math.max(1, perimeter.length - northCount);
+      const cellW = (usableHW * 2) / bandCount;
+      const rMinX = -usableHW + bandIdx * cellW + 0.5;
+      const rMaxX = -usableHW + (bandIdx + 1) * cellW - 0.5;
+      const rMinZ = isNorthBand ? -usableHD : clearAHD;
+      const rMaxZ = isNorthBand ? -clearAHD : usableHD;
+      const rCx = (rMinX + rMaxX) * 0.5;
+      const rW = rMaxX - rMinX;
+      const rD = rMaxZ - rMinZ;
+      const roomPartH = t.floorHeightM - 0.7;
+
+      rooms.push({
+        id: r.roomId,
+        name: r.roomName,
+        floorIndex: fi,
+        minX: rMinX,
+        maxX: rMaxX,
+        minZ: rMinZ,
+        maxZ: rMaxZ,
+        purpose: r.roomPurpose,
+        endpointId: r.endpointId,
+        route: r.route,
+        archetype: r.roomArchetype,
+        accentHex: r.accentHex,
+        lightingMood: r.lightingMood,
+        doorFacing: isNorthBand ? 'south' : 'north',
+        workstationLabel: r.workstationLabel,
+      });
+
+      // Vertical divider partition between adjacent rooms in the same band (kept strictly away from atrium/corridor)
+      if (bandIdx > 0) {
+        const divX = rMinX - 0.5;
+        const divDepth = Math.max(4, rD - 2.4);
+        const divCz = isNorthBand ? rMinZ + divDepth * 0.5 : rMaxZ - divDepth * 0.5;
+        walls.push({
+          id: `${r.roomId}:div:w`,
+          x: divX,
+          y: flY + roomPartH * 0.5,
+          z: divCz,
+          w: 0.36,
+          h: roomPartH,
+          d: divDepth,
+          kind: 'partition',
+        });
+      }
+
+      // Skip placing a front wall across the North/South entrance corridor axis so walking straight in works cleanly!
+      const overlapsEntranceAxis =
+        fi === 0 &&
+        ((t.entranceSide === 'north' && isNorthBand && rMinX < 6 && rMaxX > -6) ||
+          (t.entranceSide === 'south' && !isNorthBand && rMinX < 6 && rMaxX > -6));
+
+      // Back/front doorway wing header left/right framing each room with a generous >= 5m portal
+      if (!overlapsEntranceAxis && rW >= 10) {
+        const portalW = Math.min(6.4, rW * 0.52);
+        const sideW = Math.max(1.2, (rW - portalW) * 0.5);
+        const frontZ = isNorthBand ? rMaxZ - 0.25 : rMinZ + 0.25;
+        walls.push(
+          {
+            id: `${r.roomId}:front:l`,
+            x: rMinX + sideW * 0.5,
+            y: flY + roomPartH * 0.5,
+            z: frontZ,
+            w: sideW,
+            h: roomPartH,
+            d: 0.32,
+            kind: 'partition',
+          },
+          {
+            id: `${r.roomId}:front:r`,
+            x: rMaxX - sideW * 0.5,
+            y: flY + roomPartH * 0.5,
+            z: frontZ,
+            w: sideW,
+            h: roomPartH,
+            d: 0.32,
+            kind: 'partition',
+          },
+        );
+      }
+
+      // Place workstation strictly off the ground-floor central entrance path
+      const wsX = overlapsEntranceAxis ? rCx + Math.min(5.2, rW * 0.28) : rCx;
+      const wsZ = isNorthBand
+        ? rMinZ + Math.min(4.8, rD * 0.36)
+        : rMaxZ - Math.min(4.8, rD * 0.36);
+
+      const wsKind: FurnitureSpec['kind'] =
+        r.roomArchetype === 'planning-table' || r.roomArchetype === 'meeting-room' || r.roomArchetype === 'timeline-gallery'
+          ? 'table'
+          : r.roomArchetype === 'commerce-exchange' || r.roomArchetype === 'reception-desk' || r.roomArchetype === 'catalog-desk'
+            ? 'counter'
+            : r.roomArchetype === 'auth-kiosk' || r.roomArchetype === 'private-booth'
+              ? 'kiosk'
+              : 'console';
+
+      const wsW = Math.min(wsKind === 'table' ? 4.2 : 3.2, Math.max(1.8, rW * 0.36));
+      const wsD = wsKind === 'table' ? 1.8 : 1.25;
+      const wsH = wsKind === 'kiosk' ? 1.45 : wsKind === 'table' ? 0.88 : 1.12;
+
+      furniture.push({
+        id: `${r.roomId}:ws`,
+        kind: wsKind,
+        floorIndex: fi,
+        x: wsX,
+        z: wsZ,
+        w: wsW,
+        d: wsD,
+        h: wsH,
+      });
+
+      // Add archetype-specific secondary furnishings (bookshelves, lecture benches, server racks)
+      if (
+        (r.roomArchetype === 'archive-stacks' || r.roomArchetype === 'reading-room') &&
+        rW >= 12
+      ) {
+        furniture.push({
+          id: `${r.roomId}:shelf:0`,
+          kind: 'bookshelf',
+          floorIndex: fi,
+          x: rMinX + 1.4,
+          z: (rMinZ + rMaxZ) * 0.5,
+          w: 0.75,
+          d: Math.min(4.4, rD * 0.45),
+          h: 2.9,
+        });
+      } else if (r.roomArchetype === 'lecture-hall' && rW >= 12) {
+        furniture.push({
+          id: `${r.roomId}:row:0`,
+          kind: 'bench',
+          floorIndex: fi,
+          x: rCx,
+          z: isNorthBand ? wsZ + 3.2 : wsZ - 3.2,
+          w: Math.min(5.2, rW * 0.5),
+          d: 0.75,
+          h: 0.52,
+        });
+      } else if (r.roomArchetype === 'server-bay' && rW >= 12) {
+        furniture.push({
+          id: `${r.roomId}:rack:0`,
+          kind: 'bookshelf',
+          floorIndex: fi,
+          x: rMaxX - 1.4,
+          z: (rMinZ + rMaxZ) * 0.5,
+          w: 0.9,
+          d: Math.min(4.2, rD * 0.42),
+          h: 2.7,
+        });
+      }
+
+      interactables.push({
+        id: `${r.roomId}:int:ws`,
+        kind: 'workstation',
+        label: r.workstationLabel,
+        subtitle: `${r.roomName} · ${r.floorLabel}`,
+        actionLabel: r.workstationActionLabel,
+        localX: wsX,
+        localY: flY + 1.35,
+        localZ: wsZ,
+        floorIndex: fi,
+        route: getConcreteNavigationRoute(r),
+        roomId: r.roomId,
+      });
+    });
+  }
+
+  // Retain central fallback atrium label record if building has no ground atrium room
+  if (!rooms.some((r) => r.floorIndex === 0 && r.minX <= 0 && r.maxX >= 0 && r.minZ <= 0 && r.maxZ >= 0)) {
+    rooms.push({
+      id: `${t.districtId}:r:atrium`,
+      name: t.atriumName,
+      floorIndex: 0,
+      minX: -ahw - 4,
+      maxX: ahw + 4,
+      minZ: -ahd - 4,
+      maxZ: ahd + 4,
+      purpose: 'Central civic hall',
+    });
+  }
+
+  // 10. Plaza spawn point placed comfortably outside entrance facing directly INTO the portal doors
+  const doorId = `${t.districtId}:door:main`;
+  const elId = `${t.districtId}:elevator:main`;
+  let plazaSpawnLocal = { x: 0, z: -(hd + 26), yaw: 0 };
+  if (t.entranceSide === 'south') plazaSpawnLocal = { x: 0, z: hd + 26, yaw: Math.PI };
+  if (t.entranceSide === 'west') plazaSpawnLocal = { x: -(hw + 26), z: 0, yaw: Math.PI * 0.5 };
+  if (t.entranceSide === 'east') plazaSpawnLocal = { x: hw + 26, z: 0, yaw: -Math.PI * 0.5 };
+
+  // Interactables: Door, Elevator Call buttons on each floor, Workspace Stations
+  const doorLocalX = t.entranceSide === 'west' ? -hw : t.entranceSide === 'east' ? hw : 0;
+  const doorLocalZ = t.entranceSide === 'north' ? -hd : t.entranceSide === 'south' ? hd : 0;
+
+  interactables.push({
+    id: `${t.districtId}:int:door`,
+    kind: 'door',
+    label: `${t.name} Entrance`,
+    subtitle: 'Automatic sliding glass portal',
+    actionLabel: 'Toggle door',
+    localX: doorLocalX,
+    localY: 1.6,
+    localZ: doorLocalZ,
+    floorIndex: 0,
+    doorId,
+  });
+
+  floors.forEach((f) => {
+    interactables.push({
+      id: `${t.districtId}:int:el-call-${f.index}`,
+      kind: 'elevator-call',
+      label: `${t.name} Lift`,
+      subtitle: `Call elevator to ${f.label}`,
+      actionLabel: 'Call lift',
+      localX: elMinX - 0.6,
+      localY: f.elevationY + 1.4,
+      localZ: elCenterZ + 1.8,
+      floorIndex: f.index,
+      elevatorId: elId,
+      targetFloor: f.index,
+    });
+  });
+
+  // Generic atrium consoles only kept if no endpoint workstation already sits in the atrium
+  if (!interactables.some((i) => i.floorIndex === 0 && Math.abs(i.localX) <= clearAHW && Math.abs(i.localZ) <= clearAHD)) {
+    interactables.push({
+      id: `${t.districtId}:int:ws-primary`,
+      kind: 'display',
+      label: `${t.name} Directory`,
+      subtitle: t.atriumName,
+      actionLabel: `Open ${t.name.split(' ')[0]} workspace`,
+      localX: -11.5,
+      localY: 1.35,
+      localZ: 4.5,
+      floorIndex: 0,
+      route: t.route,
+    });
+  }
+
+  // Unused local variable guard for documentation clarity
+  void stairLen;
+
+  return {
+    districtId: t.districtId,
+    name: t.name,
+    route: t.route,
+    worldCenterX: center.x,
+    worldCenterZ: center.z,
+    widthM: w,
+    depthM: d,
+    wallThicknessM: wt,
+    shellHeightM: shellH,
+    entranceSide: t.entranceSide,
+    doorWidthM: doorW,
+    doorHeightM: doorH,
+    atriumWidthM: atriumW,
+    atriumDepthM: atriumD,
+    plazaSpawnLocal,
+    style: t.style,
+    accentKey: t.accentKey,
+    floors,
+    rooms,
+    walls,
+    stairs,
+    furniture,
+    elevator: {
+      id: elId,
+      label: `${t.name.split(' ')[0]} Lift`,
+      localMinX: elMinX,
+      localMaxX: elMaxX,
+      localMinZ: elMinZ,
+      localMaxZ: elMaxZ,
+      doorSide: 'west',
+    },
+    interactables,
+  };
+}
+
+export const MEGABUILDING_SPECS: readonly MegabuildingSpec[] = BUILDING_TEMPLATES.map(buildMegabuildingSpec);
+
+export function getMegabuildingSpec(id: MasterplanDistrictId): MegabuildingSpec {
+  return MEGABUILDING_SPECS.find((b) => b.districtId === id) ?? MEGABUILDING_SPECS[0];
+}
+
+export function getPlazaSpawnWorld(id: MasterplanDistrictId): { x: number; y: number; z: number; yaw: number } {
+  const b = getMegabuildingSpec(id);
+  return {
+    x: b.worldCenterX + b.plazaSpawnLocal.x,
+    y: 0,
+    z: b.worldCenterZ + b.plazaSpawnLocal.z,
+    yaw: b.plazaSpawnLocal.yaw,
+  };
+}
+
+export interface WorldBuildingInteractable {
+  id: string;
+  kind: InteractableKind;
+  label: string;
+  subtitle?: string;
+  actionLabel: string;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  floorIndex: number;
+  districtId: MasterplanDistrictId;
+  route?: string;
+  roomId?: string;
+  doorId?: string;
+  elevatorId?: string;
+  targetFloor?: number;
+  stationId?: string;
+  podStopId?: string;
+  destinationStationId?: string;
+  lineId?: 'core-loop' | 'horizon-spur';
+}
+
+/**
+ * Generate the single-source-of-truth PhysicsWorld containing ALL 9 real enclosed
+ * megabuildings' colliders, doors, staircases, and working elevators.
+ */
+export function buildMasterPhysicsWorld(): {
+  physicsWorld: PhysicsWorld;
+  interactables: WorldBuildingInteractable[];
+} {
+  const colliders: AABBCollider[] = [];
+  const stairs: StairVolume[] = [];
+  const doors: DoorState[] = [];
+  const elevators: ElevatorState[] = [];
+  const interactables: WorldBuildingInteractable[] = [];
+
+  for (const b of MEGABUILDING_SPECS) {
+    const ox = b.worldCenterX;
+    const oz = b.worldCenterZ;
+
+    // 1. Structural walls, slabs, railings, columns, partitions
+    for (const w of b.walls) {
+      const cat =
+        w.kind === 'slab'
+          ? 'floor'
+          : w.kind === 'railing'
+            ? 'railing'
+            : w.kind === 'pillar'
+              ? 'pillar'
+              : 'wall';
+      colliders.push({
+        id: w.id,
+        category: cat,
+        minX: ox + w.x - w.w * 0.5,
+        maxX: ox + w.x + w.w * 0.5,
+        minY: w.y - w.h * 0.5,
+        maxY: w.y + w.h * 0.5,
+        minZ: oz + w.z - w.d * 0.5,
+        maxZ: oz + w.z + w.d * 0.5,
+      });
+    }
+
+    // 2. Furniture colliders
+    for (const f of b.furniture) {
+      const flY = b.floors[f.floorIndex]?.elevationY ?? 0;
+      colliders.push({
+        id: f.id,
+        category: 'furniture',
+        minX: ox + f.x - f.w * 0.5,
+        maxX: ox + f.x + f.w * 0.5,
+        minY: flY,
+        maxY: flY + f.h,
+        minZ: oz + f.z - f.d * 0.5,
+        maxZ: oz + f.z + f.d * 0.5,
+      });
+    }
+
+    // 3. Sliding monumental portal door (blocks when closed, opens on proximity)
+    const doorId = `${b.districtId}:door:main`;
+    const isHorizontal = b.entranceSide === 'north' || b.entranceSide === 'south';
+    const dLocalX = b.entranceSide === 'west' ? -b.widthM * 0.5 : b.entranceSide === 'east' ? b.widthM * 0.5 : 0;
+    const dLocalZ = b.entranceSide === 'north' ? -b.depthM * 0.5 : b.entranceSide === 'south' ? b.depthM * 0.5 : 0;
+    const doorThick = 0.6;
+    const doorCollider: AABBCollider = {
+      id: `${doorId}:col`,
+      category: 'door',
+      doorId,
+      minX: ox + dLocalX - (isHorizontal ? b.doorWidthM * 0.5 : doorThick * 0.5),
+      maxX: ox + dLocalX + (isHorizontal ? b.doorWidthM * 0.5 : doorThick * 0.5),
+      minY: 0,
+      maxY: b.doorHeightM,
+      minZ: oz + dLocalZ - (isHorizontal ? doorThick * 0.5 : b.doorWidthM * 0.5),
+      maxZ: oz + dLocalZ + (isHorizontal ? doorThick * 0.5 : b.doorWidthM * 0.5),
+    };
+    colliders.push(doorCollider);
+    doors.push({
+      id: doorId,
+      centerX: ox + dLocalX,
+      centerY: 0,
+      centerZ: oz + dLocalZ,
+      slideAxis: isHorizontal ? 'x' : 'z',
+      widthM: b.doorWidthM,
+      heightM: b.doorHeightM,
+      autoOpenRadiusM: 9.5,
+      openProgress: 0,
+      manualOpen: false,
+      collider: doorCollider,
+    });
+
+    // 4. Physical staircases
+    for (const s of b.stairs) {
+      const fromY = b.floors[s.fromFloor]?.elevationY ?? 0;
+      const toY = b.floors[s.toFloor]?.elevationY ?? 5.2;
+      // Note: north edge (minZ) reaches upper landing toY, south edge (maxZ) rests on ground fromY
+      stairs.push({
+        id: s.id,
+        minX: ox + s.minX,
+        maxX: ox + s.maxX,
+        minZ: oz + s.minZ,
+        maxZ: oz + s.maxZ,
+        axis: s.axis,
+        startY: toY,
+        endY: fromY,
+      });
+    }
+
+    // 5. Working elevator shaft & stops
+    const stops: ElevatorFloorStop[] = b.floors.map((f) => ({
+      index: f.index,
+      label: f.label,
+      elevationY: f.elevationY,
+    }));
+    elevators.push({
+      id: b.elevator.id,
+      label: b.elevator.label,
+      districtId: b.districtId,
+      minX: ox + b.elevator.localMinX,
+      maxX: ox + b.elevator.localMaxX,
+      minZ: oz + b.elevator.localMinZ,
+      maxZ: oz + b.elevator.localMaxZ,
+      doorSide: b.elevator.doorSide,
+      floors: stops,
+      currentY: 0,
+      currentFloorIndex: 0,
+      targetFloorIndex: 0,
+      moving: false,
+      doorProgress: 1,
+      dwellTimerSec: 0,
+    });
+
+    // 6. World-space interactable targets for raycasting & proximity prompts
+    for (const int of b.interactables) {
+      interactables.push({
+        id: int.id,
+        kind: int.kind,
+        label: int.label,
+        subtitle: int.subtitle,
+        actionLabel: int.actionLabel,
+        worldX: ox + int.localX,
+        worldY: int.localY,
+        worldZ: oz + int.localZ,
+        floorIndex: int.floorIndex,
+        districtId: b.districtId,
+        route: int.route,
+        roomId: int.roomId,
+        doorId: int.doorId,
+        elevatorId: int.elevatorId,
+        targetFloor: int.targetFloor,
+      });
+    }
+  }
+
+  return {
+    physicsWorld: { colliders, stairs, doors, elevators, groundY: 0 },
+    interactables,
+  };
+}
+
+/** Identify which building, floor, and room a player coordinate currently occupies */
+export function locatePlayerInWorld(
+  worldX: number,
+  feetY: number,
+  worldZ: number,
+): {
+  districtId: MasterplanDistrictId;
+  districtName: string;
+  buildingName: string | null;
+  floorIndex: number;
+  floorLabel: string;
+  roomName: string | null;
+  insideBuilding: boolean;
+} {
+  let nearestDist = Infinity;
+  let nearest = MEGABUILDING_SPECS[0];
+
+  for (const b of MEGABUILDING_SPECS) {
+    const lx = worldX - b.worldCenterX;
+    const lz = worldZ - b.worldCenterZ;
+    const inside =
+      Math.abs(lx) <= b.widthM * 0.5 &&
+      Math.abs(lz) <= b.depthM * 0.5 &&
+      feetY >= -0.5 &&
+      feetY <= b.shellHeightM + 2;
+
+    if (inside) {
+      // Find matching floor
+      let floorIdx = 0;
+      let bestDy = Infinity;
+      for (const f of b.floors) {
+        const dy = Math.abs(feetY - f.elevationY);
+        if (dy < bestDy) {
+          bestDy = dy;
+          floorIdx = f.index;
+        }
+      }
+      const floorObj = b.floors[floorIdx] ?? b.floors[0];
+      const room = b.rooms.find(
+        (r) =>
+          r.floorIndex === floorIdx &&
+          lx >= r.minX &&
+          lx <= r.maxX &&
+          lz >= r.minZ &&
+          lz <= r.maxZ,
+      );
+      const dMeta = MASTERPLAN_DISTRICTS.find((d) => d.id === b.districtId)!;
+      return {
+        districtId: b.districtId,
+        districtName: dMeta.name,
+        buildingName: b.name,
+        floorIndex: floorIdx,
+        floorLabel: floorObj.label,
+        roomName: room?.name ?? b.rooms[0]?.name ?? null,
+        insideBuilding: true,
+      };
+    }
+
+    const dist = Math.hypot(lx, lz);
+    if (dist < nearestDist) {
+      nearestDist = dist;
+      nearest = b;
+    }
+  }
+
+  const dMeta = MASTERPLAN_DISTRICTS.find((d) => d.id === nearest.districtId)!;
+  return {
+    districtId: nearest.districtId,
+    districtName: dMeta.name,
+    buildingName: null,
+    floorIndex: 0,
+    floorLabel: 'Street · Plaza',
+    roomName: nearestDist < 125 ? `${dMeta.name} Plaza` : 'Boulevard',
+    insideBuilding: false,
+  };
+}

@@ -7,11 +7,33 @@ import {
 } from '../../lib/nocturneChoreography';
 import type { NocturneMaterialLibrary } from './nocturneMaterials';
 
+export interface ElevatorCabHandle {
+  cab: THREE.Object3D;
+  minY: number;
+  maxY: number;
+  speed: number;
+  phase: number;
+}
+
+export interface RotorHandle {
+  obj: THREE.Object3D;
+  axis: 'x' | 'y' | 'z';
+  speed: number;
+}
+
+export interface FountainHandle {
+  ripple: THREE.Object3D;
+  phase: number;
+}
+
 export interface SculptedDistrictParts {
   lod0Group: THREE.Group;
   lod1Group: THREE.Group;
   lod3Group: THREE.Group;
   interiorGroup: THREE.Group;
+  elevators: ElevatorCabHandle[];
+  rotors: RotorHandle[];
+  fountains: FountainHandle[];
 }
 
 function trackGeo<T extends THREE.BufferGeometry>(list: THREE.BufferGeometry[], g: T): T {
@@ -284,6 +306,105 @@ function buildHumans(
   }
 }
 
+/** Build a working glazed vertical elevator shaft with an illuminated moving cab */
+function buildGlassElevator(
+  parent: THREE.Object3D,
+  geos: THREE.BufferGeometry[],
+  elevators: ElevatorCabHandle[],
+  x: number,
+  z: number,
+  height: number,
+  frameMat: THREE.Material,
+  glassMat: THREE.Material,
+  glowMat: THREE.Material,
+  phase = 0,
+) {
+  const shaft = new THREE.Group();
+  shaft.position.set(x, 0, z);
+
+  // Structural corner mullions
+  const colGeo = trackGeo(geos, new THREE.BoxGeometry(0.32, height, 0.32));
+  for (const sx of [-1.8, 1.8]) {
+    for (const sz of [-1.8, 1.8]) {
+      const col = new THREE.Mesh(colGeo, frameMat);
+      col.position.set(sx, height * 0.5, sz);
+      shaft.add(col);
+    }
+  }
+  const glassWall = new THREE.Mesh(
+    trackGeo(geos, new THREE.BoxGeometry(3.4, height, 3.4)),
+    glassMat,
+  );
+  glassWall.position.y = height * 0.5;
+  shaft.add(glassWall);
+
+  // Moving illuminated cab
+  const cabGroup = new THREE.Group();
+  const cabBody = new THREE.Mesh(
+    trackGeo(geos, new THREE.BoxGeometry(2.8, 3.1, 2.8)),
+    frameMat,
+  );
+  const cabTrimTop = new THREE.Mesh(
+    trackGeo(geos, new THREE.BoxGeometry(2.96, 0.2, 2.96)),
+    glowMat,
+  );
+  cabTrimTop.position.y = 1.6;
+  const cabTrimBot = new THREE.Mesh(
+    trackGeo(geos, new THREE.BoxGeometry(2.96, 0.2, 2.96)),
+    glowMat,
+  );
+  cabTrimBot.position.y = -1.6;
+  cabGroup.add(cabBody, cabTrimTop, cabTrimBot);
+  cabGroup.position.y = 2.0;
+  shaft.add(cabGroup);
+
+  parent.add(shaft);
+  elevators.push({ cab: cabGroup, minY: 2.0, maxY: Math.max(8, height - 3.0), speed: 0.22, phase });
+}
+
+/** Build a stone-rimmed plaza reflecting fountain with an animated expanding ripple ring */
+function buildReflectingFountain(
+  parent: THREE.Object3D,
+  geos: THREE.BufferGeometry[],
+  fountains: FountainHandle[],
+  x: number,
+  z: number,
+  radius: number,
+  rimMat: THREE.Material,
+  waterMat: THREE.Material,
+  rippleMat: THREE.Material,
+  accentMat: THREE.Material,
+  phase = 0,
+) {
+  const g = new THREE.Group();
+  g.position.set(x, 0.16, z);
+  const rim = new THREE.Mesh(
+    trackGeo(geos, new THREE.TorusGeometry(radius, 0.8, 8, 32)),
+    rimMat,
+  );
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.4;
+  const water = new THREE.Mesh(
+    trackGeo(geos, new THREE.CylinderGeometry(radius - 0.3, radius - 0.3, 0.36, 32)),
+    waterMat,
+  );
+  water.position.y = 0.28;
+  const jetCol = new THREE.Mesh(
+    trackGeo(geos, new THREE.CylinderGeometry(0.45, 0.9, 3.2, 10)),
+    accentMat,
+  );
+  jetCol.position.y = 1.8;
+  const ripple = new THREE.Mesh(
+    trackGeo(geos, new THREE.RingGeometry(radius * 0.18, radius * 0.26, 32)),
+    rippleMat,
+  );
+  ripple.rotation.x = -Math.PI / 2;
+  ripple.position.y = 0.52;
+  g.add(rim, water, jetCol, ripple);
+  parent.add(g);
+  fountains.push({ ripple, phase });
+}
+
 /** Build a hollowed octagonal/circular ring mezzanine floor */
 function buildMezzanineRing(
   parent: THREE.Object3D,
@@ -380,6 +501,9 @@ export function buildSculptedDistrictArchitecture(
   const lod1Group = new THREE.Group();
   const lod3Group = new THREE.Group();
   const interiorGroup = new THREE.Group();
+  const elevators: ElevatorCabHandle[] = [];
+  const rotors: RotorHandle[] = [];
+  const fountains: FountainHandle[] = [];
 
   // Common district ground apron at Y = 0 (skip inner hub circle for Central Nexus so zero overlap)
   if (d.id !== 'central-nexus') {
@@ -418,7 +542,11 @@ export function buildSculptedDistrictArchitecture(
       const crownTilted = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(78, 1.1, 8, 56)), mats.satinAluminium);
       crownTilted.rotation.set(Math.PI / 2 + 0.16, 0, 0.12);
       crownTilted.position.y = 70;
-      lod3Group.add(crownLow, crownTop, crownTilted);
+      const crownCyan = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(75.5, 0.42, 6, 56)), mats.neonCyan);
+      crownCyan.rotation.x = Math.PI / 2;
+      crownCyan.position.y = 58;
+      lod3Group.add(crownLow, crownTop, crownTilted, crownCyan);
+      rotors.push({ obj: crownTilted, axis: 'z', speed: 0.08 });
 
       // Sweeping structural exoskeleton arches springing from r=90 to crown r=74
       buildRadialFins(lod1Group, geos, 16, 92, 74, 59, mats.limestone, 2.4, 4, 0.12, {
@@ -427,6 +555,10 @@ export function buildSculptedDistrictArchitecture(
       });
       buildMonumentalPortal(lod0Group, geos, spec.portal, mats.limestone, mats.brushedSteel, mats.texturedConcrete, mats.lightPrimaryWarm);
       buildMezzanineRing(interiorGroup, geos, 62, 86, 18, 1.8, mats.polishedConcrete, mats.interiorCoveWash, 48);
+      buildGlassElevator(interiorGroup, geos, elevators, -68, -28, 42, mats.brushedSteel, mats.structuralGlass, mats.neonCyan, 0.4);
+      buildGlassElevator(interiorGroup, geos, elevators, 68, -28, 42, mats.brushedSteel, mats.structuralGlass, mats.lightAccentViolet, 1.9);
+      buildReflectingFountain(lod0Group, geos, fountains, -28, -96, 8.5, mats.limestone, mats.waterSurface, mats.fountainRipple, mats.neonCyan, 0);
+      buildReflectingFountain(lod0Group, geos, fountains, 28, -96, 8.5, mats.limestone, mats.waterSurface, mats.fountainRipple, mats.lightAccentViolet, 1.6);
       buildAnchorMounts(interiorGroup, geos, spec.anchors, mats.brushedSteel, mats.interiorDisplayBacking, mats.lightPrimaryWarm);
       buildHumans(interiorGroup, geos, mats.gunmetal, mats.lightPrimaryWarm, [[-12, 0.3, -52], [4, 0.3, -46], [14, 0.3, -54]]);
       break;
@@ -480,17 +612,19 @@ export function buildSculptedDistrictArchitecture(
       lod1Group.add(new THREE.Mesh(trackGeo(geos, new THREE.TubeGeometry(skyBridgeCurve, 24, 3.2, 8, false)), mats.brushedSteel));
 
       // Monumental open west entrance portal
-      buildMonumentalPortal(lod0Group, geos, spec.portal, mats.polishedConcrete, mats.titanium, mats.texturedConcrete, mats.lightPrimaryWhite);
+      buildMonumentalPortal(lod0Group, geos, spec.portal, mats.polishedConcrete, mats.titanium, mats.texturedConcrete, mats.neonCyan);
 
-      // Matching hollow interior mezzanine galleries & curved staircase
+      // Matching hollow interior mezzanine galleries, glass elevator & curved staircase
       buildMezzanineRing(interiorGroup, geos, 28, 48, 16, 1.5, mats.polishedConcrete, mats.lightPrimaryWhite, 32);
-      buildMezzanineRing(interiorGroup, geos, 32, 46, 30, 1.4, mats.satinAluminium, mats.lightSecondarySilver, 32);
-      buildCurvedStair(interiorGroup, geos, 36, 0.3, 1.4, 16, 28, mats.brushedSteel, mats.lightPrimaryWhite);
+      buildMezzanineRing(interiorGroup, geos, 32, 46, 30, 1.4, mats.satinAluminium, mats.neonCyan, 32);
+      buildCurvedStair(interiorGroup, geos, 36, 0.3, 1.4, 16, 28, mats.brushedSteel, mats.neonCyan);
+      buildGlassElevator(interiorGroup, geos, elevators, 38, -14, 48, mats.titanium, mats.structuralGlass, mats.neonCyan, 0.8);
+      buildReflectingFountain(lod0Group, geos, fountains, -98, 18, 9.5, mats.polishedConcrete, mats.waterSurface, mats.fountainRipple, mats.neonBlue, 0.5);
       // Interior central sculptural table pedestal
       const hubDesk = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(8.5, 6.2, 1.4, 12)), mats.anodizedAluminium);
       hubDesk.position.set(0, 0.85, 0);
       interiorGroup.add(hubDesk);
-      buildAnchorMounts(interiorGroup, geos, spec.anchors, mats.titanium, mats.interiorDisplayBacking, mats.lightPrimaryWhite);
+      buildAnchorMounts(interiorGroup, geos, spec.anchors, mats.titanium, mats.interiorDisplayBacking, mats.neonCyan);
       buildHumans(interiorGroup, geos, mats.gunmetal, mats.lightPrimaryWhite, [[-10, 0.2, -6], [6, 0.2, 4], [-22, 0.2, 8]]);
       break;
     }
@@ -607,10 +741,12 @@ export function buildSculptedDistrictArchitecture(
       const g1 = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(42, 2.1, 10, 48)), mats.brushedSteel);
       g1.position.set(0, 62, 0);
       g1.rotation.set(0.55, 0.32, 0);
-      const g2 = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(34, 1.6, 10, 48)), mats.lightPrimaryWhite);
+      const g2 = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(34, 1.6, 10, 48)), mats.neonCyan);
       g2.position.set(0, 62, 0);
       g2.rotation.set(-0.48, 0.7, 0.3);
       lod3Group.add(g1, g2);
+      rotors.push({ obj: g1, axis: 'y', speed: 0.14 });
+      rotors.push({ obj: g2, axis: 'x', speed: -0.22 });
 
       // Split sculptural geodesic base dome (open south portal side)
       const dome = new THREE.Mesh(
@@ -632,9 +768,10 @@ export function buildSculptedDistrictArchitecture(
         halfWidth: 0.36,
       });
 
-      buildMonumentalPortal(lod0Group, geos, spec.portal, mats.polishedConcrete, mats.titanium, mats.satinAluminium, mats.lightPrimaryWhite);
-      buildMezzanineRing(interiorGroup, geos, 18, 34, 16, 1.2, mats.satinAluminium, mats.lightPrimaryWhite, 32);
+      buildMonumentalPortal(lod0Group, geos, spec.portal, mats.polishedConcrete, mats.titanium, mats.satinAluminium, mats.neonCyan);
+      buildMezzanineRing(interiorGroup, geos, 18, 34, 16, 1.2, mats.satinAluminium, mats.neonCyan, 32);
       buildCurvedStair(interiorGroup, geos, 26, -0.5, 2.2, 16, 30, mats.brushedSteel, mats.lightPrimaryWhite);
+      buildGlassElevator(interiorGroup, geos, elevators, 0, -14, 68, mats.titanium, mats.structuralGlass, mats.neonCyan, 0.2);
       buildAnchorMounts(interiorGroup, geos, spec.anchors, mats.brushedSteel, mats.interiorDisplayBacking, mats.lightPrimaryWhite);
       buildHumans(interiorGroup, geos, mats.gunmetal, mats.lightPrimaryWhite, [[0, 0.2, 2], [-8, 0.2, -6]]);
       break;
@@ -808,13 +945,27 @@ export function buildSculptedDistrictArchitecture(
 
       buildMonumentalPortal(lod0Group, geos, spec.portal, mats.limestone, mats.brushedSteel, mats.warmTimber, mats.lightSkylight);
       buildMezzanineRing(interiorGroup, geos, 26, 46, 16, 1.5, mats.warmTimber, mats.lightSkylight, 36);
-      buildMezzanineRing(interiorGroup, geos, 30, 44, 30, 1.4, mats.limestone, mats.interiorCoveWash, 36);
+      buildMezzanineRing(interiorGroup, geos, 30, 44, 30, 1.4, mats.limestone, mats.neonBlue, 36);
       buildCurvedStair(interiorGroup, geos, 36, -0.6, 1.5, 16, 28, mats.warmTimber, mats.brushedSteel);
+      buildGlassElevator(interiorGroup, geos, elevators, -24, -22, 44, mats.brushedSteel, mats.structuralGlass, mats.neonBlue, 1.1);
+      buildGlassElevator(interiorGroup, geos, elevators, 24, -22, 44, mats.brushedSteel, mats.structuralGlass, mats.lightSkylight, 2.4);
+      buildReflectingFountain(lod0Group, geos, fountains, 0, 96, 11.5, mats.limestone, mats.waterSurface, mats.fountainRipple, mats.neonBlue, 0.9);
       buildAnchorMounts(interiorGroup, geos, spec.anchors, mats.brushedSteel, mats.interiorDisplayBacking, mats.lightSkylight);
       buildHumans(interiorGroup, geos, mats.darkHardwood, mats.lightSkylight, [[-14, 0.2, 4], [14, 0.2, 4], [0, 0.2, -12]]);
       break;
     }
   }
 
-  return { lod0Group, lod1Group, lod3Group, interiorGroup };
+  // Add subtle animated courtyard fountain in Commons & working elevators in Archive & Exchange
+  if (d.id === 'commons') {
+    buildReflectingFountain(lod0Group, geos, fountains, 82, 24, 13.5, mats.travertine, mats.waterSurface, mats.fountainRipple, mats.neonAmber, 1.3);
+  }
+  if (d.id === 'archive') {
+    buildGlassElevator(interiorGroup, geos, elevators, -16, -24, 52, mats.darkBronzeFin, mats.structuralGlass, mats.neonAmber, 0.6);
+  }
+  if (d.id === 'exchange') {
+    buildGlassElevator(interiorGroup, geos, elevators, 24, 0, 38, mats.bronze, mats.structuralGlass, mats.neonAmber, 1.7);
+  }
+
+  return { lod0Group, lod1Group, lod3Group, interiorGroup, elevators, rotors, fountains };
 }

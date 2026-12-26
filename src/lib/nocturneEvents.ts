@@ -1,0 +1,120 @@
+/**
+ * NOCTURNE — Shared Spatial Event Bus & Typed Telemetry Snapshots.
+ *
+ * Pure TypeScript constants so SpatialWorldCanvas, NocturneSpatialShell,
+ * LandingPage, and CommandPalette communicate without coupling to legacy HUD code.
+ */
+
+import type { MasterplanDistrictId } from './nocturneMasterplan';
+
+export const NOCTURNE_POINTER_LOCK_EVENT = 'draftwork:toggle-pointer-lock';
+export const NOCTURNE_POINTER_LOCK_STATE_EVENT = 'draftwork:pointer-lock-state';
+export const NOCTURNE_PROXIMITY_EVENT = 'draftwork:proximity-prompt';
+export const NOCTURNE_MASTERPLAN_TRAVEL_EVENT = 'nocturne:masterplan-travel';
+export const NOCTURNE_STREAMING_SNAPSHOT_EVENT = 'nocturne:streaming-snapshot';
+export const NOCTURNE_CHOREOGRAPHY_EXIT_EVENT = 'nocturne:choreography-exit';
+export const NOCTURNE_INTERIOR_ANCHOR_EVENT = 'nocturne:interior-anchor';
+export const NOCTURNE_CHOREOGRAPHY_STATE_EVENT = 'nocturne:choreography-state';
+export const NOCTURNE_VIRTUAL_MOVE_EVENT = 'nocturne:virtual-move';
+export const NOCTURNE_INTERACT_EVENT = 'nocturne:interact';
+export const NOCTURNE_ELEVATOR_COMMAND_EVENT = 'nocturne:elevator-command';
+export const NOCTURNE_ORIENTATION_EVENT = 'nocturne:orientation-snapshot';
+export const NOCTURNE_OPEN_TERMINAL_EVENT = 'nocturne:open-transit-terminal';
+export const NOCTURNE_BOARD_TRANSIT_EVENT = 'nocturne:board-transit';
+export const NOCTURNE_TRANSIT_JOURNEY_EVENT = 'nocturne:transit-journey';
+export const NOCTURNE_TRANSIT_SKIP_EVENT = 'nocturne:transit-skip';
+export const NOCTURNE_TRANSIT_STATUS_EVENT = 'nocturne:transit-status';
+export const NOCTURNE_HOME_ROAM_EVENT = 'nocturne:home-roam';
+
+export type InteractableKind =
+  | 'door'
+  | 'elevator-call'
+  | 'elevator-panel'
+  | 'workstation'
+  | 'display'
+  | 'route-portal'
+  | 'transit-terminal'
+  | 'maglev-board'
+  | 'pod-board';
+
+export interface NearbyInteractableSnapshot {
+  id: string;
+  kind: InteractableKind;
+  label: string;
+  subtitle?: string;
+  actionLabel: string;
+  distanceM: number;
+  districtId: MasterplanDistrictId;
+  route?: string;
+  doorId?: string;
+  elevatorId?: string;
+  targetFloor?: number;
+  stationId?: string;
+  podStopId?: string;
+  destinationStationId?: string;
+  lineId?: 'core-loop' | 'horizon-spur';
+}
+
+export interface ElevatorHudState {
+  elevatorId: string;
+  label: string;
+  currentFloor: number;
+  targetFloor: number;
+  moving: boolean;
+  doorOpen: boolean;
+  floors: Array<{ index: number; label: string; elevationY: number }>;
+}
+
+export interface TransitJourneySnapshot {
+  active: boolean;
+  mode: 'maglev' | 'pod';
+  lineName: string;
+  fromName: string;
+  toName: string;
+  toStationId: string;
+  progress: number;
+  etaSec: number;
+}
+
+export interface TransitBoardRequest {
+  mode: 'maglev' | 'pod';
+  fromStationId: string;
+  toStationId: string;
+  lineId?: 'core-loop' | 'horizon-spur';
+}
+
+export interface TransitLiveStatusSnapshot {
+  activeStationId: string | null;
+  trains: Array<{
+    trainId: string;
+    lineId: 'core-loop' | 'horizon-spur';
+    lineName: string;
+    nextStationId: string;
+    nextStationName: string;
+    etaSec: number;
+    stoppedAtStationId: string | null;
+    doorsOpen: boolean;
+  }>;
+  discoveredStationIds: string[];
+}
+
+export interface NocturneOrientationSnapshot {
+  cameraMode: 'first-person' | 'orbit';
+  districtId: MasterplanDistrictId;
+  districtName: string;
+  buildingName: string | null;
+  floorIndex: number;
+  floorLabel: string;
+  roomName: string | null;
+  insideBuilding: boolean;
+  grounded: boolean;
+  playerX: number;
+  playerY: number;
+  playerZ: number;
+  headingDeg: number;
+  nearbyInteractable: NearbyInteractableSnapshot | null;
+  activeElevator: ElevatorHudState | null;
+  speedMps: number;
+  isRunning: boolean;
+  pointerLocked: boolean;
+}

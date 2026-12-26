@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ARCHITECTURAL_CATALOGUE,
+  ELEVATED_TRANSIT_RINGS,
   MASTERPLAN_DISTRICTS,
+  MEGACITY_LAYERS,
+  OUTER_ARCOLOGIES,
   QUALITY_PROFILES,
   WORLD_ENVELOPE,
   getMasterplanCenterWorld,
@@ -22,13 +25,16 @@ import {
 } from './worldStreaming';
 import { NOCTURNE_ASSET_MANIFEST } from './nocturneAssets';
 
-test('world envelope matches 2,400 x 2,000 m (4.8 km²) specification and origin round-trips', () => {
-  assert.equal(WORLD_ENVELOPE.lengthM, 2400);
-  assert.equal(WORLD_ENVELOPE.widthM, 2000);
-  assert.equal(WORLD_ENVELOPE.areaKm2, 4.8);
+test('world envelope matches 6,000 x 6,000 m (36 km²) megacity specification and origin round-trips', () => {
+  assert.equal(WORLD_ENVELOPE.lengthM, 6000);
+  assert.equal(WORLD_ENVELOPE.widthM, 6000);
+  assert.equal(WORLD_ENVELOPE.areaKm2, 36);
   assert.equal(WORLD_ENVELOPE.groundElevationY, 0);
   assert.equal(WORLD_ENVELOPE.maxLandmarkHeightM, 180);
   assert.equal(WORLD_ENVELOPE.metersPerUnit, 1);
+  assert.equal(MEGACITY_LAYERS.length, 4);
+  assert.ok(OUTER_ARCOLOGIES.length >= 12, 'expected outer arcology ring landmarks');
+  assert.ok(ELEVATED_TRANSIT_RINGS.length >= 2, 'expected concentric elevated transit loops');
 
   const worldOrigin = planToWorld(WORLD_ENVELOPE.originPlanX, WORLD_ENVELOPE.originPlanZ);
   assert.deepEqual(worldOrigin, { x: 0, z: 0 });
@@ -83,12 +89,12 @@ test('masterplan road segments connect districts and architectural catalogue is 
   );
 });
 
-test('NocturneWorldStreamer builds 480 100x100m cells and preserves distant skyline landmarks', () => {
+test('NocturneWorldStreamer builds 900 200x200m cells for the 6km megacity and preserves distant skyline landmarks', () => {
   const streamer = new NocturneWorldStreamer();
-  assert.equal(STREAMING_CELL_SIZE_M, 100);
-  assert.equal(STREAMING_GRID_COLS, 24);
-  assert.equal(STREAMING_GRID_ROWS, 20);
-  assert.equal(streamer.cells.length, 480);
+  assert.equal(STREAMING_CELL_SIZE_M, 200);
+  assert.equal(STREAMING_GRID_COLS, 30);
+  assert.equal(STREAMING_GRID_ROWS, 30);
+  assert.equal(streamer.cells.length, 900);
   assert.ok(streamer.subCells.size > 0, 'hierarchical building sub-cells should be created');
 
   // Stand at Central Nexus (0, 0)

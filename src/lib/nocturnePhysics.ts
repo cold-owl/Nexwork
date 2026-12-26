@@ -1,0 +1,589 @@
+/**
+ * NOCTURNE — Pure Human-Scale Capsule Physics & Swept Collision Solver.
+ *
+ * Zero Three.js / DOM / Node imports so all 12 physical movement invariants
+ * can be deterministically verified via `node --test`.
+ *
+ * Single Source of Truth Constants:
+ * - Capsule height: 1.72 m
+ * - Eye height above feet: 1.64 m
+ * - Capsule radius: 0.30 m
+ * - Walk speed: 1.4 m/s
+ * - Run speed: 3.0 m/s
+ * - Gravity: 9.81 m/s²
+ * - Max step height: 0.42 m
+ */
+
+export const PLAYER_HEIGHT_M = 1.72;
+export const PLAYER_EYE_HEIGHT_M = 1.64;
+export const PLAYER_RADIUS_M = 0.30;
+export const WALK_SPEED_MPS = 1.4;
+export const RUN_SPEED_MPS = 3.0;
+export const GRAVITY_MPS2 = 9.81;
+export const MAX_STEP_HEIGHT_M = 0.42;
+export const MAX_SLOPE_RAD = Math.PI / 5; // 36 deg
+export const ELEVATOR_SPEED_MPS = 3.2;
+export const DOOR_OPEN_SPEED = 1.6; // full open/close in ~0.62 s
+
+export type ColliderCategory =
+  | 'wall'
+  | 'floor'
+  | 'ceiling'
+  | 'pillar'
+  | 'railing'
+  | 'furniture'
+  | 'door'
+  | 'curb';
+
+export interface AABBCollider {
+  id: string;
+  category: ColliderCategory;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  /** Optional doorId — collider only blocks when door openProgress < 0.72 */
+  doorId?: string;
+}
+
+export interface StairVolume {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  axis: 'x' | 'z';
+  /** Elevation (Y) at min axis edge */
+  startY: number;
+  /** Elevation (Y) at max axis edge */
+  endY: number;
+}
+
+export interface DoorState {
+  id: string;
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+  /** Axis along which the door leaf slides open */
+  slideAxis: 'x' | 'z';
+  widthM: number;
+  heightM: number;
+  /** Proximity distance (m) at which automatic doors open smoothly */
+  autoOpenRadiusM: number;
+  /** 0 = closed, 1 = fully open */
+  openProgress: number;
+  /** Manually held open or toggled via interact key */
+  manualOpen: boolean;
+  /** Current active collider box covering the closed doorway */
+  collider: AABBCollider;
+}
+
+export interface ElevatorFloorStop {
+  index: number;
+  label: string;
+  elevationY: number;
+}
+
+export interface ElevatorState {
+  id: string;
+  label: string;
+  districtId: string;
+  /** Inner shaft footprint bounds */
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** Side of shaft where cab opens */
+  doorSide: 'north' | 'south' | 'east' | 'west';
+  floors: ElevatorFloorStop[];
+  currentY: number;
+  currentFloorIndex: number;
+  targetFloorIndex: number;
+  moving: boolean;
+  /** 0 = cab doors closed, 1 = cab doors open */
+  doorProgress: number;
+  dwellTimerSec: number;
+}
+
+export interface PlayerPhysicsState {
+  /** Feet world position */
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  pitch: number;
+  grounded: boolean;
+  /** Optional elevator ID when player is standing inside the moving cab */
+  ridingElevatorId: string | null;
+  speedMps: number;
+  isRunning: boolean;
+}
+
+export interface PlayerInput {
+  /** Strafe right (+1) / left (-1) */
+  moveX: number;
+  /** Forward (+1) / backward (-1) */
+  moveZ: number;
+  run: boolean;
+  /** Optional horizontal world boundary clamp */
+  worldHalfExtentM?: number;
+}
+
+export interface MovingWalkwayVolume {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** Elevation of walkable moving belt */
+  elevationY: number;
+  /** Assisted travel velocity (m/s) applied to standing/walking player */
+  vx: number;
+  vz: number;
+}
+
+export interface UndergroundVolume {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** Walkable subterranean floor elevation (negative Y) */
+  floorY: number;
+  /** Overhead ceiling elevation */
+  ceilingY: number;
+}
+
+export interface PhysicsWorld {
+  colliders: AABBCollider[];
+  stairs: StairVolume[];
+  doors: DoorState[];
+  elevators: ElevatorState[];
+  movingWalkways?: MovingWalkwayVolume[];
+  undergroundZones?: UndergroundVolume[];
+  groundY?: number;
+}
+
+export function createInitialPlayerState(x: number, y: number, z: number, yaw = 0): PlayerPhysicsState {
+  return {
+    x,
+    y,
+    z,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw,
+    pitch: -0.02,
+    grounded: true,
+    ridingElevatorId: null,
+    speedMps: 0,
+    isRunning: false,
+  };
+}
+
+/** Determine whether a collider is physically solid given current door states */
+export function isColliderActive(c: AABBCollider, doorMap: Map<string, DoorState>): boolean {
+  if (!c.doorId) return true;
+  const d = doorMap.get(c.doorId);
+  if (!d) return true;
+  return d.openProgress < 0.72;
+}
+
+/** Check horizontal overlap between circle (x,z,r) and AABB XZ footprint */
+function pushCircleOutOfAABBXZ(
+  x: number,
+  z: number,
+  r: number,
+  b: AABBCollider,
+): { x: number; z: number; hit: boolean } {
+  const closestX = Math.max(b.minX, Math.min(x, b.maxX));
+  const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));
+  const dx = x - closestX;
+  const dz = z - closestZ;
+  const distSq = dx * dx + dz * dz;
+
+  if (distSq >= r * r) {
+    return { x, z, hit: false };
+  }
+
+  // Circle center is outside the box
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    const overlap = r - dist;
+    return {
+      x: x + (dx / dist) * overlap,
+      z: z + (dz / dist) * overlap,
+      hit: true,
+    };
+  }
+
+  // Circle center is inside the box: eject along shallowest axis
+  const penLeft = x - b.minX;
+  const penRight = b.maxX - x;
+  const penFront = z - b.minZ;
+  const penBack = b.maxZ - z;
+  const minPen = Math.min(penLeft, penRight, penFront, penBack);
+
+  if (minPen === penLeft) return { x: b.minX - r, z, hit: true };
+  if (minPen === penRight) return { x: b.maxX + r, z, hit: true };
+  if (minPen === penFront) return { x, z: b.minZ - r, hit: true };
+  return { x, z: b.maxZ + r, hit: true };
+}
+
+/** Advance all automatic/manual doors based on player proximity */
+export function stepDoors(doors: DoorState[], playerX: number, playerY: number, playerZ: number, dt: number): void {
+  for (const d of doors) {
+    const distXZ = Math.hypot(playerX - d.centerX, playerZ - d.centerZ);
+    const dy = Math.abs(playerY - d.centerY);
+    const shouldOpen = d.manualOpen || (distXZ <= d.autoOpenRadiusM && dy < 3.5);
+    const target = shouldOpen ? 1 : 0;
+    const step = DOOR_OPEN_SPEED * dt;
+    if (d.openProgress < target) {
+      d.openProgress = Math.min(target, d.openProgress + step);
+    } else if (d.openProgress > target) {
+      d.openProgress = Math.max(target, d.openProgress - step);
+    }
+  }
+}
+
+/** Request an elevator to move to a floor index */
+export function callElevatorToFloor(elevator: ElevatorState, floorIndex: number): boolean {
+  if (floorIndex < 0 || floorIndex >= elevator.floors.length) return false;
+  elevator.targetFloorIndex = floorIndex;
+  if (Math.abs(elevator.currentY - elevator.floors[floorIndex].elevationY) > 0.04) {
+    elevator.moving = true;
+    elevator.dwellTimerSec = 0;
+  } else {
+    elevator.moving = false;
+    elevator.currentFloorIndex = floorIndex;
+  }
+  return true;
+}
+
+/** Advance all elevators physically (close doors → travel → arrive → open doors) */
+export function stepElevators(elevators: ElevatorState[], dt: number): void {
+  for (const el of elevators) {
+    const targetStop = el.floors[el.targetFloorIndex] ?? el.floors[0];
+    const targetY = targetStop.elevationY;
+    const dy = targetY - el.currentY;
+
+    if (Math.abs(dy) > 0.015) {
+      // Wait for cab doors to close before moving
+      if (el.doorProgress > 0.02) {
+        el.doorProgress = Math.max(0, el.doorProgress - DOOR_OPEN_SPEED * dt);
+        el.moving = true;
+        continue;
+      }
+      el.doorProgress = 0;
+      el.moving = true;
+      const moveStep = ELEVATOR_SPEED_MPS * dt;
+      if (Math.abs(dy) <= moveStep) {
+        el.currentY = targetY;
+        el.moving = false;
+        el.currentFloorIndex = el.targetFloorIndex;
+        el.dwellTimerSec = 4.0;
+      } else {
+        el.currentY += Math.sign(dy) * moveStep;
+        // Update nearest current floor index for display telemetry
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < el.floors.length; i++) {
+          const dd = Math.abs(el.floors[i].elevationY - el.currentY);
+          if (dd < bestDist) {
+            bestDist = dd;
+            bestIdx = i;
+          }
+        }
+        el.currentFloorIndex = bestIdx;
+      }
+    } else {
+      el.currentY = targetY;
+      el.moving = false;
+      el.currentFloorIndex = el.targetFloorIndex;
+      // Open doors smoothly at arrival floor
+      if (el.doorProgress < 1) {
+        el.doorProgress = Math.min(1, el.doorProgress + DOOR_OPEN_SPEED * dt);
+      }
+      if (el.dwellTimerSec > 0) {
+        el.dwellTimerSec = Math.max(0, el.dwellTimerSec - dt);
+      }
+    }
+  }
+}
+
+/** Sample highest walkable floor/stair/elevator elevation beneath (x, z) reachable from currentY */
+function sampleSupportY(
+  x: number,
+  currentY: number,
+  z: number,
+  world: PhysicsWorld,
+  baseGroundY: number,
+): { supportY: number; elevatorId: string | null } {
+  let supportY = baseGroundY;
+  // Underground portals/tunnels lower the effective floor datum beneath street level
+  if (world.undergroundZones) {
+    for (const uz of world.undergroundZones) {
+      if (x >= uz.minX && x <= uz.maxX && z >= uz.minZ && z <= uz.maxZ) {
+        if (currentY < uz.ceilingY - 0.5) {
+          supportY = uz.floorY;
+          break;
+        }
+      }
+    }
+  }
+  let elevatorId: string | null = null;
+  const maxReachY = currentY + MAX_STEP_HEIGHT_M;
+
+  // Check static floor slabs (only those with walkable top inside reach)
+  for (const c of world.colliders) {
+    if (c.category !== 'floor') continue;
+    if (x + PLAYER_RADIUS_M * 0.5 < c.minX || x - PLAYER_RADIUS_M * 0.5 > c.maxX) continue;
+    if (z + PLAYER_RADIUS_M * 0.5 < c.minZ || z - PLAYER_RADIUS_M * 0.5 > c.maxZ) continue;
+    if (c.maxY <= maxReachY && c.maxY > supportY) {
+      supportY = c.maxY;
+    }
+  }
+
+  // Check stair ramp volumes (smooth continuous vertical interpolation)
+  for (const s of world.stairs) {
+    if (x < s.minX - 0.1 || x > s.maxX + 0.1 || z < s.minZ - 0.1 || z > s.maxZ + 0.1) continue;
+    const tRaw =
+      s.axis === 'x'
+        ? (x - s.minX) / Math.max(0.001, s.maxX - s.minX)
+        : (z - s.minZ) / Math.max(0.001, s.maxZ - s.minZ);
+    const t = Math.max(0, Math.min(1, tRaw));
+    const stairY = s.startY + (s.endY - s.startY) * t;
+    if (stairY <= maxReachY + 0.18 && stairY >= currentY - 1.2 && stairY >= supportY - 0.05) {
+      supportY = Math.max(supportY, stairY);
+    }
+  }
+
+  // Check elevator cab floors
+  for (const el of world.elevators) {
+    if (x >= el.minX && x <= el.maxX && z >= el.minZ && z <= el.maxZ) {
+      if (Math.abs(el.currentY - currentY) <= 0.75 || el.currentY <= maxReachY) {
+        if (el.currentY >= supportY - 0.1) {
+          supportY = el.currentY;
+          elevatorId = el.id;
+        }
+      }
+    }
+  }
+
+  return { supportY, elevatorId };
+}
+
+/** Check minimum ceiling Y directly overhead inside player's footprint */
+function sampleCeilingY(x: number, currentY: number, z: number, world: PhysicsWorld): number {
+  let ceilingY = Infinity;
+  for (const c of world.colliders) {
+    if (c.category !== 'ceiling' && c.category !== 'floor') continue;
+    if (x + PLAYER_RADIUS_M * 0.65 < c.minX || x - PLAYER_RADIUS_M * 0.65 > c.maxX) continue;
+    if (z + PLAYER_RADIUS_M * 0.65 < c.minZ || z - PLAYER_RADIUS_M * 0.65 > c.maxZ) continue;
+    // Ignore slabs below the player's waist
+    if (c.minY > currentY + 0.6 && c.minY < ceilingY) {
+      ceilingY = c.minY;
+    }
+  }
+  return ceilingY;
+}
+
+/**
+ * Step human-scale capsule physics with sub-stepped swept collision resolution.
+ * Guarantees:
+ * - Zero flying, hovering, noclip, or wall phasing
+ * - Wall sliding & jitter-free corners
+ * - Exact walk (1.4 m/s) & run (3.0 m/s) speeds
+ * - Gravity & clean landing
+ * - Smooth stairs & elevator rides
+ * - Door blocking when closed & clean passage when open
+ * - Railing & furniture collision
+ * - Overhead ceiling clamping
+ */
+export function stepPlayerPhysics(
+  state: PlayerPhysicsState,
+  input: PlayerInput,
+  world: PhysicsWorld,
+  dtRaw: number,
+): PlayerPhysicsState {
+  const dt = Math.max(0, Math.min(0.1, dtRaw));
+  if (dt <= 0) return state;
+
+  const baseGroundY = world.groundY ?? 0;
+
+  // Track elevator vertical movement before stepping player
+  const prevElevatorY = new Map<string, number>();
+  for (const el of world.elevators) {
+    prevElevatorY.set(el.id, el.currentY);
+  }
+
+  stepDoors(world.doors, state.x, state.y, state.z, dt);
+  stepElevators(world.elevators, dt);
+
+  const doorMap = new Map<string, DoorState>();
+  for (const d of world.doors) {
+    doorMap.set(d.id, d);
+  }
+
+  // If riding an elevator cab, carry feet vertically with the cab floor
+  let x = state.x;
+  let y = state.y;
+  let z = state.z;
+  let vy = state.vy;
+  let ridingElevatorId = state.ridingElevatorId;
+
+  if (ridingElevatorId) {
+    const el = world.elevators.find((e) => e.id === ridingElevatorId);
+    if (el && x >= el.minX - 0.1 && x <= el.maxX + 0.1 && z >= el.minZ - 0.1 && z <= el.maxZ + 0.1) {
+      const elDelta = el.currentY - (prevElevatorY.get(el.id) ?? el.currentY);
+      y += elDelta;
+      vy = 0;
+    } else {
+      ridingElevatorId = null;
+    }
+  }
+
+  // Normalize movement vector (diagonal movement never exceeds speed cap)
+  const rawMag = Math.hypot(input.moveX, input.moveZ);
+  const normX = rawMag > 1 ? input.moveX / rawMag : input.moveX;
+  const normZ = rawMag > 1 ? input.moveZ / rawMag : input.moveZ;
+  const isRunning = input.run && rawMag > 0.05;
+  const maxSpeed = isRunning ? RUN_SPEED_MPS : WALK_SPEED_MPS;
+
+  const sinY = Math.sin(state.yaw);
+  const cosY = Math.cos(state.yaw);
+  // Right-handed Y-up convention: yaw = 0 faces +Z, right is -X
+  let desiredVx = (sinY * normZ - cosY * normX) * maxSpeed;
+  let desiredVz = (cosY * normZ + sinY * normX) * maxSpeed;
+
+  // Assisted propulsion from physical moving walkways / travelators
+  if (world.movingWalkways) {
+    for (const mw of world.movingWalkways) {
+      if (
+        state.x >= mw.minX &&
+        state.x <= mw.maxX &&
+        state.z >= mw.minZ &&
+        state.z <= mw.maxZ &&
+        Math.abs(state.y - mw.elevationY) <= 0.65
+      ) {
+        desiredVx += mw.vx;
+        desiredVz += mw.vz;
+        break;
+      }
+    }
+  }
+
+  const moveDist = Math.hypot(desiredVx * dt, desiredVz * dt);
+  // Sub-step so player never moves more than 0.12 m (< radius * 0.4) per sweep
+  const subSteps = Math.max(1, Math.ceil(moveDist / 0.12));
+  const subDt = dt / subSteps;
+
+  const startX = x;
+  const startZ = z;
+  const halfExtent = input.worldHalfExtentM ?? 2900;
+
+  for (let s = 0; s < subSteps; s++) {
+    x += desiredVx * subDt;
+    z += desiredVz * subDt;
+
+    // Keep inside world perimeter
+    x = Math.max(-halfExtent, Math.min(halfExtent, x));
+    z = Math.max(-halfExtent, Math.min(halfExtent, z));
+
+    // Resolve elevator door closure (keep player inside moving cab or outside closed shaft)
+    for (const el of world.elevators) {
+      if (el.doorProgress < 0.72) {
+        const insideX = state.x >= el.minX && state.x <= el.maxX;
+        const insideZ = state.z >= el.minZ && state.z <= el.maxZ;
+        if (insideX && insideZ && Math.abs(el.currentY - y) < 1.2) {
+          // Keep player safely inside moving elevator cab
+          x = Math.max(el.minX + PLAYER_RADIUS_M, Math.min(el.maxX - PLAYER_RADIUS_M, x));
+          z = Math.max(el.minZ + PLAYER_RADIUS_M, Math.min(el.maxZ - PLAYER_RADIUS_M, z));
+        }
+      }
+    }
+
+    // 3 relaxation iterations resolve corner contacts cleanly without jitter/tunneling
+    const feetCheckY = y + MAX_STEP_HEIGHT_M * 0.55;
+    const headCheckY = y + PLAYER_HEIGHT_M - 0.08;
+
+    for (let iter = 0; iter < 3; iter++) {
+      let anyHit = false;
+      for (const c of world.colliders) {
+        if (c.category === 'floor' || c.category === 'ceiling') continue;
+        if (!isColliderActive(c, doorMap)) continue;
+        // Skip colliders completely above player head or below step threshold
+        if (c.maxY <= feetCheckY || c.minY >= headCheckY) continue;
+        const res = pushCircleOutOfAABBXZ(x, z, PLAYER_RADIUS_M, c);
+        if (res.hit) {
+          x = res.x;
+          z = res.z;
+          anyHit = true;
+        }
+      }
+      if (!anyHit) break;
+    }
+
+    // Ground & stair/elevator vertical support snapping + gravity
+    const support = sampleSupportY(x, y, z, world, baseGroundY);
+    if (y <= support.supportY + 0.08 && vy <= 0) {
+      y = support.supportY;
+      vy = 0;
+      ridingElevatorId = support.elevatorId;
+    } else if (support.elevatorId && ridingElevatorId === support.elevatorId) {
+      y = support.supportY;
+      vy = 0;
+    } else {
+      vy -= GRAVITY_MPS2 * subDt;
+      y += vy * subDt;
+      if (y <= support.supportY) {
+        y = support.supportY;
+        vy = 0;
+        ridingElevatorId = support.elevatorId;
+      } else {
+        ridingElevatorId = null;
+      }
+    }
+
+    // Overhead ceiling clamping (player head never clips through slabs/ceilings)
+    const ceilingY = sampleCeilingY(x, y, z, world);
+    const maxFeetY = ceilingY - PLAYER_HEIGHT_M;
+    if (Number.isFinite(maxFeetY) && y > maxFeetY) {
+      const floorClamp = support.supportY;
+      y = Math.max(floorClamp, maxFeetY);
+      if (vy > 0) vy = 0;
+    }
+  }
+
+  // Final grounding evaluation
+  const finalSupport = sampleSupportY(x, y, z, world, baseGroundY);
+  const grounded = Math.abs(y - finalSupport.supportY) < 0.05;
+  if (grounded) {
+    y = finalSupport.supportY;
+    vy = 0;
+    ridingElevatorId = finalSupport.elevatorId;
+  }
+
+  const actualVx = (x - startX) / dt;
+  const actualVz = (z - startZ) / dt;
+
+  return {
+    x,
+    y,
+    z,
+    vx: actualVx,
+    vy,
+    vz: actualVz,
+    yaw: state.yaw,
+    pitch: state.pitch,
+    grounded,
+    ridingElevatorId,
+    speedMps: Math.hypot(actualVx, actualVz),
+    isRunning,
+  };
+}

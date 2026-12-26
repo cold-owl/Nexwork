@@ -15,9 +15,12 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import { useTheme } from '../../app/ThemeContext';
+import { useOptionalWorld } from '../../app/WorldContext';
+import { useSpatial } from '../../app/SpatialContext';
 import { readSavedExperiencePreference, type CapabilityId } from '../../lib/ecosystem';
+import { NOCTURNE_PLACES } from '../../lib/nocturneNavigation';
+import { NOCTURNE_MASTERPLAN_TRAVEL_EVENT, NOCTURNE_POINTER_LOCK_EVENT } from '../../lib/nocturneEvents';
 import type { SearchResults } from '../../types/domain';
-import { NOCTURNE_POINTER_LOCK_EVENT } from '../world/SpatialWorldCanvas';
 
 interface PaletteItem {
   id: string;
@@ -85,6 +88,8 @@ export function CommandPalette() {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const navigate = useNavigate();
   const { theme, toggleTheme } = useTheme();
+  const world = useOptionalWorld();
+  const { cycleTimeOfDay, updateRenderSettings } = useSpatial();
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -179,22 +184,94 @@ export function CommandPalette() {
       group: 'Quick action',
     };
 
+    const placeCommands: PaletteItem[] = NOCTURNE_PLACES.map((place) => ({
+      id: `place-${place.id}`,
+      label: place.label,
+      subtitle: `${place.purpose} · ${place.worldName}`,
+      path: place.route,
+      group: 'Place',
+    }));
+
+    const recentItems: PaletteItem[] = !q && world?.recentProjects.length
+      ? world.recentProjects.slice(0, 3).map((proj) => ({
+          id: `recent-${proj.slug}`,
+          label: proj.name,
+          subtitle: 'Recently opened project',
+          path: `/projects/${proj.slug}`,
+          group: 'Recent',
+        }))
+      : [];
+
+    const viewpointActions: PaletteItem[] = [
+      ...(world && world.activeDistrict !== 'home'
+        ? [
+            {
+              id: 'act-focus',
+              label: world.workspaceMode === 'focused' ? 'Switch to Split View' : 'Enter Focus View (F)',
+              subtitle: 'Toggle between full-width workspace and side-by-side 3D view',
+              action: () => world.toggleFocusedWorkspace(),
+              group: 'View',
+            },
+            {
+              id: 'act-world-step',
+              label: 'Step Outside into 3D World',
+              subtitle: 'Hide the workspace panel and walk the current district plaza',
+              action: () => {
+                world.setViewMode('district');
+                world.setWorkspaceMode('explore');
+                updateRenderSettings({ cameraMode: 'first-person' });
+              },
+              group: 'View',
+            },
+          ]
+        : []),
+      {
+        id: 'act-atlas',
+        label: 'Open Aerial City Atlas',
+        subtitle: 'View all 9 districts and transit lines from above',
+        action: () => world?.enterOverview(),
+        group: 'View',
+      },
+      {
+        id: 'act-walk-cn',
+        label: 'Walk Central Nexus Plaza',
+        subtitle: 'Visit the central civic hall and maglev station',
+        action: () => {
+          world?.setViewMode('district');
+          world?.setWorkspaceMode('explore');
+          updateRenderSettings({ cameraMode: 'first-person' });
+          window.dispatchEvent(
+            new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId: 'central-nexus' } }),
+          );
+          navigate('/');
+        },
+        group: 'View',
+      },
+      {
+        id: 'act-lighting',
+        label: 'Cycle World Lighting',
+        subtitle: 'Switch between Day, Evening, and Night atmosphere',
+        action: () => cycleTimeOfDay(),
+        group: 'View',
+      },
+    ];
+
     const freeLookAction: PaletteItem = {
       id: 'act-freelook',
       label: 'Toggle Free-Look Camera (L)',
-      subtitle: 'Lock cursor to look around the monumental 3D world',
+      subtitle: 'Lock cursor to look around the 3D environment',
       action: () => window.dispatchEvent(new CustomEvent(NOCTURNE_POINTER_LOCK_EVENT)),
-      group: 'World',
+      group: 'View',
     };
 
-    const allStatic = [freeLookAction, ...STATIC_COMMANDS, themeAction];
+    const allStatic = [...recentItems, ...placeCommands, ...STATIC_COMMANDS, ...viewpointActions, freeLookAction, themeAction];
     const filteredStatic = allStatic
       .filter((c) => !q || `${c.label} ${c.subtitle} ${c.group}`.toLowerCase().includes(q))
       .sort((a, b) => {
         if (q) return 0;
-        const aPref = a.capabilityId && enabled.has(a.capabilityId) ? 0 : 1;
-        const bPref = b.capabilityId && enabled.has(b.capabilityId) ? 0 : 1;
-        return aPref - bPref;
+        const aRank = a.group === 'Recent' ? 0 : a.group === 'Place' ? 1 : a.capabilityId && enabled.has(a.capabilityId) ? 2 : 3;
+        const bRank = b.group === 'Recent' ? 0 : b.group === 'Place' ? 1 : b.capabilityId && enabled.has(b.capabilityId) ? 2 : 3;
+        return aRank - bRank;
       });
 
     const dynamic: PaletteItem[] = [];
@@ -237,7 +314,7 @@ export function CommandPalette() {
       });
     }
     return [...filteredStatic, ...dynamic];
-  }, [query, remote, extHits, theme, toggleTheme]);
+  }, [query, remote, extHits, theme, toggleTheme, world, cycleTimeOfDay, updateRenderSettings, navigate]);
 
   const runItem = (item: PaletteItem | undefined) => {
     if (!item) return;

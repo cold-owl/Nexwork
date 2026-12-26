@@ -64,25 +64,85 @@ import {
 import type { StreamingSnapshot } from '../../lib/worldStreaming';
 import { createNocturneMaterialLibrary } from './nocturneMaterials';
 import { buildNocturneMasterplan } from './nocturneMasterplanBuilder';
+import {
+  PLAYER_EYE_HEIGHT_M,
+  callElevatorToFloor,
+  createInitialPlayerState,
+  stepDoors,
+  stepElevators,
+  stepPlayerPhysics,
+  type PlayerPhysicsState,
+} from '../../lib/nocturnePhysics';
+import {
+  buildMasterPhysicsWorld,
+  getPlazaSpawnWorld,
+  locatePlayerInWorld,
+  type WorldBuildingInteractable,
+} from '../../lib/nocturneBuildingSpecs';
+import {
+  NOCTURNE_BOARD_TRANSIT_EVENT,
+  NOCTURNE_CHOREOGRAPHY_EXIT_EVENT,
+  NOCTURNE_CHOREOGRAPHY_STATE_EVENT,
+  NOCTURNE_ELEVATOR_COMMAND_EVENT,
+  NOCTURNE_INTERACT_EVENT,
+  NOCTURNE_INTERIOR_ANCHOR_EVENT,
+  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
+  NOCTURNE_OPEN_TERMINAL_EVENT,
+  NOCTURNE_ORIENTATION_EVENT,
+  NOCTURNE_POINTER_LOCK_EVENT,
+  NOCTURNE_POINTER_LOCK_STATE_EVENT,
+  NOCTURNE_PROXIMITY_EVENT,
+  NOCTURNE_STREAMING_SNAPSHOT_EVENT,
+  NOCTURNE_TRANSIT_JOURNEY_EVENT,
+  NOCTURNE_TRANSIT_SKIP_EVENT,
+  NOCTURNE_TRANSIT_STATUS_EVENT,
+  NOCTURNE_VIRTUAL_MOVE_EVENT,
+  type ElevatorHudState,
+  type NearbyInteractableSnapshot,
+  type NocturneOrientationSnapshot,
+  type TransitBoardRequest,
+  type TransitJourneySnapshot,
+  type TransitLiveStatusSnapshot,
+} from '../../lib/nocturneEvents';
+import {
+  MAGLEV_LINES,
+  PRT_POD_STOPS,
+  appendTransitPhysics,
+  buildTransitJourney,
+  createInitialMaglevTrains,
+  createInitialPrtPods,
+  getStationByDistrict,
+  getStationById,
+  sampleTransitJourney,
+  stepMaglevTrains,
+  stepPrtPods,
+  type ActiveTransitJourney,
+} from '../../lib/nocturneTransit';
 
-export const NOCTURNE_POINTER_LOCK_EVENT = 'draftwork:toggle-pointer-lock';
-export const NOCTURNE_POINTER_LOCK_STATE_EVENT = 'draftwork:pointer-lock-state';
-export const NOCTURNE_PROXIMITY_EVENT = 'draftwork:proximity-prompt';
-export const NOCTURNE_MASTERPLAN_TRAVEL_EVENT = 'nocturne:masterplan-travel';
-export const NOCTURNE_STREAMING_SNAPSHOT_EVENT = 'nocturne:streaming-snapshot';
-export const NOCTURNE_CHOREOGRAPHY_EXIT_EVENT = 'nocturne:choreography-exit';
-export const NOCTURNE_INTERIOR_ANCHOR_EVENT = 'nocturne:interior-anchor';
-export const NOCTURNE_CHOREOGRAPHY_STATE_EVENT = 'nocturne:choreography-state';
+export {
+  NOCTURNE_CHOREOGRAPHY_EXIT_EVENT,
+  NOCTURNE_CHOREOGRAPHY_STATE_EVENT,
+  NOCTURNE_ELEVATOR_COMMAND_EVENT,
+  NOCTURNE_INTERACT_EVENT,
+  NOCTURNE_INTERIOR_ANCHOR_EVENT,
+  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
+  NOCTURNE_ORIENTATION_EVENT,
+  NOCTURNE_POINTER_LOCK_EVENT,
+  NOCTURNE_POINTER_LOCK_STATE_EVENT,
+  NOCTURNE_PROXIMITY_EVENT,
+  NOCTURNE_STREAMING_SNAPSHOT_EVENT,
+  NOCTURNE_VIRTUAL_MOVE_EVENT,
+};
 
 export interface SpatialWorldCanvasProps {
-  /** DOM refs for zero-re-render 3D-projected district beacon labels */
-  labelRefs: React.MutableRefObject<Partial<Record<WorldDistrictId, HTMLButtonElement | null>>>;
+  /** Optional legacy DOM refs kept compatible while new shell uses orientation snapshots */
+  labelRefs?: React.MutableRefObject<Partial<Record<WorldDistrictId, HTMLButtonElement | null>>>;
 }
 
 export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const { theme } = useTheme();
-  const { tierConfig, capabilities, reportFrameTime } = useSpatial();
+  const { tierConfig, capabilities, reportFrameTime, renderSettings } = useSpatial();
   const {
     activeDistrict,
     viewMode,
@@ -116,6 +176,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   const themeRef = useRef(theme);
   const tierRef = useRef(tierConfig);
   const capsRef = useRef(capabilities);
+  const settingsRef = useRef(renderSettings);
   const districtRef = useRef(activeDistrict);
   const viewModeRef = useRef(viewMode);
   const workspaceModeRef = useRef(workspaceMode);
@@ -145,10 +206,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
   const highlightDiscoverRef = useRef<(slug: string | null) => void>(() => {});
   const triggerWorldEventRef = useRef<(type: string, targetId?: string) => void>(() => {});
   const applyThemeRef = useRef<(t: 'dark' | 'light') => void>(() => {});
+  const applySettingsRef = useRef<() => void>(() => {});
 
   themeRef.current = theme;
   tierRef.current = tierConfig;
   capsRef.current = capabilities;
+  settingsRef.current = renderSettings;
   districtRef.current = activeDistrict;
   viewModeRef.current = viewMode;
   workspaceModeRef.current = workspaceMode;
@@ -183,6 +246,11 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     applyThemeRef.current(theme);
     requestRenderRef.current();
   }, [theme]);
+
+  useEffect(() => {
+    applySettingsRef.current();
+    requestRenderRef.current();
+  }, [renderSettings]);
 
   useEffect(() => {
     snapTargetRef.current();
@@ -277,12 +345,16 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const bgHex = isDarkInit ? 0x24213e : 0xf0edf5;
-    const fogHex = isDarkInit ? 0x3b335c : 0xe9e5f2;
-    scene.background = new THREE.Color(bgHex);
-    scene.fog = new THREE.FogExp2(fogHex, isDarkInit ? 0.00052 : 0.00042);
+    // Neutral architectural sky/atmosphere (replaces global purple wash)
+    const initTod = settingsRef.current.timeOfDay;
+    const initBgHex = initTod === 'day' ? 0xc8d6e6 : initTod === 'night' ? 0x0d131f : 0x161d2c;
+    const initFogHex = initTod === 'day' ? 0xd4e0eb : initTod === 'night' ? 0x131b2b : 0x1f2839;
+    const initFogDensity = initTod === 'day' ? 0.00028 : initTod === 'night' ? 0.00036 : 0.00032;
+    scene.background = new THREE.Color(initBgHex);
+    scene.fog = new THREE.FogExp2(initFogHex, initFogDensity);
 
-    const camera = new THREE.PerspectiveCamera(WORLD_DEFAULT_FOV, width / height, 0.4, 3600);
+    // Far plane 7,800 m encompasses full 6,000 x 6,000 m megacity & distant ridges
+    const camera = new THREE.PerspectiveCamera(WORLD_DEFAULT_FOV, width / height, 0.35, 7800);
     const initialMobile = width < 960;
     const initPose = getCameraPoseForDistrict(districtRef.current, {
       isMobile: initialMobile,
@@ -381,14 +453,150 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy?.() ?? 1;
     const palette = createWorldPalette(themeRef.current, maxAniso, isSw);
-    const particleCount = isSw ? 140 : Math.round(360 * initialTier.particleFactor);
+    const particleCount = isSw ? 120 : Math.round(280 * initialTier.particleFactor);
     const world = buildDraftworkWorld(palette, particleCount);
+    // Demote legacy pillar/ring sculptures completely out of the playable megacity core.
+    // Only mount standalone atmospheric sky dome so Central Nexus and all 9 districts
+    // are 100% pure enclosed multi-floor architectural complexes.
+    world.root.visible = false;
     scene.add(world.root);
 
-    // Mount the continuous 2,400 x 2,000 m NOCTURNE masterplan (zero overlap with inner +/-42m hub)
+    const skyDomeGeo = new THREE.SphereGeometry(4600, 32, 24);
+    const skyDomeMesh = new THREE.Mesh(skyDomeGeo, palette.skyMaterial);
+    skyDomeMesh.name = 'nocturne-standalone-sky-dome';
+    scene.add(skyDomeMesh);
+
+    // Mount the continuous 6,000 × 6,000 m NOCTURNE megacity with 9 REAL enclosed megabuildings
     const masterplanMats = createNocturneMaterialLibrary(maxAniso);
+    masterplanMats.applyTimeOfDay(initTod);
     const masterplan = buildNocturneMasterplan(masterplanMats);
     scene.add(masterplan.root);
+
+    // Build single-source-of-truth physics world & interactable registry for all 9 buildings + physical transit network
+    const { physicsWorld, interactables: worldInteractables } = buildMasterPhysicsWorld();
+    appendTransitPhysics(physicsWorld, worldInteractables);
+    const interactablesById = new Map<string, WorldBuildingInteractable>();
+    for (const item of worldInteractables) {
+      interactablesById.set(item.id, item);
+    }
+
+    // Live physical transit simulation state (4 articulated maglev trains, 7 PRT pods, active journey & discovered stations)
+    const maglevTrains = createInitialMaglevTrains();
+    const prtPods = createInitialPrtPods();
+    masterplan.syncTransit(maglevTrains, prtPods, 0);
+    let activeTransitJourney: ActiveTransitJourney | null = null;
+    const DISCOVERED_STATIONS_KEY = 'nocturne_discovered_stations_v1';
+    const discoveredStations = new Set<string>(['st-central-nexus']);
+    try {
+      const saved = window.localStorage.getItem(DISCOVERED_STATIONS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as string[];
+        if (Array.isArray(parsed)) parsed.forEach((id) => discoveredStations.add(id));
+      }
+    } catch {
+      // Ignore storage errors cleanly
+    }
+    const markStationDiscovered = (stationId: string) => {
+      if (!discoveredStations.has(stationId)) {
+        discoveredStations.add(stationId);
+        try {
+          window.localStorage.setItem(DISCOVERED_STATIONS_KEY, JSON.stringify([...discoveredStations]));
+        } catch {
+          // Ignore storage errors cleanly
+        }
+      }
+    };
+    const startTransitJourney = (req: TransitBoardRequest) => {
+      const j = buildTransitJourney(req.mode, req.fromStationId, req.toStationId);
+      if (!j) return;
+      activeTransitJourney = j;
+      markStationDiscovered(req.fromStationId);
+      settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+      window.dispatchEvent(
+        new CustomEvent<TransitJourneySnapshot>(NOCTURNE_TRANSIT_JOURNEY_EVENT, {
+          detail: {
+            active: true,
+            mode: j.mode,
+            lineName: j.lineName,
+            fromName: j.fromName,
+            toName: j.toName,
+            toStationId: j.toStationId,
+            progress: 0,
+            etaSec: Math.ceil(j.durationSec),
+          },
+        }),
+      );
+      needsRender = true;
+      scheduleTick();
+    };
+    const completeTransitJourney = () => {
+      if (!activeTransitJourney) return;
+      const j = activeTransitJourney;
+      activeTransitJourney = null;
+      markStationDiscovered(j.toStationId);
+      const destSt = getStationById(j.toStationId);
+      if (destSt) {
+        if (j.mode === 'pod') {
+          const stop = PRT_POD_STOPS.find((p) => p.stationId === destSt.id);
+          if (stop) {
+            playerState = createInitialPlayerState(stop.x, 0, stop.z, stop.yaw);
+          } else {
+            const sp = getPlazaSpawnWorld(destSt.districtId);
+            playerState = createInitialPlayerState(sp.x, sp.y, sp.z, sp.yaw);
+          }
+        } else {
+          const ps = destSt.platformSpawn;
+          playerState = createInitialPlayerState(ps.x, ps.y, ps.z, ps.yaw);
+        }
+      }
+      window.dispatchEvent(
+        new CustomEvent<TransitJourneySnapshot>(NOCTURNE_TRANSIT_JOURNEY_EVENT, {
+          detail: {
+            active: false,
+            mode: j.mode,
+            lineName: j.lineName,
+            fromName: j.fromName,
+            toName: j.toName,
+            toStationId: j.toStationId,
+            progress: 1,
+            etaSec: 0,
+          },
+        }),
+      );
+      lastOrientationEmit = 0;
+      needsRender = true;
+      scheduleTick();
+    };
+
+    // Physical human-scale player capsule spawned cleanly on Central Nexus North Entrance Plaza
+    const initPlazaSpawn = getPlazaSpawnWorld('central-nexus');
+    let playerState: PlayerPhysicsState = createInitialPlayerState(
+      initPlazaSpawn.x,
+      initPlazaSpawn.y,
+      initPlazaSpawn.z,
+      initPlazaSpawn.yaw,
+    );
+    if (settingsRef.current.cameraMode === 'first-person' && viewModeRef.current !== 'overview') {
+      camera.position.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
+      baseCameraPos.copy(camera.position);
+      desiredPos.copy(camera.position);
+      desiredTarget.set(
+        playerState.x + Math.sin(playerState.yaw) * 24,
+        playerState.y + PLAYER_EYE_HEIGHT_M,
+        playerState.z + Math.cos(playerState.yaw) * 24,
+      );
+      currentTarget.copy(desiredTarget);
+      const initAspectBoost = camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0;
+      camera.fov = 62 + initAspectBoost;
+      camera.updateProjectionMatrix();
+      camera.lookAt(currentTarget);
+    }
+
+    let lastOrientationEmit = 0;
+    let currentNearbyInteractable: NearbyInteractableSnapshot | null = null;
+    const centerNdc = new THREE.Vector2(0, 0);
+    const interactRaycaster = new THREE.Raycaster();
+    interactRaycaster.far = 5.5;
 
     // Streaming, portal choreography & adaptive quality governor state
     let activeMasterplanDistrictId: MasterplanDistrictId | null = null;
@@ -575,47 +783,131 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     }
 
     const renderFrame = () => {
-      if (composer) {
+      const useBloom = Boolean(composer && bloomPass && settingsRef.current.bloom);
+      if (useBloom && composer) {
         composer.render();
       } else {
         renderer.render(scene, camera);
       }
     };
 
-    const applyThemeToWorld = (next: 'dark' | 'light') => {
-      const dark = next === 'dark';
-      const nextBg = dark ? 0x24213e : 0xf0edf5;
-      const nextFog = dark ? 0x3b335c : 0xe9e5f2;
-      (scene.background as THREE.Color).setHex(nextBg);
+    const applyLightingPreset = (tod: 'day' | 'evening' | 'night') => {
+      const isDay = tod === 'day';
+      const isNight = tod === 'night';
+      const bg = isDay ? 0x9ec0e0 : isNight ? 0x0a101d : 0x162033;
+      const fog = isDay ? 0xc8dced : isNight ? 0x10192b : 0x223047;
+      const drawMult =
+        settingsRef.current.drawDistance === 'near'
+          ? 1.65
+          : settingsRef.current.drawDistance === 'medium'
+            ? 1.2
+            : 1.0;
+
+      (scene.background as THREE.Color).setHex(bg);
       if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.setHex(nextFog);
-        scene.fog.density = dark ? 0.0028 : 0.0026;
+        scene.fog.color.setHex(fog);
+        scene.fog.density = (isDay ? 0.00024 : isNight ? 0.00032 : 0.00028) * drawMult;
       }
-      scene.environmentIntensity = dark ? 1.05 : 1.0;
-      renderer.toneMappingExposure = dark ? (isSw ? 1.28 : 1.24) : 1.02;
-      hemi.color.setHex(dark ? 0xe8e4f8 : 0xfaf9fd);
-      hemi.groundColor.setHex(dark ? 0x645c82 : 0x867ea0);
-      hemi.intensity = dark ? 1.35 : 1.15;
-      keyLight.color.setHex(dark ? 0xfff2dc : 0xfffdf9);
-      keyLight.intensity = dark ? 2.95 : 2.15;
-      fillLight.intensity = dark ? 0.78 : 0.6;
-      targetRimIntensity = dark ? 1.45 : 0.58;
-      targetHubIntensity = dark ? 18 : 6;
-      targetBloomStrength = dark ? 0.08 : 0.025;
+
+      // Sync sky dome shader & reflective central plaza directly (eliminates purple/white sky seams)
+      const lightFlag = isDay ? 1.0 : 0.0;
+      palette.skyMaterial.uniforms.uZenith.value.setHex(isDay ? 0x5a8ac0 : isNight ? 0x070c17 : 0x0f1829);
+      palette.skyMaterial.uniforms.uMid.value.setHex(isDay ? 0x8bb4dc : isNight ? 0x0e1627 : 0x1b2840);
+      palette.skyMaterial.uniforms.uHorizon.value.setHex(isDay ? 0xd4e4f2 : isNight ? 0x18253d : 0x314563);
+      palette.skyMaterial.uniforms.uElectricShadow.value.setHex(isDay ? 0x7298bf : isNight ? 0x1b2c4a : 0x2d4466);
+      palette.skyMaterial.uniforms.uNeonViolet.value.setHex(isDay ? 0x6286b0 : isNight ? 0x3d5585 : 0x526a99);
+      palette.skyMaterial.uniforms.uIsLight.value = lightFlag;
+
+      palette.liquidFloorMaterial.uniforms.uBaseColor.value.setHex(isDay ? 0xcad6e3 : isNight ? 0x121926 : 0x1a2333);
+      palette.liquidFloorMaterial.uniforms.uMidTone.value.setHex(isDay ? 0xb8c7d9 : isNight ? 0x182234 : 0x233046);
+      palette.liquidFloorMaterial.uniforms.uDeepGlow.value.setHex(isDay ? 0xa3b7cf : isNight ? 0x1f2e47 : 0x2d3f5c);
+      palette.liquidFloorMaterial.uniforms.uHorizonColor.value.setHex(isDay ? 0xd4e4f2 : isNight ? 0x18253d : 0x314563);
+      palette.liquidFloorMaterial.uniforms.uIsLight.value = lightFlag;
+
+      const reflOn = settingsRef.current.reflections;
+      scene.environmentIntensity = reflOn ? (isDay ? 0.68 : isNight ? 0.44 : 0.56) : 0.18;
+      renderer.toneMappingExposure = isDay ? 0.92 : isNight ? (isSw ? 1.12 : 1.02) : isSw ? 1.08 : 0.98;
+
+      // Balanced architectural lighting: warm key sun/dusk, crisp sky fill, selective neon contrast
+      hemi.color.setHex(isDay ? 0xeef5fc : isNight ? 0x7e9bc4 : 0x9bb5d6);
+      hemi.groundColor.setHex(isDay ? 0x5f6b7a : isNight ? 0x161d29 : 0x1f2836);
+      hemi.intensity = isDay ? 0.85 : isNight ? 0.42 : 0.62;
+
+      keyLight.color.setHex(isDay ? 0xfff3de : isNight ? 0xbfd4f2 : 0xffdfb8);
+      keyLight.intensity = isDay ? 1.95 : isNight ? 0.78 : 1.55;
+      keyLight.position.set(isDay ? 72 : 48, isDay ? 98 : 54, isDay ? 56 : 42);
+
+      fillLight.color.setHex(isDay ? 0xcde0f5 : 0x8ea9cc);
+      fillLight.intensity = isDay ? 0.46 : isNight ? 0.28 : 0.38;
+
+      targetRimIntensity = isDay ? 0.35 : isNight ? 0.85 : 0.7;
+      targetHubIntensity = isDay ? 3 : isNight ? 14 : 10;
+      targetBloomStrength = isDay ? 0.02 : isNight ? 0.12 : 0.07;
+      rimLight.color.setHex(isDay ? 0xd0e2f7 : 0x80a8ed);
       rimLight.intensity = targetRimIntensity;
       hubPoint.intensity = targetHubIntensity;
-      if (rectLightWarm) rectLightWarm.intensity = dark ? 4.5 : 1.1;
-      if (rectLightLavender) rectLightLavender.intensity = dark ? 2.8 : 0.85;
-      cursorLight.intensity = dark ? cursorCurrentStrength * 8 : 0;
+      if (rectLightWarm) rectLightWarm.intensity = isDay ? 0.8 : isNight ? 3.2 : 2.4;
+      if (rectLightLavender) rectLightLavender.intensity = isDay ? 0.3 : isNight ? 1.6 : 1.1;
       if (bloomPass) {
-        bloomPass.strength = targetBloomStrength;
+        bloomPass.strength = settingsRef.current.bloom ? targetBloomStrength : 0;
+        bloomPass.threshold = isDay ? 0.99 : 0.92;
       }
       if (filmPass) {
-        filmPass.uniforms.uIsLight.value = dark ? 0.0 : 1.0;
+        filmPass.uniforms.uIsLight.value = lightFlag;
       }
+      masterplanMats.applyTimeOfDay(tod);
+    };
+
+    const applyThemeToWorld = (next: 'dark' | 'light') => {
       palette.applyTheme(next);
+      // Respect explicit Time-of-Day lighting choice from render settings
+      applyLightingPreset(settingsRef.current.timeOfDay);
     };
     applyThemeRef.current = applyThemeToWorld;
+
+    let prevCameraMode = settingsRef.current.cameraMode;
+    let virtualMoveX = 0;
+    let virtualMoveZ = 0;
+
+    const applyRenderSettingsLive = () => {
+      const s = settingsRef.current;
+      const nextDpr = isSw ? 1 : Math.min(window.devicePixelRatio || 1, initialTier.maxPixelRatio) * s.resolutionScale;
+      renderer.setPixelRatio(Math.max(0.5, Math.min(2.0, nextDpr)));
+      renderer.shadowMap.enabled = !isSw && initialTier.shadows && s.shadows;
+      keyLight.castShadow = renderer.shadowMap.enabled;
+      applyLightingPreset(s.timeOfDay);
+
+      // Clean separation between Human Walk mode (capsule physics) & Aerial Inspection mode (orbit)
+      if (s.cameraMode !== prevCameraMode) {
+        prevCameraMode = s.cameraMode;
+        if (s.cameraMode === 'first-person') {
+          masterplanRoamActive = true;
+          activeChoreography = null;
+          // ALWAYS restore last valid grounded physical capsule state — never teleport inside walls
+          baseCameraPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
+          desiredPos.copy(baseCameraPos);
+          const cosP = Math.cos(playerState.pitch);
+          desiredTarget.set(
+            playerState.x + Math.sin(playerState.yaw) * cosP * 24,
+            playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24,
+            playerState.z + Math.cos(playerState.yaw) * cosP * 24,
+          );
+          currentTarget.copy(desiredTarget);
+          targetFov = 62;
+        } else {
+          // Orbit/Inspection mode elevates above the player's current physical district
+          targetFov = WORLD_DEFAULT_FOV;
+          desiredTarget.set(playerState.x, Math.max(4, playerState.y + 6), playerState.z);
+          desiredPos.set(playerState.x - 42, Math.max(38, playerState.y + 44), playerState.z - 68);
+          flightStartPos.copy(baseCameraPos);
+          flightTotalDist = flightStartPos.distanceTo(desiredPos);
+        }
+      }
+      needsRender = true;
+      scheduleTick();
+    };
+    applySettingsRef.current = applyRenderSettingsLive;
+    applyLightingPreset(initTod);
 
     if (!isSw) {
       renderer.compile(scene, camera);
@@ -724,21 +1016,41 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
                   panelOpen: panelOpenRef.current,
                   activeTab: telemetryRef.current?.activeTab,
                 });
-      if (nextViewMode !== 'overview') {
-        preOverviewPos = null;
-        preOverviewTarget = null;
-        preOverviewDistrict = null;
+      if (viewModeRef.current === 'overview') {
+        const overviewPos = mobile ? { x: -165, y: 122, z: -245 } : { x: -148, y: 84, z: -215 };
+        desiredPos.set(overviewPos.x, overviewPos.y, overviewPos.z);
+        desiredTarget.set(22, 16, 20);
+        flightStartPos.copy(baseCameraPos);
+        flightTotalDist = flightStartPos.distanceTo(desiredPos);
+        targetFov = 48;
+      } else if (useSanctuaryPose) {
+        world.root.visible = false; // Keep sanctuary sleek and pure without legacy pillars
+        flightStartPos.copy(baseCameraPos);
+        desiredPos.set(pose.position.x, Math.max(2.0, pose.position.y), pose.position.z);
+        desiredTarget.set(pose.target.x, pose.target.y, pose.target.z);
+        flightTotalDist = flightStartPos.distanceTo(desiredPos);
+        targetFov = focusedTaskNode ? 36 : WORLD_DEFAULT_FOV;
+      } else if (settingsRef.current.cameraMode === 'first-person') {
+        // In Walk mode, changing routes NEVER teleports through walls; preserve valid physical capsule!
+        world.root.visible = false;
+        masterplanRoamActive = true;
+        activeChoreography = null;
+        desiredPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
+        const cosP = Math.cos(playerState.pitch);
+        desiredTarget.set(
+          playerState.x + Math.sin(playerState.yaw) * cosP * 24,
+          playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24,
+          playerState.z + Math.cos(playerState.yaw) * cosP * 24,
+        );
+        targetFov = 62;
+      } else {
+        world.root.visible = false;
+        flightStartPos.copy(baseCameraPos);
+        desiredPos.set(playerState.x - 42, Math.max(38, playerState.y + 44), playerState.z - 68);
+        desiredTarget.set(playerState.x, Math.max(4, playerState.y + 6), playerState.z);
+        flightTotalDist = flightStartPos.distanceTo(desiredPos);
+        targetFov = WORLD_DEFAULT_FOV;
       }
-      flightStartPos.copy(baseCameraPos);
-      masterplanRoamActive = false;
-      activeMasterplanDistrictId = null;
-      activeInteriorDistrictId = null;
-      activeChoreography = null;
-      emitChoreographyState('explore', null, null);
-      desiredPos.set(pose.position.x, Math.max(1.6, pose.position.y), pose.position.z);
-      desiredTarget.set(pose.target.x, pose.target.y, pose.target.z);
-      flightTotalDist = flightStartPos.distanceTo(desiredPos);
-      targetFov = nextViewMode === 'overview' ? 42 : focusedTaskNode ? 36 : WORLD_DEFAULT_FOV;
       applyHighlightDistrict(districtRef.current, true);
 
       // Smoothly damp lighting & bloom targets in tick() (zero abrupt snaps)
@@ -895,10 +1207,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       const candidates: ProjectedLabelCandidate[] = [];
       const distMap = new Map<WorldDistrictId, number>();
 
+      const resolvedRefs = labelRefs?.current;
       for (const d of WORLD_DISTRICTS) {
-        const el = labelRefs.current[d.id];
+        const el = resolvedRefs?.[d.id];
         if (!el) continue;
-        if (hideAll) {
+        if (hideAll || true) {
+          // Legacy floating 3D sticker labels are retired in favor of ambient Layer A orientation
           el.style.opacity = '0';
           el.style.pointerEvents = 'none';
           continue;
@@ -938,7 +1252,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
       const resolved = resolveCollidingLabels(candidates, { viewportHeight: ch });
       for (const d of WORLD_DISTRICTS) {
-        const el = labelRefs.current[d.id];
+        const el = labelRefs?.current[d.id];
         if (!el) continue;
         const placement = resolved[d.id];
         if (placement && placement.visible && !placement.dimmed) {
@@ -1026,15 +1340,247 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
-      // WASD free-roam movement on the continuous obsidian basin
-      let moveX = 0;
-      let moveZ = 0;
+      // Movement: true First-Person (1.72 m eye height, mouse-look, walk/sprint, virtual joystick) OR Orbit free-roam
+      const isFP = settingsRef.current.cameraMode === 'first-person' && viewModeRef.current !== 'overview';
+      let moveX = virtualMoveX;
+      let moveZ = virtualMoveZ;
       if (keys.has('KeyW')) moveZ += 1;
       if (keys.has('KeyS')) moveZ -= 1;
       if (keys.has('KeyA')) moveX -= 1;
       if (keys.has('KeyD')) moveX += 1;
 
-      if (moveX !== 0 || moveZ !== 0) {
+      if (isFP) {
+        const isRunning = keys.has('ShiftLeft') || keys.has('ShiftRight');
+        playerState = stepPlayerPhysics(
+          playerState,
+          { moveX, moveZ, run: isRunning, worldHalfExtentM: WORLD_ENVELOPE.lengthM * 0.5 - 80 },
+          physicsWorld,
+          dt,
+        );
+        const bob =
+          playerState.grounded &&
+          playerState.speedMps > 0.25 &&
+          settingsRef.current.ambientMotion &&
+          !capsRef.current.reducedMotion
+            ? Math.sin(shaderTime * (playerState.isRunning ? 10.5 : 7.0)) * 0.026
+            : 0;
+        const eyeY = playerState.y + PLAYER_EYE_HEIGHT_M + bob;
+        desiredPos.set(playerState.x, eyeY, playerState.z);
+        baseCameraPos.set(playerState.x, eyeY, playerState.z);
+        const cosP = Math.cos(playerState.pitch);
+        desiredTarget.set(
+          playerState.x + Math.sin(playerState.yaw) * cosP * 24,
+          eyeY + Math.sin(playerState.pitch) * 24,
+          playerState.z + Math.cos(playerState.yaw) * cosP * 24,
+        );
+        currentTarget.copy(desiredTarget);
+        flightTotalDist = 0;
+        if (Math.hypot(moveX, moveZ) > 0.01 || !playerState.grounded || physicsWorld.elevators.some((e) => e.moving)) {
+          interruptChoreography();
+          needsRender = true;
+        }
+      } else {
+        // Keep physical doors & elevators advancing smoothly even in aerial inspection mode
+        stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, dt);
+        stepElevators(physicsWorld.elevators, dt);
+      }
+
+      // Advance live maglev trains, PRT pods & active in-cabin transit journey
+      stepMaglevTrains(maglevTrains, dt);
+      stepPrtPods(prtPods, dt);
+      masterplan.syncTransit(maglevTrains, prtPods, shaderTime);
+
+      if (activeTransitJourney) {
+        activeTransitJourney.elapsedSec += dt;
+        const jp = sampleTransitJourney(activeTransitJourney);
+        // Lead the maglev camera slightly ahead along the track (offsetting past any station canopy / parked nose)
+        const camLeadSec = activeTransitJourney.mode === 'maglev' ? 0.55 : 0.15;
+        const camSample = sampleTransitJourney({
+          ...activeTransitJourney,
+          elapsedSec: Math.min(activeTransitJourney.durationSec, activeTransitJourney.elapsedSec + camLeadSec),
+        });
+        const lookAhead = sampleTransitJourney({
+          ...activeTransitJourney,
+          elapsedSec: Math.min(activeTransitJourney.durationSec, activeTransitJourney.elapsedSec + camLeadSec + 0.5),
+        });
+        const forwardClearM = activeTransitJourney.mode === 'maglev' ? 24 : 4;
+        const camX = camSample.x + Math.sin(camSample.yaw) * forwardClearM * (1 - jp.progress * 0.65);
+        const camZ = camSample.z + Math.cos(camSample.yaw) * forwardClearM * (1 - jp.progress * 0.65);
+        const camY = camSample.y + (activeTransitJourney.mode === 'maglev' ? 1.85 : 0);
+        desiredPos.set(camX, camY, camZ);
+        baseCameraPos.set(camX, camY, camZ);
+        desiredTarget.set(
+          lookAhead.x + Math.sin(lookAhead.yaw) * 42,
+          camY - 0.55,
+          lookAhead.z + Math.cos(lookAhead.yaw) * 42,
+        );
+        currentTarget.copy(desiredTarget);
+        flightTotalDist = 0;
+        needsRender = true;
+
+        if (now - lastOrientationEmit >= 120) {
+          lastOrientationEmit = now;
+          window.dispatchEvent(
+            new CustomEvent<TransitJourneySnapshot>(NOCTURNE_TRANSIT_JOURNEY_EVENT, {
+              detail: {
+                active: true,
+                mode: activeTransitJourney.mode,
+                lineName: activeTransitJourney.lineName,
+                fromName: activeTransitJourney.fromName,
+                toName: activeTransitJourney.toName,
+                toStationId: activeTransitJourney.toStationId,
+                progress: jp.progress,
+                etaSec: jp.etaSec,
+              },
+            }),
+          );
+        }
+
+        if (jp.done) {
+          completeTransitJourney();
+        }
+      }
+
+      // Synchronize 3D sliding entrance doors, elevator cabs, and occupancy-responsive lighting
+      masterplan.syncMechanicals(physicsWorld.doors, physicsWorld.elevators, playerState.x, playerState.z);
+
+      // Update throttled orientation & contextual interaction snapshot (<= 8 Hz, zero 60Hz React churn)
+      if (now - lastOrientationEmit >= 125) {
+        lastOrientationEmit = now;
+        const loc = locatePlayerInWorld(playerState.x, playerState.y, playerState.z);
+
+        // First try compact center-screen raycast against building interactables
+        let hitInteractable: WorldBuildingInteractable | null = null;
+        if (isFP && masterplan.interactableMeshes.length > 0) {
+          interactRaycaster.setFromCamera(centerNdc, camera);
+          const hits = interactRaycaster.intersectObjects(masterplan.interactableMeshes, false);
+          if (hits.length > 0) {
+            const hitId = hits[0].object.userData?.interactableId as string | undefined;
+            if (hitId) {
+              hitInteractable = interactablesById.get(hitId) ?? null;
+            }
+          }
+        }
+        // Fallback: closest interactable within comfortable arm/portal reach (works cleanly on mobile)
+        let bestDist = Infinity;
+        if (!hitInteractable) {
+          for (const item of worldInteractables) {
+            if (Math.abs(item.worldY - (playerState.y + 1.4)) > 2.4) continue;
+            const d = Math.hypot(item.worldX - playerState.x, item.worldZ - playerState.z);
+            const reach = item.kind === 'door' ? 7.5 : 4.6;
+            if (d < reach && d < bestDist) {
+              bestDist = d;
+              hitInteractable = item;
+            }
+          }
+        } else {
+          bestDist = Math.hypot(hitInteractable.worldX - playerState.x, hitInteractable.worldZ - playerState.z);
+        }
+
+        currentNearbyInteractable = hitInteractable
+          ? {
+              id: hitInteractable.id,
+              kind: hitInteractable.kind,
+              label: hitInteractable.label,
+              subtitle: hitInteractable.subtitle,
+              actionLabel: hitInteractable.actionLabel,
+              distanceM: Number(bestDist.toFixed(1)),
+              districtId: hitInteractable.districtId,
+              route: hitInteractable.route,
+              doorId: hitInteractable.doorId,
+              elevatorId: hitInteractable.elevatorId,
+              targetFloor: hitInteractable.targetFloor,
+              stationId: hitInteractable.stationId,
+              podStopId: hitInteractable.podStopId,
+              destinationStationId: hitInteractable.destinationStationId,
+              lineId: hitInteractable.lineId,
+            }
+          : null;
+
+        // Discover nearest station when player physically visits it
+        const nearSt = getStationByDistrict(loc.districtId);
+        if (Math.hypot(playerState.x - nearSt.x, playerState.z - nearSt.z) < 42) {
+          markStationDiscovered(nearSt.id);
+        }
+        window.dispatchEvent(
+          new CustomEvent<TransitLiveStatusSnapshot>(NOCTURNE_TRANSIT_STATUS_EVENT, {
+            detail: {
+              activeStationId: nearSt.id,
+              trains: maglevTrains.map((t) => {
+                const line = MAGLEV_LINES.find((l) => l.id === t.lineId);
+                const nextSt = getStationById(t.nextStationId);
+                return {
+                  trainId: t.id,
+                  lineId: t.lineId,
+                  lineName: line?.name ?? t.lineId,
+                  nextStationId: t.nextStationId,
+                  nextStationName: nextSt?.shortName ?? t.nextStationId,
+                  etaSec: t.etaSec,
+                  stoppedAtStationId: t.stoppedAtStationId,
+                  doorsOpen: t.doorProgress > 0.5,
+                };
+              }),
+              discoveredStationIds: [...discoveredStations],
+            },
+          }),
+        );
+
+        let activeElevator: ElevatorHudState | null = null;
+        if (playerState.ridingElevatorId) {
+          const el = physicsWorld.elevators.find((e) => e.id === playerState.ridingElevatorId);
+          if (el) {
+            activeElevator = {
+              elevatorId: el.id,
+              label: el.label,
+              currentFloor: el.currentFloorIndex,
+              targetFloor: el.targetFloorIndex,
+              moving: el.moving,
+              doorOpen: el.doorProgress > 0.72,
+              floors: el.floors,
+            };
+          }
+        }
+
+        let resolvedFloorIndex = loc.floorIndex;
+        let resolvedFloorLabel = loc.floorLabel;
+        let resolvedRoomName = loc.roomName;
+        if (!loc.insideBuilding) {
+          if (playerState.y <= -2.2) {
+            resolvedFloorIndex = -1;
+            resolvedFloorLabel = 'Subway · B1';
+            resolvedRoomName = 'Underground Concourse';
+          } else if (playerState.y >= 5.5 && Math.hypot(playerState.x - nearSt.x, playerState.z - nearSt.z) < 42) {
+            resolvedFloorIndex = 2;
+            resolvedFloorLabel = 'Platform · L2';
+            resolvedRoomName = nearSt.name;
+          }
+        }
+
+        const headingDeg = Math.round((((playerState.yaw * 180) / Math.PI) % 360 + 360) % 360);
+        const snap: NocturneOrientationSnapshot = {
+          cameraMode: isFP ? 'first-person' : 'orbit',
+          districtId: loc.districtId,
+          districtName: loc.districtName,
+          buildingName: loc.buildingName,
+          floorIndex: resolvedFloorIndex,
+          floorLabel: resolvedFloorLabel,
+          roomName: resolvedRoomName,
+          insideBuilding: loc.insideBuilding,
+          grounded: playerState.grounded,
+          playerX: playerState.x,
+          playerY: playerState.y,
+          playerZ: playerState.z,
+          headingDeg,
+          nearbyInteractable: currentNearbyInteractable,
+          activeElevator,
+          speedMps: playerState.speedMps,
+          isRunning: playerState.isRunning,
+          pointerLocked,
+        };
+        window.dispatchEvent(new CustomEvent<NocturneOrientationSnapshot>(NOCTURNE_ORIENTATION_EVENT, { detail: snap }));
+      }
+
+      if (!isFP && (moveX !== 0 || moveZ !== 0)) {
         orbitUserActive = true;
         camera.getWorldDirection(forwardVec);
         forwardVec.y = 0;
@@ -1047,8 +1593,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         let nextX: number;
         let nextZ: number;
         if (masterplanRoamActive) {
-          const halfL = WORLD_ENVELOPE.lengthM * 0.5 - 60;
-          const halfW = WORLD_ENVELOPE.widthM * 0.5 - 60;
+          const halfL = WORLD_ENVELOPE.lengthM * 0.5 - 80;
+          const halfW = WORLD_ENVELOPE.widthM * 0.5 - 80;
           nextX = Math.max(-halfL, Math.min(halfL, desiredTarget.x + deltaX));
           nextZ = Math.max(-halfW, Math.min(halfW, desiredTarget.z + deltaZ));
         } else {
@@ -1143,21 +1689,15 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         }
       }
 
-      // Enforce floor height clamp & gentle collider push-out so camera never clips into stone or goes underground
-      if (baseCameraPos.y < 1.6) {
-        baseCameraPos.y = 1.6;
-      }
-      if (baseCameraPos.y < 24 && world.colliders.length > 0) {
-        const camResolved = resolveWorldCollisions(baseCameraPos.x, baseCameraPos.z, world.colliders, 1.0);
-        if (Math.abs(camResolved.x - baseCameraPos.x) > 0.001 || Math.abs(camResolved.z - baseCameraPos.z) > 0.001) {
-          baseCameraPos.x = camResolved.x;
-          baseCameraPos.z = camResolved.z;
-          needsRender = true;
-        }
+      // Enforce floor height clamp in aerial inspection mode (Walk mode is strictly physics-driven)
+      if (settingsRef.current.cameraMode !== 'first-person' && baseCameraPos.y < 2.2) {
+        baseCameraPos.y = 2.2;
       }
 
-      // Subtle damped FOV shift across Atlas / Focused / Explore compositions
-      const fovDiff = targetFov - camera.fov;
+      // Subtle damped FOV shift across Atlas / Focused / Explore compositions + portrait mobile fit
+      const aspectBoost = camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0;
+      const effectiveTargetFov = targetFov + aspectBoost;
+      const fovDiff = effectiveTargetFov - camera.fov;
       if (Math.abs(fovDiff) > 0.02) {
         const fovLerp = capsRef.current.reducedMotion ? 1 : Math.min(1, dt * 4.2);
         camera.fov += fovDiff * fovLerp;
@@ -1223,13 +1763,18 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           filmPass.uniforms.uScroll.value = scrollCurrent;
         }
 
-        // Compose final camera pose cleanly from base + damped offsets (zero end-of-flight snap)
-        camera.position.set(
-          baseCameraPos.x + smoothPX * 0.65 * motionScale,
-          baseCameraPos.y + arcOffsetY + smoothPY * 0.35 * motionScale + scrollCurrent * 1.15 * motionScale,
-          baseCameraPos.z,
-        );
-        camera.lookAt(currentTarget);
+        // Compose final camera pose: exact physics eye coordinates in Walk mode, gentle parallax only in Orbit
+        if (isFP) {
+          camera.position.copy(baseCameraPos);
+          camera.lookAt(currentTarget);
+        } else {
+          camera.position.set(
+            baseCameraPos.x + smoothPX * 0.65 * motionScale,
+            baseCameraPos.y + arcOffsetY + smoothPY * 0.35 * motionScale + scrollCurrent * 1.15 * motionScale,
+            baseCameraPos.z,
+          );
+          camera.lookAt(currentTarget);
+        }
 
         for (const a of world.animated) {
           if (a.kind === 'spinY') a.obj.rotation.y += a.speed * dt * motionScale;
@@ -1240,8 +1785,15 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
               a.baseY + Math.sin(shaderTime * a.speed + (a.phase ?? 0)) * (a.amp ?? 0.08) * motionScale;
           }
         }
+        // Animate the living 6 km megacity: transit pods, sky shuttles, ambient crowd, elevators, rotors, fountains, tree breeze
+        masterplan.animate(shaderTime, dt, {
+          ambientMotion: settingsRef.current.ambientMotion && !capsRef.current.reducedMotion,
+          crowdDensity: settingsRef.current.crowdDensity,
+          drawDistance: settingsRef.current.drawDistance,
+          motionScale,
+        });
         needsRender = true;
-      } else if (moving) {
+      } else if (moving || isFP || needsRender) {
         camera.position.set(baseCameraPos.x, baseCameraPos.y + arcOffsetY, baseCameraPos.z);
         camera.lookAt(currentTarget);
       }
@@ -1289,7 +1841,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         needsRender = false;
       }
 
-      if (moving || tasksMoving || idleAnim || keys.size > 0) {
+      if (moving || tasksMoving || idleAnim || keys.size > 0 || activeTransitJourney !== null) {
         afterDraw(tick);
       }
     };
@@ -1329,6 +1881,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const canvas = renderer.domElement;
 
     const getEntityAtClientPoint = (clientX: number, clientY: number): WorldEntityMeta | null => {
+      if (!world.root.visible) return null;
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -1368,13 +1921,19 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      const isFP = settingsRef.current.cameraMode === 'first-person' && viewModeRef.current !== 'overview';
       if (pointerLocked) {
-        offsetVec.copy(desiredPos).sub(desiredTarget);
-        spherical.setFromVector3(offsetVec);
-        spherical.theta -= e.movementX * 0.0032;
-        spherical.phi = Math.max(0.22, Math.min(Math.PI * 0.47, spherical.phi - e.movementY * 0.0028));
-        offsetVec.setFromSpherical(spherical);
-        desiredPos.copy(desiredTarget).add(offsetVec);
+        if (isFP) {
+          playerState.yaw -= e.movementX * 0.0028;
+          playerState.pitch = Math.max(-0.85, Math.min(0.85, playerState.pitch - e.movementY * 0.0024));
+        } else {
+          offsetVec.copy(desiredPos).sub(desiredTarget);
+          spherical.setFromVector3(offsetVec);
+          spherical.theta -= e.movementX * 0.0032;
+          spherical.phi = Math.max(0.22, Math.min(Math.PI * 0.47, spherical.phi - e.movementY * 0.0028));
+          offsetVec.setFromSpherical(spherical);
+          desiredPos.copy(desiredTarget).add(offsetVec);
+        }
         flightTotalDist = 0;
         needsRender = true;
         scheduleTick();
@@ -1388,12 +1947,17 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         lastPY = e.clientY;
         pointerMoved += Math.hypot(dx, dy);
 
-        offsetVec.copy(desiredPos).sub(desiredTarget);
-        spherical.setFromVector3(offsetVec);
-        spherical.theta -= dx * 0.0055;
-        spherical.phi = Math.max(0.22, Math.min(Math.PI * 0.47, spherical.phi - dy * 0.0045));
-        offsetVec.setFromSpherical(spherical);
-        desiredPos.copy(desiredTarget).add(offsetVec);
+        if (isFP) {
+          playerState.yaw -= dx * 0.0042;
+          playerState.pitch = Math.max(-0.85, Math.min(0.85, playerState.pitch - dy * 0.0036));
+        } else {
+          offsetVec.copy(desiredPos).sub(desiredTarget);
+          spherical.setFromVector3(offsetVec);
+          spherical.theta -= dx * 0.0055;
+          spherical.phi = Math.max(0.22, Math.min(Math.PI * 0.47, spherical.phi - dy * 0.0045));
+          offsetVec.setFromSpherical(spherical);
+          desiredPos.copy(desiredTarget).add(offsetVec);
+        }
         flightTotalDist = 0;
         needsRender = true;
         scheduleTick();
@@ -1410,6 +1974,15 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         const now = performance.now();
         if (now - lastHoverCheck < 60) return;
         lastHoverCheck = now;
+        if (e.clientY < 56 || e.clientY > vh - 50) {
+          canvas.style.cursor = 'grab';
+          hoverCbRef.current(null);
+          if (hoveredDistrictId !== null) {
+            hoveredDistrictId = null;
+            applyHighlightDistrict(districtRef.current, false);
+          }
+          return;
+        }
         const entity = getEntityAtClientPoint(e.clientX, e.clientY);
         if (entity) {
           canvas.style.cursor = 'pointer';
@@ -1492,6 +2065,9 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      if (settingsRef.current.cameraMode === 'first-person' && viewModeRef.current !== 'overview') {
+        return;
+      }
       offsetVec.copy(desiredPos).sub(desiredTarget);
       spherical.setFromVector3(offsetVec);
       const factor = e.deltaY > 0 ? 1.09 : 0.91;
@@ -1516,6 +2092,9 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const onTouchMove = (e: TouchEvent) => {
       if (e.touches.length === 2) {
         e.preventDefault();
+        if (settingsRef.current.cameraMode === 'first-person' && viewModeRef.current !== 'overview') {
+          return;
+        }
         const t0 = e.touches[0];
         const t1 = e.touches[1];
         const d = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
@@ -1535,6 +2114,34 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       }
     };
 
+    const performInteract = () => {
+      const target = currentNearbyInteractable;
+      if (!target) return;
+      if (target.kind === 'door' && target.doorId) {
+        const door = physicsWorld.doors.find((d) => d.id === target.doorId);
+        if (door) door.manualOpen = !door.manualOpen;
+      } else if (target.kind === 'elevator-call' && target.elevatorId) {
+        const el = physicsWorld.elevators.find((e) => e.id === target.elevatorId);
+        if (el && typeof target.targetFloor === 'number') {
+          callElevatorToFloor(el, target.targetFloor);
+        }
+      } else if ((target.kind === 'workstation' || target.kind === 'display') && target.route) {
+        window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: target.route }));
+      } else if (target.kind === 'transit-terminal' && target.stationId) {
+        window.dispatchEvent(new CustomEvent(NOCTURNE_OPEN_TERMINAL_EVENT, { detail: { stationId: target.stationId } }));
+      } else if (target.kind === 'maglev-board' && target.stationId) {
+        // Direct platform boarding: open station terminal or ride immediately to next stop on line
+        const line = MAGLEV_LINES.find((l) => l.id === (target.lineId ?? 'core-loop')) ?? MAGLEV_LINES[0];
+        const idx = line.stationIds.indexOf(target.stationId);
+        const nextStId = line.stationIds[(idx + 1) % line.stationIds.length] ?? line.stationIds[0];
+        startTransitJourney({ mode: 'maglev', fromStationId: target.stationId, toStationId: nextStId, lineId: line.id });
+      } else if (target.kind === 'pod-board' && target.stationId && target.destinationStationId) {
+        startTransitJourney({ mode: 'pod', fromStationId: target.stationId, toStationId: target.destinationStationId });
+      }
+      needsRender = true;
+      scheduleTick();
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const editable =
@@ -1547,6 +2154,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
         keys.add(e.code);
         scheduleTick();
+      } else if (e.code === 'KeyE') {
+        performInteract();
       }
     };
 
@@ -1597,58 +2206,47 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const onMasterplanTravel = (e: Event) => {
       const custom = e as CustomEvent<{ districtId?: MasterplanDistrictId | null; enter?: boolean }>;
-      const districtId = custom.detail?.districtId ?? null;
-      const shouldEnter = Boolean(custom.detail?.enter);
-      if (!districtId) {
-        masterplanRoamActive = false;
-        activeMasterplanDistrictId = null;
-        activeInteriorDistrictId = null;
-        activeChoreography = null;
-        emitChoreographyState('explore', null, null);
-        setCameraTargetFromState();
-        runMasterplanStreaming(performance.now(), true);
-        needsRender = true;
-        scheduleTick();
-        return;
-      }
+      const districtId = custom.detail?.districtId ?? 'central-nexus';
       const d = getMasterplanDistrictById(districtId);
       if (!d) return;
+      // Strict anti-teleportation rule: travel ALWAYS arrives OUTSIDE on the public civic plaza
+      // facing the monumental entrance doors. Entry into interiors happens physically on foot!
+      const spawn = getPlazaSpawnWorld(d.id);
+      playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
       masterplanRoamActive = true;
       activeMasterplanDistrictId = d.id;
-
-      if (shouldEnter) {
-        activeInteriorDistrictId = d.id;
-        const path = buildDistrictChoreographyPath(d.id, 'enter', {
-          x: baseCameraPos.x,
-          y: baseCameraPos.y,
-          z: baseCameraPos.z,
-        });
-        activeChoreography = { path, elapsedSec: 0 };
-        emitChoreographyState('approach', d.id, null);
-        runMasterplanStreaming(performance.now(), true);
-        needsRender = true;
-        scheduleTick();
-        return;
-      }
-
-      const center = getMasterplanCenterWorld(d);
-      activeChoreography = null;
       activeInteriorDistrictId = null;
+      activeChoreography = null;
       emitChoreographyState('explore', d.id, null);
-      flightStartPos.copy(baseCameraPos);
-      desiredPos.set(
-        center.x + d.cameraApproachOffset.x,
-        Math.max(4.0, d.cameraApproachOffset.y),
-        center.z + d.cameraApproachOffset.z,
-      );
-      desiredTarget.set(
-        center.x + d.cameraLookOffset.x,
-        Math.max(2.0, d.cameraLookOffset.y),
-        center.z + d.cameraLookOffset.z,
-      );
-      flightTotalDist = flightStartPos.distanceTo(desiredPos);
-      targetFov = WORLD_DEFAULT_FOV;
+
+      if (settingsRef.current.cameraMode === 'first-person') {
+        baseCameraPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
+        desiredPos.copy(baseCameraPos);
+        desiredTarget.set(
+          playerState.x + Math.sin(playerState.yaw) * 24,
+          playerState.y + PLAYER_EYE_HEIGHT_M,
+          playerState.z + Math.cos(playerState.yaw) * 24,
+        );
+        currentTarget.copy(desiredTarget);
+        targetFov = 62;
+      } else {
+        const center = getMasterplanCenterWorld(d);
+        desiredPos.set(
+          center.x + d.cameraApproachOffset.x,
+          Math.max(12.0, d.cameraApproachOffset.y),
+          center.z + d.cameraApproachOffset.z,
+        );
+        desiredTarget.set(
+          center.x + d.cameraLookOffset.x,
+          Math.max(4.0, d.cameraLookOffset.y),
+          center.z + d.cameraLookOffset.z,
+        );
+        flightStartPos.copy(baseCameraPos);
+        flightTotalDist = flightStartPos.distanceTo(desiredPos);
+        targetFov = WORLD_DEFAULT_FOV;
+      }
       runMasterplanStreaming(performance.now(), true);
+      lastOrientationEmit = 0;
       needsRender = true;
       scheduleTick();
     };
@@ -1703,6 +2301,9 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       const nw = Math.max(1, container.clientWidth || window.innerWidth);
       const nh = Math.max(1, container.clientHeight || window.innerHeight);
       camera.aspect = nw / nh;
+      setCameraTargetFromState();
+      const aspectBoost = camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0;
+      camera.fov = targetFov + aspectBoost;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh, false);
       if (composer) {
@@ -1711,9 +2312,35 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       if (bloomPass) {
         bloomPass.setSize(nw, nh);
       }
-      setCameraTargetFromState();
       needsRender = true;
       scheduleTick();
+    };
+
+    const onVirtualMove = (e: Event) => {
+      const custom = e as CustomEvent<{ x?: number; z?: number }>;
+      virtualMoveX = Math.max(-1, Math.min(1, custom.detail?.x ?? 0));
+      virtualMoveZ = Math.max(-1, Math.min(1, custom.detail?.z ?? 0));
+      if (virtualMoveX !== 0 || virtualMoveZ !== 0) {
+        needsRender = true;
+        scheduleTick();
+      }
+    };
+
+    const onElevatorCommand = (e: Event) => {
+      const custom = e as CustomEvent<{ elevatorId?: string; targetFloor?: number }>;
+      const elId = custom.detail?.elevatorId;
+      const targetFloor = custom.detail?.targetFloor;
+      if (!elId || typeof targetFloor !== 'number') return;
+      const el = physicsWorld.elevators.find((ev) => ev.id === elId);
+      if (el) {
+        callElevatorToFloor(el, targetFloor);
+        needsRender = true;
+        scheduleTick();
+      }
+    };
+
+    const onInteractEvent = () => {
+      performInteract();
     };
 
     canvas.style.cursor = 'grab';
@@ -1735,6 +2362,19 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     window.addEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
     window.addEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);
     window.addEventListener(NOCTURNE_POINTER_LOCK_EVENT, onTogglePointerLock);
+    window.addEventListener(NOCTURNE_VIRTUAL_MOVE_EVENT, onVirtualMove);
+    const onBoardTransit = (e: Event) => {
+      const req = (e as CustomEvent<TransitBoardRequest>).detail;
+      if (req) startTransitJourney(req);
+    };
+    const onSkipTransit = () => {
+      completeTransitJourney();
+    };
+
+    window.addEventListener(NOCTURNE_INTERACT_EVENT, onInteractEvent);
+    window.addEventListener(NOCTURNE_ELEVATOR_COMMAND_EVENT, onElevatorCommand);
+    window.addEventListener(NOCTURNE_BOARD_TRANSIT_EVENT, onBoardTransit);
+    window.addEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
     document.addEventListener('pointerlockchange', onPointerLockChange);
 
     return () => {
@@ -1762,12 +2402,18 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       window.removeEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
       window.removeEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);
       window.removeEventListener(NOCTURNE_POINTER_LOCK_EVENT, onTogglePointerLock);
+      window.removeEventListener(NOCTURNE_VIRTUAL_MOVE_EVENT, onVirtualMove);
+      window.removeEventListener(NOCTURNE_INTERACT_EVENT, onInteractEvent);
+      window.removeEventListener(NOCTURNE_ELEVATOR_COMMAND_EVENT, onElevatorCommand);
+      window.removeEventListener(NOCTURNE_BOARD_TRANSIT_EVENT, onBoardTransit);
+      window.removeEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       if (bloomPass) bloomPass.dispose();
       if (composer) composer.dispose();
       taskCourt.dispose();
       masterplan.dispose();
       masterplanMats.dispose();
+      skyDomeGeo.dispose();
       envTarget.dispose();
       for (const g of world.geometries) g.dispose();
       for (const d of palette.disposables) d.dispose();

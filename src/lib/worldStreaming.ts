@@ -20,9 +20,9 @@ import {
   type QualityProfileId,
 } from './nocturneMasterplan';
 
-export const STREAMING_CELL_SIZE_M = 100;
-export const STREAMING_GRID_COLS = Math.ceil(WORLD_ENVELOPE.lengthM / STREAMING_CELL_SIZE_M); // 24
-export const STREAMING_GRID_ROWS = Math.ceil(WORLD_ENVELOPE.widthM / STREAMING_CELL_SIZE_M); // 20
+export const STREAMING_CELL_SIZE_M = 200;
+export const STREAMING_GRID_COLS = Math.ceil(WORLD_ENVELOPE.lengthM / STREAMING_CELL_SIZE_M); // 30
+export const STREAMING_GRID_ROWS = Math.ceil(WORLD_ENVELOPE.widthM / STREAMING_CELL_SIZE_M); // 30
 
 export type StreamingBand = 'immediate' | 'high' | 'medium' | 'landmark' | 'unloaded';
 export type LodLevel = 'LOD0' | 'LOD1' | 'LOD2' | 'LOD3';

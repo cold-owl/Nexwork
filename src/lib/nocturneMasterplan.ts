@@ -7,25 +7,95 @@
  * road/bridge topology, catalogue dimensions, and adaptive quality profiles.
  *
  * Global Coordinate Convention:
- * - Envelope: 2,400 m (West→East, X) × 2,000 m (North→South, Z) = 4.8 km².
- * - Ground datum: Y = 0. Maximum landmark height: 180 m.
+ * - Envelope: 6,000 m (West→East, X) × 6,000 m (North→South, Z) = 36 km².
+ * - Ground datum: Y = 0. Maximum hero landmark height: 180 m (outer megatowers up to 340 m).
  * - Scale: 1 Three.js world unit = 1 metre.
- * - Origin Shift: planning (1100, 925) maps to Three.js (0, 0) so the Central
+ * - Origin Shift: planning (3000, 3000) maps to Three.js (0, 0) so the Central
  *   Nexus rests at the floating-point sweet spot of WebGL precision.
  */
 
 import type { WorldDistrictId } from './spatialWorld';
 
 export const WORLD_ENVELOPE = {
-  lengthM: 2400,
-  widthM: 2000,
-  areaKm2: 4.8,
+  lengthM: 6000,
+  widthM: 6000,
+  areaKm2: 36,
   groundElevationY: 0,
   maxLandmarkHeightM: 180,
+  maxMegacityTowerHeightM: 340,
   metersPerUnit: 1,
-  originPlanX: 1100,
-  originPlanZ: 925,
+  originPlanX: 3000,
+  originPlanZ: 3000,
 } as const;
+
+export interface MegacityLayerSpec {
+  id: 'layer-a' | 'layer-b' | 'layer-c' | 'layer-d';
+  label: string;
+  innerRadiusM: number;
+  outerRadiusM: number;
+  description: string;
+}
+
+export const MEGACITY_LAYERS: readonly MegacityLayerSpec[] = [
+  {
+    id: 'layer-a',
+    label: 'Core Architectural Districts',
+    innerRadiusM: 0,
+    outerRadiusM: 920,
+    description: '9 bespoke monumental districts with open portals and matching walkable interiors.',
+  },
+  {
+    id: 'layer-b',
+    label: 'Extended Urban Sectors',
+    innerRadiusM: 920,
+    outerRadiusM: 1750,
+    description: 'Mid-rise & high-rise terraced city blocks, parks, civic plazas, and radial boulevards.',
+  },
+  {
+    id: 'layer-c',
+    label: 'Monumental Arcology Ring',
+    innerRadiusM: 1750,
+    outerRadiusM: 2550,
+    description: 'Towering arcologies, sky-bridges, elevated mag-lev transit ring, and observation pylons.',
+  },
+  {
+    id: 'layer-d',
+    label: 'Planetary Horizon',
+    innerRadiusM: 2550,
+    outerRadiusM: 3800,
+    description: 'Distant skyline monolith silhouettes and sculpted basin ridges dissolving into atmospheric haze.',
+  },
+];
+
+export interface OuterArcologySpec {
+  id: string;
+  label: string;
+  angleRad: number;
+  radiusM: number;
+  heightM: number;
+  baseRadiusM: number;
+  accent: 'violet' | 'cyan' | 'amber' | 'white';
+}
+
+export const OUTER_ARCOLOGIES: readonly OuterArcologySpec[] = [
+  { id: 'arc-n', label: 'Borealis Spire', angleRad: -Math.PI * 0.5, radiusM: 1960, heightM: 310, baseRadiusM: 58, accent: 'cyan' },
+  { id: 'arc-nne', label: 'Solstice Monolith', angleRad: -Math.PI * 0.33, radiusM: 2080, heightM: 245, baseRadiusM: 48, accent: 'white' },
+  { id: 'arc-ne', label: 'Academy Annex Tower', angleRad: -Math.PI * 0.16, radiusM: 1920, heightM: 278, baseRadiusM: 54, accent: 'violet' },
+  { id: 'arc-e', label: 'Meridian Exchange Arcology', angleRad: 0.02, radiusM: 2020, heightM: 332, baseRadiusM: 64, accent: 'amber' },
+  { id: 'arc-ese', label: 'Frontier Relay', angleRad: Math.PI * 0.18, radiusM: 1940, heightM: 236, baseRadiusM: 46, accent: 'violet' },
+  { id: 'arc-se', label: 'Vanguard Citadel', angleRad: Math.PI * 0.34, radiusM: 2060, heightM: 288, baseRadiusM: 56, accent: 'cyan' },
+  { id: 'arc-s', label: 'Southgate Pylon', angleRad: Math.PI * 0.5, radiusM: 1980, heightM: 296, baseRadiusM: 58, accent: 'white' },
+  { id: 'arc-sw', label: 'Commons Terrace Spire', angleRad: Math.PI * 0.68, radiusM: 2040, heightM: 228, baseRadiusM: 50, accent: 'amber' },
+  { id: 'arc-wsw', label: 'Westwind Vault', angleRad: Math.PI * 0.84, radiusM: 1960, heightM: 262, baseRadiusM: 52, accent: 'white' },
+  { id: 'arc-w', label: 'Archive Crown Tower', angleRad: Math.PI, radiusM: 2000, heightM: 318, baseRadiusM: 60, accent: 'amber' },
+  { id: 'arc-wnw', label: 'Helios Research Complex', angleRad: -Math.PI * 0.82, radiusM: 2080, heightM: 254, baseRadiusM: 48, accent: 'cyan' },
+  { id: 'arc-nw', label: 'Aether Transit Spire', angleRad: -Math.PI * 0.66, radiusM: 1950, heightM: 274, baseRadiusM: 54, accent: 'violet' },
+];
+
+export const ELEVATED_TRANSIT_RINGS = [
+  { id: 'inner-loop', radiusM: 940, elevationY: 22, widthM: 10, podCount: 8, speedRadPerSec: 0.048, direction: 1 as const, accent: 'cyan' as const },
+  { id: 'outer-express', radiusM: 1560, elevationY: 36, widthM: 14, podCount: 12, speedRadPerSec: 0.036, direction: -1 as const, accent: 'violet' as const },
+] as const;
 
 export function planToWorld(planX: number, planZ: number): { x: number; z: number } {
   return {
@@ -210,8 +280,8 @@ export const MASTERPLAN_DISTRICTS: readonly MasterplanDistrict[] = [
     name: 'Central Nexus',
     route: '/',
     linkedAppDistrict: 'home',
-    planX: 1010,
-    planZ: 850,
+    planX: 2910,
+    planZ: 2925,
     widthM: 180,
     depthM: 150,
     principalBuilding: { widthM: 140, depthM: 110, floors: 5, maxHeightM: 95 },
@@ -255,8 +325,8 @@ export const MASTERPLAN_DISTRICTS: readonly MasterplanDistrict[] = [
     name: 'Project District',
     route: '/discover',
     linkedAppDistrict: 'projects',
-    planX: 1250,
-    planZ: 780,
+    planX: 3150,
+    planZ: 2855,
     widthM: 280,
     depthM: 220,
     principalBuilding: { widthM: 210, depthM: 150, floors: 6, maxHeightM: 110 },
@@ -299,8 +369,8 @@ export const MASTERPLAN_DISTRICTS: readonly MasterplanDistrict[] = [
     name: 'Task Court',
     route: '/dashboard',
     linkedAppDistrict: 'dashboard',
-    planX: 1010,
-    planZ: 1150,
+    planX: 2910,
+    planZ: 3225,
     widthM: 200,
     depthM: 170,
     principalBuilding: { widthM: 145, depthM: 120, floors: 4, maxHeightM: 75 },
@@ -343,8 +413,8 @@ export const MASTERPLAN_DISTRICTS: readonly MasterplanDistrict[] = [
     name: 'Archive',
     route: '/repositories',
     linkedAppDistrict: 'discover',
-    planX: 680,
-    planZ: 780,
+    planX: 2580,
+    planZ: 2855,
     widthM: 190,
     depthM: 150,
     principalBuilding: { widthM: 135, depthM: 105, floors: 7, maxHeightM: 85 },
@@ -386,8 +456,8 @@ export const MASTERPLAN_DISTRICTS: readonly MasterplanDistrict[] = [
     name: 'Observatory',
     route: '/dashboard',
     linkedAppDistrict: 'dashboard',
-    planX: 1020,
-    planZ: 300,
+    planX: 2920,
+    planZ: 2375,
     widthM: 160,
     depthM: 140,
     principalBuilding: { widthM: 110, depthM: 100, floors: 5, maxHeightM: 130 },
@@ -429,8 +499,8 @@ export const MASTERPLAN_DISTRICTS: readonly MasterplanDistrict[] = [
     name: 'Commons',
     route: '/community',
     linkedAppDistrict: 'community',
-    planX: 680,
-    planZ: 1150,
+    planX: 2580,
+    planZ: 3225,
     widthM: 200,
     depthM: 170,
     principalBuilding: { widthM: 150, depthM: 120, floors: 4, maxHeightM: 70 },
@@ -472,8 +542,8 @@ export const MASTERPLAN_DISTRICTS: readonly MasterplanDistrict[] = [
     name: 'Frontier',
     route: '/gaming',
     linkedAppDistrict: 'gaming',
-    planX: 1650,
-    planZ: 1150,
+    planX: 3550,
+    planZ: 3225,
     widthM: 240,
     depthM: 190,
     principalBuilding: { widthM: 180, depthM: 145, floors: 5, maxHeightM: 100 },
@@ -515,8 +585,8 @@ export const MASTERPLAN_DISTRICTS: readonly MasterplanDistrict[] = [
     name: 'Exchange',
     route: '/wallet',
     linkedAppDistrict: 'wallet',
-    planX: 1650,
-    planZ: 780,
+    planX: 3550,
+    planZ: 2855,
     widthM: 150,
     depthM: 120,
     principalBuilding: { widthM: 110, depthM: 90, floors: 5, maxHeightM: 65 },
@@ -556,8 +626,8 @@ export const MASTERPLAN_DISTRICTS: readonly MasterplanDistrict[] = [
     name: 'The Academy',
     route: '/academy',
     linkedAppDistrict: 'academy',
-    planX: 1300,
-    planZ: 300,
+    planX: 3200,
+    planZ: 2375,
     widthM: 240,
     depthM: 180,
     principalBuilding: { widthM: 160, depthM: 120, floors: 7, maxHeightM: 120 },
@@ -677,10 +747,10 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
   ultra: {
     id: 'ultra',
     label: 'Ultra',
-    immediateRadiusM: 80,
-    highRadiusM: 220,
-    mediumRadiusM: 520,
-    landmarkRadiusM: 1400,
+    immediateRadiusM: 120,
+    highRadiusM: 340,
+    mediumRadiusM: 760,
+    landmarkRadiusM: 3200,
     maxConcurrentLoads: 8,
     shadowMapSize: 2048,
     pixelRatioCap: 2.0,
@@ -691,10 +761,10 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
   high: {
     id: 'high',
     label: 'High',
-    immediateRadiusM: 60,
-    highRadiusM: 175,
-    mediumRadiusM: 420,
-    landmarkRadiusM: 1200,
+    immediateRadiusM: 95,
+    highRadiusM: 280,
+    mediumRadiusM: 640,
+    landmarkRadiusM: 2800,
     maxConcurrentLoads: 6,
     shadowMapSize: 2048,
     pixelRatioCap: 1.75,
@@ -705,10 +775,10 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
   balanced: {
     id: 'balanced',
     label: 'Balanced',
-    immediateRadiusM: 50,
-    highRadiusM: 150,
-    mediumRadiusM: 350,
-    landmarkRadiusM: 1000,
+    immediateRadiusM: 80,
+    highRadiusM: 220,
+    mediumRadiusM: 520,
+    landmarkRadiusM: 2400,
     maxConcurrentLoads: 4,
     shadowMapSize: 1024,
     pixelRatioCap: 1.5,
@@ -719,10 +789,10 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
   performance: {
     id: 'performance',
     label: 'Performance',
-    immediateRadiusM: 42,
-    highRadiusM: 120,
-    mediumRadiusM: 280,
-    landmarkRadiusM: 850,
+    immediateRadiusM: 65,
+    highRadiusM: 180,
+    mediumRadiusM: 420,
+    landmarkRadiusM: 2000,
     maxConcurrentLoads: 3,
     shadowMapSize: 1024,
     pixelRatioCap: 1.25,
@@ -733,10 +803,10 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
   mobile: {
     id: 'mobile',
     label: 'Mobile',
-    immediateRadiusM: 38,
-    highRadiusM: 100,
-    mediumRadiusM: 240,
-    landmarkRadiusM: 760,
+    immediateRadiusM: 55,
+    highRadiusM: 145,
+    mediumRadiusM: 340,
+    landmarkRadiusM: 1800,
     maxConcurrentLoads: 2,
     shadowMapSize: 512,
     pixelRatioCap: 1.25,

@@ -1282,20 +1282,10 @@ export function createWorldPalette(
     }
   };
 
-  const setMood = (zenithHex: number, horizonHex: number, glowHex: number, blend: number) => {
-    targetZenith.setHex(zenithHex);
-    targetHorizon.setHex(horizonHex);
+  const setMood = (_zenithHex: number, _horizonHex: number, glowHex: number, blend: number) => {
     targetGlow.setHex(glowHex);
-    if (skyMaterial.uniforms.uIsLight.value > 0.5) {
-      targetZenith.lerp(new THREE.Color(0xdad5e6), 0.78);
-      targetHorizon.lerp(new THREE.Color(0xf4f1f8), 0.82);
-      targetGlow.lerp(new THREE.Color(0x6d28d9), 0.4);
-    }
-    skyMaterial.uniforms.uZenith.value.lerp(targetZenith, blend);
-    skyMaterial.uniforms.uHorizon.value.lerp(targetHorizon, blend);
-    skyMaterial.uniforms.uMoodGlow.value.lerp(targetGlow, blend);
-    liquidFloorMaterial.uniforms.uMoodGlow.value.lerp(targetGlow, blend);
-    liquidFloorMaterial.uniforms.uHorizonColor.value.lerp(targetHorizon, blend);
+    skyMaterial.uniforms.uMoodGlow.value.lerp(targetGlow, blend * 0.25);
+    liquidFloorMaterial.uniforms.uMoodGlow.value.lerp(targetGlow, blend * 0.45);
     ribbonActive.uniforms.uColor.value.lerp(targetGlow, blend);
   };
 
@@ -1303,59 +1293,59 @@ export function createWorldPalette(
     const dark = nextTheme === 'dark';
     const lightFlag = dark ? 0.0 : 1.0;
 
-    obsidianMatte.color.setHex(dark ? 0x353147 : 0x524863);
-    nightVioletMatte.color.setHex(dark ? 0x453a60 : 0x6b5c82);
-    deepUltraMatte.color.setHex(dark ? 0x4f3570 : 0x7b63a0);
-    brushedSilver.color.setHex(dark ? 0xe5e0ee : 0xd3cde0);
-    darkChrome.color.setHex(dark ? 0x4a3d63 : 0xa596c0);
+    obsidianMatte.color.setHex(dark ? 0x1a202c : 0x454e5e);
+    nightVioletMatte.color.setHex(dark ? 0x222938 : 0x556072);
+    deepUltraMatte.color.setHex(dark ? 0x262438 : 0x5c5772);
+    brushedSilver.color.setHex(dark ? 0xa3aec0 : 0x9aa6b8);
+    darkChrome.color.setHex(dark ? 0x2d3748 : 0x6f7e94);
 
-    basaltConcrete.color.setHex(dark ? 0xd9d4e3 : 0xebe6f2);
-    flutedGranite.color.setHex(dark ? 0xe4dfec : 0xf0ecf7);
-    courtyardSlab.color.setHex(dark ? 0xd5cfdf : 0xebe7f2);
-    gunmetalSteel.color.setHex(dark ? 0xdcd7e6 : 0xcfc8dc);
-    facadeLouver.color.setHex(dark ? 0xe2dde9 : 0xd9d3e3);
-    facadeLouver.emissive.setHex(dark ? 0xfff8ed : 0x5c4f73);
-    facadeLouver.emissiveIntensity = dark ? 1.05 : 0.16;
-    archGlass.color.setHex(dark ? 0x625a82 : 0xdad4e6);
-    archGlass.opacity = dark ? 0.36 : 0.42;
+    basaltConcrete.color.setHex(dark ? 0x3b4454 : 0xc5cdd9);
+    flutedGranite.color.setHex(dark ? 0x465063 : 0xd1d8e3);
+    courtyardSlab.color.setHex(dark ? 0x2b3342 : 0xc7cfdb);
+    gunmetalSteel.color.setHex(dark ? 0x4d596e : 0x9aa7b9);
+    facadeLouver.color.setHex(dark ? 0x3a4456 : 0xbcc6d4);
+    facadeLouver.emissive.setHex(dark ? 0xffdfb0 : 0x526075);
+    facadeLouver.emissiveIntensity = dark ? 0.24 : 0.08;
+    archGlass.color.setHex(dark ? 0x27394f : 0xc2d0e0);
+    archGlass.opacity = dark ? 0.46 : 0.42;
 
-    warmArchLight.emissiveIntensity = dark ? 1.15 : 0.35;
-    skylightPanel.emissiveIntensity = dark ? 0.88 : 0.28;
-    coolStripLight.emissiveIntensity = dark ? 0.72 : 0.22;
+    warmArchLight.emissiveIntensity = dark ? 0.72 : 0.22;
+    skylightPanel.emissiveIntensity = dark ? 0.56 : 0.18;
+    coolStripLight.emissiveIntensity = dark ? 0.52 : 0.16;
 
-    silverGlow.color.setHex(dark ? 0xebe6f2 : 0x4c3f63);
-    silverGlow.emissive.setHex(dark ? 0xd8d2e8 : 0x3b2f52);
-    silverGlow.emissiveIntensity = dark ? 0.62 : 0.12;
+    silverGlow.color.setHex(dark ? 0xd9e3f0 : 0x334155);
+    silverGlow.emissive.setHex(dark ? 0xb8cae0 : 0x273447);
+    silverGlow.emissiveIntensity = dark ? 0.48 : 0.1;
 
-    neonVioletGlow.emissiveIntensity = dark ? 0.92 : 0.26;
-    electricVioletGlow.emissiveIntensity = dark ? 0.96 : 0.28;
-    highlightVioletGlow.emissiveIntensity = dark ? 0.85 : 0.24;
-    indigoVioletGlow.emissiveIntensity = dark ? 0.88 : 0.24;
+    neonVioletGlow.emissiveIntensity = dark ? 0.88 : 0.24;
+    electricVioletGlow.emissiveIntensity = dark ? 0.92 : 0.26;
+    highlightVioletGlow.emissiveIntensity = dark ? 0.8 : 0.22;
+    indigoVioletGlow.emissiveIntensity = dark ? 0.84 : 0.22;
 
-    poolDisc.color.setHex(dark ? 0x2c293e : 0xe3deec);
-    poolRing.color.setHex(dark ? 0x8e7dad : 0x826ca3);
-    poolRing.emissiveIntensity = dark ? 0.42 : 0.08;
-    monolithFin.color.setHex(dark ? 0x423e57 : 0xcfc7dd);
-    monolithFin.emissiveIntensity = dark ? 0.14 : 0.0;
+    poolDisc.color.setHex(dark ? 0x1e2838 : 0xd4dde8);
+    poolRing.color.setHex(dark ? 0x6b7fa3 : 0x617394);
+    poolRing.emissiveIntensity = dark ? 0.36 : 0.06;
+    monolithFin.color.setHex(dark ? 0x2c3647 : 0xbac5d4);
+    monolithFin.emissiveIntensity = dark ? 0.12 : 0.0;
 
-    volumetricShaftWarm.uniforms.uOpacity.value = dark ? 0.115 : 0.032;
-    volumetricShaftViolet.uniforms.uOpacity.value = dark ? 0.08 : 0.025;
-    volumetricShaftSilver.uniforms.uOpacity.value = dark ? 0.105 : 0.03;
-    contactShadowMat.opacity = dark ? 0.46 : 0.2;
+    volumetricShaftWarm.uniforms.uOpacity.value = dark ? 0.075 : 0.025;
+    volumetricShaftViolet.uniforms.uOpacity.value = dark ? 0.045 : 0.015;
+    volumetricShaftSilver.uniforms.uOpacity.value = dark ? 0.065 : 0.02;
+    contactShadowMat.opacity = dark ? 0.52 : 0.22;
 
-    skyMaterial.uniforms.uZenith.value.setHex(dark ? 0x16162a : 0xdad5e6);
-    skyMaterial.uniforms.uMid.value.setHex(dark ? 0x24213e : 0xe9e4f2);
-    skyMaterial.uniforms.uHorizon.value.setHex(dark ? 0x3b335c : 0xf4f1f8);
-    skyMaterial.uniforms.uElectricShadow.value.setHex(dark ? 0x564680 : 0x9b7cc7);
-    skyMaterial.uniforms.uNeonViolet.value.setHex(dark ? 0x8b67d6 : 0x7c4fd1);
+    skyMaterial.uniforms.uZenith.value.setHex(dark ? 0x0f1726 : 0x6d99c7);
+    skyMaterial.uniforms.uMid.value.setHex(dark ? 0x1a263b : 0x9fc0e0);
+    skyMaterial.uniforms.uHorizon.value.setHex(dark ? 0x2c3e59 : 0xd6e4f2);
+    skyMaterial.uniforms.uElectricShadow.value.setHex(dark ? 0x283a5c : 0x7b9fc4);
+    skyMaterial.uniforms.uNeonViolet.value.setHex(dark ? 0x5c73a8 : 0x6b8fb8);
     skyMaterial.uniforms.uIsLight.value = lightFlag;
 
-    liquidFloorMaterial.uniforms.uBaseColor.value.setHex(dark ? 0x262436 : 0xe9e6f0);
-    liquidFloorMaterial.uniforms.uMidTone.value.setHex(dark ? 0x353149 : 0xdcd6e8);
-    liquidFloorMaterial.uniforms.uDeepGlow.value.setHex(dark ? 0x463963 : 0xcfc4e3);
-    liquidFloorMaterial.uniforms.uAccent.value.setHex(dark ? 0xa855f7 : 0x6d28d9);
-    liquidFloorMaterial.uniforms.uHighlight.value.setHex(dark ? 0xf3ead8 : 0x5b21b6);
-    liquidFloorMaterial.uniforms.uHorizonColor.value.setHex(dark ? 0x3b335c : 0xf4f1f8);
+    liquidFloorMaterial.uniforms.uBaseColor.value.setHex(dark ? 0x18202e : 0xd8e1ec);
+    liquidFloorMaterial.uniforms.uMidTone.value.setHex(dark ? 0x222d3f : 0xc6d3e2);
+    liquidFloorMaterial.uniforms.uDeepGlow.value.setHex(dark ? 0x2b3b54 : 0xb2c3d8);
+    liquidFloorMaterial.uniforms.uAccent.value.setHex(dark ? 0x7c3aed : 0x5b21b6);
+    liquidFloorMaterial.uniforms.uHighlight.value.setHex(dark ? 0xe6edf5 : 0x334155);
+    liquidFloorMaterial.uniforms.uHorizonColor.value.setHex(dark ? 0x2c3e59 : 0xd6e4f2);
     liquidFloorMaterial.uniforms.uIsLight.value = lightFlag;
 
     smokedViolet.uniforms.uCore.value.setHex(dark ? 0x0d0715 : 0xd6cde6);

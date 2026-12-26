@@ -391,8 +391,8 @@ export default function WalletPage() {
       ) : null}
 
       {/* Ruled section navigation */}
-      <div className="overflow-x-auto border-b border-line">
-        <div role="tablist" aria-label="Wallet & economy sections" className="flex items-center gap-x-7 min-w-max">
+      <div className="overflow-x-auto border-b border-line no-scrollbar">
+        <div role="tablist" aria-label="Wallet & economy sections" className="flex items-center gap-x-4 sm:gap-x-5 lg:gap-x-6 min-w-max">
           {SECTION_TABS.map(([id, label]) => {
             const active = section === id;
             return (
@@ -402,7 +402,7 @@ export default function WalletPage() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSection(id)}
-                className={`relative pb-3 text-xs font-mono uppercase tracking-[0.12em] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                className={`relative pb-3 text-[11px] font-mono uppercase tracking-[0.09em] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   active ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary'
                 }`}
               >

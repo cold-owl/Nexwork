@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {
+  ELEVATED_TRANSIT_RINGS,
   MASTERPLAN_DISTRICTS,
+  OUTER_ARCOLOGIES,
   WORLD_ENVELOPE,
   getMasterplanCenterWorld,
   getMasterplanRoadSegments,
@@ -13,19 +15,30 @@ import {
   type LodLevel,
   type StreamingSnapshot,
 } from '../../lib/worldStreaming';
+import {
+  MEGABUILDING_SPECS,
+  type MegabuildingSpec,
+} from '../../lib/nocturneBuildingSpecs';
+import type { DoorState, ElevatorState } from '../../lib/nocturnePhysics';
 import type { NocturneMaterialLibrary } from './nocturneMaterials';
-import { buildSculptedDistrictArchitecture } from './nocturneMegastructures';
+import {
+  buildEnclosedMegabuilding,
+  type BuiltMegabuilding,
+  type ElevatorRig,
+  type SlidingDoorRig,
+} from './nocturneArchitectureBuilder';
+import {
+  buildNocturneTransitNetwork,
+} from './nocturneTransitBuilder';
+import type { MaglevTrainState, PrtPodState } from '../../lib/nocturneTransit';
 
 export interface MasterplanDistrictHandle {
   district: MasterplanDistrict;
+  spec: MegabuildingSpec;
   root: THREE.Group;
-  /** High-detail exterior portal & near-field architecture (LOD0) */
   lod0Group: THREE.Group;
-  /** Mid-detail exterior wings, exoskeleton ribs & skybridges (LOD1) */
   lod1Group: THREE.Group;
-  /** Simplified bespoke monumental silhouette visible from 350m–1400m (LOD2/LOD3) */
   lod3Group: THREE.Group;
-  /** Hollow matching multi-storey interior streamed on demand */
   interiorGroup: THREE.Group;
   currentLod: LodLevel;
 }
@@ -34,6 +47,11 @@ export interface NocturneMasterplanRuntime {
   root: THREE.Group;
   streamer: NocturneWorldStreamer;
   districts: Record<MasterplanDistrictId, MasterplanDistrictHandle>;
+  doorRigs: Map<string, SlidingDoorRig>;
+  elevatorRigs: Map<string, ElevatorRig>;
+  interactableMeshes: THREE.Mesh[];
+  syncMechanicals: (doors: DoorState[], elevators: ElevatorState[], playerX: number, playerZ: number) => void;
+  syncTransit: (trains: MaglevTrainState[], pods: PrtPodState[], timeSec: number) => void;
   updateStreaming: (params: {
     cameraX: number;
     cameraZ: number;
@@ -43,6 +61,16 @@ export interface NocturneMasterplanRuntime {
     activeInteriorDistrictId?: MasterplanDistrictId | null;
     profileId: QualityProfileId;
   }) => StreamingSnapshot;
+  animate: (
+    timeSec: number,
+    dt: number,
+    opts: {
+      ambientMotion: boolean;
+      crowdDensity: 'off' | 'low' | 'medium' | 'high';
+      drawDistance: 'near' | 'medium' | 'far';
+      motionScale: number;
+    },
+  ) => void;
   dispose: () => void;
 }
 
@@ -72,7 +100,6 @@ function addBox(
   return m;
 }
 
-/** Deterministic PRNG for landscaping & street furniture placement */
 function makeRng(seed: number): () => number {
   let a = seed | 0;
   return () => {
@@ -81,6 +108,16 @@ function makeRng(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function pickNeonMat(
+  mats: NocturneMaterialLibrary,
+  accent: 'violet' | 'cyan' | 'amber' | 'white',
+): THREE.Material {
+  if (accent === 'cyan') return mats.neonCyan;
+  if (accent === 'amber') return mats.neonAmber;
+  if (accent === 'white') return mats.lightPrimaryWhite;
+  return mats.lightAccentViolet;
 }
 
 /** Multi-part reusable architectural street lamp (10 m tall) instanced along boulevards */
@@ -130,8 +167,8 @@ function buildInstancedTrees(
   geos: THREE.BufferGeometry[],
   mats: NocturneMaterialLibrary,
   trees: Array<{ x: number; z: number; scale: number; tint: number }>,
-) {
-  if (trees.length === 0) return;
+): { crownsLow: THREE.InstancedMesh; crownsTop: THREE.InstancedMesh; trees: typeof trees } | null {
+  if (trees.length === 0) return null;
   const trunkGeo = trackGeo(geos, new THREE.CylinderGeometry(0.32, 0.56, 6.2, 8));
   const crownLowGeo = trackGeo(geos, new THREE.DodecahedronGeometry(3.8, 0));
   const crownTopGeo = trackGeo(geos, new THREE.DodecahedronGeometry(2.7, 0));
@@ -173,42 +210,531 @@ function buildInstancedTrees(
   crownsLow.computeBoundingSphere();
   crownsTop.computeBoundingSphere();
   parent.add(trunks, crownsLow, crownsTop);
+  return { crownsLow, crownsTop, trees };
 }
 
-/** Build one bespoke futuristic megastructure district with LOD0 / LOD1 / LOD3 + progressive interior */
+/** Layer B — Extended Urban Sectors (r = 900m–1,720m) using sculpted tiered instanced towers */
+function buildUrbanSectorsLayerB(
+  geos: THREE.BufferGeometry[],
+  mats: NocturneMaterialLibrary,
+  rng: () => number,
+): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'megacity-layer-b-urban-sectors';
+
+  const blockSpecs: Array<{
+    x: number;
+    z: number;
+    w: number;
+    d: number;
+    h: number;
+    yaw: number;
+    accentType: 0 | 1 | 2;
+  }> = [];
+
+  // Place structured radial city blocks around the 9 hero districts
+  const ringRadii = [995, 1185, 1365, 1650];
+  for (let rIdx = 0; rIdx < ringRadii.length; rIdx++) {
+    const r = ringRadii[rIdx];
+    const count = 24 + rIdx * 10;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + (rng() - 0.5) * 0.04;
+      const jitterR = r + (rng() - 0.5) * 58;
+      const x = Math.cos(ang) * jitterR;
+      const z = Math.sin(ang) * jitterR;
+
+      // Clear major north/south/east/west vista corridors
+      if (Math.abs(x) < 62 || Math.abs(z) < 62) continue;
+      // Clear hero district bounds with comfortable circulation margin
+      let tooCloseToHero = false;
+      for (const hd of MASTERPLAN_DISTRICTS) {
+        const hc = getMasterplanCenterWorld(hd);
+        if (Math.hypot(x - hc.x, z - hc.z) < Math.max(hd.widthM, hd.depthM) * 0.68 + 65) {
+          tooCloseToHero = true;
+          break;
+        }
+      }
+      if (tooCloseToHero) continue;
+
+      const baseH = rIdx === 0 ? 52 : rIdx === 1 ? 74 : rIdx === 2 ? 98 : 118;
+      blockSpecs.push({
+        x,
+        z,
+        w: 36 + rng() * 34,
+        d: 36 + rng() * 34,
+        h: baseH + rng() * 96,
+        yaw: Math.floor(rng() * 4) * (Math.PI * 0.25) + (rng() - 0.5) * 0.08,
+        accentType: (i % 3) as 0 | 1 | 2,
+      });
+    }
+  }
+
+  const n = blockSpecs.length;
+  if (n === 0) return group;
+
+  const podiumGeo = trackGeo(geos, new THREE.BoxGeometry(1, 1, 1));
+  const shaftGeo = trackGeo(geos, new THREE.BoxGeometry(0.76, 1, 0.76));
+  const crownGeo = trackGeo(geos, new THREE.BoxGeometry(0.54, 1, 0.54));
+  const stripGeo = trackGeo(geos, new THREE.BoxGeometry(0.78, 1.4, 0.78));
+
+  const podiums = new THREE.InstancedMesh(podiumGeo, mats.texturedConcrete, n);
+  const shafts = new THREE.InstancedMesh(shaftGeo, mats.cityTowerFacade, n);
+  const crowns = new THREE.InstancedMesh(crownGeo, mats.gunmetal, n);
+  const stripsCyan = new THREE.InstancedMesh(stripGeo, mats.neonCyan, n);
+  const stripsViolet = new THREE.InstancedMesh(stripGeo, mats.lightAccentViolet, n);
+  const stripsAmber = new THREE.InstancedMesh(stripGeo, mats.neonAmber, n);
+
+  const dummy = new THREE.Object3D();
+  const zeroScale = new THREE.Matrix4().makeScale(0, 0, 0);
+
+  blockSpecs.forEach((b, idx) => {
+    const podiumH = 12 + (b.h * 0.08);
+    // Grounded podium base
+    dummy.position.set(b.x, podiumH * 0.5, b.z);
+    dummy.rotation.set(0, b.yaw, 0);
+    dummy.scale.set(b.w, podiumH, b.d);
+    dummy.updateMatrix();
+    podiums.setMatrixAt(idx, dummy.matrix);
+
+    // Illuminated curtain-wall mid-shaft
+    dummy.position.set(b.x, podiumH + (b.h - podiumH) * 0.48, b.z);
+    dummy.scale.set(b.w, (b.h - podiumH) * 0.96, b.d);
+    dummy.updateMatrix();
+    shafts.setMatrixAt(idx, dummy.matrix);
+
+    // Architectural mechanical setback crown
+    const crownH = 10 + b.h * 0.12;
+    dummy.position.set(b.x, b.h + crownH * 0.3, b.z);
+    dummy.scale.set(b.w, crownH, b.d);
+    dummy.updateMatrix();
+    crowns.setMatrixAt(idx, dummy.matrix);
+
+    // Selective roofline neon trim (split cleanly across 3 instanced accent bands)
+    dummy.position.set(b.x, b.h - 2, b.z);
+    dummy.scale.set(b.w * 0.99, 1, b.d * 0.99);
+    dummy.updateMatrix();
+    stripsCyan.setMatrixAt(idx, b.accentType === 0 ? dummy.matrix : zeroScale);
+    stripsViolet.setMatrixAt(idx, b.accentType === 1 ? dummy.matrix : zeroScale);
+    stripsAmber.setMatrixAt(idx, b.accentType === 2 ? dummy.matrix : zeroScale);
+  });
+
+  [podiums, shafts, crowns, stripsCyan, stripsViolet, stripsAmber].forEach((im) => {
+    im.instanceMatrix.needsUpdate = true;
+    im.computeBoundingSphere();
+    group.add(im);
+  });
+
+  return group;
+}
+
+/** Layer C — 12 Monumental Arcology Megatowers ringing the city perimeter */
+function buildArcologiesLayerC(
+  geos: THREE.BufferGeometry[],
+  mats: NocturneMaterialLibrary,
+): { group: THREE.Group; beacons: THREE.Mesh[] } {
+  const group = new THREE.Group();
+  group.name = 'megacity-layer-c-arcologies';
+  const beacons: THREE.Mesh[] = [];
+
+  for (let i = 0; i < OUTER_ARCOLOGIES.length; i++) {
+    const a = OUTER_ARCOLOGIES[i];
+    const x = Math.cos(a.angleRad) * a.radiusM;
+    const z = Math.sin(a.angleRad) * a.radiusM;
+    const accentMat = pickNeonMat(mats, a.accent);
+
+    const ag = new THREE.Group();
+    ag.position.set(x, 0, z);
+    ag.rotation.y = -a.angleRad;
+
+    // Monumental flared plinth buttress base
+    const base = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(a.baseRadiusM * 0.78, a.baseRadiusM * 1.18, 42, 8)),
+      mats.basalt,
+    );
+    base.position.y = 21;
+    ag.add(base);
+
+    // Towering illuminated faceted arcology shaft
+    const shaftH = a.heightM - 68;
+    const shaft = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(a.baseRadiusM * 0.42, a.baseRadiusM * 0.76, shaftH, 8)),
+      mats.arcologyCladding,
+    );
+    shaft.position.y = 42 + shaftH * 0.5;
+    ag.add(shaft);
+
+    // Structural exoskeleton crown & luminous halo ring
+    const crown = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(a.baseRadiusM * 0.12, a.baseRadiusM * 0.46, 36, 8)),
+      mats.titanium,
+    );
+    crown.position.y = a.heightM - 18;
+    ag.add(crown);
+
+    const halo = new THREE.Mesh(
+      trackGeo(geos, new THREE.TorusGeometry(a.baseRadiusM * 0.58, 1.8, 8, 24)),
+      accentMat,
+    );
+    halo.rotation.x = Math.PI / 2;
+    halo.position.y = a.heightM - 48;
+    ag.add(halo);
+
+    // Vertical beacon needle
+    const beacon = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(0.9, 1.8, 48, 8)),
+      accentMat,
+    );
+    beacon.position.y = a.heightM + 20;
+    ag.add(beacon);
+    beacons.push(beacon);
+
+    // Sculptural cantilevered sky-wing
+    const wing = new THREE.Mesh(
+      trackGeo(geos, new THREE.BoxGeometry(a.baseRadiusM * 2.1, 14, a.baseRadiusM * 0.44)),
+      mats.satinAluminium,
+    );
+    wing.position.set(0, a.heightM * 0.52, 0);
+    ag.add(wing);
+
+    group.add(ag);
+  }
+
+  return { group, beacons };
+}
+
+/** Layer D — Distant Planetary Horizon Monoliths & Sculpted Ridges (r = 2,500–3,250m) */
+function buildHorizonLayerD(
+  geos: THREE.BufferGeometry[],
+  mats: NocturneMaterialLibrary,
+  rng: () => number,
+): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'megacity-layer-d-horizon';
+
+  // Sculpted natural basin ridges encircling the 6 km megacity
+  const ridgeGeo = trackGeo(geos, new THREE.DodecahedronGeometry(1, 0));
+  const ridgeCount = 56;
+  const ridges = new THREE.InstancedMesh(ridgeGeo, mats.horizonRidge, ridgeCount);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < ridgeCount; i++) {
+    const a = (i / ridgeCount) * Math.PI * 2;
+    const dist = 2850 + rng() * 380;
+    const sx = 240 + rng() * 190;
+    const sy = 120 + rng() * 185;
+    const sz = 180 + rng() * 140;
+    dummy.position.set(Math.cos(a) * dist, sy * 0.22, Math.sin(a) * dist);
+    dummy.rotation.set(0, a + rng() * 0.7, 0);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    ridges.setMatrixAt(i, dummy.matrix);
+  }
+  ridges.instanceMatrix.needsUpdate = true;
+  ridges.computeBoundingSphere();
+  group.add(ridges);
+
+  // Distant colossal skyline silhouettes dissolving into atmospheric fog
+  const monoGeo = trackGeo(geos, new THREE.BoxGeometry(1, 1, 1));
+  const monoCount = 46;
+  const monoliths = new THREE.InstancedMesh(monoGeo, mats.distantMonolith, monoCount);
+  for (let i = 0; i < monoCount; i++) {
+    const a = (i / monoCount) * Math.PI * 2 + (rng() - 0.5) * 0.08;
+    const dist = 2480 + rng() * 290;
+    const w = 62 + rng() * 56;
+    const d = 58 + rng() * 52;
+    const h = 155 + rng() * 210;
+    dummy.position.set(Math.cos(a) * dist, h * 0.5, Math.sin(a) * dist);
+    dummy.rotation.set(0, a, 0);
+    dummy.scale.set(w, h, d);
+    dummy.updateMatrix();
+    monoliths.setMatrixAt(i, dummy.matrix);
+  }
+  monoliths.instanceMatrix.needsUpdate = true;
+  monoliths.computeBoundingSphere();
+  group.add(monoliths);
+
+  return group;
+}
+
+interface TransitPodHandle {
+  obj: THREE.Group;
+  radiusM: number;
+  elevationY: number;
+  angle: number;
+  speedRadPerSec: number;
+  direction: 1 | -1;
+}
+
+interface AerialShuttleHandle {
+  obj: THREE.Group;
+  radiusM: number;
+  elevationY: number;
+  angle: number;
+  speedRadPerSec: number;
+  bobPhase: number;
+}
+
+/** Concentric elevated mag-lev transit tracks with moving illuminated trains & structural piers */
+function buildElevatedTransitSystem(
+  geos: THREE.BufferGeometry[],
+  mats: NocturneMaterialLibrary,
+): { group: THREE.Group; pods: TransitPodHandle[]; shuttles: AerialShuttleHandle[] } {
+  const group = new THREE.Group();
+  group.name = 'megacity-elevated-transit';
+  const pods: TransitPodHandle[] = [];
+  const shuttles: AerialShuttleHandle[] = [];
+
+  for (const ring of ELEVATED_TRANSIT_RINGS) {
+    const accentMat = pickNeonMat(mats, ring.accent);
+    // Main elevated viaduct deck ring
+    const deck = new THREE.Mesh(
+      trackGeo(geos, new THREE.TorusGeometry(ring.radiusM, ring.widthM * 0.34, 6, 96)),
+      mats.texturedConcrete,
+    );
+    deck.rotation.x = Math.PI / 2;
+    deck.position.y = ring.elevationY;
+    deck.scale.set(1, 1, 0.42);
+    group.add(deck);
+
+    // Continuous luminous guide rail along inner rim
+    const rail = new THREE.Mesh(
+      trackGeo(geos, new THREE.TorusGeometry(ring.radiusM - 1.2, 0.45, 6, 96)),
+      accentMat,
+    );
+    rail.rotation.x = Math.PI / 2;
+    rail.position.y = ring.elevationY + 2.2;
+    group.add(rail);
+
+    // Instanced structural concrete piers down to ground datum Y = 0
+    const pierCount = Math.round(ring.radiusM / 55);
+    const pierGeo = trackGeo(geos, new THREE.CylinderGeometry(1.8, 2.6, ring.elevationY, 8));
+    const piers = new THREE.InstancedMesh(pierGeo, mats.texturedConcrete, pierCount);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < pierCount; i++) {
+      const a = (i / pierCount) * Math.PI * 2;
+      dummy.position.set(Math.cos(a) * ring.radiusM, ring.elevationY * 0.5, Math.sin(a) * ring.radiusM);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      piers.setMatrixAt(i, dummy.matrix);
+    }
+    piers.instanceMatrix.needsUpdate = true;
+    piers.computeBoundingSphere();
+    group.add(piers);
+
+    // Animated sleek mag-lev transit pods gliding continuously around the ring
+    const podGeo = trackGeo(geos, new THREE.BoxGeometry(5.2, 4.2, 26));
+    const podGlowGeo = trackGeo(geos, new THREE.BoxGeometry(5.5, 0.7, 24));
+    for (let p = 0; p < ring.podCount; p++) {
+      const pod = new THREE.Group();
+      const body = new THREE.Mesh(podGeo, mats.transitPodBody);
+      const stripe = new THREE.Mesh(podGlowGeo, accentMat);
+      stripe.position.y = 0.6;
+      pod.add(body, stripe);
+      group.add(pod);
+      pods.push({
+        obj: pod,
+        radiusM: ring.radiusM,
+        elevationY: ring.elevationY + 4.0,
+        angle: (p / ring.podCount) * Math.PI * 2,
+        speedRadPerSec: ring.speedRadPerSec,
+        direction: ring.direction,
+      });
+    }
+  }
+
+  // Subtle high-altitude aerial shuttles moving calmly between arcologies
+  const shuttleGeo = trackGeo(geos, new THREE.BoxGeometry(2.8, 1.4, 9.5));
+  const beaconGeo = trackGeo(geos, new THREE.BoxGeometry(3.2, 0.5, 3.2));
+  for (let s = 0; s < 14; s++) {
+    const g = new THREE.Group();
+    const hull = new THREE.Mesh(shuttleGeo, mats.gunmetal);
+    const nav = new THREE.Mesh(
+      beaconGeo,
+      s % 3 === 0 ? mats.neonCyan : s % 3 === 1 ? mats.lightAccentViolet : mats.neonAmber,
+    );
+    nav.position.y = -0.3;
+    g.add(hull, nav);
+    group.add(g);
+    shuttles.push({
+      obj: g,
+      radiusM: 640 + (s % 5) * 280,
+      elevationY: 138 + (s % 4) * 28,
+      angle: (s / 14) * Math.PI * 2,
+      speedRadPerSec: (0.018 + (s % 3) * 0.009) * (s % 2 === 0 ? 1 : -1),
+      bobPhase: s * 0.9,
+    });
+  }
+
+  return { group, pods, shuttles };
+}
+
+interface PedestrianAgent {
+  cx: number;
+  cz: number;
+  radius: number;
+  angle: number;
+  speed: number;
+  heightScale: number;
+  dir: 1 | -1;
+}
+
+/** Subtle non-user ambient pedestrians moving calmly around hero district plazas */
+function buildAmbientCrowd(
+  geos: THREE.BufferGeometry[],
+  mats: NocturneMaterialLibrary,
+  rng: () => number,
+): { mesh: THREE.InstancedMesh; headMesh: THREE.InstancedMesh; agents: PedestrianAgent[] } {
+  const agents: PedestrianAgent[] = [];
+  for (const d of MASTERPLAN_DISTRICTS) {
+    const c = getMasterplanCenterWorld(d);
+    const count = d.id === 'central-nexus' ? 14 : d.id === 'the-academy' ? 12 : 8;
+    const minR = d.id === 'central-nexus' ? 42 : 34;
+    const maxR = d.id === 'central-nexus' ? 62 : 58;
+    for (let i = 0; i < count; i++) {
+      agents.push({
+        cx: c.x,
+        cz: c.z,
+        radius: minR + rng() * (maxR - minR),
+        angle: rng() * Math.PI * 2,
+        speed: 0.018 + rng() * 0.022,
+        heightScale: 0.9 + rng() * 0.16,
+        dir: rng() > 0.5 ? 1 : -1,
+      });
+    }
+  }
+
+  const bodyGeo = trackGeo(geos, new THREE.CylinderGeometry(0.18, 0.23, 1.38, 6));
+  const headGeo = trackGeo(geos, new THREE.SphereGeometry(0.13, 6, 5));
+  const mesh = new THREE.InstancedMesh(bodyGeo, mats.ambientCitizen, agents.length);
+  const headMesh = new THREE.InstancedMesh(headGeo, mats.lightSecondarySilver, agents.length);
+  mesh.frustumCulled = false;
+  headMesh.frustumCulled = false;
+  return { mesh, headMesh, agents };
+}
+
+/** Build landscaped civic arrival plaza (paving, reflecting pools, planters, benches) outside a building entrance */
+function buildCivicEntrancePlaza(
+  spec: MegabuildingSpec,
+  mats: NocturneMaterialLibrary,
+  geos: THREE.BufferGeometry[],
+): { group: THREE.Group; ripple: THREE.Mesh | null } {
+  const g = new THREE.Group();
+  g.position.set(spec.worldCenterX, 0, spec.worldCenterZ);
+  const hw = spec.widthM * 0.5;
+  const hd = spec.depthM * 0.5;
+  let ripple: THREE.Mesh | null = null;
+
+  // Rotate local plaza so +Z points outward from entrance facade
+  const pg = new THREE.Group();
+  if (spec.entranceSide === 'north') {
+    pg.position.set(0, 0, -hd);
+    pg.rotation.y = Math.PI;
+  } else if (spec.entranceSide === 'south') {
+    pg.position.set(0, 0, hd);
+    pg.rotation.y = 0;
+  } else if (spec.entranceSide === 'east') {
+    pg.position.set(hw, 0, 0);
+    pg.rotation.y = Math.PI * 0.5;
+  } else {
+    pg.position.set(-hw, 0, 0);
+    pg.rotation.y = -Math.PI * 0.5;
+  }
+
+  // Grand stone paving apron extending 50m from portal doors (sits cleanly ABOVE road datum)
+  addBox(pg, geos, spec.widthM + 30, 0.28, 52, mats.sidewalkStone, 0, -0.06, 25, false, true);
+  // Wide central ceremonial limestone promenade leading straight into doors
+  addBox(pg, geos, 14.5, 0.3, 50, mats.limestone, 0, -0.05, 24, false, true);
+  // Subtle recessed architectural paving joints along central promenade
+  for (let pz = 8; pz <= 44; pz += 6) {
+    addBox(pg, geos, 14.5, 0.31, 0.18, mats.basalt, 0, -0.045, pz, false, true);
+  }
+
+  // Twin flanking architectural reflecting pools + granite curbing + landscaped lawn strips
+  for (const sgn of [-1, 1]) {
+    const px = sgn * 18;
+    addBox(pg, geos, 14, 0.34, 24, mats.basalt, px, 0.1, 25, true, true);
+    addBox(pg, geos, 12.6, 0.28, 22.6, mats.waterSurface, px, 0.16, 25, false, true);
+
+    // Subtle landscaped green lawn bed behind benches
+    addBox(pg, geos, 16, 0.14, 34, mats.foliageCanopy, sgn * 36, 0.08, 25, false, true);
+
+    // Granite planter boxes with multi-tiered broadleaf trees along plaza edges
+    for (const pz of [14, 36]) {
+      addBox(pg, geos, 3.8, 0.68, 3.8, mats.travertine, sgn * 33, 0.34, pz, true, true);
+      const trunk = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.22, 0.34, 4.6, 8)), mats.treeBark);
+      trunk.position.set(sgn * 33, 2.7, pz);
+      pg.add(trunk);
+      const crownLow = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(2.8, 1)), mats.foliageCanopy);
+      crownLow.scale.set(1.15, 0.72, 1.15);
+      crownLow.position.set(sgn * 33, 5.4, pz);
+      pg.add(crownLow);
+      const crownTop = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(2.0, 1)), mats.foliageCanopy);
+      crownTop.scale.set(1.0, 0.8, 1.0);
+      crownTop.position.set(sgn * 33 + sgn * 0.4, 7.1, pz - 0.3);
+      pg.add(crownTop);
+    }
+
+    // Timber exterior plaza benches flanking the promenade
+    addBox(pg, geos, 0.9, 0.52, 3.8, mats.warmTimber, sgn * 9.5, 0.26, 22, true, true);
+    addBox(pg, geos, 0.9, 0.52, 3.8, mats.warmTimber, sgn * 9.5, 0.26, 32, true, true);
+  }
+
+  // Subtle concentric water ripple ring on the left reflecting pool
+  if (spec.districtId === 'central-nexus' || spec.districtId === 'the-academy' || spec.districtId === 'observatory') {
+    ripple = new THREE.Mesh(trackGeo(geos, new THREE.RingGeometry(0.9, 1.15, 24)), mats.fountainRipple);
+    ripple.rotation.x = -Math.PI / 2;
+    ripple.position.set(-18, 0.33, 25);
+    pg.add(ripple);
+  }
+
+  g.add(pg);
+  return { group: g, ripple };
+}
+
+/** Build one real enclosed multi-floor megabuilding district with LOD0/LOD1/LOD3 + matching interior */
 function buildMasterplanDistrict(
   d: MasterplanDistrict,
   mats: NocturneMaterialLibrary,
   geos: THREE.BufferGeometry[],
-): MasterplanDistrictHandle {
-  const root = new THREE.Group();
-  const center = getMasterplanCenterWorld(d);
-  root.position.set(center.x, 0, center.z);
-  root.name = `district-megastructure-${d.id}`;
-
-  const parts = buildSculptedDistrictArchitecture(d, mats, geos);
-  root.add(parts.lod3Group, parts.lod1Group, parts.lod0Group, parts.interiorGroup);
+  disposables: Array<{ dispose: () => void }>,
+): { handle: MasterplanDistrictHandle; built: BuiltMegabuilding; ripple: THREE.Mesh | null; plazaGroup: THREE.Group } {
+  const spec = MEGABUILDING_SPECS.find((s) => s.districtId === d.id)!;
+  const built = buildEnclosedMegabuilding(spec, mats, geos, disposables);
+  const plaza = buildCivicEntrancePlaza(spec, mats, geos);
 
   return {
-    district: d,
-    root,
-    lod0Group: parts.lod0Group,
-    lod1Group: parts.lod1Group,
-    lod3Group: parts.lod3Group,
-    interiorGroup: parts.interiorGroup,
-    currentLod: 'LOD3',
+    handle: {
+      district: d,
+      spec,
+      root: built.root,
+      lod0Group: built.lod0Group,
+      lod1Group: built.lod1Group,
+      lod3Group: built.lod3Group,
+      interiorGroup: built.interiorGroup,
+      currentLod: 'LOD3',
+    },
+    built,
+    ripple: plaza.ripple,
+    plazaGroup: plaza.group,
   };
 }
 
 export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): NocturneMasterplanRuntime {
   const root = new THREE.Group();
-  root.name = 'nocturne-masterplan-2400x2000';
+  root.name = 'nocturne-megacity-6000x6000';
   const geos: THREE.BufferGeometry[] = [];
+  const extraDisposables: Array<{ dispose: () => void }> = [];
   const streamer = new NocturneWorldStreamer();
+  const fountains: Array<{ ripple: THREE.Mesh; phase: number }> = [];
+  const doorRigs = new Map<string, SlidingDoorRig>();
+  const elevatorRigs = new Map<string, ElevatorRig>();
+  const interactableMeshes: THREE.Mesh[] = [];
+  const builtBuildings: BuiltMegabuilding[] = [];
+  const rng = makeRng(90210);
 
-  // Continuous 2,400 × 2,000 m terrain datum at Y = 0 (with slight outer margin so horizon dissolves seamlessly)
+  // Continuous 6,000 × 6,000 m terrain datum with generous skirt so horizon never shows an edge
   const ground = new THREE.Mesh(
-    trackGeo(geos, new THREE.PlaneGeometry(WORLD_ENVELOPE.lengthM + 1200, WORLD_ENVELOPE.widthM + 1200, 1, 1)),
+    trackGeo(geos, new THREE.PlaneGeometry(WORLD_ENVELOPE.lengthM + 2600, WORLD_ENVELOPE.widthM + 2600, 1, 1)),
     mats.terrainGround,
   );
   ground.rotation.x = -Math.PI / 2;
@@ -216,28 +742,21 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   ground.receiveShadow = true;
   root.add(ground);
 
-  // Natural perimeter ridge ring (no rectangular floating walls)
-  const rng = makeRng(90210);
-  const ridgeGeo = trackGeo(geos, new THREE.DodecahedronGeometry(1, 0));
-  const ridgeCount = 44;
-  const ridges = new THREE.InstancedMesh(ridgeGeo, mats.horizonRidge, ridgeCount);
-  const rDummy = new THREE.Object3D();
-  for (let i = 0; i < ridgeCount; i++) {
-    const a = (i / ridgeCount) * Math.PI * 2;
-    const rx = Math.cos(a) * (1120 + rng() * 180);
-    const rz = Math.sin(a) * (940 + rng() * 180);
-    const sx = 120 + rng() * 90;
-    const sy = 45 + rng() * 75;
-    const sz = 95 + rng() * 70;
-    rDummy.position.set(rx, sy * 0.25, rz);
-    rDummy.rotation.set(0, a + rng() * 0.8, 0);
-    rDummy.scale.set(sx, sy, sz);
-    rDummy.updateMatrix();
-    ridges.setMatrixAt(i, rDummy.matrix);
-  }
-  ridges.instanceMatrix.needsUpdate = true;
-  ridges.computeBoundingSphere();
-  root.add(ridges);
+  // Outer megacity structural layers (Layers B, C, D)
+  const layerB = buildUrbanSectorsLayerB(geos, mats, rng);
+  const layerC = buildArcologiesLayerC(geos, mats);
+  const layerD = buildHorizonLayerD(geos, mats, rng);
+  root.add(layerB, layerC.group, layerD);
+
+  // Elevated mag-lev transit rings + moving trains + aerial shuttles
+  const transit = buildElevatedTransitSystem(geos, mats);
+  root.add(transit.group);
+  const physicalTransit = buildNocturneTransitNetwork(mats);
+  root.add(physicalTransit.root);
+
+  // Ambient non-user pedestrian crowd around hero district plazas
+  const crowd = buildAmbientCrowd(geos, mats, rng);
+  root.add(crowd.mesh, crowd.headMesh);
 
   // Interconnected road, boulevard (30m), avenue (18m), and architectural bridge (20m) network
   const roadSegments = getMasterplanRoadSegments();
@@ -245,42 +764,72 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   const treeSpecs: Array<{ x: number; z: number; scale: number; tint: number }> = [];
   const foliageTints = [0x4b6855, 0x55735e, 0x435e4c, 0x5d7a61];
 
+  // Radial outer arterial boulevards starting OUTSIDE core districts (never slicing across Central Nexus)
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const innerStart = 320;
+    const armLen = 1900;
+    const mx = Math.cos(a) * (innerStart + armLen * 0.5);
+    const mz = Math.sin(a) * (innerStart + armLen * 0.5);
+    const arm = new THREE.Group();
+    arm.position.set(mx, -0.1, mz);
+    arm.rotation.y = Math.atan2(Math.cos(a), Math.sin(a));
+    addBox(arm, geos, 26, 0.14, armLen, mats.roadAsphalt, 0, 0, 0, false, true);
+    addBox(arm, geos, 0.4, 0.05, armLen - 40, mats.neonCyan, 0, 0.1, 0, false, false);
+    root.add(arm);
+  }
+
+  // Inter-district boulevards CLIPPED cleanly outside both endpoints' building/plaza setbacks
+  const setbackByDistrict = new Map<MasterplanDistrictId, number>();
+  for (const bSpec of MEGABUILDING_SPECS) {
+    setbackByDistrict.set(bSpec.districtId, Math.max(bSpec.widthM, bSpec.depthM) * 0.5 + 32);
+  }
+
   for (const seg of roadSegments) {
-    const dx = seg.end.x - seg.start.x;
-    const dz = seg.end.z - seg.start.z;
-    const length = Math.hypot(dx, dz);
-    const angle = Math.atan2(dx, dz);
-    const mx = (seg.start.x + seg.end.x) * 0.5;
-    const mz = (seg.start.z + seg.end.z) * 0.5;
+    const fullDx = seg.end.x - seg.start.x;
+    const fullDz = seg.end.z - seg.start.z;
+    const fullLen = Math.hypot(fullDx, fullDz);
+    if (fullLen < 1) continue;
+    const ux = fullDx / fullLen;
+    const uz = fullDz / fullLen;
+    const trimStart = setbackByDistrict.get(seg.from) ?? 72;
+    const trimEnd = setbackByDistrict.get(seg.to) ?? 72;
+    const length = fullLen - trimStart - trimEnd;
+    if (length < 24) continue;
+
+    const sx = seg.start.x + ux * trimStart;
+    const sz = seg.start.z + uz * trimStart;
+    const ex = seg.end.x - ux * trimEnd;
+    const ez = seg.end.z - uz * trimEnd;
+    const angle = Math.atan2(fullDx, fullDz);
+    const mx = (sx + ex) * 0.5;
+    const mz = (sz + ez) * 0.5;
 
     const roadGroup = new THREE.Group();
-    roadGroup.position.set(mx, seg.kind === 'bridge' ? 6.0 : 0.08, mz);
+    roadGroup.position.set(mx, seg.kind === 'bridge' ? 6.0 : -0.09, mz);
     roadGroup.rotation.y = angle;
 
-    const deck = addBox(roadGroup, geos, seg.widthM, seg.kind === 'bridge' ? 1.8 : 0.26, length, mats.roadAsphalt, 0, 0, 0, false, true);
+    const deck = addBox(roadGroup, geos, seg.widthM, seg.kind === 'bridge' ? 1.8 : 0.16, length, mats.roadAsphalt, 0, 0, 0, false, true);
     deck.receiveShadow = true;
 
-    // Raised pedestrian sidewalks on both flanks
     for (const side of [-1, 1]) {
       addBox(
         roadGroup,
         geos,
         4.2,
-        0.38,
+        0.24,
         length,
         mats.sidewalkStone,
         side * (seg.widthM * 0.5 + 2.1),
-        0.14,
+        0.04,
         0,
         false,
         true,
       );
     }
 
-    // Center functional guide line
-    addBox(roadGroup, geos, 0.45, 0.06, Math.max(10, length - 40), mats.lightFunctionalPath, 0, 0.16, 0, false, false);
+    addBox(roadGroup, geos, 0.35, 0.05, Math.max(10, length - 12), mats.lightFunctionalPath, 0, 0.1, 0, false, false);
 
-    // Bridge structural piers reaching ground Y = 0
     if (seg.kind === 'bridge') {
       const pierCount = Math.max(2, Math.floor(length / 90));
       for (let i = 1; i < pierCount; i++) {
@@ -288,19 +837,38 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
         addBox(roadGroup, geos, 3.2, 6.2, 3.2, mats.texturedConcrete, -seg.widthM * 0.4, -3.1, zOff, false, true);
         addBox(roadGroup, geos, 3.2, 6.2, 3.2, mats.texturedConcrete, seg.widthM * 0.4, -3.1, zOff, false, true);
       }
+      // Sloped concrete approach ramps so bridge ends ground cleanly to road datum
+      const rampLen = 28;
+      const rampRise = 6.0;
+      const rampHyp = Math.hypot(rampLen, rampRise);
+      const rampPitch = Math.atan2(rampRise, rampLen);
+      for (const endDir of [-1, 1]) {
+        const ramp = addBox(
+          roadGroup,
+          geos,
+          seg.widthM + 4.2,
+          0.9,
+          rampHyp,
+          mats.roadAsphalt,
+          0,
+          -rampRise * 0.5,
+          endDir * (length * 0.5 + rampLen * 0.5 - 1.5),
+          false,
+          true,
+        );
+        ramp.rotation.x = endDir * rampPitch;
+      }
     }
 
     root.add(roadGroup);
 
-    // Populate instanced streetlights & boulevard trees outside the inner nexus r <= 85m zone
     const nx = Math.cos(angle);
     const nz = -Math.sin(angle);
     const steps = Math.max(2, Math.floor(length / 68));
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
-      const px = seg.start.x + dx * t;
-      const pz = seg.start.z + dz * t;
-      if (Math.hypot(px, pz) < 92) continue;
+      const px = sx + (ex - sx) * t;
+      const pz = sz + (ez - sz) * t;
       for (const side of [-1, 1]) {
         const lx = px + nx * side * (seg.widthM * 0.5 + 3.4);
         const lz = pz + nz * side * (seg.widthM * 0.5 + 3.4);
@@ -319,18 +887,57 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   }
 
   buildInstancedStreetlights(root, geos, mats, streetLights);
-  buildInstancedTrees(root, geos, mats, treeSpecs);
+  const treeHandles = buildInstancedTrees(root, geos, mats, treeSpecs);
 
-  // Build all 9 monumental masterplan districts with hierarchical LOD groups
+  // Build all 9 real enclosed multi-floor megabuilding districts + civic plazas
   const districts = {} as Record<MasterplanDistrictId, MasterplanDistrictHandle>;
-  for (const d of MASTERPLAN_DISTRICTS) {
-    const handle = buildMasterplanDistrict(d, mats, geos);
+  for (let i = 0; i < MASTERPLAN_DISTRICTS.length; i++) {
+    const d = MASTERPLAN_DISTRICTS[i];
+    const { handle, built, ripple, plazaGroup } = buildMasterplanDistrict(d, mats, geos, extraDisposables);
     districts[d.id] = handle;
-    root.add(handle.root);
+    builtBuildings.push(built);
+    doorRigs.set(built.doorRig.doorId, built.doorRig);
+    elevatorRigs.set(built.elevatorRig.elevatorId, built.elevatorRig);
+    interactableMeshes.push(...built.interactableMeshes);
+    if (ripple) fountains.push({ ripple, phase: i * 0.37 });
+    root.add(handle.root, plazaGroup);
     streamer.retainAsset(`district:${d.id}:lod3`);
   }
 
+  const syncMechanicals: NocturneMasterplanRuntime['syncMechanicals'] = (doors, elevators, playerX, playerZ) => {
+    for (const d of doors) {
+      const rig = doorRigs.get(d.id);
+      if (!rig) continue;
+      const slide = d.openProgress * rig.halfTravelM;
+      if (rig.slideAxis === 'x') {
+        rig.leftLeaf.position.x = rig.baseLeftX - slide;
+        rig.rightLeaf.position.x = rig.baseRightX + slide;
+      } else {
+        rig.leftLeaf.position.z = rig.baseLeftZ - slide;
+        rig.rightLeaf.position.z = rig.baseRightZ + slide;
+      }
+    }
+    for (const el of elevators) {
+      const rig = elevatorRigs.get(el.id);
+      if (!rig) continue;
+      rig.cabGroup.position.y = el.currentY;
+      const slide = el.doorProgress * 0.85;
+      rig.doorLeft.position.z = -0.95 - slide;
+      rig.doorRight.position.z = 0.95 + slide;
+    }
+    // Occupancy-responsive interior lighting gently brightens when player approaches/enters
+    for (const b of builtBuildings) {
+      const spec = districts[b.districtId].spec;
+      const dist = Math.hypot(playerX - spec.worldCenterX, playerZ - spec.worldCenterZ);
+      const targetIntensity = dist < 82 ? 1.1 : 0.48;
+      for (const m of b.occupancyMats) {
+        m.emissiveIntensity += (targetIntensity - m.emissiveIntensity) * 0.12;
+      }
+    }
+  };
+
   let tickCounter = 0;
+  const animDummy = new THREE.Object3D();
 
   const updateStreaming: NocturneMasterplanRuntime['updateStreaming'] = (params) => {
     tickCounter += 1;
@@ -352,7 +959,7 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
       const handle = districts[d.id];
       const entry = snap.districtLods[d.id];
       handle.currentLod = entry.lod;
-      handle.lod3Group.visible = true; // Always maintain bespoke skyline silhouette
+      handle.lod3Group.visible = true;
       handle.lod1Group.visible = entry.lod === 'LOD0' || entry.lod === 'LOD1' || entry.lod === 'LOD2';
       handle.lod0Group.visible = entry.lod === 'LOD0' || entry.lod === 'LOD1' || interiorActiveIds.has(d.id);
       const showInterior = entry.lod === 'LOD0' || interiorActiveIds.has(d.id);
@@ -368,7 +975,97 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     return snap;
   };
 
-  // Run initial streaming pass from Central Nexus arrival point (0, 0)
+  const animate: NocturneMasterplanRuntime['animate'] = (timeSec, dt, opts) => {
+    // Live draw distance toggles visibility of outer megacity rings cleanly
+    layerB.visible = true;
+    layerC.group.visible = opts.drawDistance !== 'near';
+    layerD.visible = opts.drawDistance === 'far';
+
+    // Crowd density visibility count (no allocation)
+    const ratio =
+      opts.crowdDensity === 'off'
+        ? 0
+        : opts.crowdDensity === 'low'
+          ? 0.35
+          : opts.crowdDensity === 'medium'
+            ? 0.7
+            : 1.0;
+    const visibleAgents = Math.round(crowd.agents.length * ratio);
+    crowd.mesh.count = visibleAgents;
+    crowd.headMesh.count = visibleAgents;
+    crowd.mesh.visible = visibleAgents > 0;
+    crowd.headMesh.visible = visibleAgents > 0;
+
+    const s = opts.ambientMotion ? opts.motionScale : 0;
+
+    // Position crowd silhouettes
+    for (let i = 0; i < visibleAgents; i++) {
+      const ag = crowd.agents[i];
+      if (s > 0) ag.angle += ag.speed * ag.dir * dt * s;
+      const px = ag.cx + Math.cos(ag.angle) * ag.radius;
+      const pz = ag.cz + Math.sin(ag.angle) * ag.radius;
+      const bob = s > 0 ? Math.abs(Math.sin(timeSec * 4.2 + i)) * 0.06 : 0;
+      animDummy.position.set(px, 0.85 * ag.heightScale + bob, pz);
+      animDummy.rotation.set(0, -ag.angle + (ag.dir > 0 ? 0 : Math.PI), 0);
+      animDummy.scale.setScalar(ag.heightScale);
+      animDummy.updateMatrix();
+      crowd.mesh.setMatrixAt(i, animDummy.matrix);
+
+      animDummy.position.set(px, 1.72 * ag.heightScale + bob, pz);
+      animDummy.scale.setScalar(ag.heightScale);
+      animDummy.updateMatrix();
+      crowd.headMesh.setMatrixAt(i, animDummy.matrix);
+    }
+    if (visibleAgents > 0) {
+      crowd.mesh.instanceMatrix.needsUpdate = true;
+      crowd.headMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Position elevated mag-lev transit pods
+    for (const p of transit.pods) {
+      if (s > 0) p.angle += p.speedRadPerSec * p.direction * dt * s;
+      const px = Math.cos(p.angle) * p.radiusM;
+      const pz = Math.sin(p.angle) * p.radiusM;
+      p.obj.position.set(px, p.elevationY, pz);
+      p.obj.rotation.y = -p.angle + (p.direction > 0 ? Math.PI : 0);
+    }
+
+    // Position high-altitude aerial shuttles
+    for (const sh of transit.shuttles) {
+      if (s > 0) sh.angle += sh.speedRadPerSec * dt * s;
+      const px = Math.cos(sh.angle) * sh.radiusM;
+      const pz = Math.sin(sh.angle) * sh.radiusM;
+      const py = sh.elevationY + Math.sin(timeSec * 0.45 + sh.bobPhase) * 4.5 * s;
+      sh.obj.position.set(px, py, pz);
+      sh.obj.rotation.y = -sh.angle + (sh.speedRadPerSec > 0 ? Math.PI : 0);
+    }
+
+    if (s <= 0) return;
+
+    // Animated plaza reflecting pool ripple rings
+    for (const fn of fountains) {
+      const phase = (timeSec * 0.55 + fn.phase) % 1;
+      const scale = 0.65 + phase * 2.85;
+      fn.ripple.scale.set(scale, scale, 1);
+    }
+
+    // Gentle harmonic foliage breeze on boulevard trees
+    if (treeHandles && treeHandles.trees.length > 0 && Math.floor(timeSec * 12) !== Math.floor((timeSec - dt) * 12)) {
+      const breeze = Math.sin(timeSec * 1.1) * 0.22 * s;
+      for (let i = 0; i < treeHandles.trees.length; i++) {
+        const t = treeHandles.trees[i];
+        const localSway = breeze * Math.sin(i * 0.7 + timeSec * 0.5);
+        animDummy.position.set(t.x + localSway, 10.6 * t.scale, t.z);
+        animDummy.rotation.set(0, i * 1.1, localSway * 0.08);
+        animDummy.scale.setScalar(t.scale * 0.9);
+        animDummy.updateMatrix();
+        treeHandles.crownsTop.setMatrixAt(i, animDummy.matrix);
+      }
+      treeHandles.crownsTop.instanceMatrix.needsUpdate = true;
+    }
+  };
+
+  // Run initial streaming & animation positioning pass so Frame 1 is fully populated
   updateStreaming({
     cameraX: 0,
     cameraZ: 0,
@@ -377,14 +1074,28 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     targetDistrictId: 'central-nexus',
     profileId: 'balanced',
   });
+  animate(1.2, 0.016, {
+    ambientMotion: false,
+    crowdDensity: 'medium',
+    drawDistance: 'far',
+    motionScale: 1,
+  });
 
   return {
     root,
     streamer,
     districts,
+    doorRigs,
+    elevatorRigs,
+    interactableMeshes,
+    syncMechanicals,
+    syncTransit: physicalTransit.syncVehicles,
     updateStreaming,
+    animate,
     dispose: () => {
+      physicalTransit.dispose();
       for (const g of geos) g.dispose();
+      for (const d of extraDisposables) d.dispose();
     },
   };
 }
