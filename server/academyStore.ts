@@ -388,6 +388,10 @@ export function registerAcademyRoutes(
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid progress update.' });
       return;
     }
+    if (parsed.data.status === 'completed') {
+      res.status(400).json({ error: 'Lesson completion is awarded only after a server-verified assessment.' });
+      return;
+    }
     const map = { ...getUserProgress(user.id) };
     const prev: LessonProgressRecord = map[found.lesson.id] ?? {
       lessonId: found.lesson.id,
@@ -569,7 +573,7 @@ export function registerAcademyRoutes(
       return;
     }
 
-    const lessonInfo = parsed.data.lessonId ? getLessonById(parsed.data.lessonId) : null;
+    const lessonInfo = parsed.data.lessonId ? findGeneratedLesson(user.id, parsed.data.lessonId) : null;
     const profile = profiles.get(user.id);
     const nowIso = new Date().toISOString();
 
@@ -694,7 +698,7 @@ export function registerAcademyRoutes(
       mode: 'explain',
       style: profiles.get(user.id)?.explanationStyle ?? 'step_by_step',
       prompt: `Forum question title: ${post.title}\nBody: ${post.body}`,
-      lessonTitle: post.lessonId ? getLessonById(post.lessonId)?.lesson.title ?? null : null,
+      lessonTitle: post.lessonId ? findGeneratedLesson(user.id, post.lessonId)?.lesson.title ?? null : null,
     });
     const reply = {
       id: `fr_${crypto.randomUUID().slice(0, 12)}`,
