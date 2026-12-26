@@ -121,7 +121,7 @@ async function call(
   };
 }
 
-test('Worker v3 parity: X-Request-Id, CORS expose, 401/403 before 501, real baseline D1 counts, honest AI 501', async () => {
+test('Worker v3 parity: X-Request-Id, CORS expose, 401/403 before 501, real baseline D1 counts, honest AI configuration gate', async () => {
   const db = new BaselineSqliteD1();
   const env = makeEnv(db);
 
