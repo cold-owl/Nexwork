@@ -10,7 +10,7 @@
 - **Migrations directory:** `database/migrations/`
 - **Preview fallback:** Express API in `server.ts` and supporting `server/` stores; this is not the production Worker runtime.
 
-The repository currently contains migrations `0001`–`0025`. Their presence in Git does **not** establish which migrations are applied to remote D1. The current full-schema rehearsal is local/in-memory SQLite only. Confirm the remote migration ledger and schema with read-only checks before making any production decision.
+The repository currently contains migrations `0001`–`0026`. Migration `0026_the_academy.sql` creates persistent learner profiles, lesson progress, concept mastery, submissions, mentor history, forum posts/replies, and reports. The production Worker routes live in `workers/src/academy.ts` and are dispatched from `workers/src/index.ts`. Their presence in Git does **not** establish which migrations are applied to remote D1. Confirm the remote migration ledger and schema with read-only checks before making any production decision.
 
 > **Safety:** Do not run remote migrations, remote seed commands, or deployments unless the user has explicitly approved that exact operation. The separate D1 provisioning guide describes the gates. Migration `0023_remove_legacy_currencies.sql` is destructive and requires its own additional approval.
 
@@ -31,6 +31,9 @@ A normal Worker deployment is a separate operation from D1 migration. Never add 
 Never commit secrets or expose them through frontend `VITE_*` variables. Configure only after the integration is selected and its callback/origin settings have been verified.
 
 Potential server-side integration credentials include:
+
+- Academy AI: `ACADEMY_AI_API_KEY`, optional `ACADEMY_AI_PROVIDER`, `ACADEMY_AI_ENDPOINT`, and `ACADEMY_AI_MODEL`. The Worker also supports the shared Gemini/AI credentials when explicitly configured.
+- Academy video search: `YOUTUBE_API_KEY` (optional; without it, the API returns a direct YouTube search link and no fabricated video results).
 
 - GitHub OAuth client credentials and token-encryption key.
 - GitHub webhook signing secret.
