@@ -10,7 +10,7 @@ Draftwork is a project-centred collaborative developer ecosystem for taking work
 - **Production API runtime:** Cloudflare Workers (`workers/src/index.ts`), Worker name `draftwork-api`.
 - **Database:** Cloudflare D1, database `draftwork-db`, binding `DB`, configured ID `9cc4c558-81e7-4e24-bd7c-67262d55850f`.
 - **Preview/local fallback:** Express (`server.ts`, `server/store.ts` and supporting stores), normally on port 3000.
-- **Migrations:** Forward-only SQL sequence `database/migrations/0001` through `0026`. Migration 0026 adds persistent Academy learning, mastery, submission, mentor-message and forum tables. The previously documented in-memory rehearsal covered migrations 0001–0025; the extended 26-migration chain still requires a fresh rehearsal before promotion. Neither local rehearsal nor CI proves production D1 has the migrations.
+- **Migrations:** Forward-only SQL sequence `database/migrations/0001` through `0027`. Migration 0026 adds persistent Academy learner/progress/mastery/submission/mentor/forum storage. Migration 0027 adds versioned AI-authored learner curricula with private server-side assessment answer keys. The full 27-migration chain requires a fresh local rehearsal and read-only production D1 inspection before promotion. Neither local rehearsal nor CI proves production D1 has the migrations.
 - **Provisioning:** `scripts/d1-provision.mjs` and the manual-only `.github/workflows/d1-provision-once.yml` provide read-only checks and separately approved write gates.
 
 ## Product areas
