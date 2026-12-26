@@ -1,0 +1,210 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { resetRateLimiterForTests } from './rateLimit.ts';
+import { handleAiAssistantWorkerRoute } from './aiAssistant.ts';
+import type { UserRow } from './mappers.ts';
+import type { D1Database, D1PreparedStatement, D1Result, Env } from './types.ts';
+
+function user(): UserRow {
+  return {
+    id: 'ai-user-1',
+    username: 'aiuser',
+    email: 'aiuser@example.test',
+    password_hash: null,
+    display_name: 'AI User',
+    bio: '',
+    location: '',
+    avatar_url: null,
+    github_username: null,
+    github_url: null,
+    availability: 'open',
+    platform_role: 'user',
+    email_verified_at: null,
+    skills_json: '[]',
+    interests_json: '[]',
+    is_demo: 0,
+    deactivated_at: null,
+    created_at: '2026-12-26T00:00:00.000Z',
+    updated_at: '2026-12-26T00:00:00.000Z',
+  };
+}
+
+function database(): D1Database {
+  return {
+    prepare(sql: string): D1PreparedStatement {
+      return {
+        bind() { return this; },
+        async all<T = unknown>() { return { results: [] as T[] }; },
+        async first<T = unknown>() { return null; },
+        async run() { return { success: true, meta: { changes: 0 } }; },
+      };
+    },
+    async batch<T = unknown>(_statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+      return [];
+    },
+  };
+}
+
+function makeRequest(method = 'POST', body?: unknown): Request {
+  return new Request('https://draftwork-api.example.test/api/ai/execute', {
+    method,
+    headers: {
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      'cf-connecting-ip': '192.0.2.42',
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function invoke(
+  viewer: UserRow | null,
+  method = 'POST',
+  body?: unknown,
+  overrides: Partial<Env> = {},
+): Promise<Response | null> {
+  const request = makeRequest(method, body);
+  const requireAuth = async () => viewer
+    ? { user: viewer, response: null as null }
+    : { user: null, response: new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 }) };
+  return handleAiAssistantWorkerRoute(
+    request,
+    { DB: database(), APP_NAME: 'Draftwork', ENVIRONMENT: 'test', ...overrides } as Env,
+    new URL(request.url).pathname,
+    method,
+    requireAuth,
+  );
+}
+
+test('AI assistant handler ignores unrelated paths and requires POST for execution', async () => {
+  const other = await handleAiAssistantWorkerRoute(
+    new Request('https://draftwork-api.example.test/api/ai/status'),
+    { DB: database(), APP_NAME: 'Draftwork', ENVIRONMENT: 'test' } as Env,
+    '/api/ai/status',
+    'GET',
+    async () => ({ user: user(), response: null }),
+  );
+  assert.equal(other, null);
+
+  const get = await invoke(user(), 'GET');
+  assert.equal(get?.status, 405);
+});
+
+test('AI assistant enforces authentication, capability allowlist, prompt bounds and provider readiness', async () => {
+  resetRateLimiterForTests();
+
+  const unauthenticated = await invoke(null, 'POST', {
+    taskId: 'idea_refinement',
+    prompt: 'Improve this project concept.',
+  });
+  assert.equal(unauthenticated?.status, 401);
+
+  const unknownCapability = await invoke(user(), 'POST', {
+    taskId: 'run_arbitrary_shell_command',
+    prompt: 'Do something.',
+  });
+  assert.equal(unknownCapability?.status, 400);
+
+  const missingPrompt = await invoke(user(), 'POST', {
+    taskId: 'idea_refinement',
+    prompt: '  ',
+  });
+  assert.equal(missingPrompt?.status, 400);
+
+  const unconfigured = await invoke(user(), 'POST', {
+    taskId: 'idea_refinement',
+    prompt: 'Improve this project concept.',
+  });
+  assert.equal(unconfigured?.status, 503);
+  const unconfiguredBody = await unconfigured?.json() as { code: string };
+  assert.equal(unconfiguredBody.code, 'ai_not_configured');
+});
+
+test('AI assistant requires explicit private-context authorization before reading project records', async () => {
+  resetRateLimiterForTests();
+
+  const response = await invoke(user(), 'POST', {
+    taskId: 'task_breakdown',
+    prompt: 'Break this project into tasks.',
+    includePrivateContext: true,
+    projectSlug: 'private-project',
+  }, { AI_PROVIDER: 'gemini', AI_API_KEY: 'test-key' });
+
+  assert.equal(response?.status, 403);
+  const body = await response?.json() as { error: string };
+  assert.match(body.error, /explicit user authorization/i);
+});
+
+test('AI assistant uses the configured provider and returns a review-required draft', async () => {
+  resetRateLimiterForTests();
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; body: string }> = [];
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        body: String(init?.body ?? ''),
+      });
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'A scoped, reviewable project outline.' }] } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+
+    const response = await invoke(user(), 'POST', {
+      taskId: 'idea_refinement',
+      prompt: 'Improve this project concept and list three risks.',
+    }, {
+      AI_PROVIDER: 'gemini',
+      AI_API_KEY: 'test-only-secret',
+      AI_MODEL: 'gemini-test-model',
+    });
+
+    assert.equal(response?.status, 200, await response?.clone().text());
+    const body = await response?.json() as {
+      configured: boolean;
+      status: string;
+      provider: string;
+      model: string;
+      taskId: string;
+      output: string;
+      reviewRequired: boolean;
+    };
+    assert.equal(body.configured, true);
+    assert.equal(body.status, 'completed');
+    assert.equal(body.provider, 'gemini');
+    assert.equal(body.model, 'gemini-test-model');
+    assert.equal(body.taskId, 'idea_refinement');
+    assert.equal(body.output, 'A scoped, reviewable project outline.');
+    assert.equal(body.reviewRequired, true);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /generativelanguage\.googleapis\.com/);
+    assert.match(calls[0].body, /Improve this project concept/);
+    assert.doesNotMatch(JSON.stringify(body), /test-only-secret/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetRateLimiterForTests();
+  }
+});
+
+test('AI assistant returns a controlled upstream error without leaking provider details or secrets', async () => {
+  resetRateLimiterForTests();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response('provider secret failure', { status: 503 })) as typeof fetch;
+
+    const response = await invoke(user(), 'POST', {
+      taskId: 'idea_refinement',
+      prompt: 'Improve this project concept.',
+    }, {
+      AI_PROVIDER: 'gemini',
+      AI_API_KEY: 'do-not-leak-this',
+    });
+
+    assert.equal(response?.status, 502);
+    const body = await response?.text() ?? '';
+    assert.match(body, /failed or timed out/i);
+    assert.doesNotMatch(body, /do-not-leak-this|provider secret failure/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetRateLimiterForTests();
+  }
+});
