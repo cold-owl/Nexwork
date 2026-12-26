@@ -748,7 +748,7 @@ test('personal data export includes the owner’s Academy and AI usage records w
   ).run(owner.userId, now);
   db.prepare(
     "INSERT INTO community_post_tags (id, post_id, tag) VALUES ('community-tag-export', 'community-export', 'backend')",
-  );
+  ).run();
   db.prepare(
     "INSERT INTO notifications (id, user_id, type, content, link_path, read_at, created_at) VALUES ('notification-export', ?, 'system', 'Your profile was updated', '/profile', NULL, ?)",
   ).run(owner.userId, now);
