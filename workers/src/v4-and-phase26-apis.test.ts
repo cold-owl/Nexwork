@@ -763,6 +763,25 @@ test('personal data export includes the owner’s Academy and AI usage records w
   ).run(owner.userId, now);
 
   db.prepare(
+    'INSERT INTO projects (id, slug, owner_id, name, short_description, full_description, category, project_type, difficulty, last_activity_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run('project-export', 'export-project', owner.userId, 'My Export Project', 'Short summary', 'Full project description', 'developer-tools', 'new_idea', 'beginner', now, now, now);
+  db.prepare(
+    "INSERT INTO project_tasks (id, project_id, creator_id, assigned_user_id, title, description, difficulty, status, priority, labels_json, created_at, updated_at) VALUES ('task-export', 'project-export', ?, ?, 'My export task', 'A task owned by me', 'beginner', 'open', 'medium', '[]', ?, ?)",
+  ).run(owner.userId, other.userId, now, now);
+  db.prepare(
+    "INSERT INTO project_discussions (id, project_id, user_id, title, content, kind, created_at, updated_at) VALUES ('discussion-export', 'project-export', ?, 'My project question', 'Project discussion content', 'question', ?, ?)",
+  ).run(owner.userId, now, now);
+  db.prepare(
+    "INSERT INTO discussion_comments (id, discussion_id, user_id, content, created_at) VALUES ('discussion-comment-export', 'discussion-export', ?, 'A reply in my discussion', ?)",
+  ).run(other.userId, now);
+  db.prepare(
+    "INSERT INTO project_documents (id, project_id, section, title, slug, content_markdown, sort_order, author_id, updated_by_user_id, created_at, updated_at) VALUES ('document-export', 'project-export', 'Architecture', 'My design notes', 'my-design-notes', 'Private project notes owned by this account', 0, ?, ?, ?, ?)",
+  ).run(owner.userId, owner.userId, now, now);
+  db.prepare(
+    "INSERT INTO project_invitations (id, project_id, inviter_id, invitee_user_id, role, message, token_hash, status, expires_at, created_at) VALUES ('invitation-export', 'project-export', ?, ?, 'contributor', 'Join my project', 'private-invitation-token-hash', 'pending', ?, ?)",
+  ).run(owner.userId, other.userId, new Date(Date.now() + 86_400_000).toISOString(), now);
+
+  db.prepare(
     'INSERT INTO portfolio_profiles (user_id, headline, introduction, updated_at) VALUES (?, ?, ?, ?)',
   ).run(owner.userId, 'Backend Engineer', 'I build resilient services.', now);
   db.prepare(
@@ -815,6 +834,12 @@ test('personal data export includes the owner’s Academy and AI usage records w
   assert.equal(response.json.academy.generatedPlans[0].plan_json, '{"privateAnswerKey":2}');
   assert.equal(response.json.aiUsageLogs.length, 1);
   assert.equal(response.json.aiUsageLogs[0].id, 'ai-usage-export');
+  assert.equal(response.json.projectActivity.projects[0].id, 'project-export');
+  assert.equal(response.json.projectActivity.tasks[0].id, 'task-export');
+  assert.equal(response.json.projectActivity.discussions[0].id, 'discussion-export');
+  assert.equal(response.json.projectActivity.discussionComments[0].id, 'discussion-comment-export');
+  assert.equal(response.json.projectActivity.documents[0].id, 'document-export');
+  assert.equal(response.json.projectActivity.invitations[0].id, 'invitation-export');
   assert.equal(response.json.professional.portfolioProfile.headline, 'Backend Engineer');
   assert.equal(response.json.professional.caseStudies[0].id, 'case-export');
   assert.equal(response.json.professional.externalProviderConnections[0].id, 'provider-export');
@@ -826,6 +851,6 @@ test('personal data export includes the owner’s Academy and AI usage records w
   assert.equal(response.json.ecosystem.ownedGuilds[0].id, 'guild-export');
   assert.equal(response.json.ecosystem.reputationLedger[0].id, 'reputation-export');
   assert.doesNotMatch(response.text, /post-other|Other question|Private other record|Private Other Profile/);
-  assert.doesNotMatch(response.text, /password_hash|token_hash|test-secret|very-secret-token-reference|external-workspace-secret/);
+  assert.doesNotMatch(response.text, /password_hash|token_hash|test-secret|very-secret-token-reference|external-workspace-secret|private-invitation-token-hash/);
   db.close();
 });
