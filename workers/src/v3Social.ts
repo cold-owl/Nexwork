@@ -600,7 +600,7 @@ export async function handleV3SocialWorkerRoute(
       const timestamp = stamp();
       await env.DB.prepare(
         "INSERT INTO opportunities (id,organization_id,project_id,created_by_user_id,title,role_title,compensation_type,compensation_summary,description,required_skills_json,eligibility,availability_expectation,deadline_date,status,created_at,updated_at) " +
-        "VALUES (?,NULL,?,?,?,?,?,?,?,?,?,'','',NULL,?,?,?)",
+        "VALUES (?,NULL,?,?,?,?,?,?,?,?,'','',NULL,?,?,?)",
       ).bind(opportunityId, projectId, auth.user.id, parsed.data.title, parsed.data.roleTitle, parsed.data.compensationType,
         parsed.data.compensationSummary, parsed.data.description, JSON.stringify(parsed.data.requiredSkills), parsed.data.status, timestamp, timestamp).run();
       const saved = await getOpportunity(env.DB, opportunityId);
