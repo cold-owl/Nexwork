@@ -11,6 +11,7 @@ import { canTransitionOpportunityStatus, explainTalentMatch, type OpportunitySta
 import { SECURITY_HEADER_ASSESSMENT } from '../../src/lib/v3AdminPlatform.ts';
 import { isSafeHttpUrl } from '../../src/lib/validation.ts';
 import { bytesToBase64Url, sha256Hex } from './crypto.ts';
+import { getAiAssistantProviderStatus } from './aiAssistant.ts';
 import { isMissingSchemaError, isUniqueConstraintError } from './d1Compat.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
 import type { UserRow } from './mappers.ts';
@@ -147,20 +148,15 @@ export async function handleV3WorkerRoute(
   }
 
   if (pathname === '/api/ai/status' && method === 'GET') {
-    const configuredProvider = (env.AI_PROVIDER || '').trim().toLowerCase();
-    const hasExplicitCustomProvider = Boolean(configuredProvider && configuredProvider !== 'gemini' && configuredProvider !== 'google');
-    const hasCustom = hasExplicitCustomProvider && Boolean(env.AI_API_KEY);
-    const hasGemini = Boolean(env.GEMINI_API_KEY) && !hasExplicitCustomProvider;
-    const hasImplicitGemini = !configuredProvider && Boolean(env.AI_API_KEY);
-    const configured = hasCustom || hasGemini || hasImplicitGemini;
+    const ai = getAiAssistantProviderStatus(env);
     return jsonResponse(
       {
-        configured,
-        provider: hasCustom ? env.AI_PROVIDER : (hasGemini || hasImplicitGemini) ? 'gemini' : null,
-        model: configured ? env.AI_MODEL ?? (hasCustom ? 'configured-server-default' : 'gemini-2.5-flash') : null,
+        configured: ai.configured,
+        provider: ai.provider,
+        model: ai.model,
         capabilitiesCount: AI_CAPABILITY_REGISTRY.length,
         safeguards: AI_SAFEGUARDS,
-        message: configured
+        message: ai.configured
           ? 'Server-side AI provider credentials detected. Live execution is handled by the Cloudflare Worker adapter; generated output remains a draft for human review.'
           : 'AI provider is not configured on this Worker. Set GEMINI_API_KEY or AI_PROVIDER and AI_API_KEY via wrangler secret put. No outputs are fabricated.',
       },
