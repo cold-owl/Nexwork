@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Bookmark } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
@@ -157,8 +157,27 @@ export default function DashboardPage() {
     error: null,
   });
 
-  const [taskStatusFilter, setTaskStatusFilter] = useState<InboxStatusFilter>('all');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlStatus = searchParams.get('status');
+  const initialStatusFilter: InboxStatusFilter =
+    urlStatus === 'open' || urlStatus === 'in_progress' || urlStatus === 'in_review' || urlStatus === 'completed'
+      ? urlStatus
+      : 'all';
+
+  const [taskStatusFilter, setTaskStatusFilter] = useState<InboxStatusFilter>(initialStatusFilter);
   const [taskProjectFilter, setTaskProjectFilter] = useState<string>('all');
+
+  useEffect(() => {
+    const param = searchParams.get('status');
+    const next: InboxStatusFilter =
+      param === 'open' || param === 'in_progress' || param === 'in_review' || param === 'completed'
+        ? param
+        : 'all';
+    setTaskStatusFilter(next);
+    if (next !== 'all') {
+      setFocus('building');
+    }
+  }, [searchParams]);
 
   // Sequence guards so stale async responses never overwrite newer state or another signed-in user.
   const dashboardReqRef = useRef(0);
@@ -882,7 +901,14 @@ export default function DashboardPage() {
                     <select
                       aria-label="Filter tasks by status"
                       value={taskStatusFilter}
-                      onChange={(e) => setTaskStatusFilter(e.target.value as InboxStatusFilter)}
+                      onChange={(e) => {
+                        const val = e.target.value as InboxStatusFilter;
+                        setTaskStatusFilter(val);
+                        const next = new URLSearchParams(searchParams);
+                        if (val === 'all') next.delete('status');
+                        else next.set('status', val);
+                        setSearchParams(next, { replace: true });
+                      }}
                       className="h-8 text-xs nocturne-field"
                     >
                       <option value="all" className="bg-canvas text-ink">All statuses</option>

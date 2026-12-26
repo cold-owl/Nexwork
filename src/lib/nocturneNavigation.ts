@@ -42,7 +42,7 @@ export const NOCTURNE_PLACES: readonly UnifiedPlace[] = [
     code: '01',
     label: 'Home',
     worldName: 'Central Nexus',
-    purpose: 'Orientation, recent work, and city entry',
+    purpose: 'Orientation, notifications, account, and city entry',
     route: '/',
     appDistrictId: 'home',
     defaultWorkspaceMode: 'explore',
@@ -87,11 +87,11 @@ export const NOCTURNE_PLACES: readonly UnifiedPlace[] = [
   {
     id: 'observatory',
     code: '05',
-    label: 'Milestones',
+    label: 'Roadmaps',
     worldName: 'Observatory',
-    purpose: 'Roadmaps, progress, and notifications',
-    route: '/notifications',
-    appDistrictId: 'dashboard',
+    purpose: 'Roadmaps, milestones, timelines, and project progress',
+    route: '/discover?view=roadmap',
+    appDistrictId: 'discover',
     defaultWorkspaceMode: 'destination',
     showInQuickStrip: false,
   },
@@ -149,9 +149,13 @@ export function getPlaceByMasterplanId(id: MasterplanDistrictId): UnifiedPlace {
  * Resolve ANY application route pathname to its canonical physical district
  * so the 3D world and application workspace never drift out of sync.
  */
-export function resolveMasterplanDistrictForRoute(pathname: string): MasterplanDistrictId {
+export function resolveMasterplanDistrictForRoute(pathname: string, search = ''): MasterplanDistrictId {
   const path = pathname.toLowerCase();
-  if (path === '/' || path === '') return 'central-nexus';
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const tab = params.get('tab')?.toLowerCase() ?? null;
+  const view = params.get('view')?.toLowerCase() ?? null;
+
+  if (path === '/' || path === '' || path.startsWith('/notifications')) return 'central-nexus';
   if (path.startsWith('/wallet') || path.startsWith('/credits') || path.startsWith('/services') || path.startsWith('/orders')) {
     return 'exchange';
   }
@@ -180,11 +184,17 @@ export function resolveMasterplanDistrictForRoute(pathname: string): MasterplanD
   ) {
     return 'commons';
   }
-  if (path.startsWith('/repositories') || path.startsWith('/search') || path.startsWith('/about') || path.startsWith('/privacy') || path.startsWith('/terms') || path.startsWith('/guidelines')) {
+  if (path.startsWith('/projects/') && (tab === 'roadmap' || tab === 'activity')) {
+    return 'observatory';
+  }
+  if (path.startsWith('/discover') && view === 'roadmap') {
+    return 'observatory';
+  }
+  if (path.startsWith('/projects/') && (tab === 'knowledge' || tab === 'docs')) {
     return 'archive';
   }
-  if (path.startsWith('/notifications')) {
-    return 'observatory';
+  if (path.startsWith('/repositories') || path.startsWith('/search') || path.startsWith('/about') || path.startsWith('/privacy') || path.startsWith('/terms') || path.startsWith('/guidelines')) {
+    return 'archive';
   }
   if (path.startsWith('/dashboard') || path.startsWith('/assistant') || path.startsWith('/cloud')) {
     return 'task-court';
@@ -200,8 +210,8 @@ export function resolveMasterplanDistrictForRoute(pathname: string): MasterplanD
   return 'central-nexus';
 }
 
-export function resolvePlaceForRoute(pathname: string): UnifiedPlace {
-  return getPlaceByMasterplanId(resolveMasterplanDistrictForRoute(pathname));
+export function resolvePlaceForRoute(pathname: string, search = ''): UnifiedPlace {
+  return getPlaceByMasterplanId(resolveMasterplanDistrictForRoute(pathname, search));
 }
 
 /**

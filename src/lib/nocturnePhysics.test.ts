@@ -251,7 +251,11 @@ test('all 9 real enclosed megabuildings let a human physically walk from plaza t
   assert.ok(physicsWorld.colliders.length > 200);
   assert.equal(physicsWorld.doors.length, 9);
   assert.equal(physicsWorld.elevators.length, 9);
-  assert.equal(physicsWorld.stairs.length, 9);
+  const expectedStairFlights = MEGABUILDING_SPECS.reduce(
+    (sum, spec) => sum + Math.max(0, spec.floors.length - 1),
+    0,
+  );
+  assert.equal(physicsWorld.stairs.length, expectedStairFlights);
   assert.ok(interactables.length >= 9 * 4);
 
   for (const b of MEGABUILDING_SPECS) {

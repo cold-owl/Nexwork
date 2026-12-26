@@ -11,6 +11,7 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from './AuthContext';
+import { NOCTURNE_ROOM_TRAVEL_EVENT } from '../lib/nocturneEvents';
 import type { CommunityPost, ProjectSummary } from '../types/domain';
 import {
   WORLD_HISTORY_STORAGE_KEY,
@@ -257,11 +258,22 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     }
   }, [isProjectSanctuary]);
 
+  const preserveExploreUntilRef = useRef(0);
+  useEffect(() => {
+    const onRoomTravel = () => {
+      preserveExploreUntilRef.current = performance.now() + 1200;
+      setWorkspaceModeState('explore');
+    };
+    window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
+    return () => window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
+  }, []);
+
   // Sync spatial composition state cleanly when navigating via real links or browser history
   useEffect(() => {
     setViewModeState('district');
     setWorkspaceModeState((prev) => {
       if (activeDistrict === 'home') return 'explore';
+      if (performance.now() < preserveExploreUntilRef.current) return 'explore';
       return prev === 'focused' ? 'focused' : 'destination';
     });
     setHoveredEntity(null);

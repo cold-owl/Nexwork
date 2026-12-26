@@ -19,7 +19,15 @@ import { useOptionalWorld } from '../../app/WorldContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { readSavedExperiencePreference, type CapabilityId } from '../../lib/ecosystem';
 import { NOCTURNE_PLACES } from '../../lib/nocturneNavigation';
-import { NOCTURNE_MASTERPLAN_TRAVEL_EVENT, NOCTURNE_POINTER_LOCK_EVENT } from '../../lib/nocturneEvents';
+import {
+  getConcreteNavigationRoute,
+  searchEndpointRooms,
+} from '../../lib/nocturneEndpointRegistry';
+import {
+  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
+  NOCTURNE_POINTER_LOCK_EVENT,
+  NOCTURNE_ROOM_TRAVEL_EVENT,
+} from '../../lib/nocturneEvents';
 import type { SearchResults } from '../../types/domain';
 
 interface PaletteItem {
@@ -192,6 +200,25 @@ export function CommandPalette() {
       group: 'Place',
     }));
 
+    const roomMatches: PaletteItem[] = q
+      ? searchEndpointRooms(q).slice(0, 12).map((rm) => {
+          const targetRoute = getConcreteNavigationRoute(rm);
+          return {
+            id: `room-${rm.roomId}`,
+            label: rm.roomName,
+            subtitle: `${rm.buildingName} · ${rm.floorLabel} · ${rm.label}`,
+            action: () => {
+              world?.setViewMode('district');
+              world?.setWorkspaceMode('explore');
+              updateRenderSettings({ cameraMode: 'first-person' });
+              window.dispatchEvent(new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, { detail: { roomId: rm.roomId } }));
+              navigate(targetRoute);
+            },
+            group: 'Room',
+          };
+        })
+      : [];
+
     const recentItems: PaletteItem[] = !q && world?.recentProjects.length
       ? world.recentProjects.slice(0, 3).map((proj) => ({
           id: `recent-${proj.slug}`,
@@ -313,7 +340,7 @@ export function CommandPalette() {
         group: 'Extension',
       });
     }
-    return [...filteredStatic, ...dynamic];
+    return [...filteredStatic, ...roomMatches, ...dynamic];
   }, [query, remote, extHits, theme, toggleTheme, world, cycleTimeOfDay, updateRenderSettings, navigate]);
 
   const runItem = (item: PaletteItem | undefined) => {

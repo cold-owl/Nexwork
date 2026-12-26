@@ -23,7 +23,6 @@ import {
 import { getChamberById } from '../../lib/academy';
 import {
   getNearestProximityPrompt,
-  resolveWorldCollisions,
   type ProximityPromptTarget,
 } from '../../lib/nocturneAssets';
 import {
@@ -37,9 +36,8 @@ import {
   getTaskCourtOverviewCameraPose,
   type TaskRegionId,
 } from '../../lib/spatialTaskCourt';
-import { getDistrictById as getWorldDistrict } from '../../lib/spatialWorld';
 import { NocturnePostShader, createWorldPalette } from './worldMaterials';
-import { buildDraftworkWorld, type WorldEntityMeta } from './worldBuilders';
+import type { WorldEntityMeta } from './worldBuilders';
 import { createSpatialTaskCourtController } from './spatialTaskBuilders';
 import { SpatialLiteWorldMap } from './SpatialLiteWorldMap';
 import { NOCTURNE_SCROLL_EVENT } from '../motion/NocturneScrollChoreography';
@@ -74,11 +72,16 @@ import {
   type PlayerPhysicsState,
 } from '../../lib/nocturnePhysics';
 import {
+  MEGABUILDING_SPECS,
   buildMasterPhysicsWorld,
   getPlazaSpawnWorld,
   locatePlayerInWorld,
   type WorldBuildingInteractable,
 } from '../../lib/nocturneBuildingSpecs';
+import {
+  getBuildingRoomCameraPose,
+  getEndpointRoomByRoomId,
+} from '../../lib/nocturneEndpointRegistry';
 import {
   NOCTURNE_BOARD_TRANSIT_EVENT,
   NOCTURNE_CHOREOGRAPHY_EXIT_EVENT,
@@ -92,6 +95,7 @@ import {
   NOCTURNE_POINTER_LOCK_EVENT,
   NOCTURNE_POINTER_LOCK_STATE_EVENT,
   NOCTURNE_PROXIMITY_EVENT,
+  NOCTURNE_ROOM_TRAVEL_EVENT,
   NOCTURNE_STREAMING_SNAPSHOT_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
   NOCTURNE_TRANSIT_SKIP_EVENT,
@@ -453,14 +457,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy?.() ?? 1;
     const palette = createWorldPalette(themeRef.current, maxAniso, isSw);
-    const particleCount = isSw ? 120 : Math.round(280 * initialTier.particleFactor);
-    const world = buildDraftworkWorld(palette, particleCount);
-    // Demote legacy pillar/ring sculptures completely out of the playable megacity core.
-    // Only mount standalone atmospheric sky dome so Central Nexus and all 9 districts
-    // are 100% pure enclosed multi-floor architectural complexes.
-    world.root.visible = false;
-    scene.add(world.root);
-
+    // Standalone atmospheric sky dome only — zero legacy sculpture meshes are built or mounted.
     const skyDomeGeo = new THREE.SphereGeometry(4600, 32, 24);
     const skyDomeMesh = new THREE.Mesh(skyDomeGeo, palette.skyMaterial);
     skyDomeMesh.name = 'nocturne-standalone-sky-dome';
@@ -667,56 +664,33 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     };
     runMasterplanStreaming(performance.now(), true);
 
-    const projectsOrigin = getWorldDistrict('projects').position;
+    // Standalone interactable list strictly for active Sanctuary / Task Court artifacts
+    // (zero legacy sculpture interactables or hidden world meshes).
+    const taskCourtInteractables: THREE.Object3D[] = [];
+    const registerSanctuaryInteractable = (obj: THREE.Object3D) => {
+      if (!taskCourtInteractables.includes(obj)) taskCourtInteractables.push(obj);
+    };
+    const unregisterSanctuaryInteractable = (obj: THREE.Object3D) => {
+      const idx = taskCourtInteractables.indexOf(obj);
+      if (idx >= 0) taskCourtInteractables.splice(idx, 1);
+    };
+
+    const projectPavilion = getMasterplanDistrictById('project-district');
+    const projectsOriginRaw = getMasterplanCenterWorld(projectPavilion);
+    const projectsOrigin = { x: projectsOriginRaw.x, y: 0, z: projectsOriginRaw.z };
     const taskCourt = createSpatialTaskCourtController(
       palette,
-      projectsOrigin,
-      world.registerInteractable,
-      world.unregisterInteractable,
+      { x: projectsOrigin.x, y: 0, z: projectsOrigin.z },
+      registerSanctuaryInteractable,
+      unregisterSanctuaryInteractable,
       maxAniso,
     );
-    taskCourt.group.position.set(projectsOrigin.x, projectsOrigin.y, projectsOrigin.z);
+    taskCourt.group.position.set(projectsOrigin.x, 0, projectsOrigin.z);
     scene.add(taskCourt.group);
 
-    const syncDynamicData = () => {
-      world.rebuildProjectNodes(
-        projectsRef.current.map((p) => ({
-          slug: p.slug,
-          name: p.name,
-          category: p.category,
-          maturityLevel: p.maturityLevel,
-          openTaskCount: p.openTaskCount,
-          contributorCount: p.contributorCount,
-        })),
-      );
-      if (selectedDiscoverRef.current) {
-        world.highlightProjectNode(selectedDiscoverRef.current);
-      }
-      const uniquePeople = new Map<string, { id: string; label: string; username: string }>();
-      for (const post of postsRef.current) {
-        if (!uniquePeople.has(post.username)) {
-          uniquePeople.set(post.username, {
-            id: post.id,
-            label: post.displayName,
-            username: post.username,
-          });
-        }
-      }
-      world.rebuildCommunityNodes(Array.from(uniquePeople.values()));
-    };
-    syncDynamicData();
     let cachedSanctuaryLayout = sanctuaryDataRef.current
       ? computeProjectSanctuaryLayout(sanctuaryDataRef.current)
       : null;
-    const getTaskPositionsMap = (): Record<string, { x: number; y: number; z: number }> | undefined => {
-      const tcLayout = taskCourt.getLayout();
-      if (!tcLayout) return undefined;
-      const map: Record<string, { x: number; y: number; z: number }> = {};
-      for (const n of tcLayout.nodes) {
-        map[n.id] = { x: n.position.x, y: n.position.y + n.spineHeight * 0.6, z: n.position.z };
-      }
-      return map;
-    };
 
     const syncInteractiveSanctuary = () => {
       cachedSanctuaryLayout = sanctuaryDataRef.current
@@ -730,26 +704,21 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         themeRef.current,
         capsRef.current.reducedMotion,
       );
-      world.rebuildInteractiveProjectSanctuary(
-        sanctuaryDataRef.current,
-        sanctuarySelRef.current,
-        getTaskPositionsMap(),
-      );
     };
 
     if (sanctuaryDataRef.current) {
       syncInteractiveSanctuary();
     } else {
       taskCourt.sync(null, null, null, taskFilterRef.current, themeRef.current, true);
-      world.rebuildActiveProjectSanctuary(telemetryRef.current);
     }
-    rebuildDataRef.current = syncDynamicData;
+    rebuildDataRef.current = () => {
+      // Megacity district buildings are pure static enclosed architecture driven by the endpoint registry.
+    };
     rebuildSanctuaryRef.current = () => {
-      world.rebuildActiveProjectSanctuary(telemetryRef.current);
+      // Active project sanctuary state syncs via taskCourt without rebuilding legacy sculptures.
     };
     rebuildInteractiveSanctuaryRef.current = syncInteractiveSanctuary;
     highlightSanctuaryRef.current = () => {
-      world.highlightSanctuarySelection(sanctuarySelRef.current);
       taskCourt.updateSelectionAndFilter(
         sanctuarySelRef.current,
         focusedRegionRef.current,
@@ -757,8 +726,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         themeRef.current,
       );
     };
-    highlightDiscoverRef.current = (slug: string | null) => {
-      world.highlightProjectNode(slug);
+    highlightDiscoverRef.current = () => {
+      // Discover highlights run via room & workspace state rather than legacy sculpture nodes.
     };
 
     // Hardware-GPU selective post-processing pipeline (bypassed on SwiftShader software GL)
@@ -913,29 +882,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       renderer.compile(scene, camera);
     }
 
-    const pickRingMat = (id: WorldDistrictId) => {
-      if (id === 'gaming') return palette.indigoVioletGlow;
-      if (id === 'community' || id === 'projects' || id === 'wallet') return palette.highlightVioletGlow;
-      if (id === 'dashboard' || id === 'profile' || id === 'settings') return palette.silverGlow;
-      return palette.electricVioletGlow;
-    };
-
     const moodColorTmp = new THREE.Color();
     let highlightedDistrict: WorldDistrictId = districtRef.current;
 
     const applyHighlightDistrict = (focusId: WorldDistrictId, snapMood: boolean) => {
       highlightedDistrict = focusId;
       const dMeta = getDistrictById(focusId);
-      for (const d of WORLD_DISTRICTS) {
-        const ring = world.beaconRings[d.id];
-        if (ring) {
-          ring.material = d.id === focusId ? pickRingMat(d.id) : palette.poolRing;
-        }
-      }
-      for (const edge of world.causewayEdges) {
-        const linked = edge.from === focusId || edge.to === focusId;
-        edge.rail.material = linked ? palette.ribbonActive : palette.ribbonInactive;
-      }
       moodColorTmp.setHex(dMeta.moodGlowHex);
       hubPoint.color.copy(moodColorTmp);
       hubPoint.position.set(dMeta.position.x, 8.2, dMeta.position.z + 4.5);
@@ -1024,7 +976,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         flightTotalDist = flightStartPos.distanceTo(desiredPos);
         targetFov = 48;
       } else if (useSanctuaryPose) {
-        world.root.visible = false; // Keep sanctuary sleek and pure without legacy pillars
         flightStartPos.copy(baseCameraPos);
         desiredPos.set(pose.position.x, Math.max(2.0, pose.position.y), pose.position.z);
         desiredTarget.set(pose.target.x, pose.target.y, pose.target.z);
@@ -1032,7 +983,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         targetFov = focusedTaskNode ? 36 : WORLD_DEFAULT_FOV;
       } else if (settingsRef.current.cameraMode === 'first-person') {
         // In Walk mode, changing routes NEVER teleports through walls; preserve valid physical capsule!
-        world.root.visible = false;
         masterplanRoamActive = true;
         activeChoreography = null;
         desiredPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
@@ -1044,7 +994,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         );
         targetFov = 62;
       } else {
-        world.root.visible = false;
         flightStartPos.copy(baseCameraPos);
         desiredPos.set(playerState.x - 42, Math.max(38, playerState.y + 44), playerState.z - 68);
         desiredTarget.set(playerState.x, Math.max(4, playerState.y + 6), playerState.z);
@@ -1599,9 +1548,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           nextZ = Math.max(-halfW, Math.min(halfW, desiredTarget.z + deltaZ));
         } else {
           const clamped = clampPanTarget(desiredTarget.x + deltaX, desiredTarget.z + deltaZ);
-          const resolved = resolveWorldCollisions(clamped.x, clamped.z, world.colliders, 1.5);
-          nextX = resolved.x;
-          nextZ = resolved.z;
+          nextX = clamped.x;
+          nextZ = clamped.z;
         }
         const appliedX = nextX - desiredTarget.x;
         const appliedZ = nextZ - desiredTarget.z;
@@ -1776,15 +1724,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           camera.lookAt(currentTarget);
         }
 
-        for (const a of world.animated) {
-          if (a.kind === 'spinY') a.obj.rotation.y += a.speed * dt * motionScale;
-          else if (a.kind === 'spinX') a.obj.rotation.x += a.speed * dt * motionScale;
-          else if (a.kind === 'spinZ') a.obj.rotation.z += a.speed * dt * motionScale;
-          else if (a.kind === 'bob' && typeof a.baseY === 'number') {
-            a.obj.position.y =
-              a.baseY + Math.sin(shaderTime * a.speed + (a.phase ?? 0)) * (a.amp ?? 0.08) * motionScale;
-          }
-        }
         // Animate the living 6 km megacity: transit pods, sky shuttles, ambient crowd, elevators, rotors, fountains, tree breeze
         masterplan.animate(shaderTime, dt, {
           ambientMotion: settingsRef.current.ambientMotion && !capsRef.current.reducedMotion,
@@ -1881,13 +1820,13 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const canvas = renderer.domElement;
 
     const getEntityAtClientPoint = (clientX: number, clientY: number): WorldEntityMeta | null => {
-      if (!world.root.visible) return null;
+      if (!isSanctuaryRef.current || taskCourtInteractables.length === 0) return null;
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(world.interactables, false);
+      const hits = raycaster.intersectObjects(taskCourtInteractables, false);
       if (hits.length > 0) {
         return (hits[0].object.userData?.entity as WorldEntityMeta | undefined) ?? null;
       }
@@ -2251,6 +2190,52 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       scheduleTick();
     };
 
+    const onRoomTravel = (e: Event) => {
+      const custom = e as CustomEvent<{ roomId?: string }>;
+      const roomId = custom.detail?.roomId;
+      if (!roomId) return;
+      const room = getEndpointRoomByRoomId(roomId);
+      if (!room) return;
+      const spec = MEGABUILDING_SPECS.find((b) => b.districtId === room.districtId);
+      if (!spec) return;
+      const floorStep = spec.floors[1]?.elevationY ?? 5.4;
+      const pose = getBuildingRoomCameraPose(
+        room,
+        spec.widthM,
+        spec.depthM,
+        spec.atriumWidthM,
+        spec.atriumDepthM,
+        spec.wallThicknessM,
+        floorStep,
+      );
+      const worldX = spec.worldCenterX + pose.localCamOffset.x;
+      const worldZ = spec.worldCenterZ + pose.localCamOffset.z;
+      const floorY = spec.floors[room.floorIndex]?.elevationY ?? 0;
+      const lookX = spec.worldCenterX + pose.localLookOffset.x;
+      const lookZ = spec.worldCenterZ + pose.localLookOffset.z;
+      const yaw = Math.atan2(lookX - worldX, lookZ - worldZ);
+
+      playerState = createInitialPlayerState(worldX, floorY, worldZ, yaw);
+      settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+      masterplanRoamActive = true;
+      activeMasterplanDistrictId = spec.districtId;
+      activeInteriorDistrictId = spec.districtId;
+      activeChoreography = null;
+      emitChoreographyState('engage', spec.districtId, null);
+
+      baseCameraPos.set(worldX, floorY + PLAYER_EYE_HEIGHT_M, worldZ);
+      desiredPos.copy(baseCameraPos);
+      desiredTarget.set(lookX, floorY + 1.35, lookZ);
+      currentTarget.copy(desiredTarget);
+      camera.position.copy(baseCameraPos);
+      camera.lookAt(currentTarget);
+      targetFov = pose.fov ?? 58;
+      runMasterplanStreaming(performance.now(), true);
+      lastOrientationEmit = 0;
+      needsRender = true;
+      scheduleTick();
+    };
+
     const onChoreographyExit = () => {
       const targetId = activeInteriorDistrictId ?? activeMasterplanDistrictId;
       if (!targetId) return;
@@ -2359,6 +2344,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     window.addEventListener(NOCTURNE_SCROLL_EVENT, onWorkspaceScroll);
     window.addEventListener('academy:chamber-change', onAcademyChamberChange);
     window.addEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
+    window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
     window.addEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
     window.addEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);
     window.addEventListener(NOCTURNE_POINTER_LOCK_EVENT, onTogglePointerLock);
@@ -2399,6 +2385,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       window.removeEventListener(NOCTURNE_SCROLL_EVENT, onWorkspaceScroll);
       window.removeEventListener('academy:chamber-change', onAcademyChamberChange);
       window.removeEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
+      window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
       window.removeEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
       window.removeEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);
       window.removeEventListener(NOCTURNE_POINTER_LOCK_EVENT, onTogglePointerLock);
@@ -2415,7 +2402,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       masterplanMats.dispose();
       skyDomeGeo.dispose();
       envTarget.dispose();
-      for (const g of world.geometries) g.dispose();
       for (const d of palette.disposables) d.dispose();
       renderer.dispose();
       hoverCbRef.current(null);

@@ -27,7 +27,11 @@ test('every application route resolves deterministically to its matching physica
   assert.equal(resolveMasterplanDistrictForRoute('/projects/my-app'), 'project-district');
   assert.equal(resolveMasterplanDistrictForRoute('/repositories'), 'archive');
   assert.equal(resolveMasterplanDistrictForRoute('/search'), 'archive');
-  assert.equal(resolveMasterplanDistrictForRoute('/notifications'), 'observatory');
+  assert.equal(resolveMasterplanDistrictForRoute('/notifications'), 'central-nexus');
+  assert.equal(resolveMasterplanDistrictForRoute('/discover', '?view=roadmap'), 'observatory');
+  assert.equal(resolveMasterplanDistrictForRoute('/projects/my-app', '?tab=roadmap'), 'observatory');
+  assert.equal(resolveMasterplanDistrictForRoute('/projects/my-app', '?tab=activity'), 'observatory');
+  assert.equal(resolveMasterplanDistrictForRoute('/projects/my-app', '?tab=knowledge'), 'archive');
   assert.equal(resolveMasterplanDistrictForRoute('/community'), 'commons');
   assert.equal(resolveMasterplanDistrictForRoute('/network'), 'commons');
   assert.equal(resolveMasterplanDistrictForRoute('/wallet'), 'exchange');

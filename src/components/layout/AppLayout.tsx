@@ -23,7 +23,8 @@ import { apiRequest } from '../../services/api';
 import { useAuth } from '../../app/AuthContext';
 import { getDistrictById, type WorldDistrictId } from '../../lib/spatialWorld';
 import { resolveMasterplanDistrictForRoute } from '../../lib/nocturneNavigation';
-import { NOCTURNE_MASTERPLAN_TRAVEL_EVENT } from '../../lib/nocturneEvents';
+import { NOCTURNE_MASTERPLAN_TRAVEL_EVENT, NOCTURNE_ROOM_TRAVEL_EVENT } from '../../lib/nocturneEvents';
+import { getEndpointRoomByRoomId } from '../../lib/nocturneEndpointRegistry';
 import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
 import { useNocturneScrollChoreography } from '../motion/NocturneScrollChoreography';
 
@@ -63,7 +64,7 @@ export function useFocusMode(): FocusModeContextValue {
 }
 
 function SpatialWorldShell({ children }: { children: ReactNode }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { user } = useAuth();
   const { theme } = useTheme();
   const {
@@ -80,6 +81,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const labelRefs = useRef<Partial<Record<WorldDistrictId, HTMLButtonElement | null>>>({});
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
   const lastSyncedDistrictRef = useRef<MasterplanDistrictId | null>(null);
+  const lastRoomTravelAtRef = useRef<number>(0);
 
   const [notice, setNotice] = useState<ActiveNotice | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
@@ -107,16 +109,34 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   }, [toggleFocusedWorkspace]);
 
   useEffect(() => {
+    const onRoomTravel = (e: Event) => {
+      const roomId = (e as CustomEvent<{ roomId?: string }>).detail?.roomId;
+      const room = roomId ? getEndpointRoomByRoomId(roomId) : undefined;
+      if (room) {
+        lastSyncedDistrictRef.current = room.districtId;
+        lastRoomTravelAtRef.current = performance.now();
+      }
+    };
+    window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
+    return () => window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
+  }, []);
+
+  useEffect(() => {
     if (panelScrollRef.current) {
       panelScrollRef.current.scrollTop = 0;
     }
-    const targetDistrict = resolveMasterplanDistrictForRoute(pathname);
+    const targetDistrict = resolveMasterplanDistrictForRoute(pathname, search);
     if (lastSyncedDistrictRef.current === targetDistrict) return;
+    if (performance.now() - lastRoomTravelAtRef.current < 1200) {
+      lastSyncedDistrictRef.current = targetDistrict;
+      return;
+    }
     const isInitialLoad = lastSyncedDistrictRef.current === null;
     lastSyncedDistrictRef.current = targetDistrict;
     if (isInitialLoad && targetDistrict === 'central-nexus') return;
     const timer = window.setTimeout(
       () => {
+        if (performance.now() - lastRoomTravelAtRef.current < 1200) return;
         window.dispatchEvent(
           new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId: targetDistrict } }),
         );
@@ -124,7 +144,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       isInitialLoad ? 220 : 0,
     );
     return () => window.clearTimeout(timer);
-  }, [pathname]);
+  }, [pathname, search]);
 
   // Toggle Focus / Split via 'F' when not typing inside an input
   useEffect(() => {

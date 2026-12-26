@@ -635,18 +635,27 @@ export function buildEnclosedMegabuilding(
   disposables.push(occMat);
   occupancyMats.push(occMat);
 
-  // Suspended atrium ceiling light baffles illuminating the interior cleanly
+  // Suspended atrium & corridor ceiling light baffles illuminating EVERY floor cleanly
   for (const fl of spec.floors) {
-    const ceilY = fl.elevationY + (spec.floors[1]?.elevationY ?? 5.2) - 0.56;
-    if (fl.index === 0) {
-      addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, -hw * 0.6, ceilY, -hd * 0.55, false, false);
-      addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, hw * 0.6, ceilY, -hd * 0.55, false, false);
-      addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, -hw * 0.6, ceilY, hd * 0.55, false, false);
-      addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, hw * 0.6, ceilY, hd * 0.55, false, false);
-    }
+    const floorStep = spec.floors[1]?.elevationY ?? 5.2;
+    const ceilY = fl.elevationY + floorStep - 0.56;
+    addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, -hw * 0.58, ceilY, -hd * 0.55, false, false);
+    addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, hw * 0.58, ceilY, -hd * 0.55, false, false);
+    addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, -hw * 0.58, ceilY, hd * 0.55, false, false);
+    addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, hw * 0.58, ceilY, hd * 0.55, false, false);
+
+    // Elevator lobby floor indicator placard
+    const elSignTex = makeSignageTexture(`L${fl.index + 1}`, spec.name.split(' ')[0] ?? 'Floor', accentHex);
+    disposables.push(elSignTex);
+    const elSignMat = new THREE.MeshBasicMaterial({ map: elSignTex });
+    disposables.push(elSignMat);
+    const elPlaque = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(2.2, 0.62)), elSignMat);
+    elPlaque.position.set(el.localMinX - 0.08, fl.elevationY + 2.95, elCz);
+    elPlaque.rotation.y = -Math.PI * 0.5;
+    interiorGroup.add(elPlaque);
   }
 
-  // Render dedicated room plaques & subtle architectural floor accent strips for every endpoint room
+  // Render dedicated room plaques, portal header accent strips & threshold inlays for every endpoint room
   for (const rm of spec.rooms) {
     if (!rm.endpointId) continue;
     const flY = spec.floors[rm.floorIndex]?.elevationY ?? 0;
@@ -660,16 +669,16 @@ export function buildEnclosedMegabuilding(
     const inlayMat = new THREE.MeshStandardMaterial({
       color: roomAccentHex,
       emissive: roomAccentHex,
-      emissiveIntensity: 0.32,
-      roughness: 0.45,
+      emissiveIntensity: 0.36,
+      roughness: 0.42,
       metalness: 0.25,
     });
     disposables.push(inlayMat);
 
     // Mount crisp room placard above doorway facing into the central corridor/atrium
-    if (rW >= 9) {
-      const signW = Math.min(rW - 2.4, 6.2);
-      const signH = 0.78;
+    if (rW >= 6.5) {
+      const signW = Math.min(rW - 1.4, 6.4);
+      const signH = 0.82;
       const roomTex = makeSignageTexture(
         rm.name,
         `${spec.floors[rm.floorIndex]?.label ?? `L${rm.floorIndex + 1}`} · ${rm.workstationLabel ?? 'Station'}`,
@@ -679,22 +688,24 @@ export function buildEnclosedMegabuilding(
       const roomSignMat = new THREE.MeshBasicMaterial({ map: roomTex });
       disposables.push(roomSignMat);
       const signPlane = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(signW, signH)), roomSignMat);
-      const signY = flY + 3.45;
+      const signY = flY + 3.72;
+      const portalZ = rm.doorFacing === 'south' ? rm.maxZ - 0.14 : rm.minZ + 0.14;
       if (rm.doorFacing === 'south') {
-        signPlane.position.set(rCx, signY, rm.maxZ - 0.12);
+        signPlane.position.set(rCx, signY, portalZ);
         signPlane.rotation.y = 0; // faces +Z into atrium
       } else {
-        signPlane.position.set(rCx, signY, rm.minZ + 0.12);
+        signPlane.position.set(rCx, signY, portalZ);
         signPlane.rotation.y = Math.PI; // faces -Z into atrium
       }
       interiorGroup.add(signPlane);
 
-      // Subtle thin threshold strip on floor marking room entrance
+      // Subtle architectural lintel accent hairline & threshold inlay strip marking room entrance
+      const portalAccentW = Math.min(rW * 0.52, 5.4);
+      addBox(interiorGroup, geos, portalAccentW, 0.08, 0.14, inlayMat, rCx, flY + 3.24, rm.doorFacing === 'south' ? rm.maxZ - 0.24 : rm.minZ + 0.24, false, false);
       const stripZ = rm.doorFacing === 'south' ? rm.maxZ - 0.35 : rm.minZ + 0.35;
-      addBox(interiorGroup, geos, Math.min(rW * 0.52, 5.4), 0.03, 0.14, inlayMat, rCx, flY + 0.015, stripZ, false, false);
-    } else if (rD >= 9) {
-      // Compact vertical accent bar for narrow bays
-      addBox(interiorGroup, geos, 0.14, 0.03, Math.min(rD * 0.35, 3.2), inlayMat, rCx, flY + 0.015, rCz, false, false);
+      addBox(interiorGroup, geos, portalAccentW, 0.03, 0.16, inlayMat, rCx, flY + 0.015, stripZ, false, false);
+    } else if (rD >= 6.5) {
+      addBox(interiorGroup, geos, 0.16, 0.03, Math.min(rD * 0.35, 3.2), inlayMat, rCx, flY + 0.015, rCz, false, false);
     }
   }
 

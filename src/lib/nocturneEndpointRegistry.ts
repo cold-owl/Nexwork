@@ -310,6 +310,26 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     interfaceMode: 'split',
   }),
   makeRoom({
+    endpointId: 'notifications',
+    route: '/notifications',
+    parentSection: 'Signals',
+    label: 'Notifications',
+    districtId: 'central-nexus',
+    floorIndex: 0,
+    roomId: 'cn-notifications-desk',
+    roomName: 'Notifications & Dispatch Desk',
+    roomPurpose: 'Grouped updates, invites, mentions, and alert preferences',
+    roomArchetype: 'analytics-observatory',
+    slot: { col: 2, row: 1, totalCols: 3, totalRows: 2 },
+    workstationLabel: 'Notification Console',
+    workstationActionLabel: 'Open notifications',
+    entryDoorLabel: 'L1 East Signal Arch',
+    navigationPath: 'Plaza → North Civic Portal → L1 Notifications & Dispatch Desk',
+    lightingMood: 'observatory-cool',
+    accentHex: '#a855f7',
+    interfaceMode: 'split',
+  }),
+  makeRoom({
     endpointId: 'settings',
     route: '/settings',
     parentSection: 'Preferences',
@@ -496,46 +516,6 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     interfaceMode: 'sanctuary',
   }),
   makeRoom({
-    endpointId: 'project-roadmap',
-    route: '/projects/:slug?tab=roadmap',
-    parentSection: 'Project Workspace',
-    label: 'Project Roadmap',
-    districtId: 'project-district',
-    floorIndex: 1,
-    roomId: 'pd-project-roadmap',
-    roomName: 'Project Roadmap Studio',
-    roomPurpose: 'Milestones, release horizons, and sequencing wall',
-    roomArchetype: 'timeline-gallery',
-    slot: { col: 2, row: 0, totalCols: 4, totalRows: 2 },
-    workstationLabel: 'Milestone Timeline Table',
-    workstationActionLabel: 'Open roadmap studio',
-    entryDoorLabel: 'L2 Roadmap Door',
-    navigationPath: 'L2 Corridor → Roadmap Studio',
-    lightingMood: 'observatory-cool',
-    accentHex: '#22d3ee',
-    interfaceMode: 'sanctuary',
-  }),
-  makeRoom({
-    endpointId: 'project-docs',
-    route: '/projects/:slug?tab=knowledge',
-    parentSection: 'Project Workspace',
-    label: 'Project Docs',
-    districtId: 'project-district',
-    floorIndex: 1,
-    roomId: 'pd-project-docs',
-    roomName: 'Project Docs Reading Room',
-    roomPurpose: 'Project specifications, guides, and decision logs',
-    roomArchetype: 'reading-room',
-    slot: { col: 3, row: 0, totalCols: 4, totalRows: 2 },
-    workstationLabel: 'Documentation Desk',
-    workstationActionLabel: 'Open project docs',
-    entryDoorLabel: 'L2 Reading Room Door',
-    navigationPath: 'L2 Corridor → Docs Reading Room',
-    lightingMood: 'warm-library',
-    accentHex: '#38bdf8',
-    interfaceMode: 'sanctuary',
-  }),
-  makeRoom({
     endpointId: 'project-discussions',
     route: '/projects/:slug?tab=discussions',
     parentSection: 'Project Workspace',
@@ -670,7 +650,7 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     roomName: 'Personal Workflow Court',
     roomPurpose: 'Assigned tasks, daily focus, saved projects, and invitations',
     roomArchetype: 'kanban-court',
-    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
+    slot: { col: 0, row: 0, totalCols: 3, totalRows: 1 },
     workstationLabel: 'Focus Command Desk',
     workstationActionLabel: 'Open dashboard',
     entryDoorLabel: 'North Operations Portal',
@@ -680,21 +660,101 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     interfaceMode: 'split',
   }),
   makeRoom({
+    endpointId: 'dashboard-backlog',
+    route: '/dashboard?status=open',
+    parentSection: 'Task Territories',
+    label: 'Backlog Tasks',
+    districtId: 'task-court',
+    floorIndex: 0,
+    roomId: 'tc-backlog-territory',
+    roomName: 'Backlog Territory',
+    roomPurpose: 'Open and queued tasks awaiting active execution',
+    roomArchetype: 'kanban-court',
+    slot: { col: 1, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: 'Backlog Intake Desk',
+    workstationActionLabel: 'View open tasks',
+    entryDoorLabel: 'L1 Backlog Arch',
+    navigationPath: 'L1 Workflow Court → Backlog Territory',
+    lightingMood: 'studio-crisp',
+    accentHex: '#94a3b8',
+    interfaceMode: 'split',
+  }),
+  makeRoom({
+    endpointId: 'dashboard-in-progress',
+    route: '/dashboard?status=in_progress',
+    parentSection: 'Task Territories',
+    label: 'In Progress Tasks',
+    districtId: 'task-court',
+    floorIndex: 0,
+    roomId: 'tc-progress-territory',
+    roomName: 'In Progress Territory',
+    roomPurpose: 'Actively worked tasks and live build lanes',
+    roomArchetype: 'kanban-court',
+    slot: { col: 2, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: 'Active Build Console',
+    workstationActionLabel: 'View in-progress tasks',
+    entryDoorLabel: 'L1 Active Lane Arch',
+    navigationPath: 'L1 Workflow Court → In Progress Territory',
+    lightingMood: 'studio-crisp',
+    accentHex: '#60a5fa',
+    interfaceMode: 'split',
+  }),
+  makeRoom({
+    endpointId: 'dashboard-in-review',
+    route: '/dashboard?status=in_review',
+    parentSection: 'Task Territories',
+    label: 'In Review Tasks',
+    districtId: 'task-court',
+    floorIndex: 1,
+    roomId: 'tc-review-territory',
+    roomName: 'In Review Territory',
+    roomPurpose: 'Verification checks, peer review, and sign-off queue',
+    roomArchetype: 'planning-table',
+    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: 'Review Inspection Table',
+    workstationActionLabel: 'View tasks in review',
+    entryDoorLabel: 'L2 Review Wing Door',
+    navigationPath: 'Stair / Lift to L2 → In Review Territory',
+    lightingMood: 'focused-amber',
+    accentHex: '#f59e0b',
+    interfaceMode: 'split',
+  }),
+  makeRoom({
+    endpointId: 'dashboard-completed',
+    route: '/dashboard?status=completed',
+    parentSection: 'Task Territories',
+    label: 'Completed Tasks',
+    districtId: 'task-court',
+    floorIndex: 1,
+    roomId: 'tc-completed-territory',
+    roomName: 'Completed Territory',
+    roomPurpose: 'Delivered work items and verified completions',
+    roomArchetype: 'trophy-gallery',
+    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: 'Completion Ledger Desk',
+    workstationActionLabel: 'View completed tasks',
+    entryDoorLabel: 'L2 Completion Wing Door',
+    navigationPath: 'Stair / Lift to L2 → Completed Territory',
+    lightingMood: 'civic-neutral',
+    accentHex: '#34d399',
+    interfaceMode: 'split',
+  }),
+  makeRoom({
     endpointId: 'cloud',
     route: '/cloud',
     parentSection: 'Work',
     label: 'Cloud',
     districtId: 'task-court',
-    floorIndex: 0,
+    floorIndex: 2,
     roomId: 'tc-cloud-bay',
     roomName: 'Cloud Compute Control Bay',
     roomPurpose: 'Linux dev container and remote desktop control plane',
     roomArchetype: 'server-bay',
-    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
+    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
     workstationLabel: 'Compute Rack Console',
     workstationActionLabel: 'Open cloud control',
-    entryDoorLabel: 'L1 East Compute Door',
-    navigationPath: 'L1 Court → East Compute Corridor → Cloud Bay',
+    entryDoorLabel: 'L3 East Compute Door',
+    navigationPath: 'Lift / Stair to L3 → Cloud Compute Control Bay',
     lightingMood: 'observatory-cool',
     accentHex: '#8b5cf6',
     interfaceMode: 'split',
@@ -705,16 +765,16 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     parentSection: 'Tools',
     label: 'Assistant',
     districtId: 'task-court',
-    floorIndex: 1,
+    floorIndex: 2,
     roomId: 'tc-assistant-study',
     roomName: 'Authorized Assistant Studio',
     roomPurpose: 'Optional user-controlled assistant with explicit authorization modes',
     roomArchetype: 'mentor-study',
-    slot: { col: 0, row: 0, totalCols: 1, totalRows: 1 },
+    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
     workstationLabel: 'Authorization Desk',
     workstationActionLabel: 'Open assistant studio',
-    entryDoorLabel: 'L2 Assistant Studio Door',
-    navigationPath: 'Lift / Stair to L2 → Authorized Assistant Studio',
+    entryDoorLabel: 'L3 Assistant Studio Door',
+    navigationPath: 'Lift / Stair to L3 → Authorized Assistant Studio',
     lightingMood: 'vault-quiet',
     accentHex: '#a855f7',
     interfaceMode: 'split',
@@ -844,28 +904,49 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     interfaceMode: 'split',
   }),
 
+  makeRoom({
+    endpointId: 'project-docs',
+    route: '/projects/:slug?tab=knowledge',
+    parentSection: 'Knowledge',
+    label: 'Project Docs',
+    districtId: 'archive',
+    floorIndex: 0,
+    roomId: 'ar-project-docs',
+    roomName: 'Project Docs Reading Room',
+    roomPurpose: 'Project specifications, guides, research notes, and decision logs',
+    roomArchetype: 'reading-room',
+    slot: { col: 2, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: 'Documentation Desk',
+    workstationActionLabel: 'Open project docs',
+    entryDoorLabel: 'L1 Docs Reading Room Door',
+    navigationPath: 'Plaza → East Archive Portal → L1 Project Docs Reading Room',
+    lightingMood: 'warm-library',
+    accentHex: '#d97706',
+    interfaceMode: 'sanctuary',
+  }),
+
   // ═══════════════════════════════════════════════════════════════════════
   // 5. OBSERVATORY — Observatory Horizon Complex (L1–L2)
   // ═══════════════════════════════════════════════════════════════════════
   makeRoom({
-    endpointId: 'notifications',
-    route: '/notifications',
-    parentSection: 'Signals',
-    label: 'Notifications',
+    endpointId: 'project-roadmap',
+    route: '/projects/:slug?tab=roadmap',
+    parentSection: 'Milestones & Roadmaps',
+    label: 'Project Roadmap',
     districtId: 'observatory',
     floorIndex: 0,
-    roomId: 'ob-signal-deck',
-    roomName: 'Signal & Notifications Deck',
-    roomPurpose: 'Grouped updates, invites, mentions, and alert preferences',
-    roomArchetype: 'analytics-observatory',
+    roomId: 'ob-roadmap-hall',
+    roomName: 'Roadmap & Milestones Hall',
+    roomPurpose: 'Milestones, release horizons, timelines, and sequencing wall',
+    roomArchetype: 'timeline-gallery',
     slot: { col: 0, row: 0, totalCols: 1, totalRows: 1 },
-    workstationLabel: 'Signal Console',
-    workstationActionLabel: 'Open notifications',
+    workstationLabel: 'Milestone Timeline Table',
+    workstationActionLabel: 'Open roadmap studio',
     entryDoorLabel: 'South Observatory Portal',
-    navigationPath: 'Plaza → South Portal → L1 Signal & Notifications Deck',
+    navigationPath: 'Plaza → South Portal → L1 Roadmap & Milestones Hall',
     lightingMood: 'observatory-cool',
     accentHex: '#3b82f6',
-    interfaceMode: 'split',
+    interfaceMode: 'sanctuary',
   }),
   makeRoom({
     endpointId: 'project-activity',
@@ -876,10 +957,10 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     floorIndex: 1,
     roomId: 'ob-project-activity',
     roomName: 'Project Activity Observatory',
-    roomPurpose: 'Chronological stream of project commits, reviews, and changes',
-    roomArchetype: 'timeline-gallery',
+    roomPurpose: 'Chronological stream of project commits, reviews, and progress',
+    roomArchetype: 'analytics-observatory',
     slot: { col: 0, row: 0, totalCols: 1, totalRows: 1 },
-    workstationLabel: 'Activity Wall',
+    workstationLabel: 'Activity & Progress Wall',
     workstationActionLabel: 'Inspect activity feed',
     entryDoorLabel: 'L2 Horizon Deck Door',
     navigationPath: 'Lift / Stair to L2 → Project Activity Observatory',
@@ -1768,7 +1849,14 @@ export function resolveEndpointRoomForUrl(pathname: string, search = ''): Spatia
   if (path === '/organizations') return byId('organizations');
   if (path.startsWith('/organizations/')) return byId('organization-detail');
 
-  if (path.startsWith('/dashboard')) return byId('dashboard');
+  if (path.startsWith('/dashboard')) {
+    const status = params.get('status')?.toLowerCase() ?? null;
+    if (status === 'open') return byId('dashboard-backlog');
+    if (status === 'in_progress') return byId('dashboard-in-progress');
+    if (status === 'in_review') return byId('dashboard-in-review');
+    if (status === 'completed') return byId('dashboard-completed');
+    return byId('dashboard');
+  }
   if (path.startsWith('/cloud')) return byId('cloud');
   if (path.startsWith('/assistant')) return byId('assistant');
 
@@ -1955,4 +2043,61 @@ export function computeRoomBoundsInBuilding(
     workstationZ,
     doorFacing: isNorthBand ? 'south' : 'north',
   };
+}
+
+/**
+ * Compute a guaranteed non-clipping building-local camera pose inside any
+ * dedicated endpoint room, standing just inside its doorway facing its workstation.
+ */
+export function getBuildingRoomCameraPose(
+  room: SpatialEndpointRoom,
+  buildingWidthM: number,
+  buildingDepthM: number,
+  atriumWidthM: number,
+  atriumDepthM: number,
+  wallThicknessM: number,
+  floorHeightM: number,
+): SpatialRoomCameraPose {
+  const b = computeRoomBoundsInBuilding(
+    room,
+    buildingWidthM,
+    buildingDepthM,
+    atriumWidthM,
+    atriumDepthM,
+    wallThicknessM,
+  );
+  const floorY = room.floorIndex * floorHeightM;
+  const eyeY = floorY + 1.72;
+  const isAtrium = room.roomId === 'cn-arrival-atrium' || room.roomId === 'ac-entrance';
+  if (isAtrium) {
+    return {
+      localCamOffset: { x: 0, y: eyeY, z: room.roomId === 'cn-arrival-atrium' ? -10.5 : 10.5 },
+      localLookOffset: { x: b.workstationX, y: floorY + 1.3, z: b.workstationZ },
+      fov: 62,
+    };
+  }
+  const margin = 2.1;
+  const camZ =
+    b.doorFacing === 'south'
+      ? Math.max(b.workstationZ + 2.2, b.maxZ - margin)
+      : Math.min(b.workstationZ - 2.2, b.minZ + margin);
+  return {
+    localCamOffset: { x: b.centerX, y: eyeY, z: camZ },
+    localLookOffset: { x: b.workstationX, y: floorY + 1.35, z: b.workstationZ },
+    fov: 58,
+  };
+}
+
+/**
+ * Search all dedicated endpoint rooms across districts, buildings, floors,
+ * room names, purposes, and route paths for the unified Command Palette & Directory.
+ */
+export function searchEndpointRooms(query: string): SpatialEndpointRoom[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...NOCTURNE_ENDPOINT_ROOMS];
+  return NOCTURNE_ENDPOINT_ROOMS.filter((r) => {
+    const info = DISTRICT_BUILDING_INFO[r.districtId];
+    const hay = `${r.label} ${r.roomName} ${r.roomPurpose} ${r.buildingName} ${info.districtName} ${r.floorLabel} ${r.parentSection} ${r.route} ${r.aliases.join(' ')} ${r.workstationLabel}`.toLowerCase();
+    return hay.includes(q);
+  });
 }

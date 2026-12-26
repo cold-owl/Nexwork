@@ -32,6 +32,7 @@ import type {
 } from './nocturnePhysics';
 import type { InteractableKind } from './nocturneEvents';
 import {
+  computeRoomBoundsInBuilding,
   getConcreteNavigationRoute,
   getEndpointRoomsByDistrict,
   type RoomArchetype,
@@ -252,17 +253,17 @@ const BUILDING_TEMPLATES: readonly BuildingTemplate[] = [
   {
     districtId: 'observatory',
     name: 'Observatory Horizon Complex',
-    route: '/dashboard',
+    route: '/discover?view=roadmap',
     widthM: 80,
     depthM: 72,
-    floorsCount: 4,
-    floorHeightM: 5.0,
+    floorsCount: 2,
+    floorHeightM: 5.4,
     entranceSide: 'south',
     style: 'panoramic-observatory',
     accentKey: 'blue',
     atriumName: 'Celestial Observation Hall',
-    wingNames: ['Timeline Gallery', 'Milestone Chamber', 'Roadmap Hall', 'Telemetry Desk'],
-    upperName: 'Panoramic Deck',
+    wingNames: ['Roadmap Hall', 'Milestone Gallery', 'Progress Deck', 'Activity Observatory'],
+    upperName: 'Panoramic Horizon Deck',
   },
   {
     districtId: 'commons',
@@ -595,9 +596,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
   // 5. Legacy 4-quadrant generic wing partitions replaced below by dedicated per-endpoint
   // room dividers and framed portals derived directly from NOCTURNE_ENDPOINT_ROOMS.
 
-  // 6. Monumental Central Staircase rising cleanly from Ground Floor (z = +5) to L2 north balcony (z = -ahd)
-  const stairLen = ahd + 5.0;
-  // Note: axis='z', startY at minZ (-ahd) is L2 elevationY, endY at maxZ (+5) is Ground (0)
+  // 6. Monumental Staircases: L1->L2 central atrium stair + L2->L3 west gallery stair
   stairs.push({
     id: `${t.districtId}:stair:main`,
     minX: -3.8,
@@ -608,6 +607,18 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
     fromFloor: 0,
     toFloor: 1,
   });
+  if (t.floorsCount >= 3) {
+    stairs.push({
+      id: `${t.districtId}:stair:upper`,
+      minX: -(ahw + 6.4),
+      maxX: -(ahw + 1.4),
+      minZ: -ahd - 0.4,
+      maxZ: ahd - 1.2,
+      axis: 'z',
+      fromFloor: 1,
+      toFloor: 2,
+    });
+  }
 
   // 7. Enclosed Glass Elevator Shaft on the NE side of the atrium serving ALL floors
   const elMinX = ahw + 2.2;
@@ -649,23 +660,24 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
     // Build real interior atrium arrival rooms if present on this floor
     for (const r of flRooms) {
       if (r.roomId === 'cn-arrival-atrium' || r.roomId === 'ac-entrance') {
+        const b = computeRoomBoundsInBuilding(r, w, d, atriumW, atriumD, wt);
         const wsX = -11.5;
         const wsZ = r.roomId === 'cn-arrival-atrium' ? 4.5 : -4.5;
         rooms.push({
           id: r.roomId,
           name: r.roomName,
           floorIndex: fi,
-          minX: -clearAHW,
-          maxX: clearAHW,
-          minZ: -clearAHD,
-          maxZ: clearAHD,
+          minX: b.minX,
+          maxX: b.maxX,
+          minZ: b.minZ,
+          maxZ: b.maxZ,
           purpose: r.roomPurpose,
           endpointId: r.endpointId,
           route: r.route,
           archetype: r.roomArchetype,
           accentHex: r.accentHex,
           lightingMood: r.lightingMood,
-          doorFacing: r.roomId === 'cn-arrival-atrium' ? 'north' : 'south',
+          doorFacing: b.doorFacing,
           workstationLabel: r.workstationLabel,
         });
         furniture.push({
@@ -694,20 +706,20 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
       }
     }
 
-    // Build every dedicated perimeter room on this floor with divider partitions & archetype furniture
+    // Build every dedicated perimeter room from the single-source-of-truth registry bounds
     perimeter.forEach((r, pIdx) => {
+      const b = computeRoomBoundsInBuilding(r, w, d, atriumW, atriumD, wt);
       const isNorthBand = pIdx < northCount;
       const bandIdx = isNorthBand ? pIdx : pIdx - northCount;
-      const bandCount = isNorthBand ? northCount : Math.max(1, perimeter.length - northCount);
-      const cellW = (usableHW * 2) / bandCount;
-      const rMinX = -usableHW + bandIdx * cellW + 0.5;
-      const rMaxX = -usableHW + (bandIdx + 1) * cellW - 0.5;
-      const rMinZ = isNorthBand ? -usableHD : clearAHD;
-      const rMaxZ = isNorthBand ? -clearAHD : usableHD;
-      const rCx = (rMinX + rMaxX) * 0.5;
+      const rMinX = b.minX;
+      const rMaxX = b.maxX;
+      const rMinZ = b.minZ;
+      const rMaxZ = b.maxZ;
+      const rCx = b.centerX;
       const rW = rMaxX - rMinX;
       const rD = rMaxZ - rMinZ;
-      const roomPartH = t.floorHeightM - 0.7;
+      const roomPartH = t.floorHeightM - 0.6;
+      const portalClearH = 3.25;
 
       rooms.push({
         id: r.roomId,
@@ -723,14 +735,14 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
         archetype: r.roomArchetype,
         accentHex: r.accentHex,
         lightingMood: r.lightingMood,
-        doorFacing: isNorthBand ? 'south' : 'north',
+        doorFacing: b.doorFacing,
         workstationLabel: r.workstationLabel,
       });
 
-      // Vertical divider partition between adjacent rooms in the same band (kept strictly away from atrium/corridor)
+      // Full-height divider partition between adjacent rooms in the same band
       if (bandIdx > 0) {
-        const divX = rMinX - 0.5;
-        const divDepth = Math.max(4, rD - 2.4);
+        const divX = rMinX - 0.6;
+        const divDepth = Math.max(4, rD - 1.4);
         const divCz = isNorthBand ? rMinZ + divDepth * 0.5 : rMaxZ - divDepth * 0.5;
         walls.push({
           id: `${r.roomId}:div:w`,
@@ -750,11 +762,12 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
         ((t.entranceSide === 'north' && isNorthBand && rMinX < 6 && rMaxX > -6) ||
           (t.entranceSide === 'south' && !isNorthBand && rMinX < 6 && rMaxX > -6));
 
-      // Back/front doorway wing header left/right framing each room with a generous >= 5m portal
-      if (!overlapsEntranceAxis && rW >= 10) {
-        const portalW = Math.min(6.4, rW * 0.52);
-        const sideW = Math.max(1.2, (rW - portalW) * 0.5);
+      // Enclosed room front walls flanking a framed doorway portal + overhead header lintel
+      if (!overlapsEntranceAxis && rW >= 7.5) {
+        const portalW = Math.min(5.2, Math.max(3.4, rW * 0.44));
+        const sideW = Math.max(0.8, (rW - portalW) * 0.5);
         const frontZ = isNorthBand ? rMaxZ - 0.25 : rMinZ + 0.25;
+        const lintelH = Math.max(0.6, roomPartH - portalClearH);
         walls.push(
           {
             id: `${r.roomId}:front:l`,
@@ -763,7 +776,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
             z: frontZ,
             w: sideW,
             h: roomPartH,
-            d: 0.32,
+            d: 0.34,
             kind: 'partition',
           },
           {
@@ -773,14 +786,24 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
             z: frontZ,
             w: sideW,
             h: roomPartH,
-            d: 0.32,
+            d: 0.34,
+            kind: 'partition',
+          },
+          {
+            id: `${r.roomId}:front:lintel`,
+            x: rCx,
+            y: flY + portalClearH + lintelH * 0.5,
+            z: frontZ,
+            w: portalW + 0.12,
+            h: lintelH,
+            d: 0.38,
             kind: 'partition',
           },
         );
       }
 
       // Place workstation strictly off the ground-floor central entrance path
-      const wsX = overlapsEntranceAxis ? rCx + Math.min(5.2, rW * 0.28) : rCx;
+      const wsX = overlapsEntranceAxis ? rCx + Math.min(5.2, rW * 0.28) : b.workstationX;
       const wsZ = isNorthBand
         ? rMinZ + Math.min(4.8, rD * 0.36)
         : rMaxZ - Math.min(4.8, rD * 0.36);
@@ -788,14 +811,14 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
       const wsKind: FurnitureSpec['kind'] =
         r.roomArchetype === 'planning-table' || r.roomArchetype === 'meeting-room' || r.roomArchetype === 'timeline-gallery'
           ? 'table'
-          : r.roomArchetype === 'commerce-exchange' || r.roomArchetype === 'reception-desk' || r.roomArchetype === 'catalog-desk'
+          : r.roomArchetype === 'commerce-exchange' || r.roomArchetype === 'reception-desk' || r.roomArchetype === 'catalog-desk' || r.roomArchetype === 'wallet-vault'
             ? 'counter'
             : r.roomArchetype === 'auth-kiosk' || r.roomArchetype === 'private-booth'
               ? 'kiosk'
               : 'console';
 
-      const wsW = Math.min(wsKind === 'table' ? 4.2 : 3.2, Math.max(1.8, rW * 0.36));
-      const wsD = wsKind === 'table' ? 1.8 : 1.25;
+      const wsW = Math.min(wsKind === 'table' ? 4.4 : 3.4, Math.max(1.8, rW * 0.38));
+      const wsD = wsKind === 'table' ? 1.85 : 1.25;
       const wsH = wsKind === 'kiosk' ? 1.45 : wsKind === 'table' ? 0.88 : 1.12;
 
       furniture.push({
@@ -809,42 +832,100 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
         h: wsH,
       });
 
-      // Add archetype-specific secondary furnishings (bookshelves, lecture benches, server racks)
+      // Add archetype-specific secondary furnishings for distinct room purpose & visual identity
       if (
-        (r.roomArchetype === 'archive-stacks' || r.roomArchetype === 'reading-room') &&
-        rW >= 12
+        (r.roomArchetype === 'archive-stacks' || r.roomArchetype === 'reading-room' || r.roomArchetype === 'mentor-study') &&
+        rW >= 10
       ) {
         furniture.push({
           id: `${r.roomId}:shelf:0`,
           kind: 'bookshelf',
           floorIndex: fi,
-          x: rMinX + 1.4,
+          x: rMinX + 1.35,
           z: (rMinZ + rMaxZ) * 0.5,
-          w: 0.75,
-          d: Math.min(4.4, rD * 0.45),
-          h: 2.9,
+          w: 0.78,
+          d: Math.min(4.8, rD * 0.45),
+          h: 3.0,
         });
-      } else if (r.roomArchetype === 'lecture-hall' && rW >= 12) {
+        if (rW >= 18) {
+          furniture.push({
+            id: `${r.roomId}:shelf:1`,
+            kind: 'bookshelf',
+            floorIndex: fi,
+            x: rMaxX - 1.35,
+            z: (rMinZ + rMaxZ) * 0.5,
+            w: 0.78,
+            d: Math.min(4.8, rD * 0.45),
+            h: 3.0,
+          });
+        }
+      } else if (
+        (r.roomArchetype === 'lecture-hall' || r.roomArchetype === 'forum-lounge') &&
+        rW >= 11
+      ) {
         furniture.push({
           id: `${r.roomId}:row:0`,
           kind: 'bench',
           floorIndex: fi,
           x: rCx,
-          z: isNorthBand ? wsZ + 3.2 : wsZ - 3.2,
-          w: Math.min(5.2, rW * 0.5),
-          d: 0.75,
+          z: isNorthBand ? wsZ + 3.0 : wsZ - 3.0,
+          w: Math.min(5.2, rW * 0.52),
+          d: 0.78,
           h: 0.52,
         });
-      } else if (r.roomArchetype === 'server-bay' && rW >= 12) {
+        if (rD >= 14) {
+          furniture.push({
+            id: `${r.roomId}:row:1`,
+            kind: 'bench',
+            floorIndex: fi,
+            x: rCx,
+            z: isNorthBand ? wsZ + 5.0 : wsZ - 5.0,
+            w: Math.min(5.6, rW * 0.56),
+            d: 0.78,
+            h: 0.52,
+          });
+        }
+      } else if (
+        (r.roomArchetype === 'server-bay' || r.roomArchetype === 'coding-lab' || r.roomArchetype === 'admin-ops') &&
+        rW >= 10
+      ) {
         furniture.push({
           id: `${r.roomId}:rack:0`,
           kind: 'bookshelf',
           floorIndex: fi,
-          x: rMaxX - 1.4,
+          x: rMaxX - 1.35,
           z: (rMinZ + rMaxZ) * 0.5,
-          w: 0.9,
-          d: Math.min(4.2, rD * 0.42),
-          h: 2.7,
+          w: 0.92,
+          d: Math.min(4.6, rD * 0.44),
+          h: 2.75,
+        });
+      } else if (
+        (r.roomArchetype === 'planning-table' || r.roomArchetype === 'meeting-room' || r.roomArchetype === 'timeline-gallery') &&
+        rW >= 12
+      ) {
+        furniture.push({
+          id: `${r.roomId}:seat:0`,
+          kind: 'bench',
+          floorIndex: fi,
+          x: wsX,
+          z: isNorthBand ? wsZ + 2.4 : wsZ - 2.4,
+          w: Math.min(3.8, wsW),
+          d: 0.65,
+          h: 0.48,
+        });
+      } else if (
+        (r.roomArchetype === 'wallet-vault' || r.roomArchetype === 'commerce-exchange' || r.roomArchetype === 'analytics-observatory') &&
+        rW >= 10
+      ) {
+        furniture.push({
+          id: `${r.roomId}:kiosk:aux`,
+          kind: 'kiosk',
+          floorIndex: fi,
+          x: rMinX + 2.2,
+          z: isNorthBand ? rMinZ + 2.6 : rMaxZ - 2.6,
+          w: 1.4,
+          d: 0.95,
+          h: 1.42,
         });
       }
 
@@ -934,9 +1015,6 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
       route: t.route,
     });
   }
-
-  // Unused local variable guard for documentation clarity
-  void stairLen;
 
   return {
     districtId: t.districtId,

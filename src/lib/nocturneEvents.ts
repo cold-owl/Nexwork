@@ -25,6 +25,7 @@ export const NOCTURNE_TRANSIT_JOURNEY_EVENT = 'nocturne:transit-journey';
 export const NOCTURNE_TRANSIT_SKIP_EVENT = 'nocturne:transit-skip';
 export const NOCTURNE_TRANSIT_STATUS_EVENT = 'nocturne:transit-status';
 export const NOCTURNE_HOME_ROAM_EVENT = 'nocturne:home-roam';
+export const NOCTURNE_ROOM_TRAVEL_EVENT = 'nocturne:room-travel';
 
 export type InteractableKind =
   | 'door'

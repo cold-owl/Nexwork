@@ -1,163 +1,177 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../app/ThemeContext';
 import { useWorld } from '../../app/WorldContext';
-import { WORLD_DISTRICTS, getDistrictById, getUniqueWorldEdges, type WorldDistrictId } from '../../lib/spatialWorld';
+import {
+  MASTERPLAN_DISTRICTS,
+  getMasterplanCenterWorld,
+  getMasterplanDistrictById,
+  getMasterplanRoadSegments,
+  type MasterplanDistrictId,
+} from '../../lib/nocturneMasterplan';
+import { getEndpointRoomsByDistrict } from '../../lib/nocturneEndpointRegistry';
+import { getPlaceByMasterplanId, resolveMasterplanDistrictForRoute } from '../../lib/nocturneNavigation';
+import { useLocation } from 'react-router-dom';
 
 /**
- * Accessible interactive SVG world atlas used automatically when
- * the user selects Lite rendering mode or when WebGL is unavailable/lost.
- * Matches the NOCTURNE void-black, obsidian & electric-violet identity.
+ * Accessible interactive SVG architectural city atlas used automatically when
+ * Lite rendering mode is active or WebGL is unavailable/lost.
+ * Renders the 9 real NOCTURNE megabuilding districts and road network directly
+ * from `nocturneMasterplan.ts` and `nocturneEndpointRegistry.ts`.
  */
 export function SpatialLiteWorldMap() {
   const { theme } = useTheme();
-  const { activeDistrict, workspaceMode, recentDistricts, flyToDistrict } = useWorld();
-  const [focusedId, setFocusedId] = useState<WorldDistrictId>(activeDistrict);
-  const edges = getUniqueWorldEdges();
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const { workspaceMode } = useWorld();
 
-  const tx = (x: number) => 500 + x * 10.2;
-  const ty = (z: number) => 320 + z * 8.4;
+  const activeMasterplanId = resolveMasterplanDistrictForRoute(pathname, search);
+  const [focusedId, setFocusedId] = useState<MasterplanDistrictId>(activeMasterplanId);
 
-  const preview = getDistrictById(focusedId);
   const isDark = theme === 'dark';
-  const getAccent = (id: WorldDistrictId) => {
-    const d = getDistrictById(id);
-    return isDark ? d.accentCss : d.accentCssLight;
+  const roads = getMasterplanRoadSegments();
+  const tx = (x: number) => 500 + x * 0.25;
+  const ty = (z: number) => 330 + z * 0.25;
+
+  const previewDistrict = getMasterplanDistrictById(focusedId);
+  const previewPlace = getPlaceByMasterplanId(focusedId);
+  const previewRooms = getEndpointRoomsByDistrict(focusedId);
+
+  const accentFor = (id: MasterplanDistrictId): string => {
+    const map: Record<MasterplanDistrictId, string> = {
+      'central-nexus': isDark ? '#a855f7' : '#6d28d9',
+      'project-district': isDark ? '#22d3ee' : '#0e7490',
+      'task-court': isDark ? '#c084fc' : '#7c3aed',
+      archive: isDark ? '#f59e0b' : '#b45309',
+      observatory: isDark ? '#60a5fa' : '#1d4ed8',
+      commons: isDark ? '#fbbf24' : '#92400e',
+      frontier: isDark ? '#38bdf8' : '#0369a1',
+      exchange: isDark ? '#eab308' : '#a16207',
+      'the-academy': isDark ? '#818cf8' : '#4338ca',
+    };
+    return map[id];
   };
-  const previewAccent = getAccent(focusedId);
 
   return (
     <div
       className={`absolute inset-0 flex flex-col items-center justify-center overflow-hidden transition-opacity duration-300 ${
-        workspaceMode === 'focused' && activeDistrict !== 'home' ? 'opacity-45' : 'opacity-100'
+        workspaceMode === 'focused' && activeMasterplanId !== 'central-nexus' ? 'opacity-45' : 'opacity-100'
       }`}
       style={{
         background: isDark
-          ? 'radial-gradient(ellipse 76% 68% at 52% 45%, rgba(155,106,232,0.2) 0%, #24213e 44%, #16162a 88%)'
-          : 'radial-gradient(ellipse 78% 68% at 52% 45%, rgba(109,40,217,0.09) 0%, rgba(216,210,226,0.28) 42%, #f3f1f7 84%)',
+          ? 'radial-gradient(ellipse 76% 68% at 52% 45%, rgba(118,41,217,0.16) 0%, #141222 46%, #08060d 92%)'
+          : 'radial-gradient(ellipse 78% 68% at 52% 45%, rgba(109,40,217,0.08) 0%, rgba(216,210,226,0.28) 44%, #f3f1f7 86%)',
       }}
     >
       <svg
-        viewBox={workspaceMode === 'destination' ? '0 -70 1000 680' : '0 0 1000 640'}
+        viewBox={workspaceMode === 'destination' ? '-60 -40 1000 720' : '0 0 1000 660'}
         className="w-full h-full max-w-[1440px] max-h-[900px]"
         role="group"
-        aria-label="Draftwork interactive atlas map"
+        aria-label="Draftwork 9-district architectural city map"
       >
-        {/* Subtle concentric ultraviolet calibration rings */}
-        <circle cx="500" cy="320" r="130" fill="none" stroke={isDark ? 'rgba(216,210,226,0.08)' : 'rgba(22,13,37,0.08)'} strokeWidth="1" />
-        <circle cx="500" cy="320" r="256" fill="none" stroke={isDark ? 'rgba(192,132,252,0.1)' : 'rgba(109,40,217,0.1)'} strokeWidth="1" strokeDasharray="3 8" />
-        <circle cx="500" cy="320" r="378" fill="none" stroke={isDark ? 'rgba(216,210,226,0.05)' : 'rgba(22,13,37,0.05)'} strokeWidth="1" />
+        {/* Subtle concentric city survey rings */}
+        <circle cx="500" cy="330" r="150" fill="none" stroke={isDark ? 'rgba(216,210,226,0.07)' : 'rgba(22,13,37,0.08)'} strokeWidth="1" />
+        <circle cx="500" cy="330" r="245" fill="none" stroke={isDark ? 'rgba(192,132,252,0.09)' : 'rgba(109,40,217,0.1)'} strokeWidth="1" strokeDasharray="3 8" />
 
-        {/* Luminous electric-violet curved passages connecting destinations */}
-        {edges.map(({ from, to }) => {
-          const connected = from.id === activeDistrict || to.id === activeDistrict;
-          const x1 = tx(from.position.x);
-          const y1 = ty(from.position.z);
-          const x2 = tx(to.position.x);
-          const y2 = ty(to.position.z);
-          const mx = (x1 + x2) / 2;
-          const my = (y1 + y2) / 2 - 14;
-          const strokeColor = connected
-            ? getAccent(activeDistrict)
-            : isDark
-              ? 'rgba(168,85,247,0.22)'
-              : 'rgba(109,40,217,0.16)';
+        {/* Real boulevard & transit road segments */}
+        {roads.map((seg, i) => {
+          const connected = seg.from === activeMasterplanId || seg.to === activeMasterplanId;
           return (
-            <path
-              key={`${from.id}-${to.id}`}
-              d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
-              fill="none"
-              stroke={strokeColor}
-              strokeOpacity={connected ? 0.78 : 0.45}
-              strokeWidth={connected ? 2.0 : 1.1}
+            <line
+              key={`${seg.from}-${seg.to}-${i}`}
+              x1={tx(seg.start.x)}
+              y1={ty(seg.start.z)}
+              x2={tx(seg.end.x)}
+              y2={ty(seg.end.z)}
+              stroke={connected ? accentFor(activeMasterplanId) : isDark ? 'rgba(168,85,247,0.24)' : 'rgba(109,40,217,0.16)'}
+              strokeOpacity={connected ? 0.85 : 0.45}
+              strokeWidth={connected ? 2.0 : 1.15}
             />
           );
         })}
 
-        {/* Obsidian destination markers */}
-        {WORLD_DISTRICTS.map((d) => {
-          const cx = tx(d.position.x);
-          const cy = ty(d.position.z);
-          const active = d.id === activeDistrict;
+        {/* 9 Real Megabuilding District Footprints */}
+        {MASTERPLAN_DISTRICTS.map((d) => {
+          const center = getMasterplanCenterWorld(d);
+          const cx = tx(center.x);
+          const cy = ty(center.z);
+          const rw = Math.max(26, d.principalBuilding.widthM * 0.25);
+          const rd = Math.max(20, d.principalBuilding.depthM * 0.25);
+          const active = d.id === activeMasterplanId;
           const isFocused = d.id === focusedId;
-          const isRecent = recentDistricts.includes(d.id);
-          const accent = isDark ? d.accentCss : d.accentCssLight;
+          const accent = accentFor(d.id);
+          const roomCount = getEndpointRoomsByDistrict(d.id).length;
+
           return (
             <g
               key={d.id}
-              onClick={() => flyToDistrict(d.id)}
+              onClick={() => navigate(d.route)}
               onMouseEnter={() => setFocusedId(d.id)}
               onFocus={() => setFocusedId(d.id)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  flyToDistrict(d.id);
+                  navigate(d.route);
                 }
               }}
               className="cursor-pointer focus:outline-none"
               role="button"
               tabIndex={0}
-              aria-label={`Open ${d.label} — ${d.purpose}`}
+              aria-label={`Open ${d.name} (${roomCount} dedicated rooms)`}
             >
-              <circle
-                cx={cx}
-                cy={cy}
-                r={active ? 38 : 26}
+              <rect
+                x={cx - rw * 0.5 - (active ? 6 : 3)}
+                y={cy - rd * 0.5 - (active ? 6 : 3)}
+                width={rw + (active ? 12 : 6)}
+                height={rd + (active ? 12 : 6)}
                 fill={accent}
-                fillOpacity={active ? (isDark ? 0.18 : 0.12) : isFocused ? 0.12 : 0.04}
-              />
-              <circle cx={cx} cy={cy} r={32} fill="transparent" />
-              {isFocused && !active ? (
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={22}
-                  fill="none"
-                  stroke={accent}
-                  strokeOpacity={0.72}
-                  strokeWidth="1.3"
-                  strokeDasharray="3 4"
-                />
-              ) : null}
-              <circle
-                cx={cx}
-                cy={cy}
-                r={active ? 21 : 14}
-                fill={isDark ? '#100b16' : '#faf9fc'}
+                fillOpacity={active ? 0.16 : isFocused ? 0.1 : 0.03}
                 stroke={accent}
-                strokeOpacity={active ? 0.95 : isRecent ? 0.78 : 0.42}
-                strokeWidth={active ? 2.0 : 1.2}
+                strokeOpacity={active ? 0.9 : isFocused ? 0.65 : 0.3}
+                strokeWidth={active ? 1.8 : 1}
               />
-              <circle
-                cx={cx}
-                cy={cy}
-                r={active ? 5.0 : 3.2}
-                fill={accent}
-                fillOpacity={active || isRecent ? 1 : 0.78}
+              <rect
+                x={cx - rw * 0.5}
+                y={cy - rd * 0.5}
+                width={rw}
+                height={rd}
+                fill={isDark ? '#120f1e' : '#faf9fc'}
+                stroke={accent}
+                strokeWidth={active ? 1.6 : 1}
               />
               <text
                 x={cx}
-                y={cy + (active ? 40 : 32)}
+                y={cy + 3}
+                textAnchor="middle"
+                fill={accent}
+                fontSize="9"
+                fontFamily="ui-monospace, monospace"
+                fontWeight="600"
+              >
+                {d.code} · {roomCount}R
+              </text>
+              <text
+                x={cx}
+                y={cy + rd * 0.5 + 16}
                 textAnchor="middle"
                 fill={active ? 'var(--text)' : 'var(--text-secondary)'}
-                fontSize={active ? 13.5 : 11.5}
+                fontSize={active ? 12.5 : 10.5}
                 fontFamily="Manrope, system-ui, sans-serif"
                 fontWeight={active ? 600 : 500}
-                letterSpacing="0.025em"
               >
-                {d.shortLabel}
+                {d.name}
               </text>
             </g>
           );
         })}
       </svg>
 
-      {focusedId !== activeDistrict ? (
-        <div className="pointer-events-none hidden sm:flex fixed top-[62px] left-7 z-10 px-3.5 py-1.5 rounded-sm border border-line bg-surface items-center gap-2.5 text-xs shadow-sm">
-          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: previewAccent }} aria-hidden="true" />
-          <span className="font-medium text-ink">{preview.label}</span>
-          <span className="text-ink-muted">— {preview.purpose}</span>
-        </div>
-      ) : null}
+      <div className="pointer-events-none hidden sm:flex fixed top-[62px] left-7 z-10 px-3.5 py-1.5 rounded-sm border border-line bg-surface items-center gap-2.5 text-xs shadow-sm">
+        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: accentFor(focusedId) }} aria-hidden="true" />
+        <span className="font-medium text-ink">{previewDistrict.name}</span>
+        <span className="text-ink-muted">— {previewPlace.purpose}</span>
+        <span className="font-mono text-[10.5px] text-ink-muted">{previewRooms.length} rooms</span>
+      </div>
     </div>
   );
 }

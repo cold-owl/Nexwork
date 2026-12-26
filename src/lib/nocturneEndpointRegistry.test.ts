@@ -4,9 +4,11 @@ import {
   DISTRICT_BUILDING_INFO,
   NOCTURNE_ENDPOINT_ROOMS,
   computeRoomBoundsInBuilding,
+  getBuildingRoomCameraPose,
   getConcreteNavigationRoute,
   getEndpointRoomsByDistrict,
   resolveEndpointRoomForUrl,
+  searchEndpointRooms,
 } from './nocturneEndpointRegistry';
 import { MASTERPLAN_DISTRICTS } from './nocturneMasterplan';
 import { MEGABUILDING_SPECS } from './nocturneBuildingSpecs';
@@ -93,6 +95,10 @@ test('all routes, nested Network tabs, and Project Sanctuary tabs resolve cleanl
     ['/forgot-password', ''],
     ['/reset-password', ''],
     ['/dashboard', ''],
+    ['/dashboard', '?status=open'],
+    ['/dashboard', '?status=in_progress'],
+    ['/dashboard', '?status=in_review'],
+    ['/dashboard', '?status=completed'],
     ['/notifications', ''],
     ['/settings', ''],
     ['/ecosystem', ''],
@@ -178,3 +184,83 @@ test('every computed room lies strictly inside its parent megabuilding footprint
     assert.ok(bounds.maxZ - bounds.minZ >= 6, `Room ${r.roomId} too shallow: ${bounds.maxZ - bounds.minZ}`);
   }
 });
+
+test('reconciled district ownership and zero empty/orphan floors across all 9 megabuildings', () => {
+  assert.equal(resolveEndpointRoomForUrl('/notifications').districtId, 'central-nexus');
+  assert.equal(resolveEndpointRoomForUrl('/projects/demo', '?tab=roadmap').districtId, 'observatory');
+  assert.equal(resolveEndpointRoomForUrl('/projects/demo', '?tab=activity').districtId, 'observatory');
+  assert.equal(resolveEndpointRoomForUrl('/projects/demo', '?tab=knowledge').districtId, 'archive');
+
+  const taskTerritories = [
+    resolveEndpointRoomForUrl('/dashboard', '?status=open'),
+    resolveEndpointRoomForUrl('/dashboard', '?status=in_progress'),
+    resolveEndpointRoomForUrl('/dashboard', '?status=in_review'),
+    resolveEndpointRoomForUrl('/dashboard', '?status=completed'),
+  ];
+  assert.equal(new Set(taskTerritories.map((r) => r.roomId)).size, 4);
+  for (const r of taskTerritories) {
+    assert.equal(r.districtId, 'task-court');
+  }
+
+  for (const spec of MEGABUILDING_SPECS) {
+    const rooms = getEndpointRoomsByDistrict(spec.districtId);
+    for (let fl = 0; fl < spec.floors.length; fl++) {
+      const floorRooms = rooms.filter((r) => r.floorIndex === fl);
+      assert.ok(
+        floorRooms.length >= 1,
+        `Orphan empty floor L${fl + 1} detected in ${spec.districtId} (${spec.name})`,
+      );
+    }
+  }
+});
+
+test('getBuildingRoomCameraPose produces finite non-clipping positions inside every room footprint', () => {
+  for (const r of NOCTURNE_ENDPOINT_ROOMS) {
+    const spec = MEGABUILDING_SPECS.find((b) => b.districtId === r.districtId)!;
+    const floor = spec.floors[r.floorIndex]!;
+    const floorStep = spec.floors[1]?.elevationY ?? 5.4;
+    const bounds = computeRoomBoundsInBuilding(
+      r,
+      spec.widthM,
+      spec.depthM,
+      spec.atriumWidthM,
+      spec.atriumDepthM,
+      spec.wallThicknessM,
+    );
+    const pose = getBuildingRoomCameraPose(
+      r,
+      spec.widthM,
+      spec.depthM,
+      spec.atriumWidthM,
+      spec.atriumDepthM,
+      spec.wallThicknessM,
+      floorStep,
+    );
+    const cam = pose.localCamOffset;
+    const look = pose.localLookOffset;
+    assert.ok(Number.isFinite(cam.x) && Number.isFinite(cam.y) && Number.isFinite(cam.z));
+    assert.ok(Number.isFinite(look.x) && Number.isFinite(look.y) && Number.isFinite(look.z));
+    assert.ok(Number.isFinite(pose.fov));
+    const isAtrium = r.roomId === 'cn-arrival-atrium' || r.roomId === 'ac-entrance';
+    if (!isAtrium) {
+      assert.ok(
+        cam.x >= bounds.minX && cam.x <= bounds.maxX,
+        `Camera X (${cam.x}) outside room ${r.roomId} [${bounds.minX}, ${bounds.maxX}]`,
+      );
+      assert.ok(
+        cam.z >= bounds.minZ && cam.z <= bounds.maxZ,
+        `Camera Z (${cam.z}) outside room ${r.roomId} [${bounds.minZ}, ${bounds.maxZ}]`,
+      );
+    }
+    assert.ok(cam.y > floor.elevationY && cam.y < floor.elevationY + 3.0);
+  }
+});
+
+test('searchEndpointRooms finds dedicated rooms by label, building, district, and floor', () => {
+  assert.ok(searchEndpointRooms('backlog').some((r) => r.roomId === 'tc-backlog-territory'));
+  assert.ok(searchEndpointRooms('roadmap').some((r) => r.districtId === 'observatory'));
+  assert.ok(searchEndpointRooms('dp').some((r) => r.roomId === 'ex-dp-ledger'));
+  assert.ok(searchEndpointRooms('labs').some((r) => r.districtId === 'the-academy'));
+  assert.equal(searchEndpointRooms('zzz-nonexistent-room-token').length, 0);
+});
+
