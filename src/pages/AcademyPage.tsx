@@ -306,10 +306,22 @@ export default function AcademyPage() {
     navigate(id === 'entrance' ? '/academy' : `/academy/${id}`);
   };
 
+  const unmetPrerequisiteIds = (lesson: AcademyLesson) =>
+    lesson.prerequisites.filter((prerequisiteId) => progress[prerequisiteId]?.status !== 'completed');
+  const lessonIsUnlocked = (lesson: AcademyLesson) => unmetPrerequisiteIds(lesson).length === 0;
+  const prerequisiteTitles = (ids: string[]) => ids.map((id) =>
+    planTracks.flatMap((track) => track.lessons).find((lesson) => lesson.id === id)?.title ?? id,
+  );
+
   const openLesson = (lessonId: string, chamberTarget: AcademyChamberId = 'languages') => {
     const generatedTrack = planTracks.find((track) => track.lessons.some((lesson) => lesson.id === lessonId));
     const lesson = generatedTrack?.lessons.find((item) => item.id === lessonId);
     if (!generatedTrack || !lesson) return;
+    const blockedBy = unmetPrerequisiteIds(lesson);
+    if (blockedBy.length > 0) {
+      setErrorBanner('Complete these prerequisite lessons first: ' + prerequisiteTitles(blockedBy).join(', '));
+      return;
+    }
     const trackId = generatedTrack.id;
     setSelectedTrackId(trackId);
     setSelectedLessonId(lesson.id);
@@ -448,7 +460,7 @@ export default function AcademyPage() {
     if (!q) return items.slice(0, 18);
     return items.filter((it) => `${it.label} ${it.summary}`.toLowerCase().includes(q)).slice(0, 24);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [libraryFilter, planTracks]);
+  }, [libraryFilter, planTracks, progress]);
 
   const quickResults = useMemo(() => {
     const q = quickQuery.trim().toLowerCase();
@@ -462,7 +474,7 @@ export default function AcademyPage() {
       },
     }));
     const lessons = planTracks.flatMap((t) =>
-      t.lessons.map((l) => ({
+      t.lessons.filter(lessonIsUnlocked).map((l) => ({
         id: `ls-${l.id}`,
         group: t.name,
         label: l.title,
@@ -475,7 +487,7 @@ export default function AcademyPage() {
     const all = [...chambers, ...lessons];
     return q ? all.filter((r) => `${r.group} ${r.label}`.toLowerCase().includes(q)).slice(0, 12) : chambers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planTracks, quickQuery]);
+  }, [planTracks, progress, quickQuery]);
 
   const activeGoal = getGoalById(profile?.goalId ?? 'python-zero');
   const displayTracks = planTracks;
@@ -674,12 +686,19 @@ export default function AcademyPage() {
               {activeTrack.lessons.map((l) => {
                 const st = progress[l.id]?.status;
                 const active = l.id === activeLesson.id;
+                const blockedBy = unmetPrerequisiteIds(l);
+                const locked = blockedBy.length > 0;
                 return (
                   <button
                     key={l.id}
                     type="button"
-                    onClick={() => setSelectedLessonId(l.id)}
-                    className={`flex w-full items-center justify-between gap-2 border px-2.5 py-1.5 text-left text-xs ${
+                    disabled={locked}
+                    onClick={() => {
+                      setSelectedLessonId(l.id);
+                      setErrorBanner(null);
+                    }}
+                    title={locked ? 'Complete first: ' + prerequisiteTitles(blockedBy).join(', ') : l.title}
+                    className={`flex w-full items-center justify-between gap-2 border px-2.5 py-1.5 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50 ${
                       active
                         ? 'border-[#a78bfa] bg-[#241f44] text-[#f1f0f7]'
                         : 'border-white/6 bg-[#0d101f] text-[#b9c1e0] hover:border-white/20'
@@ -689,7 +708,7 @@ export default function AcademyPage() {
                       {String(l.order).padStart(2, '0')} · {l.title}
                     </span>
                     <span className="shrink-0 font-mono text-[10px] text-[#8f99bd]">
-                      {st === 'completed' ? 'Done' : st === 'in_progress' ? 'Active' : LEARNING_STAGE_LABEL[l.stage]}
+                      {locked ? 'Locked' : st === 'completed' ? 'Done' : st === 'in_progress' ? 'Active' : LEARNING_STAGE_LABEL[l.stage]}
                     </span>
                   </button>
                 );
@@ -891,11 +910,14 @@ export default function AcademyPage() {
               onChange={(e) => setSelectedLessonId(e.target.value)}
               className="min-w-0 flex-1 border border-white/12 bg-[#0d101f] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
             >
-              {activeTrack.lessons.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {String(l.order).padStart(2, '0')} · {l.title}
-                </option>
-              ))}
+              {activeTrack.lessons.map((l) => {
+                const blockedBy = unmetPrerequisiteIds(l);
+                return (
+                  <option key={l.id} value={l.id} disabled={blockedBy.length > 0}>
+                    {String(l.order).padStart(2, '0')} · {l.title}{blockedBy.length > 0 ? ' · Locked' : ''}
+                  </option>
+                );
+              })}
             </select>
           </div>
 
