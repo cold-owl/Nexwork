@@ -107,108 +107,95 @@ function normalizeProvider(raw: string | undefined): AcademyAiProviderKind | nul
 
 export function resolveAcademyAiConfig(): ResolvedAcademyAiConfig {
   const academyProviderRaw = process.env.ACADEMY_AI_PROVIDER?.trim();
-  const academyEndpointRaw = process.env.ACADEMY_AI_ENDPOINT?.trim();
-  const academyModel = process.env.ACADEMY_AI_MODEL?.trim();
+  const sharedProviderRaw = process.env.AI_PROVIDER?.trim();
+  const rawProvider = academyProviderRaw || sharedProviderRaw || '';
+  const endpointRaw = process.env.ACADEMY_AI_ENDPOINT?.trim();
+  const model = process.env.ACADEMY_AI_MODEL?.trim() || process.env.AI_MODEL?.trim() || null;
   const academyKey = process.env.ACADEMY_AI_API_KEY?.trim();
+  const sharedKey = process.env.AI_API_KEY?.trim();
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
 
-  if (academyKey || academyProviderRaw || academyEndpointRaw) {
-    const provider = normalizeProvider(academyProviderRaw) ?? (academyEndpointRaw ? 'openai_compatible' : 'gemini');
-    if (academyKey && provider) {
-      if (provider === 'openai_compatible') {
-        const endpointCandidate = academyEndpointRaw || DEFAULT_OPENAI_ENDPOINT;
-        const validated = validateExternalAiEndpoint(endpointCandidate);
-        if (!validated.ok) {
-          return {
-            configured: false,
-            provider,
-            providerLabel: 'OpenAI-compatible (endpoint blocked)',
-            endpoint: null,
-            model: academyModel || null,
-            apiKey: null,
-            endpointWarning: validated.reason,
-          };
-        }
-        return {
-          configured: true,
-          provider,
-          providerLabel: academyProviderRaw || 'OpenAI-compatible',
-          endpoint: validated.url,
-          model: academyModel || 'gpt-4o-mini',
-          apiKey: academyKey,
-          endpointWarning: null,
-        };
-      }
-      if (provider === 'anthropic') {
-        const endpointCandidate = academyEndpointRaw || DEFAULT_ANTHROPIC_ENDPOINT;
-        const validated = validateExternalAiEndpoint(endpointCandidate);
-        if (!validated.ok) {
-          return {
-            configured: false,
-            provider,
-            providerLabel: 'Anthropic (endpoint blocked)',
-            endpoint: null,
-            model: academyModel || null,
-            apiKey: null,
-            endpointWarning: validated.reason,
-          };
-        }
-        return {
-          configured: true,
-          provider,
-          providerLabel: 'Anthropic',
-          endpoint: validated.url,
-          model: academyModel || 'claude-3-5-sonnet-latest',
-          apiKey: academyKey,
-          endpointWarning: null,
-        };
-      }
-      return {
-        configured: true,
-        provider: 'gemini',
-        providerLabel: 'Gemini',
-        endpoint: null,
-        model: academyModel || DEFAULT_GEMINI_MODEL,
-        apiKey: academyKey,
-        endpointWarning: null,
-      };
-    }
+  const provider = rawProvider
+    ? normalizeProvider(rawProvider)
+    : endpointRaw
+      ? 'openai_compatible'
+      : academyKey || sharedKey || geminiKey
+        ? 'gemini'
+        : null;
+
+  if (rawProvider && !provider) {
+    return {
+      configured: false,
+      provider: null,
+      providerLabel: 'Unsupported Academy AI provider',
+      endpoint: null,
+      model,
+      apiKey: null,
+      endpointWarning: 'The configured Academy AI provider is not supported.',
+    };
   }
 
-  // Optional explicit reuse of existing server AI env vars (never hardcoded)
-  const fallbackProvider = normalizeProvider(process.env.AI_PROVIDER);
-  const fallbackKey = process.env.AI_API_KEY?.trim();
-  const fallbackModel = process.env.AI_MODEL?.trim();
-  if (fallbackProvider === 'gemini' && fallbackKey) {
+  // A Gemini key is only valid for Gemini. Explicit custom providers and
+  // custom endpoints must use ACADEMY_AI_API_KEY or AI_API_KEY.
+  const apiKey = academyKey || (
+    provider === 'gemini'
+      ? sharedKey || geminiKey
+      : sharedKey
+  ) || null;
+
+  if (!provider || !apiKey) {
     return {
-      configured: true,
-      provider: 'gemini',
-      providerLabel: 'Gemini (shared server AI)',
+      configured: false,
+      provider,
+      providerLabel: provider === 'anthropic'
+        ? 'Anthropic (credentials missing)'
+        : provider === 'openai_compatible'
+          ? 'OpenAI-compatible (credentials missing)'
+          : 'Local Socratic Guide',
       endpoint: null,
-      model: fallbackModel || DEFAULT_GEMINI_MODEL,
-      apiKey: fallbackKey,
+      model,
+      apiKey: null,
       endpointWarning: null,
     };
   }
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  if (geminiKey) {
+
+  if (provider === 'gemini') {
     return {
       configured: true,
-      provider: 'gemini',
-      providerLabel: 'Gemini (shared server AI)',
+      provider,
+      providerLabel: 'Gemini',
       endpoint: null,
-      model: fallbackModel || DEFAULT_GEMINI_MODEL,
-      apiKey: geminiKey,
+      model: model || DEFAULT_GEMINI_MODEL,
+      apiKey,
       endpointWarning: null,
+    };
+  }
+
+  const endpointCandidate = endpointRaw || (
+    provider === 'anthropic' ? DEFAULT_ANTHROPIC_ENDPOINT : DEFAULT_OPENAI_ENDPOINT
+  );
+  const validated = validateExternalAiEndpoint(endpointCandidate);
+  if (!validated.ok) {
+    return {
+      configured: false,
+      provider,
+      providerLabel: provider === 'anthropic'
+        ? 'Anthropic (endpoint blocked)'
+        : 'OpenAI-compatible (endpoint blocked)',
+      endpoint: null,
+      model,
+      apiKey: null,
+      endpointWarning: validated.reason,
     };
   }
 
   return {
-    configured: false,
-    provider: null,
-    providerLabel: 'Local Socratic Guide',
-    endpoint: null,
-    model: null,
-    apiKey: null,
+    configured: true,
+    provider,
+    providerLabel: provider === 'anthropic' ? 'Anthropic' : (rawProvider || 'OpenAI-compatible'),
+    endpoint: validated.url,
+    model: model || (provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini'),
+    apiKey,
     endpointWarning: null,
   };
 }
