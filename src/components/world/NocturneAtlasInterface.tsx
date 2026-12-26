@@ -29,7 +29,7 @@ function sendAtlasCommand(detail: AtlasCommandDetail) {
 
 export default function NocturneAtlasInterface() {
   const [snapshot, setSnapshot] = useState<AtlasStateSnapshot>(INITIAL_ATLAS_STATE);
-  const { viewMode, setViewMode, setWorkspaceMode } = useWorld();
+  const { viewMode, setViewMode, setWorkspaceMode, workspaceMode } = useWorld();
   const { updateRenderSettings } = useSpatial();
 
   useEffect(() => {
@@ -60,9 +60,28 @@ export default function NocturneAtlasInterface() {
     window.dispatchEvent(new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId: 'central-nexus' } }));
   };
 
-  // The contextual interface exists only while the camera is in the actual city atlas.
-  // App workspaces retain their own page navigation; the interior receives only its return affordance.
-  if (viewMode !== 'overview') return null;
+  // In exploration mode keep a reliable way back to the city map. Without this,
+  // WALK CITY switched viewMode to district and permanently hid the only Atlas controls.
+  if (viewMode !== 'overview') {
+    if (workspaceMode !== 'explore') return null;
+    return (
+      <div className="pointer-events-none fixed inset-0 z-40">
+        <div className="pointer-events-auto absolute left-4 top-4">
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
+              setViewMode('overview');
+              updateRenderSettings({ cameraMode: 'orbit' });
+            }}
+            className="h-9 px-3 border border-white/25 bg-[#0b1019]/90 text-white text-[10px] font-mono tracking-[0.12em] hover:border-white/60 transition-colors"
+          >
+            RETURN TO CITY ATLAS
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (snapshot.state === 'FIRST_PERSON_INTERIOR') {
     return (
