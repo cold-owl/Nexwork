@@ -452,9 +452,17 @@ function isMissingAcademySchema(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /no such table|no such column/i.test(message);
 }
-function migrationPending(request: Request, env: Env): Response {
+function migrationPending(request: Request, env: Env, error: unknown): Response {
+  const detail = error instanceof Error ? error.message : String(error);
+  const requiredMigration = /academy_generated_plans/i.test(detail)
+    ? '0027_ai_authored_academy_plans.sql'
+    : '0026_the_academy.sql';
   return jsonResponse(
-    { error: 'THE ACADEMY requires D1 migration 0026_the_academy.sql. Apply and verify the migration before enabling these routes.', status: 'migration_pending', requiredMigration: '0026_the_academy.sql' },
+    {
+      error: 'THE ACADEMY requires D1 migration ' + requiredMigration + '. Apply and verify the migration before enabling the affected routes.',
+      status: 'migration_pending',
+      requiredMigration,
+    },
     501,
     request,
     env,
@@ -1260,7 +1268,7 @@ export async function handleAcademyWorkerRoute(
     if (isKnownRoute) return jsonResponse({ error: 'Method not allowed.' }, 405, request, env, { noStore: true });
     return null;
   } catch (error) {
-    if (isMissingAcademySchema(error)) return migrationPending(request, env);
+    if (isMissingAcademySchema(error)) return migrationPending(request, env, error);
     // Keep production responses opaque while preserving actionable diagnostics in dev/test.
     const diagnostic = env.ENVIRONMENT === 'production'
       ? undefined
