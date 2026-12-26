@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -253,8 +253,12 @@ export default function AcademyPage() {
     void loadForum();
   }, [loadForum, loadOverview, signedIn]);
 
+  const trackedLessonVisits = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (!signedIn || planTracks.length === 0 || !lessonIsUnlocked(activeLesson)) return;
+    if (!signedIn || planTracks.length === 0 || unmetPrerequisiteIds(activeLesson).length > 0) return;
+    const visitKey = `${user?.id ?? 'anonymous'}:${activeLesson.id}`;
+    if (trackedLessonVisits.current.has(visitKey)) return;
+    trackedLessonVisits.current.add(visitKey);
     void apiRequest(`/api/academy/lessons/${encodeURIComponent(activeLesson.id)}/progress`, {
       method: 'POST',
       body: JSON.stringify({ status: 'in_progress' }),
@@ -263,9 +267,10 @@ export default function AcademyPage() {
         setProgress((previous) => ({ ...previous, [activeLesson.id]: result.progress! }));
       }
     }).catch(() => {
+      trackedLessonVisits.current.delete(visitKey);
       // The lesson reader remains usable offline; the server rejects locked lessons.
     });
-  }, [activeLesson, lessonIsUnlocked, planTracks.length, signedIn]);
+  }, [activeLesson.id, planTracks.length, progress, signedIn, user?.id]);
 
   useEffect(() => {
     if (!planTracks.length) return;
