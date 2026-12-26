@@ -403,6 +403,33 @@ export async function handlePhase26WorkerRoute(
     const bookmarks = await env.DB.prepare(
       'SELECT project_id, created_at FROM bookmarks WHERE user_id = ?'
     ).bind(auth.user.id).all();
+
+    // Export post-Phase-26 user-owned data too. The AI-authored plan JSON is
+    // intentionally included for its owner (including private answer keys),
+    // but is never returned by the public Academy plan endpoint.
+    const [
+      academyProfile,
+      academyProgress,
+      academyMastery,
+      academySubmissions,
+      academyMentorMessages,
+      academyForumPosts,
+      academyForumReplies,
+      academyForumReports,
+      academyGeneratedPlans,
+      aiUsageLogs,
+    ] = await Promise.all([
+      env.DB.prepare('SELECT * FROM academy_learner_profiles WHERE user_id = ?').bind(auth.user.id).first(),
+      env.DB.prepare('SELECT * FROM academy_lesson_progress WHERE user_id = ? ORDER BY updated_at ASC').bind(auth.user.id).all(),
+      env.DB.prepare('SELECT * FROM academy_concept_mastery WHERE user_id = ? ORDER BY concept ASC').bind(auth.user.id).all(),
+      env.DB.prepare('SELECT * FROM academy_submissions WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
+      env.DB.prepare('SELECT * FROM academy_mentor_messages WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
+      env.DB.prepare('SELECT * FROM academy_forum_posts WHERE author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
+      env.DB.prepare('SELECT * FROM academy_forum_replies WHERE author_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
+      env.DB.prepare('SELECT * FROM academy_forum_reports WHERE reporter_user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
+      env.DB.prepare('SELECT * FROM academy_generated_plans WHERE user_id = ? ORDER BY version ASC').bind(auth.user.id).all(),
+      env.DB.prepare('SELECT * FROM ai_usage_logs WHERE user_id = ? ORDER BY created_at ASC').bind(auth.user.id).all(),
+    ]);
     return jsonResponse(
       {
         exportedAt: new Date().toISOString(),
@@ -410,7 +437,19 @@ export async function handlePhase26WorkerRoute(
         memberships: memberships.results,
         contributions: contributions.results,
         bookmarks: bookmarks.results,
-        note: 'Sensitive authentication credentials (password hashes and session tokens) are strictly excluded.',
+        academy: {
+          profile: academyProfile,
+          lessonProgress: academyProgress.results,
+          conceptMastery: academyMastery.results,
+          submissions: academySubmissions.results,
+          mentorMessages: academyMentorMessages.results,
+          forumPosts: academyForumPosts.results,
+          forumReplies: academyForumReplies.results,
+          forumReports: academyForumReports.results,
+          generatedPlans: academyGeneratedPlans.results,
+        },
+        aiUsageLogs: aiUsageLogs.results,
+        note: 'Sensitive authentication credentials (password hashes, session tokens, provider credentials and API key hashes) are strictly excluded. AI-generated plan contents and private assessment keys are included only in this authenticated export for the plan owner.',
       },
       200,
       request,
