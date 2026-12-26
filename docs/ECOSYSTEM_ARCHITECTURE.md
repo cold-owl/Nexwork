@@ -16,9 +16,9 @@ AI is optional supporting infrastructure. It must not silently publish, spend, e
 - **Production API implementation:** Cloudflare Worker in `workers/src/index.ts`.
 - **Database:** Cloudflare D1 through the `DB` binding.
 - **Preview/local fallback:** Express in `server.ts` and the supporting `server/` stores.
-- **Schema history:** forward-only migrations `0001`–`0025` in `database/migrations/`.
+- **Schema history:** forward-only migrations `0001`–`0026` in `database/migrations/`.
 
-The repository's CI migration rehearsal runs the complete migration chain against in-memory SQLite. The documented rehearsal result is 25 migrations, 175 tables, 208 indexes, 35 triggers and zero foreign-key issues. This is test-environment evidence only.
+The last documented CI migration rehearsal covered migrations 0001–0025 against in-memory SQLite (175 tables, 208 indexes, 35 triggers, zero foreign-key issues). Migration 0026 subsequently adds eight Academy tables and five indexes. The updated 26-migration chain requires a fresh rehearsal; the previous result does not verify it or establish production state.
 
 **Production status is a separate question.** Do not infer remote D1 migration state, deployed Worker code, enabled routes, provider configuration, or production data from the presence of source files or passing CI. Establish those facts through read-only remote inspection and provider/runtime verification.
 
@@ -71,7 +71,7 @@ Hard invariants:
 - Legacy GP, NP and DWC currency ledgers and conversion infrastructure are retired by the intended post-migration schema.
 - Payment provider, payout and escrow/custody operations remain disabled until separately selected, configured, reviewed, tested and explicitly approved.
 
-The schema history matters: migration 0022 is additive and initially preserves legacy tables; migration 0023 destructively drops the legacy conversion/currency tables; migrations 0024 and 0025 add hardening and atomic reward-outbox guarantees. Do not claim those changes exist in production without verifying the remote migration ledger.
+The schema history matters: migration 0022 is additive and initially preserves legacy tables; migration 0023 destructively drops the legacy conversion/currency tables; migrations 0024 and 0025 add hardening and atomic reward-outbox guarantees; migration 0026 adds persistent Academy learning and community data. Do not claim those changes exist in production without verifying the remote migration ledger.
 
 See `docs/economy/ECONOMY_ARCHITECTURE.md` and `docs/economy/MIGRATION_RUNBOOK.md`.
 

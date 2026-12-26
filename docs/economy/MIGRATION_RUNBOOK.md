@@ -1,6 +1,6 @@
 # Economy Migration Runbook (`0022`, `0023`, `0024`, & `0025`)
 
-> **Status:** Migrations `0022_unified_draftwork_economy.sql`, `0023_remove_legacy_currencies.sql`, `0024_economy_hardening.sql`, and `0025_atomic_review_outbox.sql` are implemented and rehearsed locally on in-memory SQLite only (`bun run db:rehearse`: 25 migrations, 175 tables, 208 indexes, 35 triggers, 0 FK issues). **Production D1 has not been modified.**
+> **Status:** Migrations `0022_unified_draftwork_economy.sql`, `0023_remove_legacy_currencies.sql`, `0024_economy_hardening.sql`, and `0025_atomic_review_outbox.sql` are implemented. The last documented local in-memory rehearsal covered the chain through 0025 (25 migrations, 175 tables, 208 indexes, 35 triggers, 0 FK issues). Migration 0026 (Academy) was added afterward and is outside that rehearsal result; the updated full chain needs a fresh rehearsal. **Production D1 has not been modified by this runbook.**
 
 ## 1. Preconditions & Durable Backup Policy
 
@@ -51,3 +51,8 @@ Promote to production only after staging smoke checks pass and written approval 
 - **Do not** manually alter or delete rows in `draftwork_points_ledger`, `reputation_ledger`, `economy_audit_log`, or `nysor_lobby_audit_events`.
 - Hard deletion of users with financial/PR history is intentionally blocked by append-only triggers; use soft-deactivation instead.
 - If a post-release defect occurs, roll back the Worker/Pages deployment first. Restoring dropped legacy tables requires the verified durable backup export captured before `0023`.
+
+
+## 7. Follow-on schema migration — Academy (`0026`)
+
+`0026_the_academy.sql` is a separate additive product migration, not part of the DP economy changes above. It adds learner profiles, lesson progress, concept mastery, submissions, mentor messages and Academy forum tables. The full D1 provisioning verifier now includes migration 0026 and its expected schema objects. Before any remote application, rehearse the complete 0001–0026 chain, inspect the actual remote ledger and schema, create and verify a durable backup, and obtain explicit approval for the exact target. Do not infer that production has 0026 from the repository alone.
