@@ -277,8 +277,9 @@ function migrationPending(request: Request, env: Env): Response {
 function badInput(request: Request, env: Env, message: string): Response {
   return jsonResponse({ error: message }, 400, request, env, { noStore: true });
 }
-function authRequired(auth: Awaited<ReturnType<RequireAuthFn>>): Response | null {
-  return auth.user ? null : auth.response;
+type AuthResult = Awaited<ReturnType<RequireAuthFn>>;
+function isAuthRejected(auth: AuthResult): auth is Extract<AuthResult, { user: null }> {
+  return auth.user === null;
 }
 
 function normalizeProvider(value: string | undefined): AiConfig['provider'] {
@@ -623,8 +624,7 @@ export async function handleAcademyWorkerRoute(
     }
     if (pathname === '/api/academy/profile' && method === 'PUT') {
       const auth = await requireAuth();
-      const rejected = authRequired(auth);
-      if (rejected) return rejected;
+      if (isAuthRejected(auth)) return auth.response;
       const body = await readJsonBody(request);
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
       const parsed = profileSchema.safeParse(body.data);
@@ -678,8 +678,8 @@ export async function handleAcademyWorkerRoute(
         'completed_at=CASE WHEN excluded.status=\'completed\' THEN COALESCE(academy_lesson_progress.completed_at, excluded.completed_at) ELSE academy_lesson_progress.completed_at END, ' +
         'time_spent_seconds=academy_lesson_progress.time_spent_seconds + excluded.time_spent_seconds, ' +
         'video_completed=MAX(academy_lesson_progress.video_completed, excluded.video_completed), updated_at=excluded.updated_at',
-      ).bind(user.id, found.lesson.id, status, status === 'completed' ? timestamp : null, parsed.data.timeSpentSeconds || 0, parsed.data.videoCompleted ? 1 : 0, timestamp).run();
-      const row = await env.DB.prepare('SELECT lesson_id, status, completed_at, time_spent_seconds, video_completed, last_score, attempts FROM academy_lesson_progress WHERE user_id = ? AND lesson_id = ?').bind(user.id, found.lesson.id).first<ProgressRow>();
+      ).bind(auth.user.id, found.lesson.id, status, null, parsed.data.timeSpentSeconds || 0, parsed.data.videoCompleted ? 1 : 0, timestamp).run();
+      const row = await env.DB.prepare('SELECT lesson_id, status, completed_at, time_spent_seconds, video_completed, last_score, attempts FROM academy_lesson_progress WHERE user_id = ? AND lesson_id = ?').bind(auth.user.id, found.lesson.id).first<ProgressRow>();
       return jsonResponse({ progress: row ? mapProgress(row) : null }, 200, request, env, { noStore: true });
     }
     if (pathname === '/api/academy/submissions' && method === 'POST') {
