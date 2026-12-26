@@ -1319,8 +1319,25 @@ export function registerV3Routes(
       res.status(400).json({ error: 'Unknown AI capability.' });
       return;
     }
-    if (spec.requiresProjectContext && req.body?.includePrivateContext && !req.body?.authorizedByUser) {
+    const includePrivateContext = req.body?.includePrivateContext === true;
+    const authorizedByUser = req.body?.authorizedByUser === true;
+    const rawSlug = typeof req.body?.projectSlug === 'string' ? req.body.projectSlug.trim() : '';
+    if (spec.requiresProjectContext && !includePrivateContext) {
+      res.status(400).json({
+        error: 'This capability requires an authorized project context.',
+        code: 'PROJECT_CONTEXT_REQUIRED',
+      });
+      return;
+    }
+    if (includePrivateContext && !authorizedByUser) {
       res.status(403).json({ error: 'Explicit user authorization is required before sending private project context to an AI provider.' });
+      return;
+    }
+    if (includePrivateContext && !rawSlug) {
+      res.status(400).json({
+        error: 'Choose a project before sharing private project context.',
+        code: 'PROJECT_SLUG_REQUIRED',
+      });
       return;
     }
     const cfg = resolveAiConfig();
@@ -1359,8 +1376,7 @@ export function registerV3Routes(
     }
 
     let projectContext: string | null = null;
-    const rawSlug = typeof req.body?.projectSlug === 'string' ? req.body.projectSlug.trim() : '';
-    if (rawSlug && req.body?.includePrivateContext && req.body?.authorizedByUser) {
+    if (includePrivateContext && authorizedByUser && rawSlug) {
       const detail = store.getProjectDetail(rawSlug, user.id);
       if (!detail) {
         res.status(404).json({ error: 'Referenced project not found or not accessible.' });
