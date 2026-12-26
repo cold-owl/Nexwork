@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resetRateLimiterForTests } from './rateLimit.ts';
-import { handleAiAssistantWorkerRoute } from './aiAssistant.ts';
+import { getAiAssistantProviderStatus, handleAiAssistantWorkerRoute } from './aiAssistant.ts';
 import type { UserRow } from './mappers.ts';
 import type { D1Database, D1PreparedStatement, D1Result, Env } from './types.ts';
 
@@ -75,6 +75,27 @@ async function invoke(
     requireAuth,
   );
 }
+
+test('AI readiness exactly matches the provider and credential selected by the execution adapter', () => {
+  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'gemini', AI_API_KEY: 'gemini-key' } as Env), {
+    configured: true, provider: 'gemini', model: 'gemini-2.5-flash',
+  });
+  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'google', GEMINI_API_KEY: 'google-key' } as Env), {
+    configured: true, provider: 'gemini', model: 'gemini-2.5-flash',
+  });
+  assert.deepEqual(getAiAssistantProviderStatus({ AI_API_KEY: 'implicit-gemini-key' } as Env), {
+    configured: true, provider: 'gemini', model: 'gemini-2.5-flash',
+  });
+  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'openai', AI_API_KEY: 'openai-key' } as Env), {
+    configured: true, provider: 'openai', model: 'gpt-4o-mini',
+  });
+  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'openai', GEMINI_API_KEY: 'wrong-provider-key' } as Env), {
+    configured: false, provider: null, model: null,
+  });
+  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'unlisted-provider', AI_API_KEY: 'unknown-key' } as Env), {
+    configured: false, provider: null, model: null,
+  });
+});
 
 test('AI assistant handler ignores unrelated paths and requires POST for execution', async () => {
   const other = await handleAiAssistantWorkerRoute(
