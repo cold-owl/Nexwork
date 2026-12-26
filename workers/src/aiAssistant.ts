@@ -27,12 +27,25 @@ function isPrivileged(user: UserRow): boolean {
 }
 function aiConfig(env: Env) {
   const providerRaw = (env.AI_PROVIDER || '').trim().toLowerCase();
-  const key = (env.AI_API_KEY || env.GEMINI_API_KEY || '').trim();
-  const provider = providerRaw === 'anthropic'
-    ? 'anthropic'
-    : ['openai', 'openai_compatible', 'openrouter', 'groq', 'deepseek'].includes(providerRaw)
-      ? providerRaw
-      : key ? 'gemini' : null;
+  const knownProviders = ['gemini', 'google', 'anthropic', 'openai', 'openai_compatible', 'openrouter', 'groq', 'deepseek'];
+  const explicitProvider = providerRaw.length > 0;
+  const supportedProvider = !explicitProvider || knownProviders.includes(providerRaw);
+  const provider = !supportedProvider
+    ? null
+    : providerRaw === 'anthropic'
+      ? 'anthropic'
+      : ['openai', 'openai_compatible', 'openrouter', 'groq', 'deepseek'].includes(providerRaw)
+        ? providerRaw
+        : (explicitProvider || env.AI_API_KEY || env.GEMINI_API_KEY)
+          ? 'gemini'
+          : null;
+  // Never mistake a Gemini credential for an OpenAI/Anthropic credential when
+  // an explicit non-Gemini provider was selected.
+  const key = provider === 'gemini'
+    ? (env.AI_API_KEY || env.GEMINI_API_KEY || '').trim()
+    : provider
+      ? (env.AI_API_KEY || '').trim()
+      : '';
   if (!provider || !key) return { configured: false as const, provider: null, model: null, key: null, endpoint: null };
   const model = env.AI_MODEL?.trim() || (
     provider === 'gemini' ? 'gemini-2.5-flash'
