@@ -129,7 +129,7 @@ test('Academy D1 profile, progress, submissions, and mastery persist across hand
       dailyMinutes: 60,
       explanationStyle: 'code_first',
     });
-    assert.equal(profileResponse.status, 200);
+    assert.equal(profileResponse.status, 200, await profileResponse.clone().text());
 
     const progressPath = '/api/academy/lessons/' + encodeURIComponent(coding.lesson.id) + '/progress';
     const startResponse = await invoke(d1, user, progressPath, 'POST', {
