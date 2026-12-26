@@ -693,8 +693,9 @@ export async function handleAcademyWorkerRoute(
           weakAreas: profile.weakAreas,
           strengths: profile.strengths,
         }),
+        'Selected goal context: ' + JSON.stringify(goalTemplate ? { title: goalTemplate.title, summary: goalTemplate.summary, recommendedWeeks: goalTemplate.recommendedWeeks, targetTrackIds: goalTemplate.targetTrackIds } : { id: profile.goalId }),
         'Additional learner focus: ' + (parsed.data.focus || profile.customGoal || 'No additional focus supplied.'),
-        'Estimated weeks preference: ' + (parsed.data.estimatedWeeks || 'Choose a realistic duration for the goal.'),
+        'Target duration: ' + targetWeeks + ' weeks, adjusted to the learner time budget and experience.');
         'Output every required lesson field. Keep total lesson count proportional to the time budget.',
       ].join('\n\n');
       const generated = await callAi(env, {
@@ -731,7 +732,7 @@ export async function handleAcademyWorkerRoute(
         return jsonResponse({ error: 'The AI returned an invalid plan format. Please generate again.', code: 'invalid_ai_plan' }, 502, request, env, { noStore: true });
       }
       const planId = makeId('plan');
-      let planData: GeneratedPlanData;
+      let planData: GeneratedAcademyPlanData;
       try {
         planData = mapGeneratedAcademyPlan(modelJson, planId);
       } catch (error) {
