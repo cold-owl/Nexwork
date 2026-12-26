@@ -746,6 +746,12 @@ export async function handleAcademyWorkerRoute(
       if (!config.configured) {
         return jsonResponse({ error: 'Configure an Academy AI provider in Worker secrets before generating a learning plan.', code: 'ai_not_configured' }, 503, request, env, { noStore: true });
       }
+      const usageReservation = await reserveAcademyAiUsage(
+        env.DB, auth.user.id, 'academy_plan_generate', config.providerLabel, 5,
+      );
+      if (!usageReservation.allowed) {
+        return academyAiQuotaResponse(request, env, usageReservation, 'Academy plan generation');
+      }
       const goalTemplate = ACADEMY_GOAL_TEMPLATES.find((goal) => goal.id === profile.goalId);
       const targetWeeks = parsed.data.estimatedWeeks ?? goalTemplate?.recommendedWeeks ?? 8;
       const prompt = [
@@ -797,6 +803,7 @@ export async function handleAcademyWorkerRoute(
         ].join('\\n'),
       });
       if (!generated.isLiveAi) {
+        await finishAcademyAiUsage(env.DB, usageReservation.usageId, 'failed');
         return jsonResponse({
           error: generated.statusNote || 'The configured AI provider could not generate a curriculum.',
           code: 'ai_generation_unavailable',
@@ -810,6 +817,7 @@ export async function handleAcademyWorkerRoute(
         if (first < 0 || last <= first) throw new Error('The AI response did not contain a JSON object.');
         modelJson = JSON.parse(cleaned.slice(first, last + 1));
       } catch {
+        await finishAcademyAiUsage(env.DB, usageReservation.usageId, 'failed');
         return jsonResponse({ error: 'The AI returned an invalid plan format. Please generate again.', code: 'invalid_ai_plan' }, 502, request, env, { noStore: true });
       }
       const planId = makeId('plan');
@@ -817,6 +825,7 @@ export async function handleAcademyWorkerRoute(
       try {
         planData = mapGeneratedAcademyPlan(modelJson, planId);
       } catch (error) {
+        await finishAcademyAiUsage(env.DB, usageReservation.usageId, 'failed');
         const diagnostic = error instanceof Error ? error.message : String(error);
         return jsonResponse({
           error: 'The AI-generated curriculum failed validation. Please regenerate it.',
@@ -838,7 +847,11 @@ export async function handleAcademyWorkerRoute(
         ).bind(planId, auth.user.id, planData.title, planData.summary, planData.targetOutcome, planData.estimatedWeeks, planJson, generated.provider, generated.model, createdAt, createdAt, auth.user.id),
       ]);
       const row = await env.DB.prepare('SELECT * FROM academy_generated_plans WHERE id = ?').bind(planId).first<GeneratedPlanRow>();
-      if (!row) return jsonResponse({ error: 'The generated plan could not be saved.' }, 500, request, env, { noStore: true });
+      if (!row) {
+        await finishAcademyAiUsage(env.DB, usageReservation.usageId, 'failed');
+        return jsonResponse({ error: 'The generated plan could not be saved.' }, 500, request, env, { noStore: true });
+      }
+      await finishAcademyAiUsage(env.DB, usageReservation.usageId, 'succeeded');
       return jsonResponse({
         plan: publicGeneratedPlan(row, planData),
         statusNote: null,
