@@ -1129,6 +1129,17 @@ async function startServer() {
     },
   );
 
+  // Unknown API paths must never fall through to Vite/SPA HTML with HTTP 200.
+  // Returning an explicit JSON 404 prevents apiRequest() callers from receiving null
+  // and crashing later on fields such as projects, permissions, or user records.
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      error: 'API endpoint not found in the local preview server.',
+      code: 'API_ROUTE_NOT_FOUND',
+      path: req.path,
+    });
+  });
+
   // Vite dev middleware or static dist serve
   if (!isProduction) {
     const vite = await createViteServer({
