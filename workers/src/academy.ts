@@ -922,6 +922,13 @@ export async function handleAcademyWorkerRoute(
     return null;
   } catch (error) {
     if (isMissingAcademySchema(error)) return migrationPending(request, env);
-    return jsonResponse({ error: 'Academy request failed. Please retry.' }, 500, request, env, { noStore: true });
+    // Keep production responses opaque while preserving actionable diagnostics in dev/test.
+    const diagnostic = env.ENVIRONMENT === 'production'
+      ? undefined
+      : error instanceof Error ? error.message : String(error);
+    return jsonResponse({
+      error: 'Academy request failed. Please retry.',
+      ...(diagnostic ? { diagnostic } : {}),
+    }, 500, request, env, { noStore: true });
   }
 }
