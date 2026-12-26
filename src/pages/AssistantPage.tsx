@@ -40,7 +40,6 @@ export default function AssistantPage() {
   const [status, setStatus] = useState<AiStatusResponse | null>(null);
   const [selected, setSelected] = useState<AiCapabilitySpec>(AI_CAPABILITY_REGISTRY[0]);
   const [promptText, setPromptText] = useState('');
-  const [includePrivate, setIncludePrivate] = useState(false);
   const [authorized, setAuthorized] = useState(false);
   const [projectSlug, setProjectSlug] = useState('');
   const [result, setResult] = useState<AiExecuteResponse | null>(null);
@@ -67,6 +66,14 @@ export default function AssistantPage() {
       setErrorMessage('Enter a prompt of at least 3 characters.');
       return;
     }
+    if (selected.requiresProjectContext && !projectSlug.trim()) {
+      setErrorMessage('This capability requires a project slug before it can run.');
+      return;
+    }
+    if (selected.requiresProjectContext && !authorized) {
+      setErrorMessage('Authorize sharing the selected project context before running this capability.');
+      return;
+    }
     setRunning(true);
     setErrorMessage(null);
     setResult(null);
@@ -77,9 +84,9 @@ export default function AssistantPage() {
         body: JSON.stringify({
           taskId: selected.id,
           prompt: promptText.trim(),
-          includePrivateContext: includePrivate,
-          authorizedByUser: authorized,
-          projectSlug: includePrivate && authorized ? projectSlug.trim() || undefined : undefined,
+          includePrivateContext: selected.requiresProjectContext,
+          authorizedByUser: selected.requiresProjectContext && authorized,
+          projectSlug: selected.requiresProjectContext ? projectSlug.trim() : undefined,
         }),
       });
       setResult(response);
@@ -125,6 +132,8 @@ export default function AssistantPage() {
                     type="button"
                     onClick={() => {
                       setSelected(cap);
+                      setAuthorized(false);
+                      setProjectSlug('');
                       setErrorMessage(null);
                       setResult(null);
                     }}
@@ -198,26 +207,21 @@ export default function AssistantPage() {
               </div>
             </div>
             {selected.requiresProjectContext ? (
-              <div className="space-y-2 text-xs text-ink-secondary">
+              <div className="space-y-2 rounded-md border border-line bg-canvas-subtle p-3 text-xs text-ink-secondary">
+                <p className="font-medium text-ink">Project context is required for this capability.</p>
+                <p>Only the selected project's summary, description, getting-started guide, recent tasks and milestones are sent. Membership is verified by the server.</p>
+                <input
+                  type="text"
+                  value={projectSlug}
+                  onChange={(e) => setProjectSlug(e.target.value)}
+                  placeholder="Required project slug"
+                  className="w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-xs font-mono text-ink placeholder:text-ink-muted"
+                  aria-label="Required project slug"
+                />
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={includePrivate} onChange={(e) => setIncludePrivate(e.target.checked)} className="accent-ink" />
-                  Include authorized project documentation context
+                  <input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)} className="accent-ink" />
+                  I authorize sending this project's selected context to the configured server-side AI provider
                 </label>
-                {includePrivate ? (
-                  <div className="space-y-2 pl-5">
-                    <input
-                      type="text"
-                      value={projectSlug}
-                      onChange={(e) => setProjectSlug(e.target.value)}
-                      placeholder="Optional project slug (you must be a member)"
-                      className="w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-xs font-mono text-ink placeholder:text-ink-muted"
-                    />
-                    <label className="flex items-center gap-2">
-                      <input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)} className="accent-ink" />
-                      I authorize sending selected context to the configured server-side AI provider
-                    </label>
-                  </div>
-                ) : null}
               </div>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
