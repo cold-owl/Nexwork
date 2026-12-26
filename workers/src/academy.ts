@@ -673,9 +673,11 @@ export async function handleAcademyWorkerRoute(
       if (!config.configured) {
         return jsonResponse({ error: 'Configure an Academy AI provider in Worker secrets before generating a learning plan.', code: 'ai_not_configured' }, 503, request, env, { noStore: true });
       }
+      const goalTemplate = ACADEMY_GOAL_TEMPLATES.find((goal) => goal.id === profile.goalId);
+      const targetWeeks = parsed.data.estimatedWeeks ?? goalTemplate?.recommendedWeeks ?? 8;
       const prompt = [
         'Generate a complete, personalized learning curriculum for this learner. You are the curriculum author, not merely a tutor.',
-        'Use the supplied profile and the custom focus. Choose the right subjects, order, prerequisite graph, pace, practical examples, and assessments. Do not simply expand a canned template.',
+        'Use the supplied profile, goal and custom focus. Choose the subjects, order, prerequisite graph, pace, practical examples, revision, questions, answer keys and assessments. Do not expand a canned lesson catalogue.',
         'Return ONLY one valid JSON object. Do not use Markdown fences, commentary, or trailing commas.',
         'The JSON shape is: {title, summary, targetOutcome, estimatedWeeks, tracks:[{name, paradigm, difficulty, summary, ecosystem, lessons:[{key,title,stage,difficulty,estimatedMinutes,prerequisiteKeys,objectives,explanation,codeLanguage,codeTitle,code,walkthrough,concepts,videoSearchQuery,question,options,answerIndex,answerExplanation,hints,evaluationCriteria,expectedOutputHint,starterCode}]}]}.',
         'Create 1–2 tracks, each with 4–8 lessons (never more than 16). Each lesson needs one meaningful four-choice assessment question, exactly four distinct plausible options, and answerIndex as the zero-based index of the one correct option. Add an accurate answer explanation and 1–3 useful hints that do not reveal the answer.',
@@ -693,11 +695,17 @@ export async function handleAcademyWorkerRoute(
           weakAreas: profile.weakAreas,
           strengths: profile.strengths,
         }),
-        'Selected goal context: ' + JSON.stringify(goalTemplate ? { title: goalTemplate.title, summary: goalTemplate.summary, recommendedWeeks: goalTemplate.recommendedWeeks, targetTrackIds: goalTemplate.targetTrackIds } : { id: profile.goalId }),
+        'Selected goal context: ' + JSON.stringify(goalTemplate ? {
+          title: goalTemplate.title,
+          summary: goalTemplate.summary,
+          recommendedWeeks: goalTemplate.recommendedWeeks,
+          targetTrackIds: goalTemplate.targetTrackIds,
+          architectureIds: goalTemplate.architectureIds,
+        } : { id: profile.goalId }),
         'Additional learner focus: ' + (parsed.data.focus || profile.customGoal || 'No additional focus supplied.'),
-        'Target duration: ' + targetWeeks + ' weeks, adjusted to the learner time budget and experience.');
-        'Output every required lesson field. Keep total lesson count proportional to the time budget.',
-      ].join('\n\n');
+        'Target duration: ' + targetWeeks + ' weeks. Fit the workload to the daily time budget and experience level.',
+        'Output every required lesson field. Ensure every question is answerable from its lesson and has exactly one defensible correct option.',
+      ].join('\\n\\n');
       const generated = await callAi(env, {
         mode: 'explain',
         style: profile.explanationStyle,
