@@ -128,7 +128,7 @@ import { handleV8NysorLobbyWorkerRoute } from './v8NysorLobby.ts';
 import { handleEcosystemWorkerRoute } from './ecosystem.ts';
 import { handleEconomyWorkerRoute } from './economy.ts';
 import { handleAcademyWorkerRoute } from './academy.ts';
-import { handleV3SocialWorkerRoute } from './v3Social.ts';
+import { handleAiAssistantWorkerRoute } from './aiAssistant.ts';
 import type { Env } from './types.ts';
 
 function getIntegrationStatus(env: Env): IntegrationStatus {
@@ -1259,16 +1259,6 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   );
   if (v3Response) return v3Response;
 
-  const v3SocialResponse = await handleV3SocialWorkerRoute(
-    request,
-    env,
-    pathname,
-    method,
-    requireAuth,
-    () => resolveSessionUser(env.DB, token),
-  );
-  if (v3SocialResponse) return v3SocialResponse;
-
   const v4Response = await handleV4WorkerRoute(
     request,
     env,
@@ -1330,6 +1320,9 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     requireAuth,
   );
   if (economyResponse) return economyResponse;
+
+  const aiAssistantResponse = await handleAiAssistantWorkerRoute(request, env, pathname, method, requireAuth);
+  if (aiAssistantResponse) return aiAssistantResponse;
 
   return jsonResponse({ error: 'Not found', path: pathname }, 404, request, env);
 }
