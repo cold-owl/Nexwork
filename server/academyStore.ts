@@ -7,6 +7,7 @@ import {
   getLessonById,
   updateConceptMastery,
   type AcademyForumPostRecord,
+  type AcademyLesson,
   type AcademyLanguageTrack,
   type AssignmentSubmissionRecord,
   type ConceptMasteryRecord,
@@ -141,6 +142,8 @@ export function registerAcademyRoutes(
     }
     return null;
   };
+  const findUncompletedPrerequisites = (userId: string, lesson: AcademyLesson) =>
+    lesson.prerequisites.filter((prerequisiteId) => getUserProgress(userId)[prerequisiteId]?.status !== 'completed');
   const publicPlan = (plan: PreviewGeneratedPlan) => ({
     id: plan.id,
     version: plan.version,
@@ -392,6 +395,15 @@ export function registerAcademyRoutes(
       res.status(400).json({ error: 'Lesson completion is awarded only after a server-verified assessment.' });
       return;
     }
+    const blockedBy = findUncompletedPrerequisites(user.id, found.lesson);
+    if (blockedBy.length > 0) {
+      res.status(409).json({
+        error: 'Complete the prerequisite lessons before starting this lesson.',
+        code: 'PREREQUISITES_REQUIRED',
+        prerequisiteLessonIds: blockedBy,
+      });
+      return;
+    }
     const map = { ...getUserProgress(user.id) };
     const prev: LessonProgressRecord = map[found.lesson.id] ?? {
       lessonId: found.lesson.id,
@@ -430,6 +442,15 @@ export function registerAcademyRoutes(
     }
 
     const { lesson } = found;
+    const blockedBy = findUncompletedPrerequisites(user.id, lesson);
+    if (blockedBy.length > 0) {
+      res.status(409).json({
+        error: 'Complete the prerequisite lessons before submitting this assessment.',
+        code: 'PREREQUISITES_REQUIRED',
+        prerequisiteLessonIds: blockedBy,
+      });
+      return;
+    }
     const ex = lesson.exercise;
     const nowIso = new Date().toISOString();
     let passed = false;
