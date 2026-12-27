@@ -599,14 +599,14 @@ export function SpatialProjectSanctuary({
               value={joinSkills}
               onChange={(e) => setJoinSkills(e.target.value)}
               placeholder="Skills (e.g. Rust, Shaders, Docs)"
-              className="w-full h-8 px-2.5 text-xs bg-canvas border border-line text-ink"
+              className="w-full h-8 px-2.5 text-xs nocturne-field text-ink"
             />
             <textarea
               value={joinMsg}
               onChange={(e) => setJoinMsg(e.target.value)}
               placeholder="How you would like to contribute..."
               rows={2}
-              className="w-full p-2.5 text-xs bg-canvas border border-line text-ink resize-none"
+              className="w-full p-2.5 text-xs nocturne-field text-ink resize-none"
             />
             <Button type="submit" size="sm" variant="primary" disabled={busyAction === 'join'}>
               Send request
@@ -769,20 +769,20 @@ export function SpatialProjectSanctuary({
                       value={newMsTitle}
                       onChange={(e) => setNewMsTitle(e.target.value)}
                       placeholder="Milestone title"
-                      className="w-full h-8 px-2.5 text-xs bg-canvas border border-line text-ink"
+                      className="w-full h-8 px-2.5 text-xs nocturne-field text-ink"
                     />
                     <textarea
                       value={newMsDesc}
                       onChange={(e) => setNewMsDesc(e.target.value)}
                       placeholder="Deliverables"
                       rows={2}
-                      className="w-full p-2.5 text-xs bg-canvas border border-line text-ink resize-none"
+                      className="w-full p-2.5 text-xs nocturne-field text-ink resize-none"
                     />
                     <input
                       type="date"
                       value={newMsDue}
                       onChange={(e) => setNewMsDue(e.target.value)}
-                      className="w-full h-8 px-2.5 text-xs bg-canvas border border-line text-ink"
+                      className="w-full h-8 px-2.5 text-xs nocturne-field text-ink"
                     />
                     <Button type="submit" size="sm" variant="primary" disabled={busyAction === 'create-ms'}>
                       Add milestone
@@ -845,19 +845,19 @@ export function SpatialProjectSanctuary({
                         minLength={3}
                         value={msEditTitle}
                         onChange={(e) => setMsEditTitle(e.target.value)}
-                        className="w-full h-9 px-2.5 text-sm bg-canvas border border-line text-ink"
+                        className="w-full h-9 px-2.5 text-sm nocturne-field text-ink"
                       />
                       <textarea
                         value={msEditDesc}
                         onChange={(e) => setMsEditDesc(e.target.value)}
                         rows={3}
-                        className="w-full p-2.5 text-xs bg-canvas border border-line text-ink"
+                        className="w-full p-2.5 text-xs nocturne-field text-ink"
                       />
                       <input
                         type="date"
                         value={msEditDue}
                         onChange={(e) => setMsEditDue(e.target.value)}
-                        className="w-full h-8 px-2.5 text-xs bg-canvas border border-line text-ink"
+                        className="w-full h-8 px-2.5 text-xs nocturne-field text-ink"
                       />
                       <div className="flex gap-2">
                         <Button type="submit" size="sm" variant="primary">Save</Button>
@@ -966,7 +966,7 @@ export function SpatialProjectSanctuary({
                       value={docSearch}
                       onChange={(e) => setDocSearch(e.target.value)}
                       placeholder="Search project documents..."
-                      className="w-full h-8 pl-8 pr-2.5 text-xs bg-canvas border border-line text-ink"
+                      className="w-full h-8 pl-8 pr-2.5 text-xs nocturne-field text-ink"
                     />
                   </div>
                   {(isActiveMember || isMaintainer) ? (
@@ -989,20 +989,20 @@ export function SpatialProjectSanctuary({
                       value={newDocTitle}
                       onChange={(e) => setNewDocTitle(e.target.value)}
                       placeholder="Document title"
-                      className="w-full h-8 px-2.5 text-xs bg-canvas border border-line text-ink"
+                      className="w-full h-8 px-2.5 text-xs nocturne-field text-ink"
                     />
                     <input
                       value={newDocSection}
                       onChange={(e) => setNewDocSection(e.target.value)}
                       placeholder="Section (e.g. Architecture)"
-                      className="w-full h-8 px-2.5 text-xs bg-canvas border border-line text-ink"
+                      className="w-full h-8 px-2.5 text-xs nocturne-field text-ink"
                     />
                     <textarea
                       value={newDocBody}
                       onChange={(e) => setNewDocBody(e.target.value)}
                       placeholder="Markdown content..."
                       rows={4}
-                      className="w-full p-2.5 text-xs bg-canvas border border-line text-ink font-mono"
+                      className="w-full p-2.5 text-xs nocturne-field text-ink font-mono"
                     />
                     <Button type="submit" size="sm" variant="primary">Create document</Button>
                   </form>
@@ -1066,7 +1066,7 @@ export function SpatialProjectSanctuary({
                     <input
                       value={docDraftTitle}
                       onChange={(e) => setDocDraftTitle(e.target.value)}
-                      className="w-full h-8 px-2.5 text-xs bg-canvas border border-line text-ink"
+                      className="w-full h-8 px-2.5 text-xs nocturne-field text-ink"
                     />
                     <RichMarkdownEditor
                       label="Document content"
@@ -1243,13 +1243,13 @@ export function SpatialProjectSanctuary({
                       value={docDraftTitle}
                       onChange={(e) => setDocDraftTitle(e.target.value)}
                       placeholder="Document title"
-                      className="sm:col-span-2 h-10 px-3 text-sm bg-canvas border border-line text-ink"
+                      className="sm:col-span-2 h-10 px-3 text-sm nocturne-field text-ink"
                     />
                     <input
                       value={docDraftSection}
                       onChange={(e) => setDocDraftSection(e.target.value)}
                       placeholder="Section"
-                      className="h-10 px-3 text-sm bg-canvas border border-line text-ink"
+                      className="h-10 px-3 text-sm nocturne-field text-ink"
                     />
                   </div>
                   <RichMarkdownEditor

@@ -620,17 +620,17 @@ export default function ExtensionsPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="ext-name" className="block text-xs font-medium text-ink-secondary mb-1">Display name</label>
-                    <input id="ext-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Sprint Retro Template" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
+                    <input id="ext-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Sprint Retro Template" className="w-full h-9 px-3 text-xs nocturne-field text-ink" />
                   </div>
                   <div>
                     <label htmlFor="ext-slug" className="block text-xs font-medium text-ink-secondary mb-1">Slug</label>
-                    <input id="ext-slug" required value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="sprint-retro-template" className="w-full h-9 px-3 text-xs font-mono bg-canvas border border-line rounded-md text-ink" />
+                    <input id="ext-slug" required value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="sprint-retro-template" className="w-full h-9 px-3 text-xs font-mono nocturne-field text-ink" />
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label htmlFor="ext-kind" className="block text-xs font-medium text-ink-secondary mb-1">Type</label>
-                    <select id="ext-kind" value={kind} onChange={(e) => setKind(e.target.value as ExtensionKind)} className="w-full h-9 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink">
+                    <select id="ext-kind" value={kind} onChange={(e) => setKind(e.target.value as ExtensionKind)} className="w-full h-9 px-2.5 text-xs nocturne-field text-ink">
                       {Object.entries(EXTENSION_KIND_META).map(([k, meta]) => (
                         <option key={k} value={k}>{meta.label}</option>
                       ))}
@@ -638,22 +638,22 @@ export default function ExtensionsPage() {
                   </div>
                   <div>
                     <label htmlFor="ext-version" className="block text-xs font-medium text-ink-secondary mb-1">Version</label>
-                    <input id="ext-version" required value={version} onChange={(e) => setVersion(e.target.value)} placeholder="1.0.0" className="w-full h-9 px-3 text-xs font-mono bg-canvas border border-line rounded-md text-ink" />
+                    <input id="ext-version" required value={version} onChange={(e) => setVersion(e.target.value)} placeholder="1.0.0" className="w-full h-9 px-3 text-xs font-mono nocturne-field text-ink" />
                   </div>
                   <div>
                     <label htmlFor="ext-license" className="block text-xs font-medium text-ink-secondary mb-1">SPDX license</label>
-                    <select id="ext-license" value={license} onChange={(e) => setLicense(e.target.value)} className="w-full h-9 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink">
+                    <select id="ext-license" value={license} onChange={(e) => setLicense(e.target.value)} className="w-full h-9 px-2.5 text-xs nocturne-field text-ink">
                       {ALLOWED_SPDX_LICENSES.map((lic) => <option key={lic} value={lic}>{lic}</option>)}
                     </select>
                   </div>
                 </div>
                 <div>
                   <label htmlFor="ext-summary" className="block text-xs font-medium text-ink-secondary mb-1">Short summary (12–160 chars)</label>
-                  <input id="ext-summary" required value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="Concise overview of what this extension helps builders do." className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
+                  <input id="ext-summary" required value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="Concise overview of what this extension helps builders do." className="w-full h-9 px-3 text-xs nocturne-field text-ink" />
                 </div>
                 <div>
                   <label htmlFor="ext-desc" className="block text-xs font-medium text-ink-secondary mb-1">Full description &amp; maintenance notes (min 24 chars)</label>
-                  <textarea id="ext-desc" required rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Document behavior, compatibility expectations, and update cadence…" className="w-full px-3 py-2 text-xs bg-canvas border border-line rounded-md text-ink" />
+                  <textarea id="ext-desc" required rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Document behavior, compatibility expectations, and update cadence…" className="w-full px-3 py-2 text-xs nocturne-field text-ink" />
                 </div>
                 <div>
                   <label htmlFor="ext-repo" className="block text-xs font-medium text-ink-secondary mb-1">Repository (optional)</label>
@@ -800,8 +800,8 @@ export default function ExtensionsPage() {
                 <form onSubmit={handleReleaseVersion} className="mt-4 pt-3 border-t border-line space-y-2">
                   <p className="text-xs font-medium text-ink">Publish newer version</p>
                   <div className="flex gap-2">
-                    <input required value={nextVer} onChange={(e) => setNextVer(e.target.value)} placeholder="1.0.1" className="w-24 h-8 px-2 text-xs font-mono bg-canvas border border-line rounded-md text-ink" />
-                    <input required value={nextChangelog} onChange={(e) => setNextChangelog(e.target.value)} placeholder="Changelog summary" className="flex-1 h-8 px-2 text-xs bg-canvas border border-line rounded-md text-ink" />
+                    <input required value={nextVer} onChange={(e) => setNextVer(e.target.value)} placeholder="1.0.1" className="w-24 h-8 px-2 text-xs font-mono nocturne-field text-ink" />
+                    <input required value={nextChangelog} onChange={(e) => setNextChangelog(e.target.value)} placeholder="Changelog summary" className="flex-1 h-8 px-2 text-xs nocturne-field text-ink" />
                     <Button type="submit" size="sm" variant="secondary">Release</Button>
                   </div>
                 </form>
@@ -819,7 +819,7 @@ export default function ExtensionsPage() {
                     value={qualNote}
                     onChange={(e) => setQualNote(e.target.value)}
                     placeholder="Reviewer note (min 8 chars)"
-                    className="h-8 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink min-w-[240px]"
+                    className="h-8 px-2.5 text-xs nocturne-field text-ink min-w-[240px]"
                   />
                 ) : null}
                 {detail.extension.qualificationStatus === 'submitted' ? (
@@ -878,14 +878,14 @@ export default function ExtensionsPage() {
                   ).map(([label, val, setter]) => (
                     <label key={label} className="space-y-1">
                       <span className="text-ink-muted block">{label}</span>
-                      <select value={val} onChange={(e) => setter(Number(e.target.value))} className="w-full h-8 px-2 bg-canvas border border-line rounded-md text-ink">
+                      <select value={val} onChange={(e) => setter(Number(e.target.value))} className="w-full h-8 px-2 nocturne-field text-ink">
                         {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} / 5</option>)}
                       </select>
                     </label>
                   ))}
                 </div>
                 <div className="flex gap-2">
-                  <input value={rComment} onChange={(e) => setRComment(e.target.value)} placeholder="Share brief factual feedback…" className="flex-1 h-8 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink" />
+                  <input value={rComment} onChange={(e) => setRComment(e.target.value)} placeholder="Share brief factual feedback…" className="flex-1 h-8 px-2.5 text-xs nocturne-field text-ink" />
                   <Button type="submit" size="sm" variant="secondary">Submit rating</Button>
                 </div>
               </form>

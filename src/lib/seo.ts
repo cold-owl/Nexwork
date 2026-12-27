@@ -38,5 +38,8 @@ export function updatePageSeo(input: {
       document.head.appendChild(link);
     }
     link.href = canonicalUrl;
+    setMeta('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
+    setMeta('meta[property="og:image"]', 'property', 'og:image', `${window.location.origin}/og-image.png`);
+    setMeta('meta[name="twitter:image"]', 'name', 'twitter:image', `${window.location.origin}/og-image.png`);
   }
 }

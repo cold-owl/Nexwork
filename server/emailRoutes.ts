@@ -7,7 +7,7 @@
  * IMPORTANT: By decision, NO preview or local Gmail OAuth callback route is
  * registered on Express. The Gmail OAuth callback lives exclusively on the
  * production Cloudflare Worker:
- *   https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/callback
+ *   https://<your-api-domain>/api/email/gmail/oauth/callback
  */
 import type express from 'express';
 import type { PreviewStore } from './store.ts';

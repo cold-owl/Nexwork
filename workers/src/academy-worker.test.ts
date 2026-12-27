@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { ACADEMY_LANGUAGE_TRACKS, type AcademyLanguageTrack } from '../../src/lib/academy.ts';
 import { handleAcademyWorkerRoute } from './academy.ts';
 import type { UserRow } from './mappers.ts';
 import type { D1Database, D1PreparedStatement, D1Result, Env } from './types.ts';
@@ -104,16 +103,6 @@ async function invoke(
 
 async function readJson<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
-}
-
-function firstLesson(
-  predicate: (track: AcademyLanguageTrack, lesson: AcademyLanguageTrack['lessons'][number]) => boolean,
-) {
-  for (const track of ACADEMY_LANGUAGE_TRACKS) {
-    const lesson = track.lessons.find((candidate) => predicate(track, candidate));
-    if (lesson) return { track, lesson };
-  }
-  return null;
 }
 
 test('Academy refuses static sample curriculum as learner progress before an AI plan exists', async () => {

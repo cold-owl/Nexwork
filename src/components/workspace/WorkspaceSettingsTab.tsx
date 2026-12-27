@@ -140,7 +140,7 @@ export function WorkspaceSettingsTab({
               maxLength={80}
               value={cfgName}
               onChange={(e) => setCfgName(e.target.value)}
-              className="w-full h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink"
             />
           </div>
           <div className="sm:col-span-2">
@@ -154,7 +154,7 @@ export function WorkspaceSettingsTab({
               maxLength={180}
               value={cfgShortDesc}
               onChange={(e) => setCfgShortDesc(e.target.value)}
-              className="w-full h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink"
             />
           </div>
           <div className="sm:col-span-2">
@@ -169,7 +169,7 @@ export function WorkspaceSettingsTab({
               rows={5}
               value={cfgFullDesc}
               onChange={(e) => setCfgFullDesc(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full px-3 py-2 text-sm nocturne-field text-ink"
             />
           </div>
           <div className="sm:col-span-2">
@@ -181,7 +181,7 @@ export function WorkspaceSettingsTab({
               rows={3}
               value={cfgGoals}
               onChange={(e) => setCfgGoals(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full px-3 py-2 text-sm nocturne-field text-ink"
             />
           </div>
         </section>
@@ -197,7 +197,7 @@ export function WorkspaceSettingsTab({
               id="cfg-cat"
               value={cfgCategory}
               onChange={(e) => setCfgCategory(e.target.value as ProjectCategory)}
-              className="w-full h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink"
             >
               {PROJECT_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
@@ -214,7 +214,7 @@ export function WorkspaceSettingsTab({
               id="cfg-type"
               value={cfgType}
               onChange={(e) => setCfgType(e.target.value as ProjectType)}
-              className="w-full h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink"
             >
               <option value="new_idea">New idea (no repo required)</option>
               <option value="existing_repo">Existing repository</option>
@@ -230,7 +230,7 @@ export function WorkspaceSettingsTab({
               id="cfg-diff"
               value={cfgDifficulty}
               onChange={(e) => setCfgDifficulty(e.target.value as DifficultyLevel)}
-              className="w-full h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink"
             >
               <option value="beginner">Beginner</option>
               <option value="intermediate">Intermediate</option>
@@ -245,7 +245,7 @@ export function WorkspaceSettingsTab({
               id="cfg-vis"
               value={cfgVisibility}
               onChange={(e) => setCfgVisibility(e.target.value as 'public' | 'unlisted')}
-              className="w-full h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink"
             >
               <option value="public">Public (listed in Discover)</option>
               <option value="unlisted">Unlisted (direct link only)</option>
@@ -259,7 +259,7 @@ export function WorkspaceSettingsTab({
               id="cfg-license"
               value={cfgLicense}
               onChange={(e) => setCfgLicense(e.target.value)}
-              className="w-full h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink font-mono"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink font-mono"
             />
           </div>
           <div>
@@ -273,7 +273,7 @@ export function WorkspaceSettingsTab({
               max={50}
               value={cfgCollaboratorsSought}
               onChange={(e) => setCfgCollaboratorsSought(Number(e.target.value))}
-              className="w-full h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink font-mono tabular-nums"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink font-mono tabular-nums"
             />
           </div>
           <div className="sm:col-span-2">
@@ -286,7 +286,7 @@ export function WorkspaceSettingsTab({
               value={cfgRepoUrl}
               onChange={(e) => setCfgRepoUrl(e.target.value)}
               placeholder="https://github.com/org/repo"
-              className="w-full h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink"
             />
           </div>
           <div>
@@ -297,7 +297,7 @@ export function WorkspaceSettingsTab({
               id="cfg-tech"
               value={cfgTech}
               onChange={(e) => setCfgTech(e.target.value)}
-              className="w-full h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink"
             />
           </div>
           <div>
@@ -308,7 +308,7 @@ export function WorkspaceSettingsTab({
               id="cfg-roles"
               value={cfgRoles}
               onChange={(e) => setCfgRoles(e.target.value)}
-              className="w-full h-10 px-3 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink"
             />
           </div>
         </section>
@@ -325,7 +325,7 @@ export function WorkspaceSettingsTab({
               rows={2}
               value={cfgGettingStarted}
               onChange={(e) => setCfgGettingStarted(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full px-3 py-2 text-sm nocturne-field text-ink"
             />
           </div>
           <div>
@@ -337,7 +337,7 @@ export function WorkspaceSettingsTab({
               rows={3}
               value={cfgGuidelines}
               onChange={(e) => setCfgGuidelines(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full px-3 py-2 text-sm nocturne-field text-ink"
             />
           </div>
           <div>
@@ -349,7 +349,7 @@ export function WorkspaceSettingsTab({
               rows={3}
               value={cfgCodeOfConduct}
               onChange={(e) => setCfgCodeOfConduct(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-surface border border-line rounded-md text-ink"
+              className="w-full px-3 py-2 text-sm nocturne-field text-ink"
             />
           </div>
         </section>

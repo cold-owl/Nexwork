@@ -39,7 +39,7 @@ export function WorkspaceActivityTab({ project }: { project: ProjectDetail }) {
             value={actionFilter}
             onChange={(e) => setActionFilter(e.target.value)}
             aria-label="Filter activity by event type"
-            className="h-9 px-2.5 text-xs bg-surface border border-line rounded-md text-ink-secondary self-start sm:self-auto"
+            className="h-9 px-2.5 text-xs nocturne-field text-ink-secondary self-start sm:self-auto"
           >
             <option value="all">All events ({project.activity.length})</option>
             {actionTypes.map((action) => (

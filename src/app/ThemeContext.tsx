@@ -1,18 +1,20 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-
-type Theme = 'dark' | 'light';
+import {
+  THEME_STORAGE_KEY,
+  THEME_TOKENS,
+  type DraftworkTheme,
+} from '../lib/themeTokens';
 
 interface ThemeContextValue {
-  theme: Theme;
+  theme: DraftworkTheme;
   toggleTheme: () => void;
-  setTheme: (theme: Theme) => void;
+  setTheme: (theme: DraftworkTheme) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
-const THEME_STORAGE_KEY = 'draftwork_theme';
 
-function getInitialTheme(): Theme {
-  if (typeof window === 'undefined') return 'dark';
+function getInitialTheme(): DraftworkTheme {
+  if (typeof window === 'undefined') return 'light';
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (saved === 'light' || saved === 'dark') return saved;
@@ -23,15 +25,24 @@ function getInitialTheme(): Theme {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const [theme, setTheme] = useState<DraftworkTheme>(getInitialTheme);
 
   useEffect(() => {
     const root = document.documentElement;
+    const tokens = THEME_TOKENS[theme];
     if (theme === 'dark') {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
+    root.style.colorScheme = theme;
+    root.style.backgroundColor = tokens.canvas;
+
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', tokens.themeColor);
+    }
+
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {

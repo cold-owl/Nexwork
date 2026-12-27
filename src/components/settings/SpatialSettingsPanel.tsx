@@ -7,6 +7,7 @@ import {
 } from '../../app/SpatialContext';
 import { TIER_CONFIGS, type QualityPreference } from '../../lib/spatialEngine';
 import { SpatialStage } from '../spatial/SpatialStage';
+import { PWAInstallRow } from '../pwa/PWAInstallRow';
 import { Button } from '../ui/Button';
 
 const PREF_OPTIONS: Array<{ id: QualityPreference; label: string; hint: string }> = [
@@ -362,6 +363,9 @@ export function SpatialSettingsPanel() {
               );
             })}
           </div>
+        </div>
+        <div className="mt-8">
+          <PWAInstallRow />
         </div>
       </div>
     </section>

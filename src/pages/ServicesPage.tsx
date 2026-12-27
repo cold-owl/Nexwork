@@ -534,13 +534,13 @@ export default function ServicesPage() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search services, skills, or deliverables…"
-                className="w-full h-10 pl-9 pr-3 text-sm bg-surface border border-line rounded-md text-ink"
+                className="w-full h-10 pl-9 pr-3 text-sm nocturne-field text-ink"
               />
             </div>
-            <select aria-label="Filter by service category" value={category} onChange={(e) => setCategory(e.target.value)} className="h-10 px-3 text-xs bg-surface border border-line rounded-md text-ink">
+            <select aria-label="Filter by service category" value={category} onChange={(e) => setCategory(e.target.value)} className="h-10 px-3 text-xs nocturne-field text-ink">
               {SERVICE_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
             </select>
-            <select aria-label="Sort services" value={sort} onChange={(e) => setSort(e.target.value)} className="h-10 px-3 text-xs bg-surface border border-line rounded-md text-ink">
+            <select aria-label="Sort services" value={sort} onChange={(e) => setSort(e.target.value)} className="h-10 px-3 text-xs nocturne-field text-ink">
               <option value="recent">Sort: Recent</option>
               <option value="price_asc">Sort: Lowest estimate</option>
               <option value="delivery_asc">Sort: Fastest delivery</option>
@@ -670,8 +670,8 @@ export default function ServicesPage() {
               {user && user.id !== selectedService.sellerUserId ? (
                 <form onSubmit={handleRequestOrder} className="border-t border-line pt-5 space-y-3 max-w-xl">
                   <h3 className="text-sm font-semibold text-ink">Request scoped order (no payment charged)</h3>
-                  <input type="text" value={orderScope} onChange={(e) => setOrderScope(e.target.value)} placeholder="Brief scope summary" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
-                  <textarea rows={3} value={orderRequirements} onChange={(e) => setOrderRequirements(e.target.value)} placeholder={selectedService.buyerRequirements || 'Describe your goals, repository/project context, and timeline…'} className="w-full px-3 py-2 text-xs bg-canvas border border-line rounded-md text-ink" />
+                  <input type="text" value={orderScope} onChange={(e) => setOrderScope(e.target.value)} placeholder="Brief scope summary" className="w-full h-9 px-3 text-xs nocturne-field text-ink" />
+                  <textarea rows={3} value={orderRequirements} onChange={(e) => setOrderRequirements(e.target.value)} placeholder={selectedService.buyerRequirements || 'Describe your goals, repository/project context, and timeline…'} className="w-full px-3 py-2 text-xs nocturne-field text-ink" />
                   <Button type="submit" size="sm">Submit order inquiry</Button>
                 </form>
               ) : !user ? (
@@ -727,7 +727,7 @@ export default function ServicesPage() {
                                 aria-label={`Rating for ${ord.title}`}
                                 value={reviewRatings[ord.id] ?? 5}
                                 onChange={(e) => setReviewRatings((prev) => ({ ...prev, [ord.id]: Number(e.target.value) }))}
-                                className="h-8 px-2 text-xs bg-canvas border border-line rounded-md text-ink"
+                                className="h-8 px-2 text-xs nocturne-field text-ink"
                               >
                                 {[5, 4, 3, 2, 1].map((n) => (
                                   <option key={n} value={n}>{n} / 5</option>
@@ -739,7 +739,7 @@ export default function ServicesPage() {
                                 value={reviewComments[ord.id] ?? ''}
                                 onChange={(e) => setReviewComments((prev) => ({ ...prev, [ord.id]: e.target.value }))}
                                 placeholder="Describe quality, communication, and delivery (min 8 chars)…"
-                                className="flex-1 min-w-[200px] h-8 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink"
+                                className="flex-1 min-w-[200px] h-8 px-2.5 text-xs nocturne-field text-ink"
                               />
                               <Button size="sm" variant="secondary" onClick={() => handleSubmitOrderReview(ord.id)}>
                                 Submit review
@@ -774,7 +774,7 @@ export default function ServicesPage() {
                           value={msgDrafts[ord.id] ?? ''}
                           onChange={(e) => setMsgDrafts((prev) => ({ ...prev, [ord.id]: e.target.value }))}
                           placeholder="Write a message…"
-                          className="flex-1 h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink"
+                          className="flex-1 h-9 px-3 text-xs nocturne-field text-ink"
                         />
                         <Button size="sm" variant="secondary" onClick={() => handleSendOrderMessage(ord.id)}>Send</Button>
                       </div>
@@ -816,19 +816,19 @@ export default function ServicesPage() {
             <>
               <form onSubmit={handlePublishService} className="border-b border-line lg:col-span-7 py-4 space-y-3.5">
                 <h2 className="text-base font-semibold text-ink">Publish a service listing</h2>
-                <input required type="text" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Service title (e.g. TypeScript API architecture review)" className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink" />
+                <input required type="text" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Service title (e.g. TypeScript API architecture review)" className="w-full h-10 px-3 text-sm nocturne-field text-ink" />
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <select aria-label="Service category" value={newCategory} onChange={(e) => setNewCategory(e.target.value)} className="h-10 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink sm:col-span-1">
+                  <select aria-label="Service category" value={newCategory} onChange={(e) => setNewCategory(e.target.value)} className="h-10 px-2.5 text-xs nocturne-field text-ink sm:col-span-1">
                     {SERVICE_CATEGORIES.filter((c) => c.value !== 'all').map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                   </select>
-                  <input required type="number" min={5} value={newPriceDollars} onChange={(e) => setNewPriceDollars(e.target.value)} placeholder="Est. USD" aria-label="Starting estimate in USD" className="h-10 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
-                  <input required type="number" min={1} max={365} value={newDays} onChange={(e) => setNewDays(e.target.value)} placeholder="Days" aria-label="Delivery days" className="h-10 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
+                  <input required type="number" min={5} value={newPriceDollars} onChange={(e) => setNewPriceDollars(e.target.value)} placeholder="Est. USD" aria-label="Starting estimate in USD" className="h-10 px-3 text-xs nocturne-field text-ink" />
+                  <input required type="number" min={1} max={365} value={newDays} onChange={(e) => setNewDays(e.target.value)} placeholder="Days" aria-label="Delivery days" className="h-10 px-3 text-xs nocturne-field text-ink" />
                 </div>
-                <textarea required rows={3} value={newDescription} onChange={(e) => setNewDescription(e.target.value)} placeholder="Describe the scope, process, and what makes your approach reliable (min 20 characters)…" className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink" />
-                <input type="text" value={newDeliverables} onChange={(e) => setNewDeliverables(e.target.value)} placeholder="Deliverables (comma-separated)" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
-                <input type="text" value={newTech} onChange={(e) => setNewTech(e.target.value)} placeholder="Technologies (comma-separated)" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
-                <input type="text" value={newProjects} onChange={(e) => setNewProjects(e.target.value)} placeholder="Linked Draftwork project slugs (comma-separated, optional)" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
-                <input type="text" value={newRequirements} onChange={(e) => setNewRequirements(e.target.value)} placeholder="Requirements needed from requester (optional)" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
+                <textarea required rows={3} value={newDescription} onChange={(e) => setNewDescription(e.target.value)} placeholder="Describe the scope, process, and what makes your approach reliable (min 20 characters)…" className="w-full px-3 py-2 text-sm nocturne-field text-ink" />
+                <input type="text" value={newDeliverables} onChange={(e) => setNewDeliverables(e.target.value)} placeholder="Deliverables (comma-separated)" className="w-full h-9 px-3 text-xs nocturne-field text-ink" />
+                <input type="text" value={newTech} onChange={(e) => setNewTech(e.target.value)} placeholder="Technologies (comma-separated)" className="w-full h-9 px-3 text-xs nocturne-field text-ink" />
+                <input type="text" value={newProjects} onChange={(e) => setNewProjects(e.target.value)} placeholder="Linked Draftwork project slugs (comma-separated, optional)" className="w-full h-9 px-3 text-xs nocturne-field text-ink" />
+                <input type="text" value={newRequirements} onChange={(e) => setNewRequirements(e.target.value)} placeholder="Requirements needed from requester (optional)" className="w-full h-9 px-3 text-xs nocturne-field text-ink" />
                 <Button type="submit" size="sm">Publish service</Button>
               </form>
 
@@ -857,7 +857,7 @@ export default function ServicesPage() {
                     onChange={(e) => setEligCountry(e.target.value)}
                     placeholder="Jurisdiction country (optional)"
                     aria-label="Jurisdiction country"
-                    className="w-full h-9 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink"
+                    className="w-full h-9 px-2.5 text-xs nocturne-field text-ink"
                   />
                   <Button size="sm" variant="secondary" onClick={handleSaveEligibility}>
                     Save declaration
@@ -867,7 +867,7 @@ export default function ServicesPage() {
                 <section className="border-b border-line py-4 space-y-3">
                   <h2 className="text-sm font-semibold text-ink">Provider availability</h2>
                   <div className="flex gap-2">
-                    <select aria-label="Availability status" value={sellerAvailability} onChange={(e) => setSellerAvailability(e.target.value as 'available' | 'limited' | 'unavailable')} className="flex-1 h-9 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink">
+                    <select aria-label="Availability status" value={sellerAvailability} onChange={(e) => setSellerAvailability(e.target.value as 'available' | 'limited' | 'unavailable')} className="flex-1 h-9 px-2.5 text-xs nocturne-field text-ink">
                       <option value="available">Available for inquiries</option>
                       <option value="limited">Limited capacity</option>
                       <option value="unavailable">Unavailable</option>
@@ -907,8 +907,8 @@ export default function ServicesPage() {
                         ) : null}
                         {['in_progress', 'revision_requested'].includes(ord.status) ? (
                           <div className="space-y-2 pt-1">
-                            <input type="text" value={deliveryNotes[ord.id] ?? ''} onChange={(e) => setDeliveryNotes((prev) => ({ ...prev, [ord.id]: e.target.value }))} placeholder="Delivery summary" className="w-full h-8 px-2.5 bg-canvas border border-line rounded-md text-ink" />
-                            <input type="url" value={deliveryUrls[ord.id] ?? ''} onChange={(e) => setDeliveryUrls((prev) => ({ ...prev, [ord.id]: e.target.value }))} placeholder="Evidence URL (https://…)" className="w-full h-8 px-2.5 bg-canvas border border-line rounded-md text-ink" />
+                            <input type="text" value={deliveryNotes[ord.id] ?? ''} onChange={(e) => setDeliveryNotes((prev) => ({ ...prev, [ord.id]: e.target.value }))} placeholder="Delivery summary" className="w-full h-8 px-2.5 nocturne-field text-ink" />
+                            <input type="url" value={deliveryUrls[ord.id] ?? ''} onChange={(e) => setDeliveryUrls((prev) => ({ ...prev, [ord.id]: e.target.value }))} placeholder="Evidence URL (https://…)" className="w-full h-8 px-2.5 nocturne-field text-ink" />
                             <Button
                               size="sm"
                               onClick={() => handleOrderTransition(ord.id, 'delivered', {

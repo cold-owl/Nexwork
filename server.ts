@@ -3,7 +3,6 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createServer as createViteServer } from 'vite';
 import crypto from 'node:crypto';
 import { PreviewStore } from './server/store.ts';
 import { registerEmailRoutes } from './server/emailRoutes.ts';
@@ -16,6 +15,10 @@ import { registerV6Routes } from './server/v6Store.ts';
 import { registerV7GamingRoutes } from './server/v7GamingStore.ts';
 import { registerV8NysorLobbyRoutes } from './server/v8NysorLobbyStore.ts';
 import { registerAcademyRoutes } from './server/academyStore.ts';
+import { registerEconomyRoutes } from './server/economyRoutes.ts';
+import { registerEcosystemRoutes } from './server/ecosystemRoutes.ts';
+import { validateRuntimeConfig } from './src/lib/runtimeConfig.ts';
+import type { RuntimeCapabilitiesResponse } from './src/lib/apiEndpointRegistry.ts';
 import {
   canApproveContribution,
   canArchiveProject,
@@ -38,7 +41,6 @@ import {
   createReportSchema,
   createTaskSchema,
   deactivateAccountSchema,
-  forgotPasswordSchema,
   joinRequestSchema,
   loginSchema,
   registerSchema,
@@ -174,39 +176,8 @@ function parseTrustProxySetting(raw: string | undefined): boolean | number | str
 }
 
 function getExpressExactOriginAllowlist(): Set<string> {
-  const envAllowlist = (process.env.ALLOWED_ORIGINS ?? '')
-    .split(',')
-    .map((o) => o.trim())
-    .filter((o) => {
-      if (!o || o === '*') return false;
-      try {
-        const parsed = new URL(o);
-        return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === o;
-      } catch {
-        return false;
-      }
-    });
-  let appPublicOrigin: string | null = null;
-  const rawPublicUrl = process.env.APP_PUBLIC_URL?.trim();
-  if (rawPublicUrl) {
-    try {
-      const parsed = new URL(rawPublicUrl);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        appPublicOrigin = parsed.origin;
-      }
-    } catch {
-      appPublicOrigin = null;
-    }
-  }
-  return new Set([
-    'https://draftwork-ewr.pages.dev',
-    'https://ais-dev-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app',
-    'https://ais-pre-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app',
-    'https://ais-dev-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app',
-    'https://ais-pre-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app',
-    ...(appPublicOrigin ? [appPublicOrigin] : []),
-    ...envAllowlist,
-  ]);
+  const result = validateRuntimeConfig(process.env);
+  return new Set(result.allowedOrigins);
 }
 
 function isOriginAllowedForExpress(
@@ -238,6 +209,17 @@ function isOriginAllowedForExpress(
 }
 
 async function startServer() {
+  const configValidation = validateRuntimeConfig(process.env);
+  if (configValidation.issues.length > 0) {
+    for (const issue of configValidation.issues) {
+      const logFn = issue.severity === 'error' ? console.error : console.warn;
+      logFn(`[config:${issue.severity}] ${issue.key}: ${issue.message}`);
+    }
+    if (!configValidation.ok && process.env.REQUIRE_STRICT_CONFIG !== 'false' && (configValidation.environment === 'production' || configValidation.environment === 'staging')) {
+      throw new Error(`Invalid ${configValidation.environment} configuration. Fix the reported environment variables before starting.`);
+    }
+  }
+
   const app = express();
   app.set('trust proxy', parseTrustProxySetting(process.env.TRUST_PROXY));
   app.disable('x-powered-by');
@@ -1172,30 +1154,104 @@ async function startServer() {
   // THE ACADEMY — Personal AI Teacher, Curricula, Progress, Mastery, Forum & Video Discovery
   registerAcademyRoutes(app, store, requireAuth);
 
-  // Ecosystem routes (migration 0021_draftwork_ecosystem.sql) run in Cloudflare Workers + D1.
-  // Return an honest 501 JSON response in the local Express preview instead of falling through to SPA HTML.
-  app.use(
-    ['/api/challenges', '/api/guilds', '/api/collaboration', '/api/ecosystem', '/api/admin/ecosystem'],
-    (_req, res) => {
-      res.status(501).json({
-        error: 'This ecosystem feature requires additive D1 migration 0021_draftwork_ecosystem.sql on the Cloudflare Workers + D1 backend.',
-        status: 'migration_pending',
-      });
+  // Draftwork Ecosystem & Unified Economy preview adapters (shared domain rules with Workers + D1)
+  registerEcosystemRoutes(
+    app,
+    store,
+    requireAuth,
+    (req) => {
+      const user = store.resolveSession(extractSessionInfo(req).token);
+      return user ?? null;
     },
   );
+  registerEconomyRoutes(app, store, requireAuth);
 
-  // Unified economy routes (migration 0022_unified_draftwork_economy.sql) run in Cloudflare Workers + D1.
-  app.use(
-    ['/api/economy', '/api/wallet', '/api/admin/economy'],
-    (_req, res) => {
-      res.status(501).json({
-        error: 'The unified Draftwork Points (DP) wallet requires additive D1 migration 0022_unified_draftwork_economy.sql on the Cloudflare Workers + D1 backend.',
-        status: 'migration_pending',
-      });
-    },
-  );
+  // Canonical machine-readable runtime capabilities endpoint for truthful UI state
+  app.get('/api/capabilities', (_req, res) => {
+    const emailCfg = resolveEmailConfig(process.env);
+    const githubOAuthReady = Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
+    const turnstileReady = Boolean(process.env.TURNSTILE_SITE_KEY && process.env.TURNSTILE_SECRET_KEY);
+    const aiReady = Boolean(process.env.AI_PROVIDER && process.env.AI_API_KEY);
+    const academyAiReady = Boolean(process.env.ACADEMY_AI_API_KEY || process.env.GEMINI_API_KEY);
+    const youtubeReady = Boolean(process.env.YOUTUBE_API_KEY);
+    const payload: RuntimeCapabilitiesResponse = {
+      runtime: 'preview-express',
+      environment: configValidation.environment,
+      capabilities: {
+        corePlatform: { available: true, mode: 'preview-memory' },
+        academy: { available: true, mode: 'preview-memory' },
+        ecosystem: { available: true, mode: 'preview-memory', reason: 'In-memory preview store; production uses Cloudflare D1 (migration 0021).' },
+        economy: { available: true, mode: 'preview-memory', reason: 'In-memory append-only preview ledger; production uses Cloudflare D1 (migrations 0022–0025).' },
+        gmailOAuth: { available: false, mode: 'external-worker-only', reason: 'Gmail OAuth launch/callback runs on the Cloudflare Workers backend (migration 0018).' },
+        emailDelivery: {
+          available: emailCfg.configured,
+          mode: emailCfg.configured ? 'live' : 'unconfigured',
+          reason: emailCfg.configured ? undefined : 'Email provider credentials are not configured in this environment.',
+        },
+        githubOAuth: {
+          available: githubOAuthReady,
+          mode: githubOAuthReady ? 'live' : 'unconfigured',
+          reason: githubOAuthReady ? undefined : 'Configure GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to enable OAuth linking.',
+        },
+        githubEcosystem: {
+          available: false,
+          mode: 'external-worker-only',
+          reason: 'Encrypted GitHub token storage and D1 cache require the Cloudflare Workers backend (migrations 0019–0020).',
+        },
+        turnstile: {
+          available: turnstileReady,
+          mode: turnstileReady ? 'live' : 'unconfigured',
+          reason: turnstileReady ? undefined : 'Configure TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY to enable verification.',
+        },
+        aiAssistant: {
+          available: aiReady,
+          mode: aiReady ? 'live' : 'unconfigured',
+          reason: aiReady ? undefined : 'Configure AI_PROVIDER and AI_API_KEY to enable assistant execution.',
+        },
+        academyAi: {
+          available: academyAiReady,
+          mode: academyAiReady ? 'live' : 'unconfigured',
+          reason: academyAiReady ? undefined : 'Configure ACADEMY_AI_API_KEY (or GEMINI_API_KEY) to enable AI-authored plans and mentor replies.',
+        },
+        youtubeSearch: {
+          available: youtubeReady,
+          mode: youtubeReady ? 'live' : 'unconfigured',
+          reason: youtubeReady ? undefined : 'Configure YOUTUBE_API_KEY to enable live lesson video discovery.',
+        },
+        r2Storage: { available: false, mode: 'unconfigured', reason: 'Cloudflare R2 object storage is not configured in preview.' },
+        cloudCompute: { available: false, mode: 'unconfigured', reason: 'Remote container compute provider is not configured.' },
+        voiceChat: { available: false, mode: 'unconfigured', reason: 'Real-time voice transport provider is not configured.' },
+        payments: { available: false, mode: 'unconfigured', reason: 'Real-money payment processing remains disabled until configured.' },
+      },
+    };
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(payload);
+  });
 
-  // Worker-only Gmail OAuth launch & admin test-email routes (Option A: callback lives on production Worker)
+  // Honest GitHub capability introspection for preview UI (never fabricates repo/profile data)
+  app.get('/api/github/capabilities', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      connected: false,
+      runtime: 'preview-express',
+      capability: 'githubEcosystem',
+      configured: false,
+      reason: 'Encrypted GitHub ecosystem sync runs on the Cloudflare Workers + D1 backend (migrations 0019/0020).',
+      tiers: {
+        profile: false,
+        repositories: false,
+        issuesAndPulls: false,
+        actions: false,
+        organizations: false,
+        projectsV2: false,
+        notifications: false,
+      },
+    });
+  });
+
+  // Gmail OAuth launch & live test-email routes (callback lives on Cloudflare Workers)
   app.use(['/api/email/gmail/oauth/start', '/api/admin/email/test'], (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -1203,20 +1259,22 @@ async function startServer() {
       res.status(403).json({ error: 'Administrator access is required.' });
       return;
     }
-    res.status(501).json({
-      error: 'Gmail OAuth authorization and live test-email delivery run on the production Cloudflare Workers backend.',
-      status: 'worker_only',
+    res.status(503).json({
+      error: 'Gmail OAuth authorization and live test-email delivery run on the Cloudflare Workers backend with configured credentials.',
+      code: 'CAPABILITY_UNAVAILABLE',
+      capability: req.baseUrl.includes('oauth') ? 'gmailOAuth' : 'emailDelivery',
+      configured: false,
+      runtime: 'preview-express',
     });
   });
 
-  // Worker-only GitHub ecosystem routes (encryption & D1 cache require migration 0019/0020 on Cloudflare Workers)
+  // GitHub ecosystem endpoints requiring encrypted D1 token storage on Cloudflare Workers
   app.use(
     [
       '/api/github/repositories',
       '/api/github/profile',
       '/api/github/activity',
       '/api/github/analytics',
-      '/api/github/capabilities',
       '/api/github/github-projects',
       '/api/github/notifications',
       '/api/github/organizations',
@@ -1225,27 +1283,31 @@ async function startServer() {
     (req, res) => {
       const user = requireAuth(req, res);
       if (!user) return;
-      res.status(501).json({
+      res.status(503).json({
         error: 'GitHub ecosystem integration requires encrypted token storage on the Cloudflare Workers + D1 backend (migrations 0019/0020).',
-        status: 'worker_only',
+        code: 'INTEGRATION_NOT_CONFIGURED',
+        capability: 'githubEcosystem',
+        configured: false,
+        runtime: 'preview-express',
       });
     },
   );
   app.use('/api/projects/:slug/github', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    res.status(501).json({
+    res.status(503).json({
       error: 'Project GitHub sync and automation require the Cloudflare Workers + D1 backend (migration 0020).',
-      status: 'worker_only',
+      code: 'INTEGRATION_NOT_CONFIGURED',
+      capability: 'githubEcosystem',
+      configured: false,
+      runtime: 'preview-express',
     });
   });
 
   // Unknown API paths must never fall through to Vite/SPA HTML with HTTP 200.
-  // Returning an explicit JSON 404 prevents apiRequest() callers from receiving null
-  // and crashing later on fields such as projects, permissions, or user records.
   app.use('/api', (req, res) => {
     res.status(404).json({
-      error: 'API endpoint not found in the local preview server.',
+      error: 'API endpoint not found.',
       code: 'API_ROUTE_NOT_FOUND',
       path: req.path,
     });
@@ -1272,8 +1334,9 @@ async function startServer() {
     next(err);
   });
 
-  // Vite dev middleware or static dist serve
+  // Vite dev middleware (loaded dynamically so compiled production `node server.js` never requires vite)
   if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

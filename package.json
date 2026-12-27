@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "node server.ts",
-    "build": "vite build",
+    "start": "node server.js",
+    "build": "vite build && npm run build:server",
+    "build:server": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
@@ -18,6 +19,7 @@
     "qa:seed:local": "QA_ENV=local node scripts/qa/seed-preview.mjs"
   },
   "dependencies": {
+    "@fontsource/archivo": "^6.0.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "@fontsource/manrope": "^5.3.2",
     "@google/genai": "^2.4.0",

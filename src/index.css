@@ -38,6 +38,7 @@
   --surface: #fbf6eb;
   --surface-hover: #f2e8d4;
   --surface-elevated: #fffaf0;
+  --surface-vellum: #f8f1e2;
   --text: #1e1a2e;
   --text-secondary: #403954;
   --text-muted: #685f7d;
@@ -81,6 +82,7 @@
   --surface: #23283d;
   --surface-hover: #2c334d;
   --surface-elevated: #2b314b;
+  --surface-vellum: #252b42;
   --text: #f5efe0;
   --text-secondary: #d1cab9;
   --text-muted: #9f99ad;
@@ -226,14 +228,25 @@ body {
 .nocturne-field {
   background: transparent;
   border: none;
-  border-bottom: 2px solid var(--border);
+  border-bottom: 1.5px solid var(--border);
   border-radius: 0;
   color: var(--text);
-  transition: border-color 160ms ease;
+  transition: border-color 160ms ease, background-color 160ms ease;
 }
 .nocturne-field:focus {
   outline: none;
   border-bottom-color: var(--accent);
+}
+
+.drafting-plate {
+  position: relative;
+  background-color: var(--surface-vellum);
+  border-top: 1.5px solid var(--border-strong);
+  border-bottom: 1.5px solid var(--border);
+}
+
+.drafting-rule {
+  border-top: 1px solid var(--border);
 }
 
 @keyframes draftwork-panel-reveal {

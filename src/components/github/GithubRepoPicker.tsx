@@ -189,6 +189,7 @@ export function GithubRepoPicker({
       return () => window.clearTimeout(timer);
     }
     setQuery('');
+    return undefined;
   }, [open]);
 
   const filteredRepos = useMemo(() => {
@@ -256,7 +257,7 @@ export function GithubRepoPicker({
             value={value}
             onChange={(e) => onChange(e.target.value)}
             placeholder={manualPlaceholder}
-            className={`flex-1 min-w-0 bg-canvas border border-line rounded-md text-ink font-mono placeholder:text-ink-muted focus:outline-none focus:border-accent ${heightCls}`}
+            className={`flex-1 min-w-0 nocturne-field text-ink font-mono placeholder:text-ink-muted focus:outline-none focus:border-accent ${heightCls}`}
           />
           {user && !loadError && repos.length > 0 ? (
             <button

@@ -645,16 +645,33 @@ export async function handleEconomyWorkerRoute(
         const body = await readJsonBody<{ decision?: 'approve' | 'reject'; note?: string }>(request);
         if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
         const now = new Date().toISOString();
+        const note = String(body.data.note ?? '').slice(0, 240);
         if (body.data.decision === 'reject') {
-          await env.DB.prepare(
-            `UPDATE dp_pending_rewards SET status = 'rejected', reviewed_by_user_id = ?, review_note = ?, updated_at = ? WHERE id = ?`,
+          const rejectRes = await env.DB.prepare(
+            `UPDATE dp_pending_rewards
+             SET status = 'rejected', reviewed_by_user_id = ?, review_note = ?, updated_at = ?
+             WHERE id = ? AND status = 'pending'`,
           )
-            .bind(user.id, String(body.data.note ?? '').slice(0, 240), now, row.id)
+            .bind(user.id, note, now, row.id)
             .run();
+          if (Number(rejectRes.meta?.changes ?? 0) !== 1) {
+            return jsonResponse({ error: 'Pending reward was already reviewed by another action.' }, 409, request, env, { noStore: true });
+          }
           return jsonResponse({ ok: true, status: 'rejected' }, 200, request, env, { noStore: true });
         }
         if (body.data.decision !== 'approve') {
           return jsonResponse({ error: 'decision must be approve or reject.' }, 400, request, env);
+        }
+        // Atomically claim the pending row before calling awardDp so concurrent reviewers cannot double-approve or race reject.
+        const claimRes = await env.DB.prepare(
+          `UPDATE dp_pending_rewards
+           SET status = 'approved', reviewed_by_user_id = ?, review_note = ?, updated_at = ?
+           WHERE id = ? AND status = 'pending'`,
+        )
+          .bind(user.id, note, now, row.id)
+          .run();
+        if (Number(claimRes.meta?.changes ?? 0) !== 1) {
+          return jsonResponse({ error: 'Pending reward was already claimed or reviewed by another action.' }, 409, request, env, { noStore: true });
         }
         const awarded = await awardDp(env.DB, {
           userId: row.user_id,
@@ -667,11 +684,19 @@ export async function handleEconomyWorkerRoute(
           actorUserId: user.id,
           actorService: 'pending_reward_approval',
         });
-        if (!awarded.ok) return jsonResponse({ error: awarded.error, code: awarded.code }, awarded.status, request, env, { noStore: true });
+        if (!awarded.ok) {
+          // Revert claim back to pending so the reviewer can retry after resolving the error (e.g., cap reset).
+          await env.DB.prepare(
+            `UPDATE dp_pending_rewards SET status = 'pending', updated_at = ? WHERE id = ? AND status = 'approved'`,
+          )
+            .bind(new Date().toISOString(), row.id)
+            .run();
+          return jsonResponse({ error: awarded.error, code: awarded.code }, awarded.status, request, env, { noStore: true });
+        }
         await env.DB.prepare(
-          `UPDATE dp_pending_rewards SET status = 'issued', reviewed_by_user_id = ?, review_note = ?, issued_entry_id = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE dp_pending_rewards SET status = 'issued', issued_entry_id = ?, updated_at = ? WHERE id = ? AND status = 'approved'`,
         )
-          .bind(user.id, String(body.data.note ?? '').slice(0, 240), awarded.entry.id, now, row.id)
+          .bind(awarded.entry.id, now, row.id)
           .run();
         return jsonResponse({ ok: true, status: 'issued', entry: awarded.entry }, 200, request, env, { noStore: true });
       }

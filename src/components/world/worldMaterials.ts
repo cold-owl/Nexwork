@@ -1219,8 +1219,6 @@ export function createWorldPalette(
     ribbonActive,
   ];
 
-  const targetZenith = new THREE.Color(isDark ? 0x16162a : 0xdad5e6);
-  const targetHorizon = new THREE.Color(isDark ? 0x3b335c : 0xf4f1f8);
   const targetGlow = new THREE.Color(isDark ? 0x8b67d6 : 0x7c4fd1);
   let rippleStartElapsed = -10.0;
 

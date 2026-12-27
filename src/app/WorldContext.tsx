@@ -12,11 +12,16 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from './AuthContext';
 import { NOCTURNE_ROOM_TRAVEL_EVENT } from '../lib/nocturneEvents';
+import {
+  buildSpatialTransitionPlan,
+  resolveSpatialLocation,
+  type SpatialLocation,
+  type SpatialTransitionState,
+} from '../lib/spatialLocation';
 import type { CommunityPost, ProjectSummary } from '../types/domain';
 import {
   WORLD_HISTORY_STORAGE_KEY,
   getDistrictById,
-  getDistrictForRoute,
   parseRecentWorldHistory,
   popSpatialReturnPoint,
   pushSpatialReturnPoint,
@@ -82,6 +87,8 @@ export interface WorldFeedbackEvent {
 export type WorldDataStatus = 'loading' | 'ready' | 'error';
 
 interface WorldContextValue {
+  location: SpatialLocation;
+  transitionState: SpatialTransitionState;
   activeDistrict: WorldDistrictId;
   viewMode: WorldViewMode;
   setViewMode: (mode: WorldViewMode) => void;
@@ -167,14 +174,23 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const activeDistrict = useMemo(() => getDistrictForRoute(pathname), [pathname]);
+  const location = useMemo(() => resolveSpatialLocation(pathname, search), [pathname, search]);
+  const activeDistrict = location.appDistrictId;
 
-  const [viewMode, setViewModeState] = useState<WorldViewMode>(() =>
-    getDistrictForRoute(pathname) === 'home' ? 'overview' : 'district',
+  const [viewMode, setViewModeState] = useState<WorldViewMode>(() => location.defaultViewMode);
+  const [workspaceMode, setWorkspaceModeState] = useState<WorkspaceCompositionMode>(
+    () => location.defaultWorkspaceMode,
   );
-  const [workspaceMode, setWorkspaceModeState] = useState<WorkspaceCompositionMode>(() =>
-    getDistrictForRoute(pathname) === 'home' ? 'explore' : 'destination',
-  );
+  const [transitionState, setTransitionState] = useState<SpatialTransitionState>(() => ({
+    active: false,
+    kind: 'none',
+    phase: 'idle',
+    label: location.roomName,
+    fromDistrictId: null,
+    toDistrictId: location.districtId,
+    toRoomId: location.roomId,
+    progress: 1,
+  }));
   const [hudHidden, setHudHidden] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [worldReady, setWorldReady] = useState(false);
@@ -195,11 +211,9 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const [sanctuaryEditing, setSanctuaryEditing] = useState(false);
   const [focusedTaskRegion, setFocusedTaskRegion] = useState<TaskRegionId | null>(null);
   const [taskCourtFilter, setTaskCourtFilter] = useState<TaskCourtFilter>(EMPTY_TASK_FILTER);
+  const prevLocationRef = useRef<SpatialLocation | null>(null);
 
-  const isProjectSanctuary = useMemo(
-    () => /^\/projects\/(?!create$)[^/]+\/?$/.test(pathname),
-    [pathname],
-  );
+  const isProjectSanctuary = location.isProjectSanctuary;
 
   const sanctuaryLabelRefs = useRef<Partial<Record<SanctuaryZoneId, HTMLButtonElement | null>>>({});
   const taskRegionLabelRefs = useRef<Partial<Record<TaskRegionId, HTMLButtonElement | null>>>({});
@@ -270,19 +284,32 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
   }, []);
 
-  // Sync spatial composition state cleanly when navigating via real links or browser history
+  // Sync spatial composition & deterministic transition state cleanly on every route/query change
   useEffect(() => {
-    setViewModeState(activeDistrict === 'home' ? 'overview' : 'district');
+    const prevLoc = prevLocationRef.current;
+    prevLocationRef.current = location;
+    const plan = buildSpatialTransitionPlan(prevLoc, location);
+    setTransitionState(plan);
+
+    setViewModeState(location.defaultViewMode);
     setWorkspaceModeState((prev) => {
-      if (activeDistrict === 'home') return 'explore';
+      if (location.isHome) return 'explore';
       if (performance.now() < preserveExploreUntilRef.current) return 'explore';
       return prev === 'focused' ? 'focused' : 'destination';
     });
     setHoveredEntity(null);
-    if (activeDistrict !== 'home') {
-      emitWorldEvent({ type: 'destination_entered', targetId: activeDistrict });
+    if (!location.isHome) {
+      emitWorldEvent({ type: 'destination_entered', targetId: location.appDistrictId });
     }
-  }, [pathname, activeDistrict, emitWorldEvent]);
+
+    if (!plan.active) return;
+    const settleTimer = window.setTimeout(() => {
+      setTransitionState((cur) =>
+        cur.toRoomId === location.roomId ? { ...cur, active: false, phase: 'complete', progress: 1 } : cur,
+      );
+    }, 360);
+    return () => window.clearTimeout(settleTimer);
+  }, [location, emitWorldEvent]);
 
   // Persist real district visits (excluding home)
   useEffect(() => {
@@ -495,6 +522,8 @@ export function WorldProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<WorldContextValue>(
     () => ({
+      location,
+      transitionState,
       activeDistrict,
       viewMode,
       setViewMode,
@@ -555,6 +584,8 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       taskRegionLabelRefs,
     }),
     [
+      location,
+      transitionState,
       activeDistrict,
       viewMode,
       setViewMode,

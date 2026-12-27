@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { AcademyLanguageTrack, AcademyLesson, AssignmentKind } from './academy.ts';
 
+z.config({ jitless: true });
+
 export const GENERATED_PLAN_SCHEMA_VERSION = 1 as const;
 export const MAX_GENERATED_PLAN_JSON_BYTES = 180_000;
 export const MAX_GENERATED_TOTAL_LESSONS = 16;

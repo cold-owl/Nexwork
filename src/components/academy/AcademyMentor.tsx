@@ -141,9 +141,9 @@ export function AcademyMentor({
       </div>
 
       {/* Pinned transcript alcove */}
-      <div className="max-h-72 overflow-y-auto space-y-2.5 pr-1">
+      <div className="max-h-72 overflow-y-auto divide-y divide-[#7d5b3e]/25 pr-1">
         {messages.length === 0 ? (
-          <div className="border-l-[3px] border-[#7d5b3e]/50 bg-[var(--canvas)]/55 px-4 py-3">
+          <div className="border-y border-[#7d5b3e]/35 bg-[var(--canvas)]/45 px-3 py-3">
             <p className="text-xs leading-relaxed text-ink-secondary max-w-[60ch]">
               Ask your teacher to explain a concept, walk through code line by line, debug an error, or give a hint without spoiling the answer.
             </p>
@@ -152,10 +152,10 @@ export function AcademyMentor({
           messages.map((msg) => (
             <div
               key={msg.id}
-              className={`border-l-[3px] px-3.5 py-2.5 text-xs leading-relaxed ${
+              className={`px-3 py-2.5 text-xs leading-relaxed ${
                 msg.role === 'user'
-                  ? 'border-accent bg-accent-soft/45'
-                  : 'border-[#7d5b3e]/55 bg-[var(--canvas)]/65'
+                  ? 'bg-accent-soft/40'
+                  : 'bg-[var(--canvas)]/55'
               }`}
             >
               <p className={`mb-1 font-mono text-[9.5px] font-bold uppercase tracking-[0.12em] ${msg.role === 'user' ? 'text-accent' : 'text-[#7d5b3e] dark:text-[#d4ad73]'}`}>
@@ -168,7 +168,7 @@ export function AcademyMentor({
       </div>
 
       {error && (
-        <div role="alert" className="flex items-start gap-2 border-l-[3px] border-danger bg-danger/10 px-3 py-2 text-xs text-ink">
+        <div role="alert" className="flex items-start gap-2 border-y border-danger/55 bg-danger/10 px-3 py-2 text-xs text-ink">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger mt-0.5" />
           <p>{error}</p>
         </div>

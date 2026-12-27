@@ -29,7 +29,6 @@ import {
   createReportSchema,
   createTaskSchema,
   deactivateAccountSchema,
-  forgotPasswordSchema,
   joinRequestSchema,
   loginSchema,
   registerSchema,
@@ -129,6 +128,8 @@ import { handleEcosystemWorkerRoute } from './ecosystem.ts';
 import { handleEconomyWorkerRoute } from './economy.ts';
 import { handleAcademyWorkerRoute } from './academy.ts';
 import { getAiAssistantProviderStatus, handleAiAssistantWorkerRoute } from './aiAssistant.ts';
+import type { RuntimeCapabilitiesResponse } from '../../src/lib/apiEndpointRegistry.ts';
+import { normalizeEnvironment } from '../../src/lib/runtimeConfig.ts';
 import type { Env } from './types.ts';
 
 function getIntegrationStatus(env: Env): IntegrationStatus {
@@ -272,6 +273,61 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
 
   if (pathname === '/api/config/integrations' && method === 'GET') {
     return jsonResponse(getIntegrationStatus(env), 200, request, env);
+  }
+
+  if (pathname === '/api/capabilities' && method === 'GET') {
+    const emailCfg = resolveEmailConfig(env);
+    const github = getGithubOAuthStatus(env);
+    const aiStatus = getAiAssistantProviderStatus(env);
+    const academyAiReady = Boolean(env.ACADEMY_AI_API_KEY || env.GEMINI_API_KEY);
+    const youtubeReady = Boolean(env.YOUTUBE_API_KEY);
+    const payload: RuntimeCapabilitiesResponse = {
+      runtime: 'cloudflare-workers',
+      environment: normalizeEnvironment(env.ENVIRONMENT),
+      capabilities: {
+        corePlatform: { available: Boolean(env.DB), mode: env.DB ? 'live' : 'unconfigured' },
+        academy: { available: Boolean(env.DB), mode: env.DB ? 'live' : 'unconfigured' },
+        ecosystem: { available: Boolean(env.DB), mode: env.DB ? 'live' : 'unconfigured' },
+        economy: { available: Boolean(env.DB), mode: env.DB ? 'live' : 'unconfigured' },
+        gmailOAuth: {
+          available: Boolean(env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET && env.GMAIL_REDIRECT_URI),
+          mode: env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET && env.GMAIL_REDIRECT_URI ? 'live' : 'unconfigured',
+        },
+        emailDelivery: {
+          available: emailCfg.configured,
+          mode: emailCfg.configured ? 'live' : 'unconfigured',
+        },
+        githubOAuth: {
+          available: github.oauthReady,
+          mode: github.oauthReady ? 'live' : 'unconfigured',
+        },
+        githubEcosystem: {
+          available: Boolean(github.oauthReady && env.GITHUB_TOKEN_ENCRYPTION_KEY),
+          mode: github.oauthReady && env.GITHUB_TOKEN_ENCRYPTION_KEY ? 'live' : 'unconfigured',
+        },
+        turnstile: {
+          available: Boolean(env.TURNSTILE_SECRET_KEY),
+          mode: env.TURNSTILE_SECRET_KEY ? 'live' : 'unconfigured',
+        },
+        aiAssistant: {
+          available: aiStatus.configured,
+          mode: aiStatus.configured ? 'live' : 'unconfigured',
+        },
+        academyAi: {
+          available: academyAiReady,
+          mode: academyAiReady ? 'live' : 'unconfigured',
+        },
+        youtubeSearch: {
+          available: youtubeReady,
+          mode: youtubeReady ? 'live' : 'unconfigured',
+        },
+        r2Storage: { available: false, mode: 'unconfigured', reason: 'R2 object storage binding is not enabled.' },
+        cloudCompute: { available: false, mode: 'unconfigured', reason: 'Remote container compute provider is not configured.' },
+        voiceChat: { available: false, mode: 'unconfigured', reason: 'Real-time voice transport provider is not configured.' },
+        payments: { available: false, mode: 'unconfigured', reason: 'Real-money payment processing remains disabled until configured.' },
+      },
+    };
+    return jsonResponse(payload, 200, request, env, { noStore: true });
   }
 
   // Compatibility route used by the Admin Control Center. Keep its values
@@ -1242,7 +1298,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       {
         error: 'Legacy callback path is not active. Use /api/github/oauth/callback.',
         status: 'not_implemented',
-        callbackUri: 'https://draftwork-api.saikiadhrishit.workers.dev/api/github/oauth/callback',
+        callbackPath: '/api/github/oauth/callback',
       },
       501,
       request,

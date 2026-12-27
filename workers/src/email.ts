@@ -4,7 +4,7 @@
  * Security design:
  * - Completely separate from GitHub OAuth (/api/github/callback, oauth_states).
  * - Production callback URI is pinned to:
- *   https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/callback
+ *   https://<your-api-domain>/api/email/gmail/oauth/callback (or GMAIL_REDIRECT_URI)
  * - No preview/local callback support, no D1 token storage, no migration 0017,
  *   and no GMAIL_TOKEN_ENCRYPTION_KEY.
  * - Admin-only OAuth initiation using existing requireAuth() + platform_role === 'admin'

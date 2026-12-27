@@ -288,7 +288,7 @@ export default function CloudPage() {
               id="cloud-env-kind"
               value={environmentKind}
               onChange={(e) => setEnvironmentKind(e.target.value as CloudProviderDescriptor['environmentKind'])}
-              className="w-full h-9 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink"
+              className="w-full h-9 px-2.5 text-xs nocturne-field text-ink"
             >
               <option value="linux_dev_container">Linux development environment (Coder)</option>
               <option value="linux_desktop">Linux remote desktop (Apache Guacamole)</option>
@@ -307,7 +307,7 @@ export default function CloudPage() {
                 max={120}
                 value={idleAutoShutdownMinutes}
                 onChange={(e) => setIdleAutoShutdownMinutes(Number(e.target.value))}
-                className="w-full h-9 px-3 bg-canvas border border-line rounded-md text-ink tabular-nums"
+                className="w-full h-9 px-3 nocturne-field text-ink tabular-nums"
               />
             </label>
             <label className="block space-y-1 text-xs">
@@ -318,7 +318,7 @@ export default function CloudPage() {
                 max={720}
                 value={maxSessionMinutes}
                 onChange={(e) => setMaxSessionMinutes(Number(e.target.value))}
-                className="w-full h-9 px-3 bg-canvas border border-line rounded-md text-ink tabular-nums"
+                className="w-full h-9 px-3 nocturne-field text-ink tabular-nums"
               />
             </label>
             <label className="block space-y-1 text-xs">
@@ -329,7 +329,7 @@ export default function CloudPage() {
                 max={100}
                 value={storageQuotaGb}
                 onChange={(e) => setStorageQuotaGb(Number(e.target.value))}
-                className="w-full h-9 px-3 bg-canvas border border-line rounded-md text-ink tabular-nums"
+                className="w-full h-9 px-3 nocturne-field text-ink tabular-nums"
               />
             </label>
             <label className="block space-y-1 text-xs">
@@ -340,7 +340,7 @@ export default function CloudPage() {
                 max={5000}
                 value={hardCreditCap}
                 onChange={(e) => setHardCreditCap(Number(e.target.value))}
-                className="w-full h-9 px-3 bg-canvas border border-line rounded-md text-ink tabular-nums"
+                className="w-full h-9 px-3 nocturne-field text-ink tabular-nums"
               />
             </label>
           </div>

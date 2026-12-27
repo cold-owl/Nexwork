@@ -4,12 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
-  DEFAULT_UPSTREAM_WORKER_ORIGIN,
   isSafeApiPathname,
   proxyApiRequest,
   resolveUpstreamOrigin,
   rewriteSetCookieForSameOrigin,
 } from '../../functions/api/[[path]].ts';
+
+const TEST_UPSTREAM_ORIGIN = 'https://draftwork-api.saikiadhrishit.workers.dev';
+const TEST_PROXY_ENV = {
+  DRAFTWORK_API_ORIGIN: TEST_UPSTREAM_ORIGIN,
+  ALLOWED_UPSTREAM_ORIGINS: TEST_UPSTREAM_ORIGIN,
+};
 import worker from './index.ts';
 import type { D1Database, D1PreparedStatement, D1Result, Env } from './types.ts';
 
@@ -120,13 +125,19 @@ test('Pages Function proxy: path validation & SSRF upstream allowlist', () => {
   assert.equal(isSafeApiPathname('/api/foo\\bar'), false);
   assert.equal(isSafeApiPathname('/api/foo\r\nbar'), false);
 
-  assert.equal(resolveUpstreamOrigin({}), DEFAULT_UPSTREAM_WORKER_ORIGIN);
+  assert.equal(resolveUpstreamOrigin({}), null);
   assert.equal(
-    resolveUpstreamOrigin({ DRAFTWORK_API_ORIGIN: 'https://evil.example.com' }),
-    DEFAULT_UPSTREAM_WORKER_ORIGIN
+    resolveUpstreamOrigin({
+      DRAFTWORK_API_ORIGIN: 'https://evil.example.com',
+      ALLOWED_UPSTREAM_ORIGINS: TEST_UPSTREAM_ORIGIN,
+    }),
+    null
   );
   assert.equal(
-    resolveUpstreamOrigin({ DRAFTWORK_API_ORIGIN: 'https://draftwork-api.saikiadhrishit.workers.dev/' }),
+    resolveUpstreamOrigin({
+      DRAFTWORK_API_ORIGIN: 'https://draftwork-api.saikiadhrishit.workers.dev/',
+      ALLOWED_UPSTREAM_ORIGINS: TEST_UPSTREAM_ORIGIN,
+    }),
     'https://draftwork-api.saikiadhrishit.workers.dev'
   );
 });
@@ -149,17 +160,25 @@ test('Pages Function proxy: normalizes draftwork_session cookie to first-party H
   assert.equal(cleared, 'draftwork_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
 });
 
-test('Pages Function proxy: rejects invalid paths, strips CORS, returns 502 on upstream failure', async () => {
+test('Pages Function proxy: rejects invalid paths, fails closed when unconfigured (503), and returns 502 on upstream failure', async () => {
   const badRes = await proxyApiRequest({
     request: new Request('https://draftwork-ewr.pages.dev/api/%2e%2e/etc/passwd'),
-    env: {},
+    env: TEST_PROXY_ENV,
   });
   assert.equal(badRes.status, 400);
+
+  const unconfiguredRes = await proxyApiRequest({
+    request: new Request('https://draftwork-ewr.pages.dev/api/health'),
+    env: {},
+  });
+  assert.equal(unconfiguredRes.status, 503);
+  const unconfiguredJson = (await unconfiguredRes.json()) as Record<string, unknown>;
+  assert.equal(unconfiguredJson.code, 'UPSTREAM_NOT_CONFIGURED');
 
   const downRes = await proxyApiRequest(
     {
       request: new Request('https://draftwork-ewr.pages.dev/api/health'),
-      env: {},
+      env: TEST_PROXY_ENV,
     },
     async () => {
       throw new TypeError('fetch failed');
@@ -193,7 +212,7 @@ test('Pages Function proxy: forwards /api/notices/active, query params, method, 
   const noticesRes = await proxyApiRequest(
     {
       request: new Request('https://draftwork-ewr.pages.dev/api/notices/active?env=prod&limit=5'),
-      env: {},
+      env: TEST_PROXY_ENV,
     },
     stubFetch
   );
@@ -208,7 +227,7 @@ test('Pages Function proxy: forwards /api/notices/active, query params, method, 
         headers: { 'content-type': 'application/json', 'x-requested-with': 'Draftwork' },
         body: JSON.stringify({ topicSlug: 'web-platform' }),
       }),
-      env: {},
+      env: TEST_PROXY_ENV,
     },
     stubFetch
   );
@@ -226,7 +245,7 @@ test('Pages Function proxy: forwards /api/notices/active, query params, method, 
         method: 'DELETE',
         headers: { 'x-requested-with': 'Draftwork' },
       }),
-      env: {},
+      env: TEST_PROXY_ENV,
     },
     stubFetch
   );
@@ -261,7 +280,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
             skills: ['Security'],
           }),
         }),
-        env: {},
+        env: TEST_PROXY_ENV,
       },
       proxyFetch
     );
@@ -296,7 +315,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
             password: 'StrongPassword123!',
           }),
         }),
-        env: {},
+        env: TEST_PROXY_ENV,
       },
       proxyFetch
     );
@@ -320,7 +339,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
             password: 'StrongPassword123!',
           }),
         }),
-        env: {},
+        env: TEST_PROXY_ENV,
       },
       proxyFetch
     );
@@ -336,7 +355,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
         request: new Request('https://draftwork-ewr.pages.dev/api/auth/me', {
           headers: { cookie: sessionCookieHeader },
         }),
-        env: {},
+        env: TEST_PROXY_ENV,
       },
       proxyFetch
     );
@@ -419,7 +438,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
             origin: 'https://draftwork-ewr.pages.dev',
           },
         }),
-        env: {},
+        env: TEST_PROXY_ENV,
       },
       proxyFetch
     );
@@ -432,7 +451,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
         request: new Request('https://draftwork-ewr.pages.dev/api/auth/me', {
           headers: { cookie: sessionCookieHeader },
         }),
-        env: {},
+        env: TEST_PROXY_ENV,
       },
       proxyFetch
     );
@@ -456,7 +475,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
             password: 'StrongPassword123!',
           }),
         }),
-        env: {},
+        env: TEST_PROXY_ENV,
       },
       proxyFetch
     );
@@ -468,7 +487,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
         request: new Request('https://draftwork-ewr.pages.dev/api/auth/me', {
           headers: { cookie: expiredCookieHeader },
         }),
-        env: {},
+        env: TEST_PROXY_ENV,
       },
       proxyFetch
     );
@@ -487,7 +506,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
           },
           body: JSON.stringify({ name: 'Should Fail' }),
         }),
-        env: {},
+        env: TEST_PROXY_ENV,
       },
       proxyFetch
     );

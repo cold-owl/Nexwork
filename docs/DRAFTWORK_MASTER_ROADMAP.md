@@ -10,12 +10,12 @@
 ## 1. Phase 0 — Application Architecture Audit
 
 ### Verified Runtime & Infrastructure
-- **Frontend:** React 19 + TypeScript + Vite 8 + Tailwind CSS v4 (Cloudflare Pages: `https://draftwork-ewr.pages.dev`)
-- **Production Backend:** Cloudflare Worker (`draftwork-api`: `https://draftwork-api.saikiadhrishit.workers.dev`)
-- **Database:** Cloudflare D1 (`draftwork-db`, binding `DB`, 19 tables, 4 migrations `0001`–`0004`, 32 foreign keys, 59 indexes, 23 triggers)
-- **Local / Fallback Backend:** Express + Vite middleware (`server.ts`, `server/store.ts`, `server/seedData.ts`)
-- **Authentication Transport:** In-memory `Authorization: Bearer` token in production (`SESSION_TRANSPORT=bearer`); PBKDF2-SHA256 password hashing in Worker; hashed session tokens in D1; CSRF/Origin check + per-isolate rate limiting.
-- **Test Baseline:** `npm run test:all` (17 TS tests + 11 D1 provision tests = 28/28 passing), `tsc --noEmit` passing, Vite build passing.
+- **Frontend:** React 19 + TypeScript + Vite 8 + Tailwind CSS v4 (Cloudflare Pages; configure `APP_PUBLIC_URL` per environment)
+- **Production Backend:** Cloudflare Worker (`draftwork-api`; configure `DRAFTWORK_API_ORIGIN` & `ALLOWED_UPSTREAM_ORIGINS` on Pages Functions)
+- **Database:** Cloudflare D1 (`draftwork-db`, binding `DB`, additive migrations in `database/migrations/`)
+- **Local / Fallback Backend:** Express + Vite middleware (`server.ts`, compiled to `server.js` via `npm run build:server` for `npm start`)
+- **Authentication Transport:** Cookie session (`SameSite=Lax` via same-origin Pages proxy, `SameSite=None; Partitioned` on direct cross-origin HTTPS); PBKDF2-SHA256 password hashing in Worker and `scrypt` in Express; hashed session tokens in D1; CSRF/Origin check + rate limiting.
+- **Endpoint Inventory & Capabilities:** Machine-readable registry at `src/lib/apiEndpointRegistry.ts`, live status at `GET /api/capabilities`, details in `docs/API_ENDPOINT_REGISTRY.md`.
 
 ### Active Pages & Modules
 - `/` — `LandingPage.tsx` (with `HeroNetworkScene.tsx`)
@@ -44,7 +44,7 @@
 - Community: `GET/POST /api/community`, `PATCH/DELETE /api/community/:id`, `POST /api/community/:id/react`, `POST /api/community/:id/comments`, `DELETE .../comments/:commentId`
 - Users & Workspace: `PATCH /api/users/me`, `GET /api/users/:username`, `GET /api/dashboard`, `GET /api/notifications`, `POST /api/notifications/read-all`, `POST /api/notifications/:id/read`
 - Moderation: `POST /api/reports`
-- Integrations (deferred): `GET /api/github/status`, `GET /api/github/callback` (explicit `501`)
+- Integrations & Capabilities: `GET /api/capabilities`, `GET /api/github/status`, `GET /api/github/capabilities`, `GET /api/github/callback` (legacy `501`); unconfigured preview routes return structured `503` capability errors
 
 ### Key Gaps & Risks Identified
 1. **Unconfigured external secrets on production Worker:** GitHub OAuth (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`), transactional email (`RESEND_API_KEY`), Turnstile (`TURNSTILE_SECRET_KEY`), and R2 object storage are not configured yet.

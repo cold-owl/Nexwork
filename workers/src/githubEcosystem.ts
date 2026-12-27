@@ -17,7 +17,6 @@ import {
   parseGrantedScopes,
 } from './githubCapabilities.ts';
 import {
-  buildTokenAad,
   githubGraphqlRequest,
   githubRestRequest,
   isValidGithubOwner,

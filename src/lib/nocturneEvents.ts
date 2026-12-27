@@ -32,6 +32,7 @@ export const NOCTURNE_ATLAS_STATE_EVENT = 'nocturne:atlas-state';
 export const NOCTURNE_ATLAS_COMMAND_EVENT = 'nocturne:atlas-command';
 export const NOCTURNE_ATLAS_HOVER_EVENT = 'nocturne:atlas-hover';
 export const NOCTURNE_OPEN_SETTINGS_EVENT = 'nocturne:open-settings';
+export const NOCTURNE_SCROLL_EVENT = 'draftwork:scroll-progress';
 
 export type SpatialUIVisibilityMode =
   | 'CITY_ATLAS'

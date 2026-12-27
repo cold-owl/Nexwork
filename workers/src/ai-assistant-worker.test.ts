@@ -38,7 +38,7 @@ function database(allowQuota = true): D1Database {
       return {
         bind() { return this; },
         async all<T = unknown>() { return { results: [] as T[] }; },
-        async first<T = unknown>() { return null; },
+        async first() { return null; },
         async run() { return { success: true, meta: { changes: sql.startsWith('INSERT INTO ai_usage_logs') ? (allowQuota ? 1 : 0) : 1 } }; },
       };
     },

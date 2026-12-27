@@ -62,7 +62,13 @@ test('Proxy strips spoofed forwarding headers and preserves verified cf-connecti
   });
 
   const res = await proxyApiRequest(
-    { request, env: {} },
+    {
+      request,
+      env: {
+        DRAFTWORK_API_ORIGIN: 'https://api.example.test',
+        ALLOWED_UPSTREAM_ORIGINS: 'https://api.example.test',
+      },
+    },
     async (_url, init) => {
       captured.headers = new Headers(init?.headers);
       return new Response(JSON.stringify({ ok: true }), {

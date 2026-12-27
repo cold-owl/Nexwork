@@ -386,7 +386,7 @@ export function createSeedDatabase(): SeedDatabase {
           'Every change affecting simulation timing must include a deterministic regression test. Open a discussion before adding new crate dependencies.',
         codeOfConduct:
           'Critique code and architectural trade-offs directly while treating every contributor with respect and patience.',
-        bannerUrl: '/src/assets/images/project_game_engine_1797659979318.jpg',
+        bannerUrl: null,
         technologies: ['Rust', 'WebGPU', 'TypeScript', 'WGSL'],
         requiredRoles: ['Graphics Engineer', 'Technical Writer', 'QA Contributor'],
         isDraft: false,
@@ -423,7 +423,7 @@ export function createSeedDatabase(): SeedDatabase {
         contributionGuidelines:
           'Use deterministic PRNG seeds in all fault scenarios so failing schedules can always be replayed locally.',
         codeOfConduct: 'Share reproducible evidence and keep review feedback constructive and concrete.',
-        bannerUrl: '/src/assets/images/project_distributed_lab_1797659980948.jpg',
+        bannerUrl: null,
         technologies: ['Go', 'Rust', 'TypeScript', 'SQLite'],
         requiredRoles: ['Systems Engineer', 'UI Engineer'],
         isDraft: false,
@@ -460,7 +460,7 @@ export function createSeedDatabase(): SeedDatabase {
         contributionGuidelines:
           'Hardware revisions require clear part substitutions for regionally available components.',
         codeOfConduct: 'Credit prior schematics and document safety checks for lithium battery packs.',
-        bannerUrl: '/src/assets/images/project_robotics_telemetry_1797659979683.jpg',
+        bannerUrl: null,
         technologies: ['Embedded Rust', 'C', 'KiCad', 'Python'],
         requiredRoles: ['Firmware Engineer', 'Mechanical Designer', 'Documentation Lead'],
         isDraft: false,
@@ -496,7 +496,7 @@ export function createSeedDatabase(): SeedDatabase {
         ],
         contributionGuidelines: 'Cite public dataset licenses and preserve attribution metadata.',
         codeOfConduct: 'Welcome newcomers from scientific and engineering backgrounds alike.',
-        bannerUrl: '/src/assets/images/project_scientific_viz_1797659980894.jpg',
+        bannerUrl: null,
         technologies: ['Three.js', 'GLSL', 'TypeScript', 'Python'],
         requiredRoles: ['Data Engineer', 'Visualization Designer', 'Frontend Engineer'],
         isDraft: false,

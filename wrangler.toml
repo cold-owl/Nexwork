@@ -11,11 +11,12 @@ ENVIRONMENT = "production"
 SESSION_TRANSPORT = "dual"
 COOKIE_SAME_SITE = "none"
 # Comma-separated exact browser origins permitted by CORS and CSRF Origin checks (no wildcards).
-ALLOWED_ORIGINS = "https://ais-dev-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app,https://ais-pre-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app,https://ais-dev-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app,https://ais-pre-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app,http://localhost:3000,https://draftwork-ewr.pages.dev,https://ais-dev-m57h2f4pcgboyhgy2xo6x7-1025041871954.asia-northeast1.run.app,https://ais-pre-m57h2f4pcgboyhgy2xo6x7-1025041871954.asia-northeast1.run.app"
-EMAIL_PROVIDER = "gmail"
-EMAIL_FROM_ADDRESS = "saikiadhrishit@gmail.com"
+# Configure per environment (staging/production) via Cloudflare dashboard or env-specific wrangler overrides.
+ALLOWED_ORIGINS = ""
+EMAIL_PROVIDER = ""
+EMAIL_FROM_ADDRESS = ""
 EMAIL_FROM_NAME = "Draftwork"
-APP_PUBLIC_URL = "https://draftwork-ewr.pages.dev"
+APP_PUBLIC_URL = ""
 
 # Cloudflare D1 primary relational database (only active binding in this phase)
 [[d1_databases]]
@@ -24,17 +25,20 @@ database_name = "draftwork-db"
 database_id = "9cc4c558-81e7-4e24-bd7c-67262d55850f"
 migrations_dir = "database/migrations"
 
-# Secrets (configure via `npx wrangler secret put <NAME>`, never commit values):
+# Environment-specific variables & secrets (configure via `wrangler secret put` or Cloudflare dashboard; never commit values):
+# - ALLOWED_ORIGINS (required in staging/production; comma-separated exact https:// origins, no wildcards)
+# - APP_PUBLIC_URL (required in staging/production; public frontend origin, e.g. https://<your-pages-domain>)
 # - GEMINI_API_KEY (optional; detected by Worker health status)
-# - ACADEMY_AI_API_KEY / ACADEMY_AI_PROVIDER / ACADEMY_AI_ENDPOINT / ACADEMY_AI_MODEL (optional Academy mentor provider; secrets are server-only)
+# - ACADEMY_AI_API_KEY / ACADEMY_AI_PROVIDER / ACADEMY_AI_ENDPOINT / ACADEMY_AI_MODEL (optional Academy mentor provider; server-only)
 # - YOUTUBE_API_KEY (optional; enables live Academy lesson-video search)
 # - AI_PROVIDER / AI_API_KEY / AI_MODEL (optional; custom provider credentials)
 # - GITHUB_TOKEN (optional; read-only GitHub evidence API checks)
-# - GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET / GITHUB_TOKEN_ENCRYPTION_KEY (optional; GitHub OAuth; key must be 32-byte base64 or 64-char hex, callback https://draftwork-api.saikiadhrishit.workers.dev/api/github/oauth/callback)
+# - GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET / GITHUB_TOKEN_ENCRYPTION_KEY (optional; GitHub OAuth; key must be 32-byte base64 or 64-char hex)
+# - GITHUB_OAUTH_CALLBACK_URI (must equal https://<your-api-domain>/api/github/oauth/callback)
 # - GITHUB_WEBHOOK_SECRET (optional; HMAC-SHA256 webhook verification)
 # - TURNSTILE_SECRET_KEY (optional; Turnstile verification)
 # - EMAIL_PROVIDER (optional; "gmail" or "resend")
-# - EMAIL_FROM_ADDRESS / EMAIL_FROM_NAME / APP_PUBLIC_URL (non-secret sender & link config)
-# - GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN (temporary Gmail API HTTPS sender; gmail.send scope only)
-# - GMAIL_REDIRECT_URI (must equal https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/callback)
-# - RESEND_API_KEY (preserved future transactional email provider)
+# - EMAIL_FROM_ADDRESS / EMAIL_FROM_NAME (non-secret sender config; set per environment)
+# - GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN (optional Gmail API HTTPS sender; gmail.send scope only)
+# - GMAIL_REDIRECT_URI (must equal https://<your-api-domain>/api/email/gmail/oauth/callback)
+# - RESEND_API_KEY (preserved transactional email provider)

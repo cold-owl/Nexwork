@@ -1,29 +1,27 @@
 /**
  * Cloudflare Pages Function same-origin API proxy:
- *   Browser -> https://draftwork-ewr.pages.dev/api/*
- *           -> https://draftwork-api.saikiadhrishit.workers.dev/api/*
+ *   Browser -> <your-pages-origin>/api/*
+ *           -> <DRAFTWORK_API_ORIGIN>/api/*
  *
  * Why this exists:
  * - Brave Shields, Safari ITP, and Firefox ETP block or partition third-party cookies
- *   across `pages.dev` and `workers.dev` (different eTLD+1 registrable domains).
+ *   across separate eTLD+1 registrable domains (e.g. `pages.dev` and `workers.dev`).
  * - Routing `/api/*` through this Pages Function makes authentication and API requests
  *   genuinely first-party (same-origin) so `HttpOnly; Secure; SameSite=Lax; Path=/`
  *   session cookies persist reliably across reloads and browser restarts.
  *
  * Security guarantees:
- * - Hardcoded upstream allowlist (no SSRF / open-proxy target injection).
- * - Strictly proxies `/api/*` paths only; rejects traversal or control characters.
+ * - Fail-closed upstream resolution: requires both `DRAFTWORK_API_ORIGIN` and
+ *   `ALLOWED_UPSTREAM_ORIGINS` (never silently falls back to a hardcoded production host).
+ * - Strictly proxies `/api/*` paths only; rejects traversal, backslashes, and control chars.
+ * - Strips hop-by-hop headers and untrusted client-supplied forwarding IP headers.
  * - Rewrites `draftwork_session` cookies into first-party `HttpOnly; Secure; SameSite=Lax; Path=/`.
- * - Preserves `Origin`, `Referer`, `Authorization`, `Cookie`, `X-Requested-With`, and `X-Request-Id`.
+ * - Forces `Cache-Control: no-store` on private/authenticated API responses.
  * - Never exposes session tokens in browser JSON responses when `X-Draftwork-Cookie-Only: 1` is sent.
  */
+import { resolveConfiguredUpstreamOrigin } from '../../src/lib/runtimeConfig.ts';
 
-export const DEFAULT_UPSTREAM_WORKER_ORIGIN = 'https://draftwork-api.saikiadhrishit.workers.dev';
 export const SESSION_COOKIE_NAME = 'draftwork_session';
-
-const ALLOWED_UPSTREAM_ORIGINS = new Set<string>([
-  'https://draftwork-api.saikiadhrishit.workers.dev',
-]);
 
 const HOP_BY_HOP_HEADERS = new Set<string>([
   'connection',
@@ -43,8 +41,24 @@ const COOKIE_ONLY_AUTH_PATHS = new Set<string>([
   '/api/auth/register',
 ]);
 
+const PRIVATE_NO_STORE_PREFIXES = [
+  '/api/auth/',
+  '/api/wallet',
+  '/api/admin/',
+  '/api/users/me',
+  '/api/dashboard',
+  '/api/notifications',
+  '/api/network/',
+  '/api/academy/',
+  '/api/github/',
+  '/api/api-keys',
+  '/api/ecosystem/me/',
+];
+
 export interface ProxyEnv {
   DRAFTWORK_API_ORIGIN?: string;
+  ALLOWED_UPSTREAM_ORIGINS?: string;
+  ENVIRONMENT?: string;
 }
 
 export interface PagesFunctionContext {
@@ -52,12 +66,10 @@ export interface PagesFunctionContext {
   env: ProxyEnv;
 }
 
-export function resolveUpstreamOrigin(env?: ProxyEnv): string {
-  const candidate = env?.DRAFTWORK_API_ORIGIN?.trim().replace(/\/+$/, '');
-  if (candidate && ALLOWED_UPSTREAM_ORIGINS.has(candidate)) {
-    return candidate;
-  }
-  return DEFAULT_UPSTREAM_WORKER_ORIGIN;
+export function resolveUpstreamOrigin(env?: ProxyEnv): string | null {
+  if (!env) return null;
+  const result = resolveConfiguredUpstreamOrigin(env);
+  return result.ok ? result.origin : null;
 }
 
 export function isSafeApiPathname(pathname: string): boolean {
@@ -78,7 +90,7 @@ export function isSafeApiPathname(pathname: string): boolean {
  * Converts an upstream `draftwork_session` Set-Cookie header into a strict
  * first-party same-origin cookie: `HttpOnly; Secure; SameSite=Lax; Path=/`.
  * Strips `Domain`, `SameSite=None`, and `Partitioned` so browsers store it as
- * a first-party cookie on `draftwork-ewr.pages.dev` even under Brave Shields.
+ * a first-party cookie on the Pages origin even under strict tracking protection.
  */
 export function rewriteSetCookieForSameOrigin(rawCookie: string): string {
   const segments = rawCookie
@@ -155,6 +167,17 @@ function buildUpstreamHeaders(request: Request, incomingUrl: URL): Headers {
   return out;
 }
 
+function errorResponse(status: number, body: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+    },
+  });
+}
+
 export async function proxyApiRequest(
   context: PagesFunctionContext,
   fetchImpl: typeof fetch = fetch,
@@ -163,27 +186,21 @@ export async function proxyApiRequest(
   const incomingUrl = new URL(request.url);
 
   if (!isSafeApiPathname(incomingUrl.pathname)) {
-    return new Response(JSON.stringify({ error: 'Invalid API path.' }), {
-      status: 400,
-      headers: {
-        'content-type': 'application/json; charset=utf-8',
-        'x-content-type-options': 'nosniff',
-        'cache-control': 'no-store',
-      },
+    return errorResponse(400, { error: 'Invalid API path.', code: 'INVALID_API_PATH' });
+  }
+
+  const upstreamResolved = resolveConfiguredUpstreamOrigin(env ?? {});
+  if (!upstreamResolved.ok) {
+    return errorResponse(503, {
+      error: upstreamResolved.error,
+      code: upstreamResolved.code,
     });
   }
 
-  const upstreamOrigin = resolveUpstreamOrigin(env);
+  const upstreamOrigin = upstreamResolved.origin;
   const upstreamUrl = new URL(`${incomingUrl.pathname}${incomingUrl.search}`, upstreamOrigin);
   if (upstreamUrl.origin !== upstreamOrigin) {
-    return new Response(JSON.stringify({ error: 'Invalid API target.' }), {
-      status: 400,
-      headers: {
-        'content-type': 'application/json; charset=utf-8',
-        'x-content-type-options': 'nosniff',
-        'cache-control': 'no-store',
-      },
-    });
+    return errorResponse(400, { error: 'Invalid API target.', code: 'INVALID_API_TARGET' });
   }
 
   const method = request.method.toUpperCase();
@@ -202,20 +219,10 @@ export async function proxyApiRequest(
       redirect: 'manual',
     });
   } catch {
-    return new Response(
-      JSON.stringify({
-        error: 'Unable to reach Draftwork API right now. Please try again in a moment.',
-        status: 'upstream_unavailable',
-      }),
-      {
-        status: 502,
-        headers: {
-          'content-type': 'application/json; charset=utf-8',
-          'x-content-type-options': 'nosniff',
-          'cache-control': 'no-store',
-        },
-      },
-    );
+    return errorResponse(502, {
+      error: 'Unable to reach Draftwork API right now. Please try again in a moment.',
+      status: 'upstream_unavailable',
+    });
   }
 
   const responseHeaders = new Headers();
@@ -232,7 +239,12 @@ export async function proxyApiRequest(
   if (!responseHeaders.has('referrer-policy')) {
     responseHeaders.set('referrer-policy', 'strict-origin-when-cross-origin');
   }
-  if (incomingUrl.pathname.startsWith('/api/auth/')) {
+
+  const isPrivatePath =
+    PRIVATE_NO_STORE_PREFIXES.some((prefix) => incomingUrl.pathname.startsWith(prefix)) ||
+    request.headers.has('authorization') ||
+    request.headers.has('cookie');
+  if (isPrivatePath || !responseHeaders.has('cache-control')) {
     responseHeaders.set('cache-control', 'no-store');
   }
 

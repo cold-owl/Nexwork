@@ -373,7 +373,7 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
       )}
 
       {hasMcq ? (
-        <div className="divide-y divide-[#7d5b3e]/25 border border-[#7d5b3e]/45 bg-[var(--canvas)]/65 rounded-[2px]">
+        <div className="divide-y divide-[#7d5b3e]/30 border-y-2 border-[#7d5b3e]/45">
           {lesson.exercise.mcqOptions?.map((opt, idx) => {
             const active = mcqIdx === idx;
             return (
@@ -381,14 +381,16 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
                 key={`${idx}-${opt}`}
                 type="button"
                 onClick={() => setMcqIdx(idx)}
-                className={`w-full py-3 px-3 text-left text-xs transition-colors cursor-pointer ${
+                className={`w-full py-3 px-2.5 text-left text-xs transition-colors cursor-pointer flex items-baseline gap-2.5 ${
                   active
-                    ? 'bg-accent-soft text-ink font-semibold'
-                    : 'text-ink-secondary hover:text-ink hover:bg-canvas-subtle/50'
+                    ? 'bg-accent-soft/75 text-ink font-semibold'
+                    : 'text-ink-secondary hover:text-ink hover:bg-canvas-subtle/40'
                 }`}
               >
-                <span className="mr-2.5 font-mono font-bold text-accent">{String.fromCharCode(65 + idx)}.</span>
-                {opt}
+                <span className={`font-mono font-bold shrink-0 ${active ? 'text-accent' : 'text-[#7d5b3e] dark:text-[#d4ad73]'}`}>
+                  {String.fromCharCode(65 + idx)}.
+                </span>
+                <span>{opt}</span>
               </button>
             );
           })}
@@ -463,7 +465,7 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
           type="button"
           onClick={() => void handleSubmit()}
           disabled={submitting || !signedIn || (hasMcq && mcqIdx === null) || (!hasMcq && code.trim().length < 2)}
-          className="ml-auto min-h-[40px] rounded inline-flex items-center gap-1.5 bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white disabled:opacity-45 cursor-pointer"
+          className="ml-auto min-h-[38px] rounded-[2px] border-2 border-[var(--sketch-outline)]/40 inline-flex items-center gap-1.5 bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white shadow-[0_2px_0_rgba(34,28,51,0.28)] active:translate-y-[1px] active:shadow-none transition-[background-color,transform] disabled:opacity-45 cursor-pointer"
         >
           <Send className="h-3.5 w-3.5" />
           {submitting ? 'Evaluating…' : signedIn ? 'Submit' : 'Sign in to submit'}
@@ -473,7 +475,7 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
       {savedNote && <p className="text-[11px] font-mono font-semibold text-ink-muted">{savedNote}</p>}
 
       {revealedHints > 0 && (
-        <div className="space-y-1 border-l-[3px] border-amber bg-amber/10 px-3 py-2">
+        <div className="space-y-1 border-y border-amber/40 bg-amber/8 px-3 py-2.5">
           {lesson.exercise.hints.slice(0, revealedHints).map((hint, i) => (
             <p key={i} className="text-xs font-medium text-amber">
               Hint {i + 1}: {hint}
@@ -503,7 +505,7 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
       )}
 
       {submitError && (
-        <div role="alert" className="flex items-start gap-2 border-l-[4px] border-danger bg-danger/10 px-4 py-3 text-xs text-ink">
+        <div role="alert" className="flex items-start gap-2 border-y-2 border-danger/55 bg-danger/10 px-3.5 py-2.5 text-xs text-ink">
           <AlertTriangle className="h-4 w-4 shrink-0 text-danger mt-0.5" />
           <p className="leading-relaxed">{submitError}</p>
         </div>
@@ -511,8 +513,8 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
 
       {feedback && (
         <div
-          className={`border-l-[4px] bg-[var(--canvas)]/75 px-4 py-3 text-xs leading-relaxed ${
-            isAdvisoryResult ? 'border-amber' : feedback.passed ? 'border-ok' : 'border-warn'
+          className={`border-y-2 bg-[var(--canvas)]/70 px-3.5 py-3 text-xs leading-relaxed ${
+            isAdvisoryResult ? 'border-amber/60' : feedback.passed ? 'border-ok/60' : 'border-warn/60'
           }`}
         >
           <p

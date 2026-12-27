@@ -40,9 +40,21 @@ export function AdminIntegrationsPanel({
         throw new Error('The server did not return a Gmail launch URL.');
       }
       const parsed = new URL(res.launchUrl);
+      let expectedOrigin: string | null = null;
+      if (emailStatus?.callbackUri) {
+        try {
+          expectedOrigin = new URL(emailStatus.callbackUri).origin;
+        } catch {
+          expectedOrigin = null;
+        }
+      }
+      if (!expectedOrigin && typeof window !== 'undefined') {
+        expectedOrigin = window.location.origin;
+      }
       if (
         parsed.protocol !== 'https:' ||
-        parsed.origin !== 'https://draftwork-api.saikiadhrishit.workers.dev' ||
+        !expectedOrigin ||
+        parsed.origin !== expectedOrigin ||
         parsed.pathname !== '/api/email/gmail/oauth/launch' ||
         !parsed.searchParams.get('ticket')
       ) {

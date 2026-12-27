@@ -174,7 +174,7 @@ test('Challenges lifecycle, self-submit/self-star blocks, GitHub cache flag, mul
   try {
     const creator = await registerAndLogin(env, 'eco-creator', 'Eco Creator', 'eco_creator@example.com');
     const solverA = await registerAndLogin(env, 'eco-solver-a', 'Solver A', 'eco_solver_a@example.com');
-    const solverB = await registerAndLogin(env, 'eco-solver-b', 'Solver B', 'eco_solver_b@example.com');
+    await registerAndLogin(env, 'eco-solver-b', 'Solver B', 'eco_solver_b@example.com');
     const outsider = await registerAndLogin(env, 'eco-outsider', 'Outsider', 'eco_outsider@example.com');
     const admin = await registerAndLogin(env, 'eco-admin', 'Eco Admin', 'eco_admin@example.com');
     db.raw.prepare("UPDATE users SET platform_role = 'admin' WHERE id = ?").run(admin.user.id);

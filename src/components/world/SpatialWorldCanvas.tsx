@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { useTheme } from '../../app/ThemeContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useWorld } from '../../app/WorldContext';
@@ -16,8 +11,6 @@ import {
   findNearestDistrict,
   getCameraPoseForDistrict,
   getDistrictById,
-  resolveCollidingLabels,
-  type ProjectedLabelCandidate,
   type WorldDistrictId,
 } from '../../lib/spatialWorld';
 import { getChamberById } from '../../lib/academy';
@@ -36,11 +29,14 @@ import {
   getTaskCourtOverviewCameraPose,
   type TaskRegionId,
 } from '../../lib/spatialTaskCourt';
-import { NocturnePostShader, createWorldPalette } from './worldMaterials';
+import { createWorldPalette } from './worldMaterials';
 import type { WorldEntityMeta } from './worldBuilders';
 import { createSpatialTaskCourtController } from './spatialTaskBuilders';
 import { SpatialLiteWorldMap } from './SpatialLiteWorldMap';
-import { NOCTURNE_SCROLL_EVENT } from '../motion/NocturneScrollChoreography';
+import { disposeAll } from './engine/disposal';
+import { collectRendererMetrics, computeAdaptivePixelRatio } from './engine/renderProfile';
+import { applyWorldLightingPreset } from './engine/worldLighting';
+import { NOCTURNE_SCROLL_EVENT } from '../../lib/nocturneEvents';
 import {
   WORLD_ENVELOPE,
   getMasterplanCenterWorld,
@@ -155,12 +151,7 @@ export {
   NOCTURNE_VIRTUAL_MOVE_EVENT,
 };
 
-export interface SpatialWorldCanvasProps {
-  /** Optional legacy DOM refs kept compatible while new shell uses orientation snapshots */
-  labelRefs?: React.MutableRefObject<Partial<Record<WorldDistrictId, HTMLButtonElement | null>>>;
-}
-
-export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProps) {
+export default function SpatialWorldCanvas() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const { theme } = useTheme();
   const { tierConfig, capabilities, reportFrameTime, renderSettings, updateRenderSettings } = useSpatial();
@@ -440,22 +431,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     rimLight.position.set(-40, 34, -44);
     scene.add(rimLight);
 
-    // Subtle GPU-only architectural RectAreaLight ceiling panels inside the Central Nexus
-    let rectLightWarm: THREE.RectAreaLight | null = null;
-    let rectLightLavender: THREE.RectAreaLight | null = null;
-    if (!isSw && initialTier.tier === 'full') {
-      RectAreaLightUniformsLib.init();
-      rectLightWarm = new THREE.RectAreaLight(0xfff0d8, isDarkInit ? 4.5 : 1.1, 14, 7);
-      rectLightWarm.position.set(6.5, 13.5, 4.0);
-      rectLightWarm.lookAt(0, 4.5, 0);
-      scene.add(rectLightWarm);
-
-      rectLightLavender = new THREE.RectAreaLight(0xd8cff8, isDarkInit ? 2.8 : 0.85, 12, 6);
-      rectLightLavender.position.set(-6.5, 10.5, -2.5);
-      rectLightLavender.lookAt(0, 4.8, 0);
-      scene.add(rectLightLavender);
-    }
-
     // 3. Restrained active-zone accent point light highlighting the current landmark
     const hubPoint = new THREE.PointLight(0x9b6ae8, isDarkInit ? 18 : 6, 56, 1.65);
     hubPoint.position.set(0, 11.2, 5.5);
@@ -468,7 +443,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     let targetHubIntensity = isDarkInit ? 18 : 6;
     let targetRimIntensity = isDarkInit ? 1.45 : 0.58;
-    let targetBloomStrength = isDarkInit ? 0.08 : 0.025;
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy?.() ?? 1;
     const palette = createWorldPalette(themeRef.current, maxAniso, isSw);
@@ -810,96 +784,32 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       // Discover highlights run via room & workspace state rather than legacy sculpture nodes.
     };
 
-    // Hardware-GPU selective post-processing pipeline (bypassed on SwiftShader software GL)
-    let composer: EffectComposer | null = null;
-    let bloomPass: UnrealBloomPass | null = null;
-    let filmPass: ShaderPass | null = null;
-    if (!isSw && initialTier.tier === 'full') {
-      composer = new EffectComposer(renderer);
-      composer.setPixelRatio(dpr);
-      composer.setSize(width, height);
-      composer.addPass(new RenderPass(scene, camera));
-      bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(width, height),
-        isDarkInit ? 0.08 : 0.025,
-        0.34,
-        0.96,
-      );
-      composer.addPass(bloomPass);
-      filmPass = new ShaderPass(NocturnePostShader);
-      filmPass.uniforms.uIsLight.value = isDarkInit ? 0.0 : 1.0;
-      composer.addPass(filmPass);
-    }
-
     const renderFrame = () => {
       // Direct crisp cel-shaded render — preserves razor-sharp hand-inked edges with zero bloom haze
       renderer.render(scene, camera);
     };
+    (window as unknown as Record<string, unknown>).__draftworkRendererMetrics = () =>
+      collectRendererMetrics(renderer);
 
     const applyLightingPreset = (tod: 'day' | 'evening' | 'night') => {
-      const isDay = tod === 'day';
-      const isNight = tod === 'night';
-      const bg = isDay ? 0x9bc4e6 : isNight ? 0x1b2238 : 0xdfa98c;
-      const fog = isDay ? 0xefe6d2 : isNight ? 0x26304f : 0xe8cbb8;
-      const drawMult =
-        settingsRef.current.drawDistance === 'near'
-          ? 1.55
-          : settingsRef.current.drawDistance === 'medium'
-            ? 1.15
-            : 1.0;
-
-      (scene.background as THREE.Color).setHex(bg);
-      if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.setHex(fog);
-        scene.fog.density = (isDay ? 0.00018 : isNight ? 0.00026 : 0.00022) * drawMult;
-      }
-
-      // Sync painted gouache sky dome & illustrated courtyard floor directly
-      const lightFlag = isDay ? 1.0 : isNight ? 0.0 : 0.6;
-      palette.skyMaterial.uniforms.uZenith.value.setHex(isDay ? 0x6ca4d9 : isNight ? 0x121930 : 0x6a6e9c);
-      palette.skyMaterial.uniforms.uMid.value.setHex(isDay ? 0x9bc4e6 : isNight ? 0x202b47 : 0xb88ea3);
-      palette.skyMaterial.uniforms.uHorizon.value.setHex(isDay ? 0xf2e8d4 : isNight ? 0x324066 : 0xf2c9a2);
-      palette.skyMaterial.uniforms.uElectricShadow.value.setHex(isDay ? 0x8cb0d1 : isNight ? 0x1c2640 : 0x917899);
-      palette.skyMaterial.uniforms.uNeonViolet.value.setHex(isDay ? 0x87a8c9 : isNight ? 0x455887 : 0xc79282);
-      palette.skyMaterial.uniforms.uIsLight.value = lightFlag;
-
-      palette.liquidFloorMaterial.uniforms.uBaseColor.value.setHex(isDay ? 0xede4d1 : isNight ? 0x29324a : 0xdccab8);
-      palette.liquidFloorMaterial.uniforms.uMidTone.value.setHex(isDay ? 0xe0d5bd : isNight ? 0x323d59 : 0xcfb9a5);
-      palette.liquidFloorMaterial.uniforms.uDeepGlow.value.setHex(isDay ? 0xd4c7ab : isNight ? 0x3c4a6b : 0xc2ab97);
-      palette.liquidFloorMaterial.uniforms.uHorizonColor.value.setHex(isDay ? 0xf2e8d4 : isNight ? 0x324066 : 0xf2c9a2);
-      palette.liquidFloorMaterial.uniforms.uIsLight.value = lightFlag;
-
-      scene.environmentIntensity = 0.25;
-      renderer.toneMappingExposure = 1.0;
-
-      // Balanced 3-point cartoon cel illumination
-      hemi.color.setHex(isDay ? 0xf0f6ff : isNight ? 0x8ea8db : 0xffe4cc);
-      hemi.groundColor.setHex(isDay ? 0x9e927c : isNight ? 0x2c344d : 0x73626b);
-      hemi.intensity = isDay ? 1.05 : isNight ? 0.85 : 0.98;
-
-      keyLight.color.setHex(isDay ? 0xfff5db : isNight ? 0xd4e2ff : 0xffd2a1);
-      keyLight.intensity = isDay ? 1.95 : isNight ? 1.15 : 1.75;
-      keyLight.position.set(isDay ? 72 : 48, isDay ? 98 : 54, isDay ? 56 : 42);
-
-      fillLight.color.setHex(isDay ? 0xcde2f7 : 0x8ea8d9);
-      fillLight.intensity = isDay ? 0.55 : isNight ? 0.42 : 0.48;
-
-      targetRimIntensity = isDay ? 0.65 : isNight ? 0.85 : 0.8;
-      targetHubIntensity = isDay ? 4 : isNight ? 10 : 8;
-      targetBloomStrength = 0;
-      rimLight.color.setHex(isDay ? 0xffdfa8 : isNight ? 0x99b3f0 : 0xffb380);
-      rimLight.intensity = targetRimIntensity;
-      hubPoint.intensity = targetHubIntensity;
-      if (rectLightWarm) rectLightWarm.intensity = 0;
-      if (rectLightLavender) rectLightLavender.intensity = 0;
-      if (bloomPass) {
-        bloomPass.strength = 0;
-        bloomPass.threshold = 1.0;
-      }
-      if (filmPass) {
-        filmPass.uniforms.uIsLight.value = lightFlag;
-      }
-      masterplanMats.applyTimeOfDay(tod);
+      const next = applyWorldLightingPreset(
+        {
+          scene,
+          renderer,
+          hemi,
+          keyLight,
+          fillLight,
+          rimLight,
+          hubPoint,
+          skyMaterial: palette.skyMaterial,
+          liquidFloorMaterial: palette.liquidFloorMaterial,
+          applyMasterplanTimeOfDay: (nextTod) => masterplanMats.applyTimeOfDay(nextTod),
+        },
+        tod,
+        settingsRef.current.drawDistance,
+      );
+      targetRimIntensity = next.targetRimIntensity;
+      targetHubIntensity = next.targetHubIntensity;
     };
 
     const applyThemeToWorld = (next: 'dark' | 'light') => {
@@ -915,8 +825,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const applyRenderSettingsLive = () => {
       const s = settingsRef.current;
-      const nextDpr = isSw ? 1 : Math.min(window.devicePixelRatio || 1, initialTier.maxPixelRatio) * s.resolutionScale;
-      renderer.setPixelRatio(Math.max(0.5, Math.min(2.0, nextDpr)));
+      const nextDpr = computeAdaptivePixelRatio({
+        isSoftwareGl: isSw,
+        maxPixelRatio: initialTier.maxPixelRatio,
+        resolutionScale: s.resolutionScale,
+      });
+      renderer.setPixelRatio(nextDpr);
       renderer.shadowMap.enabled = !isSw && initialTier.shadows && s.shadows;
       keyLight.castShadow = renderer.shadowMap.enabled;
       applyLightingPreset(s.timeOfDay);
@@ -1136,7 +1050,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         inTaskCourt;
       targetHubIntensity = dark ? (isCalm ? 12 : isSanctuaryRef.current ? 18 : 16) : (isCalm ? 4 : 5);
       targetRimIntensity = dark ? (isCalm ? 1.15 : isSanctuaryRef.current ? 1.55 : 1.45) : (isCalm ? 0.45 : 0.58);
-      targetBloomStrength = dark ? (isCalm ? 0.05 : 0.08) : (isCalm ? 0.02 : 0.025);
     };
     snapTargetRef.current = setCameraTargetFromState;
     applyHighlightDistrict(districtRef.current, true);
@@ -1186,7 +1099,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const projectDistrictLabels = () => {
       const cw = container.clientWidth || window.innerWidth;
       const ch = container.clientHeight || window.innerHeight;
-      const wMode = workspaceModeRef.current;
       const inSanctuary =
         isSanctuaryRef.current &&
         viewModeRef.current === 'district' &&
@@ -1274,82 +1186,12 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         }
       }
 
-      const hideAll =
-        hudHiddenRef.current ||
-        inSanctuary ||
-        (wMode === 'focused' && viewModeRef.current === 'district');
-
-      const candidates: ProjectedLabelCandidate[] = [];
-      const distMap = new Map<WorldDistrictId, number>();
-
-      const resolvedRefs = labelRefs?.current;
-      for (const d of WORLD_DISTRICTS) {
-        const el = resolvedRefs?.[d.id];
-        if (!el) continue;
-        if (hideAll || true) {
-          // Legacy floating 3D sticker labels are retired in favor of ambient Layer A orientation
-          el.style.opacity = '0';
-          el.style.pointerEvents = 'none';
-          continue;
-        }
-        projVec.set(d.position.x, d.position.y + d.labelHeight, d.position.z);
-        const dist = camera.position.distanceTo(projVec);
-        distMap.set(d.id, dist);
-        projVec.project(camera);
-
-        const inFront = projVec.z >= -1 && projVec.z <= 1;
-        const sx = (projVec.x * 0.5 + 0.5) * cw;
-        const sy = (-projVec.y * 0.5 + 0.5) * ch;
-        const onScreen = sx > 52 && sx < cw - 52 && sy > 66 && sy < ch - 80;
-
-        // In destination mode, avoid floating neighbor labels behind the right-anchored workspace wing (desktop) or lower sheet (mobile)
-        const occludedByStage =
-          viewModeRef.current === 'district' &&
-          wMode === 'destination' &&
-          (cw >= 1024 ? sx > cw * 0.54 : sy > ch * 0.38);
-
-        const isCurrent = d.id === districtRef.current && viewModeRef.current !== 'overview';
-        const show = inFront && onScreen && !occludedByStage && (!isCurrent || wMode === 'explore');
-
-        const approxWidth = Math.max(60, d.shortLabel.length * 7.8 + 14);
-        candidates.push({
-          id: d.id,
-          x: sx,
-          y: sy,
-          width: approxWidth,
-          height: 24,
-          priority: d.id === districtRef.current ? 1000 : Math.max(1, 200 - dist),
-          visible: show,
-        });
-      }
-
-      if (hideAll) return;
-
-      const resolved = resolveCollidingLabels(candidates, { viewportHeight: ch });
-      for (const d of WORLD_DISTRICTS) {
-        const el = labelRefs?.current[d.id];
-        if (!el) continue;
-        const placement = resolved[d.id];
-        if (placement && placement.visible && !placement.dimmed) {
-          const dist = distMap.get(d.id) ?? 40;
-          el.style.transform = `translate3d(${placement.x.toFixed(1)}px, ${placement.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-          const stageFocusFade =
-            wMode === 'destination' && viewModeRef.current === 'district' && d.id !== districtRef.current ? 0.54 : 1;
-          const fade =
-            viewModeRef.current === 'overview'
-              ? 1
-              : Math.max(0.36, Math.min(1, (1.3 - dist / 95) * stageFocusFade));
-          el.style.opacity = fade.toFixed(2);
-          el.style.pointerEvents = 'auto';
-        } else {
-          el.style.opacity = '0';
-          el.style.pointerEvents = 'none';
-        }
-      }
+      // Legacy floating 3D district sticker labels retired; sanctuary and task-region labels above remain active.
     };
 
     // Frame pacing with WebGL2 FenceSync afterDraw guard for software Chromium
     let disposed = false;
+    let glLost = false;
     let rafId = 0;
     let timerId = 0;
     let needsRender = true;
@@ -1396,12 +1238,13 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     };
 
     const scheduleTick = () => {
-      if (disposed) return;
+      if (disposed || glLost) return;
       if (rafId || timerId) return;
       rafId = requestAnimationFrame(tick);
     };
 
     requestRenderRef.current = () => {
+      if (glLost) return;
       needsRender = true;
       scheduleTick();
     };
@@ -1409,7 +1252,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     const tick = () => {
       rafId = 0;
       timerId = 0;
-      if (disposed) return;
+      if (disposed || glLost) return;
 
       const now = performance.now();
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
@@ -1963,10 +1806,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         rimLight.intensity += (targetRimIntensity - rimLight.intensity) * lightLerp;
         needsRender = true;
       }
-      if (bloomPass && Math.abs(bloomPass.strength - targetBloomStrength) > 0.002) {
-        bloomPass.strength += (targetBloomStrength - bloomPass.strength) * lightLerp;
-        needsRender = true;
-      }
 
       // Continuous shader time accumulation (never jumps when toggling Focus)
       const idleAnim = tierRef.current.idleAnimation && !isSw;
@@ -1997,11 +1836,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
         palette.setScrollInfluence(scrollCurrent * (isFocusedMode ? 0.4 : 1.0));
         palette.setTransitionPulse(transitionVel);
         palette.setHoverPulse(hoverPulse);
-        if (filmPass) {
-          filmPass.uniforms.uTime.value = shaderTime;
-          filmPass.uniforms.uVelocity.value = transitionVel;
-          filmPass.uniforms.uScroll.value = scrollCurrent;
-        }
 
         // Compose final camera pose: exact physics eye coordinates in Walk mode, gentle parallax only in Orbit
         if (isFP) {
@@ -2477,17 +2311,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
           callElevatorToFloor(el, target.targetFloor);
         }
       } else if ((target.kind === 'workstation' || target.kind === 'display') && target.route) {
-        window.dispatchEvent(
-          new CustomEvent<SpatialTransitionSnapshot>(NOCTURNE_TRANSITION_EVENT, {
-            detail: {
-              type: target.kind === 'display' ? 'display' : 'unfold',
-              phase: 'transitioning',
-              label: target.label,
-              toDistrictId: target.districtId,
-              progress: 0.4,
-            },
-          }),
-        );
         window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: target.route }));
       } else if (target.kind === 'transit-terminal' && target.stationId) {
         window.dispatchEvent(new CustomEvent(NOCTURNE_OPEN_TERMINAL_EVENT, { detail: { stationId: target.stationId } }));
@@ -2551,8 +2374,26 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
-      setContextLost(true);
+      glLost = true;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (timerId) {
+        window.clearTimeout(timerId);
+        timerId = 0;
+      }
+      // Keep canvas mounted so webglcontextrestored can fire and recover gracefully.
       setWorldFallback(true);
+    };
+
+    const onContextRestored = () => {
+      if (disposed) return;
+      glLost = false;
+      setWorldFallback(false);
+      onResize();
+      needsRender = true;
+      scheduleTick();
     };
 
     const onWorkspaceScroll = (e: Event) => {
@@ -2893,12 +2734,6 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       camera.fov = targetFov + aspectBoost;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh, false);
-      if (composer) {
-        composer.setSize(nw, nh);
-      }
-      if (bloomPass) {
-        bloomPass.setSize(nw, nh);
-      }
       needsRender = true;
       scheduleTick();
     };
@@ -2940,6 +2775,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     canvas.addEventListener('touchstart', onTouchStart, { passive: true });
     canvas.addEventListener('touchmove', onTouchMove, { passive: false });
     canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('resize', onResize);
@@ -2982,6 +2818,7 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       canvas.removeEventListener('touchstart', onTouchStart);
       canvas.removeEventListener('touchmove', onTouchMove);
       canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', onResize);
@@ -2999,19 +2836,13 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       window.removeEventListener(NOCTURNE_BOARD_TRANSIT_EVENT, onBoardTransit);
       window.removeEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
-      if (bloomPass) bloomPass.dispose();
-      if (composer) composer.dispose();
-      taskCourt.dispose();
-      masterplan.dispose();
-      masterplanMats.dispose();
-      skyDomeGeo.dispose();
-      envTarget.dispose();
-      for (const d of palette.disposables) d.dispose();
+      disposeAll([taskCourt, masterplan, masterplanMats, skyDomeGeo, envTarget, ...palette.disposables]);
       renderer.dispose();
+      delete (window as unknown as Record<string, unknown>).__draftworkRendererMetrics;
       hoverCbRef.current(null);
       window.dispatchEvent(new CustomEvent<ProximityPromptTarget | null>(NOCTURNE_PROXIMITY_EVENT, { detail: null }));
     };
-  }, [shouldUseWebGL, labelRefs, setWorldFallback, setWorldReady]);
+  }, [shouldUseWebGL, setWorldFallback, setWorldReady]);
 
   if (!shouldUseWebGL) {
     return (

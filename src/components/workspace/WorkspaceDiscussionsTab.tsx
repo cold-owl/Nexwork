@@ -174,13 +174,13 @@ export function WorkspaceDiscussionsTab({
               onChange={(e) => setDiscTitle(e.target.value)}
               placeholder="Question, technical trade-off, or update..."
               aria-label="Discussion title"
-              className="md:col-span-8 h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              className="md:col-span-8 h-10 px-3 text-sm nocturne-field text-ink"
             />
             <select
               value={discKind}
               onChange={(e) => setDiscKind(e.target.value as DiscussionKind)}
               aria-label="Discussion type"
-              className="md:col-span-4 h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              className="md:col-span-4 h-10 px-3 text-sm nocturne-field text-ink"
             >
               <option value="discussion">Discussion</option>
               <option value="question">Question</option>
@@ -369,13 +369,13 @@ export function WorkspaceDiscussionsTab({
                         value={editTitle}
                         onChange={(e) => setEditTitle(e.target.value)}
                         aria-label="Edit discussion title"
-                        className="md:col-span-8 h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                        className="md:col-span-8 h-9 px-3 text-sm nocturne-field text-ink"
                       />
                       <select
                         value={editKind}
                         onChange={(e) => setEditKind(e.target.value as DiscussionKind)}
                         aria-label="Edit discussion kind"
-                        className="md:col-span-4 h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink"
+                        className="md:col-span-4 h-9 px-3 text-xs nocturne-field text-ink"
                       >
                         <option value="discussion">Discussion</option>
                         <option value="question">Question</option>
@@ -391,7 +391,7 @@ export function WorkspaceDiscussionsTab({
                       value={editContent}
                       onChange={(e) => setEditContent(e.target.value)}
                       aria-label="Edit discussion content"
-                      className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                      className="w-full px-3 py-2 text-sm nocturne-field text-ink"
                     />
                     <div className="flex justify-end gap-2">
                       <Button variant="secondary" size="sm" onClick={() => setEditingId(null)}>
@@ -437,7 +437,7 @@ export function WorkspaceDiscussionsTab({
                       onChange={(e) => setReportReason(e.target.value)}
                       placeholder="Reason for report (min. 8 characters)"
                       aria-label="Discussion report reason"
-                      className="flex-1 h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink"
+                      className="flex-1 h-9 px-3 text-xs nocturne-field text-ink"
                     />
                     <div className="flex gap-2">
                       <Button type="submit" size="sm" disabled={busyAction === `report-disc-${disc.id}`}>
@@ -522,7 +522,7 @@ export function WorkspaceDiscussionsTab({
                         }
                         placeholder="Write a reply..."
                         aria-label={`Reply to ${disc.title}`}
-                        className="flex-1 h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                        className="flex-1 h-9 px-3 text-sm nocturne-field text-ink"
                       />
                       <Button
                         type="submit"

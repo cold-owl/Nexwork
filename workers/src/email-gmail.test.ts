@@ -140,7 +140,7 @@ function makeEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
 }
 
 async function registerUser(
-  db: D1Database,
+  _db: D1Database,
   env: Env,
   username: string,
   email: string,

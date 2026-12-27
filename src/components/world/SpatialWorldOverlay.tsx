@@ -4,10 +4,7 @@ import { DoorOpen } from 'lucide-react';
 import { useSpatial } from '../../app/SpatialContext';
 import { useWorld } from '../../app/WorldContext';
 import { SPATIAL_DEPTH_LAYERS } from '../../lib/illustratedSpatialSystem';
-import {
-  resolvePlaceForRoute,
-  shouldShowWorldExplorationChrome,
-} from '../../lib/nocturneNavigation';
+import { shouldShowWorldExplorationChrome } from '../../lib/nocturneNavigation';
 import { getAtlasBuildings, type AtlasCameraState } from '../../lib/nocturneAtlas';
 import {
   NOCTURNE_ATLAS_COMMAND_EVENT,
@@ -78,10 +75,10 @@ function sendAtlasCommand(detail: AtlasCommandDetail) {
  * miniature interior surfaces (`renderInteriorSurface` removed), ZERO permanent HUD clutter.
  */
 export function SpatialWorldOverlay() {
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
   const { renderSettings, updateRenderSettings, capabilities } = useSpatial();
   const {
-    activeDistrict,
+    location: spatialLocation,
     viewMode,
     setViewMode,
     workspaceMode,
@@ -189,7 +186,7 @@ export function SpatialWorldOverlay() {
     viewMode,
   ]);
 
-  const isHomeRoute = activeDistrict === 'home' && pathname === '/';
+  const isHomeRoute = spatialLocation.isHome;
   const workspaceVisible =
     !isHomeRoute &&
     !isProjectSanctuary &&
@@ -229,7 +226,7 @@ export function SpatialWorldOverlay() {
     selectedFloor?.rooms[0] ??
     null;
 
-  const currentPlace = resolvePlaceForRoute(pathname, search);
+  const currentPlace = spatialLocation.place;
 
   const handleStickStart = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

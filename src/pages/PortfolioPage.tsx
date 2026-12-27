@@ -474,7 +474,7 @@ export default function PortfolioPage() {
               value={headline}
               onChange={(e) => setHeadline(e.target.value)}
               placeholder="Systems engineer building local-first developer tools"
-              className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink"
             />
           </div>
           <div className="space-y-1">
@@ -486,7 +486,7 @@ export default function PortfolioPage() {
               value={introduction}
               onChange={(e) => setIntroduction(e.target.value)}
               placeholder="What you care about building, how you collaborate, and representative work."
-              className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+              className="w-full px-3 py-2 text-sm nocturne-field text-ink"
             />
           </div>
           <div className="space-y-1">
@@ -497,7 +497,7 @@ export default function PortfolioPage() {
               value={specialtiesRaw}
               onChange={(e) => setSpecialtiesRaw(e.target.value)}
               placeholder="Distributed systems, TypeScript, Embedded Rust"
-              className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+              className="w-full h-10 px-3 text-sm nocturne-field text-ink"
             />
           </div>
           <div className="flex flex-wrap items-center gap-6">
@@ -514,7 +514,7 @@ export default function PortfolioPage() {
               aria-label="Contact preference"
               value={contactPreferences}
               onChange={(e) => setContactPreferences(e.target.value as 'on_platform_only' | 'email_visible' | 'paused')}
-              className="h-9 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink"
+              className="h-9 px-2.5 text-xs nocturne-field text-ink"
             >
               <option value="on_platform_only">Contact: on-platform only</option>
               <option value="email_visible">Contact: email visible</option>
@@ -548,13 +548,13 @@ export default function PortfolioPage() {
 
             {isOwner && showAddCaseStudy ? (
               <form onSubmit={handleAddCaseStudy} className="border-b border-line py-4 space-y-3">
-                <input required type="text" value={csTitle} onChange={(e) => setCsTitle(e.target.value)} placeholder="Case study title" className="w-full h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink" />
-                <input type="text" value={csProjectSlug} onChange={(e) => setCsProjectSlug(e.target.value)} placeholder="Linked Draftwork project slug (optional)" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
-                <textarea rows={2} value={csProblem} onChange={(e) => setCsProblem(e.target.value)} placeholder="Problem statement" className="w-full px-3 py-2 text-xs bg-canvas border border-line rounded-md text-ink" />
-                <textarea rows={2} value={csApproach} onChange={(e) => setCsApproach(e.target.value)} placeholder="Technical approach & trade-offs" className="w-full px-3 py-2 text-xs bg-canvas border border-line rounded-md text-ink" />
-                <textarea rows={2} value={csOutcomes} onChange={(e) => setCsOutcomes(e.target.value)} placeholder="Measurable outcomes" className="w-full px-3 py-2 text-xs bg-canvas border border-line rounded-md text-ink" />
-                <input type="text" value={csTechRaw} onChange={(e) => setCsTechRaw(e.target.value)} placeholder="Technologies (comma-separated)" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
-                <input type="text" value={csEvidenceRaw} onChange={(e) => setCsEvidenceRaw(e.target.value)} placeholder="Evidence URLs (comma-separated https links)" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
+                <input required type="text" value={csTitle} onChange={(e) => setCsTitle(e.target.value)} placeholder="Case study title" className="w-full h-9 px-3 text-sm nocturne-field text-ink" />
+                <input type="text" value={csProjectSlug} onChange={(e) => setCsProjectSlug(e.target.value)} placeholder="Linked Draftwork project slug (optional)" className="w-full h-9 px-3 text-xs nocturne-field text-ink" />
+                <textarea rows={2} value={csProblem} onChange={(e) => setCsProblem(e.target.value)} placeholder="Problem statement" className="w-full px-3 py-2 text-xs nocturne-field text-ink" />
+                <textarea rows={2} value={csApproach} onChange={(e) => setCsApproach(e.target.value)} placeholder="Technical approach & trade-offs" className="w-full px-3 py-2 text-xs nocturne-field text-ink" />
+                <textarea rows={2} value={csOutcomes} onChange={(e) => setCsOutcomes(e.target.value)} placeholder="Measurable outcomes" className="w-full px-3 py-2 text-xs nocturne-field text-ink" />
+                <input type="text" value={csTechRaw} onChange={(e) => setCsTechRaw(e.target.value)} placeholder="Technologies (comma-separated)" className="w-full h-9 px-3 text-xs nocturne-field text-ink" />
+                <input type="text" value={csEvidenceRaw} onChange={(e) => setCsEvidenceRaw(e.target.value)} placeholder="Evidence URLs (comma-separated https links)" className="w-full h-9 px-3 text-xs nocturne-field text-ink" />
                 <div className="flex gap-2">
                   <Button type="submit" size="sm">Publish case study</Button>
                   <Button type="button" variant="ghost" size="sm" onClick={() => setShowAddCaseStudy(false)}>Cancel</Button>
@@ -651,12 +651,12 @@ export default function PortfolioPage() {
             {isOwner && showAddExp ? (
               <form onSubmit={handleAddExperience} className="border-b border-line py-4 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <input required type="text" value={expRole} onChange={(e) => setExpRole(e.target.value)} placeholder="Role title" className="h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
-                  <input required type="text" value={expOrg} onChange={(e) => setExpOrg(e.target.value)} placeholder="Organization or team" className="h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
-                  <input required type="text" value={expStart} onChange={(e) => setExpStart(e.target.value)} placeholder="Start date (e.g. 2024-01)" className="h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
-                  <input type="text" value={expEnd} onChange={(e) => setExpEnd(e.target.value)} placeholder="End date (leave blank if current)" className="h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
+                  <input required type="text" value={expRole} onChange={(e) => setExpRole(e.target.value)} placeholder="Role title" className="h-9 px-3 text-xs nocturne-field text-ink" />
+                  <input required type="text" value={expOrg} onChange={(e) => setExpOrg(e.target.value)} placeholder="Organization or team" className="h-9 px-3 text-xs nocturne-field text-ink" />
+                  <input required type="text" value={expStart} onChange={(e) => setExpStart(e.target.value)} placeholder="Start date (e.g. 2024-01)" className="h-9 px-3 text-xs nocturne-field text-ink" />
+                  <input type="text" value={expEnd} onChange={(e) => setExpEnd(e.target.value)} placeholder="End date (leave blank if current)" className="h-9 px-3 text-xs nocturne-field text-ink" />
                 </div>
-                <textarea rows={2} value={expSummary} onChange={(e) => setExpSummary(e.target.value)} placeholder="Key responsibilities and shipped work" className="w-full px-3 py-2 text-xs bg-canvas border border-line rounded-md text-ink" />
+                <textarea rows={2} value={expSummary} onChange={(e) => setExpSummary(e.target.value)} placeholder="Key responsibilities and shipped work" className="w-full px-3 py-2 text-xs nocturne-field text-ink" />
                 <div className="flex gap-2">
                   <Button type="submit" size="sm">Add entry</Button>
                   <Button type="button" variant="ghost" size="sm" onClick={() => setShowAddExp(false)}>Cancel</Button>
@@ -716,8 +716,8 @@ export default function PortfolioPage() {
             {authUser && !isOwner ? (
               <form onSubmit={handleSubmitRecommendation} className="border-b border-line py-4 space-y-3 mt-4">
                 <h3 className="text-sm font-semibold text-ink">Write a recommendation</h3>
-                <input required type="text" value={recRel} onChange={(e) => setRecRel(e.target.value)} placeholder="Working relationship (e.g. Co-maintainer on Atlas Mesh)" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
-                <textarea required rows={3} value={recBody} onChange={(e) => setRecBody(e.target.value)} placeholder="Share specific evidence of collaboration, code quality, or problem solving…" className="w-full px-3 py-2 text-xs bg-canvas border border-line rounded-md text-ink" />
+                <input required type="text" value={recRel} onChange={(e) => setRecRel(e.target.value)} placeholder="Working relationship (e.g. Co-maintainer on Atlas Mesh)" className="w-full h-9 px-3 text-xs nocturne-field text-ink" />
+                <textarea required rows={3} value={recBody} onChange={(e) => setRecBody(e.target.value)} placeholder="Share specific evidence of collaboration, code quality, or problem solving…" className="w-full px-3 py-2 text-xs nocturne-field text-ink" />
                 <Button type="submit" size="sm" variant="secondary">Publish recommendation</Button>
               </form>
             ) : null}
@@ -780,10 +780,10 @@ export default function PortfolioPage() {
             </div>
             {isOwner && showAddEdu ? (
               <form onSubmit={handleAddEducation} className="space-y-2">
-                <input required type="text" value={eduInst} onChange={(e) => setEduInst(e.target.value)} placeholder="Institution" className="w-full h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink" />
-                <input required type="text" value={eduProgram} onChange={(e) => setEduProgram(e.target.value)} placeholder="Program or degree" className="w-full h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink" />
-                <input type="text" value={eduYear} onChange={(e) => setEduYear(e.target.value)} placeholder="Year (optional)" className="w-full h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink" />
-                <input type="text" value={eduNotes} onChange={(e) => setEduNotes(e.target.value)} placeholder="Notes (optional)" className="w-full h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink" />
+                <input required type="text" value={eduInst} onChange={(e) => setEduInst(e.target.value)} placeholder="Institution" className="w-full h-8 px-2.5 text-xs nocturne-field text-ink" />
+                <input required type="text" value={eduProgram} onChange={(e) => setEduProgram(e.target.value)} placeholder="Program or degree" className="w-full h-8 px-2.5 text-xs nocturne-field text-ink" />
+                <input type="text" value={eduYear} onChange={(e) => setEduYear(e.target.value)} placeholder="Year (optional)" className="w-full h-8 px-2.5 text-xs nocturne-field text-ink" />
+                <input type="text" value={eduNotes} onChange={(e) => setEduNotes(e.target.value)} placeholder="Notes (optional)" className="w-full h-8 px-2.5 text-xs nocturne-field text-ink" />
                 <Button type="submit" size="sm" variant="secondary">Save</Button>
               </form>
             ) : null}
@@ -820,11 +820,11 @@ export default function PortfolioPage() {
             </div>
             {isOwner && showAddAward ? (
               <form onSubmit={handleAddAward} className="space-y-2">
-                <input required type="text" value={awdTitle} onChange={(e) => setAwdTitle(e.target.value)} placeholder="Title" className="w-full h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink" />
-                <input required type="text" value={awdIssuer} onChange={(e) => setAwdIssuer(e.target.value)} placeholder="Issuer" className="w-full h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink" />
-                <input type="text" value={awdDate} onChange={(e) => setAwdDate(e.target.value)} placeholder="Date (optional)" className="w-full h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink" />
-                <input type="url" value={awdUrl} onChange={(e) => setAwdUrl(e.target.value)} placeholder="Evidence URL (https://…)" className="w-full h-8 px-2.5 text-xs bg-surface border border-line rounded-md text-ink" />
-                <select aria-label="Credential type" value={awdKind} onChange={(e) => setAwdKind(e.target.value as 'award' | 'certification')} className="w-full h-8 px-2 text-xs bg-surface border border-line rounded-md text-ink">
+                <input required type="text" value={awdTitle} onChange={(e) => setAwdTitle(e.target.value)} placeholder="Title" className="w-full h-8 px-2.5 text-xs nocturne-field text-ink" />
+                <input required type="text" value={awdIssuer} onChange={(e) => setAwdIssuer(e.target.value)} placeholder="Issuer" className="w-full h-8 px-2.5 text-xs nocturne-field text-ink" />
+                <input type="text" value={awdDate} onChange={(e) => setAwdDate(e.target.value)} placeholder="Date (optional)" className="w-full h-8 px-2.5 text-xs nocturne-field text-ink" />
+                <input type="url" value={awdUrl} onChange={(e) => setAwdUrl(e.target.value)} placeholder="Evidence URL (https://…)" className="w-full h-8 px-2.5 text-xs nocturne-field text-ink" />
+                <select aria-label="Credential type" value={awdKind} onChange={(e) => setAwdKind(e.target.value as 'award' | 'certification')} className="w-full h-8 px-2 text-xs nocturne-field text-ink">
                   <option value="certification">Certification</option>
                   <option value="award">Award</option>
                 </select>

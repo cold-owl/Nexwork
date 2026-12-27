@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Draftwork">
+  <rect width="64" height="64" rx="12" fill="#171a29"/>
+  <rect x="4" y="4" width="56" height="56" rx="9" fill="none" stroke="#f6efe0" stroke-opacity="0.18" stroke-width="1.5"/>
+  <!-- Architectural isometric waystone diamond matching the Draftwork world emblem -->
+  <polygon points="32,12 50,32 32,52 14,32" fill="#4f46b8" stroke="#f6efe0" stroke-width="2.5" stroke-linejoin="round"/>
+  <polygon points="32,12 50,32 32,33" fill="#8f9bff"/>
+  <polygon points="32,33 50,32 32,52" fill="#3b3394"/>
+  <line x1="14" y1="32" x2="50" y2="32" stroke="#f6efe0" stroke-opacity="0.85" stroke-width="1.5"/>
+  <line x1="32" y1="12" x2="32" y2="52" stroke="#f6efe0" stroke-opacity="0.85" stroke-width="1.5"/>
+  <polygon points="32,26 38,32 32,38 26,32" fill="#f2a65a" stroke="#171a29" stroke-width="1.8" stroke-linejoin="round"/>
+</svg>

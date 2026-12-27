@@ -8,7 +8,6 @@
  *   or additive D1 migrations (0005–0007) are not yet applied.
  */
 import { parseGithubRepoUrl, verifyGithubWebhookSignature } from '../../src/lib/phase4.ts';
-import { NON_ENUMERATING_RESET_MESSAGE } from '../../src/lib/phase5.ts';
 import { getTaskBlockingState, wouldCreateTaskCycle } from '../../src/lib/phase2.ts';
 import { DEFAULT_TASK_TEMPLATES, validateAttachmentMeta, validateMermaidSyntax } from '../../src/lib/phase3.ts';
 import { buildPublicExportPlanSummary } from '../../src/lib/academyGeneratedPlan.ts';

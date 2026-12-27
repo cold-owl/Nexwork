@@ -723,18 +723,19 @@ export async function handleChallengeRoutes(
 
       const reviewId = `rev-${crypto.randomUUID()}`;
       const now = new Date().toISOString();
-      await env.DB.prepare(
-        `INSERT INTO challenge_reviews (id, challenge_id, submission_id, reviewer_user_id, review_type, body, score, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(reviewId, String(challenge.id), submission.id, auth.user.id, reviewType, text, score, now)
-        .run();
-
-      if (reviewType === 'revision_request') {
-        await env.DB.prepare("UPDATE challenge_submissions SET status = 'needs_revision', updated_at = ? WHERE id = ?")
-          .bind(now, submission.id)
-          .run();
-      }
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO challenge_reviews (id, challenge_id, submission_id, reviewer_user_id, review_type, body, score, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(reviewId, String(challenge.id), submission.id, auth.user.id, reviewType, text, score, now),
+        ...(reviewType === 'revision_request'
+          ? [
+              env.DB.prepare(
+                "UPDATE challenge_submissions SET status = 'needs_revision', updated_at = ? WHERE id = ? AND challenge_id = ?",
+              ).bind(now, submission.id, String(challenge.id)),
+            ]
+          : []),
+      ]);
       const recipientId = auth.user.id === submission.submitter_user_id ? String(challenge.creator_user_id) : submission.submitter_user_id;
       await createEcosystemNotification(
         env.DB,
@@ -902,24 +903,28 @@ export async function handleChallengeRoutes(
         );
       }
 
-      // Award creator reputation once when their published challenge receives its first accepted solution
+      // Award creator reputation once atomically when their published challenge receives its first accepted solution
       if (!challenge.creator_reputation_awarded) {
-        await env.DB.prepare('UPDATE challenges SET creator_reputation_awarded = 1, updated_at = ? WHERE id = ?')
+        const claimCreatorRep = await env.DB.prepare(
+          'UPDATE challenges SET creator_reputation_awarded = 1, updated_at = ? WHERE id = ? AND creator_reputation_awarded = 0',
+        )
           .bind(now, String(challenge.id))
           .run();
-        await appendReputationEntry(env.DB, {
-          userId: String(challenge.creator_user_id),
-          guildId: challenge.guild_id ? String(challenge.guild_id) : null,
-          entryType: 'award',
-          category: 'challenge_creator',
-          sourceType: 'challenge',
-          sourceId: String(challenge.id),
-          amount: 25,
-          reason: `Created challenge "${String(challenge.title)}" with accepted solution`,
-          idempotencyKey: `challenge_creator:${String(challenge.id)}`,
-          createdByUserId: auth.user.id,
-        });
-        await maybeAwardAchievement(env.DB, String(challenge.creator_user_id), 'problem_creator', 'challenge', String(challenge.id), auth.user.id);
+        if (Number(claimCreatorRep.meta?.changes ?? 0) === 1) {
+          await appendReputationEntry(env.DB, {
+            userId: String(challenge.creator_user_id),
+            guildId: challenge.guild_id ? String(challenge.guild_id) : null,
+            entryType: 'award',
+            category: 'challenge_creator',
+            sourceType: 'challenge',
+            sourceId: String(challenge.id),
+            amount: 25,
+            reason: `Created challenge "${String(challenge.title)}" with accepted solution`,
+            idempotencyKey: `challenge_creator:${String(challenge.id)}`,
+            createdByUserId: auth.user.id,
+          });
+          await maybeAwardAchievement(env.DB, String(challenge.creator_user_id), 'problem_creator', 'challenge', String(challenge.id), auth.user.id);
+        }
       }
 
       await writeEcosystemAudit(env.DB, auth.user.id, 'challenge.award_issued', 'challenge', String(challenge.id), {

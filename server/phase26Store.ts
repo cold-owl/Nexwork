@@ -21,7 +21,7 @@ import {
   parseGithubRepoUrl,
   verifyGithubWebhookSignature,
 } from '../src/lib/phase4.ts';
-import { NON_ENUMERATING_RESET_MESSAGE, sha256Hex } from '../src/lib/phase5.ts';
+import { sha256Hex } from '../src/lib/phase5.ts';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   normalizeNotificationPreferences,
@@ -1148,7 +1148,13 @@ export function registerPhase26Routes(
         // Ignore malformed ALLOWED_ORIGINS entry
       }
     }
-    trustedHosts.add('draftwork-ewr.pages.dev');
+    if (process.env.APP_PUBLIC_URL?.trim()) {
+      try {
+        trustedHosts.add(new URL(process.env.APP_PUBLIC_URL.trim()).host.toLowerCase());
+      } catch {
+        // Ignore malformed APP_PUBLIC_URL entry
+      }
+    }
     const chosenHost =
       fwdHost && validHostRe.test(fwdHost) && trustedHosts.has(fwdHost.toLowerCase())
         ? fwdHost

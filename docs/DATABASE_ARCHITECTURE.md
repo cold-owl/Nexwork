@@ -145,19 +145,26 @@ Database-level triggers guarantee that:
 
 ## 6. Authentication & Session Storage
 
-- **Password hashing** (`workers/src/crypto.ts`): Web Crypto `PBKDF2-SHA256`, **100,000 iterations**, versioned format (`pbkdf2-sha256$<iterations>$<saltB64>$<hashB64>`), constant-time verification, and `needsRehash()` helper for future algorithm upgrades.
+- **Password hashing**:
+  - **Cloudflare Workers (`workers/src/crypto.ts`)**: Web Crypto `PBKDF2-SHA256`, **100,000 iterations**, versioned format (`pbkdf2-sha256$<iterations>$<saltB64>$<hashB64>`), constant-time verification, and `needsRehash()` helper.
+  - **Express preview (`server/store.ts`)**: Node `crypto.scrypt`, versioned format (`scrypt$N=<N>,r=<r>,p=<p>$<salt>$<hashHex>`), with automatic legacy hash migration.
 - **Session tokens**: 32-byte CSPRNG opaque tokens generated per login/register; **only the SHA-256 hex digest** is persisted in `sessions.token_hash`. Raw tokens are never stored in D1 or `localStorage`.
-- **Transport**: Controlled by `SESSION_TRANSPORT` (`bearer` for temporary cross-origin `run.app` -> `workers.dev`, `cookie` for `HttpOnly; Secure; SameSite=None; Partitioned` or `SameSite=Lax` once on a shared root domain).
-- **CSRF & CORS**: Exact origin allowlist (`ALLOWED_ORIGINS`, no wildcards) and `X-Requested-With: Draftwork` check on cookie-authenticated mutations.
-- **Reset tokens**: `password_reset_tokens` stores SHA-256 hashes only with `expires_at` and single-use `used_at` (ready once `RESEND_API_KEY` delivery is enabled).
+- **Transport & Cookie `SameSite` Behavior**:
+  - Controlled by `SESSION_TRANSPORT` (`bearer`, `cookie`, or `dual`).
+  - **Cloudflare Pages same-origin proxy (`functions/api/[[path]].ts`)**: Rewrites `draftwork_session` into first-party `HttpOnly; Secure; SameSite=Lax; Path=/` (stripping `Domain`, `SameSite=None`, and `Partitioned`).
+  - **Direct cross-origin Worker / HTTPS Express preview (`COOKIE_SAME_SITE=none`)**: Emits `HttpOnly; Secure; SameSite=None; Partitioned` for iframe/cross-origin sessions.
+  - **Local HTTP Express dev**: Emits `HttpOnly; SameSite=Lax`.
+- **CSRF & CORS**: Exact origin allowlist (`ALLOWED_ORIGINS`, validated by `src/lib/runtimeConfig.ts`, no wildcards) and `X-Requested-With: Draftwork` check on cookie-authenticated mutations.
+- **Reset tokens**: `password_reset_tokens` stores SHA-256 hashes only with `expires_at` and single-use `used_at`.
 
 ---
 
-## 7. Known Trade-offs & Future Evolution
+## 7. Known Trade-offs & Feature Support
 
-- **User skills storage**: Developer skills/interests currently live in `users.skills_json` / `users.interests_json` while project skills are normalized in `project_skills`. Keeping `users.skills_json` authoritative avoids duplicating state across the Express preview fallback and D1 until a dedicated API change introduces normalized `skills` / `user_skills` tables in a future additive migration.
-- **GitHub OAuth**: `/api/github/status` reports configuration status and `/api/github/callback` returns `501` until `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and the OAuth exchange flow are enabled.
-- **Future modules**: Schema cleanly supports future `reports` moderation UI, transactional email (`password_reset_tokens` + `RESEND_API_KEY`), R2 asset keys (`users.avatar_url`, `projects.banner_url`), Durable Objects presence/collaboration, and company/hiring views built on verified `contributions`.
+- **Runtime capability parity**: Machine-readable endpoint inventory lives in `src/lib/apiEndpointRegistry.ts` and live runtime flags are served from `GET /api/capabilities` on both Express and Cloudflare Workers.
+- **User skills storage**: Developer skills/interests currently live in `users.skills_json` / `users.interests_json` while project skills are normalized in `project_skills`.
+- **GitHub OAuth**: Official OAuth flow uses `/api/github/oauth/start`, `/api/github/oauth/launch`, and `/api/github/oauth/callback` (when `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_TOKEN_ENCRYPTION_KEY` are configured). The legacy `/api/github/callback` route returns explicit `501`.
+- **Service Worker & Offline Shell**: `public/sw.js` (registered safely in production HTTPS/localhost builds only) precaches only static offline shell assets (`/offline.html`, `/offline.css`, `/offline.js`, `/manifest.webmanifest`), enforces versioned cache cleanup, and never caches `/api/*`, authenticated requests, or private learner routes.
 
 ---
 

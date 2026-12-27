@@ -1,6 +1,5 @@
 import { Suspense, lazy } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import { MotionConfig } from 'motion/react';
 import { ThemeProvider } from './app/ThemeContext';
 import { AuthProvider } from './app/AuthContext';
 import { SpatialProvider } from './app/SpatialContext';
@@ -51,24 +50,36 @@ const SimpleDocumentPage = lazy(() => import('./pages/InfoPages').then((m) => ({
 
 function RouteFallback() {
   return (
-    <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-16">
-      <div className="h-6 w-40 rounded-md bg-surface-hover animate-pulse" />
-      <div className="mt-4 h-4 w-72 rounded-md bg-surface-hover animate-pulse" />
-      <div className="mt-8 h-56 w-full rounded-lg bg-surface-hover animate-pulse" />
+    <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-14 space-y-6" aria-busy="true">
+      <div className="space-y-2 border-b border-[var(--sketch-outline)]/22 pb-5">
+        <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+          Preparing Chamber
+        </p>
+        <div className="h-7 w-48 bg-[var(--sketch-outline)]/[0.08]" />
+        <div className="h-3.5 w-72 bg-[var(--sketch-outline)]/[0.06]" />
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="h-28 border-t border-b border-[var(--sketch-outline)]/18 bg-[var(--sketch-outline)]/[0.04]" />
+        <div className="h-28 border-t border-b border-[var(--sketch-outline)]/18 bg-[var(--sketch-outline)]/[0.04]" />
+        <div className="h-28 border-t border-b border-[var(--sketch-outline)]/18 bg-[var(--sketch-outline)]/[0.04]" />
+      </div>
     </div>
   );
 }
 
 function NotFoundPage() {
   return (
-    <div className="max-w-[640px] mx-auto px-5 py-24 text-center">
-      <p className="font-mono text-xs text-ink-muted">404</p>
-      <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">Page not found</h1>
-      <p className="mt-3 text-sm text-ink-secondary">
-        The route you opened does not exist or may have moved.
+    <div className="max-w-[680px] mx-auto px-5 py-20 text-left drafting-plate my-10 p-8">
+      <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-accent">Unmapped Sector · 404</p>
+      <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-ink">
+        This chamber has not been drafted yet.
+      </h1>
+      <p className="mt-3 text-sm text-ink-secondary leading-relaxed max-w-[54ch]">
+        The location you entered does not match any active room in the city registry or may have moved to another wing.
       </p>
-      <div className="mt-6">
-        <LinkButton to="/">Return home</LinkButton>
+      <div className="mt-6 flex items-center gap-4">
+        <LinkButton to="/">Return to Central Nexus</LinkButton>
+        <LinkButton to="/discover" variant="secondary">Browse projects</LinkButton>
       </div>
     </div>
   );
@@ -76,9 +87,8 @@ function NotFoundPage() {
 
 export default function App() {
   return (
-    <MotionConfig reducedMotion="user">
-      <ThemeProvider>
-        <SpatialProvider>
+    <ThemeProvider>
+      <SpatialProvider>
           <AuthProvider>
             <BrowserRouter>
             <AppLayout>
@@ -219,6 +229,5 @@ export default function App() {
         </AuthProvider>
         </SpatialProvider>
       </ThemeProvider>
-    </MotionConfig>
   );
 }

@@ -30,12 +30,10 @@ import {
   ARCHIVE_DOCUMENT_LINKS,
   NOCTURNE_PLACES,
   resolveHeaderRouteLabel,
-  resolvePlaceForRoute,
 } from '../../lib/nocturneNavigation';
 import {
   getConcreteNavigationRoute,
   getEndpointRoomsByDistrict,
-  resolveEndpointRoomForUrl,
   searchEndpointRooms,
 } from '../../lib/nocturneEndpointRegistry';
 import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
@@ -65,12 +63,12 @@ interface ExtensionSearchHit {
  */
 export function UnifiedTopBar() {
   const navigate = useNavigate();
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
   const { user } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { updateRenderSettings } = useSpatial();
   const {
-    activeDistrict,
+    location: spatialLocation,
     previousContext,
     returnToPreviousContext,
     recentProjects,
@@ -93,9 +91,9 @@ export function UnifiedTopBar() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
 
-  const isHomeRoute = activeDistrict === 'home' && pathname === '/';
-  const currentPlace = resolvePlaceForRoute(pathname, search);
-  const currentRoom = resolveEndpointRoomForUrl(pathname, search);
+  const isHomeRoute = spatialLocation.isHome;
+  const currentPlace = spatialLocation.place;
+  const currentRoom = spatialLocation.room;
   const routeLabel = resolveHeaderRouteLabel(pathname);
   const routeArtifact = useMemo(() => resolveArtifactForRoute(pathname), [pathname]);
   const accentColor =

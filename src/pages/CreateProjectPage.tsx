@@ -448,7 +448,7 @@ export default function CreateProjectPage() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Open Wind Tunnel"
-                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                  className="w-full h-10 px-3 text-sm nocturne-field text-ink"
                 />
               </div>
               <div>
@@ -466,7 +466,7 @@ export default function CreateProjectPage() {
                   value={shortDescription}
                   onChange={(e) => setShortDescription(e.target.value)}
                   placeholder="One concise sentence explaining what the project builds."
-                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                  className="w-full h-10 px-3 text-sm nocturne-field text-ink"
                 />
               </div>
 
@@ -484,7 +484,7 @@ export default function CreateProjectPage() {
                       selectedTemplate?.problemPlaceholder ??
                       'What specific gap, friction, or unanswered question does this project address?'
                     }
-                    className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                    className="w-full px-3 py-2 text-sm nocturne-field text-ink"
                   />
                 </div>
                 <div>
@@ -500,7 +500,7 @@ export default function CreateProjectPage() {
                       selectedTemplate?.solutionPlaceholder ??
                       'Outline the core approach, technical direction, or deliverable you want to build.'
                     }
-                    className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                    className="w-full px-3 py-2 text-sm nocturne-field text-ink"
                   />
                 </div>
               </div>
@@ -515,7 +515,7 @@ export default function CreateProjectPage() {
                   value={additionalContext}
                   onChange={(e) => setAdditionalContext(e.target.value)}
                   placeholder="Prior work, constraints, or what kind of collaboration helps most right now."
-                  className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                  className="w-full px-3 py-2 text-sm nocturne-field text-ink"
                 />
                 <p className="mt-1.5 text-xs text-ink-muted">
                   Problem, proposed solution, and context are saved cleanly together in your project overview.
@@ -626,7 +626,7 @@ export default function CreateProjectPage() {
                 id="proj-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ProjectCategory)}
-                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                className="w-full h-10 px-3 text-sm nocturne-field text-ink"
               >
                 {PROJECT_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -644,7 +644,7 @@ export default function CreateProjectPage() {
                 value={techInput}
                 onChange={(e) => setTechInput(e.target.value)}
                 placeholder="Rust, TypeScript, SQLite, KiCad"
-                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                className="w-full h-10 px-3 text-sm nocturne-field text-ink"
               />
               <p className="mt-1.5 text-xs text-ink-muted">Separate multiple technologies with commas.</p>
             </div>
@@ -662,7 +662,7 @@ export default function CreateProjectPage() {
                 value={rolesInput}
                 onChange={(e) => setRolesInput(e.target.value)}
                 placeholder="Frontend Engineer, Firmware Developer, Technical Writer"
-                className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                className="w-full h-10 px-3 text-sm nocturne-field text-ink"
               />
             </div>
 
@@ -678,7 +678,7 @@ export default function CreateProjectPage() {
                   max={50}
                   value={collaboratorsSought}
                   onChange={(e) => setCollaboratorsSought(Number(e.target.value))}
-                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink tabular-nums"
+                  className="w-full h-10 px-3 text-sm nocturne-field text-ink tabular-nums"
                 />
               </div>
               <div>
@@ -689,7 +689,7 @@ export default function CreateProjectPage() {
                   id="proj-diff"
                   value={difficulty}
                   onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
-                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                  className="w-full h-10 px-3 text-sm nocturne-field text-ink"
                 >
                   <option value="beginner">Beginner</option>
                   <option value="intermediate">Intermediate</option>
@@ -733,7 +733,7 @@ export default function CreateProjectPage() {
                 value={goalsInput}
                 onChange={(e) => setGoalsInput(e.target.value)}
                 placeholder={'Finalize technical RFC\nBuild first working prototype\nWrite contributor onboarding guide'}
-                className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                className="w-full px-3 py-2 text-sm nocturne-field text-ink"
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -746,7 +746,7 @@ export default function CreateProjectPage() {
                   value={initialMilestoneTitle}
                   onChange={(e) => setInitialMilestoneTitle(e.target.value)}
                   placeholder="Architecture RFC & founding team"
-                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                  className="w-full h-10 px-3 text-sm nocturne-field text-ink"
                 />
               </div>
               <div>
@@ -758,7 +758,7 @@ export default function CreateProjectPage() {
                   value={initialTaskTitle}
                   onChange={(e) => setInitialTaskTitle(e.target.value)}
                   placeholder="Draft initial scope document"
-                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                  className="w-full h-10 px-3 text-sm nocturne-field text-ink"
                 />
               </div>
             </div>
@@ -772,7 +772,7 @@ export default function CreateProjectPage() {
                 value={gettingStarted}
                 onChange={(e) => setGettingStarted(e.target.value)}
                 placeholder="How should a new collaborator jump in?"
-                className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                className="w-full px-3 py-2 text-sm nocturne-field text-ink"
               />
             </div>
           </div>
@@ -789,7 +789,7 @@ export default function CreateProjectPage() {
                   id="proj-vis"
                   value={visibility}
                   onChange={(e) => setVisibility(e.target.value as 'public' | 'unlisted')}
-                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                  className="w-full h-10 px-3 text-sm nocturne-field text-ink"
                 >
                   <option value="public">Public (listed in Discover)</option>
                   <option value="unlisted">Unlisted (direct link only)</option>
@@ -804,7 +804,7 @@ export default function CreateProjectPage() {
                   value={license}
                   onChange={(e) => setLicense(e.target.value)}
                   placeholder="MIT, Apache-2.0, GPL-3.0"
-                  className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink"
+                  className="w-full h-10 px-3 text-sm nocturne-field text-ink"
                 />
               </div>
             </div>
@@ -818,7 +818,7 @@ export default function CreateProjectPage() {
                 value={contributionGuidelines}
                 onChange={(e) => setContributionGuidelines(e.target.value)}
                 placeholder="Review expectations, testing criteria, and commit style."
-                className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                className="w-full px-3 py-2 text-sm nocturne-field text-ink"
               />
             </div>
             <div>
@@ -831,7 +831,7 @@ export default function CreateProjectPage() {
                 value={codeOfConduct}
                 onChange={(e) => setCodeOfConduct(e.target.value)}
                 placeholder="Expectations for constructive and respectful collaboration."
-                className="w-full px-3 py-2 text-sm bg-canvas border border-line rounded-md text-ink"
+                className="w-full px-3 py-2 text-sm nocturne-field text-ink"
               />
             </div>
 

@@ -979,9 +979,14 @@ export async function handleGuildsAndCollabRoutes(
       if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
       const nextStatus = String(body.data?.status ?? '');
       if (nextStatus === 'withdrawn' && isApplicantWithdraw) {
-        await env.DB.prepare("UPDATE collaboration_applications SET status = 'withdrawn', updated_at = ? WHERE id = ?")
+        const withdrawRes = await env.DB.prepare(
+          "UPDATE collaboration_applications SET status = 'withdrawn', updated_at = ? WHERE id = ? AND status IN ('submitted', 'shortlisted', 'info_requested')",
+        )
           .bind(new Date().toISOString(), appId)
           .run();
+        if (Number(withdrawRes.meta?.changes ?? 0) !== 1) {
+          return jsonResponse({ error: 'Only pending applications can be withdrawn.' }, 409, request, env, { noStore: true });
+        }
         return jsonResponse({ ok: true, status: 'withdrawn' }, 200, request, env, { noStore: true });
       }
       if (!canReview) {
@@ -995,22 +1000,47 @@ export async function handleGuildsAndCollabRoutes(
       const note = typeof body.data?.reviewerNote === 'string' ? body.data.reviewerNote.trim().slice(0, 1000) : '';
 
       if (nextStatus === 'accepted' && app.status !== 'accepted') {
-        const filledCount = Number(app.filled_count ?? 0) + 1;
-        const openingsCount = Number(app.openings_count ?? 1);
-        const roleNextStatus = filledCount >= openingsCount ? 'filled' : 'open';
-        await env.DB.batch([
+        const batchResults = await env.DB.batch([
           env.DB.prepare(
-            'UPDATE collaboration_applications SET status = ?, reviewer_note = ?, reviewed_by_user_id = ?, updated_at = ? WHERE id = ?',
-          ).bind('accepted', note, auth.user.id, now, appId),
+            `UPDATE collaboration_applications
+             SET status = 'accepted', reviewer_note = ?, reviewed_by_user_id = ?, updated_at = ?
+             WHERE id = ? AND status != 'accepted'
+               AND EXISTS (
+                 SELECT 1 FROM collaboration_roles
+                 WHERE id = ? AND filled_count < openings_count
+               )`,
+          ).bind(note, auth.user.id, now, appId, String(app.role_id)),
+          env.DB.prepare(
+            `UPDATE collaboration_roles
+             SET filled_count = filled_count + 1,
+                 status = CASE WHEN filled_count + 1 >= openings_count THEN 'filled' ELSE 'open' END,
+                 updated_at = ?
+             WHERE id = ? AND filled_count < openings_count
+               AND EXISTS (
+                 SELECT 1 FROM collaboration_applications
+                 WHERE id = ? AND status = 'accepted' AND updated_at = ?
+               )`,
+          ).bind(now, String(app.role_id), appId, now),
           env.DB.prepare(
             `INSERT INTO project_members (id, project_id, user_id, role, membership_status, joined_at)
-             VALUES (?, ?, ?, 'contributor', 'active', ?)
+             SELECT ?, ?, ?, 'contributor', 'active', ?
+             WHERE EXISTS (
+               SELECT 1 FROM collaboration_applications
+               WHERE id = ? AND status = 'accepted' AND updated_at = ?
+             )
              ON CONFLICT(project_id, user_id) DO UPDATE SET membership_status = 'active'`,
-          ).bind(`pm-${crypto.randomUUID()}`, String(app.project_id), String(app.applicant_user_id), now),
-          env.DB.prepare(
-            'UPDATE collaboration_roles SET filled_count = ?, status = ?, updated_at = ? WHERE id = ?',
-          ).bind(filledCount, roleNextStatus, now, String(app.role_id)),
+          ).bind(`pm-${crypto.randomUUID()}`, String(app.project_id), String(app.applicant_user_id), now, appId, now),
         ]);
+
+        if (Number(batchResults[0]?.meta?.changes ?? 0) !== 1) {
+          return jsonResponse(
+            { error: 'Application was already accepted or this collaboration role has no remaining openings.' },
+            409,
+            request,
+            env,
+            { noStore: true },
+          );
+        }
 
         // Award collaboration reputation idempotently to both collaborator and team builder
         await appendReputationEntry(env.DB, {

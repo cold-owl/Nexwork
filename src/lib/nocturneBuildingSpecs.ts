@@ -646,8 +646,6 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
   );
 
   // Group endpoint rooms by floor so adjacent rooms on the same band receive real dividing walls
-  const usableHW = hw - wt - 1.2;
-  const usableHD = hd - wt - 1.2;
   const clearAHW = ahw + 2.4;
   const clearAHD = ahd + 2.4;
 

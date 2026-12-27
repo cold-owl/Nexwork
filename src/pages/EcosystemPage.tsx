@@ -275,10 +275,10 @@ export default function EcosystemPage() {
                 role="radio"
                 aria-checked={active}
                 onClick={() => handleSelectPreset(preset.id)}
-                className={`text-left rounded-lg border p-4 transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-3 ${
+                className={`text-left border-t-2 border-b py-3.5 px-2 transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-3 ${
                   active
-                    ? 'border-accent bg-accent-soft text-ink'
-                    : 'border-line bg-surface hover:bg-surface-hover text-ink'
+                    ? 'border-t-accent border-b-accent/40 bg-accent-soft/50 text-ink'
+                    : 'border-t-[var(--sketch-outline)]/25 border-b-[var(--sketch-outline)]/18 hover:bg-surface-hover/50 text-ink'
                 }`}
               >
                 <div>

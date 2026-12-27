@@ -63,14 +63,14 @@ Configure these under **GitHub → Settings → Secrets and variables → Action
 - `E2E_EMAIL_SANDBOX_ADDRESS` — Sandbox inbox address for preview-only email delivery tests.
 
 ### Repository Variables (non-secret)
-- `PROD_FRONTEND_URL` — Defaults to `https://draftwork-ewr.pages.dev`.
-- `PROD_API_URL` — Defaults to `https://draftwork-api.saikiadhrishit.workers.dev`.
+- `PROD_FRONTEND_URL` — Set to your production Cloudflare Pages origin (e.g. `https://<your-pages-domain>`).
+- `PROD_API_URL` — Set to your production Cloudflare Worker origin (e.g. `https://<your-api-domain>`).
 - `PROD_PUBLIC_PORTFOLIO_USERNAME` — Known public portfolio username for read-only portfolio smoke checks (unset reports `BLOCKED`).
 - `E2E_PREVIEW_URL` — Optional deployed Cloudflare Pages preview URL for the CI E2E job (defaults to `http://localhost:3000`).
 
 ## Recommended Cloudflare Preview Environment (Do Not Modify Prod Bindings)
 
-Create a **separate** D1 database for preview QA (never reuse `draftwork-db` / `9cc4c558-81e7-4e24-bd7c-67262d55850f`):
+Create a **separate** D1 database for preview QA (never reuse your production D1 database):
 
 ```bash
 npx wrangler d1 create draftwork-db-preview
@@ -84,11 +84,11 @@ name = "draftwork-api-preview"
 
 [env.preview.vars]
 APP_NAME = "Draftwork Preview"
-ENVIRONMENT = "preview"
+ENVIRONMENT = "staging"
 SESSION_TRANSPORT = "dual"
 COOKIE_SAME_SITE = "none"
-ALLOWED_ORIGINS = "https://<your-preview-subdomain>.draftwork-ewr.pages.dev,http://localhost:3000"
-APP_PUBLIC_URL = "https://<your-preview-subdomain>.draftwork-ewr.pages.dev"
+ALLOWED_ORIGINS = "https://<your-preview-origin>,http://localhost:3000"
+APP_PUBLIC_URL = "https://<your-preview-origin>"
 
 [[env.preview.d1_databases]]
 binding = "DB"

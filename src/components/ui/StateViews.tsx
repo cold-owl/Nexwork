@@ -10,9 +10,12 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="border-y border-line py-10 text-left sm:flex sm:items-end sm:justify-between sm:gap-8">
+    <div className="border-t border-b border-[var(--sketch-outline)]/28 py-9 text-left sm:flex sm:items-end sm:justify-between sm:gap-8">
       <div className="max-w-lg">
-        <h3 className="font-display text-base font-medium tracking-[-0.01em] text-ink">{title}</h3>
+        <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
+          Drafting Space
+        </p>
+        <h3 className="mt-1 font-display text-lg font-semibold tracking-[-0.015em] text-ink">{title}</h3>
         <p className="mt-1.5 text-sm text-ink-secondary leading-relaxed">{description}</p>
       </div>
       {action ? <div className="mt-4 sm:mt-0 shrink-0">{action}</div> : null}
@@ -24,7 +27,7 @@ export function SkeletonRow({ className = '' }: { className?: string }) {
   return (
     <div
       aria-hidden="true"
-      className={`animate-pulse bg-surface-hover/70 ${className}`}
+      className={`border-b border-[var(--sketch-outline)]/18 bg-[var(--sketch-outline)]/[0.06] ${className}`}
     />
   );
 }

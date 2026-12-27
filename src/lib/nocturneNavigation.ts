@@ -256,6 +256,7 @@ export function shouldShowWorldExplorationChrome(state: {
  */
 export function resolveHeaderRouteLabel(pathname: string): string {
   const path = pathname.toLowerCase();
+  if (path.startsWith('/admin')) return 'Admin';
   if (path.startsWith('/settings')) return 'Settings';
   if (path.startsWith('/ecosystem')) return 'Ecosystem';
   if (path.startsWith('/profile') || path.startsWith('/u/') || path.startsWith('/portfolio/')) return 'Profile';

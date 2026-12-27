@@ -34,7 +34,7 @@ import { isSafeHttpUrl } from '../../src/lib/validation.ts';
 import { isMissingSchemaError, isUniqueConstraintError, normalizeSlug, safeJsonParse } from './d1Compat.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
 import { parseStringArray, toPublicUser, type UserRow } from './mappers.ts';
-import { checkRateLimit, RATE_LIMIT_POLICIES } from './rateLimit.ts';
+import { checkRateLimit } from './rateLimit.ts';
 import type { D1Database, Env } from './types.ts';
 
 type RequireAuthFn = () => Promise<{ user: UserRow; response: null } | { user: null; response: Response }>;

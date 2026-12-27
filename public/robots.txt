@@ -4,10 +4,16 @@ Disallow: /api/
 Disallow: /settings
 Disallow: /admin
 Disallow: /dashboard
+Disallow: /wallet
 Disallow: /notifications
+Disallow: /network
+Disallow: /profile
+Disallow: /projects/create
+Disallow: /academy/mentor
 Disallow: /login
 Disallow: /register
 Disallow: /forgot-password
+Disallow: /reset-password
 Disallow: /verify-email
 Disallow: /assistant
 

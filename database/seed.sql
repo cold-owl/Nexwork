@@ -82,7 +82,7 @@ INSERT OR IGNORE INTO projects (
     '["Stabilize WebGPU shader hot-reload pipeline across desktop browsers","Publish deterministic binary replay format specification v1","Expand terrain LOD streaming benchmarks and contributor docs"]',
     'Every change affecting simulation timing must include a deterministic regression test. Open a discussion before adding new crate dependencies.',
     'Critique code and architectural trade-offs directly while treating every contributor with respect and patience.',
-    '/src/assets/images/project_game_engine_1797659979318.jpg',
+    NULL,
     0, 1, '2026-12-18T17:40:00Z', '2026-09-20T12:00:00Z', '2026-12-18T17:40:00Z'
   ),
   (
@@ -95,7 +95,7 @@ INSERT OR IGNORE INTO projects (
     '["Model asymmetric packet loss and clock skew schedules","Add step-through CRDT causal tree inspector","Export reproducible trace bundles for classroom demos"]',
     'Use deterministic PRNG seeds in all fault scenarios so failing schedules can always be replayed locally.',
     'Share reproducible evidence and keep review feedback constructive and concrete.',
-    '/src/assets/images/project_distributed_lab_1797659980948.jpg',
+    NULL,
     0, 1, '2026-12-17T21:15:00Z', '2026-10-08T10:00:00Z', '2026-12-17T21:15:00Z'
   ),
   (
@@ -108,7 +108,7 @@ INSERT OR IGNORE INTO projects (
     '["Lower deep-sleep current draw below 18 uA across sensor bus","Validate thermal drift correction against reference station logs","Publish step-by-step field assembly guide with bill of materials"]',
     'Hardware revisions require clear part substitutions for regionally available components.',
     'Credit prior schematics and document safety checks for lithium battery packs.',
-    '/src/assets/images/project_robotics_telemetry_1797659979683.jpg',
+    NULL,
     0, 1, '2026-12-16T14:25:00Z', '2026-10-21T09:00:00Z', '2026-12-16T14:25:00Z'
   ),
   (
@@ -121,7 +121,7 @@ INSERT OR IGNORE INTO projects (
     '["Specify progressive elevation tile format for low-bandwidth devices","Prototype Runge-Kutta streamline integration in WebGL2","Design colorblind-safe contour palettes for both light and dark modes"]',
     'Cite public dataset licenses and preserve attribution metadata.',
     'Welcome newcomers from scientific and engineering backgrounds alike.',
-    '/src/assets/images/project_scientific_viz_1797659980894.jpg',
+    NULL,
     0, 1, '2026-12-18T11:10:00Z', '2026-12-01T10:00:00Z', '2026-12-18T11:10:00Z'
   ),
   (

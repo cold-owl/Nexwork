@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -16,7 +16,6 @@ import { sanitizeExternalUrl, sanitizeMediaEmbedUrl } from '../lib/security/safe
 import {
   ACADEMY_ARCHITECTURE_TOPICS,
   ACADEMY_CHAMBERS,
-  ACADEMY_GOAL_TEMPLATES,
   LEARNING_STAGE_LABEL,
   getChamberById,
   getGoalById,
@@ -33,13 +32,27 @@ import {
   type MentorMessageRecord,
   type StudyPace,
 } from '../lib/academy';
-import { AcademyDiagram } from '../components/academy/AcademyDiagram';
-import { AcademyLab, type AcademyLabSubmitOutcome, type AcademySubmissionFeedback } from '../components/academy/AcademyLab';
-import { AcademyMentor, type AcademyMentorAskResult } from '../components/academy/AcademyMentor';
-import { AcademyForum } from '../components/academy/AcademyForum';
-import { AcademySkillMap } from '../components/academy/AcademySkillMap';
-import { AcademyOnboarding } from '../components/academy/AcademyOnboarding';
-import { IllustratedArtifactViewport } from '../components/world/IllustratedArtifactViewport';
+import type { AcademyLabSubmitOutcome, AcademySubmissionFeedback } from '../components/academy/AcademyLab';
+import type { AcademyMentorAskResult } from '../components/academy/AcademyMentor';
+const AcademyDiagram = lazy(() =>
+  import('../components/academy/AcademyDiagram').then((m) => ({ default: m.AcademyDiagram })),
+);
+const AcademyLab = lazy(() =>
+  import('../components/academy/AcademyLab').then((m) => ({ default: m.AcademyLab })),
+);
+const AcademyMentor = lazy(() =>
+  import('../components/academy/AcademyMentor').then((m) => ({ default: m.AcademyMentor })),
+);
+const AcademyForum = lazy(() =>
+  import('../components/academy/AcademyForum').then((m) => ({ default: m.AcademyForum })),
+);
+const AcademySkillMap = lazy(() =>
+  import('../components/academy/AcademySkillMap').then((m) => ({ default: m.AcademySkillMap })),
+);
+const AcademyOnboarding = lazy(() =>
+  import('../components/academy/AcademyOnboarding').then((m) => ({ default: m.AcademyOnboarding })),
+);
+import { LazyIllustratedArtifactViewport } from '../components/world/LazyIllustratedArtifactViewport';
 import { IllustratedSketchEmblem } from '../components/world/IllustratedSketchEmblem';
 import {
   getChamberArtifactSpec,
@@ -732,7 +745,7 @@ export default function AcademyPage() {
           {/* Arched Architectural Wall Niche with Grounded Timber Pedestal holding the live 3D artifact */}
           <div className="relative self-center sm:self-auto shrink-0 flex flex-col items-center">
             <div className="relative px-3 pt-3 pb-1 rounded-t-[96px] border-t-2 border-x-2 border-[var(--sketch-outline)]/28 bg-[var(--bg-secondary)]/55 flex flex-col items-center">
-              <IllustratedArtifactViewport
+              <LazyIllustratedArtifactViewport
                 spec={activeArtifact}
                 size={Math.min(168, artifactSize)}
                 label={`${activeArtifact.title} — drag to rotate`}
@@ -892,11 +905,13 @@ export default function AcademyPage() {
             </div>
           )}
 
-          <AcademyOnboarding
-            profile={profile}
-            signedIn={signedIn}
-            onSave={handleSaveProfile}
-          />
+          <Suspense fallback={<p className="py-3 text-xs font-mono text-ink-muted">Loading onboarding…</p>}>
+            <AcademyOnboarding
+              profile={profile}
+              signedIn={signedIn}
+              onSave={handleSaveProfile}
+            />
+          </Suspense>
 
           <div className="border-t border-line pt-4 space-y-1">
             <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ink-muted">
@@ -1126,7 +1141,9 @@ export default function AcademyPage() {
             ))}
           </div>
 
-          <AcademyDiagram topic={activeArch} />
+          <Suspense fallback={<p className="py-3 text-xs font-mono text-ink-muted">Loading diagram…</p>}>
+            <AcademyDiagram topic={activeArch} />
+          </Suspense>
 
           <div className="space-y-4 text-xs">
             <div className="flex items-center gap-2">
@@ -1213,12 +1230,14 @@ export default function AcademyPage() {
           {overviewViewState === 'loading' ? (
             <p className="py-4 text-xs font-mono text-ink-muted">Loading assignment workbench…</p>
           ) : displayTracks.length > 0 ? (
-            <AcademyLab
-              track={activeTrack}
-              lesson={activeLesson}
-              signedIn={signedIn}
-              onSubmitSolution={handleSubmitSolution}
-            />
+            <Suspense fallback={<p className="py-4 text-xs font-mono text-ink-muted">Loading lab workbench…</p>}>
+              <AcademyLab
+                track={activeTrack}
+                lesson={activeLesson}
+                signedIn={signedIn}
+                onSubmitSolution={handleSubmitSolution}
+              />
+            </Suspense>
           ) : (
             <p className="py-4 text-xs text-ink-secondary">
               {overviewViewState === 'unavailable' || overviewViewState === 'provider_error'
@@ -1365,77 +1384,83 @@ export default function AcademyPage() {
 
       {/* 08 — Discussion Forum */}
       {activeChamber === 'forum' && (
-        <AcademyForum
-          posts={forumPosts}
-          loading={forumLoading}
-          loadError={forumError}
-          onRetryLoad={() => void loadForum()}
-          signedIn={signedIn}
-          currentUserId={user?.id ?? null}
-          onSearch={(q) => void loadForum(q)}
-          onCreatePost={async (payload) => {
-            await apiRequest('/api/academy/forum', {
-              method: 'POST',
-              body: JSON.stringify({ ...payload, lessonId: activeLesson.id !== EMPTY_ACADEMY_LESSON.id ? activeLesson.id : undefined }),
-            });
-            await loadForum();
-          }}
-          onReply={async (postId, body) => {
-            await apiRequest(`/api/academy/forum/${encodeURIComponent(postId)}/replies`, {
-              method: 'POST',
-              body: JSON.stringify({ body }),
-            });
-            await loadForum();
-          }}
-          onAiAssist={async (postId) => {
-            const res = await apiRequest<{ statusNote?: string | null }>(`/api/academy/forum/${encodeURIComponent(postId)}/ai-assist`, {
-              method: 'POST',
-            });
-            await loadForum();
-            return res;
-          }}
-          onAcceptReply={async (postId, replyId) => {
-            await apiRequest(`/api/academy/forum/${encodeURIComponent(postId)}/accept`, {
-              method: 'POST',
-              body: JSON.stringify({ replyId }),
-            });
-            await loadForum();
-          }}
-          onReportPost={async (postId, reason) => {
-            await apiRequest(`/api/academy/forum/${encodeURIComponent(postId)}/report`, {
-              method: 'POST',
-              body: JSON.stringify({ reason }),
-            });
-            await loadForum();
-          }}
-        />
+        <Suspense fallback={<p className="py-4 text-xs font-mono text-ink-muted">Loading forum…</p>}>
+          <AcademyForum
+            posts={forumPosts}
+            loading={forumLoading}
+            loadError={forumError}
+            onRetryLoad={() => void loadForum()}
+            signedIn={signedIn}
+            currentUserId={user?.id ?? null}
+            onSearch={(q) => void loadForum(q)}
+            onCreatePost={async (payload) => {
+              await apiRequest('/api/academy/forum', {
+                method: 'POST',
+                body: JSON.stringify({ ...payload, lessonId: activeLesson.id !== EMPTY_ACADEMY_LESSON.id ? activeLesson.id : undefined }),
+              });
+              await loadForum();
+            }}
+            onReply={async (postId, body) => {
+              await apiRequest(`/api/academy/forum/${encodeURIComponent(postId)}/replies`, {
+                method: 'POST',
+                body: JSON.stringify({ body }),
+              });
+              await loadForum();
+            }}
+            onAiAssist={async (postId) => {
+              const res = await apiRequest<{ statusNote?: string | null }>(`/api/academy/forum/${encodeURIComponent(postId)}/ai-assist`, {
+                method: 'POST',
+              });
+              await loadForum();
+              return res;
+            }}
+            onAcceptReply={async (postId, replyId) => {
+              await apiRequest(`/api/academy/forum/${encodeURIComponent(postId)}/accept`, {
+                method: 'POST',
+                body: JSON.stringify({ replyId }),
+              });
+              await loadForum();
+            }}
+            onReportPost={async (postId, reason) => {
+              await apiRequest(`/api/academy/forum/${encodeURIComponent(postId)}/report`, {
+                method: 'POST',
+                body: JSON.stringify({ reason }),
+              });
+              await loadForum();
+            }}
+          />
+        </Suspense>
       )}
 
       {/* 09 — AI Mentor Chamber */}
       {activeChamber === 'mentor' && (
-        <AcademyMentor
-          messages={mentorMessages}
-          aiConfigured={status.aiConfigured}
-          aiProviderLabel={status.aiProviderLabel}
-          aiModel={status.aiModel}
-          aiEndpointWarning={status.aiEndpointWarning}
-          aiDiagnosticMessage={status.aiDiagnostics?.diagnosticMessage ?? null}
-          signedIn={signedIn}
-          activeLessonId={activeLesson.id !== EMPTY_ACADEMY_LESSON.id ? activeLesson.id : null}
-          activeLessonTitle={activeLesson.id !== EMPTY_ACADEMY_LESSON.id ? activeLesson.title : null}
-          onAsk={handleAskMentor}
-        />
+        <Suspense fallback={<p className="py-4 text-xs font-mono text-ink-muted">Loading mentor chamber…</p>}>
+          <AcademyMentor
+            messages={mentorMessages}
+            aiConfigured={status.aiConfigured}
+            aiProviderLabel={status.aiProviderLabel}
+            aiModel={status.aiModel}
+            aiEndpointWarning={status.aiEndpointWarning}
+            aiDiagnosticMessage={status.aiDiagnostics?.diagnosticMessage ?? null}
+            signedIn={signedIn}
+            activeLessonId={activeLesson.id !== EMPTY_ACADEMY_LESSON.id ? activeLesson.id : null}
+            activeLessonTitle={activeLesson.id !== EMPTY_ACADEMY_LESSON.id ? activeLesson.title : null}
+            onAsk={handleAskMentor}
+          />
+        </Suspense>
       )}
 
       {/* 10 — Achievement Gallery */}
       {activeChamber === 'achievements' && (
-        <AcademySkillMap
-          mastery={mastery}
-          progress={progress}
-          completedCount={recs.completedLessons}
-          totalPlanLessons={recs.totalPlanLessons}
-          overallCompletionPct={recs.overallCompletionPct}
-        />
+        <Suspense fallback={<p className="py-4 text-xs font-mono text-ink-muted">Loading mastery gallery…</p>}>
+          <AcademySkillMap
+            mastery={mastery}
+            progress={progress}
+            completedCount={recs.completedLessons}
+            totalPlanLessons={recs.totalPlanLessons}
+            overallCompletionPct={recs.overallCompletionPct}
+          />
+        </Suspense>
       )}
     </div>
   );

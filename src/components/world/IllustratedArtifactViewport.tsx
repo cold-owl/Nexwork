@@ -10,6 +10,7 @@ import {
 import { createIllustratedMaterialKit } from './illustratedMaterials';
 import { buildIllustratedArtifact, type BuiltIllustratedArtifact } from './illustratedArtifacts3d';
 import { IllustratedSketchEmblem } from './IllustratedSketchEmblem';
+import { disposeObject3D } from './engine/disposal';
 
 export interface IllustratedArtifactViewportProps {
   spec: ChamberArtifactSpec;
@@ -117,6 +118,7 @@ export function IllustratedArtifactViewport({
     const mountArtifact = () => {
       if (activeArtifact) {
         scene.remove(activeArtifact.root);
+        disposeObject3D(activeArtifact.root);
         activeArtifact = null;
       }
       kit.dispose();
@@ -187,7 +189,24 @@ export function IllustratedArtifactViewport({
     };
     const onContextLost = (e: Event) => {
       e.preventDefault();
-      setFallback(true);
+      glLost = true;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (timerId) {
+        window.clearTimeout(timerId);
+        timerId = 0;
+      }
+    };
+    const onContextRestored = () => {
+      if (disposed) return;
+      glLost = false;
+      setFallback(false);
+      renderer.setSize(size, size, false);
+      mountArtifact();
+      swRenderedFrames = 0;
+      scheduleRender();
     };
 
     renderer.domElement.addEventListener('pointerenter', onPointerEnter);
@@ -197,11 +216,13 @@ export function IllustratedArtifactViewport({
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointercancel', onPointerUp);
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const gl2 = renderer.getContext() as WebGL2RenderingContext;
     const supportsFence = typeof gl2.fenceSync === 'function' && isSw;
 
     let disposed = false;
+    let glLost = false;
     let rafId = 0;
     let timerId = 0;
     let lastTs = performance.now();
@@ -237,7 +258,7 @@ export function IllustratedArtifactViewport({
     };
 
     const drawFrame = (now: number) => {
-      if (disposed) return;
+      if (disposed || glLost) return;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
 
@@ -283,7 +304,7 @@ export function IllustratedArtifactViewport({
     };
 
     const scheduleRender = () => {
-      if (disposed) return;
+      if (disposed || glLost) return;
       if (rafId || timerId) return;
       lastTs = performance.now();
       rafId = requestAnimationFrame((now) => {
@@ -307,6 +328,12 @@ export function IllustratedArtifactViewport({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      if (activeArtifact) {
+        scene.remove(activeArtifact.root);
+        disposeObject3D(activeArtifact.root);
+        activeArtifact = null;
+      }
       kit.dispose();
       renderer.dispose();
       container.innerHTML = '';
@@ -352,3 +379,5 @@ export function IllustratedArtifactViewport({
     />
   );
 }
+
+export default IllustratedArtifactViewport;

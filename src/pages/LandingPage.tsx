@@ -15,13 +15,11 @@ import {
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
-  NOCTURNE_TRANSITION_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
   type NocturneOrientationSnapshot,
-  type SpatialTransitionSnapshot,
   type TransitJourneySnapshot,
 } from '../lib/nocturneEvents';
-import { IllustratedArtifactViewport } from '../components/world/IllustratedArtifactViewport';
+import { LazyIllustratedArtifactViewport } from '../components/world/LazyIllustratedArtifactViewport';
 
 /**
  * Central Nexus — Arrival Courtyard.
@@ -73,22 +71,11 @@ export default function LandingPage() {
     .slice()
     .sort((a, b) => a.code.localeCompare(b.code));
 
-  const announceDistrict = (route: string, label: string) => {
+  const announceDistrict = (route: string, _label: string) => {
     const toDistrictId = resolveMasterplanDistrictForRoute(route, '');
     window.dispatchEvent(
       new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
         detail: { districtId: toDistrictId },
-      }),
-    );
-    window.dispatchEvent(
-      new CustomEvent<SpatialTransitionSnapshot>(NOCTURNE_TRANSITION_EVENT, {
-        detail: {
-          type: 'environmental',
-          phase: 'transitioning',
-          label,
-          toDistrictId,
-          progress: 0.25,
-        },
       }),
     );
   };
@@ -115,7 +102,7 @@ export default function LandingPage() {
         <div className="flex items-end justify-between gap-4">
           <div className="flex items-end gap-4 min-w-0">
             <div className="hidden md:block shrink-0 -mb-1">
-              <IllustratedArtifactViewport
+              <LazyIllustratedArtifactViewport
                 spec={WORLD_WAYSTONE_ARTIFACT}
                 size={76}
                 label="Interactive 3D Draftwork Waystone"
