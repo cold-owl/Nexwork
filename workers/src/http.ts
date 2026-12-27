@@ -148,10 +148,12 @@ export function extractSessionToken(
     return token ? { token, source: 'cookie' } : { token: undefined, source: 'none' };
   }
   if (mode === 'dual') {
-    const cookieToken = parseCookieToken(request);
-    if (cookieToken) return { token: cookieToken, source: 'cookie' };
+    // Consistent cross-runtime precedence with Express preview (server.ts):
+    // explicit Authorization: Bearer takes precedence over ambient session cookies.
     const bearer = extractBearerToken(request);
-    return bearer ? { token: bearer, source: 'bearer' } : { token: undefined, source: 'none' };
+    if (bearer) return { token: bearer, source: 'bearer' };
+    const cookieToken = parseCookieToken(request);
+    return cookieToken ? { token: cookieToken, source: 'cookie' } : { token: undefined, source: 'none' };
   }
   const bearer = extractBearerToken(request);
   return bearer ? { token: bearer, source: 'bearer' } : { token: undefined, source: 'none' };
@@ -200,8 +202,10 @@ export function isMutatingMethod(method: string): boolean {
 
 /**
  * Validates Origin allowlist and custom CSRF header for mutating requests.
- * - Cross-origin requests with an Origin header MUST match ALLOWED_ORIGINS.
- * - Cookie-authenticated mutations MUST include X-Requested-With: Draftwork.
+ * - Cross-origin requests with an Origin header MUST match ALLOWED_ORIGINS exactly
+ *   (including scheme, host, and port). `null` or malformed origins are rejected.
+ * - Cookie-authenticated mutations MUST present both an exact allowed Origin header
+ *   AND X-Requested-With: Draftwork. Referer and X-Requested-With alone never substitute for Origin.
  * - Bearer-authenticated mutations validate Origin when present.
  */
 export function verifyCsrf(
@@ -215,23 +219,11 @@ export function verifyCsrf(
 
   const origin = request.headers.get('origin');
   let matchedOrigin: string | null = null;
-  if (origin) {
-    if (!getAllowedOrigin(request, env)) {
+  if (origin !== null) {
+    if (!origin || origin === 'null' || !getAllowedOrigin(request, env)) {
       return { ok: false, error: 'Cross-origin request blocked.' };
     }
     matchedOrigin = origin;
-  } else {
-    const referer = request.headers.get('referer');
-    if (referer) {
-      try {
-        const refOrigin = new URL(referer).origin;
-        if (parseAllowedOrigins(env).includes(refOrigin)) {
-          matchedOrigin = refOrigin;
-        }
-      } catch {
-        // Invalid Referer is ignored (fails check below for cookie mutations)
-      }
-    }
   }
 
   const csrfHeader = request.headers.get(CSRF_HEADER_NAME);

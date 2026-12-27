@@ -121,18 +121,27 @@ function getSetCookieHeaders(headers: Headers): string[] {
   return single ? [single] : [];
 }
 
+const UNTRUSTED_FORWARDING_HEADERS = new Set<string>([
+  'x-forwarded-for',
+  'x-real-ip',
+  'forwarded',
+  'true-client-ip',
+  'x-client-ip',
+]);
+
 function buildUpstreamHeaders(request: Request, incomingUrl: URL): Headers {
   const out = new Headers();
   request.headers.forEach((value, key) => {
     const lower = key.toLowerCase();
     if (HOP_BY_HOP_HEADERS.has(lower)) return;
+    if (UNTRUSTED_FORWARDING_HEADERS.has(lower)) return;
     if (lower.startsWith('cf-')) return;
     out.set(key, value);
   });
 
-  // Preserve the browser's exact client IP for Worker rate-limiting if Cloudflare provided it
-  const clientIp = request.headers.get('cf-connecting-ip');
-  if (clientIp && !out.has('x-forwarded-for')) {
+  // Derive forwarded client IP strictly from Cloudflare's edge header (never client-supplied headers)
+  const clientIp = request.headers.get('cf-connecting-ip')?.trim();
+  if (clientIp) {
     out.set('x-forwarded-for', clientIp);
   }
 

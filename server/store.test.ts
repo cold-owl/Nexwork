@@ -2,17 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PreviewStore } from './store.ts';
 
-test('Express PreviewStore matches v1.0 security, privacy, and collaboration parity', () => {
+test('Express PreviewStore matches v1.0 security, privacy, and collaboration parity', async () => {
   const store = new PreviewStore();
 
   // Demo users cannot login and are never marked emailVerified
-  assert.equal(store.authenticateUser('elena@example.invalid', 'anything'), null);
+  assert.equal(await store.authenticateUser('elena@example.invalid', 'anything'), null);
   const elenaProfile = store.getUserProfileData('elena-vance');
   assert.ok(elenaProfile);
   assert.equal(elenaProfile.user.emailVerified, false);
 
   // Register real users
-  const owner = store.registerUser({
+  const owner = await store.registerUser({
     displayName: 'Store Owner',
     username: 'store-owner',
     email: 'owner@store.test',
@@ -20,7 +20,7 @@ test('Express PreviewStore matches v1.0 security, privacy, and collaboration par
     skills: ['TypeScript'],
   });
   assert.ok(!('error' in owner));
-  const collab = store.registerUser({
+  const collab = await store.registerUser({
     displayName: 'Store Collab',
     username: 'store-collab',
     email: 'collab@store.test',
@@ -32,8 +32,8 @@ test('Express PreviewStore matches v1.0 security, privacy, and collaboration par
   // Password change revokes other sessions
   const sess1 = store.createSession(owner.user.id);
   const sess2 = store.createSession(owner.user.id);
-  assert.ok('error' in store.changePassword(owner.user.id, 'Wrong!', 'NewPassword99!', sess1));
-  const cpOk = store.changePassword(owner.user.id, 'StorePassword1!', 'NewPassword99!', sess1);
+  assert.ok('error' in await store.changePassword(owner.user.id, 'Wrong!', 'NewPassword99!', sess1));
+  const cpOk = await store.changePassword(owner.user.id, 'StorePassword1!', 'NewPassword99!', sess1);
   assert.ok(!('error' in cpOk));
   assert.ok(store.resolveSession(sess1));
   assert.equal(store.resolveSession(sess2), null);
@@ -126,7 +126,7 @@ test('Express PreviewStore matches v1.0 security, privacy, and collaboration par
   // Owner protection & deactivate account
   const remOwner = store.removeMember(proj.id, owner.user.id, collab.user.id);
   assert.ok(typeof remOwner === 'object' && 'error' in remOwner);
-  assert.ok(!('error' in store.deactivateAccount(collab.user.id, 'StorePassword2!')));
-  assert.equal(store.authenticateUser('collab@store.test', 'StorePassword2!'), null);
+  assert.ok(!('error' in await store.deactivateAccount(collab.user.id, 'StorePassword2!')));
+  assert.equal(await store.authenticateUser('collab@store.test', 'StorePassword2!'), null);
   assert.equal(store.getUserProfileData('store-collab'), null);
 });

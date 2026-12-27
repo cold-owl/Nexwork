@@ -85,9 +85,9 @@ test('full multi-account Draftwork Network lifecycle (matching, connections, DMs
     assert.equal(voice.data.status, 'unconfigured');
 
     // Create 3 distinct accounts (2 adults + 1 minor)
-    const regA = store.registerUser({ username: 'net-alice', displayName: 'Alice Hardware', email: 'alice-net@example.com', password: 'Password123!', skills: ['ESP32', 'Rust'] });
-    const regB = store.registerUser({ username: 'net-bob', displayName: 'Bob Robotics', email: 'bob-net@example.com', password: 'Password123!', skills: ['CAD & mechanical design', 'Robotics'] });
-    const regM = store.registerUser({ username: 'net-young', displayName: 'Young Dev', email: 'young-net@example.com', password: 'Password123!', skills: ['Python'] });
+    const regA = await store.registerUser({ username: 'net-alice', displayName: 'Alice Hardware', email: 'alice-net@example.com', password: 'Password123!', skills: ['ESP32', 'Rust'] });
+    const regB = await store.registerUser({ username: 'net-bob', displayName: 'Bob Robotics', email: 'bob-net@example.com', password: 'Password123!', skills: ['CAD & mechanical design', 'Robotics'] });
+    const regM = await store.registerUser({ username: 'net-young', displayName: 'Young Dev', email: 'young-net@example.com', password: 'Password123!', skills: ['Python'] });
     const tokA = 'user' in regA ? regA.token : '';
     const tokB = 'user' in regB ? regB.token : '';
     const tokM = 'user' in regM ? regM.token : '';

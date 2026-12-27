@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { proxyApiRequest } from '../../functions/api/[[path]].ts';
+import {
+  checkDistributedRateLimit,
+  checkRateLimit,
+  extractTrustedClientIp,
+  resetRateLimiterForTests,
+} from './rateLimit.ts';
+import { extractSessionToken, verifyCsrf } from './http.ts';
+import type { D1Database } from './types.ts';
+
+function createRateLimitD1() {
+  const db = new DatabaseSync(':memory:');
+  const sql = fs.readFileSync(
+    path.resolve(process.cwd(), 'database/migrations/0029_distributed_rate_limits.sql'),
+    'utf8',
+  );
+  db.exec(sql);
+  const d1 = {
+    prepare(query: string) {
+      let bound: unknown[] = [];
+      return {
+        bind(...args: unknown[]) {
+          bound = args;
+          return this;
+        },
+        async first<T>() {
+          const stmt = db.prepare(query);
+          const row = stmt.get(...(bound as never[]));
+          return (row as T | undefined) ?? null;
+        },
+        async run() {
+          const stmt = db.prepare(query);
+          const info = stmt.run(...(bound as never[]));
+          return { success: true, meta: { changes: Number(info.changes) } };
+        },
+        async all<T>() {
+          const stmt = db.prepare(query);
+          return { results: stmt.all(...(bound as never[])) as T[] };
+        },
+      };
+    },
+  } as unknown as D1Database;
+  return { db, d1 };
+}
+
+test('Proxy strips spoofed forwarding headers and preserves verified cf-connecting-ip only', async () => {
+  const captured: { headers: Headers | null } = { headers: null };
+  const request = new Request('https://draftwork-ewr.pages.dev/api/health', {
+    method: 'GET',
+    headers: {
+      'x-forwarded-for': '203.0.113.99, 198.51.100.1',
+      'x-real-ip': '203.0.113.77',
+      'forwarded': 'for=203.0.113.55',
+      'true-client-ip': '203.0.113.44',
+      'cf-connecting-ip': '192.0.2.10',
+    },
+  });
+
+  const res = await proxyApiRequest(
+    { request, env: {} },
+    async (_url, init) => {
+      captured.headers = new Headers(init?.headers);
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  );
+  assert.equal(res.status, 200);
+  assert.ok(captured.headers);
+  assert.equal(captured.headers.get('x-forwarded-for'), '192.0.2.10');
+  assert.equal(captured.headers.get('x-real-ip'), null);
+  assert.equal(captured.headers.get('forwarded'), null);
+  assert.equal(captured.headers.get('true-client-ip'), null);
+});
+
+test('Rate limiter ignores spoofed X-Forwarded-For and enforces D1 limits atomically under concurrency', async () => {
+  resetRateLimiterForTests();
+  const spoof1 = new Request('https://api.example/api/auth/login', {
+    method: 'POST',
+    headers: { 'x-forwarded-for': '1.2.3.4' },
+  });
+  const spoof2 = new Request('https://api.example/api/auth/login', {
+    method: 'POST',
+    headers: { 'x-forwarded-for': '5.6.7.8' },
+  });
+  assert.equal(extractTrustedClientIp(spoof1), 'unknown');
+  assert.equal(extractTrustedClientIp(spoof2), 'unknown');
+
+  // Even rotating X-Forwarded-For hits the exact same 'unknown' bucket
+  const policy = { bucket: 'spoof-test', maxRequests: 2, windowMs: 60_000 };
+  assert.equal((await checkRateLimit(spoof1, policy, 1000)).allowed, true);
+  assert.equal((await checkRateLimit(spoof2, policy, 1001)).allowed, true);
+  assert.equal((await checkRateLimit(new Request('https://api.example/api/auth/login', { headers: { 'x-forwarded-for': '9.9.9.9' } }), policy, 1002)).allowed, false);
+
+  const { db, d1 } = createRateLimitD1();
+  try {
+    const distPolicy = { bucket: 'dist-auth', maxRequests: 3, windowMs: 60_000 };
+    const makeReq = () =>
+      new Request('https://api.example/api/auth/login', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '198.51.100.25' },
+      });
+
+    // Fire 8 concurrent requests; strictly 3 should pass
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => checkDistributedRateLimit(d1, makeReq(), distPolicy, 10_000)),
+    );
+    const allowedCount = results.filter((r) => r.allowed).length;
+    const blockedCount = results.filter((r) => !r.allowed).length;
+    assert.equal(allowedCount, 3);
+    assert.equal(blockedCount, 5);
+
+    // After window elapses, requests are allowed again
+    const afterWindow = await checkDistributedRateLimit(d1, makeReq(), distPolicy, 71_000);
+    assert.equal(afterWindow.allowed, true);
+
+    // Raw IP address must never appear in rate_limit_buckets
+    const rows = db.prepare('SELECT bucket_key FROM rate_limit_buckets').all() as Array<{ bucket_key: string }>;
+    assert.equal(rows.length, 1);
+    assert.doesNotMatch(rows[0].bucket_key, /198\.51\.100\.25/);
+  } finally {
+    db.close();
+  }
+});
+
+test('CSRF strictly rejects missing, null, mismatched, and port-mismatched Origins on cookie mutations', () => {
+  const env = {
+    ALLOWED_ORIGINS: 'https://draftwork-ewr.pages.dev',
+    SESSION_TRANSPORT: 'dual' as const,
+  };
+
+  // Absent Origin with valid X-Requested-With MUST still be blocked
+  const missingOrigin = new Request('https://api.example/api/projects', {
+    method: 'POST',
+    headers: { 'x-requested-with': 'Draftwork' },
+  });
+  assert.equal(verifyCsrf(missingOrigin, env, 'cookie').ok, false);
+
+  // Referer alone does NOT substitute for missing Origin
+  const refererOnly = new Request('https://api.example/api/projects', {
+    method: 'POST',
+    headers: {
+      referer: 'https://draftwork-ewr.pages.dev/dashboard',
+      'x-requested-with': 'Draftwork',
+    },
+  });
+  assert.equal(verifyCsrf(refererOnly, env, 'cookie').ok, false);
+
+  // 'null', wrong port, and spoofed host origins are blocked
+  for (const badOrigin of [
+    'null',
+    'https://draftwork-ewr.pages.dev:8443',
+    'https://draftwork-ewr.pages.dev.evil.example',
+    'http://draftwork-ewr.pages.dev',
+    'http://localhost:3000',
+  ]) {
+    const req = new Request('https://api.example/api/projects', {
+      method: 'POST',
+      headers: { origin: badOrigin, 'x-requested-with': 'Draftwork' },
+    });
+    assert.equal(verifyCsrf(req, env, 'cookie').ok, false, `Expected origin "${badOrigin}" to be blocked`);
+  }
+
+  // Exact matching Origin + CSRF header succeeds
+  const valid = new Request('https://api.example/api/projects', {
+    method: 'POST',
+    headers: { origin: 'https://draftwork-ewr.pages.dev', 'x-requested-with': 'Draftwork' },
+  });
+  assert.equal(verifyCsrf(valid, env, 'cookie').ok, true);
+});
+
+test('Session extraction in dual mode consistently prioritizes explicit Bearer over cookie', () => {
+  const req = new Request('https://api.example/api/auth/me', {
+    headers: {
+      authorization: 'Bearer explicit-bearer-tok',
+      cookie: 'draftwork_session=ambient-cookie-tok',
+    },
+  });
+  const extracted = extractSessionToken(req, { SESSION_TRANSPORT: 'dual' });
+  assert.equal(extracted.source, 'bearer');
+  assert.equal(extracted.token, 'explicit-bearer-tok');
+
+  const cookieOnlyReq = new Request('https://api.example/api/auth/me', {
+    headers: { cookie: 'draftwork_session=ambient-cookie-tok' },
+  });
+  const cookieExtracted = extractSessionToken(cookieOnlyReq, { SESSION_TRANSPORT: 'dual' });
+  assert.equal(cookieExtracted.source, 'cookie');
+  assert.equal(cookieExtracted.token, 'ambient-cookie-tok');
+});

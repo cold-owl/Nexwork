@@ -220,11 +220,18 @@ test('PATCH /api/admin/reports/:id returns 404 when report does not exist', asyn
   }
 });
 
-test('Worker AI status and integrations health detect GEMINI_API_KEY honestly', async () => {
+test('Worker AI status and integrations health require explicit provider, model, and matching key', async () => {
   resetRateLimiterForTests();
   const db = new RegressionSqliteD1();
   try {
-    const env = makeEnv(db, { GEMINI_API_KEY: 'test-key-not-real' });
+    const implicitEnv = makeEnv(db, { GEMINI_API_KEY: 'test-key-not-real' });
+    const implicitRes = await worker.fetch(new Request('https://draftwork-api.example.workers.dev/api/ai/status'), implicitEnv);
+    assert.equal(implicitRes.status, 200);
+    const implicitJson = (await implicitRes.json()) as { configured: boolean; provider: string | null };
+    assert.equal(implicitJson.configured, false);
+    assert.equal(implicitJson.provider, null);
+
+    const env = makeEnv(db, { AI_PROVIDER: 'gemini', AI_MODEL: 'gemini-explicit', GEMINI_API_KEY: 'test-key-not-real' });
     const aiRes = await worker.fetch(new Request('https://draftwork-api.example.workers.dev/api/ai/status'), env);
     assert.equal(aiRes.status, 200);
     const aiJson = (await aiRes.json()) as { configured: boolean; provider: string | null };

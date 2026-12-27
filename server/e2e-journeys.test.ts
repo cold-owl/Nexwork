@@ -8,7 +8,7 @@ import { registerPhase26Routes } from './phase26Store.ts';
 import { registerV3Routes, type V3Handle } from './v3Store.ts';
 import type { PublicUser } from '../src/types/domain.ts';
 
-function buildFullExpressTestApp() {
+async function buildFullExpressTestApp() {
   const store = new PreviewStore();
   const app = express();
   app.use(
@@ -53,8 +53,8 @@ function buildFullExpressTestApp() {
   v3Handle = registerV3Routes(app, store, requireAuth, { logAudit: phase26.logAudit });
 
   // Register isolated users using PreviewStore sessions
-  const register = (username: string, email: string, skills: string[]) => {
-    const res = store.registerUser({
+  const register = async (username: string, email: string, skills: string[]) => {
+    const res = await store.registerUser({
       username,
       email,
       password: 'StrongPassword123!',
@@ -65,10 +65,10 @@ function buildFullExpressTestApp() {
     return res;
   };
 
-  const founder = register('e2e_founder', 'founder@example.com', ['TypeScript', 'Architecture']);
-  const developer = register('e2e_dev', 'dev@example.com', ['TypeScript', 'SQL']);
-  const mentor = register('e2e_mentor', 'mentor@example.com', ['Cloudflare', 'Security']);
-  const adminReg = register('e2e_admin', 'admin@example.com', ['Operations']);
+  const founder = await register('e2e_founder', 'founder@example.com', ['TypeScript', 'Architecture']);
+  const developer = await register('e2e_dev', 'dev@example.com', ['TypeScript', 'SQL']);
+  const mentor = await register('e2e_mentor', 'mentor@example.com', ['Cloudflare', 'Security']);
+  const adminReg = await register('e2e_admin', 'admin@example.com', ['Operations']);
 
   // Promote isolated admin inside the test store
   const adminRaw = store.findUserById(adminReg.user.id);
@@ -114,7 +114,7 @@ test('End-to-end Journeys A–F and security regressions', async () => {
   const savedWebhookSecret = process.env.GITHUB_WEBHOOK_SECRET;
   process.env.GITHUB_WEBHOOK_SECRET = 'test-webhook-secret-xyz';
 
-  const { server, store, founder, developer, mentor, admin } = buildFullExpressTestApp();
+  const { server, store, founder, developer, mentor, admin } = await buildFullExpressTestApp();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   assert.ok(address && typeof address === 'object');

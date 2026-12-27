@@ -1,12 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Lightbulb, Play, Save, Send } from 'lucide-react';
+import { AlertTriangle, Lightbulb, Play, Save, Send } from 'lucide-react';
 import type { AcademyLanguageTrack, AcademyLesson } from '../../lib/academy';
 
-interface WorkerTestResult {
+interface SandboxTestResult {
   name: string;
   passed: boolean;
   actual?: string;
   expected?: string;
+}
+
+export interface AcademySubmissionFeedback {
+  feedback: string;
+  passed: boolean;
+  score: number;
+  evaluatedBy: string;
+  verificationStatus?: 'verified_completion' | 'advisory_feedback';
+}
+
+export interface AcademyLabSubmitOutcome {
+  submission?: AcademySubmissionFeedback | null;
+  error?: string | null;
 }
 
 interface AcademyLabProps {
@@ -17,95 +30,173 @@ interface AcademyLabProps {
     lessonId: string;
     codeOrAnswer: string;
     mcqSelectedIndex?: number;
-    workerTestResults?: Array<{ name: string; passed: boolean }>;
     hintsUsed: number;
-  }) => Promise<{ feedback: string; passed: boolean; score: number; evaluatedBy: string } | null>;
+  }) => Promise<AcademyLabSubmitOutcome>;
 }
 
 const SANDBOX_TIMEOUT_MS = 2000;
 
-/** Isolated Blob Web Worker runner for JavaScript with no DOM/network access */
-function runJavascriptInWorker(
+function createRunId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function escapeJsonForInlineScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function buildSandboxSrcDoc(
+  runId: string,
   code: string,
   testCases: Array<{ name: string; expression: string; expected: string }>,
-): Promise<{ output: string; tests: WorkerTestResult[]; error: string | null }> {
+): string {
+  const payload = escapeJsonForInlineScript({ runId, code, tests: testCases });
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; connect-src 'none'; img-src 'none'; style-src 'none'; form-action 'none'; base-uri 'none';" />
+</head>
+<body>
+<script>
+(function() {
+  var payload = ${payload};
+  var logs = [];
+  var fakeConsole = {
+    log: function() { logs.push(Array.prototype.slice.call(arguments).map(String).join(' ')); },
+    warn: function() { logs.push(Array.prototype.slice.call(arguments).map(String).join(' ')); },
+    error: function() { logs.push(Array.prototype.slice.call(arguments).map(String).join(' ')); }
+  };
+  function send(res) {
+    parent.postMessage({
+      type: 'academy-sandbox-result',
+      runId: payload.runId,
+      ok: Boolean(res.ok),
+      output: String(res.output || ''),
+      tests: Array.isArray(res.tests) ? res.tests : [],
+      error: res.error ? String(res.error) : null
+    }, '*');
+  }
+  try {
+    var fn = new Function('console', '"use strict";\\n' + payload.code + '\\n;return { solve: typeof solve === "function" ? solve : undefined };');
+    var exported = fn(fakeConsole);
+    var tests = [];
+    for (var i = 0; i < payload.tests.length; i++) {
+      var tc = payload.tests[i];
+      try {
+        var evalFn = new Function('solve', '"use strict"; return (' + tc.expression + ');');
+        var actualVal = evalFn(exported.solve);
+        var actualStr = JSON.stringify(actualVal);
+        tests.push({
+          name: String(tc.name),
+          passed: String(actualVal) === tc.expected || actualStr === tc.expected,
+          actual: actualStr !== undefined ? actualStr : String(actualVal),
+          expected: String(tc.expected)
+        });
+      } catch (err) {
+        tests.push({
+          name: String(tc.name),
+          passed: false,
+          actual: String(err),
+          expected: String(tc.expected)
+        });
+      }
+    }
+    send({ ok: true, output: logs.join('\\n'), tests: tests, error: null });
+  } catch (err) {
+    send({ ok: false, output: logs.join('\\n'), tests: [], error: String(err) });
+  }
+})();
+</script>
+</body>
+</html>`;
+}
+
+/**
+ * Executes JavaScript strictly inside an opaque-origin `<iframe sandbox="allow-scripts">`
+ * (NO `allow-same-origin`). Messages are verified against `iframe.contentWindow`,
+ * opaque origin (`"null"`), and a per-run nonce. Results are strictly advisory.
+ */
+function runJavascriptInSandboxedIframe(
+  code: string,
+  testCases: Array<{ name: string; expression: string; expected: string }>,
+  onRegisterCleanup: (cleanup: () => void) => void,
+): Promise<{ output: string; tests: SandboxTestResult[]; error: string | null }> {
   return new Promise((resolve) => {
-    const workerSrc = `
-      self.onmessage = function(e) {
-        const logs = [];
-        const fakeConsole = {
-          log: function() { logs.push(Array.prototype.slice.call(arguments).map(String).join(' ')); },
-          warn: function() { logs.push(Array.prototype.slice.call(arguments).map(String).join(' ')); },
-          error: function() { logs.push(Array.prototype.slice.call(arguments).map(String).join(' ')); },
-        };
-        try {
-          const fn = new Function('console', '"use strict";\\n' + e.data.code + '\\n;return { solve: typeof solve === "function" ? solve : undefined };');
-          const exported = fn(fakeConsole);
-          const tests = [];
-          for (const tc of e.data.tests) {
-            try {
-              const evalFn = new Function('solve', '"use strict"; return (' + tc.expression + ');');
-              const actualVal = evalFn(exported.solve);
-              const actualStr = JSON.stringify(actualVal);
-              tests.push({
-                name: tc.name,
-                passed: String(actualVal) === tc.expected || actualStr === tc.expected,
-                actual: actualStr ?? String(actualVal),
-                expected: tc.expected,
-              });
-            } catch (err) {
-              tests.push({ name: tc.name, passed: false, actual: String(err), expected: tc.expected });
-            }
-          }
-          self.postMessage({ ok: true, output: logs.join('\\n'), tests });
-        } catch (err) {
-          self.postMessage({ ok: false, output: logs.join('\\n'), tests: [], error: String(err) });
-        }
-      };
-    `;
-    const blob = new Blob([workerSrc], { type: 'application/javascript' });
-    const url = URL.createObjectURL(blob);
-    const worker = new Worker(url);
+    const runId = createRunId();
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('sandbox', 'allow-scripts');
+    iframe.setAttribute('referrerpolicy', 'no-referrer');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.title = 'Advisory JavaScript execution sandbox';
+    iframe.className = 'hidden';
+
     let settled = false;
+    let timer = 0;
 
     const cleanup = () => {
-      worker.terminate();
-      URL.revokeObjectURL(url);
+      window.clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
     };
 
-    const timer = window.setTimeout(() => {
+    const finish = (result: { output: string; tests: SandboxTestResult[]; error: string | null }) => {
       if (settled) return;
       settled = true;
       cleanup();
-      resolve({
+      resolve(result);
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (settled) return;
+      if (event.source !== iframe.contentWindow) return;
+      if (event.origin !== 'null') return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || typeof data !== 'object') return;
+      if (data.type !== 'academy-sandbox-result' || data.runId !== runId) return;
+
+      const output = typeof data.output === 'string' ? data.output.slice(0, 20_000) : '';
+      const rawTests = Array.isArray(data.tests) ? data.tests.slice(0, 50) : [];
+      const tests: SandboxTestResult[] = rawTests
+        .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+        .map((t) => ({
+          name: typeof t.name === 'string' ? t.name : 'test',
+          passed: Boolean(t.passed),
+          actual: typeof t.actual === 'string' ? t.actual.slice(0, 500) : undefined,
+          expected: typeof t.expected === 'string' ? t.expected.slice(0, 500) : undefined,
+        }));
+      const ok = Boolean(data.ok);
+      const errorMsg = !ok
+        ? typeof data.error === 'string'
+          ? data.error.slice(0, 1000)
+          : 'Runtime error inside sandbox.'
+        : null;
+
+      finish({ output, tests, error: errorMsg });
+    };
+
+    onRegisterCleanup(() => finish({ output: '', tests: [], error: 'Sandbox run cancelled.' }));
+    window.addEventListener('message', onMessage);
+
+    timer = window.setTimeout(() => {
+      finish({
         output: '',
         tests: [],
         error: `Execution stopped after ${SANDBOX_TIMEOUT_MS}ms timeout (check for infinite loops).`,
       });
     }, SANDBOX_TIMEOUT_MS);
 
-    worker.onmessage = (event) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      cleanup();
-      const data = event.data as { ok: boolean; output: string; tests: WorkerTestResult[]; error?: string };
-      resolve({
-        output: data.output || '',
-        tests: data.tests || [],
-        error: data.ok ? null : data.error ?? 'Runtime error',
-      });
-    };
-
-    worker.onerror = (err) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      cleanup();
-      resolve({ output: '', tests: [], error: err.message || 'Sandbox worker error.' });
-    };
-
-    worker.postMessage({ code, tests: testCases });
+    iframe.srcdoc = buildSandboxSrcDoc(runId, code, testCases);
+    document.body.appendChild(iframe);
   });
 }
 
@@ -122,21 +213,29 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
   const [revealedHints, setRevealedHints] = useState<number>(0);
   const [output, setOutput] = useState<string>('');
   const [runError, setRunError] = useState<string | null>(null);
-  const [testResults, setTestResults] = useState<WorkerTestResult[]>([]);
+  const [testResults, setTestResults] = useState<SandboxTestResult[]>([]);
   const [running, setRunning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [savedNote, setSavedNote] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{
-    feedback: string;
-    passed: boolean;
-    score: number;
-    evaluatedBy: string;
-  } | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<AcademySubmissionFeedback | null>(null);
+
+  const activeCleanupRef = useRef<(() => void) | null>(null);
+  const cancelActiveRun = useCallback(() => {
+    if (activeCleanupRef.current) {
+      const fn = activeCleanupRef.current;
+      activeCleanupRef.current = null;
+      fn();
+    }
+  }, []);
+
+  useEffect(() => () => cancelActiveRun(), [cancelActiveRun]);
 
   const prevLessonRef = useRef(lesson.id);
   useEffect(() => {
     if (prevLessonRef.current === lesson.id) return;
     prevLessonRef.current = lesson.id;
+    cancelActiveRun();
     try {
       setCode(window.localStorage.getItem(storageKey) ?? lesson.exercise.starterCode);
     } catch {
@@ -148,8 +247,10 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
     setRunError(null);
     setTestResults([]);
     setFeedback(null);
+    setSubmitError(null);
     setSavedNote(null);
-  }, [lesson.id, lesson.exercise.starterCode, storageKey]);
+    setRunning(false);
+  }, [cancelActiveRun, lesson.id, lesson.exercise.starterCode, storageKey]);
 
   const handleSave = useCallback(() => {
     try {
@@ -163,9 +264,13 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
 
   const handleRun = useCallback(async () => {
     if (track.executionSupport === 'browser_worker') {
+      cancelActiveRun();
       setRunning(true);
       setRunError(null);
-      const res = await runJavascriptInWorker(code, lesson.exercise.testCases);
+      const res = await runJavascriptInSandboxedIframe(code, lesson.exercise.testCases, (fn) => {
+        activeCleanupRef.current = fn;
+      });
+      activeCleanupRef.current = null;
       setOutput(res.output);
       setRunError(res.error);
       setTestResults(res.tests);
@@ -179,37 +284,41 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
     }
     setRunError(null);
     setOutput(track.executionNote);
-  }, [code, lesson.exercise.testCases, track.executionNote, track.executionSupport]);
+  }, [cancelActiveRun, code, lesson.exercise.testCases, track.executionNote, track.executionSupport]);
+
+  const hasMcq = Boolean(lesson.exercise.mcqOptions?.length);
 
   const handleSubmit = useCallback(async () => {
     if (!signedIn) return;
     setSubmitting(true);
-    let latestTests = testResults;
-    if (track.executionSupport === 'browser_worker' && lesson.exercise.testCases.length > 0 && testResults.length === 0) {
-      const res = await runJavascriptInWorker(code, lesson.exercise.testCases);
-      latestTests = res.tests;
-      setTestResults(res.tests);
-      setOutput(res.output);
-      setRunError(res.error);
+    setSubmitError(null);
+    setFeedback(null);
+    try {
+      const outcome = await onSubmitSolution({
+        lessonId: lesson.id,
+        codeOrAnswer: hasMcq
+          ? lesson.exercise.mcqOptions?.[mcqIdx ?? -1] ?? ''
+          : code,
+        mcqSelectedIndex: hasMcq ? mcqIdx ?? undefined : undefined,
+        hintsUsed: revealedHints,
+      });
+      if (outcome.error) {
+        setSubmitError(outcome.error);
+      } else if (outcome.submission) {
+        setFeedback(outcome.submission);
+      } else {
+        setSubmitError('No evaluation response was returned by the server.');
+      }
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Submission failed.');
+    } finally {
+      setSubmitting(false);
     }
-    const result = await onSubmitSolution({
-      lessonId: lesson.id,
-      codeOrAnswer: lesson.exercise.mcqOptions
-        ? lesson.exercise.mcqOptions[mcqIdx ?? -1] ?? ''
-        : code,
-      mcqSelectedIndex: lesson.exercise.mcqOptions ? mcqIdx ?? undefined : undefined,
-      workerTestResults:
-        track.executionSupport === 'browser_worker'
-          ? latestTests.map((t) => ({ name: t.name, passed: t.passed }))
-          : undefined,
-      hintsUsed: revealedHints,
-    });
-    if (result) setFeedback(result);
-    setSubmitting(false);
-  }, [code, lesson.exercise.mcqOptions, lesson.exercise.testCases, lesson.id, mcqIdx, onSubmitSolution, revealedHints, signedIn, testResults, track.executionSupport]);
+  }, [code, hasMcq, lesson.exercise.mcqOptions, lesson.id, mcqIdx, onSubmitSolution, revealedHints, signedIn]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (hasMcq) return;
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
         void handleRun();
@@ -220,9 +329,9 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRun, handleSave]);
+  }, [handleRun, handleSave, hasMcq]);
 
-  const hasMcq = Boolean(lesson.exercise.mcqOptions?.length);
+  const isAdvisoryResult = feedback?.verificationStatus === 'advisory_feedback';
 
   return (
     <section
@@ -243,19 +352,23 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
           <h3 className="mt-1 font-display text-lg font-bold tracking-[-0.02em] text-ink">{lesson.exercise.title}</h3>
         </div>
         <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-          {track.executionSupport === 'browser_worker'
-            ? 'JS Web Worker'
-            : track.executionSupport === 'html_preview'
-              ? 'Sandboxed HTML'
-              : 'Local Rubric'}
+          {hasMcq
+            ? 'Server-verified MCQ'
+            : track.executionSupport === 'browser_worker'
+              ? 'Sandboxed JS (Advisory)'
+              : track.executionSupport === 'html_preview'
+                ? 'Sandboxed HTML'
+                : 'Advisory Review'}
         </span>
       </div>
 
       <p className="text-[12.5px] leading-relaxed text-ink-secondary max-w-[65ch]">{lesson.exercise.prompt}</p>
 
-      {track.executionSupport === 'guidance_only' && (
+      {!hasMcq && (
         <p className="font-mono text-[11px] leading-relaxed text-ink-muted">
-          Note — {track.executionNote}
+          {track.executionSupport === 'browser_worker'
+            ? 'Runs in an opaque-origin sandboxed iframe with no access to your session. Local runs are advisory only and never count as server-verified completion.'
+            : track.executionNote}
         </p>
       )}
 
@@ -265,7 +378,7 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
             const active = mcqIdx === idx;
             return (
               <button
-                key={opt}
+                key={`${idx}-${opt}`}
                 type="button"
                 onClick={() => setMcqIdx(idx)}
                 className={`w-full py-3 px-3 text-left text-xs transition-colors cursor-pointer ${
@@ -289,7 +402,7 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
               onChange={(e) => setCode(e.target.value)}
               rows={9}
               spellCheck={false}
-              aria-label="Code editor"
+              aria-label="Code or response editor"
               className="w-full bg-transparent p-3.5 font-mono text-xs leading-relaxed text-[#f5efe0] focus:outline-none"
             />
             <div className="flex items-center justify-between gap-2 border-t-[3px] border-[#8c6745] bg-[#5c432d] px-3 py-1">
@@ -349,7 +462,7 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
         <button
           type="button"
           onClick={() => void handleSubmit()}
-          disabled={submitting || !signedIn || (hasMcq && mcqIdx === null)}
+          disabled={submitting || !signedIn || (hasMcq && mcqIdx === null) || (!hasMcq && code.trim().length < 2)}
           className="ml-auto min-h-[40px] rounded inline-flex items-center gap-1.5 bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white disabled:opacity-45 cursor-pointer"
         >
           <Send className="h-3.5 w-3.5" />
@@ -371,6 +484,9 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
 
       {(output || runError || testResults.length > 0) && (
         <div className="space-y-2 rounded-sm border-2 border-[#7d5b3e]/70 bg-[#1d2236] p-3.5 font-mono text-[11px] text-[#f5efe0]">
+          <p className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-[#fbbf24]">
+            Advisory browser run — not server-verified grading evidence
+          </p>
           {runError && <p className="text-[#fca5a5]">{runError}</p>}
           {output && <pre className="whitespace-pre-wrap text-[#e2dcf0]">{output}</pre>}
           {testResults.length > 0 && (
@@ -386,10 +502,27 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
         </div>
       )}
 
+      {submitError && (
+        <div role="alert" className="flex items-start gap-2 border-l-[4px] border-danger bg-danger/10 px-4 py-3 text-xs text-ink">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-danger mt-0.5" />
+          <p className="leading-relaxed">{submitError}</p>
+        </div>
+      )}
+
       {feedback && (
-        <div className={`border-l-[4px] bg-[var(--canvas)]/75 px-4 py-3 text-xs leading-relaxed ${feedback.passed ? 'border-ok' : 'border-warn'}`}>
-          <p className={`font-mono text-[10px] font-bold uppercase tracking-[0.12em] ${feedback.passed ? 'text-ok' : 'text-warn'}`}>
-            {feedback.passed ? 'Passed' : 'Needs revision'} · Score {feedback.score}% · {feedback.evaluatedBy.replace('_', ' ')}
+        <div
+          className={`border-l-[4px] bg-[var(--canvas)]/75 px-4 py-3 text-xs leading-relaxed ${
+            isAdvisoryResult ? 'border-amber' : feedback.passed ? 'border-ok' : 'border-warn'
+          }`}
+        >
+          <p
+            className={`font-mono text-[10px] font-bold uppercase tracking-[0.12em] ${
+              isAdvisoryResult ? 'text-amber' : feedback.passed ? 'text-ok' : 'text-warn'
+            }`}
+          >
+            {isAdvisoryResult
+              ? `Advisory feedback — not verified completion · ${feedback.evaluatedBy.replace('_', ' ')}`
+              : `${feedback.passed ? 'Verified pass' : 'Needs revision'} · Score ${feedback.score}% · ${feedback.evaluatedBy.replace('_', ' ')}`}
           </p>
           <p className="mt-1 whitespace-pre-wrap text-ink-secondary">{feedback.feedback}</p>
         </div>

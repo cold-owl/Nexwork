@@ -180,7 +180,8 @@ test('public/_headers enforces connect-src self and removes obsolete interest-co
   assert.match(content, /connect-src 'self'(?:;|\s|$)/);
   assert.doesNotMatch(content, /connect-src[^;\n]*workers\.dev/i);
   assert.match(content, /script-src 'self'(?:;|\s|$)/);
-  assert.match(content, /frame-src 'none'(?:;|\s|$)/);
+  assert.match(content, /worker-src 'none'(?:;|\s|$)/);
+  assert.match(content, /frame-src https:\/\/www\.youtube-nocookie\.com(?:;|\s|$)/);
   assert.match(content, /object-src 'none'(?:;|\s|$)/);
   assert.match(content, /frame-ancestors 'none'(?:;|\s|$)/);
   assert.match(content, /base-uri 'self'(?:;|\s|$)/);

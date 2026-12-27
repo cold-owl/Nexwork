@@ -38,29 +38,41 @@ const EMAIL_TARGET_WINDOW_MS = 60 * 60 * 1000;
 const MAX_TOKENS = 2000;
 const MAX_QUOTA_KEYS = 2000;
 
+export interface EmailRoutesOptions extends EmailSendOptions {
+  maxTokens?: number;
+}
+
 export function registerEmailRoutes(
   app: express.Express,
   store: PreviewStore,
   requireAuth: (req: express.Request, res: express.Response) => ReturnType<PreviewStore['resolveSession']>,
-  options: EmailSendOptions = {},
+  options: EmailRoutesOptions = {},
 ): void {
   const tokenStore = new Map<string, StoredEmailToken>();
   const targetQuota = new Map<string, number[]>();
+  const maxTokens = options.maxTokens ?? MAX_TOKENS;
+  const IP_LIMIT_PER_HOUR = 15;
 
-  const checkTargetLimit = (bucketKey: string): boolean => {
+  const checkTargetLimit = (bucketKey: string, maxRequests = EMAIL_TARGET_LIMIT_PER_HOUR): boolean => {
     const nowMs = (options.nowMs ?? Date.now)();
     const cutoff = nowMs - EMAIL_TARGET_WINDOW_MS;
     let stamps = targetQuota.get(bucketKey);
     if (!stamps) {
       if (targetQuota.size >= MAX_QUOTA_KEYS) {
-        const oldest = targetQuota.keys().next().value;
-        if (oldest !== undefined) targetQuota.delete(oldest);
+        // Evict stale quota entries first before refusing or dropping oldest
+        for (const [k, v] of targetQuota) {
+          if (v.every((ts) => ts <= cutoff)) targetQuota.delete(k);
+        }
+        if (targetQuota.size >= MAX_QUOTA_KEYS) {
+          const oldest = targetQuota.keys().next().value;
+          if (oldest !== undefined) targetQuota.delete(oldest);
+        }
       }
       stamps = [];
       targetQuota.set(bucketKey, stamps);
     }
     const active = stamps.filter((ts) => ts > cutoff);
-    if (active.length >= EMAIL_TARGET_LIMIT_PER_HOUR) {
+    if (active.length >= maxRequests) {
       targetQuota.set(bucketKey, active);
       return false;
     }
@@ -69,12 +81,23 @@ export function registerEmailRoutes(
     return true;
   };
 
-  const storeToken = (tokenHash: string, entry: StoredEmailToken) => {
-    if (tokenStore.size >= MAX_TOKENS) {
-      const oldest = tokenStore.keys().next().value;
-      if (oldest !== undefined) tokenStore.delete(oldest);
+  /**
+   * Stores a new hashed token only after purging expired/used records.
+   * Never evicts valid unexpired tokens belonging to other users.
+   */
+  const storeToken = (tokenHash: string, entry: StoredEmailToken, nowMs: number): boolean => {
+    if (tokenStore.size >= maxTokens) {
+      for (const [k, existing] of tokenStore) {
+        if (existing.usedAt !== null || existing.expiresAtMs <= nowMs) {
+          tokenStore.delete(k);
+        }
+      }
+    }
+    if (tokenStore.size >= maxTokens) {
+      return false;
     }
     tokenStore.set(tokenHash, entry);
+    return true;
   };
 
   app.get('/api/email/status', (_req, res) => {
@@ -101,8 +124,13 @@ export function registerEmailRoutes(
     }
 
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
-    const bucket = `reset:${await sha256Hex(normalizedEmail)}`;
-    if (!checkTargetLimit(bucket)) {
+    const clientIp = req.ip || 'unknown';
+    const ipBucket = `reset-ip:${await sha256Hex(clientIp)}`;
+    const accountBucket = `reset:${await sha256Hex(normalizedEmail)}`;
+    const ipAllowed = checkTargetLimit(ipBucket, IP_LIMIT_PER_HOUR);
+    const accountAllowed = checkTargetLimit(accountBucket, EMAIL_TARGET_LIMIT_PER_HOUR);
+
+    if (!ipAllowed || !accountAllowed) {
       res.json({
         accepted: true,
         emailDeliveryConfigured: true,
@@ -113,16 +141,25 @@ export function registerEmailRoutes(
     }
 
     const user = store.findUserByEmail(normalizedEmail);
+    const rawToken = generateOpaqueToken(32);
+    const tokenHash = await sha256Hex(rawToken);
+    const nowMs = (options.nowMs ?? Date.now)();
+
     if (user && !user.isDemo && !user.deactivatedAt) {
-      const rawToken = generateOpaqueToken(32);
-      const tokenHash = await sha256Hex(rawToken);
-      const nowMs = (options.nowMs ?? Date.now)();
-      storeToken(tokenHash, {
-        userId: user.id,
-        purpose: 'password_reset',
-        expiresAtMs: nowMs + PASSWORD_RESET_TTL_MS,
-        usedAt: null,
-      });
+      const stored = storeToken(
+        tokenHash,
+        {
+          userId: user.id,
+          purpose: 'password_reset',
+          expiresAtMs: nowMs + PASSWORD_RESET_TTL_MS,
+          usedAt: null,
+        },
+        nowMs,
+      );
+      if (!stored) {
+        res.status(503).json({ error: 'Password reset service is temporarily at capacity. Please try again shortly.' });
+        return;
+      }
       const emailContent = buildPasswordResetEmail({
         appPublicUrl: emailConfig.appPublicUrl,
         displayName: user.displayName,
@@ -157,12 +194,13 @@ export function registerEmailRoutes(
       return;
     }
 
-    const result = store.resetPasswordByUserId(entry.userId, parsed.data.newPassword);
+    // Reserve atomically before awaiting async password hashing to block concurrent replays
+    entry.usedAt = new Date(nowMs).toISOString();
+    const result = await store.resetPasswordByUserId(entry.userId, parsed.data.newPassword);
     if ('error' in result) {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    entry.usedAt = new Date(nowMs).toISOString();
     res.json({ ok: true, message: 'Your password has been reset. You can now sign in with your new password.' });
   });
 
@@ -200,12 +238,20 @@ export function registerEmailRoutes(
     const rawToken = generateOpaqueToken(32);
     const tokenHash = await sha256Hex(rawToken);
     const nowMs = (options.nowMs ?? Date.now)();
-    storeToken(tokenHash, {
-      userId: user.id,
-      purpose: 'verify_email',
-      expiresAtMs: nowMs + EMAIL_VERIFY_TTL_MS,
-      usedAt: null,
-    });
+    const stored = storeToken(
+      tokenHash,
+      {
+        userId: user.id,
+        purpose: 'verify_email',
+        expiresAtMs: nowMs + EMAIL_VERIFY_TTL_MS,
+        usedAt: null,
+      },
+      nowMs,
+    );
+    if (!stored) {
+      res.status(503).json({ error: 'Verification service is temporarily at capacity. Please try again shortly.' });
+      return;
+    }
 
     const emailContent = buildVerificationEmail({
       appPublicUrl: emailConfig.appPublicUrl,

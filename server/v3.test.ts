@@ -6,13 +6,13 @@ import { PreviewStore } from './store.ts';
 import { registerV3Routes } from './v3Store.ts';
 import type { PublicUser } from '../src/types/domain.ts';
 
-function startTestApp() {
+async function startTestApp() {
   const store = new PreviewStore();
   const app = express();
   app.use(express.json());
 
   const usersByToken = new Map<string, PublicUser>();
-  const regMember = store.registerUser({
+  const regMember = await store.registerUser({
     username: 'member_one',
     email: 'member1@example.com',
     password: 'Password123!',
@@ -22,7 +22,7 @@ function startTestApp() {
   if ('error' in regMember) throw new Error(regMember.error);
   usersByToken.set('tok-member', regMember.user);
 
-  const regOther = store.registerUser({
+  const regOther = await store.registerUser({
     username: 'member_two',
     email: 'member2@example.com',
     password: 'Password123!',
@@ -105,7 +105,7 @@ test('Draftwork 3.0 Express API authorization & core invariants', async () => {
   delete process.env.AI_API_KEY;
   delete process.env.GEMINI_API_KEY;
 
-  const { server, member, other, postId, realCommentId } = startTestApp();
+  const { server, member, other, postId, realCommentId } = await startTestApp();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   assert.ok(address && typeof address === 'object');

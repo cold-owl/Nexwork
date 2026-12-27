@@ -296,16 +296,18 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
   '0025_atomic_review_outbox.sql',
   '0026_the_academy.sql',
   '0027_ai_authored_academy_plans.sql',
+  '0028_academy_integrity_and_quotas.sql',
+  '0029_distributed_rate_limits.sql',
 ]);
 
 export const MIGRATION_RANGE_LABEL = `0001-${String(ALL_MIGRATIONS_FULL.length).padStart(4, '0')}`;
-export const EXPECTED_FULL_INDEX_COUNT = 215;
+export const EXPECTED_FULL_INDEX_COUNT = 222;
 export const EXPECTED_FULL_TRIGGER_COUNT = 35;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
-  'academy_concept_mastery', 'academy_forum_posts', 'academy_forum_replies',
-  'academy_forum_reports', 'academy_lesson_progress', 'academy_learner_profiles',
-  'academy_mentor_messages', 'academy_submissions', 'academy_generated_plans',
+  'academy_ai_usage_reservations', 'academy_concept_mastery', 'academy_forum_posts', 'academy_forum_replies',
+  'academy_forum_reports', 'academy_lesson_progress', 'academy_lesson_sessions', 'academy_learner_profiles',
+  'academy_mentor_messages', 'academy_submissions', 'academy_generated_plans', 'rate_limit_buckets',
   'account_restrictions', 'ai_usage_logs', 'api_keys', 'async_team_updates',
   'attribution_disputes', 'audit_logs', 'automation_executions', 'bookmarks',
   'cloud_workspace_records', 'community_accepted_answers', 'community_bookmarks',

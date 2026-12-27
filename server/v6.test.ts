@@ -28,14 +28,14 @@ test('v6 Extensions Registry, honest Cloud endpoints, and removal of legacy /api
   const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
 
   try {
-    const regAlice = store.registerUser({
+    const regAlice = await store.registerUser({
       username: 'alice-v6',
       displayName: 'Alice Builder',
       email: 'alice-v6@example.com',
       password: 'Password123!',
       skills: ['TypeScript'],
     });
-    const regBob = store.registerUser({
+    const regBob = await store.registerUser({
       username: 'bob-v6',
       displayName: 'Bob Tester',
       email: 'bob-v6@example.com',

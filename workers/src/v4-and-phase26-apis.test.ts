@@ -917,7 +917,8 @@ test('personal data export includes the owner’s Academy and AI usage records w
   assert.equal(response.json.academy.forumReplies.length, 1);
   assert.equal(response.json.academy.forumReports.length, 1);
   assert.equal(response.json.academy.generatedPlans.length, 1);
-  assert.equal(response.json.academy.generatedPlans[0].plan_json, '{"privateAnswerKey":2}');
+  assert.equal(Object.hasOwn(response.json.academy.generatedPlans[0], 'plan_json'), false);
+  assert.doesNotMatch(JSON.stringify(response.json.academy.generatedPlans), /privateAnswerKey|mcqAnswerIndex|answerExplanation/);
   assert.equal(response.json.aiUsageLogs.length, 1);
   assert.equal(response.json.aiUsageLogs[0].id, 'ai-usage-export');
   assert.equal(response.json.projectActivity.projects[0].id, 'project-export');

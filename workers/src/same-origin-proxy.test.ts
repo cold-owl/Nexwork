@@ -374,8 +374,8 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     );
     assert.equal(badOriginRes.status, 403);
 
-    // Allowlisted Referer fallback works when Origin is omitted
-    const refererFallbackRes = await worker.fetch(
+    // Referer alone does NOT substitute for a missing Origin header on cookie-authenticated mutations
+    const refererOnlyRes = await worker.fetch(
       new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/community/topics/subscriptions', {
         method: 'POST',
         headers: {
@@ -388,7 +388,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
       }),
       env
     );
-    assert.equal(refererFallbackRes.status, 200);
+    assert.equal(refererOnlyRes.status, 403);
 
     // Cross-origin CORS allows only exact ALLOWED_ORIGINS
     const goodCors = await worker.fetch(

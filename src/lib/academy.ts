@@ -1558,7 +1558,87 @@ export function buildAdaptiveRecommendations(params: {
   return { nextLesson, revisionConcepts, planLessons, overallCompletionPct };
 }
 
-/** Compute deterministic concept mastery strictly from real submission evidence */
+/**
+ * Server-validated study session constants.
+ * Prevents clients from submitting arbitrarily inflated timeSpentSeconds or fake video completion.
+ */
+export const LESSON_SESSION_MAX_HEARTBEAT_DELTA_SECONDS = 90;
+export const LESSON_SESSION_INACTIVITY_TIMEOUT_SECONDS = 300;
+export const LESSON_SESSION_VIDEO_COMPLETION_RATIO = 0.85;
+
+/**
+ * Pure server-side elapsed-time delta validator for lesson study sessions.
+ * Clamps elapsed time to actual wall-clock time since the last heartbeat, caps each
+ * heartbeat at LESSON_SESSION_MAX_HEARTBEAT_DELTA_SECONDS, and resets/returns 0 if inactive.
+ */
+export function computeValidatedSessionDeltaSeconds(params: {
+  lastHeartbeatIso: string;
+  nowIso: string;
+  active: boolean;
+}): { deltaSeconds: number; inactiveExpired: boolean } {
+  if (!params.active) {
+    return { deltaSeconds: 0, inactiveExpired: false };
+  }
+  const lastMs = Date.parse(params.lastHeartbeatIso);
+  const nowMs = Date.parse(params.nowIso);
+  if (!Number.isFinite(lastMs) || !Number.isFinite(nowMs) || nowMs <= lastMs) {
+    return { deltaSeconds: 0, inactiveExpired: false };
+  }
+  const elapsedSeconds = Math.floor((nowMs - lastMs) / 1000);
+  if (elapsedSeconds > LESSON_SESSION_INACTIVITY_TIMEOUT_SECONDS) {
+    return { deltaSeconds: 0, inactiveExpired: true };
+  }
+  return {
+    deltaSeconds: Math.min(elapsedSeconds, LESSON_SESSION_MAX_HEARTBEAT_DELTA_SECONDS),
+    inactiveExpired: false,
+  };
+}
+
+/**
+ * Pure MCQ scoring rule:
+ * - Wrong answer: passed=false, score=35 (records effort while triggering revision).
+ * - Correct answer: passed=true, score=max(70, 100 - hintsUsed * 10).
+ * - Out-of-range option index returns null (caller must reject with 400).
+ */
+export function gradeMcqSubmission(params: {
+  selectedIndex: number;
+  correctIndex: number;
+  optionCount: number;
+  hintsUsed: number;
+}): { passed: boolean; score: number } | null {
+  const { selectedIndex, correctIndex, optionCount, hintsUsed } = params;
+  if (
+    !Number.isInteger(selectedIndex) ||
+    !Number.isInteger(correctIndex) ||
+    !Number.isInteger(optionCount) ||
+    optionCount < 2 ||
+    selectedIndex < 0 ||
+    selectedIndex >= optionCount ||
+    correctIndex < 0 ||
+    correctIndex >= optionCount
+  ) {
+    return null;
+  }
+  const safeHints = Math.max(0, Math.min(20, Math.floor(Number.isFinite(hintsUsed) ? hintsUsed : 0)));
+  const passed = selectedIndex === correctIndex;
+  const score = passed ? Math.max(70, 100 - safeHints * 10) : 35;
+  return { passed, score };
+}
+
+/**
+ * Compute deterministic concept mastery strictly from real assessment evidence.
+ *
+ * Mathematical formula (for each concept linked to the assessed lesson):
+ *   attempts' = prev.attempts + 1
+ *   passes'   = prev.passes + (passed ? 1 : 0)
+ *   passRate  = (passes' / attempts') * 100
+ *   score'    = attempts === 0
+ *                 ? clamp(0..100, round(score))
+ *                 : clamp(0..100, round(prev.masteryScore * 0.45 + score * 0.35 + passRate * 0.20))
+ *   needsRevision = (!passed) || (score' < 65)
+ *
+ * Verified mastery threshold for Achievement Gallery medallions is score' >= 80.
+ */
 export function updateConceptMastery(
   existing: Record<string, ConceptMasteryRecord>,
   concepts: string[],
@@ -1567,6 +1647,7 @@ export function updateConceptMastery(
   nowIso: string,
 ): Record<string, ConceptMasteryRecord> {
   const next: Record<string, ConceptMasteryRecord> = { ...existing };
+  const clampedScore = Math.max(0, Math.min(100, Number.isFinite(score) ? score : 0));
   for (const concept of concepts) {
     const prev = next[concept] ?? {
       concept,
@@ -1578,19 +1659,20 @@ export function updateConceptMastery(
     };
     const attempts = prev.attempts + 1;
     const passes = prev.passes + (passed ? 1 : 0);
-    // Weighted blend of real pass rate and latest assessment score
     const passRate = (passes / attempts) * 100;
-    const masteryScore = Math.round(
-      prev.attempts === 0 ? score : prev.masteryScore * 0.45 + score * 0.35 + passRate * 0.2,
+    const rawMastery = Math.round(
+      prev.attempts === 0 ? clampedScore : prev.masteryScore * 0.45 + clampedScore * 0.35 + passRate * 0.2,
     );
+    const masteryScore = Math.max(0, Math.min(100, rawMastery));
     next[concept] = {
       concept,
       attempts,
       passes,
-      masteryScore: Math.max(0, Math.min(100, masteryScore)),
+      masteryScore,
       lastPracticedAt: nowIso,
       needsRevision: !passed || masteryScore < 65,
     };
   }
   return next;
 }
+

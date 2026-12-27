@@ -1,20 +1,15 @@
 import { z } from 'zod';
+import { sanitizeExternalUrl } from './security/safeExternalUrl';
 
 z.config({ jitless: true });
 
 /**
  * Validates that a user-supplied URL uses strictly http: or https: schemes,
- * blocking javascript:, data:, vbscript:, and malformed relative injections.
+ * blocking javascript:, data:, vbscript:, embedded credentials, control-char
+ * smuggling, and malformed relative injections.
  */
 export function isSafeHttpUrl(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
+  return sanitizeExternalUrl(value) !== null;
 }
 
 /**

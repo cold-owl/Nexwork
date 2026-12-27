@@ -51,23 +51,42 @@ test('Academy preview never reuses Gemini-only credentials for a selected custom
   withEnv({ ACADEMY_AI_ENDPOINT: 'https://ai.example.test/v1/chat/completions', GEMINI_API_KEY: 'gemini-only-secret' }, () => {
     const config = resolveAcademyAiConfig();
     assert.equal(config.configured, false);
-    assert.equal(config.provider, 'openai_compatible');
+    assert.equal(config.provider, null);
+    assert.equal(config.diagnosticCode, 'MISSING_PROVIDER');
     assert.equal(config.apiKey, null);
   });
 });
 
-test('Academy preview accepts credentials explicitly matched to their selected provider', () => {
-  withEnv({ AI_PROVIDER: 'openai', AI_API_KEY: 'openai-key' }, () => {
+test('Academy preview accepts credentials explicitly matched to their selected provider and explicit model', () => {
+  withEnv({ AI_PROVIDER: 'openai', AI_MODEL: 'gpt-4o-mini-explicit', AI_API_KEY: 'openai-key' }, () => {
     const config = resolveAcademyAiConfig();
     assert.equal(config.configured, true);
     assert.equal(config.provider, 'openai_compatible');
+    assert.equal(config.model, 'gpt-4o-mini-explicit');
     assert.equal(config.apiKey, 'openai-key');
   });
 
-  withEnv({ ACADEMY_AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'gemini-key' }, () => {
+  withEnv({ ACADEMY_AI_PROVIDER: 'gemini', ACADEMY_AI_MODEL: 'gemini-explicit-model', GEMINI_API_KEY: 'gemini-key' }, () => {
     const config = resolveAcademyAiConfig();
     assert.equal(config.configured, true);
     assert.equal(config.provider, 'gemini');
+    assert.equal(config.model, 'gemini-explicit-model');
     assert.equal(config.apiKey, 'gemini-key');
+  });
+});
+
+test('Academy preview refuses unconfigured model defaults instead of falling back to gemini-helium', () => {
+  withEnv({ ACADEMY_AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'gemini-key' }, () => {
+    const config = resolveAcademyAiConfig();
+    assert.equal(config.configured, false);
+    assert.equal(config.model, null);
+    assert.equal(config.diagnosticCode, 'MISSING_MODEL');
+  });
+
+  withEnv({ AI_PROVIDER: 'openai', AI_API_KEY: 'openai-key' }, () => {
+    const config = resolveAcademyAiConfig();
+    assert.equal(config.configured, false);
+    assert.equal(config.model, null);
+    assert.equal(config.diagnosticCode, 'MISSING_MODEL');
   });
 });

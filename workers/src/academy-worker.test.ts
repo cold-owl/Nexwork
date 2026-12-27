@@ -30,22 +30,28 @@ function createSqliteD1(migrations = MIGRATIONS): { db: DatabaseSync; d1: D1Data
     },
   });
 
+  let batchQueue: Promise<void> = Promise.resolve();
   const d1: D1Database = {
     prepare(sql: string) { return makeStatement(sql); },
-    async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
-      const results: D1Result<T>[] = [];
-      db.exec('BEGIN');
-      try {
-        for (const statement of statements) {
-          const result = await statement.run();
-          results.push({ results: [], success: result.success, meta: result.meta });
+    batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+      const run = async (): Promise<D1Result<T>[]> => {
+        const results: D1Result<T>[] = [];
+        db.exec('BEGIN');
+        try {
+          for (const statement of statements) {
+            const result = await statement.run();
+            results.push({ results: [], success: result.success, meta: result.meta });
+          }
+          db.exec('COMMIT');
+          return results;
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
         }
-        db.exec('COMMIT');
-        return results;
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
+      };
+      const result = batchQueue.then(run, run);
+      batchQueue = result.then(() => undefined, () => undefined);
+      return result;
     },
   };
   return { db, d1 };
@@ -249,10 +255,11 @@ test('Academy mentor, forum, replies, accepted answers, and reports persist with
   }
 });
 
-test('Academy video discovery degrades honestly and migration errors identify 0026 versus 0027', async () => {
+test('Academy video discovery degrades honestly and migration errors identify 0026, 0027, and 0028', async () => {
   const { db, d1 } = createSqliteD1();
-  const legacy = createSqliteD1(MIGRATIONS.slice(0, -2));
-  const withoutPlans = createSqliteD1(MIGRATIONS.slice(0, -1));
+  const legacy = createSqliteD1(MIGRATIONS.filter((f) => f < '0026_'));
+  const withoutPlans = createSqliteD1(MIGRATIONS.filter((f) => f < '0027_'));
+  const withoutIntegrity = createSqliteD1(MIGRATIONS.filter((f) => f < '0028_'));
   try {
     const videos = await invoke(d1, null, '/api/academy/videos?q=database%20indexes');
     assert.equal(videos.status, 200);
@@ -267,16 +274,22 @@ test('Academy video discovery degrades honestly and migration errors identify 00
     assert.equal(pendingBody.status, 'migration_pending');
     assert.equal(pendingBody.requiredMigration, '0026_the_academy.sql');
 
-    // The base Academy schema can exist while the generated-plan tables still require 0027.
     const planPending = await invoke(withoutPlans.d1, makeUser(), '/api/academy/plan');
     assert.equal(planPending.status, 501);
     const planPendingBody = await readJson<{ status: string; requiredMigration: string }>(planPending);
     assert.equal(planPendingBody.status, 'migration_pending');
     assert.equal(planPendingBody.requiredMigration, '0027_ai_authored_academy_plans.sql');
+
+    const integrityPending = await invoke(withoutIntegrity.d1, makeUser(), '/api/academy/plan/history');
+    assert.equal(integrityPending.status, 501);
+    const integrityBody = await readJson<{ status: string; requiredMigration: string }>(integrityPending);
+    assert.equal(integrityBody.status, 'migration_pending');
+    assert.equal(integrityBody.requiredMigration, '0028_academy_integrity_and_quotas.sql');
   } finally {
     db.close();
     legacy.db.close();
     withoutPlans.db.close();
+    withoutIntegrity.db.close();
   }
 });
 
@@ -381,6 +394,7 @@ test('AI-authored Academy plans are generated from profile, persisted, safely pr
       focus: 'Build a tested command-line task manager',
     }, {
       ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_MODEL: 'gemini-test-model',
       ACADEMY_AI_API_KEY: 'test-only-key',
     });
     assert.equal(generated.status, 201, await generated.clone().text());
@@ -451,6 +465,7 @@ test('AI-authored Academy plans are generated from profile, persisted, safely pr
       focus: 'Add a small REST API to the existing task manager',
     }, {
       ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_MODEL: 'gemini-test-model',
       ACADEMY_AI_API_KEY: 'test-only-key',
     });
     assert.equal(regenerated.status, 201, await regenerated.clone().text());
@@ -498,9 +513,10 @@ test('Academy never uses Gemini-only credentials with a different configured pro
     }) as typeof fetch;
 
     const response = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {
-      focus: 'Build a tested CLI',
+      focus: 'Create a small tested command-line tool',
     }, {
       AI_PROVIDER: 'openai',
+      AI_MODEL: 'gpt-4o-mini-explicit',
       GEMINI_API_KEY: 'gemini-only-secret',
     });
     assert.equal(response.status, 503);
@@ -513,7 +529,7 @@ test('Academy never uses Gemini-only credentials with a different configured pro
   }
 });
 
-test('Academy AI plan generation enforces the shared D1 hourly quota across isolates', async () => {
+test('Academy AI plan generation enforces atomic hourly quota reservations with stale TTL recovery', async () => {
   const { db, d1 } = createSqliteD1();
   const user = makeUser('academy-quota-user');
   const originalFetch = globalThis.fetch;
@@ -534,12 +550,13 @@ test('Academy AI plan generation enforces the shared D1 hourly quota across isol
     assert.equal(profileResponse.status, 200);
 
     const now = new Date().toISOString();
-    const insertUsage = db.prepare(
-      "INSERT INTO ai_usage_logs (id,user_id,project_id,task_id,provider_name,authorized_private_context,status,created_at) " +
-      "VALUES (?, ?, NULL, 'academy_plan_generate', 'gemini', 0, 'succeeded', ?)",
+    const futureExpiry = new Date(Date.now() + 120_000).toISOString();
+    const insertRes = db.prepare(
+      "INSERT INTO academy_ai_usage_reservations (id,user_id,operation,provider,model,status,estimated_tokens,actual_tokens,expires_at,created_at,finalized_at) " +
+      "VALUES (?, ?, 'plan_generation', 'gemini', 'gemini-test-model', 'succeeded', 4000, 3500, ?, ?, ?)",
     );
     for (let index = 0; index < 5; index++) {
-      insertUsage.run('academy-plan-usage-' + index, user.id, now);
+      insertRes.run('academy-plan-usage-' + index, user.id, futureExpiry, now, now);
     }
 
     let providerCalled = false;
@@ -552,6 +569,7 @@ test('Academy AI plan generation enforces the shared D1 hourly quota across isol
       focus: 'Create a small tested command-line tool',
     }, {
       ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_MODEL: 'gemini-test-model',
       ACADEMY_AI_API_KEY: 'quota-test-key',
     });
     assert.equal(response.status, 429);
@@ -559,10 +577,303 @@ test('Academy AI plan generation enforces the shared D1 hourly quota across isol
     assert.equal(body.code, 'AI_CAPABILITY_RATE_LIMITED');
     assert.ok(body.retryAfterSeconds > 0);
     assert.equal(providerCalled, false);
-    const count = db.prepare(
-      "SELECT COUNT(*) AS count FROM ai_usage_logs WHERE user_id = ? AND task_id = 'academy_plan_generate'",
+
+    // Replace one succeeded row with an expired 'reserved' row — recovery frees a slot and marks it 'expired'.
+    db.prepare(
+      "UPDATE academy_ai_usage_reservations SET status = 'reserved', expires_at = ? WHERE id = 'academy-plan-usage-0'",
+    ).run(new Date(Date.now() - 60_000).toISOString());
+
+    globalThis.fetch = (async () => new Response('upstream boom', { status: 502 })) as typeof fetch;
+    const retried = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {
+      focus: 'Create a small tested command-line tool',
+    }, {
+      ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_MODEL: 'gemini-test-model',
+      ACADEMY_AI_API_KEY: 'quota-test-key',
+    });
+    assert.equal(retried.status, 502);
+
+    const expiredRow = db.prepare(
+      "SELECT status FROM academy_ai_usage_reservations WHERE id = 'academy-plan-usage-0'",
+    ).get() as { status: string };
+    assert.equal(expiredRow.status, 'expired');
+
+    const succeededCount = db.prepare(
+      "SELECT COUNT(*) AS count FROM academy_ai_usage_reservations WHERE user_id = ? AND status = 'succeeded'",
     ).get(user.id) as { count: number };
-    assert.equal(Number(count.count), 5);
+    assert.equal(Number(succeededCount.count), 4);
+
+    const failedCount = db.prepare(
+      "SELECT COUNT(*) AS count FROM academy_ai_usage_reservations WHERE user_id = ? AND status = 'failed'",
+    ).get(user.id) as { count: number };
+    assert.equal(Number(failedCount.count), 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});
+
+test('Academy Phase 2 enforces strict plan JSON, secret-free endpoints, study session caps, advisory coding reviews, and version history', async () => {
+  const { db, d1 } = createSqliteD1();
+  const user = makeUser('academy-phase2-user');
+  const originalFetch = globalThis.fetch;
+  try {
+    db.prepare(
+      'INSERT INTO users (id,username,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+    ).run(user.id, user.username, user.email, user.display_name, user.created_at, user.updated_at);
+    await invoke(d1, user, '/api/academy/profile', 'PUT', {
+      experienceLevel: 'beginner',
+      knownLanguages: [],
+      targetLanguages: ['javascript'],
+      goalId: 'python-zero',
+      customGoal: 'Build a clean CLI scheduler',
+      pace: 'steady',
+      dailyMinutes: 40,
+      explanationStyle: 'step_by_step',
+    });
+
+    // 1. Unconfigured health returns 503 and missing explicit model returns 503 with diagnosticCode MISSING_MODEL
+    const health = await invoke(d1, null, '/api/academy/health');
+    assert.equal(health.status, 503);
+    const configuredHealth = await invoke(d1, null, '/api/academy/health', 'GET', undefined, {
+      ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_MODEL: 'gemini-test-model',
+      ACADEMY_AI_API_KEY: 'key-for-health',
+    });
+    assert.equal(configuredHealth.status, 200);
+    const missingModel = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {
+      focus: 'Build a clean CLI scheduler',
+    }, {
+      ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_API_KEY: 'key-without-model',
+    });
+    assert.equal(missingModel.status, 503);
+    assert.equal((await readJson<{ diagnosticCode: string }>(missingModel)).diagnosticCode, 'MISSING_MODEL');
+
+    // 2. Surrounding prose in model JSON is rejected (no indexOf('{') slicing)
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: 'Sure! Here is your plan: {"title":"x"} Hope it helps!' }] } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+    const proseRejected = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {
+      focus: 'Build a clean CLI scheduler',
+    }, {
+      ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_MODEL: 'gemini-test-model',
+      ACADEMY_AI_API_KEY: 'test-key',
+    });
+    assert.equal(proseRejected.status, 502);
+
+    // 3. Valid plan with mixed MCQ + coding lessons
+    const planPayload = {
+      schemaVersion: 1,
+      title: 'JavaScript Scheduler Engineering',
+      summary: 'A focused path through JavaScript fundamentals and clean task scheduling logic.',
+      targetOutcome: 'Build a predictable scheduling library with clear tests.',
+      estimatedWeeks: 3,
+      tracks: [{
+        name: 'JavaScript Scheduling',
+        paradigm: 'Functional and modular JavaScript',
+        difficulty: 'beginner',
+        summary: 'Learn JavaScript by building a deterministic scheduler.',
+        ecosystem: 'Node.js and ES modules',
+        lessons: [
+          {
+            key: 'pure-helpers', title: 'Pure Helper Functions', stage: 'foundation', difficulty: 'beginner',
+            estimatedMinutes: 25, prerequisiteKeys: [],
+            objectives: ['Write deterministic pure helpers', 'Avoid mutating shared state'],
+            explanation: 'Pure functions depend only on their input arguments and return consistent results without mutating external state. That property makes scheduling logic easier to test and debug.',
+            codeLanguage: 'javascript', codeTitle: 'Pure formatter', code: 'export const label = (name) => name.trim();',
+            walkthrough: ['Trim whitespace from the input name.', 'Return the trimmed result without side effects.'],
+            concepts: ['pure-functions'], videoSearchQuery: 'javascript pure functions tutorial',
+            exerciseKind: 'mcq',
+            question: 'Which statement accurately describes a pure function?',
+            options: ['It mutates global state', 'It depends only on inputs', 'It reads system clock', 'It throws on valid input'],
+            answerIndex: 1, answerExplanation: 'UNIQUE_SECRET_EXPLANATION_TOKEN_101',
+            hints: ['Consider how inputs relate to outputs.'], evaluationCriteria: ['Identifies determinism'],
+            expectedOutputHint: 'UNIQUE_SECRET_OUTPUT_HINT_202', starterCode: '',
+          },
+          {
+            key: 'queue-logic', title: 'Implement Task Queue', stage: 'guided_practice', difficulty: 'beginner',
+            estimatedMinutes: 35, prerequisiteKeys: ['pure-helpers'],
+            objectives: ['Implement enqueue and dequeue logic', 'Preserve FIFO ordering'],
+            explanation: 'A FIFO queue returns the earliest added element first. Modeling queue behavior cleanly prevents subtle ordering bugs when scheduling jobs.',
+            codeLanguage: 'javascript', codeTitle: 'Simple queue', code: 'const next = queue.shift();',
+            walkthrough: ['Push new tasks onto the tail.', 'Shift the oldest task from the head.'],
+            concepts: ['queues'], videoSearchQuery: 'javascript queue data structure',
+            exerciseKind: 'coding',
+            question: 'Which behavior defines a FIFO queue?',
+            options: ['Oldest item leaves first', 'Newest item leaves first', 'Random item leaves first', 'Largest item leaves first'],
+            answerIndex: 0, answerExplanation: 'FIFO stands for first-in, first-out.',
+            hints: ['Think of a line at a ticket counter.'], evaluationCriteria: ['Maintains FIFO ordering'],
+            expectedOutputHint: 'Return the earliest item added.', starterCode: 'function solve(items) { return items[0]; }',
+          },
+          {
+            key: 'retry-policy', title: 'Retry Policies', stage: 'understanding', difficulty: 'beginner',
+            estimatedMinutes: 30, prerequisiteKeys: ['queue-logic'],
+            objectives: ['Bound retry attempts', 'Apply exponential backoff caps'],
+            explanation: 'Retries should be capped and spaced out with backoff so temporary failures recover without overwhelming downstream services.',
+            codeLanguage: 'javascript', codeTitle: 'Backoff math', code: 'const delay = base * 2 ** attempt;',
+            walkthrough: ['Multiply base delay by exponential factor.', 'Cap at a safe maximum delay.'],
+            concepts: ['retries'], videoSearchQuery: 'exponential backoff retry policy',
+            question: 'Why should exponential backoff include a maximum cap?',
+            options: ['To delete logs automatically', 'To avoid excessively long waits', 'To disable error handling', 'To double CPU usage'],
+            answerIndex: 1, answerExplanation: 'A cap prevents wait durations from growing without bound.',
+            hints: ['Think about what happens after many consecutive failures.'], evaluationCriteria: ['Understands bounded backoff'],
+            expectedOutputHint: 'Prevents unbounded delay growth.', starterCode: '',
+          },
+          {
+            key: 'queue-tests', title: 'Verify Queue Behavior', stage: 'assessment', difficulty: 'beginner',
+            estimatedMinutes: 35, prerequisiteKeys: ['retry-policy'],
+            objectives: ['Verify edge cases', 'Protect empty queues from crashes'],
+            explanation: 'Testing empty queues and single-item queues ensures your scheduler handles boundary states safely without crashing.',
+            codeLanguage: 'javascript', codeTitle: 'Edge assertion', code: 'assert.equal(dequeue([]), undefined);',
+            walkthrough: ['Call dequeue with an empty array.', 'Verify undefined is returned safely.'],
+            concepts: ['testing'], videoSearchQuery: 'javascript unit testing boundary cases',
+            question: 'Which boundary case should every queue test cover?',
+            options: ['Only a 5-item queue', 'An empty queue', 'Unrelated CSS rules', 'Server DNS records'],
+            answerIndex: 1, answerExplanation: 'Empty queues catch null/undefined handling bugs.',
+            hints: ['Consider the smallest possible queue size.'], evaluationCriteria: ['Tests empty boundaries'],
+            expectedOutputHint: 'An empty queue.', starterCode: '',
+          },
+        ],
+      }],
+    };
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(planPayload) }] } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    const created = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {
+      focus: 'Build a clean CLI scheduler',
+    }, {
+      ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_MODEL: 'gemini-test-model',
+      ACADEMY_AI_API_KEY: 'test-key',
+    });
+    assert.equal(created.status, 201, await created.clone().text());
+    const createdText = await created.clone().text();
+    assert.doesNotMatch(createdText, /UNIQUE_SECRET_EXPLANATION_TOKEN_101|UNIQUE_SECRET_OUTPUT_HINT_202|mcqAnswerIndex/);
+    const createdBody = await readJson<{ plan: { tracks: Array<{ lessons: Array<{ id: string }> }> } }>(created);
+    const l1 = createdBody.plan.tracks[0].lessons[0].id;
+    const l2 = createdBody.plan.tracks[0].lessons[1].id;
+
+    // Secret-free check on lesson detail, overview, and history
+    const l1Detail = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(l1)}`);
+    assert.equal(l1Detail.status, 200);
+    assert.doesNotMatch(await l1Detail.text(), /UNIQUE_SECRET_EXPLANATION_TOKEN_101|UNIQUE_SECRET_OUTPUT_HINT_202|mcqAnswerIndex/);
+
+    // Prerequisite check on locked lesson detail and session start
+    const l2LockedDetail = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(l2)}`);
+    assert.equal(l2LockedDetail.status, 409);
+    const l2LockedSession = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(l2)}/session/start`, 'POST', {});
+    assert.equal(l2LockedSession.status, 409);
+
+    // Client cannot spoof timeSpentSeconds or videoCompleted on /progress
+    const spoofedProgress = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(l1)}/progress`, 'POST', {
+      status: 'in_progress',
+      timeSpentSeconds: 3600,
+      videoCompleted: true,
+    });
+    assert.equal(spoofedProgress.status, 200);
+    const spoofedBody = await readJson<{
+      ignoredClientTime: boolean;
+      ignoredClientVideoFlag: boolean;
+      progress: { timeSpentSeconds: number; videoCompleted: boolean };
+    }>(spoofedProgress);
+    assert.equal(spoofedBody.ignoredClientTime, true);
+    assert.equal(spoofedBody.ignoredClientVideoFlag, true);
+    assert.equal(spoofedBody.progress.timeSpentSeconds, 0);
+    assert.equal(spoofedBody.progress.videoCompleted, false);
+
+    // Validated study session with heartbeat cap + idempotency key
+    const sessionStart = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(l1)}/session/start`, 'POST', {});
+    assert.equal(sessionStart.status, 201);
+    const { sessionId } = await readJson<{ sessionId: string }>(sessionStart);
+    db.prepare('UPDATE academy_lesson_sessions SET last_heartbeat_at = ? WHERE id = ?')
+      .run(new Date(Date.now() - 200_000).toISOString(), sessionId);
+    const hb1 = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(l1)}/session/heartbeat`, 'POST', {
+      sessionId,
+      active: true,
+      videoWatchedSeconds: 90,
+      videoDurationSeconds: 100,
+      idempotencyKey: 'idem-hb-1',
+    });
+    assert.equal(hb1.status, 200);
+    const hb1Body = await readJson<{ deltaSeconds: number; progress: { timeSpentSeconds: number; videoCompleted: boolean } }>(hb1);
+    assert.equal(hb1Body.deltaSeconds, 90);
+    assert.equal(hb1Body.progress.timeSpentSeconds, 90);
+    assert.equal(hb1Body.progress.videoCompleted, true);
+
+    const hbDup = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(l1)}/session/heartbeat`, 'POST', {
+      sessionId,
+      active: true,
+      idempotencyKey: 'idem-hb-1',
+    });
+    assert.equal(hbDup.status, 200);
+    assert.equal((await readJson<{ deduplicated: boolean }>(hbDup)).deduplicated, true);
+
+    // Out-of-range MCQ option rejected with 400
+    const badMcq = await invoke(d1, user, '/api/academy/submissions', 'POST', {
+      lessonId: l1,
+      codeOrAnswer: 'bad',
+      mcqSelectedIndex: 9,
+      hintsUsed: 0,
+    });
+    assert.equal(badMcq.status, 400);
+
+    // Complete l1 with verified MCQ
+    const goodMcq = await invoke(d1, user, '/api/academy/submissions', 'POST', {
+      lessonId: l1,
+      codeOrAnswer: 'It depends only on inputs',
+      mcqSelectedIndex: 1,
+      hintsUsed: 0,
+    });
+    assert.equal(goodMcq.status, 201);
+    const goodMcqBody = await readJson<{ verificationStatus: string; submission: { passed: boolean }; progress: { status: string } }>(goodMcq);
+    assert.equal(goodMcqBody.verificationStatus, 'verified_completion');
+    assert.equal(goodMcqBody.progress.status, 'completed');
+
+    // Coding lesson submission returns advisory_feedback and does NOT mark lesson complete even with client-claimed passing tests
+    const codingSub = await invoke(d1, user, '/api/academy/submissions', 'POST', {
+      lessonId: l2,
+      codeOrAnswer: 'function solve(items) { return items.shift(); }',
+      workerTestResults: [{ name: 'spoofed', passed: true }],
+      hintsUsed: 0,
+    });
+    assert.equal(codingSub.status, 201, await codingSub.clone().text());
+    const codingBody = await readJson<{
+      verificationStatus: string;
+      submission: { passed: boolean };
+      progress: { status: string };
+    }>(codingSub);
+    assert.equal(codingBody.verificationStatus, 'advisory_feedback');
+    assert.equal(codingBody.submission.passed, false);
+    assert.equal(codingBody.progress.status, 'in_progress');
+
+    // Concurrent plan generation allocates distinct versions without collisions
+    const [genA, genB] = await Promise.all([
+      invoke(d1, user, '/api/academy/plan/generate', 'POST', { focus: 'Version A' }, {
+        ACADEMY_AI_PROVIDER: 'gemini',
+        ACADEMY_AI_MODEL: 'gemini-test-model',
+        ACADEMY_AI_API_KEY: 'test-key',
+      }),
+      invoke(d1, user, '/api/academy/plan/generate', 'POST', { focus: 'Version B' }, {
+        ACADEMY_AI_PROVIDER: 'gemini',
+        ACADEMY_AI_MODEL: 'gemini-test-model',
+        ACADEMY_AI_API_KEY: 'test-key',
+      }),
+    ]);
+    assert.equal(genA.status, 201);
+    assert.equal(genB.status, 201);
+
+    // History returns all versions cleanly without answer keys
+    const history = await invoke(d1, user, '/api/academy/plan/history');
+    assert.equal(history.status, 200);
+    const historyText = await history.clone().text();
+    assert.doesNotMatch(historyText, /UNIQUE_SECRET_EXPLANATION_TOKEN_101|UNIQUE_SECRET_OUTPUT_HINT_202|mcqAnswerIndex/);
+    const historyBody = await readJson<{ plans: Array<{ version: number; status: string }> }>(history);
+    assert.equal(historyBody.plans.length, 3);
+    assert.equal(historyBody.plans.filter((p) => p.status === 'active').length, 1);
+    assert.equal(historyBody.plans.filter((p) => p.status === 'archived').length, 2);
   } finally {
     globalThis.fetch = originalFetch;
     db.close();

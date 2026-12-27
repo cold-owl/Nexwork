@@ -13,6 +13,7 @@ import type { ProjectDetail, ProjectMember } from '../../../types/domain';
 import type { SanctuarySelection } from '../../../lib/projectSanctuary';
 import { formatRelativeDate, formatShortDate } from '../../../lib/format';
 import { formatActivityActionLabel, formatMilestoneStatusLabel } from '../workspaceTypes';
+import { safeHref } from '../../../lib/security/safeExternalUrl';
 import { Button } from '../../ui/Button';
 
 interface SanctuaryCoreViewProps {
@@ -360,9 +361,9 @@ export function SanctuaryCoreView({
           >
             {activeMembers.length} {activeMembers.length === 1 ? 'collaborator' : 'collaborators'}
           </button>
-          {project.repositoryUrl ? (
+          {safeHref(project.repositoryUrl) ? (
             <a
-              href={project.repositoryUrl}
+              href={safeHref(project.repositoryUrl)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 text-xs text-ink-secondary hover:text-accent transition-colors"

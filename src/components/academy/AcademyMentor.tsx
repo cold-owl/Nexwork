@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Send, Sparkles } from 'lucide-react';
+import { AlertTriangle, Send, Sparkles } from 'lucide-react';
 import type { MentorMessageRecord } from '../../lib/academy';
 
 const MODES = [
@@ -13,16 +13,28 @@ const MODES = [
 
 type MentorMode = (typeof MODES)[number]['id'];
 
+export interface AcademyMentorAskResult {
+  ok: boolean;
+  statusNote?: string | null;
+  error?: string | null;
+}
+
 interface AcademyMentorProps {
   messages: MentorMessageRecord[];
   aiConfigured: boolean;
   aiProviderLabel: string;
   aiModel: string | null;
   aiEndpointWarning: string | null;
+  aiDiagnosticMessage?: string | null;
   signedIn: boolean;
   activeLessonId: string | null;
   activeLessonTitle: string | null;
-  onAsk: (payload: { mode: MentorMode; prompt: string; code?: string; lessonId?: string | null }) => Promise<string | null>;
+  onAsk: (payload: {
+    mode: MentorMode;
+    prompt: string;
+    code?: string;
+    lessonId?: string | null;
+  }) => Promise<AcademyMentorAskResult>;
 }
 
 export function AcademyMentor({
@@ -31,6 +43,7 @@ export function AcademyMentor({
   aiProviderLabel,
   aiModel,
   aiEndpointWarning,
+  aiDiagnosticMessage,
   signedIn,
   activeLessonId,
   activeLessonTitle,
@@ -41,21 +54,32 @@ export function AcademyMentor({
   const [codeSnippet, setCodeSnippet] = useState('');
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!signedIn || prompt.trim().length < 2) return;
     setSending(true);
     setNote(null);
-    const statusNote = await onAsk({
-      mode,
-      prompt: prompt.trim(),
-      code: codeSnippet.trim() || undefined,
-      lessonId: activeLessonId,
-    });
-    if (statusNote) setNote(statusNote);
-    setPrompt('');
-    setSending(false);
+    setError(null);
+    try {
+      const outcome = await onAsk({
+        mode,
+        prompt: prompt.trim(),
+        code: codeSnippet.trim() || undefined,
+        lessonId: activeLessonId,
+      });
+      if (outcome.ok) {
+        setPrompt('');
+        if (outcome.statusNote) setNote(outcome.statusNote);
+      } else {
+        setError(outcome.error || 'Unable to reach AI Mentor right now.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reach AI Mentor right now.');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -81,7 +105,7 @@ export function AcademyMentor({
             <p className="text-[11.5px] text-ink-muted">
               {aiConfigured
                 ? `Connected: ${aiProviderLabel}${aiModel ? ` · ${aiModel}` : ''}`
-                : 'Local Socratic guide active (configure ACADEMY_AI_API_KEY on server for live LLM)'}
+                : aiDiagnosticMessage || 'Live AI mentor is not configured on the server. Offline study prompts only.'}
             </p>
           </div>
         </div>
@@ -135,13 +159,20 @@ export function AcademyMentor({
               }`}
             >
               <p className={`mb-1 font-mono text-[9.5px] font-bold uppercase tracking-[0.12em] ${msg.role === 'user' ? 'text-accent' : 'text-[#7d5b3e] dark:text-[#d4ad73]'}`}>
-                {msg.role === 'user' ? 'You' : msg.isLiveAi ? `AI Teacher · ${msg.provider}` : 'Local Socratic Guide'}
+                {msg.role === 'user' ? 'You' : msg.isLiveAi ? `AI Teacher · ${msg.provider}` : 'Offline Study Prompt (Not Live AI)'}
               </p>
               <p className="whitespace-pre-wrap text-ink max-w-[68ch]">{msg.content}</p>
             </div>
           ))
         )}
       </div>
+
+      {error && (
+        <div role="alert" className="flex items-start gap-2 border-l-[3px] border-danger bg-danger/10 px-3 py-2 text-xs text-ink">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger mt-0.5" />
+          <p>{error}</p>
+        </div>
+      )}
 
       {note && <p className="text-[11px] font-semibold text-amber">{note}</p>}
 

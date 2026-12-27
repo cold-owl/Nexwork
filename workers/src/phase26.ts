@@ -11,6 +11,7 @@ import { parseGithubRepoUrl, verifyGithubWebhookSignature } from '../../src/lib/
 import { NON_ENUMERATING_RESET_MESSAGE } from '../../src/lib/phase5.ts';
 import { getTaskBlockingState, wouldCreateTaskCycle } from '../../src/lib/phase2.ts';
 import { DEFAULT_TASK_TEMPLATES, validateAttachmentMeta, validateMermaidSyntax } from '../../src/lib/phase3.ts';
+import { buildPublicExportPlanSummary } from '../../src/lib/academyGeneratedPlan.ts';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   normalizeNotificationPreferences,
@@ -754,7 +755,11 @@ export async function handlePhase26WorkerRoute(
           forumPosts: academyForumPosts.results,
           forumReplies: academyForumReplies.results,
           forumReports: academyForumReports.results,
-          generatedPlans: academyGeneratedPlans.results,
+          generatedPlans: (academyGeneratedPlans.results as Array<{
+            id: string; version: number; status: string; title: string; summary: string;
+            target_outcome: string; estimated_weeks: number; provider: string;
+            model?: string | null; created_at: string; updated_at: string; plan_json?: string;
+          }>).map(buildPublicExportPlanSummary),
         },
         aiUsageLogs: aiUsageLogs.results,
         accountActivity: {

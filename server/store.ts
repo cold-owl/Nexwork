@@ -41,18 +41,66 @@ export class PreviewStore {
     return crypto.createHash('sha256').update(token).digest('hex');
   }
 
-  hashPassword(password: string): string {
-    const salt = crypto.randomBytes(16).toString('hex');
-    const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-    return `${salt}:${derived}`;
+  private readonly SCRYPT_N = 16384;
+  private readonly SCRYPT_R = 8;
+  private readonly SCRYPT_P = 1;
+  private readonly SCRYPT_KEYLEN = 64;
+
+  private deriveScryptAsync(
+    password: string,
+    salt: string,
+    keylen = this.SCRYPT_KEYLEN,
+    options: crypto.ScryptOptions = { N: this.SCRYPT_N, r: this.SCRYPT_R, p: this.SCRYPT_P },
+  ): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      crypto.scrypt(password, salt, keylen, options, (err, derivedKey) => {
+        if (err) reject(err);
+        else resolve(derivedKey as Buffer);
+      });
+    });
   }
 
-  verifyPassword(password: string, storedHash: string | null): boolean {
-    if (!storedHash || !storedHash.includes(':')) return false;
+  needsPasswordRehash(storedHash: string | null): boolean {
+    if (!storedHash) return false;
+    return !storedHash.startsWith(`scrypt$N=${this.SCRYPT_N},r=${this.SCRYPT_R},p=${this.SCRYPT_P}$`);
+  }
+
+  async hashPassword(password: string): Promise<string> {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = await this.deriveScryptAsync(password, salt);
+    return `scrypt$N=${this.SCRYPT_N},r=${this.SCRYPT_R},p=${this.SCRYPT_P}$${salt}$${derived.toString('hex')}`;
+  }
+
+  async verifyPassword(password: string, storedHash: string | null): Promise<boolean> {
+    if (!storedHash) return false;
+    if (storedHash.startsWith('scrypt$')) {
+      const parts = storedHash.split('$');
+      if (parts.length !== 4) return false;
+      const paramStr = parts[1];
+      const salt = parts[2];
+      const expectedHex = parts[3];
+      if (!paramStr || !salt || !expectedHex) return false;
+      const match = paramStr.match(/^N=(\d+),r=(\d+),p=(\d+)$/);
+      if (!match) return false;
+      const N = Number(match[1]);
+      const r = Number(match[2]);
+      const p = Number(match[3]);
+      if (!Number.isFinite(N) || !Number.isFinite(r) || !Number.isFinite(p) || N < 1024 || r < 1 || p < 1) {
+        return false;
+      }
+      const expected = Buffer.from(expectedHex, 'hex');
+      if (expected.length === 0) return false;
+      const derived = await this.deriveScryptAsync(password, salt, expected.length, { N, r, p });
+      if (derived.length !== expected.length) return false;
+      return crypto.timingSafeEqual(derived, expected);
+    }
+    // Backward-compatible verification for legacy `<salt>:<hex>` hashes
+    if (!storedHash.includes(':')) return false;
     const [salt, expectedHex] = storedHash.split(':');
     if (!salt || !expectedHex) return false;
-    const derived = crypto.scryptSync(password, salt, 64);
     const expected = Buffer.from(expectedHex, 'hex');
+    if (expected.length === 0) return false;
+    const derived = await this.deriveScryptAsync(password, salt, expected.length, { N: 16384, r: 8, p: 1 });
     if (derived.length !== expected.length) return false;
     return crypto.timingSafeEqual(derived, expected);
   }
@@ -92,13 +140,13 @@ export class PreviewStore {
     return this.db.users.find((u) => u.email.toLowerCase() === normalized);
   }
 
-  registerUser(input: {
+  async registerUser(input: {
     displayName: string;
     username: string;
     email: string;
     password: string;
     skills: string[];
-  }): { user: PublicUser; token: string } | { error: string; status: number } {
+  }): Promise<{ user: PublicUser; token: string } | { error: string; status: number }> {
     if (this.findUserByEmail(input.email)) {
       return { error: 'An account with this email already exists.', status: 409 };
     }
@@ -107,11 +155,12 @@ export class PreviewStore {
     }
 
     const now = new Date().toISOString();
+    const passwordHash = await this.hashPassword(input.password);
     const user: StoredUser = {
       id: `u-${crypto.randomUUID()}`,
       username: input.username.toLowerCase(),
       email: input.email.toLowerCase(),
-      passwordHash: this.hashPassword(input.password),
+      passwordHash,
       displayName: input.displayName,
       bio: '',
       location: '',
@@ -144,29 +193,38 @@ export class PreviewStore {
     return { user: this.toPublicUser(user), token };
   }
 
-  authenticateUser(email: string, password: string): { user: PublicUser; token: string } | null {
+  async authenticateUser(email: string, password: string): Promise<{ user: PublicUser; token: string } | null> {
     const user = this.findUserByEmail(email);
-    if (!user || user.isDemo || user.deactivatedAt || !this.verifyPassword(password, user.passwordHash)) {
+    if (!user || user.isDemo || user.deactivatedAt) {
       return null;
+    }
+    const ok = await this.verifyPassword(password, user.passwordHash);
+    if (!ok) {
+      return null;
+    }
+    // Transparent migration of legacy `<salt>:<hex>` hashes to versioned scrypt format
+    if (this.needsPasswordRehash(user.passwordHash)) {
+      user.passwordHash = await this.hashPassword(password);
+      user.updatedAt = new Date().toISOString();
     }
     const token = this.createSession(user.id);
     return { user: this.toPublicUser(user), token };
   }
 
-  changePassword(
+  async changePassword(
     userId: string,
     currentPassword: string,
     newPassword: string,
     keepToken?: string,
-  ): { ok: true } | { error: string; status: number } {
+  ): Promise<{ ok: true } | { error: string; status: number }> {
     const user = this.findUserById(userId);
     if (!user || user.isDemo || user.deactivatedAt) {
       return { error: 'Account cannot change password.', status: 403 };
     }
-    if (!this.verifyPassword(currentPassword, user.passwordHash)) {
+    if (!(await this.verifyPassword(currentPassword, user.passwordHash))) {
       return { error: 'Current password is incorrect.', status: 401 };
     }
-    user.passwordHash = this.hashPassword(newPassword);
+    user.passwordHash = await this.hashPassword(newPassword);
     user.updatedAt = new Date().toISOString();
     // Revoke other active sessions after credential change
     const keepHash = keepToken ? this.hashToken(keepToken) : null;
@@ -180,12 +238,12 @@ export class PreviewStore {
     this.db.sessions = this.db.sessions.filter((s) => s.userId !== userId);
   }
 
-  resetPasswordByUserId(userId: string, newPassword: string): { ok: true } | { error: string; status: number } {
+  async resetPasswordByUserId(userId: string, newPassword: string): Promise<{ ok: true } | { error: string; status: number }> {
     const user = this.findUserById(userId);
     if (!user || user.isDemo || user.deactivatedAt) {
       return { error: 'Account cannot reset password.', status: 403 };
     }
-    user.passwordHash = this.hashPassword(newPassword);
+    user.passwordHash = await this.hashPassword(newPassword);
     user.updatedAt = new Date().toISOString();
     this.revokeAllSessions(userId);
     return { ok: true };
@@ -201,15 +259,15 @@ export class PreviewStore {
     return { ok: true };
   }
 
-  deactivateAccount(
+  async deactivateAccount(
     userId: string,
     password: string,
-  ): { ok: true } | { error: string; status: number } {
+  ): Promise<{ ok: true } | { error: string; status: number }> {
     const user = this.findUserById(userId);
     if (!user || user.isDemo) {
       return { error: 'This account cannot be deactivated.', status: 403 };
     }
-    if (!this.verifyPassword(password, user.passwordHash)) {
+    if (!(await this.verifyPassword(password, user.passwordHash))) {
       return { error: 'Password is incorrect.', status: 401 };
     }
     const now = new Date().toISOString();

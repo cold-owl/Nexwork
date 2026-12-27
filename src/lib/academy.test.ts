@@ -5,10 +5,14 @@ import {
   ACADEMY_CHAMBERS,
   ACADEMY_GOAL_TEMPLATES,
   ACADEMY_LANGUAGE_TRACKS,
+  LESSON_SESSION_INACTIVITY_TIMEOUT_SECONDS,
+  LESSON_SESSION_MAX_HEARTBEAT_DELTA_SECONDS,
   buildAdaptiveRecommendations,
+  computeValidatedSessionDeltaSeconds,
   getChamberById,
   getLessonById,
   getTrackById,
+  gradeMcqSubmission,
   updateConceptMastery,
   type LearnerProfile,
 } from './academy';
@@ -107,4 +111,85 @@ test('adaptive engine preserves prerequisites, skips redundant known basics, and
   mastery = updateConceptMastery(mastery, ['conditionals'], true, 100, '2026-12-25T02:00:00Z');
   assert.ok(mastery.conditionals.masteryScore > 30);
   assert.ok(getLessonById('python-01'));
+});
+
+test('computeValidatedSessionDeltaSeconds caps deltas, rejects inactivity, and clamps clock skew', () => {
+  const base = Date.parse('2026-12-27T10:00:00.000Z');
+  assert.deepEqual(
+    computeValidatedSessionDeltaSeconds({
+      lastHeartbeatIso: new Date(base).toISOString(),
+      nowIso: new Date(base + 30_000).toISOString(),
+      active: true,
+    }),
+    { deltaSeconds: 30, inactiveExpired: false },
+  );
+  assert.deepEqual(
+    computeValidatedSessionDeltaSeconds({
+      lastHeartbeatIso: new Date(base).toISOString(),
+      nowIso: new Date(base + 240_000).toISOString(),
+      active: true,
+    }),
+    { deltaSeconds: LESSON_SESSION_MAX_HEARTBEAT_DELTA_SECONDS, inactiveExpired: false },
+  );
+  assert.deepEqual(
+    computeValidatedSessionDeltaSeconds({
+      lastHeartbeatIso: new Date(base).toISOString(),
+      nowIso: new Date(base + (LESSON_SESSION_INACTIVITY_TIMEOUT_SECONDS + 30) * 1000).toISOString(),
+      active: true,
+    }),
+    { deltaSeconds: 0, inactiveExpired: true },
+  );
+  assert.deepEqual(
+    computeValidatedSessionDeltaSeconds({
+      lastHeartbeatIso: new Date(base).toISOString(),
+      nowIso: new Date(base + 20_000).toISOString(),
+      active: false,
+    }),
+    { deltaSeconds: 0, inactiveExpired: false },
+  );
+  assert.deepEqual(
+    computeValidatedSessionDeltaSeconds({
+      lastHeartbeatIso: new Date(base + 60_000).toISOString(),
+      nowIso: new Date(base).toISOString(),
+      active: true,
+    }),
+    { deltaSeconds: 0, inactiveExpired: false },
+  );
+});
+
+test('gradeMcqSubmission verifies answers server-side and updateConceptMastery clamps scores', () => {
+  assert.deepEqual(
+    gradeMcqSubmission({
+      optionCount: 4,
+      correctIndex: 2,
+      selectedIndex: 2,
+      hintsUsed: 1,
+    }),
+    { passed: true, score: 90 },
+  );
+
+  assert.deepEqual(
+    gradeMcqSubmission({
+      optionCount: 4,
+      correctIndex: 2,
+      selectedIndex: 0,
+      hintsUsed: 0,
+    }),
+    { passed: false, score: 35 },
+  );
+
+  assert.equal(
+    gradeMcqSubmission({
+      optionCount: 4,
+      correctIndex: 2,
+      selectedIndex: 5,
+      hintsUsed: 0,
+    }),
+    null,
+  );
+
+  const clamped = updateConceptMastery({}, ['loops'], true, 180, '2026-12-27T10:00:00Z');
+  assert.equal(clamped.loops.masteryScore, 100);
+  const clampedLow = updateConceptMastery({}, ['loops'], false, -20, '2026-12-27T10:00:00Z');
+  assert.equal(clampedLow.loops.masteryScore, 0);
 });

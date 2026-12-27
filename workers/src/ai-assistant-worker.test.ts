@@ -135,25 +135,22 @@ async function invoke(
   );
 }
 
-test('AI readiness exactly matches the provider and credential selected by the execution adapter', () => {
-  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'gemini', AI_API_KEY: 'gemini-key' } as Env), {
-    configured: true, provider: 'gemini', model: 'gemini-helium',
+test('AI readiness requires explicit provider, explicit model, and matching credential', () => {
+  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'gemini', AI_MODEL: 'gemini-explicit', AI_API_KEY: 'gemini-key' } as Env), {
+    configured: true, provider: 'gemini', model: 'gemini-explicit',
   });
-  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'google', GEMINI_API_KEY: 'google-key' } as Env), {
-    configured: true, provider: 'gemini', model: 'gemini-helium',
+  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'google', AI_MODEL: 'gemini-explicit', GEMINI_API_KEY: 'google-key' } as Env), {
+    configured: true, provider: 'gemini', model: 'gemini-explicit',
   });
-  assert.deepEqual(getAiAssistantProviderStatus({ AI_API_KEY: 'implicit-gemini-key' } as Env), {
-    configured: true, provider: 'gemini', model: 'gemini-helium',
+  assert.equal(getAiAssistantProviderStatus({ AI_API_KEY: 'implicit-gemini-key' } as Env).configured, false);
+  assert.equal(getAiAssistantProviderStatus({ AI_API_KEY: 'implicit-gemini-key' } as Env).diagnosticCode, 'MISSING_PROVIDER');
+  assert.equal(getAiAssistantProviderStatus({ AI_PROVIDER: 'gemini', AI_API_KEY: 'missing-model-key' } as Env).configured, false);
+  assert.equal(getAiAssistantProviderStatus({ AI_PROVIDER: 'gemini', AI_API_KEY: 'missing-model-key' } as Env).diagnosticCode, 'MISSING_MODEL');
+  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'openai', AI_MODEL: 'gpt-4o-mini-explicit', AI_API_KEY: 'openai-key' } as Env), {
+    configured: true, provider: 'openai', model: 'gpt-4o-mini-explicit',
   });
-  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'openai', AI_API_KEY: 'openai-key' } as Env), {
-    configured: true, provider: 'openai', model: 'gpt-4o-mini',
-  });
-  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'openai', GEMINI_API_KEY: 'wrong-provider-key' } as Env), {
-    configured: false, provider: null, model: null,
-  });
-  assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'unlisted-provider', AI_API_KEY: 'unknown-key' } as Env), {
-    configured: false, provider: null, model: null,
-  });
+  assert.equal(getAiAssistantProviderStatus({ AI_PROVIDER: 'openai', AI_MODEL: 'gpt-4o-mini-explicit', GEMINI_API_KEY: 'wrong-provider-key' } as Env).configured, false);
+  assert.equal(getAiAssistantProviderStatus({ AI_PROVIDER: 'unlisted-provider', AI_MODEL: 'some-model', AI_API_KEY: 'unknown-key' } as Env).configured, false);
 });
 
 test('AI assistant handler ignores unrelated paths and requires POST for execution', async () => {
@@ -205,7 +202,7 @@ test('AI assistant requires project context for capabilities registered as conte
   const response = await invoke(user(), 'POST', {
     taskId: 'task_breakdown',
     prompt: 'Break the project into reviewable engineering tasks.',
-  }, { AI_PROVIDER: 'gemini', AI_API_KEY: 'test-key' });
+  }, { AI_PROVIDER: 'gemini', AI_MODEL: 'gemini-test-model', AI_API_KEY: 'test-key' });
   assert.equal(response?.status, 400);
   const body = await response?.json() as { code: string };
   assert.equal(body.code, 'PROJECT_CONTEXT_REQUIRED');
@@ -218,6 +215,7 @@ test('AI assistant refuses to use a Gemini key for an explicitly different provi
     prompt: 'Improve this project concept.',
   }, {
     AI_PROVIDER: 'openai',
+    AI_MODEL: 'gpt-4o-mini-explicit',
     GEMINI_API_KEY: 'gemini-only-secret',
   });
   assert.equal(response?.status, 503);
@@ -231,6 +229,7 @@ test('AI assistant enforces each capability hourly quota using D1 usage records'
     prompt: 'Improve this project concept.',
   }, {
     AI_PROVIDER: 'gemini',
+    AI_MODEL: 'gemini-test-model',
     AI_API_KEY: 'test-key',
   }, database(false));
   assert.equal(response?.status, 429);
@@ -247,7 +246,7 @@ test('AI assistant requires explicit private-context authorization before readin
     prompt: 'Break this project into tasks.',
     includePrivateContext: true,
     projectSlug: 'private-project',
-  }, { AI_PROVIDER: 'gemini', AI_API_KEY: 'test-key' });
+  }, { AI_PROVIDER: 'gemini', AI_MODEL: 'gemini-test-model', AI_API_KEY: 'test-key' });
 
   assert.equal(response?.status, 403);
   const body = await response?.json() as { error: string };
@@ -321,6 +320,7 @@ test('AI assistant quota SQL reserves and records successful use in the real D1 
       prompt: 'Improve this project concept.',
     }, {
       AI_PROVIDER: 'gemini',
+      AI_MODEL: 'gemini-test-model',
       AI_API_KEY: 'd1-test-key',
     }, d1);
     assert.equal(response?.status, 200, await response?.clone().text());
@@ -365,6 +365,7 @@ test('AI assistant hourly quota is enforced atomically against D1 usage history'
       prompt: 'Improve this project concept.',
     }, {
       AI_PROVIDER: 'gemini',
+      AI_MODEL: 'gemini-test-model',
       AI_API_KEY: 'quota-test-key',
     }, d1);
     assert.equal(response?.status, 429);
@@ -393,6 +394,7 @@ test('AI assistant returns a controlled upstream error without leaking provider 
       prompt: 'Improve this project concept.',
     }, {
       AI_PROVIDER: 'gemini',
+      AI_MODEL: 'gemini-test-model',
       AI_API_KEY: 'do-not-leak-this',
     });
 

@@ -30,21 +30,21 @@ test('Draftwork Gaming lifecycle: teams, evidence review, anti-farming, contextu
   const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
 
   try {
-    const regAlice = store.registerUser({
+    const regAlice = await store.registerUser({
       username: 'alice-gm',
       displayName: 'Alice Explorer',
       email: 'alice-gm@example.com',
       password: 'Password123!',
       skills: ['C++'],
     });
-    const regBob = store.registerUser({
+    const regBob = await store.registerUser({
       username: 'bob-gm',
       displayName: 'Bob Collaborator',
       email: 'bob-gm@example.com',
       password: 'Password123!',
       skills: ['Testing'],
     });
-    const regMod = store.registerUser({
+    const regMod = await store.registerUser({
       username: 'mod-gm',
       displayName: 'Morgan Reviewer',
       email: 'mod-gm@example.com',

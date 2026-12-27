@@ -55,7 +55,7 @@ import {
   verifyCsrf,
 } from './http.ts';
 import { toPublicUser } from './mappers.ts';
-import { checkRateLimit, RATE_LIMIT_POLICIES } from './rateLimit.ts';
+import { checkDistributedRateLimit, RATE_LIMIT_POLICIES } from './rateLimit.ts';
 import {
   addCommunityComment,
   addDiscussionComment,
@@ -174,7 +174,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     return jsonResponse({ error: csrf.error }, 403, request, env, { noStore: true });
   }
 
-  // Rate limiting on auth and mutating routes (per-isolate; pair with WAF rules before public launch)
+  // Distributed D1-backed rate limiting on auth, AI, and mutating routes (pair with WAF rules for edge absorption)
   const isAuthEndpoint =
     pathname === '/api/auth/login' ||
     pathname === '/api/auth/register' ||
@@ -184,8 +184,12 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     pathname === '/api/auth/verify-email' ||
     pathname === '/api/auth/change-password' ||
     pathname === '/api/auth/deactivate';
+  const isAiEndpoint =
+    pathname.startsWith('/api/ai/') ||
+    pathname === '/api/academy/plan/generate' ||
+    pathname === '/api/academy/mentor/ask';
   if (isAuthEndpoint && method === 'POST') {
-    const rl = await checkRateLimit(request, RATE_LIMIT_POLICIES.auth);
+    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.auth);
     if (!rl.allowed) {
       return jsonResponse(
         { error: 'Too many authentication attempts. Please wait before trying again.' },
@@ -195,8 +199,19 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         { noStore: true, extraHeaders: { 'retry-after': String(rl.retryAfterSeconds) } },
       );
     }
+  } else if (isAiEndpoint && isMutatingMethod(method)) {
+    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.ai);
+    if (!rl.allowed) {
+      return jsonResponse(
+        { error: 'Too many AI requests. Please wait before trying again.' },
+        429,
+        request,
+        env,
+        { noStore: true, extraHeaders: { 'retry-after': String(rl.retryAfterSeconds) } },
+      );
+    }
   } else if (isMutatingMethod(method)) {
-    const rl = await checkRateLimit(request, RATE_LIMIT_POLICIES.mutation);
+    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.mutation);
     if (!rl.allowed) {
       return jsonResponse(
         { error: 'Rate limit exceeded. Please try again shortly.' },

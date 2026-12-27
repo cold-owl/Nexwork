@@ -1,10 +1,18 @@
 /**
  * Live AI capability execution for the Cloudflare Worker.
  *
- * Organization, mentorship, opportunities and talent routes are already
- * implemented in workers/src/v3.ts. This module deliberately handles only the
- * missing /api/ai/execute path so it cannot shadow those mature D1 handlers.
+ * Uses centralized aiProviderConfig (explicit provider, explicit model,
+ * strict credential isolation, zero unverified defaults, retry policy,
+ * token caps, and structured error diagnostics).
  */
+import {
+  clampMaxOutputTokens,
+  clampTimeoutMs,
+  fetchWithRetryPolicy,
+  resolveAiProviderConfig,
+  toPublicAiDiagnostics,
+  type ResolvedAiProviderConfig,
+} from '../../src/lib/aiProviderConfig.ts';
 import { AI_CAPABILITY_REGISTRY, AI_SAFEGUARDS } from '../../src/lib/v3AiAutomation.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
 import type { UserRow } from './mappers.ts';
@@ -13,132 +21,88 @@ import type { Env } from './types.ts';
 type AuthResult = { user: UserRow; response: null } | { user: null; response: Response };
 type RequireAuthFn = () => Promise<AuthResult>;
 
-function safeEndpoint(provider: string): string {
-  switch (provider) {
-    case 'openrouter': return 'https://openrouter.ai/api/v1/chat/completions';
-    case 'groq': return 'https://api.groq.com/openai/v1/chat/completions';
-    case 'deepseek': return 'https://api.deepseek.com/chat/completions';
-    default: return 'https://api.openai.com/v1/chat/completions';
-  }
-}
 function isPrivileged(user: UserRow): boolean {
   return user.platform_role === 'admin' || user.platform_role === 'moderator';
-}
-function aiConfig(env: Env) {
-  const providerRaw = (env.AI_PROVIDER || '').trim().toLowerCase();
-  const knownCustomProviders = ['anthropic', 'openai', 'openai_compatible', 'openai-compatible', 'openrouter', 'groq', 'deepseek'];
-  const isGeminiProvider = providerRaw === '' || providerRaw === 'gemini' || providerRaw === 'google';
-  const normalizedCustomProvider = providerRaw === 'openai-compatible' ? 'openai_compatible' : providerRaw;
-  const provider = isGeminiProvider
-    ? 'gemini'
-    : knownCustomProviders.includes(providerRaw)
-      ? normalizedCustomProvider
-      : null;
-  // Only Gemini may fall back to GEMINI_API_KEY. A selected custom provider
-  // must have its own AI_API_KEY, otherwise a Gemini key could be leaked to it.
-  const key = provider === 'gemini'
-    ? (env.AI_API_KEY || env.GEMINI_API_KEY || '').trim()
-    : provider
-      ? (env.AI_API_KEY || '').trim()
-      : '';
-  if (!provider || !key) return { configured: false as const, provider: null, model: null, key: null, endpoint: null };
-  const model = env.AI_MODEL?.trim() || (
-    provider === 'gemini' ? 'gemini-helium'
-      : provider === 'anthropic' ? 'claude-sonnet-4-5'
-        : provider === 'openrouter' ? 'openai/gpt-4o-mini'
-          : provider === 'groq' ? 'llama-3.3-70b-versatile'
-            : provider === 'deepseek' ? 'deepseek-chat'
-              : 'gpt-4o-mini'
-  );
-  return {
-    configured: true as const,
-    provider,
-    model,
-    key,
-    endpoint: provider === 'gemini' ? null
-      : provider === 'anthropic' ? 'https://api.anthropic.com/v1/messages'
-        : safeEndpoint(provider),
-  };
 }
 
 export function getAiAssistantProviderStatus(env: Env): {
   configured: boolean;
   provider: string | null;
   model: string | null;
+  diagnosticCode?: string;
 } {
-  const config = aiConfig(env);
+  const config = resolveAiProviderConfig(env, 'shared');
+  const diagnostics = toPublicAiDiagnostics(config);
   return {
-    configured: config.configured,
-    provider: config.configured ? config.provider : null,
-    model: config.configured ? config.model : null,
+    configured: diagnostics.configured,
+    provider: diagnostics.configured ? diagnostics.provider : null,
+    model: diagnostics.configured ? diagnostics.model : null,
+    ...(diagnostics.configured ? {} : { diagnosticCode: diagnostics.diagnosticCode }),
   };
 }
 
-async function requestAi(config: Extract<ReturnType<typeof aiConfig>, { configured: true }>, prompt: string, system: string): Promise<string> {
-  if (!config.configured || !config.key || !config.provider || !config.model) throw new Error('AI provider is not configured.');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25_000);
-  try {
-    let response: Response;
-    if (config.provider === 'gemini') {
-      const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' +
-        encodeURIComponent(config.model) + ':generateContent';
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-goog-api-key': config.key,
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] },
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.35, maxOutputTokens: 1200 },
-        }),
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error('AI provider returned HTTP ' + response.status + '.');
-      const payload = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-      const output = (payload.candidates?.[0]?.content?.parts ?? []).map((part) => part.text || '').join('').trim();
-      if (!output) throw new Error('AI provider returned no output.');
-      return output;
-    }
-    if (config.provider === 'anthropic') {
-      response = await fetch(config.endpoint as string, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-api-key': config.key, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({
-          model: config.model,
-          max_tokens: 1200,
-          system,
-          messages: [{ role: 'user', content: prompt }],
-        }),
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error('AI provider returned HTTP ' + response.status + '.');
-      const payload = await response.json() as { content?: Array<{ type?: string; text?: string }> };
-      const output = payload.content?.find((part) => part.type === 'text')?.text?.trim() || '';
-      if (!output) throw new Error('AI provider returned no output.');
-      return output;
-    }
-    response = await fetch(config.endpoint as string, {
+async function requestAi(config: ResolvedAiProviderConfig, prompt: string, system: string): Promise<string> {
+  if (!config.configured || !config.apiKey || !config.provider || !config.family || !config.model) {
+    throw new Error('AI provider is not configured.');
+  }
+  const timeoutMs = clampTimeoutMs(config.timeoutMs);
+  const maxOutputTokens = clampMaxOutputTokens(config.maxOutputTokens);
+
+  if (config.family === 'gemini') {
+    const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' +
+      encodeURIComponent(config.model) + ':generateContent';
+    const response = await fetchWithRetryPolicy(endpoint, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + config.key },
+      headers: {
+        'content-type': 'application/json',
+        'x-goog-api-key': config.apiKey,
+      },
       body: JSON.stringify({
-        model: config.model,
-        max_tokens: 1200,
-        temperature: 0.35,
-        messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.35, maxOutputTokens },
       }),
-      signal: controller.signal,
-    });
+    }, { timeoutMs });
     if (!response.ok) throw new Error('AI provider returned HTTP ' + response.status + '.');
-    const payload = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-    const output = payload.choices?.[0]?.message?.content?.trim() || '';
+    const payload = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+    const output = (payload.candidates?.[0]?.content?.parts ?? []).map((part) => part.text || '').join('').trim();
     if (!output) throw new Error('AI provider returned no output.');
     return output;
-  } finally {
-    clearTimeout(timer);
   }
+
+  if (config.family === 'anthropic') {
+    const response = await fetchWithRetryPolicy(config.endpoint as string, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({
+        model: config.model,
+        max_tokens: maxOutputTokens,
+        system,
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    }, { timeoutMs });
+    if (!response.ok) throw new Error('AI provider returned HTTP ' + response.status + '.');
+    const payload = await response.json() as { content?: Array<{ type?: string; text?: string }> };
+    const output = payload.content?.find((part) => part.type === 'text')?.text?.trim() || '';
+    if (!output) throw new Error('AI provider returned no output.');
+    return output;
+  }
+
+  const response = await fetchWithRetryPolicy(config.endpoint as string, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + config.apiKey },
+    body: JSON.stringify({
+      model: config.model,
+      max_tokens: maxOutputTokens,
+      temperature: 0.35,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+    }),
+  }, { timeoutMs });
+  if (!response.ok) throw new Error('AI provider returned HTTP ' + response.status + '.');
+  const payload = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+  const output = payload.choices?.[0]?.message?.content?.trim() || '';
+  if (!output) throw new Error('AI provider returned no output.');
+  return output;
 }
 
 export async function handleAiAssistantWorkerRoute(
@@ -208,9 +172,13 @@ export async function handleAiAssistantWorkerRoute(
       ].join('\n');
     }
 
-    const config = aiConfig(env);
+    const config = resolveAiProviderConfig(env, 'shared');
     if (!config.configured) {
-      return jsonResponse({ error: 'AI provider is not configured on this Worker.', code: 'ai_not_configured' }, 503, request, env, { noStore: true });
+      return jsonResponse({
+        error: config.diagnosticMessage || 'AI provider is not configured on this Worker.',
+        code: 'ai_not_configured',
+        diagnosticCode: config.diagnosticCode,
+      }, 503, request, env, { noStore: true });
     }
 
     const usageId = 'aiuse_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20);

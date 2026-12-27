@@ -1,21 +1,31 @@
 import { useState } from 'react';
-import { Check, Flag, MessageSquare, Search, Sparkles } from 'lucide-react';
+import { AlertTriangle, Check, Flag, MessageSquare, RefreshCw, Search, Sparkles } from 'lucide-react';
 import type { AcademyForumPostRecord } from '../../lib/academy';
 
 interface AcademyForumProps {
   posts: AcademyForumPostRecord[];
+  loading?: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
   signedIn: boolean;
   currentUserId: string | null;
   onSearch: (q: string) => void;
   onCreatePost: (payload: { title: string; body: string; tags: string[] }) => Promise<void>;
   onReply: (postId: string, body: string) => Promise<void>;
-  onAiAssist: (postId: string) => Promise<void>;
+  onAiAssist: (postId: string) => Promise<{ statusNote?: string | null } | void>;
   onAcceptReply: (postId: string, replyId: string) => Promise<void>;
   onReportPost: (postId: string, reason: string) => Promise<void>;
 }
 
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message.trim() ? err.message : fallback;
+}
+
 export function AcademyForum({
   posts,
+  loading = false,
+  loadError = null,
+  onRetryLoad,
   signedIn,
   currentUserId,
   onSearch,
@@ -30,25 +40,44 @@ export function AcademyForum({
   const [body, setBody] = useState('');
   const [tagsRaw, setTagsRaw] = useState('');
   const [showComposer, setShowComposer] = useState(false);
+  const [posting, setPosting] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNote, setActionNote] = useState<string | null>(null);
 
   const submitQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!signedIn || title.trim().length < 5 || body.trim().length < 10) return;
-    await onCreatePost({
-      title: title.trim(),
-      body: body.trim(),
-      tags: tagsRaw
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean)
-        .slice(0, 5),
-    });
-    setTitle('');
-    setBody('');
-    setTagsRaw('');
-    setShowComposer(false);
+    setActionError(null);
+    setActionNote(null);
+    if (!signedIn) {
+      setActionError('Sign in to post a question.');
+      return;
+    }
+    if (title.trim().length < 5 || body.trim().length < 10) {
+      setActionError('Enter a title (min 5 chars) and description (min 10 chars).');
+      return;
+    }
+    setPosting(true);
+    try {
+      await onCreatePost({
+        title: title.trim(),
+        body: body.trim(),
+        tags: tagsRaw
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .slice(0, 5),
+      });
+      setTitle('');
+      setBody('');
+      setTagsRaw('');
+      setShowComposer(false);
+    } catch (err) {
+      setActionError(errorMessage(err, 'Could not publish your question. Please try again.'));
+    } finally {
+      setPosting(false);
+    }
   };
 
   return (
@@ -96,6 +125,19 @@ export function AcademyForum({
         />
       </div>
 
+      {actionError && (
+        <div role="alert" className="flex items-start gap-2 border-l-[3px] border-danger bg-danger/10 px-3 py-2 text-xs text-ink">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger mt-0.5" />
+          <p>{actionError}</p>
+        </div>
+      )}
+
+      {actionNote && (
+        <p className="border-l-[3px] border-amber bg-amber/10 px-3 py-2 text-xs text-amber font-medium">
+          {actionNote}
+        </p>
+      )}
+
       {showComposer && signedIn && (
         <form onSubmit={(e) => void submitQuestion(e)} className="space-y-3 rounded-[2px] border border-[#7d5b3e]/45 bg-[var(--canvas)]/85 p-4 shadow-[2px_3px_0_rgba(34,28,51,0.12)]">
           <input
@@ -121,14 +163,31 @@ export function AcademyForum({
           />
           <button
             type="submit"
-            className="min-h-[38px] rounded bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white cursor-pointer"
+            disabled={posting}
+            className="min-h-[38px] rounded bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
           >
-            Pin Note
+            {posting ? 'Pinning…' : 'Pin Note'}
           </button>
         </form>
       )}
 
-      {posts.length === 0 ? (
+      {loading ? (
+        <p className="py-4 text-center text-xs font-mono text-ink-muted">Loading forum notices…</p>
+      ) : loadError ? (
+        <div role="alert" className="mx-auto max-w-lg rounded-[2px] border border-danger/45 bg-danger/10 px-5 py-4 text-center space-y-2">
+          <p className="text-xs text-ink">{loadError}</p>
+          {onRetryLoad && (
+            <button
+              type="button"
+              onClick={onRetryLoad}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-accent hover:underline cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </button>
+          )}
+        </div>
+      ) : posts.length === 0 ? (
         <div className="relative mx-auto max-w-lg rounded-[2px] border border-[#7d5b3e]/35 bg-[var(--canvas)]/75 px-5 py-4 text-center shadow-[2px_2px_0_rgba(34,28,51,0.08)]">
           <span className="pointer-events-none absolute -top-1.5 left-1/2 -translate-x-1/2 h-3 w-3 rounded-full bg-[#c76f2d] border border-[#221c33]/40" />
           <p className="text-xs text-ink-secondary">
@@ -160,19 +219,41 @@ export function AcademyForum({
                       type="button"
                       disabled={busyId === post.id}
                       onClick={() => {
+                        setActionError(null);
+                        setActionNote(null);
                         setBusyId(post.id);
-                        void onAiAssist(post.id).finally(() => setBusyId(null));
+                        void onAiAssist(post.id)
+                          .then((res) => {
+                            if (res && res.statusNote) setActionNote(res.statusNote);
+                          })
+                          .catch((err) => {
+                            setActionError(errorMessage(err, 'AI reply request failed.'));
+                          })
+                          .finally(() => setBusyId(null));
                       }}
-                      className="inline-flex items-center gap-1 text-[10.5px] font-bold text-accent hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[10.5px] font-bold text-accent hover:underline disabled:opacity-50 cursor-pointer"
                     >
                       <Sparkles className="h-3 w-3" />
                       AI reply
                     </button>
                     <button
                       type="button"
-                      onClick={() => void onReportPost(post.id, 'Flagged for moderation review')}
+                      disabled={busyId === post.id}
+                      onClick={() => {
+                        setActionError(null);
+                        setActionNote(null);
+                        setBusyId(post.id);
+                        void onReportPost(post.id, 'Flagged for moderation review')
+                          .then(() => {
+                            setActionNote('Report submitted for moderation review.');
+                          })
+                          .catch((err) => {
+                            setActionError(errorMessage(err, 'Could not report this post.'));
+                          })
+                          .finally(() => setBusyId(null));
+                      }}
                       aria-label="Report question"
-                      className="text-ink-muted hover:text-danger cursor-pointer"
+                      className="text-ink-muted hover:text-danger disabled:opacity-50 cursor-pointer"
                     >
                       <Flag className="h-3.5 w-3.5" />
                     </button>
@@ -197,7 +278,12 @@ export function AcademyForum({
                           {signedIn && currentUserId === post.authorUserId && !accepted && (
                             <button
                               type="button"
-                              onClick={() => void onAcceptReply(post.id, r.id)}
+                              onClick={() => {
+                                setActionError(null);
+                                void onAcceptReply(post.id, r.id).catch((err) => {
+                                  setActionError(errorMessage(err, 'Could not accept this reply.'));
+                                });
+                              }}
                               className="inline-flex items-center gap-1 text-[10px] font-bold text-ok hover:underline cursor-pointer"
                             >
                               <Check className="h-3 w-3" />
@@ -223,14 +309,25 @@ export function AcademyForum({
                   />
                   <button
                     type="button"
+                    disabled={busyId === post.id}
                     onClick={() => {
                       const text = (replyDrafts[post.id] ?? '').trim();
-                      if (text.length < 2) return;
-                      void onReply(post.id, text).then(() => {
-                        setReplyDrafts((prev) => ({ ...prev, [post.id]: '' }));
-                      });
+                      if (text.length < 2) {
+                        setActionError('Reply must be at least 2 characters.');
+                        return;
+                      }
+                      setActionError(null);
+                      setBusyId(post.id);
+                      void onReply(post.id, text)
+                        .then(() => {
+                          setReplyDrafts((prev) => ({ ...prev, [post.id]: '' }));
+                        })
+                        .catch((err) => {
+                          setActionError(errorMessage(err, 'Could not post reply. Your draft was preserved.'));
+                        })
+                        .finally(() => setBusyId(null));
                     }}
-                    className="inline-flex items-center gap-1 border-b border-[var(--sketch-outline)]/45 hover:border-accent py-1 text-[11px] font-bold text-ink hover:text-accent cursor-pointer"
+                    className="inline-flex items-center gap-1 border-b border-[var(--sketch-outline)]/45 hover:border-accent py-1 text-[11px] font-bold text-ink hover:text-accent disabled:opacity-50 cursor-pointer"
                   >
                     <MessageSquare className="h-3 w-3 text-accent" />
                     Reply

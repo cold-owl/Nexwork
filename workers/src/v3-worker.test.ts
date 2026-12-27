@@ -186,7 +186,7 @@ test('Worker v3 parity: X-Request-Id, CORS expose, 401/403 before 501, real base
       body: { taskId: 'idea_refinement', prompt: 'Improve this project idea and identify its main risks.' },
     });
     assert.equal(aiExec.status, 503);
-    assert.match(String(aiExec.json.error), /AI provider is not configured/i);
+    assert.match(String(aiExec.json.error), /No AI provider is selected|AI provider is not configured/i);
   } finally {
     db.close();
   }

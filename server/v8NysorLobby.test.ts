@@ -49,14 +49,14 @@ test('Nysor Ranked Contributor Lobby end-to-end: quest hierarchy, rank gates, do
   const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
 
   try {
-    const regRecruit = store.registerUser({
+    const regRecruit = await store.registerUser({
       username: 'new-recruit',
       displayName: 'New Recruit',
       email: 'recruit@example.com',
       password: 'Password123!',
       skills: ['Testing'],
     });
-    const regMod = store.registerUser({
+    const regMod = await store.registerUser({
       username: 'nysor-mod',
       displayName: 'Nysor Maintainer',
       email: 'nysormod@example.com',

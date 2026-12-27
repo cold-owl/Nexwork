@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import { formatRelativeDate } from '../../lib/format';
+import { safeHref } from '../../lib/security/safeExternalUrl';
 import type { ProjectDetail } from '../../types/domain';
 import { Button } from '../ui/Button';
 import { SafeMarkdown } from '../ui/SafeMarkdown';
@@ -518,7 +519,7 @@ export function WorkspaceGithubTab({
             <div className="space-y-1.5 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <a
-                  href={linked.repoUrl}
+                  href={safeHref(linked.repoUrl)}
                   target="_blank"
                   rel="noreferrer"
                   className="font-mono text-base font-semibold text-ink hover:text-accent inline-flex items-center gap-1.5"
@@ -617,7 +618,7 @@ export function WorkspaceGithubTab({
                   <ul className="divide-y divide-line text-xs">
                     {(hub?.recentItems ?? []).slice(0, 8).map((item) => (
                       <li key={item.id} className="py-2 space-y-0.5">
-                        <a href={item.url} target="_blank" rel="noreferrer" className="text-ink hover:text-accent font-medium block truncate">
+                        <a href={safeHref(item.url)} target="_blank" rel="noreferrer" className="text-ink hover:text-accent font-medium block truncate">
                           {item.title}
                         </a>
                         <span className="font-mono text-ink-muted">{item.itemType} · {item.state}</span>
@@ -632,7 +633,7 @@ export function WorkspaceGithubTab({
                     {(hub?.taskLinks ?? []).map((tl) => (
                       <li key={tl.id} className="py-2 space-y-0.5">
                         <p className="font-medium text-ink truncate">{tl.taskTitle}</p>
-                        <a href={tl.url} target="_blank" rel="noreferrer" className="font-mono text-ink-muted hover:text-accent block truncate">
+                        <a href={safeHref(tl.url)} target="_blank" rel="noreferrer" className="font-mono text-ink-muted hover:text-accent block truncate">
                           {tl.itemType} #{tl.itemNumber ?? tl.externalId} · {tl.state}
                         </a>
                       </li>
@@ -692,7 +693,7 @@ export function WorkspaceGithubTab({
                   <ul className="divide-y divide-line text-xs">
                     {commits.map((c) => (
                       <li key={c.sha} className="py-2 space-y-0.5">
-                        <a href={c.htmlUrl ?? linked.repoUrl} target="_blank" rel="noreferrer" className="text-ink hover:text-accent font-medium inline-flex items-center gap-1.5">
+                        <a href={safeHref(c.htmlUrl ?? linked.repoUrl)} target="_blank" rel="noreferrer" className="text-ink hover:text-accent font-medium inline-flex items-center gap-1.5">
                           <GitCommit className="w-3 h-3 text-ink-muted shrink-0" aria-hidden="true" />
                           <span className="truncate max-w-sm">{c.message.split('\n')[0]}</span>
                         </a>
@@ -734,7 +735,7 @@ export function WorkspaceGithubTab({
                 {issues.map((iss) => (
                   <li key={iss.number} className="py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
                     <div className="min-w-0">
-                      <a href={iss.htmlUrl ?? linked.repoUrl} target="_blank" rel="noreferrer" className="text-sm font-medium text-ink hover:text-accent">
+                      <a href={safeHref(iss.htmlUrl ?? linked.repoUrl)} target="_blank" rel="noreferrer" className="text-sm font-medium text-ink hover:text-accent">
                         <span className="font-mono text-ink-muted mr-1.5">#{iss.number}</span>
                         {iss.title}
                       </a>
@@ -782,7 +783,7 @@ export function WorkspaceGithubTab({
               {pulls.map((pr) => (
                 <li key={pr.number} className="py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
                   <div className="min-w-0">
-                    <a href={pr.htmlUrl ?? linked.repoUrl} target="_blank" rel="noreferrer" className="text-sm font-medium text-ink hover:text-accent inline-flex items-center gap-1.5">
+                    <a href={safeHref(pr.htmlUrl ?? linked.repoUrl)} target="_blank" rel="noreferrer" className="text-sm font-medium text-ink hover:text-accent inline-flex items-center gap-1.5">
                       <GitPullRequest className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
                       <span className="font-mono text-ink-muted">#{pr.number}</span>
                       {pr.title}
@@ -815,7 +816,7 @@ export function WorkspaceGithubTab({
             <ul className="divide-y divide-line border-t border-b border-line">
               {releases.map((rel) => (
                 <li key={rel.tagName} className="py-3 flex items-center justify-between gap-2 text-xs">
-                  <a href={rel.htmlUrl ?? linked.repoUrl} target="_blank" rel="noreferrer" className="font-mono text-sm text-ink hover:text-accent">
+                  <a href={safeHref(rel.htmlUrl ?? linked.repoUrl)} target="_blank" rel="noreferrer" className="font-mono text-sm text-ink hover:text-accent">
                     {rel.tagName} — {rel.name}
                   </a>
                   <span className="font-mono text-ink-muted">{rel.prerelease ? 'prerelease · ' : ''}{rel.publishedAt ? formatRelativeDate(rel.publishedAt) : 'unpublished'}</span>
@@ -852,7 +853,7 @@ export function WorkspaceGithubTab({
                   {runs.map((r) => (
                     <li key={r.id} className="py-2 flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <a href={r.htmlUrl ?? linked.repoUrl} target="_blank" rel="noreferrer" className="font-medium text-ink hover:text-accent truncate block">
+                        <a href={safeHref(r.htmlUrl ?? linked.repoUrl)} target="_blank" rel="noreferrer" className="font-medium text-ink hover:text-accent truncate block">
                           {r.name}
                         </a>
                         <p className="font-mono text-ink-muted">

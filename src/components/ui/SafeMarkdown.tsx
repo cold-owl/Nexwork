@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { parseSafeMarkdown, type InlineToken } from '../../lib/phase2';
+import { sanitizeExternalUrl } from '../../lib/security/safeExternalUrl';
 
 function renderInlines(tokens: InlineToken[]) {
   return tokens.map((token, idx) => {
@@ -27,19 +28,26 @@ function renderInlines(tokens: InlineToken[]) {
           </code>
         );
       case 'link': {
-        const isInternal = token.href.startsWith('/');
-        return isInternal ? (
-          <Link
-            key={idx}
-            to={token.href}
-            className="underline underline-offset-2 text-ink hover:text-ink-secondary"
-          >
-            {token.label}
-          </Link>
-        ) : (
+        const isInternal = token.href.startsWith('/') && !token.href.startsWith('//');
+        if (isInternal) {
+          return (
+            <Link
+              key={idx}
+              to={token.href}
+              className="underline underline-offset-2 text-ink hover:text-ink-secondary"
+            >
+              {token.label}
+            </Link>
+          );
+        }
+        const safeUrl = sanitizeExternalUrl(token.href);
+        if (!safeUrl) {
+          return <span key={idx}>{token.label}</span>;
+        }
+        return (
           <a
             key={idx}
-            href={token.href}
+            href={safeUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="underline underline-offset-2 text-ink hover:text-ink-secondary"

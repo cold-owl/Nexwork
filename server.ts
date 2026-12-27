@@ -165,9 +165,81 @@ function requireAuth(
   return user;
 }
 
+function parseTrustProxySetting(raw: string | undefined): boolean | number | string {
+  const value = (raw ?? '').trim();
+  if (!value || value.toLowerCase() === 'false') return false;
+  if (value.toLowerCase() === 'true') return true;
+  if (/^\d+$/.test(value)) return Number(value);
+  return value;
+}
+
+function getExpressExactOriginAllowlist(): Set<string> {
+  const envAllowlist = (process.env.ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter((o) => {
+      if (!o || o === '*') return false;
+      try {
+        const parsed = new URL(o);
+        return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === o;
+      } catch {
+        return false;
+      }
+    });
+  let appPublicOrigin: string | null = null;
+  const rawPublicUrl = process.env.APP_PUBLIC_URL?.trim();
+  if (rawPublicUrl) {
+    try {
+      const parsed = new URL(rawPublicUrl);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        appPublicOrigin = parsed.origin;
+      }
+    } catch {
+      appPublicOrigin = null;
+    }
+  }
+  return new Set([
+    'https://draftwork-ewr.pages.dev',
+    'https://ais-dev-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app',
+    'https://ais-pre-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app',
+    'https://ais-dev-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app',
+    'https://ais-pre-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app',
+    ...(appPublicOrigin ? [appPublicOrigin] : []),
+    ...envAllowlist,
+  ]);
+}
+
+function isOriginAllowedForExpress(
+  origin: string,
+  hostHeader: string,
+  prod: boolean,
+): boolean {
+  if (!origin || origin === 'null') return false;
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsedOrigin.origin !== origin) return false;
+  if (parsedOrigin.protocol !== 'https:' && parsedOrigin.protocol !== 'http:') return false;
+
+  const normalizedHost = hostHeader.trim().toLowerCase();
+  const originHost = parsedOrigin.host.toLowerCase();
+  const originHostname = parsedOrigin.hostname.toLowerCase();
+
+  if (normalizedHost && originHost === normalizedHost) {
+    return true;
+  }
+  if (!prod && (originHostname === 'localhost' || originHostname === '127.0.0.1')) {
+    return true;
+  }
+  return getExpressExactOriginAllowlist().has(parsedOrigin.origin);
+}
+
 async function startServer() {
   const app = express();
-  app.set('trust proxy', 1);
+  app.set('trust proxy', parseTrustProxySetting(process.env.TRUST_PROXY));
   app.disable('x-powered-by');
   app.use(
     express.json({
@@ -188,57 +260,33 @@ async function startServer() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
 
-    // Defense-in-depth Origin check for mutating API requests when Origin header is sent
     const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-    const origin = req.header('origin');
-    if (isMutating && origin && req.path.startsWith('/api/') && req.path !== '/api/webhooks/github') {
-      try {
-        const parsedOrigin = new URL(origin);
-        const host = (req.header('host') ?? '').toLowerCase();
-        const originHost = parsedOrigin.host.toLowerCase();
-        const originHostname = parsedOrigin.hostname.toLowerCase();
-        const envAllowlist = (process.env.ALLOWED_ORIGINS ?? '')
-          .split(',')
-          .map((o) => o.trim())
-          .filter(Boolean);
-        let appPublicOrigin: string | null = null;
-        const rawPublicUrl = process.env.APP_PUBLIC_URL?.trim();
-        if (rawPublicUrl) {
-          try {
-            appPublicOrigin = new URL(rawPublicUrl).origin;
-          } catch {
-            appPublicOrigin = null;
-          }
-        }
-        const exactAllowlist = new Set([
-          'https://draftwork-ewr.pages.dev',
-          'https://ais-dev-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app',
-          'https://ais-pre-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app',
-          'https://ais-dev-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app',
-          'https://ais-pre-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app',
-          ...(appPublicOrigin ? [appPublicOrigin] : []),
-          ...envAllowlist,
-        ]);
-        const allowed =
-          originHost === host ||
-          originHostname === 'localhost' ||
-          originHostname === '127.0.0.1' ||
-          exactAllowlist.has(parsedOrigin.origin);
-        if (!allowed) {
+    const isProtectedApiMutation =
+      isMutating && req.path.startsWith('/api/') && req.path !== '/api/webhooks/github';
+
+    if (isProtectedApiMutation) {
+      const origin = req.header('origin');
+      const session = extractSessionInfo(req);
+
+      // When Origin is present, strictly validate it (scheme, host, port; reject 'null'/spoofed/dev-only loopback in prod)
+      if (origin !== undefined) {
+        if (!isOriginAllowedForExpress(origin, req.header('host') ?? '', isProduction)) {
           res.status(403).json({ error: 'Cross-origin request rejected.' });
           return;
         }
-      } catch {
-        res.status(403).json({ error: 'Invalid Origin header.' });
-        return;
       }
-    }
-    // Global CSRF header check on mutating cookie-authenticated API routes (including logout)
-    if (isMutating && req.path.startsWith('/api/') && req.path !== '/api/webhooks/github') {
-      const session = extractSessionInfo(req);
-      if (session.source === 'cookie' && req.header('x-requested-with') !== 'Draftwork') {
-        res.status(403).json({ error: 'Missing required CSRF protection header.' });
-        return;
+
+      // Cookie-authenticated mutating API requests MUST supply BOTH a valid Origin AND X-Requested-With: Draftwork.
+      // X-Requested-With never substitutes for a missing Origin header.
+      if (session.source === 'cookie') {
+        if (!origin) {
+          res.status(403).json({ error: 'Missing Origin header for cookie-authenticated mutation.' });
+          return;
+        }
+        if (req.header('x-requested-with') !== 'Draftwork') {
+          res.status(403).json({ error: 'Missing required CSRF protection header.' });
+          return;
+        }
       }
     }
     next();
@@ -254,13 +302,13 @@ async function startServer() {
   });
 
   // Authentication & account security
-  app.post('/api/auth/register', (req, res) => {
+  app.post('/api/auth/register', async (req, res) => {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid registration data.' });
       return;
     }
-    const result = store.registerUser(parsed.data);
+    const result = await store.registerUser(parsed.data);
     if ('error' in result) {
       res.status(result.status).json({ error: result.error });
       return;
@@ -276,13 +324,13 @@ async function startServer() {
     res.status(201).json(result);
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid credentials.' });
       return;
     }
-    const result = store.authenticateUser(parsed.data.email, parsed.data.password);
+    const result = await store.authenticateUser(parsed.data.email, parsed.data.password);
     if (!result) {
       res.status(401).json({ error: 'Incorrect email or password.' });
       return;
@@ -312,7 +360,7 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.post('/api/auth/change-password', (req, res) => {
+  app.post('/api/auth/change-password', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
     const parsed = changePasswordSchema.safeParse(req.body);
@@ -320,7 +368,7 @@ async function startServer() {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid password change request.' });
       return;
     }
-    const result = store.changePassword(
+    const result = await store.changePassword(
       user.id,
       parsed.data.currentPassword,
       parsed.data.newPassword,
@@ -333,7 +381,7 @@ async function startServer() {
     res.json(result);
   });
 
-  app.post('/api/auth/deactivate', (req, res) => {
+  app.post('/api/auth/deactivate', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
     const parsed = deactivateAccountSchema.safeParse(req.body);
@@ -341,7 +389,7 @@ async function startServer() {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Type DEACTIVATE and enter your password.' });
       return;
     }
-    const result = store.deactivateAccount(user.id, parsed.data.password);
+    const result = await store.deactivateAccount(user.id, parsed.data.password);
     if ('error' in result) {
       res.status(result.status).json({ error: result.error });
       return;

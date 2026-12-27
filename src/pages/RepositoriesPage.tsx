@@ -22,6 +22,7 @@ import { useAuth } from '../app/AuthContext';
 import { apiRequest } from '../services/api';
 import { formatRelativeDate } from '../lib/format';
 import { updatePageSeo } from '../lib/seo';
+import { safeHref } from '../lib/security/safeExternalUrl';
 import { Button, LinkButton } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/StateViews';
 import { SafeMarkdown } from '../components/ui/SafeMarkdown';
@@ -834,7 +835,7 @@ export default function RepositoriesPage() {
                             ) : null}
                           </div>
                           <a
-                            href={repo.htmlUrl}
+                            href={safeHref(repo.htmlUrl)}
                             target="_blank"
                             rel="noreferrer"
                             aria-label={`Open ${repo.fullName} on GitHub`}
@@ -940,7 +941,7 @@ export default function RepositoriesPage() {
                     </div>
                     <div className="flex items-center gap-2">
                       <a
-                        href={selectedRepo.htmlUrl}
+                        href={safeHref(selectedRepo.htmlUrl)}
                         target="_blank"
                         rel="noreferrer"
                         className="text-xs font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1"
@@ -997,7 +998,7 @@ export default function RepositoriesPage() {
                     <ul className="divide-y divide-line text-xs">
                       {repoCommits.map((c) => (
                         <li key={c.sha} className="py-2 flex flex-wrap items-center justify-between gap-2">
-                          <a href={c.htmlUrl ?? selectedRepo.htmlUrl} target="_blank" rel="noreferrer" className="text-ink hover:text-accent font-medium truncate max-w-xl">
+                          <a href={safeHref(c.htmlUrl ?? selectedRepo.htmlUrl)} target="_blank" rel="noreferrer" className="text-ink hover:text-accent font-medium truncate max-w-xl">
                             {c.message.split('\n')[0]}
                           </a>
                           <span className="font-mono text-ink-muted">
@@ -1011,7 +1012,7 @@ export default function RepositoriesPage() {
                     <ul className="divide-y divide-line text-xs">
                       {repoIssues.map((iss) => (
                         <li key={iss.number} className="py-2 flex items-center justify-between gap-2">
-                          <a href={iss.htmlUrl ?? selectedRepo.htmlUrl} target="_blank" rel="noreferrer" className="text-ink hover:text-accent truncate">
+                          <a href={safeHref(iss.htmlUrl ?? selectedRepo.htmlUrl)} target="_blank" rel="noreferrer" className="text-ink hover:text-accent truncate">
                             <span className="font-mono text-ink-muted mr-1.5">#{iss.number}</span>
                             {iss.title}
                           </a>
@@ -1024,7 +1025,7 @@ export default function RepositoriesPage() {
                     <ul className="divide-y divide-line text-xs">
                       {repoPulls.map((pr) => (
                         <li key={pr.number} className="py-2 flex items-center justify-between gap-2">
-                          <a href={pr.htmlUrl ?? selectedRepo.htmlUrl} target="_blank" rel="noreferrer" className="text-ink hover:text-accent truncate inline-flex items-center gap-1.5">
+                          <a href={safeHref(pr.htmlUrl ?? selectedRepo.htmlUrl)} target="_blank" rel="noreferrer" className="text-ink hover:text-accent truncate inline-flex items-center gap-1.5">
                             <GitPullRequest className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
                             <span className="font-mono text-ink-muted">#{pr.number}</span>
                             {pr.title}
@@ -1038,7 +1039,7 @@ export default function RepositoriesPage() {
                     <ul className="divide-y divide-line text-xs">
                       {repoReleases.map((rel) => (
                         <li key={rel.tagName} className="py-2 flex items-center justify-between gap-2">
-                          <a href={rel.htmlUrl ?? selectedRepo.htmlUrl} target="_blank" rel="noreferrer" className="text-ink hover:text-accent font-mono">
+                          <a href={safeHref(rel.htmlUrl ?? selectedRepo.htmlUrl)} target="_blank" rel="noreferrer" className="text-ink hover:text-accent font-mono">
                             {rel.tagName} — {rel.name}
                           </a>
                           <span className="font-mono text-ink-muted">{rel.publishedAt ? formatRelativeDate(rel.publishedAt) : 'unpublished'}</span>
@@ -1114,7 +1115,7 @@ export default function RepositoriesPage() {
                       <ul className="divide-y divide-line text-xs">
                         {orgRepos.slice(0, 12).map((r) => (
                           <li key={r.githubRepoId} className="py-1.5 flex items-center justify-between gap-2">
-                            <a href={r.htmlUrl} target="_blank" rel="noreferrer" className="font-mono text-ink hover:text-accent truncate">
+                            <a href={safeHref(r.htmlUrl)} target="_blank" rel="noreferrer" className="font-mono text-ink hover:text-accent truncate">
                               {r.fullName}
                             </a>
                             <span className="font-mono text-ink-muted shrink-0">{r.primaryLanguage ?? r.visibility}</span>
@@ -1155,8 +1156,8 @@ export default function RepositoriesPage() {
                       {gp.description ? <p className="text-xs text-ink-secondary">{gp.description}</p> : null}
                       <div className="flex items-center justify-between text-xs pt-2 border-t border-line">
                         <span className="font-mono text-ink-muted">{gp.itemCount} items · {gp.closed ? 'closed' : 'open'}</span>
-                        {gp.url ? (
-                          <a href={gp.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ink hover:text-accent">
+                        {safeHref(gp.url) ? (
+                          <a href={safeHref(gp.url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ink hover:text-accent">
                             Open <ExternalLink className="w-3 h-3" aria-hidden="true" />
                           </a>
                         ) : null}
@@ -1215,7 +1216,7 @@ export default function RepositoriesPage() {
                     {ghNotifications.map((n) => (
                       <li key={n.id} className="py-3 text-xs space-y-0.5">
                         <div className="flex items-center justify-between gap-2">
-                          <a href={n.repoUrl ?? 'https://github.com/notifications'} target="_blank" rel="noreferrer" className="text-ink hover:text-accent font-medium truncate">
+                          <a href={safeHref(n.repoUrl ?? 'https://github.com/notifications')} target="_blank" rel="noreferrer" className="text-ink hover:text-accent font-medium truncate">
                             {n.title}
                           </a>
                           <span className="font-mono text-ink-muted shrink-0">{n.reason}</span>
