@@ -8,7 +8,12 @@
  */
 
 import type { MasterplanDistrictId } from './nocturneMasterplan';
-import { resolveEndpointRoomForUrl } from './nocturneEndpointRegistry';
+import {
+  getConcreteNavigationRoute,
+  getEndpointRoomsByDistrict,
+  resolveEndpointRoomForUrl,
+  type SpatialEndpointRoom,
+} from './nocturneEndpointRegistry';
 import type { WorldDistrictId, WorkspaceCompositionMode } from './spatialWorld';
 
 export interface UnifiedPlace {
@@ -277,3 +282,42 @@ export function resolveHeaderRouteLabel(pathname: string): string {
   if (path.startsWith('/assistant')) return 'Assistant';
   return resolvePlaceForRoute(pathname).label;
 }
+
+export interface NavigableDistrictDoorway {
+  room: SpatialEndpointRoom;
+  route: string;
+}
+
+/**
+ * Returns district rooms deduplicated strictly by their concrete navigable URL
+ * so room doorway corridors never render multiple buttons pointing to the same
+ * fallback route (e.g. five `:slug` project sub-rooms all collapsing to `/discover`).
+ */
+export function getUniqueNavigableDistrictRooms(
+  districtId: MasterplanDistrictId,
+  limit = 8,
+): NavigableDistrictDoorway[] {
+  const rooms = getEndpointRoomsByDistrict(districtId);
+  const seenRoutes = new Set<string>();
+  const unique: NavigableDistrictDoorway[] = [];
+
+  for (const room of rooms) {
+    // Skip dynamic `:slug` sub-rooms when no concrete project is selected
+    const route = getConcreteNavigationRoute(room);
+    if (!route || seenRoutes.has(route)) continue;
+    seenRoutes.add(route);
+    unique.push({ room, route });
+    if (unique.length >= limit) break;
+  }
+
+  return unique;
+}
+
+export const ARCHIVE_DOCUMENT_LINKS: ReadonlyArray<{ label: string; route: string }> = [
+  { label: 'About', route: '/about' },
+  { label: 'Guidelines', route: '/guidelines' },
+  { label: 'Privacy', route: '/privacy' },
+  { label: 'Terms', route: '/terms' },
+  { label: 'Contact', route: '/contact' },
+];
+

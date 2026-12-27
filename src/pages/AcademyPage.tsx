@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,10 +8,7 @@ import {
   Compass,
   ExternalLink,
   Layers,
-  Maximize2,
-  Minimize2,
   PlayCircle,
-  Search,
 } from 'lucide-react';
 import { useAuth } from '../app/AuthContext';
 import { apiRequest } from '../services/api';
@@ -125,6 +122,7 @@ interface AcademyOverviewResponse {
 
 export default function AcademyPage() {
   const { chamber: chamberParam } = useParams<{ chamber?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
   const signedIn = Boolean(user);
@@ -134,15 +132,24 @@ export default function AcademyPage() {
 
   const [selectedTrackId, setSelectedTrackId] = useState<string>('python');
   const [selectedLessonId, setSelectedLessonId] = useState<string>('python-01');
-  const [selectedArchId, setSelectedArchId] = useState<string>('clean-arch');
+  const [selectedArchId, setSelectedArchId] = useState<string>(() => {
+    const topicParam = searchParams.get('topic');
+    return topicParam && ACADEMY_ARCHITECTURE_TOPICS.some((t) => t.id === topicParam)
+      ? topicParam
+      : 'clean-arch';
+  });
   const [archCategory, setArchCategory] = useState<string>('all');
-  const [focusedWide, setFocusedWide] = useState(false);
 
-  const [quickOpen, setQuickOpen] = useState(false);
-  const [quickQuery, setQuickQuery] = useState('');
   const [artifactSize, setArtifactSize] = useState<number>(() =>
     typeof window === 'undefined' ? 196 : resolveIllustratedLayout(window.innerWidth, window.innerHeight).artifactSizePx,
   );
+
+  useEffect(() => {
+    const topicParam = searchParams.get('topic');
+    if (topicParam && ACADEMY_ARCHITECTURE_TOPICS.some((t) => t.id === topicParam)) {
+      setSelectedArchId(topicParam);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     const onResize = () => {
@@ -312,18 +319,9 @@ export default function AcademyPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChamber]);
 
-  // Step lessons with Alt+ArrowLeft / Alt+ArrowRight and open quick filter with Ctrl/Cmd+K
+  // Step lessons with Alt+ArrowLeft / Alt+ArrowRight
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setQuickOpen((v) => !v);
-        return;
-      }
-      if (e.key === 'Escape' && quickOpen) {
-        setQuickOpen(false);
-        return;
-      }
       if (e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
         const idx = activeTrack.lessons.findIndex((l) => l.id === activeLesson.id);
         if (idx === -1) return;
@@ -348,7 +346,7 @@ export default function AcademyPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeLesson.id, activeTrack.lessons, planTracks, progress, quickOpen]);
+  }, [activeLesson.id, activeTrack.lessons, planTracks, progress]);
 
   const goChamber = (id: AcademyChamberId) => {
     navigate(id === 'entrance' ? '/academy' : `/academy/${id}`);
@@ -504,44 +502,13 @@ export default function AcademyPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [libraryFilter, planTracks, progress]);
 
-  const quickResults = useMemo(() => {
-    const q = quickQuery.trim().toLowerCase();
-    const chambers = ACADEMY_CHAMBERS.map((c) => ({
-      id: `ch-${c.id}`,
-      group: 'Chamber',
-      label: c.label,
-      run: () => {
-        goChamber(c.id);
-        setQuickOpen(false);
-      },
-    }));
-    const lessons = planTracks.flatMap((t) =>
-      t.lessons.filter(lessonIsUnlocked).map((l) => ({
-        id: `ls-${l.id}`,
-        group: t.name,
-        label: l.title,
-        run: () => {
-          openLesson(l.id, 'labs');
-          setQuickOpen(false);
-        },
-      })),
-    );
-    const all = [...chambers, ...lessons];
-    return q ? all.filter((r) => `${r.group} ${r.label}`.toLowerCase().includes(q)).slice(0, 12) : chambers;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planTracks, progress, quickQuery]);
-
   const activeGoal = getGoalById(profile?.goalId ?? 'python-zero');
   const displayTracks = planTracks;
   const activeArtifact = useMemo(() => getChamberArtifactSpec(activeChamber), [activeChamber]);
 
   return (
     <div
-      className={
-        focusedWide
-          ? 'mx-auto w-full max-w-[960px] px-4 sm:px-7 pt-7 sm:pt-9 pb-10 space-y-5'
-          : 'px-4 sm:px-7 pt-7 sm:pt-9 pb-10 space-y-5'
-      }
+      className="mx-auto w-full max-w-[1280px] px-4 sm:px-7 pt-6 sm:pt-8 pb-12 space-y-6"
       data-testid="academy-illustrated-stage"
       data-active-chamber={activeChamber}
     >
@@ -549,7 +516,6 @@ export default function AcademyPage() {
       <header className="relative pb-6 border-b-2 border-[var(--sketch-outline)]/22">
         <div className="flex flex-col-reverse sm:flex-row sm:items-end justify-between gap-6">
           <div className="min-w-0 flex-1 space-y-2.5">
-            {/* Carved brass-pinned wing inscription strip */}
             <div className="inline-flex flex-wrap items-center gap-2.5 pb-1 border-b border-[var(--sketch-outline)]/25 font-mono text-[10px] font-bold uppercase tracking-[0.14em]">
               <span
                 aria-hidden="true"
@@ -565,34 +531,12 @@ export default function AcademyPage() {
               <span className="text-ink-muted">{activeGoal.title}</span>
             </div>
 
-            <h1 className="font-display text-3xl sm:text-[36px] font-bold tracking-[-0.03em] text-ink leading-[1.06]">
+            <h1 className="font-display text-3xl sm:text-[38px] font-bold tracking-[-0.03em] text-ink leading-[1.06]">
               {activeChamberMeta.label}
             </h1>
-            <p className="text-[13px] leading-relaxed text-ink-secondary max-w-[54ch]">
+            <p className="text-[13.5px] leading-relaxed text-ink-secondary max-w-[60ch]">
               {activeChamberMeta.architecturalIdentity}
             </p>
-
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setQuickOpen((v) => !v)}
-                title="Find a doorway or lesson (Ctrl+K)"
-                className="min-h-[38px] border-b-2 border-[var(--sketch-outline)]/40 hover:border-accent inline-flex items-center gap-1.5 text-xs font-bold text-ink hover:text-accent cursor-pointer transition-colors"
-              >
-                <Search className="h-3.5 w-3.5 text-accent" />
-                Find room
-                <kbd className="hidden sm:inline font-mono text-[10px] text-ink-muted font-normal">Ctrl+K</kbd>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFocusedWide((v) => !v)}
-                title={focusedWide ? 'Narrow room view' : 'Widen room view'}
-                className="hidden lg:inline-flex min-h-[38px] border-b border-transparent hover:border-[var(--sketch-outline)]/40 items-center gap-1.5 text-xs font-semibold text-ink-secondary hover:text-ink cursor-pointer transition-colors"
-              >
-                {focusedWide ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                {focusedWide ? 'Split view' : 'Full wall'}
-              </button>
-            </div>
           </div>
 
           {/* Arched Architectural Wall Niche with Grounded Timber Pedestal holding the live 3D artifact */}
@@ -604,7 +548,6 @@ export default function AcademyPage() {
                 label={`${activeArtifact.title} — drag to rotate`}
               />
             </div>
-            {/* Grounded timber/brass pedestal ledge */}
             <div className="w-[calc(100%+18px)] h-[10px] bg-[#b88d63]/75 dark:bg-[#6e523a] border-y-2 border-[var(--sketch-outline)]/40" />
             <span className="mt-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.12em] text-ink-muted text-center">
               {activeArtifact.title}
@@ -612,32 +555,6 @@ export default function AcademyPage() {
           </div>
         </div>
       </header>
-
-      {quickOpen && (
-        <div className="space-y-2 border-b border-line pb-4">
-          <input
-            type="text"
-            autoFocus
-            value={quickQuery}
-            onChange={(e) => setQuickQuery(e.target.value)}
-            placeholder="Jump to chamber or lesson (Ctrl+K)…"
-            className="nocturne-field w-full py-2 text-xs text-ink placeholder:text-ink-muted"
-          />
-          <div className="max-h-48 overflow-y-auto divide-y divide-line">
-            {quickResults.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={r.run}
-                className="flex w-full items-center justify-between py-2 text-left text-xs text-ink hover:text-accent cursor-pointer"
-              >
-                <span className="font-medium">{r.label}</span>
-                <span className="font-mono text-[10px] text-ink-muted">{r.group}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* 10 Recessed Arched Architectural Doorways — Chambers built directly into the room wall */}
       <nav

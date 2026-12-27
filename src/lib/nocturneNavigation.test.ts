@@ -7,6 +7,7 @@ import {
   resolveMasterplanDistrictForRoute,
   resolvePlaceForRoute,
   shouldShowWorldExplorationChrome,
+  getUniqueNavigableDistrictRooms,
 } from './nocturneNavigation';
 import { MASTERPLAN_DISTRICTS } from './nocturneMasterplan';
 import { getDistrictForRoute } from './spatialWorld';
@@ -106,3 +107,14 @@ test('header labels and place helpers return clear plain-language labels', () =>
   assert.equal(resolvePlaceForRoute('/wallet').worldName, 'Exchange');
   assert.equal(getPlaceByMasterplanId('task-court').label, 'Dashboard');
 });
+
+test('getUniqueNavigableDistrictRooms never emits duplicate fallback routes', () => {
+  const doorways = getUniqueNavigableDistrictRooms('project-district', 8);
+  const seen = new Set<string>();
+  for (const d of doorways) {
+    assert.ok(!seen.has(d.route), `duplicate doorway route found: ${d.route}`);
+    seen.add(d.route);
+  }
+  assert.ok(doorways.length >= 2);
+});
+

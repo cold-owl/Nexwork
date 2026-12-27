@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Clock, Footprints, Map as MapIcon, Plus } from 'lucide-react';
+import { ArrowUpRight, Compass } from 'lucide-react';
 import { useWorld } from '../app/WorldContext';
 import { useTheme } from '../app/ThemeContext';
-import { WORLD_WAYSTONE_ARTIFACT } from '../lib/illustratedSpatialSystem';
-import { NOCTURNE_PLACES, resolveMasterplanDistrictForRoute } from '../lib/nocturneNavigation';
+import {
+  DISTRICT_INK_ACCENTS,
+  WORLD_WAYSTONE_ARTIFACT,
+} from '../lib/illustratedSpatialSystem';
+import {
+  NOCTURNE_PLACES,
+  resolveMasterplanDistrictForRoute,
+} from '../lib/nocturneNavigation';
 import {
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
@@ -18,12 +24,15 @@ import {
 import { IllustratedArtifactViewport } from '../components/world/IllustratedArtifactViewport';
 
 /**
- * Unified 2.5D Illustrated Entry Folio.
- * Pairs a real rotating cel-shaded 3D Waystone emerging directly above the
- * sketchbook navigation card with fast access to every workspace and city walk.
+ * Central Nexus — Arrival Courtyard.
+ *
+ * ZERO floating hero card, ZERO boxed landing page overlay.
+ * The live 2.5D/3D city owns the full 100vw canvas; only quiet architectural
+ * wayfinding signposts sit cleanly along the ground horizon so users can
+ * click straight into any real district or walk the courtyard.
  */
 export default function LandingPage() {
-  const { projects, recentProjects, enterOverview, viewMode } = useWorld();
+  const { recentProjects } = useWorld();
   const { theme } = useTheme();
   const [inTransit, setInTransit] = useState(false);
   const [awayFromArrival, setAwayFromArrival] = useState(false);
@@ -55,27 +64,21 @@ export default function LandingPage() {
     };
   }, []);
 
-  if (inTransit || awayFromArrival || roaming || viewMode === 'overview') {
+  if (inTransit || awayFromArrival || roaming) {
     return null;
   }
 
-  const scrimBg =
-    theme === 'dark'
-      ? 'radial-gradient(ellipse 72% 65% at 0% 100%, rgba(23,28,48,0.84) 0%, rgba(23,28,48,0.42) 48%, rgba(23,28,48,0) 80%)'
-      : 'radial-gradient(ellipse 72% 65% at 0% 100%, rgba(246,239,224,0.88) 0%, rgba(246,239,224,0.46) 48%, rgba(246,239,224,0) 80%)';
-
   const latestProject = recentProjects[0] ?? null;
-  const quickPlaces = NOCTURNE_PLACES.filter((p) => p.showInQuickStrip);
+  const destinations = NOCTURNE_PLACES.filter((p) => p.id !== 'central-nexus')
+    .slice()
+    .sort((a, b) => a.code.localeCompare(b.code));
 
-  const startWalk = () => {
-    setRoaming(true);
-    window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }));
-  };
-
-  const announceRouteTransition = (route: string, label: string) => {
+  const announceDistrict = (route: string, label: string) => {
     const toDistrictId = resolveMasterplanDistrictForRoute(route, '');
     window.dispatchEvent(
-      new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId: toDistrictId } }),
+      new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
+        detail: { districtId: toDistrictId },
+      }),
     );
     window.dispatchEvent(
       new CustomEvent<SpatialTransitionSnapshot>(NOCTURNE_TRANSITION_EVENT, {
@@ -90,110 +93,99 @@ export default function LandingPage() {
     );
   };
 
+  const groundGradient =
+    theme === 'dark'
+      ? 'linear-gradient(180deg, rgba(19,23,38,0) 0%, rgba(19,23,38,0.68) 65%, rgba(19,23,38,0.92) 100%)'
+      : 'linear-gradient(180deg, rgba(242,232,212,0) 0%, rgba(242,232,212,0.72) 65%, rgba(242,232,212,0.94) 100%)';
+
   return (
-    <div className="relative h-full w-full pointer-events-none">
+    <div className="relative h-full w-full pointer-events-none flex flex-col justify-end">
+      {/* Ground-level horizon gradient anchoring the open world signage */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0"
-        style={{ background: scrimBg }}
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[190px]"
+        style={{ background: groundGradient }}
       />
 
+      {/* Open unboxed world waystone + architectural signpost strip along the bottom edge */}
       <section
-        aria-label="Draftwork world entry"
-        className="fixed left-4 right-4 sm:right-auto sm:left-7 bottom-5 sm:bottom-8 max-w-[448px] pointer-events-auto"
+        aria-label="Central Nexus district signposts"
+        className="relative z-10 pointer-events-auto w-full px-4 sm:px-8 pb-4 sm:pb-5 pt-10 flex flex-col gap-3"
       >
-        <div className="relative sketch-paper-bg p-5 sm:p-6 pt-6">
-          {/* Real 3D cel-shaded Waystone breaking above the top-right edge of the illustrated folio */}
-          <div className="hidden sm:block pointer-events-auto absolute -top-[82px] -right-[26px]">
-            <IllustratedArtifactViewport
-              spec={WORLD_WAYSTONE_ARTIFACT}
-              size={148}
-              label="Interactive 3D Draftwork Waystone"
-            />
+        <div className="flex items-end justify-between gap-4">
+          <div className="flex items-end gap-4 min-w-0">
+            <div className="hidden md:block shrink-0 -mb-1">
+              <IllustratedArtifactViewport
+                spec={WORLD_WAYSTONE_ARTIFACT}
+                size={76}
+                label="Interactive 3D Draftwork Waystone"
+              />
+            </div>
+            <div className="min-w-0">
+              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-accent flex items-center gap-1.5">
+                <Compass className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">Central Nexus · Arrival Courtyard</span>
+              </p>
+              <h1 className="mt-0.5 font-display text-lg sm:text-2xl font-bold tracking-[-0.025em] text-ink leading-tight">
+                Select a district or walk the city.
+              </h1>
+            </div>
           </div>
 
-          <p className="font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-accent">
-            Central Nexus · Field Atlas
-          </p>
-          <h1 className="mt-1.5 pr-2 sm:pr-24 font-display text-[clamp(1.75rem,3.6vw,2.5rem)] font-bold leading-[1.03] tracking-[-0.03em] text-ink">
-            Work, learn, and explore in one illustrated world.
-          </h1>
-          <p className="mt-2.5 text-[13px] leading-relaxed text-ink-secondary">
-            Jump straight into your dashboard, projects, wallet, or the 3D Academy—or walk the city streets anytime.
-          </p>
-
-          <div className="mt-5 flex flex-wrap items-center gap-2.5">
-            <Link
-              to="/academy"
-              onClick={() => announceRouteTransition('/academy', 'The Academy')}
-              className="h-10 px-4 sketch-btn bg-accent-solid hover:bg-accent-solid-hover text-white text-xs font-bold inline-flex items-center gap-2"
-            >
-              Open Academy
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-            <Link
-              to="/dashboard"
-              onClick={() => announceRouteTransition('/dashboard', 'Task Court')}
-              className="h-10 px-4 sketch-btn bg-canvas-subtle text-ink text-xs font-bold inline-flex items-center gap-1.5"
-            >
-              Dashboard
-            </Link>
-            <Link
-              to="/projects/create"
-              onClick={() => announceRouteTransition('/projects/create', 'Project Foundry')}
-              className="h-10 px-3 sketch-btn bg-surface text-ink text-xs font-semibold inline-flex items-center gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              New{projects.length > 0 ? ` (${projects.length})` : ''}
-            </Link>
-          </div>
-
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={startWalk}
-              className="h-8 px-3 sketch-btn bg-canvas-subtle text-ink text-[11.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Footprints className="w-3.5 h-3.5 text-accent" />
-              Walk city
-            </button>
-            <button
-              type="button"
-              onClick={enterOverview}
-              className="h-8 px-3 sketch-btn bg-canvas-subtle text-ink text-[11.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <MapIcon className="w-3.5 h-3.5 text-accent" />
-              City atlas
-            </button>
-          </div>
-
-          <div className="mt-4 pt-3 border-t-2 border-[var(--sketch-outline)]/15 flex flex-wrap items-center gap-2 text-[11.5px] font-semibold">
+          <div className="flex items-center gap-4 text-xs font-bold shrink-0">
             {latestProject ? (
-              <>
-                <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-ink-muted">
-                  <Clock className="w-3 h-3 text-accent" />
-                  Resume
-                </span>
-                <Link
-                  to={`/projects/${encodeURIComponent(latestProject.slug)}`}
-                  className="text-accent underline underline-offset-2 truncate max-w-[160px]"
-                >
-                  {latestProject.name}
-                </Link>
-              </>
+              <Link
+                to={`/projects/${encodeURIComponent(latestProject.slug)}`}
+                className="hidden sm:inline-flex pb-0.5 border-b border-[var(--sketch-outline)]/35 hover:border-accent text-ink hover:text-accent items-center gap-1 transition-colors"
+              >
+                <span className="truncate max-w-[160px]">Resume: {latestProject.name}</span>
+                <ArrowUpRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+              </Link>
             ) : null}
-            {quickPlaces.map((place) => (
+            <button
+              type="button"
+              onClick={() => {
+                setRoaming(true);
+                window.dispatchEvent(
+                  new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }),
+                );
+              }}
+              className="pb-0.5 border-b-2 border-accent text-accent hover:text-ink hover:border-ink cursor-pointer transition-colors whitespace-nowrap"
+            >
+              Walk streets
+            </button>
+          </div>
+        </div>
+
+        {/* Clean single-row open destination signposts (sorted numerically 02→09) */}
+        <nav
+          aria-label="World districts"
+          className="flex items-center gap-x-5 gap-y-2 overflow-x-auto no-scrollbar border-t border-[var(--sketch-outline)]/28 pt-2.5 pr-4"
+        >
+          {destinations.map((place) => {
+            const inkHex =
+              theme === 'dark'
+                ? DISTRICT_INK_ACCENTS[place.id].dark
+                : DISTRICT_INK_ACCENTS[place.id].light;
+            return (
               <Link
                 key={place.id}
                 to={place.route}
-                onClick={() => announceRouteTransition(place.route, place.label)}
-                className="px-2 py-0.5 rounded-md border border-[var(--sketch-outline)]/35 bg-canvas-subtle text-ink hover:border-[var(--sketch-outline)] transition-colors"
+                onClick={() => announceDistrict(place.route, place.worldName)}
+                className="group shrink-0 inline-flex items-center gap-1.5 text-[12px] font-bold text-ink hover:text-accent transition-colors whitespace-nowrap"
               >
-                {place.label}
+                <span
+                  className="font-mono text-[9.5px] font-bold"
+                  style={{ color: inkHex }}
+                  aria-hidden="true"
+                >
+                  {place.code}
+                </span>
+                <span>{place.label}</span>
               </Link>
-            ))}
-          </div>
-        </div>
+            );
+          })}
+        </nav>
       </section>
     </div>
   );

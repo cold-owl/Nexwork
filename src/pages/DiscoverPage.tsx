@@ -304,12 +304,6 @@ export default function DiscoverPage() {
                 </Link>
               </nav>
             </div>
-            <Link
-              to="/settings#spatial"
-              className="hidden sm:inline text-[11px] font-mono text-ink-muted hover:text-teal transition-colors whitespace-nowrap"
-            >
-              Display settings
-            </Link>
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
