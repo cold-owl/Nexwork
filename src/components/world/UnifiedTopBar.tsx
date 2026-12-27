@@ -11,11 +11,15 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Star,
   Sun,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../app/AuthContext';
+import { usePersonalization } from '../../app/PersonalizationContext';
+import { useRealtime } from '../../app/RealtimeContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
 import { useWorld } from '../../app/WorldContext';
@@ -65,6 +69,8 @@ export function UnifiedTopBar() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { user } = useAuth();
+  const { isFavorite, toggleFavorite } = usePersonalization();
+  const { onlineCount, status: realtimeStatus } = useRealtime();
   const { theme, toggleTheme } = useTheme();
   const { updateRenderSettings } = useSpatial();
   const {
@@ -367,7 +373,7 @@ export function UnifiedTopBar() {
               {isHomeRoute ? 'Central Nexus' : routeLabel}
             </span>
             {!isHomeRoute ? (
-              <span className="hidden lg:inline font-mono text-[10px] text-ink-muted truncate max-w-[160px]">
+              <span className="hidden lg:inline font-mono text-[10px] text-ink-muted truncate max-w-[230px]">
                 · {currentRoom.roomName}
               </span>
             ) : null}
@@ -485,6 +491,47 @@ export function UnifiedTopBar() {
 
         {/* Right: Few Essential Shortcuts */}
         <nav aria-label="Essential shortcuts" className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          {!isHomeRoute ? (
+            <button
+              type="button"
+              onClick={() => toggleFavorite(currentRoom.roomId)}
+              aria-pressed={isFavorite(currentRoom.roomId)}
+              aria-label={isFavorite(currentRoom.roomId) ? `Remove ${currentRoom.roomName} from favorites` : `Save ${currentRoom.roomName} to favorites`}
+              title={isFavorite(currentRoom.roomId) ? 'Favorited location' : 'Pin location'}
+              className="h-8 w-8 text-ink-secondary hover:text-ink hidden md:flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            >
+              <Star
+                className={`w-3.5 h-3.5 ${isFavorite(currentRoom.roomId) ? 'fill-amber text-amber' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => {
+              setSearchOpen(false);
+              setSwitcherOpen(false);
+              setSettingsOpen(false);
+              window.dispatchEvent(new CustomEvent('nocturne:open-people'));
+            }}
+            data-testid="open-people-button"
+            className="h-8 px-1.5 text-ink-secondary hover:text-ink inline-flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            aria-label={
+              user && realtimeStatus === 'connected'
+                ? `People and live collaboration (${onlineCount} online)`
+                : 'People and live collaboration'
+            }
+            title="People & live room"
+          >
+            <Users className="w-3.5 h-3.5" aria-hidden="true" />
+            {user && onlineCount > 0 ? (
+              <span className="font-mono text-[10px] font-bold text-accent tabular-nums">
+                {onlineCount}
+              </span>
+            ) : null}
+          </button>
+
           <button
             type="button"
             onClick={() => {

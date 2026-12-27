@@ -11,13 +11,19 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from './AuthContext';
+import { useSpatial } from './SpatialContext';
 import { NOCTURNE_ROOM_TRAVEL_EVENT } from '../lib/nocturneEvents';
 import {
   buildSpatialTransitionPlan,
+  mapTransitionKindToLegacyEventType,
   resolveSpatialLocation,
   type SpatialLocation,
   type SpatialTransitionState,
 } from '../lib/spatialLocation';
+import {
+  planSpatialTransition,
+  stepTransitionState,
+} from '../lib/spatialTransitionManager';
 import type { CommunityPost, ProjectSummary } from '../types/domain';
 import {
   WORLD_HISTORY_STORAGE_KEY,
@@ -173,6 +179,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { capabilities } = useSpatial();
 
   const location = useMemo(() => resolveSpatialLocation(pathname, search), [pathname, search]);
   const activeDistrict = location.appDistrictId;
@@ -288,7 +295,9 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const prevLoc = prevLocationRef.current;
     prevLocationRef.current = location;
-    const plan = buildSpatialTransitionPlan(prevLoc, location);
+    const plan = buildSpatialTransitionPlan(prevLoc, location, {
+      reducedMotion: capabilities.reducedMotion,
+    });
     setTransitionState(plan);
 
     setViewModeState(location.defaultViewMode);
@@ -302,14 +311,48 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       emitWorldEvent({ type: 'destination_entered', targetId: location.appDistrictId });
     }
 
-    if (!plan.active) return;
-    const settleTimer = window.setTimeout(() => {
-      setTransitionState((cur) =>
-        cur.toRoomId === location.roomId ? { ...cur, active: false, phase: 'complete', progress: 1 } : cur,
-      );
-    }, 360);
-    return () => window.clearTimeout(settleTimer);
-  }, [location, emitWorldEvent]);
+    if (!plan.active || capabilities.reducedMotion || !prevLoc) return;
+
+    let managed = planSpatialTransition({
+      id: Date.now(),
+      type: mapTransitionKindToLegacyEventType(plan.kind),
+      label: plan.label,
+      fromDistrictId: prevLoc.districtId,
+      toDistrictId: location.districtId,
+      roomId: location.roomId,
+      route: location.routeKey,
+      reducedMotion: capabilities.reducedMotion,
+    });
+    let cancelled = false;
+    let lastTs = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      if (cancelled) return;
+      const dtMs = Math.min(80, Math.max(0, now - lastTs));
+      lastTs = now;
+      managed = stepTransitionState(managed, dtMs);
+      setTransitionState({
+        active: managed.phase !== 'complete',
+        kind: plan.kind,
+        phase: managed.phase,
+        label: plan.label,
+        fromDistrictId: plan.fromDistrictId,
+        toDistrictId: plan.toDistrictId,
+        toRoomId: plan.toRoomId,
+        progress: managed.progress,
+      });
+      if (managed.phase !== 'complete') {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+
+    return () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [location, emitWorldEvent, capabilities.reducedMotion]);
 
   // Persist real district visits (excluding home)
   useEffect(() => {

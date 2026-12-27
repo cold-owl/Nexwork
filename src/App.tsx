@@ -2,6 +2,8 @@ import { Suspense, lazy } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from './app/ThemeContext';
 import { AuthProvider } from './app/AuthContext';
+import { PersonalizationProvider } from './app/PersonalizationContext';
+import { RealtimeProvider } from './app/RealtimeContext';
 import { SpatialProvider } from './app/SpatialContext';
 import { AppLayout } from './components/layout/AppLayout';
 import LandingPage from './pages/LandingPage';
@@ -39,6 +41,7 @@ const GuildsPage = lazy(() => import('./pages/GuildsPage'));
 const CollaborationPage = lazy(() => import('./pages/CollaborationPage'));
 const LeaderboardsPage = lazy(() => import('./pages/LeaderboardsPage'));
 const TalentHubPage = lazy(() => import('./pages/TalentHubPage'));
+const ObservatoryPage = lazy(() => import('./pages/ObservatoryPage'));
 const AcademyPage = lazy(() => import('./pages/AcademyPage'));
 const LoginPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.LoginPage })));
 const RegisterPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.RegisterPage })));
@@ -90,7 +93,9 @@ export default function App() {
     <ThemeProvider>
       <SpatialProvider>
           <AuthProvider>
-            <BrowserRouter>
+            <PersonalizationProvider>
+              <RealtimeProvider>
+                <BrowserRouter>
             <AppLayout>
               <ErrorBoundary>
                 <Suspense fallback={<RouteFallback />}>
@@ -99,6 +104,8 @@ export default function App() {
                     <Route path="/discover" element={<DiscoverPage />} />
                     <Route path="/repositories" element={<RepositoriesPage />} />
                     <Route path="/search" element={<SearchPage />} />
+                    <Route path="/roadmap" element={<ObservatoryPage />} />
+                    <Route path="/analytics" element={<ObservatoryPage />} />
                     <Route path="/projects/create" element={<CreateProjectPage />} />
                     <Route path="/projects/:slug" element={<ProjectDetailPage />} />
                     <Route path="/community" element={<CommunityPage />} />
@@ -225,7 +232,9 @@ export default function App() {
               </Suspense>
               </ErrorBoundary>
             </AppLayout>
-          </BrowserRouter>
+                  </BrowserRouter>
+              </RealtimeProvider>
+            </PersonalizationProvider>
         </AuthProvider>
         </SpatialProvider>
       </ThemeProvider>

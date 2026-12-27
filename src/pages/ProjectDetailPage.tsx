@@ -218,6 +218,19 @@ export default function ProjectDetailPage() {
     }
   }, [loadProject, loadDocs, loadTaskDependencies, slug, user]);
 
+  // Phase 6: live multi-user sync when collaborators mutate tasks, comments, milestones, or discussions
+  useEffect(() => {
+    if (!slug) return;
+    const onWorkspaceUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ projectSlug?: string }>).detail;
+      if (detail?.projectSlug === slug) {
+        void loadProject(false);
+      }
+    };
+    window.addEventListener('nocturne:workspace-update', onWorkspaceUpdate);
+    return () => window.removeEventListener('nocturne:workspace-update', onWorkspaceUpdate);
+  }, [slug, loadProject]);
+
   // Sync URL ?tab= into sanctuarySelection when zone differs (without wiping entityId on same zone)
   const rawTabParam = searchParams.get('tab');
   useEffect(() => {

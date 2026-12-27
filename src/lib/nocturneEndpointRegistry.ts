@@ -929,6 +929,27 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
   // 5. OBSERVATORY — Observatory Horizon Complex (L1–L2)
   // ═══════════════════════════════════════════════════════════════════════
   makeRoom({
+    endpointId: 'observatory-roadmap',
+    route: '/roadmap',
+    aliases: ['/analytics'],
+    parentSection: 'Milestones & Roadmaps',
+    label: 'Global Roadmaps',
+    districtId: 'observatory',
+    floorIndex: 0,
+    roomId: 'ob-horizon-overview',
+    roomName: 'Horizon Progress Hall',
+    roomPurpose: 'Cross-project maturity stages, open tasks, categories, and roadmap index',
+    roomArchetype: 'analytics-observatory',
+    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: 'Horizon Progress Console',
+    workstationActionLabel: 'Open global roadmaps',
+    entryDoorLabel: 'South Observatory Portal',
+    navigationPath: 'Plaza → South Portal → L1 Horizon Progress Hall',
+    lightingMood: 'observatory-cool',
+    accentHex: '#3b82f6',
+    interfaceMode: 'split',
+  }),
+  makeRoom({
     endpointId: 'project-roadmap',
     route: '/projects/:slug?tab=roadmap',
     parentSection: 'Milestones & Roadmaps',
@@ -939,7 +960,7 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     roomName: 'Roadmap & Milestones Hall',
     roomPurpose: 'Milestones, release horizons, timelines, and sequencing wall',
     roomArchetype: 'timeline-gallery',
-    slot: { col: 0, row: 0, totalCols: 1, totalRows: 1 },
+    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
     workstationLabel: 'Milestone Timeline Table',
     workstationActionLabel: 'Open roadmap studio',
     entryDoorLabel: 'South Observatory Portal',
@@ -1867,6 +1888,7 @@ export function resolveEndpointRoomForUrl(pathname: string, search = ''): Spatia
   if (path.startsWith('/privacy')) return byId('privacy');
   if (path.startsWith('/terms')) return byId('terms');
 
+  if (path.startsWith('/roadmap') || path.startsWith('/analytics')) return byId('observatory-roadmap');
   if (path.startsWith('/notifications')) return byId('notifications');
 
   if (path.startsWith('/community')) return byId('community');

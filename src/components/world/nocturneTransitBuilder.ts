@@ -31,6 +31,12 @@ export interface TransitPlatformDoorRig {
   baseRightPos: number;
 }
 
+interface LiveDepartureBoard {
+  station: MaglevStationSpec;
+  canvas: HTMLCanvasElement;
+  tex: THREE.CanvasTexture;
+}
+
 export interface NocturneTransitRuntime {
   root: THREE.Group;
   syncVehicles: (trains: MaglevTrainState[], pods: PrtPodState[], timeSec: number) => void;
@@ -145,14 +151,13 @@ function createChevronBeltTexture(disposables: Array<{ dispose: () => void }>): 
   return tex;
 }
 
-function createDepartureDisplayTexture(
+function drawDepartureDisplay(
+  canvas: HTMLCanvasElement,
   station: MaglevStationSpec,
-  disposables: Array<{ dispose: () => void }>,
-): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 384;
-  const ctx = canvas.getContext('2d')!;
+  trains?: MaglevTrainState[],
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   const hex = `#${station.accentHex.toString(16).padStart(6, '0')}`;
 
   ctx.fillStyle = '#070a10';
@@ -165,26 +170,62 @@ function createDepartureDisplayTexture(
   ctx.fillText(station.code + ' TRANSIT', 22, 48);
 
   ctx.fillStyle = '#8fa1b9';
-  ctx.font = '500 14px system-ui, sans-serif';
+  ctx.font = '500 13px system-ui, sans-serif';
   ctx.fillText('PRESS E · DIRECTORY', 22, 74);
 
-  // Subtle horizontal line rows representing real departure lines
-  const rows = ['CORE RING EXPRESS', 'HORIZON NORTH LINE', 'PRT PLAZA PODS', 'SKYBRIDGE ACCESS'];
-  rows.forEach((label, idx) => {
-    const ry = 122 + idx * 54;
-    ctx.fillStyle = '#141c28';
-    ctx.fillRect(20, ry - 22, 216, 40);
-    ctx.fillStyle = idx === 1 ? '#38bdf8' : hex;
-    ctx.fillRect(20, ry - 22, 6, 40);
-    ctx.fillStyle = '#dce4ef';
-    ctx.font = '600 13px system-ui, sans-serif';
-    ctx.fillText(label, 38, ry + 3);
-  });
+  const relevant = (trains ?? []).slice(0, 4);
+  if (relevant.length === 0) {
+    const rows = ['CORE RING EXPRESS', 'HORIZON NORTH LINE', 'PRT PLAZA PODS', 'SKYBRIDGE ACCESS'];
+    rows.forEach((label, idx) => {
+      const ry = 122 + idx * 54;
+      ctx.fillStyle = '#141c28';
+      ctx.fillRect(20, ry - 22, 216, 40);
+      ctx.fillStyle = idx === 1 ? '#38bdf8' : hex;
+      ctx.fillRect(20, ry - 22, 6, 40);
+      ctx.fillStyle = '#dce4ef';
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.fillText(label, 36, ry + 3);
+    });
+    return;
+  }
 
+  relevant.forEach((tr, idx) => {
+    const ry = 122 + idx * 56;
+    const isHere = tr.stoppedAtStationId === station.id;
+    const nextIsHere = tr.nextStationId === station.id;
+    const status = isHere
+      ? tr.doorProgress > 0.4
+        ? 'BOARDING'
+        : 'ARRIVED'
+      : nextIsHere
+        ? `${tr.etaSec}s`
+        : `${tr.etaSec + 18}s`;
+    const lineShort = tr.lineId === 'core-loop' ? 'CORE RING' : 'HORIZON N';
+    ctx.fillStyle = isHere ? '#1e2c40' : '#141c28';
+    ctx.fillRect(20, ry - 22, 216, 42);
+    ctx.fillStyle = tr.lineId === 'core-loop' ? '#a78bfa' : '#38bdf8';
+    ctx.fillRect(20, ry - 22, 6, 42);
+    ctx.fillStyle = '#eef2f9';
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillText(lineShort, 36, ry - 3);
+    ctx.fillStyle = isHere ? '#34d399' : '#9fb1c8';
+    ctx.font = '600 11px "JetBrains Mono", monospace';
+    ctx.fillText(status, 36, ry + 13);
+  });
+}
+
+function createDepartureBoard(
+  station: MaglevStationSpec,
+  disposables: Array<{ dispose: () => void }>,
+): LiveDepartureBoard {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 384;
+  drawDepartureDisplay(canvas, station);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   disposables.push(tex);
-  return tex;
+  return { station, canvas, tex };
 }
 
 function getAccentMat(mats: NocturneMaterialLibrary, key: 'violet' | 'cyan' | 'amber' | 'white'): THREE.Material {
@@ -200,7 +241,7 @@ function buildMaglevStation(
   mats: NocturneMaterialLibrary,
   geos: THREE.BufferGeometry[],
   disposables: Array<{ dispose: () => void }>,
-): { group: THREE.Group; platformDoors: TransitPlatformDoorRig } {
+): { group: THREE.Group; platformDoors: TransitPlatformDoorRig; board: LiveDepartureBoard } {
   const g = new THREE.Group();
   g.name = `maglev-station-${st.id}`;
   g.position.set(st.x, 0, st.z);
@@ -218,8 +259,8 @@ function buildMaglevStation(
   const signMat = new THREE.MeshBasicMaterial({ map: signTex });
   disposables.push(signMat);
 
-  const displayTex = createDepartureDisplayTexture(st, disposables);
-  const displayMat = new THREE.MeshBasicMaterial({ map: displayTex });
+  const board = createDepartureBoard(st, disposables);
+  const displayMat = new THREE.MeshBasicMaterial({ map: board.tex });
   disposables.push(displayMat);
 
   // 1. Structural concrete piers supporting elevated platform deck
@@ -369,18 +410,10 @@ function buildMaglevStation(
     gScr.rotation.y = st.accessSide < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
     g.add(gKiosk, gScr);
 
-    // Ambient waiting passengers on platform
-    for (const pz of [-6, 8, 12]) {
-      const body = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.18, 0.22, 1.36, 6)), mats.ambientCitizen);
-      body.position.set(st.accessSide * 0.2, MAGLEV_PLATFORM_Y + 0.68, pz);
-      const head = new THREE.Mesh(trackGeo(geos, new THREE.SphereGeometry(0.13, 6, 5)), mats.lightSecondarySilver);
-      head.position.set(st.accessSide * 0.2, MAGLEV_PLATFORM_Y + 1.52, pz);
-      g.add(body, head);
-    }
-
     return {
       group: g,
       platformDoors: { stationId: st.id, leftDoor, rightDoor, axis: 'z', baseLeftPos: -1.4, baseRightPos: 1.4 },
+      board,
     };
   }
 
@@ -411,17 +444,10 @@ function buildMaglevStation(
   gScr.rotation.y = st.accessSide > 0 ? 0 : Math.PI;
   g.add(gKiosk, gScr);
 
-  for (const px of [-6, 8, 12]) {
-    const body = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.18, 0.22, 1.36, 6)), mats.ambientCitizen);
-    body.position.set(px, MAGLEV_PLATFORM_Y + 0.68, st.accessSide * 0.2);
-    const head = new THREE.Mesh(trackGeo(geos, new THREE.SphereGeometry(0.13, 6, 5)), mats.lightSecondarySilver);
-    head.position.set(px, MAGLEV_PLATFORM_Y + 1.52, st.accessSide * 0.2);
-    g.add(body, head);
-  }
-
   return {
     group: g,
     platformDoors: { stationId: st.id, leftDoor, rightDoor, axis: 'x', baseLeftPos: -1.4, baseRightPos: 1.4 },
+    board,
   };
 }
 
@@ -757,12 +783,14 @@ export function buildNocturneTransitNetwork(mats: NocturneMaterialLibrary): Noct
   // 1. Elevated Maglev Guideway Viaducts
   buildMaglevGuideways(root, geos, mats);
 
-  // 2. All 9 Monumental Maglev Stations
+  // 2. All 9 Monumental Maglev Stations with live departure boards
   const platformDoors = new Map<string, TransitPlatformDoorRig>();
+  const departureBoards: LiveDepartureBoard[] = [];
   for (const st of MAGLEV_STATIONS) {
     const built = buildMaglevStation(st, mats, geos, disposables);
     root.add(built.group);
     platformDoors.set(st.id, built.platformDoors);
+    departureBoards.push(built.board);
   }
 
   // 3. Articulated Maglev Train Rigs (2 trains per line = 4 live trains!)
@@ -782,9 +810,19 @@ export function buildNocturneTransitNetwork(mats: NocturneMaterialLibrary): Noct
   // 5. Skybridges, Moving Walkway, Escalators & Underground Concourse
   const { beltTex } = buildShortcutsAndCorridors(root, geos, mats, disposables);
 
+  let lastBoardDrawSec = -10;
   const syncVehicles: NocturneTransitRuntime['syncVehicles'] = (trains, pods, timeSec) => {
     // Scroll moving walkway chevron belt continuously
     beltTex.offset.y = -(timeSec * 0.55) % 1;
+
+    // Update live departure display canvases every ~1.4s (zero per-frame canvas thrash)
+    if (timeSec - lastBoardDrawSec >= 1.4) {
+      lastBoardDrawSec = timeSec;
+      for (const b of departureBoards) {
+        drawDepartureDisplay(b.canvas, b.station, trains);
+        b.tex.needsUpdate = true;
+      }
+    }
 
     // Reset platform doors closed, then open for any stopped train
     const openByStation = new Map<string, number>();

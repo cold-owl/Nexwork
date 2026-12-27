@@ -135,6 +135,11 @@ export function SpatialWorldOverlay() {
           setActiveInteraction(null);
           interactionTimer = null;
         }, 800);
+      } else if (detail.state === 'error') {
+        interactionTimer = window.setTimeout(() => {
+          setActiveInteraction(null);
+          interactionTimer = null;
+        }, 2400);
       }
     };
 
@@ -444,10 +449,22 @@ export function SpatialWorldOverlay() {
       {showExplorationChrome && activeInteraction && !orientation.nearbyInteractable ? (
         <div
           aria-live="polite"
-          className="fixed left-1/2 -translate-x-1/2 bottom-10 px-2.5 py-1 bg-canvas border-b-2 border-[var(--sketch-outline)]/45 font-mono text-[10.5px] font-bold text-ink"
+          className={`fixed left-1/2 -translate-x-1/2 bottom-10 px-2.5 py-1 bg-canvas border-b-2 font-mono text-[10.5px] font-bold text-ink ${
+            activeInteraction.state === 'error'
+              ? 'border-danger text-danger'
+              : 'border-[var(--sketch-outline)]/45'
+          }`}
         >
-          <span className="text-accent mr-1.5 uppercase">
-            {activeInteraction.state === 'activated' ? 'Activating' : 'Interact'}
+          <span
+            className={`mr-1.5 uppercase ${
+              activeInteraction.state === 'error' ? 'text-danger' : 'text-accent'
+            }`}
+          >
+            {activeInteraction.state === 'activated'
+              ? 'Activating'
+              : activeInteraction.state === 'error'
+                ? 'Restricted'
+                : 'Interact'}
           </span>
           {activeInteraction.label}
         </div>

@@ -333,24 +333,23 @@ export function SpatialTaskSurface({
                 }}
                 style={{ opacity: 0, pointerEvents: 'none' }}
                 className={`group fixed top-0 left-0 will-change-transform flex flex-col items-center gap-1 cursor-pointer whitespace-nowrap bg-transparent border-0 p-1 focus-visible:outline-none ${
-                  active ? 'text-accent' : 'text-[#eae5f2]/92 hover:text-white'
+                  active ? 'text-accent' : 'text-ink hover:text-accent'
                 }`}
                 aria-label={`Focus ${spec.label} region (${count} tasks)`}
                 aria-pressed={active}
               >
                 <span
-                  className={`font-display text-[12px] tracking-[-0.01em] ${
-                    active ? 'font-semibold' : 'font-medium'
+                  className={`px-1.5 py-0.5 bg-canvas/85 border-b font-display text-[12px] tracking-[-0.01em] ${
+                    active ? 'font-semibold border-accent' : 'font-medium border-[var(--sketch-outline)]/35'
                   }`}
-                  style={{ textShadow: '0 1px 14px rgba(6,4,10,0.96)' }}
                 >
                   {REGION_LABELS[spec.id]}
-                  <span className="ml-1.5 font-mono text-[11px] opacity-60 tabular-nums">{count}</span>
+                  <span className="ml-1.5 font-mono text-[11px] opacity-65 tabular-nums">{count}</span>
                 </span>
                 <span
                   aria-hidden="true"
                   className={`h-[1.5px] transition-all ${
-                    active ? 'w-7 bg-accent' : 'w-3.5 bg-[#d8d2e2]/40 group-hover:w-6 group-hover:bg-white/80'
+                    active ? 'w-7 bg-accent' : 'w-3.5 bg-[var(--sketch-outline)]/45 group-hover:w-6 group-hover:bg-accent'
                   }`}
                 />
               </button>
@@ -360,13 +359,9 @@ export function SpatialTaskSurface({
       ) : null}
 
       {/* Minimal Top-Right Action Strip (replaces 6 boxed toolbar controls) */}
-      <div className="pointer-events-auto fixed top-[64px] right-4 sm:right-8 z-30 flex items-center gap-4">
+      <div className="pointer-events-auto fixed top-[58px] right-4 sm:right-6 z-30 flex items-center gap-3 px-2.5 bg-canvas/88 border-b border-[var(--sketch-outline)]/28">
         {!isOnline ? (
-          <span
-            role="status"
-            className="inline-flex items-center gap-1.5 text-[11px] text-danger"
-            style={{ textShadow: '0 1px 8px rgba(6,4,10,0.9)' }}
-          >
+          <span role="status" className="inline-flex items-center gap-1.5 text-[11px] text-danger">
             <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Offline</span>
           </span>
@@ -383,7 +378,6 @@ export function SpatialTaskSurface({
           className={`relative h-9 inline-flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
             filterOpen || hasActiveFilter ? 'text-accent' : 'text-ink-secondary hover:text-ink'
           }`}
-          style={{ textShadow: '0 1px 10px rgba(6,4,10,0.9)' }}
         >
           <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">Filter</span>
@@ -391,7 +385,7 @@ export function SpatialTaskSurface({
             <span className="font-mono text-[10.5px] tabular-nums">({activeFilterCount})</span>
           ) : null}
           {filterOpen ? (
-            <span aria-hidden="true" className="absolute bottom-1 inset-x-0 h-[1.5px] bg-accent" />
+            <span aria-hidden="true" className="absolute bottom-0 inset-x-0 h-[1.5px] bg-accent" />
           ) : null}
         </button>
 
@@ -406,12 +400,11 @@ export function SpatialTaskSurface({
           className={`relative h-9 inline-flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
             indexOpen ? 'text-accent' : 'text-ink-secondary hover:text-ink'
           }`}
-          style={{ textShadow: '0 1px 10px rgba(6,4,10,0.9)' }}
         >
           <List className="w-3.5 h-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">Index</span>
           {indexOpen ? (
-            <span aria-hidden="true" className="absolute bottom-1 inset-x-0 h-[1.5px] bg-accent" />
+            <span aria-hidden="true" className="absolute bottom-0 inset-x-0 h-[1.5px] bg-accent" />
           ) : null}
         </button>
 
@@ -437,8 +430,7 @@ export function SpatialTaskSurface({
         <div
           role="region"
           aria-label="Filter Task Court"
-          className="pointer-events-auto fixed top-[106px] right-4 sm:right-8 z-30 w-[min(320px,calc(100vw-32px))] p-4 border-t border-accent/70 space-y-4"
-          style={{ backgroundColor: 'rgba(10, 7, 16, 0.96)' }}
+          className="pointer-events-auto fixed top-[102px] right-4 sm:right-6 z-30 w-[min(320px,calc(100vw-32px))] p-4 bg-canvas border-t-2 border-accent border-b border-b-[var(--sketch-outline)]/28 space-y-4"
         >
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium text-ink">Filter view</span>
@@ -568,8 +560,7 @@ export function SpatialTaskSurface({
         <div
           role="region"
           aria-label="Task index"
-          className="pointer-events-auto fixed top-[106px] right-4 sm:right-8 z-30 w-[min(360px,calc(100vw-32px))] max-h-[56vh] overflow-y-auto border-t border-accent/70"
-          style={{ backgroundColor: 'rgba(10, 7, 16, 0.96)' }}
+          className="pointer-events-auto fixed top-[102px] right-4 sm:right-6 z-30 w-[min(360px,calc(100vw-32px))] max-h-[56vh] overflow-y-auto bg-canvas border-t-2 border-accent border-b border-b-[var(--sketch-outline)]/28"
         >
           <div className="px-4 py-3 border-b border-line/70 flex items-center justify-between">
             <span className="text-xs text-ink-secondary tabular-nums">
@@ -600,7 +591,7 @@ export function SpatialTaskSurface({
                         setIndexOpen(false);
                       }}
                       className={`w-full px-4 py-3 text-left transition-colors cursor-pointer ${
-                        active ? 'bg-[#1a112c]' : 'hover:bg-[#140e21]'
+                        active ? 'bg-accent-soft' : 'hover:bg-[var(--bg-secondary)]'
                       } ${matched ? 'opacity-100' : 'opacity-40'}`}
                     >
                       <p className="text-[13px] font-medium text-ink truncate">{node.title}</p>
@@ -621,8 +612,7 @@ export function SpatialTaskSurface({
       {createOpen ? (
         <form
           onSubmit={handleCreateSubmit}
-          className="pointer-events-auto fixed top-[106px] right-4 sm:right-8 z-30 w-[min(400px,calc(100vw-32px))] p-5 border-t border-accent space-y-3.5"
-          style={{ backgroundColor: 'rgba(10, 7, 16, 0.97)' }}
+          className="pointer-events-auto fixed top-[102px] right-4 sm:right-6 z-30 w-[min(400px,calc(100vw-32px))] p-5 bg-canvas border-t-2 border-accent border-b border-b-[var(--sketch-outline)]/28 space-y-3.5"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-accent">New task in Backlog</span>
@@ -660,9 +650,9 @@ export function SpatialTaskSurface({
               onChange={(e) => setNewPriority(e.target.value as TaskPriority)}
               className="h-8 bg-transparent border-b border-line text-xs text-ink focus:outline-none"
             >
-              <option value="low" className="bg-[#0d0914]">Low</option>
-              <option value="medium" className="bg-[#0d0914]">Medium</option>
-              <option value="high" className="bg-[#0d0914]">High</option>
+              <option value="low" className="bg-canvas text-ink">Low</option>
+              <option value="medium" className="bg-canvas text-ink">Medium</option>
+              <option value="high" className="bg-canvas text-ink">High</option>
             </select>
             <select
               aria-label="New task difficulty"
@@ -670,9 +660,9 @@ export function SpatialTaskSurface({
               onChange={(e) => setNewDifficulty(e.target.value as DifficultyLevel)}
               className="h-8 bg-transparent border-b border-line text-xs text-ink focus:outline-none"
             >
-              <option value="beginner" className="bg-[#0d0914]">Beginner</option>
-              <option value="intermediate" className="bg-[#0d0914]">Intermediate</option>
-              <option value="advanced" className="bg-[#0d0914]">Advanced</option>
+              <option value="beginner" className="bg-canvas text-ink">Beginner</option>
+              <option value="intermediate" className="bg-canvas text-ink">Intermediate</option>
+              <option value="advanced" className="bg-canvas text-ink">Advanced</option>
             </select>
             <select
               aria-label="New task milestone"
@@ -680,9 +670,9 @@ export function SpatialTaskSurface({
               onChange={(e) => setNewMilestone(e.target.value)}
               className="h-8 bg-transparent border-b border-line text-xs text-ink focus:outline-none"
             >
-              <option value="" className="bg-[#0d0914]">No milestone</option>
+              <option value="" className="bg-canvas text-ink">No milestone</option>
               {project.milestones.map((m) => (
-                <option key={m.id} value={m.id} className="bg-[#0d0914]">
+                <option key={m.id} value={m.id} className="bg-canvas text-ink">
                   {m.title}
                 </option>
               ))}
@@ -726,8 +716,7 @@ export function SpatialTaskSurface({
       {dependenciesError ? (
         <div
           role="alert"
-          className="pointer-events-auto fixed bottom-[108px] left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 text-xs text-danger border-t border-danger/60"
-          style={{ backgroundColor: 'rgba(10, 7, 16, 0.94)' }}
+          className="pointer-events-auto fixed bottom-[108px] left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 bg-canvas text-xs text-danger border-t border-danger/60"
         >
           Dependencies unavailable: {dependenciesError}
         </div>
@@ -778,11 +767,7 @@ export function SpatialTaskSurface({
         <section
           aria-label="Task Court regions"
           data-testid="spatial-task-surface-overview"
-          className="pointer-events-auto fixed bottom-[48px] inset-x-0 z-30 border-t border-line/60 text-ink"
-          style={{
-            background:
-              'linear-gradient(to top, rgba(8, 5, 13, 0.94) 0%, rgba(8, 5, 13, 0.72) 100%)',
-          }}
+          className="pointer-events-auto fixed bottom-[48px] inset-x-0 z-30 bg-canvas/94 border-t border-[var(--sketch-outline)]/28 text-ink"
         >
           <div className="mx-auto max-w-[1440px] px-4 sm:px-8 h-11 flex items-center justify-between gap-4 overflow-x-auto no-scrollbar">
             <div className="flex items-center gap-3 text-[12px] text-ink-secondary shrink-0 tabular-nums">

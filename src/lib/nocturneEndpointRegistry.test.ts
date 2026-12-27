@@ -41,7 +41,7 @@ test('every non-alias endpoint has a globally UNIQUE roomId and endpointId', () 
     endpointIds.add(r.endpointId);
     routes.add(r.route);
   }
-  assert.ok(NOCTURNE_ENDPOINT_ROOMS.length >= 70, `Expected full endpoint coverage (>=70), got ${NOCTURNE_ENDPOINT_ROOMS.length}`);
+  assert.equal(NOCTURNE_ENDPOINT_ROOMS.length, 79, `Expected 79 dedicated endpoint rooms, got ${NOCTURNE_ENDPOINT_ROOMS.length}`);
 });
 
 test('zero legacy sculpture identifiers appear in roomIds, endpointIds, or labels', () => {
@@ -187,6 +187,8 @@ test('every computed room lies strictly inside its parent megabuilding footprint
 
 test('reconciled district ownership and zero empty/orphan floors across all 9 megabuildings', () => {
   assert.equal(resolveEndpointRoomForUrl('/notifications').districtId, 'central-nexus');
+  assert.equal(resolveEndpointRoomForUrl('/roadmap').roomId, 'ob-horizon-overview');
+  assert.equal(resolveEndpointRoomForUrl('/analytics').roomId, 'ob-horizon-overview');
   assert.equal(resolveEndpointRoomForUrl('/projects/demo', '?tab=roadmap').districtId, 'observatory');
   assert.equal(resolveEndpointRoomForUrl('/projects/demo', '?tab=activity').districtId, 'observatory');
   assert.equal(resolveEndpointRoomForUrl('/projects/demo', '?tab=knowledge').districtId, 'archive');

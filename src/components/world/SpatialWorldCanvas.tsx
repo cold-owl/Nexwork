@@ -2,8 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { useTheme } from '../../app/ThemeContext';
+import { useAuth } from '../../app/AuthContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useWorld } from '../../app/WorldContext';
+import {
+  canActivateRegistryEntry,
+  getRegistryEntryById,
+  resolveInteractionVisualState,
+} from '../../lib/spatialInteractionRegistry';
 import {
   WORLD_DEFAULT_FOV,
   WORLD_DISTRICTS,
@@ -154,6 +160,7 @@ export {
 export default function SpatialWorldCanvas() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const { theme } = useTheme();
+  const { user } = useAuth();
   const { tierConfig, capabilities, reportFrameTime, renderSettings, updateRenderSettings } = useSpatial();
   const {
     activeDistrict,
@@ -186,6 +193,7 @@ export default function SpatialWorldCanvas() {
   const [contextLost, setContextLost] = useState(false);
 
   const themeRef = useRef(theme);
+  const authRef = useRef(user);
   const tierRef = useRef(tierConfig);
   const capsRef = useRef(capabilities);
   const settingsRef = useRef(renderSettings);
@@ -221,6 +229,7 @@ export default function SpatialWorldCanvas() {
   const applySettingsRef = useRef<() => void>(() => {});
 
   themeRef.current = theme;
+  authRef.current = user;
   tierRef.current = tierConfig;
   capsRef.current = capabilities;
   settingsRef.current = renderSettings;
@@ -1577,6 +1586,18 @@ export default function SpatialWorldCanvas() {
           pointerLocked,
         };
         window.dispatchEvent(new CustomEvent<NocturneOrientationSnapshot>(NOCTURNE_ORIENTATION_EVENT, { detail: snap }));
+        window.dispatchEvent(
+          new CustomEvent('nocturne:local-move', {
+            detail: {
+              x: playerState.x,
+              y: playerState.y,
+              z: playerState.z,
+              yaw: playerState.yaw,
+              districtId: loc.districtId,
+              roomId: (resolvedRoomName ?? loc.districtId).toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 64),
+            },
+          }),
+        );
       }
 
       if (!isFP && (moveX !== 0 || moveZ !== 0)) {
@@ -2138,15 +2159,30 @@ export default function SpatialWorldCanvas() {
             applyHighlightDistrict(districtRef.current, false);
           }
           if (buildingItem) {
-            canvas.style.cursor = 'pointer';
+            const regEntry = getRegistryEntryById(buildingItem.id);
+            const perm = regEntry
+              ? canActivateRegistryEntry(regEntry, {
+                  isAuthenticated: Boolean(authRef.current),
+                  platformRole: authRef.current?.platformRole,
+                })
+              : { allowed: true, visualState: 'idle' as const };
+            const visualState = resolveInteractionVisualState({
+              hovered: true,
+              selected: false,
+              focused: false,
+              disabled: !perm.allowed,
+            });
+            canvas.style.cursor = perm.allowed ? 'pointer' : 'not-allowed';
             if (hoveredInteractableId !== buildingItem.id) {
               hoveredInteractableId = buildingItem.id;
               window.dispatchEvent(
                 new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
                   detail: {
                     id: buildingItem.id,
-                    state: 'hover',
-                    label: `${buildingItem.actionLabel} · ${buildingItem.label}`,
+                    state: visualState === 'disabled' ? 'idle' : 'hover',
+                    label: perm.allowed
+                      ? `${buildingItem.actionLabel} · ${buildingItem.label}`
+                      : perm.reason || `${buildingItem.label} (Restricted)`,
                   },
                 }),
               );
@@ -2297,6 +2333,28 @@ export default function SpatialWorldCanvas() {
         'id' | 'kind' | 'label' | 'route' | 'doorId' | 'elevatorId' | 'targetFloor' | 'stationId' | 'destinationStationId' | 'lineId' | 'districtId'
       >,
     ) => {
+      const regEntry = getRegistryEntryById(target.id);
+      if (regEntry) {
+        const perm = canActivateRegistryEntry(regEntry, {
+          isAuthenticated: Boolean(authRef.current),
+          platformRole: authRef.current?.platformRole,
+        });
+        if (!perm.allowed) {
+          window.dispatchEvent(
+            new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+              detail: {
+                id: target.id,
+                state: 'error',
+                label: perm.reason || 'Sign in required.',
+              },
+            }),
+          );
+          if (!authRef.current) {
+            window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: '/login' }));
+          }
+          return;
+        }
+      }
       window.dispatchEvent(
         new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
           detail: { id: target.id, state: 'activated', label: target.label },

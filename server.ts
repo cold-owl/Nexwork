@@ -1,10 +1,17 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { PreviewStore } from './server/store.ts';
+import { attachNocturneRealtimeHub, type NocturneRealtimeHub } from './server/realtimeHub.ts';
+import {
+  DEFAULT_PERSONALIZATION_PREFS,
+  sanitizePersonalizationPrefs,
+  type NocturnePersonalizationPrefs,
+} from './src/lib/nocturnePersonalization.ts';
 import { registerEmailRoutes } from './server/emailRoutes.ts';
 import { resolveEmailConfig } from './src/lib/email.ts';
 import { registerPhase26Routes } from './server/phase26Store.ts';
@@ -233,6 +240,8 @@ async function startServer() {
   );
 
   let v3Handle: V3Handle | null = null;
+  let realtimeHub: NocturneRealtimeHub | null = null;
+  const personalizationStore = new Map<string, NocturnePersonalizationPrefs>();
 
   app.use((req, res, next) => {
     const incomingId = req.header('x-request-id');
@@ -598,6 +607,12 @@ async function startServer() {
       res.status(task.status).json({ error: task.error });
       return;
     }
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      'task_created',
+      `Created task: ${parsed.data.title}`,
+      user.displayName,
+    );
     res.status(201).json({ task });
   });
 
@@ -630,6 +645,12 @@ async function startServer() {
       res.status(updated.status).json({ error: updated.error });
       return;
     }
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      'task_updated',
+      `Updated task: ${existingTask.title}`,
+      user.displayName,
+    );
     res.json({ task: updated });
   });
 
@@ -653,6 +674,12 @@ async function startServer() {
       return;
     }
     store.deleteTask(project.id, req.params.taskId, user.id);
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      'task_updated',
+      `Removed task: ${existingTask.title}`,
+      user.displayName,
+    );
     res.json({ ok: true });
   });
 
@@ -674,6 +701,12 @@ async function startServer() {
       res.status(404).json({ error: 'Task not found.' });
       return;
     }
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      'task_comment',
+      `Commented on task in ${project.name}`,
+      user.displayName,
+    );
     res.status(201).json({ comment });
   });
 
@@ -697,6 +730,12 @@ async function startServer() {
       return;
     }
     const milestone = store.createMilestone(project.id, user.id, parsed.data);
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      'milestone_updated',
+      `Created milestone: ${parsed.data.title}`,
+      user.displayName,
+    );
     res.status(201).json({ milestone });
   });
 
@@ -723,6 +762,12 @@ async function startServer() {
       res.status(404).json({ error: 'Milestone not found.' });
       return;
     }
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      'milestone_updated',
+      `Updated milestone in ${project.name}`,
+      user.displayName,
+    );
     res.json({ milestone });
   });
 
@@ -762,6 +807,12 @@ async function startServer() {
       return;
     }
     const discussion = store.createDiscussion(project.id, user.id, parsed.data);
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      'discussion_created',
+      `Started discussion: ${parsed.data.title}`,
+      user.displayName,
+    );
     res.status(201).json({ discussion });
   });
 
@@ -1304,6 +1355,35 @@ async function startServer() {
     });
   });
 
+  // Nocturne Personalization & Live Presence endpoints
+  app.get('/api/users/me/personalization', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const saved = personalizationStore.get(user.id) ?? sanitizePersonalizationPrefs(DEFAULT_PERSONALIZATION_PREFS);
+    res.json({ preferences: saved });
+  });
+
+  app.patch('/api/users/me/personalization', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const current = personalizationStore.get(user.id) ?? sanitizePersonalizationPrefs(DEFAULT_PERSONALIZATION_PREFS);
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const merged = sanitizePersonalizationPrefs({ ...current, ...body });
+    personalizationStore.set(user.id, merged);
+    res.json({ preferences: merged });
+  });
+
+  app.delete('/api/users/me/personalization', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    personalizationStore.delete(user.id);
+    res.json({ preferences: sanitizePersonalizationPrefs(DEFAULT_PERSONALIZATION_PREFS) });
+  });
+
+  app.get('/api/presence/summary', (_req, res) => {
+    res.json({ onlineCount: realtimeHub?.getOnlineCount() ?? 0 });
+  });
+
   // Unknown API paths must never fall through to Vite/SPA HTML with HTTP 200.
   app.use('/api', (req, res) => {
     res.status(404).json({
@@ -1352,7 +1432,10 @@ async function startServer() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = http.createServer(app);
+  realtimeHub = attachNocturneRealtimeHub(httpServer, store, SESSION_COOKIE_NAME);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Draftwork preview server listening on http://localhost:${PORT}`);
   });
 }

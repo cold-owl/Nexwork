@@ -1,10 +1,11 @@
 // server.ts
 import "dotenv/config";
 import express from "express";
+import http from "node:http";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import crypto13 from "node:crypto";
+import crypto14 from "node:crypto";
 
 // server/store.ts
 import crypto2 from "node:crypto";
@@ -2538,6 +2539,2204 @@ var PreviewStore = class {
   }
 };
 
+// server/realtimeHub.ts
+import crypto3 from "node:crypto";
+import { WebSocketServer, WebSocket } from "ws";
+
+// src/lib/nocturneEndpointRegistry.ts
+var DISTRICT_BUILDING_INFO = {
+  "central-nexus": {
+    buildingId: "bldg-central-nexus",
+    buildingName: "Central Nexus Civic Hall",
+    districtName: "Central Nexus",
+    code: "01"
+  },
+  "project-district": {
+    buildingId: "bldg-project-district",
+    buildingName: "Project District Pavilion",
+    districtName: "Project District",
+    code: "02"
+  },
+  "task-court": {
+    buildingId: "bldg-task-court",
+    buildingName: "Task Court Operations Hall",
+    districtName: "Task Court",
+    code: "03"
+  },
+  archive: {
+    buildingId: "bldg-archive",
+    buildingName: "Archive Knowledge Library",
+    districtName: "Archive",
+    code: "04"
+  },
+  observatory: {
+    buildingId: "bldg-observatory",
+    buildingName: "Observatory Horizon Complex",
+    districtName: "Observatory",
+    code: "05"
+  },
+  commons: {
+    buildingId: "bldg-commons",
+    buildingName: "Commons Civic House",
+    districtName: "Commons",
+    code: "06"
+  },
+  frontier: {
+    buildingId: "bldg-frontier",
+    buildingName: "Frontier Competition Arena",
+    districtName: "Frontier",
+    code: "07"
+  },
+  exchange: {
+    buildingId: "bldg-exchange",
+    buildingName: "Exchange Reserve Hall",
+    districtName: "Exchange",
+    code: "08"
+  },
+  "the-academy": {
+    buildingId: "bldg-the-academy",
+    buildingName: "Academy University Complex",
+    districtName: "The Academy",
+    code: "09"
+  }
+};
+function makeRoom(partial) {
+  const info = DISTRICT_BUILDING_INFO[partial.districtId];
+  return {
+    ...partial,
+    aliases: partial.aliases ?? [],
+    buildingId: info.buildingId,
+    buildingName: info.buildingName,
+    floorLabel: partial.floorIndex === 0 ? "Ground \xB7 L1" : `Level ${partial.floorIndex + 1} \xB7 L${partial.floorIndex + 1}`
+  };
+}
+var NOCTURNE_ENDPOINT_ROOMS = [
+  // ═══════════════════════════════════════════════════════════════════════
+  // 1. CENTRAL NEXUS — Central Nexus Civic Hall (L1–L3)
+  // ═══════════════════════════════════════════════════════════════════════
+  makeRoom({
+    endpointId: "home",
+    route: "/",
+    parentSection: "Core",
+    label: "Home",
+    districtId: "central-nexus",
+    floorIndex: 0,
+    roomId: "cn-arrival-atrium",
+    roomName: "Grand Arrival Atrium",
+    roomPurpose: "Orientation, recent work, and city entry concourse",
+    roomArchetype: "command-atrium",
+    slot: { col: 0, row: 0, totalCols: 3, totalRows: 2 },
+    workstationLabel: "Orientation Desk",
+    workstationActionLabel: "Open home overview",
+    entryDoorLabel: "North Civic Portal",
+    navigationPath: "Plaza \u2192 North Civic Portal \u2192 L1 Grand Arrival Atrium",
+    lightingMood: "civic-neutral",
+    accentHex: "#a855f7",
+    interfaceMode: "explore"
+  }),
+  makeRoom({
+    endpointId: "auth-login",
+    route: "/login",
+    parentSection: "Account",
+    label: "Sign in",
+    districtId: "central-nexus",
+    floorIndex: 0,
+    roomId: "cn-signin-booth",
+    roomName: "Access Sign-In Chamber",
+    roomPurpose: "Secure account sign-in and session start",
+    roomArchetype: "auth-kiosk",
+    slot: { col: 1, row: 0, totalCols: 3, totalRows: 2 },
+    workstationLabel: "Sign-In Terminal",
+    workstationActionLabel: "Open sign in",
+    entryDoorLabel: "L1 West Access Arch",
+    navigationPath: "L1 Atrium \u2192 West Access Corridor \u2192 Sign-In Chamber",
+    lightingMood: "civic-neutral",
+    accentHex: "#8b5cf6",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "auth-register",
+    route: "/register",
+    parentSection: "Account",
+    label: "Create account",
+    districtId: "central-nexus",
+    floorIndex: 0,
+    roomId: "cn-onboarding-desk",
+    roomName: "Resident Registration Desk",
+    roomPurpose: "New member onboarding and credential enrollment",
+    roomArchetype: "auth-kiosk",
+    slot: { col: 2, row: 0, totalCols: 3, totalRows: 2 },
+    workstationLabel: "Registration Desk",
+    workstationActionLabel: "Create account",
+    entryDoorLabel: "L1 East Access Arch",
+    navigationPath: "L1 Atrium \u2192 East Access Corridor \u2192 Registration Desk",
+    lightingMood: "civic-neutral",
+    accentHex: "#a855f7",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "auth-verify",
+    route: "/verify-email",
+    parentSection: "Account",
+    label: "Verify email",
+    districtId: "central-nexus",
+    floorIndex: 0,
+    roomId: "cn-verification-alcove",
+    roomName: "Email Verification Alcove",
+    roomPurpose: "Confirm ownership of registered email address",
+    roomArchetype: "auth-kiosk",
+    slot: { col: 0, row: 1, totalCols: 3, totalRows: 2 },
+    workstationLabel: "Verification Console",
+    workstationActionLabel: "Verify email",
+    entryDoorLabel: "L1 South Access Door",
+    navigationPath: "L1 Atrium \u2192 South Wing \u2192 Email Verification Alcove",
+    lightingMood: "vault-quiet",
+    accentHex: "#8b5cf6",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "auth-forgot",
+    route: "/forgot-password",
+    parentSection: "Account",
+    label: "Forgot password",
+    districtId: "central-nexus",
+    floorIndex: 0,
+    roomId: "cn-recovery-bay",
+    roomName: "Credential Recovery Bay",
+    roomPurpose: "Initiate password recovery safely",
+    roomArchetype: "auth-kiosk",
+    slot: { col: 1, row: 1, totalCols: 3, totalRows: 2 },
+    workstationLabel: "Recovery Terminal",
+    workstationActionLabel: "Recover password",
+    entryDoorLabel: "L1 South-Center Door",
+    navigationPath: "L1 Atrium \u2192 South Wing \u2192 Credential Recovery Bay",
+    lightingMood: "vault-quiet",
+    accentHex: "#6366f1",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "auth-reset",
+    route: "/reset-password",
+    parentSection: "Account",
+    label: "Reset password",
+    districtId: "central-nexus",
+    floorIndex: 0,
+    roomId: "cn-reset-vault",
+    roomName: "Password Reset Vault",
+    roomPurpose: "Apply a new account password with verification token",
+    roomArchetype: "auth-kiosk",
+    slot: { col: 2, row: 1, totalCols: 3, totalRows: 2 },
+    workstationLabel: "Reset Terminal",
+    workstationActionLabel: "Reset password",
+    entryDoorLabel: "L1 South-East Door",
+    navigationPath: "L1 Atrium \u2192 South Wing \u2192 Password Reset Vault",
+    lightingMood: "vault-quiet",
+    accentHex: "#6366f1",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "notifications",
+    route: "/notifications",
+    parentSection: "Signals",
+    label: "Notifications",
+    districtId: "central-nexus",
+    floorIndex: 0,
+    roomId: "cn-notifications-desk",
+    roomName: "Notifications & Dispatch Desk",
+    roomPurpose: "Grouped updates, invites, mentions, and alert preferences",
+    roomArchetype: "analytics-observatory",
+    slot: { col: 2, row: 1, totalCols: 3, totalRows: 2 },
+    workstationLabel: "Notification Console",
+    workstationActionLabel: "Open notifications",
+    entryDoorLabel: "L1 East Signal Arch",
+    navigationPath: "Plaza \u2192 North Civic Portal \u2192 L1 Notifications & Dispatch Desk",
+    lightingMood: "observatory-cool",
+    accentHex: "#a855f7",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "settings",
+    route: "/settings",
+    parentSection: "Preferences",
+    label: "Settings",
+    districtId: "central-nexus",
+    floorIndex: 1,
+    roomId: "cn-settings-suite",
+    roomName: "System Preferences Suite",
+    roomPurpose: "Security, privacy, API keys, and connected services",
+    roomArchetype: "settings-control",
+    slot: { col: 0, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Preferences Console",
+    workstationActionLabel: "Open settings",
+    entryDoorLabel: "L2 West Suite Door",
+    navigationPath: "Lift / Stair to L2 \u2192 West Suite \u2192 System Preferences",
+    lightingMood: "studio-crisp",
+    accentHex: "#a855f7",
+    interfaceMode: "split",
+    requiresAuth: true
+  }),
+  makeRoom({
+    endpointId: "ecosystem",
+    route: "/ecosystem",
+    parentSection: "Preferences",
+    label: "Ecosystem",
+    districtId: "central-nexus",
+    floorIndex: 1,
+    roomId: "cn-ecosystem-switchboard",
+    roomName: "Ecosystem Switchboard",
+    roomPurpose: "Customize experience profile, optional modules, and capabilities",
+    roomArchetype: "settings-control",
+    slot: { col: 1, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Capability Switchboard",
+    workstationActionLabel: "Configure ecosystem",
+    entryDoorLabel: "L2 Center Gallery Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Center Gallery \u2192 Ecosystem Switchboard",
+    lightingMood: "studio-crisp",
+    accentHex: "#8b5cf6",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "contact",
+    route: "/contact",
+    parentSection: "Info",
+    label: "Contact",
+    districtId: "central-nexus",
+    floorIndex: 1,
+    roomId: "cn-concierge-desk",
+    roomName: "Civic Concierge Office",
+    roomPurpose: "Governance inquiries, security disclosures, and deployment contacts",
+    roomArchetype: "reception-desk",
+    slot: { col: 2, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Concierge Counter",
+    workstationActionLabel: "View contact info",
+    entryDoorLabel: "L2 East Office Door",
+    navigationPath: "Lift / Stair to L2 \u2192 East Wing \u2192 Civic Concierge Office",
+    lightingMood: "warm-library",
+    accentHex: "#a855f7",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "admin",
+    route: "/admin",
+    parentSection: "Operations",
+    label: "Admin & Operations",
+    districtId: "central-nexus",
+    floorIndex: 2,
+    roomId: "cn-admin-ops",
+    roomName: "Operations Control Deck",
+    roomPurpose: "Aggregate platform metrics, restrictions, and notices",
+    roomArchetype: "admin-ops",
+    slot: { col: 0, row: 0, totalCols: 1, totalRows: 1 },
+    workstationLabel: "Operations Desk",
+    workstationActionLabel: "Open admin ops",
+    entryDoorLabel: "L3 Restricted Operations Door",
+    navigationPath: "Lift to L3 \u2192 Restricted Operations Deck",
+    lightingMood: "observatory-cool",
+    accentHex: "#6366f1",
+    interfaceMode: "focus",
+    requiresAuth: true
+  }),
+  // ═══════════════════════════════════════════════════════════════════════
+  // 2. PROJECT DISTRICT — Project District Pavilion (L1–L3)
+  // ═══════════════════════════════════════════════════════════════════════
+  makeRoom({
+    endpointId: "discover",
+    route: "/discover",
+    parentSection: "Projects",
+    label: "Projects",
+    districtId: "project-district",
+    floorIndex: 0,
+    roomId: "pd-discovery-gallery",
+    roomName: "Project Discovery Gallery",
+    roomPurpose: "Browse ideas, active builds, and established repositories",
+    roomArchetype: "exhibition-gallery",
+    slot: { col: 0, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Discovery Kiosk",
+    workstationActionLabel: "Browse projects",
+    entryDoorLabel: "West Pavilion Portal",
+    navigationPath: "Plaza \u2192 West Pavilion Portal \u2192 L1 Discovery Gallery",
+    lightingMood: "studio-crisp",
+    accentHex: "#22d3ee",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "project-create",
+    route: "/projects/create",
+    parentSection: "Projects",
+    label: "New project",
+    districtId: "project-district",
+    floorIndex: 0,
+    roomId: "pd-creation-studio",
+    roomName: "Project Creation Studio",
+    roomPurpose: "Draft a new project brief or link a repository",
+    roomArchetype: "planning-table",
+    slot: { col: 1, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Studio Drafting Table",
+    workstationActionLabel: "Start new project",
+    entryDoorLabel: "L1 North Studio Arch",
+    navigationPath: "L1 Gallery \u2192 North Studio Arch \u2192 Project Creation Studio",
+    lightingMood: "studio-crisp",
+    accentHex: "#06b6d4",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "extensions",
+    route: "/extensions",
+    parentSection: "Projects",
+    label: "Extensions",
+    districtId: "project-district",
+    floorIndex: 0,
+    roomId: "pd-extensions-atelier",
+    roomName: "Extensions Atelier",
+    roomPurpose: "Browse declarative templates, widgets, themes, and creator packs",
+    roomArchetype: "tool-workshop",
+    slot: { col: 2, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Atelier Workbench",
+    workstationActionLabel: "Explore extensions",
+    entryDoorLabel: "L1 South Workshop Door",
+    navigationPath: "L1 Gallery \u2192 South Wing \u2192 Extensions Atelier",
+    lightingMood: "studio-crisp",
+    accentHex: "#22d3ee",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "project-overview",
+    route: "/projects/:slug",
+    parentSection: "Project Workspace",
+    label: "Project Overview",
+    districtId: "project-district",
+    floorIndex: 1,
+    roomId: "pd-project-command",
+    roomName: "Project Command Room",
+    roomPurpose: "Active project sanctuary overview, goals, and quick controls",
+    roomArchetype: "project-studio",
+    slot: { col: 0, row: 0, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Project Core Console",
+    workstationActionLabel: "Open project overview",
+    entryDoorLabel: "L2 Command Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Project Command Room",
+    lightingMood: "studio-crisp",
+    accentHex: "#22d3ee",
+    interfaceMode: "sanctuary"
+  }),
+  makeRoom({
+    endpointId: "project-tasks",
+    route: "/projects/:slug?tab=tasks",
+    parentSection: "Project Workspace",
+    label: "Project Tasks",
+    districtId: "project-district",
+    floorIndex: 1,
+    roomId: "pd-project-tasks",
+    roomName: "Project Task Bay",
+    roomPurpose: "Kanban status lanes and task assignments for this project",
+    roomArchetype: "kanban-court",
+    slot: { col: 1, row: 0, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Task Board Wall",
+    workstationActionLabel: "Open task bay",
+    entryDoorLabel: "L2 Task Bay Arch",
+    navigationPath: "L2 Corridor \u2192 Task Bay",
+    lightingMood: "studio-crisp",
+    accentHex: "#38bdf8",
+    interfaceMode: "sanctuary"
+  }),
+  makeRoom({
+    endpointId: "project-discussions",
+    route: "/projects/:slug?tab=discussions",
+    parentSection: "Project Workspace",
+    label: "Project Discussions",
+    districtId: "project-district",
+    floorIndex: 1,
+    roomId: "pd-project-discussions",
+    roomName: "Project Discussion Room",
+    roomPurpose: "Threaded project critiques, RFCs, and team debates",
+    roomArchetype: "forum-lounge",
+    slot: { col: 0, row: 1, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Discussion Table",
+    workstationActionLabel: "Open discussions",
+    entryDoorLabel: "L2 Lounge Door",
+    navigationPath: "L2 South Corridor \u2192 Project Discussion Room",
+    lightingMood: "warm-library",
+    accentHex: "#22d3ee",
+    interfaceMode: "sanctuary"
+  }),
+  makeRoom({
+    endpointId: "project-team",
+    route: "/projects/:slug?tab=team",
+    parentSection: "Project Workspace",
+    label: "Project Team",
+    districtId: "project-district",
+    floorIndex: 1,
+    roomId: "pd-project-team",
+    roomName: "Project Team Commons",
+    roomPurpose: "Active contributors, ownership, and invitations",
+    roomArchetype: "meeting-room",
+    slot: { col: 1, row: 1, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Team Roster Table",
+    workstationActionLabel: "View team",
+    entryDoorLabel: "L2 Team Suite Door",
+    navigationPath: "L2 South Corridor \u2192 Team Commons",
+    lightingMood: "civic-neutral",
+    accentHex: "#06b6d4",
+    interfaceMode: "sanctuary"
+  }),
+  makeRoom({
+    endpointId: "project-github",
+    route: "/projects/:slug?tab=github",
+    parentSection: "Project Workspace",
+    label: "Repository Sync",
+    districtId: "project-district",
+    floorIndex: 1,
+    roomId: "pd-project-github",
+    roomName: "Repository Sync Bay",
+    roomPurpose: "Linked repository metadata and branch synchronization",
+    roomArchetype: "coding-lab",
+    slot: { col: 2, row: 1, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Sync Console",
+    workstationActionLabel: "Open repository sync",
+    entryDoorLabel: "L2 Sync Bay Door",
+    navigationPath: "L2 South Corridor \u2192 Repository Sync Bay",
+    lightingMood: "studio-crisp",
+    accentHex: "#22d3ee",
+    interfaceMode: "sanctuary"
+  }),
+  makeRoom({
+    endpointId: "project-settings",
+    route: "/projects/:slug?tab=settings",
+    parentSection: "Project Workspace",
+    label: "Project Settings",
+    districtId: "project-district",
+    floorIndex: 1,
+    roomId: "pd-project-settings",
+    roomName: "Project Control Office",
+    roomPurpose: "Visibility, license, metadata, and archival controls",
+    roomArchetype: "settings-control",
+    slot: { col: 3, row: 1, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Control Console",
+    workstationActionLabel: "Open project settings",
+    entryDoorLabel: "L2 Control Office Door",
+    navigationPath: "L2 South Corridor \u2192 Project Control Office",
+    lightingMood: "vault-quiet",
+    accentHex: "#0891b2",
+    interfaceMode: "sanctuary"
+  }),
+  makeRoom({
+    endpointId: "organizations",
+    route: "/organizations",
+    parentSection: "Organizations",
+    label: "Organizations",
+    districtId: "project-district",
+    floorIndex: 2,
+    roomId: "pd-orgs-hall",
+    roomName: "Organizations Directory Hall",
+    roomPurpose: "Teams, project portfolios, and organization announcements",
+    roomArchetype: "exhibition-gallery",
+    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Organizations Directory",
+    workstationActionLabel: "Browse organizations",
+    entryDoorLabel: "L3 West Hall Door",
+    navigationPath: "Lift to L3 \u2192 Organizations Directory Hall",
+    lightingMood: "civic-neutral",
+    accentHex: "#22d3ee",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "organization-detail",
+    route: "/organizations/:slug",
+    parentSection: "Organizations",
+    label: "Organization Suite",
+    districtId: "project-district",
+    floorIndex: 2,
+    roomId: "pd-org-suite",
+    roomName: "Organization Executive Suite",
+    roomPurpose: "Dedicated workspace for a specific organization and its repos",
+    roomArchetype: "meeting-room",
+    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Organization Table",
+    workstationActionLabel: "Open organization",
+    entryDoorLabel: "L3 East Suite Door",
+    navigationPath: "Lift to L3 \u2192 Organization Executive Suite",
+    lightingMood: "studio-crisp",
+    accentHex: "#06b6d4",
+    interfaceMode: "split"
+  }),
+  // ═══════════════════════════════════════════════════════════════════════
+  // 3. TASK COURT — Task Court Operations Hall (L1–L3)
+  // ═══════════════════════════════════════════════════════════════════════
+  makeRoom({
+    endpointId: "dashboard",
+    route: "/dashboard",
+    parentSection: "Work",
+    label: "Dashboard",
+    districtId: "task-court",
+    floorIndex: 0,
+    roomId: "tc-workflow-court",
+    roomName: "Personal Workflow Court",
+    roomPurpose: "Assigned tasks, daily focus, saved projects, and invitations",
+    roomArchetype: "kanban-court",
+    slot: { col: 0, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Focus Command Desk",
+    workstationActionLabel: "Open dashboard",
+    entryDoorLabel: "North Operations Portal",
+    navigationPath: "Plaza \u2192 North Portal \u2192 L1 Personal Workflow Court",
+    lightingMood: "studio-crisp",
+    accentHex: "#a855f7",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "dashboard-backlog",
+    route: "/dashboard?status=open",
+    parentSection: "Task Territories",
+    label: "Backlog Tasks",
+    districtId: "task-court",
+    floorIndex: 0,
+    roomId: "tc-backlog-territory",
+    roomName: "Backlog Territory",
+    roomPurpose: "Open and queued tasks awaiting active execution",
+    roomArchetype: "kanban-court",
+    slot: { col: 1, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Backlog Intake Desk",
+    workstationActionLabel: "View open tasks",
+    entryDoorLabel: "L1 Backlog Arch",
+    navigationPath: "L1 Workflow Court \u2192 Backlog Territory",
+    lightingMood: "studio-crisp",
+    accentHex: "#94a3b8",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "dashboard-in-progress",
+    route: "/dashboard?status=in_progress",
+    parentSection: "Task Territories",
+    label: "In Progress Tasks",
+    districtId: "task-court",
+    floorIndex: 0,
+    roomId: "tc-progress-territory",
+    roomName: "In Progress Territory",
+    roomPurpose: "Actively worked tasks and live build lanes",
+    roomArchetype: "kanban-court",
+    slot: { col: 2, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Active Build Console",
+    workstationActionLabel: "View in-progress tasks",
+    entryDoorLabel: "L1 Active Lane Arch",
+    navigationPath: "L1 Workflow Court \u2192 In Progress Territory",
+    lightingMood: "studio-crisp",
+    accentHex: "#60a5fa",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "dashboard-in-review",
+    route: "/dashboard?status=in_review",
+    parentSection: "Task Territories",
+    label: "In Review Tasks",
+    districtId: "task-court",
+    floorIndex: 1,
+    roomId: "tc-review-territory",
+    roomName: "In Review Territory",
+    roomPurpose: "Verification checks, peer review, and sign-off queue",
+    roomArchetype: "planning-table",
+    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Review Inspection Table",
+    workstationActionLabel: "View tasks in review",
+    entryDoorLabel: "L2 Review Wing Door",
+    navigationPath: "Stair / Lift to L2 \u2192 In Review Territory",
+    lightingMood: "focused-amber",
+    accentHex: "#f59e0b",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "dashboard-completed",
+    route: "/dashboard?status=completed",
+    parentSection: "Task Territories",
+    label: "Completed Tasks",
+    districtId: "task-court",
+    floorIndex: 1,
+    roomId: "tc-completed-territory",
+    roomName: "Completed Territory",
+    roomPurpose: "Delivered work items and verified completions",
+    roomArchetype: "trophy-gallery",
+    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Completion Ledger Desk",
+    workstationActionLabel: "View completed tasks",
+    entryDoorLabel: "L2 Completion Wing Door",
+    navigationPath: "Stair / Lift to L2 \u2192 Completed Territory",
+    lightingMood: "civic-neutral",
+    accentHex: "#34d399",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "cloud",
+    route: "/cloud",
+    parentSection: "Work",
+    label: "Cloud",
+    districtId: "task-court",
+    floorIndex: 2,
+    roomId: "tc-cloud-bay",
+    roomName: "Cloud Compute Control Bay",
+    roomPurpose: "Linux dev container and remote desktop control plane",
+    roomArchetype: "server-bay",
+    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Compute Rack Console",
+    workstationActionLabel: "Open cloud control",
+    entryDoorLabel: "L3 East Compute Door",
+    navigationPath: "Lift / Stair to L3 \u2192 Cloud Compute Control Bay",
+    lightingMood: "observatory-cool",
+    accentHex: "#8b5cf6",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "assistant",
+    route: "/assistant",
+    parentSection: "Tools",
+    label: "Assistant",
+    districtId: "task-court",
+    floorIndex: 2,
+    roomId: "tc-assistant-study",
+    roomName: "Authorized Assistant Studio",
+    roomPurpose: "Optional user-controlled assistant with explicit authorization modes",
+    roomArchetype: "mentor-study",
+    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Authorization Desk",
+    workstationActionLabel: "Open assistant studio",
+    entryDoorLabel: "L3 Assistant Studio Door",
+    navigationPath: "Lift / Stair to L3 \u2192 Authorized Assistant Studio",
+    lightingMood: "vault-quiet",
+    accentHex: "#a855f7",
+    interfaceMode: "split"
+  }),
+  // ═══════════════════════════════════════════════════════════════════════
+  // 4. ARCHIVE — Archive Knowledge Library (L1–L3)
+  // ═══════════════════════════════════════════════════════════════════════
+  makeRoom({
+    endpointId: "repositories",
+    route: "/repositories",
+    parentSection: "Knowledge",
+    label: "Repositories",
+    districtId: "archive",
+    floorIndex: 0,
+    roomId: "ar-repo-stacks",
+    roomName: "Repository Stacks Hall",
+    roomPurpose: "Index of source repositories, languages, and build artifacts",
+    roomArchetype: "archive-stacks",
+    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Stacks Index Desk",
+    workstationActionLabel: "Open repositories",
+    entryDoorLabel: "East Library Portal",
+    navigationPath: "Plaza \u2192 East Library Portal \u2192 L1 Repository Stacks",
+    lightingMood: "warm-library",
+    accentHex: "#f59e0b",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "search",
+    route: "/search",
+    parentSection: "Knowledge",
+    label: "Search",
+    districtId: "archive",
+    floorIndex: 0,
+    roomId: "ar-catalog-desk",
+    roomName: "Index Search Atrium",
+    roomPurpose: "Search across projects, people, discussions, and extensions",
+    roomArchetype: "catalog-desk",
+    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Master Catalog Terminal",
+    workstationActionLabel: "Open search",
+    entryDoorLabel: "L1 Catalog Arch",
+    navigationPath: "L1 Stacks \u2192 Catalog Arch \u2192 Index Search Atrium",
+    lightingMood: "warm-library",
+    accentHex: "#fbbf24",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "about",
+    route: "/about",
+    parentSection: "Info",
+    label: "About",
+    districtId: "archive",
+    floorIndex: 1,
+    roomId: "ar-about-gallery",
+    roomName: "Platform Chronicle Gallery",
+    roomPurpose: "Mission, engineering principles, and platform overview",
+    roomArchetype: "exhibition-gallery",
+    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Chronicle Reading Desk",
+    workstationActionLabel: "Read about Draftwork",
+    entryDoorLabel: "L2 West Gallery Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Platform Chronicle Gallery",
+    lightingMood: "warm-library",
+    accentHex: "#f59e0b",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "guidelines",
+    route: "/guidelines",
+    parentSection: "Info",
+    label: "Community guidelines",
+    districtId: "archive",
+    floorIndex: 1,
+    roomId: "ar-guidelines-room",
+    roomName: "Community Guidelines Chamber",
+    roomPurpose: "Technical review norms, honesty standards, and onboarding etiquette",
+    roomArchetype: "reading-room",
+    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Standards Lectern",
+    workstationActionLabel: "Read guidelines",
+    entryDoorLabel: "L2 East Chamber Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Community Guidelines Chamber",
+    lightingMood: "warm-library",
+    accentHex: "#d97706",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "privacy",
+    route: "/privacy",
+    parentSection: "Legal",
+    label: "Privacy policy",
+    districtId: "archive",
+    floorIndex: 2,
+    roomId: "ar-privacy-vault",
+    roomName: "Privacy Charter Vault",
+    roomPurpose: "Credential storage, session security, and data retention charter",
+    roomArchetype: "vault-room",
+    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Charter Reading Table",
+    workstationActionLabel: "Read privacy policy",
+    entryDoorLabel: "L3 West Vault Door",
+    navigationPath: "Lift to L3 \u2192 Privacy Charter Vault",
+    lightingMood: "vault-quiet",
+    accentHex: "#f59e0b",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "terms",
+    route: "/terms",
+    parentSection: "Legal",
+    label: "Terms of use",
+    districtId: "archive",
+    floorIndex: 2,
+    roomId: "ar-terms-chamber",
+    roomName: "Terms & License Chamber",
+    roomPurpose: "Open licensing obligations and acceptable use rules",
+    roomArchetype: "vault-room",
+    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "License Desk",
+    workstationActionLabel: "Read terms of use",
+    entryDoorLabel: "L3 East Vault Door",
+    navigationPath: "Lift to L3 \u2192 Terms & License Chamber",
+    lightingMood: "vault-quiet",
+    accentHex: "#d97706",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "project-docs",
+    route: "/projects/:slug?tab=knowledge",
+    parentSection: "Knowledge",
+    label: "Project Docs",
+    districtId: "archive",
+    floorIndex: 0,
+    roomId: "ar-project-docs",
+    roomName: "Project Docs Reading Room",
+    roomPurpose: "Project specifications, guides, research notes, and decision logs",
+    roomArchetype: "reading-room",
+    slot: { col: 2, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Documentation Desk",
+    workstationActionLabel: "Open project docs",
+    entryDoorLabel: "L1 Docs Reading Room Door",
+    navigationPath: "Plaza \u2192 East Archive Portal \u2192 L1 Project Docs Reading Room",
+    lightingMood: "warm-library",
+    accentHex: "#d97706",
+    interfaceMode: "sanctuary"
+  }),
+  // ═══════════════════════════════════════════════════════════════════════
+  // 5. OBSERVATORY — Observatory Horizon Complex (L1–L2)
+  // ═══════════════════════════════════════════════════════════════════════
+  makeRoom({
+    endpointId: "observatory-roadmap",
+    route: "/roadmap",
+    aliases: ["/analytics"],
+    parentSection: "Milestones & Roadmaps",
+    label: "Global Roadmaps",
+    districtId: "observatory",
+    floorIndex: 0,
+    roomId: "ob-horizon-overview",
+    roomName: "Horizon Progress Hall",
+    roomPurpose: "Cross-project maturity stages, open tasks, categories, and roadmap index",
+    roomArchetype: "analytics-observatory",
+    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Horizon Progress Console",
+    workstationActionLabel: "Open global roadmaps",
+    entryDoorLabel: "South Observatory Portal",
+    navigationPath: "Plaza \u2192 South Portal \u2192 L1 Horizon Progress Hall",
+    lightingMood: "observatory-cool",
+    accentHex: "#3b82f6",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "project-roadmap",
+    route: "/projects/:slug?tab=roadmap",
+    parentSection: "Milestones & Roadmaps",
+    label: "Project Roadmap",
+    districtId: "observatory",
+    floorIndex: 0,
+    roomId: "ob-roadmap-hall",
+    roomName: "Roadmap & Milestones Hall",
+    roomPurpose: "Milestones, release horizons, timelines, and sequencing wall",
+    roomArchetype: "timeline-gallery",
+    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Milestone Timeline Table",
+    workstationActionLabel: "Open roadmap studio",
+    entryDoorLabel: "South Observatory Portal",
+    navigationPath: "Plaza \u2192 South Portal \u2192 L1 Roadmap & Milestones Hall",
+    lightingMood: "observatory-cool",
+    accentHex: "#3b82f6",
+    interfaceMode: "sanctuary"
+  }),
+  makeRoom({
+    endpointId: "project-activity",
+    route: "/projects/:slug?tab=activity",
+    parentSection: "Signals",
+    label: "Project Activity",
+    districtId: "observatory",
+    floorIndex: 1,
+    roomId: "ob-project-activity",
+    roomName: "Project Activity Observatory",
+    roomPurpose: "Chronological stream of project commits, reviews, and progress",
+    roomArchetype: "analytics-observatory",
+    slot: { col: 0, row: 0, totalCols: 1, totalRows: 1 },
+    workstationLabel: "Activity & Progress Wall",
+    workstationActionLabel: "Inspect activity feed",
+    entryDoorLabel: "L2 Horizon Deck Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Project Activity Observatory",
+    lightingMood: "observatory-cool",
+    accentHex: "#60a5fa",
+    interfaceMode: "sanctuary"
+  }),
+  // ═══════════════════════════════════════════════════════════════════════
+  // 6. COMMONS — Commons Civic House (L1–L3)
+  // ═══════════════════════════════════════════════════════════════════════
+  makeRoom({
+    endpointId: "community",
+    route: "/community",
+    parentSection: "Community",
+    label: "Community",
+    districtId: "commons",
+    floorIndex: 0,
+    roomId: "cm-community-hall",
+    roomName: "Community Discussion Hall",
+    roomPurpose: "Open technical discussions, questions, and topic channels",
+    roomArchetype: "forum-lounge",
+    slot: { col: 0, row: 0, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Town Hall Desk",
+    workstationActionLabel: "Open community hall",
+    entryDoorLabel: "East Commons Portal",
+    navigationPath: "Plaza \u2192 East Portal \u2192 L1 Community Discussion Hall",
+    lightingMood: "warm-library",
+    accentHex: "#f59e0b",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "network-discover",
+    route: "/network",
+    aliases: ["/network?tab=discover"],
+    parentSection: "Network",
+    label: "Network",
+    districtId: "commons",
+    floorIndex: 0,
+    roomId: "cm-network-lobby",
+    roomName: "Network Discovery Lounge",
+    roomPurpose: "Match with developers by shared goals and complementary skills",
+    roomArchetype: "forum-lounge",
+    slot: { col: 1, row: 0, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Matching Lounge Desk",
+    workstationActionLabel: "Discover people",
+    entryDoorLabel: "L1 Lounge Arch",
+    navigationPath: "L1 Hall \u2192 Network Discovery Lounge",
+    lightingMood: "warm-library",
+    accentHex: "#fbbf24",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "network-messages",
+    route: "/network?tab=messages",
+    parentSection: "Network",
+    label: "Messages",
+    districtId: "commons",
+    floorIndex: 0,
+    roomId: "cm-messages-booth",
+    roomName: "Private Messaging Suites",
+    roomPurpose: "Direct and group conversations with pins, reactions, and search",
+    roomArchetype: "private-booth",
+    slot: { col: 2, row: 0, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Message Suite Terminal",
+    workstationActionLabel: "Open messages",
+    entryDoorLabel: "L1 Acoustic Suite Door",
+    navigationPath: "L1 Hall \u2192 Acoustic Corridor \u2192 Private Messaging Suites",
+    lightingMood: "vault-quiet",
+    accentHex: "#f59e0b",
+    interfaceMode: "split",
+    requiresAuth: true
+  }),
+  makeRoom({
+    endpointId: "network-spaces",
+    route: "/network?tab=spaces",
+    parentSection: "Network",
+    label: "Spaces",
+    districtId: "commons",
+    floorIndex: 0,
+    roomId: "cm-spaces-cloister",
+    roomName: "Topic Spaces Cloister",
+    roomPurpose: "Topic, research, project, and hobby channel rooms",
+    roomArchetype: "meeting-room",
+    slot: { col: 3, row: 0, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Channel Console",
+    workstationActionLabel: "Open spaces",
+    entryDoorLabel: "L1 Cloister Arch",
+    navigationPath: "L1 Hall \u2192 Topic Spaces Cloister",
+    lightingMood: "warm-library",
+    accentHex: "#d97706",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "network-events",
+    route: "/network?tab=events",
+    parentSection: "Network",
+    label: "Events",
+    districtId: "commons",
+    floorIndex: 0,
+    roomId: "cm-events-pavilion",
+    roomName: "Events & Meetup Pavilion",
+    roomPurpose: "Workshops, study groups, meetups, and community hackathons",
+    roomArchetype: "lecture-hall",
+    slot: { col: 0, row: 1, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Events Podium",
+    workstationActionLabel: "Browse events",
+    entryDoorLabel: "L1 South Pavilion Door",
+    navigationPath: "L1 South Wing \u2192 Events & Meetup Pavilion",
+    lightingMood: "warm-library",
+    accentHex: "#f59e0b",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "network-connections",
+    route: "/network?tab=connections",
+    parentSection: "Network",
+    label: "Connections",
+    districtId: "commons",
+    floorIndex: 0,
+    roomId: "cm-connections-parlor",
+    roomName: "Connections Parlor",
+    roomPurpose: "Accepted contacts and pending network requests",
+    roomArchetype: "meeting-room",
+    slot: { col: 1, row: 1, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Contacts Table",
+    workstationActionLabel: "Manage connections",
+    entryDoorLabel: "L1 Parlor Door",
+    navigationPath: "L1 South Wing \u2192 Connections Parlor",
+    lightingMood: "warm-library",
+    accentHex: "#fbbf24",
+    interfaceMode: "split",
+    requiresAuth: true
+  }),
+  makeRoom({
+    endpointId: "network-preferences",
+    route: "/network?tab=preferences",
+    parentSection: "Network",
+    label: "Network Preferences",
+    districtId: "commons",
+    floorIndex: 0,
+    roomId: "cm-network-prefs",
+    roomName: "Matching Preferences Study",
+    roomPurpose: "Transparent editable interest tags for matching",
+    roomArchetype: "settings-control",
+    slot: { col: 2, row: 1, totalCols: 4, totalRows: 2 },
+    workstationLabel: "Tag Editor Desk",
+    workstationActionLabel: "Edit preferences",
+    entryDoorLabel: "L1 Study Door",
+    navigationPath: "L1 South Wing \u2192 Matching Preferences Study",
+    lightingMood: "studio-crisp",
+    accentHex: "#d97706",
+    interfaceMode: "split",
+    requiresAuth: true
+  }),
+  makeRoom({
+    endpointId: "guilds",
+    route: "/guilds",
+    parentSection: "Groups",
+    label: "Guilds",
+    districtId: "commons",
+    floorIndex: 1,
+    roomId: "cm-guilds-hall",
+    roomName: "Guilds Hall",
+    roomPurpose: "Browse developer guilds and collaborative chapters",
+    roomArchetype: "exhibition-gallery",
+    slot: { col: 0, row: 0, totalCols: 5, totalRows: 1 },
+    workstationLabel: "Guild Banner Desk",
+    workstationActionLabel: "Browse guilds",
+    entryDoorLabel: "L2 Guilds Arch",
+    navigationPath: "Lift / Stair to L2 \u2192 Guilds Hall",
+    lightingMood: "warm-library",
+    accentHex: "#f59e0b",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "guild-detail",
+    route: "/guilds/:slug",
+    parentSection: "Groups",
+    label: "Guild Chapter",
+    districtId: "commons",
+    floorIndex: 1,
+    roomId: "cm-guild-room",
+    roomName: "Guild Chapter Room",
+    roomPurpose: "Dedicated space for a guild chapter and its members",
+    roomArchetype: "meeting-room",
+    slot: { col: 1, row: 0, totalCols: 5, totalRows: 1 },
+    workstationLabel: "Chapter Table",
+    workstationActionLabel: "Open guild chapter",
+    entryDoorLabel: "L2 Chapter Door",
+    navigationPath: "L2 Mezzanine \u2192 Guild Chapter Room",
+    lightingMood: "warm-library",
+    accentHex: "#d97706",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "collaboration",
+    route: "/collaboration",
+    parentSection: "Groups",
+    label: "Collaboration",
+    districtId: "commons",
+    floorIndex: 1,
+    roomId: "cm-collab-studio",
+    roomName: "Collaboration Match Studio",
+    roomPurpose: "Team formation, pairing boards, and active collab requests",
+    roomArchetype: "planning-table",
+    slot: { col: 2, row: 0, totalCols: 5, totalRows: 1 },
+    workstationLabel: "Pairing Table",
+    workstationActionLabel: "Open collaboration",
+    entryDoorLabel: "L2 Studio Door",
+    navigationPath: "L2 Mezzanine \u2192 Collaboration Match Studio",
+    lightingMood: "studio-crisp",
+    accentHex: "#f59e0b",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "opportunities",
+    route: "/opportunities",
+    parentSection: "Careers",
+    label: "Opportunities",
+    districtId: "commons",
+    floorIndex: 1,
+    roomId: "cm-opportunities-board",
+    roomName: "Opportunities Boardroom",
+    roomPurpose: "Open engineering roles and project calls",
+    roomArchetype: "planning-table",
+    slot: { col: 3, row: 0, totalCols: 5, totalRows: 1 },
+    workstationLabel: "Roles Board",
+    workstationActionLabel: "Browse opportunities",
+    entryDoorLabel: "L2 Boardroom Door",
+    navigationPath: "L2 Mezzanine \u2192 Opportunities Boardroom",
+    lightingMood: "civic-neutral",
+    accentHex: "#fbbf24",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "talent",
+    route: "/talent",
+    parentSection: "Careers",
+    label: "Talent Hub",
+    districtId: "commons",
+    floorIndex: 1,
+    roomId: "cm-talent-gallery",
+    roomName: "Talent Discovery Gallery",
+    roomPurpose: "Opt-in developer discovery and availability directory",
+    roomArchetype: "profile-gallery",
+    slot: { col: 4, row: 0, totalCols: 5, totalRows: 1 },
+    workstationLabel: "Talent Index Desk",
+    workstationActionLabel: "Open talent hub",
+    entryDoorLabel: "L2 East Gallery Door",
+    navigationPath: "L2 Mezzanine \u2192 Talent Discovery Gallery",
+    lightingMood: "civic-neutral",
+    accentHex: "#f59e0b",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "profile",
+    route: "/u/:username",
+    parentSection: "Identity",
+    label: "Profile",
+    districtId: "commons",
+    floorIndex: 2,
+    roomId: "cm-profile-studio",
+    roomName: "Developer Profile Studio",
+    roomPurpose: "Public member profile, bio, skills, and contributions",
+    roomArchetype: "profile-gallery",
+    slot: { col: 0, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Profile Showcase Desk",
+    workstationActionLabel: "View profile",
+    entryDoorLabel: "L3 West Studio Door",
+    navigationPath: "Lift to L3 \u2192 Developer Profile Studio",
+    lightingMood: "civic-neutral",
+    accentHex: "#fbbf24",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "portfolio",
+    route: "/u/:username/portfolio",
+    aliases: ["/portfolio/:username"],
+    parentSection: "Identity",
+    label: "Portfolio",
+    districtId: "commons",
+    floorIndex: 2,
+    roomId: "cm-portfolio-gallery",
+    roomName: "Verified Portfolio Gallery",
+    roomPurpose: "Curated showcase of completed builds and public work",
+    roomArchetype: "exhibition-gallery",
+    slot: { col: 1, row: 0, totalCols: 2, totalRows: 1 },
+    workstationLabel: "Portfolio Wall",
+    workstationActionLabel: "View portfolio",
+    entryDoorLabel: "L3 East Gallery Door",
+    navigationPath: "Lift to L3 \u2192 Verified Portfolio Gallery",
+    lightingMood: "studio-crisp",
+    accentHex: "#f59e0b",
+    interfaceMode: "split"
+  }),
+  // ═══════════════════════════════════════════════════════════════════════
+  // 7. FRONTIER — Frontier Competition Arena (L1–L3)
+  // ═══════════════════════════════════════════════════════════════════════
+  makeRoom({
+    endpointId: "gaming",
+    route: "/gaming",
+    parentSection: "Gaming",
+    label: "Gaming Hub",
+    districtId: "frontier",
+    floorIndex: 0,
+    roomId: "fr-arena-hub",
+    roomName: "Gaming Arena Floor",
+    roomPurpose: "Missions, quests, seasonal events, and progression tracks",
+    roomArchetype: "arena-bay",
+    slot: { col: 0, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Arena Mission Console",
+    workstationActionLabel: "Open gaming hub",
+    entryDoorLabel: "West Arena Portal",
+    navigationPath: "Plaza \u2192 West Arena Portal \u2192 L1 Gaming Arena Floor",
+    lightingMood: "arena-electric",
+    accentHex: "#22d3ee",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "gaming-nysor",
+    route: "/gaming?track=nysor",
+    parentSection: "Gaming",
+    label: "Nysor Missions",
+    districtId: "frontier",
+    floorIndex: 0,
+    roomId: "fr-nysor-missions",
+    roomName: "Nysor Missions Bay",
+    roomPurpose: "Independent Nysor graph, Dissolver, and documentation challenges",
+    roomArchetype: "arena-bay",
+    slot: { col: 1, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Nysor Mission Terminal",
+    workstationActionLabel: "Open Nysor missions",
+    entryDoorLabel: "L1 Nysor Bay Arch",
+    navigationPath: "L1 Arena Floor \u2192 Nysor Missions Bay",
+    lightingMood: "arena-electric",
+    accentHex: "#06b6d4",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "nysor-lobby",
+    route: "/nysor",
+    parentSection: "Nysor",
+    label: "Nysor Ranked Lobby",
+    districtId: "frontier",
+    floorIndex: 0,
+    roomId: "fr-nysor-lobby",
+    roomName: "Nysor Ranked Lobby",
+    roomPurpose: "Progress Recruit to Steward, specialize, and enter rank rooms",
+    roomArchetype: "ranked-lobby",
+    slot: { col: 2, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Rank Terminal",
+    workstationActionLabel: "Enter Nysor lobby",
+    entryDoorLabel: "L1 Ranked Hall Gate",
+    navigationPath: "L1 Arena Floor \u2192 Nysor Ranked Lobby",
+    lightingMood: "arena-electric",
+    accentHex: "#38bdf8",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "challenges",
+    route: "/challenges",
+    parentSection: "Competition",
+    label: "Challenges",
+    districtId: "frontier",
+    floorIndex: 1,
+    roomId: "fr-challenges-floor",
+    roomName: "Challenges Briefing Floor",
+    roomPurpose: "Browse active engineering and team challenges",
+    roomArchetype: "arena-bay",
+    slot: { col: 0, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Briefing Console",
+    workstationActionLabel: "Browse challenges",
+    entryDoorLabel: "L2 Briefing Arch",
+    navigationPath: "Lift / Stair to L2 \u2192 Challenges Briefing Floor",
+    lightingMood: "arena-electric",
+    accentHex: "#22d3ee",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "challenge-detail",
+    route: "/challenges/:slug",
+    parentSection: "Competition",
+    label: "Challenge Room",
+    districtId: "frontier",
+    floorIndex: 1,
+    roomId: "fr-challenge-bay",
+    roomName: "Challenge Execution Bay",
+    roomPurpose: "Isolated bay for tackling a specific challenge specification",
+    roomArchetype: "coding-lab",
+    slot: { col: 1, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Execution Terminal",
+    workstationActionLabel: "Open challenge",
+    entryDoorLabel: "L2 Execution Bay Door",
+    navigationPath: "L2 Gallery \u2192 Challenge Execution Bay",
+    lightingMood: "arena-electric",
+    accentHex: "#06b6d4",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "leaderboards",
+    route: "/leaderboards",
+    parentSection: "Competition",
+    label: "Leaderboards",
+    districtId: "frontier",
+    floorIndex: 1,
+    roomId: "fr-leaderboards-hall",
+    roomName: "Leaderboards Terrace",
+    roomPurpose: "Contextual rankings scoped by track and season",
+    roomArchetype: "analytics-observatory",
+    slot: { col: 2, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Rankings Display Wall",
+    workstationActionLabel: "View leaderboards",
+    entryDoorLabel: "L2 Rankings Terrace Door",
+    navigationPath: "L2 Gallery \u2192 Leaderboards Terrace",
+    lightingMood: "observatory-cool",
+    accentHex: "#38bdf8",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "achievements",
+    route: "/achievements",
+    parentSection: "Progression",
+    label: "Achievements",
+    districtId: "frontier",
+    floorIndex: 2,
+    roomId: "fr-trophy-gallery",
+    roomName: "Achievements Trophy Gallery",
+    roomPurpose: "Evidence-backed milestones across building, collaboration, and learning",
+    roomArchetype: "trophy-gallery",
+    slot: { col: 0, row: 0, totalCols: 1, totalRows: 1 },
+    workstationLabel: "Milestone Pedestal",
+    workstationActionLabel: "View achievements",
+    entryDoorLabel: "L3 Gallery Portal",
+    navigationPath: "Lift to L3 \u2192 Achievements Trophy Gallery",
+    lightingMood: "civic-neutral",
+    accentHex: "#22d3ee",
+    interfaceMode: "split"
+  }),
+  // ═══════════════════════════════════════════════════════════════════════
+  // 8. EXCHANGE — Exchange Reserve Hall (L1–L3)
+  // Strict physical separation: DP ≠ PR ≠ Gaming XP ≠ Nysor Rank ≠ Commerce
+  // ═══════════════════════════════════════════════════════════════════════
+  makeRoom({
+    endpointId: "wallet-overview",
+    route: "/wallet",
+    aliases: ["/credits"],
+    parentSection: "Economy",
+    label: "Wallet Overview",
+    districtId: "exchange",
+    floorIndex: 0,
+    roomId: "ex-wallet-overview",
+    roomName: "Exchange Reserve Overview",
+    roomPurpose: "Unified overview clarifying DP, PR, XP, Nysor rank, and Commerce",
+    roomArchetype: "wallet-vault",
+    slot: { col: 0, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "Reserve Directory Desk",
+    workstationActionLabel: "Open wallet overview",
+    entryDoorLabel: "West Exchange Portal",
+    navigationPath: "Plaza \u2192 West Portal \u2192 L1 Exchange Reserve Overview",
+    lightingMood: "vault-quiet",
+    accentHex: "#f59e0b",
+    interfaceMode: "split",
+    economyBoundary: "dp-spendable"
+  }),
+  makeRoom({
+    endpointId: "wallet-dp",
+    route: "/wallet?section=dp",
+    parentSection: "Economy",
+    label: "DP Wallet",
+    districtId: "exchange",
+    floorIndex: 0,
+    roomId: "ex-dp-ledger",
+    roomName: "Draft Points Ledger Vault",
+    roomPurpose: "Spendable Draft Points (DP) balance, history, and spend catalog",
+    roomArchetype: "wallet-vault",
+    slot: { col: 1, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "DP Ledger Terminal",
+    workstationActionLabel: "Open DP ledger",
+    entryDoorLabel: "L1 DP Vault Door",
+    navigationPath: "L1 Exchange Hall \u2192 DP Ledger Vault",
+    lightingMood: "vault-quiet",
+    accentHex: "#f59e0b",
+    interfaceMode: "split",
+    requiresAuth: true,
+    economyBoundary: "dp-spendable"
+  }),
+  makeRoom({
+    endpointId: "wallet-reputation",
+    route: "/wallet?section=reputation",
+    parentSection: "Economy",
+    label: "Platform Reputation",
+    districtId: "exchange",
+    floorIndex: 0,
+    roomId: "ex-pr-chamber",
+    roomName: "Reputation Credential Chamber",
+    roomPurpose: "Non-spendable Platform Reputation (PR) record and trust signals",
+    roomArchetype: "trophy-gallery",
+    slot: { col: 2, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "Credential Lectern",
+    workstationActionLabel: "Inspect reputation",
+    entryDoorLabel: "L1 PR Chamber Arch",
+    navigationPath: "L1 Exchange Hall \u2192 Reputation Credential Chamber",
+    lightingMood: "civic-neutral",
+    accentHex: "#fbbf24",
+    interfaceMode: "split",
+    requiresAuth: true,
+    economyBoundary: "pr-non-spendable"
+  }),
+  makeRoom({
+    endpointId: "wallet-commerce",
+    route: "/wallet?section=commerce",
+    parentSection: "Commerce",
+    label: "Commerce Overview",
+    districtId: "exchange",
+    floorIndex: 0,
+    roomId: "ex-commerce-counter",
+    roomName: "Commerce Advisory Desk",
+    roomPurpose: "Real-currency service commerce completely isolated from DP/PR",
+    roomArchetype: "commerce-exchange",
+    slot: { col: 3, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "Commerce Advisory Counter",
+    workstationActionLabel: "Open commerce desk",
+    entryDoorLabel: "L1 Commerce Desk Door",
+    navigationPath: "L1 Exchange Hall \u2192 Commerce Advisory Desk",
+    lightingMood: "focused-amber",
+    accentHex: "#d97706",
+    interfaceMode: "split",
+    economyBoundary: "commerce-real-money"
+  }),
+  makeRoom({
+    endpointId: "wallet-gaming",
+    route: "/wallet?section=gaming",
+    parentSection: "Progression",
+    label: "Gaming XP Ledger",
+    districtId: "exchange",
+    floorIndex: 1,
+    roomId: "ex-gaming-ledger",
+    roomName: "Gaming XP Ledger Room",
+    roomPurpose: "Separate Gaming XP and level progression ledger",
+    roomArchetype: "analytics-observatory",
+    slot: { col: 0, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Gaming XP Console",
+    workstationActionLabel: "Inspect gaming XP",
+    entryDoorLabel: "L2 West Ledger Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Gaming XP Ledger Room",
+    lightingMood: "arena-electric",
+    accentHex: "#22d3ee",
+    interfaceMode: "split",
+    requiresAuth: true,
+    economyBoundary: "gaming-xp"
+  }),
+  makeRoom({
+    endpointId: "wallet-nysor",
+    route: "/wallet?section=nysor",
+    parentSection: "Progression",
+    label: "Nysor Rank Ledger",
+    districtId: "exchange",
+    floorIndex: 1,
+    roomId: "ex-nysor-ledger",
+    roomName: "Nysor Rank Ledger Room",
+    roomPurpose: "Separate Nysor XP and Steward rank record",
+    roomArchetype: "ranked-lobby",
+    slot: { col: 1, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Nysor Rank Console",
+    workstationActionLabel: "Inspect Nysor rank",
+    entryDoorLabel: "L2 Center Ledger Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Nysor Rank Ledger Room",
+    lightingMood: "arena-electric",
+    accentHex: "#38bdf8",
+    interfaceMode: "split",
+    requiresAuth: true,
+    economyBoundary: "nysor-rank"
+  }),
+  makeRoom({
+    endpointId: "wallet-timeline",
+    route: "/wallet?section=timeline",
+    parentSection: "Economy",
+    label: "Economy Activity",
+    districtId: "exchange",
+    floorIndex: 1,
+    roomId: "ex-activity-archive",
+    roomName: "Unified Economy Activity Room",
+    roomPurpose: "Chronological view across clearly tagged isolated ledgers",
+    roomArchetype: "timeline-gallery",
+    slot: { col: 2, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Timeline Archive Desk",
+    workstationActionLabel: "View economy timeline",
+    entryDoorLabel: "L2 East Archive Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Economy Activity Room",
+    lightingMood: "vault-quiet",
+    accentHex: "#f59e0b",
+    interfaceMode: "split",
+    requiresAuth: true
+  }),
+  makeRoom({
+    endpointId: "services",
+    route: "/services",
+    aliases: ["/orders"],
+    parentSection: "Commerce",
+    label: "Services & Orders",
+    districtId: "exchange",
+    floorIndex: 2,
+    roomId: "ex-services-exchange",
+    roomName: "Services & Orders Exchange",
+    roomPurpose: "Developer services catalog, scoped orders, inquiries, and reviews",
+    roomArchetype: "commerce-exchange",
+    slot: { col: 0, row: 0, totalCols: 1, totalRows: 1 },
+    workstationLabel: "Orders Desk",
+    workstationActionLabel: "Open services & orders",
+    entryDoorLabel: "L3 Exchange Floor Door",
+    navigationPath: "Lift to L3 \u2192 Services & Orders Exchange",
+    lightingMood: "focused-amber",
+    accentHex: "#d97706",
+    interfaceMode: "split",
+    economyBoundary: "commerce-real-money"
+  }),
+  // ═══════════════════════════════════════════════════════════════════════
+  // 9. THE ACADEMY — Academy University Complex (L1–L3)
+  // All 10 Academy chambers + /mentorship each get their OWN dedicated room
+  // ═══════════════════════════════════════════════════════════════════════
+  makeRoom({
+    endpointId: "academy-entrance",
+    route: "/academy",
+    parentSection: "Academy",
+    label: "Academy Entrance",
+    districtId: "the-academy",
+    floorIndex: 0,
+    roomId: "ac-entrance",
+    roomName: "Grand Academy Entrance",
+    roomPurpose: "Learner identity, study plan, and campus directory",
+    roomArchetype: "command-atrium",
+    slot: { col: 0, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "Study Plan Kiosk",
+    workstationActionLabel: "Open Academy entrance",
+    entryDoorLabel: "South Academy Portal",
+    navigationPath: "Plaza \u2192 South Portal \u2192 L1 Grand Academy Entrance",
+    lightingMood: "civic-neutral",
+    accentHex: "#3b82f6",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "academy-languages",
+    route: "/academy/languages",
+    parentSection: "Academy",
+    label: "Language Atrium",
+    districtId: "the-academy",
+    floorIndex: 0,
+    roomId: "ac-languages",
+    roomName: "Language Atrium",
+    roomPurpose: "14+ structured programming language curricula",
+    roomArchetype: "planning-table",
+    slot: { col: 1, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "Curriculum Table",
+    workstationActionLabel: "Open language tracks",
+    entryDoorLabel: "L1 West Atrium Arch",
+    navigationPath: "L1 Entrance \u2192 Language Atrium",
+    lightingMood: "studio-crisp",
+    accentHex: "#60a5fa",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "academy-architecture",
+    route: "/academy/architecture",
+    parentSection: "Academy",
+    label: "Architecture Hall",
+    districtId: "the-academy",
+    floorIndex: 0,
+    roomId: "ac-architecture",
+    roomName: "Architecture Design Hall",
+    roomPurpose: "System design blueprints, trade-offs, and architectural patterns",
+    roomArchetype: "planning-table",
+    slot: { col: 2, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "Blueprint Drafting Table",
+    workstationActionLabel: "Open architecture hall",
+    entryDoorLabel: "L1 East Hall Arch",
+    navigationPath: "L1 Entrance \u2192 Architecture Design Hall",
+    lightingMood: "studio-crisp",
+    accentHex: "#3b82f6",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "academy-labs",
+    route: "/academy/labs",
+    parentSection: "Academy",
+    label: "Coding Labs",
+    districtId: "the-academy",
+    floorIndex: 0,
+    roomId: "ac-labs",
+    roomName: "Development Laboratories",
+    roomPurpose: "Interactive isolated coding sandbox and execution benches",
+    roomArchetype: "coding-lab",
+    slot: { col: 3, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "Lab Coding Bench",
+    workstationActionLabel: "Enter coding labs",
+    entryDoorLabel: "L1 Laboratory Door",
+    navigationPath: "L1 East Corridor \u2192 Development Laboratories",
+    lightingMood: "observatory-cool",
+    accentHex: "#2563eb",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "academy-library",
+    route: "/academy/library",
+    parentSection: "Academy",
+    label: "Knowledge Library",
+    districtId: "the-academy",
+    floorIndex: 1,
+    roomId: "ac-library",
+    roomName: "Knowledge Library",
+    roomPurpose: "Core concepts, references, and curated study guides",
+    roomArchetype: "reading-room",
+    slot: { col: 0, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "Reading Study Desk",
+    workstationActionLabel: "Open library",
+    entryDoorLabel: "L2 Library Stacks Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Knowledge Library",
+    lightingMood: "warm-library",
+    accentHex: "#3b82f6",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "academy-theatre",
+    route: "/academy/theatre",
+    parentSection: "Academy",
+    label: "Lecture Theatre",
+    districtId: "the-academy",
+    floorIndex: 1,
+    roomId: "ac-theatre",
+    roomName: "Lecture Theatre",
+    roomPurpose: "Acoustic screening hall for curated lessons and structured notes",
+    roomArchetype: "lecture-hall",
+    slot: { col: 1, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "Lecture Podium",
+    workstationActionLabel: "Enter lecture theatre",
+    entryDoorLabel: "L2 Acoustic Theatre Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Lecture Theatre",
+    lightingMood: "focused-amber",
+    accentHex: "#60a5fa",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "academy-assignments",
+    route: "/academy/assignments",
+    parentSection: "Academy",
+    label: "Assignments",
+    districtId: "the-academy",
+    floorIndex: 1,
+    roomId: "ac-assignments",
+    roomName: "Assignment Chambers",
+    roomPurpose: "Exercises, mastery assessments, and applied projects",
+    roomArchetype: "coding-lab",
+    slot: { col: 2, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "Assessment Desk",
+    workstationActionLabel: "Open assignments",
+    entryDoorLabel: "L2 Assessment Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Assignment Chambers",
+    lightingMood: "studio-crisp",
+    accentHex: "#3b82f6",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "academy-forum",
+    route: "/academy/forum",
+    parentSection: "Academy",
+    label: "Academy Forum",
+    districtId: "the-academy",
+    floorIndex: 1,
+    roomId: "ac-forum",
+    roomName: "Academy Discussion Forum",
+    roomPurpose: "Peer questions, code reviews, and architecture threads",
+    roomArchetype: "forum-lounge",
+    slot: { col: 3, row: 0, totalCols: 4, totalRows: 1 },
+    workstationLabel: "Seminar Table",
+    workstationActionLabel: "Open Academy forum",
+    entryDoorLabel: "L2 Cloister Forum Door",
+    navigationPath: "Lift / Stair to L2 \u2192 Academy Discussion Forum",
+    lightingMood: "warm-library",
+    accentHex: "#60a5fa",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "academy-mentor",
+    route: "/academy/mentor",
+    parentSection: "Academy",
+    label: "AI Mentor",
+    districtId: "the-academy",
+    floorIndex: 2,
+    roomId: "ac-mentor",
+    roomName: "AI Mentor Sanctum",
+    roomPurpose: "Personal adaptive AI teacher inside the upper tower sanctum",
+    roomArchetype: "mentor-study",
+    slot: { col: 0, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Mentor Dialogue Desk",
+    workstationActionLabel: "Open AI mentor",
+    entryDoorLabel: "L3 Sanctum Glass Door",
+    navigationPath: "Lift to L3 \u2192 AI Mentor Sanctum",
+    lightingMood: "observatory-cool",
+    accentHex: "#60a5fa",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "academy-achievements",
+    route: "/academy/achievements",
+    parentSection: "Academy",
+    label: "Mastery Gallery",
+    districtId: "the-academy",
+    floorIndex: 2,
+    roomId: "ac-achievements",
+    roomName: "Mastery Gallery",
+    roomPurpose: "Verified concept mastery map and learning milestones",
+    roomArchetype: "trophy-gallery",
+    slot: { col: 1, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Mastery Wall",
+    workstationActionLabel: "View mastery gallery",
+    entryDoorLabel: "L3 Gallery Arch",
+    navigationPath: "Lift to L3 \u2192 Mastery Gallery",
+    lightingMood: "civic-neutral",
+    accentHex: "#3b82f6",
+    interfaceMode: "split"
+  }),
+  makeRoom({
+    endpointId: "mentorship",
+    route: "/mentorship",
+    parentSection: "Academy",
+    label: "Mentorship",
+    districtId: "the-academy",
+    floorIndex: 2,
+    roomId: "ac-mentorship-suite",
+    roomName: "Mentorship Commons Suite",
+    roomPurpose: "Connect with human mentors, learning plans, and technical guides",
+    roomArchetype: "meeting-room",
+    slot: { col: 2, row: 0, totalCols: 3, totalRows: 1 },
+    workstationLabel: "Mentorship Table",
+    workstationActionLabel: "Open mentorship",
+    entryDoorLabel: "L3 East Commons Door",
+    navigationPath: "Lift to L3 \u2192 Mentorship Commons Suite",
+    lightingMood: "warm-library",
+    accentHex: "#60a5fa",
+    interfaceMode: "split"
+  })
+];
+function getEndpointRoomByRoomId(roomId) {
+  return NOCTURNE_ENDPOINT_ROOMS.find((r) => r.roomId === roomId);
+}
+
+// src/lib/nocturnePersonalization.ts
+var AVATAR_COAT_PALETTE = [
+  7174543,
+  // slate
+  5796236,
+  // steel blue
+  8088975,
+  // muted violet
+  6058854,
+  // sage pine
+  7892063,
+  // warm stone
+  7232642,
+  // dusk plum
+  5335173,
+  // cobalt grey
+  9203802
+  // bronzeumber
+];
+var DEFAULT_PERSONALIZATION_PREFS = {
+  favoriteRoomIds: [],
+  preferredStartDistrict: "central-nexus",
+  preferredLayout: "split",
+  interfaceDensity: "comfortable",
+  cameraSensitivity: 1,
+  movementSpeed: 1,
+  reducedMotionOverride: "system",
+  adaptiveRecommendations: true,
+  dismissedRecommendationIds: [],
+  presenceVisibility: "everyone",
+  availability: "available",
+  statusMessage: "",
+  avatarColorHex: AVATAR_COAT_PALETTE[2]
+};
+var VALID_DISTRICTS = /* @__PURE__ */ new Set([
+  "central-nexus",
+  "project-district",
+  "task-court",
+  "archive",
+  "observatory",
+  "commons",
+  "frontier",
+  "exchange",
+  "the-academy"
+]);
+function clampNum(val, min, max, fallback) {
+  if (typeof val !== "number" || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(max, Number(val.toFixed(2))));
+}
+function sanitizeShortText(val, maxLen) {
+  if (typeof val !== "string") return "";
+  return val.replace(/[\u0000-\u001f\u007f]/g, "").replace(/[<>]/g, "").trim().slice(0, maxLen);
+}
+function sanitizePersonalizationPrefs(raw) {
+  if (!raw || typeof raw !== "object") {
+    return { ...DEFAULT_PERSONALIZATION_PREFS, favoriteRoomIds: [], dismissedRecommendationIds: [] };
+  }
+  const p = raw;
+  const favSeen = /* @__PURE__ */ new Set();
+  const favoriteRoomIds = [];
+  if (Array.isArray(p.favoriteRoomIds)) {
+    for (const id of p.favoriteRoomIds) {
+      if (typeof id !== "string" || favSeen.has(id)) continue;
+      if (!getEndpointRoomByRoomId(id)) continue;
+      favSeen.add(id);
+      favoriteRoomIds.push(id);
+      if (favoriteRoomIds.length >= 8) break;
+    }
+  }
+  const dismissedSeen = /* @__PURE__ */ new Set();
+  const dismissedRecommendationIds = [];
+  if (Array.isArray(p.dismissedRecommendationIds)) {
+    for (const id of p.dismissedRecommendationIds) {
+      if (typeof id !== "string" || dismissedSeen.has(id)) continue;
+      const clean = sanitizeShortText(id, 96);
+      if (!clean) continue;
+      dismissedSeen.add(clean);
+      dismissedRecommendationIds.push(clean);
+      if (dismissedRecommendationIds.length >= 40) break;
+    }
+  }
+  const preferredStartDistrict = typeof p.preferredStartDistrict === "string" && VALID_DISTRICTS.has(p.preferredStartDistrict) ? p.preferredStartDistrict : DEFAULT_PERSONALIZATION_PREFS.preferredStartDistrict;
+  const preferredLayout = p.preferredLayout === "world" || p.preferredLayout === "focus" || p.preferredLayout === "split" ? p.preferredLayout : DEFAULT_PERSONALIZATION_PREFS.preferredLayout;
+  const interfaceDensity = p.interfaceDensity === "compact" || p.interfaceDensity === "comfortable" ? p.interfaceDensity : DEFAULT_PERSONALIZATION_PREFS.interfaceDensity;
+  const reducedMotionOverride = p.reducedMotionOverride === "reduced" || p.reducedMotionOverride === "standard" || p.reducedMotionOverride === "system" ? p.reducedMotionOverride : DEFAULT_PERSONALIZATION_PREFS.reducedMotionOverride;
+  const presenceVisibility = p.presenceVisibility === "team" || p.presenceVisibility === "invisible" || p.presenceVisibility === "everyone" ? p.presenceVisibility : DEFAULT_PERSONALIZATION_PREFS.presenceVisibility;
+  const availability = p.availability === "busy" || p.availability === "focusing" || p.availability === "away" || p.availability === "available" ? p.availability : DEFAULT_PERSONALIZATION_PREFS.availability;
+  const avatarColorHex = typeof p.avatarColorHex === "number" && AVATAR_COAT_PALETTE.includes(p.avatarColorHex) ? p.avatarColorHex : DEFAULT_PERSONALIZATION_PREFS.avatarColorHex;
+  return {
+    favoriteRoomIds,
+    preferredStartDistrict,
+    preferredLayout,
+    interfaceDensity,
+    cameraSensitivity: clampNum(p.cameraSensitivity, 0.5, 2, DEFAULT_PERSONALIZATION_PREFS.cameraSensitivity),
+    movementSpeed: clampNum(p.movementSpeed, 0.7, 1.4, DEFAULT_PERSONALIZATION_PREFS.movementSpeed),
+    reducedMotionOverride,
+    adaptiveRecommendations: typeof p.adaptiveRecommendations === "boolean" ? p.adaptiveRecommendations : DEFAULT_PERSONALIZATION_PREFS.adaptiveRecommendations,
+    dismissedRecommendationIds,
+    presenceVisibility,
+    availability,
+    statusMessage: sanitizeShortText(p.statusMessage, 80),
+    avatarColorHex
+  };
+}
+
+// src/lib/nocturneRealtime.ts
+var NOCTURNE_WS_PATH = "/ws/nocturne";
+var MAX_CHAT_MESSAGE_LEN = 480;
+var MAX_STATUS_MESSAGE_LEN = 80;
+function sanitizeRealtimeText(raw, maxLen) {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/[<>]/g, "").trim().slice(0, maxLen);
+}
+function isValidRoomScope(scope) {
+  if (typeof scope !== "string") return false;
+  return /^(public|project):[a-z0-9][a-z0-9._-]{0,95}$/i.test(scope);
+}
+function isPublicRoomScope(scope) {
+  return scope.startsWith("public:");
+}
+function extractProjectSlugFromScope(scope) {
+  if (!scope.startsWith("project:")) return null;
+  const slug = scope.slice("project:".length).trim();
+  return slug || null;
+}
+function clampCoord(val, maxAbs = 3200) {
+  if (typeof val !== "number" || !Number.isFinite(val)) return 0;
+  return Math.max(-maxAbs, Math.min(maxAbs, Number(val.toFixed(3))));
+}
+
+// server/realtimeHub.ts
+var MAX_ROOM_HISTORY = 40;
+var HEARTBEAT_INTERVAL_MS = 15e3;
+var MOVE_RATE_LIMIT_MS = 75;
+var CHAT_RATE_LIMIT_MS = 350;
+function parseCookieToken(cookieHeader, cookieName) {
+  if (!cookieHeader) return void 0;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === cookieName) {
+      const value = part.slice(idx + 1).trim();
+      if (!value) return void 0;
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return void 0;
+      }
+    }
+  }
+  return void 0;
+}
+function normalizeDistrict(val) {
+  const valid = /* @__PURE__ */ new Set([
+    "central-nexus",
+    "project-district",
+    "task-court",
+    "archive",
+    "observatory",
+    "commons",
+    "frontier",
+    "exchange",
+    "the-academy"
+  ]);
+  return typeof val === "string" && valid.has(val) ? val : "central-nexus";
+}
+function attachNocturneRealtimeHub(server, store2, sessionCookieName = "draftwork_session") {
+  const wss = new WebSocketServer({ noServer: true });
+  const clients = /* @__PURE__ */ new Set();
+  const roomHistory = /* @__PURE__ */ new Map();
+  function sendJson(socket, msg) {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    try {
+      socket.send(JSON.stringify(msg));
+    } catch {
+    }
+  }
+  function sharesProjectMembership(userA, userB) {
+    if (userA === userB) return true;
+    const projects = store2.listProjects(userA, false);
+    for (const p of projects) {
+      const detail = store2.getProjectDetail(p.slug, userA);
+      if (!detail) continue;
+      const aMember = detail.ownerId === userA || detail.members.some((m) => m.userId === userA && m.membershipStatus === "active");
+      const bMember = detail.ownerId === userB || detail.members.some((m) => m.userId === userB && m.membershipStatus === "active");
+      if (aMember && bMember) return true;
+    }
+    return false;
+  }
+  function canAccessRoom(user, roomScope) {
+    if (!isValidRoomScope(roomScope)) {
+      return { allowed: false, reason: "Invalid room scope." };
+    }
+    if (isPublicRoomScope(roomScope)) {
+      return { allowed: true };
+    }
+    const slug = extractProjectSlugFromScope(roomScope);
+    if (!slug) return { allowed: false, reason: "Invalid project room." };
+    const project = store2.findProjectBySlug(slug);
+    if (!project) return { allowed: false, reason: "Project room not found." };
+    const membership = store2.getMembership(project.id, user.id);
+    const isAdmin = user.platformRole === "admin";
+    const isOwner = project.ownerId === user.id;
+    const isActiveMember = Boolean(membership && membership.membershipStatus === "active");
+    if (isAdmin || isOwner || isActiveMember) {
+      return { allowed: true };
+    }
+    return { allowed: false, reason: "Active project membership is required to join this studio room." };
+  }
+  function canViewerSeeParticipant(viewer, target) {
+    if (viewer.id === target.userId) return true;
+    if (target.visibility === "invisible") return false;
+    if (target.visibility === "team" && !sharesProjectMembership(viewer.id, target.userId)) {
+      return false;
+    }
+    if (!isPublicRoomScope(target.roomScope)) {
+      const check = canAccessRoom(viewer, target.roomScope);
+      if (!check.allowed) return false;
+    }
+    return true;
+  }
+  function buildSnapshotFor(viewer) {
+    const byUserId = /* @__PURE__ */ new Map();
+    for (const c of clients) {
+      if (!canViewerSeeParticipant(viewer, c.participant)) continue;
+      const existing = byUserId.get(c.participant.userId);
+      if (!existing || c.participant.updatedAt > existing.updatedAt) {
+        byUserId.set(c.participant.userId, c.participant);
+      }
+    }
+    return Array.from(byUserId.values());
+  }
+  function broadcastPresenceUpdate(sender) {
+    for (const peer of clients) {
+      if (canViewerSeeParticipant(peer.user, sender.participant)) {
+        sendJson(peer.socket, { type: "presence:update", participant: sender.participant });
+      } else if (peer.user.id !== sender.user.id) {
+        sendJson(peer.socket, { type: "presence:leave", userId: sender.user.id });
+      }
+    }
+  }
+  function hasOtherVisibleSocket(userId, excluding) {
+    for (const c of clients) {
+      if (c !== excluding && c.user.id === userId) return true;
+    }
+    return false;
+  }
+  server.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.pathname !== NOCTURNE_WS_PATH) return;
+    const cookieToken = parseCookieToken(req.headers.cookie, sessionCookieName);
+    const queryToken = url.searchParams.get("token") ?? void 0;
+    const authHeader = req.headers.authorization;
+    const bearerToken = authHeader?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+    const user = store2.resolveSession(bearerToken ?? cookieToken ?? queryToken);
+    if (!user) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit("connection", ws, user);
+    });
+  });
+  wss.on("connection", (socket, user) => {
+    const initialParticipant = {
+      userId: user.id,
+      username: user.username,
+      displayName: user.displayName,
+      avatarColorHex: AVATAR_COAT_PALETTE[2],
+      availability: "available",
+      visibility: "everyone",
+      statusMessage: "",
+      districtId: "central-nexus",
+      roomId: "cn-arrival-atrium",
+      roomScope: "public:central-nexus",
+      x: 0,
+      y: 0,
+      z: 36,
+      yaw: 0,
+      updatedAt: Date.now()
+    };
+    const client = {
+      socket,
+      user,
+      participant: initialParticipant,
+      lastMoveMs: 0,
+      lastChatMs: 0,
+      alive: true
+    };
+    clients.add(client);
+    sendJson(socket, {
+      type: "presence:snapshot",
+      selfUserId: user.id,
+      participants: buildSnapshotFor(user)
+    });
+    sendJson(socket, {
+      type: "room:history",
+      roomScope: initialParticipant.roomScope,
+      messages: roomHistory.get(initialParticipant.roomScope) ?? []
+    });
+    broadcastPresenceUpdate(client);
+    socket.on("pong", () => {
+      client.alive = true;
+    });
+    socket.on("message", (rawBuf) => {
+      if (rawBuf instanceof Buffer && rawBuf.length > 8192) return;
+      let msg;
+      try {
+        msg = JSON.parse(String(rawBuf));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
+      const now = Date.now();
+      if (msg.type === "room:join") {
+        const access = canAccessRoom(user, msg.roomScope);
+        if (!access.allowed) {
+          sendJson(socket, {
+            type: "room:error",
+            roomScope: String(msg.roomScope ?? ""),
+            message: access.reason ?? "Access denied for this room."
+          });
+          return;
+        }
+        client.participant.roomScope = msg.roomScope;
+        client.participant.districtId = normalizeDistrict(msg.districtId);
+        client.participant.roomId = sanitizeRealtimeText(msg.roomId, 64) || "cn-arrival-atrium";
+        client.participant.updatedAt = now;
+        sendJson(socket, {
+          type: "room:history",
+          roomScope: msg.roomScope,
+          messages: roomHistory.get(msg.roomScope) ?? []
+        });
+        broadcastPresenceUpdate(client);
+        return;
+      }
+      if (msg.type === "presence:move") {
+        if (now - client.lastMoveMs < MOVE_RATE_LIMIT_MS) return;
+        client.lastMoveMs = now;
+        client.participant.x = clampCoord(msg.x);
+        client.participant.y = clampCoord(msg.y, 180);
+        client.participant.z = clampCoord(msg.z);
+        client.participant.yaw = clampCoord(msg.yaw, Math.PI * 8);
+        client.participant.districtId = normalizeDistrict(msg.districtId);
+        client.participant.roomId = sanitizeRealtimeText(msg.roomId, 64) || client.participant.roomId;
+        client.participant.updatedAt = now;
+        broadcastPresenceUpdate(client);
+        return;
+      }
+      if (msg.type === "presence:status") {
+        const validAvail = ["available", "busy", "focusing", "away"];
+        const validVis = ["everyone", "team", "invisible"];
+        if (validAvail.includes(msg.availability)) {
+          client.participant.availability = msg.availability;
+        }
+        if (validVis.includes(msg.visibility)) {
+          client.participant.visibility = msg.visibility;
+        }
+        if (typeof msg.avatarColorHex === "number" && AVATAR_COAT_PALETTE.includes(msg.avatarColorHex)) {
+          client.participant.avatarColorHex = msg.avatarColorHex;
+        }
+        client.participant.statusMessage = sanitizeRealtimeText(msg.statusMessage, MAX_STATUS_MESSAGE_LEN);
+        client.participant.updatedAt = now;
+        broadcastPresenceUpdate(client);
+        return;
+      }
+      if (msg.type === "room:chat") {
+        if (now - client.lastChatMs < CHAT_RATE_LIMIT_MS) return;
+        client.lastChatMs = now;
+        const access = canAccessRoom(user, msg.roomScope);
+        if (!access.allowed) {
+          sendJson(socket, {
+            type: "room:error",
+            roomScope: String(msg.roomScope ?? ""),
+            message: access.reason ?? "You cannot post in this room."
+          });
+          return;
+        }
+        const text = sanitizeRealtimeText(msg.text, MAX_CHAT_MESSAGE_LEN);
+        if (!text) return;
+        const chatMsg = {
+          id: crypto3.randomUUID(),
+          roomScope: msg.roomScope,
+          userId: user.id,
+          username: user.username,
+          displayName: user.displayName,
+          text,
+          createdAt: new Date(now).toISOString()
+        };
+        const existingHist = roomHistory.get(msg.roomScope) ?? [];
+        const nextHist = [...existingHist, chatMsg].slice(-MAX_ROOM_HISTORY);
+        roomHistory.set(msg.roomScope, nextHist);
+        for (const peer of clients) {
+          if (peer.participant.roomScope === msg.roomScope && canAccessRoom(peer.user, msg.roomScope).allowed) {
+            sendJson(peer.socket, { type: "room:chat", message: chatMsg });
+          }
+        }
+        return;
+      }
+      if (msg.type === "room:invite") {
+        const access = canAccessRoom(user, msg.roomScope);
+        if (!access.allowed) {
+          sendJson(socket, {
+            type: "room:error",
+            roomScope: String(msg.roomScope ?? ""),
+            message: access.reason ?? "Cannot invite to a room you do not have access to."
+          });
+          return;
+        }
+        const safeRoute = typeof msg.route === "string" && msg.route.startsWith("/") && !msg.route.startsWith("//") ? msg.route.slice(0, 180) : "/";
+        const invite = {
+          id: crypto3.randomUUID(),
+          fromUserId: user.id,
+          fromDisplayName: user.displayName,
+          roomScope: msg.roomScope,
+          roomLabel: sanitizeRealtimeText(msg.roomLabel, 80) || "Shared room",
+          route: safeRoute,
+          at: new Date(now).toISOString()
+        };
+        for (const peer of clients) {
+          if (peer.user.id === msg.targetUserId && canAccessRoom(peer.user, msg.roomScope).allowed) {
+            sendJson(peer.socket, { type: "room:invite", invite });
+          }
+        }
+      }
+    });
+    socket.on("close", () => {
+      clients.delete(client);
+      if (!hasOtherVisibleSocket(user.id, client)) {
+        for (const peer of clients) {
+          sendJson(peer.socket, { type: "presence:leave", userId: user.id });
+        }
+      }
+    });
+  });
+  const heartbeat = setInterval(() => {
+    for (const c of clients) {
+      if (!c.alive) {
+        c.socket.terminate();
+        clients.delete(c);
+        continue;
+      }
+      c.alive = false;
+      try {
+        c.socket.ping();
+      } catch {
+        c.socket.terminate();
+        clients.delete(c);
+      }
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+  return {
+    broadcastProjectUpdate(projectSlug, kind, summary, actorName) {
+      const targetScope = `project:${projectSlug}`;
+      const evt = {
+        projectSlug,
+        kind,
+        summary: sanitizeRealtimeText(summary, 160),
+        actorName: sanitizeRealtimeText(actorName, 64),
+        at: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      for (const peer of clients) {
+        const check = canAccessRoom(peer.user, targetScope);
+        if (check.allowed) {
+          sendJson(peer.socket, { type: "workspace:event", event: evt });
+        }
+      }
+    },
+    getOnlineCount() {
+      const uniqueVisible = /* @__PURE__ */ new Set();
+      for (const c of clients) {
+        if (c.participant.visibility !== "invisible") {
+          uniqueVisible.add(c.user.id);
+        }
+      }
+      return uniqueVisible.size;
+    },
+    close() {
+      clearInterval(heartbeat);
+      for (const c of clients) {
+        c.socket.close();
+      }
+      clients.clear();
+      wss.close();
+    }
+  };
+}
+
 // src/lib/email.ts
 var GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 var PRODUCTION_GMAIL_CALLBACK_URI = "https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/callback";
@@ -3356,7 +5555,7 @@ function registerEmailRoutes(app, store2, requireAuth2, options = {}) {
 }
 
 // server/phase26Store.ts
-import crypto3 from "node:crypto";
+import crypto4 from "node:crypto";
 import { z as z2 } from "zod";
 
 // src/lib/phase2.ts
@@ -3775,7 +5974,7 @@ function registerPhase26Routes(app, store2, requireAuth2) {
   const asyncUpdates = [];
   function logAudit(actor, projectId, action, targetType, targetId) {
     auditLogs.unshift({
-      id: `aud-${crypto3.randomUUID()}`,
+      id: `aud-${crypto4.randomUUID()}`,
       actorUserId: actor?.id ?? null,
       actorUsername: actor?.username ?? "system",
       projectId,
@@ -3900,7 +6099,7 @@ B -->|Approved| C[Project Workspace]
     }
     const now = /* @__PURE__ */ new Date();
     const record = {
-      id: `inv-${crypto3.randomUUID()}`,
+      id: `inv-${crypto4.randomUUID()}`,
       projectId: meta.project.id,
       projectSlug: meta.project.slug,
       projectName: meta.project.name,
@@ -4030,7 +6229,7 @@ B -->|Approved| C[Project Workspace]
       return;
     }
     const record = {
-      id: `dep-${crypto3.randomUUID()}`,
+      id: `dep-${crypto4.randomUUID()}`,
       projectId: meta.project.id,
       taskId: req.params.taskId,
       dependsOnTaskId: parsed.data.dependsOnTaskId,
@@ -4168,7 +6367,7 @@ B -->|Approved| C[Project Workspace]
     }
     const list = ensureOnboardingSeed(meta.project.id);
     const record = {
-      id: `onb-${crypto3.randomUUID()}`,
+      id: `onb-${crypto4.randomUUID()}`,
       projectId: meta.project.id,
       title: parsed.data.title,
       description: parsed.data.description,
@@ -4235,7 +6434,7 @@ B -->|Approved| C[Project Workspace]
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const record = {
-      id: `doc-${crypto3.randomUUID()}`,
+      id: `doc-${crypto4.randomUUID()}`,
       projectId: meta.project.id,
       section: parsed.data.section,
       title: parsed.data.title,
@@ -4314,7 +6513,7 @@ B -->|Approved| C[Project Workspace]
     const existing = adrs.filter((a) => a.projectId === meta.project.id);
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const record = {
-      id: `adr-${crypto3.randomUUID()}`,
+      id: `adr-${crypto4.randomUUID()}`,
       projectId: meta.project.id,
       adrNumber: existing.length + 1,
       ...parsed.data,
@@ -4380,7 +6579,7 @@ B -->|Approved| C[Project Workspace]
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const record = {
-      id: `rfc-${crypto3.randomUUID()}`,
+      id: `rfc-${crypto4.randomUUID()}`,
       projectId: meta.project.id,
       ...parsed.data,
       authorId: user.id,
@@ -4445,7 +6644,7 @@ B -->|Approved| C[Project Workspace]
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const record = {
-      id: `chg-${crypto3.randomUUID()}`,
+      id: `chg-${crypto4.randomUUID()}`,
       projectId: meta.project.id,
       versionLabel: parsed.data.versionLabel,
       title: parsed.data.title,
@@ -4486,7 +6685,7 @@ B -->|Approved| C[Project Workspace]
       return;
     }
     const list = customTaskTemplates.get(meta.project.id) ?? [];
-    const template = { id: `tpl-${crypto3.randomUUID()}`, ...parsed.data };
+    const template = { id: `tpl-${crypto4.randomUUID()}`, ...parsed.data };
     list.push(template);
     customTaskTemplates.set(meta.project.id, list);
     res.status(201).json({ template });
@@ -4579,8 +6778,8 @@ B -->|Approved| C[Project Workspace]
       return;
     }
     prunePendingOAuth();
-    const state = crypto3.randomBytes(24).toString("hex");
-    const verifier = crypto3.randomBytes(32).toString("base64url");
+    const state = crypto4.randomBytes(24).toString("hex");
+    const verifier = crypto4.randomBytes(32).toString("base64url");
     const challenge = await generatePkceChallenge(verifier);
     const stateHash = await sha256Hex2(state);
     const redirectUri = `${getExternalOrigin(req)}/api/github/callback`;
@@ -4998,7 +7197,7 @@ B -->|Approved| C[Project Workspace]
       return;
     }
     const record = {
-      id: `upd-${crypto3.randomUUID()}`,
+      id: `upd-${crypto4.randomUUID()}`,
       projectId: meta.project.id,
       userId: user.id,
       username: user.username,
@@ -5013,7 +7212,7 @@ B -->|Approved| C[Project Workspace]
 }
 
 // server/v3Store.ts
-import crypto4 from "node:crypto";
+import crypto5 from "node:crypto";
 import { z as z3 } from "zod";
 
 // src/lib/v3CommunityMentorship.ts
@@ -5947,7 +8146,7 @@ function registerV3Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const record = {
-      id: `mreq-${crypto4.randomUUID()}`,
+      id: `mreq-${crypto5.randomUUID()}`,
       mentorId: mentor.id,
       mentorUsername: mentor.username,
       learnerId: user.id,
@@ -5994,9 +8193,9 @@ function registerV3Routes(app, store2, requireAuth2, hooks) {
       res.status(400).json({ error: "Provide a learning plan title and focus area." });
       return;
     }
-    const milestones = rawMilestones.map((m) => ({ id: `lm-${crypto4.randomUUID()}`, title: m, completed: false }));
+    const milestones = rawMilestones.map((m) => ({ id: `lm-${crypto5.randomUUID()}`, title: m, completed: false }));
     const plan = {
-      id: `lp-${crypto4.randomUUID()}`,
+      id: `lp-${crypto5.randomUUID()}`,
       userId: user.id,
       title,
       focusArea,
@@ -6039,7 +8238,7 @@ function registerV3Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const record = {
-      id: `res-${crypto4.randomUUID()}`,
+      id: `res-${crypto5.randomUUID()}`,
       title,
       topic,
       resourceType: ["tutorial", "article", "video", "docs", "project_path"].includes(req.body?.resourceType) ? req.body.resourceType : "article",
@@ -6083,7 +8282,7 @@ function registerV3Routes(app, store2, requireAuth2, hooks) {
     const baseSlug = slugifyOrg(parsed.data.name);
     const slug = organizations.some((o) => o.slug === baseSlug) ? `${baseSlug}-${Math.random().toString(36).slice(2, 5)}` : baseSlug;
     const org = {
-      id: `org-${crypto4.randomUUID()}`,
+      id: `org-${crypto5.randomUUID()}`,
       slug,
       name: parsed.data.name,
       orgType: parsed.data.orgType,
@@ -6256,7 +8455,7 @@ function registerV3Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const team = {
-      id: `team-${crypto4.randomUUID()}`,
+      id: `team-${crypto5.randomUUID()}`,
       organizationId: org.id,
       name,
       description: String(req.body?.description ?? "").trim().slice(0, 400),
@@ -6284,7 +8483,7 @@ function registerV3Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const record = {
-      id: `oann-${crypto4.randomUUID()}`,
+      id: `oann-${crypto5.randomUUID()}`,
       organizationId: org.id,
       authorUsername: user.username,
       title,
@@ -6408,7 +8607,7 @@ function registerV3Routes(app, store2, requireAuth2, hooks) {
       validatedOrgId = org.id;
     }
     const record = {
-      id: `opp-${crypto4.randomUUID()}`,
+      id: `opp-${crypto5.randomUUID()}`,
       organizationId: validatedOrgId,
       projectSlug: validatedProjectSlug,
       createdByUserId: user.id,
@@ -6473,7 +8672,7 @@ function registerV3Routes(app, store2, requireAuth2, hooks) {
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const record = {
-      id: `app-${crypto4.randomUUID()}`,
+      id: `app-${crypto5.randomUUID()}`,
       opportunityId: opp.id,
       applicantUserId: user.id,
       applicantUsername: user.username,
@@ -6794,7 +8993,7 @@ ${taskSummary}` : ""
       return;
     }
     const record = {
-      id: `auto-${crypto4.randomUUID()}`,
+      id: `auto-${crypto5.randomUUID()}`,
       projectId: meta.project.id,
       name,
       triggerEvent: String(req.body?.triggerEvent ?? "contribution_submitted"),
@@ -6827,7 +9026,7 @@ ${taskSummary}` : ""
     }
     const sim = simulateAutomationDryRun(rule);
     const exec = {
-      id: `aex-${crypto4.randomUUID()}`,
+      id: `aex-${crypto5.randomUUID()}`,
       automationId: rule.id,
       mode: "dry_run",
       status: sim.wouldExecute ? "simulated" : "skipped",
@@ -6878,7 +9077,7 @@ ${taskSummary}` : ""
     const requestedScopes = Array.isArray(req.body?.scopes) ? req.body.scopes.filter((s) => ALLOWED_API_KEY_SCOPES.includes(String(s))) : ["read:projects"];
     const generated = await generateScopedApiKey();
     const record = {
-      id: `ak-${crypto4.randomUUID()}`,
+      id: `ak-${crypto5.randomUUID()}`,
       userId: user.id,
       label,
       keyPrefix: generated.keyPrefix,
@@ -7037,7 +9236,7 @@ ${taskSummary}` : ""
       return;
     }
     const record = {
-      id: `rst-${crypto4.randomUUID()}`,
+      id: `rst-${crypto5.randomUUID()}`,
       userId: target.id,
       reason,
       restrictionType: req.body?.restrictionType === "suspended" ? "suspended" : "posting_paused",
@@ -7240,7 +9439,7 @@ ${taskSummary}` : ""
       return;
     }
     const notice = {
-      id: `ntc-${crypto4.randomUUID()}`,
+      id: `ntc-${crypto5.randomUUID()}`,
       title,
       body,
       severity: ["info", "warning", "maintenance"].includes(req.body?.severity) ? req.body.severity : "info",
@@ -7367,7 +9566,7 @@ ${taskSummary}` : ""
 }
 
 // server/v4Store.ts
-import crypto5 from "node:crypto";
+import crypto6 from "node:crypto";
 import { z as z4 } from "zod";
 
 // src/lib/ecoProviders.ts
@@ -7967,7 +10166,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
     const safeEvidence = safeUrlList(parsed.data.evidenceUrls);
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const record = {
-      id: `cs-${crypto5.randomUUID()}`,
+      id: `cs-${crypto6.randomUUID()}`,
       userId: user.id,
       slug,
       title: parsed.data.title,
@@ -8014,7 +10213,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const record = {
-      id: `exp-${crypto5.randomUUID()}`,
+      id: `exp-${crypto6.randomUUID()}`,
       userId: user.id,
       roleTitle,
       organizationName,
@@ -8048,7 +10247,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const record = {
-      id: `edu-${crypto5.randomUUID()}`,
+      id: `edu-${crypto6.randomUUID()}`,
       userId: user.id,
       institution,
       program,
@@ -8085,7 +10284,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const record = {
-      id: `awd-${crypto5.randomUUID()}`,
+      id: `awd-${crypto6.randomUUID()}`,
       userId: user.id,
       title,
       issuer,
@@ -8127,7 +10326,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const record = {
-      id: `rec-${crypto5.randomUUID()}`,
+      id: `rec-${crypto6.randomUUID()}`,
       recipientUserId: target.id,
       authorUserId: user.id,
       authorUsername: user.username,
@@ -8265,7 +10464,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
     let conn = providerConnections.find((c) => c.userId === user.id && c.providerId === providerId);
     if (!conn) {
       conn = {
-        id: `pconn-${crypto5.randomUUID()}`,
+        id: `pconn-${crypto6.randomUUID()}`,
         userId: user.id,
         providerId,
         externalHandle,
@@ -8298,7 +10497,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
           (a) => a.userId === user.id && a.providerId === "codeforces" && a.externalId === extId
         );
         const ach = {
-          id: existingIdx >= 0 ? externalAchievements[existingIdx].id : `ach-${crypto5.randomUUID()}`,
+          id: existingIdx >= 0 ? externalAchievements[existingIdx].id : `ach-${crypto6.randomUUID()}`,
           userId: user.id,
           connectionId: conn.id,
           providerId: "codeforces",
@@ -8327,7 +10526,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       );
       if (existingIdx === -1) {
         const ach = {
-          id: `ach-${crypto5.randomUUID()}`,
+          id: `ach-${crypto6.randomUUID()}`,
           userId: user.id,
           connectionId: conn.id,
           providerId,
@@ -8442,11 +10641,11 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const ach = {
-      id: `ach-${crypto5.randomUUID()}`,
+      id: `ach-${crypto6.randomUUID()}`,
       userId: user.id,
       connectionId: null,
       providerId,
-      externalId: `manual-${crypto5.randomUUID().slice(0, 8)}`,
+      externalId: `manual-${crypto6.randomUUID().slice(0, 8)}`,
       externalHandle,
       title,
       metricLabel,
@@ -8557,7 +10756,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const record = {
-      id: `rblk-${crypto5.randomUUID()}`,
+      id: `rblk-${crypto6.randomUUID()}`,
       developerUserId: user.id,
       blockedUsername: username,
       reason: String(req.body?.reason ?? "").trim().slice(0, 300),
@@ -8610,7 +10809,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const job = {
-      id: `job-${crypto5.randomUUID()}`,
+      id: `job-${crypto6.randomUUID()}`,
       ownerUserId: user.id,
       ...parsed.data,
       status: "open",
@@ -8639,7 +10838,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const appRec = {
-      id: `happ-${crypto5.randomUUID()}`,
+      id: `happ-${crypto6.randomUUID()}`,
       jobId: job.id,
       applicantUserId: user.id,
       applicantUsername: user.username,
@@ -8744,7 +10943,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const note = {
-      id: `hnote-${crypto5.randomUUID()}`,
+      id: `hnote-${crypto6.randomUUID()}`,
       orgKey: job.ownerUserId,
       applicationId: appRec.id,
       authorUserId: user.id,
@@ -8828,7 +11027,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const rec = {
-      id: `hsl-${crypto5.randomUUID()}`,
+      id: `hsl-${crypto6.randomUUID()}`,
       orgKey: user.id,
       candidateUserId: target.id,
       listName,
@@ -8866,7 +11065,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const contract = {
-      id: `ctr-${crypto5.randomUUID()}`,
+      id: `ctr-${crypto6.randomUUID()}`,
       clientUserId: user.id,
       clientUsername: user.username,
       clientDisplayName: user.displayName,
@@ -8881,7 +11080,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       status: "open",
       awardedUserId: null,
       milestones: parsed.data.milestones.map((m) => ({
-        id: `cms-${crypto5.randomUUID()}`,
+        id: `cms-${crypto6.randomUUID()}`,
         title: m.title,
         deliverableNote: m.deliverableNote,
         amountCents: m.amountCents,
@@ -8921,7 +11120,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const appRec = {
-      id: `capp-${crypto5.randomUUID()}`,
+      id: `capp-${crypto6.randomUUID()}`,
       applicantUserId: user.id,
       applicantUsername: user.username,
       proposal,
@@ -9074,7 +11273,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
     ];
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const svc = {
-      id: `svc-${crypto5.randomUUID()}`,
+      id: `svc-${crypto6.randomUUID()}`,
       slug,
       sellerUserId: user.id,
       sellerUsername: user.username,
@@ -9174,7 +11373,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
     const pkg = svc.packages.find((p) => p.tier === tier) ?? svc.packages[0];
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const order = {
-      id: `ord-${crypto5.randomUUID()}`,
+      id: `ord-${crypto6.randomUUID()}`,
       serviceId: svc.id,
       serviceSlug: svc.slug,
       packageTier: tier,
@@ -9262,7 +11461,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       order.deliveryNote = summary;
       order.deliveryEvidenceUrl = evidenceUrl || null;
       order.deliveries.unshift({
-        id: `del-${crypto5.randomUUID()}`,
+        id: `del-${crypto6.randomUUID()}`,
         summary: summary || "Work delivered.",
         evidenceUrl: evidenceUrl || null,
         roundNumber: order.deliveries.length + 1,
@@ -9283,7 +11482,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       order.completedAt = now;
       if (!experiences.some((e) => e.sourceOrderId === order.id)) {
         experiences.unshift({
-          id: `exp-${crypto5.randomUUID()}`,
+          id: `exp-${crypto6.randomUUID()}`,
           userId: order.sellerUserId,
           roleTitle: `Freelance Specialist \u2014 ${order.title}`,
           organizationName: `Draftwork Marketplace (Client: @${order.buyerUsername})`,
@@ -9321,7 +11520,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const msg = {
-      id: `omsg-${crypto5.randomUUID()}`,
+      id: `omsg-${crypto6.randomUUID()}`,
       senderUserId: user.id,
       senderUsername: user.username,
       body,
@@ -9359,7 +11558,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
     }
     const subjectUserId = user.id === order.buyerUserId ? order.sellerUserId : order.buyerUserId;
     const review = {
-      id: `rev-${crypto5.randomUUID()}`,
+      id: `rev-${crypto6.randomUUID()}`,
       orderId: order.id,
       serviceId: order.serviceId,
       reviewerUserId: user.id,
@@ -9426,7 +11625,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const dispute = {
-      id: `dsp-${crypto5.randomUUID()}`,
+      id: `dsp-${crypto6.randomUUID()}`,
       orderId: req.body?.orderId ? String(req.body.orderId) : null,
       serviceId: req.body?.serviceId ? String(req.body.serviceId) : null,
       reporterUserId: user.id,
@@ -9490,7 +11689,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
       return;
     }
     const record = {
-      id: `adsp-${crypto5.randomUUID()}`,
+      id: `adsp-${crypto6.randomUUID()}`,
       requesterUserId: user.id,
       requesterUsername: user.username,
       subjectType,
@@ -9507,7 +11706,7 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
 }
 
 // server/networkStore.ts
-import crypto6 from "node:crypto";
+import crypto7 from "node:crypto";
 
 // src/lib/ecoNetwork.ts
 var TECHNICAL_INTEREST_OPTIONS = [
@@ -10689,7 +12888,7 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
       return;
     }
     matchFeedback.push({
-      id: crypto6.randomUUID(),
+      id: crypto7.randomUUID(),
       userId: user.id,
       targetUserId: req.params.targetUserId,
       feedbackType,
@@ -10814,7 +13013,7 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
     }
     const introMessage = typeof req.body?.introMessage === "string" ? req.body.introMessage.trim().slice(0, 400) : "";
     const connectionContext = typeof req.body?.context === "string" ? req.body.context.trim().slice(0, 80) : "";
-    const id = existing?.id ?? crypto6.randomUUID();
+    const id = existing?.id ?? crypto7.randomUUID();
     const record = {
       id,
       requesterId: user.id,
@@ -11003,7 +13202,7 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
       }
     }
     const conv = {
-      id: crypto6.randomUUID(),
+      id: crypto7.randomUUID(),
       kind: targets.length > 1 && kind === "direct" ? "group" : kind,
       title: typeof req.body?.title === "string" ? req.body.title.trim().slice(0, 80) : "",
       projectId: typeof req.body?.projectId === "string" ? req.body.projectId : null,
@@ -11075,7 +13274,7 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
       }
     }
     const msg = {
-      id: crypto6.randomUUID(),
+      id: crypto7.randomUUID(),
       conversationId: conv.id,
       senderId: user.id,
       replyToId: typeof req.body?.replyToId === "string" ? req.body.replyToId : null,
@@ -11243,11 +13442,11 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
     const visibility = ["public", "private", "invite_only"].includes(req.body?.visibility) ? req.body.visibility : "public";
     let slug = slugify2(name);
     if ([...spaces.values()].some((s) => s.slug === slug)) {
-      slug = `${slug}-${crypto6.randomBytes(2).toString("hex")}`;
+      slug = `${slug}-${crypto7.randomBytes(2).toString("hex")}`;
     }
     const createdAt = nowIso();
     const space = {
-      id: crypto6.randomUUID(),
+      id: crypto7.randomUUID(),
       slug,
       name,
       description: typeof req.body?.description === "string" ? req.body.description.trim().slice(0, 500) : "",
@@ -11269,7 +13468,7 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
       { slug: "announcements", name: "announcements", category: "announcements", description: "Community updates and events" }
     ];
     defaultChannels.forEach((c, idx) => {
-      const chId = crypto6.randomUUID();
+      const chId = crypto7.randomUUID();
       channels.set(chId, {
         id: chId,
         spaceId: space.id,
@@ -11380,9 +13579,9 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
       return;
     }
     const invite = {
-      id: crypto6.randomUUID(),
+      id: crypto7.randomUUID(),
       spaceId: space.id,
-      code: crypto6.randomBytes(6).toString("base64url"),
+      code: crypto7.randomBytes(6).toString("base64url"),
       createdBy: user.id,
       maxUses: Math.min(200, Math.max(1, Number(req.body?.maxUses) || 25)),
       usesCount: 0,
@@ -11414,7 +13613,7 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
     const category = validCats.includes(req.body?.category) ? req.body.category : "general";
     const isPrivate = Boolean(req.body?.isPrivate);
     const ch = {
-      id: crypto6.randomUUID(),
+      id: crypto7.randomUUID(),
       spaceId: space.id,
       slug: slugify2(name),
       name: slugify2(name),
@@ -11502,7 +13701,7 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
       return;
     }
     const msg = {
-      id: crypto6.randomUUID(),
+      id: crypto7.randomUUID(),
       channelId: channel.id,
       spaceId: space.id,
       senderId: user.id,
@@ -11599,8 +13798,8 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
     const validTypes = EVENT_TYPES.map((t) => t.id);
     const eventType = validTypes.includes(req.body?.eventType) ? req.body.eventType : "open_source_meetup";
     const ev = {
-      id: crypto6.randomUUID(),
-      slug: `${slugify2(title)}-${crypto6.randomBytes(2).toString("hex")}`,
+      id: crypto7.randomUUID(),
+      slug: `${slugify2(title)}-${crypto7.randomBytes(2).toString("hex")}`,
       title,
       description: typeof req.body?.description === "string" ? req.body.description.trim().slice(0, 1200) : "",
       eventType,
@@ -11739,7 +13938,7 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
       return;
     }
     const report = {
-      id: crypto6.randomUUID(),
+      id: crypto7.randomUUID(),
       reporterId: user.id,
       targetType,
       targetId,
@@ -11786,7 +13985,7 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
 }
 
 // server/v6Store.ts
-import crypto7 from "node:crypto";
+import crypto8 from "node:crypto";
 
 // src/lib/ecoExtensions.ts
 var DRAFTWORK_EXTENSION_API_VERSION = "1.0.0";
@@ -12727,7 +14926,7 @@ function registerV6Routes(app, store2, requireAuth2, deps) {
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const ext = {
-      id: `ext-${crypto7.randomUUID()}`,
+      id: `ext-${crypto8.randomUUID()}`,
       slug: manifestInput.slug,
       creatorUserId: user.id,
       name: manifestInput.name,
@@ -12750,7 +14949,7 @@ function registerV6Routes(app, store2, requireAuth2, deps) {
     };
     extensions.unshift(ext);
     versions.push({
-      id: `extv-${crypto7.randomUUID()}`,
+      id: `extv-${crypto8.randomUUID()}`,
       extensionId: ext.id,
       version: manifestInput.version,
       changelog: manifestInput.changelog,
@@ -12833,7 +15032,7 @@ function registerV6Routes(app, store2, requireAuth2, deps) {
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const versionRec = {
-      id: `extv-${crypto7.randomUUID()}`,
+      id: `extv-${crypto8.randomUUID()}`,
       extensionId: ext.id,
       version: nextVersion,
       changelog: changelog || "Maintenance update.",
@@ -12934,7 +15133,7 @@ function registerV6Routes(app, store2, requireAuth2, deps) {
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const review = {
-      id: `extq-${crypto7.randomUUID()}`,
+      id: `extq-${crypto8.randomUUID()}`,
       extensionId: ext.id,
       fromStatus: ext.qualificationStatus,
       toStatus,
@@ -12993,7 +15192,7 @@ function registerV6Routes(app, store2, requireAuth2, deps) {
       return;
     }
     const rec = {
-      id: `extr-${crypto7.randomUUID()}`,
+      id: `extr-${crypto8.randomUUID()}`,
       extensionId: ext.id,
       raterUserId: user.id,
       raterUsername: user.username,
@@ -13036,7 +15235,7 @@ function registerV6Routes(app, store2, requireAuth2, deps) {
 }
 
 // server/v7GamingStore.ts
-import crypto8 from "node:crypto";
+import crypto9 from "node:crypto";
 
 // src/lib/ecoGaming.ts
 var MISSION_TRACK_META = {
@@ -13523,7 +15722,7 @@ function registerV7GamingRoutes(app, store2, requireAuth2, deps) {
       return false;
     }
     ledger.push({
-      id: `gp-${crypto8.randomUUID()}`,
+      id: `gp-${crypto9.randomUUID()}`,
       ...entry,
       createdAt: (/* @__PURE__ */ new Date()).toISOString(),
       isSample: false
@@ -13628,7 +15827,7 @@ function registerV7GamingRoutes(app, store2, requireAuth2, deps) {
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const team = {
-      id: `team-${crypto8.randomUUID()}`,
+      id: `team-${crypto9.randomUUID()}`,
       missionId: mission.id,
       name,
       goalNote,
@@ -13723,7 +15922,7 @@ function registerV7GamingRoutes(app, store2, requireAuth2, deps) {
       linkedTeam = teams.find((t) => t.missionId === mission.id && t.members.some((m) => m.userId === user.id)) ?? null;
     }
     const submission = {
-      id: `sub-${crypto8.randomUUID()}`,
+      id: `sub-${crypto9.randomUUID()}`,
       missionId: mission.id,
       userId: user.id,
       username: user.username,
@@ -13888,7 +16087,7 @@ function registerV7GamingRoutes(app, store2, requireAuth2, deps) {
 }
 
 // server/v8NysorLobbyStore.ts
-import crypto9 from "node:crypto";
+import crypto10 from "node:crypto";
 
 // src/lib/nysorLobby.ts
 var NYSOR_LOBBY_INVARIANTS = Object.freeze({
@@ -14644,14 +16843,14 @@ function cleanStringList2(value, maxItems, maxItemLen) {
 }
 function slugifyTitle(title) {
   const base = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
-  return base || `quest-${crypto9.randomBytes(3).toString("hex")}`;
+  return base || `quest-${crypto10.randomBytes(3).toString("hex")}`;
 }
 function registerV8NysorLobbyRoutes(app, store2, requireAuth2, deps) {
   const runGithubVerify = deps?.githubVerifyImpl ?? verifyGitHubEvidence;
   const auditEvents = [];
   const audit = (actor, action, targetType, targetId, detail = "") => {
     auditEvents.push({
-      id: `na-${crypto9.randomUUID()}`,
+      id: `na-${crypto10.randomUUID()}`,
       actorUserId: actor?.id ?? null,
       actorLabel: actor ? `${actor.displayName} (@${actor.username})` : "system",
       action,
@@ -15158,7 +17357,7 @@ function registerV8NysorLobbyRoutes(app, store2, requireAuth2, deps) {
   function awardProgressionOnce(entry) {
     if (ledger.some((e) => e.idempotencyKey === entry.idempotencyKey)) return false;
     ledger.push({
-      id: `np-${crypto9.randomUUID()}`,
+      id: `np-${crypto10.randomUUID()}`,
       ...entry,
       createdAt: (/* @__PURE__ */ new Date()).toISOString(),
       isSample: false
@@ -15456,9 +17655,9 @@ function registerV8NysorLobbyRoutes(app, store2, requireAuth2, deps) {
     const rawReward = Number(req.body?.rewardPoints);
     const rewardPoints = Number.isInteger(rawReward) ? Math.min(bounds.maxReward, Math.max(bounds.minReward, rawReward)) : bounds.minReward;
     const baseSlug = slugifyTitle(title);
-    const slug = quests.some((q) => q.slug === baseSlug) ? `${baseSlug}-${crypto9.randomBytes(2).toString("hex")}` : baseSlug;
+    const slug = quests.some((q) => q.slug === baseSlug) ? `${baseSlug}-${crypto10.randomBytes(2).toString("hex")}` : baseSlug;
     const quest = {
-      id: `nq-${crypto9.randomUUID()}`,
+      id: `nq-${crypto10.randomUUID()}`,
       slug,
       parentQuestId,
       title,
@@ -15529,7 +17728,7 @@ function registerV8NysorLobbyRoutes(app, store2, requireAuth2, deps) {
     }
     const githubVerification = await runGithubVerify(evidenceUrl);
     const submission = {
-      id: `ns-${crypto9.randomUUID()}`,
+      id: `ns-${crypto10.randomUUID()}`,
       questId: quest.id,
       userId: user.id,
       username: user.username,
@@ -15779,7 +17978,7 @@ function registerV8NysorLobbyRoutes(app, store2, requireAuth2, deps) {
       return;
     }
     const post = {
-      id: `np-post-${crypto9.randomUUID()}`,
+      id: `np-post-${crypto10.randomUUID()}`,
       roomId,
       authorUserId: user.id,
       authorUsername: user.username,
@@ -15821,7 +18020,7 @@ function registerV8NysorLobbyRoutes(app, store2, requireAuth2, deps) {
       return;
     }
     const reply = {
-      id: `nr-${crypto9.randomUUID()}`,
+      id: `nr-${crypto10.randomUUID()}`,
       postId: post.id,
       authorUserId: user.id,
       authorUsername: user.username,
@@ -15837,7 +18036,7 @@ function registerV8NysorLobbyRoutes(app, store2, requireAuth2, deps) {
 }
 
 // server/academyStore.ts
-import crypto10 from "node:crypto";
+import crypto11 from "node:crypto";
 import { z as z6 } from "zod";
 
 // src/lib/academy.ts
@@ -17911,7 +20110,7 @@ function registerAcademyRoutes(app, store2, requireAuth2) {
         retryAfterSeconds: Math.max(1, Math.ceil((oldestMs + HOUR_MS - nowMs) / 1e3))
       };
     }
-    const id = "air_" + crypto10.randomUUID().replace(/-/g, "").slice(0, 16);
+    const id = "air_" + crypto11.randomUUID().replace(/-/g, "").slice(0, 16);
     usageReservations.push({
       id,
       userId,
@@ -18163,7 +20362,7 @@ function registerAcademyRoutes(app, store2, requireAuth2) {
         });
         return;
       }
-      const planId = "plan_" + crypto10.randomUUID().replace(/-/g, "").slice(0, 20);
+      const planId = "plan_" + crypto11.randomUUID().replace(/-/g, "").slice(0, 20);
       let data;
       try {
         data = mapGeneratedAcademyPlan(strictParsed.value, planId);
@@ -18279,7 +20478,7 @@ function registerAcademyRoutes(app, store2, requireAuth2) {
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const session = {
-      id: "ls_" + crypto10.randomUUID().replace(/-/g, "").slice(0, 16),
+      id: "ls_" + crypto11.randomUUID().replace(/-/g, "").slice(0, 16),
       userId: user.id,
       lessonId: found.lesson.id,
       startedAt: now,
@@ -18528,7 +20727,7 @@ Advisory review only: client-side test output is not trusted as server grading e
       verificationStatus = "advisory_feedback";
     }
     const record = {
-      id: `sub_${crypto10.randomUUID().slice(0, 12)}`,
+      id: `sub_${crypto11.randomUUID().slice(0, 12)}`,
       userId: user.id,
       lessonId: lesson.id,
       exerciseId: ex.id,
@@ -18622,7 +20821,7 @@ Advisory review only: client-side test output is not trusted as server grading e
     }
     const nowIso2 = (/* @__PURE__ */ new Date()).toISOString();
     const userMsg = {
-      id: `msg_${crypto10.randomUUID().slice(0, 12)}`,
+      id: `msg_${crypto11.randomUUID().slice(0, 12)}`,
       role: "user",
       content: parsed.data.prompt,
       lessonId: lessonInfo?.lesson.id ?? null,
@@ -18642,7 +20841,7 @@ Advisory review only: client-side test output is not trusted as server grading e
       finalizeUsage(reservationId, reply.isLiveAi ? "succeeded" : "failed", reply.tokensEstimated);
     }
     const assistantMsg = {
-      id: `msg_${crypto10.randomUUID().slice(0, 12)}`,
+      id: `msg_${crypto11.randomUUID().slice(0, 12)}`,
       role: "assistant",
       content: reply.text,
       lessonId: lessonInfo?.lesson.id ?? null,
@@ -18679,7 +20878,7 @@ Advisory review only: client-side test output is not trusted as server grading e
       return;
     }
     const post = {
-      id: `fp_${crypto10.randomUUID().slice(0, 12)}`,
+      id: `fp_${crypto11.randomUUID().slice(0, 12)}`,
       authorUserId: user.id,
       authorName: user.displayName,
       authorUsername: user.username,
@@ -18710,7 +20909,7 @@ Advisory review only: client-side test output is not trusted as server grading e
       return;
     }
     const reply = {
-      id: `fr_${crypto10.randomUUID().slice(0, 12)}`,
+      id: `fr_${crypto11.randomUUID().slice(0, 12)}`,
       authorUserId: user.id,
       authorName: user.displayName,
       isAi: false,
@@ -18759,7 +20958,7 @@ Body: ${post.body}`,
       finalizeUsage(reservationId, aiReply.isLiveAi ? "succeeded" : "failed", aiReply.tokensEstimated);
     }
     const reply = {
-      id: `fr_${crypto10.randomUUID().slice(0, 12)}`,
+      id: `fr_${crypto11.randomUUID().slice(0, 12)}`,
       authorUserId: "academy-ai-teacher",
       authorName: aiReply.isLiveAi ? `AI Teacher (${aiReply.provider})` : "AI Study Guide (Local)",
       isAi: true,
@@ -18808,7 +21007,7 @@ Body: ${post.body}`,
     }
     post.reportsCount += 1;
     forumReports.push({
-      id: `rpt_${crypto10.randomUUID().slice(0, 12)}`,
+      id: `rpt_${crypto11.randomUUID().slice(0, 12)}`,
       postId: post.id,
       userId: user.id,
       reason: parsed.data.reason.trim(),
@@ -18881,7 +21080,7 @@ Body: ${post.body}`,
 }
 
 // server/economyRoutes.ts
-import crypto11 from "node:crypto";
+import crypto12 from "node:crypto";
 
 // src/lib/unifiedEconomy.ts
 var DP_CURRENCY = Object.freeze({
@@ -19287,7 +21486,7 @@ var DRAFTWORK_COMMERCE_STREAMS = Object.freeze([
 
 // server/economyRoutes.ts
 function sha256Hex3(value) {
-  return crypto11.createHash("sha256").update(value, "utf8").digest("hex");
+  return crypto12.createHash("sha256").update(value, "utf8").digest("hex");
 }
 function registerEconomyRoutes(app, store2, requireAuth2) {
   const nowIso2 = () => (/* @__PURE__ */ new Date()).toISOString();
@@ -19320,7 +21519,7 @@ function registerEconomyRoutes(app, store2, requireAuth2) {
   const getUserBalance = (userId) => foldDpLedger(getUserEntries(userId));
   function logAudit(actorUserId, actorRole, action, targetType, targetId, detail) {
     auditLog.unshift({
-      id: `ecaud-${crypto11.randomUUID()}`,
+      id: `ecaud-${crypto12.randomUUID()}`,
       actor_user_id: actorUserId,
       actor_role: actorRole,
       action,
@@ -19392,7 +21591,7 @@ function registerEconomyRoutes(app, store2, requireAuth2) {
       return { ok: false, status: 429, code: "weekly_earn_cap_reached", error: `Rolling 7-day DP earn cap (${weeklyCap} DP) reached.` };
     }
     const entry = {
-      id: `dp-${crypto11.randomUUID()}`,
+      id: `dp-${crypto12.randomUUID()}`,
       userId: input.userId,
       amount: clamped,
       transactionType: "earn",
@@ -19583,7 +21782,7 @@ function registerEconomyRoutes(app, store2, requireAuth2) {
       return;
     }
     const entry = {
-      id: `dp-${crypto11.randomUUID()}`,
+      id: `dp-${crypto12.randomUUID()}`,
       userId: user.id,
       amount,
       transactionType: "spend",
@@ -19598,7 +21797,7 @@ function registerEconomyRoutes(app, store2, requireAuth2) {
       createdAt: nowIso2()
     };
     const ent = {
-      id: `dpe-${crypto11.randomUUID()}`,
+      id: `dpe-${crypto12.randomUUID()}`,
       userId: user.id,
       catalogItemId: item.id,
       category: item.category,
@@ -19772,7 +21971,7 @@ function registerEconomyRoutes(app, store2, requireAuth2) {
       res.status(400).json({ error: "Provide a clear reason (at least 5 characters) for manual DP adjustments." });
       return;
     }
-    const key = String(req.body?.idempotencyKey ?? `admin-adj-${crypto11.randomUUID()}`).trim();
+    const key = String(req.body?.idempotencyKey ?? `admin-adj-${crypto12.randomUUID()}`).trim();
     const fpInput = {
       userId: targetUser.id,
       transactionType: "admin_adjustment",
@@ -19798,7 +21997,7 @@ function registerEconomyRoutes(app, store2, requireAuth2) {
       return;
     }
     const entry = {
-      id: `dp-${crypto11.randomUUID()}`,
+      id: `dp-${crypto12.randomUUID()}`,
       userId: targetUser.id,
       amount,
       transactionType: "admin_adjustment",
@@ -19841,7 +22040,7 @@ function registerEconomyRoutes(app, store2, requireAuth2) {
     }
     const key = String(req.body?.idempotencyKey ?? `rev:${original.id}`).trim();
     const entry = {
-      id: `dp-${crypto11.randomUUID()}`,
+      id: `dp-${crypto12.randomUUID()}`,
       userId: original.userId,
       amount: reversalAmount,
       transactionType: kind,
@@ -19942,7 +22141,7 @@ function registerEconomyRoutes(app, store2, requireAuth2) {
 }
 
 // server/ecosystemRoutes.ts
-import crypto12 from "node:crypto";
+import crypto13 from "node:crypto";
 
 // src/lib/ecosystemPlatform.ts
 var CHALLENGE_CATEGORIES = [
@@ -20153,7 +22352,7 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
     repKeys.add(input.idempotencyKey);
     reputationLedger.unshift({
       ...input,
-      id: `rep-${crypto12.randomUUID()}`,
+      id: `rep-${crypto13.randomUUID()}`,
       createdAt: nowIso2()
     });
     return true;
@@ -20251,7 +22450,7 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
     }
     const now = nowIso2();
     const record = {
-      id: `chl-${crypto12.randomUUID()}`,
+      id: `chl-${crypto13.randomUUID()}`,
       slug,
       creatorUserId: user.id,
       creatorUsername: user.username,
@@ -20354,7 +22553,7 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
     const prevCount = submissions.filter((s) => s.challengeId === ch.id && s.submitterUserId === user.id).length;
     const now = nowIso2();
     const sub = {
-      id: `sub-${crypto12.randomUUID()}`,
+      id: `sub-${crypto13.randomUUID()}`,
       challengeId: ch.id,
       submitterUserId: user.id,
       submitterUsername: user.username,
@@ -20408,7 +22607,7 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
       return;
     }
     const rev = {
-      id: `rev-${crypto12.randomUUID()}`,
+      id: `rev-${crypto13.randomUUID()}`,
       challengeId: ch.id,
       submissionId: sub.id,
       reviewerUserId: user.id,
@@ -20459,7 +22658,7 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
       return;
     }
     const rank = Number.isInteger(req.body?.awardRank) && Number(req.body.awardRank) >= 1 ? Number(req.body.awardRank) : 1;
-    const awardId = `awd-${crypto12.randomUUID()}`;
+    const awardId = `awd-${crypto13.randomUUID()}`;
     sub.status = rank === 1 ? "winner" : "accepted";
     sub.updatedAt = nowIso2();
     if (req.body?.markCompleted) {
@@ -20523,7 +22722,7 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
     while (guilds.some((g) => g.slug === slug)) slug = `${baseSlug}-${i++}`;
     const now = nowIso2();
     const guild = {
-      id: `gld-${crypto12.randomUUID()}`,
+      id: `gld-${crypto13.randomUUID()}`,
       slug,
       name,
       description: String(req.body?.description ?? "").trim().slice(0, 1200),
@@ -20616,7 +22815,7 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
       return;
     }
     const squad = {
-      id: `sqd-${crypto12.randomUUID()}`,
+      id: `sqd-${crypto13.randomUUID()}`,
       slug: slugifyEcosystemTitle(name) || `squad-${g.squads.length + 1}`,
       name,
       specialization: String(req.body?.specialization ?? "").trim().slice(0, 100),
@@ -20664,7 +22863,7 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
       return;
     }
     const inv = {
-      id: `ginv-${crypto12.randomUUID()}`,
+      id: `ginv-${crypto13.randomUUID()}`,
       guildId: g.id,
       guildSlug: g.slug,
       guildName: g.name,
@@ -20739,7 +22938,7 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
       return;
     }
     const rec = {
-      id: `crole-${crypto12.randomUUID()}`,
+      id: `crole-${crypto13.randomUUID()}`,
       projectId: project.id,
       projectSlug: project.slug,
       projectName: project.name,
@@ -20786,7 +22985,7 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
     }
     const now = nowIso2();
     const appRec = {
-      id: `capp-${crypto12.randomUUID()}`,
+      id: `capp-${crypto13.randomUUID()}`,
       roleId: role.id,
       projectId: role.projectId,
       projectSlug: role.projectSlug,
@@ -20946,7 +23145,7 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
     }
     const now = nowIso2();
     const report = {
-      id: `erep-${crypto12.randomUUID()}`,
+      id: `erep-${crypto13.randomUUID()}`,
       reporterUserId: user.id,
       reporterUsername: user.username,
       targetType: String(req.body?.targetType ?? "challenge").slice(0, 40),
@@ -21361,9 +23560,11 @@ async function startServer() {
     })
   );
   let v3Handle = null;
+  let realtimeHub = null;
+  const personalizationStore = /* @__PURE__ */ new Map();
   app.use((req, res, next) => {
     const incomingId = req.header("x-request-id");
-    const requestId = incomingId && /^[a-zA-Z0-9._-]{1,64}$/.test(incomingId) ? incomingId : crypto13.randomUUID();
+    const requestId = incomingId && /^[a-zA-Z0-9._-]{1,64}$/.test(incomingId) ? incomingId : crypto14.randomUUID();
     res.setHeader("X-Request-Id", requestId);
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -21689,6 +23890,12 @@ async function startServer() {
       res.status(task.status).json({ error: task.error });
       return;
     }
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      "task_created",
+      `Created task: ${parsed.data.title}`,
+      user.displayName
+    );
     res.status(201).json({ task });
   });
   app.patch("/api/projects/:slug/tasks/:taskId", (req, res) => {
@@ -21720,6 +23927,12 @@ async function startServer() {
       res.status(updated.status).json({ error: updated.error });
       return;
     }
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      "task_updated",
+      `Updated task: ${existingTask.title}`,
+      user.displayName
+    );
     res.json({ task: updated });
   });
   app.delete("/api/projects/:slug/tasks/:taskId", (req, res) => {
@@ -21742,6 +23955,12 @@ async function startServer() {
       return;
     }
     store.deleteTask(project.id, req.params.taskId, user.id);
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      "task_updated",
+      `Removed task: ${existingTask.title}`,
+      user.displayName
+    );
     res.json({ ok: true });
   });
   app.post("/api/projects/:slug/tasks/:taskId/comments", (req, res) => {
@@ -21762,6 +23981,12 @@ async function startServer() {
       res.status(404).json({ error: "Task not found." });
       return;
     }
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      "task_comment",
+      `Commented on task in ${project.name}`,
+      user.displayName
+    );
     res.status(201).json({ comment });
   });
   app.post("/api/projects/:slug/milestones", (req, res) => {
@@ -21783,6 +24008,12 @@ async function startServer() {
       return;
     }
     const milestone = store.createMilestone(project.id, user.id, parsed.data);
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      "milestone_updated",
+      `Created milestone: ${parsed.data.title}`,
+      user.displayName
+    );
     res.status(201).json({ milestone });
   });
   app.patch("/api/projects/:slug/milestones/:milestoneId", (req, res) => {
@@ -21808,6 +24039,12 @@ async function startServer() {
       res.status(404).json({ error: "Milestone not found." });
       return;
     }
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      "milestone_updated",
+      `Updated milestone in ${project.name}`,
+      user.displayName
+    );
     res.json({ milestone });
   });
   app.delete("/api/projects/:slug/milestones/:milestoneId", (req, res) => {
@@ -21844,6 +24081,12 @@ async function startServer() {
       return;
     }
     const discussion = store.createDiscussion(project.id, user.id, parsed.data);
+    realtimeHub?.broadcastProjectUpdate(
+      project.slug,
+      "discussion_created",
+      `Started discussion: ${parsed.data.title}`,
+      user.displayName
+    );
     res.status(201).json({ discussion });
   });
   app.patch("/api/projects/:slug/discussions/:discussionId", (req, res) => {
@@ -22335,6 +24578,30 @@ async function startServer() {
       runtime: "preview-express"
     });
   });
+  app.get("/api/users/me/personalization", (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const saved = personalizationStore.get(user.id) ?? sanitizePersonalizationPrefs(DEFAULT_PERSONALIZATION_PREFS);
+    res.json({ preferences: saved });
+  });
+  app.patch("/api/users/me/personalization", (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const current = personalizationStore.get(user.id) ?? sanitizePersonalizationPrefs(DEFAULT_PERSONALIZATION_PREFS);
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const merged = sanitizePersonalizationPrefs({ ...current, ...body });
+    personalizationStore.set(user.id, merged);
+    res.json({ preferences: merged });
+  });
+  app.delete("/api/users/me/personalization", (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    personalizationStore.delete(user.id);
+    res.json({ preferences: sanitizePersonalizationPrefs(DEFAULT_PERSONALIZATION_PREFS) });
+  });
+  app.get("/api/presence/summary", (_req, res) => {
+    res.json({ onlineCount: realtimeHub?.getOnlineCount() ?? 0 });
+  });
   app.use("/api", (req, res) => {
     res.status(404).json({
       error: "API endpoint not found.",
@@ -22377,7 +24644,9 @@ async function startServer() {
       });
     }
   }
-  app.listen(PORT, "0.0.0.0", () => {
+  const httpServer = http.createServer(app);
+  realtimeHub = attachNocturneRealtimeHub(httpServer, store, SESSION_COOKIE_NAME);
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Draftwork preview server listening on http://localhost:${PORT}`);
   });
 }

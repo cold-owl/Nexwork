@@ -492,20 +492,21 @@ export function SpatialProjectSanctuary({
               onClick={() => onSelect({ zone: a.zone, entityType: 'none', entityId: null })}
               style={{ opacity: 0, pointerEvents: 'none' }}
               className={`group fixed top-0 left-0 will-change-transform flex flex-col items-center gap-1 cursor-pointer whitespace-nowrap bg-transparent border-0 p-1 focus-visible:outline-none ${
-                active ? 'text-accent' : 'text-[#eae5f2]/88 hover:text-white'
+                active ? 'text-accent' : 'text-ink hover:text-accent'
               }`}
               aria-label={`Focus ${a.label} sector`}
             >
               <span
-                className={`text-[11px] font-mono tracking-[0.04em] uppercase ${active ? 'font-semibold' : 'font-medium'}`}
-                style={{ textShadow: '0 1px 12px rgba(6,4,10,0.98)' }}
+                className={`px-1.5 py-0.5 bg-canvas/82 border-b text-[10.5px] font-mono tracking-[0.04em] uppercase ${
+                  active ? 'font-bold border-accent' : 'font-semibold border-[var(--sketch-outline)]/35'
+                }`}
               >
                 {a.label}
               </span>
               <span
                 aria-hidden="true"
                 className={`w-[5px] h-[5px] rotate-45 transition-transform group-hover:scale-125 ${
-                  active ? 'bg-accent' : 'bg-[#d8d2e2]/55'
+                  active ? 'bg-accent' : 'bg-[var(--sketch-outline)]/65'
                 }`}
               />
             </button>
@@ -516,7 +517,7 @@ export function SpatialProjectSanctuary({
       {/* Minimal Top-Left Unboxed Project Identity Plate (compact while inside Task Court so 3D canvas dominates) */}
       {!editing ? (
         selection.zone === 'tasks' ? (
-          <div className="pointer-events-auto fixed top-[68px] left-4 sm:left-8 z-20 flex items-center gap-2.5 max-w-[min(58vw,460px)]">
+          <div className="pointer-events-auto fixed top-[58px] left-4 sm:left-6 z-30 flex items-center gap-2.5 max-w-[min(58vw,460px)] px-3 py-1.5 bg-canvas/90 border-b border-[var(--sketch-outline)]/28">
             <button
               type="button"
               onClick={onReturnPrevious}
@@ -527,10 +528,7 @@ export function SpatialProjectSanctuary({
               <span className="hidden sm:inline">{previousLabel ?? 'Discover'}</span>
             </button>
             <span aria-hidden="true" className="text-ink-muted/40">/</span>
-            <h1
-              className="font-display text-sm sm:text-base font-semibold tracking-[-0.02em] text-ink truncate"
-              style={{ textShadow: '0 1px 12px rgba(6,4,10,0.92)' }}
-            >
+            <h1 className="font-display text-sm sm:text-base font-semibold tracking-[-0.02em] text-ink truncate">
               {project.name}
             </h1>
             <span className="hidden md:inline font-mono text-[11px] text-ink-muted tabular-nums shrink-0">
@@ -538,8 +536,8 @@ export function SpatialProjectSanctuary({
             </span>
           </div>
         ) : (
-        <div className="pointer-events-none fixed top-[68px] left-5 sm:left-8 right-5 sm:right-auto z-20 flex flex-col items-start gap-1.5 max-w-[min(460px,calc(100vw-40px))]">
-          <div className="pointer-events-auto flex items-center gap-2 text-[11px] font-mono text-ink-muted">
+        <div className="pointer-events-auto fixed top-[58px] left-4 sm:left-6 right-4 sm:right-auto z-30 flex flex-col items-start gap-1.5 max-w-[min(460px,calc(100vw-32px))] px-4 py-3 bg-canvas/88 border-l-2 border-accent border-b border-b-[var(--sketch-outline)]/25">
+          <div className="flex items-center gap-2 text-[11px] font-mono text-ink-muted">
             <button
               type="button"
               onClick={onReturnPrevious}
@@ -550,25 +548,19 @@ export function SpatialProjectSanctuary({
               <span>{previousLabel ?? 'Discover'}</span>
             </button>
             <span aria-hidden="true" className="opacity-45">/</span>
-            <span className="text-accent capitalize">{project.maturityLevel}</span>
+            <span className="text-accent capitalize font-semibold">{project.maturityLevel}</span>
             <span aria-hidden="true" className="opacity-45">/</span>
             <span className="tabular-nums">{progressPct}%</span>
           </div>
 
-          <div className="pointer-events-auto flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 w-full">
-            <h1
-              className="font-display text-2xl sm:text-3xl font-semibold tracking-[-0.03em] leading-[1.08] text-ink"
-              style={{ textShadow: '0 2px 18px rgba(6,4,10,0.92)' }}
-            >
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 w-full">
+            <h1 className="font-display text-xl sm:text-2xl font-bold tracking-[-0.03em] leading-[1.1] text-ink">
               {project.name}
             </h1>
             {renderCoreActions()}
           </div>
 
-          <p
-            className="text-xs text-ink-secondary line-clamp-2 max-w-[400px]"
-            style={{ textShadow: '0 1px 10px rgba(6,4,10,0.92)' }}
-          >
+          <p className="text-xs text-ink-secondary line-clamp-2 max-w-[400px]">
             {tasksCompleted}/{project.tasks.length} tasks done · {project.milestones.length} milestones ·{' '}
             {activeMembers.length} {activeMembers.length === 1 ? 'member' : 'members'}
             {project.shortDescription && selection.zone === 'core' ? ` — ${project.shortDescription}` : ''}
@@ -586,8 +578,7 @@ export function SpatialProjectSanctuary({
                 setJoinSkills('');
               }
             }}
-            className="pointer-events-auto mt-2 w-full max-w-sm p-3.5 border-t border-accent/70 space-y-2.5"
-            style={{ backgroundColor: 'rgba(10, 6, 17, 0.94)' }}
+            className="mt-2 w-full max-w-sm p-3.5 bg-canvas border-t-2 border-accent space-y-2.5"
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink">Request to join team</span>
@@ -621,10 +612,9 @@ export function SpatialProjectSanctuary({
       {notice ? (
         <div
           role={notice.kind === 'error' ? 'alert' : 'status'}
-          className={`pointer-events-auto fixed top-[60px] left-1/2 -translate-x-1/2 z-40 px-4 py-2 border-t text-xs flex items-center gap-3 ${
-            notice.kind === 'error' ? 'border-danger text-danger' : 'border-accent text-ink'
+          className={`pointer-events-auto fixed top-[60px] left-1/2 -translate-x-1/2 z-40 px-4 py-2 bg-canvas border-t-2 border-b border-[var(--sketch-outline)]/30 text-xs flex items-center gap-3 ${
+            notice.kind === 'error' ? 'border-t-danger text-danger' : 'border-t-accent text-ink'
           }`}
-          style={{ backgroundColor: 'rgba(10, 6, 17, 0.96)' }}
         >
           <span>{notice.text}</span>
           <button type="button" onClick={onDismissNotice} aria-label="Dismiss message" className="text-ink-muted hover:text-ink cursor-pointer">
@@ -635,7 +625,7 @@ export function SpatialProjectSanctuary({
 
       {/* Unobstructed Sanctuary Overview Hint (bottom-right above dock when Core selected) */}
       {selection.zone === 'core' && !editing ? (
-        <div className="pointer-events-none hidden lg:flex fixed bottom-[64px] right-8 z-20 items-center gap-2 text-[11px] font-mono text-[#b9b0c9]/70">
+        <div className="pointer-events-none hidden lg:flex fixed bottom-[58px] right-6 z-20 items-center gap-2 px-2.5 py-1 bg-canvas/85 text-[10.5px] font-mono text-ink-secondary">
           <span>Click any 3D tablet, arch, folio, or pylon · Keys 1–5 switch sectors · Drag to orbit</span>
         </div>
       ) : null}
@@ -1710,8 +1700,7 @@ export function SpatialProjectSanctuary({
       {/* UNIFIED BOTTOM SPATIAL ZONE DOCK (zero pills, zero glowing dots) */}
       <nav
         aria-label="Project sanctuary navigation"
-        className="pointer-events-none fixed bottom-0 inset-x-0 z-30 border-t border-line/70 flex justify-center"
-        style={{ background: 'linear-gradient(to top, rgba(6,4,10,0.95) 0%, rgba(8,5,13,0.72) 100%)' }}
+        className="pointer-events-none fixed bottom-0 inset-x-0 z-30 bg-canvas/94 border-t border-[var(--sketch-outline)]/28 flex justify-center"
       >
         <div className="pointer-events-auto max-w-full flex items-center overflow-x-auto no-scrollbar px-3 sm:px-6">
           {dockZones.map((z) => {

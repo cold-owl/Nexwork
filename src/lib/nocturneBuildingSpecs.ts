@@ -253,7 +253,7 @@ const BUILDING_TEMPLATES: readonly BuildingTemplate[] = [
   {
     districtId: 'observatory',
     name: 'Observatory Horizon Complex',
-    route: '/discover?view=roadmap',
+    route: '/roadmap',
     widthM: 80,
     depthM: 72,
     floorsCount: 2,

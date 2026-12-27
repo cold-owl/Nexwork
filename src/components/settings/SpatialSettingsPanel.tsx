@@ -5,6 +5,17 @@ import {
   type NocturneDrawDistance,
   type NocturneTimeOfDay,
 } from '../../app/SpatialContext';
+import { usePersonalization } from '../../app/PersonalizationContext';
+import {
+  AVATAR_COAT_PALETTE,
+  type InterfaceDensity,
+  type PreferredWorkspaceLayout,
+  type PresenceAvailability,
+  type PresenceVisibility,
+  type ReducedMotionPreference,
+} from '../../lib/nocturnePersonalization';
+import { getEndpointRoomByRoomId } from '../../lib/nocturneEndpointRegistry';
+import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
 import { TIER_CONFIGS, type QualityPreference } from '../../lib/spatialEngine';
 import { SpatialStage } from '../spatial/SpatialStage';
 import { PWAInstallRow } from '../pwa/PWAInstallRow';
@@ -43,6 +54,18 @@ const DRAW_OPTIONS: Array<{ id: NocturneDrawDistance; label: string }> = [
   { id: 'far', label: 'Far' },
 ];
 
+const START_DISTRICTS: Array<{ id: MasterplanDistrictId; label: string }> = [
+  { id: 'central-nexus', label: 'Central Nexus' },
+  { id: 'project-district', label: 'Project District' },
+  { id: 'task-court', label: 'Task Court' },
+  { id: 'archive', label: 'Archive' },
+  { id: 'observatory', label: 'Observatory' },
+  { id: 'commons', label: 'Commons' },
+  { id: 'frontier', label: 'Frontier' },
+  { id: 'exchange', label: 'Exchange' },
+  { id: 'the-academy', label: 'The Academy' },
+];
+
 export function SpatialSettingsPanel() {
   const {
     preference,
@@ -56,6 +79,13 @@ export function SpatialSettingsPanel() {
     updateRenderSettings,
     resetRenderSettings,
   } = useSpatial();
+  const {
+    prefs,
+    updatePrefs,
+    toggleFavorite,
+    clearDismissedRecommendations,
+    resetPersonalization,
+  } = usePersonalization();
 
   return (
     <section
@@ -366,6 +396,302 @@ export function SpatialSettingsPanel() {
         </div>
         <div className="mt-8">
           <PWAInstallRow />
+        </div>
+      </div>
+
+      {/* Phase 5 & 6 Personalization & Presence Controls — zero duplicate settings systems */}
+      <div className="max-w-[1360px] mx-auto px-5 md:px-10 pb-12 pt-8 border-t border-line">
+        <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+          <div>
+            <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-accent">
+              Personal environment &amp; presence
+            </p>
+            <h3 className="mt-1 font-display text-xl font-semibold tracking-[-0.02em] text-ink">
+              Personalization &amp; collaboration
+            </h3>
+            <p className="mt-1 text-xs text-ink-secondary">
+              Saved to your browser and synced to your account when signed in.
+            </p>
+          </div>
+          <Button size="sm" variant="secondary" onClick={resetPersonalization}>
+            Reset personalization
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <div className="lg:col-span-7 border-y border-line divide-y divide-line">
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <label htmlFor="pref-start-district" className="text-xs font-medium text-ink">
+                Preferred starting district
+              </label>
+              <select
+                id="pref-start-district"
+                value={prefs.preferredStartDistrict}
+                onChange={(e) => updatePrefs({ preferredStartDistrict: e.target.value as MasterplanDistrictId })}
+                className="bg-surface border border-line px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
+              >
+                {START_DISTRICTS.map((d) => (
+                  <option key={d.id} value={d.id}>{d.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-medium text-ink">Preferred workspace layout</span>
+              <div className="flex items-center gap-4" role="radiogroup" aria-label="Preferred workspace layout">
+                {(['split', 'world', 'focus'] as PreferredWorkspaceLayout[]).map((mode) => {
+                  const active = prefs.preferredLayout === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => updatePrefs({ preferredLayout: mode })}
+                      className={`relative py-1 font-mono text-[11px] capitalize cursor-pointer ${
+                        active ? 'text-accent font-medium' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {mode}
+                      {active ? <span className="absolute bottom-0 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-medium text-ink">Interface density</span>
+              <div className="flex items-center gap-4" role="radiogroup" aria-label="Interface density">
+                {(['comfortable', 'compact'] as InterfaceDensity[]).map((d) => {
+                  const active = prefs.interfaceDensity === d;
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => updatePrefs({ interfaceDensity: d })}
+                      className={`relative py-1 font-mono text-[11px] capitalize cursor-pointer ${
+                        active ? 'text-accent font-medium' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {d}
+                      {active ? <span className="absolute bottom-0 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <label htmlFor="pref-cam-sens" className="text-xs font-medium text-ink">
+                Camera sensitivity ({prefs.cameraSensitivity.toFixed(1)}×)
+              </label>
+              <input
+                id="pref-cam-sens"
+                type="range"
+                min={0.5}
+                max={2.0}
+                step={0.1}
+                value={prefs.cameraSensitivity}
+                onChange={(e) => updatePrefs({ cameraSensitivity: Number(e.target.value) })}
+                className="w-40 accent-accent"
+              />
+            </div>
+
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <label htmlFor="pref-move-speed" className="text-xs font-medium text-ink">
+                Movement speed ({prefs.movementSpeed.toFixed(1)}×)
+              </label>
+              <input
+                id="pref-move-speed"
+                type="range"
+                min={0.7}
+                max={1.4}
+                step={0.1}
+                value={prefs.movementSpeed}
+                onChange={(e) => updatePrefs({ movementSpeed: Number(e.target.value) })}
+                className="w-40 accent-accent"
+              />
+            </div>
+
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-medium text-ink">Motion override</span>
+              <div className="flex items-center gap-4" role="radiogroup" aria-label="Reduced motion override">
+                {(['system', 'reduced', 'standard'] as ReducedMotionPreference[]).map((opt) => {
+                  const active = prefs.reducedMotionOverride === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => updatePrefs({ reducedMotionOverride: opt })}
+                      className={`relative py-1 font-mono text-[11px] capitalize cursor-pointer ${
+                        active ? 'text-accent font-medium' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {opt}
+                      {active ? <span className="absolute bottom-0 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="py-3.5 flex items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-medium text-ink">Adaptive recommendations</div>
+                <div className="text-[11px] text-ink-muted">
+                  Show explainable next-step suggestions from real tasks and projects
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                {prefs.dismissedRecommendationIds.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={clearDismissedRecommendations}
+                    className="font-mono text-[10.5px] text-ink-muted hover:text-ink cursor-pointer"
+                  >
+                    Restore ({prefs.dismissedRecommendationIds.length})
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.adaptiveRecommendations}
+                  onClick={() => updatePrefs({ adaptiveRecommendations: !prefs.adaptiveRecommendations })}
+                  className={`font-mono text-[10.5px] uppercase tracking-[0.12em] cursor-pointer ${
+                    prefs.adaptiveRecommendations ? 'text-accent' : 'text-ink-muted'
+                  }`}
+                >
+                  {prefs.adaptiveRecommendations ? 'On' : 'Off'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-5 border-y border-line divide-y divide-line">
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-medium text-ink">Presence visibility</span>
+              <div className="flex items-center gap-3" role="radiogroup" aria-label="Presence visibility">
+                {(['everyone', 'team', 'invisible'] as PresenceVisibility[]).map((v) => {
+                  const active = prefs.presenceVisibility === v;
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => updatePrefs({ presenceVisibility: v })}
+                      className={`relative py-1 font-mono text-[11px] capitalize cursor-pointer ${
+                        active ? 'text-accent font-medium' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {v}
+                      {active ? <span className="absolute bottom-0 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-medium text-ink">Availability</span>
+              <div className="flex items-center gap-3" role="radiogroup" aria-label="Availability">
+                {(['available', 'focusing', 'busy', 'away'] as PresenceAvailability[]).map((av) => {
+                  const active = prefs.availability === av;
+                  return (
+                    <button
+                      key={av}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => updatePrefs({ availability: av })}
+                      className={`relative py-1 font-mono text-[11px] capitalize cursor-pointer ${
+                        active ? 'text-accent font-medium' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {av}
+                      {active ? <span className="absolute bottom-0 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="py-3.5 space-y-2">
+              <label htmlFor="pref-status-msg" className="block text-xs font-medium text-ink">
+                Status message
+              </label>
+              <input
+                id="pref-status-msg"
+                type="text"
+                maxLength={80}
+                value={prefs.statusMessage}
+                onChange={(e) => updatePrefs({ statusMessage: e.target.value })}
+                placeholder="e.g. Reviewing pull requests in Task Court"
+                className="w-full bg-surface border border-line px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent"
+              />
+            </div>
+
+            <div className="py-3.5 flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-ink">Avatar coat</span>
+              <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Avatar coat color">
+                {AVATAR_COAT_PALETTE.map((hex) => {
+                  const active = prefs.avatarColorHex === hex;
+                  const css = `#${hex.toString(16).padStart(6, '0')}`;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-label={`Coat color ${css}`}
+                      onClick={() => updatePrefs({ avatarColorHex: hex })}
+                      className={`w-5 h-5 cursor-pointer border transition-transform ${
+                        active ? 'border-accent scale-110' : 'border-line hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: css }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="py-3.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-ink">Pinned favorite rooms</span>
+                <span className="font-mono text-[10.5px] text-ink-muted tabular-nums">
+                  {prefs.favoriteRoomIds.length}/8
+                </span>
+              </div>
+              {prefs.favoriteRoomIds.length === 0 ? (
+                <p className="text-[11px] text-ink-muted">
+                  Star any room from the bottom Room Dock to pin it to Home and Quick Jump.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {prefs.favoriteRoomIds.map((id) => {
+                    const rm = getEndpointRoomByRoomId(id);
+                    if (!rm) return null;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => toggleFavorite(id)}
+                        className="px-2 py-1 text-[11px] bg-surface border border-line text-ink hover:border-danger hover:text-danger transition-colors cursor-pointer"
+                        title="Click to remove favorite"
+                      >
+                        {rm.roomName} ×
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </section>

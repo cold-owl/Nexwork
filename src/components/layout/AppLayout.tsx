@@ -11,16 +11,19 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useLocation } from 'react-router-dom';
-import { AlertTriangle, Info, X } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { AlertTriangle, Info, UserPlus, X } from 'lucide-react';
 import { UnifiedTopBar } from '../world/UnifiedTopBar';
 import { OfflineIndicator } from '../pwa/OfflineIndicator';
 import { SpatialWorldOverlay } from '../world/SpatialWorldOverlay';
 import { ArchitecturalRoomStage } from '../world/ArchitecturalRoomStage';
 import { SpatialLiteWorldMap } from '../world/SpatialLiteWorldMap';
+import { NocturneCollaborationPanel } from '../world/NocturneCollaborationPanel';
 import { WorldProvider, useWorld } from '../../app/WorldContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
+import { usePersonalization } from '../../app/PersonalizationContext';
+import { useRealtime } from '../../app/RealtimeContext';
 import { apiRequest } from '../../services/api';
 import { getDistrictById } from '../../lib/spatialWorld';
 import {
@@ -35,6 +38,7 @@ import { mapTransitionKindToLegacyEventType } from '../../lib/spatialLocation';
 import { formatEconomyBoundaryLabel } from '../../lib/spatialInteractionRegistry';
 import {
   DISTRICT_SPATIAL_THEMES,
+  getTransitionTypeLabel,
   resolveSurfacePresentation,
 } from '../../lib/spatialTransitionManager';
 import { useNocturneScrollChoreography } from '../motion/NocturneScrollChoreography';
@@ -94,7 +98,10 @@ export function useFocusMode(): FocusModeContextValue {
  */
 function SpatialWorldShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const { theme } = useTheme();
+  const { recordWorkspaceRoute } = usePersonalization();
+  const { joinRoom, pendingInvite, dismissInvite } = useRealtime();
   const {
     location: spatialLocation,
     transitionState,
@@ -115,6 +122,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
   const [notice, setNotice] = useState<ActiveNotice | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
+  const [peopleOpen, setPeopleOpen] = useState(false);
 
   const focusMode =
     workspaceMode === 'focused' && activeDistrict !== 'home' && viewMode === 'district';
@@ -156,9 +164,41 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         lastRoomTravelAtRef.current = performance.now();
       }
     };
+    const onSpatialNavigate = (e: Event) => {
+      const rawRoute = (e as CustomEvent<string>).detail;
+      if (typeof rawRoute !== 'string' || !rawRoute.startsWith('/') || rawRoute.startsWith('//')) return;
+      navigate(rawRoute);
+    };
+    const onOpenPeople = () => {
+      setPeopleOpen(true);
+    };
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
-    return () => window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
-  }, []);
+    window.addEventListener('nocturne:navigate', onSpatialNavigate);
+    window.addEventListener('nocturne:open-people', onOpenPeople);
+    return () => {
+      window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
+      window.removeEventListener('nocturne:navigate', onSpatialNavigate);
+      window.removeEventListener('nocturne:open-people', onOpenPeople);
+    };
+  }, [navigate]);
+
+  // Keep Phase 5 workspace restore & Phase 6 live room presence synced to the canonical spatial location
+  useEffect(() => {
+    recordWorkspaceRoute(spatialLocation.routeKey, spatialLocation.roomId);
+    const scope =
+      spatialLocation.isProjectSanctuary && spatialLocation.projectSlug
+        ? `project:${spatialLocation.projectSlug}`
+        : `public:${spatialLocation.roomId}`;
+    joinRoom(scope, spatialLocation.districtId, spatialLocation.roomId);
+  }, [
+    spatialLocation.routeKey,
+    spatialLocation.roomId,
+    spatialLocation.districtId,
+    spatialLocation.isProjectSanctuary,
+    spatialLocation.projectSlug,
+    recordWorkspaceRoute,
+    joinRoom,
+  ]);
 
   useEffect(() => {
     if (panelScrollRef.current) {
@@ -287,10 +327,78 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
         {/* Minimal Global Top Bar — The ONLY persistent global utility layer */}
         <UnifiedTopBar />
+        {transitionState.active && !capabilities.reducedMotion ? (
+          <div
+            aria-hidden="true"
+            data-testid="spatial-transition-indicator"
+            className="pointer-events-none fixed inset-x-0 top-[44px] z-50"
+          >
+            <div className="h-[2px] w-full bg-transparent overflow-hidden">
+              <div
+                className="h-full transition-none"
+                style={{
+                  width: `${Math.max(8, Math.round(transitionState.progress * 100))}%`,
+                  backgroundColor: panelAccent,
+                }}
+              />
+            </div>
+            <div className="px-3 py-0.5 text-right">
+              <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] bg-canvas/85 px-1.5 py-0.5 text-ink-muted">
+                {getTransitionTypeLabel(mapTransitionKindToLegacyEventType(transitionState.kind))} · {transitionState.label}
+              </span>
+            </div>
+          </div>
+        ) : null}
         <OfflineIndicator />
+
+        {pendingInvite ? (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="room-invite-banner"
+            className="fixed top-[54px] right-4 z-50 max-w-[340px] bg-canvas border-2 border-[var(--sketch-outline)]/45 px-3.5 py-2.5 flex items-start gap-3 text-ink shadow-lg"
+          >
+            <UserPlus className="w-4 h-4 text-accent shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold truncate">
+                {pendingInvite.fromDisplayName} invited you
+              </p>
+              <p className="text-[11px] text-ink-muted truncate">{pendingInvite.roomLabel}</p>
+              <div className="mt-2 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetRoute = pendingInvite.route;
+                    dismissInvite();
+                    if (targetRoute.startsWith('/') && !targetRoute.startsWith('//')) {
+                      navigate(targetRoute);
+                    }
+                  }}
+                  className="h-7 px-2.5 bg-accent-solid hover:bg-accent-solid-hover text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Join room
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissInvite}
+                  className="h-7 px-2 text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {/* Diegetic 3D world interactions (building picker, proximity interact, elevator, transit) */}
         <SpatialWorldOverlay />
+
+        <NocturneCollaborationPanel
+          open={peopleOpen}
+          onClose={() => setPeopleOpen(false)}
+          roomLabel={spatialLocation.roomName}
+          currentRoute={spatialLocation.routeKey}
+        />
 
         {/* Central Nexus Arrival Courtyard (/) — Pure world, zero floating card box */}
         {isHomeHub && !hudHidden ? (

@@ -801,16 +801,27 @@ export function stepPrtPods(pods: PrtPodState[], dtRaw: number): void {
       pod.speedMps = 0;
       continue;
     }
-    pod.speedMps = POD_CRUISE_MPS;
+    const distToEnd = pod.direction === 1 ? len - pod.distanceM : pod.distanceM;
+    const distFromStart = pod.direction === 1 ? pod.distanceM : len - pod.distanceM;
+    const edgeDist = Math.min(distToEnd, distFromStart);
+    const targetSpeed = edgeDist < 24 ? Math.max(3.5, (edgeDist / 24) * POD_CRUISE_MPS) : POD_CRUISE_MPS;
+    const accel = targetSpeed > pod.speedMps ? 9.5 : 13.0;
+    if (pod.speedMps < targetSpeed) {
+      pod.speedMps = Math.min(targetSpeed, pod.speedMps + accel * dt);
+    } else {
+      pod.speedMps = Math.max(targetSpeed, pod.speedMps - accel * dt);
+    }
     pod.distanceM += pod.direction * pod.speedMps * dt;
     if (pod.distanceM >= len) {
       pod.distanceM = len;
       pod.direction = -1;
       pod.dwellTimerSec = 3.2;
+      pod.speedMps = 0;
     } else if (pod.distanceM <= 0) {
       pod.distanceM = 0;
       pod.direction = 1;
       pod.dwellTimerSec = 3.2;
+      pod.speedMps = 0;
     }
     const p = samplePolyline(route.waypoints, pod.distanceM);
     pod.x = p.x;
