@@ -24,20 +24,23 @@ const FOOTER_INDEX = [
 
 export function SiteFooter() {
   return (
-    <footer className="border-t border-line bg-canvas-subtle">
-      <div className="px-6 md:px-10 py-10 space-y-6">
-        <div className="flex flex-col md:flex-row md:items-baseline justify-between gap-4">
-          <Link to="/" className="font-display text-lg font-bold tracking-[-0.03em] text-ink">
-            {BRAND_CONFIG.name}
+    <footer className="mt-8 border-t-2 border-[#7d5b3e]/45 bg-[var(--bg-secondary)]/45">
+      <div className="px-5 sm:px-8 py-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+          <Link
+            to="/"
+            className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#7d5b3e] dark:text-[#d4ad73] hover:text-ink transition-colors"
+          >
+            {BRAND_CONFIG.name} · City Directory
           </Link>
-          <p className="text-xs text-ink-muted max-w-md">
-            Modular architectural environment for collaborative software, hardware, and verifiable engineering records.
-          </p>
+          <span className="font-mono text-[9.5px] text-ink-muted">
+            &copy; {BRAND_CONFIG.copyrightYear} {BRAND_CONFIG.name} · Demo entries labeled
+          </span>
         </div>
 
-        <nav aria-label="Footer directory" className="pt-5 border-t border-line flex flex-wrap gap-x-5 gap-y-2.5 text-xs text-ink-secondary">
+        <nav aria-label="Wall directory" className="flex flex-wrap gap-x-3.5 gap-y-1.5 text-[11px] text-ink-secondary">
           {FOOTER_INDEX.map((item) => (
-            <Link key={item.to} to={item.to} className="hover:text-ink transition-colors whitespace-nowrap">
+            <Link key={item.to} to={item.to} className="hover:text-ink hover:underline underline-offset-4 transition-colors whitespace-nowrap">
               {item.label}
             </Link>
           ))}
@@ -45,18 +48,11 @@ export function SiteFooter() {
             href={BRAND_CONFIG.githubUrl}
             target="_blank"
             rel="noreferrer"
-            className="hover:text-ink transition-colors whitespace-nowrap"
+            className="hover:text-ink hover:underline underline-offset-4 transition-colors whitespace-nowrap"
           >
             GitHub
           </a>
         </nav>
-
-        <div className="pt-4 border-t border-line flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] font-mono text-ink-muted">
-          <span>
-            &copy; {BRAND_CONFIG.copyrightYear} {BRAND_CONFIG.name}
-          </span>
-          <span>Demonstration entries labeled individually</span>
-        </div>
       </div>
     </footer>
   );

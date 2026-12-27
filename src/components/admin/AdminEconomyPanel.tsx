@@ -194,7 +194,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
 
   if (!isAdmin) {
     return (
-      <div className="rounded-lg border border-line bg-surface p-6 text-sm text-ink-secondary">
+      <div className="border-b border-line py-4 text-sm text-ink-secondary">
         Administrator privileges are required to manage Draftwork Points, Professional Reputation oversight, and Draftwork Commerce.
       </div>
     );
@@ -203,7 +203,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
   if (loading) return <p className="text-sm text-ink-muted">Loading economy controls…</p>;
   if (error) {
     return (
-      <div className="rounded-lg border border-line bg-surface p-6 space-y-2">
+      <div className="border-b border-line py-4 space-y-2">
         <h2 className="text-sm font-semibold text-ink">Economy ledger awaiting migrations 0022–0023</h2>
         <p className="text-xs text-ink-secondary">{error}</p>
       </div>
@@ -241,7 +241,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
       </div>
 
       {notice ? (
-        <div className="rounded-md border border-line-strong bg-surface px-4 py-2.5 text-xs text-ink">{notice}</div>
+        <div className="border-b border-line py-2.5 text-xs text-ink">{notice}</div>
       ) : null}
 
       {/* PILLAR 1: Draftwork Points (DP) */}
@@ -255,7 +255,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
               ['Total DP refunded', formatDp(data.totals.totalRefunded)],
               ['Net circulating DP', formatDp(data.totals.netSupply)],
             ].map(([label, value]) => (
-              <div key={String(label)} className="rounded-md border border-line bg-surface p-4">
+              <div key={String(label)} className="border-b border-line py-4">
                 <p className="text-[11px] text-ink-muted">{label}</p>
                 <p className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">{value}</p>
               </div>
@@ -270,7 +270,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
             {reconcileResult ? <span className="text-xs font-mono text-ink-secondary">{reconcileResult}</span> : null}
           </div>
 
-          <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+          <section className="border-b border-line py-4 space-y-3">
             <h3 className="text-sm font-semibold text-ink">Audited DP adjustment</h3>
             <p className="text-xs text-ink-secondary">
               Every manual adjustment is append-only, idempotent, and permanently recorded in the economy audit log.
@@ -303,7 +303,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
             </form>
           </section>
 
-          <section className="rounded-lg border border-line bg-surface overflow-hidden">
+          <section className="border-b border-line overflow-hidden">
             <div className="px-5 py-3.5 border-b border-line">
               <h3 className="text-sm font-semibold text-ink">Reward policies</h3>
             </div>
@@ -335,7 +335,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
             </div>
           </section>
 
-          <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+          <section className="border-b border-line py-4 space-y-3">
             <h3 className="text-sm font-semibold text-ink">
               Durable reward outbox ({(data.rewardEvents ?? []).length})
             </h3>
@@ -368,7 +368,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
             )}
           </section>
 
-          <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+          <section className="border-b border-line py-4 space-y-3">
             <h3 className="text-sm font-semibold text-ink inline-flex items-center gap-1.5">
               <ShieldAlert className="w-4 h-4 text-ink-muted" aria-hidden="true" />
               Open anti-farming &amp; fraud signals ({data.fraudSignals.length})
@@ -392,7 +392,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
       {/* PILLAR 2: Professional Reputation (PR) */}
       {tab === 'reputation' ? (
         <div className="space-y-6">
-          <div className="rounded-lg border border-line bg-surface p-5 space-y-1.5">
+          <div className="border-b border-line py-4 space-y-1.5">
             <h3 className="text-sm font-semibold text-ink">Independent Professional Reputation ledger</h3>
             <p className="text-xs text-ink-secondary leading-relaxed">
               PR is evidence-based, append-only, and strictly isolated from DP and Draftwork Commerce. It cannot be bought, transferred, or converted. To issue an audited compensating reversal, use the <strong>Ecosystem &amp; rep</strong> moderation view.
@@ -405,14 +405,14 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
               ['Net PR across members', data.reputation.totalReputation.toLocaleString()],
               ['Credited members', data.reputation.uniqueUsers.toLocaleString()],
             ].map(([label, value]) => (
-              <div key={String(label)} className="rounded-md border border-line bg-surface p-4">
+              <div key={String(label)} className="border-b border-line py-4">
                 <p className="text-[11px] text-ink-muted">{label}</p>
                 <p className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">{value}</p>
               </div>
             ))}
           </div>
 
-          <section className="rounded-lg border border-line bg-surface overflow-hidden">
+          <section className="border-b border-line overflow-hidden">
             <div className="px-5 py-3.5 border-b border-line">
               <h3 className="text-sm font-semibold text-ink">Recent PR ledger entries</h3>
             </div>
@@ -457,7 +457,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
       {/* PILLAR 3: Draftwork Commerce */}
       {tab === 'commerce' ? (
         <div className="space-y-6">
-          <div className="rounded-lg border border-line bg-surface p-5 space-y-2">
+          <div className="border-b border-line py-4 space-y-2">
             <h3 className="text-sm font-semibold text-ink">{data.commerce.brandName} status</h3>
             <p className="text-xs text-ink-secondary leading-relaxed">
               Real-money transactions are strictly separate from DP and PR. No payment processor, escrow, or custody integration is active on this environment, and no DP is ever issued from commerce activity.
@@ -471,7 +471,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
               ['ISO currencies', data.commerce.supportedCurrencies.join(' / ') || DRAFTWORK_COMMERCE_CONFIG.supportedCurrencies.join(' / ')],
               ['Listings / orders', `${data.commerce.activeServiceListings ?? 0} / ${data.commerce.recordedOrders}`],
             ].map(([label, value]) => (
-              <div key={String(label)} className="rounded-md border border-line bg-surface p-4">
+              <div key={String(label)} className="border-b border-line py-4">
                 <p className="text-[11px] text-ink-muted">{label}</p>
                 <p className="mt-1 font-mono text-base font-semibold text-ink tabular-nums">{value}</p>
               </div>
@@ -480,7 +480,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
 
           <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {DRAFTWORK_COMMERCE_STREAMS.map((stream) => (
-              <div key={stream.id} className="rounded-lg border border-line bg-surface p-4 space-y-1.5">
+              <div key={stream.id} className="border-b border-line py-4 space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] font-mono text-ink-muted">
                   <span>Priority #{stream.priority}</span>
                   <span>{stream.category}</span>

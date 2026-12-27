@@ -41,6 +41,12 @@ import { AcademyMentor } from '../components/academy/AcademyMentor';
 import { AcademyForum } from '../components/academy/AcademyForum';
 import { AcademySkillMap } from '../components/academy/AcademySkillMap';
 import { AcademyOnboarding } from '../components/academy/AcademyOnboarding';
+import { IllustratedArtifactViewport } from '../components/world/IllustratedArtifactViewport';
+import { IllustratedSketchEmblem } from '../components/world/IllustratedSketchEmblem';
+import {
+  getChamberArtifactSpec,
+  resolveIllustratedLayout,
+} from '../lib/illustratedSpatialSystem';
 
 const EMPTY_ACADEMY_LESSON: AcademyLesson = {
   id: 'no-generated-plan',
@@ -134,6 +140,17 @@ export default function AcademyPage() {
 
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
+  const [artifactSize, setArtifactSize] = useState<number>(() =>
+    typeof window === 'undefined' ? 196 : resolveIllustratedLayout(window.innerWidth, window.innerHeight).artifactSizePx,
+  );
+
+  useEffect(() => {
+    const onResize = () => {
+      setArtifactSize(resolveIllustratedLayout(window.innerWidth, window.innerHeight).artifactSizePx);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const [status, setStatus] = useState<AcademyStatus>({
     aiConfigured: false,
@@ -516,131 +533,252 @@ export default function AcademyPage() {
 
   const activeGoal = getGoalById(profile?.goalId ?? 'python-zero');
   const displayTracks = planTracks;
+  const activeArtifact = useMemo(() => getChamberArtifactSpec(activeChamber), [activeChamber]);
 
   return (
-    <div className={focusedWide ? 'mx-auto w-full max-w-[920px] px-5 sm:px-7 pt-5 pb-8 space-y-3.5' : 'px-5 sm:px-7 pt-5 pb-8 space-y-3.5'}>
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3 border-b border-white/12 pb-3">
-        <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#a78bfa]">
-            The Academy · Wing {activeChamberMeta.index}
-          </p>
-          <h1 className="mt-1 text-xl font-semibold tracking-tight text-[#f1f0f7]">
-            {activeChamberMeta.label}
-          </h1>
-          <p className="mt-0.5 text-xs text-[#9da7cb]">{activeChamberMeta.architecturalIdentity}</p>
+    <div
+      className={
+        focusedWide
+          ? 'mx-auto w-full max-w-[960px] px-4 sm:px-7 pt-7 sm:pt-9 pb-10 space-y-5'
+          : 'px-4 sm:px-7 pt-7 sm:pt-9 pb-10 space-y-5'
+      }
+      data-testid="academy-illustrated-stage"
+      data-active-chamber={activeChamber}
+    >
+      {/* Carved Wall Frieze Signage & Recessed Arched Artifact Alcove */}
+      <header className="relative pb-6 border-b-2 border-[var(--sketch-outline)]/22">
+        <div className="flex flex-col-reverse sm:flex-row sm:items-end justify-between gap-6">
+          <div className="min-w-0 flex-1 space-y-2.5">
+            {/* Carved brass-pinned wing inscription strip */}
+            <div className="inline-flex flex-wrap items-center gap-2.5 pb-1 border-b border-[var(--sketch-outline)]/25 font-mono text-[10px] font-bold uppercase tracking-[0.14em]">
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full border border-[var(--sketch-outline)]/50"
+                style={{ backgroundColor: '#c9834b' }}
+              />
+              <span style={{ color: activeArtifact.primaryColorHex }}>
+                Wing {activeChamberMeta.index}
+              </span>
+              <span className="text-ink-muted">/</span>
+              <span className="text-ink-muted">The Academy</span>
+              <span className="text-ink-muted">·</span>
+              <span className="text-ink-muted">{activeGoal.title}</span>
+            </div>
+
+            <h1 className="font-display text-3xl sm:text-[36px] font-bold tracking-[-0.03em] text-ink leading-[1.06]">
+              {activeChamberMeta.label}
+            </h1>
+            <p className="text-[13px] leading-relaxed text-ink-secondary max-w-[54ch]">
+              {activeChamberMeta.architecturalIdentity}
+            </p>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setQuickOpen((v) => !v)}
+                title="Find a doorway or lesson (Ctrl+K)"
+                className="min-h-[38px] border-b-2 border-[var(--sketch-outline)]/40 hover:border-accent inline-flex items-center gap-1.5 text-xs font-bold text-ink hover:text-accent cursor-pointer transition-colors"
+              >
+                <Search className="h-3.5 w-3.5 text-accent" />
+                Find room
+                <kbd className="hidden sm:inline font-mono text-[10px] text-ink-muted font-normal">Ctrl+K</kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFocusedWide((v) => !v)}
+                title={focusedWide ? 'Narrow room view' : 'Widen room view'}
+                className="hidden lg:inline-flex min-h-[38px] border-b border-transparent hover:border-[var(--sketch-outline)]/40 items-center gap-1.5 text-xs font-semibold text-ink-secondary hover:text-ink cursor-pointer transition-colors"
+              >
+                {focusedWide ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                {focusedWide ? 'Split view' : 'Full wall'}
+              </button>
+            </div>
+          </div>
+
+          {/* Arched Architectural Wall Niche with Grounded Timber Pedestal holding the live 3D artifact */}
+          <div className="relative self-center sm:self-auto shrink-0 flex flex-col items-center">
+            <div className="relative px-3 pt-3 pb-1 rounded-t-[96px] border-t-2 border-x-2 border-[var(--sketch-outline)]/28 bg-[var(--bg-secondary)]/55 flex flex-col items-center">
+              <IllustratedArtifactViewport
+                spec={activeArtifact}
+                size={Math.min(168, artifactSize)}
+                label={`${activeArtifact.title} — drag to rotate`}
+              />
+            </div>
+            {/* Grounded timber/brass pedestal ledge */}
+            <div className="w-[calc(100%+18px)] h-[10px] bg-[#b88d63]/75 dark:bg-[#6e523a] border-y-2 border-[var(--sketch-outline)]/40" />
+            <span className="mt-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.12em] text-ink-muted text-center">
+              {activeArtifact.title}
+            </span>
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setQuickOpen((v) => !v)}
-            title="Quick jump (Ctrl+K)"
-            className="border border-white/12 bg-[#121526] p-1.5 text-[#b9c1e0] hover:border-[#a78bfa]"
-          >
-            <Search className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setFocusedWide((v) => !v)}
-            title={focusedWide ? 'Compact spatial wing' : 'Expand study width'}
-            className="border border-white/12 bg-[#121526] p-1.5 text-[#b9c1e0] hover:border-[#a78bfa]"
-          >
-            {focusedWide ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      </div>
+      </header>
 
       {quickOpen && (
-        <div className="space-y-2 border border-[#a78bfa]/60 bg-[#101324] p-2.5">
+        <div className="space-y-2 border-b border-line pb-4">
           <input
             type="text"
             autoFocus
             value={quickQuery}
             onChange={(e) => setQuickQuery(e.target.value)}
             placeholder="Jump to chamber or lesson (Ctrl+K)…"
-            className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7] focus:border-[#a78bfa] focus:outline-none"
+            className="nocturne-field w-full py-2 text-xs text-ink placeholder:text-ink-muted"
           />
-          <div className="max-h-48 overflow-y-auto divide-y divide-white/8">
+          <div className="max-h-48 overflow-y-auto divide-y divide-line">
             {quickResults.map((r) => (
               <button
                 key={r.id}
                 type="button"
                 onClick={r.run}
-                className="flex w-full items-center justify-between px-2 py-1.5 text-left text-xs text-[#d5daf0] hover:bg-[#1c213d]"
+                className="flex w-full items-center justify-between py-2 text-left text-xs text-ink hover:text-accent cursor-pointer"
               >
-                <span>{r.label}</span>
-                <span className="font-mono text-[10px] text-[#8f99bd]">{r.group}</span>
+                <span className="font-medium">{r.label}</span>
+                <span className="font-mono text-[10px] text-ink-muted">{r.group}</span>
               </button>
             ))}
           </div>
         </div>
       )}
 
-      {/* 10 Physical Wing Navigation */}
-      <nav aria-label="Academy chambers" className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+      {/* 10 Recessed Arched Architectural Doorways — Chambers built directly into the room wall */}
+      <nav
+        aria-label="Academy chamber doorways"
+        className="flex items-end gap-1 overflow-x-auto no-scrollbar lg:grid lg:grid-cols-10 lg:overflow-visible border-b-2 border-[var(--sketch-outline)]/32 pt-2"
+      >
         {ACADEMY_CHAMBERS.map((ch) => {
           const active = ch.id === activeChamber;
+          const art = getChamberArtifactSpec(ch.id);
           return (
             <button
               key={ch.id}
               type="button"
               onClick={() => goChamber(ch.id)}
-              className={`border px-2 py-1.5 text-left transition-colors ${
+              aria-current={active ? 'page' : undefined}
+              title={ch.label}
+              className={`group shrink-0 lg:min-w-0 min-h-[54px] px-2.5 lg:px-1 pt-2.5 pb-2 rounded-t-[16px] border-t-2 border-x-2 flex flex-col items-center justify-end gap-1 cursor-pointer transition-all focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
                 active
-                  ? 'border-[#a78bfa] bg-[#262047] text-[#f1f0f7]'
-                  : 'border-white/10 bg-[#111426]/85 text-[#a7b0cf] hover:border-white/25 hover:text-[#f1f0f7]'
+                  ? 'bg-canvas border-[var(--sketch-outline)]/50 -mb-[2px] pb-[10px] text-ink font-bold z-10'
+                  : 'bg-[var(--bg-secondary)]/45 border-[var(--sketch-outline)]/18 hover:border-[var(--sketch-outline)]/40 hover:bg-[var(--bg-secondary)]/80 text-ink-secondary hover:text-ink'
               }`}
             >
-              <span className="block font-mono text-[9px] text-[#8f99bd]">{ch.index}</span>
-              <span className="block truncate text-[11px] font-medium">{ch.shortLabel}</span>
+              <span
+                aria-hidden="true"
+                className="font-mono text-[8.5px] font-bold tracking-[0.08em]"
+                style={{ color: active ? art.primaryColorHex : undefined }}
+              >
+                {ch.index}
+              </span>
+              <span className="inline-flex flex-col lg:items-center sm:flex-row lg:flex-col items-center gap-0.5 lg:gap-0.5 max-w-full">
+                <IllustratedSketchEmblem
+                  kind={art.artifactKind}
+                  color={art.primaryColorHex}
+                  secondary={art.secondaryColorHex}
+                  className="h-3.5 w-3.5 shrink-0"
+                />
+                <span className="text-[10.5px] lg:text-[9.5px] leading-tight whitespace-nowrap truncate max-w-full">{ch.shortLabel}</span>
+              </span>
             </button>
           );
         })}
       </nav>
 
       {errorBanner && (
-        <p className="border border-[#fbbf24]/40 bg-[#272010] px-3 py-2 text-xs text-[#fef3c7]">{errorBanner}</p>
+        <p role="alert" className="border-b border-amber pb-2.5 text-xs font-medium text-amber">
+          {errorBanner}
+        </p>
       )}
 
       {/* 01 — Grand Entrance */}
       {activeChamber === 'entrance' && (
-        <div className="space-y-3">
-          <div className="grid grid-cols-3 gap-2">
-            <div className="border border-white/10 bg-[#121526]/92 p-2.5">
-              <p className="font-mono text-[10px] uppercase text-[#8f99bd]">Goal</p>
-              <p className="mt-1 truncate text-xs font-medium text-[#f1f0f7]">{activeGoal.title}</p>
+        <div className="space-y-6">
+          {/* Environmental Progress Bookshelf & Brass Graduated Barometer */}
+          <div className="space-y-2.5 pt-1 pb-5 border-b border-line">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ink-muted">
+                  Curriculum Shelf · {activeGoal.title}
+                </p>
+                <p className="font-display text-base font-bold text-ink tabular-nums">
+                  {recs.completedLessons} of {recs.totalPlanLessons} volumes shelved ({recs.overallCompletionPct}%)
+                </p>
+              </div>
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-accent font-semibold">
+                Guide: {status.aiConfigured ? status.aiProviderLabel : 'Local Socratic'}
+              </span>
             </div>
-            <div className="border border-white/10 bg-[#121526]/92 p-2.5">
-              <p className="font-mono text-[10px] uppercase text-[#8f99bd]">Progress</p>
-              <p className="mt-1 text-xs font-medium text-[#f1f0f7]">
-                {recs.overallCompletionPct}% ({recs.completedLessons}/{recs.totalPlanLessons})
-              </p>
-            </div>
-            <div className="border border-white/10 bg-[#121526]/92 p-2.5">
-              <p className="font-mono text-[10px] uppercase text-[#8f99bd]">AI Teacher</p>
-              <p className="mt-1 truncate text-xs font-medium text-[#c4b5fd]">
-                {status.aiConfigured ? status.aiProviderLabel : 'Local Socratic'}
-              </p>
+
+            {/* Physical wooden shelf holding upright book volumes representing lessons */}
+            <div className="pt-2">
+              <div className="flex items-end gap-1 min-h-[44px] px-2 pb-0 overflow-x-auto no-scrollbar">
+                {(() => {
+                  const allLessons = planTracks.flatMap((t) => t.lessons);
+                  const slots = allLessons.length > 0 ? allLessons.slice(0, 24) : Array.from({ length: 12 }, (_, i) => ({ id: `slot-${i}`, title: `Future volume ${i + 1}` }));
+                  const bookPalette = ['#4f46b8', '#2d7d76', '#c76f2d', '#6ca875', '#8f74b8', '#5c6f91'];
+                  return slots.map((slot, i) => {
+                    const st = progress[slot.id]?.status;
+                    const done = st === 'completed';
+                    const active = st === 'in_progress';
+                    const h = 24 + ((i * 7) % 14);
+                    const color = done ? bookPalette[i % bookPalette.length] : active ? '#c9834b' : 'transparent';
+                    return (
+                      <div
+                        key={slot.id}
+                        title={`${slot.title}${done ? ' (Completed)' : active ? ' (Reading)' : ''}`}
+                        className="shrink-0 w-[16px] rounded-t-[2px] border border-[var(--sketch-outline)]/45 dark:border-[#a7a0c2]/45 transition-all"
+                        style={{
+                          height: `${h}px`,
+                          backgroundColor: color,
+                          opacity: done ? 1 : active ? 0.85 : 0.42,
+                        }}
+                      />
+                    );
+                  });
+                })()}
+              </div>
+              {/* Timber bookshelf plank with graduated brass vernier bar inlaid underneath */}
+              <div className="relative h-[10px] bg-[#b88d63]/75 dark:bg-[#6e523a] border-y-2 border-[var(--sketch-outline)]/40 overflow-hidden">
+                <div
+                  className="h-full bg-accent transition-all duration-500"
+                  style={{ width: `${Math.max(0, Math.min(100, recs.overallCompletionPct))}%` }}
+                />
+              </div>
+              <div className="mt-1 flex justify-between font-mono text-[9px] text-ink-muted tabular-nums">
+                <span>0%</span>
+                <span>25%</span>
+                <span>50%</span>
+                <span>75%</span>
+                <span>100%</span>
+              </div>
             </div>
           </div>
 
-          {generatedPlan && <div className="border border-white/10 bg-[#121526]/92 p-3 text-xs"><p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#a78bfa]">Your AI-authored curriculum · v{generatedPlan.version}</p><h2 className="mt-1 text-sm font-semibold text-[#f1f0f7]">{generatedPlan.title}</h2><p className="mt-1 text-[#c6cde4]">{generatedPlan.summary}</p><p className="mt-1 text-[11px] text-[#9da7cb]">Outcome: {generatedPlan.targetOutcome} · {generatedPlan.estimatedWeeks} weeks · {planTracks.reduce((sum, track) => sum + track.lessons.length, 0)} lessons</p></div>}
+          {generatedPlan && (
+            <div className="border-b border-line pb-5 text-xs">
+              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-accent">
+                Your AI-authored curriculum · v{generatedPlan.version}
+              </p>
+              <h2 className="mt-1 font-display text-lg font-bold text-ink">{generatedPlan.title}</h2>
+              <p className="mt-1.5 text-ink-secondary leading-relaxed max-w-[65ch]">{generatedPlan.summary}</p>
+              <p className="mt-2 font-mono text-[11px] font-medium text-ink-muted">
+                Outcome: {generatedPlan.targetOutcome} · {generatedPlan.estimatedWeeks} weeks · {planTracks.reduce((sum, track) => sum + track.lessons.length, 0)} lessons
+              </p>
+            </div>
+          )}
 
           {generatedPlan && recs.nextLessonId && (
-            <div className="flex items-center justify-between gap-3 border border-[#a78bfa]/45 bg-[#1b1836] p-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-line pb-5">
               <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#c4b5fd]">
+                <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-accent">
                   Recommended Next Step
                 </p>
-                <p className="mt-0.5 text-sm font-medium text-[#f1f0f7]">
+                <p className="mt-0.5 font-display text-base font-bold text-ink">
                   {planTracks.flatMap((track) => track.lessons).find((lesson) => lesson.id === recs.nextLessonId)?.title ?? recs.nextLessonId}
                 </p>
-                <p className="text-[11px] text-[#a7b0cf]">{recs.nextLessonReason}</p>
+                <p className="text-xs text-ink-secondary mt-0.5">{recs.nextLessonReason}</p>
               </div>
               <button
                 type="button"
                 onClick={() => openLesson(recs.nextLessonId!, 'languages')}
-                className="shrink-0 border border-[#c4b5fd]/70 bg-[#3a2f6e] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#493b88]"
+                className="min-h-[40px] rounded shrink-0 bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white cursor-pointer"
               >
                 Open Lesson
               </button>
@@ -653,11 +791,11 @@ export default function AcademyPage() {
             onSave={handleSaveProfile}
           />
 
-          <div className="space-y-1.5 border border-white/10 bg-[#121526]/92 p-3">
-            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#8f99bd]">
+          <div className="border-t border-line pt-4 space-y-1">
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ink-muted">
               AI-authored Learning Plan
             </p>
-            <p className="text-xs text-[#9da7cb]">
+            <p className="text-xs text-ink-secondary leading-relaxed max-w-[65ch]">
               {generatedPlan
                 ? `The current plan was written by ${generatedPlan.provider}. Generate a new version after changing your goal or profile; earlier versions remain archived in D1.`
                 : 'Set your goal, experience, time budget and teaching style. The configured AI teacher will create the sequence, lessons, questions, answer keys and feedback.'}
@@ -668,158 +806,169 @@ export default function AcademyPage() {
 
       {/* 02 — Language Atrium */}
       {activeChamber === 'languages' && (
-        <div className="space-y-3">
+        <div className="space-y-6">
           {displayTracks.length === 0 ? (
-            <div className="border border-white/10 bg-[#121526]/92 p-4 text-xs text-[#a7b0cf]">
+            <p className="py-4 text-xs text-ink-secondary max-w-[60ch]">
               No AI-generated curriculum yet. Open the Grand Entrance and generate your personalized plan first.
-            </div>
+            </p>
           ) : (
             <>
-          <div className="flex flex-wrap gap-1.5">
-            {displayTracks.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  setSelectedTrackId(t.id);
-                  setSelectedLessonId(t.lessons[0].id);
-                }}
-                className={`border px-2.5 py-1 text-[11px] ${
-                  t.id === activeTrack.id
-                    ? 'border-[#a78bfa] bg-[#2a2350] text-[#f1f0f7]'
-                    : 'border-white/10 bg-[#111426] text-[#a7b0cf] hover:border-white/25'
-                }`}
-              >
-                {t.name}
-              </button>
-            ))}
-          </div>
-
-          <div className="border border-white/10 bg-[#121526]/92 p-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-[#f1f0f7]">{activeTrack.name}</h2>
-                <p className="text-[11px] text-[#9da7cb]">{activeTrack.paradigm} · {activeTrack.ecosystem}</p>
-              </div>
-              <span className="font-mono text-[10px] uppercase text-[#a78bfa]">
-                {activeTrack.lessons.length} lessons
-              </span>
-            </div>
-            <p className="mt-1.5 text-xs text-[#c6cde4]">{activeTrack.summary}</p>
-
-            <div className="mt-3 max-h-40 space-y-1 overflow-y-auto border-t border-white/10 pt-2">
-              {activeTrack.lessons.map((l) => {
-                const st = progress[l.id]?.status;
-                const active = l.id === activeLesson.id;
-                const blockedBy = unmetPrerequisiteIds(l);
-                const locked = blockedBy.length > 0;
-                return (
+              <div className="flex flex-wrap gap-x-5 gap-y-1 border-b border-line pb-1">
+                {displayTracks.map((t) => (
                   <button
-                    key={l.id}
+                    key={t.id}
                     type="button"
-                    disabled={locked}
                     onClick={() => {
-                      setSelectedLessonId(l.id);
-                      setErrorBanner(null);
+                      setSelectedTrackId(t.id);
+                      setSelectedLessonId(t.lessons[0].id);
                     }}
-                    title={locked ? 'Complete first: ' + prerequisiteTitles(blockedBy).join(', ') : l.title}
-                    className={`flex w-full items-center justify-between gap-2 border px-2.5 py-1.5 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50 ${
-                      active
-                        ? 'border-[#a78bfa] bg-[#241f44] text-[#f1f0f7]'
-                        : 'border-white/6 bg-[#0d101f] text-[#b9c1e0] hover:border-white/20'
+                    className={`min-h-[36px] pb-1 text-xs font-bold cursor-pointer border-b-2 transition-colors ${
+                      t.id === activeTrack.id
+                        ? 'border-accent text-accent'
+                        : 'border-transparent text-ink-secondary hover:text-ink'
                     }`}
                   >
-                    <span className="truncate">
-                      {String(l.order).padStart(2, '0')} · {l.title}
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] text-[#8f99bd]">
-                      {locked ? 'Locked' : st === 'completed' ? 'Done' : st === 'in_progress' ? 'Active' : LEARNING_STAGE_LABEL[l.stage]}
-                    </span>
+                    {t.name}
                   </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Active lesson reader */}
-          <article className="space-y-2.5 border border-white/10 bg-[#121526]/92 p-3.5 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#a78bfa]">
-                {LEARNING_STAGE_LABEL[activeLesson.stage]} · {activeLesson.estimatedMinutes} min
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={currentIdx <= 0 || !lessonIsUnlocked(activeTrack.lessons[currentIdx - 1] ?? EMPTY_ACADEMY_LESSON)}
-                  onClick={() => openLesson(activeTrack.lessons[currentIdx - 1].id, 'languages')}
-                  className="border border-white/12 p-1 text-[#b9c1e0] disabled:opacity-35"
-                  aria-label="Previous lesson"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={currentIdx >= activeTrack.lessons.length - 1 || !lessonIsUnlocked(activeTrack.lessons[currentIdx + 1] ?? EMPTY_ACADEMY_LESSON)}
-                  onClick={() => openLesson(activeTrack.lessons[currentIdx + 1].id, 'languages')}
-                  className="border border-white/12 p-1 text-[#b9c1e0] disabled:opacity-35"
-                  aria-label="Next lesson"
-                >
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
+                ))}
               </div>
-            </div>
 
-            <h3 className="text-base font-semibold text-[#f1f0f7]">{activeLesson.title}</h3>
-            <p className="leading-relaxed text-[#c6cde4]">{activeLesson.explanation}</p>
+              <div className="space-y-3 border-b border-line pb-5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-ink">{activeTrack.name}</h2>
+                    <p className="text-[11px] font-medium text-ink-muted">{activeTrack.paradigm} · {activeTrack.ecosystem}</p>
+                  </div>
+                  <span className="font-mono text-[10px] font-bold uppercase text-accent">
+                    {activeTrack.lessons.length} lessons
+                  </span>
+                </div>
+                <p className="text-xs text-ink-secondary leading-relaxed max-w-[65ch]">{activeTrack.summary}</p>
 
-            <ul className="list-disc space-y-0.5 pl-4 text-[#b9c1e0]">
-              {activeLesson.objectives.map((o) => (
-                <li key={o}>{o}</li>
-              ))}
-            </ul>
+                <div className="mt-2 max-h-48 overflow-y-auto divide-y divide-line border-t border-line">
+                  {activeTrack.lessons.map((l) => {
+                    const st = progress[l.id]?.status;
+                    const active = l.id === activeLesson.id;
+                    const blockedBy = unmetPrerequisiteIds(l);
+                    const locked = blockedBy.length > 0;
+                    return (
+                      <button
+                        key={l.id}
+                        type="button"
+                        disabled={locked}
+                        onClick={() => {
+                          setSelectedLessonId(l.id);
+                          setErrorBanner(null);
+                        }}
+                        title={locked ? 'Complete first: ' + prerequisiteTitles(blockedBy).join(', ') : l.title}
+                        className={`flex w-full items-center justify-between gap-2 py-2.5 px-1 text-left text-xs disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer transition-colors ${
+                          active
+                            ? 'text-accent font-bold'
+                            : 'text-ink-secondary hover:text-ink'
+                        }`}
+                      >
+                        <span className="truncate">
+                          {String(l.order).padStart(2, '0')} · {l.title}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] font-semibold text-ink-muted">
+                          {locked ? 'Locked' : st === 'completed' ? 'Done' : st === 'in_progress' ? 'Active' : LEARNING_STAGE_LABEL[l.stage]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-            <div className="border border-white/10 bg-[#0b0e1b] p-2.5">
-              <p className="mb-1.5 font-mono text-[10px] uppercase text-[#8f99bd]">
-                {activeLesson.codeExample.title}
-              </p>
-              <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed text-[#eef0fb]">
-                {activeLesson.codeExample.code}
-              </pre>
-            </div>
+              {/* Open editorial lesson reader */}
+              <article className="space-y-4 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-accent">
+                    {LEARNING_STAGE_LABEL[activeLesson.stage]} · {activeLesson.estimatedMinutes} min
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={currentIdx <= 0 || !lessonIsUnlocked(activeTrack.lessons[currentIdx - 1] ?? EMPTY_ACADEMY_LESSON)}
+                      onClick={() => openLesson(activeTrack.lessons[currentIdx - 1].id, 'languages')}
+                      className="inline-flex items-center gap-1 text-ink-secondary hover:text-ink disabled:opacity-35 cursor-pointer font-semibold"
+                      aria-label="Previous lesson"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" /> Prev
+                    </button>
+                    <button
+                      type="button"
+                      disabled={currentIdx >= activeTrack.lessons.length - 1 || !lessonIsUnlocked(activeTrack.lessons[currentIdx + 1] ?? EMPTY_ACADEMY_LESSON)}
+                      onClick={() => openLesson(activeTrack.lessons[currentIdx + 1].id, 'languages')}
+                      className="inline-flex items-center gap-1 text-ink-secondary hover:text-ink disabled:opacity-35 cursor-pointer font-semibold"
+                      aria-label="Next lesson"
+                    >
+                      Next <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
 
-            <ol className="list-decimal space-y-0.5 pl-4 text-[11px] text-[#a7b0cf]">
-              {activeLesson.codeExample.walkthrough.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ol>
+                <h3 className="font-display text-xl font-bold tracking-[-0.02em] text-ink">{activeLesson.title}</h3>
+                <p className="text-[13px] leading-relaxed text-ink-secondary max-w-[68ch]">{activeLesson.explanation}</p>
 
-            <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => goChamber('labs')}
-                className="inline-flex items-center gap-1.5 border border-[#a78bfa]/65 bg-[#2a2350] px-3 py-1.5 text-xs font-medium text-[#f1f0f7]"
-              >
-                <Code2 className="h-3.5 w-3.5" />
-                Practice in Lab
-              </button>
-              <button
-                type="button"
-                onClick={() => goChamber('mentor')}
-                className="inline-flex items-center gap-1.5 border border-white/15 bg-[#161a30] px-3 py-1.5 text-xs text-[#d5daf0]"
-              >
-                <Compass className="h-3.5 w-3.5" />
-                Ask AI Teacher
-              </button>
-              <button
-                type="button"
-                onClick={() => goChamber('theatre')}
-                className="inline-flex items-center gap-1.5 border border-white/15 bg-[#161a30] px-3 py-1.5 text-xs text-[#d5daf0]"
-              >
-                <PlayCircle className="h-3.5 w-3.5" />
-                Watch Video Lessons
-              </button>
-            </div>
-          </article>
+                <ul className="list-disc space-y-1.5 pl-4 text-ink-secondary max-w-[65ch]">
+                  {activeLesson.objectives.map((o) => (
+                    <li key={o}>{o}</li>
+                  ))}
+                </ul>
+
+                {/* Classroom Chalkboard Slate framed in warm timber molding with chalk tray */}
+                <div className="border-[6px] border-[#8c6745] dark:border-[#5e442c] bg-[#243d39] text-[#f5efe0] shadow-inner">
+                  <div className="px-4 py-2 border-b border-[#f5efe0]/15 flex items-center justify-between gap-2">
+                    <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#e8d9b5]">
+                      {activeLesson.codeExample.title || 'Chalkboard Example'}
+                    </p>
+                    <span className="font-mono text-[9.5px] uppercase text-[#a8c4be]">
+                      {activeLesson.codeExample.language || activeTrack.name}
+                    </span>
+                  </div>
+                  <pre className="p-4 overflow-x-auto font-mono text-[11.5px] leading-relaxed text-[#f7f2e6]">
+                    {activeLesson.codeExample.code}
+                  </pre>
+                  {/* Timber chalk ledge */}
+                  <div className="h-[6px] bg-[#b88d63]/80 dark:bg-[#7a5a3c] border-t border-[#221c33]/40 flex items-center justify-end pr-6 gap-2">
+                    <span className="w-6 h-[3px] bg-[#f5efe0]/85 rounded-full" aria-hidden="true" />
+                    <span className="w-4 h-[3px] bg-[#f2d08f]/85 rounded-full" aria-hidden="true" />
+                  </div>
+                </div>
+
+                <ol className="list-decimal space-y-1.5 pl-4 text-[12px] text-ink-secondary max-w-[65ch]">
+                  {activeLesson.codeExample.walkthrough.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ol>
+
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 border-t border-line">
+                  <button
+                    type="button"
+                    onClick={() => goChamber('labs')}
+                    className="min-h-[40px] rounded inline-flex items-center gap-1.5 bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white cursor-pointer"
+                  >
+                    <Code2 className="h-3.5 w-3.5" />
+                    Practice in Lab
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goChamber('mentor')}
+                    className="min-h-[40px] border-b border-transparent hover:border-accent inline-flex items-center gap-1.5 text-xs font-bold text-ink hover:text-accent cursor-pointer"
+                  >
+                    <Compass className="h-3.5 w-3.5 text-accent" />
+                    Ask AI Teacher
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goChamber('theatre')}
+                    className="min-h-[40px] border-b border-transparent hover:border-accent inline-flex items-center gap-1.5 text-xs font-bold text-ink hover:text-accent cursor-pointer"
+                  >
+                    <PlayCircle className="h-3.5 w-3.5 text-accent" />
+                    Watch Video Lessons
+                  </button>
+                </div>
+              </article>
             </>
           )}
         </div>
@@ -827,17 +976,17 @@ export default function AcademyPage() {
 
       {/* 03 — Architecture Hall */}
       {activeChamber === 'architecture' && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-1.5">
+        <div className="space-y-5">
+          <div className="flex flex-wrap gap-x-5 gap-y-1 border-b border-line pb-1">
             {['all', 'paradigms', 'patterns', 'distributed', 'data_apis', 'systems', 'platform'].map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setArchCategory(cat)}
-                className={`border px-2.5 py-1 font-mono text-[10px] uppercase ${
+                className={`min-h-[34px] pb-1 font-mono text-[10.5px] font-bold uppercase cursor-pointer border-b-2 transition-colors ${
                   archCategory === cat
-                    ? 'border-[#a78bfa] bg-[#2a2350] text-[#f1f0f7]'
-                    : 'border-white/10 bg-[#111426] text-[#a7b0cf]'
+                    ? 'border-accent text-accent'
+                    : 'border-transparent text-ink-secondary hover:text-ink'
                 }`}
               >
                 {cat.replace('_', ' ')}
@@ -845,16 +994,16 @@ export default function AcademyPage() {
             ))}
           </div>
 
-          <div className="grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto">
+          <div className="grid max-h-44 grid-cols-1 sm:grid-cols-2 gap-x-6 divide-y sm:divide-y-0 overflow-y-auto">
             {filteredArchTopics.map((topic) => (
               <button
                 key={topic.id}
                 type="button"
                 onClick={() => setSelectedArchId(topic.id)}
-                className={`border px-2.5 py-1.5 text-left text-xs ${
+                className={`py-2 text-left text-xs border-b border-line cursor-pointer transition-colors ${
                   topic.id === activeArch.id
-                    ? 'border-[#a78bfa] bg-[#241f44] text-[#f1f0f7]'
-                    : 'border-white/10 bg-[#0d101f] text-[#b9c1e0] hover:border-white/25'
+                    ? 'text-accent font-bold border-accent'
+                    : 'text-ink-secondary hover:text-ink'
                 }`}
               >
                 {topic.title}
@@ -864,28 +1013,28 @@ export default function AcademyPage() {
 
           <AcademyDiagram topic={activeArch} />
 
-          <div className="space-y-2.5 border border-white/10 bg-[#121526]/92 p-3.5 text-xs">
+          <div className="space-y-4 text-xs">
             <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-[#c4b5fd]" />
-              <h3 className="text-sm font-semibold text-[#f1f0f7]">{activeArch.title}</h3>
+              <Layers className="h-4 w-4 text-accent" />
+              <h3 className="font-display text-lg font-bold text-ink">{activeArch.title}</h3>
             </div>
-            <p className="leading-relaxed text-[#c6cde4]">{activeArch.summary}</p>
-            <div className="border-t border-white/10 pt-2">
-              <p className="font-mono text-[10px] uppercase text-[#a78bfa]">Why It Exists</p>
-              <p className="mt-0.5 text-[#c6cde4]">{activeArch.whyItExists}</p>
+            <p className="text-[12.5px] leading-relaxed text-ink-secondary max-w-[68ch]">{activeArch.summary}</p>
+            <div className="border-t border-line pt-3">
+              <p className="font-mono text-[10px] font-bold uppercase text-accent">Why It Exists</p>
+              <p className="mt-1 text-ink-secondary leading-relaxed max-w-[68ch]">{activeArch.whyItExists}</p>
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="border border-white/8 bg-[#0d101f] p-2.5">
-                <p className="font-mono text-[10px] uppercase text-[#86efac]">Strengths</p>
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[#d5daf0]">
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 sm:divide-x sm:divide-line border-t border-b border-line py-4">
+              <div className="sm:pr-5">
+                <p className="font-mono text-[10px] font-bold uppercase text-ok">Strengths</p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-ink-secondary">
                   {activeArch.tradeOffs.pros.map((p) => (
                     <li key={p}>{p}</li>
                   ))}
                 </ul>
               </div>
-              <div className="border border-white/8 bg-[#0d101f] p-2.5">
-                <p className="font-mono text-[10px] uppercase text-[#fca5a5]">Trade-offs</p>
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[#d5daf0]">
+              <div className="sm:pl-5">
+                <p className="font-mono text-[10px] font-bold uppercase text-danger">Trade-offs</p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-ink-secondary">
                   {activeArch.tradeOffs.cons.map((c) => (
                     <li key={c}>{c}</li>
                   ))}
@@ -893,14 +1042,14 @@ export default function AcademyPage() {
               </div>
             </div>
             <div>
-              <p className="font-mono text-[10px] uppercase text-[#a78bfa]">Implementation Steps</p>
-              <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[#c6cde4]">
+              <p className="font-mono text-[10px] font-bold uppercase text-accent">Implementation Steps</p>
+              <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-ink-secondary max-w-[68ch]">
                 {activeArch.implementationSteps.map((s) => (
                   <li key={s}>{s}</li>
                 ))}
               </ol>
             </div>
-            <p className="border-t border-white/10 pt-2 text-[#e8d5a8]">
+            <p className="border-t border-line pt-3 font-semibold text-amber">
               Practical Project: {activeArch.practicalProject}
             </p>
           </div>
@@ -909,8 +1058,8 @@ export default function AcademyPage() {
 
       {/* 04 — Development Laboratories & 07 — Assignment Chambers */}
       {(activeChamber === 'labs' || activeChamber === 'assignments') && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-4">
             <select
               aria-label="Select track"
               value={activeTrack.id}
@@ -921,7 +1070,7 @@ export default function AcademyPage() {
                   openLesson(next.lessons[0].id, 'labs');
                 }
               }}
-              className="border border-white/12 bg-[#0d101f] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
+              className="nocturne-field py-2 text-xs font-semibold text-ink"
             >
               {displayTracks.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -933,7 +1082,7 @@ export default function AcademyPage() {
               aria-label="Select lesson exercise"
               value={activeLesson.id}
               onChange={(e) => openLesson(e.target.value, 'labs')}
-              className="min-w-0 flex-1 border border-white/12 bg-[#0d101f] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
+              className="nocturne-field min-w-0 flex-1 py-2 text-xs font-semibold text-ink"
             >
               {activeTrack.lessons.map((l) => {
                 const blockedBy = unmetPrerequisiteIds(l);
@@ -954,48 +1103,50 @@ export default function AcademyPage() {
               onSubmitSolution={handleSubmitSolution}
             />
           ) : (
-            <p className="border border-white/10 bg-[#121526]/92 p-4 text-xs text-[#a7b0cf]">Generate your AI learning plan in the Grand Entrance before starting assignments.</p>
+            <p className="py-4 text-xs text-ink-secondary">
+              Generate your AI learning plan in the Grand Entrance before starting assignments.
+            </p>
           )}
         </div>
       )}
 
       {/* 05 — Knowledge Library */}
       {activeChamber === 'library' && (
-        <div className="space-y-3 border border-white/10 bg-[#121526]/92 p-3.5">
+        <section className="space-y-4 border-t border-line pt-5">
           <div className="flex items-center gap-2">
-            <BookOpen className="h-4 w-4 text-[#c4b5fd]" />
-            <h3 className="text-sm font-medium text-[#f1f0f7]">Knowledge Library</h3>
+            <BookOpen className="h-4 w-4 text-accent" />
+            <h3 className="font-display text-lg font-bold text-ink">Knowledge Library</h3>
           </div>
           <input
             type="text"
             value={libraryFilter}
             onChange={(e) => setLibraryFilter(e.target.value)}
             placeholder="Filter lessons, patterns, concepts, or references…"
-            className="w-full border border-white/12 bg-[#0b0e1b] px-3 py-1.5 text-xs text-[#f1f0f7] focus:border-[#a78bfa] focus:outline-none"
+            className="nocturne-field w-full py-2 text-xs text-ink placeholder:text-ink-muted"
           />
-          <div className="max-h-[420px] space-y-2 overflow-y-auto">
+          <div className="max-h-[460px] divide-y divide-line overflow-y-auto">
             {libraryItems.map((it) => (
               <button
                 key={`${it.kind}-${it.id}`}
                 type="button"
                 onClick={it.action}
-                className="block w-full border border-white/10 bg-[#0d101f] p-2.5 text-left hover:border-[#a78bfa]/65"
+                className="block w-full py-3 text-left hover:text-accent cursor-pointer transition-colors"
               >
-                <p className="font-mono text-[10px] uppercase text-[#a78bfa]">{it.kind}</p>
-                <p className="mt-0.5 text-xs font-medium text-[#f1f0f7]">{it.label}</p>
-                <p className="mt-0.5 line-clamp-2 text-[11px] text-[#9da7cb]">{it.summary}</p>
+                <p className="font-mono text-[10px] font-bold uppercase text-accent">{it.kind}</p>
+                <p className="mt-0.5 text-[13px] font-bold text-ink">{it.label}</p>
+                <p className="mt-0.5 line-clamp-2 text-[11.5px] text-ink-secondary max-w-[68ch]">{it.summary}</p>
               </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
       {/* 06 — Lecture Theatre (Real YouTube API when configured; zero fabricated videos) */}
       {activeChamber === 'theatre' && (
-        <div className="space-y-3 border border-white/10 bg-[#121526]/92 p-3.5">
+        <section className="space-y-4 border-t border-line pt-5">
           <div className="flex items-center gap-2">
-            <PlayCircle className="h-4 w-4 text-[#c4b5fd]" />
-            <h3 className="text-sm font-medium text-[#f1f0f7]">Lecture Theatre</h3>
+            <PlayCircle className="h-4 w-4 text-accent" />
+            <h3 className="font-display text-lg font-bold text-ink">Lecture Theatre</h3>
           </div>
 
           <form
@@ -1003,34 +1154,34 @@ export default function AcademyPage() {
               e.preventDefault();
               void loadVideos(videoQueryInput);
             }}
-            className="flex gap-2"
+            className="flex gap-3 items-center"
           >
             <input
               type="text"
               value={videoQueryInput}
               onChange={(e) => setVideoQueryInput(e.target.value)}
               placeholder="Search programming or architecture tutorials…"
-              className="min-w-0 flex-1 border border-white/12 bg-[#0b0e1b] px-3 py-1.5 text-xs text-[#f1f0f7] focus:border-[#a78bfa] focus:outline-none"
+              className="nocturne-field min-w-0 flex-1 py-2 text-xs text-ink placeholder:text-ink-muted"
             />
             <button
               type="submit"
-              className="border border-[#c4b5fd]/60 bg-[#3a2f6e] px-3 py-1.5 text-xs font-medium text-white"
+              className="min-h-[38px] rounded bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white cursor-pointer"
             >
               Search
             </button>
           </form>
 
-          {videoState.loading && <p className="text-xs text-[#9da7cb]">Querying YouTube Data API…</p>}
+          {videoState.loading && <p className="text-xs font-medium text-ink-muted">Querying YouTube Data API…</p>}
 
           {!videoState.loading && videoState.note && (
-            <div className="space-y-2 border border-white/10 bg-[#0d101f] p-3 text-xs text-[#c6cde4]">
+            <div className="space-y-2.5 border-t border-b border-line py-4 text-xs text-ink-secondary">
               <p>{videoState.note}</p>
               {videoState.searchUrl && (
                 <a
                   href={videoState.searchUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 border border-[#a78bfa]/60 px-2.5 py-1 text-[#c4b5fd] hover:bg-[#1f1b3c]"
+                  className="inline-flex items-center gap-1.5 font-bold text-accent hover:underline"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   Search directly on YouTube
@@ -1040,28 +1191,31 @@ export default function AcademyPage() {
           )}
 
           {videoState.videos.length > 0 && (
-            <div className="space-y-3">
+            <div className="divide-y divide-line">
               {videoState.videos.map((v) => (
-                <div key={v.videoId} className="space-y-2 border border-white/10 bg-[#0d101f] p-2.5">
-                  <div className="aspect-video w-full bg-black">
-                    <iframe
-                      title={v.title}
-                      src={v.embedUrl}
-                      allow="accelerometer; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                      className="h-full w-full"
-                    />
+                <div key={v.videoId} className="space-y-2.5 py-4">
+                  {/* Recessed Proscenium Screening Aperture */}
+                  <div className="p-2 bg-[#2a2335] border-y-4 border-x-8 border-[#8c6745]/75">
+                    <div className="aspect-video w-full overflow-hidden bg-black">
+                      <iframe
+                        title={v.title}
+                        src={v.embedUrl}
+                        allow="accelerometer; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                        className="h-full w-full"
+                      />
+                    </div>
                   </div>
                   <div className="flex items-start justify-between gap-2 text-xs">
                     <div>
-                      <p className="font-medium text-[#f1f0f7]">{v.title}</p>
-                      <p className="text-[11px] text-[#9da7cb]">{v.channelTitle}</p>
+                      <p className="font-semibold text-ink">{v.title}</p>
+                      <p className="text-[11px] text-ink-muted">{v.channelTitle}</p>
                     </div>
                     <a
                       href={v.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="shrink-0 text-[#c4b5fd] hover:underline"
+                      className="shrink-0 font-semibold text-accent hover:underline"
                     >
                       Open
                     </a>
@@ -1070,7 +1224,7 @@ export default function AcademyPage() {
               ))}
             </div>
           )}
-        </div>
+        </section>
       )}
 
       {/* 08 — Discussion Forum */}

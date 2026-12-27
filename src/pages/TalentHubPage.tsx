@@ -142,7 +142,7 @@ export default function TalentHubPage() {
           description="Use Opportunities, Services, and Organizations above while migration 0021_draftwork_ecosystem.sql is awaiting deployment."
         />
       ) : error ? (
-        <div className="border border-line bg-surface rounded-lg px-4 py-3 text-sm text-danger">{error}</div>
+        <div className="border-b border-line py-3 text-sm text-danger">{error}</div>
       ) : loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {Array.from({ length: 4 }).map((_, i) => <SkeletonRow key={i} className="h-44" />)}
@@ -161,7 +161,7 @@ export default function TalentHubPage() {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {developers.map((d) => (
-                  <article key={d.username} className="border border-line bg-surface rounded-lg p-5 space-y-2.5">
+                  <article key={d.username} className="border-b border-line py-4 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <Link to={`/u/${d.username}`} className="font-semibold text-ink hover:text-accent">
                         {d.displayName}

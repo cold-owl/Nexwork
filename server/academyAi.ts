@@ -31,7 +31,7 @@ export interface AcademyAiReply {
   statusNote?: string;
 }
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-helium';
 const DEFAULT_OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
 const DEFAULT_ANTHROPIC_ENDPOINT = 'https://api.anthropic.com/v1/messages';
 
@@ -184,7 +184,7 @@ export function resolveAcademyAiConfig(): ResolvedAcademyAiConfig {
             : DEFAULT_OPENAI_ENDPOINT
   );
   const defaultModel = provider === 'anthropic'
-    ? 'claude-3-5-sonnet-latest'
+    ? 'claude-sonnet-4-5'
     : normalizedProviderName === 'openrouter'
       ? 'openai/gpt-4o-mini'
       : normalizedProviderName === 'groq'
@@ -449,7 +449,7 @@ export async function runAcademyAi(params: {
     }
 
     if (config.provider === 'anthropic' && config.endpoint) {
-      const model = config.model || 'claude-3-5-sonnet-latest';
+      const model = config.model || 'claude-sonnet-4-5';
       const resp = await fetchWithTimeoutAndRetry(config.endpoint, {
         method: 'POST',
         headers: {

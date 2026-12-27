@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { SpatialSceneData, SpatialSceneKind, TierRenderConfig } from '../../lib/spatialEngine';
 import { createSpatialPalette, type SpatialPalette } from './spatialMaterials';
 import {
@@ -124,13 +123,9 @@ export default function SpatialCanvas({
     }
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMapping = THREE.NoToneMapping;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, tierConfig.maxPixelRatio));
-    renderer.shadowMap.enabled = tierConfig.shadows;
-    if (tierConfig.shadows) {
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    }
+    renderer.shadowMap.enabled = false;
     renderer.setClearColor(0x000000, 0);
 
     const width = Math.max(container.clientWidth, 240);
@@ -143,37 +138,19 @@ export default function SpatialCanvas({
 
     const isDarkInit = themeRef.current === 'dark';
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(isDarkInit ? 0x0a0c10 : 0xe9edf3, 0.048);
+    scene.fog = new THREE.FogExp2(isDarkInit ? 0x1d2338 : 0xf4ecda, 0.032);
     sceneRef.current = scene;
 
-    // Studio environment reflections (PMREM + RoomEnvironment) on every WebGL device
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTarget = tierConfig.enableEnvMap ? pmrem.fromScene(new RoomEnvironment(), 0.04) : null;
-    if (envTarget) scene.environment = envTarget.texture;
-    pmrem.dispose();
-
-    // Warm/cool 3-point architectural lighting rig
-    const hemi = new THREE.HemisphereLight(0xaec8f2, 0x1a1f2a, isDarkInit ? 0.95 : 1.25);
+    // Warm-key / cool-sky-fill / warm-rim 3-point toon lighting matching IllustratedArtifactViewport
+    const hemi = new THREE.HemisphereLight(isDarkInit ? 0xc8d8f8 : 0xeef4ff, isDarkInit ? 0x3b3556 : 0x9e8f78, isDarkInit ? 0.96 : 1.05);
     scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xfff1df, isDarkInit ? 2.1 : 1.75);
+    const key = new THREE.DirectionalLight(0xfff3d8, isDarkInit ? 1.95 : 1.85);
     key.position.set(5.5, 7.5, 5.5);
-    if (tierConfig.shadows) {
-      key.castShadow = true;
-      key.shadow.mapSize.set(1024, 1024);
-      key.shadow.camera.near = 1;
-      key.shadow.camera.far = 20;
-      key.shadow.camera.left = -4.5;
-      key.shadow.camera.right = 4.5;
-      key.shadow.camera.top = 4.5;
-      key.shadow.camera.bottom = -4.5;
-      key.shadow.bias = -0.0005;
-      key.shadow.normalBias = 0.02;
-    }
     scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0x5e96ff, isDarkInit ? 1.35 : 0.7);
-    rim.position.set(-6.5, 1.5, -5.0);
+    const rim = new THREE.DirectionalLight(0xffd29d, isDarkInit ? 0.9 : 0.72);
+    rim.position.set(-6.5, 2.5, -5.0);
     scene.add(rim);
     lightsRef.current = { hemi, key, rim };
 
@@ -360,7 +337,6 @@ export default function SpatialCanvas({
 
       built.geometries.forEach((g) => g.dispose());
       palette.disposables.forEach((d) => d.dispose());
-      envTarget?.dispose();
       renderer.dispose();
       // Proactively release WebGL context so mobile browsers never exhaust context slots during SPA navigation
       renderer.forceContextLoss();

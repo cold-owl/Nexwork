@@ -139,7 +139,7 @@ export default function AchievementsPage() {
       </header>
 
       {!user ? (
-        <div className="mt-8 rounded-lg border border-line bg-surface p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="border-b border-line mt-8 py-4 flex flex-wrap items-center justify-between gap-4">
           <p className="text-sm text-ink-secondary">
             Sign in to evaluate these achievements against your actual projects, contributions, learning plans, and published tools.
           </p>
@@ -151,7 +151,7 @@ export default function AchievementsPage() {
         <div
           role="group"
           aria-label="Filter by achievement status"
-          className="inline-flex items-center gap-1 p-1 rounded-lg bg-canvas-subtle border border-line"
+          className="border-b border-line inline-flex items-center gap-1 p-1"
         >
           {(
             [
@@ -189,7 +189,7 @@ export default function AchievementsPage() {
       </div>
 
       {loading ? (
-        <div className="mt-6 divide-y divide-line border border-line rounded-lg bg-surface">
+        <div className="border-b border-line mt-6 divide-y divide-line">
           {[1, 2, 3, 4].map((i) => (
             <div key={i} className="p-5 space-y-2">
               <SkeletonRow className="h-4 w-1/3" />
@@ -200,7 +200,7 @@ export default function AchievementsPage() {
       ) : visible.length === 0 ? (
         <p className="mt-8 text-sm text-ink-muted">No achievements match the selected filters.</p>
       ) : (
-        <div className="mt-6 divide-y divide-line border border-line rounded-lg bg-surface">
+        <div className="border-b border-line mt-6 divide-y divide-line">
           {visible.map((item) => (
             <article
               key={item.id}

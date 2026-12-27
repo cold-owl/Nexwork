@@ -144,14 +144,14 @@ export default function LeaderboardsPage() {
           description="Apply additive migration 0021_draftwork_ecosystem.sql to activate ecosystem leaderboards and achievements."
         />
       ) : error ? (
-        <div className="border border-line bg-surface rounded-lg px-4 py-3 text-sm text-danger">{error}</div>
+        <div className="border-b border-line py-3 text-sm text-danger">{error}</div>
       ) : loading ? (
         <div className="space-y-3">
           {Array.from({ length: 5 }).map((_, i) => <SkeletonRow key={i} className="h-14" />)}
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <section className="lg:col-span-2 border border-line bg-surface rounded-lg overflow-hidden">
+          <section className="border-b border-line lg:col-span-2 overflow-hidden">
             <div className="px-5 py-3.5 border-b border-line flex items-center gap-2">
               <Trophy className="w-4 h-4 text-accent" />
               <h2 className="text-sm font-semibold text-ink">{TABS.find((t) => t.id === tab)?.label}</h2>
@@ -228,7 +228,7 @@ export default function LeaderboardsPage() {
           </section>
 
           <aside className="space-y-6">
-            <div className="border border-line bg-surface rounded-lg p-5 space-y-3">
+            <div className="border-b border-line py-4 space-y-3">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-accent" />
                 <h2 className="text-sm font-semibold text-ink">Reputation rules</h2>
@@ -240,7 +240,7 @@ export default function LeaderboardsPage() {
               </ul>
             </div>
 
-            <div className="border border-line bg-surface rounded-lg p-5 space-y-3">
+            <div className="border-b border-line py-4 space-y-3">
               <div className="flex items-center gap-2">
                 <Award className="w-4 h-4 text-ink-muted" />
                 <h2 className="text-sm font-semibold text-ink">Ecosystem achievements</h2>

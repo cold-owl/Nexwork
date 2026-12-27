@@ -642,13 +642,13 @@ function buildCivicEntrancePlaza(
     pg.rotation.y = -Math.PI * 0.5;
   }
 
-  // Grand stone paving apron extending 50m from portal doors (sits cleanly ABOVE road datum)
-  addBox(pg, geos, spec.widthM + 30, 0.28, 52, mats.sidewalkStone, 0, -0.06, 25, false, true);
+  // Grand stone paving apron extending 50m from portal doors (solid grounded plinth, zero z-fighting)
+  addBox(pg, geos, spec.widthM + 30, 0.96, 52, mats.sidewalkStone, 0, -0.38, 25, false, true);
   // Wide central ceremonial limestone promenade leading straight into doors
-  addBox(pg, geos, 14.5, 0.3, 50, mats.limestone, 0, -0.05, 24, false, true);
+  addBox(pg, geos, 14.5, 0.16, 50, mats.limestone, 0, 0.14, 24, false, true);
   // Subtle recessed architectural paving joints along central promenade
   for (let pz = 8; pz <= 44; pz += 6) {
-    addBox(pg, geos, 14.5, 0.31, 0.18, mats.basalt, 0, -0.045, pz, false, true);
+    addBox(pg, geos, 14.5, 0.06, 0.24, mats.basalt, 0, 0.22, pz, false, true);
   }
 
   // Twin flanking architectural reflecting pools + granite curbing + landscaped lawn strips
@@ -745,7 +745,7 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     mats.terrainGround,
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.18;
+  ground.position.y = -0.85;
   ground.receiveShadow = true;
   root.add(ground);
 
@@ -779,10 +779,10 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     const mx = Math.cos(a) * (innerStart + armLen * 0.5);
     const mz = Math.sin(a) * (innerStart + armLen * 0.5);
     const arm = new THREE.Group();
-    arm.position.set(mx, -0.1, mz);
+    arm.position.set(mx, 0, mz);
     arm.rotation.y = Math.atan2(Math.cos(a), Math.sin(a));
-    addBox(arm, geos, 26, 0.14, armLen, mats.roadAsphalt, 0, 0, 0, false, true);
-    addBox(arm, geos, 0.4, 0.05, armLen - 40, mats.neonCyan, 0, 0.1, 0, false, false);
+    addBox(arm, geos, 26, 0.96, armLen, mats.roadAsphalt, 0, -0.46, 0, false, true);
+    addBox(arm, geos, 0.55, 0.08, armLen - 40, mats.neonCyan, 0, 0.08, 0, false, false);
     root.add(arm);
   }
 
@@ -812,11 +812,24 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     const mx = (sx + ex) * 0.5;
     const mz = (sz + ez) * 0.5;
 
+    const isBridge = seg.kind === 'bridge';
     const roadGroup = new THREE.Group();
-    roadGroup.position.set(mx, seg.kind === 'bridge' ? 6.0 : -0.09, mz);
+    roadGroup.position.set(mx, isBridge ? 6.0 : 0, mz);
     roadGroup.rotation.y = angle;
 
-    const deck = addBox(roadGroup, geos, seg.widthM, seg.kind === 'bridge' ? 1.8 : 0.16, length, mats.roadAsphalt, 0, 0, 0, false, true);
+    const deck = addBox(
+      roadGroup,
+      geos,
+      seg.widthM,
+      isBridge ? 1.8 : 0.96,
+      length,
+      mats.roadAsphalt,
+      0,
+      isBridge ? 0 : -0.46,
+      0,
+      false,
+      true,
+    );
     deck.receiveShadow = true;
 
     for (const side of [-1, 1]) {
@@ -824,18 +837,30 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
         roadGroup,
         geos,
         4.2,
-        0.24,
+        isBridge ? 0.42 : 1.12,
         length,
         mats.sidewalkStone,
         side * (seg.widthM * 0.5 + 2.1),
-        0.04,
+        isBridge ? 0.92 : -0.4,
         0,
         false,
         true,
       );
     }
 
-    addBox(roadGroup, geos, 0.35, 0.05, Math.max(10, length - 12), mats.lightFunctionalPath, 0, 0.1, 0, false, false);
+    addBox(
+      roadGroup,
+      geos,
+      0.48,
+      0.08,
+      Math.max(10, length - 12),
+      mats.lightFunctionalPath,
+      0,
+      isBridge ? 0.95 : 0.08,
+      0,
+      false,
+      false,
+    );
 
     if (seg.kind === 'bridge') {
       const pierCount = Math.max(2, Math.floor(length / 90));
@@ -923,25 +948,25 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     root.add(proxyMesh);
     buildingSelectionMeshes.push(proxyMesh);
 
-    // Subtle crisp architectural ground perimeter frame & crown rim for Atlas hover/selection
+    // Crisp inked sketchbook ground perimeter frame & crown rim for Atlas hover/selection
     const accentHexMap: Record<MegabuildingSpec['accentKey'], number> = {
-      violet: 0xa855f7,
-      cyan: 0x22d3ee,
-      blue: 0x3b82f6,
-      amber: 0xf59e0b,
-      white: 0xdbeafe,
+      violet: 0x4f46b8,
+      cyan: 0x2d7d76,
+      blue: 0x3b6cb5,
+      amber: 0xc76f2d,
+      white: 0x221c33,
     };
-    const hlColor = accentHexMap[spec.accentKey] ?? 0xa855f7;
+    const hlColor = accentHexMap[spec.accentKey] ?? 0x4f46b8;
     const hlMat = new THREE.MeshBasicMaterial({
       color: hlColor,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.9,
       depthWrite: false,
     });
     const beaconMat = new THREE.MeshBasicMaterial({
       color: hlColor,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.72,
       depthWrite: false,
     });
     extraDisposables.push(hlMat, beaconMat);
@@ -977,6 +1002,42 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     buildingHighlightFrames.set(d.id, { group: hlGroup, mat: hlMat, beaconMat });
 
     streamer.retainAsset(`district:${d.id}:lod3`);
+  }
+
+  // Unified hand-inked architectural line pass across hero buildings & transit network
+  const inkEdgeTargets: THREE.Object3D[] = [
+    ...Object.values(districts).flatMap((h) => [h.lod3Group, h.lod1Group, h.lod0Group]),
+    physicalTransit.root,
+  ];
+  const inkEdgeCache = new WeakMap<THREE.BufferGeometry, THREE.EdgesGeometry>();
+  let inkEdgeCount = 0;
+  for (const target of inkEdgeTargets) {
+    const meshesToInk: THREE.Mesh[] = [];
+    target.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && !(obj instanceof THREE.InstancedMesh) && obj.visible) {
+        const mat = obj.material;
+        if (mat instanceof THREE.MeshToonMaterial && !mat.transparent) {
+          meshesToInk.push(obj);
+        }
+      }
+    });
+    for (const mesh of meshesToInk) {
+      if (inkEdgeCount >= 420) break;
+      const geo = mesh.geometry;
+      const posAttr = geo.getAttribute('position');
+      if (!posAttr || posAttr.count > 260) continue;
+      let edges = inkEdgeCache.get(geo);
+      if (!edges) {
+        edges = new THREE.EdgesGeometry(geo, 32);
+        inkEdgeCache.set(geo, edges);
+        extraDisposables.push(edges);
+      }
+      const line = new THREE.LineSegments(edges, mats.inkLineMat);
+      line.renderOrder = 1;
+      line.raycast = () => {};
+      mesh.add(line);
+      inkEdgeCount += 1;
+    }
   }
 
   let activeHoveredId: MasterplanDistrictId | null = null;

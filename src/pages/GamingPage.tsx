@@ -688,7 +688,7 @@ export default function GamingPage() {
           className="mt-8"
         >
           {tab === 'nysor' ? (
-            <div className="mb-8 border-l-2 border-accent pl-5 py-1 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="mb-8 border-b border-accent pb-2 py-1 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="max-w-2xl">
                 <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-ink-muted">Independent repository</p>
                 <h2 className="mt-1 font-display text-lg font-semibold text-ink">
@@ -767,7 +767,7 @@ export default function GamingPage() {
               <SkeletonRow />
             </div>
           ) : missionsError ? (
-            <div className="border-l-2 border-danger pl-4 py-2 text-sm text-danger">
+            <div className="border-b border-danger pb-2 py-2 text-sm text-danger">
               {missionsError}
             </div>
           ) : filteredMissions.length === 0 ? (
@@ -797,10 +797,10 @@ export default function GamingPage() {
                       type="button"
                       onClick={() => handleOpenMission(m.slug)}
                       aria-pressed={selected}
-                      className={`w-full text-left py-4 px-3 -mx-3 transition-colors cursor-pointer border-l-2 ${
+                      className={`w-full text-left py-4 px-3 -mx-3 transition-colors cursor-pointer border-b ${
                         selected
-                          ? 'border-l-accent bg-accent-soft/45'
-                          : 'border-l-transparent hover:border-l-line-strong hover:bg-accent-soft/20'
+                          ? 'border-accent bg-accent-soft/45'
+                          : 'border-transparent hover:border-line-strong hover:bg-accent-soft/20'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
@@ -906,7 +906,7 @@ export default function GamingPage() {
                     {feedback ? (
                       <div
                         role="status"
-                        className={`mt-6 border-l-2 pl-4 py-1.5 text-sm ${
+                        className={`mt-6 border-b pb-2 py-1.5 text-sm ${
                           feedback.kind === 'ok'
                             ? 'border-ok text-ok'
                             : 'border-danger text-danger'

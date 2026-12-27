@@ -305,7 +305,7 @@ function ChallengeListView() {
       </div>
 
       {createOpen && user ? (
-        <form onSubmit={handleCreate} className="border border-line bg-surface rounded-lg p-6 space-y-5">
+        <form onSubmit={handleCreate} className="border-b border-line py-4 space-y-5">
           <div className="flex items-center justify-between border-b border-line pb-3">
             <h2 className="text-base font-semibold text-ink">Publish a new challenge</h2>
             <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
@@ -473,7 +473,7 @@ function ChallengeListView() {
           description="The Challenges schema (0021_draftwork_ecosystem.sql) has not been applied to this database environment yet. No placeholder records are shown."
         />
       ) : error ? (
-        <div className="border border-line bg-surface rounded-lg px-4 py-3 text-sm text-danger">{error}</div>
+        <div className="border-b border-line py-3 text-sm text-danger">{error}</div>
       ) : loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {Array.from({ length: 6 }).map((_, i) => <SkeletonRow key={i} className="h-48" />)}
@@ -487,7 +487,7 @@ function ChallengeListView() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {items.map((c) => (
-            <article key={c.id} className="border border-line bg-surface rounded-lg p-5 flex flex-col justify-between gap-4 hover:border-line-strong transition-colors">
+            <article key={c.id} className="border-b border-line py-4 flex flex-col justify-between gap-4 hover: transition-colors">
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2 text-xs font-mono text-ink-muted">
                   <span>{computeChallengeCategoryLabel(c.category)}</span>
@@ -801,11 +801,11 @@ function ChallengeDetailView({ slug }: { slug: string }) {
       </div>
 
       {notice ? (
-        <div className="border border-line bg-surface rounded-md px-4 py-2.5 text-sm text-ink">{notice}</div>
+        <div className="border-b border-line py-2.5 text-sm text-ink">{notice}</div>
       ) : null}
 
       {reportOpen ? (
-        <form onSubmit={handleReport} className="border border-line bg-surface rounded-lg p-4 space-y-3">
+        <form onSubmit={handleReport} className="border-b border-line py-4 space-y-3">
           <label className={labelCls} htmlFor="rep-reason">Report or dispute reason</label>
           <input id="rep-reason" className={inputCls} required minLength={8} value={reportReason} onChange={(e) => setReportReason(e.target.value)} placeholder="Describe the policy violation or award dispute..." />
           <div className="flex justify-end gap-2">
@@ -815,7 +815,7 @@ function ChallengeDetailView({ slug }: { slug: string }) {
         </form>
       ) : null}
 
-      <header className="border border-line bg-surface rounded-lg p-6 space-y-4">
+      <header className="border-b border-line py-4 space-y-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono text-ink-muted">
           <span className="uppercase text-ink">{statusText(challenge.status)}</span>
           <span>{computeChallengeCategoryLabel(challenge.category)}</span>
@@ -875,7 +875,7 @@ function ChallengeDetailView({ slug }: { slug: string }) {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <section className="lg:col-span-2 space-y-6">
-          <div className="border border-line bg-canvas-subtle rounded-lg p-6 space-y-4">
+          <div className="border-b border-line py-4 space-y-4">
             <h2 className="text-base font-semibold text-ink">Problem description</h2>
             <p className="text-sm text-ink-secondary whitespace-pre-wrap leading-relaxed">{challenge.description}</p>
             {challenge.expectedOutcome ? (
@@ -893,14 +893,14 @@ function ChallengeDetailView({ slug }: { slug: string }) {
           </div>
 
           {awards.length > 0 ? (
-            <div className="border border-line bg-surface rounded-lg p-6 space-y-4">
+            <div className="border-b border-line py-4 space-y-4">
               <div className="flex items-center gap-2">
                 <Award className="w-4 h-4 text-accent" />
                 <h2 className="text-base font-semibold text-ink">Awarded solutions</h2>
               </div>
               <div className="space-y-3">
                 {awards.map((a) => (
-                  <div key={a.id} className="border border-line bg-canvas rounded-md p-4 space-y-2">
+                  <div key={a.id} className="border-b border-line py-4 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                       <span className="text-ink font-semibold">
                         Rank #{a.awardRank} · {a.awardedPoints} rep {a.isPartial ? '(partial)' : ''}
@@ -940,7 +940,7 @@ function ChallengeDetailView({ slug }: { slug: string }) {
                 const canReviewSub = Boolean(user && (isCreator || isAdmin || isMod || user.id === sub.submitterUserId));
 
                 return (
-                  <article key={sub.id} className="border border-line bg-surface rounded-lg p-5 space-y-4">
+                  <article key={sub.id} className="border-b border-line py-4 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-ink-muted">
@@ -979,7 +979,7 @@ function ChallengeDetailView({ slug }: { slug: string }) {
                     ) : null}
 
                     {awardTargetId === sub.id ? (
-                      <form onSubmit={handleIssueAward} className="border border-line bg-canvas rounded-md p-4 space-y-3">
+                      <form onSubmit={handleIssueAward} className="border-b border-line py-4 space-y-3">
                         <h4 className="text-xs font-mono uppercase tracking-wider text-ink">Issue award for this submission</h4>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
@@ -1013,7 +1013,7 @@ function ChallengeDetailView({ slug }: { slug: string }) {
                     {subReviews.length > 0 ? (
                       <div className="border-t border-line pt-3 space-y-2.5">
                         {subReviews.map((r) => (
-                          <div key={r.id} className="text-xs border-l-2 border-line pl-3 space-y-0.5">
+                          <div key={r.id} className="text-xs border-b border-line pb-2 space-y-0.5">
                             <p className="font-mono text-ink-muted">
                               @{r.reviewerUsername} · {r.reviewType.replace(/_/g, ' ')}
                               {r.score !== null ? ` · Score ${r.score}/100` : ''}
@@ -1061,7 +1061,7 @@ function ChallengeDetailView({ slug }: { slug: string }) {
         </section>
 
         <aside className="space-y-6">
-          <div className="border border-line bg-surface rounded-lg p-5 space-y-3">
+          <div className="border-b border-line py-4 space-y-3">
             <h2 className="text-sm font-semibold text-ink">Challenge facts</h2>
             <dl className="space-y-2 text-xs">
               <div className="flex justify-between gap-2">
@@ -1093,7 +1093,7 @@ function ChallengeDetailView({ slug }: { slug: string }) {
           </div>
 
           {guildEntries.length > 0 ? (
-            <div className="border border-line bg-surface rounded-lg p-5 space-y-3">
+            <div className="border-b border-line py-4 space-y-3">
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-ink-muted" />
                 <h2 className="text-sm font-semibold text-ink">Participating guilds</h2>
@@ -1113,7 +1113,7 @@ function ChallengeDetailView({ slug }: { slug: string }) {
           ) : null}
 
           {canSubmit ? (
-            <form onSubmit={handleSubmitSolution} className="border border-line bg-surface rounded-lg p-5 space-y-3">
+            <form onSubmit={handleSubmitSolution} className="border-b border-line py-4 space-y-3">
               <h2 className="text-sm font-semibold text-ink">Submit a solution</h2>
               <div>
                 <label className={labelCls} htmlFor="sub-title">Title</label>
@@ -1151,12 +1151,12 @@ function ChallengeDetailView({ slug }: { slug: string }) {
               </Button>
             </form>
           ) : !user ? (
-            <div className="border border-line bg-surface rounded-lg p-5 space-y-3 text-sm text-ink-secondary">
+            <div className="border-b border-line py-4 space-y-3 text-sm text-ink-secondary">
               <p>Sign in to submit a solution or star this challenge.</p>
               <LinkButton to={`/login?next=/challenges/${challenge.slug}`} className="w-full">Sign in</LinkButton>
             </div>
           ) : isCreator ? (
-            <div className="border border-line bg-canvas-subtle rounded-lg p-4 text-xs text-ink-muted">
+            <div className="border-b border-line py-4 text-xs text-ink-muted">
               Challenge creators cannot submit solutions or award points to themselves.
             </div>
           ) : null}

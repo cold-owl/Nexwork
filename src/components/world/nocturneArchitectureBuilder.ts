@@ -44,7 +44,7 @@ export interface BuiltMegabuilding {
   doorRig: SlidingDoorRig;
   elevatorRig: ElevatorRig;
   interactableMeshes: THREE.Mesh[];
-  occupancyMats: THREE.MeshStandardMaterial[];
+  occupancyMats: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial>;
 }
 
 function trackGeo<T extends THREE.BufferGeometry>(geos: THREE.BufferGeometry[], g: T): T {
@@ -179,55 +179,73 @@ function pickPalette(spec: MegabuildingSpec, mats: NocturneMaterialLibrary) {
   }
 }
 
-/** Generate a crisp brushed-anodized architectural signage plate texture for entrances & directory stations */
+/** Generate a crisp illustrated vellum architectural inscription plaque matching the sketchbook palette */
 function makeSignageTexture(title: string, subtitle: string, accentCss: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 1024;
-  c.height = 128;
+  c.height = 148;
   const ctx = c.getContext('2d')!;
 
-  // Subtle brushed-anodized dark slate gradient (avoids stark pitch-black sticker look)
+  // Warm parchment vellum plaque base
   const bg = ctx.createLinearGradient(0, 0, 0, c.height);
-  bg.addColorStop(0, '#1c2330');
-  bg.addColorStop(0.5, '#131924');
-  bg.addColorStop(1, '#0e131c');
+  bg.addColorStop(0, '#fbf6eb');
+  bg.addColorStop(1, '#ede1c9');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, c.width, c.height);
 
-  // Subtle horizontal brushed-metal sheen lines
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.022)';
-  for (let y = 4; y < c.height; y += 6) {
-    ctx.fillRect(0, y, c.width, 1);
+  // Subtle horizontal sketchbook ruling lines
+  ctx.strokeStyle = 'rgba(34, 28, 51, 0.08)';
+  ctx.lineWidth = 1;
+  for (let y = 18; y < c.height; y += 16) {
+    ctx.beginPath();
+    ctx.moveTo(14, y);
+    ctx.lineTo(c.width - 14, y);
+    ctx.stroke();
   }
 
-  // Fine inset metallic border bevel
-  ctx.strokeStyle = 'rgba(210, 224, 242, 0.24)';
+  // Hand-inked outer & inset frame borders
+  ctx.strokeStyle = '#221c33';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(5, 5, c.width - 10, c.height - 10);
   ctx.lineWidth = 2;
-  ctx.strokeRect(10, 10, c.width - 20, c.height - 20);
+  ctx.strokeRect(16, 16, c.width - 32, c.height - 32);
 
-  // Restrained accent vertical keyline & fine bottom hairline
+  // District accent vertical bar & bottom datum rule
   ctx.fillStyle = accentCss;
-  ctx.fillRect(10, 10, 5, c.height - 20);
-  ctx.globalAlpha = 0.72;
-  ctx.fillRect(10, c.height - 13, c.width - 20, 2);
-  ctx.globalAlpha = 1;
+  ctx.fillRect(16, 16, 12, c.height - 32);
+  ctx.fillRect(16, c.height - 22, c.width - 32, 4);
+
+  // Brass corner mounting rivets
+  ctx.fillStyle = '#c9834b';
+  ctx.strokeStyle = '#221c33';
+  ctx.lineWidth = 2;
+  for (const [rx, ry] of [
+    [32, 30],
+    [c.width - 32, 30],
+    [32, c.height - 30],
+    [c.width - 32, c.height - 30],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(rx, ry, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
 
   // Dynamic font fit so long titles retain generous horizontal breathing room
-  const upperTitle = title.toUpperCase();
-  const maxTextW = c.width - 96;
-  let titlePx = 38;
-  ctx.font = `600 ${titlePx}px Inter, system-ui, sans-serif`;
-  while (titlePx > 24 && ctx.measureText(upperTitle).width > maxTextW) {
+  const maxTextW = c.width - 130;
+  let titlePx = 44;
+  ctx.font = `700 ${titlePx}px "Archivo", "Manrope", system-ui, sans-serif`;
+  while (titlePx > 26 && ctx.measureText(title).width > maxTextW) {
     titlePx -= 2;
-    ctx.font = `600 ${titlePx}px Inter, system-ui, sans-serif`;
+    ctx.font = `700 ${titlePx}px "Archivo", "Manrope", system-ui, sans-serif`;
   }
-  ctx.fillStyle = '#edf2f8';
+  ctx.fillStyle = '#1e1a2e';
   ctx.textBaseline = 'middle';
-  ctx.fillText(upperTitle, 42, 50);
+  ctx.fillText(title, 54, 58);
 
-  ctx.font = '500 18px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#9aaec8';
-  ctx.fillText(subtitle.toUpperCase(), 42, 88);
+  ctx.font = '600 20px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#4e4466';
+  ctx.fillText(subtitle.toUpperCase(), 54, 102);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -251,7 +269,7 @@ export function buildEnclosedMegabuilding(
   const lod0Group = new THREE.Group(); // Fine roofline mechanical detail, entrance frames, accent strips
   const interiorGroup = new THREE.Group(); // Real multi-floor interior architecture & furniture
   const interactableMeshes: THREE.Mesh[] = [];
-  const occupancyMats: THREE.MeshStandardMaterial[] = [];
+  const occupancyMats: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial> = [];
 
   const pal = pickPalette(spec, mats);
   const w = spec.widthM;
@@ -733,17 +751,109 @@ export function buildEnclosedMegabuilding(
     addBox(interiorGroup, geos, 0.14, 0.14, 0.26, pal.accent, el.localMinX - 0.55, fl.elevationY + 1.35, elCz + 1.85, false, false);
   }
 
-  // ── STAGE 4: Interior Furniture, Workstations, Bookshelves & Warm Ceiling Cove Lighting ──
-  const occMat = new THREE.MeshStandardMaterial({
-    color: 0xf7ecda,
-    emissive: 0xffdfad,
-    emissiveIntensity: 0.72,
-    roughness: 0.4,
+  // ── STAGE 4: Cel-Shaded Interior Cove Lights, Wainscoting, Beams, Lanterns, Rugs & Storytelling Props ──
+  const occMat = new THREE.MeshToonMaterial({
+    color: 0xfff3d8,
+    emissive: 0xffd585,
+    emissiveIntensity: 0.58,
+    gradientMap: mats.toonGradient,
   });
   disposables.push(occMat);
   occupancyMats.push(occMat);
 
-  // Suspended atrium & corridor ceiling light baffles illuminating EVERY floor cleanly
+  // Shared palette book-spine materials for richly populated bookshelves & desk stacks
+  const bookHexes = [0x4f46b8, 0x2d7d76, 0xc76f2d, 0x6ca875, 0x8f74b8, 0x5c6f91, 0xd4a359, 0xa8565b];
+  const bookMats = bookHexes.map((hex) => {
+    const m = new THREE.MeshToonMaterial({ color: hex, gradientMap: mats.toonGradient });
+    disposables.push(m);
+    return m;
+  });
+  const rugMat = new THREE.MeshToonMaterial({ color: 0xe3d4b8, gradientMap: mats.toonGradient });
+  const rugBorderMat = new THREE.MeshToonMaterial({ color: accentHex, gradientMap: mats.toonGradient });
+  const chalkMat = new THREE.MeshToonMaterial({ color: 0x2f4b47, gradientMap: mats.toonGradient });
+  const pinPaperMat = new THREE.MeshToonMaterial({ color: 0xfbf6eb, gradientMap: mats.toonGradient });
+  const soilMat = new THREE.MeshToonMaterial({ color: 0x5c4636, gradientMap: mats.toonGradient });
+  disposables.push(rugMat, rugBorderMat, chalkMat, pinPaperMat, soilMat);
+
+  // Helper: architectural wall pinboard with pinned sketchbook sheets
+  const addWallPinboard = (x: number, y: number, z: number, rotY: number, w = 4.4, bh = 2.0) => {
+    const board = new THREE.Group();
+    board.position.set(x, y, z);
+    board.rotation.y = rotY;
+    addBox(board, geos, w + 0.24, bh + 0.24, 0.14, mats.warmTimber, 0, 0, 0, false, false);
+    addBox(board, geos, w, bh, 0.16, chalkMat, 0, 0, 0.04, false, false);
+    // Pinned vellum sketchbook sheets inside the board
+    const sheetOffsets = [-w * 0.28, 0.04, w * 0.28];
+    sheetOffsets.forEach((sx, i) => {
+      const sh = addBox(
+        board,
+        geos,
+        w * 0.22,
+        bh * (i === 1 ? 0.62 : 0.48),
+        0.03,
+        pinPaperMat,
+        sx,
+        i === 1 ? 0.06 : -0.08 + (i % 2) * 0.22,
+        0.135,
+        false,
+        false,
+      );
+      sh.rotation.z = (i - 1) * 0.045;
+      // Brass tack pin
+      addBox(board, geos, 0.07, 0.07, 0.05, mats.bronze, sx, bh * 0.26, 0.155, false, false);
+    });
+    interiorGroup.add(board);
+  };
+
+  // Helper: grounded indoor potted architectural tree planter
+  const addIndoorPlanter = (x: number, flY: number, z: number, scale = 1.0) => {
+    const planter = new THREE.Group();
+    planter.position.set(x, flY, z);
+    addBox(planter, geos, 1.45 * scale, 0.62 * scale, 1.45 * scale, mats.warmTimber, 0, 0.31 * scale, 0, true, true);
+    addBox(planter, geos, 1.58 * scale, 0.12 * scale, 1.58 * scale, mats.bronze, 0, 0.64 * scale, 0, false, true);
+    addBox(planter, geos, 1.25 * scale, 0.08 * scale, 1.25 * scale, soilMat, 0, 0.63 * scale, 0, false, false);
+    const trunk = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(0.09 * scale, 0.14 * scale, 1.65 * scale, 7)),
+      mats.treeBark,
+    );
+    trunk.position.set(0, 1.42 * scale, 0);
+    planter.add(trunk);
+    const c1 = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(0.78 * scale, 1)), mats.foliageCanopy);
+    c1.scale.set(1.12, 0.78, 1.12);
+    c1.position.set(0, 2.25 * scale, 0);
+    planter.add(c1);
+    const c2 = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(0.52 * scale, 1)), mats.foliageCanopy);
+    c2.position.set(0.28 * scale, 2.75 * scale, -0.18 * scale);
+    planter.add(c2);
+    interiorGroup.add(planter);
+  };
+
+  // Architectural wainscoting, pilasters, timber ceiling beams, pendant globe lanterns & atrium rug on EVERY floor
+  const aHalfW = spec.atriumWidthM * 0.5;
+  const aHalfD = spec.atriumDepthM * 0.5;
+
+  // Ground atrium central woven rug & physical brass progress gauge column
+  addBox(interiorGroup, geos, Math.min(spec.atriumWidthM - 2.4, 14), 0.03, Math.min(spec.atriumDepthM - 2.4, 12), rugBorderMat, 0, 0.025, 0, false, true);
+  addBox(interiorGroup, geos, Math.min(spec.atriumWidthM - 3.6, 12.6), 0.035, Math.min(spec.atriumDepthM - 3.6, 10.6), rugMat, 0, 0.038, 0, false, true);
+
+  // Architectural brass progress column / wayfinding lectern standing in atrium corner
+  const colX = -aHalfW + 2.1;
+  const colZ = -aHalfD + 2.1;
+  addBox(interiorGroup, geos, 1.2, 0.35, 1.2, mats.travertine, colX, 0.175, colZ, true, true);
+  addBox(interiorGroup, geos, 0.72, 3.6, 0.72, mats.warmTimber, colX, 2.15, colZ, true, true);
+  addBox(interiorGroup, geos, 0.88, 0.18, 0.88, mats.bronze, colX, 4.02, colZ, false, true);
+  addBox(interiorGroup, geos, 0.16, 2.8, 0.78, rugBorderMat, colX, 2.15, colZ, false, false);
+
+  // Ground-floor atrium planters framing the entrance sightline
+  addIndoorPlanter(-aHalfW + 2.0, 0, aHalfD - 2.0, 1.0);
+  addIndoorPlanter(aHalfW - 2.0, 0, aHalfD - 2.0, 1.0);
+  addIndoorPlanter(aHalfW - 2.0, 0, -aHalfD + 2.0, 0.92);
+
+  // Atrium wall pinboards providing visual storytelling directly inside the room walls
+  addWallPinboard(-aHalfW + 0.32, 2.25, 0, Math.PI * 0.5, 4.6, 2.0);
+  addWallPinboard(aHalfW - 0.32, 2.25, 0, -Math.PI * 0.5, 4.6, 2.0);
+
+  // Suspended atrium & corridor ceiling beams, pendant globe lanterns & wainscoting
   for (const fl of spec.floors) {
     const floorStep = spec.floors[1]?.elevationY ?? 5.2;
     const ceilY = fl.elevationY + floorStep - 0.56;
@@ -752,18 +862,50 @@ export function buildEnclosedMegabuilding(
     addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, -hw * 0.58, ceilY, hd * 0.55, false, false);
     addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, hw * 0.58, ceilY, hd * 0.55, false, false);
 
+    // Warm timber dado rails framing north/south/east/west perimeter walls
+    addBox(interiorGroup, geos, spec.widthM - 1.8, 0.12, 0.16, mats.warmTimber, 0, fl.elevationY + 1.05, -hd + 0.72, false, false);
+    addBox(interiorGroup, geos, 0.16, 0.12, spec.depthM - 1.8, mats.warmTimber, -hw + 0.72, fl.elevationY + 1.05, 0, false, false);
+    addBox(interiorGroup, geos, 0.16, 0.12, spec.depthM - 1.8, mats.warmTimber, hw - 0.72, fl.elevationY + 1.05, 0, false, false);
+
+    // Coffered timber ceiling beams spanning corridor width + warm pendant lantern globes
+    for (const bx of [-hw * 0.55, hw * 0.55]) {
+      addBox(interiorGroup, geos, 0.34, 0.42, spec.depthM - 2.4, mats.warmTimber, bx, ceilY + 0.12, 0, false, false);
+      for (const lz of [-aHalfD * 0.6, aHalfD * 0.6]) {
+        const rod = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.03, 0.03, 1.05, 6)), mats.inkLineMat);
+        rod.position.set(bx, ceilY - 0.52, lz);
+        interiorGroup.add(rod);
+        const globe = new THREE.Mesh(trackGeo(geos, new THREE.SphereGeometry(0.28, 10, 8)), occMat);
+        globe.position.set(bx, ceilY - 1.08, lz);
+        interiorGroup.add(globe);
+        const cap = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.24, 0.12, 8)), mats.bronze);
+        cap.position.set(bx, ceilY - 0.85, lz);
+        interiorGroup.add(cap);
+      }
+    }
+
+    // Fluted atrium corner pilasters with base plinths
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const px = sx * (aHalfW - 0.25);
+        const pz = sz * (aHalfD - 0.25);
+        addBox(interiorGroup, geos, 0.92, 0.42, 0.92, mats.travertine, px, fl.elevationY + 0.21, pz, false, true);
+        addBox(interiorGroup, geos, 0.68, floorStep - 0.72, 0.68, pal.primary, px, fl.elevationY + (floorStep - 0.72) * 0.5 + 0.42, pz, true, true);
+        addBox(interiorGroup, geos, 0.88, 0.28, 0.88, mats.bronze, px, fl.elevationY + floorStep - 0.34, pz, false, false);
+      }
+    }
+
     // Elevator lobby floor indicator placard
     const elSignTex = makeSignageTexture(`L${fl.index + 1}`, spec.name.split(' ')[0] ?? 'Floor', accentHex);
     disposables.push(elSignTex);
     const elSignMat = new THREE.MeshBasicMaterial({ map: elSignTex });
     disposables.push(elSignMat);
-    const elPlaque = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(2.2, 0.62)), elSignMat);
+    const elPlaque = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(2.4, 0.68)), elSignMat);
     elPlaque.position.set(el.localMinX - 0.08, fl.elevationY + 2.95, elCz);
     elPlaque.rotation.y = -Math.PI * 0.5;
     interiorGroup.add(elPlaque);
   }
 
-  // Render dedicated room plaques, portal header accent strips & threshold inlays for every endpoint room
+  // Render dedicated architectural wall plaques, portal header accent strips & threshold inlays for every endpoint room
   for (const rm of spec.rooms) {
     if (!rm.endpointId) continue;
     const flY = spec.floors[rm.floorIndex]?.elevationY ?? 0;
@@ -773,20 +915,19 @@ export function buildEnclosedMegabuilding(
     const rCz = (rm.minZ + rm.maxZ) * 0.5;
     const roomAccentHex = rm.accentHex ?? accentHex;
 
-    // Subtle colored architectural inlay band identifying the room's purpose
-    const inlayMat = new THREE.MeshStandardMaterial({
+    // Cel-shaded colored architectural inlay band identifying the room's purpose
+    const inlayMat = new THREE.MeshToonMaterial({
       color: roomAccentHex,
       emissive: roomAccentHex,
-      emissiveIntensity: 0.36,
-      roughness: 0.42,
-      metalness: 0.25,
+      emissiveIntensity: 0.22,
+      gradientMap: mats.toonGradient,
     });
     disposables.push(inlayMat);
 
-    // Mount crisp room placard above doorway facing into the central corridor/atrium
+    // Mount crisp vellum room placard above doorway facing into the central corridor/atrium
     if (rW >= 6.5) {
       const signW = Math.min(rW - 1.4, 6.4);
-      const signH = 0.82;
+      const signH = 0.92;
       const roomTex = makeSignageTexture(
         rm.name,
         `${spec.floors[rm.floorIndex]?.label ?? `L${rm.floorIndex + 1}`} · ${rm.workstationLabel ?? 'Station'}`,
@@ -795,9 +936,11 @@ export function buildEnclosedMegabuilding(
       disposables.push(roomTex);
       const roomSignMat = new THREE.MeshBasicMaterial({ map: roomTex });
       disposables.push(roomSignMat);
+      const portalZ = rm.doorFacing === 'south' ? rm.maxZ - 0.14 : rm.minZ + 0.14;
+      // Timber backing frame around placard
+      addBox(interiorGroup, geos, signW + 0.22, signH + 0.18, 0.12, mats.warmTimber, rCx, flY + 3.72, portalZ + (rm.doorFacing === 'south' ? -0.06 : 0.06), false, false);
       const signPlane = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(signW, signH)), roomSignMat);
       const signY = flY + 3.72;
-      const portalZ = rm.doorFacing === 'south' ? rm.maxZ - 0.14 : rm.minZ + 0.14;
       if (rm.doorFacing === 'south') {
         signPlane.position.set(rCx, signY, portalZ);
         signPlane.rotation.y = 0; // faces +Z into atrium
@@ -807,41 +950,49 @@ export function buildEnclosedMegabuilding(
       }
       interiorGroup.add(signPlane);
 
-      // Subtle architectural lintel accent hairline & threshold inlay strip marking room entrance
-      const portalAccentW = Math.min(rW * 0.52, 5.4);
-      addBox(interiorGroup, geos, portalAccentW, 0.08, 0.14, inlayMat, rCx, flY + 3.24, rm.doorFacing === 'south' ? rm.maxZ - 0.24 : rm.minZ + 0.24, false, false);
+      // Architectural lintel trim bar & threshold floor inlay marking doorway
+      const portalAccentW = Math.min(rW * 0.56, 5.6);
+      addBox(interiorGroup, geos, portalAccentW, 0.1, 0.18, inlayMat, rCx, flY + 3.2, rm.doorFacing === 'south' ? rm.maxZ - 0.24 : rm.minZ + 0.24, false, false);
       const stripZ = rm.doorFacing === 'south' ? rm.maxZ - 0.35 : rm.minZ + 0.35;
-      addBox(interiorGroup, geos, portalAccentW, 0.03, 0.16, inlayMat, rCx, flY + 0.015, stripZ, false, false);
+      addBox(interiorGroup, geos, portalAccentW, 0.035, 0.22, inlayMat, rCx, flY + 0.02, stripZ, false, false);
     } else if (rD >= 6.5) {
-      addBox(interiorGroup, geos, 0.16, 0.03, Math.min(rD * 0.35, 3.2), inlayMat, rCx, flY + 0.015, rCz, false, false);
+      addBox(interiorGroup, geos, 0.22, 0.035, Math.min(rD * 0.35, 3.2), inlayMat, rCx, flY + 0.02, rCz, false, false);
     }
   }
 
-  for (const f of spec.furniture) {
+  spec.furniture.forEach((f, fIdx) => {
     const flY = spec.floors[f.floorIndex]?.elevationY ?? 0;
     const roomPrefix = f.id.split(':')[0];
     const matchingInt = spec.interactables.find((i) => i.roomId === roomPrefix);
     const wsTargetId = matchingInt?.id ?? `${spec.districtId}:int:ws-primary`;
 
     if (f.kind === 'console') {
-      const base = addBox(interiorGroup, geos, f.w, f.h - 0.18, f.d, pal.fin, f.x, flY + (f.h - 0.18) * 0.5, f.z, true, true);
-      addBox(interiorGroup, geos, f.w + 0.14, 0.1, f.d + 0.14, pal.trim, f.x, flY + f.h - 0.1, f.z, false, true);
-      const screen = addBox(interiorGroup, geos, f.w * 0.72, 0.62, 0.08, mats.interiorDisplayBacking, f.x, flY + f.h + 0.34, f.z, false, false);
-      addBox(interiorGroup, geos, f.w * 0.68, 0.06, 0.1, pal.accent, f.x, flY + f.h + 0.04, f.z + 0.02, false, false);
+      // Architectural lectern console with brass trim & framed drafting board screen
+      const base = addBox(interiorGroup, geos, f.w, f.h - 0.18, f.d, mats.warmTimber, f.x, flY + (f.h - 0.18) * 0.5, f.z, true, true);
+      addBox(interiorGroup, geos, f.w + 0.18, 0.12, f.d + 0.18, mats.travertine, f.x, flY + f.h - 0.1, f.z, false, true);
+      addBox(interiorGroup, geos, f.w * 0.78, 0.7, 0.1, mats.bronze, f.x, flY + f.h + 0.38, f.z - 0.02, false, false);
+      const screen = addBox(interiorGroup, geos, f.w * 0.72, 0.62, 0.08, pinPaperMat, f.x, flY + f.h + 0.38, f.z + 0.02, false, false);
+      addBox(interiorGroup, geos, f.w * 0.68, 0.07, 0.12, pal.accent, f.x, flY + f.h + 0.04, f.z + 0.02, false, false);
       base.userData = { interactableId: wsTargetId };
       screen.userData = { interactableId: wsTargetId };
       interactableMeshes.push(base, screen);
     } else if (f.kind === 'kiosk') {
-      const body = addBox(interiorGroup, geos, f.w * 0.7, f.h, f.d * 0.65, pal.fin, f.x, flY + f.h * 0.5, f.z, true, true);
-      const glassPanel = addBox(interiorGroup, geos, f.w * 0.58, 0.68, 0.08, mats.interiorDisplayBacking, f.x, flY + f.h + 0.25, f.z, false, false);
-      addBox(interiorGroup, geos, f.w * 0.74, 0.08, f.d * 0.7, pal.accent, f.x, flY + f.h + 0.04, f.z, false, false);
+      // Wall-style drafting kiosk with warm timber pedestal & framed vellum board
+      const body = addBox(interiorGroup, geos, f.w * 0.72, f.h, f.d * 0.68, mats.warmTimber, f.x, flY + f.h * 0.5, f.z, true, true);
+      addBox(interiorGroup, geos, f.w * 0.76, 0.14, f.d * 0.72, mats.bronze, f.x, flY + 0.07, f.z, false, true);
+      addBox(interiorGroup, geos, f.w * 0.64, 0.76, 0.1, mats.bronze, f.x, flY + f.h + 0.32, f.z - 0.02, false, false);
+      const glassPanel = addBox(interiorGroup, geos, f.w * 0.58, 0.68, 0.08, pinPaperMat, f.x, flY + f.h + 0.32, f.z + 0.02, false, false);
+      addBox(interiorGroup, geos, f.w * 0.74, 0.08, f.d * 0.72, pal.accent, f.x, flY + f.h + 0.04, f.z, false, false);
       body.userData = { interactableId: wsTargetId };
       glassPanel.userData = { interactableId: wsTargetId };
       interactableMeshes.push(body, glassPanel);
     } else if (f.kind === 'counter') {
       const counter = addBox(interiorGroup, geos, f.w, f.h - 0.12, f.d, pal.secondary, f.x, flY + (f.h - 0.12) * 0.5, f.z, true, true);
-      addBox(interiorGroup, geos, f.w + 0.18, 0.12, f.d + 0.22, pal.trim, f.x, flY + f.h - 0.06, f.z, false, true);
-      addBox(interiorGroup, geos, f.w * 0.9, 0.05, 0.08, pal.accent, f.x, flY + f.h * 0.62, f.z + f.d * 0.5 + 0.03, false, false);
+      addBox(interiorGroup, geos, f.w + 0.22, 0.14, f.d + 0.26, mats.travertine, f.x, flY + f.h - 0.06, f.z, false, true);
+      addBox(interiorGroup, geos, f.w * 0.9, 0.06, 0.1, mats.bronze, f.x, flY + f.h * 0.62, f.z + f.d * 0.5 + 0.03, false, false);
+      // Small register book stack + brass bell accent on counter top
+      addBox(interiorGroup, geos, 0.42, 0.09, 0.54, bookMats[fIdx % bookMats.length], f.x - f.w * 0.25, flY + f.h + 0.055, f.z, false, false);
+      addBox(interiorGroup, geos, 0.36, 0.07, 0.46, bookMats[(fIdx + 2) % bookMats.length], f.x - f.w * 0.25, flY + f.h + 0.135, f.z, false, false);
       counter.userData = { interactableId: wsTargetId };
       interactableMeshes.push(counter);
     } else if (f.kind === 'desk' || f.kind === 'table') {
@@ -849,20 +1000,57 @@ export function buildEnclosedMegabuilding(
       for (const sx of [-1, 1]) {
         addBox(interiorGroup, geos, 0.18, f.h - 0.12, f.d - 0.2, pal.fin, f.x + sx * (f.w * 0.5 - 0.25), flY + (f.h - 0.12) * 0.5, f.z, true, true);
       }
-      const mon = addBox(interiorGroup, geos, Math.min(1.1, f.w * 0.35), 0.5, 0.06, mats.interiorDisplayBacking, f.x, flY + f.h + 0.32, f.z - 0.25, false, false);
+      // Framed chalkboard/display stand + stack of hardbound books + brass desk lamp
+      const monW = Math.min(1.15, f.w * 0.36);
+      addBox(interiorGroup, geos, monW + 0.08, 0.56, 0.07, mats.bronze, f.x, flY + f.h + 0.34, f.z - 0.26, false, false);
+      const mon = addBox(interiorGroup, geos, monW, 0.48, 0.06, pinPaperMat, f.x, flY + f.h + 0.34, f.z - 0.22, false, false);
+      addBox(interiorGroup, geos, 0.38, 0.08, 0.46, bookMats[fIdx % bookMats.length], f.x + f.w * 0.3, flY + f.h + 0.04, f.z + 0.1, false, false);
+      addBox(interiorGroup, geos, 0.34, 0.07, 0.4, bookMats[(fIdx + 3) % bookMats.length], f.x + f.w * 0.3, flY + f.h + 0.115, f.z + 0.08, false, false);
+      // Warm brass desk lamp on opposite corner
+      addBox(interiorGroup, geos, 0.18, 0.04, 0.18, mats.bronze, f.x - f.w * 0.32, flY + f.h + 0.02, f.z - 0.12, false, false);
+      addBox(interiorGroup, geos, 0.04, 0.34, 0.04, mats.bronze, f.x - f.w * 0.32, flY + f.h + 0.2, f.z - 0.12, false, false);
+      addBox(interiorGroup, geos, 0.24, 0.12, 0.24, occMat, f.x - f.w * 0.32, flY + f.h + 0.38, f.z - 0.12, false, false);
       top.userData = { interactableId: wsTargetId };
       mon.userData = { interactableId: wsTargetId };
       interactableMeshes.push(top, mon);
     } else if (f.kind === 'bench') {
       addBox(interiorGroup, geos, f.w, 0.12, f.d, mats.warmTimber, f.x, flY + f.h - 0.06, f.z, true, true);
       addBox(interiorGroup, geos, f.w - 0.16, f.h - 0.12, f.d - 0.4, pal.fin, f.x, flY + (f.h - 0.12) * 0.5, f.z, true, true);
+      // Subtle upholstered seat pad
+      addBox(interiorGroup, geos, f.w - 0.14, 0.06, f.d - 0.1, rugBorderMat, f.x, flY + f.h + 0.03, f.z, false, false);
     } else if (f.kind === 'bookshelf') {
       addBox(interiorGroup, geos, f.w, f.h, f.d, mats.darkHardwood, f.x, flY + f.h * 0.5, f.z, true, true);
-      for (let sy = 0.6; sy < f.h - 0.3; sy += 0.65) {
-        addBox(interiorGroup, geos, f.w + 0.06, 0.06, f.d - 0.1, mats.warmTimber, f.x, flY + sy, f.z, false, false);
+      // Cornice crown molding
+      addBox(interiorGroup, geos, f.w + 0.16, 0.12, f.d + 0.14, mats.bronze, f.x, flY + f.h + 0.04, f.z, false, false);
+      let shelfIdx = 0;
+      for (let sy = 0.58; sy < f.h - 0.3; sy += 0.65) {
+        addBox(interiorGroup, geos, f.w + 0.06, 0.06, f.d + 0.02, mats.warmTimber, f.x, flY + sy, f.z, false, false);
+        // Populate each shelf bay with varied-height illustrated book spines
+        const booksPerShelf = Math.max(4, Math.floor((f.w - 0.3) / 0.24));
+        const slotW = (f.w - 0.24) / booksPerShelf;
+        for (let b = 0; b < booksPerShelf; b++) {
+          const seed = fIdx * 17 + shelfIdx * 7 + b * 13;
+          if (seed % 9 === 0) continue; // natural occasional breathing gap on shelf
+          const bh = 0.32 + (seed % 5) * 0.045;
+          const bx = f.x - f.w * 0.5 + 0.12 + (b + 0.5) * slotW;
+          addBox(
+            interiorGroup,
+            geos,
+            slotW * 0.84,
+            bh,
+            f.d * 0.78,
+            bookMats[seed % bookMats.length],
+            bx,
+            flY + sy + 0.03 + bh * 0.5,
+            f.z + 0.08,
+            false,
+            false,
+          );
+        }
+        shelfIdx++;
       }
     }
-  }
+  });
 
   root.add(lod3Group, lod1Group, lod0Group, interiorGroup);
   void entOut;

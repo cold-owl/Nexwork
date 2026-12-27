@@ -48,7 +48,7 @@ export function WalletReputationSection({
       </div>
 
       {error ? (
-        <div className="border-l-2 border-danger pl-4 py-1 flex items-center justify-between gap-3 text-xs text-danger">
+        <div className="border-b border-danger pb-2 py-1 flex items-center justify-between gap-3 text-xs text-danger">
           <span>{error}</span>
           {onRetry ? (
             <button type="button" onClick={onRetry} className="underline whitespace-nowrap cursor-pointer">

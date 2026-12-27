@@ -2085,6 +2085,57 @@ export function registerNetworkRoutes(
     res.json({ status, reminderEnabled });
   });
 
+  app.patch('/api/network/events/:id', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const ev = events.get(req.params.id);
+    if (!ev) {
+      res.status(404).json({ error: 'Event not found.' });
+      return;
+    }
+    if (ev.hostUserId !== user.id && user.platformRole !== 'admin' && user.platformRole !== 'moderator') {
+      res.status(403).json({ error: 'Only the event host or a moderator can update this event.' });
+      return;
+    }
+    if (typeof req.body?.title === 'string') {
+      const title = req.body.title.trim().slice(0, 120);
+      if (title.length < 4) {
+        res.status(400).json({ error: 'Event title must be at least 4 characters.' });
+        return;
+      }
+      ev.title = title;
+    }
+    if (typeof req.body?.description === 'string') {
+      ev.description = req.body.description.trim().slice(0, 1200);
+    }
+    if (typeof req.body?.startsAt === 'string') {
+      if (Number.isNaN(Date.parse(req.body.startsAt))) {
+        res.status(400).json({ error: 'Invalid startsAt ISO timestamp.' });
+        return;
+      }
+      ev.startsAt = req.body.startsAt;
+    }
+    if (typeof req.body?.endsAt === 'string') {
+      if (req.body.endsAt && Number.isNaN(Date.parse(req.body.endsAt))) {
+        res.status(400).json({ error: 'Invalid endsAt ISO timestamp.' });
+        return;
+      }
+      ev.endsAt = req.body.endsAt || null;
+    }
+    if (typeof req.body?.meetingUrl === 'string') {
+      const trimmed = req.body.meetingUrl.trim();
+      if (trimmed && !isSafeHttpUrl(trimmed)) {
+        res.status(400).json({ error: 'Meeting URL must be a valid http(s) link.' });
+        return;
+      }
+      ev.meetingUrl = trimmed || null;
+    }
+    if (['scheduled', 'cancelled', 'completed'].includes(req.body?.status)) {
+      ev.status = req.body.status;
+    }
+    res.json({ event: ev });
+  });
+
   // ---- Network Dashboard Summary ----
   app.get('/api/network/dashboard', (req, res) => {
     const user = requireAuth(req, res);

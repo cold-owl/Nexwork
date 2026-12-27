@@ -223,11 +223,11 @@ export default function CollaborationPage() {
       </div>
 
       {notice ? (
-        <div className="border border-line bg-surface rounded-md px-4 py-2.5 text-sm text-ink">{notice}</div>
+        <div className="border-b border-line py-2.5 text-sm text-ink">{notice}</div>
       ) : null}
 
       {createOpen && user ? (
-        <form onSubmit={handlePublishRole} className="border border-line bg-surface rounded-lg p-6 space-y-4">
+        <form onSubmit={handlePublishRole} className="border-b border-line py-4 space-y-4">
           <h2 className="text-base font-semibold text-ink border-b border-line pb-3">Publish an open role on one of your projects</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
@@ -328,7 +328,7 @@ export default function CollaborationPage() {
           description="The collaboration roles schema (0021_draftwork_ecosystem.sql) has not been applied to this database environment yet."
         />
       ) : error ? (
-        <div className="border border-line bg-surface rounded-lg px-4 py-3 text-sm text-danger">{error}</div>
+        <div className="border-b border-line py-3 text-sm text-danger">{error}</div>
       ) : loading ? (
         <div className="space-y-3">
           {Array.from({ length: 4 }).map((_, i) => <SkeletonRow key={i} className="h-28" />)}
@@ -342,7 +342,7 @@ export default function CollaborationPage() {
         ) : (
           <div className="space-y-4">
             {roles.map((r) => (
-              <article key={r.id} className="border border-line bg-surface rounded-lg p-5 space-y-3">
+              <article key={r.id} className="border-b border-line py-4 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-ink-muted">
@@ -372,7 +372,7 @@ export default function CollaborationPage() {
                 ) : null}
 
                 {applyRoleId === r.id ? (
-                  <form onSubmit={handleApply} className="border border-line bg-canvas rounded-md p-4 space-y-3 mt-3">
+                  <form onSubmit={handleApply} className="border-b border-line py-4 space-y-3 mt-3">
                     <div>
                       <label className={labelCls}>Why you are a fit</label>
                       <textarea className={`${inputCls} min-h-[76px]`} required minLength={10} value={coverNote} onChange={(e) => setCoverNote(e.target.value)} placeholder="Share relevant experience and availability..." />
@@ -395,7 +395,7 @@ export default function CollaborationPage() {
         myApps.length === 0 ? (
           <EmptyState title="No applications yet" description="Apply to open project roles to collaborate and earn reputation points." />
         ) : (
-          <div className="divide-y divide-line border border-line bg-surface rounded-lg">
+          <div className="border-b border-line divide-y divide-line">
             {myApps.map((a) => (
               <div key={a.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -420,7 +420,7 @@ export default function CollaborationPage() {
       ) : (
         <div className="space-y-3">
           {incomingApps.map((a) => (
-            <div key={a.id} className="border border-line bg-surface rounded-lg p-5 space-y-3">
+            <div key={a.id} className="border-b border-line py-4 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="text-sm font-semibold text-ink">

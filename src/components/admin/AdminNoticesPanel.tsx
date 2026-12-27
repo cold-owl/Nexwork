@@ -99,7 +99,7 @@ export function AdminNoticesPanel({ isAdmin, onDataChanged }: AdminNoticesPanelP
   return (
     <div className="space-y-6">
       {isAdmin ? (
-        <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+        <section className="border-b border-line py-4 space-y-4">
           <div>
             <h2 className="text-sm font-semibold text-ink">Publish platform announcement</h2>
             <p className="text-xs text-ink-muted mt-0.5">
@@ -149,7 +149,7 @@ export function AdminNoticesPanel({ isAdmin, onDataChanged }: AdminNoticesPanelP
 
       {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
 
-      <section className="rounded-lg border border-line bg-surface overflow-hidden">
+      <section className="border-b border-line overflow-hidden">
         <div className="px-5 py-3 border-b border-line flex items-center justify-between">
           <h2 className="text-sm font-semibold text-ink">Announcements history</h2>
           <span className="text-xs font-mono text-ink-muted tabular-nums">{notices.length} total</span>

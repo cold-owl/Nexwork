@@ -100,7 +100,7 @@ export function NetworkProfileSection({ username, displayName }: { username: str
   };
 
   return (
-    <section className="border border-line bg-surface rounded-lg p-6 space-y-4">
+    <section className="border-b border-line py-4 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-line">
         <div>
           <h2 className="text-base font-semibold text-ink">Networking &amp; explorations</h2>
@@ -192,7 +192,7 @@ export function NetworkProfileSection({ username, displayName }: { username: str
       ) : null}
 
       {data.match && data.match.reasons.length > 0 ? (
-        <div className="rounded-md border border-line bg-canvas-subtle p-3 text-xs space-y-1">
+        <div className="border-b border-line py-4 text-xs space-y-1">
           <p className="font-semibold text-ink">Shared match signals</p>
           <p className="text-ink-secondary">{data.match.reasons.slice(0, 3).join(' ')}</p>
         </div>

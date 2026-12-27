@@ -189,7 +189,7 @@ export default function CloudPage() {
 
       <div
         role="note"
-        className="border border-line bg-canvas-subtle rounded-lg px-4 py-3.5 flex items-start gap-2.5 text-xs text-ink-secondary"
+        className="border-b border-line py-3.5 flex items-start gap-2.5 text-xs text-ink-secondary"
       >
         <Info className="w-4 h-4 text-ink-muted shrink-0 mt-0.5" aria-hidden="true" />
         <p className="leading-relaxed">
@@ -218,7 +218,7 @@ export default function CloudPage() {
         {loadError ? (
           <p className="text-sm text-warn border border-line rounded-lg bg-surface p-5">{loadError}</p>
         ) : loading ? (
-          <div className="border border-line rounded-lg bg-surface divide-y divide-line">
+          <div className="border-b border-line divide-y divide-line">
             {[1, 2, 3].map((i) => (
               <div key={i} className="p-5 space-y-2">
                 <SkeletonRow className="h-4 w-1/3" />
@@ -227,7 +227,7 @@ export default function CloudPage() {
             ))}
           </div>
         ) : (
-          <div className="border border-line rounded-lg bg-surface divide-y divide-line">
+          <div className="border-b border-line divide-y divide-line">
             {(data?.providers ?? []).map((provider) => (
               <article key={provider.id} className="p-5 flex flex-col md:flex-row md:items-start justify-between gap-4">
                 <div className="min-w-0 max-w-2xl space-y-1.5">
@@ -267,7 +267,7 @@ export default function CloudPage() {
 
       {/* Guardrail Policy Planner */}
       <section aria-labelledby="cloud-guardrails-heading" className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start pt-4 border-t border-line">
-        <form onSubmit={handleValidateAndRequest} className="lg:col-span-7 border border-line bg-surface rounded-lg p-6 space-y-4">
+        <form onSubmit={handleValidateAndRequest} className="border-b border-line lg:col-span-7 py-4 space-y-4">
           <div className="flex items-start gap-2.5">
             <ShieldCheck className="w-4 h-4 text-accent shrink-0 mt-0.5" aria-hidden="true" />
             <div>
@@ -379,7 +379,7 @@ export default function CloudPage() {
         </form>
 
         <aside className="lg:col-span-5 space-y-5">
-          <section className="border border-line bg-surface rounded-lg p-5 space-y-3">
+          <section className="border-b border-line py-4 space-y-3">
             <h3 className="text-sm font-semibold text-ink">Transparent cost envelope (planning estimate)</h3>
             <p className="text-xs text-ink-secondary leading-relaxed">
               Final metered rates are locked only when an external compute provider is connected and approved. These illustrative bounds show how spending caps prevent surprise bills.

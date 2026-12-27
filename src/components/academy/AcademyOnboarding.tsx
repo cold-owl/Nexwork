@@ -71,21 +71,33 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
   };
 
   return (
-    <div className="space-y-3 border border-white/10 bg-[#121526]/92 p-3.5 text-xs">
-      <div>
-        <h3 className="text-sm font-medium text-[#f1f0f7]">Personalized Study Plan</h3>
-        <p className="mt-0.5 text-[11px] text-[#9da7cb]">
+    <section
+      aria-label="Registrar Study Ledger"
+      className="relative space-y-4 rounded-sm border-2 border-[#7d5b3e]/70 bg-[var(--surface-vellum)]/65 p-4 sm:p-5 text-xs shadow-[inset_0_2px_10px_rgba(34,28,51,0.08)]"
+    >
+      {/* Brass corner rivets */}
+      <span className="pointer-events-none absolute top-2 left-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute top-2 right-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute bottom-2 left-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute bottom-2 right-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+
+      <div className="border-b-2 border-[#7d5b3e]/45 pb-2.5">
+        <p className="font-mono text-[9.5px] font-bold uppercase tracking-[0.16em] text-[#7d5b3e] dark:text-[#d4ad73]">
+          Registrar&apos;s Lectern
+        </p>
+        <h3 className="mt-0.5 font-display text-lg font-bold tracking-[-0.02em] text-ink">Personalized Study Plan</h3>
+        <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary max-w-[60ch]">
           The AI teacher designs your full curriculum, lesson sequence, practice questions, answer keys, hints and feedback from these settings.
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
         <label className="space-y-1">
-          <span className="font-mono text-[10px] uppercase text-[#8f99bd]">Experience</span>
+          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-muted">Experience</span>
           <select
             value={experienceLevel}
             onChange={(e) => setExperienceLevel(e.target.value as ExperienceLevel)}
-            className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
+            className="nocturne-field w-full py-2 text-xs text-ink"
           >
             <option value="beginner">Beginner</option>
             <option value="intermediate">Intermediate</option>
@@ -93,11 +105,11 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
           </select>
         </label>
         <label className="space-y-1">
-          <span className="font-mono text-[10px] uppercase text-[#8f99bd]">Pace</span>
+          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-muted">Pace</span>
           <select
             value={pace}
             onChange={(e) => setPace(e.target.value as StudyPace)}
-            className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
+            className="nocturne-field w-full py-2 text-xs text-ink"
           >
             <option value="relaxed">Relaxed</option>
             <option value="steady">Steady</option>
@@ -107,11 +119,11 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
       </div>
 
       <label className="block space-y-1">
-        <span className="font-mono text-[10px] uppercase text-[#8f99bd]">Primary Learning Goal</span>
+        <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-muted">Primary Learning Goal</span>
         <select
           value={goalId}
           onChange={(e) => setGoalId(e.target.value)}
-          className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
+          className="nocturne-field w-full py-2 text-xs text-ink"
         >
           {ACADEMY_GOAL_TEMPLATES.map((g) => (
             <option key={g.id} value={g.id}>
@@ -121,13 +133,13 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
         </select>
       </label>
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
         <label className="space-y-1">
-          <span className="font-mono text-[10px] uppercase text-[#8f99bd]">Teaching Style</span>
+          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-muted">Teaching Style</span>
           <select
             value={explanationStyle}
             onChange={(e) => setExplanationStyle(e.target.value as ExplanationStyle)}
-            className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
+            className="nocturne-field w-full py-2 text-xs text-ink"
           >
             <option value="step_by_step">Step-by-step</option>
             <option value="visual_analogies">Visual analogies</option>
@@ -136,37 +148,37 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
           </select>
         </label>
         <label className="space-y-1">
-          <span className="font-mono text-[10px] uppercase text-[#8f99bd]">Daily Minutes</span>
+          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-muted">Daily Minutes</span>
           <input
             type="number"
             min={10}
             max={480}
             value={dailyMinutes}
             onChange={(e) => setDailyMinutes(Math.max(10, Math.min(480, Number(e.target.value) || 45)))}
-            className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
+            className="nocturne-field w-full py-2 text-xs text-ink"
           />
         </label>
       </div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
         <label className="space-y-1">
-          <span className="font-mono text-[10px] uppercase text-[#8f99bd]">Languages / Skills You Already Know</span>
+          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-muted">Languages / Skills You Already Know</span>
           <input
             type="text"
             value={knownLanguageInput}
             onChange={(e) => setKnownLanguageInput(e.target.value)}
             placeholder="e.g. Python, HTML, SQL"
-            className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
+            className="nocturne-field w-full py-2 text-xs text-ink placeholder:text-ink-muted"
           />
         </label>
         <label className="space-y-1">
-          <span className="font-mono text-[10px] uppercase text-[#8f99bd]">Topics / Languages to Learn</span>
+          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-muted">Topics / Languages to Learn</span>
           <input
             type="text"
             value={targetLanguageInput}
             onChange={(e) => setTargetLanguageInput(e.target.value)}
             placeholder="e.g. Rust, distributed systems, APIs"
-            className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7]"
+            className="nocturne-field w-full py-2 text-xs text-ink placeholder:text-ink-muted"
           />
         </label>
       </div>
@@ -176,19 +188,25 @@ export function AcademyOnboarding({ profile, signedIn, onSave }: AcademyOnboardi
         value={customGoal}
         onChange={(e) => setCustomGoal(e.target.value)}
         placeholder="Optional custom focus (e.g. build a tested CLI tool in 3 weeks)"
-        className="w-full border border-white/12 bg-[#0b0e1b] px-2.5 py-1.5 text-xs text-[#f1f0f7] placeholder:text-[#6f789a]"
+        className="nocturne-field w-full py-2 text-xs text-ink placeholder:text-ink-muted"
       />
 
-      {saveError && <p role="alert" className="border border-[#f87171]/35 bg-[#2a151b] px-3 py-2 text-[11px] text-[#fecaca]">{saveError}</p>}
+      {saveError && (
+        <p role="alert" className="border-b border-danger pb-2 text-[11.5px] font-medium text-danger">
+          {saveError}
+        </p>
+      )}
 
-      <button
-        type="button"
-        onClick={() => void handleSave()}
-        disabled={!signedIn || saving}
-        className="w-full border border-[#c4b5fd]/60 bg-[#3a2f6e] py-2 text-xs font-medium text-white hover:bg-[#493b88] disabled:opacity-45"
-      >
-        {saving ? 'AI is designing your curriculum…' : signedIn ? 'Generate my AI learning plan' : 'Sign in to generate your plan'}
-      </button>
-    </div>
+      <div className="pt-1">
+        <button
+          type="button"
+          onClick={() => void handleSave()}
+          disabled={!signedIn || saving}
+          className="min-h-[42px] px-5 rounded bg-accent-solid hover:bg-accent-solid-hover text-xs font-bold text-white disabled:opacity-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          {saving ? 'AI is designing your curriculum…' : signedIn ? 'Generate my AI learning plan' : 'Sign in to generate your plan'}
+        </button>
+      </div>
+    </section>
   );
 }

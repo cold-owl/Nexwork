@@ -142,11 +142,11 @@ export function AdminModerationPanel({ onDataChanged }: AdminModerationPanelProp
       {feedback ? <p role="status" className="text-xs font-mono text-ink-secondary">{feedback}</p> : null}
 
       {loading ? (
-        <div className="rounded-lg border border-line bg-surface p-8 text-center text-xs text-ink-muted">
+        <div className="border-b border-line p-8 text-center text-xs text-ink-muted">
           Loading moderation queues…
         </div>
       ) : subTab === 'core' ? (
-        <div className="rounded-lg border border-line bg-surface overflow-hidden">
+        <div className="border-b border-line overflow-hidden">
           {coreReports.length === 0 ? (
             <p className="p-8 text-center text-xs text-ink-muted">
               {coreStatusFilter ? `No platform reports with status "${coreStatusFilter}".` : 'No platform reports submitted yet.'}
@@ -208,7 +208,7 @@ export function AdminModerationPanel({ onDataChanged }: AdminModerationPanelProp
           )}
         </div>
       ) : subTab === 'network' ? (
-        <div className="rounded-lg border border-line bg-surface overflow-hidden">
+        <div className="border-b border-line overflow-hidden">
           {networkReports.length === 0 ? (
             <p className="p-8 text-center text-xs text-ink-muted">No Draftwork Network safety reports pending.</p>
           ) : (
@@ -251,7 +251,7 @@ export function AdminModerationPanel({ onDataChanged }: AdminModerationPanelProp
           )}
         </div>
       ) : (
-        <div className="rounded-lg border border-line bg-surface overflow-hidden">
+        <div className="border-b border-line overflow-hidden">
           {marketplaceNote ? (
             <p className="p-6 text-xs text-ink-secondary">{marketplaceNote}</p>
           ) : disputes.length === 0 ? (

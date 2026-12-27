@@ -30,80 +30,90 @@
   --color-danger: var(--error);
 }
 
-/* NOCTURNE Daylight Calibration — Cool Alabaster Silver & Deep Electric Violet */
+/* Sketchbook Daylight — Warm Vellum Paper, Fountain Ink & Hand-Drawn Depth */
 :root {
   color-scheme: light;
-  --bg: #f3f1f7;
-  --bg-secondary: #e9e5f0;
-  --surface: #faf9fc;
-  --surface-hover: #ebe7f3;
-  --surface-elevated: #ffffff;
-  --text: #0f0a17;
-  --text-secondary: #3b3349;
-  --text-muted: #655b78;
-  --border: rgba(22, 13, 37, 0.11);
-  --border-strong: rgba(118, 41, 217, 0.28);
-  --specular: rgba(255, 255, 255, 0.92);
-  --chamber-bg: linear-gradient(160deg, #efecf4 0%, #e1dbe9 100%);
-  --chamber-glow: radial-gradient(ellipse at 65% 42%, rgba(118, 41, 217, 0.1) 0%, transparent 62%);
-  --rail-bg: #ebe7f2;
+  --bg: #f6efe0;
+  --bg-secondary: #ece2cc;
+  --surface: #fbf6eb;
+  --surface-hover: #f2e8d4;
+  --surface-elevated: #fffaf0;
+  --text: #1e1a2e;
+  --text-secondary: #403954;
+  --text-muted: #685f7d;
+  --border: rgba(34, 28, 51, 0.22);
+  --border-strong: #221c33;
+  --sketch-outline: #221c33;
+  --sketch-shadow: #221c33;
+  --sketch-paper-dot: rgba(34, 28, 51, 0.11);
+  --specular: rgba(255, 255, 255, 0.85);
+  --chamber-bg: linear-gradient(155deg, #fbf6eb 0%, #ede1c9 100%);
+  --chamber-glow: radial-gradient(ellipse at 65% 40%, rgba(79, 70, 184, 0.1) 0%, transparent 62%);
+  --rail-bg: #efe4ce;
 
-  --accent: #6d28d9;
-  --accent-hover: #5b21b6;
-  --accent-soft: rgba(109, 40, 217, 0.09);
-  --accent-solid: #6d28d9;
-  --accent-solid-hover: #5b21b6;
+  --accent: #4f46b8;
+  --accent-hover: #3b3394;
+  --accent-soft: rgba(79, 70, 184, 0.12);
+  --accent-solid: #4f46b8;
+  --accent-solid-hover: #3b3394;
 
-  /* Harmonized semantic tokens for separated platform subsystems */
-  --teal: #6d28d9;
-  --lavender: #4f46e5;
-  --amber: #7c3aed;
-  --ivory: #0f0a17;
+  --teal: #2d7d76;
+  --lavender: #4f46b8;
+  --amber: #c76f2d;
+  --ivory: #1e1a2e;
   --silver: #5b516e;
 
-  --success: #1f6f5c;
-  --warning: #8f5e1a;
-  --error: #a1324b;
-  --grid-dot: rgba(22, 13, 37, 0.08);
-  --arch-line: rgba(22, 13, 37, 0.055);
+  --success: #1c6b53;
+  --success-soft: rgba(28, 107, 83, 0.14);
+  --warning: #9c5d12;
+  --warning-soft: rgba(217, 134, 34, 0.16);
+  --error: #a13245;
+  --danger-soft: rgba(161, 50, 69, 0.13);
+  --grid-dot: rgba(34, 28, 51, 0.11);
+  --arch-line: rgba(34, 28, 51, 0.08);
 }
 
-/* NOCTURNE — Void Black, Obsidian & Selective Electric Violet */
+/* Twilight Sketchbook — Deep Inked Slate, Chalk Cream & Cel-Shaded Warm Accents */
 .dark {
   color-scheme: dark;
-  --bg: #08060d;
-  --bg-secondary: #100b16;
-  --surface: #120c1a;
-  --surface-hover: #1b1129;
-  --surface-elevated: #160d25;
-  --text: #eae5f2;
-  --text-secondary: #b9b0c9;
-  --text-muted: #827896;
-  --border: rgba(216, 210, 226, 0.085);
-  --border-strong: rgba(168, 85, 247, 0.30);
-  --specular: rgba(192, 132, 252, 0.14);
-  --chamber-bg: linear-gradient(160deg, #100b16 0%, #08060d 100%);
-  --chamber-glow: radial-gradient(ellipse at 62% 45%, rgba(118, 41, 217, 0.16) 0%, rgba(38, 16, 61, 0.14) 38%, rgba(8, 6, 13, 0) 68%);
-  --rail-bg: #0b0711;
+  --bg: #171a29;
+  --bg-secondary: #1d2236;
+  --surface: #23283d;
+  --surface-hover: #2c334d;
+  --surface-elevated: #2b314b;
+  --text: #f5efe0;
+  --text-secondary: #d1cab9;
+  --text-muted: #9f99ad;
+  --border: rgba(245, 239, 224, 0.18);
+  --border-strong: #0d0f1a;
+  --sketch-outline: #0b0d17;
+  --sketch-shadow: #090b14;
+  --sketch-paper-dot: rgba(245, 239, 224, 0.09);
+  --specular: rgba(255, 246, 224, 0.12);
+  --chamber-bg: linear-gradient(155deg, #252b42 0%, #171a29 100%);
+  --chamber-glow: radial-gradient(ellipse at 65% 42%, rgba(143, 155, 255, 0.16) 0%, transparent 64%);
+  --rail-bg: #1c2033;
 
-  --accent: #a855f7;
-  --accent-hover: #c084fc;
-  --accent-soft: rgba(118, 41, 217, 0.16);
-  --accent-solid: #7629d9;
-  --accent-solid-hover: #8b3bea;
+  --accent: #8f9bff;
+  --accent-hover: #b0b9ff;
+  --accent-soft: rgba(143, 155, 255, 0.16);
+  --accent-solid: #5d68db;
+  --accent-solid-hover: #707bf0;
 
-  /* Harmonized Nocturne semantic accents — strictly dark + ultraviolet + cool silver */
-  --teal: #a855f7;
-  --lavender: #9b8cf8;
-  --amber: #c084fc;
-  --ivory: #eae5f2;
-  --silver: #d8d2e2;
+  --teal: #5ec2b0;
+  --lavender: #9fa9ff;
+  --amber: #f2a65a;
+  --ivory: #f5efe0;
+  --silver: #d1cab9;
 
-  --success: #5bbf9f;
-  --warning: #d8a65a;
-  --error: #e06c86;
-  --grid-dot: rgba(216, 210, 226, 0.055);
-  --arch-line: rgba(192, 132, 252, 0.045);
+  --success: #63d1a4;
+  --success-soft: rgba(99, 209, 164, 0.16);
+  --warning: #f5be67;
+  --warning-soft: rgba(245, 190, 103, 0.16);
+  --error: #f28294;
+  --danger-soft: rgba(242, 130, 148, 0.16);
+  --grid-dot: rgba(245, 239, 224, 0.075);
+  --arch-line: rgba(245, 239, 224, 0.06);
 }
 
 html {
@@ -119,19 +129,71 @@ body {
   background-color: var(--bg);
   color: var(--text);
   overflow-x: hidden;
-  transition: background-color 280ms cubic-bezier(0.22, 1, 0.36, 1), color 220ms ease;
+  transition: background-color 240ms ease, color 200ms ease;
 }
 
 .font-display {
   font-family: var(--font-display);
 }
 
-/* Nocturne obsidian navigation rail */
+/* ── UNIFIED 2.5D ILLUSTRATED ZERO-CARD DRAFTING PRIMITIVES ── */
+/* Open architectural planes — never rectangular bordered cards or drop-shadow boxes */
+.sketch-card {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.sketch-card-soft {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.sketch-inset {
+  background-color: transparent;
+  border: none;
+  border-bottom: 1.5px solid var(--border);
+  border-radius: 0;
+}
+
+.sketch-btn {
+  border: 1.5px solid var(--sketch-outline);
+  border-radius: 4px;
+  box-shadow: 0 2px 0 var(--sketch-shadow);
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, color 140ms ease;
+}
+
+.sketch-btn:hover:not(:disabled) {
+  transform: translate3d(0, -1px, 0);
+  box-shadow: 0 3px 0 var(--sketch-shadow);
+}
+
+.sketch-btn:active:not(:disabled) {
+  transform: translate3d(0, 1.5px, 0);
+  box-shadow: none;
+}
+
+.sketch-paper-bg {
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--sketch-paper-dot) 0.9px, transparent 0.9px);
+  background-size: 22px 22px;
+}
+
+.sketch-blueprint-bg {
+  background-color: var(--bg-secondary);
+  background-image:
+    linear-gradient(to right, var(--arch-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--arch-line) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
 .arch-rail {
   background-color: var(--rail-bg);
 }
 
-/* Subtle architectural calibration grid for Lite fallback */
 .draft-grid {
   background-image:
     linear-gradient(to right, var(--arch-line) 1px, transparent 1px),
@@ -139,44 +201,41 @@ body {
   background-size: 64px 64px;
 }
 
-/* Recessed obsidian chamber housing Lite & schematic views */
 .arch-chamber {
   background-image: var(--chamber-glow), var(--chamber-bg);
 }
 
-/* Smoked obsidian architectural surface with razor-thin ultraviolet specular edge */
 .arch-surface {
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: inset 0 1px 0 var(--specular);
+  background-color: transparent;
+  border: none;
+  border-bottom: 1.5px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
 }
 
-/* Open editorial hairline index row with subtle ultraviolet light sweep */
 .arch-row {
   position: relative;
-  border-bottom: 1px solid var(--border);
-  transition: background-color 260ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  border-bottom: 1.5px solid var(--border);
+  transition: background-color 220ms ease, border-color 180ms ease;
 }
 .arch-row:hover {
-  background-image: linear-gradient(90deg, var(--accent-soft) 0%, transparent 56%);
-  border-bottom-color: var(--border-strong);
+  background-image: linear-gradient(90deg, var(--accent-soft) 0%, transparent 62%);
+  border-bottom-color: var(--sketch-outline);
 }
 
-/* Open editorial hairline input/select styling */
 .nocturne-field {
   background: transparent;
-  border: 0;
-  border-bottom: 1px solid var(--border);
+  border: none;
+  border-bottom: 2px solid var(--border);
   border-radius: 0;
   color: var(--text);
-  transition: border-color 200ms ease;
+  transition: border-color 160ms ease;
 }
 .nocturne-field:focus {
   outline: none;
   border-bottom-color: var(--accent);
 }
 
-/* Controlled weighted Nocturne reveal keyframes */
 @keyframes draftwork-panel-reveal {
   from {
     opacity: 0.9;
@@ -200,32 +259,31 @@ body {
 }
 
 .panel-reveal {
-  animation: draftwork-panel-reveal 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: draftwork-panel-reveal 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .editorial-rise {
-  animation: draftwork-editorial-rise 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: draftwork-editorial-rise 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .editorial-rise-delay-1 {
-  animation: draftwork-editorial-rise 540ms cubic-bezier(0.22, 1, 0.36, 1) 65ms both;
+  animation: draftwork-editorial-rise 500ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
 }
 
 .editorial-rise-delay-2 {
-  animation: draftwork-editorial-rise 580ms cubic-bezier(0.22, 1, 0.36, 1) 130ms both;
+  animation: draftwork-editorial-rise 540ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
 }
 
 .editorial-rise-delay-3 {
-  animation: draftwork-editorial-rise 620ms cubic-bezier(0.22, 1, 0.36, 1) 195ms both;
+  animation: draftwork-editorial-rise 580ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
 }
 
-/* Subtle CSS-3D perspective plane for Lite & progressive depth */
 .arch-perspective {
   perspective: 1400px;
 }
 
 .arch-depth-card {
-  transition: border-color 200ms ease, background-color 200ms ease;
+  transition: border-color 180ms ease, background-color 180ms ease;
 }
 
 .arch-grid-floor {
@@ -254,7 +312,7 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2.5px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -276,7 +334,8 @@ body {
     opacity: 1 !important;
     transform: none !important;
   }
-  html[data-spatial-tier='full'] .arch-depth-card:hover {
+  .sketch-btn:hover:not(:disabled),
+  .sketch-btn:active:not(:disabled) {
     transform: none;
   }
 }

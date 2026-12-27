@@ -122,7 +122,7 @@ export default function NotificationsPage() {
       ) : null}
 
       {actionError ? (
-        <div role="alert" className="mt-4 px-4 py-2.5 border border-danger/50 bg-surface rounded-md text-xs text-danger">
+        <div role="alert" className="border-b border-line mt-4 py-2.5 -danger/50 text-xs text-danger">
           {actionError}
         </div>
       ) : null}
@@ -191,7 +191,7 @@ export default function NotificationsPage() {
       )}
 
       {grouped && visibleItems.length > 0 ? (
-        <div className="mt-6 space-y-3 rounded-lg border border-line bg-surface p-4">
+        <div className="border-b border-line mt-6 space-y-3 py-4">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Grouped summary</h2>
           <ul className="divide-y divide-line">
             {groupNotifications(visibleItems).map((bucket) => (

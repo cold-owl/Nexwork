@@ -137,13 +137,13 @@ async function invoke(
 
 test('AI readiness exactly matches the provider and credential selected by the execution adapter', () => {
   assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'gemini', AI_API_KEY: 'gemini-key' } as Env), {
-    configured: true, provider: 'gemini', model: 'gemini-2.5-flash',
+    configured: true, provider: 'gemini', model: 'gemini-helium',
   });
   assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'google', GEMINI_API_KEY: 'google-key' } as Env), {
-    configured: true, provider: 'gemini', model: 'gemini-2.5-flash',
+    configured: true, provider: 'gemini', model: 'gemini-helium',
   });
   assert.deepEqual(getAiAssistantProviderStatus({ AI_API_KEY: 'implicit-gemini-key' } as Env), {
-    configured: true, provider: 'gemini', model: 'gemini-2.5-flash',
+    configured: true, provider: 'gemini', model: 'gemini-helium',
   });
   assert.deepEqual(getAiAssistantProviderStatus({ AI_PROVIDER: 'openai', AI_API_KEY: 'openai-key' } as Env), {
     configured: true, provider: 'openai', model: 'gpt-4o-mini',

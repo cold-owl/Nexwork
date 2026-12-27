@@ -309,7 +309,7 @@ export function AdminUsersPanel({ currentUserId, isAdmin, onDataChanged }: Admin
       {feedback ? <p role="status" className="text-xs font-mono text-ink-secondary">{feedback}</p> : null}
 
       {restrictTarget ? (
-        <div className="rounded-lg border border-line bg-surface p-4 space-y-3">
+        <div className="border-b border-line py-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-ink">Restrict @{restrictTarget.username}</h3>
             <button
@@ -353,7 +353,7 @@ export function AdminUsersPanel({ currentUserId, isAdmin, onDataChanged }: Admin
       ) : null}
 
       {deactivateTarget ? (
-        <div className="rounded-lg border border-danger/40 bg-surface p-4 space-y-3">
+        <div className="border-b border-line -danger/40 py-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-danger">Deactivate @{deactivateTarget.username}</h3>
             <button
@@ -404,7 +404,7 @@ export function AdminUsersPanel({ currentUserId, isAdmin, onDataChanged }: Admin
         </div>
       ) : null}
 
-      <div className="rounded-lg border border-line bg-surface overflow-x-auto">
+      <div className="border-b border-line overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead>
             <tr className="border-b border-line text-ink-muted font-mono">

@@ -324,10 +324,10 @@ export default function ProfilePage() {
                   src={profile.user.githubAvatarUrl}
                   alt={`${profile.user.displayName} avatar`}
                   onError={() => setGhAvatarError(true)}
-                  className="w-16 h-16 sm:w-20 sm:h-20 object-cover shrink-0 border-l-2 border-accent"
+                  className="w-16 h-16 sm:w-20 sm:h-20 object-cover shrink-0 rounded-sm"
                 />
               ) : (
-                <div className="w-16 h-16 sm:w-20 sm:h-20 border-l-2 border-accent pl-3 flex items-center justify-center font-display text-2xl font-medium text-ink shrink-0">
+                <div className="w-16 h-16 sm:w-20 sm:h-20 border-b border-accent pb-2 flex items-center justify-center font-display text-2xl font-medium text-ink shrink-0">
                   {getInitials(profile.user.displayName)}
                 </div>
               )}
@@ -436,7 +436,7 @@ export default function ProfilePage() {
       <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-10 lg:py-12 space-y-12">
 
       {saveMessage ? (
-        <p role="status" className="pl-4 py-1.5 border-l-2 border-accent text-sm text-ink">
+        <p role="status" className="pb-2 border-b border-accent text-sm text-ink">
           {saveMessage}
         </p>
       ) : null}

@@ -656,28 +656,28 @@ function createNocturneSkyMaterial(isDark: boolean): THREE.ShaderMaterial {
       ${GLSL_NOISE_CHUNK}
       void main() {
         float h = clamp(vDir.y, 0.0, 1.0);
-        float t = uTime * 0.08 + uScroll * 0.7;
+        float t = uTime * 0.04 + uScroll * 0.4;
 
-        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.24, h));
-        col = mix(col, uZenith, smoothstep(0.16, 0.65, h));
+        // Painted cel-stepped atmospheric sky gradient
+        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
+        col = mix(col, uZenith, smoothstep(0.22, 0.72, h));
 
-        // High-altitude atmospheric violet overcast haze framing megastructure silhouettes
-        vec2 skyUv = vDir.xz / (h + 0.52);
-        float n1 = fbm(skyUv * 1.15 + vec2(t * 0.25, -t * 0.14));
-        float n2 = fbm(skyUv * 1.85 + vec2(-t * 0.18, t * 0.22) + 6.7);
+        // Stylized gouache cloud bands (stepped silhouette edges instead of foggy noise)
+        vec2 skyUv = vDir.xz / (h + 0.36);
+        float c1 = fbm(skyUv * 0.95 + vec2(t * 0.16, -t * 0.06));
+        float c2 = fbm(skyUv * 1.45 + vec2(-t * 0.11, t * 0.08) + 4.3);
+        float cloudBand = smoothstep(0.04, 0.14, h) * (1.0 - smoothstep(0.32, 0.62, h));
+        float puff = smoothstep(0.54, 0.59, c1) * cloudBand;
+        float puffShade = smoothstep(0.46, 0.53, c2) * puff;
+        vec3 cloudLit = mix(vec3(0.99, 0.96, 0.90), vec3(0.32, 0.38, 0.54), 1.0 - uIsLight);
+        vec3 cloudShadow = mix(uElectricShadow, uMid, 0.52);
+        col = mix(col, cloudShadow, puffShade * 0.45);
+        col = mix(col, cloudLit, puff * mix(0.36, 0.78, uIsLight));
 
-        float band = smoothstep(0.0, 0.16, h) * (1.0 - smoothstep(0.16, 0.48, h));
-        float wShadow = smoothstep(0.36, 0.88, n1) * band;
-        float wViolet = smoothstep(0.52, 0.94, n2) * band;
-
-        // Crisp distant architectural skyline backlight behind the northern citadel
-        float azGlow = pow(max(0.0, dot(normalize(vec2(vDir.x, vDir.z) + 1e-4), normalize(vec2(-0.4, -0.92)))), 4.2);
-        float wAz = azGlow * (1.0 - smoothstep(0.0, 0.30, h));
-
-        float strength = mix(0.22 + uScroll * 0.05, 0.10, uIsLight);
-        col += uElectricShadow * wShadow * strength * 0.78;
-        col += uNeonViolet * wViolet * strength * 0.28;
-        col += uMoodGlow * (wAz * 0.12 + band * mix(0.04, 0.025, uIsLight));
+        // Subtle warm painted horizon halo
+        float horizonWash = pow(1.0 - h, 4.2);
+        col = mix(col, uHorizon, horizonWash * 0.42);
+        col = mix(col, uMoodGlow, smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(0.12, 0.32, h)) * 0.06);
 
         col = mix(uHorizon, col, smoothstep(-0.04, 0.04, vDir.y));
         gl_FragColor = vec4(col, 1.0);
@@ -694,13 +694,13 @@ function createObsidianFloorMaterial(isDark: boolean): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 1.2 },
       uScroll: { value: 0.0 },
-      uBaseColor: { value: new THREE.Color(isDark ? 0x262436 : 0xe9e6f0) },
-      uMidTone: { value: new THREE.Color(isDark ? 0x353149 : 0xdcd6e8) },
-      uDeepGlow: { value: new THREE.Color(isDark ? 0x463963 : 0xcfc4e3) },
-      uAccent: { value: new THREE.Color(isDark ? 0xa855f7 : 0x6d28d9) },
-      uHighlight: { value: new THREE.Color(isDark ? 0xf3ead8 : 0x5b21b6) },
-      uMoodGlow: { value: new THREE.Color(isDark ? 0x8b67d6 : 0x6d28d9) },
-      uHorizonColor: { value: new THREE.Color(isDark ? 0x3b335c : 0xf4f1f8) },
+      uBaseColor: { value: new THREE.Color(isDark ? 0x2a314a : 0xe9e1cf) },
+      uMidTone: { value: new THREE.Color(isDark ? 0x36405e : 0xf4ede0) },
+      uDeepGlow: { value: new THREE.Color(isDark ? 0x3d4868 : 0xd9ceb8) },
+      uAccent: { value: new THREE.Color(isDark ? 0x8ea0e0 : 0x4f46b8) },
+      uHighlight: { value: new THREE.Color(isDark ? 0xf2d99b : 0x2d7d76) },
+      uMoodGlow: { value: new THREE.Color(isDark ? 0x5c6d9c : 0xd8d0c0) },
+      uHorizonColor: { value: new THREE.Color(isDark ? 0x262f4d : 0xefe6d2) },
       uCursorWorld: { value: new THREE.Vector3(0, 0, 0) },
       uCursorStrength: { value: 0.0 },
       uRippleCenter: { value: new THREE.Vector2(0, 0) },
@@ -737,60 +737,48 @@ function createObsidianFloorMaterial(isDark: boolean): THREE.ShaderMaterial {
       void main() {
         vec2 p = vWorldPos.xz;
         float dist = length(p);
-        float t = uTime * 0.04 + uScroll * 0.3;
+        float t = uTime * 0.03 + uScroll * 0.25;
 
-        // Wet dark stone slab grid joints grounding architectural physical scale
-        vec2 tile = abs(fract(p / 4.0) - 0.5);
-        float seam = (1.0 - smoothstep(0.478, 0.495, max(tile.x, tile.y)));
-        float slabMask = 1.0 - seam;
-        float tileNoise = hash21(floor(p / 4.0));
+        // Hand-inked drafting stone plaza joints (6m architectural bays)
+        vec2 cell = floor(p / 6.0);
+        vec2 tile = abs(fract(p / 6.0) - 0.5);
+        float seam = 1.0 - smoothstep(0.478, 0.494, max(tile.x, tile.y));
+        float inkLine = (1.0 - seam) * (1.0 - smoothstep(85.0, 190.0, length(cameraPosition.xz - p)));
+        float tileNoise = hash21(cell);
 
-        // Subtle mineral-obsidian variation (zero periodic brightness wave)
-        float w1 = fbm(p * 0.05 + vec2(t * 0.08, -t * 0.05));
-        float w2 = fbm(p * 0.11 + vec2(-t * 0.06, t * 0.07) + 5.1);
-        float sheen = smoothstep(0.54, 0.92, abs(w1 - w2) * 2.0) * (0.5 + 0.5 * tileNoise);
+        // Stepped gouache tonal variation across ground slabs
+        float w1 = fbm(p * 0.045 + vec2(t * 0.04, -t * 0.03));
+        float steppedBand = floor(clamp(w1, 0.0, 0.999) * 3.0) / 3.0;
+        vec3 col = mix(uBaseColor, uMidTone, steppedBand * 0.7);
+        col = mix(col, uDeepGlow, step(0.68, tileNoise) * 0.28);
 
-        // Razor-thin architectural radial datum inlays
-        float r1 = smoothstep(0.11, 0.0, abs(dist - 15.0));
-        float r2 = smoothstep(0.13, 0.0, abs(dist - 30.5));
-        float r3 = smoothstep(0.15, 0.0, abs(dist - 50.0));
-        float r4 = smoothstep(0.18, 0.0, abs(dist - 66.0));
-        float rings = (r1 * 0.52 + r2 * 0.38 + r3 * 0.28 + r4 * 0.22) * (1.0 - smoothstep(68.0, 88.0, dist));
+        // Crisp hand-inked tile seams (never pure black)
+        vec3 inkCol = mix(vec3(0.10, 0.12, 0.20), vec3(0.24, 0.20, 0.18), uIsLight);
+        col = mix(col, inkCol, inkLine * mix(0.28, 0.20, uIsLight));
 
-        // View-dependent damp basalt Fresnel sky sheen
-        vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float fresnel = pow(1.0 - max(0.0, viewDir.y), 2.5);
+        // Architectural compass datum rings inlaid into central plaza
+        float r1 = smoothstep(0.14, 0.0, abs(dist - 15.0));
+        float r2 = smoothstep(0.16, 0.0, abs(dist - 30.5));
+        float r3 = smoothstep(0.18, 0.0, abs(dist - 50.0));
+        float r4 = smoothstep(0.22, 0.0, abs(dist - 66.0));
+        float rings = (r1 * 0.65 + r2 * 0.48 + r3 * 0.34 + r4 * 0.24) * (1.0 - smoothstep(70.0, 92.0, dist));
+        col = mix(col, uAccent, rings * mix(0.45, 0.35, uIsLight));
 
-        vec3 col = mix(uBaseColor, uMidTone, smoothstep(0.30, 0.85, w1) * mix(0.62, 0.36, uIsLight));
-        col *= mix(0.86, 1.06, tileNoise * 0.5 + 0.5);
-        col = mix(col, uBaseColor * 0.65, slabMask * mix(0.55, 0.18, uIsLight));
-        col = mix(col, uDeepGlow, smoothstep(0.45, 0.92, w2) * mix(0.36, 0.20, uIsLight));
-        col += uMoodGlow * sheen * mix(0.036, 0.015, uIsLight);
-
-        // Steady basin atmospheric falloff
-        float basinDepth = smoothstep(8.0, 18.0, dist) * (1.0 - smoothstep(38.0, 82.0, dist));
-        col += uMoodGlow * basinDepth * mix(0.024, 0.01, uIsLight);
-
-        // Click shockwave ripple
+        // Click shockwave ring rendered as crisp painted ink contour
         float rd = length(p - uRippleCenter);
         float front = uRippleAge * 21.0;
-        float env = exp(-pow(rd - front, 2.0) * 0.14) * exp(-uRippleAge * 1.15) * uRippleStrength;
-        float trail = sin((rd - front) * 1.85) * 0.5 + 0.5;
-        float shockRing = env * (0.48 + 0.52 * trail);
-        col += mix(uAccent, uHighlight, 0.55) * shockRing * mix(0.62, 0.34, uIsLight);
+        float env = exp(-pow(rd - front, 2.0) * 0.18) * exp(-uRippleAge * 1.2) * uRippleStrength;
+        col = mix(col, mix(uAccent, uHighlight, 0.45), smoothstep(0.12, 0.55, env) * 0.65);
 
-        // Architectural hairline datum inlays
-        col += mix(uAccent, vec3(0.847, 0.824, 0.886), 0.42) * rings * mix(0.36, 0.22, uIsLight);
-
-        // Cursor-reactive violet light reflection pool
+        // Subtle cursor indicator wash
         float cDist = length(p - uCursorWorld.xz);
-        float cursorPool = exp(-cDist * cDist * 0.015) * uCursorStrength;
-        col += uAccent * cursorPool * mix(0.24, 0.12, uIsLight);
+        float cursorPool = exp(-cDist * cDist * 0.018) * uCursorStrength;
+        col = mix(col, uAccent, cursorPool * mix(0.18, 0.10, uIsLight));
 
-        // Distance-matched soft twilight haze revealing monumental skyline silhouettes
+        // Soft painted atmospheric horizon blend matching sky wash
         float viewDist = length(cameraPosition.xz - p);
-        float horizonFade = smoothstep(58.0, 210.0, viewDist);
-        col = mix(col, uHorizonColor, clamp(fresnel * 0.24 + horizonFade * 0.86, 0.0, 1.0));
+        float horizonFade = smoothstep(95.0, 290.0, viewDist);
+        col = mix(col, uHorizonColor, clamp(horizonFade * 0.90, 0.0, 1.0));
 
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>

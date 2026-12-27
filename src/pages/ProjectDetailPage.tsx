@@ -964,7 +964,7 @@ export default function ProjectDetailPage() {
     return (
       <div className="fixed inset-0 z-20 flex items-center justify-center px-5">
         <div
-          className="max-w-md w-full p-6 border-l-2 border-line-strong"
+          className="max-w-md w-full p-6 border-b border-line-strong"
           style={{ backgroundColor: 'rgba(9, 6, 15, 0.94)' }}
         >
           <EmptyState

@@ -417,7 +417,7 @@ function resolveAiConfig(env: Env): AiConfig {
       provider,
       providerLabel: rawProvider || 'Gemini',
       endpoint: null,
-      model: fallbackModel || 'gemini-2.5-flash',
+      model: fallbackModel || 'gemini-helium',
       apiKey,
       warning: null,
     };
@@ -425,7 +425,7 @@ function resolveAiConfig(env: Env): AiConfig {
 
   const normalizedProviderName = rawProvider.toLowerCase();
   const defaultModel = provider === 'anthropic'
-    ? 'claude-3-5-sonnet-latest'
+    ? 'claude-sonnet-4-5'
     : normalizedProviderName === 'openrouter'
       ? 'openai/gpt-4o-mini'
       : normalizedProviderName === 'groq'
@@ -524,7 +524,7 @@ async function callAi(env: Env, params: { mode: MentorMode; style: ExplanationSt
   const userParts: string[] = [];
   if (params.lessonContext) userParts.push('Current lesson context:\n' + params.lessonContext);
   if (params.code?.trim()) userParts.push('Learner code:\n' + params.code.slice(0, 8000));
-  userParts.push('Learner request:\n' + params.prompt.slice(0, 4000));
+  userParts.push('Learner request:\n' + params.prompt.slice(0, params.maxOutputTokens ? 12_000 : 4_000));
   const userMessage = userParts.join('\n\n');
   const system = params.systemPrompt || teacherPrompt(params.mode, params.style);
   const controller = new AbortController();
@@ -533,10 +533,13 @@ async function callAi(env: Env, params: { mode: MentorMode; style: ExplanationSt
     let response: Response;
     let text = '';
     if (config.provider === 'gemini') {
-      const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(config.model || 'gemini-2.5-flash') + ':generateContent?key=' + encodeURIComponent(config.apiKey);
+      const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(config.model || 'gemini-helium') + ':generateContent';
       response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          'x-goog-api-key': config.apiKey,
+        },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents: [{ role: 'user', parts: [{ text: userMessage }] }],
@@ -857,7 +860,7 @@ export async function handleAcademyWorkerRoute(
         'Additional learner focus: ' + (parsed.data.focus || profile.customGoal || 'No additional focus supplied.'),
         'Target duration: ' + targetWeeks + ' weeks. Fit the workload to the daily time budget and experience level.',
         'Output every required lesson field. Ensure every question is answerable from its lesson and has exactly one defensible correct option.',
-      ].join('\\n\\n');
+      ].join('\n\n');
       const generated = await callAi(env, {
         mode: 'explain',
         style: profile.explanationStyle,
@@ -873,7 +876,7 @@ export async function handleAcademyWorkerRoute(
           'Design a coherent, progressive, personalized course. Independently solve every assessment question, verify exactly one option is correct, and ensure answerIndex and answerExplanation agree with the question and options.',
           'Prerequisite keys must refer only to lessons that appear earlier in the curriculum. Assessment hints must not disclose their answers.',
           'Do not claim that code was executed or that an external source was verified.',
-        ].join('\\n'),
+        ].join('\n'),
       });
       if (!generated.isLiveAi) {
         await finishAcademyAiUsage(env.DB, usageReservation.usageId, 'failed');

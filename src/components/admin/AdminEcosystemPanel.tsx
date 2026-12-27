@@ -87,10 +87,10 @@ export function AdminEcosystemPanel({ isAdmin }: { isAdmin: boolean }) {
 
   return (
     <div className="space-y-8">
-      {notice ? <div className="border border-line bg-surface rounded-md px-4 py-2.5 text-sm text-ink">{notice}</div> : null}
-      {error ? <div className="border border-line bg-surface rounded-md px-4 py-2.5 text-sm text-danger">{error}</div> : null}
+      {notice ? <div className="border-b border-line py-2.5 text-sm text-ink">{notice}</div> : null}
+      {error ? <div className="border-b border-line py-2.5 text-sm text-danger">{error}</div> : null}
 
-      <section className="border border-line bg-surface rounded-lg overflow-hidden">
+      <section className="border-b border-line overflow-hidden">
         <div className="px-5 py-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-ink">Ecosystem reports &amp; challenge disputes</h3>
@@ -135,7 +135,7 @@ export function AdminEcosystemPanel({ isAdmin }: { isAdmin: boolean }) {
       </section>
 
       {isAdmin ? (
-        <section className="border border-line bg-surface rounded-lg overflow-hidden">
+        <section className="border-b border-line overflow-hidden">
           <div className="px-5 py-4 border-b border-line">
             <h3 className="text-sm font-semibold text-ink">Reputation ledger (append-only)</h3>
             <p className="text-xs text-ink-muted">Admin-only audited compensating reversals. Original rows are never mutated or deleted.</p>

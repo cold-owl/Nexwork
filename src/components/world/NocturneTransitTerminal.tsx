@@ -76,7 +76,7 @@ export default function NocturneTransitTerminal() {
     window.dispatchEvent(new CustomEvent<TransitBoardRequest>(NOCTURNE_BOARD_TRANSIT_EVENT, { detail: req }));
   };
 
-  // Active in-transit ride strip (minimal hairline bar at bottom edge)
+  // Active in-transit ride strip (unboxed hairline datum rule at bottom edge)
   if (journey?.active) {
     const pct = Math.round(journey.progress * 100);
     return (
@@ -84,37 +84,37 @@ export default function NocturneTransitTerminal() {
         role="status"
         aria-live="polite"
         data-testid="active-transit-journey"
-        className="pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2 z-40 w-[min(460px,calc(100vw-2rem))] bg-[#090d14]/95 border border-white/15 px-5 py-3.5 text-[#eef2f9]"
+        className="pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2 z-40 w-[min(460px,calc(100vw-2rem))] bg-canvas/94 border-t border-b border-[var(--sketch-outline)]/40 px-4 py-3 text-ink"
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <TrainFront className="w-4 h-4 text-[#a78bfa] shrink-0" />
+            <TrainFront className="w-4 h-4 text-accent shrink-0" />
             <div className="min-w-0">
-              <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#9aa9bf] truncate">
+              <p className="text-[10.5px] font-mono uppercase tracking-[0.08em] text-ink-muted truncate">
                 {journey.lineName}
               </p>
-              <p className="text-[13px] font-medium truncate">
+              <p className="text-[13px] font-semibold truncate text-ink">
                 {journey.fromName} → {journey.toName}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <span className="font-mono text-[11px] text-[#cbd5e1] tabular-nums">
+            <span className="font-mono text-[11px] font-semibold text-ink-secondary tabular-nums">
               {journey.etaSec}s
             </span>
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSIT_SKIP_EVENT))}
-              className="h-7 px-2.5 text-[11px] font-medium bg-white/10 hover:bg-white/20 text-white inline-flex items-center gap-1 cursor-pointer transition-colors"
+              className="h-8 px-3 rounded text-[11px] font-semibold bg-accent-solid hover:bg-accent-solid-hover text-white inline-flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               <FastForward className="w-3 h-3" />
               Arrive
             </button>
           </div>
         </div>
-        <div className="mt-2.5 h-[2px] w-full bg-white/10 overflow-hidden">
+        <div className="mt-2.5 h-1 w-full bg-canvas-subtle overflow-hidden">
           <div
-            className="h-full bg-[#38bdf8] transition-all duration-150"
+            className="h-full bg-accent transition-all duration-150"
             style={{ width: `${pct}%` }}
           />
         </div>
@@ -137,26 +137,26 @@ export default function NocturneTransitTerminal() {
       aria-modal="true"
       aria-label={`${currentStation.name} Transit Terminal`}
       data-testid="station-transit-terminal"
-      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#06090f]/70 p-4"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#1e1a2e]/50 p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) setTerminalStationId(null);
       }}
     >
-      <div className="w-full max-w-[780px] max-h-[85vh] flex flex-col bg-[#0b0f17] border border-white/15 text-[#eef2f9]">
-        {/* Architectural Station Header */}
-        <div className="flex items-center justify-between gap-4 border-b border-white/10 px-6 py-4">
+      <div className="w-full max-w-[780px] max-h-[85vh] flex flex-col bg-canvas sketch-paper-bg text-ink border-t-2 border-b-2 border-[var(--sketch-outline)] overflow-hidden">
+        {/* Open Timetable Header */}
+        <div className="flex items-center justify-between gap-4 border-b border-line px-6 py-4">
           <div className="flex items-center gap-3 min-w-0">
             <span
-              className="inline-flex h-8 w-10 items-center justify-center font-mono text-xs font-bold text-[#090d14] shrink-0"
-              style={{ backgroundColor: `#${currentStation.accentHex.toString(16).padStart(6, '0')}` }}
+              className="font-mono text-xs font-bold tracking-wider pb-0.5 border-b-2 shrink-0 text-ink"
+              style={{ borderColor: `#${currentStation.accentHex.toString(16).padStart(6, '0')}` }}
             >
               {currentStation.code}
             </span>
             <div className="min-w-0">
-              <p className="text-[10.5px] font-mono uppercase tracking-[0.12em] text-[#8fa1b9]">
+              <p className="text-[10.5px] font-mono font-semibold uppercase tracking-[0.12em] text-ink-muted">
                 Nocturne Transit Directory · Platform Terminal
               </p>
-              <h2 className="text-[17px] font-semibold tracking-[-0.02em] truncate">
+              <h2 className="text-[18px] font-display font-bold tracking-[-0.02em] truncate text-ink">
                 {currentStation.name}
               </h2>
             </div>
@@ -165,86 +165,84 @@ export default function NocturneTransitTerminal() {
             type="button"
             onClick={() => setTerminalStationId(null)}
             aria-label="Close station terminal"
-            className="w-8 h-8 flex items-center justify-center text-[#9aa9bf] hover:text-white cursor-pointer"
+            className="w-10 h-10 flex items-center justify-center text-ink-secondary hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Live Departures Ticker */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-white/10 border-b border-white/10">
+        {/* Live Departures Datum Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line border-b border-line bg-canvas-subtle/40">
           {relevantTrains.length > 0 ? (
             relevantTrains.map((t) => (
-              <div key={t.trainId} className="bg-[#0e131d] px-4 py-2.5">
-                <div className="flex items-center justify-between text-[10px] font-mono text-[#8fa1b9]">
+              <div key={t.trainId} className="px-4 py-2.5">
+                <div className="flex items-center justify-between text-[10px] font-mono font-semibold text-ink-muted">
                   <span>{t.lineId === 'core-loop' ? 'RING' : 'NORTH'}</span>
-                  <span className="inline-flex items-center gap-1 tabular-nums text-[#38bdf8]">
+                  <span className="inline-flex items-center gap-1 tabular-nums text-accent">
                     <Clock className="w-2.5 h-2.5" />
                     {t.stoppedAtStationId === currentStation.id ? 'BOARDING' : `${t.etaSec}s`}
                   </span>
                 </div>
-                <p className="mt-0.5 text-[12px] font-medium truncate">{t.nextStationName}</p>
+                <p className="mt-0.5 text-[12px] font-semibold truncate text-ink">{t.nextStationName}</p>
               </div>
             ))
           ) : (
-            <div className="col-span-full bg-[#0e131d] px-4 py-2.5 text-xs text-[#9aa9bf]">
+            <div className="col-span-full px-6 py-2.5 text-xs text-ink-secondary">
               All maglev lines operating normally.
             </div>
           )}
         </div>
 
         {/* Destination Station Board */}
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
           <div>
-            <p className="text-[10.5px] font-mono uppercase tracking-[0.12em] text-[#8fa1b9] mb-2.5">
-              High-Speed Maglev Departures (Elevated Platform L2)
+            <p className="text-[10.5px] font-mono font-bold uppercase tracking-[0.12em] text-ink-muted pb-2 border-b border-line">
+              High-Speed Maglev Departures · Elevated Platform L2
             </p>
-            <div className="divide-y divide-white/10 border border-white/10">
+            <div className="divide-y divide-line">
               {MAGLEV_STATIONS.filter((s) => s.id !== currentStation.id).map((dest) => {
                 const isDiscovered = discovered.has(dest.id);
                 const sharedLine = dest.lines.some((l) => currentStation.lines.includes(l));
                 return (
                   <div
                     key={dest.id}
-                    className="flex items-center justify-between gap-3 px-4 py-3 bg-[#0d121b] hover:bg-[#131b28] transition-colors"
+                    className="flex items-center justify-between gap-3 py-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <span
-                        className="w-7 text-center font-mono text-[11px] font-bold py-0.5 text-[#090d14] shrink-0"
-                        style={{ backgroundColor: `#${dest.accentHex.toString(16).padStart(6, '0')}` }}
+                        className="w-9 text-left font-mono text-[11px] font-bold pb-0.5 border-b-2 text-ink shrink-0"
+                        style={{ borderColor: `#${dest.accentHex.toString(16).padStart(6, '0')}` }}
                       >
                         {dest.code}
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-[13px] font-medium truncate">{dest.name}</span>
+                          <span className="text-[13px] font-semibold truncate text-ink">{dest.name}</span>
                           {isDiscovered ? (
-                            <span className="text-[10px] font-mono text-[#38bdf8]">visited</span>
+                            <span className="text-[10px] font-mono font-semibold text-accent">visited</span>
                           ) : null}
                         </div>
-                        <p className="text-[11px] text-[#8fa1b9] truncate">
+                        <p className="text-[11px] text-ink-muted truncate">
                           {sharedLine ? 'Direct elevated maglev' : 'Transfer via Central Nexus'}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          board({
-                            mode: 'maglev',
-                            fromStationId: currentStation.id,
-                            toStationId: dest.id,
-                            lineId: dest.lines[0],
-                          })
-                        }
-                        className="h-8 px-3 bg-white/10 hover:bg-white/20 text-[11.5px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                      >
-                        Board Maglev
-                        <ArrowRight className="w-3 h-3" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        board({
+                          mode: 'maglev',
+                          fromStationId: currentStation.id,
+                          toStationId: dest.id,
+                          lineId: dest.lines[0],
+                        })
+                      }
+                      className="h-9 px-3 rounded bg-accent-solid hover:bg-accent-solid-hover text-[11.5px] font-semibold text-white inline-flex items-center gap-1.5 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    >
+                      Board
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
                   </div>
                 );
               })}
@@ -253,10 +251,10 @@ export default function NocturneTransitTerminal() {
 
           {currentPodStop && (
             <div>
-              <p className="text-[10.5px] font-mono uppercase tracking-[0.12em] text-[#8fa1b9] mb-2.5">
-                Direct Personal Rapid-Transit Pods (Plaza Level)
+              <p className="text-[10.5px] font-mono font-bold uppercase tracking-[0.12em] text-ink-muted pb-2 border-b border-line">
+                Direct Personal Rapid-Transit Pods · Plaza Level
               </p>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-x-5 gap-y-2 pt-2">
                 {currentPodStop.connectedStopIds.map((targetStopId) => {
                   const targetStop = PRT_POD_STOPS.find((p) => p.id === targetStopId);
                   const targetSt = targetStop ? getStationById(targetStop.stationId) : undefined;
@@ -272,9 +270,9 @@ export default function NocturneTransitTerminal() {
                           toStationId: targetSt.id,
                         })
                       }
-                      className="h-9 px-3.5 bg-[#121926] hover:bg-[#1a2436] border border-white/15 text-[12px] font-medium text-[#e2e8f0] inline-flex items-center gap-2 cursor-pointer transition-colors"
+                      className="h-9 border-b border-[var(--sketch-outline)]/40 hover:border-accent text-[12px] font-semibold text-ink hover:text-accent inline-flex items-center gap-2 cursor-pointer transition-colors"
                     >
-                      <Compass className="w-3.5 h-3.5 text-[#38bdf8]" />
+                      <Compass className="w-3.5 h-3.5 text-accent" />
                       Pod to {targetSt.shortName}
                     </button>
                   );

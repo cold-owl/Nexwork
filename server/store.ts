@@ -1847,6 +1847,75 @@ export class PreviewStore {
     };
   }
 
+  countActiveSessions(): number {
+    const now = Date.now();
+    this.db.sessions = this.db.sessions.filter((s) => Date.parse(s.expiresAt) >= now);
+    return this.db.sessions.length;
+  }
+
+  listUserSessions(userId: string) {
+    const now = Date.now();
+    this.db.sessions = this.db.sessions.filter((s) => Date.parse(s.expiresAt) >= now);
+    return this.db.sessions
+      .filter((s) => s.userId === userId)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .map((s) => ({
+        id: s.id,
+        createdAt: s.createdAt,
+        lastSeenAt: null,
+        expiresAt: s.expiresAt,
+      }));
+  }
+
+  revokeSessionById(userId: string, sessionId: string): boolean {
+    const before = this.db.sessions.length;
+    this.db.sessions = this.db.sessions.filter((s) => !(s.userId === userId && s.id === sessionId));
+    return this.db.sessions.length < before;
+  }
+
+  revokeAllSessionsCount(userId: string): number {
+    const before = this.db.sessions.length;
+    this.db.sessions = this.db.sessions.filter((s) => s.userId !== userId);
+    return before - this.db.sessions.length;
+  }
+
+  adminDeactivateUser(userId: string): { ok: true; deactivatedAt: string; revokedSessions: number } | { ok: false; status: number; error: string } {
+    const target = this.db.users.find((u) => u.id === userId);
+    if (!target) return { ok: false, status: 404, error: 'Account not found.' };
+    if (target.isDemo) return { ok: false, status: 403, error: 'Demo accounts cannot be deactivated.' };
+    if (target.platformRole === 'admin' && !target.deactivatedAt) {
+      const otherAdmins = this.db.users.filter(
+        (u) => u.platformRole === 'admin' && !u.deactivatedAt && !u.isDemo && u.id !== target.id,
+      );
+      if (otherAdmins.length < 1) {
+        return { ok: false, status: 409, error: 'Cannot deactivate the last active non-demo administrator.' };
+      }
+    }
+    const now = new Date().toISOString();
+    target.deactivatedAt = now;
+    target.updatedAt = now;
+    const revokedSessions = this.revokeAllSessionsCount(userId);
+    return { ok: true, deactivatedAt: now, revokedSessions };
+  }
+
+  adminReactivateUser(userId: string): { ok: true } | { ok: false; status: number; error: string } {
+    const target = this.db.users.find((u) => u.id === userId);
+    if (!target) return { ok: false, status: 404, error: 'Account not found.' };
+    target.deactivatedAt = null;
+    target.updatedAt = new Date().toISOString();
+    return { ok: true };
+  }
+
+  getAdminUserActivity(userId: string) {
+    return {
+      projectsCount: this.db.projects.filter((p) => p.ownerId === userId).length,
+      postsCount: this.db.communityPosts.filter((p) => p.userId === userId).length,
+      contributionsCount: this.db.contributions.filter((c) => c.userId === userId).length,
+      reportsFiledCount: this.db.reports.filter((r) => r.reporterId === userId).length,
+      activeSessionCount: this.listUserSessions(userId).length,
+    };
+  }
+
   findCommunityPostMeta(postId: string) {
     const post = this.db.communityPosts.find((p) => p.id === postId);
     if (!post) return null;

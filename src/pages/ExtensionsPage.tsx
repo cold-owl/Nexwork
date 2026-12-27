@@ -400,7 +400,7 @@ export default function ExtensionsPage() {
         <div
           role="tablist"
           aria-label="Extensions sections"
-          className="inline-flex items-center gap-1 p-1 rounded-lg bg-canvas-subtle border border-line"
+          className="border-b border-line inline-flex items-center gap-1 p-1"
         >
           {(
             [
@@ -478,7 +478,7 @@ export default function ExtensionsPage() {
               action={<Button variant="secondary" size="sm" onClick={loadBrowse}>Retry</Button>}
             />
           ) : loading ? (
-            <div className="divide-y divide-line border border-line rounded-lg bg-surface">
+            <div className="border-b border-line divide-y divide-line">
               {[1, 2, 3].map((i) => (
                 <div key={i} className="p-5 space-y-2">
                   <SkeletonRow className="h-4 w-1/3" />
@@ -493,7 +493,7 @@ export default function ExtensionsPage() {
               action={<Button variant="secondary" size="sm" onClick={() => setTab('publish')}>Open Creator studio</Button>}
             />
           ) : (
-            <div className="divide-y divide-line border border-line rounded-lg bg-surface">
+            <div className="border-b border-line divide-y divide-line">
               {items.map((ext) => (
                 <article
                   key={ext.id}
@@ -564,7 +564,7 @@ export default function ExtensionsPage() {
               action={<Button variant="secondary" size="sm" onClick={() => setTab('browse')}>Browse registry</Button>}
             />
           ) : (
-            <div className="divide-y divide-line border border-line rounded-lg bg-surface">
+            <div className="border-b border-line divide-y divide-line">
               {installedItems.map((ext) => (
                 <div key={ext.id} className="p-5 flex flex-wrap items-center justify-between gap-4">
                   <div>
@@ -610,7 +610,7 @@ export default function ExtensionsPage() {
             </div>
           ) : (
             <>
-              <form onSubmit={handlePublish} className="lg:col-span-7 border border-line bg-surface rounded-lg p-6 space-y-4">
+              <form onSubmit={handlePublish} className="border-b border-line lg:col-span-7 py-4 space-y-4">
                 <div>
                   <h2 className="text-base font-semibold text-ink">Submit declarative extension</h2>
                   <p className="mt-1 text-xs text-ink-secondary">
@@ -700,7 +700,7 @@ export default function ExtensionsPage() {
                 {myPublished.length === 0 ? (
                   <p className="text-xs text-ink-muted">You have not published any extensions yet.</p>
                 ) : (
-                  <div className="divide-y divide-line border border-line rounded-lg bg-surface">
+                  <div className="border-b border-line divide-y divide-line">
                     {myPublished.map((ext) => (
                       <div key={ext.id} className="p-4 flex items-center justify-between gap-3">
                         <div className="min-w-0">
@@ -724,7 +724,7 @@ export default function ExtensionsPage() {
       {detail ? (
         <section
           aria-label={`Manifest for ${detail.extension.name}`}
-          className="mt-10 border border-line-strong bg-surface rounded-lg p-6 space-y-6"
+          className="border-b border-line mt-10 py-4 space-y-6"
         >
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="max-w-2xl">

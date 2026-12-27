@@ -225,15 +225,24 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
   const hasMcq = Boolean(lesson.exercise.mcqOptions?.length);
 
   return (
-    <div className="space-y-3 border border-white/10 bg-[#121526]/92 p-3.5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
+    <section
+      aria-label="Practice Workbench"
+      className="relative space-y-4 rounded-sm border-2 border-[#7d5b3e]/70 bg-[var(--surface-vellum)]/65 p-4 sm:p-5 shadow-[inset_0_2px_10px_rgba(34,28,51,0.08)]"
+    >
+      {/* Brass corner rivets */}
+      <span className="pointer-events-none absolute top-2 left-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute top-2 right-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute bottom-2 left-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute bottom-2 right-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+
+      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2.5 border-b-2 border-[#7d5b3e]/45">
         <div>
-          <p className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#a78bfa]">
-            {lesson.exercise.kind.replace('_', ' ')} · {lesson.exercise.difficulty}
+          <p className="text-[10px] font-mono font-bold uppercase tracking-[0.14em] text-[#7d5b3e] dark:text-[#d4ad73]">
+            Workbench · {lesson.exercise.kind.replace('_', ' ')} · {lesson.exercise.difficulty}
           </p>
-          <h3 className="mt-1 text-sm font-medium text-[#f1f0f7]">{lesson.exercise.title}</h3>
+          <h3 className="mt-1 font-display text-lg font-bold tracking-[-0.02em] text-ink">{lesson.exercise.title}</h3>
         </div>
-        <span className="border border-white/12 px-2 py-0.5 font-mono text-[10px] uppercase text-[#b9c1e0]">
+        <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
           {track.executionSupport === 'browser_worker'
             ? 'JS Web Worker'
             : track.executionSupport === 'html_preview'
@@ -242,16 +251,16 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
         </span>
       </div>
 
-      <p className="text-xs leading-relaxed text-[#c6cde4]">{lesson.exercise.prompt}</p>
+      <p className="text-[12.5px] leading-relaxed text-ink-secondary max-w-[65ch]">{lesson.exercise.prompt}</p>
 
       {track.executionSupport === 'guidance_only' && (
-        <p className="border-l-2 border-[#a78bfa]/70 pl-2.5 text-[11px] leading-relaxed text-[#9da7cb]">
-          {track.executionNote}
+        <p className="font-mono text-[11px] leading-relaxed text-ink-muted">
+          Note — {track.executionNote}
         </p>
       )}
 
       {hasMcq ? (
-        <div className="space-y-1.5">
+        <div className="divide-y divide-[#7d5b3e]/25 border border-[#7d5b3e]/45 bg-[var(--canvas)]/65 rounded-[2px]">
           {lesson.exercise.mcqOptions?.map((opt, idx) => {
             const active = mcqIdx === idx;
             return (
@@ -259,30 +268,42 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
                 key={opt}
                 type="button"
                 onClick={() => setMcqIdx(idx)}
-                className={`w-full border px-3 py-2 text-left text-xs transition-colors ${
+                className={`w-full py-3 px-3 text-left text-xs transition-colors cursor-pointer ${
                   active
-                    ? 'border-[#a78bfa] bg-[#241f44] text-[#f1f0f7]'
-                    : 'border-white/10 bg-[#0d101f] text-[#c6cde4] hover:border-white/25'
+                    ? 'bg-accent-soft text-ink font-semibold'
+                    : 'text-ink-secondary hover:text-ink hover:bg-canvas-subtle/50'
                 }`}
               >
-                <span className="mr-2 font-mono text-[#9da7cb]">{String.fromCharCode(65 + idx)}.</span>
+                <span className="mr-2.5 font-mono font-bold text-accent">{String.fromCharCode(65 + idx)}.</span>
                 {opt}
               </button>
             );
           })}
         </div>
       ) : (
-        <div className="space-y-2">
-          <textarea
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            rows={9}
-            spellCheck={false}
-            aria-label="Code editor"
-            className="w-full border border-white/12 bg-[#0c0f1d] p-3 font-mono text-xs leading-relaxed text-[#eef0fb] focus:border-[#a78bfa] focus:outline-none"
-          />
+        <div className="space-y-3">
+          {/* Timber-framed chalkboard editor */}
+          <div className="overflow-hidden rounded-sm border-[3px] border-[#7d5b3e] bg-[#243d39] shadow-[inset_0_2px_12px_rgba(0,0,0,0.32)]">
+            <textarea
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              rows={9}
+              spellCheck={false}
+              aria-label="Code editor"
+              className="w-full bg-transparent p-3.5 font-mono text-xs leading-relaxed text-[#f5efe0] focus:outline-none"
+            />
+            <div className="flex items-center justify-between gap-2 border-t-[3px] border-[#8c6745] bg-[#5c432d] px-3 py-1">
+              <span className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[#e5d4b7]/85">
+                {track.name} slate
+              </span>
+              <span className="flex items-center gap-1.5" aria-hidden="true">
+                <span className="h-1 w-6 rounded-full bg-[#f5efe0]/85" />
+                <span className="h-1 w-4 rounded-full bg-[#c9e3d5]/80" />
+              </span>
+            </div>
+          </div>
           {track.executionSupport === 'html_preview' && (
-            <div className="border border-white/12 bg-white">
+            <div className="overflow-hidden rounded-sm border-2 border-[#7d5b3e]/55 bg-white">
               <iframe
                 title="Sandboxed HTML Preview"
                 sandbox=""
@@ -294,15 +315,15 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#7d5b3e]/35 pt-3">
         {!hasMcq && (
           <button
             type="button"
             onClick={() => void handleRun()}
             disabled={running}
-            className="inline-flex items-center gap-1.5 border border-[#a78bfa]/70 bg-[#27214a] px-3 py-1.5 text-xs font-medium text-[#f1f0f7] hover:bg-[#322a5e] disabled:opacity-50"
+            className="min-h-[38px] border-b-2 border-[var(--sketch-outline)]/45 hover:border-accent inline-flex items-center gap-1.5 text-xs font-bold text-ink disabled:opacity-50 cursor-pointer"
           >
-            <Play className="h-3.5 w-3.5" />
+            <Play className="h-3.5 w-3.5 text-accent" />
             {running ? 'Running…' : 'Run (Ctrl+Enter)'}
           </button>
         )}
@@ -310,7 +331,7 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
           <button
             type="button"
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 border border-white/12 bg-[#161a30] px-2.5 py-1.5 text-xs text-[#c6cde4] hover:border-white/25"
+            className="min-h-[38px] border-b border-transparent hover:border-[var(--sketch-outline)]/45 inline-flex items-center gap-1.5 text-xs font-semibold text-ink-secondary hover:text-ink cursor-pointer"
           >
             <Save className="h-3.5 w-3.5" />
             Save
@@ -320,28 +341,28 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
           type="button"
           onClick={() => setRevealedHints((h) => Math.min(lesson.exercise.hints.length, h + 1))}
           disabled={revealedHints >= lesson.exercise.hints.length}
-          className="inline-flex items-center gap-1.5 border border-white/12 bg-[#161a30] px-2.5 py-1.5 text-xs text-[#c6cde4] hover:border-white/25 disabled:opacity-45"
+          className="min-h-[38px] border-b border-transparent hover:border-amber inline-flex items-center gap-1.5 text-xs font-semibold text-ink-secondary hover:text-ink disabled:opacity-45 cursor-pointer"
         >
-          <Lightbulb className="h-3.5 w-3.5 text-[#f6d598]" />
+          <Lightbulb className="h-3.5 w-3.5 text-amber" />
           Hint ({revealedHints}/{lesson.exercise.hints.length})
         </button>
         <button
           type="button"
           onClick={() => void handleSubmit()}
           disabled={submitting || !signedIn || (hasMcq && mcqIdx === null)}
-          className="ml-auto inline-flex items-center gap-1.5 border border-[#c4b5fd]/60 bg-[#3a2f6e] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#493b88] disabled:opacity-45"
+          className="ml-auto min-h-[40px] rounded inline-flex items-center gap-1.5 bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white disabled:opacity-45 cursor-pointer"
         >
           <Send className="h-3.5 w-3.5" />
           {submitting ? 'Evaluating…' : signedIn ? 'Submit' : 'Sign in to submit'}
         </button>
       </div>
 
-      {savedNote && <p className="text-[11px] font-mono text-[#a7b0cf]">{savedNote}</p>}
+      {savedNote && <p className="text-[11px] font-mono font-semibold text-ink-muted">{savedNote}</p>}
 
       {revealedHints > 0 && (
-        <div className="space-y-1 border-t border-white/10 pt-2.5">
+        <div className="space-y-1 border-l-[3px] border-amber bg-amber/10 px-3 py-2">
           {lesson.exercise.hints.slice(0, revealedHints).map((hint, i) => (
-            <p key={i} className="text-xs text-[#e8d5a8]">
+            <p key={i} className="text-xs font-medium text-amber">
               Hint {i + 1}: {hint}
             </p>
           ))}
@@ -349,11 +370,11 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
       )}
 
       {(output || runError || testResults.length > 0) && (
-        <div className="space-y-2 border border-white/10 bg-[#0b0e1b] p-2.5 font-mono text-[11px]">
+        <div className="space-y-2 rounded-sm border-2 border-[#7d5b3e]/70 bg-[#1d2236] p-3.5 font-mono text-[11px] text-[#f5efe0]">
           {runError && <p className="text-[#fca5a5]">{runError}</p>}
-          {output && <pre className="whitespace-pre-wrap text-[#c6cde4]">{output}</pre>}
+          {output && <pre className="whitespace-pre-wrap text-[#e2dcf0]">{output}</pre>}
           {testResults.length > 0 && (
-            <ul className="space-y-1 border-t border-white/10 pt-2">
+            <ul className="space-y-1 border-t border-white/15 pt-2">
               {testResults.map((t) => (
                 <li key={t.name} className={t.passed ? 'text-[#86efac]' : 'text-[#fca5a5]'}>
                   {t.passed ? 'PASS' : 'FAIL'} · {t.name}
@@ -366,19 +387,13 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
       )}
 
       {feedback && (
-        <div
-          className={`border p-2.5 text-xs leading-relaxed ${
-            feedback.passed
-              ? 'border-[#86efac]/40 bg-[#10251c] text-[#d1fae5]'
-              : 'border-[#fbbf24]/40 bg-[#272010] text-[#fef3c7]'
-          }`}
-        >
-          <p className="font-mono text-[10px] uppercase tracking-[0.12em]">
+        <div className={`border-l-[4px] bg-[var(--canvas)]/75 px-4 py-3 text-xs leading-relaxed ${feedback.passed ? 'border-ok' : 'border-warn'}`}>
+          <p className={`font-mono text-[10px] font-bold uppercase tracking-[0.12em] ${feedback.passed ? 'text-ok' : 'text-warn'}`}>
             {feedback.passed ? 'Passed' : 'Needs revision'} · Score {feedback.score}% · {feedback.evaluatedBy.replace('_', ' ')}
           </p>
-          <p className="mt-1 whitespace-pre-wrap">{feedback.feedback}</p>
+          <p className="mt-1 whitespace-pre-wrap text-ink-secondary">{feedback.feedback}</p>
         </div>
       )}
-    </div>
+    </section>
   );
 }

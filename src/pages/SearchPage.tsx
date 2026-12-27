@@ -121,7 +121,7 @@ export default function SearchPage() {
 
       <div className="mt-10">
         {!activeQuery ? (
-          <div className="rounded-lg border border-line bg-surface p-8 text-sm text-ink-secondary">
+          <div className="border-b border-line p-8 text-sm text-ink-secondary">
             Enter a technology, project name, role, or topic to search across the Draftwork workspace.
           </div>
         ) : loading ? (
@@ -131,11 +131,11 @@ export default function SearchPage() {
             <div className="h-28 w-full rounded-lg bg-surface-hover animate-pulse" />
           </div>
         ) : error ? (
-          <div role="alert" className="rounded-lg border border-danger/30 bg-surface p-6 text-sm text-danger">
+          <div role="alert" className="border-b border-line -danger/30 py-4 text-sm text-danger">
             {error}
           </div>
         ) : totalCount === 0 ? (
-          <div className="rounded-lg border border-line bg-surface p-8">
+          <div className="border-b border-line p-8">
             <p className="text-sm font-medium text-ink">No results for “{activeQuery}”</p>
             <p className="mt-1 text-sm text-ink-secondary">
               Try a broader technology keyword or browse open projects in Discover.
@@ -182,7 +182,7 @@ export default function SearchPage() {
                     <Link
                       key={dev.id}
                       to={`/u/${dev.username}`}
-                      className="rounded-lg border border-line bg-surface p-4 hover:border-line-strong transition-colors"
+                      className="border-b border-line py-4 hover:border-line-strong transition-colors"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <p className="font-medium text-sm text-ink">{dev.displayName}</p>

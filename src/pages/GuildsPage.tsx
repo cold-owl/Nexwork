@@ -186,7 +186,7 @@ function GuildListView() {
       </div>
 
       {createOpen && user ? (
-        <form onSubmit={handleCreate} className="border border-line bg-surface rounded-lg p-6 space-y-4">
+        <form onSubmit={handleCreate} className="border-b border-line py-4 space-y-4">
           <h2 className="text-base font-semibold text-ink border-b border-line pb-3">Establish a new guild</h2>
           {createError ? <p className="text-sm text-danger">{createError}</p> : null}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -261,7 +261,7 @@ function GuildListView() {
           description="The Guilds schema (0021_draftwork_ecosystem.sql) has not been applied to this database environment yet."
         />
       ) : error ? (
-        <div className="border border-line bg-surface rounded-lg px-4 py-3 text-sm text-danger">{error}</div>
+        <div className="border-b border-line py-3 text-sm text-danger">{error}</div>
       ) : loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {Array.from({ length: 6 }).map((_, i) => <SkeletonRow key={i} className="h-44" />)}
@@ -275,7 +275,7 @@ function GuildListView() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {guilds.map((g) => (
-            <article key={g.id} className="border border-line bg-surface rounded-lg p-5 flex flex-col justify-between gap-4 hover:border-line-strong transition-colors">
+            <article key={g.id} className="border-b border-line py-4 flex flex-col justify-between gap-4 hover: transition-colors">
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-mono text-ink-muted">
                   <span>{g.recruitmentStatus.replace(/_/g, ' ')}</span>
@@ -500,10 +500,10 @@ function GuildDetailView({ slug }: { slug: string }) {
       </div>
 
       {notice ? (
-        <div className="border border-line bg-surface rounded-md px-4 py-2.5 text-sm text-ink">{notice}</div>
+        <div className="border-b border-line py-2.5 text-sm text-ink">{notice}</div>
       ) : null}
 
-      <header className="border border-line bg-surface rounded-lg p-6 space-y-4">
+      <header className="border-b border-line py-4 space-y-4">
         <div className="flex flex-wrap items-center gap-4 text-xs font-mono text-ink-muted">
           <span className="uppercase text-ink">{guild.recruitmentStatus.replace(/_/g, ' ')}</span>
           <span>{guild.visibility}</span>
@@ -531,7 +531,7 @@ function GuildDetailView({ slug }: { slug: string }) {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <section className="lg:col-span-2 space-y-6">
-          <div className="border border-line bg-surface rounded-lg p-5 space-y-4">
+          <div className="border-b border-line py-4 space-y-4">
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-ink-muted" />
               <h2 className="text-base font-semibold text-ink">Members ({members.length})</h2>
@@ -578,14 +578,14 @@ function GuildDetailView({ slug }: { slug: string }) {
             </div>
           </div>
 
-          <div className="border border-line bg-surface rounded-lg p-5 space-y-4">
+          <div className="border-b border-line py-4 space-y-4">
             <h2 className="text-base font-semibold text-ink">Squads ({squads.length})</h2>
             {squads.length === 0 ? (
               <p className="text-sm text-ink-muted">No squads created yet.</p>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {squads.map((sq) => (
-                  <div key={sq.id} className="border border-line bg-canvas rounded-md p-4 space-y-2">
+                  <div key={sq.id} className="border-b border-line py-4 space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <h3 className="text-sm font-semibold text-ink">{sq.name}</h3>
@@ -602,7 +602,7 @@ function GuildDetailView({ slug }: { slug: string }) {
             )}
           </div>
 
-          <div className="border border-line bg-surface rounded-lg p-5 space-y-3">
+          <div className="border-b border-line py-4 space-y-3">
             <h2 className="text-base font-semibold text-ink">Guild challenge entries ({entries.length})</h2>
             {entries.length === 0 ? (
               <p className="text-sm text-ink-muted">This guild has not entered any team challenges yet.</p>
@@ -627,7 +627,7 @@ function GuildDetailView({ slug }: { slug: string }) {
 
         <aside className="space-y-6">
           {canInvite ? (
-            <form onSubmit={handleInvite} className="border border-line bg-surface rounded-lg p-5 space-y-3">
+            <form onSubmit={handleInvite} className="border-b border-line py-4 space-y-3">
               <div className="flex items-center gap-2">
                 <UserPlus className="w-4 h-4 text-ink-muted" />
                 <h2 className="text-sm font-semibold text-ink">Invite member</h2>
@@ -644,7 +644,7 @@ function GuildDetailView({ slug }: { slug: string }) {
           ) : null}
 
           {canCreateSquad ? (
-            <form onSubmit={handleCreateSquad} className="border border-line bg-surface rounded-lg p-5 space-y-3">
+            <form onSubmit={handleCreateSquad} className="border-b border-line py-4 space-y-3">
               <h2 className="text-sm font-semibold text-ink">Create squad</h2>
               <input className={inputCls} required minLength={2} placeholder="Squad name" value={squadName} onChange={(e) => setSquadName(e.target.value)} />
               <input className={inputCls} placeholder="Specialization (e.g., Security)" value={squadSpec} onChange={(e) => setSquadSpec(e.target.value)} />
@@ -653,7 +653,7 @@ function GuildDetailView({ slug }: { slug: string }) {
           ) : null}
 
           {canEnterChallenge ? (
-            <form onSubmit={handleEnterChallenge} className="border border-line bg-surface rounded-lg p-5 space-y-3">
+            <form onSubmit={handleEnterChallenge} className="border-b border-line py-4 space-y-3">
               <h2 className="text-sm font-semibold text-ink">Enter team challenge</h2>
               <input className={inputCls} required placeholder="Challenge slug or ID" value={challengeSlug} onChange={(e) => setChallengeSlug(e.target.value)} />
               {squads.length > 0 ? (
@@ -667,7 +667,7 @@ function GuildDetailView({ slug }: { slug: string }) {
             </form>
           ) : null}
 
-          <div className="border border-line bg-surface rounded-lg p-5 space-y-3">
+          <div className="border-b border-line py-4 space-y-3">
             <div className="flex items-center gap-2">
               <Shield className="w-4 h-4 text-ink-muted" />
               <h2 className="text-sm font-semibold text-ink">Membership history</h2>

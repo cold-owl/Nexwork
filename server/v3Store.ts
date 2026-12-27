@@ -1771,6 +1771,163 @@ export function registerV3Routes(
     res.json({ ok: true, userId: req.params.userId, restoredCount, restoredAt });
   });
 
+  app.get('/api/admin/users/:userId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!isAdminOrMod(user)) {
+      res.status(403).json({ error: 'Administrator or moderator access is required.' });
+      return;
+    }
+    const target = store.findUserById(req.params.userId);
+    if (!target) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    res.json({
+      user: {
+        id: target.id,
+        username: target.username,
+        display_name: target.displayName,
+        email: target.email,
+        bio: target.bio,
+        location: target.location,
+        platform_role: target.platformRole,
+        availability: target.availability,
+        is_demo: target.isDemo ? 1 : 0,
+        email_verified_at: target.emailVerified ? target.createdAt : null,
+        deactivated_at: target.deactivatedAt ?? null,
+        created_at: target.createdAt,
+        updated_at: target.updatedAt,
+      },
+      activity: store.getAdminUserActivity(target.id),
+      restrictions: restrictions.filter((r) => r.userId === target.id),
+      auditLogs: [],
+    });
+  });
+
+  app.get('/api/admin/users/:userId/sessions', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.platformRole !== 'admin') {
+      res.status(403).json({ error: 'Only platform administrators can inspect active sessions.' });
+      return;
+    }
+    const target = store.findUserById(req.params.userId);
+    if (!target) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    res.json({ sessions: store.listUserSessions(target.id) });
+  });
+
+  app.delete('/api/admin/users/:userId/sessions/:sessionId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.platformRole !== 'admin') {
+      res.status(403).json({ error: 'Only platform administrators can revoke sessions.' });
+      return;
+    }
+    const removed = store.revokeSessionById(req.params.userId, req.params.sessionId);
+    if (!removed) {
+      res.status(404).json({ error: 'Session not found.' });
+      return;
+    }
+    audit(user, null, 'admin.session_revoked', 'session', req.params.sessionId);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/users/:userId/sessions/revoke-all', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.platformRole !== 'admin') {
+      res.status(403).json({ error: 'Only platform administrators can revoke sessions.' });
+      return;
+    }
+    const target = store.findUserById(req.params.userId);
+    if (!target) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    const revokedCount = store.revokeAllSessionsCount(target.id);
+    audit(user, null, 'admin.sessions_revoked_all', 'user', target.id);
+    res.json({ ok: true, revokedCount });
+  });
+
+  app.post('/api/admin/users/:userId/deactivate', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.platformRole !== 'admin') {
+      res.status(403).json({ error: 'Only platform administrators can deactivate accounts.' });
+      return;
+    }
+    if (req.params.userId === user.id) {
+      res.status(400).json({ error: 'Administrators cannot deactivate their own account from this panel.' });
+      return;
+    }
+    const confirmation = String(req.body?.confirmation ?? '').trim();
+    const reason = String(req.body?.reason ?? '').trim();
+    if (confirmation !== 'DEACTIVATE') {
+      res.status(400).json({ error: 'Type DEACTIVATE to confirm account deactivation.' });
+      return;
+    }
+    if (reason.length < 8) {
+      res.status(400).json({ error: 'Provide a deactivation reason of at least 8 characters.' });
+      return;
+    }
+    const result = store.adminDeactivateUser(req.params.userId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    audit(user, null, 'admin.user_deactivated', 'user', req.params.userId);
+    res.json({ ok: true, userId: req.params.userId, deactivatedAt: result.deactivatedAt, revokedSessions: result.revokedSessions });
+  });
+
+  app.post('/api/admin/users/:userId/reactivate', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.platformRole !== 'admin') {
+      res.status(403).json({ error: 'Only platform administrators can reactivate accounts.' });
+      return;
+    }
+    const result = store.adminReactivateUser(req.params.userId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    audit(user, null, 'admin.user_reactivated', 'user', req.params.userId);
+    res.json({ ok: true, userId: req.params.userId });
+  });
+
+  app.get('/api/admin/organizations', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!isAdminOrMod(user)) {
+      res.status(403).json({ error: 'Administrator or moderator access is required.' });
+      return;
+    }
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit ?? '25'), 10) || 25, 1), 100);
+    const offset = Math.max(Number.parseInt(String(req.query.offset ?? '0'), 10) || 0, 0);
+    const filtered = organizations.filter((org) => {
+      if (!q) return true;
+      return org.name.toLowerCase().includes(q) || org.slug.toLowerCase().includes(q);
+    });
+    res.json({
+      total: filtered.length,
+      organizations: filtered.slice(offset, offset + limit).map((org) => ({
+        id: org.id,
+        slug: org.slug,
+        name: org.name,
+        orgType: org.orgType,
+        memberCount: orgMembers.filter((m) => m.organizationId === org.id).length,
+        teamCount: orgTeams.filter((t) => t.organizationId === org.id).length,
+        projectCount: Array.from(orgProjects.values()).filter((orgId) => orgId === org.id).length,
+        createdAt: org.createdAt,
+      })),
+    });
+  });
+
   app.get('/api/admin/notices', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -1905,7 +2062,7 @@ export function registerV3Routes(
     res.json({
       summary: {
         activeRestrictions: restrictions.filter((r) => !r.restoredAt).length,
-        activeSessions: 0,
+        activeSessions: store.countActiveSessions(),
         gmailLaunchTicketsIssued: 0,
       },
       events: [],

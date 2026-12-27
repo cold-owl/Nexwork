@@ -59,8 +59,8 @@ export function SpatialLiteWorldMap() {
       }`}
       style={{
         background: isDark
-          ? 'radial-gradient(ellipse 76% 68% at 52% 45%, rgba(118,41,217,0.16) 0%, #141222 46%, #08060d 92%)'
-          : 'radial-gradient(ellipse 78% 68% at 52% 45%, rgba(109,40,217,0.08) 0%, rgba(216,210,226,0.28) 44%, #f3f1f7 86%)',
+          ? 'radial-gradient(ellipse 80% 72% at 52% 45%, rgba(143,155,255,0.14) 0%, #1d2236 52%, #131726 96%)'
+          : 'radial-gradient(ellipse 80% 72% at 52% 45%, rgba(79,70,184,0.08) 0%, #f2e8d4 52%, #e6d7bb 96%)',
       }}
     >
       <svg
@@ -166,9 +166,9 @@ export function SpatialLiteWorldMap() {
         })}
       </svg>
 
-      <div className="pointer-events-none hidden sm:flex fixed top-[62px] left-7 z-10 px-3.5 py-1.5 rounded-sm border border-line bg-surface items-center gap-2.5 text-xs shadow-sm">
+      <div className="pointer-events-none hidden sm:flex fixed top-[62px] left-7 z-10 pb-1 border-b border-line items-center gap-2.5 text-xs">
         <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: accentFor(focusedId) }} aria-hidden="true" />
-        <span className="font-medium text-ink">{previewDistrict.name}</span>
+        <span className="font-semibold text-ink">{previewDistrict.name}</span>
         <span className="text-ink-muted">— {previewPlace.purpose}</span>
         <span className="font-mono text-[10.5px] text-ink-muted">{previewRooms.length} rooms</span>
       </div>

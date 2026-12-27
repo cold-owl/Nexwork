@@ -478,7 +478,7 @@ export default function ServicesPage() {
 
       {/* Honest payment configuration status */}
       {paymentStatus && !paymentStatus.configured ? (
-        <div role="note" className="border border-line bg-canvas-subtle rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-ink-secondary">
+        <div role="note" className="border-b border-line py-3 flex items-start gap-2.5 text-xs text-ink-secondary">
           <Info className="w-4 h-4 text-ink-muted shrink-0 mt-0.5" aria-hidden="true" />
           <p className="leading-relaxed">
             <strong className="text-ink font-medium">Order inquiries only — payments disabled.</strong>{' '}
@@ -573,7 +573,7 @@ export default function ServicesPage() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {services.map((svc) => (
-                <article key={svc.id} className="border border-line bg-surface rounded-lg p-5 flex flex-col gap-3">
+                <article key={svc.id} className="border-b border-line py-4 flex flex-col gap-3">
                   <div>
                     <p className="font-mono text-[11px] text-ink-muted">
                       {CATEGORY_LABELS[svc.category] ?? svc.category}
@@ -603,7 +603,7 @@ export default function ServicesPage() {
           )}
 
           {selectedService ? (
-            <section className="border border-line-strong bg-surface rounded-lg p-6 space-y-5">
+            <section className="border-b border-line py-4 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <p className="font-mono text-xs text-ink-muted">{CATEGORY_LABELS[selectedService.category] ?? selectedService.category}</p>
@@ -697,7 +697,7 @@ export default function ServicesPage() {
                   <p className="text-sm text-ink-muted">You have not requested any services yet.</p>
                 ) : (
                   buyerOrders.map((ord) => (
-                    <article key={ord.id} className="border border-line bg-surface rounded-lg p-5 space-y-3">
+                    <article key={ord.id} className="border-b border-line py-4 space-y-3">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
                           <h3 className="text-base font-semibold text-ink">{ord.title}</h3>
@@ -814,7 +814,7 @@ export default function ServicesPage() {
             </div>
           ) : (
             <>
-              <form onSubmit={handlePublishService} className="lg:col-span-7 border border-line bg-surface rounded-lg p-6 space-y-3.5">
+              <form onSubmit={handlePublishService} className="border-b border-line lg:col-span-7 py-4 space-y-3.5">
                 <h2 className="text-base font-semibold text-ink">Publish a service listing</h2>
                 <input required type="text" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Service title (e.g. TypeScript API architecture review)" className="w-full h-10 px-3 text-sm bg-canvas border border-line rounded-md text-ink" />
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -833,7 +833,7 @@ export default function ServicesPage() {
               </form>
 
               <aside className="lg:col-span-5 space-y-6">
-                <section className="border border-line bg-surface rounded-lg p-5 space-y-3">
+                <section className="border-b border-line py-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-ink">Provider eligibility</h2>
                     <span className={`text-xs font-medium ${eligSaved ? 'text-ok' : 'text-ink-muted'}`}>
@@ -864,7 +864,7 @@ export default function ServicesPage() {
                   </Button>
                 </section>
 
-                <section className="border border-line bg-surface rounded-lg p-5 space-y-3">
+                <section className="border-b border-line py-4 space-y-3">
                   <h2 className="text-sm font-semibold text-ink">Provider availability</h2>
                   <div className="flex gap-2">
                     <select aria-label="Availability status" value={sellerAvailability} onChange={(e) => setSellerAvailability(e.target.value as 'available' | 'limited' | 'unavailable')} className="flex-1 h-9 px-2.5 text-xs bg-canvas border border-line rounded-md text-ink">
@@ -898,7 +898,7 @@ export default function ServicesPage() {
                     <p className="text-xs text-ink-muted">No incoming inquiries yet.</p>
                   ) : (
                     sellerOrders.map((ord) => (
-                      <article key={ord.id} className="border border-line bg-surface rounded-md p-4 space-y-2 text-xs">
+                      <article key={ord.id} className="border-b border-line py-4 space-y-2 text-xs">
                         <p className="font-semibold text-ink">{ord.title}</p>
                         <p className="font-mono text-ink-muted">From @{ord.buyerUsername} &middot; {ord.status.replace('_', ' ')}</p>
                         {ord.buyerRequirements ? <p className="text-ink-secondary">{ord.buyerRequirements}</p> : null}

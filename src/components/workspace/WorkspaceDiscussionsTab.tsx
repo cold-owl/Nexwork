@@ -163,7 +163,7 @@ export function WorkspaceDiscussionsTab({
       </div>
 
       {currentUserId && composeOpen ? (
-        <form onSubmit={handleSubmitCreate} className="border border-line bg-surface rounded-lg p-5 space-y-3.5">
+        <form onSubmit={handleSubmitCreate} className="border-b border-line py-4 space-y-3.5">
           <h3 className="text-sm font-semibold text-ink">New discussion thread</h3>
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
             <input
@@ -267,7 +267,7 @@ export function WorkspaceDiscussionsTab({
             const discBusy = busyAction === `disc-${disc.id}`;
 
             return (
-              <article key={disc.id} className="border border-line bg-surface rounded-lg p-5 md:p-6">
+              <article key={disc.id} className="border-b border-line py-4 md:py-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <MemberAvatar name={disc.displayName} size="sm" />

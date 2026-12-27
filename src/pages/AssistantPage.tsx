@@ -125,7 +125,7 @@ export default function AssistantPage() {
           {groups.map((group) => (
             <section key={group} className="space-y-1.5">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">{group}</h2>
-              <div className="rounded-lg border border-line bg-surface divide-y divide-line">
+              <div className="border-b border-line divide-y divide-line">
                 {AI_CAPABILITY_REGISTRY.filter((c) => c.group === group).map((cap) => (
                   <button
                     key={cap.id}
@@ -151,7 +151,7 @@ export default function AssistantPage() {
         </div>
 
         <div className="lg:col-span-7 space-y-5">
-          <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+          <section className="border-b border-line py-4 space-y-4">
             <div className="space-y-1">
               <h2 className="text-base font-semibold text-ink">{selected.label}</h2>
               <p className="text-xs text-ink-secondary">{selected.description}</p>
@@ -207,7 +207,7 @@ export default function AssistantPage() {
               </div>
             </div>
             {selected.requiresProjectContext ? (
-              <div className="space-y-2 rounded-md border border-line bg-canvas-subtle p-3 text-xs text-ink-secondary">
+              <div className="border-b border-line space-y-2 py-4 text-xs text-ink-secondary">
                 <p className="font-medium text-ink">Project context is required for this capability.</p>
                 <p>Only the selected project's summary, description, getting-started guide, recent tasks and milestones are sent. Membership is verified by the server.</p>
                 <input
@@ -241,12 +241,12 @@ export default function AssistantPage() {
               ) : null}
             </div>
             {errorMessage ? (
-              <div role="alert" className="rounded-md border border-danger/30 bg-canvas-subtle p-3 text-xs font-mono text-danger">
+              <div role="alert" className="border-b border-line -danger/30 py-4 text-xs font-mono text-danger">
                 {errorMessage}
               </div>
             ) : null}
             {result ? (
-              <div className="rounded-md border border-line bg-canvas p-4 space-y-3">
+              <div className="border-b border-line py-4 space-y-3">
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-line">
                   <p className="font-mono text-[11px] text-ink-muted">
                     {result.taskLabel} · {result.model} · Draft (human review required)
@@ -260,7 +260,7 @@ export default function AssistantPage() {
             ) : null}
           </section>
 
-          <section className="rounded-lg border border-line bg-surface p-4 space-y-2">
+          <section className="border-b border-line py-4 space-y-2">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Mandatory Safeguards</h2>
             <ul className="space-y-1.5 text-xs text-ink-secondary">
               {AI_SAFEGUARDS.map((rule) => (

@@ -403,7 +403,7 @@ export default function EcosystemPage() {
           <div
             role="group"
             aria-label="Filter capability modules"
-            className="inline-flex items-center gap-1 p-1 rounded-lg bg-canvas-subtle border border-line"
+            className="border-b border-line inline-flex items-center gap-1 p-1"
           >
             {(
               [
@@ -431,7 +431,7 @@ export default function EcosystemPage() {
           </div>
         </div>
 
-        <div className="mt-6 rounded-lg border border-line bg-surface overflow-hidden divide-y divide-line">
+        <div className="border-b border-line mt-6 overflow-hidden divide-y divide-line">
           {filteredModules.map((mod) => {
             const enabledInProfile = enabledSet.has(mod.id);
             return (
@@ -580,7 +580,7 @@ export default function EcosystemPage() {
         </div>
 
         {/* Community rating rubrics */}
-        <details className="mt-8 rounded-lg border border-line bg-surface">
+        <details className="mt-8 border-t border-b border-line py-2">
           <summary className="px-5 py-4 text-sm font-medium text-ink cursor-pointer select-none hover:bg-surface-hover transition-colors flex flex-wrap items-center justify-between gap-2">
             <span>Human-only community rating rubrics ({ENTITY_RATING_RUBRICS.length} entity types)</span>
             <span className="text-xs font-normal text-ink-muted">
@@ -650,7 +650,7 @@ export default function EcosystemPage() {
           <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
             Nysor (<span className="font-mono text-xs text-ink">cold-owl/project-nysor</span>) is an independent modular computational and engineering graph engine — owned and developed separately from Draftwork.
           </p>
-          <div className="mt-5 rounded-lg border border-line bg-surface p-5 space-y-3">
+          <div className="border-b border-line mt-5 py-4 space-y-3">
             <div className="flex items-center justify-between gap-3 text-xs">
               <span className="text-ink-muted">Runtime binding</span>
               <span className="font-medium text-ink">

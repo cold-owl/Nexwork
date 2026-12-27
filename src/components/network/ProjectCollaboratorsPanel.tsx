@@ -37,7 +37,7 @@ export function ProjectCollaboratorsPanel({ projectSlug }: { projectSlug: string
   if (suggestions.length === 0 && spaces.length === 0) return null;
 
   return (
-    <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+    <section className="border-b border-line py-4 space-y-4">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink">Recommended collaborators &amp; Spaces</h3>
         <Link to="/network?tab=discover" className="text-xs text-accent hover:underline">

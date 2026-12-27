@@ -63,11 +63,7 @@ export function SpatialStage({
 
   return (
     <figure
-      className={`relative overflow-hidden ${
-        frameless
-          ? ''
-          : 'rounded-lg border border-line arch-chamber'
-      } ${heightClass} ${className}`}
+      className={`relative overflow-hidden ${frameless ? '' : 'border-b border-line'} ${heightClass} ${className}`}
       aria-label={title ? `${title} spatial visualization` : undefined}
     >
       {shouldRenderWebGL ? (

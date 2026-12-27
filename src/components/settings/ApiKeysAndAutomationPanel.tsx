@@ -61,7 +61,7 @@ export function ApiKeysAndAutomationPanel() {
   };
 
   return (
-    <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+    <section className="border-b border-line py-4 space-y-4">
       <div>
         <h2 className="text-base font-semibold text-ink">Public API keys &amp; integration health</h2>
         <p className="text-xs text-ink-muted">Keys are SHA-256 hashed before storage. Plaintext is shown once on creation.</p>
@@ -99,7 +99,7 @@ export function ApiKeysAndAutomationPanel() {
       </form>
 
       {onceKey ? (
-        <div className="rounded-md border border-line-strong bg-canvas-subtle p-3 space-y-1">
+        <div className="border-b border-line py-4 space-y-1">
           <p className="text-xs text-ink font-medium">Copy your key now (shown once):</p>
           <p className="font-mono text-xs text-ink break-all select-all">{onceKey}</p>
         </div>

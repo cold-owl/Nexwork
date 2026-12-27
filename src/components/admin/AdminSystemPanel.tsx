@@ -78,7 +78,7 @@ export function AdminIntegrationsPanel({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-      <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+      <section className="border-b border-line py-4 space-y-4">
         <div>
           <h2 className="text-sm font-semibold text-ink">Transactional email delivery</h2>
           <p className="text-xs text-ink-muted mt-0.5">
@@ -200,7 +200,7 @@ export function AdminIntegrationsPanel({
         ) : null}
       </section>
 
-      <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+      <section className="border-b border-line py-4 space-y-4">
         <div>
           <h2 className="text-sm font-semibold text-ink">Provider integrations matrix</h2>
           <p className="text-xs text-ink-muted mt-0.5">
@@ -242,7 +242,7 @@ export function AdminHealthPanel({ systemHealth, webhooks }: AdminHealthPanelPro
             ['Migrations applied', String(systemHealth.database?.appliedMigrations ?? 0)],
             ['Active sessions', String(systemHealth.activeSessions ?? 0)],
           ].map(([label, val]) => (
-            <div key={label} className="rounded-lg border border-line bg-surface p-4">
+            <div key={label} className="border-b border-line py-4">
               <p className="text-xs text-ink-muted">{label}</p>
               <p className="mt-1 text-xl font-semibold font-mono text-ink tabular-nums">{val}</p>
             </div>
@@ -252,7 +252,7 @@ export function AdminHealthPanel({ systemHealth, webhooks }: AdminHealthPanelPro
 
       {systemHealth ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+          <section className="border-b border-line py-4 space-y-3">
             <h2 className="text-sm font-semibold text-ink">Runtime &amp; database details</h2>
             <dl className="divide-y divide-line text-xs">
               {[
@@ -272,7 +272,7 @@ export function AdminHealthPanel({ systemHealth, webhooks }: AdminHealthPanelPro
             </dl>
           </section>
 
-          <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+          <section className="border-b border-line py-4 space-y-3">
             <h2 className="text-sm font-semibold text-ink">Runtime bindings &amp; keys</h2>
             <ul className="divide-y divide-line text-xs">
               {Object.entries(systemHealth.bindings ?? {}).map(([name, ok]) => (
@@ -287,12 +287,12 @@ export function AdminHealthPanel({ systemHealth, webhooks }: AdminHealthPanelPro
           </section>
         </div>
       ) : (
-        <div className="rounded-lg border border-line bg-surface p-8 text-center text-xs text-ink-muted">
+        <div className="border-b border-line p-8 text-center text-xs text-ink-muted">
           System health snapshot unavailable.
         </div>
       )}
 
-      <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+      <section className="border-b border-line py-4 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-ink">Webhook delivery monitor</h2>
           <span className="text-xs font-mono text-ink-muted tabular-nums">{webhooks.length} recent</span>
@@ -345,7 +345,7 @@ export function AdminSecurityPanel({ auditLogs, securityEvents }: AdminSecurityP
             ['Active sessions', securityEvents.summary.activeSessions ?? 0],
             ['Gmail launch tickets', securityEvents.summary.gmailLaunchTicketsIssued ?? 0],
           ].map(([label, val]) => (
-            <div key={String(label)} className="rounded-lg border border-line bg-surface p-4">
+            <div key={String(label)} className="border-b border-line py-4">
               <p className="text-xs text-ink-muted">{label}</p>
               <p className="mt-1 text-2xl font-semibold font-mono text-ink tabular-nums">{val}</p>
             </div>
@@ -353,7 +353,7 @@ export function AdminSecurityPanel({ auditLogs, securityEvents }: AdminSecurityP
         </div>
       ) : null}
 
-      <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+      <section className="border-b border-line py-4 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-ink">Audit &amp; security log</h2>
           <span className="text-xs font-mono text-ink-muted tabular-nums">{combinedLogs.length} entries</span>
@@ -392,7 +392,7 @@ export function AdminSecurityPanel({ auditLogs, securityEvents }: AdminSecurityP
         )}
       </section>
 
-      <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+      <section className="border-b border-line py-4 space-y-3">
         <h2 className="text-sm font-semibold text-ink">Security headers &amp; CSP assessment</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">

@@ -273,13 +273,13 @@ export default function MentorshipPage() {
           <p className="text-xs text-ink-muted">Expertise tags are self-declared unless backed by verified project contributions.</p>
 
           {mentors.length === 0 ? (
-            <div className="rounded-lg border border-line bg-surface p-6 text-sm text-ink-muted">
+            <div className="border-b border-line py-4 text-sm text-ink-muted">
               No mentors have opted in yet. Opt in under <button type="button" onClick={() => setTab('profile')} className="underline text-ink">My Preferences</button> to appear here.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {mentors.map((m) => (
-                <article key={m.userId} className="rounded-lg border border-line bg-surface p-4 space-y-2.5">
+                <article key={m.userId} className="border-b border-line py-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <Link to={`/u/${m.username}`} className="text-sm font-semibold text-ink hover:underline">{m.displayName}</Link>
@@ -298,7 +298,7 @@ export default function MentorshipPage() {
           )}
 
           {targetMentor ? (
-            <form onSubmit={handleSendRequest} className="rounded-lg border border-line-strong bg-surface p-4 space-y-3">
+            <form onSubmit={handleSendRequest} className="border-b border-line py-4 space-y-3">
               <h2 className="text-sm font-semibold text-ink">Request mentorship from {targetMentor.displayName}</h2>
               <input type="text" required value={reqTopic} onChange={(e) => setReqTopic(e.target.value)} placeholder="Topic (e.g. Cloudflare Workers architecture)" className="w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink" />
               <textarea rows={2} value={reqGoals} onChange={(e) => setReqGoals(e.target.value)} placeholder="What you hope to learn or build…" className="w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink" />
@@ -338,7 +338,7 @@ export default function MentorshipPage() {
             <p className="text-sm text-ink-muted">Sign in to create and track personal learning plans.</p>
           ) : (
             <>
-              <form onSubmit={handleCreatePlan} className="rounded-lg border border-line bg-surface p-4 space-y-2.5">
+              <form onSubmit={handleCreatePlan} className="border-b border-line py-4 space-y-2.5">
                 <h2 className="text-sm font-semibold text-ink">Create a learning plan</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input type="text" required value={planTitle} onChange={(e) => setPlanTitle(e.target.value)} placeholder="Plan title" className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink" />
@@ -349,7 +349,7 @@ export default function MentorshipPage() {
               </form>
               <div className="space-y-3">
                 {plans.map((p) => (
-                  <article key={p.id} className="rounded-lg border border-line bg-surface p-4 space-y-2.5">
+                  <article key={p.id} className="border-b border-line py-4 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <h3 className="text-sm font-semibold text-ink">{p.title}</h3>
@@ -375,7 +375,7 @@ export default function MentorshipPage() {
 
       {tab === 'resources' ? (
         <div className="space-y-5">
-          <ul className="divide-y divide-line rounded-lg border border-line bg-surface px-4">
+          <ul className="divide-y divide-line border-t border-b border-line">
             {resources.map((res) => (
               <li key={res.id} className="py-3.5 space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -393,7 +393,7 @@ export default function MentorshipPage() {
             ))}
           </ul>
           {user ? (
-            <form onSubmit={handleAddResource} className="rounded-lg border border-line bg-surface p-4 space-y-2.5">
+            <form onSubmit={handleAddResource} className="border-b border-line py-4 space-y-2.5">
               <h2 className="text-sm font-semibold text-ink">Share a learning resource</h2>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input type="text" required value={resTitle} onChange={(e) => setResTitle(e.target.value)} placeholder="Title" className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink" />
@@ -411,7 +411,7 @@ export default function MentorshipPage() {
         !user ? (
           <p className="text-sm text-ink-muted">Sign in to configure your mentor or learner availability.</p>
         ) : (
-          <form onSubmit={handleSaveProfile} className="max-w-xl rounded-lg border border-line bg-surface p-5 space-y-3">
+          <form onSubmit={handleSaveProfile} className="border-b border-line max-w-xl py-4 space-y-3">
             <h2 className="text-sm font-semibold text-ink">Mentorship &amp; privacy preferences</h2>
             <select value={roleMode} onChange={(e) => setRoleMode(e.target.value as typeof roleMode)} className="w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink">
               <option value="learner">Learner</option>

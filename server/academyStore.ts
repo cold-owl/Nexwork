@@ -40,6 +40,11 @@ const profileSchema = z.object({
     .default('step_by_step'),
 });
 
+const planGenerateSchema = z.object({
+  focus: z.string().trim().max(1000).optional(),
+  estimatedWeeks: z.number().int().min(1).max(104).optional(),
+});
+
 const progressSchema = z.object({
   status: z.enum(['not_started', 'in_progress', 'completed']).optional(),
   timeSpentSeconds: z.number().int().min(0).max(14_400).optional(),
@@ -209,11 +214,14 @@ export function registerAcademyRoutes(
       });
       return;
     }
+    const parsedPlanReq = planGenerateSchema.safeParse(req.body ?? {});
+    if (!parsedPlanReq.success) {
+      res.status(400).json({ error: parsedPlanReq.error.issues[0]?.message ?? 'Invalid plan request.' });
+      return;
+    }
     const goal = ACADEMY_GOAL_TEMPLATES.find((item) => item.id === profile.goalId);
-    const focus = typeof req.body?.focus === 'string' ? req.body.focus.trim().slice(0, 1000) : '';
-    const requestedWeeks = Number.isInteger(req.body?.estimatedWeeks) && req.body.estimatedWeeks >= 1 && req.body.estimatedWeeks <= 104
-      ? req.body.estimatedWeeks
-      : goal?.recommendedWeeks ?? 8;
+    const focus = parsedPlanReq.data.focus ?? '';
+    const requestedWeeks = parsedPlanReq.data.estimatedWeeks ?? goal?.recommendedWeeks ?? 8;
     const prompt = [
       'Generate a complete, personalized learning curriculum. You are the curriculum author, not merely a tutor.',
       'Design the sequence from the learner profile; do not simply expand a fixed catalogue.',
@@ -466,43 +474,28 @@ export function registerAcademyRoutes(
       score = passed ? Math.max(70, 100 - parsed.data.hintsUsed * 10) : 35;
       evaluatedBy = 'test_runner';
       feedback = (passed ? 'Correct. ' : 'Not quite. Review this explanation: ') + ex.expectedOutputHint;
-    } else if (found.track.executionSupport === 'browser_worker' && parsed.data.workerTestResults?.length) {
-      const total = ex.testCases.length;
-      const expectedNames = new Set(ex.testCases.map((tc) => tc.name));
-      const matched = parsed.data.workerTestResults.filter((r) => expectedNames.has(r.name));
-      const passCount = matched.filter((r) => r.passed).length;
-      score = total > 0 ? Math.round((passCount / total) * 100) : 0;
-      passed = total > 0 && passCount === total;
-      evaluatedBy = 'test_runner';
-      feedback = passed
-        ? `All ${passCount}/${total} sandbox tests passed in the isolated browser worker.`
-        : `${passCount}/${total} sandbox tests passed. Check edge cases and re-run with Ctrl+Enter.`;
     } else {
       const trimmed = parsed.data.codeOrAnswer.trim();
       const hasSubstance = trimmed.length >= 24 && trimmed !== ex.starterCode.trim();
       if (!hasSubstance) {
-        score = 30;
-        passed = false;
-        feedback = 'Add more of your own solution or reasoning before requesting evaluation.';
+        feedback = 'Add more of your own solution or reasoning before requesting review.';
       } else if (checkAcademyRateLimit(user.id)) {
         const profile = profiles.get(user.id);
         const aiReply = await runAcademyAi({
           mode: 'review',
           style: profile?.explanationStyle ?? 'step_by_step',
-          prompt: `Evaluate this learner submission against criteria: ${ex.evaluationCriteria.join('; ')}. Keep feedback encouraging and specific.`,
+          prompt: `Review this learner submission against these criteria: ${ex.evaluationCriteria.join('; ')}. Give specific feedback. Do not claim code was executed.`,
           code: trimmed,
           lessonContext: `${lesson.title}: ${ex.prompt}`,
           lessonTitle: lesson.title,
         });
         evaluatedBy = aiReply.isLiveAi ? 'ai_mentor' : 'local_rubric';
-        passed = true;
-        score = aiReply.isLiveAi ? 82 : 75;
-        feedback = aiReply.text;
+        feedback = `${aiReply.text}\n\nThis review is advisory only. Client-side test results are not trusted as grading evidence, so this submission does not complete the lesson.`;
       } else {
-        passed = true;
-        score = 72;
-        feedback = `Submission recorded. Self-check against: ${ex.evaluationCriteria.join(' · ')}`;
+        feedback = `Submission recorded for self-check against: ${ex.evaluationCriteria.join(' · ')}. This review is advisory only and does not complete the lesson.`;
       }
+      passed = false;
+      score = 0;
     }
 
     const record: AssignmentSubmissionRecord = {

@@ -64,7 +64,7 @@ export function AdminOrganizationsPanel() {
 
       {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
 
-      <div className="rounded-lg border border-line bg-surface overflow-x-auto">
+      <div className="border-b border-line overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead>
             <tr className="border-b border-line text-ink-muted font-mono">

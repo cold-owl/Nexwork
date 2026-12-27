@@ -1,7 +1,7 @@
 /**
  * NOCTURNE — Shared Spatial Event Bus & Typed Telemetry Snapshots.
  *
- * Pure TypeScript constants so SpatialWorldCanvas, NocturneSpatialShell,
+ * Pure TypeScript constants so SpatialWorldCanvas, IllustratedSpatialHud,
  * LandingPage, and CommandPalette communicate without coupling to legacy HUD code.
  */
 

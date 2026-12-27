@@ -391,7 +391,7 @@ export default function CreateProjectPage() {
         </ol>
       </nav>
 
-      <div className="border border-line bg-surface rounded-lg p-6 md:p-8 space-y-6">
+      <div className="border-b border-line py-4 md:p-8 space-y-6">
         {step === 1 ? (
           <div className="space-y-6">
             {/* Domain templates */}

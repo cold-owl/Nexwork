@@ -343,13 +343,13 @@ export default function CommunityPage() {
           </div>
 
       {statusNotice ? (
-        <div role="status" className="mt-4 pl-4 py-1.5 border-l-2 border-accent text-xs text-ink">
+        <div role="status" className="mt-4 pb-2 py-1.5 border-b border-accent text-xs text-ink">
           {statusNotice}
         </div>
       ) : null}
 
       {actionError ? (
-        <div role="alert" className="mt-4 pl-4 py-1.5 border-l-2 border-danger text-xs text-danger">
+        <div role="alert" className="mt-4 pb-2 py-1.5 border-b border-danger text-xs text-danger">
           {actionError}
         </div>
       ) : null}
@@ -520,7 +520,7 @@ export default function CommunityPage() {
               </div>
 
               {isEditing ? (
-                <form onSubmit={(e) => handleSavePostEdit(e, post.id)} className="mt-4 space-y-4 border-l-2 border-accent pl-4 py-1">
+                <form onSubmit={(e) => handleSavePostEdit(e, post.id)} className="mt-4 space-y-4 border-b border-accent pb-2 py-1">
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
                     <input
                       required
@@ -609,7 +609,7 @@ export default function CommunityPage() {
               {reportingPostId === post.id ? (
                 <form
                   onSubmit={(e) => handleSubmitReport(e, post.id)}
-                  className="mt-4 max-w-xl border-l-2 border-danger pl-4 py-1 flex flex-col sm:flex-row gap-3 items-start sm:items-end"
+                  className="mt-4 max-w-xl border-b border-danger pb-2 py-1 flex flex-col sm:flex-row gap-3 items-start sm:items-end"
                 >
                   <input
                     required

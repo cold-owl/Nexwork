@@ -457,7 +457,7 @@ export function WorkspaceGithubTab({
 
   if (hubError) {
     return (
-      <div className="rounded-lg border border-line bg-surface p-5 space-y-2">
+      <div className="border-b border-line py-4 space-y-2">
         <h2 className="text-sm font-semibold text-ink">GitHub Development Hub unavailable</h2>
         <p className="text-xs text-ink-secondary">{hubError}</p>
         <p className="text-xs text-ink-muted">
@@ -484,7 +484,7 @@ export function WorkspaceGithubTab({
       ) : null}
 
       {!linked ? (
-        <section className="rounded-lg border border-line bg-surface p-6 space-y-4">
+        <section className="border-b border-line py-4 space-y-4">
           <div>
             <h2 className="text-base font-semibold text-ink">Link a GitHub repository</h2>
             <p className="text-sm text-ink-secondary mt-1">
@@ -514,7 +514,7 @@ export function WorkspaceGithubTab({
         </section>
       ) : (
         <>
-          <section className="rounded-lg border border-line bg-surface p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <section className="border-b border-line py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1.5 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <a
@@ -588,7 +588,7 @@ export function WorkspaceGithubTab({
           </div>
 
           {liveError && subTab !== 'automations' ? (
-            <div className="rounded-lg border border-line bg-surface p-4 text-xs text-ink-secondary flex items-start gap-2">
+            <div className="border-b border-line py-4 text-xs text-ink-secondary flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-ink-muted shrink-0 mt-0.5" aria-hidden="true" />
               <div>
                 <p>{liveError}</p>
@@ -601,7 +601,7 @@ export function WorkspaceGithubTab({
 
           {subTab === 'overview' ? (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="lg:col-span-2 rounded-lg border border-line bg-surface p-5 space-y-3">
+              <div className="border-b border-line lg:col-span-2 py-4 space-y-3">
                 <h3 className="text-sm font-semibold text-ink">README</h3>
                 {liveLoading ? (
                   <p className="text-xs text-ink-muted">Loading README...</p>
@@ -612,7 +612,7 @@ export function WorkspaceGithubTab({
                 )}
               </div>
               <div className="space-y-4">
-                <div className="rounded-lg border border-line bg-surface p-4 space-y-2">
+                <div className="border-b border-line py-4 space-y-2">
                   <h3 className="text-xs font-semibold text-ink uppercase tracking-wide">Synced Items ({hub?.recentItems.length ?? 0})</h3>
                   <ul className="divide-y divide-line text-xs">
                     {(hub?.recentItems ?? []).slice(0, 8).map((item) => (
@@ -626,7 +626,7 @@ export function WorkspaceGithubTab({
                     {(hub?.recentItems.length ?? 0) === 0 ? <li className="py-2 text-ink-muted">Click Sync now to cache commits, issues, PRs, and releases.</li> : null}
                   </ul>
                 </div>
-                <div className="rounded-lg border border-line bg-surface p-4 space-y-2">
+                <div className="border-b border-line py-4 space-y-2">
                   <h3 className="text-xs font-semibold text-ink uppercase tracking-wide">Linked Tasks ({hub?.taskLinks.length ?? 0})</h3>
                   <ul className="divide-y divide-line text-xs">
                     {(hub?.taskLinks ?? []).map((tl) => (
@@ -647,7 +647,7 @@ export function WorkspaceGithubTab({
           {subTab === 'branches' ? (
             <div className="space-y-5">
               {isMaintainer ? (
-                <form onSubmit={handleCreateBranch} className="rounded-lg border border-line bg-surface p-4 space-y-2.5">
+                <form onSubmit={handleCreateBranch} className="border-b border-line py-4 space-y-2.5">
                   <h3 className="text-xs font-semibold text-ink">Create branch on GitHub</h3>
                   <div className="flex flex-wrap gap-2">
                     <input
@@ -676,7 +676,7 @@ export function WorkspaceGithubTab({
                 </form>
               ) : null}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <section className="rounded-lg border border-line bg-surface p-4 space-y-2">
+                <section className="border-b border-line py-4 space-y-2">
                   <h3 className="text-xs font-semibold text-ink uppercase tracking-wide">Branches ({branches.length})</h3>
                   <ul className="divide-y divide-line text-xs font-mono">
                     {branches.map((b) => (
@@ -687,7 +687,7 @@ export function WorkspaceGithubTab({
                     ))}
                   </ul>
                 </section>
-                <section className="rounded-lg border border-line bg-surface p-4 space-y-2">
+                <section className="border-b border-line py-4 space-y-2">
                   <h3 className="text-xs font-semibold text-ink uppercase tracking-wide">Recent Commits ({commits.length})</h3>
                   <ul className="divide-y divide-line text-xs">
                     {commits.map((c) => (
@@ -708,7 +708,7 @@ export function WorkspaceGithubTab({
           {subTab === 'issues' ? (
             <div className="space-y-4">
               {isMaintainer ? (
-                <form onSubmit={handleCreateIssue} className="rounded-lg border border-line bg-surface p-4 space-y-2.5">
+                <form onSubmit={handleCreateIssue} className="border-b border-line py-4 space-y-2.5">
                   <h3 className="text-xs font-semibold text-ink">Create GitHub issue</h3>
                   <input
                     type="text"
@@ -730,7 +730,7 @@ export function WorkspaceGithubTab({
                   </Button>
                 </form>
               ) : null}
-              <ul className="divide-y divide-line rounded-lg border border-line bg-surface px-4">
+              <ul className="divide-y divide-line border-t border-b border-line">
                 {issues.map((iss) => (
                   <li key={iss.number} className="py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
                     <div className="min-w-0">
@@ -778,7 +778,7 @@ export function WorkspaceGithubTab({
           ) : null}
 
           {subTab === 'pulls' ? (
-            <ul className="divide-y divide-line rounded-lg border border-line bg-surface px-4">
+            <ul className="divide-y divide-line border-t border-b border-line">
               {pulls.map((pr) => (
                 <li key={pr.number} className="py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
                   <div className="min-w-0">
@@ -812,7 +812,7 @@ export function WorkspaceGithubTab({
           ) : null}
 
           {subTab === 'releases' ? (
-            <ul className="divide-y divide-line rounded-lg border border-line bg-surface px-4">
+            <ul className="divide-y divide-line border-t border-b border-line">
               {releases.map((rel) => (
                 <li key={rel.tagName} className="py-3 flex items-center justify-between gap-2 text-xs">
                   <a href={rel.htmlUrl ?? linked.repoUrl} target="_blank" rel="noreferrer" className="font-mono text-sm text-ink hover:text-accent">
@@ -827,7 +827,7 @@ export function WorkspaceGithubTab({
 
           {subTab === 'actions' ? (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <section className="rounded-lg border border-line bg-surface p-4 space-y-2">
+              <section className="border-b border-line py-4 space-y-2">
                 <h3 className="text-xs font-semibold text-ink uppercase tracking-wide">Workflows ({workflows.length})</h3>
                 <ul className="divide-y divide-line text-xs">
                   {workflows.map((wf) => (
@@ -846,7 +846,7 @@ export function WorkspaceGithubTab({
                   {workflows.length === 0 ? <li className="py-2 text-ink-muted">No workflows found (or workflow scope not granted).</li> : null}
                 </ul>
               </section>
-              <section className="rounded-lg border border-line bg-surface p-4 space-y-2">
+              <section className="border-b border-line py-4 space-y-2">
                 <h3 className="text-xs font-semibold text-ink uppercase tracking-wide">Recent Runs ({runs.length})</h3>
                 <ul className="divide-y divide-line text-xs">
                   {runs.map((r) => (
@@ -882,7 +882,7 @@ export function WorkspaceGithubTab({
                   ['Secret Scanning (metadata only)', security?.secretScanning],
                 ] as const
               ).map(([label, item]) => (
-                <div key={label} className="rounded-lg border border-line bg-surface p-4 space-y-1.5">
+                <div key={label} className="border-b border-line py-4 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-ink inline-flex items-center gap-1.5">
                       <Shield className="w-4 h-4 text-ink-muted" aria-hidden="true" /> {label}
@@ -911,7 +911,7 @@ export function WorkspaceGithubTab({
 
           {subTab === 'automations' ? (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <form onSubmit={handleSaveAutomations} className="rounded-lg border border-line bg-surface p-5 space-y-3">
+              <form onSubmit={handleSaveAutomations} className="border-b border-line py-4 space-y-3">
                 <h3 className="text-sm font-semibold text-ink">Project Automation Notifications</h3>
                 <p className="text-xs text-ink-secondary">
                   Control when Nexwork notifies maintainers from verified GitHub webhooks. Nexwork never auto-closes tasks, auto-merges PRs, or deletes repository resources.
@@ -935,7 +935,7 @@ export function WorkspaceGithubTab({
                 ) : null}
               </form>
 
-              <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+              <section className="border-b border-line py-4 space-y-3">
                 <h3 className="text-sm font-semibold text-ink">Recent Sync Logs</h3>
                 <ul className="divide-y divide-line text-xs font-mono">
                   {(hub?.syncLogs ?? []).map((log) => (

@@ -217,7 +217,7 @@ export default function OrganizationsPage() {
               ['Open tasks', analytics.openTasks],
               ['Open roles', analytics.publishedOpportunities],
             ].map(([label, val]) => (
-              <div key={String(label)} className="rounded-lg border border-line bg-surface p-3">
+              <div key={String(label)} className="border-b border-line py-4">
                 <p className="text-xs text-ink-muted">{label}</p>
                 <p className="mt-1 text-xl font-semibold font-mono text-ink tabular-nums">{val}</p>
               </div>
@@ -225,7 +225,7 @@ export default function OrganizationsPage() {
           </div>
         ) : null}
 
-        <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
+        <section className="border-b border-line py-4 space-y-3">
           <h2 className="text-sm font-semibold text-ink">Linked project portfolio ({projects.length})</h2>
           {projects.length === 0 ? (
             <p className="text-xs text-ink-muted">No projects linked to this organization yet.</p>
@@ -265,7 +265,7 @@ export default function OrganizationsPage() {
         </section>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
+          <section className="border-b border-line py-4 space-y-3">
             <h2 className="text-sm font-semibold text-ink">Members ({detail.members.length})</h2>
             <ul className="divide-y divide-line text-sm">
               {detail.members.map((m) => (
@@ -298,7 +298,7 @@ export default function OrganizationsPage() {
             ) : null}
           </section>
 
-          <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
+          <section className="border-b border-line py-4 space-y-3">
             <h2 className="text-sm font-semibold text-ink">Teams ({detail.teams.length})</h2>
             {detail.teams.length === 0 ? <p className="text-xs text-ink-muted">No teams created yet.</p> : (
               <ul className="divide-y divide-line text-sm">
@@ -316,7 +316,7 @@ export default function OrganizationsPage() {
           </section>
         </div>
 
-        <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
+        <section className="border-b border-line py-4 space-y-3">
           <h2 className="text-sm font-semibold text-ink">Announcements ({detail.announcements.length})</h2>
           {detail.announcements.length === 0 ? <p className="text-xs text-ink-muted">No announcements yet.</p> : (
             <ul className="divide-y divide-line space-y-2">
@@ -356,7 +356,7 @@ export default function OrganizationsPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {orgs.map((org) => (
-            <Link key={org.id} to={`/organizations/${org.slug}`} className="rounded-lg border border-line bg-surface p-4 hover:border-line-strong transition-colors space-y-1.5">
+            <Link key={org.id} to={`/organizations/${org.slug}`} className="border-b border-line py-4 hover:border-line-strong transition-colors space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-semibold text-ink">{org.name}</h2>
                 <span className="font-mono text-xs text-ink-muted">{ORG_TYPE_LABELS[org.orgType]}</span>
@@ -371,7 +371,7 @@ export default function OrganizationsPage() {
       )}
 
       {user ? (
-        <form onSubmit={handleCreateOrg} className="max-w-xl rounded-lg border border-line bg-surface p-5 space-y-3">
+        <form onSubmit={handleCreateOrg} className="border-b border-line max-w-xl py-4 space-y-3">
           <h2 className="text-sm font-semibold text-ink">Register an organization</h2>
           <input type="text" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Organization name" className="w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink" />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

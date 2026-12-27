@@ -639,7 +639,7 @@ export default function DashboardPage() {
       </div>
 
       {actionError ? (
-        <div role="alert" className="pl-4 py-1.5 border-l-2 border-danger text-sm text-danger">
+        <div role="alert" className="pb-2 py-1.5 border-b border-danger text-sm text-danger">
           {actionError}
         </div>
       ) : null}
@@ -653,7 +653,7 @@ export default function DashboardPage() {
           className="space-y-8"
         >
           {data.pendingRequests.length > 0 ? (
-            <section className="border-l-2 border-accent pl-5 py-1">
+            <section className="border-b border-accent pb-2 py-1">
               <h2 className="font-display text-base font-semibold text-ink">Needs attention — pending join requests</h2>
               <div className="mt-3 divide-y divide-line">
                 {data.pendingRequests.map((req) => (
@@ -1200,7 +1200,7 @@ export default function DashboardPage() {
                 <SkeletonRow className="h-24 w-full" />
               </div>
             ) : networkState.status === 'error' || !networkSummary ? (
-              <div className="border-l-2 border-warn pl-4 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="border-b border-warn pb-2 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-sm text-ink-secondary">
                   {networkState.error ?? 'Network summary is unavailable right now.'}{' '}
                   <Link to="/network" className="text-accent hover:underline">

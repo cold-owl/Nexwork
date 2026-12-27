@@ -463,7 +463,7 @@ export default function PortfolioPage() {
 
       {/* Owner header editor */}
       {isOwner && editingHeader ? (
-        <form onSubmit={handleSaveHeader} className="border border-line bg-surface rounded-lg p-6 space-y-4 max-w-2xl">
+        <form onSubmit={handleSaveHeader} className="border-b border-line py-4 space-y-4 max-w-2xl">
           <h2 className="text-base font-semibold text-ink">Portfolio introduction &amp; privacy</h2>
           <div className="space-y-1">
             <label htmlFor="pf-headline" className="text-xs font-medium text-ink-secondary">Headline</label>
@@ -547,7 +547,7 @@ export default function PortfolioPage() {
             </div>
 
             {isOwner && showAddCaseStudy ? (
-              <form onSubmit={handleAddCaseStudy} className="border border-line bg-surface rounded-lg p-5 space-y-3">
+              <form onSubmit={handleAddCaseStudy} className="border-b border-line py-4 space-y-3">
                 <input required type="text" value={csTitle} onChange={(e) => setCsTitle(e.target.value)} placeholder="Case study title" className="w-full h-9 px-3 text-sm bg-canvas border border-line rounded-md text-ink" />
                 <input type="text" value={csProjectSlug} onChange={(e) => setCsProjectSlug(e.target.value)} placeholder="Linked Draftwork project slug (optional)" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
                 <textarea rows={2} value={csProblem} onChange={(e) => setCsProblem(e.target.value)} placeholder="Problem statement" className="w-full px-3 py-2 text-xs bg-canvas border border-line rounded-md text-ink" />
@@ -567,7 +567,7 @@ export default function PortfolioPage() {
             ) : (
               <div className="space-y-6">
                 {data.caseStudies.map((cs) => (
-                  <article key={cs.id} className="border border-line bg-surface rounded-lg p-5 space-y-3">
+                  <article key={cs.id} className="border-b border-line py-4 space-y-3">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <h3 className="text-base font-semibold text-ink">{cs.title}</h3>
@@ -649,7 +649,7 @@ export default function PortfolioPage() {
               ) : null}
             </div>
             {isOwner && showAddExp ? (
-              <form onSubmit={handleAddExperience} className="border border-line bg-surface rounded-lg p-5 space-y-3">
+              <form onSubmit={handleAddExperience} className="border-b border-line py-4 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input required type="text" value={expRole} onChange={(e) => setExpRole(e.target.value)} placeholder="Role title" className="h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
                   <input required type="text" value={expOrg} onChange={(e) => setExpOrg(e.target.value)} placeholder="Organization or team" className="h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
@@ -714,7 +714,7 @@ export default function PortfolioPage() {
             )}
 
             {authUser && !isOwner ? (
-              <form onSubmit={handleSubmitRecommendation} className="border border-line bg-surface rounded-lg p-5 space-y-3 mt-4">
+              <form onSubmit={handleSubmitRecommendation} className="border-b border-line py-4 space-y-3 mt-4">
                 <h3 className="text-sm font-semibold text-ink">Write a recommendation</h3>
                 <input required type="text" value={recRel} onChange={(e) => setRecRel(e.target.value)} placeholder="Working relationship (e.g. Co-maintainer on Atlas Mesh)" className="w-full h-9 px-3 text-xs bg-canvas border border-line rounded-md text-ink" />
                 <textarea required rows={3} value={recBody} onChange={(e) => setRecBody(e.target.value)} placeholder="Share specific evidence of collaboration, code quality, or problem solving…" className="w-full px-3 py-2 text-xs bg-canvas border border-line rounded-md text-ink" />

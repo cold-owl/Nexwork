@@ -278,7 +278,7 @@ export default function OpportunitiesPage() {
           ) : (
             <div className="space-y-3">
               {opportunities.map((opp) => (
-                <article key={opp.id} className="rounded-lg border border-line bg-surface p-4 space-y-2">
+                <article key={opp.id} className="border-b border-line py-4 space-y-2">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <h2 className="text-base font-semibold text-ink">{opp.title}</h2>
@@ -306,7 +306,7 @@ export default function OpportunitiesPage() {
             </div>
           )}
           {applyTarget ? (
-            <form onSubmit={handleApply} className="rounded-lg border border-line-strong bg-surface p-4 space-y-3">
+            <form onSubmit={handleApply} className="border-b border-line py-4 space-y-3">
               <h3 className="text-sm font-semibold text-ink">Apply for {applyTarget.title}</h3>
               <textarea required rows={3} value={coverNote} onChange={(e) => setCoverNote(e.target.value)} placeholder="Share relevant experience and linked Draftwork contributions…" className="w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink" />
               <div className="flex gap-2">
@@ -323,7 +323,7 @@ export default function OpportunitiesPage() {
           <p className="text-sm text-ink-muted">Sign in to manage your discoverability consent and browse opted-in developers.</p>
         ) : (
           <div className="space-y-5">
-            <section className="rounded-lg border border-line bg-surface p-4 space-y-2.5">
+            <section className="border-b border-line py-4 space-y-2.5">
               <h2 className="text-sm font-semibold text-ink">Your discoverability consent</h2>
               <label className="flex items-center gap-2 text-xs text-ink-secondary">
                 <input type="checkbox" checked={discoverable} onChange={(e) => setDiscoverable(e.target.checked)} className="accent-ink" />
@@ -340,7 +340,7 @@ export default function OpportunitiesPage() {
             ) : (
               <div className="space-y-3">
                 {talent.map((dev) => (
-                  <article key={dev.username} className="rounded-lg border border-line bg-surface p-4 space-y-1">
+                  <article key={dev.username} className="border-b border-line py-4 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                         <Link to={`/u/${dev.username}`} className="text-sm font-semibold text-ink hover:underline">{dev.displayName} (@{dev.username})</Link>
@@ -361,7 +361,7 @@ export default function OpportunitiesPage() {
         !user ? (
           <p className="text-sm text-ink-muted">Sign in to post collaboration opportunities.</p>
         ) : (
-          <form onSubmit={handlePublish} className="max-w-xl rounded-lg border border-line bg-surface p-5 space-y-3">
+          <form onSubmit={handlePublish} className="border-b border-line max-w-xl py-4 space-y-3">
             <h2 className="text-sm font-semibold text-ink">Publish an opportunity</h2>
             <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Opportunity title" className="w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink" />
             <input type="text" required value={roleTitle} onChange={(e) => setRoleTitle(e.target.value)} placeholder="Role title (e.g. Systems Maintainer)" className="w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink" />
@@ -384,7 +384,7 @@ export default function OpportunitiesPage() {
           {myApplications.length === 0 ? (
             <p className="text-sm text-ink-muted">You have not applied to any opportunities yet.</p>
           ) : (
-            <div className="divide-y divide-line border border-line rounded-lg bg-surface">
+            <div className="border-b border-line divide-y divide-line">
               {myApplications.map((app) => (
                 <article key={app.id} className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">
@@ -430,7 +430,7 @@ export default function OpportunitiesPage() {
             <p className="text-sm text-ink-muted">You have not posted any opportunities yet.</p>
           ) : (
             managed.map((opp) => (
-              <article key={opp.id} className="rounded-lg border border-line bg-surface p-4 space-y-3">
+              <article key={opp.id} className="border-b border-line py-4 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h2 className="text-base font-semibold text-ink">{opp.title}</h2>

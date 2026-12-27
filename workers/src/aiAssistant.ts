@@ -43,8 +43,8 @@ function aiConfig(env: Env) {
       : '';
   if (!provider || !key) return { configured: false as const, provider: null, model: null, key: null, endpoint: null };
   const model = env.AI_MODEL?.trim() || (
-    provider === 'gemini' ? 'gemini-2.5-flash'
-      : provider === 'anthropic' ? 'claude-3-5-sonnet-latest'
+    provider === 'gemini' ? 'gemini-helium'
+      : provider === 'anthropic' ? 'claude-sonnet-4-5'
         : provider === 'openrouter' ? 'openai/gpt-4o-mini'
           : provider === 'groq' ? 'llama-3.3-70b-versatile'
             : provider === 'deepseek' ? 'deepseek-chat'
@@ -82,10 +82,13 @@ async function requestAi(config: Extract<ReturnType<typeof aiConfig>, { configur
     let response: Response;
     if (config.provider === 'gemini') {
       const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' +
-        encodeURIComponent(config.model) + ':generateContent?key=' + encodeURIComponent(config.key);
+        encodeURIComponent(config.model) + ':generateContent';
       response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          'x-goog-api-key': config.key,
+        },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents: [{ role: 'user', parts: [{ text: prompt }] }],

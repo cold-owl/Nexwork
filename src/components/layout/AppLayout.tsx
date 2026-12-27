@@ -15,8 +15,8 @@ import { useLocation } from 'react-router-dom';
 import { AlertTriangle, Info, X } from 'lucide-react';
 import { SiteFooter } from './SiteFooter';
 import { CommandPalette } from '../ui/CommandPalette';
-import { NocturneSpatialShell } from '../world/NocturneSpatialShell';
-import { SpatialInterfaceHost } from '../world/SpatialInterfaceHost';
+import { IllustratedSpatialHud } from '../world/IllustratedSpatialHud';
+import { ArchitecturalRoomStage } from '../world/ArchitecturalRoomStage';
 import { SpatialLiteWorldMap } from '../world/SpatialLiteWorldMap';
 import { WorldProvider, useWorld } from '../../app/WorldContext';
 import { useSpatial } from '../../app/SpatialContext';
@@ -257,32 +257,9 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const showNotice = !isFocused && !isAdminShell && !hudHidden && Boolean(notice && notice.id !== dismissedId);
   const panelAccent = spatialTheme.accentHex || (theme === 'dark' ? currentDistrict.accentCss : currentDistrict.accentCssLight);
 
-  // Feathered edge scrim keeping the left ~35–42% viewport open to the illuminated 3D district on desktop
-  const destinationScrim =
-    theme === 'dark'
-      ? 'linear-gradient(90deg, rgba(16,14,28,0) 20%, rgba(16,14,28,0.48) 40%, rgba(12,10,22,0.92) 100%)'
-      : 'linear-gradient(90deg, rgba(243,241,247,0) 20%, rgba(243,241,247,0.52) 40%, rgba(243,241,247,0.95) 100%)';
-
-  const focusedBackdrop =
-    theme === 'dark'
-      ? 'radial-gradient(ellipse 92% 78% at 50% 48%, rgba(14,12,24,0.92) 0%, rgba(12,10,20,0.86) 72%, rgba(10,8,18,0.78) 100%)'
-      : 'radial-gradient(ellipse 92% 78% at 50% 48%, rgba(246,244,250,0.96) 0%, rgba(243,241,247,0.92) 72%, rgba(243,241,247,0.86) 100%)';
-
-  const stageSurfaceStyle =
-    theme === 'dark'
-      ? isFocused
-        ? { backgroundColor: spatialTheme.surfaceTintDark }
-        : { backgroundColor: spatialTheme.surfaceTintDark }
-      : { backgroundColor: spatialTheme.surfaceTintLight };
-
-  const bayPlacementClass =
-    spatialTheme.panelPlacement === 'wide-pavilion'
-      ? 'lg:w-[min(920px,64vw)] xl:w-[min(980px,61vw)]'
-      : spatialTheme.panelPlacement === 'horizon-deck'
-        ? 'lg:w-[min(880px,62vw)] xl:w-[min(940px,59vw)]'
-        : spatialTheme.panelPlacement === 'split-vault'
-          ? 'lg:w-[min(940px,65vw)] xl:w-[min(1000px,62vw)]'
-          : 'lg:w-[min(820px,59vw)] xl:w-[min(900px,56vw)]';
+  const stageSurfaceStyle = {
+    backgroundColor: 'var(--bg)',
+  };
 
   const noticeBanner = showNotice && notice ? (
     <div
@@ -346,17 +323,14 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </Suspense>
         </WorldErrorBoundary>
 
-        {/* New 3-Layer NOCTURNE Spatial Operating Environment */}
-        {!isAdminShell ? <NocturneSpatialShell /> : null}
-
-        {/* Unified Interior Bays, Transition Hairline & Pointer Interaction Cues */}
-        {!isAdminShell ? <SpatialInterfaceHost /> : null}
+        {/* Unified 2.5D Illustrated Spatial HUD */}
+        {!isAdminShell ? <IllustratedSpatialHud /> : null}
 
         {/* Platform Notice on Atrium / Open 3D Explore Mode */}
         {showNotice && !showStage && notice ? (
           <div
             role="status"
-            className="fixed top-[60px] left-1/2 -translate-x-1/2 z-30 max-w-xl w-[calc(100vw-32px)] border-b border-line-strong px-2 py-2 text-xs text-ink"
+            className="fixed top-[60px] md:top-[64px] left-1/2 -translate-x-1/2 z-30 max-w-xl w-[calc(100vw-32px)] bg-canvas/92 border-b border-[var(--sketch-outline)]/35 px-3.5 py-2 text-xs text-ink"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -394,88 +368,204 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </main>
         ) : null}
 
-        {/* All Other Routes — Unified Generous Split Stage or Full-Width Focus Workspace */}
+        {/* All Other Routes — One Unified 2.5D Physical Architectural Room Enclosure */}
         {showStage ? (
           <>
-            {/* Desktop feathered right-edge scrim (keeps left ~45% open to live 3D district monument) */}
+            {/* Continuous Top Coffered Timber & Limestone Ceiling Beam (spans full 100vw room) */}
             <div
               aria-hidden="true"
-              className={`pointer-events-none fixed inset-0 z-10 transition-opacity duration-300 ${
-                isFocused ? 'block' : 'hidden lg:block'
-              }`}
-              style={{ background: isFocused ? focusedBackdrop : destinationScrim }}
-            />
+              className="pointer-events-none fixed inset-x-0 top-[44px] z-30 h-[20px] border-b-2 border-[var(--sketch-outline)]/55 flex items-stretch"
+              style={{
+                background:
+                  theme === 'dark'
+                    ? 'linear-gradient(180deg, #2b263d 0%, #1d1b2c 100%)'
+                    : 'linear-gradient(180deg, #d7c4a5 0%, #bda37d 100%)',
+              }}
+            >
+              <div className="flex-1 flex items-center justify-around">
+                {Array.from({ length: 12 }).map((_, i) => (
+                  <span
+                    key={i}
+                    className="h-full w-[1px] bg-[var(--sketch-outline)]/22"
+                  />
+                ))}
+              </div>
+              <span
+                className="pointer-events-none absolute bottom-0 inset-x-0 h-[2px] opacity-75"
+                style={{ backgroundColor: panelAccent }}
+              />
+            </div>
 
+            {/* Desktop Monumental Arched Gallery Window framing the live 3D world directly inside the room's left wall */}
+            {!isFocused ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none fixed left-0 top-[64px] bottom-[30px] w-[38vw] z-20 hidden lg:block overflow-hidden"
+              >
+                {/* Curved limestone arch spandrels, voussoir ring, keystone, reveal jambs & subtle iron mullions */}
+                <svg
+                  viewBox="0 0 480 760"
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 w-full h-full"
+                >
+                  {/* Solid wall spandrel around the semicircular arched window opening */}
+                  <path
+                    d="M0,0 H480 V760 H460 V215 C460,92 362,28 240,28 C118,28 20,92 20,215 V760 H0 Z"
+                    fill="var(--bg)"
+                  />
+                  {/* Outer fluted jamb shadow lines */}
+                  <path
+                    d="M20,760 V215 C20,92 118,28 240,28 C362,28 460,92 460,215 V760"
+                    fill="none"
+                    stroke="var(--sketch-outline)"
+                    strokeWidth="3.5"
+                    strokeOpacity="0.68"
+                  />
+                  {/* Inner recessed stone reveal ring */}
+                  <path
+                    d="M32,760 V218 C32,106 125,44 240,44 C355,44 448,106 448,218 V760"
+                    fill="none"
+                    stroke="var(--sketch-outline)"
+                    strokeWidth="1.5"
+                    strokeOpacity="0.38"
+                  />
+                  {/* Voussoir masonry radial joints along the arch crown */}
+                  {[-65, -44, -22, 0, 22, 44, 65].map((deg) => {
+                    const rad = ((deg - 90) * Math.PI) / 180;
+                    const x1 = 240 + Math.cos(rad) * 204;
+                    const y1 = 212 + Math.sin(rad) * 168;
+                    const x2 = 240 + Math.cos(rad) * 226;
+                    const y2 = 212 + Math.sin(rad) * 190;
+                    return (
+                      <line
+                        key={deg}
+                        x1={x1}
+                        y1={y1}
+                        x2={x2}
+                        y2={y2}
+                        stroke="var(--sketch-outline)"
+                        strokeWidth="1.2"
+                        strokeOpacity="0.32"
+                      />
+                    );
+                  })}
+                  {/* Carved keystone at arch apex */}
+                  <polygon
+                    points="226,18 254,18 249,48 231,48"
+                    fill={theme === 'dark' ? '#36314c' : '#e5d4b6'}
+                    stroke="var(--sketch-outline)"
+                    strokeWidth="2"
+                    strokeOpacity="0.6"
+                  />
+                  {/* Delicate iron window muntins framing the live 3D vista */}
+                  <line x1="240" y1="48" x2="240" y2="760" stroke="var(--sketch-outline)" strokeWidth="1.4" strokeOpacity="0.18" />
+                  <line x1="32" y1="215" x2="448" y2="215" stroke="var(--sketch-outline)" strokeWidth="1.4" strokeOpacity="0.18" />
+                  {/* Diagonal sunlit glass sheen */}
+                  <polygon
+                    points="62,215 112,215 36,680 32,680"
+                    fill={theme === 'dark' ? '#8f9eff' : '#fff8e2'}
+                    opacity={theme === 'dark' ? '0.045' : '0.13'}
+                  />
+                </svg>
+
+                {/* Hanging Cel-Shaded Brass Pendant Globe Lantern suspended in window reveal */}
+                <svg
+                  viewBox="0 0 80 150"
+                  className="absolute top-0 right-[34px] w-[54px] h-[102px] opacity-95"
+                >
+                  <line x1="40" y1="0" x2="40" y2="56" stroke="var(--sketch-outline)" strokeWidth="2.2" />
+                  <path d="M26,64 Q40,50 54,64 Z" fill="#8c6745" stroke="var(--sketch-outline)" strokeWidth="2" />
+                  <circle
+                    cx="40"
+                    cy="84"
+                    r="22"
+                    fill={theme === 'dark' ? '#f5b963' : '#fff4cf'}
+                    opacity={theme === 'dark' ? '0.22' : '0.45'}
+                  />
+                  <circle
+                    cx="40"
+                    cy="84"
+                    r="13"
+                    fill={theme === 'dark' ? '#ffd285' : '#fff8de'}
+                    stroke="var(--sketch-outline)"
+                    strokeWidth="2.2"
+                  />
+                  <line x1="32" y1="81" x2="36" y2="76" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" opacity="0.8" />
+                  <path d="M35,97 L45,97 L40,104 Z" fill="#b88b4a" stroke="var(--sketch-outline)" strokeWidth="1.5" />
+                </svg>
+
+                {/* Foreground Potted Botanical Silhouette resting on the left corner of the window sill */}
+                <svg
+                  viewBox="0 0 110 120"
+                  className="absolute bottom-[-4px] left-[20px] w-[86px] h-[94px]"
+                >
+                  <path d="M32,120 L26,84 H84 L78,120 Z" fill="#b86b43" stroke="var(--sketch-outline)" strokeWidth="2.4" />
+                  <rect x="22" y="76" width="66" height="10" rx="2" fill="#c97d52" stroke="var(--sketch-outline)" strokeWidth="2.2" />
+                  <path d="M55,76 Q44,50 28,44 Q42,40 52,58 Z" fill="#4f7d68" stroke="var(--sketch-outline)" strokeWidth="2" />
+                  <path d="M55,76 Q50,36 48,18 Q62,34 58,64 Z" fill="#2d7d76" stroke="var(--sketch-outline)" strokeWidth="2" />
+                  <path d="M55,76 Q68,46 84,38 Q72,56 60,72 Z" fill="#5b8a72" stroke="var(--sketch-outline)" strokeWidth="2" />
+                  <path d="M52,66 Q34,30 20,26 Q38,24 52,48 Z" fill="#63967d" stroke="var(--sketch-outline)" strokeWidth="2" />
+                  <path d="M58,64 Q76,28 92,24 Q74,38 60,56 Z" fill="#3a6b59" stroke="var(--sketch-outline)" strokeWidth="2" />
+                </svg>
+              </div>
+            ) : null}
+
+            {/* Interactive Room Wall — spans flush from window reveal edge to right edge (or 100vw when focused) */}
             <section
-              aria-label={`${currentDistrict.label} ${isFocused ? 'focused workspace' : 'workspace'}`}
+              aria-label={`${currentDistrict.label} room`}
               data-spatial-presentation={presentation}
               data-masterplan-district={currentMasterplanDistrict}
               data-bay-placement={spatialTheme.panelPlacement}
               className={
                 isFocused
-                  ? 'fixed z-20 inset-x-0 top-[48px] bottom-0 flex flex-col overflow-hidden text-ink transition-[inset,background-color] duration-300 motion-reduce:transition-none'
-                  : `fixed z-20 inset-x-0 top-[48px] bottom-0 lg:left-auto lg:right-0 ${bayPlacementClass} flex flex-col overflow-hidden text-ink lg:border-l lg:border-line transition-[inset,width,background-color] duration-300 motion-reduce:transition-none`
+                  ? 'fixed z-20 inset-x-0 top-[64px] bottom-[30px] flex flex-col overflow-hidden text-ink sketch-paper-bg transition-[inset,background-color] duration-300 motion-reduce:transition-none'
+                  : 'fixed z-20 inset-x-0 top-[64px] bottom-[30px] lg:left-[38vw] lg:right-0 flex flex-col overflow-hidden text-ink sketch-paper-bg transition-[inset,width,background-color] duration-300 motion-reduce:transition-none'
               }
               style={stageSurfaceStyle}
             >
-              {/* Accent top hairline connecting architectural bay to active megastructure lighting */}
-              <span
-                aria-hidden="true"
-                className="h-[2px] w-full shrink-0"
-                style={{
-                  background: `linear-gradient(90deg, ${panelAccent} 0%, transparent 72%)`,
-                }}
-              />
-
-              {/* Architectural room & economy boundary strip */}
-              <div className="h-9 px-4 sm:px-6 border-b border-line flex items-center justify-between gap-3 shrink-0 text-[11px]">
-                <div className="font-mono text-[10px] tracking-[0.06em] uppercase text-ink-muted truncate flex items-center gap-1.5 min-w-0">
-                  <span style={{ color: panelAccent }} className="shrink-0">{spatialTheme.bayLabel}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="shrink-0 hidden sm:inline">{currentRoom.floorLabel}</span>
-                  <span aria-hidden="true" className="hidden sm:inline">·</span>
-                  <span className="text-ink-secondary truncate">{currentRoom.roomName}</span>
-                  {currentRoom.workstationLabel ? (
-                    <>
-                      <span aria-hidden="true" className="hidden lg:inline">·</span>
-                      <span className="hidden lg:inline truncate text-ink-muted">{currentRoom.workstationLabel}</span>
-                    </>
-                  ) : null}
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  {economyLabel ? (
-                    <span
-                      className="hidden sm:inline font-mono text-[10px] tracking-[0.04em] uppercase"
-                      style={{ color: panelAccent }}
-                    >
-                      {economyLabel}
-                    </span>
-                  ) : null}
-                  <button
-                    type="button"
-                    onClick={() => setWorkspaceMode('explore')}
-                    className="md:hidden font-medium hover:underline cursor-pointer shrink-0"
-                    style={{ color: panelAccent }}
-                  >
-                    View city
-                  </button>
-                </div>
-              </div>
-
-              {noticeBanner}
-
-              {/* Scrollable Real Application Route Content */}
-              <div ref={panelScrollRef} className="flex-1 overflow-y-auto overscroll-contain min-w-0 no-scrollbar">
-                <main
-                  id="main-content"
-                  tabIndex={-1}
-                  className={`focus:outline-none min-w-0 ${isFocused ? 'max-w-[1380px] mx-auto w-full' : 'w-full'}`}
-                >
-                  {children}
-                </main>
-                <SiteFooter />
-              </div>
+              <ArchitecturalRoomStage
+                districtId={currentMasterplanDistrict}
+                bayLabel={spatialTheme.bayLabel}
+                currentRoom={currentRoom}
+                panelAccent={panelAccent}
+                economyLabel={economyLabel}
+                isFocused={isFocused}
+                onExploreCity={() => setWorkspaceMode('explore')}
+                noticeBanner={noticeBanner}
+                scrollRef={panelScrollRef}
+                footer={<SiteFooter />}
+              >
+                {children}
+              </ArchitecturalRoomStage>
             </section>
+
+            {/* Continuous Grounded Limestone Window Sill & Timber Baseboard Threshold (full 100vw) */}
+            <div
+              className="fixed inset-x-0 bottom-0 z-30 h-[30px] border-t-2 border-[var(--sketch-outline)]/55 flex items-center justify-between px-4 lg:px-6 text-[10px] font-mono"
+              style={{
+                background:
+                  theme === 'dark'
+                    ? 'linear-gradient(180deg, #2b263d 0%, #191627 100%)'
+                    : 'linear-gradient(180deg, #dfd0b5 0%, #c6b08c 100%)',
+              }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[var(--sketch-outline)]/60 shrink-0" aria-hidden="true" />
+                <span className="truncate font-semibold uppercase tracking-[0.12em] text-ink">
+                  {spatialTheme.bayLabel}
+                </span>
+                <span className="hidden sm:inline text-ink-muted truncate uppercase tracking-[0.08em]">
+                  · {currentRoom.buildingName} · {currentRoom.floorLabel}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWorkspaceMode('explore')}
+                className="shrink-0 font-semibold uppercase tracking-[0.1em] text-ink hover:text-accent cursor-pointer transition-colors"
+              >
+                Step outside to plaza →
+              </button>
+            </div>
           </>
         ) : null}
 

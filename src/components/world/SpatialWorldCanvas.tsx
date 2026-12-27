@@ -355,28 +355,23 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     renderer.domElement.style.display = 'block';
     renderer.domElement.setAttribute('data-testid', 'draftwork-world-canvas');
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    const isDarkInit = themeRef.current === 'dark';
-    renderer.toneMappingExposure = isDarkInit ? (isSw ? 1.28 : 1.24) : 1.02;
-    renderer.shadowMap.enabled = !isSw && initialTier.shadows;
-    if (renderer.shadowMap.enabled) {
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    }
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.shadowMap.enabled = false;
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    // Neutral architectural sky/atmosphere (replaces global purple wash)
+    // Illustrated sketchbook sky & atmospheric perspective (matches cel-shaded world)
     const initTod = settingsRef.current.timeOfDay;
-    const initBgHex = initTod === 'day' ? 0xc8d6e6 : initTod === 'night' ? 0x0d131f : 0x161d2c;
-    const initFogHex = initTod === 'day' ? 0xd4e0eb : initTod === 'night' ? 0x131b2b : 0x1f2839;
-    const initFogDensity = initTod === 'day' ? 0.00028 : initTod === 'night' ? 0.00036 : 0.00032;
+    const initBgHex = initTod === 'day' ? 0xcfe2f2 : initTod === 'night' ? 0x1d243b : 0xdcb8a2;
+    const initFogHex = initTod === 'day' ? 0xefe6d2 : initTod === 'night' ? 0x262f4d : 0xe3c8b8;
+    const initFogDensity = initTod === 'day' ? 0.00018 : initTod === 'night' ? 0.00024 : 0.00022;
     scene.background = new THREE.Color(initBgHex);
     scene.fog = new THREE.FogExp2(initFogHex, initFogDensity);
 
     // Far plane 7,800 m encompasses full 6,000 x 6,000 m megacity & distant ridges
-    const camera = new THREE.PerspectiveCamera(WORLD_DEFAULT_FOV, width / height, 0.35, 7800);
+    const camera = new THREE.PerspectiveCamera(WORLD_DEFAULT_FOV, width / height, 0.65, 7800);
     const initialMobile = width < 960;
     const initialAtlasPose = viewModeRef.current === 'overview'
       ? getCityAtlasDefaultPose({ isMobile: initialMobile })
@@ -402,24 +397,23 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     let preOverviewTarget: THREE.Vector3 | null = null;
     camera.lookAt(currentTarget);
 
-    // PMREM environment reflections reading clearly across stone, steel & smoked glass
+    const isDarkInit = themeRef.current === 'dark';
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.05);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = isDarkInit ? 1.05 : 1.0;
+    scene.environmentIntensity = 0.25;
     pmrem.dispose();
 
-    // Three-layer architectural illumination:
-    // 1. Primary warm-white architectural key + bright indirect fill
+    // Unified 3-point cel-shaded illustration lighting (matches IllustratedArtifactViewport)
     const hemi = new THREE.HemisphereLight(
-      isDarkInit ? 0xe8e4f8 : 0xfaf9fd,
-      isDarkInit ? 0x645c82 : 0x867ea0,
-      isDarkInit ? 1.35 : 1.15,
+      isDarkInit ? 0xb8ccf2 : 0xeef5ff,
+      isDarkInit ? 0x3b3552 : 0x9c8e78,
+      isDarkInit ? 0.96 : 1.05,
     );
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(isDarkInit ? 0xfff2dc : 0xfffdf9, isDarkInit ? 2.95 : 2.15);
-    keyLight.position.set(42, 58, 38);
+    const keyLight = new THREE.DirectionalLight(isDarkInit ? 0xfff0cf : 0xfff4db, isDarkInit ? 1.85 : 1.95);
+    keyLight.position.set(58, 86, 48);
     if (renderer.shadowMap.enabled) {
       keyLight.castShadow = true;
       const mapSize = initialTier.tier === 'full' ? 2048 : 1024;
@@ -838,74 +832,69 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
     }
 
     const renderFrame = () => {
-      const useBloom = Boolean(composer && bloomPass && settingsRef.current.bloom);
-      if (useBloom && composer) {
-        composer.render();
-      } else {
-        renderer.render(scene, camera);
-      }
+      // Direct crisp cel-shaded render — preserves razor-sharp hand-inked edges with zero bloom haze
+      renderer.render(scene, camera);
     };
 
     const applyLightingPreset = (tod: 'day' | 'evening' | 'night') => {
       const isDay = tod === 'day';
       const isNight = tod === 'night';
-      const bg = isDay ? 0x9ec0e0 : isNight ? 0x0a101d : 0x162033;
-      const fog = isDay ? 0xc8dced : isNight ? 0x10192b : 0x223047;
+      const bg = isDay ? 0x9bc4e6 : isNight ? 0x1b2238 : 0xdfa98c;
+      const fog = isDay ? 0xefe6d2 : isNight ? 0x26304f : 0xe8cbb8;
       const drawMult =
         settingsRef.current.drawDistance === 'near'
-          ? 1.65
+          ? 1.55
           : settingsRef.current.drawDistance === 'medium'
-            ? 1.2
+            ? 1.15
             : 1.0;
 
       (scene.background as THREE.Color).setHex(bg);
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.setHex(fog);
-        scene.fog.density = (isDay ? 0.00024 : isNight ? 0.00032 : 0.00028) * drawMult;
+        scene.fog.density = (isDay ? 0.00018 : isNight ? 0.00026 : 0.00022) * drawMult;
       }
 
-      // Sync sky dome shader & reflective central plaza directly (eliminates purple/white sky seams)
-      const lightFlag = isDay ? 1.0 : 0.0;
-      palette.skyMaterial.uniforms.uZenith.value.setHex(isDay ? 0x5a8ac0 : isNight ? 0x070c17 : 0x0f1829);
-      palette.skyMaterial.uniforms.uMid.value.setHex(isDay ? 0x8bb4dc : isNight ? 0x0e1627 : 0x1b2840);
-      palette.skyMaterial.uniforms.uHorizon.value.setHex(isDay ? 0xd4e4f2 : isNight ? 0x18253d : 0x314563);
-      palette.skyMaterial.uniforms.uElectricShadow.value.setHex(isDay ? 0x7298bf : isNight ? 0x1b2c4a : 0x2d4466);
-      palette.skyMaterial.uniforms.uNeonViolet.value.setHex(isDay ? 0x6286b0 : isNight ? 0x3d5585 : 0x526a99);
+      // Sync painted gouache sky dome & illustrated courtyard floor directly
+      const lightFlag = isDay ? 1.0 : isNight ? 0.0 : 0.6;
+      palette.skyMaterial.uniforms.uZenith.value.setHex(isDay ? 0x6ca4d9 : isNight ? 0x121930 : 0x6a6e9c);
+      palette.skyMaterial.uniforms.uMid.value.setHex(isDay ? 0x9bc4e6 : isNight ? 0x202b47 : 0xb88ea3);
+      palette.skyMaterial.uniforms.uHorizon.value.setHex(isDay ? 0xf2e8d4 : isNight ? 0x324066 : 0xf2c9a2);
+      palette.skyMaterial.uniforms.uElectricShadow.value.setHex(isDay ? 0x8cb0d1 : isNight ? 0x1c2640 : 0x917899);
+      palette.skyMaterial.uniforms.uNeonViolet.value.setHex(isDay ? 0x87a8c9 : isNight ? 0x455887 : 0xc79282);
       palette.skyMaterial.uniforms.uIsLight.value = lightFlag;
 
-      palette.liquidFloorMaterial.uniforms.uBaseColor.value.setHex(isDay ? 0xcad6e3 : isNight ? 0x121926 : 0x1a2333);
-      palette.liquidFloorMaterial.uniforms.uMidTone.value.setHex(isDay ? 0xb8c7d9 : isNight ? 0x182234 : 0x233046);
-      palette.liquidFloorMaterial.uniforms.uDeepGlow.value.setHex(isDay ? 0xa3b7cf : isNight ? 0x1f2e47 : 0x2d3f5c);
-      palette.liquidFloorMaterial.uniforms.uHorizonColor.value.setHex(isDay ? 0xd4e4f2 : isNight ? 0x18253d : 0x314563);
+      palette.liquidFloorMaterial.uniforms.uBaseColor.value.setHex(isDay ? 0xede4d1 : isNight ? 0x29324a : 0xdccab8);
+      palette.liquidFloorMaterial.uniforms.uMidTone.value.setHex(isDay ? 0xe0d5bd : isNight ? 0x323d59 : 0xcfb9a5);
+      palette.liquidFloorMaterial.uniforms.uDeepGlow.value.setHex(isDay ? 0xd4c7ab : isNight ? 0x3c4a6b : 0xc2ab97);
+      palette.liquidFloorMaterial.uniforms.uHorizonColor.value.setHex(isDay ? 0xf2e8d4 : isNight ? 0x324066 : 0xf2c9a2);
       palette.liquidFloorMaterial.uniforms.uIsLight.value = lightFlag;
 
-      const reflOn = settingsRef.current.reflections;
-      scene.environmentIntensity = reflOn ? (isDay ? 0.68 : isNight ? 0.44 : 0.56) : 0.18;
-      renderer.toneMappingExposure = isDay ? 0.92 : isNight ? (isSw ? 1.12 : 1.02) : isSw ? 1.08 : 0.98;
+      scene.environmentIntensity = 0.25;
+      renderer.toneMappingExposure = 1.0;
 
-      // Balanced architectural lighting: warm key sun/dusk, crisp sky fill, selective neon contrast
-      hemi.color.setHex(isDay ? 0xeef5fc : isNight ? 0x7e9bc4 : 0x9bb5d6);
-      hemi.groundColor.setHex(isDay ? 0x5f6b7a : isNight ? 0x161d29 : 0x1f2836);
-      hemi.intensity = isDay ? 0.85 : isNight ? 0.42 : 0.62;
+      // Balanced 3-point cartoon cel illumination
+      hemi.color.setHex(isDay ? 0xf0f6ff : isNight ? 0x8ea8db : 0xffe4cc);
+      hemi.groundColor.setHex(isDay ? 0x9e927c : isNight ? 0x2c344d : 0x73626b);
+      hemi.intensity = isDay ? 1.05 : isNight ? 0.85 : 0.98;
 
-      keyLight.color.setHex(isDay ? 0xfff3de : isNight ? 0xbfd4f2 : 0xffdfb8);
-      keyLight.intensity = isDay ? 1.95 : isNight ? 0.78 : 1.55;
+      keyLight.color.setHex(isDay ? 0xfff5db : isNight ? 0xd4e2ff : 0xffd2a1);
+      keyLight.intensity = isDay ? 1.95 : isNight ? 1.15 : 1.75;
       keyLight.position.set(isDay ? 72 : 48, isDay ? 98 : 54, isDay ? 56 : 42);
 
-      fillLight.color.setHex(isDay ? 0xcde0f5 : 0x8ea9cc);
-      fillLight.intensity = isDay ? 0.46 : isNight ? 0.28 : 0.38;
+      fillLight.color.setHex(isDay ? 0xcde2f7 : 0x8ea8d9);
+      fillLight.intensity = isDay ? 0.55 : isNight ? 0.42 : 0.48;
 
-      targetRimIntensity = isDay ? 0.35 : isNight ? 0.85 : 0.7;
-      targetHubIntensity = isDay ? 3 : isNight ? 14 : 10;
-      targetBloomStrength = isDay ? 0.02 : isNight ? 0.12 : 0.07;
-      rimLight.color.setHex(isDay ? 0xd0e2f7 : 0x80a8ed);
+      targetRimIntensity = isDay ? 0.65 : isNight ? 0.85 : 0.8;
+      targetHubIntensity = isDay ? 4 : isNight ? 10 : 8;
+      targetBloomStrength = 0;
+      rimLight.color.setHex(isDay ? 0xffdfa8 : isNight ? 0x99b3f0 : 0xffb380);
       rimLight.intensity = targetRimIntensity;
       hubPoint.intensity = targetHubIntensity;
-      if (rectLightWarm) rectLightWarm.intensity = isDay ? 0.8 : isNight ? 3.2 : 2.4;
-      if (rectLightLavender) rectLightLavender.intensity = isDay ? 0.3 : isNight ? 1.6 : 1.1;
+      if (rectLightWarm) rectLightWarm.intensity = 0;
+      if (rectLightLavender) rectLightLavender.intensity = 0;
       if (bloomPass) {
-        bloomPass.strength = settingsRef.current.bloom ? targetBloomStrength : 0;
-        bloomPass.threshold = isDay ? 0.99 : 0.92;
+        bloomPass.strength = 0;
+        bloomPass.threshold = 1.0;
       }
       if (filmPass) {
         filmPass.uniforms.uIsLight.value = lightFlag;
@@ -915,8 +904,8 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
 
     const applyThemeToWorld = (next: 'dark' | 'light') => {
       palette.applyTheme(next);
-      // Respect explicit Time-of-Day lighting choice from render settings
-      applyLightingPreset(settingsRef.current.timeOfDay);
+      // Sync world time-of-day naturally with theme (daylight sketchbook vs twilight ink)
+      applyLightingPreset(next === 'dark' ? 'night' : 'day');
     };
     applyThemeRef.current = applyThemeToWorld;
 
@@ -1463,29 +1452,85 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
             ? Math.sin(shaderTime * (playerState.isRunning ? 10.5 : 7.0)) * 0.026
             : 0;
         const eyeY = playerState.y + PLAYER_EYE_HEIGHT_M + bob;
-        desiredPos.set(playerState.x, eyeY, playerState.z);
-        baseCameraPos.set(playerState.x, eyeY, playerState.z);
-        const cosP = Math.cos(playerState.pitch);
-        const fx = Math.sin(playerState.yaw);
-        const fz = Math.cos(playerState.yaw);
         const viewW = container.clientWidth || window.innerWidth;
         const splitDesktop =
           viewW >= 960 &&
           workspaceModeRef.current === 'destination' &&
           panelOpenRef.current &&
           !activeInteriorDistrictId;
-        const splitShift = splitDesktop ? 13.2 : 0;
-        const tiltY = splitDesktop ? 1.9 : 0;
-        // Screen-right vector (forward × up) centers the portico cleanly inside the left Split viewport
-        const rx = -fz;
-        const rz = fx;
-        desiredTarget.set(
-          playerState.x + fx * cosP * 24 + rx * splitShift,
-          eyeY + Math.sin(playerState.pitch) * 24 + tiltY,
-          playerState.z + fz * cosP * 24 + rz * splitShift,
-        );
-        currentTarget.copy(desiredTarget);
-        flightTotalDist = 0;
+        const isStationaryAtPlaza =
+          Math.hypot(moveX, moveZ) <= 0.01 &&
+          playerState.grounded &&
+          playerState.y < 1.2;
+
+        if (splitDesktop && isStationaryAtPlaza) {
+          const targetDistrictId =
+            activeMasterplanDistrictId ??
+            resolveMasterplanDistrictForRoute(window.location.pathname, window.location.search);
+          const activeSpec =
+            MEGABUILDING_SPECS.find((b) => b.districtId === targetDistrictId) ?? MEGABUILDING_SPECS[0];
+          const sp = activeSpec.plazaSpawnLocal;
+          // Outward normal from entrance door toward plaza
+          const ox = -Math.sin(sp.yaw);
+          const oz = -Math.cos(sp.yaw);
+          // Screen-right when facing INTO the building (forward = -outward)
+          const fx = -ox;
+          const fz = -oz;
+          const rx = -fz;
+          const rz = fx;
+          // Subtle lateral sweep per Academy chamber so switching wings frames distinct architecture
+          const chSweep =
+            districtRef.current === 'academy'
+              ? (() => {
+                  const seg = window.location.pathname.split('/')[2];
+                  const idx = Math.max(0, Number(getChamberById(seg).index) - 1);
+                  return (idx - 4.5) * 7.5;
+                })()
+              : 0;
+          const halfSpan = Math.abs(ox) > 0.5 ? activeSpec.widthM * 0.5 : activeSpec.depthM * 0.5;
+          const camDist = halfSpan + 92;
+          const sideOffset = -32 + chSweep;
+          const camX = activeSpec.worldCenterX + ox * camDist + rx * sideOffset;
+          const camZ = activeSpec.worldCenterZ + oz * camDist + rz * sideOffset;
+          const camY = 36.0;
+          desiredPos.set(camX, camY, camZ);
+          desiredTarget.set(
+            activeSpec.worldCenterX + ox * (halfSpan * 0.2) + rx * 42,
+            12.0,
+            activeSpec.worldCenterZ + oz * (halfSpan * 0.2) + rz * 42,
+          );
+          if (baseCameraPos.distanceTo(desiredPos) > 15) {
+            baseCameraPos.copy(desiredPos);
+            currentTarget.copy(desiredTarget);
+            camera.position.copy(baseCameraPos);
+            camera.lookAt(currentTarget);
+          } else {
+            baseCameraPos.lerp(desiredPos, Math.min(1, dt * 6));
+            currentTarget.lerp(desiredTarget, Math.min(1, dt * 6));
+            if (baseCameraPos.distanceTo(desiredPos) > 0.35 || currentTarget.distanceTo(desiredTarget) > 0.35) {
+              needsRender = true;
+            }
+          }
+          flightTotalDist = 0;
+          targetFov = 50;
+        } else {
+          desiredPos.set(playerState.x, eyeY, playerState.z);
+          baseCameraPos.set(playerState.x, eyeY, playerState.z);
+          const cosP = Math.cos(playerState.pitch);
+          const fx = Math.sin(playerState.yaw);
+          const fz = Math.cos(playerState.yaw);
+          const splitShift = splitDesktop ? 13.2 : 0;
+          const tiltY = splitDesktop ? 1.9 : 0;
+          const rx = -fz;
+          const rz = fx;
+          desiredTarget.set(
+            playerState.x + fx * cosP * 24 + rx * splitShift,
+            eyeY + Math.sin(playerState.pitch) * 24 + tiltY,
+            playerState.z + fz * cosP * 24 + rz * splitShift,
+          );
+          currentTarget.copy(desiredTarget);
+          flightTotalDist = 0;
+        }
         if (Math.hypot(moveX, moveZ) > 0.01 || !playerState.grounded || physicsWorld.elevators.some((e) => e.moving)) {
           interruptChoreography();
           needsRender = true;
@@ -2666,22 +2711,57 @@ export default function SpatialWorldCanvas({ labelRefs }: SpatialWorldCanvasProp
       if (settingsRef.current.cameraMode === 'first-person') {
         const mobile = (container.clientWidth || window.innerWidth) < 960;
         const splitDesktop = !mobile && workspaceModeRef.current === 'destination' && panelOpenRef.current;
-        const fx = Math.sin(playerState.yaw);
-        const fz = Math.cos(playerState.yaw);
-        const rx = -fz;
-        const rz = fx;
-        const splitShift = splitDesktop ? 13.2 : 0;
-        baseCameraPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
-        desiredPos.copy(baseCameraPos);
-        desiredTarget.set(
-          playerState.x + fx * 24 + rx * splitShift,
-          playerState.y + PLAYER_EYE_HEIGHT_M + 2.4,
-          playerState.z + fz * 24 + rz * splitShift,
-        );
-        currentTarget.copy(desiredTarget);
-        camera.position.copy(baseCameraPos);
-        camera.lookAt(currentTarget);
-        targetFov = 58;
+        if (splitDesktop) {
+          const activeSpec =
+            MEGABUILDING_SPECS.find((b) => b.districtId === d.id) ?? MEGABUILDING_SPECS[0];
+          const sp = activeSpec.plazaSpawnLocal;
+          const ox = -Math.sin(sp.yaw);
+          const oz = -Math.cos(sp.yaw);
+          const fx = -ox;
+          const fz = -oz;
+          const rx = -fz;
+          const rz = fx;
+          const chSweep =
+            d.id === 'the-academy'
+              ? (() => {
+                  const seg = window.location.pathname.split('/')[2];
+                  const idx = Math.max(0, Number(getChamberById(seg).index) - 1);
+                  return (idx - 4.5) * 7.5;
+                })()
+              : 0;
+          const halfSpan = Math.abs(ox) > 0.5 ? activeSpec.widthM * 0.5 : activeSpec.depthM * 0.5;
+          const camDist = halfSpan + 92;
+          const sideOffset = -32 + chSweep;
+          baseCameraPos.set(
+            activeSpec.worldCenterX + ox * camDist + rx * sideOffset,
+            36.0,
+            activeSpec.worldCenterZ + oz * camDist + rz * sideOffset,
+          );
+          desiredPos.copy(baseCameraPos);
+          desiredTarget.set(
+            activeSpec.worldCenterX + ox * (halfSpan * 0.2) + rx * 42,
+            12.0,
+            activeSpec.worldCenterZ + oz * (halfSpan * 0.2) + rz * 42,
+          );
+          currentTarget.copy(desiredTarget);
+          camera.position.copy(baseCameraPos);
+          camera.lookAt(currentTarget);
+          targetFov = 50;
+        } else {
+          const fx = Math.sin(playerState.yaw);
+          const fz = Math.cos(playerState.yaw);
+          baseCameraPos.set(playerState.x - fx * 6.5, playerState.y + PLAYER_EYE_HEIGHT_M + 1.1, playerState.z - fz * 6.5);
+          desiredPos.copy(baseCameraPos);
+          desiredTarget.set(
+            playerState.x + fx * 22,
+            playerState.y + PLAYER_EYE_HEIGHT_M + 2.8,
+            playerState.z + fz * 22,
+          );
+          currentTarget.copy(desiredTarget);
+          camera.position.copy(baseCameraPos);
+          camera.lookAt(currentTarget);
+          targetFov = 58;
+        }
       } else {
         const center = getMasterplanCenterWorld(d);
         desiredPos.set(

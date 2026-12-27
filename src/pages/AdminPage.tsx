@@ -395,7 +395,7 @@ export default function AdminPage() {
                       ['Open reports', openTotalReports],
                       ['Active notices', overview.activeNoticesCount],
                     ].map(([label, val]) => (
-                      <div key={String(label)} className="rounded-lg border border-line bg-surface p-4">
+                      <div key={String(label)} className="border-b border-line py-4">
                         <p className="text-xs text-ink-muted">{label}</p>
                         <p className="mt-1.5 text-2xl font-semibold font-mono text-ink tabular-nums">{val}</p>
                       </div>
@@ -403,7 +403,7 @@ export default function AdminPage() {
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+                    <section className="border-b border-line py-4 space-y-3">
                       <h2 className="text-sm font-semibold text-ink">Action queues</h2>
                       <ul className="divide-y divide-line text-xs">
                         <li className="py-2 flex items-center justify-between">
@@ -433,7 +433,7 @@ export default function AdminPage() {
                       </ul>
                     </section>
 
-                    <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+                    <section className="border-b border-line py-4 space-y-3">
                       <h2 className="text-sm font-semibold text-ink">Draftwork Network</h2>
                       <dl className="divide-y divide-line text-xs">
                         <div className="py-2 flex items-center justify-between">
@@ -455,7 +455,7 @@ export default function AdminPage() {
                       </dl>
                     </section>
 
-                    <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+                    <section className="border-b border-line py-4 space-y-3">
                       <h2 className="text-sm font-semibold text-ink">System posture</h2>
                       <dl className="divide-y divide-line text-xs">
                         <div className="py-2 flex items-center justify-between">
@@ -483,7 +483,7 @@ export default function AdminPage() {
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+                    <section className="border-b border-line py-4 space-y-3">
                       <h2 className="text-sm font-semibold text-ink">Growth &amp; engagement</h2>
                       <dl className="divide-y divide-line text-xs">
                         <div className="py-2 flex items-center justify-between">
@@ -513,7 +513,7 @@ export default function AdminPage() {
                       </dl>
                     </section>
 
-                    <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+                    <section className="border-b border-line py-4 space-y-3">
                       <div className="flex items-center justify-between">
                         <h2 className="text-sm font-semibold text-ink">Recent admin actions</h2>
                         <button
@@ -547,7 +547,7 @@ export default function AdminPage() {
                   </div>
                 </>
               ) : (
-                <div className="rounded-lg border border-line bg-surface p-8 text-center text-xs text-ink-muted">
+                <div className="border-b border-line p-8 text-center text-xs text-ink-muted">
                   Loading platform snapshot…
                 </div>
               )}
@@ -595,7 +595,7 @@ export default function AdminPage() {
 
           {section === 'analytics' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+              <section className="border-b border-line py-4 space-y-4">
                 <h2 className="text-sm font-semibold text-ink">Project maturity distribution</h2>
                 <div className="space-y-3">
                   <DistributionRow label="Level 1 · Idea" count={overview?.maturityBreakdown.idea ?? 0} total={maturityTotal} />
@@ -604,7 +604,7 @@ export default function AdminPage() {
                 </div>
               </section>
 
-              <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+              <section className="border-b border-line py-4 space-y-4">
                 <h2 className="text-sm font-semibold text-ink">Contribution verification breakdown</h2>
                 <div className="space-y-3">
                   <DistributionRow label="Maintainer approved" count={overview?.verificationBreakdown.maintainerApproved ?? 0} total={verificationTotal} />
@@ -613,7 +613,7 @@ export default function AdminPage() {
                 </div>
               </section>
 
-              <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+              <section className="border-b border-line py-4 space-y-4">
                 <h2 className="text-sm font-semibold text-ink">Role distribution</h2>
                 <div className="space-y-3">
                   <DistributionRow label="Members" count={overview?.roleBreakdown?.user ?? 0} total={rolesTotal} />
@@ -622,7 +622,7 @@ export default function AdminPage() {
                 </div>
               </section>
 
-              <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+              <section className="border-b border-line py-4 space-y-3">
                 <h2 className="text-sm font-semibold text-ink">Ecosystem totals</h2>
                 <dl className="divide-y divide-line text-xs">
                   {[

@@ -55,7 +55,7 @@ export function PendingInvitationsCard({ onChanged }: { onChanged?: () => void }
   };
 
   return (
-    <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
+    <section className="border-b border-line py-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-ink">Pending project invitations</h2>
         <span className="font-mono text-xs text-ink-muted tabular-nums">{invites.length}</span>
@@ -129,7 +129,7 @@ export function NotificationPreferencesPanel() {
   ];
 
   return (
-    <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
+    <section className="border-b border-line py-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-ink">Notification preferences</h2>
@@ -219,7 +219,7 @@ export function CoordinationAndPrivacyPanel() {
   };
 
   return (
-    <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+    <section className="border-b border-line py-4 space-y-4">
       <div>
         <h2 className="text-base font-semibold text-ink">Collaboration, timezone &amp; privacy</h2>
         <p className="text-xs text-ink-muted">Voluntary preferences for async coordination. Stored timestamps remain UTC and are only formatted for display.</p>
@@ -347,7 +347,7 @@ export function ModerationDashboardPanel({ platformRole }: { platformRole: strin
   };
 
   return (
-    <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+    <section className="border-b border-line py-4 space-y-4">
       <div className="flex items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold text-ink">Moderation &amp; audit console</h2>

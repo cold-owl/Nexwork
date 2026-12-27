@@ -113,8 +113,7 @@ function setSessionCookie(req: express.Request, res: express.Response, token: st
     'Path=/',
     'HttpOnly',
     `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
-    'SameSite=Lax',
-    ...(secure ? ['Secure'] : []),
+    ...(secure ? ['Secure', 'SameSite=None', 'Partitioned'] : ['SameSite=Lax']),
   ];
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -126,8 +125,7 @@ function clearSessionCookie(req: express.Request, res: express.Response): void {
     'Path=/',
     'HttpOnly',
     'Max-Age=0',
-    'SameSite=Lax',
-    ...(secure ? ['Secure'] : []),
+    ...(secure ? ['Secure', 'SameSite=None', 'Partitioned'] : ['SameSite=Lax']),
   ];
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -203,10 +201,22 @@ async function startServer() {
           .split(',')
           .map((o) => o.trim())
           .filter(Boolean);
+        let appPublicOrigin: string | null = null;
+        const rawPublicUrl = process.env.APP_PUBLIC_URL?.trim();
+        if (rawPublicUrl) {
+          try {
+            appPublicOrigin = new URL(rawPublicUrl).origin;
+          } catch {
+            appPublicOrigin = null;
+          }
+        }
         const exactAllowlist = new Set([
           'https://draftwork-ewr.pages.dev',
           'https://ais-dev-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app',
           'https://ais-pre-xj5fzdnxamwbwgio43hwk2-517540584784.asia-southeast1.run.app',
+          'https://ais-dev-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app',
+          'https://ais-pre-6mnkh25gfnd3bicoqw5q7y-796166021164.asia-southeast1.run.app',
+          ...(appPublicOrigin ? [appPublicOrigin] : []),
           ...envAllowlist,
         ]);
         const allowed =
@@ -220,6 +230,14 @@ async function startServer() {
         }
       } catch {
         res.status(403).json({ error: 'Invalid Origin header.' });
+        return;
+      }
+    }
+    // Global CSRF header check on mutating cookie-authenticated API routes (including logout)
+    if (isMutating && req.path.startsWith('/api/') && req.path !== '/api/webhooks/github') {
+      const session = extractSessionInfo(req);
+      if (session.source === 'cookie' && req.header('x-requested-with') !== 'Draftwork') {
+        res.status(403).json({ error: 'Missing required CSRF protection header.' });
         return;
       }
     }
@@ -990,16 +1008,7 @@ async function startServer() {
     res.status(201).json({ report: result });
   });
 
-  // Users, Dashboard, Notifications
-  app.get('/api/users/:username', (req, res) => {
-    const profile = store.getUserProfileData(req.params.username);
-    if (!profile) {
-      res.status(404).json({ error: 'Developer profile not found.' });
-      return;
-    }
-    res.json(profile);
-  });
-
+  // Users, Dashboard, Notifications (match /me before /:username)
   app.patch('/api/users/me', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -1010,6 +1019,15 @@ async function startServer() {
     }
     const updated = store.updateUserProfile(user.id, parsed.data);
     res.json({ user: updated });
+  });
+
+  app.get('/api/users/:username', (req, res) => {
+    const profile = store.getUserProfileData(req.params.username);
+    if (!profile) {
+      res.status(404).json({ error: 'Developer profile not found.' });
+      return;
+    }
+    res.json(profile);
   });
 
   app.get('/api/dashboard', (req, res) => {
@@ -1129,6 +1147,51 @@ async function startServer() {
     },
   );
 
+  // Worker-only Gmail OAuth launch & admin test-email routes (Option A: callback lives on production Worker)
+  app.use(['/api/email/gmail/oauth/start', '/api/admin/email/test'], (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.platformRole !== 'admin') {
+      res.status(403).json({ error: 'Administrator access is required.' });
+      return;
+    }
+    res.status(501).json({
+      error: 'Gmail OAuth authorization and live test-email delivery run on the production Cloudflare Workers backend.',
+      status: 'worker_only',
+    });
+  });
+
+  // Worker-only GitHub ecosystem routes (encryption & D1 cache require migration 0019/0020 on Cloudflare Workers)
+  app.use(
+    [
+      '/api/github/repositories',
+      '/api/github/profile',
+      '/api/github/activity',
+      '/api/github/analytics',
+      '/api/github/capabilities',
+      '/api/github/github-projects',
+      '/api/github/notifications',
+      '/api/github/organizations',
+      '/api/github/import-project',
+    ],
+    (req, res) => {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      res.status(501).json({
+        error: 'GitHub ecosystem integration requires encrypted token storage on the Cloudflare Workers + D1 backend (migrations 0019/0020).',
+        status: 'worker_only',
+      });
+    },
+  );
+  app.use('/api/projects/:slug/github', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    res.status(501).json({
+      error: 'Project GitHub sync and automation require the Cloudflare Workers + D1 backend (migration 0020).',
+      status: 'worker_only',
+    });
+  });
+
   // Unknown API paths must never fall through to Vite/SPA HTML with HTTP 200.
   // Returning an explicit JSON 404 prevents apiRequest() callers from receiving null
   // and crashing later on fields such as projects, permissions, or user records.
@@ -1138,6 +1201,27 @@ async function startServer() {
       code: 'API_ROUTE_NOT_FOUND',
       path: req.path,
     });
+  });
+
+  // Global error handler so malformed JSON or unexpected errors always return clean JSON on /api/*
+  app.use((err: Error & { status?: number; type?: string }, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (err.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Request payload is too large.' });
+      return;
+    }
+    if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+    if (req.path.startsWith('/api/')) {
+      res.status(500).json({ error: 'Internal server error.' });
+      return;
+    }
+    next(err);
   });
 
   // Vite dev middleware or static dist serve

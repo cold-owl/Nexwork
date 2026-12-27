@@ -40,7 +40,7 @@ export function LoginPage() {
         Continue collaborating on your projects and contribution log.
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-8 border border-line bg-surface rounded-lg p-6 space-y-4">
+      <form onSubmit={handleSubmit} className="border-b border-line mt-8 py-4 space-y-4">
         <div>
           <label htmlFor="login-email" className="block text-xs font-medium text-ink mb-1.5">
             Email
@@ -155,7 +155,7 @@ export function RegisterPage() {
         Create your developer profile and start collaborating on real projects.
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-8 border border-line bg-surface rounded-lg p-6 space-y-4">
+      <form onSubmit={handleSubmit} className="border-b border-line mt-8 py-4 space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="reg-name" className="block text-xs font-medium text-ink mb-1.5">
@@ -294,7 +294,7 @@ export function ForgotPasswordPage() {
         Enter your email address to request a recovery link.
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-8 border border-line bg-surface rounded-lg p-6 space-y-4">
+      <form onSubmit={handleSubmit} className="border-b border-line mt-8 py-4 space-y-4">
         <div>
           <label htmlFor="forgot-email" className="block text-xs font-medium text-ink mb-1.5">
             Email
@@ -395,7 +395,7 @@ export function ResetPasswordPage() {
       </p>
 
       {!token ? (
-        <div className="mt-8 border border-line bg-surface rounded-lg p-6 space-y-4">
+        <div className="border-b border-line mt-8 py-4 space-y-4">
           <p role="alert" className="text-sm text-danger">
             This password reset link is missing its token. Request a fresh link from the recovery page.
           </p>
@@ -404,7 +404,7 @@ export function ResetPasswordPage() {
           </LinkButton>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="mt-8 border border-line bg-surface rounded-lg p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="border-b border-line mt-8 py-4 space-y-4">
           <div>
             <label htmlFor="reset-new-password" className="block text-xs font-medium text-ink mb-1.5">
               New password (8+ characters)

@@ -240,7 +240,7 @@ export function ProjectIdentityMark({
 
   return (
     <div
-      className="w-11 h-11 md:w-12 md:h-12 rounded-lg border border-line-strong bg-surface flex items-center justify-center shrink-0"
+      className="border-b border-line w-11 h-11 md:w-12 md:h-12 flex items-center justify-center shrink-0"
       title={name}
       aria-hidden="true"
     >

@@ -90,7 +90,7 @@ export function ProjectInvitationsPanel({
   };
 
   return (
-    <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
+    <section className="border-b border-line py-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink">Project invitations</h3>
         <span className="text-xs font-mono text-ink-muted tabular-nums">{invites.length} tracked</span>
@@ -236,7 +236,7 @@ export function OnboardingChecklistPanel({
   const doneCount = items.filter((i) => i.completedByMe).length;
 
   return (
-    <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
+    <section className="border-b border-line py-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink">Contributor onboarding checklist</h3>
         <span className="text-xs font-mono text-ink-muted tabular-nums">
@@ -344,7 +344,7 @@ export function AsyncUpdatesPanel({
   };
 
   return (
-    <section className="rounded-lg border border-line bg-surface p-4 space-y-3">
+    <section className="border-b border-line py-4 space-y-3">
       <h3 className="text-sm font-semibold text-ink">Async team updates</h3>
       {canPost ? (
         <form onSubmit={handleSubmit} className="space-y-2 border-b border-line pb-3">

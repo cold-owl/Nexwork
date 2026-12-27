@@ -770,7 +770,7 @@ export function NysorLobbyPanel() {
 
         {/* Viewer Rank Summary */}
         {user && me?.rank?.rank ? (
-          <div className="lg:min-w-[270px] border-l-2 border-accent pl-5 py-1 shrink-0">
+          <div className="lg:min-w-[270px] border-b border-accent pb-2 py-1 shrink-0">
             <div className="flex items-baseline justify-between gap-3">
               <div>
                 <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted">Your Nysor rank</p>
@@ -800,7 +800,7 @@ export function NysorLobbyPanel() {
             </p>
           </div>
         ) : user ? (
-          <div className="lg:min-w-[270px] border-l-2 border-line-strong pl-5 py-1 shrink-0">
+          <div className="lg:min-w-[270px] border-b border-line-strong pb-2 py-1 shrink-0">
             <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-ink-muted">Your Nysor rank</p>
             <p className="text-sm font-medium text-ink mt-1">Rank data unavailable</p>
             <p className="text-[11px] text-ink-muted mt-1">
@@ -879,7 +879,7 @@ export function NysorLobbyPanel() {
       {feedback ? (
         <div
           role="status"
-          className={`border-l-2 pl-4 py-1.5 text-sm ${
+          className={`border-b pb-2 py-1.5 text-sm ${
             feedback.kind === 'ok' ? 'border-ok text-ok' : 'border-danger text-danger'
           }`}
         >
@@ -1105,7 +1105,7 @@ export function NysorLobbyPanel() {
           {loading ? (
             <SkeletonRow />
           ) : questsError ? (
-            <div className="border-l-2 border-danger pl-4 py-2 space-y-2">
+            <div className="border-b border-danger pb-2 py-2 space-y-2">
               <p className="text-sm text-danger">{questsError}</p>
               <Button type="button" size="sm" variant="secondary" onClick={() => void loadQuests()}>
                 Retry
@@ -1129,7 +1129,7 @@ export function NysorLobbyPanel() {
                         setSelectedSlug(q.slug);
                         void loadDetail(q.slug);
                       }}
-                      className={`w-full text-left py-4 px-3 -mx-3 transition-colors cursor-pointer border-l-2 ${
+                      className={`w-full text-left py-4 px-3 -mx-3 transition-colors cursor-pointer border-b ${
                         isChildIndent ? 'pl-8' : ''
                       } ${selected ? 'border-accent bg-accent-soft/45' : 'border-transparent hover:border-line-strong hover:bg-accent-soft/20'}`}
                     >
@@ -1214,7 +1214,7 @@ export function NysorLobbyPanel() {
 
                     {/* Real Repository References */}
                     {(detail.quest.repoPaths.length > 0 || detail.quest.cmakeTestTarget || detail.quest.githubIssueNumber) ? (
-                      <div className="border-l-2 border-line-strong pl-4 py-1 text-xs space-y-1.5">
+                      <div className="border-b border-line-strong pb-2 py-1 text-xs space-y-1.5">
                         {detail.quest.repoPaths.length > 0 ? (
                           <p className="font-mono text-ink-secondary">
                             <span className="text-ink font-semibold font-sans">Source paths: </span>
@@ -1352,7 +1352,7 @@ export function NysorLobbyPanel() {
                       </ul>
                     </div>
 
-                    <div className="border-l-2 border-accent pl-4 py-1 text-xs text-ink-secondary">
+                    <div className="border-b border-accent pb-2 py-1 text-xs text-ink-secondary">
                       <span className="font-semibold text-ink">
                         Verification ({(NYSOR_REVIEW_TIER_META[detail.quest.reviewTier] ?? NYSOR_REVIEW_TIER_META.peer_and_mod).label}):{' '}
                       </span>
@@ -1779,7 +1779,7 @@ export function NysorLobbyPanel() {
                   key={room.id}
                   type="button"
                   onClick={() => setActiveRoomId(room.id)}
-                  className={`w-full text-left py-4 px-3 -mx-3 transition-colors cursor-pointer border-l-2 ${
+                  className={`w-full text-left py-4 px-3 -mx-3 transition-colors cursor-pointer border-b ${
                     active ? 'border-accent bg-accent-soft/45' : 'border-transparent hover:border-line-strong hover:bg-accent-soft/20'
                   }`}
                 >
@@ -1846,7 +1846,7 @@ export function NysorLobbyPanel() {
             })()}
 
             {roomError ? (
-              <div className="border-l-2 border-line-strong pl-4 py-1.5 text-sm text-ink-secondary flex items-center gap-2">
+              <div className="border-b border-line-strong pb-2 py-1.5 text-sm text-ink-secondary flex items-center gap-2">
                 <Lock className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
                 <span>{roomError}</span>
               </div>

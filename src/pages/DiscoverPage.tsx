@@ -469,7 +469,7 @@ export default function DiscoverPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap xl:flex-nowrap items-center gap-x-3 gap-y-2 text-[11.5px] font-mono">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[11.5px] font-mono">
           <select
             aria-label="Filter by category"
             value={criteria.category}
@@ -662,7 +662,7 @@ export default function DiscoverPage() {
       </div>
 
       {actionNotice ? (
-        <div role="alert" className="mt-4 border-l-2 border-danger bg-surface/60 px-4 py-2.5 text-xs text-danger">
+        <div role="alert" className="mt-4 border-b border-danger bg-surface/60 px-4 py-2.5 text-xs text-danger">
           {actionNotice}
         </div>
       ) : null}

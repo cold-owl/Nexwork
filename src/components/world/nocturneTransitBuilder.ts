@@ -76,31 +76,35 @@ function createStationSignTexture(
   const ctx = canvas.getContext('2d')!;
   const hex = `#${accentHex.toString(16).padStart(6, '0')}`;
 
-  ctx.fillStyle = '#090d14';
+  ctx.fillStyle = '#fbf6eb';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   // Left line code badge
   ctx.fillStyle = hex;
-  ctx.fillRect(0, 0, 88, canvas.height);
-  ctx.fillStyle = '#090d14';
-  ctx.font = '700 36px system-ui, -apple-system, sans-serif';
+  ctx.fillRect(0, 0, 92, canvas.height);
+  ctx.strokeStyle = '#221c33';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(2.5, 2.5, canvas.width - 5, canvas.height - 5);
+  ctx.beginPath();
+  ctx.moveTo(92, 0);
+  ctx.lineTo(92, canvas.height);
+  ctx.stroke();
+
+  ctx.fillStyle = '#1e1a2e';
+  ctx.font = '800 36px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(code, 44, 50);
+  ctx.fillText(code, 46, 50);
 
   // Station title & line label
-  ctx.fillStyle = '#f2f5fa';
-  ctx.font = '700 28px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#1e1a2e';
+  ctx.font = '800 28px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(title.toUpperCase(), 110, 38);
+  ctx.fillText(title.toUpperCase(), 114, 38);
 
-  ctx.fillStyle = '#9aa9bf';
-  ctx.font = '500 18px system-ui, -apple-system, sans-serif';
-  ctx.fillText(subtitle, 110, 68);
-
-  // Crisp accent hairline
-  ctx.fillStyle = hex;
-  ctx.fillRect(88, 90, canvas.width - 88, 6);
+  ctx.fillStyle = '#534a6b';
+  ctx.font = '600 18px system-ui, -apple-system, sans-serif';
+  ctx.fillText(subtitle, 114, 68);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

@@ -598,7 +598,7 @@ export default function RepositoriesPage() {
       ) : null}
 
       {capError ? (
-        <div role="alert" className="px-4 py-3 border border-danger/40 rounded-lg bg-surface text-sm text-danger">
+        <div role="alert" className="border-b border-line py-3 -danger/40 text-sm text-danger">
           {capError}
         </div>
       ) : null}
@@ -638,7 +638,7 @@ export default function RepositoriesPage() {
           {activeTab === 'repositories' ? (
             <div className="space-y-5">
               {privateNotice ? (
-                <div className="rounded-lg border border-line bg-surface px-4 py-3 text-xs text-ink-secondary flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="border-b border-line py-3 text-xs text-ink-secondary flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <span>{privateNotice}</span>
                   <Link to="/settings" className="font-medium text-ink hover:text-accent whitespace-nowrap shrink-0">
                     Upgrade permissions &rarr;
@@ -647,7 +647,7 @@ export default function RepositoriesPage() {
               ) : null}
 
               {createOpen ? (
-                <form onSubmit={handleCreateRepo} className="rounded-lg border border-line-strong bg-surface p-5 space-y-3">
+                <form onSubmit={handleCreateRepo} className="border-b border-line py-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-semibold text-ink">Create a new GitHub repository</h2>
                     <button type="button" onClick={() => setCreateOpen(false)} className="text-ink-muted hover:text-ink cursor-pointer">
@@ -697,7 +697,7 @@ export default function RepositoriesPage() {
               ) : null}
 
               {linkingRepo ? (
-                <form onSubmit={handleLinkToExisting} className="rounded-lg border border-line-strong bg-surface p-5 space-y-3">
+                <form onSubmit={handleLinkToExisting} className="border-b border-line py-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-semibold text-ink">
                       Link <span className="font-mono">{linkingRepo.fullName}</span> to a Nexwork project
@@ -788,13 +788,13 @@ export default function RepositoriesPage() {
               </form>
 
               {repoError ? (
-                <div role="alert" className="rounded-lg border border-danger/40 bg-surface p-4 text-sm text-danger">
+                <div role="alert" className="border-b border-line -danger/40 py-4 text-sm text-danger">
                   {repoError}
                 </div>
               ) : loadingRepos ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {[1, 2, 3, 4].map((i) => (
-                    <div key={i} className="h-36 rounded-lg border border-line bg-surface animate-pulse" />
+                    <div key={i} className="border-b border-line h-36 animate-pulse" />
                   ))}
                 </div>
               ) : repos.length === 0 ? (
@@ -807,7 +807,7 @@ export default function RepositoriesPage() {
                   {repos.map((repo) => (
                     <article
                       key={repo.githubRepoId}
-                      className="rounded-lg border border-line bg-surface p-5 flex flex-col justify-between gap-4 hover:border-line-strong transition-colors"
+                      className="border-b border-line py-4 flex flex-col justify-between gap-4 hover: transition-colors"
                     >
                       <div className="space-y-2 min-w-0">
                         <div className="flex items-start justify-between gap-3">
@@ -930,7 +930,7 @@ export default function RepositoriesPage() {
               ) : null}
 
               {selectedRepo ? (
-                <section className="rounded-lg border border-line-strong bg-surface p-5 space-y-4">
+                <section className="border-b border-line py-4 space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
                     <div>
                       <h2 className="font-mono text-base font-semibold text-ink">{selectedRepo.fullName}</h2>
@@ -1055,7 +1055,7 @@ export default function RepositoriesPage() {
           {activeTab === 'organizations' ? (
             <div className="space-y-4">
               {orgsError ? (
-                <div className="rounded-lg border border-line bg-surface p-4 text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-2">
+                <div className="border-b border-line py-4 text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-2">
                   <span>{orgsError}</span>
                   <Link to="/settings" className="font-medium text-ink hover:text-accent">Upgrade scopes &rarr;</Link>
                 </div>
@@ -1071,7 +1071,7 @@ export default function RepositoriesPage() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {orgs.map((org) => (
-                    <div key={org.id} className="rounded-lg border border-line bg-surface p-4 flex items-center justify-between gap-3">
+                    <div key={org.id} className="border-b border-line py-4 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         {org.avatarUrl ? (
                           <img src={org.avatarUrl} alt={org.login} className="w-9 h-9 rounded-md border border-line shrink-0" />
@@ -1089,7 +1089,7 @@ export default function RepositoriesPage() {
                 </div>
               )}
               {selectedOrg ? (
-                <section className="rounded-lg border border-line-strong bg-surface p-5 space-y-4">
+                <section className="border-b border-line py-4 space-y-4">
                   <div className="flex items-center justify-between">
                     <h2 className="font-mono text-sm font-semibold text-ink">{selectedOrg} teams &amp; repositories</h2>
                     <button type="button" onClick={() => setSelectedOrg(null)} className="text-ink-muted hover:text-ink cursor-pointer">
@@ -1132,7 +1132,7 @@ export default function RepositoriesPage() {
           {activeTab === 'projects' ? (
             <div className="space-y-4">
               {ghProjectsMsg ? (
-                <div className="rounded-lg border border-line bg-surface p-4 text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-2">
+                <div className="border-b border-line py-4 text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-2">
                   <span>{ghProjectsMsg}</span>
                   <Link to="/settings" className="font-medium text-ink hover:text-accent">Upgrade scopes &rarr;</Link>
                 </div>
@@ -1147,7 +1147,7 @@ export default function RepositoriesPage() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {ghProjects.map((gp) => (
-                    <article key={gp.id} className="rounded-lg border border-line bg-surface p-4 space-y-2">
+                    <article key={gp.id} className="border-b border-line py-4 space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <h3 className="text-sm font-semibold text-ink">{gp.title}</h3>
                         <span className="font-mono text-xs text-ink-muted">#{gp.number}</span>
@@ -1177,7 +1177,7 @@ export default function RepositoriesPage() {
                 ) : events.length === 0 ? (
                   <p className="text-xs text-ink-muted">No recent public GitHub events returned.</p>
                 ) : (
-                  <ul className="divide-y divide-line rounded-lg border border-line bg-surface px-4">
+                  <ul className="divide-y divide-line border-t border-b border-line">
                     {events.map((ev) => (
                       <li key={ev.id} className="py-3 space-y-0.5 text-xs">
                         <div className="flex items-center justify-between gap-2">
@@ -1211,7 +1211,7 @@ export default function RepositoriesPage() {
                 {ghNotifications.length === 0 ? (
                   <p className="text-xs text-ink-muted">No GitHub notifications returned.</p>
                 ) : (
-                  <ul className="divide-y divide-line rounded-lg border border-line bg-surface px-4">
+                  <ul className="divide-y divide-line border-t border-b border-line">
                     {ghNotifications.map((n) => (
                       <li key={n.id} className="py-3 text-xs space-y-0.5">
                         <div className="flex items-center justify-between gap-2">
@@ -1233,26 +1233,26 @@ export default function RepositoriesPage() {
             <div className="space-y-6">
               {analytics ? (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="rounded-lg border border-line bg-surface p-4">
+                  <div className="border-b border-line py-4">
                     <p className="text-xs text-ink-muted">Cached repos</p>
                     <p className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">{analytics.cachedRepositories}</p>
                   </div>
-                  <div className="rounded-lg border border-line bg-surface p-4">
+                  <div className="border-b border-line py-4">
                     <p className="text-xs text-ink-muted">Linked projects</p>
                     <p className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">{analytics.linkedProjects}</p>
                   </div>
-                  <div className="rounded-lg border border-line bg-surface p-4">
+                  <div className="border-b border-line py-4">
                     <p className="text-xs text-ink-muted">Linked tasks</p>
                     <p className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">{analytics.linkedTaskItems}</p>
                   </div>
-                  <div className="rounded-lg border border-line bg-surface p-4">
+                  <div className="border-b border-line py-4">
                     <p className="text-xs text-ink-muted">Total stars</p>
                     <p className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">{analytics.totalStars}</p>
                   </div>
                 </div>
               ) : null}
 
-              <section className="rounded-lg border border-line bg-surface overflow-hidden">
+              <section className="border-b border-line overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-line flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold text-ink">Active OAuth Capability Matrix</h2>
@@ -1291,7 +1291,7 @@ export default function RepositoriesPage() {
                 </div>
               </section>
 
-              <section className="rounded-lg border border-line bg-surface p-5 space-y-2">
+              <section className="border-b border-line py-4 space-y-2">
                 <h2 className="text-sm font-semibold text-ink">GitHub Copilot API Availability</h2>
                 <p className="text-xs text-ink-secondary leading-relaxed">{capabilities.copilot.message}</p>
                 <div className="flex flex-wrap gap-3 text-xs pt-1">

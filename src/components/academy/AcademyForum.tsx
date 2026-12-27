@@ -52,11 +52,23 @@ export function AcademyForum({
   };
 
   return (
-    <div className="space-y-3 border border-white/10 bg-[#121526]/92 p-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section
+      aria-label="Commons Bulletin Board"
+      className="relative space-y-4 rounded-sm border-[3px] border-[#7d5b3e]/75 bg-[#ece1c9]/55 dark:bg-[#22263a]/55 p-4 sm:p-5 shadow-[inset_0_2px_12px_rgba(34,28,51,0.1)]"
+    >
+      {/* Brass corner rivets */}
+      <span className="pointer-events-none absolute top-2 left-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute top-2 right-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute bottom-2 left-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute bottom-2 right-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+
+      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2.5 border-b-2 border-[#7d5b3e]/45">
         <div>
-          <h3 className="text-sm font-medium text-[#f1f0f7]">Discussion Forum</h3>
-          <p className="text-[11px] text-[#9da7cb]">
+          <p className="font-mono text-[9.5px] font-bold uppercase tracking-[0.16em] text-[#7d5b3e] dark:text-[#d4ad73]">
+            Commons Notice Board
+          </p>
+          <h3 className="font-display text-lg font-bold tracking-[-0.02em] text-ink">Discussion Forum</h3>
+          <p className="text-[11.5px] text-ink-muted">
             Real learner questions and answers. AI-assisted replies are clearly labeled.
           </p>
         </div>
@@ -64,78 +76,86 @@ export function AcademyForum({
           type="button"
           onClick={() => setShowComposer((v) => !v)}
           disabled={!signedIn}
-          className="border border-[#c4b5fd]/60 bg-[#32295e] px-2.5 py-1.5 text-xs font-medium text-[#f1f0f7] hover:bg-[#3f3376] disabled:opacity-45"
+          className="min-h-[38px] rounded bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white disabled:opacity-45 cursor-pointer"
         >
-          {showComposer ? 'Close form' : signedIn ? 'Ask Question' : 'Sign in to post'}
+          {showComposer ? 'Close form' : signedIn ? 'Pin a Question' : 'Sign in to post'}
         </button>
       </div>
 
-      <div className="flex gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#7d87ab]" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              onSearch(e.target.value);
-            }}
-            placeholder="Search questions or tags…"
-            className="w-full border border-white/12 bg-[#0b0e1b] py-1.5 pl-8 pr-3 text-xs text-[#f1f0f7] placeholder:text-[#6f789a] focus:border-[#a78bfa] focus:outline-none"
-          />
-        </div>
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-0 top-2.5 h-3.5 w-3.5 text-ink-muted" />
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            onSearch(e.target.value);
+          }}
+          placeholder="Search pinned notes or tags…"
+          className="nocturne-field w-full py-2 pl-6 pr-3 text-xs text-ink placeholder:text-ink-muted"
+        />
       </div>
 
       {showComposer && signedIn && (
-        <form onSubmit={(e) => void submitQuestion(e)} className="space-y-2 border border-white/12 bg-[#0d101f] p-3">
+        <form onSubmit={(e) => void submitQuestion(e)} className="space-y-3 rounded-[2px] border border-[#7d5b3e]/45 bg-[var(--canvas)]/85 p-4 shadow-[2px_3px_0_rgba(34,28,51,0.12)]">
           <input
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Question title (min 5 chars)"
-            className="w-full border border-white/12 bg-[#14182e] px-3 py-1.5 text-xs text-[#f1f0f7] focus:border-[#a78bfa] focus:outline-none"
+            className="nocturne-field w-full py-2 text-xs text-ink placeholder:text-ink-muted"
           />
           <textarea
             value={body}
             onChange={(e) => setBody(e.target.value)}
             rows={3}
             placeholder="Describe what you tried, what happened, and what you expected (min 10 chars)"
-            className="w-full border border-white/12 bg-[#14182e] px-3 py-1.5 text-xs text-[#f1f0f7] focus:border-[#a78bfa] focus:outline-none"
+            className="nocturne-field w-full py-2 text-xs text-ink placeholder:text-ink-muted"
           />
           <input
             type="text"
             value={tagsRaw}
             onChange={(e) => setTagsRaw(e.target.value)}
             placeholder="Tags (comma separated, e.g. python, loops)"
-            className="w-full border border-white/12 bg-[#14182e] px-3 py-1.5 text-xs text-[#f1f0f7] focus:border-[#a78bfa] focus:outline-none"
+            className="nocturne-field w-full py-2 text-xs text-ink placeholder:text-ink-muted"
           />
           <button
             type="submit"
-            className="border border-[#c4b5fd]/60 bg-[#3a2f6e] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#493b88]"
+            className="min-h-[38px] rounded bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white cursor-pointer"
           >
-            Post Question
+            Pin Note
           </button>
         </form>
       )}
 
       {posts.length === 0 ? (
-        <div className="border border-white/8 bg-[#0b0e1b] p-4 text-xs text-[#9da7cb]">
-          No questions posted yet. Start the first real discussion for your cohort—no synthetic posts are seeded here.
+        <div className="relative mx-auto max-w-lg rounded-[2px] border border-[#7d5b3e]/35 bg-[var(--canvas)]/75 px-5 py-4 text-center shadow-[2px_2px_0_rgba(34,28,51,0.08)]">
+          <span className="pointer-events-none absolute -top-1.5 left-1/2 -translate-x-1/2 h-3 w-3 rounded-full bg-[#c76f2d] border border-[#221c33]/40" />
+          <p className="text-xs text-ink-secondary">
+            No notices pinned yet. Start the first real discussion for your cohort—no synthetic posts are seeded here.
+          </p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {posts.map((post) => (
-            <article key={post.id} className="space-y-2 border border-white/10 bg-[#0d101f] p-3">
+            <article
+              key={post.id}
+              className="relative space-y-3 rounded-[2px] border border-[#7d5b3e]/40 bg-[var(--canvas)]/85 p-4 pt-5 shadow-[2px_3px_0_rgba(34,28,51,0.1)]"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-1.5 left-1/2 -translate-x-1/2 h-3 w-3 rounded-full bg-[#c76f2d] border border-[#221c33]/45"
+              />
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h4 className="text-xs font-semibold text-[#f1f0f7]">{post.title}</h4>
-                  <p className="mt-0.5 text-[10px] font-mono text-[#8f99bd]">
+                  <h4 className="text-[13px] font-bold text-ink">{post.title}</h4>
+                  <p className="mt-0.5 text-[10.5px] font-mono font-semibold text-ink-muted">
                     {post.authorName} · {post.replies.length} replies
                     {post.tags.length > 0 ? ` · ${post.tags.join(', ')}` : ''}
                   </p>
                 </div>
                 {signedIn && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-3">
                     <button
                       type="button"
                       disabled={busyId === post.id}
@@ -143,7 +163,7 @@ export function AcademyForum({
                         setBusyId(post.id);
                         void onAiAssist(post.id).finally(() => setBusyId(null));
                       }}
-                      className="inline-flex items-center gap-1 border border-white/12 px-2 py-1 text-[10px] text-[#c4b5fd] hover:border-[#a78bfa]"
+                      className="inline-flex items-center gap-1 text-[10.5px] font-bold text-accent hover:underline cursor-pointer"
                     >
                       <Sparkles className="h-3 w-3" />
                       AI reply
@@ -152,31 +172,24 @@ export function AcademyForum({
                       type="button"
                       onClick={() => void onReportPost(post.id, 'Flagged for moderation review')}
                       aria-label="Report question"
-                      className="border border-white/10 p-1 text-[#8f99bd] hover:text-[#fca5a5]"
+                      className="text-ink-muted hover:text-danger cursor-pointer"
                     >
-                      <Flag className="h-3 w-3" />
+                      <Flag className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 )}
               </div>
 
-              <p className="whitespace-pre-wrap text-xs leading-relaxed text-[#c6cde4]">{post.body}</p>
+              <p className="whitespace-pre-wrap text-xs leading-relaxed text-ink-secondary max-w-[68ch]">{post.body}</p>
 
               {post.replies.length > 0 && (
-                <div className="space-y-1.5 border-t border-white/10 pt-2">
+                <div className="pl-4 divide-y divide-[#7d5b3e]/20 border-l-2 border-[#7d5b3e]/40 pt-1">
                   {post.replies.map((r) => {
                     const accepted = post.acceptedReplyId === r.id;
                     return (
-                      <div
-                        key={r.id}
-                        className={`border p-2 text-xs ${
-                          accepted
-                            ? 'border-[#86efac]/45 bg-[#10251c]'
-                            : 'border-white/8 bg-[#121629]'
-                        }`}
-                      >
+                      <div key={r.id} className="py-2 text-xs">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[10px] text-[#a7b0cf]">
+                          <span className={`font-mono text-[10px] font-bold ${accepted ? 'text-ok' : 'text-ink-muted'}`}>
                             {r.isAi ? 'AI · ' : ''}
                             {r.authorName}
                             {accepted ? ' · Accepted' : ''}
@@ -185,14 +198,14 @@ export function AcademyForum({
                             <button
                               type="button"
                               onClick={() => void onAcceptReply(post.id, r.id)}
-                              className="inline-flex items-center gap-1 text-[10px] text-[#86efac] hover:underline"
+                              className="inline-flex items-center gap-1 text-[10px] font-bold text-ok hover:underline cursor-pointer"
                             >
                               <Check className="h-3 w-3" />
                               Accept
                             </button>
                           )}
                         </div>
-                        <p className="mt-1 whitespace-pre-wrap text-[#d5daf0]">{r.body}</p>
+                        <p className="mt-1 whitespace-pre-wrap text-ink">{r.body}</p>
                       </div>
                     );
                   })}
@@ -200,13 +213,13 @@ export function AcademyForum({
               )}
 
               {signedIn && (
-                <div className="flex gap-1.5 pt-1">
+                <div className="flex gap-3 items-center pt-1">
                   <input
                     type="text"
                     value={replyDrafts[post.id] ?? ''}
                     onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))}
-                    placeholder="Write a helpful reply…"
-                    className="min-w-0 flex-1 border border-white/12 bg-[#14182e] px-2.5 py-1 text-xs text-[#f1f0f7] focus:border-[#a78bfa] focus:outline-none"
+                    placeholder="Write a helpful reply slip…"
+                    className="nocturne-field min-w-0 flex-1 py-1.5 text-xs text-ink placeholder:text-ink-muted"
                   />
                   <button
                     type="button"
@@ -217,9 +230,9 @@ export function AcademyForum({
                         setReplyDrafts((prev) => ({ ...prev, [post.id]: '' }));
                       });
                     }}
-                    className="inline-flex items-center gap-1 border border-white/15 bg-[#1b203b] px-2.5 py-1 text-[11px] text-[#f1f0f7] hover:border-[#a78bfa]"
+                    className="inline-flex items-center gap-1 border-b border-[var(--sketch-outline)]/45 hover:border-accent py-1 text-[11px] font-bold text-ink hover:text-accent cursor-pointer"
                   >
-                    <MessageSquare className="h-3 w-3" />
+                    <MessageSquare className="h-3 w-3 text-accent" />
                     Reply
                   </button>
                 </div>
@@ -228,6 +241,6 @@ export function AcademyForum({
           ))}
         </div>
       )}
-    </div>
+    </section>
   );
 }

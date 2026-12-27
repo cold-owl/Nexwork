@@ -733,19 +733,19 @@ export default function NetworkPage() {
       </nav>
 
       {notice ? (
-        <div role="status" className="rounded-md border border-line-strong bg-surface px-4 py-2.5 text-sm text-ink">
+        <div role="status" className="border-b border-line py-2.5 text-sm text-ink">
           {notice}
         </div>
       ) : null}
       {error ? (
-        <div role="alert" className="rounded-md border border-danger/50 bg-surface px-4 py-2.5 text-sm text-danger">
+        <div role="alert" className="border-b border-line -danger/50 py-2.5 text-sm text-danger">
           {error}
         </div>
       ) : null}
 
       {/* Require auth prompt for private tabs */}
       {!user && (tab === 'connections' || tab === 'messages' || tab === 'preferences') ? (
-        <div className="rounded-lg border border-line bg-surface p-10 text-center space-y-3">
+        <div className="border-b border-line p-10 text-center space-y-3">
           <h2 className="text-lg font-semibold text-ink">Sign in to access {tab}</h2>
           <p className="text-sm text-ink-secondary max-w-md mx-auto">
             Private connections, direct messages, and personalized networking preferences are protected for signed-in members.
@@ -769,7 +769,7 @@ export default function NetworkPage() {
                   key={String(label)}
                   type="button"
                   onClick={() => selectTab(dest as NetworkTab)}
-                  className="text-left rounded-lg border border-line bg-surface p-4 hover:border-line-strong transition-colors cursor-pointer"
+                  className="text-left border-b border-line py-4 hover:border-accent transition-colors cursor-pointer"
                 >
                   <dt className="text-xs text-ink-muted">{label}</dt>
                   <dd className="mt-1 text-2xl font-semibold font-mono text-ink">{val}</dd>
@@ -780,7 +780,7 @@ export default function NetworkPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
             <div className="lg:col-span-7 space-y-6">
-              <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+              <section className="border-b border-line py-4 space-y-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-base font-semibold text-ink">Recommended developers</h2>
                   <button type="button" onClick={() => selectTab('discover')} className="text-xs text-accent hover:underline cursor-pointer">
@@ -820,7 +820,7 @@ export default function NetworkPage() {
               </section>
 
               {user && dashboard && dashboard.incomingRequests.length > 0 ? (
-                <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+                <section className="border-b border-line py-4 space-y-3">
                   <h2 className="text-base font-semibold text-ink">Incoming connection requests</h2>
                   {dashboard.incomingRequests.map((req) => (
                     <div key={req.id} className="pt-3 border-t border-line first:border-t-0 first:pt-0 flex items-center justify-between gap-3">
@@ -839,7 +839,7 @@ export default function NetworkPage() {
             </div>
 
             <aside className="lg:col-span-5 space-y-6">
-              <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+              <section className="border-b border-line py-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-base font-semibold text-ink">Communities you may enjoy</h2>
                   <button type="button" onClick={() => selectTab('spaces')} className="text-xs text-accent hover:underline cursor-pointer">
@@ -860,7 +860,7 @@ export default function NetworkPage() {
                 ))}
               </section>
 
-              <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+              <section className="border-b border-line py-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-base font-semibold text-ink">Upcoming networking events</h2>
                   <button type="button" onClick={() => selectTab('events')} className="text-xs text-accent hover:underline cursor-pointer">
@@ -878,7 +878,7 @@ export default function NetworkPage() {
               </section>
 
               {voiceStatus ? (
-                <section className="rounded-lg border border-line bg-canvas-subtle p-4 space-y-1.5">
+                <section className="border-b border-line py-4 space-y-1.5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                     <MicOff className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
                     Voice &amp; live sessions: {voiceStatus.status}
@@ -894,7 +894,7 @@ export default function NetworkPage() {
       {/* DISCOVER PEOPLE */}
       {tab === 'discover' ? (
         <div className="space-y-6">
-          <div className="rounded-lg border border-line bg-surface p-4 flex flex-wrap items-center gap-3">
+          <div className="border-b border-line py-4 flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2 flex-1 min-w-[200px]">
               <Search className="w-4 h-4 text-ink-muted" aria-hidden="true" />
               <input
@@ -942,7 +942,7 @@ export default function NetworkPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {people.map((person) => (
-              <article key={person.user.id} className="rounded-lg border border-line bg-surface p-5 flex flex-col gap-4">
+              <article key={person.user.id} className="border-b border-line py-4 flex flex-col gap-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">
@@ -998,7 +998,7 @@ export default function NetworkPage() {
                 ) : null}
 
                 {person.match ? (
-                  <div className="rounded-md border border-line bg-canvas-subtle p-3.5 space-y-2.5">
+                  <div className="border-b border-line py-4.5 space-y-2.5">
                     <p className="text-xs font-semibold text-ink">Why this match appears</p>
                     <ul className="space-y-1 text-xs text-ink-secondary">
                       {person.match.reasons.slice(0, 3).map((r) => (
@@ -1035,7 +1035,7 @@ export default function NetworkPage() {
       {tab === 'connections' && user && connectionsData ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-8 space-y-6">
-            <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+            <section className="border-b border-line py-4 space-y-3">
               <h2 className="text-base font-semibold text-ink">Incoming requests ({connectionsData.incoming.length})</h2>
               {connectionsData.incoming.length === 0 ? (
                 <p className="text-xs text-ink-muted">No pending incoming connection requests.</p>
@@ -1056,7 +1056,7 @@ export default function NetworkPage() {
               )}
             </section>
 
-            <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+            <section className="border-b border-line py-4 space-y-3">
               <h2 className="text-base font-semibold text-ink">Accepted connections ({connectionsData.accepted.length})</h2>
               {connectionsData.accepted.length === 0 ? (
                 <p className="text-xs text-ink-muted">Use Discover people to send a thoughtful introduction.</p>
@@ -1104,7 +1104,7 @@ export default function NetworkPage() {
           </div>
 
           <aside className="lg:col-span-4 space-y-6">
-            <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+            <section className="border-b border-line py-4 space-y-3">
               <h3 className="text-sm font-semibold text-ink">Sent requests ({connectionsData.outgoing.length})</h3>
               {connectionsData.outgoing.map((c) => (
                 <div key={c.id} className="flex items-center justify-between text-xs pt-2 border-t border-line first:border-t-0 first:pt-0">
@@ -1117,7 +1117,7 @@ export default function NetworkPage() {
               {connectionsData.outgoing.length === 0 ? <p className="text-xs text-ink-muted">None pending.</p> : null}
             </section>
 
-            <section className="rounded-lg border border-line bg-surface p-5 space-y-2">
+            <section className="border-b border-line py-4 space-y-2">
               <h3 className="text-sm font-semibold text-ink">Following ({connectionsData.following.length})</h3>
               {connectionsData.following.map((f) => (
                 <div key={f.id} className="flex items-center justify-between text-xs">
@@ -1128,7 +1128,7 @@ export default function NetworkPage() {
               {connectionsData.following.length === 0 ? <p className="text-xs text-ink-muted">Not following anyone yet.</p> : null}
             </section>
 
-            <section className="rounded-lg border border-line bg-surface p-5 space-y-2">
+            <section className="border-b border-line py-4 space-y-2">
               <h3 className="text-sm font-semibold text-ink">Blocked accounts ({connectionsData.blocked.length})</h3>
               {connectionsData.blocked.map((b) => (
                 <div key={b.userId} className="flex items-center justify-between text-xs">
@@ -1154,7 +1154,7 @@ export default function NetworkPage() {
       {/* MESSAGES */}
       {tab === 'messages' && user ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[540px]">
-          <aside className="lg:col-span-4 rounded-lg border border-line bg-surface flex flex-col">
+          <aside className="border-b border-line lg:col-span-4 flex flex-col">
             <form onSubmit={handleStartConversation} className="p-3 border-b border-line space-y-2">
               <p className="text-xs font-semibold text-ink">Start direct or group message</p>
               <input
@@ -1201,7 +1201,7 @@ export default function NetworkPage() {
             </div>
           </aside>
 
-          <section className="lg:col-span-8 rounded-lg border border-line bg-surface flex flex-col">
+          <section className="border-b border-line lg:col-span-8 flex flex-col">
             {activeConv ? (
               <>
                 <div className="p-3.5 border-b border-line flex flex-wrap items-center justify-between gap-2">
@@ -1248,7 +1248,7 @@ export default function NetworkPage() {
                 </div>
                 <div className="flex-1 p-4 space-y-3 overflow-y-auto max-h-[420px]">
                   {dmMessages.map((m) => (
-                    <div key={m.id} className="rounded-md border border-line bg-canvas p-3 space-y-1">
+                    <div key={m.id} className="border-b border-line py-4 space-y-1">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-ink">
                           {m.sender?.displayName ?? 'Member'}
@@ -1337,7 +1337,7 @@ export default function NetworkPage() {
           </div>
 
           {showCreateSpace ? (
-            <form onSubmit={handleCreateSpace} className="rounded-lg border border-line bg-surface p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+            <form onSubmit={handleCreateSpace} className="border-b border-line py-4 grid grid-cols-1 md:grid-cols-2 gap-3">
               <input required value={newSpaceName} onChange={(e) => setNewSpaceName(e.target.value)} placeholder="Space name" className="rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink" />
               <select value={newSpaceType} onChange={(e) => setNewSpaceType(e.target.value)} className="rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink">
                 {SPACE_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
@@ -1353,7 +1353,7 @@ export default function NetworkPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[560px]">
             {/* Space & channel rail */}
-            <aside className="lg:col-span-3 rounded-lg border border-line bg-surface p-3 space-y-4">
+            <aside className="border-b border-line lg:col-span-3 py-4 space-y-4">
               <div>
                 <p className="text-[11px] font-mono uppercase tracking-wider text-ink-muted px-1 mb-1.5">Spaces</p>
                 <div className="space-y-1">
@@ -1400,7 +1400,7 @@ export default function NetworkPage() {
             </aside>
 
             {/* Channel feed */}
-            <section className="lg:col-span-6 rounded-lg border border-line bg-surface flex flex-col">
+            <section className="border-b border-line lg:col-span-6 flex flex-col">
               {activeSpaceDetail && activeChannel ? (
                 <>
                   <div className="p-3.5 border-b border-line flex flex-wrap items-start justify-between gap-3">
@@ -1472,7 +1472,7 @@ export default function NetworkPage() {
                   </div>
 
                   {activeChannel.category === 'voice' ? (
-                    <div className="p-6 m-4 rounded-lg border border-line bg-canvas-subtle space-y-2">
+                    <div className="border-b border-line py-4 m-4 space-y-2">
                       <p className="text-sm font-semibold text-ink flex items-center gap-2">
                         <MicOff className="w-4 h-4 text-ink-muted" />
                         Voice room unavailable (WebRTC transport not configured)
@@ -1485,7 +1485,7 @@ export default function NetworkPage() {
                     <>
                       <div className="flex-1 p-4 space-y-3 overflow-y-auto max-h-[420px]">
                         {channelMsgs.map((m) => (
-                          <div key={m.id} className="rounded-md border border-line bg-canvas p-3 space-y-1.5">
+                          <div key={m.id} className="border-b border-line py-4 space-y-1.5">
                             <div className="flex items-center justify-between text-xs">
                               <span className="font-semibold text-ink">
                                 {m.sender?.displayName ?? 'Member'}
@@ -1571,7 +1571,7 @@ export default function NetworkPage() {
             </section>
 
             {/* Thread / Members & rules rail */}
-            <aside className="lg:col-span-3 rounded-lg border border-line bg-surface p-3.5 space-y-4">
+            <aside className="border-b border-line lg:col-span-3 py-4.5 space-y-4">
               {threadRoot ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
@@ -1630,7 +1630,7 @@ export default function NetworkPage() {
           </div>
 
           {showCreateEvent ? (
-            <form onSubmit={handleCreateEvent} className="rounded-lg border border-line bg-surface p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+            <form onSubmit={handleCreateEvent} className="border-b border-line py-4 grid grid-cols-1 md:grid-cols-2 gap-3">
               <input required value={evTitle} onChange={(e) => setEvTitle(e.target.value)} placeholder="Event title" className="rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink" />
               <select value={evType} onChange={(e) => setEvType(e.target.value)} className="rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink">
                 {EVENT_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
@@ -1647,7 +1647,7 @@ export default function NetworkPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {events.map((ev) => (
-              <article key={ev.id} className="rounded-lg border border-line bg-surface p-5 space-y-3">
+              <article key={ev.id} className="border-b border-line py-4 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="text-base font-semibold text-ink">{ev.title}</h2>
@@ -1706,7 +1706,7 @@ export default function NetworkPage() {
       {/* PREFERENCES */}
       {tab === 'preferences' && user && profile ? (
         <form onSubmit={handleSavePreferences} className="space-y-6">
-          <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+          <section className="border-b border-line py-4 space-y-3">
             <h2 className="text-base font-semibold text-ink">Describe what you enjoy (natural language → editable tags)</h2>
             <p className="text-xs text-ink-secondary">
               Write casually about what you are exploring. Draftwork extracts structured, editable preferences transparently — no hidden profiling.
@@ -1723,7 +1723,7 @@ export default function NetworkPage() {
             </Button>
           </section>
 
-          <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+          <section className="border-b border-line py-4 space-y-4">
             <h2 className="text-base font-semibold text-ink">Technical interests</h2>
             <div className="flex flex-wrap gap-1.5">
               {TECHNICAL_INTEREST_OPTIONS.map((opt) => {
@@ -1759,7 +1759,7 @@ export default function NetworkPage() {
             </div>
           </section>
 
-          <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+          <section className="border-b border-line py-4 space-y-4">
             <h2 className="text-base font-semibold text-ink">Goals &amp; networking modes</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
               {NETWORKING_GOALS.map((g) => (
@@ -1791,7 +1791,7 @@ export default function NetworkPage() {
             </div>
           </section>
 
-          <section className="rounded-lg border border-line bg-surface p-5 space-y-3">
+          <section className="border-b border-line py-4 space-y-3">
             <div className="flex items-center gap-2">
               <Shield className="w-4 h-4 text-ink-muted" aria-hidden="true" />
               <h2 className="text-base font-semibold text-ink">Privacy, presence &amp; safety controls</h2>
@@ -1862,7 +1862,7 @@ export default function NetworkPage() {
       {/* Connect intro modal */}
       {introModalUser ? (
         <div role="dialog" aria-modal="true" aria-label={`Connect with ${introModalUser.user.displayName}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setIntroModalUser(null)}>
-          <form onSubmit={handleSendConnectionRequest} onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-lg border border-line-strong bg-surface p-5 space-y-4">
+          <form onSubmit={handleSendConnectionRequest} onClick={(e) => e.stopPropagation()} className="w-full max-w-md border-t-2 border-b-2 border-line-strong bg-canvas p-6 space-y-4">
             <div>
               <h3 className="text-base font-semibold text-ink">Connect with {introModalUser.user.displayName}</h3>
               <p className="text-xs text-ink-muted">Optional conversation starter — edit freely before sending.</p>
@@ -1924,7 +1924,7 @@ export default function NetworkPage() {
               }
             }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-lg border border-line-strong bg-surface p-5 space-y-4"
+            className="w-full max-w-md border-t-2 border-b-2 border-line-strong bg-canvas p-6 space-y-4"
           >
             <div>
               <h3 className="text-base font-semibold text-ink">Report {reportTarget.label}</h3>

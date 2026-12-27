@@ -357,7 +357,7 @@ export default function SettingsPage() {
 
       <div className="max-w-[960px] mx-auto px-5 md:px-10 py-10 space-y-8">
         {/* Account summary */}
-        <section className="rounded-lg border border-line bg-surface p-6">
+        <section className="border-b border-line py-4">
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div>
               <h2 className="text-base font-semibold text-ink">Account overview</h2>
@@ -400,7 +400,7 @@ export default function SettingsPage() {
         </section>
 
         {/* Change password */}
-        <section className="rounded-lg border border-line bg-surface p-6">
+        <section className="border-b border-line py-4">
           <div className="flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-ink-muted" />
             <h2 className="text-base font-semibold text-ink">Change password</h2>
@@ -474,7 +474,7 @@ export default function SettingsPage() {
         </section>
 
         {/* Connected integrations */}
-        <section id="github" className="rounded-lg border border-line bg-surface p-6">
+        <section id="github" className="border-b border-line py-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Github className="w-4 h-4 text-ink-muted" />
@@ -603,7 +603,7 @@ export default function SettingsPage() {
               </div>
 
               {githubStatus?.oauthReady ? (
-                <div className="rounded-md border border-line bg-canvas p-3.5 space-y-2.5">
+                <div className="border-b border-line py-4.5 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-medium text-ink">Permission tier {githubAccount ? '(reauthorize to upgrade)' : '(optional)'}</p>
                     <select
@@ -692,7 +692,7 @@ export default function SettingsPage() {
         </section>
 
         {/* Sessions */}
-        <section className="rounded-lg border border-line bg-surface p-6">
+        <section className="border-b border-line py-4">
           <div className="flex items-center gap-2">
             <LogOut className="w-4 h-4 text-ink-muted" />
             <h2 className="text-base font-semibold text-ink">Active sessions</h2>
@@ -718,7 +718,7 @@ export default function SettingsPage() {
         </section>
 
         {/* Deactivate account */}
-        <section className="rounded-lg border border-danger/30 bg-surface p-6">
+        <section className="border-b border-line -danger/30 py-4">
           <div className="flex items-center gap-2 text-danger">
             <AlertTriangle className="w-4 h-4" />
             <h2 className="text-base font-semibold">Deactivate account</h2>

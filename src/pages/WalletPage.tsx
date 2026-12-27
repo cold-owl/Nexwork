@@ -382,7 +382,7 @@ export default function WalletPage() {
       {notice ? (
         <div
           role={notice.kind === 'error' ? 'alert' : 'status'}
-          className={`border-l-2 pl-4 py-1.5 text-xs ${
+          className={`border-b pb-2 py-1.5 text-xs ${
             notice.kind === 'error' ? 'border-danger text-danger' : 'border-ok text-ok'
           }`}
         >
@@ -444,7 +444,7 @@ export default function WalletPage() {
 
       {/* Migration pending notice */}
       {user && !loading && migrationPending && (section === 'overview' || section === 'dp') ? (
-        <div className="border-l-2 border-warn pl-4 py-2 space-y-1.5">
+        <div className="border-b border-warn pb-2 py-2 space-y-1.5">
           <h2 className="text-sm font-semibold text-ink">Draft Points ledger awaiting database migration</h2>
           <p className="text-xs text-ink-secondary leading-relaxed">
             This environment has not yet applied the unified economy migrations (<span className="font-mono">0022</span>–<span className="font-mono">0025</span>). Apply migrations on the backend to activate live DP balances and transaction history.
@@ -454,7 +454,7 @@ export default function WalletPage() {
 
       {/* Wallet load error */}
       {user && !loading && walletError && (section === 'overview' || section === 'dp') ? (
-        <div className="border-l-2 border-danger pl-4 py-2 flex items-center justify-between gap-4 text-xs text-danger">
+        <div className="border-b border-danger pb-2 py-2 flex items-center justify-between gap-4 text-xs text-danger">
           <span>{walletError}</span>
           <Button size="sm" variant="secondary" onClick={loadAll}>Retry</Button>
         </div>

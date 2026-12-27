@@ -21,62 +21,106 @@ export function AcademySkillMap({
   );
 
   return (
-    <div className="space-y-3 border border-white/10 bg-[#121526]/92 p-3.5">
-      <div className="grid grid-cols-3 gap-2">
-        <div className="border border-white/10 bg-[#0d101f] p-2.5">
-          <p className="font-mono text-[10px] uppercase text-[#8f99bd]">Plan Progress</p>
-          <p className="mt-1 text-lg font-semibold text-[#f1f0f7]">{overallCompletionPct}%</p>
-          <p className="text-[10px] text-[#9da7cb]">
-            {completedCount}/{totalPlanLessons} lessons
+    <section
+      aria-label="Honor Alcove and Concept Mastery Ledger"
+      className="relative rounded-sm border-2 border-[#7d5b3e]/70 bg-[var(--surface-vellum)]/65 p-4 sm:p-5 shadow-[inset_0_2px_10px_rgba(34,28,51,0.08)]"
+    >
+      {/* Brass corner rivets */}
+      <span className="pointer-events-none absolute top-2 left-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute top-2 right-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute bottom-2 left-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+      <span className="pointer-events-none absolute bottom-2 right-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+
+      {/* Top carved beam label */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#7d5b3e]/45 pb-2.5">
+        <p className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-[#7d5b3e] dark:text-[#d4ad73]">
+          Honor Alcove · Mastery Wall
+        </p>
+        <span className="font-mono text-[10px] font-semibold text-ink-muted tabular-nums">
+          {overallCompletionPct}% shelf filled
+        </span>
+      </div>
+
+      {/* Three recessed arched trophy plinths resting on a timber shelf rail */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-b-[5px] border-[#7d5b3e]/65 pb-4">
+        <div className="rounded-t-[20px] border border-[var(--sketch-outline)]/30 bg-[var(--canvas)]/70 px-4 py-3 text-center shadow-[inset_0_2px_6px_rgba(34,28,51,0.06)]">
+          <p className="font-mono text-[9.5px] font-bold uppercase tracking-[0.14em] text-ink-muted">Plan Progress</p>
+          <p className="mt-1 font-display text-2xl font-bold text-ink tabular-nums">{overallCompletionPct}%</p>
+          <p className="text-[11px] text-ink-secondary">
+            {completedCount}/{totalPlanLessons} volumes shelved
           </p>
         </div>
-        <div className="border border-white/10 bg-[#0d101f] p-2.5">
-          <p className="font-mono text-[10px] uppercase text-[#8f99bd]">Concepts Verified</p>
-          <p className="mt-1 text-lg font-semibold text-[#f1f0f7]">
+        <div className="rounded-t-[20px] border border-[var(--sketch-outline)]/30 bg-[var(--canvas)]/70 px-4 py-3 text-center shadow-[inset_0_2px_6px_rgba(34,28,51,0.06)]">
+          <p className="font-mono text-[9.5px] font-bold uppercase tracking-[0.14em] text-ink-muted">Concepts Verified</p>
+          <p className="mt-1 font-display text-2xl font-bold text-ink tabular-nums">
             {concepts.filter((c) => c.masteryScore >= 80).length}
           </p>
-          <p className="text-[10px] text-[#9da7cb]">of {concepts.length} practiced</p>
+          <p className="text-[11px] text-ink-secondary">medallions of {concepts.length}</p>
         </div>
-        <div className="border border-white/10 bg-[#0d101f] p-2.5">
-          <p className="font-mono text-[10px] uppercase text-[#8f99bd]">Study Time</p>
-          <p className="mt-1 text-lg font-semibold text-[#f1f0f7]">{totalMinutes}m</p>
-          <p className="text-[10px] text-[#9da7cb]">logged sessions</p>
+        <div className="rounded-t-[20px] border border-[var(--sketch-outline)]/30 bg-[var(--canvas)]/70 px-4 py-3 text-center shadow-[inset_0_2px_6px_rgba(34,28,51,0.06)]">
+          <p className="font-mono text-[9.5px] font-bold uppercase tracking-[0.14em] text-ink-muted">Study Time</p>
+          <p className="mt-1 font-display text-2xl font-bold text-ink tabular-nums">{totalMinutes}m</p>
+          <p className="text-[11px] text-ink-secondary">hours logged at desk</p>
         </div>
       </div>
 
       {concepts.length === 0 ? (
-        <div className="border border-white/8 bg-[#0b0e1b] p-3.5 text-xs leading-relaxed text-[#9da7cb]">
-          Mastery scores appear strictly after you submit real exercises or assessments. No scores are fabricated.
+        <div className="pt-5 text-center sm:text-left">
+          <p className="text-xs leading-relaxed text-ink-secondary max-w-[60ch]">
+            Brass medallions and mastery gauges appear strictly after you submit real exercises or assessments. No scores are fabricated.
+          </p>
         </div>
       ) : (
-        <div className="space-y-2">
-          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#a7b0cf]">
-            Concept Mastery Map
+        <div className="pt-5 space-y-3">
+          <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-ink-muted">
+            Brass Vernier Gauges
           </p>
-          {concepts.map((c) => (
-            <div key={c.concept} className="space-y-1 border border-white/8 bg-[#0d101f] p-2.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#f1f0f7]">{c.concept}</span>
-                <span className="font-mono text-[11px] text-[#c4b5fd]">
-                  {c.masteryScore}% · {c.passes}/{c.attempts} passed
-                </span>
-              </div>
-              <div className="h-1.5 w-full bg-white/10">
-                <div
-                  className="h-full"
-                  style={{
-                    width: `${c.masteryScore}%`,
-                    backgroundColor: c.masteryScore >= 80 ? '#86efac' : c.masteryScore >= 65 ? '#a78bfa' : '#fbbf24',
-                  }}
-                />
-              </div>
-              {c.needsRevision && (
-                <p className="text-[10px] text-[#fcd34d]">Queued for targeted revision</p>
-              )}
-            </div>
-          ))}
+          <div className="divide-y divide-[#7d5b3e]/25">
+            {concepts.map((c) => {
+              const verified = c.masteryScore >= 80;
+              return (
+                <div key={c.concept} className="space-y-2 py-3.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-2 font-semibold text-ink">
+                      <span
+                        aria-hidden="true"
+                        className={`inline-block h-2.5 w-2.5 rounded-full border border-[#221c33]/40 ${
+                          verified
+                            ? 'bg-[#c99b49]'
+                            : c.masteryScore >= 65
+                              ? 'bg-[#4f46b8]'
+                              : 'bg-[#c76f2d]'
+                        }`}
+                      />
+                      {c.concept}
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-accent tabular-nums">
+                      {c.masteryScore}% · {c.passes}/{c.attempts} passed
+                    </span>
+                  </div>
+                  {/* Graduated brass-rail gauge */}
+                  <div className="relative h-2.5 w-full overflow-hidden rounded-[2px] border border-[#7d5b3e]/55 bg-[#221c33]/10 dark:bg-black/30">
+                    <div
+                      className="h-full transition-all duration-300"
+                      style={{
+                        width: `${c.masteryScore}%`,
+                        backgroundColor: verified ? '#2d7d76' : c.masteryScore >= 65 ? '#4f46b8' : '#c76f2d',
+                      }}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-[repeating-linear-gradient(90deg,transparent,transparent_19%,rgba(34,28,51,0.22)_19%,rgba(34,28,51,0.22)_20%)]"
+                    />
+                  </div>
+                  {c.needsRevision && (
+                    <p className="text-[10.5px] font-semibold text-warn">Queued for targeted revision</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

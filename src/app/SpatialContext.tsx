@@ -35,7 +35,7 @@ export interface NocturneRenderSettings {
 export const NOCTURNE_SETTINGS_STORAGE_KEY = 'draftwork.nocturne.render-settings.v2';
 
 export const DEFAULT_RENDER_SETTINGS: NocturneRenderSettings = {
-  timeOfDay: 'evening',
+  timeOfDay: 'day',
   cameraMode: 'first-person',
   resolutionScale: 1.0,
   shadows: true,

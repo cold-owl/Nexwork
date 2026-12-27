@@ -23,7 +23,7 @@ export function WalletSvgChart({
   if (points.length === 0) {
     return (
       <div
-        className="flex items-center justify-center rounded-md border border-line bg-canvas-subtle px-4 text-xs text-ink-muted"
+        className="border-b border-line flex items-center justify-center text-xs text-ink-muted"
         style={{ height }}
       >
         {emptyLabel}
@@ -71,7 +71,7 @@ export function WalletSvgChart({
           {active.point.value.toLocaleString()} {unit}
         </span>
       </div>
-      <div className="w-full overflow-hidden rounded-md border border-line bg-canvas-subtle">
+      <div className="border-b border-line w-full overflow-hidden">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="block w-full"
