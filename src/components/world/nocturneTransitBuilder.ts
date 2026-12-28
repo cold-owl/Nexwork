@@ -14,6 +14,7 @@ import {
   type PrtPodState,
 } from '../../lib/nocturneTransit';
 import type { NocturneMaterialLibrary } from './nocturneMaterials';
+import { safeDisposeResource } from './engine/assetLifecycle';
 
 export interface TransitTrainRig {
   trainId: string;
@@ -40,11 +41,23 @@ interface LiveDepartureBoard {
 export interface NocturneTransitRuntime {
   root: THREE.Group;
   syncVehicles: (trains: MaglevTrainState[], pods: PrtPodState[], timeSec: number) => void;
+  refreshAfterContextRestore: () => void;
   dispose: () => void;
 }
 
 function trackGeo<T extends THREE.BufferGeometry>(list: THREE.BufferGeometry[], g: T): T {
   list.push(g);
+  return g;
+}
+
+const transitUnitBoxByList = new WeakMap<THREE.BufferGeometry[], THREE.BufferGeometry>();
+
+function getTransitUnitBox(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let g = transitUnitBoxByList.get(geos);
+  if (!g) {
+    g = trackGeo(geos, new THREE.BoxGeometry(1, 1, 1));
+    transitUnitBoxByList.set(geos, g);
+  }
   return g;
 }
 
@@ -61,7 +74,8 @@ function addBox(
   castShadow = false,
   receiveShadow = true,
 ): THREE.Mesh {
-  const m = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(w, h, d)), mat);
+  const m = new THREE.Mesh(getTransitUnitBox(geos), mat);
+  m.scale.set(w, h, d);
   m.position.set(x, y, z);
   m.castShadow = castShadow;
   m.receiveShadow = receiveShadow;
@@ -864,12 +878,21 @@ export function buildNocturneTransitNetwork(mats: NocturneMaterialLibrary): Noct
     }
   };
 
+  const refreshAfterContextRestore = () => {
+    beltTex.needsUpdate = true;
+    lastBoardDrawSec = -10;
+    for (const b of departureBoards) {
+      b.tex.needsUpdate = true;
+    }
+  };
+
   return {
     root,
     syncVehicles,
+    refreshAfterContextRestore,
     dispose: () => {
-      geos.forEach((g) => g.dispose());
-      disposables.forEach((d) => d.dispose());
+      geos.forEach((g) => safeDisposeResource(g));
+      disposables.forEach((d) => safeDisposeResource(d));
     },
   };
 }

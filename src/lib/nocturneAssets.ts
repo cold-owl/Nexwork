@@ -18,7 +18,7 @@ export interface NocturneAssetRecord {
   category: 'pbr-texture' | 'architecture' | 'shader' | 'instancing' | 'lighting' | 'choreography';
   role: NocturneAssetRole;
   source: 'procedural-in-repo';
-  license: 'CC0-equivalent (original procedural code)';
+  license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)';
   resolutionOrScale: string;
   notes: string;
 }
@@ -28,7 +28,9 @@ export interface NocturneAssetRecord {
  * External model/HDR downloads (Sketchfab, Poly Haven, ambientCG, Quaternius, Kenney)
  * and KTX2/Draco compressed GLB packs are NOT downloaded or bundled in this environment
  * to guarantee zero 404s, zero unverified license exposure, and instant sandboxed loading.
- * All geometry and PBR textures below are procedural CC0-equivalent in-repo assets.
+ * All geometry and Canvas2D/DataTexture materials below are original first-party procedural
+ * code owned by this project (see `docs/ASSET_LICENSING_POLICY.md`). No public-domain or CC0
+ * waiver is asserted unless explicitly granted by a repository-root LICENSE file.
  */
 export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
   {
@@ -37,7 +39,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'pbr-texture',
     role: 'legacy-background',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '256x256 seamless + Sobel normal map',
     notes: 'Cast horizontal seam lines, tie-rod recesses, mineral aggregate pitting. Used by inner legacy hub props.',
   },
@@ -47,7 +49,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'pbr-texture',
     role: 'legacy-background',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '256x256 seamless + Sobel normal map',
     notes: 'Vertical architectural fluting for legacy hub columns.',
   },
@@ -57,7 +59,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'pbr-texture',
     role: 'legacy-background',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '256x256 seamless + Sobel normal map',
     notes: 'Beveled stone slab joints inside the inner ±42m arrival basin.',
   },
@@ -67,7 +69,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'pbr-texture',
     role: 'legacy-background',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '256x256 seamless + Sobel normal map',
     notes: 'Fine horizontal brushing for legacy hub rings and trims.',
   },
@@ -77,7 +79,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'pbr-texture',
     role: 'legacy-background',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '256x256 seamless + emissive slit mask',
     notes: 'Retained for background environment materials; obscuring inner tower ring removed.',
   },
@@ -87,7 +89,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'architecture',
     role: 'legacy-background',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '18m to 46m height inside r <= 42m central basin',
     notes: 'LEGACY BACKGROUND/SUPPORTING ASSETS ONLY. Retained for continuity inside Central Nexus arrival basin; do NOT define the primary architecture of any of the 9 outer masterplan districts.',
   },
@@ -97,7 +99,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'instancing',
     role: 'legacy-background',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: 'r = 54.2m..58m low plinth curbing',
     notes: 'Background basin framing only; legacy obscuring towers removed to keep sightlines clear toward all 9 megastructures.',
   },
@@ -107,7 +109,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'shader',
     role: 'infrastructure',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: 'GLSL additive Fresnel-softened light cones',
     notes: 'Zero rhythmic pulsing or flickering; view-angle and axial fade eliminate hard cone edges.',
   },
@@ -117,7 +119,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'shader',
     role: 'infrastructure',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '62m basin inside 2,200m sky dome',
     notes: 'Raised to Y=0.04 to eliminate z-fighting with continuous 2.4×2.0km ground datum.',
   },
@@ -127,7 +129,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'lighting',
     role: 'infrastructure',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: 'ACES Filmic tone mapping + RoomEnvironment PMREM',
     notes: 'Crisp PCFSoft shadows on GPU, calm selective bloom (threshold 0.92), zero strobe effects.',
   },
@@ -137,7 +139,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'pbr-texture',
     role: 'primary-megastructure',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '256x256 procedural CanvasTexture + bump/roughness maps',
     notes: 'Limestone, travertine, basalt, polished/textured concrete, sculpted stone, steel, titanium, satin aluminium, gunmetal, anodized aluminium, bronze, clear/smoked/frosted/reflective glazing, warm/dark timber, water, foliage, bark, ribbed/perforated/composite panels, 5-layer architectural lighting.',
   },
@@ -147,7 +149,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'architecture',
     role: 'primary-megastructure',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '65m–130m bespoke sculptural forms; Extrude/Lathe/Tube/parametric geometry',
     notes: 'Distinct primary architectural identities for Central Nexus, Project District, Task Court, Archive, Observatory, Commons, Frontier, Exchange, and The Academy with real entrance portals, hollow multi-storey atriums, skybridges, structural crowns, and district-specific interior surfaces.',
   },
@@ -157,7 +159,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'instancing',
     role: 'infrastructure',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '30m boulevards, 18m avenues, 20m bridges, 10m lamps',
     notes: 'Instanced multi-part streetlights and multi-part trees with ±15% scale and tint variation; 39-entry architectural catalogue registry; zero box-wall perimeter (natural distant horizon ridge).',
   },
@@ -167,7 +169,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'architecture',
     role: 'system',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '480 cells (100×100m, 24×20 grid) + building sub-cells',
     notes: 'Proximity bands with 18m hysteresis, predictive velocity vector preloading, ref-counted LRU cache eviction, progressive interior streaming, and 5 adaptive quality profiles.',
   },
@@ -177,7 +179,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     category: 'choreography',
     role: 'system',
     source: 'procedural-in-repo',
-    license: 'CC0-equivalent (original procedural code)',
+    license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
     resolutionOrScale: '8-state traversal machine across all 9 districts',
     notes: 'Continuous Catmull-Rom spline approach, real doorway portal pass-through, atrium reveal, exit path, instant user interrupt, and 9 district-specific React/HTML architectural interface suites backed by real application state.',
   },

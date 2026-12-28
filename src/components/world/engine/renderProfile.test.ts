@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FrameTimeSampler, computeAdaptivePixelRatio } from './renderProfile.ts';
+import {
+  QUALITY_PROFILES,
+  classifyGpuClass,
+  selectInitialQualityProfile,
+} from '../../../lib/nocturneMasterplan.ts';
+import { NocturneWorldStreamer } from '../../../lib/worldStreaming.ts';
 
 test('computeAdaptivePixelRatio forces 1.0 on software WebGL and clamps hardware DPR', () => {
   assert.equal(
@@ -49,4 +55,134 @@ test('FrameTimeSampler clamps spikes and resets cleanly', () => {
   sampler.reset();
   assert.equal(sampler.count, 0);
   assert.equal(sampler.averageMs, 16.6);
+});
+
+test('classifyGpuClass and selectInitialQualityProfile adapt by hardware capabilities, not viewport size', () => {
+  assert.equal(classifyGpuClass('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))', true), 'software');
+  assert.equal(classifyGpuClass('Intel(R) UHD Graphics 620', false), 'integrated-low');
+  assert.equal(classifyGpuClass('Apple M3 Pro', false), 'integrated-modern');
+  assert.equal(classifyGpuClass('Mali-G78 MP14', false), 'mobile-gpu');
+  assert.equal(classifyGpuClass('NVIDIA GeForce RTX 4080', false), 'discrete');
+
+  // Software GL always stays on performance profile regardless of memory/cores
+  assert.equal(
+    selectInitialQualityProfile({
+      rendererName: 'SwiftShader',
+      isSoftwareGl: true,
+      webgl2Supported: true,
+      deviceMemoryGb: 32,
+      hardwareConcurrency: 16,
+      maxTextureSize: 16384,
+      saveData: false,
+      reducedMotion: false,
+    }),
+    'performance',
+  );
+
+  // Low-end integrated GPU gets performance even with high desktop RAM/cores
+  assert.equal(
+    selectInitialQualityProfile({
+      rendererName: 'Intel(R) UHD Graphics 620',
+      isSoftwareGl: false,
+      webgl2Supported: true,
+      deviceMemoryGb: 16,
+      hardwareConcurrency: 8,
+      maxTextureSize: 8192,
+      saveData: false,
+      reducedMotion: false,
+    }),
+    'performance',
+  );
+
+  // Data-saver mode forces mobile budget profile
+  assert.equal(
+    selectInitialQualityProfile({
+      rendererName: 'NVIDIA GeForce RTX 4080',
+      isSoftwareGl: false,
+      webgl2Supported: true,
+      deviceMemoryGb: 32,
+      hardwareConcurrency: 16,
+      maxTextureSize: 16384,
+      saveData: true,
+      reducedMotion: false,
+    }),
+    'mobile',
+  );
+
+  // Flagship mobile GPU with 8GB RAM gets performance; constrained 4GB mobile GPU gets mobile
+  assert.equal(
+    selectInitialQualityProfile({
+      rendererName: 'Adreno (TM) 740',
+      isSoftwareGl: false,
+      webgl2Supported: true,
+      deviceMemoryGb: 8,
+      hardwareConcurrency: 8,
+      maxTextureSize: 8192,
+      saveData: false,
+      reducedMotion: false,
+    }),
+    'performance',
+  );
+  assert.equal(
+    selectInitialQualityProfile({
+      rendererName: 'Mali-G78 MP14',
+      isSoftwareGl: false,
+      webgl2Supported: true,
+      deviceMemoryGb: 4,
+      hardwareConcurrency: 8,
+      maxTextureSize: 4096,
+      saveData: false,
+      reducedMotion: false,
+    }),
+    'mobile',
+  );
+
+  // Modern Apple Silicon integrated GPU gets balanced or high (not low-end performance)
+  assert.equal(
+    selectInitialQualityProfile({
+      rendererName: 'Apple M2 Max',
+      isSoftwareGl: false,
+      webgl2Supported: true,
+      deviceMemoryGb: 16,
+      hardwareConcurrency: 12,
+      maxTextureSize: 16384,
+      saveData: false,
+      reducedMotion: false,
+    }),
+    'high',
+  );
+
+  // Discrete RTX desktop with 16GB+ RAM, 8+ cores, 16k texture limit unlocks ultra
+  assert.equal(
+    selectInitialQualityProfile({
+      rendererName: 'NVIDIA GeForce RTX 4080',
+      isSoftwareGl: false,
+      webgl2Supported: true,
+      deviceMemoryGb: 32,
+      hardwareConcurrency: 16,
+      maxTextureSize: 16384,
+      saveData: false,
+      reducedMotion: false,
+    }),
+    'ultra',
+  );
+
+  // Streaming budgets scale monotonically across profiles
+  assert.ok(QUALITY_PROFILES.ultra.maxResidentInteriors > QUALITY_PROFILES.balanced.maxResidentInteriors);
+  assert.ok(QUALITY_PROFILES.balanced.maxResidentInteriors > QUALITY_PROFILES.performance.maxResidentInteriors);
+  assert.equal(QUALITY_PROFILES.balanced.enableShadows, false);
+  assert.equal(QUALITY_PROFILES.performance.enableShadows, false);
+  assert.equal(QUALITY_PROFILES.mobile.enableShadows, false);
+});
+
+test('NocturneWorldStreamer.releaseAsset safely ignores unknown or unretained keys', () => {
+  const streamer = new NocturneWorldStreamer();
+  assert.equal(streamer.releaseAsset('district:missing:interior'), false);
+  assert.equal(streamer.getAssetRefCount('district:missing:interior'), 0);
+
+  streamer.retainAsset('district:central-nexus:interior');
+  assert.equal(streamer.getAssetRefCount('district:central-nexus:interior'), 1);
+  assert.equal(streamer.releaseAsset('district:central-nexus:interior'), true);
+  assert.equal(streamer.getAssetRefCount('district:central-nexus:interior'), 0);
+  assert.equal(streamer.releaseAsset('district:central-nexus:interior'), false);
 });

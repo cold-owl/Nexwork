@@ -9588,28 +9588,40 @@ ${taskSummary}` : ""
     res.json({ ok: true, revokedAt: key.revokedAt });
   });
   app.get("/api/integrations/health", (_req, res) => {
+    const emailCfg = resolveEmailConfig(process.env);
+    const aiCfg = resolveAiConfig();
+    const gmailConfigured = Boolean(
+      process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN && process.env.EMAIL_FROM_ADDRESS
+    );
+    res.setHeader("Cache-Control", "no-store");
     res.json({
-      githubOAuth: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) ? "configured" : "unconfigured",
-      githubWebhooks: Boolean(process.env.GITHUB_WEBHOOK_SECRET) ? "configured" : "unconfigured",
-      emailProvider: resolveEmailConfig(process.env).configured ? resolveEmailConfig(process.env).provider : "unconfigured",
-      emailGmail: Boolean(
-        process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN && process.env.EMAIL_FROM_ADDRESS
-      ) ? "configured" : "unconfigured",
-      emailResend: Boolean(process.env.RESEND_API_KEY) ? "configured" : "unconfigured",
-      turnstile: Boolean(process.env.TURNSTILE_SECRET_KEY) ? "configured" : "unconfigured",
-      aiProvider: resolveAiConfig().configured && resolveAiConfig().adapterReady ? "configured" : "unconfigured",
-      r2Storage: "unconfigured",
-      discordWebhook: "unconfigured",
-      slackWebhook: "unconfigured",
-      calendarSync: "unconfigured"
+      runtime: "preview-express",
+      database: "In-memory relational preview store (Cloudflare D1 migration ready)",
+      githubOAuth: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) ? "configured" : "not configured",
+      githubWebhooks: Boolean(process.env.GITHUB_WEBHOOK_SECRET) ? "configured" : "not configured",
+      turnstile: Boolean(process.env.TURNSTILE_SECRET_KEY) ? "configured" : "not configured",
+      emailDelivery: emailCfg.configured ? "configured" : "not configured",
+      emailProvider: emailCfg.configured ? emailCfg.provider : "not configured",
+      emailGmail: gmailConfigured ? "configured" : "not configured",
+      emailResend: Boolean(process.env.RESEND_API_KEY) ? "configured" : "not configured",
+      aiProvider: aiCfg.configured && aiCfg.adapterReady ? "configured" : "not configured",
+      r2: "not configured",
+      r2Storage: "not configured",
+      realtime: "unconfigured",
+      discordWebhook: "not configured",
+      slackWebhook: "not configured",
+      calendarSync: "not configured"
     });
   });
   app.get("/api/notices/active", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     res.json({ notices: notices.filter((n) => n.isActive) });
   });
   app.get("/api/health/ready", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     res.json({
       status: "ready",
+      db: true,
       timestamp: (/* @__PURE__ */ new Date()).toISOString(),
       runtime: "preview-express",
       securityHeaders: SECURITY_HEADER_ASSESSMENT
@@ -12183,6 +12195,15 @@ function registerV4Routes(app, store2, requireAuth2, hooks) {
     audit(user, null, "reputation.attribution_dispute_opened", "attribution_dispute", record.id);
     res.status(201).json({ attributionDispute: record });
   });
+  app.get("/api/admin/attribution-disputes", (req, res) => {
+    const user = requireAuth2(req, res);
+    if (!user) return;
+    if (!isAdminOrMod(user)) {
+      res.status(403).json({ error: "Moderator or administrator access is required." });
+      return;
+    }
+    res.json({ attributionDisputes });
+  });
 }
 
 // server/networkStore.ts
@@ -13358,6 +13379,37 @@ function registerNetworkRoutes(app, store2, requireAuth2, hooks = {}) {
     set.add(req.params.targetUserId);
     hiddenRecs.set(user.id, set);
     res.json({ ok: true });
+  });
+  app.patch("/api/network/spaces/:slug/members/:userId", (req, res) => {
+    const user = requireAuth2(req, res);
+    if (!user) return;
+    const space = [...spaces.values()].find((s) => s.slug === req.params.slug);
+    if (!space) {
+      res.status(404).json({ error: "Space not found." });
+      return;
+    }
+    const actor = getSpaceMember(space.id, user.id);
+    const isPlatformMod = user.platformRole === "admin" || user.platformRole === "moderator";
+    if (!isPlatformMod && (!actor || !["owner", "admin", "moderator"].includes(actor.role))) {
+      res.status(403).json({ error: "Space moderation privileges required." });
+      return;
+    }
+    const target = getSpaceMember(space.id, req.params.userId);
+    if (!target) {
+      res.status(404).json({ error: "Member not found." });
+      return;
+    }
+    if (target.role === "owner") {
+      res.status(403).json({ error: "Cannot modify the space owner." });
+      return;
+    }
+    if (typeof req.body?.role === "string" && ["admin", "moderator", "member"].includes(req.body.role) && (actor?.role === "owner" || isPlatformMod)) {
+      target.role = req.body.role;
+    }
+    if (typeof req.body?.status === "string" && ["active", "pending", "banned"].includes(req.body.status)) {
+      target.status = req.body.status;
+    }
+    res.json({ ok: true, userId: target.userId, role: target.role, status: target.status });
   });
   app.post("/api/network/recommendations/:targetUserId/feedback", (req, res) => {
     const user = requireAuth2(req, res);
@@ -24262,6 +24314,83 @@ function registerEcosystemRoutes(app, store2, requireAuth2, getOptionalUser) {
     }
     res.json({ ok: true, status: decision });
   });
+  app.patch("/api/guilds/:slug/members/:userId", (req, res) => {
+    const user = requireAuth2(req, res);
+    if (!user) return;
+    const g = guilds.find((x) => x.slug === req.params.slug || x.id === req.params.slug);
+    if (!g) {
+      res.status(404).json({ error: "Guild not found." });
+      return;
+    }
+    const actor = g.members.get(user.id);
+    if (!actor || actor.role !== "owner" && actor.role !== "admin" && actor.role !== "moderator" && !isPrivileged(user)) {
+      res.status(403).json({ error: "Moderator, admin, or owner role is required to update guild members." });
+      return;
+    }
+    const target = g.members.get(req.params.userId);
+    if (!target) {
+      res.status(404).json({ error: "Guild member not found." });
+      return;
+    }
+    if (target.role === "owner" && !isPrivileged(user)) {
+      res.status(403).json({ error: "Cannot modify the guild owner." });
+      return;
+    }
+    const nextStatus = typeof req.body?.status === "string" ? req.body.status : void 0;
+    if (nextStatus === "removed" || nextStatus === "banned" || nextStatus === "left") {
+      g.members.delete(req.params.userId);
+      for (const sq of g.squads) {
+        sq.memberIds.delete(req.params.userId);
+      }
+      res.json({ ok: true, userId: req.params.userId, role: target.role, status: nextStatus });
+      return;
+    }
+    const requestedRole = typeof req.body?.role === "string" ? req.body.role : void 0;
+    if (requestedRole && ["admin", "moderator", "member"].includes(requestedRole)) {
+      if (actor.role !== "owner" && actor.role !== "admin" && !isPrivileged(user)) {
+        res.status(403).json({ error: "Only guild owners or admins can change member roles." });
+        return;
+      }
+      target.role = requestedRole;
+    }
+    res.json({ ok: true, userId: target.userId, role: target.role, status: "active" });
+  });
+  app.post("/api/guilds/:slug/challenges", (req, res) => {
+    const user = requireAuth2(req, res);
+    if (!user) return;
+    const g = guilds.find((x) => x.slug === req.params.slug || x.id === req.params.slug);
+    if (!g) {
+      res.status(404).json({ error: "Guild not found." });
+      return;
+    }
+    const actor = g.members.get(user.id);
+    if (!actor || actor.role !== "owner" && actor.role !== "admin" && actor.role !== "moderator" && !isPrivileged(user)) {
+      res.status(403).json({ error: "Moderator, admin, or owner role is required to enter a guild in a challenge." });
+      return;
+    }
+    const challengeSlug = typeof req.body?.challengeSlug === "string" ? req.body.challengeSlug.trim() : "";
+    const challenge = challenges.find((c) => c.slug === challengeSlug || c.id === challengeSlug);
+    if (!challenge) {
+      res.status(404).json({ error: "Challenge not found." });
+      return;
+    }
+    if (challenge.participationMode === "individual") {
+      res.status(400).json({ error: "This challenge is individual-only." });
+      return;
+    }
+    if (!["open", "in_progress"].includes(challenge.status)) {
+      res.status(400).json({ error: "Challenge is not open for new entries." });
+      return;
+    }
+    if (challenge.guildId === g.id) {
+      res.status(409).json({ error: "Your guild is already entered in this challenge." });
+      return;
+    }
+    challenge.guildId = g.id;
+    challenge.guildName = g.name;
+    challenge.guildSlug = g.slug;
+    res.status(201).json({ ok: true });
+  });
   app.get("/api/collaboration/roles", (req, res) => {
     const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit ?? "24"), 10) || 24, 1), 100);
     const offset = Math.max(Number.parseInt(String(req.query.offset ?? "0"), 10) || 0, 0);
@@ -24845,7 +24974,7 @@ function getIntegrationStatus() {
     emailDeliveryConfigured: email.configured,
     emailProvider: email.provider,
     r2Configured: false,
-    realtimeDurableObjects: "planned"
+    realtimeDurableObjects: "unconfigured"
   };
 }
 function requireAuth(req, res) {
@@ -24950,10 +25079,46 @@ async function startServer() {
         }
       }
     }
+    const privateNoStorePrefixes = [
+      "/api/auth/",
+      "/api/wallet",
+      "/api/admin/",
+      "/api/users/me",
+      "/api/dashboard",
+      "/api/notifications",
+      "/api/network/",
+      "/api/academy/",
+      "/api/github/",
+      "/api/api-keys",
+      "/api/ecosystem/me/",
+      "/api/realtime/",
+      "/api/economy/",
+      "/api/ai/",
+      "/api/hiring/",
+      "/api/freelance/",
+      "/api/disputes",
+      "/api/attribution-disputes",
+      "/api/eligibility/",
+      "/api/portfolio/me",
+      "/api/achievements/me",
+      "/api/collaboration/applications/",
+      "/api/extensions/me/",
+      "/api/gaming/me",
+      "/api/nysor/lobby/me",
+      "/api/email/",
+      "/api/health",
+      "/api/integrations/health",
+      "/api/turnstile/verify",
+      "/api/notices/active"
+    ];
+    if (req.path.startsWith("/api/") && (privateNoStorePrefixes.some((p) => req.path.startsWith(p)) || Boolean(req.header("authorization")) || Boolean(req.header("cookie")))) {
+      res.setHeader("Cache-Control", "no-store");
+    }
     next();
   });
   app.get("/api/health", (_req, res) => {
-    res.json({ status: "ok", integrations: getIntegrationStatus() });
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ status: "ok", runtime: "preview-express", integrations: getIntegrationStatus() });
   });
   app.get("/api/config/integrations", (_req, res) => {
     res.json(getIntegrationStatus());
@@ -25761,14 +25926,20 @@ async function startServer() {
     });
   });
   app.post("/api/turnstile/verify", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     const secret = process.env.TURNSTILE_SECRET_KEY;
     if (!secret) {
-      res.status(501).json({ configured: false, success: false, error: "Turnstile secret key is not configured." });
+      res.status(503).json({
+        configured: false,
+        success: false,
+        code: "CAPABILITY_UNAVAILABLE",
+        error: "Turnstile secret key is not configured."
+      });
       return;
     }
     const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
-    if (!token) {
-      res.status(400).json({ configured: true, success: false, error: "Missing Turnstile verification token." });
+    if (!token || token.length > 4096) {
+      res.status(400).json({ configured: true, success: false, error: "Missing or invalid Turnstile verification token." });
       return;
     }
     const controller = new AbortController();

@@ -41,7 +41,7 @@ const COOKIE_ONLY_AUTH_PATHS = new Set<string>([
   '/api/auth/register',
 ]);
 
-const PRIVATE_NO_STORE_PREFIXES = [
+export const PRIVATE_NO_STORE_PREFIXES = [
   '/api/auth/',
   '/api/wallet',
   '/api/admin/',
@@ -53,6 +53,16 @@ const PRIVATE_NO_STORE_PREFIXES = [
   '/api/github/',
   '/api/api-keys',
   '/api/ecosystem/me/',
+  '/api/realtime/',
+  '/api/economy/',
+  '/api/ai/',
+  '/api/hiring/',
+  '/api/freelance/',
+  '/api/disputes',
+  '/api/attribution-disputes',
+  '/api/email/',
+  '/api/health',
+  '/api/notices/active',
 ];
 
 export interface ProxyEnv {

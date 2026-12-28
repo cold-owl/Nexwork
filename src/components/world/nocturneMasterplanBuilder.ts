@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  QUALITY_PROFILES,
   ELEVATED_TRANSIT_RINGS,
   MASTERPLAN_DISTRICTS,
   OUTER_ARCOLOGIES,
@@ -22,11 +23,23 @@ import {
 import type { DoorState, ElevatorState } from '../../lib/nocturnePhysics';
 import type { NocturneMaterialLibrary } from './nocturneMaterials';
 import {
-  buildEnclosedMegabuilding,
-  type BuiltMegabuilding,
+  buildEnclosedMegabuildingShell,
+  buildMegabuildingInterior,
+  type BuiltMegabuildingInterior,
+  type BuiltMegabuildingShell,
   type ElevatorRig,
   type SlidingDoorRig,
 } from './nocturneArchitectureBuilder';
+import {
+  InteriorInstanceBatcher,
+  createArchitectureKitResources,
+  type ArchitectureKitResources,
+} from './nocturneArchitectureKit';
+import {
+  AssetCacheManager,
+  safeDisposeResource,
+  type AssetCacheStats,
+} from './engine/assetLifecycle';
 import {
   buildNocturneTransitNetwork,
 } from './nocturneTransitBuilder';
@@ -44,7 +57,7 @@ export interface MasterplanDistrictHandle {
   lod0Group: THREE.Group;
   lod1Group: THREE.Group;
   lod3Group: THREE.Group;
-  interiorGroup: THREE.Group;
+  interiorGroup: THREE.Group | null;
   currentLod: LodLevel;
 }
 
@@ -80,6 +93,8 @@ export interface NocturneMasterplanRuntime {
       motionScale: number;
     },
   ) => void;
+  getLifecycleStats: () => AssetCacheStats;
+  refreshAfterContextRestore: () => void;
   dispose: () => void;
 }
 
@@ -90,7 +105,7 @@ function trackGeo<T extends THREE.BufferGeometry>(list: THREE.BufferGeometry[], 
 
 function addBox(
   parent: THREE.Object3D,
-  geos: THREE.BufferGeometry[],
+  unitBox: THREE.BufferGeometry,
   w: number,
   h: number,
   d: number,
@@ -101,7 +116,8 @@ function addBox(
   castShadow = true,
   receiveShadow = true,
 ): THREE.Mesh {
-  const m = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(w, h, d)), mat);
+  const m = new THREE.Mesh(unitBox, mat);
+  m.scale.set(w, h, d);
   m.position.set(x, y, z);
   m.castShadow = castShadow;
   m.receiveShadow = receiveShadow;
@@ -621,71 +637,104 @@ function buildAmbientCrowd(
   return { mesh, headMesh, agents };
 }
 
-/** Build landscaped civic arrival plaza (paving, reflecting pools, planters, benches) outside a building entrance */
+/** Build landscaped civic arrival plaza (paving, reflecting pools, instanced planters, trees & benches) outside a building entrance */
 function buildCivicEntrancePlaza(
   spec: MegabuildingSpec,
   mats: NocturneMaterialLibrary,
   geos: THREE.BufferGeometry[],
+  sharedKit: ArchitectureKitResources,
+  plazaBatcher: InteriorInstanceBatcher,
 ): { group: THREE.Group; ripple: THREE.Mesh | null } {
   const g = new THREE.Group();
   g.position.set(spec.worldCenterX, 0, spec.worldCenterZ);
   const hw = spec.widthM * 0.5;
   const hd = spec.depthM * 0.5;
+  const unitBox = sharedKit.geos.box;
+  const unitCyl = sharedKit.geos.cyl;
+  const unitDodec = sharedKit.geos.bollDodec;
   let ripple: THREE.Mesh | null = null;
 
-  // Rotate local plaza so +Z points outward from entrance facade
+  // Compute plaza origin and yaw so repeated props can be instanced globally across all 9 plazas
   const pg = new THREE.Group();
+  let offX = 0;
+  let offZ = 0;
+  let rotY = 0;
   if (spec.entranceSide === 'north') {
-    pg.position.set(0, 0, -hd);
-    pg.rotation.y = Math.PI;
+    offZ = -hd;
+    rotY = Math.PI;
   } else if (spec.entranceSide === 'south') {
-    pg.position.set(0, 0, hd);
-    pg.rotation.y = 0;
+    offZ = hd;
+    rotY = 0;
   } else if (spec.entranceSide === 'east') {
-    pg.position.set(hw, 0, 0);
-    pg.rotation.y = Math.PI * 0.5;
+    offX = hw;
+    rotY = Math.PI * 0.5;
   } else {
-    pg.position.set(-hw, 0, 0);
-    pg.rotation.y = -Math.PI * 0.5;
+    offX = -hw;
+    rotY = -Math.PI * 0.5;
   }
+  pg.position.set(offX, 0, offZ);
+  pg.rotation.y = rotY;
+  const parentOpts = {
+    parentX: spec.worldCenterX + offX,
+    parentY: 0,
+    parentZ: spec.worldCenterZ + offZ,
+    parentRotY: rotY,
+  };
 
   // Grand stone paving apron extending 50m from portal doors (solid grounded plinth, zero z-fighting)
-  addBox(pg, geos, spec.widthM + 30, 0.96, 52, mats.sidewalkStone, 0, -0.38, 25, false, true);
+  addBox(pg, unitBox, spec.widthM + 30, 0.96, 52, mats.sidewalkStone, 0, -0.38, 25, false, true);
   // Wide central ceremonial limestone promenade leading straight into doors
-  addBox(pg, geos, 14.5, 0.16, 50, mats.limestone, 0, 0.14, 24, false, true);
-  // Subtle recessed architectural paving joints along central promenade
+  addBox(pg, unitBox, 14.5, 0.16, 50, mats.limestone, 0, 0.14, 24, false, true);
+  // Subtle recessed architectural paving joints along central promenade (instanced globally)
   for (let pz = 8; pz <= 44; pz += 6) {
-    addBox(pg, geos, 14.5, 0.06, 0.24, mats.basalt, 0, 0.22, pz, false, true);
+    plazaBatcher.addBox(unitBox, mats.basalt, 14.5, 0.06, 0.24, 0, 0.22, pz, {
+      ...parentOpts,
+      castShadow: false,
+      receiveShadow: true,
+    });
   }
 
   // Twin flanking architectural reflecting pools + granite curbing + landscaped lawn strips
   for (const sgn of [-1, 1]) {
     const px = sgn * 18;
-    addBox(pg, geos, 14, 0.34, 24, mats.basalt, px, 0.1, 25, true, true);
-    addBox(pg, geos, 12.6, 0.28, 22.6, mats.waterSurface, px, 0.16, 25, false, true);
+    addBox(pg, unitBox, 14, 0.34, 24, mats.basalt, px, 0.1, 25, true, true);
+    addBox(pg, unitBox, 12.6, 0.28, 22.6, mats.waterSurface, px, 0.16, 25, false, true);
 
     // Subtle landscaped green lawn bed behind benches
-    addBox(pg, geos, 16, 0.14, 34, mats.foliageCanopy, sgn * 36, 0.08, 25, false, true);
+    addBox(pg, unitBox, 16, 0.14, 34, mats.foliageCanopy, sgn * 36, 0.08, 25, false, true);
 
-    // Granite planter boxes with multi-tiered broadleaf trees along plaza edges
+    // Granite planter boxes with multi-tiered broadleaf trees along plaza edges (instanced globally)
     for (const pz of [14, 36]) {
-      addBox(pg, geos, 3.8, 0.68, 3.8, mats.travertine, sgn * 33, 0.34, pz, true, true);
-      const trunk = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.22, 0.34, 4.6, 8)), mats.treeBark);
-      trunk.position.set(sgn * 33, 2.7, pz);
-      pg.add(trunk);
-      const crownLow = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(2.8, 1)), mats.foliageCanopy);
-      crownLow.scale.set(1.15, 0.72, 1.15);
-      crownLow.position.set(sgn * 33, 5.4, pz);
-      pg.add(crownLow);
-      const crownTop = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(2.0, 1)), mats.foliageCanopy);
-      crownTop.scale.set(1.0, 0.8, 1.0);
-      crownTop.position.set(sgn * 33 + sgn * 0.4, 7.1, pz - 0.3);
-      pg.add(crownTop);
+      plazaBatcher.addBox(unitBox, mats.travertine, 3.8, 0.68, 3.8, sgn * 33, 0.34, pz, {
+        ...parentOpts,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      plazaBatcher.addBox(unitCyl, mats.treeBark, 0.56, 4.6, 0.56, sgn * 33, 2.7, pz, {
+        ...parentOpts,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      plazaBatcher.addBox(unitDodec, mats.foliageCanopy, 6.44, 4.03, 6.44, sgn * 33, 5.4, pz, {
+        ...parentOpts,
+        castShadow: false,
+        receiveShadow: true,
+      });
+      plazaBatcher.addBox(unitDodec, mats.foliageCanopy, 4.0, 3.2, 4.0, sgn * 33 + sgn * 0.4, 7.1, pz - 0.3, {
+        ...parentOpts,
+        castShadow: false,
+        receiveShadow: true,
+      });
     }
 
-    // Timber exterior plaza benches flanking the promenade
-    addBox(pg, geos, 0.9, 0.52, 3.8, mats.warmTimber, sgn * 9.5, 0.26, 22, true, true);
-    addBox(pg, geos, 0.9, 0.52, 3.8, mats.warmTimber, sgn * 9.5, 0.26, 32, true, true);
+    // Timber exterior plaza benches flanking the promenade (instanced globally)
+    for (const bz of [22, 32]) {
+      plazaBatcher.addBox(unitBox, mats.warmTimber, 0.9, 0.52, 3.8, sgn * 9.5, 0.26, bz, {
+        ...parentOpts,
+        castShadow: true,
+        receiveShadow: true,
+      });
+    }
   }
 
   // Subtle concentric water ripple ring on the left reflecting pool
@@ -700,29 +749,31 @@ function buildCivicEntrancePlaza(
   return { group: g, ripple };
 }
 
-/** Build one real enclosed multi-floor megabuilding district with LOD0/LOD1/LOD3 + matching interior */
-function buildMasterplanDistrict(
+/** Build one real megabuilding exterior shell + civic plaza (interior is constructed lazily on demand) */
+function buildMasterplanDistrictShell(
   d: MasterplanDistrict,
   mats: NocturneMaterialLibrary,
   geos: THREE.BufferGeometry[],
   disposables: Array<{ dispose: () => void }>,
-): { handle: MasterplanDistrictHandle; built: BuiltMegabuilding; ripple: THREE.Mesh | null; plazaGroup: THREE.Group } {
+  sharedKit: ArchitectureKitResources,
+  plazaBatcher: InteriorInstanceBatcher,
+): { handle: MasterplanDistrictHandle; shell: BuiltMegabuildingShell; ripple: THREE.Mesh | null; plazaGroup: THREE.Group } {
   const spec = MEGABUILDING_SPECS.find((s) => s.districtId === d.id)!;
-  const built = buildEnclosedMegabuilding(spec, mats, geos, disposables);
-  const plaza = buildCivicEntrancePlaza(spec, mats, geos);
+  const shell = buildEnclosedMegabuildingShell(spec, mats, geos, disposables, sharedKit);
+  const plaza = buildCivicEntrancePlaza(spec, mats, geos, sharedKit, plazaBatcher);
 
   return {
     handle: {
       district: d,
       spec,
-      root: built.root,
-      lod0Group: built.lod0Group,
-      lod1Group: built.lod1Group,
-      lod3Group: built.lod3Group,
-      interiorGroup: built.interiorGroup,
+      root: shell.root,
+      lod0Group: shell.lod0Group,
+      lod1Group: shell.lod1Group,
+      lod3Group: shell.lod3Group,
+      interiorGroup: null,
       currentLod: 'LOD3',
     },
-    built,
+    shell,
     ripple: plaza.ripple,
     plazaGroup: plaza.group,
   };
@@ -733,6 +784,9 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   root.name = 'nocturne-megacity-6000x6000';
   const geos: THREE.BufferGeometry[] = [];
   const extraDisposables: Array<{ dispose: () => void }> = [];
+  const sharedKit = createArchitectureKitResources(mats);
+  const unitBox = sharedKit.geos.box;
+  const plazaBatcher = new InteriorInstanceBatcher();
   const streamer = new NocturneWorldStreamer();
   const fountains: Array<{ ripple: THREE.Mesh; phase: number }> = [];
   const doorRigs = new Map<string, SlidingDoorRig>();
@@ -744,7 +798,8 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     MasterplanDistrictId,
     { group: THREE.Group; mat: THREE.MeshBasicMaterial; beaconMat: THREE.MeshBasicMaterial }
   >();
-  const builtBuildings: BuiltMegabuilding[] = [];
+  const activeInteriors = new Map<MasterplanDistrictId, BuiltMegabuildingInterior>();
+  const retainedInteriorIds = new Set<MasterplanDistrictId>();
   const rng = makeRng(90210);
 
   // Continuous 6,000 × 6,000 m terrain datum with generous skirt so horizon never shows an edge
@@ -789,8 +844,8 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     const arm = new THREE.Group();
     arm.position.set(mx, 0, mz);
     arm.rotation.y = Math.atan2(Math.cos(a), Math.sin(a));
-    addBox(arm, geos, 26, 0.96, armLen, mats.roadAsphalt, 0, -0.46, 0, false, true);
-    addBox(arm, geos, 0.55, 0.08, armLen - 40, mats.neonCyan, 0, 0.08, 0, false, false);
+    addBox(arm, unitBox, 26, 0.96, armLen, mats.roadAsphalt, 0, -0.46, 0, false, true);
+    addBox(arm, unitBox, 0.55, 0.08, armLen - 40, mats.neonCyan, 0, 0.08, 0, false, false);
     root.add(arm);
   }
 
@@ -827,7 +882,7 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
 
     const deck = addBox(
       roadGroup,
-      geos,
+      unitBox,
       seg.widthM,
       isBridge ? 1.8 : 0.96,
       length,
@@ -843,7 +898,7 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     for (const side of [-1, 1]) {
       addBox(
         roadGroup,
-        geos,
+        unitBox,
         4.2,
         isBridge ? 0.42 : 1.12,
         length,
@@ -858,7 +913,7 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
 
     addBox(
       roadGroup,
-      geos,
+      unitBox,
       0.48,
       0.08,
       Math.max(10, length - 12),
@@ -874,8 +929,8 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
       const pierCount = Math.max(2, Math.floor(length / 90));
       for (let i = 1; i < pierCount; i++) {
         const zOff = -length * 0.5 + (i / pierCount) * length;
-        addBox(roadGroup, geos, 3.2, 6.2, 3.2, mats.texturedConcrete, -seg.widthM * 0.4, -3.1, zOff, false, true);
-        addBox(roadGroup, geos, 3.2, 6.2, 3.2, mats.texturedConcrete, seg.widthM * 0.4, -3.1, zOff, false, true);
+        addBox(roadGroup, unitBox, 3.2, 6.2, 3.2, mats.texturedConcrete, -seg.widthM * 0.4, -3.1, zOff, false, true);
+        addBox(roadGroup, unitBox, 3.2, 6.2, 3.2, mats.texturedConcrete, seg.widthM * 0.4, -3.1, zOff, false, true);
       }
       // Sloped concrete approach ramps so bridge ends ground cleanly to road datum
       const rampLen = 28;
@@ -885,7 +940,7 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
       for (const endDir of [-1, 1]) {
         const ramp = addBox(
           roadGroup,
-          geos,
+          unitBox,
           seg.widthM + 4.2,
           0.9,
           rampHyp,
@@ -929,19 +984,21 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   buildInstancedStreetlights(root, geos, mats, streetLights);
   const treeHandles = buildInstancedTrees(root, geos, mats, treeSpecs);
 
-  // Build all 9 real enclosed multi-floor megabuilding districts + civic plazas
+  // Build all 9 megabuilding exterior shells + instanced civic plazas (interiors stream lazily on demand)
   const districts = {} as Record<MasterplanDistrictId, MasterplanDistrictHandle>;
   for (let i = 0; i < MASTERPLAN_DISTRICTS.length; i++) {
     const d = MASTERPLAN_DISTRICTS[i];
-    const { handle, built, ripple, plazaGroup } = buildMasterplanDistrict(d, mats, geos, extraDisposables);
+    const { handle, shell, ripple, plazaGroup } = buildMasterplanDistrictShell(
+      d,
+      mats,
+      geos,
+      extraDisposables,
+      sharedKit,
+      plazaBatcher,
+    );
     districts[d.id] = handle;
-    builtBuildings.push(built);
-    doorRigs.set(built.doorRig.doorId, built.doorRig);
-    elevatorRigs.set(built.elevatorRig.elevatorId, built.elevatorRig);
-    interactableMeshes.push(...built.interactableMeshes);
-    for (const dh of built.displayHandles) {
-      displayHandles.set(dh.displayId, dh);
-    }
+    doorRigs.set(shell.doorRig.doorId, shell.doorRig);
+    interactableMeshes.push(...shell.interactableMeshes);
     if (ripple) fountains.push({ ripple, phase: i * 0.37 });
     root.add(handle.root, plazaGroup);
 
@@ -949,10 +1006,8 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     const spec = handle.spec;
     const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
     extraDisposables.push(proxyMat);
-    const proxyMesh = new THREE.Mesh(
-      trackGeo(geos, new THREE.BoxGeometry(spec.widthM + 6, spec.shellHeightM + 8, spec.depthM + 6)),
-      proxyMat,
-    );
+    const proxyMesh = new THREE.Mesh(unitBox, proxyMat);
+    proxyMesh.scale.set(spec.widthM + 6, spec.shellHeightM + 8, spec.depthM + 6);
     proxyMesh.position.set(spec.worldCenterX, (spec.shellHeightM + 8) * 0.5, spec.worldCenterZ);
     proxyMesh.layers.set(1);
     proxyMesh.userData.atlasDistrictId = d.id;
@@ -988,32 +1043,78 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     const padZ = spec.depthM * 0.5 + 5.5;
     const barW = 1.65;
     const barH = 0.28;
-    const northBar = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(padX * 2 + barW, barH, barW)), hlMat);
-    northBar.position.set(0, 0.36, -padZ);
-    const southBar = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(padX * 2 + barW, barH, barW)), hlMat);
-    southBar.position.set(0, 0.36, padZ);
-    const westBar = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(barW, barH, padZ * 2)), hlMat);
-    westBar.position.set(-padX, 0.36, 0);
-    const eastBar = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(barW, barH, padZ * 2)), hlMat);
-    eastBar.position.set(padX, 0.36, 0);
-    hlGroup.add(northBar, southBar, westBar, eastBar);
+    addBox(hlGroup, unitBox, padX * 2 + barW, barH, barW, hlMat, 0, 0.36, -padZ, false, false);
+    addBox(hlGroup, unitBox, padX * 2 + barW, barH, barW, hlMat, 0, 0.36, padZ, false, false);
+    addBox(hlGroup, unitBox, barW, barH, padZ * 2, hlMat, -padX, 0.36, 0, false, false);
+    addBox(hlGroup, unitBox, barW, barH, padZ * 2, hlMat, padX, 0.36, 0, false, false);
     // Subtle roofline crown halo matching the real building silhouette
     const roofY = spec.shellHeightM + 1.2;
     const rBarW = 0.9;
-    const rNorth = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(spec.widthM + 2, 0.55, rBarW)), beaconMat);
-    rNorth.position.set(0, roofY, -spec.depthM * 0.5 - 1);
-    const rSouth = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(spec.widthM + 2, 0.55, rBarW)), beaconMat);
-    rSouth.position.set(0, roofY, spec.depthM * 0.5 + 1);
-    const rWest = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(rBarW, 0.55, spec.depthM + 2)), beaconMat);
-    rWest.position.set(-spec.widthM * 0.5 - 1, roofY, 0);
-    const rEast = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(rBarW, 0.55, spec.depthM + 2)), beaconMat);
-    rEast.position.set(spec.widthM * 0.5 + 1, roofY, 0);
-    hlGroup.add(rNorth, rSouth, rWest, rEast);
+    addBox(hlGroup, unitBox, spec.widthM + 2, 0.55, rBarW, beaconMat, 0, roofY, -spec.depthM * 0.5 - 1, false, false);
+    addBox(hlGroup, unitBox, spec.widthM + 2, 0.55, rBarW, beaconMat, 0, roofY, spec.depthM * 0.5 + 1, false, false);
+    addBox(hlGroup, unitBox, rBarW, 0.55, spec.depthM + 2, beaconMat, -spec.widthM * 0.5 - 1, roofY, 0, false, false);
+    addBox(hlGroup, unitBox, rBarW, 0.55, spec.depthM + 2, beaconMat, spec.widthM * 0.5 + 1, roofY, 0, false, false);
     root.add(hlGroup);
     buildingHighlightFrames.set(d.id, { group: hlGroup, mat: hlMat, beaconMat });
 
     streamer.retainAsset(`district:${d.id}:lod3`);
   }
+
+  // Flush globally instanced civic plaza props (planters, trees, benches, paving joints) across all 9 districts
+  plazaBatcher.flush(root, extraDisposables);
+
+  // Reference-counted LRU cache for expensive multi-floor building interiors
+  const initialProfile = QUALITY_PROFILES.balanced;
+  let activeStreamingProfileId: QualityProfileId = 'balanced';
+  const interiorCache = new AssetCacheManager<BuiltMegabuildingInterior>(
+    {
+      maxCached: initialProfile.maxResidentInteriors,
+      maxBudgetBytes: initialProfile.interiorCacheBudgetMb * 1024 * 1024,
+    },
+    {
+      onAttach: (bundle) => {
+        const handle = districts[bundle.districtId];
+        if (!handle) return;
+        handle.root.add(bundle.group);
+        bundle.group.visible = true;
+        handle.interiorGroup = bundle.group;
+        activeInteriors.set(bundle.districtId, bundle);
+        elevatorRigs.set(bundle.elevatorRig.elevatorId, bundle.elevatorRig);
+        for (const m of bundle.interactableMeshes) {
+          if (!interactableMeshes.includes(m)) interactableMeshes.push(m);
+        }
+        for (const dh of bundle.displayHandles) {
+          displayHandles.set(dh.displayId, dh);
+        }
+      },
+      onDetach: (bundle) => {
+        bundle.group.removeFromParent();
+        const handle = districts[bundle.districtId];
+        if (handle && handle.interiorGroup === bundle.group) {
+          handle.interiorGroup = null;
+        }
+        if (activeInteriors.get(bundle.districtId) === bundle) {
+          activeInteriors.delete(bundle.districtId);
+        }
+        if (elevatorRigs.get(bundle.elevatorRig.elevatorId) === bundle.elevatorRig) {
+          elevatorRigs.delete(bundle.elevatorRig.elevatorId);
+        }
+        if (bundle.interactableMeshes.length > 0) {
+          const dropSet = new Set(bundle.interactableMeshes);
+          for (let i = interactableMeshes.length - 1; i >= 0; i--) {
+            if (dropSet.has(interactableMeshes[i])) {
+              interactableMeshes.splice(i, 1);
+            }
+          }
+        }
+        for (const dh of bundle.displayHandles) {
+          if (displayHandles.get(dh.displayId) === dh) {
+            displayHandles.delete(dh.displayId);
+          }
+        }
+      },
+    },
+  );
 
   // Unified hand-inked architectural line pass across hero buildings & transit network
   const inkEdgeTargets: THREE.Object3D[] = [
@@ -1114,12 +1215,12 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
       rig.doorLeft.position.z = -0.95 - slide;
       rig.doorRight.position.z = 0.95 + slide;
     }
-    // Occupancy-responsive interior lighting gently brightens when player approaches/enters
-    for (const b of builtBuildings) {
-      const spec = districts[b.districtId].spec;
+    // Occupancy-responsive interior lighting gently brightens when player approaches/enters live interiors
+    for (const [districtId, interior] of activeInteriors.entries()) {
+      const spec = districts[districtId].spec;
       const dist = Math.hypot(playerX - spec.worldCenterX, playerZ - spec.worldCenterZ);
       const targetIntensity = dist < 82 ? 1.1 : 0.48;
-      for (const m of b.occupancyMats) {
+      for (const m of interior.occupancyMats) {
         m.emissiveIntensity += (targetIntensity - m.emissiveIntensity) * 0.12;
       }
     }
@@ -1130,6 +1231,15 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
 
   const updateStreaming: NocturneMasterplanRuntime['updateStreaming'] = (params) => {
     tickCounter += 1;
+    if (params.profileId !== activeStreamingProfileId) {
+      activeStreamingProfileId = params.profileId;
+      const prof = QUALITY_PROFILES[params.profileId];
+      interiorCache.setBudget({
+        maxCached: prof.maxResidentInteriors,
+        maxBudgetBytes: prof.interiorCacheBudgetMb * 1024 * 1024,
+      });
+    }
+
     const snap = streamer.update({
       cameraX: params.cameraX,
       cameraZ: params.cameraZ,
@@ -1151,13 +1261,23 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
       handle.lod3Group.visible = true;
       handle.lod1Group.visible = entry.lod === 'LOD0' || entry.lod === 'LOD1' || entry.lod === 'LOD2';
       handle.lod0Group.visible = entry.lod === 'LOD0' || entry.lod === 'LOD1' || interiorActiveIds.has(d.id);
-      const showInterior = entry.lod === 'LOD0' || interiorActiveIds.has(d.id);
-      handle.interiorGroup.visible = showInterior;
+
+      const shouldLoadInterior = entry.lod === 'LOD0' || interiorActiveIds.has(d.id);
       const key = `district:${d.id}:interior`;
-      if (showInterior && streamer.getAssetRefCount(key) === 0) {
-        streamer.retainAsset(key);
-      } else if (!showInterior && streamer.getAssetRefCount(key) > 0) {
-        streamer.releaseAsset(key);
+      const isRetained = retainedInteriorIds.has(d.id);
+
+      if (shouldLoadInterior && !isRetained) {
+        retainedInteriorIds.add(d.id);
+        interiorCache.acquire(key, () => buildMegabuildingInterior(handle.spec, mats, sharedKit));
+        if (streamer.getAssetRefCount(key) === 0) {
+          streamer.retainAsset(key);
+        }
+      } else if (!shouldLoadInterior && isRetained) {
+        retainedInteriorIds.delete(d.id);
+        interiorCache.release(key);
+        if (streamer.getAssetRefCount(key) > 0) {
+          streamer.releaseAsset(key);
+        }
       }
     }
 
@@ -1270,6 +1390,23 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     motionScale: 1,
   });
 
+  const getLifecycleStats = () => interiorCache.getStats();
+
+  const refreshAfterContextRestore = () => {
+    physicalTransit.refreshAfterContextRestore();
+    for (const interior of activeInteriors.values()) {
+      interior.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const matsList = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const mat of matsList) {
+            const candidate = mat as THREE.MeshBasicMaterial | THREE.MeshStandardMaterial | THREE.MeshToonMaterial;
+            if (candidate.map) candidate.map.needsUpdate = true;
+          }
+        }
+      });
+    }
+  };
+
   return {
     root,
     streamer,
@@ -1285,10 +1422,15 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     syncTransit: physicalTransit.syncVehicles,
     updateStreaming,
     animate,
+    getLifecycleStats,
+    refreshAfterContextRestore,
     dispose: () => {
+      retainedInteriorIds.clear();
+      interiorCache.disposeAll();
       physicalTransit.dispose();
-      for (const g of geos) g.dispose();
-      for (const d of extraDisposables) d.dispose();
+      for (const g of geos) safeDisposeResource(g);
+      for (const d of extraDisposables) safeDisposeResource(d);
+      for (const d of sharedKit.disposables) safeDisposeResource(d);
     },
   };
 }

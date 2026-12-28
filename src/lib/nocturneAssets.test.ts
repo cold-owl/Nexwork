@@ -16,6 +16,10 @@ test('asset manifest lists complete procedural entries with zero external HTTP U
   for (const item of NOCTURNE_ASSET_MANIFEST) {
     assert.equal(item.source, 'procedural-in-repo');
     assert.ok(item.license.length > 0);
+    assert.ok(
+      !/cc0|public[- ]domain/i.test(item.license),
+      `Unsupported public-domain/CC0 claim found in manifest item ${item.id}: ${item.license}`,
+    );
     assert.ok(item.resolutionOrScale.length > 0);
     assert.ok(!/https?:\/\//i.test(item.notes), `No external URLs allowed in manifest item ${item.id}`);
   }

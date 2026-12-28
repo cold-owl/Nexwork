@@ -28,6 +28,16 @@ export function rehearseMigrations() {
       if (/\bTRUNCATE\b/i.test(sql)) additiveViolations.push(`${file}: contains TRUNCATE`);
       continue;
     }
+    if (file === '0030_academy_session_lifecycle.sql') {
+      const drops = [...sql.matchAll(/\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)/gi)].map((m) => m[1]);
+      const hasRename = /ALTER\s+TABLE\s+academy_lesson_sessions_v2\s+RENAME\s+TO\s+academy_lesson_sessions\b/i.test(sql);
+      if (drops.length !== 1 || drops[0] !== 'academy_lesson_sessions' || !hasRename) {
+        additiveViolations.push(`${file}: unexpected table rebuild pattern (${JSON.stringify(drops)})`);
+      }
+      if (/\bDROP\s+COLUMN\b/i.test(sql)) additiveViolations.push(`${file}: contains DROP COLUMN`);
+      if (/\bTRUNCATE\b/i.test(sql)) additiveViolations.push(`${file}: contains TRUNCATE`);
+      continue;
+    }
     if (/\bDROP\s+TABLE\b/i.test(sql)) additiveViolations.push(`${file}: contains DROP TABLE`);
     if (/\bDROP\s+COLUMN\b/i.test(sql)) additiveViolations.push(`${file}: contains DROP COLUMN`);
     if (/\bTRUNCATE\b/i.test(sql)) additiveViolations.push(`${file}: contains TRUNCATE`);
@@ -38,6 +48,7 @@ export function rehearseMigrations() {
 
   const applied = [];
   const preconditionCounts = {};
+  let rebuildPreservationCheck = null;
   for (const file of files) {
     if (file === '0023_remove_legacy_currencies.sql') {
       for (const tbl of RETIRED_TABLES_IN_0023) {
@@ -49,8 +60,34 @@ export function rehearseMigrations() {
         additiveViolations.push(`0023 precondition failed: non-empty legacy tables ${JSON.stringify(nonEmpty)}`);
       }
     }
+    if (file === '0030_academy_session_lifecycle.sql') {
+      db.exec(`
+        INSERT INTO users (id, username, display_name, email, password_hash, bio, location, availability, platform_role, is_demo, created_at, updated_at)
+        VALUES ('u-0030-probe', 'probe0030', 'Probe 0030', 'probe0030@example.com', 'hash', '', '', 'open', 'user', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+        INSERT INTO academy_lesson_sessions (id, user_id, lesson_id, started_at, last_heartbeat_at, accumulated_seconds, video_watched_seconds, video_duration_seconds, status, created_at, updated_at)
+        VALUES ('als-0030-probe', 'u-0030-probe', 'lesson-probe', '2026-01-01T00:00:00Z', '2026-01-01T00:05:00Z', 300, 120, 600, 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:05:00Z');
+      `);
+    }
     const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
     db.exec(sql);
+    if (file === '0030_academy_session_lifecycle.sql') {
+      const row = db
+        .prepare("SELECT id, accumulated_seconds, video_watched_seconds, video_duration_verified, video_metadata_source, status FROM academy_lesson_sessions WHERE id = 'als-0030-probe'")
+        .get();
+      rebuildPreservationCheck = {
+        migration: file,
+        rowPreserved: Boolean(row && row.id === 'als-0030-probe'),
+        secondsPreserved: Boolean(row && Number(row.accumulated_seconds) === 300 && Number(row.video_watched_seconds) === 120),
+        legacyDurationMarkedUnverified: Boolean(row && Number(row.video_duration_verified) === 0 && row.video_metadata_source === 'unverified'),
+        statusPreserved: Boolean(row && row.status === 'active'),
+      };
+      rebuildPreservationCheck.ok =
+        rebuildPreservationCheck.rowPreserved &&
+        rebuildPreservationCheck.secondsPreserved &&
+        rebuildPreservationCheck.legacyDurationMarkedUnverified &&
+        rebuildPreservationCheck.statusPreserved;
+      db.exec("DELETE FROM academy_lesson_sessions WHERE id = 'als-0030-probe'; DELETE FROM users WHERE id = 'u-0030-probe';");
+    }
     applied.push(file);
   }
 
@@ -168,6 +205,7 @@ export function rehearseMigrations() {
     fkIssues.length === 0 &&
     removedTablesStillPresent.length === 0 &&
     preservedRequired.length === 0 &&
+    (rebuildPreservationCheck === null || rebuildPreservationCheck.ok) &&
     triggerChecks.every((c) => c.ok) &&
     immutabilityProbes.every((p) => p.ok) &&
     userHardDeleteBlocked &&
@@ -183,6 +221,7 @@ export function rehearseMigrations() {
     indexCount: indexes.length,
     triggerCount: triggers.length,
     preconditionCounts,
+    rebuildPreservationCheck,
     removedTablesStillPresent,
     preservedRequiredMissing: preservedRequired,
     additiveViolations,

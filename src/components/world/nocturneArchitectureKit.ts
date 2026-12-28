@@ -20,6 +20,128 @@ import {
   type DisplayKitContext,
 } from './nocturneDisplayKit';
 
+export class InteriorInstanceBatcher {
+  private readonly buckets = new Map<
+    string,
+    {
+      geo: THREE.BufferGeometry;
+      mat: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      matrices: THREE.Matrix4[];
+    }
+  >();
+  private readonly matIds = new WeakMap<THREE.Material, number>();
+  private readonly geoIds = new WeakMap<THREE.BufferGeometry, number>();
+  private nextMatId = 1;
+  private nextGeoId = 1;
+  private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpEuler = new THREE.Euler();
+  private readonly tmpScale = new THREE.Vector3();
+  private readonly tmpParentPos = new THREE.Vector3();
+  private readonly tmpParentQuat = new THREE.Quaternion();
+  private readonly tmpLocalMat = new THREE.Matrix4();
+  private readonly tmpParentMat = new THREE.Matrix4();
+
+  private getGeoId(geo: THREE.BufferGeometry): number {
+    let id = this.geoIds.get(geo);
+    if (!id) {
+      id = this.nextGeoId++;
+      this.geoIds.set(geo, id);
+    }
+    return id;
+  }
+
+  private getMatId(mat: THREE.Material): number {
+    let id = this.matIds.get(mat);
+    if (!id) {
+      id = this.nextMatId++;
+      this.matIds.set(mat, id);
+    }
+    return id;
+  }
+
+  addBox(
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    opts?: {
+      parentX?: number;
+      parentY?: number;
+      parentZ?: number;
+      parentRotY?: number;
+      rotX?: number;
+      rotY?: number;
+      rotZ?: number;
+      castShadow?: boolean;
+      receiveShadow?: boolean;
+    },
+  ): void {
+    const castShadow = opts?.castShadow ?? false;
+    const receiveShadow = opts?.receiveShadow ?? true;
+    const key = `${this.getGeoId(geo)}:${this.getMatId(mat)}:${castShadow ? 1 : 0}:${receiveShadow ? 1 : 0}`;
+    let bucket = this.buckets.get(key);
+    if (!bucket) {
+      bucket = { geo, mat, castShadow, receiveShadow, matrices: [] };
+      this.buckets.set(key, bucket);
+    }
+
+    this.tmpPos.set(x, y, z);
+    this.tmpEuler.set(opts?.rotX ?? 0, opts?.rotY ?? 0, opts?.rotZ ?? 0);
+    this.tmpQuat.setFromEuler(this.tmpEuler);
+    this.tmpScale.set(w, h, d);
+    this.tmpLocalMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+
+    if (opts?.parentX || opts?.parentY || opts?.parentZ || opts?.parentRotY) {
+      this.tmpParentPos.set(opts.parentX ?? 0, opts.parentY ?? 0, opts.parentZ ?? 0);
+      this.tmpEuler.set(0, opts.parentRotY ?? 0, 0);
+      this.tmpParentQuat.setFromEuler(this.tmpEuler);
+      this.tmpScale.set(1, 1, 1);
+      this.tmpParentMat.compose(this.tmpParentPos, this.tmpParentQuat, this.tmpScale);
+      const worldMat = this.tmpParentMat.clone().multiply(this.tmpLocalMat);
+      bucket.matrices.push(worldMat);
+    } else {
+      bucket.matrices.push(this.tmpLocalMat.clone());
+    }
+  }
+
+  /** Flush all queued instances into `targetGroup` as InstancedMeshes; tracks instance buffers in `ownedDisposables`. */
+  flush(targetGroup: THREE.Object3D, ownedDisposables: Array<{ dispose: () => void }>): number {
+    let instanceMeshCount = 0;
+    for (const bucket of this.buckets.values()) {
+      const count = bucket.matrices.length;
+      if (count === 0) continue;
+      if (count === 1) {
+        const m = new THREE.Mesh(bucket.geo, bucket.mat);
+        m.applyMatrix4(bucket.matrices[0]);
+        if (bucket.castShadow) m.castShadow = true;
+        m.receiveShadow = bucket.receiveShadow;
+        targetGroup.add(m);
+        continue;
+      }
+      const im = new THREE.InstancedMesh(bucket.geo, bucket.mat, count);
+      for (let i = 0; i < count; i++) {
+        im.setMatrixAt(i, bucket.matrices[i]);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      if (bucket.castShadow) im.castShadow = true;
+      im.receiveShadow = bucket.receiveShadow;
+      targetGroup.add(im);
+      ownedDisposables.push(im);
+      instanceMeshCount += 1;
+    }
+    this.buckets.clear();
+    return instanceMeshCount;
+  }
+}
+
 export interface ArchitectureKitResources {
   geos: {
     box: THREE.BoxGeometry;
@@ -27,6 +149,7 @@ export interface ArchitectureKitResources {
     sphere: THREE.SphereGeometry;
     cone: THREE.ConeGeometry;
     plane: THREE.PlaneGeometry;
+    bollDodec: THREE.DodecahedronGeometry;
   };
   mats: {
     foliageDeep: THREE.MeshToonMaterial;
@@ -47,6 +170,8 @@ export interface ArchitectureKitResources {
     pedestalMarble: THREE.MeshToonMaterial;
     displayScreen: THREE.MeshBasicMaterial;
     pinPaper: THREE.MeshToonMaterial;
+    chalkBoard: THREE.MeshToonMaterial;
+    rugNeutral: THREE.MeshToonMaterial;
     lampShade: THREE.MeshToonMaterial;
     slateDark: THREE.MeshStandardMaterial;
     ceilingBaffle: THREE.MeshToonMaterial;
@@ -91,6 +216,7 @@ export function createArchitectureKitResources(
       sphere: trackGeo(new THREE.SphereGeometry(0.5, 10, 8)),
       cone: trackGeo(new THREE.ConeGeometry(0.5, 1, 8)),
       plane: trackGeo(new THREE.PlaneGeometry(1, 1)),
+      bollDodec: trackGeo(new THREE.DodecahedronGeometry(0.5, 1)),
     },
     mats: {
       foliageDeep: toon(0x3a6443),
@@ -111,6 +237,8 @@ export function createArchitectureKitResources(
       pedestalMarble: toon(0xe6dfd3),
       displayScreen: trackMat(new THREE.MeshBasicMaterial({ color: 0x18202c })),
       pinPaper: toon(0xf1e8d6),
+      chalkBoard: toon(0x2f4b47),
+      rugNeutral: toon(0xe3d4b8),
       lampShade: toon(0xfff1cf, 0xffd58a, 0.35),
       slateDark: trackMat(new THREE.MeshStandardMaterial({ color: 0x232936, roughness: 0.42, metalness: 0.55 })),
       ceilingBaffle: toon(0xcabaa5),
@@ -223,17 +351,27 @@ function buildChair(
   lib: NocturneMaterialLibrary,
   f: CompositionFurniturePlacement,
   seatMat: THREE.Material,
+  batcher?: InteriorInstanceBatcher,
 ) {
+  if (batcher) {
+    const p = { parentX: f.x, parentY: 0, parentZ: f.z, parentRotY: f.rotationY };
+    for (const sx of [-0.2, 0.2]) {
+      for (const sz of [-0.2, 0.2]) {
+        batcher.addBox(kit.geos.box, lib.darkHardwood, 0.045, 0.44, 0.045, sx, 0.22, sz, p);
+      }
+    }
+    batcher.addBox(kit.geos.box, seatMat, 0.48, 0.06, 0.46, 0, 0.45, 0, p);
+    batcher.addBox(kit.geos.box, seatMat, 0.48, 0.38, 0.055, 0, 0.67, -0.2, { ...p, rotX: -0.1 });
+    return;
+  }
   const g = new THREE.Group();
   g.position.set(f.x, 0, f.z);
   g.rotation.y = f.rotationY;
-  // 4 slender tapered legs
   for (const sx of [-0.2, 0.2]) {
     for (const sz of [-0.2, 0.2]) {
       addBoxPart(g, kit, 0.045, 0.44, 0.045, lib.darkHardwood, sx, 0.22, sz);
     }
   }
-  // Contoured seat pad + upright angled backrest
   addBoxPart(g, kit, 0.48, 0.06, 0.46, seatMat, 0, 0.45, 0);
   const back = addBoxPart(g, kit, 0.48, 0.38, 0.055, seatMat, 0, 0.67, -0.2);
   back.rotation.x = -0.1;
@@ -337,18 +475,33 @@ function buildServerRack(
   kit: ArchitectureKitResources,
   f: CompositionFurniturePlacement,
   seed: number,
+  batcher?: InteriorInstanceBatcher,
 ) {
-  const g = new THREE.Group();
-  g.position.set(f.x, 0, f.z);
-  g.rotation.y = f.rotationY;
   const span = Math.max(f.w, f.d);
   const bayCount = Math.max(2, Math.floor(span / 1.15));
   const bayW = span / bayCount;
+  if (batcher) {
+    const p = { parentX: f.x, parentY: 0, parentZ: f.z, parentRotY: f.rotationY };
+    for (let b = 0; b < bayCount; b++) {
+      const bx = -span * 0.5 + (b + 0.5) * bayW;
+      batcher.addBox(kit.geos.box, kit.mats.serverBody, bayW - 0.08, f.h, 0.88, bx, f.h * 0.5, 0, p);
+      batcher.addBox(kit.geos.box, kit.mats.serverTrim, bayW - 0.04, 0.08, 0.92, bx, f.h + 0.02, 0, p);
+      for (let u = 0; u < 6; u++) {
+        const uy = 0.36 + u * 0.38;
+        batcher.addBox(kit.geos.box, kit.mats.serverTrim, bayW - 0.22, 0.22, 0.04, bx, uy, 0.44, p);
+        const ledMat = (seed + b + u) % 5 === 0 ? kit.mats.ledAmber : (b + u) % 2 === 0 ? kit.mats.ledCyan : kit.mats.ledGreen;
+        batcher.addBox(kit.geos.box, ledMat, bayW * 0.28, 0.028, 0.025, bx - bayW * 0.18, uy, 0.465, p);
+      }
+    }
+    return;
+  }
+  const g = new THREE.Group();
+  g.position.set(f.x, 0, f.z);
+  g.rotation.y = f.rotationY;
   for (let b = 0; b < bayCount; b++) {
     const bx = -span * 0.5 + (b + 0.5) * bayW;
     addBoxPart(g, kit, bayW - 0.08, f.h, 0.88, kit.mats.serverBody, bx, f.h * 0.5, 0);
     addBoxPart(g, kit, bayW - 0.04, 0.08, 0.92, kit.mats.serverTrim, bx, f.h + 0.02, 0);
-    // Horizontal modular blade bays with crisp micro LED status bars
     for (let u = 0; u < 6; u++) {
       const uy = 0.36 + u * 0.38;
       addBoxPart(g, kit, bayW - 0.22, 0.22, 0.04, kit.mats.serverTrim, bx, uy, 0.44);
@@ -440,10 +593,13 @@ export function populateRoomComposition(
   wsTargetId: string,
   interactableMeshes: THREE.Mesh[],
   displayHandlesOut?: BuiltWorldDisplayHandle[],
+  ownedDisposables?: Array<{ dispose: () => void }>,
 ): void {
   const roomGroup = new THREE.Group();
   const flY = comp.dimensions.floorY;
   roomGroup.position.set(0, flY, 0);
+  const localDisposables = ownedDisposables ?? [];
+  const batcher = new InteriorInstanceBatcher();
 
   const seatMat =
     comp.districtId === 'commons' || comp.districtId === 'archive'
@@ -457,28 +613,24 @@ export function populateRoomComposition(
     if (prop.kind === 'area-rug') {
       const baseMat = getCachedToon(kit, lib, comp.districtIdentity.rugBaseHex);
       const borderMat = getCachedToon(kit, lib, comp.districtIdentity.rugBorderHex);
-      addBoxPart(roomGroup, kit, prop.w + 0.18, 0.018, prop.d + 0.18, borderMat, prop.x, 0.009, prop.z);
-      addBoxPart(roomGroup, kit, prop.w, 0.022, prop.d, baseMat, prop.x, 0.012, prop.z);
+      batcher.addBox(kit.geos.box, borderMat, prop.w + 0.18, 0.018, prop.d + 0.18, prop.x, 0.009, prop.z);
+      batcher.addBox(kit.geos.box, baseMat, prop.w, 0.022, prop.d, prop.x, 0.012, prop.z);
     } else if (prop.kind === 'standing-lamp') {
       const lx = prop.x;
       const lz = prop.z;
-      addCylPart(roomGroup, kit, 0.18, 0.06, 0.18, lib.bronze, lx, 0.03, lz);
-      addCylPart(roomGroup, kit, 0.028, prop.h - 0.3, 0.028, lib.bronze, lx, prop.h * 0.5, lz);
-      addCylPart(roomGroup, kit, 0.22, 0.28, 0.22, kit.mats.lampShade, lx, prop.h - 0.12, lz);
+      batcher.addBox(kit.geos.cyl, lib.bronze, 0.36, 0.06, 0.36, lx, 0.03, lz, { receiveShadow: false });
+      batcher.addBox(kit.geos.cyl, lib.bronze, 0.056, prop.h - 0.3, 0.056, lx, prop.h * 0.5, lz, { receiveShadow: false });
+      batcher.addBox(kit.geos.cyl, kit.mats.lampShade, 0.44, 0.28, 0.44, lx, prop.h - 0.12, lz, { receiveShadow: false });
     } else if (prop.kind === 'wall-pinboard') {
-      const pg = new THREE.Group();
-      pg.position.set(prop.x, prop.y - flY, prop.z);
-      pg.rotation.y = prop.rotationY;
-      addBoxPart(pg, kit, prop.w + 0.16, prop.h + 0.16, 0.08, lib.warmTimber, 0, 0, 0);
-      addBoxPart(pg, kit, prop.w, prop.h, 0.06, kit.mats.pinPaper, 0, 0, 0.03);
-      addBoxPart(pg, kit, prop.w, 0.06, 0.08, getCachedAccent(kit, prop.accentHex ?? comp.hudMount.accentHex), 0, prop.h * 0.5 - 0.03, 0.05);
-      // Pinned paper note sheets for handcrafted studio life
+      const p = { parentX: prop.x, parentY: prop.y - flY, parentZ: prop.z, parentRotY: prop.rotationY, receiveShadow: false };
+      batcher.addBox(kit.geos.box, lib.warmTimber, prop.w + 0.16, prop.h + 0.16, 0.08, 0, 0, 0, p);
+      batcher.addBox(kit.geos.box, kit.mats.pinPaper, prop.w, prop.h, 0.06, 0, 0, 0.03, p);
+      batcher.addBox(kit.geos.box, getCachedAccent(kit, prop.accentHex ?? comp.hudMount.accentHex), prop.w, 0.06, 0.08, 0, prop.h * 0.5 - 0.03, 0.05, p);
       const sheetCount = Math.min(4, Math.max(2, Math.floor(prop.w / 1.05)));
       for (let s = 0; s < sheetCount; s++) {
         const sx = -prop.w * 0.34 + (s / Math.max(1, sheetCount - 1)) * prop.w * 0.68;
-        addBoxPart(pg, kit, 0.62, 0.48, 0.02, kit.mats.pedestalMarble, sx, s % 2 === 0 ? 0.18 : -0.16, 0.075);
+        batcher.addBox(kit.geos.box, kit.mats.pedestalMarble, 0.62, 0.48, 0.02, sx, s % 2 === 0 ? 0.18 : -0.16, 0.075, p);
       }
-      roomGroup.add(pg);
     }
   }
 
@@ -505,31 +657,19 @@ export function populateRoomComposition(
     const beamDepth = Math.max(3.5, rD - 0.12);
     const slabY = ceilLocalY + 0.34;
     const beamY = slabY - 0.12;
+    const lowerChordMat = comp.ceilingDetails.style === 'steel-truss' ? lib.bronze : trimMat;
     for (let i = 0; i < beamCount; i++) {
       const bx = rCx - rW * 0.42 + (i / (beamCount - 1)) * rW * 0.84;
-      addBoxPart(roomGroup, kit, 0.24, 0.36, beamDepth, beamMat, bx, beamY, rCz);
-      // Contrast lower chord strip on steel trusses & timber beams for strong ceiling readability
-      addBoxPart(
-        roomGroup,
-        kit,
-        0.26,
-        0.045,
-        beamDepth,
-        comp.ceilingDetails.style === 'steel-truss' ? lib.bronze : trimMat,
-        bx,
-        beamY - 0.19,
-        rCz,
-      );
+      batcher.addBox(kit.geos.box, beamMat, 0.24, 0.36, beamDepth, bx, beamY, rCz);
+      batcher.addBox(kit.geos.box, lowerChordMat, 0.26, 0.045, beamDepth, bx, beamY - 0.19, rCz);
     }
-    // Full-width cross tie-beam anchoring ceiling grid visually wall-to-wall
-    addBoxPart(roomGroup, kit, Math.max(4, rW - 0.12), 0.28, 0.22, beamMat, rCx, beamY + 0.03, rCz);
-    addBoxPart(
-      roomGroup,
-      kit,
+    batcher.addBox(kit.geos.box, beamMat, Math.max(4, rW - 0.12), 0.28, 0.22, rCx, beamY + 0.03, rCz);
+    batcher.addBox(
+      kit.geos.box,
+      comp.ceilingDetails.style === 'steel-truss' ? accentMat : lib.bronze,
       Math.max(4, rW - 0.12),
       0.045,
       0.24,
-      comp.ceilingDetails.style === 'steel-truss' ? accentMat : lib.bronze,
       rCx,
       beamY - 0.12,
       rCz,
@@ -537,8 +677,7 @@ export function populateRoomComposition(
 
     // Wall pilasters flanking the HUD & rhythmic bays along wide walls + continuous baseboard
     const hudHalfW = comp.hudMount.widthM * 0.5;
-    addBoxPart(roomGroup, kit, Math.max(4, rW - 0.16), 0.18, 0.14, trimMat, rCx, 0.09, hudWallZLocal + wallFaceOffset);
-    // Split horizontal dado rail cleanly around the display frame so it never crosses the screen
+    batcher.addBox(kit.geos.box, trimMat, Math.max(4, rW - 0.16), 0.18, 0.14, rCx, 0.09, hudWallZLocal + wallFaceOffset);
     const dadoLeftEdge = comp.dimensions.minX + 0.08;
     const dadoRightEdge = comp.dimensions.maxX - 0.08;
     const gapHalfW = hudHalfW + 0.18;
@@ -546,28 +685,27 @@ export function populateRoomComposition(
     const gapRight = comp.hudMount.localCenter.x + gapHalfW;
     if (gapLeft - dadoLeftEdge > 0.25) {
       const segW = gapLeft - dadoLeftEdge;
-      addBoxPart(roomGroup, kit, segW, 0.05, 0.1, lib.bronze, dadoLeftEdge + segW * 0.5, comp.districtIdentity.dadoHeightM, hudWallZLocal + wallFaceOffset);
+      batcher.addBox(kit.geos.box, lib.bronze, segW, 0.05, 0.1, dadoLeftEdge + segW * 0.5, comp.districtIdentity.dadoHeightM, hudWallZLocal + wallFaceOffset);
     }
     if (dadoRightEdge - gapRight > 0.25) {
       const segW = dadoRightEdge - gapRight;
-      addBoxPart(roomGroup, kit, segW, 0.05, 0.1, lib.bronze, gapRight + segW * 0.5, comp.districtIdentity.dadoHeightM, hudWallZLocal + wallFaceOffset);
+      batcher.addBox(kit.geos.box, lib.bronze, segW, 0.05, 0.1, gapRight + segW * 0.5, comp.districtIdentity.dadoHeightM, hudWallZLocal + wallFaceOffset);
     }
     const pilasterSpacing = rW >= 24 ? 7.2 : 5.8;
     const pilCount = Math.max(2, Math.floor((rW - 1.6) / pilasterSpacing) + 1);
     for (let p = 0; p < pilCount; p++) {
       const px = comp.dimensions.minX + 1.1 + (p / Math.max(1, pilCount - 1)) * (rW - 2.2);
-      // Skip pilasters overlapping the physical wall display anchor zone
       if (Math.abs(px - comp.hudMount.localCenter.x) < comp.hudMount.widthM * 0.5 + 0.72) continue;
-      addBoxPart(roomGroup, kit, 0.28, slabY + 0.06, 0.22, trimMat, px, (slabY + 0.06) * 0.5, hudWallZLocal + wallFaceOffset * 1.15);
-      addBoxPart(roomGroup, kit, 0.34, 0.08, 0.26, lib.bronze, px, comp.districtIdentity.dadoHeightM, hudWallZLocal + wallFaceOffset * 1.25);
+      batcher.addBox(kit.geos.box, trimMat, 0.28, slabY + 0.06, 0.22, px, (slabY + 0.06) * 0.5, hudWallZLocal + wallFaceOffset * 1.15);
+      batcher.addBox(kit.geos.box, lib.bronze, 0.34, 0.08, 0.26, px, comp.districtIdentity.dadoHeightM, hudWallZLocal + wallFaceOffset * 1.25);
     }
 
     // Flanking architectural wall sconces framing the wall display anchor
     for (const side of [-1, 1]) {
       const sx = comp.hudMount.localCenter.x + side * (hudHalfW + 0.58);
       if (sx > comp.dimensions.minX + 0.8 && sx < comp.dimensions.maxX - 0.8) {
-        addBoxPart(roomGroup, kit, 0.22, slabY + 0.06, 0.18, trimMat, sx, (slabY + 0.06) * 0.5, hudWallZLocal + wallFaceOffset * 1.15);
-        addBoxPart(roomGroup, kit, 0.1, 0.58, 0.12, kit.mats.lampShade, sx, 2.25, hudWallZLocal + wallFaceOffset * 2.2);
+        batcher.addBox(kit.geos.box, trimMat, 0.22, slabY + 0.06, 0.18, sx, (slabY + 0.06) * 0.5, hudWallZLocal + wallFaceOffset * 1.15);
+        batcher.addBox(kit.geos.box, kit.mats.lampShade, 0.1, 0.58, 0.12, sx, 2.25, hudWallZLocal + wallFaceOffset * 2.2);
       }
     }
 
@@ -576,14 +714,15 @@ export function populateRoomComposition(
     const pz = comp.primaryWorkstation.z;
     const pendantY = Math.max(3.55, slabY - 0.92);
     const rodH = Math.max(0.35, slabY - pendantY + 0.08);
-    addCylPart(roomGroup, kit, 0.025, rodH, 0.025, lib.bronze, px, slabY - rodH * 0.5 + 0.04, pz);
-    addCylPart(roomGroup, kit, 0.38, 0.14, 0.38, trimMat, px, pendantY + 0.06, pz);
-    addCylPart(roomGroup, kit, 0.28, 0.08, 0.28, kit.mats.lampShade, px, pendantY - 0.02, pz);
+    batcher.addBox(kit.geos.cyl, lib.bronze, 0.05, rodH, 0.05, px, slabY - rodH * 0.5 + 0.04, pz, { receiveShadow: false });
+    batcher.addBox(kit.geos.cyl, trimMat, 0.76, 0.14, 0.76, px, pendantY + 0.06, pz, { receiveShadow: false });
+    batcher.addBox(kit.geos.cyl, kit.mats.lampShade, 0.56, 0.08, 0.56, px, pendantY - 0.02, pz, { receiveShadow: false });
   }
 
   // 3. Unified physical wall-mounted display anchor (derived from WORLD_DISPLAY_REGISTRY)
   const displayDef = getWorldDisplayForRoom(comp.roomId);
   if (displayDef) {
+    const displayDisposables: Array<THREE.BufferGeometry | THREE.Material | THREE.Texture> = [];
     const displayCtx: DisplayKitContext = {
       unitBox: kit.geos.box,
       unitCyl: kit.geos.cyl,
@@ -595,7 +734,7 @@ export function populateRoomComposition(
         ceilingBaffle: kit.mats.ceilingBaffle,
         lampShade: kit.mats.lampShade,
       },
-      disposables: kit.disposables,
+      disposables: displayDisposables,
       getBezelMat: (tone) =>
         getCachedBezel(kit, tone as DistrictArchitecturalIdentity['bezelStyle']),
       getAccentMat: (hex) => getCachedAccent(kit, hex),
@@ -609,14 +748,15 @@ export function populateRoomComposition(
       wsTargetId,
       interactableMeshes,
     );
+    localDisposables.push(...displayDisposables);
     displayHandlesOut?.push(handle);
   }
 
-  // 4. Populate curated multi-part furniture pieces
+  // 4. Populate curated multi-part furniture pieces (repeated micro-parts batched into InstancedMesh)
   comp.furniture.forEach((f, idx) => {
     const seed = idx * 11 + comp.floorIndex * 7 + comp.roomName.length;
     if (f.kind === 'chair') {
-      buildChair(roomGroup, kit, lib, f, seatMat);
+      buildChair(roomGroup, kit, lib, f, seatMat, batcher);
     } else if (f.kind === 'planter') {
       buildPlanter(roomGroup, kit, lib, f, seed);
     } else if (f.kind === 'pedestal') {
@@ -624,7 +764,7 @@ export function populateRoomComposition(
     } else if (f.kind === 'trophy-case') {
       buildTrophyCase(roomGroup, kit, lib, f, comp.hudMount.accentHex);
     } else if (f.kind === 'server-rack') {
-      buildServerRack(roomGroup, kit, f, seed);
+      buildServerRack(roomGroup, kit, f, seed, batcher);
     } else if (f.kind === 'lecture-row') {
       buildLectureRow(roomGroup, kit, lib, f, seatMat);
     } else if (f.kind === 'sofa-cluster') {
@@ -632,80 +772,74 @@ export function populateRoomComposition(
     } else if (f.kind === 'podium') {
       buildPodium(roomGroup, kit, lib, f, wsTargetId, interactableMeshes);
     } else if (f.kind === 'console') {
-      // Sleek low-profile sloped control console so the wall-mounted HUD stays 100% unobstructed
       const base = addBoxPart(roomGroup, kit, f.w, f.h - 0.14, f.d, trimMat, f.x, (f.h - 0.14) * 0.5, f.z, true);
-      addBoxPart(roomGroup, kit, f.w + 0.14, 0.1, f.d + 0.14, lib.travertine, f.x, f.h - 0.05, f.z);
+      batcher.addBox(kit.geos.box, lib.travertine, f.w + 0.14, 0.1, f.d + 0.14, f.x, f.h - 0.05, f.z);
       const deck = addBoxPart(roomGroup, kit, f.w * 0.78, 0.07, f.d * 0.54, kit.mats.displayScreen, f.x, f.h + 0.06, f.z);
       deck.rotation.x = isNorthHud ? 0.24 : -0.24;
-      addBoxPart(roomGroup, kit, f.w * 0.82, 0.04, 0.07, accentMat, f.x, f.h + 0.03, f.z + (isNorthHud ? 0.26 : -0.26));
+      batcher.addBox(kit.geos.box, accentMat, f.w * 0.82, 0.04, 0.07, f.x, f.h + 0.03, f.z + (isNorthHud ? 0.26 : -0.26));
       base.userData = { interactableId: wsTargetId };
       deck.userData = { interactableId: wsTargetId };
       interactableMeshes.push(base, deck);
     } else if (f.kind === 'kiosk') {
-      // Waist-height architectural touch podium preserving clear view to the wall display
       const body = addBoxPart(roomGroup, kit, f.w * 0.74, f.h * 0.94, f.d * 0.66, trimMat, f.x, f.h * 0.47, f.z, true);
-      addBoxPart(roomGroup, kit, f.w * 0.82, 0.1, f.d * 0.76, lib.bronze, f.x, 0.05, f.z);
-      addBoxPart(roomGroup, kit, f.w * 0.8, 0.08, f.d * 0.72, lib.travertine, f.x, f.h * 0.94, f.z);
+      batcher.addBox(kit.geos.box, lib.bronze, f.w * 0.82, 0.1, f.d * 0.76, f.x, 0.05, f.z);
+      batcher.addBox(kit.geos.box, lib.travertine, f.w * 0.8, 0.08, f.d * 0.72, f.x, f.h * 0.94, f.z);
       const panel = addBoxPart(roomGroup, kit, f.w * 0.66, 0.06, f.d * 0.5, kit.mats.displayScreen, f.x, f.h * 0.94 + 0.09, f.z);
       panel.rotation.x = isNorthHud ? 0.28 : -0.28;
-      addBoxPart(roomGroup, kit, f.w * 0.72, 0.035, 0.06, accentMat, f.x, f.h * 0.94 + 0.04, f.z + (isNorthHud ? f.d * 0.28 : -f.d * 0.28));
+      batcher.addBox(kit.geos.box, accentMat, f.w * 0.72, 0.035, 0.06, f.x, f.h * 0.94 + 0.04, f.z + (isNorthHud ? f.d * 0.28 : -f.d * 0.28));
       body.userData = { interactableId: wsTargetId };
       panel.userData = { interactableId: wsTargetId };
       interactableMeshes.push(body, panel);
     } else if (f.kind === 'counter') {
       const ctr = addBoxPart(roomGroup, kit, f.w, f.h - 0.12, f.d, kit.mats.slateDark, f.x, (f.h - 0.12) * 0.5, f.z, true);
-      addBoxPart(roomGroup, kit, f.w + 0.22, 0.14, f.d + 0.24, lib.travertine, f.x, f.h - 0.06, f.z);
-      addBoxPart(roomGroup, kit, f.w * 0.92, 0.055, 0.09, lib.bronze, f.x, f.h * 0.6, f.z + f.d * 0.5 + 0.02);
-      // Ledger stack & divider fin
-      addBoxPart(roomGroup, kit, 0.42, 0.08, 0.5, kit.bookMats[seed % kit.bookMats.length], f.x - f.w * 0.28, f.h + 0.04, f.z);
-      addBoxPart(roomGroup, kit, 0.06, 0.28, f.d * 0.65, lib.clearGlass, f.x + f.w * 0.06, f.h + 0.14, f.z);
+      batcher.addBox(kit.geos.box, lib.travertine, f.w + 0.22, 0.14, f.d + 0.24, f.x, f.h - 0.06, f.z);
+      batcher.addBox(kit.geos.box, lib.bronze, f.w * 0.92, 0.055, 0.09, f.x, f.h * 0.6, f.z + f.d * 0.5 + 0.02);
+      batcher.addBox(kit.geos.box, kit.bookMats[seed % kit.bookMats.length], 0.42, 0.08, 0.5, f.x - f.w * 0.28, f.h + 0.04, f.z);
+      batcher.addBox(kit.geos.box, lib.clearGlass, 0.06, 0.28, f.d * 0.65, f.x + f.w * 0.06, f.h + 0.14, f.z);
       ctr.userData = { interactableId: wsTargetId };
       interactableMeshes.push(ctr);
     } else if (f.kind === 'desk') {
       const top = addBoxPart(roomGroup, kit, f.w, 0.09, f.d, lib.warmTimber, f.x, f.h - 0.045, f.z, true);
       for (const sx of [-1, 1]) {
-        addBoxPart(roomGroup, kit, 0.12, f.h - 0.09, f.d - 0.2, kit.mats.slateDark, f.x + sx * (f.w * 0.5 - 0.2), (f.h - 0.09) * 0.5, f.z);
+        batcher.addBox(kit.geos.box, kit.mats.slateDark, 0.12, f.h - 0.09, f.d - 0.2, f.x + sx * (f.w * 0.5 - 0.2), (f.h - 0.09) * 0.5, f.z);
       }
-      // Side-offset low-profile slim laptop/display + book stack + brass task lamp (keeps HUD view crystal clear)
       const monX = f.x + f.w * 0.26;
       const laptopBase = addBoxPart(roomGroup, kit, 0.52, 0.03, 0.36, kit.mats.slateDark, monX, f.h + 0.015, f.z);
       const laptopScr = addBoxPart(roomGroup, kit, 0.52, 0.28, 0.03, kit.mats.displayScreen, monX, f.h + 0.15, f.z - (isNorthHud ? -0.16 : 0.16));
       laptopScr.rotation.x = isNorthHud ? -0.22 : 0.22;
-      addBoxPart(roomGroup, kit, 0.38, 0.075, 0.46, kit.bookMats[seed % kit.bookMats.length], f.x - f.w * 0.08, f.h + 0.04, f.z + 0.05);
-      addBoxPart(roomGroup, kit, 0.16, 0.03, 0.16, lib.bronze, f.x - f.w * 0.32, f.h + 0.015, f.z - 0.1);
-      addBoxPart(roomGroup, kit, 0.032, 0.28, 0.032, lib.bronze, f.x - f.w * 0.32, f.h + 0.16, f.z - 0.1);
-      addBoxPart(roomGroup, kit, 0.2, 0.09, 0.2, kit.mats.lampShade, f.x - f.w * 0.32, f.h + 0.32, f.z - 0.1);
+      batcher.addBox(kit.geos.box, kit.bookMats[seed % kit.bookMats.length], 0.38, 0.075, 0.46, f.x - f.w * 0.08, f.h + 0.04, f.z + 0.05);
+      batcher.addBox(kit.geos.box, lib.bronze, 0.16, 0.03, 0.16, f.x - f.w * 0.32, f.h + 0.015, f.z - 0.1);
+      batcher.addBox(kit.geos.box, lib.bronze, 0.032, 0.28, 0.032, f.x - f.w * 0.32, f.h + 0.16, f.z - 0.1);
+      batcher.addBox(kit.geos.box, kit.mats.lampShade, 0.2, 0.09, 0.2, f.x - f.w * 0.32, f.h + 0.32, f.z - 0.1);
       top.userData = { interactableId: wsTargetId };
       laptopBase.userData = { interactableId: wsTargetId };
       laptopScr.userData = { interactableId: wsTargetId };
       interactableMeshes.push(top, laptopBase, laptopScr);
     } else if (f.kind === 'table') {
-      // Collaboration/reading table with open folios, books & lamp (zero upright monitor blocking!)
       const top = addBoxPart(roomGroup, kit, f.w, 0.09, f.d, lib.warmTimber, f.x, f.h - 0.045, f.z, true);
       for (const sx of [-1, 1]) {
-        addBoxPart(roomGroup, kit, 0.12, f.h - 0.09, f.d - 0.24, kit.mats.slateDark, f.x + sx * (f.w * 0.5 - 0.22), (f.h - 0.09) * 0.5, f.z);
+        batcher.addBox(kit.geos.box, kit.mats.slateDark, 0.12, f.h - 0.09, f.d - 0.24, f.x + sx * (f.w * 0.5 - 0.22), (f.h - 0.09) * 0.5, f.z);
       }
-      // Open architectural sketchbook folio + book stack + table lamp
-      addBoxPart(roomGroup, kit, 0.64, 0.025, 0.44, kit.mats.pedestalMarble, f.x - 0.12, f.h + 0.015, f.z + 0.04);
-      addBoxPart(roomGroup, kit, 0.36, 0.075, 0.44, kit.bookMats[seed % kit.bookMats.length], f.x + f.w * 0.28, f.h + 0.04, f.z - 0.06);
-      addBoxPart(roomGroup, kit, 0.32, 0.055, 0.38, kit.bookMats[(seed + 2) % kit.bookMats.length], f.x + f.w * 0.28, f.h + 0.105, f.z - 0.06);
-      addCylPart(roomGroup, kit, 0.09, 0.03, 0.09, lib.bronze, f.x - f.w * 0.3, f.h + 0.015, f.z - 0.08);
-      addCylPart(roomGroup, kit, 0.024, 0.26, 0.024, lib.bronze, f.x - f.w * 0.3, f.h + 0.15, f.z - 0.08);
-      addCylPart(roomGroup, kit, 0.18, 0.12, 0.18, kit.mats.lampShade, f.x - f.w * 0.3, f.h + 0.29, f.z - 0.08);
+      batcher.addBox(kit.geos.box, kit.mats.pedestalMarble, 0.64, 0.025, 0.44, f.x - 0.12, f.h + 0.015, f.z + 0.04);
+      batcher.addBox(kit.geos.box, kit.bookMats[seed % kit.bookMats.length], 0.36, 0.075, 0.44, f.x + f.w * 0.28, f.h + 0.04, f.z - 0.06);
+      batcher.addBox(kit.geos.box, kit.bookMats[(seed + 2) % kit.bookMats.length], 0.32, 0.055, 0.38, f.x + f.w * 0.28, f.h + 0.105, f.z - 0.06);
+      batcher.addBox(kit.geos.cyl, lib.bronze, 0.18, 0.03, 0.18, f.x - f.w * 0.3, f.h + 0.015, f.z - 0.08, { receiveShadow: false });
+      batcher.addBox(kit.geos.cyl, lib.bronze, 0.048, 0.26, 0.048, f.x - f.w * 0.3, f.h + 0.15, f.z - 0.08, { receiveShadow: false });
+      batcher.addBox(kit.geos.cyl, kit.mats.lampShade, 0.36, 0.12, 0.36, f.x - f.w * 0.3, f.h + 0.29, f.z - 0.08, { receiveShadow: false });
       top.userData = { interactableId: wsTargetId };
       interactableMeshes.push(top);
     } else if (f.kind === 'bench') {
-      addBoxPart(roomGroup, kit, f.w, 0.1, f.d, lib.warmTimber, f.x, f.h - 0.05, f.z, true);
-      addBoxPart(roomGroup, kit, f.w - 0.16, f.h - 0.1, f.d - 0.34, kit.mats.slateDark, f.x, (f.h - 0.1) * 0.5, f.z);
-      addBoxPart(roomGroup, kit, f.w - 0.14, 0.06, f.d - 0.1, seatMat, f.x, f.h + 0.03, f.z);
+      batcher.addBox(kit.geos.box, lib.warmTimber, f.w, 0.1, f.d, f.x, f.h - 0.05, f.z, { castShadow: true });
+      batcher.addBox(kit.geos.box, kit.mats.slateDark, f.w - 0.16, f.h - 0.1, f.d - 0.34, f.x, (f.h - 0.1) * 0.5, f.z);
+      batcher.addBox(kit.geos.box, seatMat, f.w - 0.14, 0.06, f.d - 0.1, f.x, f.h + 0.03, f.z);
     } else if (f.kind === 'bookshelf') {
-      addBoxPart(roomGroup, kit, f.w, f.h, f.d, lib.darkHardwood, f.x, f.h * 0.5, f.z, true);
-      addBoxPart(roomGroup, kit, f.w + 0.14, 0.12, f.d + 0.14, lib.bronze, f.x, f.h + 0.04, f.z);
+      batcher.addBox(kit.geos.box, lib.darkHardwood, f.w, f.h, f.d, f.x, f.h * 0.5, f.z, { castShadow: true });
+      batcher.addBox(kit.geos.box, lib.bronze, f.w + 0.14, 0.12, f.d + 0.14, f.x, f.h + 0.04, f.z);
       const isAlongZ = f.d > f.w;
       const shelfSpan = isAlongZ ? f.d : f.w;
       let shelfIdx = 0;
       for (let sy = 0.56; sy < f.h - 0.3; sy += 0.65) {
-        addBoxPart(roomGroup, kit, f.w + 0.05, 0.055, f.d + 0.05, lib.warmTimber, f.x, sy, f.z);
+        batcher.addBox(kit.geos.box, lib.warmTimber, f.w + 0.05, 0.055, f.d + 0.05, f.x, sy, f.z);
         const count = Math.max(4, Math.floor((shelfSpan - 0.3) / 0.28));
         const slot = (shelfSpan - 0.24) / count;
         for (let b = 0; b < count; b++) {
@@ -714,9 +848,9 @@ export function populateRoomComposition(
           const bh = 0.3 + (bSeed % 5) * 0.04;
           const offset = -shelfSpan * 0.5 + 0.12 + (b + 0.5) * slot;
           if (isAlongZ) {
-            addBoxPart(roomGroup, kit, f.w * 0.82, bh, slot * 0.82, kit.bookMats[bSeed % kit.bookMats.length], f.x, sy + 0.025 + bh * 0.5, f.z + offset);
+            batcher.addBox(kit.geos.box, kit.bookMats[bSeed % kit.bookMats.length], f.w * 0.82, bh, slot * 0.82, f.x, sy + 0.025 + bh * 0.5, f.z + offset);
           } else {
-            addBoxPart(roomGroup, kit, slot * 0.82, bh, f.d * 0.82, kit.bookMats[bSeed % kit.bookMats.length], f.x + offset, sy + 0.025 + bh * 0.5, f.z);
+            batcher.addBox(kit.geos.box, kit.bookMats[bSeed % kit.bookMats.length], slot * 0.82, bh, f.d * 0.82, f.x + offset, sy + 0.025 + bh * 0.5, f.z);
           }
         }
         shelfIdx += 1;
@@ -724,5 +858,7 @@ export function populateRoomComposition(
     }
   });
 
+  // Flush all batched static furniture, books, server racks, beams, pilasters & pinboards into minimal InstancedMeshes
+  batcher.flush(roomGroup, localDisposables);
   interiorGroup.add(roomGroup);
 }

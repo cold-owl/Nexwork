@@ -47,7 +47,7 @@ test.describe('Admin console and Gmail OAuth readiness', () => {
     monitor.detach();
   });
 
-  test('admin dashboard survives partial system-health and email-status payloads', async ({ page }) => {
+  test('UI fault-injection: admin dashboard survives partial system-health and email-status payloads', async ({ page }) => {
     const monitor = attachRuntimeMonitor(page);
     await page.route('**/api/auth/me', async (route) => {
       await route.fulfill({

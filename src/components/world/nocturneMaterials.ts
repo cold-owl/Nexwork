@@ -74,6 +74,7 @@ export interface NocturneMaterialLibrary {
   fountainRipple: THREE.MeshToonMaterial;
   // Dynamic Day / Evening / Night storybook palette calibration (zero rebuilds)
   applyTimeOfDay: (mode: 'day' | 'evening' | 'night') => void;
+  refreshTexturesAfterContextRestore: () => void;
   dispose: () => void;
 }
 
@@ -768,6 +769,13 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
     ambientCitizen,
     fountainRipple,
     applyTimeOfDay,
+    refreshTexturesAfterContextRestore: () => {
+      for (const d of disposables) {
+        if (d instanceof THREE.Texture) {
+          d.needsUpdate = true;
+        }
+      }
+    },
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

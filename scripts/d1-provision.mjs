@@ -298,16 +298,19 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
   '0027_ai_authored_academy_plans.sql',
   '0028_academy_integrity_and_quotas.sql',
   '0029_distributed_rate_limits.sql',
+  '0030_academy_session_lifecycle.sql',
+  '0031_realtime_tickets.sql',
 ]);
 
 export const MIGRATION_RANGE_LABEL = `0001-${String(ALL_MIGRATIONS_FULL.length).padStart(4, '0')}`;
-export const EXPECTED_FULL_INDEX_COUNT = 222;
+export const EXPECTED_FULL_INDEX_COUNT = 225;
 export const EXPECTED_FULL_TRIGGER_COUNT = 35;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
   'academy_ai_usage_reservations', 'academy_concept_mastery', 'academy_forum_posts', 'academy_forum_replies',
   'academy_forum_reports', 'academy_lesson_progress', 'academy_lesson_sessions', 'academy_learner_profiles',
-  'academy_mentor_messages', 'academy_submissions', 'academy_generated_plans', 'rate_limit_buckets',
+  'academy_mentor_messages', 'academy_session_heartbeats', 'academy_submissions', 'academy_generated_plans',
+  'academy_video_metadata', 'rate_limit_buckets', 'realtime_ws_tickets',
   'account_restrictions', 'ai_usage_logs', 'api_keys', 'async_team_updates',
   'attribution_disputes', 'audit_logs', 'automation_executions', 'bookmarks',
   'cloud_workspace_records', 'community_accepted_answers', 'community_bookmarks',
@@ -459,6 +462,18 @@ export function validateMigrationFileSequence(dirPath = path.resolve(process.cwd
           const dropped = [...stripped.matchAll(/\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)/gi)].map((m) => m[1]);
           if (
             dropped.some((t) => !allowedDrops.has(t)) ||
+            /\bDROP\s+COLUMN\b/i.test(stripped) ||
+            /\bTRUNCATE\b/i.test(stripped)
+          ) {
+            destructiveHits.push(file);
+          }
+        } else if (file === '0030_academy_session_lifecycle.sql') {
+          const dropped = [...stripped.matchAll(/\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)/gi)].map((m) => m[1]);
+          const hasRename = /ALTER\s+TABLE\s+academy_lesson_sessions_v2\s+RENAME\s+TO\s+academy_lesson_sessions\b/i.test(stripped);
+          if (
+            dropped.length !== 1 ||
+            dropped[0] !== 'academy_lesson_sessions' ||
+            !hasRename ||
             /\bDROP\s+COLUMN\b/i.test(stripped) ||
             /\bTRUNCATE\b/i.test(stripped)
           ) {

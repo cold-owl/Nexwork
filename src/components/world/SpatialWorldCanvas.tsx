@@ -63,13 +63,17 @@ import {
   type Vec3Like,
 } from '../../lib/portalProjection';
 import {
+  QUALITY_PROFILES,
   WORLD_ENVELOPE,
+  classifyGpuClass,
   getMasterplanCenterWorld,
   getMasterplanDistrictById,
+  selectInitialQualityProfile,
   selectNextQualityProfile,
   type MasterplanDistrictId,
   type QualityProfileId,
 } from '../../lib/nocturneMasterplan';
+import { safeDisposeResource } from './engine/assetLifecycle';
 import {
   DISTRICT_ARCHITECTURE_SPECS,
   buildDistrictChoreographyPath,
@@ -286,14 +290,14 @@ export default function SpatialWorldCanvas() {
   onSanctuarySelectRef.current = setSanctuarySelection;
   onFocusRegionRef.current = setFocusedTaskRegion;
 
-  const shouldUseWebGL = tierConfig.useWebGL && !contextLost;
+  const shouldUseWebGL = tierConfig.useWebGL;
 
   useEffect(() => {
-    setWorldFallback(!shouldUseWebGL);
+    setWorldFallback(!shouldUseWebGL || contextLost);
     if (!shouldUseWebGL) {
       setWorldReady(true);
     }
-  }, [shouldUseWebGL, setWorldFallback, setWorldReady]);
+  }, [shouldUseWebGL, contextLost, setWorldFallback, setWorldReady]);
 
   useEffect(() => {
     applyThemeRef.current(theme);
@@ -430,11 +434,17 @@ export default function SpatialWorldCanvas() {
     camera.lookAt(currentTarget);
 
     const isDarkInit = themeRef.current === 'dark';
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.05);
+    const buildEnvTarget = (): THREE.WebGLRenderTarget => {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      try {
+        return pmrem.fromScene(new RoomEnvironment(), 0.05);
+      } finally {
+        pmrem.dispose();
+      }
+    };
+    let envTarget = buildEnvTarget();
     scene.environment = envTarget.texture;
     scene.environmentIntensity = 0.25;
-    pmrem.dispose();
 
     // Unified 3-point cel-shaded illustration lighting (matches IllustratedArtifactViewport)
     const hemi = new THREE.HemisphereLight(
@@ -873,13 +883,20 @@ export default function SpatialWorldCanvas() {
       }
     };
 
-    let currentQualityProfile: QualityProfileId = isSw
-      ? 'performance'
-      : initialMobile
-        ? 'mobile'
-        : initialTier.tier === 'full'
-          ? 'high'
-          : 'balanced';
+    const gpuClass = classifyGpuClass(capsRef.current.rendererName, isSw);
+    let currentQualityProfile: QualityProfileId = selectInitialQualityProfile({
+      rendererName: capsRef.current.rendererName,
+      isSoftwareGl: isSw,
+      webgl2Supported: capsRef.current.webgl2Supported,
+      deviceMemoryGb: capsRef.current.deviceMemoryGb,
+      hardwareConcurrency: capsRef.current.hardwareConcurrency,
+      maxTextureSize: capsRef.current.maxTextureSize,
+      saveData: capsRef.current.saveData,
+      reducedMotion: capsRef.current.reducedMotion,
+    });
+    let contextRestoreCount = 0;
+    let restoreFailureCount = 0;
+    let lastStreamingSnapshot: StreamingSnapshot | null = null;
     let slowFrameStreak = 0;
     let fastFrameStreak = 0;
     let avgFrameMs = 16.0;
@@ -905,6 +922,7 @@ export default function SpatialWorldCanvas() {
         activeInteriorDistrictId,
         profileId: currentQualityProfile,
       });
+      lastStreamingSnapshot = snapshot;
 
       if (forceEmit || nowMs - lastSnapshotEmitTime >= 400) {
         lastSnapshotEmitTime = nowMs;
@@ -985,8 +1003,35 @@ export default function SpatialWorldCanvas() {
     };
     (window as unknown as Record<string, unknown>).__draftworkRendererMetrics = () =>
       collectRendererMetrics(renderer);
+    (window as unknown as Record<string, unknown>).__draftworkWorldDebug = () => ({
+      profile: currentQualityProfile,
+      gpuClass,
+      contextLost: glLost,
+      contextRestoreCount,
+      restoreFailureCount,
+      renderer: collectRendererMetrics(renderer),
+      lifecycle: masterplan.getLifecycleStats(),
+      streaming: lastStreamingSnapshot,
+    });
+
+    const clampDrawDistance = (
+      requested: 'near' | 'medium' | 'far',
+      maxAllowed: 'near' | 'medium' | 'far',
+    ): 'near' | 'medium' | 'far' => {
+      const order: Record<'near' | 'medium' | 'far', number> = { near: 0, medium: 1, far: 2 };
+      return order[requested] <= order[maxAllowed] ? requested : maxAllowed;
+    };
+
+    const clampCrowdDensity = (
+      requested: 'off' | 'low' | 'medium' | 'high',
+      maxAllowed: 'off' | 'low' | 'medium' | 'high',
+    ): 'off' | 'low' | 'medium' | 'high' => {
+      const order: Record<'off' | 'low' | 'medium' | 'high', number> = { off: 0, low: 1, medium: 2, high: 3 };
+      return order[requested] <= order[maxAllowed] ? requested : maxAllowed;
+    };
 
     const applyLightingPreset = (tod: 'day' | 'evening' | 'night') => {
+      const prof = QUALITY_PROFILES[currentQualityProfile];
       const next = applyWorldLightingPreset(
         {
           scene,
@@ -1001,11 +1046,47 @@ export default function SpatialWorldCanvas() {
           applyMasterplanTimeOfDay: (nextTod) => masterplanMats.applyTimeOfDay(nextTod),
         },
         tod,
-        settingsRef.current.drawDistance,
+        clampDrawDistance(settingsRef.current.drawDistance, prof.drawDistance),
       );
-      targetRimIntensity = next.targetRimIntensity;
-      targetHubIntensity = next.targetHubIntensity;
+      if (prof.lightingComplexity === 'minimal') {
+        targetRimIntensity = next.targetRimIntensity * 0.45;
+        targetHubIntensity = 0;
+        hubPoint.intensity = 0;
+        cursorLight.intensity = 0;
+      } else {
+        targetRimIntensity = next.targetRimIntensity;
+        targetHubIntensity = next.targetHubIntensity;
+      }
     };
+
+    const applyQualityProfileLive = (profileId: QualityProfileId, syncStreaming = false) => {
+      const prof = QUALITY_PROFILES[profileId];
+      const s = settingsRef.current;
+      const nextDpr = computeAdaptivePixelRatio({
+        isSoftwareGl: isSw,
+        maxPixelRatio: Math.min(initialTier.maxPixelRatio, prof.pixelRatioCap),
+        resolutionScale: s.resolutionScale,
+      });
+      renderer.setPixelRatio(nextDpr);
+      const wantShadows = !isSw && prof.enableShadows && initialTier.shadows && s.shadows;
+      renderer.shadowMap.enabled = wantShadows;
+      keyLight.castShadow = wantShadows;
+      if (wantShadows && prof.shadowMapSize > 0) {
+        const nextMapSize = prof.shadowMapSize;
+        if (keyLight.shadow.mapSize.x !== nextMapSize || keyLight.shadow.mapSize.y !== nextMapSize) {
+          keyLight.shadow.mapSize.set(nextMapSize, nextMapSize);
+          if (keyLight.shadow.map) {
+            safeDisposeResource(keyLight.shadow.map);
+            keyLight.shadow.map = null;
+          }
+        }
+      }
+      applyLightingPreset(s.timeOfDay);
+      if (syncStreaming) {
+        runMasterplanStreaming(performance.now(), true);
+      }
+    };
+    applyQualityProfileLive(currentQualityProfile, false);
 
     const applyThemeToWorld = (next: 'dark' | 'light') => {
       palette.applyTheme(next);
@@ -1020,15 +1101,7 @@ export default function SpatialWorldCanvas() {
 
     const applyRenderSettingsLive = () => {
       const s = settingsRef.current;
-      const nextDpr = computeAdaptivePixelRatio({
-        isSoftwareGl: isSw,
-        maxPixelRatio: initialTier.maxPixelRatio,
-        resolutionScale: s.resolutionScale,
-      });
-      renderer.setPixelRatio(nextDpr);
-      renderer.shadowMap.enabled = !isSw && initialTier.shadows && s.shadows;
-      keyLight.castShadow = renderer.shadowMap.enabled;
-      applyLightingPreset(s.timeOfDay);
+      applyQualityProfileLive(currentQualityProfile, false);
 
       // Clean separation between Human Walk mode (capsule physics) & Aerial Inspection mode (orbit)
       if (s.cameraMode !== prevCameraMode) {
@@ -2324,11 +2397,15 @@ export default function SpatialWorldCanvas() {
           camera.lookAt(currentTarget);
         }
 
-        // Animate the living 6 km megacity: transit pods, sky shuttles, ambient crowd, elevators, rotors, fountains, tree breeze
+        // Animate the living 6 km megacity governed by active device quality profile
+        const activeProf = QUALITY_PROFILES[currentQualityProfile];
         masterplan.animate(shaderTime, dt, {
-          ambientMotion: settingsRef.current.ambientMotion && !capsRef.current.reducedMotion,
-          crowdDensity: settingsRef.current.crowdDensity,
-          drawDistance: settingsRef.current.drawDistance,
+          ambientMotion:
+            settingsRef.current.ambientMotion &&
+            activeProf.enableAmbientAnimation &&
+            !capsRef.current.reducedMotion,
+          crowdDensity: clampCrowdDensity(settingsRef.current.crowdDensity, activeProf.crowdDensity),
+          drawDistance: clampDrawDistance(settingsRef.current.drawDistance, activeProf.drawDistance),
           motionScale,
         });
         needsRender = true;
@@ -2366,6 +2443,7 @@ export default function SpatialWorldCanvas() {
           });
           if (governed.next !== currentQualityProfile) {
             currentQualityProfile = governed.next;
+            applyQualityProfileLive(currentQualityProfile, true);
           }
           if (governed.resetCounters) {
             slowFrameStreak = 0;
@@ -3065,16 +3143,41 @@ export default function SpatialWorldCanvas() {
       portalTransitionController.fail(0, 'WebGL context lost');
       worldDisplayController.clearTransientState();
       // Keep canvas mounted so webglcontextrestored can fire and recover gracefully.
+      setContextLost(true);
       setWorldFallback(true);
     };
 
     const onContextRestored = () => {
       if (disposed) return;
-      glLost = false;
-      setWorldFallback(false);
-      onResize();
-      needsRender = true;
-      scheduleTick();
+      if (restoreFailureCount >= 3) {
+        glLost = true;
+        setContextLost(true);
+        setWorldFallback(true);
+        return;
+      }
+      try {
+        const nextEnv = buildEnvTarget();
+        safeDisposeResource(envTarget);
+        envTarget = nextEnv;
+        scene.environment = envTarget.texture;
+        masterplanMats.refreshTexturesAfterContextRestore();
+        masterplan.refreshAfterContextRestore();
+        applyQualityProfileLive(currentQualityProfile, false);
+        applyLightingPreset(settingsRef.current.timeOfDay);
+        runMasterplanStreaming(performance.now(), true);
+        contextRestoreCount += 1;
+        glLost = false;
+        setContextLost(false);
+        setWorldFallback(false);
+        onResize();
+        needsRender = true;
+        scheduleTick();
+      } catch {
+        restoreFailureCount += 1;
+        glLost = true;
+        setContextLost(true);
+        setWorldFallback(true);
+      }
     };
 
     const onWorkspaceScroll = (e: Event) => {
@@ -3816,6 +3919,7 @@ export default function SpatialWorldCanvas() {
       disposeAll([taskCourt, masterplan, masterplanMats, skyDomeGeo, envTarget, ...palette.disposables]);
       renderer.dispose();
       delete (window as unknown as Record<string, unknown>).__draftworkRendererMetrics;
+      delete (window as unknown as Record<string, unknown>).__draftworkWorldDebug;
       hoverCbRef.current(null);
       window.dispatchEvent(new CustomEvent<ProximityPromptTarget | null>(NOCTURNE_PROXIMITY_EVENT, { detail: null }));
     };
@@ -3844,19 +3948,35 @@ export default function SpatialWorldCanvas() {
   }
 
   return (
-    <div
-      ref={mountRef}
-      tabIndex={-1}
-      className={`fixed inset-0 z-0 touch-none select-none focus:outline-none ${
-        worldSuspended ? 'pointer-events-none' : ''
-      }`}
-      data-testid="draftwork-world-root"
-      data-district={activeDistrict}
-      data-mode={viewMode}
-      data-workspace-mode={workspaceMode}
-      data-world-suspended={worldSuspended ? 'true' : 'false'}
-      data-project={activeProjectTelemetry?.slug ?? ''}
-      aria-label={`Draftwork 3D architectural world — currently at ${getDistrictById(activeDistrict).label}`}
-    />
+    <>
+      <div
+        ref={mountRef}
+        tabIndex={-1}
+        className={`fixed inset-0 z-0 touch-none select-none focus:outline-none ${
+          worldSuspended || contextLost ? 'pointer-events-none' : ''
+        } ${contextLost ? 'opacity-0' : ''}`}
+        data-testid="draftwork-world-root"
+        data-district={activeDistrict}
+        data-mode={viewMode}
+        data-workspace-mode={workspaceMode}
+        data-world-suspended={worldSuspended ? 'true' : 'false'}
+        data-context-lost={contextLost ? 'true' : 'false'}
+        data-project={activeProjectTelemetry?.slug ?? ''}
+        aria-label={`Draftwork 3D architectural world — currently at ${getDistrictById(activeDistrict).label}`}
+      />
+      {contextLost && (
+        <div
+          className="fixed inset-0 z-0"
+          data-testid="draftwork-world-fallback"
+          data-district={activeDistrict}
+          data-mode={viewMode}
+          data-workspace-mode={workspaceMode}
+          data-world-suspended={worldSuspended ? 'true' : 'false'}
+          data-project={activeProjectTelemetry?.slug ?? ''}
+        >
+          <SpatialLiteWorldMap />
+        </div>
+      )}
+    </>
   );
 }

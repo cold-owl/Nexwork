@@ -14,12 +14,14 @@ This document describes Nexwork's automated testing, security verification, prev
    - Type check (tsc --noEmit), Vite build, Worker esbuild bundle check
 
 2. Playwright Chromium E2E Suite (isolated under e2e/)
+   - Integrated backend runtime: `NODE_ENV=production PORT=3000 node server.js` (serves `dist/`, `/api/*`, HttpOnly cookies, CSRF checks, and Express WS hub; NOT static Vite preview)
    - Projects: desktop (1440x900) and mobile (390x844)
+   - `integration.spec.ts`: unmocked health/realtime/academy JSON, unauth denials, register → session → admin denial → direct routes → back/forward → CSRF-protected logout revocation, skip-link, landmarks, world mount/fallback, reduced motion
    - Core navigation, responsiveness, zero JS/5xx errors, session persistence
    - Gaming & Nysor Lobby (includes missing/null me.permissions crash regression)
    - GitHub status & credential-gated repo checks
    - Portfolio access control & preview-only CRUD checks
-   - Admin guardrails, partial payload resilience, non-secret Gmail/email status
+   - Admin guardrails, UI fault-injection payload resilience (`admin-gmail.spec.ts`), non-secret Gmail/email status
    - Artifacts: HTML report, JSON results, failure screenshots, traces, videos
 
 3. Strictly Read-Only Production Smoke (GET-only)
@@ -43,7 +45,7 @@ Playwright (`@playwright/test`) lives in `e2e/package.json` so the root `package
 
 - **`.github/workflows/ci.yml`** (on `push` to `main`/`feat/**` and `pull_request` to `main`)
   - Runs `test:all`, `db:rehearse`, `lint`, `build`, and Worker `esbuild` bundle check.
-  - Uploads `frontend-dist` artifact.
+  - Uploads `frontend-dist` artifact (`dist/` and `server.js`).
   - Runs isolated Playwright Chromium E2E tests (`e2e/`), converts JSON results into a redacted JSON + Markdown report, appends to `$GITHUB_STEP_SUMMARY`, and uploads `playwright-e2e-readiness` artifacts.
 - **`.github/workflows/production-smoke.yml`** (on successful `deployment_status` or manual `workflow_dispatch`)
   - Runs strictly read-only `GET` smoke checks via `scripts/qa/production-smoke.mjs`.

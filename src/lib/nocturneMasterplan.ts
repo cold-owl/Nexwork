@@ -727,6 +727,7 @@ export function getMasterplanRoadSegments(): Array<{
 }
 
 export type QualityProfileId = 'ultra' | 'high' | 'balanced' | 'performance' | 'mobile';
+export type GpuClass = 'discrete' | 'integrated-modern' | 'integrated-low' | 'mobile-gpu' | 'software' | 'unknown';
 
 export interface QualityProfileConfig {
   id: QualityProfileId;
@@ -736,9 +737,19 @@ export interface QualityProfileConfig {
   mediumRadiusM: number;
   landmarkRadiusM: number;
   maxConcurrentLoads: number;
+  maxResidentInteriors: number;
+  interiorCacheBudgetMb: number;
   shadowMapSize: number;
+  enableShadows: boolean;
   pixelRatioCap: number;
   enableBloom: boolean;
+  enablePostProcessing: boolean;
+  enableAmbientAnimation: boolean;
+  enableInteriorLighting: boolean;
+  lightingComplexity: 'full' | 'standard' | 'minimal';
+  drawDistance: 'far' | 'medium' | 'near';
+  crowdDensity: 'high' | 'medium' | 'low' | 'off';
+  geometryDensity: 'high' | 'medium' | 'low';
   treeDensityRatio: number;
   cacheBudgetMb: number;
 }
@@ -752,9 +763,19 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     mediumRadiusM: 760,
     landmarkRadiusM: 3200,
     maxConcurrentLoads: 8,
+    maxResidentInteriors: 4,
+    interiorCacheBudgetMb: 128,
     shadowMapSize: 2048,
+    enableShadows: true,
     pixelRatioCap: 2.0,
     enableBloom: true,
+    enablePostProcessing: true,
+    enableAmbientAnimation: true,
+    enableInteriorLighting: true,
+    lightingComplexity: 'full',
+    drawDistance: 'far',
+    crowdDensity: 'high',
+    geometryDensity: 'high',
     treeDensityRatio: 1.0,
     cacheBudgetMb: 512,
   },
@@ -766,9 +787,19 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     mediumRadiusM: 640,
     landmarkRadiusM: 2800,
     maxConcurrentLoads: 6,
+    maxResidentInteriors: 3,
+    interiorCacheBudgetMb: 96,
     shadowMapSize: 2048,
+    enableShadows: true,
     pixelRatioCap: 1.75,
     enableBloom: true,
+    enablePostProcessing: true,
+    enableAmbientAnimation: true,
+    enableInteriorLighting: true,
+    lightingComplexity: 'full',
+    drawDistance: 'far',
+    crowdDensity: 'medium',
+    geometryDensity: 'high',
     treeDensityRatio: 0.85,
     cacheBudgetMb: 384,
   },
@@ -780,9 +811,19 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     mediumRadiusM: 520,
     landmarkRadiusM: 2400,
     maxConcurrentLoads: 4,
+    maxResidentInteriors: 2,
+    interiorCacheBudgetMb: 64,
     shadowMapSize: 1024,
+    enableShadows: false,
     pixelRatioCap: 1.5,
-    enableBloom: true,
+    enableBloom: false,
+    enablePostProcessing: false,
+    enableAmbientAnimation: true,
+    enableInteriorLighting: true,
+    lightingComplexity: 'standard',
+    drawDistance: 'medium',
+    crowdDensity: 'medium',
+    geometryDensity: 'medium',
     treeDensityRatio: 0.65,
     cacheBudgetMb: 256,
   },
@@ -794,9 +835,19 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     mediumRadiusM: 420,
     landmarkRadiusM: 2000,
     maxConcurrentLoads: 3,
+    maxResidentInteriors: 1,
+    interiorCacheBudgetMb: 36,
     shadowMapSize: 1024,
+    enableShadows: false,
     pixelRatioCap: 1.25,
     enableBloom: false,
+    enablePostProcessing: false,
+    enableAmbientAnimation: true,
+    enableInteriorLighting: false,
+    lightingComplexity: 'minimal',
+    drawDistance: 'medium',
+    crowdDensity: 'low',
+    geometryDensity: 'low',
     treeDensityRatio: 0.45,
     cacheBudgetMb: 192,
   },
@@ -808,9 +859,19 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     mediumRadiusM: 340,
     landmarkRadiusM: 1800,
     maxConcurrentLoads: 2,
+    maxResidentInteriors: 1,
+    interiorCacheBudgetMb: 24,
     shadowMapSize: 512,
+    enableShadows: false,
     pixelRatioCap: 1.25,
     enableBloom: false,
+    enablePostProcessing: false,
+    enableAmbientAnimation: false,
+    enableInteriorLighting: false,
+    lightingComplexity: 'minimal',
+    drawDistance: 'near',
+    crowdDensity: 'low',
+    geometryDensity: 'low',
     treeDensityRatio: 0.35,
     cacheBudgetMb: 128,
   },
@@ -823,6 +884,94 @@ export const QUALITY_ORDER: readonly QualityProfileId[] = [
   'high',
   'ultra',
 ];
+
+/**
+ * Classify GPU class directly from WebGL `UNMASKED_RENDERER_WEBGL` string.
+ * Never relies on viewport size or user-agent heuristics.
+ */
+export function classifyGpuClass(rendererName: string, isSoftwareGl: boolean): GpuClass {
+  if (isSoftwareGl || /SwiftShader|llvmpipe|softpipe|Software|Basic Render|Subzero/i.test(rendererName)) {
+    return 'software';
+  }
+  const r = rendererName || '';
+  if (/NVIDIA|GeForce|RTX|GTX|Quadro|Radeon\s+RX\s*[56789]|Radeon\s+PRO|Arc\s+A[57]\d\d/i.test(r)) {
+    return 'discrete';
+  }
+  if (/Apple\s+M[1-9]|Iris\s*Xe|Radeon\s+7[68]0M|Radeon\s+8[689]0M|Arc\s+Graphics/i.test(r)) {
+    return 'integrated-modern';
+  }
+  if (/Mali|Adreno|PowerVR|Apple\s+GPU/i.test(r)) {
+    return 'mobile-gpu';
+  }
+  if (/Intel.*(HD|UHD|Iris)|Radeon\s+Vega|AMD\s+Radeon\(TM\)\s+Graphics|Intel/i.test(r)) {
+    return 'integrated-low';
+  }
+  return 'unknown';
+}
+
+export interface QualityCapabilityInput {
+  isSoftwareGl: boolean;
+  rendererName: string;
+  deviceMemoryGb: number | null;
+  hardwareConcurrency: number | null;
+  maxTextureSize: number | null;
+  saveData?: boolean;
+  reducedMotion?: boolean;
+  webgl2Supported?: boolean;
+}
+
+/**
+ * Selects the initial quality profile from actual hardware capabilities and GPU class.
+ * Intentionally independent of screen width/height so a 4K laptop with Intel UHD
+ * stays on a safe budget while a compact tablet with Apple M2 gets crisp detail.
+ */
+export function selectInitialQualityProfile(caps: QualityCapabilityInput): QualityProfileId {
+  const gpuClass = classifyGpuClass(caps.rendererName, caps.isSoftwareGl);
+
+  if (gpuClass === 'software') return 'performance';
+  if (caps.saveData) return 'mobile';
+
+  const mem = caps.deviceMemoryGb;
+  const cores = caps.hardwareConcurrency;
+  const maxTex = caps.maxTextureSize;
+
+  const constrainedHardware =
+    (mem !== null && mem <= 4) ||
+    (cores !== null && cores <= 4) ||
+    (maxTex !== null && maxTex < 8192);
+
+  if (gpuClass === 'mobile-gpu') {
+    if (mem !== null && mem <= 4) return 'mobile';
+    return constrainedHardware ? 'mobile' : 'performance';
+  }
+
+  if (gpuClass === 'integrated-low') {
+    return constrainedHardware ? 'mobile' : 'performance';
+  }
+
+  if (gpuClass === 'integrated-modern') {
+    if (constrainedHardware) return 'balanced';
+    return mem !== null && mem >= 16 && (cores === null || cores >= 8) ? 'high' : 'balanced';
+  }
+
+  if (gpuClass === 'discrete') {
+    if (constrainedHardware) return 'balanced';
+    if (
+      caps.webgl2Supported !== false &&
+      mem !== null && mem >= 16 &&
+      cores !== null && cores >= 8 &&
+      maxTex !== null && maxTex >= 16384
+    ) {
+      return 'ultra';
+    }
+    return 'high';
+  }
+
+  // Unknown GPU: rely strictly on memory, CPU cores, and max texture size
+  if (constrainedHardware) return 'performance';
+  if (caps.webgl2Supported === false) return 'balanced';
+  return 'balanced';
+}
 
 /** Hysteresis frame-time governor adjusting quality smoothly without flicker */
 export function selectNextQualityProfile(params: {

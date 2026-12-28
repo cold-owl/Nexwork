@@ -55,9 +55,9 @@ export default defineConfig({
   ],
   webServer: startLocalServer
     ? {
-        command: 'npm run preview -- --port 3000 --strictPort',
+        command: 'NODE_ENV=production PORT=3000 node server.js',
         cwd: ROOT_DIR,
-        url: baseURL,
+        url: `${baseURL.replace(/\/$/, '')}/api/health`,
         reuseExistingServer: !process.env.CI,
         timeout: 60_000,
       }

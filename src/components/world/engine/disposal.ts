@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { safeDisposeResource } from './assetLifecycle';
 
 /**
  * Deduplicated Three.js resource disposal helpers shared across WebGL viewports.
@@ -35,9 +36,9 @@ export function disposeObject3D(
     }
   });
 
-  for (const geom of geometries) geom.dispose();
-  for (const mat of materials) mat.dispose();
-  for (const tex of textures) tex.dispose();
+  for (const geom of geometries) safeDisposeResource(geom);
+  for (const mat of materials) safeDisposeResource(mat);
+  for (const tex of textures) safeDisposeResource(tex);
 }
 
 export function disposeAll(items: Iterable<{ dispose: () => void }>): void {
@@ -45,7 +46,7 @@ export function disposeAll(items: Iterable<{ dispose: () => void }>): void {
   for (const item of items) {
     if (!seen.has(item)) {
       seen.add(item);
-      item.dispose();
+      safeDisposeResource(item);
     }
   }
 }

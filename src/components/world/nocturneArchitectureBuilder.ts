@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import type { MegabuildingSpec } from '../../lib/nocturneBuildingSpecs';
 import type { NocturneMaterialLibrary } from './nocturneMaterials';
 import {
+  InteriorInstanceBatcher,
   createArchitectureKitResources,
   populateRoomComposition,
+  type ArchitectureKitResources,
 } from './nocturneArchitectureKit';
 import type { BuiltWorldDisplayHandle } from './nocturneDisplayKit';
+import { safeDisposeResource } from './engine/assetLifecycle';
 
 /**
  * NOCTURNE — 5-Stage Architectural Builder for Real Enclosed Multi-Floor Megabuildings.
@@ -53,6 +56,33 @@ export interface BuiltMegabuilding {
   occupancyMats: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial>;
 }
 
+export interface BuiltMegabuildingInterior {
+  id: string;
+  districtId: MegabuildingSpec['districtId'];
+  group: THREE.Group;
+  elevatorRig: ElevatorRig;
+  interactableMeshes: THREE.Mesh[];
+  displayHandles: BuiltWorldDisplayHandle[];
+  occupancyMats: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial>;
+  estimatedBytes: number;
+  resourceCounts: {
+    geometries: number;
+    materials: number;
+    textures: number;
+  };
+  dispose: () => void;
+}
+
+export interface BuiltMegabuildingShell {
+  districtId: MegabuildingSpec['districtId'];
+  root: THREE.Group;
+  lod0Group: THREE.Group;
+  lod1Group: THREE.Group;
+  lod3Group: THREE.Group;
+  doorRig: SlidingDoorRig;
+  interactableMeshes: THREE.Mesh[];
+}
+
 function trackGeo<T extends THREE.BufferGeometry>(geos: THREE.BufferGeometry[], g: T): T {
   geos.push(g);
   return g;
@@ -72,6 +102,28 @@ function addBox(
   receiveShadow = true,
 ): THREE.Mesh {
   const m = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(w, h, d)), mat);
+  m.position.set(x, y, z);
+  m.castShadow = castShadow;
+  m.receiveShadow = receiveShadow;
+  parent.add(m);
+  return m;
+}
+
+function addScaledBox(
+  parent: THREE.Object3D,
+  unitBox: THREE.BoxGeometry,
+  w: number,
+  h: number,
+  d: number,
+  mat: THREE.Material,
+  x: number,
+  y: number,
+  z: number,
+  castShadow = true,
+  receiveShadow = true,
+): THREE.Mesh {
+  const m = new THREE.Mesh(unitBox, mat);
+  m.scale.set(w, h, d);
   m.position.set(x, y, z);
   m.castShadow = castShadow;
   m.receiveShadow = receiveShadow;
@@ -260,22 +312,40 @@ function makeSignageTexture(title: string, subtitle: string, accentCss: string):
   return tex;
 }
 
-export function buildEnclosedMegabuilding(
+function resolveAccentHex(spec: MegabuildingSpec): string {
+  return spec.accentKey === 'cyan'
+    ? '#22d3ee'
+    : spec.accentKey === 'blue'
+      ? '#3b82f6'
+      : spec.accentKey === 'amber'
+        ? '#f59e0b'
+        : spec.accentKey === 'white'
+          ? '#e2e8f0'
+          : '#a855f7';
+}
+
+/**
+ * Builds ONLY the lightweight exterior architectural shell, facade systems, crown silhouette,
+ * entrance portico, signage plaque, sliding entrance doors, and door hit proxy.
+ * Expensive multi-floor interiors are constructed lazily via `buildMegabuildingInterior`.
+ */
+export function buildEnclosedMegabuildingShell(
   spec: MegabuildingSpec,
   mats: NocturneMaterialLibrary,
   geos: THREE.BufferGeometry[],
   disposables: Array<{ dispose: () => void }>,
-): BuiltMegabuilding {
+  sharedKit?: ArchitectureKitResources,
+): BuiltMegabuildingShell {
   const root = new THREE.Group();
   root.position.set(spec.worldCenterX, 0, spec.worldCenterZ);
   root.name = `megabuilding-${spec.districtId}`;
 
-  const lod3Group = new THREE.Group(); // Primary structural silhouette & exterior shell
-  const lod1Group = new THREE.Group(); // Detailed facade fins, louvers, spandrels, portico, signage
-  const lod0Group = new THREE.Group(); // Fine roofline mechanical detail, entrance frames, accent strips
-  const interiorGroup = new THREE.Group(); // Real multi-floor interior architecture & furniture
+  const lod3Group = new THREE.Group();
+  const lod1Group = new THREE.Group();
+  const lod0Group = new THREE.Group();
   const interactableMeshes: THREE.Mesh[] = [];
-  const occupancyMats: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial> = [];
+  const unitBox = sharedKit?.geos.box ?? trackGeo(geos, new THREE.BoxGeometry(1, 1, 1));
+  const shellBatcher = new InteriorInstanceBatcher();
 
   const pal = pickPalette(spec, mats);
   const w = spec.widthM;
@@ -283,16 +353,7 @@ export function buildEnclosedMegabuilding(
   const hw = w * 0.5;
   const hd = d * 0.5;
   const h = spec.shellHeightM;
-  const accentHex =
-    spec.accentKey === 'cyan'
-      ? '#22d3ee'
-      : spec.accentKey === 'blue'
-        ? '#3b82f6'
-        : spec.accentKey === 'amber'
-          ? '#f59e0b'
-          : spec.accentKey === 'white'
-            ? '#e2e8f0'
-            : '#a855f7';
+  const accentHex = resolveAccentHex(spec);
 
   // ── STAGE 1: Primary Enclosed Shell, Doorway Cutout, Floor Slabs & Roof Parapet ──
   for (const ws of spec.walls) {
@@ -300,16 +361,7 @@ export function buildEnclosedMegabuilding(
       const mat = ws.glazed ? pal.primary : pal.secondary;
       addBox(lod3Group, geos, ws.w, ws.h, ws.d, mat, ws.x, ws.y, ws.z, true, true);
     } else if (ws.kind === 'slab') {
-      // Ground & upper balcony floor slabs match physics bounds verbatim
       addBox(lod3Group, geos, ws.w, ws.h, ws.d, pal.floorMat, ws.x, ws.y, ws.z, false, true);
-    } else if (ws.kind === 'pillar') {
-      addBox(interiorGroup, geos, ws.w, ws.h, ws.d, pal.trim, ws.x, ws.y, ws.z, true, true);
-    } else if (ws.kind === 'partition') {
-      addBox(interiorGroup, geos, ws.w, ws.h, ws.d, pal.interiorWall, ws.x, ws.y, ws.z, true, true);
-    } else if (ws.kind === 'railing') {
-      // Glass balustrade panel + brushed metal top handrail
-      addBox(interiorGroup, geos, ws.w, ws.h - 0.12, ws.d * 0.45, mats.clearGlass, ws.x, ws.y - 0.06, ws.z, false, false);
-      addBox(interiorGroup, geos, ws.w, 0.1, Math.max(0.14, ws.d * 0.8), pal.trim, ws.x, ws.y + ws.h * 0.5 - 0.05, ws.z, false, true);
     }
   }
 
@@ -321,13 +373,11 @@ export function buildEnclosedMegabuilding(
   const sideRoofW = (w - skyW) * 0.5 + 1.4;
   const sideRoofD = (d - skyD) * 0.5 + 1.4;
 
-  // 4 solid perimeter roof decks with generous overhang eaves
   addBox(lod3Group, geos, w + 4.4, roofThick, sideRoofD + 1.2, pal.secondary, 0, roofY, -(skyD * 0.5 + sideRoofD * 0.5), true, true);
   addBox(lod3Group, geos, w + 4.4, roofThick, sideRoofD + 1.2, pal.secondary, 0, roofY, skyD * 0.5 + sideRoofD * 0.5, true, true);
   addBox(lod3Group, geos, sideRoofW + 1.2, roofThick, skyD, pal.secondary, -(skyW * 0.5 + sideRoofW * 0.5), roofY, 0, true, true);
   addBox(lod3Group, geos, sideRoofW + 1.2, roofThick, skyD, pal.secondary, skyW * 0.5 + sideRoofW * 0.5, roofY, 0, true, true);
 
-  // Atrium skylight glazing & structural steel ribs letting daylight illuminate interiors
   const skylight = new THREE.Mesh(
     trackGeo(geos, new THREE.BoxGeometry(skyW, 0.25, skyD)),
     mats.structuralGlass,
@@ -335,18 +385,19 @@ export function buildEnclosedMegabuilding(
   skylight.position.set(0, h + 1.2, 0);
   lod3Group.add(skylight);
 
+  // Batch repeated skylight steel ribs into InstancedMesh
   for (let rx = -skyW * 0.5 + 4; rx < skyW * 0.5; rx += 6) {
-    addBox(lod1Group, geos, 0.45, 0.9, skyD + 0.4, pal.fin, rx, h + 1.0, 0, true, false);
+    shellBatcher.addBox(unitBox, pal.fin, 0.45, 0.9, skyD + 0.4, rx, h + 1.0, 0, { castShadow: true, receiveShadow: false });
   }
   for (let rz = -skyD * 0.5 + 4; rz < skyD * 0.5; rz += 6) {
-    addBox(lod1Group, geos, skyW + 0.4, 0.7, 0.4, pal.fin, 0, h + 1.0, rz, true, false);
+    shellBatcher.addBox(unitBox, pal.fin, skyW + 0.4, 0.7, 0.4, 0, h + 1.0, rz, { castShadow: true, receiveShadow: false });
   }
 
-  // Deep exterior stepped parapet crown fascia
-  addBox(lod3Group, geos, w + 5.2, 1.8, 1.8, pal.trim, 0, h + 2.2, -(hd + 1.8), true, true);
-  addBox(lod3Group, geos, w + 5.2, 1.8, 1.8, pal.trim, 0, h + 2.2, hd + 1.8, true, true);
-  addBox(lod3Group, geos, 1.8, 1.8, d + 5.2, pal.trim, -(hw + 1.8), h + 2.2, 0, true, true);
-  addBox(lod3Group, geos, 1.8, 1.8, d + 5.2, pal.trim, hw + 1.8, h + 2.2, 0, true, true);
+  // Deep exterior stepped parapet crown fascia (unit box scaled)
+  addScaledBox(lod3Group, unitBox, w + 5.2, 1.8, 1.8, pal.trim, 0, h + 2.2, -(hd + 1.8), true, true);
+  addScaledBox(lod3Group, unitBox, w + 5.2, 1.8, 1.8, pal.trim, 0, h + 2.2, hd + 1.8, true, true);
+  addScaledBox(lod3Group, unitBox, 1.8, 1.8, d + 5.2, pal.trim, -(hw + 1.8), h + 2.2, 0, true, true);
+  addScaledBox(lod3Group, unitBox, 1.8, 1.8, d + 5.2, pal.trim, hw + 1.8, h + 2.2, 0, true, true);
 
   // Ground plinth podium ring elevating exterior base cleanly against street plaza
   addBox(lod3Group, geos, w + 12, 0.36, d + 12, mats.sidewalkStone, 0, -0.22, 0, false, true);
@@ -361,16 +412,14 @@ export function buildEnclosedMegabuilding(
     const finSpacing = 6.5;
     const finCount = Math.floor(span / finSpacing);
 
-    // Horizontal floor-plate spandrel bands + recessed glazed window ribbons matching exact floor levels
     for (const fl of spec.floors) {
       const spY = fl.elevationY === 0 ? 0.35 : fl.elevationY - 0.15;
       if (isH) {
-        addBox(lod1Group, geos, span + 1.8, 0.72, 0.9, pal.trim, 0, spY, facePos, true, true);
+        shellBatcher.addBox(unitBox, pal.trim, span + 1.8, 0.72, 0.9, 0, spY, facePos, { castShadow: true, receiveShadow: true });
       } else {
-        addBox(lod1Group, geos, 0.9, 0.72, span + 1.8, pal.trim, facePos, spY, 0, true, true);
+        shellBatcher.addBox(unitBox, pal.trim, 0.9, 0.72, span + 1.8, facePos, spY, 0, { castShadow: true, receiveShadow: true });
       }
 
-      // Recessed glazed ribbon band spanning each story (split cleanly around the ground entrance door)
       const floorH = spec.floors[1] ? spec.floors[1].elevationY : 5.2;
       const winH = Math.max(2.6, floorH - 1.5);
       const winY = fl.elevationY + 0.8 + winH * 0.5;
@@ -379,34 +428,34 @@ export function buildEnclosedMegabuilding(
 
       if (!shouldSplitDoor) {
         if (isH) {
-          addBox(lod1Group, geos, span - 3.6, winH, 0.18, mats.smokedGlass, 0, winY, winOffset, false, false);
+          shellBatcher.addBox(unitBox, mats.smokedGlass, span - 3.6, winH, 0.18, 0, winY, winOffset, { receiveShadow: false });
         } else {
-          addBox(lod1Group, geos, 0.18, winH, span - 3.6, mats.smokedGlass, winOffset, winY, 0, false, false);
+          shellBatcher.addBox(unitBox, mats.smokedGlass, 0.18, winH, span - 3.6, winOffset, winY, 0, { receiveShadow: false });
         }
       } else {
         const wingW = (span - spec.doorWidthM - 6.0) * 0.5;
         for (const sgn of [-1, 1]) {
           const off = sgn * (spec.doorWidthM * 0.5 + 1.8 + wingW * 0.5);
           if (isH) {
-            addBox(lod1Group, geos, wingW, winH, 0.18, mats.smokedGlass, off, winY, winOffset, false, false);
+            shellBatcher.addBox(unitBox, mats.smokedGlass, wingW, winH, 0.18, off, winY, winOffset, { receiveShadow: false });
           } else {
-            addBox(lod1Group, geos, 0.18, winH, wingW, mats.smokedGlass, winOffset, winY, off, false, false);
+            shellBatcher.addBox(unitBox, mats.smokedGlass, 0.18, winH, wingW, winOffset, winY, off, { receiveShadow: false });
           }
         }
       }
     }
 
-    // Vertical architectural fins / pilasters giving depth, shadow rhythm, and zero flat-box appearance
     for (let i = 0; i <= finCount; i++) {
       const u = -span * 0.5 + (i / finCount) * span;
       if (isEntrance && Math.abs(u) < spec.doorWidthM * 0.5 + 2.2) continue;
       const isCorner = i === 0 || i === finCount;
       const fw = isCorner ? 2.4 : 0.72;
       const fd = isCorner ? 2.4 : 1.35;
+      const finMat = isCorner ? pal.secondary : pal.fin;
       if (isH) {
-        addBox(lod1Group, geos, fw, h + 1.2, fd, isCorner ? pal.secondary : pal.fin, u, h * 0.5 + 0.3, facePos + outward * (fd * 0.35), true, true);
+        shellBatcher.addBox(unitBox, finMat, fw, h + 1.2, fd, u, h * 0.5 + 0.3, facePos + outward * (fd * 0.35), { castShadow: true, receiveShadow: true });
       } else {
-        addBox(lod1Group, geos, fd, h + 1.2, fw, isCorner ? pal.secondary : pal.fin, facePos + outward * (fd * 0.35), h * 0.5 + 0.3, u, true, true);
+        shellBatcher.addBox(unitBox, finMat, fd, h + 1.2, fw, facePos + outward * (fd * 0.35), h * 0.5 + 0.3, u, { castShadow: true, receiveShadow: true });
       }
     }
   };
@@ -417,14 +466,13 @@ export function buildEnclosedMegabuilding(
 
   // Monumental Cantilevered Entrance Portico Canopy, Flared Piers & Illuminated Signage
   const isEntH = spec.entranceSide === 'north' || spec.entranceSide === 'south';
-  const entOut = spec.entranceSide === 'north' || spec.entranceSide === 'west' ? -1 : 1;
   const porticoDepth = 9.5;
   const porticoWidth = spec.doorWidthM + 10.5;
   const porticoH = spec.doorHeightM + 3.4;
   const porticoGroup = new THREE.Group();
   if (spec.entranceSide === 'north') {
     porticoGroup.position.set(0, 0, -hd);
-    porticoGroup.rotation.y = Math.PI; // local +Z faces outward toward plaza
+    porticoGroup.rotation.y = Math.PI;
   } else if (spec.entranceSide === 'south') {
     porticoGroup.position.set(0, 0, hd);
     porticoGroup.rotation.y = 0;
@@ -435,73 +483,64 @@ export function buildEnclosedMegabuilding(
     porticoGroup.position.set(-hw, 0, 0);
     porticoGroup.rotation.y = -Math.PI * 0.5;
   }
-  // Overhanging multi-layered portico roof canopy with fascia drip trim
-  addBox(porticoGroup, geos, porticoWidth, 1.38, porticoDepth, pal.secondary, 0, porticoH + 0.54, porticoDepth * 0.5, true, true);
-  addBox(porticoGroup, geos, porticoWidth + 0.28, 0.16, porticoDepth + 0.24, pal.trim, 0, porticoH + 1.28, porticoDepth * 0.5, true, true);
-  addBox(porticoGroup, geos, porticoWidth + 0.16, 0.12, porticoDepth + 0.12, pal.fin, 0, porticoH - 0.16, porticoDepth * 0.5, false, true);
+  addScaledBox(porticoGroup, unitBox, porticoWidth, 1.38, porticoDepth, pal.secondary, 0, porticoH + 0.54, porticoDepth * 0.5, true, true);
+  addScaledBox(porticoGroup, unitBox, porticoWidth + 0.28, 0.16, porticoDepth + 0.24, pal.trim, 0, porticoH + 1.28, porticoDepth * 0.5, true, true);
+  addScaledBox(porticoGroup, unitBox, porticoWidth + 0.16, 0.12, porticoDepth + 0.12, pal.fin, 0, porticoH - 0.16, porticoDepth * 0.5, false, true);
+  addScaledBox(porticoGroup, unitBox, porticoWidth - 1.2, 0.08, porticoDepth - 1.0, pal.fin, 0, porticoH - 0.21, porticoDepth * 0.5, false, true);
 
-  // Dark anodized recessed soffit with transverse architectural coffer ribs & dual linear cove lights
-  addBox(porticoGroup, geos, porticoWidth - 1.2, 0.08, porticoDepth - 1.0, pal.fin, 0, porticoH - 0.21, porticoDepth * 0.5, false, true);
   const ribCount = 5;
   for (let ri = 0; ri < ribCount; ri++) {
     const rx = -porticoWidth * 0.36 + (ri / (ribCount - 1)) * (porticoWidth * 0.72);
-    addBox(porticoGroup, geos, 0.22, 0.16, porticoDepth - 1.3, pal.trim, rx, porticoH - 0.26, porticoDepth * 0.5, false, false);
+    addScaledBox(porticoGroup, unitBox, 0.22, 0.16, porticoDepth - 1.3, pal.trim, rx, porticoH - 0.26, porticoDepth * 0.5, false, false);
   }
   for (const lz of [porticoDepth * 0.34, porticoDepth * 0.68]) {
-    addBox(porticoGroup, geos, porticoWidth - 3.0, 0.07, 0.24, mats.lightPrimaryWarm, 0, porticoH - 0.25, lz, false, false);
+    addScaledBox(porticoGroup, unitBox, porticoWidth - 3.0, 0.07, 0.24, mats.lightPrimaryWarm, 0, porticoH - 0.25, lz, false, false);
   }
 
-  // Twin flanking monumental entrance piers with stepped stone plinths, metallic reveal grooves & tapered cylindrical luminaires
+  // Share bollard geometries across both piers of this portico
+  const bolBaseGeo = trackGeo(geos, new THREE.CylinderGeometry(0.19, 0.23, 0.1, 16));
+  const bolStemGeo = trackGeo(geos, new THREE.CylinderGeometry(0.105, 0.145, 0.88, 16));
+  const bolDiffGeo = trackGeo(geos, new THREE.CylinderGeometry(0.092, 0.092, 0.12, 16));
+  const bolRingGeo = trackGeo(geos, new THREE.TorusGeometry(0.112, 0.012, 8, 20));
+  const bolCapGeo = trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.16, 0.09, 16));
+
   for (const sgn of [-1, 1]) {
     const pierX = sgn * (porticoWidth * 0.5 - 1.1);
-    addBox(porticoGroup, geos, 1.56, porticoH + 0.08, 1.56, pal.trim, pierX, porticoH * 0.5, porticoDepth - 1.1, true, true);
-    // Stepped plinth base & brushed-metal collar
-    addBox(porticoGroup, geos, 2.24, 0.52, 2.24, pal.secondary, pierX, 0.26, porticoDepth - 1.1, true, true);
-    addBox(porticoGroup, geos, 1.88, 0.14, 1.88, pal.fin, pierX, 0.58, porticoDepth - 1.1, true, false);
-    // Outer vertical architectural reveal groove
-    addBox(porticoGroup, geos, 0.16, porticoH - 1.2, 0.12, pal.fin, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.3, false, false);
-    addBox(porticoGroup, geos, 0.06, porticoH - 1.8, 0.05, pal.accent, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.24, false, false);
+    addScaledBox(porticoGroup, unitBox, 1.56, porticoH + 0.08, 1.56, pal.trim, pierX, porticoH * 0.5, porticoDepth - 1.1, true, true);
+    addScaledBox(porticoGroup, unitBox, 2.24, 0.52, 2.24, pal.secondary, pierX, 0.26, porticoDepth - 1.1, true, true);
+    addScaledBox(porticoGroup, unitBox, 1.88, 0.14, 1.88, pal.fin, pierX, 0.58, porticoDepth - 1.1, true, false);
+    addScaledBox(porticoGroup, unitBox, 0.16, porticoH - 1.2, 0.12, pal.fin, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.3, false, false);
+    addScaledBox(porticoGroup, unitBox, 0.06, porticoH - 1.8, 0.05, pal.accent, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.24, false, false);
 
-    // Tapered cylindrical brushed-gunmetal architectural bollard luminaire with louvered warm-indirect diffuser ring
     const bolX = sgn * (spec.doorWidthM * 0.5 + 2.05);
     const bolZ = porticoDepth + 5.6;
-    const bolBase = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.19, 0.23, 0.1, 16)), pal.secondary);
+    const bolBase = new THREE.Mesh(bolBaseGeo, pal.secondary);
     bolBase.position.set(bolX, 0.05, bolZ);
     bolBase.receiveShadow = true;
-    porticoGroup.add(bolBase);
-
-    const bolStem = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.105, 0.145, 0.88, 16)), pal.fin);
+    const bolStem = new THREE.Mesh(bolStemGeo, pal.fin);
     bolStem.position.set(bolX, 0.54, bolZ);
     bolStem.castShadow = true;
     bolStem.receiveShadow = true;
-    porticoGroup.add(bolStem);
-
-    const bolDiffuser = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.092, 0.092, 0.12, 16)), mats.lightPrimaryWarm);
+    const bolDiffuser = new THREE.Mesh(bolDiffGeo, mats.lightPrimaryWarm);
     bolDiffuser.position.set(bolX, 1.03, bolZ);
-    porticoGroup.add(bolDiffuser);
-
-    const bolAccentRing = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(0.112, 0.012, 8, 20)), pal.accent);
+    const bolAccentRing = new THREE.Mesh(bolRingGeo, pal.accent);
     bolAccentRing.rotation.x = Math.PI / 2;
     bolAccentRing.position.set(bolX, 0.96, bolZ);
-    porticoGroup.add(bolAccentRing);
-
-    const bolCap = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.16, 0.09, 16)), pal.trim);
+    const bolCap = new THREE.Mesh(bolCapGeo, pal.trim);
     bolCap.position.set(bolX, 1.13, bolZ);
     bolCap.castShadow = true;
-    porticoGroup.add(bolCap);
+    porticoGroup.add(bolBase, bolStem, bolDiffuser, bolAccentRing, bolCap);
   }
 
-  // Recessed beveled metallic fascia housing + physical entrance signage plate
   const signW = Math.min(porticoWidth - 3.8, 13.6);
   const signH = 1.48;
   const signY = porticoH + 0.54;
   const signZ = porticoDepth + 0.11;
-  // Backing plate & perimeter machined bezel frame
-  addBox(porticoGroup, geos, signW + 0.36, signH + 0.24, 0.18, pal.trim, 0, signY, signZ - 0.05, true, false);
-  addBox(porticoGroup, geos, signW + 0.44, 0.08, 0.24, pal.fin, 0, signY + signH * 0.5 + 0.1, signZ - 0.01, false, false);
-  addBox(porticoGroup, geos, signW + 0.44, 0.08, 0.24, pal.fin, 0, signY - signH * 0.5 - 0.1, signZ - 0.01, false, false);
-  addBox(porticoGroup, geos, 0.1, signH + 0.24, 0.24, pal.fin, -signW * 0.5 - 0.17, signY, signZ - 0.01, false, false);
-  addBox(porticoGroup, geos, 0.1, signH + 0.24, 0.24, pal.fin, signW * 0.5 + 0.17, signY, signZ - 0.01, false, false);
+  addScaledBox(porticoGroup, unitBox, signW + 0.36, signH + 0.24, 0.18, pal.trim, 0, signY, signZ - 0.05, true, false);
+  addScaledBox(porticoGroup, unitBox, signW + 0.44, 0.08, 0.24, pal.fin, 0, signY + signH * 0.5 + 0.1, signZ - 0.01, false, false);
+  addScaledBox(porticoGroup, unitBox, signW + 0.44, 0.08, 0.24, pal.fin, 0, signY - signH * 0.5 - 0.1, signZ - 0.01, false, false);
+  addScaledBox(porticoGroup, unitBox, 0.1, signH + 0.24, 0.24, pal.fin, -signW * 0.5 - 0.17, signY, signZ - 0.01, false, false);
+  addScaledBox(porticoGroup, unitBox, 0.1, signH + 0.24, 0.24, pal.fin, signW * 0.5 + 0.17, signY, signZ - 0.01, false, false);
 
   const signTex = makeSignageTexture(spec.name, `L1–L${spec.floors.length} · PUBLIC ENTRY`, accentHex);
   disposables.push(signTex);
@@ -518,13 +557,11 @@ export function buildEnclosedMegabuilding(
   signMesh.position.set(0, signY, signZ + 0.045);
   porticoGroup.add(signMesh);
 
-  // Subtle single hairline accent strip tucked along upper canopy cornice edge
-  addBox(porticoGroup, geos, porticoWidth + 0.22, 0.08, 0.12, pal.accent, 0, porticoH + 1.38, porticoDepth + 0.08, false, false);
+  addScaledBox(porticoGroup, unitBox, porticoWidth + 0.22, 0.08, 0.12, pal.accent, 0, porticoH + 1.38, porticoDepth + 0.08, false, false);
   lod1Group.add(porticoGroup);
 
-  // Distinct Architectural Crown Silhouettes per District (Mechanical Floors, Rotundas, Towers, Domes)
+  // Distinct Architectural Crown Silhouettes per District
   if (spec.style === 'rotunda-civic') {
-    // Grounded circular masonry plinth ring anchoring the glass skylight drum cleanly to the roof deck
     const drumBase = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(18.6, 19.4, 2.2, 32)), pal.secondary);
     drumBase.position.set(0, h + 1.6, 0);
     lod3Group.add(drumBase);
@@ -534,11 +571,9 @@ export function buildEnclosedMegabuilding(
     );
     drum.position.set(0, h + 6.4, 0);
     lod3Group.add(drum);
-    // 16 vertical architectural steel mullions connecting drum base to crown ring
     for (let mi = 0; mi < 16; mi++) {
       const a = (mi / 16) * Math.PI * 2;
-      const mul = addBox(lod1Group, geos, 0.48, 8.0, 0.72, pal.fin, Math.cos(a) * 17.6, h + 6.4, Math.sin(a) * 17.6, true, false);
-      mul.rotation.y = -a;
+      shellBatcher.addBox(unitBox, pal.fin, 0.48, 8.0, 0.72, Math.cos(a) * 17.6, h + 6.4, Math.sin(a) * 17.6, { rotY: -a, castShadow: true, receiveShadow: false });
     }
     const ringTop = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(17.4, 0.85, 10, 48)), pal.trim);
     ringTop.rotation.x = Math.PI / 2;
@@ -550,23 +585,22 @@ export function buildEnclosedMegabuilding(
     lod0Group.add(accentCrown);
   } else if (spec.style === 'cantilever-studio') {
     addBox(lod3Group, geos, w * 0.42, 7.5, d * 0.72, pal.secondary, -w * 0.24, h + 5.2, -4, true, true);
-    addBox(lod1Group, geos, w * 0.36, 5.2, 0.25, mats.smokedGlass, -w * 0.24, h + 5.2, d * 0.36 - 4, false, false);
+    addScaledBox(lod1Group, unitBox, w * 0.36, 5.2, 0.25, mats.smokedGlass, -w * 0.24, h + 5.2, d * 0.36 - 4, false, false);
     addBox(lod3Group, geos, 14, 34, 14, pal.primary, w * 0.34, h + 17, -d * 0.22, true, true);
-    addBox(lod0Group, geos, 14.6, 0.3, 14.6, pal.accent, w * 0.34, h + 33.4, -d * 0.22, false, false);
+    addScaledBox(lod0Group, unitBox, 14.6, 0.3, 14.6, pal.accent, w * 0.34, h + 33.4, -d * 0.22, false, false);
   } else if (spec.style === 'terraced-court') {
-    // 4 territory identity pylons mounted along the rooftop terrace
     const terrColors = [0x64748b, 0x3b82f6, 0x8b5cf6, 0x10b981];
     terrColors.forEach((hex, idx) => {
       const tx = -24 + idx * 16;
       addBox(lod3Group, geos, 10, 6.5 + idx * 1.6, 12, pal.secondary, tx, h + 3.2 + idx * 0.8, -12, true, true);
       const tMat = new THREE.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: 0.75, roughness: 0.3 });
       disposables.push(tMat);
-      addBox(lod0Group, geos, 9.6, 0.28, 0.35, tMat, tx, h + 6.6 + idx * 1.6, -5.9, false, false);
+      addScaledBox(lod0Group, unitBox, 9.6, 0.28, 0.35, tMat, tx, h + 6.6 + idx * 1.6, -5.9, false, false);
     });
   } else if (spec.style === 'clerestory-archive') {
     addBox(lod3Group, geos, w * 0.65, 8.2, d * 0.4, pal.primary, 0, h + 5.4, 0, true, true);
-    addBox(lod1Group, geos, w * 0.62, 4.4, 0.25, mats.clearGlass, 0, h + 5.6, d * 0.2 + 0.1, false, false);
-    addBox(lod1Group, geos, w * 0.62, 4.4, 0.25, mats.clearGlass, 0, h + 5.6, -d * 0.2 - 0.1, false, false);
+    addScaledBox(lod1Group, unitBox, w * 0.62, 4.4, 0.25, mats.clearGlass, 0, h + 5.6, d * 0.2 + 0.1, false, false);
+    addScaledBox(lod1Group, unitBox, w * 0.62, 4.4, 0.25, mats.clearGlass, 0, h + 5.6, -d * 0.2 - 0.1, false, false);
   } else if (spec.style === 'panoramic-observatory') {
     const towerH = 44;
     addBox(lod3Group, geos, 18, towerH, 18, pal.primary, 0, h + towerH * 0.5, -d * 0.2, true, true);
@@ -583,10 +617,9 @@ export function buildEnclosedMegabuilding(
   } else if (spec.style === 'timber-commons') {
     addBox(lod3Group, geos, w * 0.72, 4.8, d * 0.45, mats.warmTimber, 0, h + 3.6, 0, true, true);
     for (let x = -w * 0.32; x <= w * 0.32; x += 4) {
-      addBox(lod1Group, geos, 0.38, 6.2, 0.9, mats.warmTimber, x, h + 4.2, d * 0.24, true, false);
+      shellBatcher.addBox(unitBox, mats.warmTimber, 0.38, 6.2, 0.9, x, h + 4.2, d * 0.24, { castShadow: true, receiveShadow: false });
     }
   } else if (spec.style === 'arena-frontier') {
-    // Angled armored stadium collar
     const collar = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(28, 34, 9, 8)), pal.secondary);
     collar.position.set(0, h + 5.2, 0);
     lod3Group.add(collar);
@@ -596,55 +629,51 @@ export function buildEnclosedMegabuilding(
     lod0Group.add(arenaBeacon);
   } else if (spec.style === 'vault-exchange') {
     addBox(lod3Group, geos, w * 0.56, 7.2, d * 0.5, pal.primary, 0, h + 4.8, 0, true, true);
-    addBox(lod1Group, geos, w * 0.58, 0.9, d * 0.52, pal.trim, 0, h + 8.6, 0, true, true);
-    addBox(lod0Group, geos, w * 0.58, 0.22, 0.22, pal.accent, 0, h + 8.9, d * 0.26 + 0.1, false, false);
+    addScaledBox(lod1Group, unitBox, w * 0.58, 0.9, d * 0.52, pal.trim, 0, h + 8.6, 0, true, true);
+    addScaledBox(lod0Group, unitBox, w * 0.58, 0.22, 0.22, pal.accent, 0, h + 8.9, d * 0.26 + 0.1, false, false);
   } else if (spec.style === 'academy-quad') {
-    // Iconic Academic Mentor Tower overlooking the quad
     addBox(lod3Group, geos, 16, 38, 16, pal.primary, 0, h + 19, -d * 0.26, true, true);
-    addBox(lod1Group, geos, 17, 1.4, 17, pal.trim, 0, h + 38.4, -d * 0.26, true, true);
-    addBox(lod1Group, geos, 12, 8.5, 0.3, mats.clearGlass, 0, h + 30, -d * 0.26 + 8.1, false, false);
-    addBox(lod0Group, geos, 17.2, 0.26, 17.2, pal.accent, 0, h + 38.6, -d * 0.26, false, false);
+    addScaledBox(lod1Group, unitBox, 17, 1.4, 17, pal.trim, 0, h + 38.4, -d * 0.26, true, true);
+    addScaledBox(lod1Group, unitBox, 12, 8.5, 0.3, mats.clearGlass, 0, h + 30, -d * 0.26 + 8.1, false, false);
+    addScaledBox(lod0Group, unitBox, 17.2, 0.26, 17.2, pal.accent, 0, h + 38.6, -d * 0.26, false, false);
   }
 
-  // Stage 5: Restrained crisp roofline edge accent strips (disabled completely in daylight tone)
-  addBox(lod0Group, geos, w + 5.0, 0.22, 0.22, pal.accent, 0, h + 2.9, -(hd + 2.7), false, false);
-  addBox(lod0Group, geos, w + 5.0, 0.22, 0.22, pal.accent, 0, h + 2.9, hd + 2.7, false, false);
-  addBox(lod0Group, geos, 0.22, 0.22, d + 5.0, pal.accent, -(hw + 2.7), h + 2.9, 0, false, false);
-  addBox(lod0Group, geos, 0.22, 0.22, d + 5.0, pal.accent, hw + 2.7, h + 2.9, 0, false, false);
+  // Stage 5: Restrained crisp roofline edge accent strips (shared unit box)
+  addScaledBox(lod0Group, unitBox, w + 5.0, 0.22, 0.22, pal.accent, 0, h + 2.9, -(hd + 2.7), false, false);
+  addScaledBox(lod0Group, unitBox, w + 5.0, 0.22, 0.22, pal.accent, 0, h + 2.9, hd + 2.7, false, false);
+  addScaledBox(lod0Group, unitBox, 0.22, 0.22, d + 5.0, pal.accent, -(hw + 2.7), h + 2.9, 0, false, false);
+  addScaledBox(lod0Group, unitBox, 0.22, 0.22, d + 5.0, pal.accent, hw + 2.7, h + 2.9, 0, false, false);
 
-  // ── STAGE 4: Sliding Monumental Double Entrance Doors ──
+  shellBatcher.flush(lod1Group, disposables);
+
+  // ── STAGE 4 (Exterior Shell Portion): Sliding Monumental Double Entrance Doors ──
   const leafW = spec.doorWidthM * 0.5;
   const leafH = spec.doorHeightM;
   const dLocalX = spec.entranceSide === 'west' ? -hw : spec.entranceSide === 'east' ? hw : 0;
   const dLocalZ = spec.entranceSide === 'north' ? -hd : spec.entranceSide === 'south' ? hd : 0;
+  const glassGeo = trackGeo(geos, new THREE.BoxGeometry(isEntH ? leafW : 0.14, leafH, isEntH ? 0.14 : leafW));
+  const frameGeo = trackGeo(geos, new THREE.BoxGeometry(isEntH ? leafW : 0.24, 0.22, isEntH ? 0.24 : leafW));
+  const handleGeo = trackGeo(geos, new THREE.CylinderGeometry(0.032, 0.032, 1.48, 12));
+  const mountGeo = trackGeo(geos, new THREE.CylinderGeometry(0.02, 0.02, 0.34, 8));
+
   const makeDoorLeaf = () => {
     const g = new THREE.Group();
-    const glass = new THREE.Mesh(
-      trackGeo(geos, new THREE.BoxGeometry(isEntH ? leafW : 0.14, leafH, isEntH ? 0.14 : leafW)),
-      mats.clearGlass,
-    );
-    const frameTop = new THREE.Mesh(
-      trackGeo(geos, new THREE.BoxGeometry(isEntH ? leafW : 0.24, 0.22, isEntH ? 0.24 : leafW)),
-      pal.fin,
-    );
+    const glass = new THREE.Mesh(glassGeo, mats.clearGlass);
+    const frameTop = new THREE.Mesh(frameGeo, pal.fin);
     frameTop.position.y = leafH * 0.5 - 0.11;
-    const frameBot = frameTop.clone();
+    const frameBot = new THREE.Mesh(frameGeo, pal.fin);
     frameBot.position.y = -leafH * 0.5 + 0.11;
-    const handleBar = new THREE.Mesh(
-      trackGeo(geos, new THREE.CylinderGeometry(0.032, 0.032, 1.48, 12)),
-      pal.trim,
-    );
+    const handleBar = new THREE.Mesh(handleGeo, pal.trim);
     handleBar.position.set(isEntH ? 0 : 0.16, -0.45, isEntH ? 0.16 : 0);
-    const handleBarBack = handleBar.clone();
+    const handleBarBack = new THREE.Mesh(handleGeo, pal.trim);
     handleBarBack.position.set(isEntH ? 0 : -0.16, -0.45, isEntH ? -0.16 : 0);
-    const mountTop = new THREE.Mesh(
-      trackGeo(geos, new THREE.CylinderGeometry(0.02, 0.02, 0.34, 8)),
-      pal.fin,
-    );
+    const mountTop = new THREE.Mesh(mountGeo, pal.fin);
     mountTop.rotation.z = isEntH ? 0 : Math.PI * 0.5;
     mountTop.rotation.x = isEntH ? Math.PI * 0.5 : 0;
     mountTop.position.y = 0.08;
-    const mountBot = mountTop.clone();
+    const mountBot = new THREE.Mesh(mountGeo, pal.fin);
+    mountBot.rotation.z = isEntH ? 0 : Math.PI * 0.5;
+    mountBot.rotation.x = isEntH ? Math.PI * 0.5 : 0;
     mountBot.position.y = -0.98;
     g.add(glass, frameTop, frameBot, handleBar, handleBarBack, mountTop, mountBot);
     return g;
@@ -659,7 +688,6 @@ export function buildEnclosedMegabuilding(
   rightLeaf.position.set(baseRightX, leafH * 0.5, baseRightZ);
   lod0Group.add(leftLeaf, rightLeaf);
 
-  // Register door hit collider proxy for raycasting
   const doorHitProxy = new THREE.Mesh(
     trackGeo(geos, new THREE.BoxGeometry(isEntH ? spec.doorWidthM : 0.6, leafH, isEntH ? 0.6 : spec.doorWidthM)),
     mats.clearGlass,
@@ -670,7 +698,90 @@ export function buildEnclosedMegabuilding(
   lod0Group.add(doorHitProxy);
   interactableMeshes.push(doorHitProxy);
 
-  // ── STAGE 4: Open-Riser Cantilevered Feature Staircase (reveals full sunlit atrium!) ──
+  root.add(lod3Group, lod1Group, lod0Group);
+
+  return {
+    districtId: spec.districtId,
+    root,
+    lod0Group,
+    lod1Group,
+    lod3Group,
+    doorRig: {
+      doorId: `${spec.districtId}:door:main`,
+      leftLeaf,
+      rightLeaf,
+      baseLeftX,
+      baseLeftZ,
+      baseRightX,
+      baseRightZ,
+      slideAxis: isEntH ? 'x' : 'z',
+      halfTravelM: leafW - 0.35,
+    },
+    interactableMeshes,
+  };
+}
+
+/**
+ * Lazily constructs a single megabuilding's complete multi-floor interior with explicit
+ * resource ownership. Evicting/disposing the returned bundle releases EVERY geometry,
+ * material, CanvasTexture, and InstancedMesh buffer owned exclusively by this interior
+ * without touching shared city materials or the shared ArchitectureKitResources.
+ */
+export function buildMegabuildingInterior(
+  spec: MegabuildingSpec,
+  mats: NocturneMaterialLibrary,
+  sharedKit: ArchitectureKitResources,
+): BuiltMegabuildingInterior {
+  const interiorGroup = new THREE.Group();
+  interiorGroup.name = `megabuilding-interior-${spec.districtId}`;
+  const ownedGeos: THREE.BufferGeometry[] = [];
+  const ownedDisposables: Array<{ dispose: () => void }> = [];
+  const interactableMeshes: THREE.Mesh[] = [];
+  const displayHandles: BuiltWorldDisplayHandle[] = [];
+  const occupancyMats: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial> = [];
+  const batcher = new InteriorInstanceBatcher();
+  let textureCount = 0;
+  let textureBytes = 0;
+  let materialCount = 0;
+
+  const trackOwnedMat = <T extends THREE.Material>(m: T): T => {
+    ownedDisposables.push(m);
+    materialCount += 1;
+    return m;
+  };
+  const trackOwnedTex = (t: THREE.CanvasTexture): THREE.CanvasTexture => {
+    ownedDisposables.push(t);
+    textureCount += 1;
+    const img = t.image as { width?: number; height?: number } | undefined;
+    textureBytes += (img?.width ?? 512) * (img?.height ?? 128) * 4;
+    return t;
+  };
+
+  const pal = pickPalette(spec, mats);
+  const w = spec.widthM;
+  const d = spec.depthM;
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const h = spec.shellHeightM;
+  const accentHex = resolveAccentHex(spec);
+  const unitBox = sharedKit.geos.box;
+  const unitCyl = sharedKit.geos.cyl;
+  const unitSphere = sharedKit.geos.sphere;
+  const unitDodec = sharedKit.geos.bollDodec;
+
+  // Interior pillars, partitions & glass balustrades (batched cleanly via unitBox)
+  for (const ws of spec.walls) {
+    if (ws.kind === 'pillar') {
+      batcher.addBox(unitBox, pal.trim, ws.w, ws.h, ws.d, ws.x, ws.y, ws.z, { castShadow: true, receiveShadow: true });
+    } else if (ws.kind === 'partition') {
+      batcher.addBox(unitBox, pal.interiorWall, ws.w, ws.h, ws.d, ws.x, ws.y, ws.z, { castShadow: true, receiveShadow: true });
+    } else if (ws.kind === 'railing') {
+      batcher.addBox(unitBox, mats.clearGlass, ws.w, ws.h - 0.12, ws.d * 0.45, ws.x, ws.y - 0.06, ws.z, { receiveShadow: false });
+      batcher.addBox(unitBox, pal.trim, ws.w, 0.1, Math.max(0.14, ws.d * 0.8), ws.x, ws.y + ws.h * 0.5 - 0.05, ws.z, { receiveShadow: true });
+    }
+  }
+
+  // Open-riser cantilevered feature staircase
   for (const s of spec.stairs) {
     const fromY = spec.floors[s.fromFloor]?.elevationY ?? 0;
     const toY = spec.floors[s.toFloor]?.elevationY ?? 5.2;
@@ -682,54 +793,42 @@ export function buildEnclosedMegabuilding(
     const stepRise = rise / stepCount;
     const stepRun = run / stepCount;
 
-    // Floating architectural timber/stone treads with open risers so sightlines pass right through into atrium
     for (let i = 0; i < stepCount; i++) {
       const zCenter = s.maxZ - (i + 0.5) * stepRun;
       const topY = fromY + (i + 1) * stepRise;
-      addBox(interiorGroup, geos, stairW, 0.16, stepRun * 0.9, mats.warmTimber, cx, topY - 0.08, zCenter, true, true);
+      batcher.addBox(unitBox, mats.warmTimber, stairW, 0.16, stepRun * 0.9, cx, topY - 0.08, zCenter, { castShadow: true, receiveShadow: true });
     }
 
-    // Twin angled structural dark-steel stringers & sleek handrails
     const slopeLen = Math.hypot(run, rise);
     const slopeAng = Math.atan2(rise, run);
     for (const side of [-1, 1]) {
       const sx = cx + side * (stairW * 0.5 + 0.16);
-      const stringer = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(0.24, 0.42, slopeLen)), pal.fin);
-      stringer.position.set(sx, (fromY + toY) * 0.5 - 0.14, (s.minZ + s.maxZ) * 0.5);
-      stringer.rotation.x = slopeAng;
-      interiorGroup.add(stringer);
-
-      const rail = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(0.12, 0.09, slopeLen)), pal.trim);
-      rail.position.set(sx, (fromY + toY) * 0.5 + 1.0, (s.minZ + s.maxZ) * 0.5);
-      rail.rotation.x = slopeAng;
-      interiorGroup.add(rail);
+      batcher.addBox(unitBox, pal.fin, 0.24, 0.42, slopeLen, sx, (fromY + toY) * 0.5 - 0.14, (s.minZ + s.maxZ) * 0.5, { rotX: slopeAng, receiveShadow: false });
+      batcher.addBox(unitBox, pal.trim, 0.12, 0.09, slopeLen, sx, (fromY + toY) * 0.5 + 1.0, (s.minZ + s.maxZ) * 0.5, { rotX: slopeAng, receiveShadow: false });
     }
   }
 
-  // ── STAGE 4: Working Enclosed Glass Elevator Shaft, Moving Cab & Floor Call Buttons ──
+  // Working enclosed glass elevator shaft, moving cab & floor call buttons
   const el = spec.elevator;
   const elCx = (el.localMinX + el.localMaxX) * 0.5;
   const elCz = (el.localMinZ + el.localMaxZ) * 0.5;
   const elW = el.localMaxX - el.localMinX;
   const elD = el.localMaxZ - el.localMinZ;
 
-  // Transparent panoramic west glass shaft strip + structural corner posts
   for (const dx of [-elW * 0.5, elW * 0.5]) {
     for (const dz of [-elD * 0.5, elD * 0.5]) {
-      addBox(interiorGroup, geos, 0.24, h, 0.24, pal.fin, elCx + dx, h * 0.5, elCz + dz, false, true);
+      batcher.addBox(unitBox, pal.fin, 0.24, h, 0.24, elCx + dx, h * 0.5, elCz + dz, { receiveShadow: true });
     }
   }
   const cabGroup = new THREE.Group();
   cabGroup.position.set(elCx, 0, elCz);
-  // Cab floor, canopy ceiling, rear glass wall, side panels & soft interior light
-  addBox(cabGroup, geos, elW - 0.35, 0.22, elD - 0.35, pal.floorMat, 0, 0.11, 0, false, true);
-  addBox(cabGroup, geos, elW - 0.35, 0.26, elD - 0.35, pal.trim, 0, 2.85, 0, false, false);
-  addBox(cabGroup, geos, elW - 0.6, 0.08, elD - 0.6, mats.lightPrimaryWarm, 0, 2.68, 0, false, false);
-  addBox(cabGroup, geos, 0.12, 2.6, elD - 0.4, mats.clearGlass, elW * 0.5 - 0.22, 1.45, 0, false, false);
-  addBox(cabGroup, geos, elW - 0.4, 2.6, 0.12, mats.clearGlass, 0, 1.45, -elD * 0.5 + 0.22, false, false);
-  addBox(cabGroup, geos, elW - 0.4, 2.6, 0.12, mats.clearGlass, 0, 1.45, elD * 0.5 - 0.22, false, false);
-  // Sliding elevator cab doors on the west side
-  const elDoorGeo = trackGeo(geos, new THREE.BoxGeometry(0.1, 2.45, (elD - 0.6) * 0.5));
+  addScaledBox(cabGroup, unitBox, elW - 0.35, 0.22, elD - 0.35, pal.floorMat, 0, 0.11, 0, false, true);
+  addScaledBox(cabGroup, unitBox, elW - 0.35, 0.26, elD - 0.35, pal.trim, 0, 2.85, 0, false, false);
+  addScaledBox(cabGroup, unitBox, elW - 0.6, 0.08, elD - 0.6, mats.lightPrimaryWarm, 0, 2.68, 0, false, false);
+  addScaledBox(cabGroup, unitBox, 0.12, 2.6, elD - 0.4, mats.clearGlass, elW * 0.5 - 0.22, 1.45, 0, false, false);
+  addScaledBox(cabGroup, unitBox, elW - 0.4, 2.6, 0.12, mats.clearGlass, 0, 1.45, -elD * 0.5 + 0.22, false, false);
+  addScaledBox(cabGroup, unitBox, elW - 0.4, 2.6, 0.12, mats.clearGlass, 0, 1.45, elD * 0.5 - 0.22, false, false);
+  const elDoorGeo = trackGeo(ownedGeos, new THREE.BoxGeometry(0.1, 2.45, (elD - 0.6) * 0.5));
   const doorLeft = new THREE.Mesh(elDoorGeo, pal.trim);
   doorLeft.position.set(-elW * 0.5 + 0.22, 1.38, -(elD - 0.6) * 0.25);
   const doorRight = new THREE.Mesh(elDoorGeo, pal.trim);
@@ -737,11 +836,10 @@ export function buildEnclosedMegabuilding(
   cabGroup.add(doorLeft, doorRight);
   interiorGroup.add(cabGroup);
 
-  // Call button pedestals on every floor directly outside elevator entrance
   for (const fl of spec.floors) {
-    const callBtn = addBox(
+    const callBtn = addScaledBox(
       interiorGroup,
-      geos,
+      unitBox,
       0.26,
       0.56,
       0.22,
@@ -754,157 +852,134 @@ export function buildEnclosedMegabuilding(
     );
     callBtn.userData = { interactableId: `${spec.districtId}:int:el-call-${fl.index}` };
     interactableMeshes.push(callBtn);
-    addBox(interiorGroup, geos, 0.14, 0.14, 0.26, pal.accent, el.localMinX - 0.55, fl.elevationY + 1.35, elCz + 1.85, false, false);
+    batcher.addBox(unitBox, pal.accent, 0.14, 0.14, 0.26, el.localMinX - 0.55, fl.elevationY + 1.35, elCz + 1.85, { receiveShadow: false });
   }
 
-  // ── STAGE 4: Cel-Shaded Interior Cove Lights, Wainscoting, Beams, Lanterns, Rugs & Storytelling Props ──
-  const occMat = new THREE.MeshToonMaterial({
-    color: 0xfff3d8,
-    emissive: 0xffd585,
-    emissiveIntensity: 0.58,
-    gradientMap: mats.toonGradient,
-  });
-  disposables.push(occMat);
+  // Per-district occupancy light material & accent border (only 2 bespoke mats; rest come from sharedKit!)
+  const occMat = trackOwnedMat(
+    new THREE.MeshToonMaterial({
+      color: 0xfff3d8,
+      emissive: 0xffd585,
+      emissiveIntensity: 0.58,
+      gradientMap: mats.toonGradient,
+    }),
+  );
   occupancyMats.push(occMat);
 
-  const rugMat = new THREE.MeshToonMaterial({ color: 0xe3d4b8, gradientMap: mats.toonGradient });
-  const rugBorderMat = new THREE.MeshToonMaterial({ color: accentHex, gradientMap: mats.toonGradient });
-  const chalkMat = new THREE.MeshToonMaterial({ color: 0x2f4b47, gradientMap: mats.toonGradient });
-  const pinPaperMat = new THREE.MeshToonMaterial({ color: 0xfbf6eb, gradientMap: mats.toonGradient });
-  const soilMat = new THREE.MeshToonMaterial({ color: 0x5c4636, gradientMap: mats.toonGradient });
-  disposables.push(rugMat, rugBorderMat, chalkMat, pinPaperMat, soilMat);
+  const rugMat = sharedKit.mats.rugNeutral;
+  const rugBorderMat = trackOwnedMat(new THREE.MeshToonMaterial({ color: accentHex, gradientMap: mats.toonGradient }));
+  const chalkMat = sharedKit.mats.chalkBoard;
+  const pinPaperMat = sharedKit.mats.pinPaper;
+  const soilMat = sharedKit.mats.soil;
 
-  // Helper: architectural wall pinboard with pinned sketchbook sheets
-  const addWallPinboard = (x: number, y: number, z: number, rotY: number, w = 4.4, bh = 2.0) => {
-    const board = new THREE.Group();
-    board.position.set(x, y, z);
-    board.rotation.y = rotY;
-    addBox(board, geos, w + 0.24, bh + 0.24, 0.14, mats.warmTimber, 0, 0, 0, false, false);
-    addBox(board, geos, w, bh, 0.16, chalkMat, 0, 0, 0.04, false, false);
-    // Pinned vellum sketchbook sheets inside the board
-    const sheetOffsets = [-w * 0.28, 0.04, w * 0.28];
+  const addWallPinboard = (x: number, y: number, z: number, rotY: number, bw = 4.4, bh = 2.0) => {
+    const p = { parentX: x, parentY: y, parentZ: z, parentRotY: rotY, receiveShadow: false };
+    batcher.addBox(unitBox, mats.warmTimber, bw + 0.24, bh + 0.24, 0.14, 0, 0, 0, p);
+    batcher.addBox(unitBox, chalkMat, bw, bh, 0.16, 0, 0, 0.04, p);
+    const sheetOffsets = [-bw * 0.28, 0.04, bw * 0.28];
     sheetOffsets.forEach((sx, i) => {
-      const sh = addBox(
-        board,
-        geos,
-        w * 0.22,
+      batcher.addBox(
+        unitBox,
+        pinPaperMat,
+        bw * 0.22,
         bh * (i === 1 ? 0.62 : 0.48),
         0.03,
-        pinPaperMat,
         sx,
         i === 1 ? 0.06 : -0.08 + (i % 2) * 0.22,
         0.135,
-        false,
-        false,
+        { ...p, rotZ: (i - 1) * 0.045 },
       );
-      sh.rotation.z = (i - 1) * 0.045;
-      // Brass tack pin
-      addBox(board, geos, 0.07, 0.07, 0.05, mats.bronze, sx, bh * 0.26, 0.155, false, false);
+      batcher.addBox(unitBox, mats.bronze, 0.07, 0.07, 0.05, sx, bh * 0.26, 0.155, p);
     });
-    interiorGroup.add(board);
   };
 
-  // Helper: grounded indoor potted architectural tree planter
   const addIndoorPlanter = (x: number, flY: number, z: number, scale = 1.0) => {
-    const planter = new THREE.Group();
-    planter.position.set(x, flY, z);
-    addBox(planter, geos, 1.45 * scale, 0.62 * scale, 1.45 * scale, mats.warmTimber, 0, 0.31 * scale, 0, true, true);
-    addBox(planter, geos, 1.58 * scale, 0.12 * scale, 1.58 * scale, mats.bronze, 0, 0.64 * scale, 0, false, true);
-    addBox(planter, geos, 1.25 * scale, 0.08 * scale, 1.25 * scale, soilMat, 0, 0.63 * scale, 0, false, false);
-    const trunk = new THREE.Mesh(
-      trackGeo(geos, new THREE.CylinderGeometry(0.09 * scale, 0.14 * scale, 1.65 * scale, 7)),
-      mats.treeBark,
-    );
-    trunk.position.set(0, 1.42 * scale, 0);
-    planter.add(trunk);
-    const c1 = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(0.78 * scale, 1)), mats.foliageCanopy);
-    c1.scale.set(1.12, 0.78, 1.12);
-    c1.position.set(0, 2.25 * scale, 0);
-    planter.add(c1);
-    const c2 = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(0.52 * scale, 1)), mats.foliageCanopy);
-    c2.position.set(0.28 * scale, 2.75 * scale, -0.18 * scale);
-    planter.add(c2);
-    interiorGroup.add(planter);
+    batcher.addBox(unitBox, mats.warmTimber, 1.45 * scale, 0.62 * scale, 1.45 * scale, x, flY + 0.31 * scale, z, { castShadow: true, receiveShadow: true });
+    batcher.addBox(unitBox, mats.bronze, 1.58 * scale, 0.12 * scale, 1.58 * scale, x, flY + 0.64 * scale, z, { receiveShadow: true });
+    batcher.addBox(unitBox, soilMat, 1.25 * scale, 0.08 * scale, 1.25 * scale, x, flY + 0.63 * scale, z, { receiveShadow: false });
+    batcher.addBox(unitCyl, mats.treeBark, 0.23 * scale, 1.65 * scale, 0.23 * scale, x, flY + 1.42 * scale, z, { receiveShadow: false });
+    batcher.addBox(unitDodec, mats.foliageCanopy, 1.56 * 1.12 * scale, 1.56 * 0.78 * scale, 1.56 * 1.12 * scale, x, flY + 2.25 * scale, z, { receiveShadow: false });
+    batcher.addBox(unitDodec, mats.foliageCanopy, 1.04 * scale, 1.04 * scale, 1.04 * scale, x + 0.28 * scale, flY + 2.75 * scale, z - 0.18 * scale, { receiveShadow: false });
   };
 
-  // Architectural wainscoting, pilasters, timber ceiling beams, pendant globe lanterns & atrium rug on EVERY floor
   const aHalfW = spec.atriumWidthM * 0.5;
   const aHalfD = spec.atriumDepthM * 0.5;
 
-  // Ground atrium central woven rug & physical brass progress gauge column
-  addBox(interiorGroup, geos, Math.min(spec.atriumWidthM - 2.4, 14), 0.03, Math.min(spec.atriumDepthM - 2.4, 12), rugBorderMat, 0, 0.025, 0, false, true);
-  addBox(interiorGroup, geos, Math.min(spec.atriumWidthM - 3.6, 12.6), 0.035, Math.min(spec.atriumDepthM - 3.6, 10.6), rugMat, 0, 0.038, 0, false, true);
+  // Ground atrium central woven rug & wayfinding lectern
+  batcher.addBox(unitBox, rugBorderMat, Math.min(spec.atriumWidthM - 2.4, 14), 0.03, Math.min(spec.atriumDepthM - 2.4, 12), 0, 0.025, 0, { receiveShadow: true });
+  batcher.addBox(unitBox, rugMat, Math.min(spec.atriumWidthM - 3.6, 12.6), 0.035, Math.min(spec.atriumDepthM - 3.6, 10.6), 0, 0.038, 0, { receiveShadow: true });
 
-  // Architectural brass progress column / wayfinding lectern standing in atrium corner
   const colX = -aHalfW + 2.1;
   const colZ = -aHalfD + 2.1;
-  addBox(interiorGroup, geos, 1.2, 0.35, 1.2, mats.travertine, colX, 0.175, colZ, true, true);
-  addBox(interiorGroup, geos, 0.72, 3.6, 0.72, mats.warmTimber, colX, 2.15, colZ, true, true);
-  addBox(interiorGroup, geos, 0.88, 0.18, 0.88, mats.bronze, colX, 4.02, colZ, false, true);
-  addBox(interiorGroup, geos, 0.16, 2.8, 0.78, rugBorderMat, colX, 2.15, colZ, false, false);
+  batcher.addBox(unitBox, mats.travertine, 1.2, 0.35, 1.2, colX, 0.175, colZ, { castShadow: true, receiveShadow: true });
+  batcher.addBox(unitBox, mats.warmTimber, 0.72, 3.6, 0.72, colX, 2.15, colZ, { castShadow: true, receiveShadow: true });
+  batcher.addBox(unitBox, mats.bronze, 0.88, 0.18, 0.88, colX, 4.02, colZ, { receiveShadow: true });
+  batcher.addBox(unitBox, rugBorderMat, 0.16, 2.8, 0.78, colX, 2.15, colZ, { receiveShadow: false });
 
-  // Ground-floor atrium planters framing the entrance sightline
   addIndoorPlanter(-aHalfW + 2.0, 0, aHalfD - 2.0, 1.0);
   addIndoorPlanter(aHalfW - 2.0, 0, aHalfD - 2.0, 1.0);
   addIndoorPlanter(aHalfW - 2.0, 0, -aHalfD + 2.0, 0.92);
 
-  // Atrium wall pinboards providing visual storytelling directly inside the room walls
   addWallPinboard(-aHalfW + 0.32, 2.25, 0, Math.PI * 0.5, 4.6, 2.0);
   addWallPinboard(aHalfW - 0.32, 2.25, 0, -Math.PI * 0.5, 4.6, 2.0);
 
-  // Suspended atrium & corridor ceiling beams, pendant globe lanterns & wainscoting
   for (const fl of spec.floors) {
     const floorStep = spec.floors[1]?.elevationY ?? 5.2;
     const ceilY = fl.elevationY + floorStep - 0.56;
-    addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, -hw * 0.58, ceilY, -hd * 0.55, false, false);
-    addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, hw * 0.58, ceilY, -hd * 0.55, false, false);
-    addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, -hw * 0.58, ceilY, hd * 0.55, false, false);
-    addBox(interiorGroup, geos, 18, 0.12, 1.2, occMat, hw * 0.58, ceilY, hd * 0.55, false, false);
+    batcher.addBox(unitBox, occMat, 18, 0.12, 1.2, -hw * 0.58, ceilY, -hd * 0.55, { receiveShadow: false });
+    batcher.addBox(unitBox, occMat, 18, 0.12, 1.2, hw * 0.58, ceilY, -hd * 0.55, { receiveShadow: false });
+    batcher.addBox(unitBox, occMat, 18, 0.12, 1.2, -hw * 0.58, ceilY, hd * 0.55, { receiveShadow: false });
+    batcher.addBox(unitBox, occMat, 18, 0.12, 1.2, hw * 0.58, ceilY, hd * 0.55, { receiveShadow: false });
 
-    // Warm timber dado rails framing north/south/east/west perimeter walls
-    addBox(interiorGroup, geos, spec.widthM - 1.8, 0.12, 0.16, mats.warmTimber, 0, fl.elevationY + 1.05, -hd + 0.72, false, false);
-    addBox(interiorGroup, geos, 0.16, 0.12, spec.depthM - 1.8, mats.warmTimber, -hw + 0.72, fl.elevationY + 1.05, 0, false, false);
-    addBox(interiorGroup, geos, 0.16, 0.12, spec.depthM - 1.8, mats.warmTimber, hw - 0.72, fl.elevationY + 1.05, 0, false, false);
+    batcher.addBox(unitBox, mats.warmTimber, spec.widthM - 1.8, 0.12, 0.16, 0, fl.elevationY + 1.05, -hd + 0.72, { receiveShadow: false });
+    batcher.addBox(unitBox, mats.warmTimber, 0.16, 0.12, spec.depthM - 1.8, -hw + 0.72, fl.elevationY + 1.05, 0, { receiveShadow: false });
+    batcher.addBox(unitBox, mats.warmTimber, 0.16, 0.12, spec.depthM - 1.8, hw - 0.72, fl.elevationY + 1.05, 0, { receiveShadow: false });
 
-    // Coffered timber ceiling beams spanning corridor width + warm pendant lantern globes
     for (const bx of [-hw * 0.55, hw * 0.55]) {
-      addBox(interiorGroup, geos, 0.34, 0.42, spec.depthM - 2.4, mats.warmTimber, bx, ceilY + 0.12, 0, false, false);
+      batcher.addBox(unitBox, mats.warmTimber, 0.34, 0.42, spec.depthM - 2.4, bx, ceilY + 0.12, 0, { receiveShadow: false });
       for (const lz of [-aHalfD * 0.6, aHalfD * 0.6]) {
-        const rod = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.03, 0.03, 1.05, 6)), mats.inkLineMat);
-        rod.position.set(bx, ceilY - 0.52, lz);
-        interiorGroup.add(rod);
-        const globe = new THREE.Mesh(trackGeo(geos, new THREE.SphereGeometry(0.28, 10, 8)), occMat);
-        globe.position.set(bx, ceilY - 1.08, lz);
-        interiorGroup.add(globe);
-        const cap = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.24, 0.12, 8)), mats.bronze);
-        cap.position.set(bx, ceilY - 0.85, lz);
-        interiorGroup.add(cap);
+        batcher.addBox(unitCyl, mats.bronze, 0.06, 1.05, 0.06, bx, ceilY - 0.52, lz, { receiveShadow: false });
+        batcher.addBox(unitSphere, occMat, 0.56, 0.56, 0.56, bx, ceilY - 1.08, lz, { receiveShadow: false });
+        batcher.addBox(unitCyl, mats.bronze, 0.38, 0.12, 0.38, bx, ceilY - 0.85, lz, { receiveShadow: false });
       }
     }
 
-    // Fluted atrium corner pilasters with base plinths
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const px = sx * (aHalfW - 0.25);
         const pz = sz * (aHalfD - 0.25);
-        addBox(interiorGroup, geos, 0.92, 0.42, 0.92, mats.travertine, px, fl.elevationY + 0.21, pz, false, true);
-        addBox(interiorGroup, geos, 0.68, floorStep - 0.72, 0.68, pal.primary, px, fl.elevationY + (floorStep - 0.72) * 0.5 + 0.42, pz, true, true);
-        addBox(interiorGroup, geos, 0.88, 0.28, 0.88, mats.bronze, px, fl.elevationY + floorStep - 0.34, pz, false, false);
+        batcher.addBox(unitBox, mats.travertine, 0.92, 0.42, 0.92, px, fl.elevationY + 0.21, pz, { receiveShadow: true });
+        batcher.addBox(unitBox, pal.primary, 0.68, floorStep - 0.72, 0.68, px, fl.elevationY + (floorStep - 0.72) * 0.5 + 0.42, pz, { castShadow: true, receiveShadow: true });
+        batcher.addBox(unitBox, mats.bronze, 0.88, 0.28, 0.88, px, fl.elevationY + floorStep - 0.34, pz, { receiveShadow: false });
       }
     }
 
-    // Elevator lobby floor indicator placard
-    const elSignTex = makeSignageTexture(`L${fl.index + 1}`, spec.name.split(' ')[0] ?? 'Floor', accentHex);
-    disposables.push(elSignTex);
-    const elSignMat = new THREE.MeshBasicMaterial({ map: elSignTex });
-    disposables.push(elSignMat);
-    const elPlaque = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(2.4, 0.68)), elSignMat);
+    const elSignTex = trackOwnedTex(makeSignageTexture(`L${fl.index + 1}`, spec.name.split(' ')[0] ?? 'Floor', accentHex));
+    const elSignMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: elSignTex }));
+    const elPlaque = new THREE.Mesh(sharedKit.geos.plane, elSignMat);
+    elPlaque.scale.set(2.4, 0.68, 1);
     elPlaque.position.set(el.localMinX - 0.08, fl.elevationY + 2.95, elCz);
     elPlaque.rotation.y = -Math.PI * 0.5;
     interiorGroup.add(elPlaque);
   }
 
-  // Render dedicated architectural wall plaques, portal header accent strips & threshold inlays for every endpoint room
+  // Dedicated room placards, portal header accent strips & threshold inlays (reusing shared inlay mats by hex)
+  const roomInlayMatCache = new Map<string, THREE.MeshToonMaterial>();
+  const getRoomInlayMat = (hex: string) => {
+    const existing = roomInlayMatCache.get(hex);
+    if (existing) return existing;
+    const mat = trackOwnedMat(
+      new THREE.MeshToonMaterial({
+        color: hex,
+        emissive: hex,
+        emissiveIntensity: 0.22,
+        gradientMap: mats.toonGradient,
+      }),
+    );
+    roomInlayMatCache.set(hex, mat);
+    return mat;
+  };
+
   for (const rm of spec.rooms) {
     if (!rm.endpointId) continue;
     const flY = spec.floors[rm.floorIndex]?.elevationY ?? 0;
@@ -913,100 +988,78 @@ export function buildEnclosedMegabuilding(
     const rCx = (rm.minX + rm.maxX) * 0.5;
     const rCz = (rm.minZ + rm.maxZ) * 0.5;
     const roomAccentHex = rm.accentHex ?? accentHex;
+    const inlayMat = getRoomInlayMat(roomAccentHex);
 
-    // Cel-shaded colored architectural inlay band identifying the room's purpose
-    const inlayMat = new THREE.MeshToonMaterial({
-      color: roomAccentHex,
-      emissive: roomAccentHex,
-      emissiveIntensity: 0.22,
-      gradientMap: mats.toonGradient,
-    });
-    disposables.push(inlayMat);
-
-    // Mount crisp vellum room placard above doorway facing into the central corridor/atrium
     if (rW >= 6.5) {
       const signW = Math.min(rW - 1.4, 6.4);
       const signH = 0.92;
-      const roomTex = makeSignageTexture(
-        rm.name,
-        `${spec.floors[rm.floorIndex]?.label ?? `L${rm.floorIndex + 1}`} · ${rm.workstationLabel ?? 'Station'}`,
-        roomAccentHex,
+      const roomTex = trackOwnedTex(
+        makeSignageTexture(
+          rm.name,
+          `${spec.floors[rm.floorIndex]?.label ?? `L${rm.floorIndex + 1}`} · ${rm.workstationLabel ?? 'Station'}`,
+          roomAccentHex,
+        ),
       );
-      disposables.push(roomTex);
-      const roomSignMat = new THREE.MeshBasicMaterial({ map: roomTex });
-      disposables.push(roomSignMat);
+      const roomSignMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: roomTex }));
       const portalZ = rm.doorFacing === 'south' ? rm.maxZ - 0.14 : rm.minZ + 0.14;
-      // Timber backing frame around placard
-      addBox(interiorGroup, geos, signW + 0.22, signH + 0.18, 0.12, mats.warmTimber, rCx, flY + 3.72, portalZ + (rm.doorFacing === 'south' ? -0.06 : 0.06), false, false);
-      const signPlane = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(signW, signH)), roomSignMat);
-      const signY = flY + 3.72;
-      if (rm.doorFacing === 'south') {
-        signPlane.position.set(rCx, signY, portalZ);
-        signPlane.rotation.y = 0; // faces +Z into atrium
-      } else {
-        signPlane.position.set(rCx, signY, portalZ);
-        signPlane.rotation.y = Math.PI; // faces -Z into atrium
-      }
+      batcher.addBox(unitBox, mats.warmTimber, signW + 0.22, signH + 0.18, 0.12, rCx, flY + 3.72, portalZ + (rm.doorFacing === 'south' ? -0.06 : 0.06), { receiveShadow: false });
+      const signPlane = new THREE.Mesh(sharedKit.geos.plane, roomSignMat);
+      signPlane.scale.set(signW, signH, 1);
+      signPlane.position.set(rCx, flY + 3.72, portalZ);
+      signPlane.rotation.y = rm.doorFacing === 'south' ? 0 : Math.PI;
       interiorGroup.add(signPlane);
 
-      // Architectural lintel trim bar & threshold floor inlay marking doorway
       const portalAccentW = Math.min(rW * 0.56, 5.6);
-      addBox(interiorGroup, geos, portalAccentW, 0.1, 0.18, inlayMat, rCx, flY + 3.2, rm.doorFacing === 'south' ? rm.maxZ - 0.24 : rm.minZ + 0.24, false, false);
+      batcher.addBox(unitBox, inlayMat, portalAccentW, 0.1, 0.18, rCx, flY + 3.2, rm.doorFacing === 'south' ? rm.maxZ - 0.24 : rm.minZ + 0.24, { receiveShadow: false });
       const stripZ = rm.doorFacing === 'south' ? rm.maxZ - 0.35 : rm.minZ + 0.35;
-      addBox(interiorGroup, geos, portalAccentW, 0.035, 0.22, inlayMat, rCx, flY + 0.02, stripZ, false, false);
+      batcher.addBox(unitBox, inlayMat, portalAccentW, 0.035, 0.22, rCx, flY + 0.02, stripZ, { receiveShadow: false });
     } else if (rD >= 6.5) {
-      addBox(interiorGroup, geos, 0.22, 0.035, Math.min(rD * 0.35, 3.2), inlayMat, rCx, flY + 0.02, rCz, false, false);
+      batcher.addBox(unitBox, inlayMat, 0.22, 0.035, Math.min(rD * 0.35, 3.2), rCx, flY + 0.02, rCz, { receiveShadow: false });
     }
   }
 
-  // Populate all dedicated rooms with curated multi-part furnishings, ceiling treatments,
-  // rugs, planters, server racks, trophy cases, lecture seating, & framed HUD bezels via shared kit
-  const kitResources = createArchitectureKitResources(mats);
-  disposables.push(...kitResources.disposables);
-
   for (const bench of spec.furniture.filter((f) => f.id.includes(':f:bench-'))) {
     const flY = spec.floors[bench.floorIndex]?.elevationY ?? 0;
-    addBox(interiorGroup, geos, bench.w, 0.12, bench.d, mats.warmTimber, bench.x, flY + bench.h - 0.06, bench.z, true, true);
-    addBox(interiorGroup, geos, bench.w - 0.16, bench.h - 0.12, bench.d - 0.4, pal.fin, bench.x, flY + (bench.h - 0.12) * 0.5, bench.z, true, true);
-    addBox(interiorGroup, geos, bench.w - 0.14, 0.06, bench.d - 0.1, rugBorderMat, bench.x, flY + bench.h + 0.03, bench.z, false, false);
+    batcher.addBox(unitBox, mats.warmTimber, bench.w, 0.12, bench.d, bench.x, flY + bench.h - 0.06, bench.z, { castShadow: true, receiveShadow: true });
+    batcher.addBox(unitBox, pal.fin, bench.w - 0.16, bench.h - 0.12, bench.d - 0.4, bench.x, flY + (bench.h - 0.12) * 0.5, bench.z, { castShadow: true, receiveShadow: true });
+    batcher.addBox(unitBox, rugBorderMat, bench.w - 0.14, 0.06, bench.d - 0.1, bench.x, flY + bench.h + 0.03, bench.z, { receiveShadow: false });
   }
 
-  const displayHandles: BuiltWorldDisplayHandle[] = [];
+  const batchCount = batcher.flush(interiorGroup, ownedDisposables);
+
   for (const comp of spec.compositions) {
     const matchingInt = spec.interactables.find((i) => i.roomId === comp.roomId);
     const wsTargetId = matchingInt?.id ?? `${spec.districtId}:int:ws-primary`;
     populateRoomComposition(
       interiorGroup,
-      kitResources,
+      sharedKit,
       mats,
       comp,
       wsTargetId,
       interactableMeshes,
       displayHandles,
+      ownedDisposables,
     );
   }
 
-  root.add(lod3Group, lod1Group, lod0Group, interiorGroup);
-  void entOut;
+  // Rough VRAM/RAM estimate for LRU cache budgeting (signage CanvasTextures + instance matrices + owned geos)
+  const estimatedBytes =
+    textureBytes +
+    ownedGeos.length * 4 * 1024 +
+    batchCount * 32 * 1024 +
+    spec.rooms.length * 64 * 1024 +
+    128 * 1024;
+
+  const dispose = () => {
+    for (const g of ownedGeos) safeDisposeResource(g);
+    for (const d of ownedDisposables) safeDisposeResource(d);
+    interiorGroup.clear();
+  };
 
   return {
+    id: `district:${spec.districtId}:interior`,
     districtId: spec.districtId,
-    root,
-    lod0Group,
-    lod1Group,
-    lod3Group,
-    interiorGroup,
-    doorRig: {
-      doorId: `${spec.districtId}:door:main`,
-      leftLeaf,
-      rightLeaf,
-      baseLeftX,
-      baseLeftZ,
-      baseRightX,
-      baseRightZ,
-      slideAxis: isEntH ? 'x' : 'z',
-      halfTravelM: leafW - 0.35,
-    },
+    group: interiorGroup,
     elevatorRig: {
       elevatorId: spec.elevator.id,
       cabGroup,
@@ -1016,5 +1069,40 @@ export function buildEnclosedMegabuilding(
     interactableMeshes,
     displayHandles,
     occupancyMats,
+    estimatedBytes,
+    resourceCounts: {
+      geometries: ownedGeos.length,
+      materials: materialCount,
+      textures: textureCount,
+    },
+    dispose,
+  };
+}
+
+/** Backwards-compatible eager builder combining shell + interior */
+export function buildEnclosedMegabuilding(
+  spec: MegabuildingSpec,
+  mats: NocturneMaterialLibrary,
+  geos: THREE.BufferGeometry[],
+  disposables: Array<{ dispose: () => void }>,
+): BuiltMegabuilding {
+  const sharedKit = createArchitectureKitResources(mats);
+  disposables.push(...sharedKit.disposables);
+  const shell = buildEnclosedMegabuildingShell(spec, mats, geos, disposables, sharedKit);
+  const interior = buildMegabuildingInterior(spec, mats, sharedKit);
+  shell.root.add(interior.group);
+  disposables.push(interior);
+  return {
+    districtId: spec.districtId,
+    root: shell.root,
+    lod0Group: shell.lod0Group,
+    lod1Group: shell.lod1Group,
+    lod3Group: shell.lod3Group,
+    interiorGroup: interior.group,
+    doorRig: shell.doorRig,
+    elevatorRig: interior.elevatorRig,
+    interactableMeshes: [...shell.interactableMeshes, ...interior.interactableMeshes],
+    displayHandles: interior.displayHandles,
+    occupancyMats: interior.occupancyMats,
   };
 }

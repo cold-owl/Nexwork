@@ -197,7 +197,11 @@ export class NocturneWorldStreamer {
   }
 
   releaseAsset(assetId: string): boolean {
-    const count = Math.max(0, (this.assetRefCounts.get(assetId) ?? 1) - 1);
+    const current = this.assetRefCounts.get(assetId) ?? 0;
+    if (current <= 0) {
+      return false;
+    }
+    const count = current - 1;
     this.assetRefCounts.set(assetId, count);
     if (count === 0) {
       this.assetStates.set(assetId, 'cached');
