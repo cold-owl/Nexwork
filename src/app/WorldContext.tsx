@@ -283,7 +283,9 @@ export function WorldProvider({ children }: { children: ReactNode }) {
 
   const preserveExploreUntilRef = useRef(0);
   useEffect(() => {
-    const onRoomTravel = () => {
+    const onRoomTravel = (e: Event) => {
+      const detail = (e as CustomEvent<{ preserveWorkspace?: boolean }>).detail;
+      if (detail?.preserveWorkspace) return;
       preserveExploreUntilRef.current = performance.now() + 1200;
       setWorkspaceModeState('explore');
     };

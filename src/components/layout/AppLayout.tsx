@@ -19,6 +19,17 @@ import { SpatialWorldOverlay } from '../world/SpatialWorldOverlay';
 import { ArchitecturalRoomStage } from '../world/ArchitecturalRoomStage';
 import { SpatialLiteWorldMap } from '../world/SpatialLiteWorldMap';
 import { NocturneCollaborationPanel } from '../world/NocturneCollaborationPanel';
+import {
+  SpatialCameraPresetBar,
+  SpatialHudPortal,
+  SpatialHudSurfaceBar,
+  SpatialHudSurfaceProvider,
+  useSpatialHudSurfaceRegistry,
+} from '../world/SpatialHudSurface';
+import {
+  getSpatialHudSurfaceForRoom,
+  shouldMountWallHud,
+} from '../../lib/spatialHudSurface';
 import { WorldProvider, useWorld } from '../../app/WorldContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
@@ -123,6 +134,19 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<ActiveNotice | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
+  const [wallReadMode, setWallReadMode] = useState(false);
+  const [isNarrowViewport, setIsNarrowViewport] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 768,
+  );
+  const { getSurfaceElement, registryVersion } = useSpatialHudSurfaceRegistry();
+
+  useEffect(() => {
+    const onResize = () => {
+      setIsNarrowViewport(window.innerWidth < 768);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const focusMode =
     workspaceMode === 'focused' && activeDistrict !== 'home' && viewMode === 'district';
@@ -228,19 +252,28 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     }
     lastSyncedDistrictRef.current = targetDistrict;
     if (isInitialLoad && targetDistrict === 'central-nexus') return;
+    const wallSurfaceTarget = getSpatialHudSurfaceForRoom(spatialLocation.roomId);
     const timer = window.setTimeout(
       () => {
         if (performance.now() - lastRoomTravelAtRef.current < 1200) return;
-        window.dispatchEvent(
-          new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
-            detail: { districtId: targetDistrict },
-          }),
-        );
+        if (wallSurfaceTarget) {
+          window.dispatchEvent(
+            new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, {
+              detail: { roomId: wallSurfaceTarget.roomId, preserveWorkspace: true },
+            }),
+          );
+        } else {
+          window.dispatchEvent(
+            new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
+              detail: { districtId: targetDistrict },
+            }),
+          );
+        }
       },
       isInitialLoad ? 220 : 0,
     );
     return () => window.clearTimeout(timer);
-  }, [spatialLocation.districtId, spatialLocation.routeKey, transitionState, capabilities.reducedMotion]);
+  }, [spatialLocation.districtId, spatialLocation.roomId, spatialLocation.routeKey, transitionState, capabilities.reducedMotion]);
 
   useEffect(() => {
     let active = true;
@@ -261,12 +294,35 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     [focusMode, setFocusMode, toggleFocusMode],
   );
 
+  const wallSurfaceSpec = getSpatialHudSurfaceForRoom(currentRoom.roomId);
+  const canMountOnWall = Boolean(wallSurfaceSpec && !worldFallback && !isNarrowViewport);
+  const wantsWallHud = shouldMountWallHud({
+    roomId: currentRoom.roomId,
+    worldFallback,
+    isNarrowViewport,
+    readMode: wallReadMode,
+  });
+  const wallHostElement = useMemo(() => {
+    void registryVersion;
+    return wallSurfaceSpec ? getSurfaceElement(wallSurfaceSpec.id) : null;
+  }, [getSurfaceElement, registryVersion, wallSurfaceSpec]);
+
+  const showWallHud =
+    !isHomeHub &&
+    !isProjectSanctuary &&
+    viewMode === 'district' &&
+    workspaceMode !== 'explore' &&
+    !hudHidden &&
+    wantsWallHud &&
+    wallSurfaceSpec !== null;
+
   const showRoomStage =
     !isHomeHub &&
     !isProjectSanctuary &&
     viewMode === 'district' &&
     workspaceMode !== 'explore' &&
-    !hudHidden;
+    !hudHidden &&
+    !showWallHud;
   const showNotice = !spatialLocation.isAdmin && !hudHidden && Boolean(notice && notice.id !== dismissedId);
   const panelAccent =
     spatialTheme.accentHex ||
@@ -422,7 +478,48 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </main>
         ) : null}
 
-        {/* Full-Bleed 100vw Architectural Interior Room for every building location */}
+        {/* Live 3D Wall-Mounted Spatial HUD Surface (single React route instance via Portal) */}
+        {showWallHud && wallSurfaceSpec ? (
+          wallHostElement ? (
+            <SpatialHudPortal
+              spec={wallSurfaceSpec}
+              roomLabel={currentRoom.roomName}
+              floorLabel={currentRoom.floorLabel}
+              bayLabel={spatialTheme.bayLabel}
+              economyLabel={economyLabel}
+              noticeBanner={noticeBanner}
+              scrollRef={panelScrollRef}
+            >
+              {children}
+            </SpatialHudPortal>
+          ) : (
+            <div
+              role="status"
+              className="pointer-events-none fixed inset-x-0 top-[44px] bottom-0 z-10 flex items-center justify-center"
+            >
+              <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] bg-canvas/85 border border-[var(--sketch-outline)]/30 px-3 py-1.5 text-ink-muted">
+                Mounting {currentRoom.roomName} wall display…
+              </span>
+            </div>
+          )
+        ) : null}
+
+        {/* Minimal hairline controls for wall-mounted rooms (Reset view / Read flat) */}
+        {wallSurfaceSpec && !isHomeHub && !isProjectSanctuary && viewMode === 'district' && workspaceMode !== 'explore' && !hudHidden ? (
+          <SpatialHudSurfaceBar
+            surfaceId={wallSurfaceSpec.id}
+            readMode={wallReadMode}
+            onToggleReadMode={() => setWallReadMode((v) => !v)}
+            canMountOnWall={canMountOnWall}
+          />
+        ) : null}
+
+        {/* Minimal hairline room-camera preset bar (Wide · Entry · HUD · Desk · Detail · Return · Exit) */}
+        {!hudHidden && !wallReadMode ? (
+          <SpatialCameraPresetBar hasWallControls={Boolean(wallSurfaceSpec && canMountOnWall)} />
+        ) : null}
+
+        {/* Full-Bleed 100vw Architectural Interior Room for every other building location */}
         {showRoomStage ? (
           <section
             aria-label={`${currentDistrict.label} environment`}
@@ -450,8 +547,10 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
 export function AppLayout({ children }: { children: ReactNode }) {
   return (
-    <WorldProvider>
-      <SpatialWorldShell>{children}</SpatialWorldShell>
-    </WorldProvider>
+    <SpatialHudSurfaceProvider>
+      <WorldProvider>
+        <SpatialWorldShell>{children}</SpatialWorldShell>
+      </WorldProvider>
+    </SpatialHudSurfaceProvider>
   );
 }

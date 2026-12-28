@@ -34,6 +34,7 @@ import {
 } from './nocturneEndpointRegistry';
 import type { Vec3 } from './nocturneChoreography';
 import { getDistrictById } from './spatialWorld';
+import { resolveWorldCameraPreset } from './nocturneCameraPresets';
 
 export type AtlasCameraState =
   | 'CITY_ATLAS'
@@ -587,30 +588,33 @@ export function buildRoomEntryPath(
     z: b.worldCenter.z,
   };
 
-  // Compute safe interior arrival inside the chosen room
+  // Use the room's curated HUD presentation preset so every entry ends facing the wall HUD cleanly
+  const hudPreset = room ? resolveWorldCameraPreset(districtId, room.roomId, 'hud') : null;
   const rx = room ? Math.max(-spec.widthM * 0.42, Math.min(spec.widthM * 0.42, room.centerLocal.x)) : 0;
   const rz = room ? Math.max(-spec.depthM * 0.42, Math.min(spec.depthM * 0.42, room.centerLocal.z)) : 0;
-  const roomWorldY = floor.elevationY;
-  const roomArrivePos: Vec3 = {
-    x: b.worldCenter.x + rx - n.x * 0.5,
-    y: roomWorldY + eyeHeight,
-    z: b.worldCenter.z + rz - n.z * 0.5,
-  };
+  const roomWorldY = hudPreset ? hudPreset.floorY : floor.elevationY;
+  const roomArrivePos: Vec3 = hudPreset
+    ? hudPreset.position
+    : {
+        x: b.worldCenter.x + rx - n.x * 0.5,
+        y: roomWorldY + eyeHeight,
+        z: b.worldCenter.z + rz - n.z * 0.5,
+      };
 
-  // Face gently inward/toward the room's focal wall
   const lookTargetDirX = room && Math.hypot(room.centerLocal.x, room.centerLocal.z) > 1
     ? room.centerLocal.x / Math.hypot(room.centerLocal.x, room.centerLocal.z)
     : -n.x;
   const lookTargetDirZ = room && Math.hypot(room.centerLocal.x, room.centerLocal.z) > 1
     ? room.centerLocal.z / Math.hypot(room.centerLocal.x, room.centerLocal.z)
     : -n.z;
-  const arrivalYaw = Math.atan2(lookTargetDirX, lookTargetDirZ);
-
-  const roomLookAt: Vec3 = {
-    x: roomArrivePos.x + lookTargetDirX * 14,
-    y: roomWorldY + eyeHeight + 0.15,
-    z: roomArrivePos.z + lookTargetDirZ * 14,
-  };
+  const roomLookAt: Vec3 = hudPreset
+    ? hudPreset.target
+    : {
+        x: roomArrivePos.x + lookTargetDirX * 14,
+        y: roomWorldY + eyeHeight + 0.15,
+        z: roomArrivePos.z + lookTargetDirZ * 14,
+      };
+  const arrivalYaw = Math.atan2(roomLookAt.x - roomArrivePos.x, roomLookAt.z - roomArrivePos.z);
 
   const positions: Vec3[] =
     floor.index > 0

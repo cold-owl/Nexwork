@@ -260,7 +260,7 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     roomName: 'Email Verification Alcove',
     roomPurpose: 'Confirm ownership of registered email address',
     roomArchetype: 'auth-kiosk',
-    slot: { col: 0, row: 1, totalCols: 3, totalRows: 2 },
+    slot: { col: 0, row: 1, totalCols: 4, totalRows: 2 },
     workstationLabel: 'Verification Console',
     workstationActionLabel: 'Verify email',
     entryDoorLabel: 'L1 South Access Door',
@@ -280,7 +280,7 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     roomName: 'Credential Recovery Bay',
     roomPurpose: 'Initiate password recovery safely',
     roomArchetype: 'auth-kiosk',
-    slot: { col: 1, row: 1, totalCols: 3, totalRows: 2 },
+    slot: { col: 1, row: 1, totalCols: 4, totalRows: 2 },
     workstationLabel: 'Recovery Terminal',
     workstationActionLabel: 'Recover password',
     entryDoorLabel: 'L1 South-Center Door',
@@ -300,7 +300,7 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     roomName: 'Password Reset Vault',
     roomPurpose: 'Apply a new account password with verification token',
     roomArchetype: 'auth-kiosk',
-    slot: { col: 2, row: 1, totalCols: 3, totalRows: 2 },
+    slot: { col: 2, row: 1, totalCols: 4, totalRows: 2 },
     workstationLabel: 'Reset Terminal',
     workstationActionLabel: 'Reset password',
     entryDoorLabel: 'L1 South-East Door',
@@ -320,7 +320,7 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
     roomName: 'Notifications & Dispatch Desk',
     roomPurpose: 'Grouped updates, invites, mentions, and alert preferences',
     roomArchetype: 'analytics-observatory',
-    slot: { col: 2, row: 1, totalCols: 3, totalRows: 2 },
+    slot: { col: 3, row: 1, totalCols: 4, totalRows: 2 },
     workstationLabel: 'Notification Console',
     workstationActionLabel: 'Open notifications',
     entryDoorLabel: 'L1 East Signal Arch',
@@ -2026,17 +2026,47 @@ export function computeRoomBoundsInBuilding(
   const perimeterRooms = floorRooms.filter(
     (r) => r.roomId !== 'cn-arrival-atrium' && r.roomId !== 'ac-entrance',
   );
-  const pIdx = Math.max(0, perimeterRooms.findIndex((r) => r.roomId === room.roomId));
-  const pTotal = Math.max(1, perimeterRooms.length);
   void idx;
   void total;
 
-  // Split perimeter rooms evenly between West strip (left of atrium) & East strip (right of atrium)
-  // keeping the central entrance corridor & elevator door (east side z in [-2.5, 2.5]) completely clear!
-  const northRoomsCount = Math.ceil(pTotal / 2);
-  const isNorthBand = pIdx < northRoomsCount;
-  const bandIdx = isNorthBand ? pIdx : pIdx - northRoomsCount;
-  const bandCount = isNorthBand ? northRoomsCount : Math.max(1, pTotal - northRoomsCount);
+  // Deterministic ordering strictly by normalized slot metadata (never declaration order!)
+  const normRow = (r: SpatialEndpointRoom) => r.slot.row / Math.max(1, r.slot.totalRows);
+  const normCol = (r: SpatialEndpointRoom) => r.slot.col / Math.max(1, r.slot.totalCols);
+  const compareBySlot = (a: SpatialEndpointRoom, b: SpatialEndpointRoom) => {
+    const rd = normRow(a) - normRow(b);
+    if (Math.abs(rd) > 1e-6) return rd;
+    const cd = normCol(a) - normCol(b);
+    if (Math.abs(cd) > 1e-6) return cd;
+    if (a.slot.col !== b.slot.col) return a.slot.col - b.slot.col;
+    return a.roomId.localeCompare(b.roomId);
+  };
+
+  const ordered = [...perimeterRooms].sort(compareBySlot);
+  const distinctRows = [...new Set(ordered.map((r) => Number(normRow(r).toFixed(4))))].sort((a, b) => a - b);
+
+  // Split rooms into North & South bands respecting normalized slot rows when multiple rows exist;
+  // when a floor has a single row, balance evenly in normalized column order.
+  let northBand: SpatialEndpointRoom[];
+  let southBand: SpatialEndpointRoom[];
+  if (distinctRows.length >= 2) {
+    const splitRow = distinctRows[Math.ceil(distinctRows.length / 2) - 1];
+    northBand = ordered.filter((r) => Number(normRow(r).toFixed(4)) <= splitRow);
+    southBand = ordered.filter((r) => Number(normRow(r).toFixed(4)) > splitRow);
+    // Keep columns strictly left-to-right within each band
+    northBand.sort(compareBySlot);
+    southBand.sort(compareBySlot);
+  } else {
+    const northCount = Math.ceil(ordered.length / 2);
+    northBand = ordered.slice(0, northCount);
+    southBand = ordered.slice(northCount);
+  }
+
+  const northIdx = northBand.findIndex((r) => r.roomId === room.roomId);
+  const isNorthBand = northIdx >= 0;
+  const bandIdx = isNorthBand
+    ? northIdx
+    : Math.max(0, southBand.findIndex((r) => r.roomId === room.roomId));
+  const bandCount = Math.max(1, isNorthBand ? northBand.length : southBand.length);
 
   const usableSpanX = hw * 2;
   const cellW = usableSpanX / bandCount;
@@ -2050,7 +2080,9 @@ export function computeRoomBoundsInBuilding(
   const centerX = (minX + maxX) * 0.5;
   const centerZ = (minZ + maxZ) * 0.5;
   const workstationX = centerX;
-  const workstationZ = isNorthBand ? minZ + Math.min(4.2, (maxZ - minZ) * 0.35) : maxZ - Math.min(4.2, (maxZ - minZ) * 0.35);
+  const workstationZ = isNorthBand
+    ? minZ + Math.min(4.2, (maxZ - minZ) * 0.35)
+    : maxZ - Math.min(4.2, (maxZ - minZ) * 0.35);
 
   return {
     roomId: room.roomId,

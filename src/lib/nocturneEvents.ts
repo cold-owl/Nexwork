@@ -33,6 +33,34 @@ export const NOCTURNE_ATLAS_COMMAND_EVENT = 'nocturne:atlas-command';
 export const NOCTURNE_ATLAS_HOVER_EVENT = 'nocturne:atlas-hover';
 export const NOCTURNE_OPEN_SETTINGS_EVENT = 'nocturne:open-settings';
 export const NOCTURNE_SCROLL_EVENT = 'draftwork:scroll-progress';
+export const NOCTURNE_RESET_WALL_VIEW_EVENT = 'nocturne:reset-wall-view';
+export const NOCTURNE_CAMERA_PRESET_EVENT = 'nocturne:camera-preset';
+export const NOCTURNE_CAMERA_STATE_EVENT = 'nocturne:camera-state';
+
+export type CameraPresetCommandAction =
+  | 'establishing'
+  | 'entry'
+  | 'hud'
+  | 'workstation'
+  | 'inspection'
+  | 'exit'
+  | 'return'
+  | 'exit-building';
+
+export interface CameraPresetCommandDetail {
+  preset: CameraPresetCommandAction;
+  roomId?: string;
+}
+
+export interface CameraStateSnapshot {
+  inBuilding: boolean;
+  districtId: MasterplanDistrictId | null;
+  roomId: string | null;
+  activePreset: 'establishing' | 'entry' | 'hud' | 'workstation' | 'inspection' | 'exit' | 'free';
+  canReturn: boolean;
+  transitioning: boolean;
+  inspectionLabel?: string;
+}
 
 export type SpatialUIVisibilityMode =
   | 'CITY_ATLAS'

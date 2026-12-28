@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import type { MegabuildingSpec } from '../../lib/nocturneBuildingSpecs';
 import type { NocturneMaterialLibrary } from './nocturneMaterials';
+import {
+  createArchitectureKitResources,
+  populateRoomComposition,
+} from './nocturneArchitectureKit';
 
 /**
  * NOCTURNE — 5-Stage Architectural Builder for Real Enclosed Multi-Floor Megabuildings.
@@ -761,13 +765,6 @@ export function buildEnclosedMegabuilding(
   disposables.push(occMat);
   occupancyMats.push(occMat);
 
-  // Shared palette book-spine materials for richly populated bookshelves & desk stacks
-  const bookHexes = [0x4f46b8, 0x2d7d76, 0xc76f2d, 0x6ca875, 0x8f74b8, 0x5c6f91, 0xd4a359, 0xa8565b];
-  const bookMats = bookHexes.map((hex) => {
-    const m = new THREE.MeshToonMaterial({ color: hex, gradientMap: mats.toonGradient });
-    disposables.push(m);
-    return m;
-  });
   const rugMat = new THREE.MeshToonMaterial({ color: 0xe3d4b8, gradientMap: mats.toonGradient });
   const rugBorderMat = new THREE.MeshToonMaterial({ color: accentHex, gradientMap: mats.toonGradient });
   const chalkMat = new THREE.MeshToonMaterial({ color: 0x2f4b47, gradientMap: mats.toonGradient });
@@ -960,97 +957,23 @@ export function buildEnclosedMegabuilding(
     }
   }
 
-  spec.furniture.forEach((f, fIdx) => {
-    const flY = spec.floors[f.floorIndex]?.elevationY ?? 0;
-    const roomPrefix = f.id.split(':')[0];
-    const matchingInt = spec.interactables.find((i) => i.roomId === roomPrefix);
-    const wsTargetId = matchingInt?.id ?? `${spec.districtId}:int:ws-primary`;
+  // Populate all dedicated rooms with curated multi-part furnishings, ceiling treatments,
+  // rugs, planters, server racks, trophy cases, lecture seating, & framed HUD bezels via shared kit
+  const kitResources = createArchitectureKitResources(mats);
+  disposables.push(...kitResources.disposables);
 
-    if (f.kind === 'console') {
-      // Architectural lectern console with brass trim & framed drafting board screen
-      const base = addBox(interiorGroup, geos, f.w, f.h - 0.18, f.d, mats.warmTimber, f.x, flY + (f.h - 0.18) * 0.5, f.z, true, true);
-      addBox(interiorGroup, geos, f.w + 0.18, 0.12, f.d + 0.18, mats.travertine, f.x, flY + f.h - 0.1, f.z, false, true);
-      addBox(interiorGroup, geos, f.w * 0.78, 0.7, 0.1, mats.bronze, f.x, flY + f.h + 0.38, f.z - 0.02, false, false);
-      const screen = addBox(interiorGroup, geos, f.w * 0.72, 0.62, 0.08, pinPaperMat, f.x, flY + f.h + 0.38, f.z + 0.02, false, false);
-      addBox(interiorGroup, geos, f.w * 0.68, 0.07, 0.12, pal.accent, f.x, flY + f.h + 0.04, f.z + 0.02, false, false);
-      base.userData = { interactableId: wsTargetId };
-      screen.userData = { interactableId: wsTargetId };
-      interactableMeshes.push(base, screen);
-    } else if (f.kind === 'kiosk') {
-      // Wall-style drafting kiosk with warm timber pedestal & framed vellum board
-      const body = addBox(interiorGroup, geos, f.w * 0.72, f.h, f.d * 0.68, mats.warmTimber, f.x, flY + f.h * 0.5, f.z, true, true);
-      addBox(interiorGroup, geos, f.w * 0.76, 0.14, f.d * 0.72, mats.bronze, f.x, flY + 0.07, f.z, false, true);
-      addBox(interiorGroup, geos, f.w * 0.64, 0.76, 0.1, mats.bronze, f.x, flY + f.h + 0.32, f.z - 0.02, false, false);
-      const glassPanel = addBox(interiorGroup, geos, f.w * 0.58, 0.68, 0.08, pinPaperMat, f.x, flY + f.h + 0.32, f.z + 0.02, false, false);
-      addBox(interiorGroup, geos, f.w * 0.74, 0.08, f.d * 0.72, pal.accent, f.x, flY + f.h + 0.04, f.z, false, false);
-      body.userData = { interactableId: wsTargetId };
-      glassPanel.userData = { interactableId: wsTargetId };
-      interactableMeshes.push(body, glassPanel);
-    } else if (f.kind === 'counter') {
-      const counter = addBox(interiorGroup, geos, f.w, f.h - 0.12, f.d, pal.secondary, f.x, flY + (f.h - 0.12) * 0.5, f.z, true, true);
-      addBox(interiorGroup, geos, f.w + 0.22, 0.14, f.d + 0.26, mats.travertine, f.x, flY + f.h - 0.06, f.z, false, true);
-      addBox(interiorGroup, geos, f.w * 0.9, 0.06, 0.1, mats.bronze, f.x, flY + f.h * 0.62, f.z + f.d * 0.5 + 0.03, false, false);
-      // Small register book stack + brass bell accent on counter top
-      addBox(interiorGroup, geos, 0.42, 0.09, 0.54, bookMats[fIdx % bookMats.length], f.x - f.w * 0.25, flY + f.h + 0.055, f.z, false, false);
-      addBox(interiorGroup, geos, 0.36, 0.07, 0.46, bookMats[(fIdx + 2) % bookMats.length], f.x - f.w * 0.25, flY + f.h + 0.135, f.z, false, false);
-      counter.userData = { interactableId: wsTargetId };
-      interactableMeshes.push(counter);
-    } else if (f.kind === 'desk' || f.kind === 'table') {
-      const top = addBox(interiorGroup, geos, f.w, 0.12, f.d, mats.warmTimber, f.x, flY + f.h - 0.06, f.z, true, true);
-      for (const sx of [-1, 1]) {
-        addBox(interiorGroup, geos, 0.18, f.h - 0.12, f.d - 0.2, pal.fin, f.x + sx * (f.w * 0.5 - 0.25), flY + (f.h - 0.12) * 0.5, f.z, true, true);
-      }
-      // Framed chalkboard/display stand + stack of hardbound books + brass desk lamp
-      const monW = Math.min(1.15, f.w * 0.36);
-      addBox(interiorGroup, geos, monW + 0.08, 0.56, 0.07, mats.bronze, f.x, flY + f.h + 0.34, f.z - 0.26, false, false);
-      const mon = addBox(interiorGroup, geos, monW, 0.48, 0.06, pinPaperMat, f.x, flY + f.h + 0.34, f.z - 0.22, false, false);
-      addBox(interiorGroup, geos, 0.38, 0.08, 0.46, bookMats[fIdx % bookMats.length], f.x + f.w * 0.3, flY + f.h + 0.04, f.z + 0.1, false, false);
-      addBox(interiorGroup, geos, 0.34, 0.07, 0.4, bookMats[(fIdx + 3) % bookMats.length], f.x + f.w * 0.3, flY + f.h + 0.115, f.z + 0.08, false, false);
-      // Warm brass desk lamp on opposite corner
-      addBox(interiorGroup, geos, 0.18, 0.04, 0.18, mats.bronze, f.x - f.w * 0.32, flY + f.h + 0.02, f.z - 0.12, false, false);
-      addBox(interiorGroup, geos, 0.04, 0.34, 0.04, mats.bronze, f.x - f.w * 0.32, flY + f.h + 0.2, f.z - 0.12, false, false);
-      addBox(interiorGroup, geos, 0.24, 0.12, 0.24, occMat, f.x - f.w * 0.32, flY + f.h + 0.38, f.z - 0.12, false, false);
-      top.userData = { interactableId: wsTargetId };
-      mon.userData = { interactableId: wsTargetId };
-      interactableMeshes.push(top, mon);
-    } else if (f.kind === 'bench') {
-      addBox(interiorGroup, geos, f.w, 0.12, f.d, mats.warmTimber, f.x, flY + f.h - 0.06, f.z, true, true);
-      addBox(interiorGroup, geos, f.w - 0.16, f.h - 0.12, f.d - 0.4, pal.fin, f.x, flY + (f.h - 0.12) * 0.5, f.z, true, true);
-      // Subtle upholstered seat pad
-      addBox(interiorGroup, geos, f.w - 0.14, 0.06, f.d - 0.1, rugBorderMat, f.x, flY + f.h + 0.03, f.z, false, false);
-    } else if (f.kind === 'bookshelf') {
-      addBox(interiorGroup, geos, f.w, f.h, f.d, mats.darkHardwood, f.x, flY + f.h * 0.5, f.z, true, true);
-      // Cornice crown molding
-      addBox(interiorGroup, geos, f.w + 0.16, 0.12, f.d + 0.14, mats.bronze, f.x, flY + f.h + 0.04, f.z, false, false);
-      let shelfIdx = 0;
-      for (let sy = 0.58; sy < f.h - 0.3; sy += 0.65) {
-        addBox(interiorGroup, geos, f.w + 0.06, 0.06, f.d + 0.02, mats.warmTimber, f.x, flY + sy, f.z, false, false);
-        // Populate each shelf bay with varied-height illustrated book spines
-        const booksPerShelf = Math.max(4, Math.floor((f.w - 0.3) / 0.24));
-        const slotW = (f.w - 0.24) / booksPerShelf;
-        for (let b = 0; b < booksPerShelf; b++) {
-          const seed = fIdx * 17 + shelfIdx * 7 + b * 13;
-          if (seed % 9 === 0) continue; // natural occasional breathing gap on shelf
-          const bh = 0.32 + (seed % 5) * 0.045;
-          const bx = f.x - f.w * 0.5 + 0.12 + (b + 0.5) * slotW;
-          addBox(
-            interiorGroup,
-            geos,
-            slotW * 0.84,
-            bh,
-            f.d * 0.78,
-            bookMats[seed % bookMats.length],
-            bx,
-            flY + sy + 0.03 + bh * 0.5,
-            f.z + 0.08,
-            false,
-            false,
-          );
-        }
-        shelfIdx++;
-      }
-    }
-  });
+  for (const bench of spec.furniture.filter((f) => f.id.includes(':f:bench-'))) {
+    const flY = spec.floors[bench.floorIndex]?.elevationY ?? 0;
+    addBox(interiorGroup, geos, bench.w, 0.12, bench.d, mats.warmTimber, bench.x, flY + bench.h - 0.06, bench.z, true, true);
+    addBox(interiorGroup, geos, bench.w - 0.16, bench.h - 0.12, bench.d - 0.4, pal.fin, bench.x, flY + (bench.h - 0.12) * 0.5, bench.z, true, true);
+    addBox(interiorGroup, geos, bench.w - 0.14, 0.06, bench.d - 0.1, rugBorderMat, bench.x, flY + bench.h + 0.03, bench.z, false, false);
+  }
+
+  for (const comp of spec.compositions) {
+    const matchingInt = spec.interactables.find((i) => i.roomId === comp.roomId);
+    const wsTargetId = matchingInt?.id ?? `${spec.districtId}:int:ws-primary`;
+    populateRoomComposition(interiorGroup, kitResources, mats, comp, wsTargetId, interactableMeshes);
+  }
 
   root.add(lod3Group, lod1Group, lod0Group, interiorGroup);
   void entOut;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 import { useTheme } from '../../app/ThemeContext';
 import { useAuth } from '../../app/AuthContext';
 import { useSpatial } from '../../app/SpatialContext';
@@ -39,10 +40,20 @@ import { createWorldPalette } from './worldMaterials';
 import type { WorldEntityMeta } from './worldBuilders';
 import { createSpatialTaskCourtController } from './spatialTaskBuilders';
 import { SpatialLiteWorldMap } from './SpatialLiteWorldMap';
+import { useSpatialHudSurfaceRegistry } from './SpatialHudSurface';
+import {
+  SPATIAL_HUD_SURFACES,
+  buildWallOccluderBoxes,
+  computeCss3DScale,
+  evaluateSurfaceVisibility,
+  getSpatialHudSurfaceById,
+  getSpatialHudSurfaceForRoom,
+  getSpatialHudSurfaceForRoute,
+} from '../../lib/spatialHudSurface';
 import { disposeAll } from './engine/disposal';
 import { collectRendererMetrics, computeAdaptivePixelRatio } from './engine/renderProfile';
 import { applyWorldLightingPreset } from './engine/worldLighting';
-import { NOCTURNE_SCROLL_EVENT } from '../../lib/nocturneEvents';
+import { NOCTURNE_RESET_WALL_VIEW_EVENT, NOCTURNE_SCROLL_EVENT } from '../../lib/nocturneEvents';
 import {
   WORLD_ENVELOPE,
   getMasterplanCenterWorld,
@@ -96,6 +107,8 @@ import {
   NOCTURNE_ATLAS_HOVER_EVENT,
   NOCTURNE_ATLAS_STATE_EVENT,
   NOCTURNE_BOARD_TRANSIT_EVENT,
+  NOCTURNE_CAMERA_PRESET_EVENT,
+  NOCTURNE_CAMERA_STATE_EVENT,
   NOCTURNE_CHOREOGRAPHY_EXIT_EVENT,
   NOCTURNE_CHOREOGRAPHY_STATE_EVENT,
   NOCTURNE_ELEVATOR_COMMAND_EVENT,
@@ -118,6 +131,8 @@ import {
   type AtlasCommandDetail,
   type AtlasHoverPayload,
   type AtlasStateSnapshot,
+  type CameraPresetCommandDetail,
+  type CameraStateSnapshot,
   type ElevatorHudState,
   type NearbyInteractableSnapshot,
   type NocturneOrientationSnapshot,
@@ -127,6 +142,16 @@ import {
   type TransitJourneySnapshot,
   type TransitLiveStatusSnapshot,
 } from '../../lib/nocturneEvents';
+import {
+  buildCinematicRoomEntryToHudPath,
+  buildPresetTransitionPath,
+  buildRoomCameraPresets,
+  resolveWorldCameraPreset,
+  sampleFovCurve,
+  type CinematicEntryPath,
+  type PresetTransitionSpec,
+  type RoomCameraPresetId,
+} from '../../lib/nocturneCameraPresets';
 import {
   MAGLEV_LINES,
   PRT_POD_STOPS,
@@ -189,8 +214,11 @@ export default function SpatialWorldCanvas() {
     taskCourtFilter,
     taskRegionLabelRefs,
   } = useWorld();
+  const { registerSurfaceElement } = useSpatialHudSurfaceRegistry();
 
   const [contextLost, setContextLost] = useState(false);
+  const registerSurfaceRef = useRef(registerSurfaceElement);
+  registerSurfaceRef.current = registerSurfaceElement;
 
   const themeRef = useRef(theme);
   const authRef = useRef(user);
@@ -361,7 +389,140 @@ export default function SpatialWorldCanvas() {
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
+    // Synchronized CSS3D DOM renderer sharing the exact same container dimensions & single camera
+    const cssRenderer = new CSS3DRenderer();
+    cssRenderer.setSize(width, height);
+    cssRenderer.domElement.style.position = 'absolute';
+    cssRenderer.domElement.style.inset = '0';
+    cssRenderer.domElement.style.width = '100%';
+    cssRenderer.domElement.style.height = '100%';
+    cssRenderer.domElement.style.pointerEvents = 'none';
+    cssRenderer.domElement.style.zIndex = '1';
+    cssRenderer.domElement.setAttribute('data-testid', 'spatial-css3d-layer');
+    container.appendChild(cssRenderer.domElement);
+
+    const cssScene = new THREE.Scene();
+    const wallOccluders = buildWallOccluderBoxes(MEGABUILDING_SPECS);
+    const surfaceFrameGroup = new THREE.Group();
+    const surfaceFrameDisposables: Array<THREE.BufferGeometry | THREE.Material> = [];
+    const surfaceEntries: Array<{
+      spec: (typeof SPATIAL_HUD_SURFACES)[number];
+      cssObject: CSS3DObject;
+      hostEl: HTMLDivElement;
+    }> = [];
+    const bezelMat = new THREE.MeshStandardMaterial({
+      color: 0x202632,
+      roughness: 0.36,
+      metalness: 0.65,
+    });
+    const backingMat = new THREE.MeshStandardMaterial({
+      color: 0x0f141c,
+      roughness: 0.85,
+      metalness: 0.12,
+    });
+    surfaceFrameDisposables.push(bezelMat, backingMat);
+
+    for (const sSpec of SPATIAL_HUD_SURFACES) {
+      const bezelThick = 0.14;
+      const bezelDepth = 0.16;
+      const frame = new THREE.Group();
+      frame.position.set(sSpec.worldCenter.x, sSpec.worldCenter.y, sSpec.worldCenter.z);
+      frame.rotation.set(0, sSpec.rotationY, 0);
+
+      const topBarGeo = new THREE.BoxGeometry(sSpec.widthM + bezelThick * 2, bezelThick, bezelDepth);
+      const topBar = new THREE.Mesh(topBarGeo, bezelMat);
+      topBar.position.set(0, sSpec.heightM * 0.5 + bezelThick * 0.5, -0.04);
+      const botBar = new THREE.Mesh(topBarGeo, bezelMat);
+      botBar.position.set(0, -(sSpec.heightM * 0.5 + bezelThick * 0.5), -0.04);
+
+      const sideBarGeo = new THREE.BoxGeometry(bezelThick, sSpec.heightM, bezelDepth);
+      const leftBar = new THREE.Mesh(sideBarGeo, bezelMat);
+      leftBar.position.set(-(sSpec.widthM * 0.5 + bezelThick * 0.5), 0, -0.04);
+      const rightBar = new THREE.Mesh(sideBarGeo, bezelMat);
+      rightBar.position.set(sSpec.widthM * 0.5 + bezelThick * 0.5, 0, -0.04);
+
+      const backGeo = new THREE.BoxGeometry(sSpec.widthM + 0.04, sSpec.heightM + 0.04, 0.06);
+      const backMesh = new THREE.Mesh(backGeo, backingMat);
+      backMesh.position.set(0, 0, -0.05);
+
+      const accentGeo = new THREE.BoxGeometry(sSpec.widthM + bezelThick * 2, 0.045, 0.03);
+      const accentMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(sSpec.accentHex) });
+      const accentBar = new THREE.Mesh(accentGeo, accentMat);
+      accentBar.position.set(0, sSpec.heightM * 0.5 + bezelThick + 0.025, 0.03);
+
+      // Structural wall mounting cleats connecting bezel flush into backing concrete/titanium wall
+      const bracketGeo = new THREE.BoxGeometry(0.18, 0.28, 0.24);
+      const bracketPositions: ReadonlyArray<readonly [number, number]> = [
+        [-sSpec.widthM * 0.36, sSpec.heightM * 0.35],
+        [sSpec.widthM * 0.36, sSpec.heightM * 0.35],
+        [-sSpec.widthM * 0.36, -sSpec.heightM * 0.35],
+        [sSpec.widthM * 0.36, -sSpec.heightM * 0.35],
+      ];
+      for (const [bx, by] of bracketPositions) {
+        const br = new THREE.Mesh(bracketGeo, bezelMat);
+        br.position.set(bx, by, -0.22);
+        frame.add(br);
+      }
+
+      frame.add(topBar, botBar, leftBar, rightBar, backMesh, accentBar);
+      surfaceFrameGroup.add(frame);
+      surfaceFrameDisposables.push(topBarGeo, sideBarGeo, backGeo, accentGeo, accentMat, bracketGeo);
+
+      const hostEl = document.createElement('div');
+      hostEl.style.width = `${sSpec.pxWidth}px`;
+      hostEl.style.height = `${sSpec.pxHeight}px`;
+      hostEl.style.pointerEvents = 'auto';
+      hostEl.style.userSelect = 'text';
+      hostEl.style.webkitUserSelect = 'text';
+      hostEl.style.overflow = 'hidden';
+      hostEl.style.opacity = '0';
+      hostEl.style.transition = 'opacity 140ms ease-out';
+      hostEl.setAttribute('data-css3d-surface-host', sSpec.id);
+      hostEl.setAttribute('data-surface-visible', 'false');
+      hostEl.setAttribute('data-surface-occluded', 'false');
+
+      const cssObject = new CSS3DObject(hostEl);
+      cssObject.position.set(sSpec.worldCenter.x, sSpec.worldCenter.y, sSpec.worldCenter.z);
+      cssObject.rotation.set(0, sSpec.rotationY, 0);
+      const cssScale = computeCss3DScale(sSpec);
+      cssObject.scale.set(cssScale.x, cssScale.y, cssScale.z);
+      cssObject.visible = false;
+      cssScene.add(cssObject);
+
+      surfaceEntries.push({ spec: sSpec, cssObject, hostEl });
+      registerSurfaceRef.current(sSpec.id, hostEl);
+    }
+
+    const surfaceCamPosTmp = { x: 0, y: 0, z: 0 };
+    const syncSpatialHudSurfaces = () => {
+      surfaceCamPosTmp.x = camera.position.x;
+      surfaceCamPosTmp.y = camera.position.y;
+      surfaceCamPosTmp.z = camera.position.z;
+      for (let i = 0; i < surfaceEntries.length; i++) {
+        const entry = surfaceEntries[i];
+        const vis = evaluateSurfaceVisibility(surfaceCamPosTmp, entry.spec, wallOccluders);
+        entry.cssObject.visible = vis.visible;
+        const opacityStr = vis.opacity.toString();
+        if (entry.hostEl.style.opacity !== opacityStr) {
+          entry.hostEl.style.opacity = opacityStr;
+        }
+        const pe = vis.interactive ? 'auto' : 'none';
+        if (entry.hostEl.style.pointerEvents !== pe) {
+          entry.hostEl.style.pointerEvents = pe;
+        }
+        entry.hostEl.inert = !vis.interactive;
+        entry.hostEl.setAttribute('aria-hidden', vis.visible ? 'false' : 'true');
+        entry.hostEl.setAttribute('data-surface-visible', vis.visible ? 'true' : 'false');
+        entry.hostEl.setAttribute('data-surface-occluded', vis.occluded ? 'true' : 'false');
+        entry.hostEl.setAttribute('data-surface-culled-backface', vis.culledByBackface ? 'true' : 'false');
+        entry.hostEl.setAttribute('data-surface-distance', vis.distanceM.toFixed(2));
+        entry.hostEl.setAttribute('data-surface-facing', vis.facingDot.toFixed(2));
+        entry.hostEl.setAttribute('data-surface-hits', `${vis.hitCount}/${vis.totalRays}`);
+      }
+    };
+
     const scene = new THREE.Scene();
+    scene.add(surfaceFrameGroup);
     // Illustrated sketchbook sky & atmospheric perspective (matches cel-shaded world)
     const initTod = settingsRef.current.timeOfDay;
     const initBgHex = initTod === 'day' ? 0xcfe2f2 : initTod === 'night' ? 0x1d243b : 0xdcb8a2;
@@ -611,6 +772,137 @@ export default function SpatialWorldCanvas() {
     let atlasSelectedFloorIndex = 0;
     let atlasSelectedRoomId: string | null = null;
     let activeAtlasTrajectory: { path: AtlasTrajectory; elapsedSec: number; doorOpened: boolean; lastSnapshotAt: number } | null = null;
+    // Phase 3: Unified interruptible quaternion-slerped camera presets, cinematic entry & history stack
+    let activePresetTransition: { spec: PresetTransitionSpec; elapsedSec: number; startQuat: THREE.Quaternion; endQuat: THREE.Quaternion } | null = null;
+    let activeCinematicEntry: { path: CinematicEntryPath; elapsedSec: number; doorOpened: boolean; lastSnapshotAt: number } | null = null;
+    let activeCameraPreset: CameraStateSnapshot['activePreset'] = 'free';
+    const cameraHistoryStack: Array<{ position: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fov: number; roomId: string | null; districtId: MasterplanDistrictId | null; floorY: number; preset: CameraStateSnapshot['activePreset'] }> = [];
+    const _quatMat = new THREE.Matrix4();
+    const _quatTarget = new THREE.Vector3();
+    const _quatPos = new THREE.Vector3();
+    const _quatUp = new THREE.Vector3(0, 1, 0);
+    const _quatCur = new THREE.Quaternion();
+    const _quatNext = new THREE.Quaternion();
+    let activeHighlight: { mesh: THREE.Mesh; prevEmissive: number; prevIntensity: number; expiresAt: number } | null = null;
+    let lastCameraStateKey = '';
+
+    const emitCameraState = (transitioning?: boolean) => {
+      const inBldg = Boolean(
+        activeInteriorDistrictId &&
+        atlasSelectedRoomId &&
+        atlasCameraState !== 'RETURN_TO_BUILDING' &&
+        atlasCameraState !== 'RETURN_TO_ATLAS',
+      );
+      const activeRoomComp = inBldg && activeInteriorDistrictId && atlasSelectedRoomId
+        ? MEGABUILDING_SPECS.find((b) => b.districtId === activeInteriorDistrictId)?.compositions.find((c) => c.roomId === atlasSelectedRoomId)
+        : undefined;
+      const inspLabel = activeRoomComp ? buildRoomCameraPresets(activeRoomComp).inspection.focusTargetLabel : undefined;
+      const isTrans = transitioning ?? Boolean(activeAtlasTrajectory || activePresetTransition || activeCinematicEntry);
+      const key = `${inBldg}|${activeInteriorDistrictId}|${atlasSelectedRoomId}|${activeCameraPreset}|${cameraHistoryStack.length > 0}|${isTrans}`;
+      if (key === lastCameraStateKey) return;
+      lastCameraStateKey = key;
+      window.dispatchEvent(new CustomEvent<CameraStateSnapshot>(NOCTURNE_CAMERA_STATE_EVENT, {
+        detail: {
+          inBuilding: inBldg,
+          districtId: activeInteriorDistrictId,
+          roomId: atlasSelectedRoomId,
+          activePreset: activeCameraPreset,
+          canReturn: cameraHistoryStack.length > 0,
+          transitioning: isTrans,
+          inspectionLabel: inspLabel,
+        },
+      }));
+    };
+
+    const pushCameraHistory = () => {
+      cameraHistoryStack.push({
+        position: { x: baseCameraPos.x, y: baseCameraPos.y, z: baseCameraPos.z },
+        target: { x: currentTarget.x, y: currentTarget.y, z: currentTarget.z },
+        fov: targetFov,
+        roomId: atlasSelectedRoomId,
+        districtId: activeInteriorDistrictId,
+        floorY: playerState.y,
+        preset: activeCameraPreset,
+      });
+      if (cameraHistoryStack.length > 8) cameraHistoryStack.shift();
+    };
+
+    const clearHighlight = () => {
+      if (!activeHighlight) return;
+      const mat = activeHighlight.mesh.material;
+      if (mat && 'emissive' in mat && mat.emissive instanceof THREE.Color) {
+        mat.emissive.setHex(activeHighlight.prevEmissive);
+        if ('emissiveIntensity' in mat && typeof mat.emissiveIntensity === 'number') {
+          mat.emissiveIntensity = activeHighlight.prevIntensity;
+        }
+      }
+      activeHighlight = null;
+    };
+
+    const pulseObjectHighlight = (interactableId: string) => {
+      clearHighlight();
+      const targetMesh = masterplan.interactableMeshes.find(
+        (m) => (m.userData as { interactableId?: string })?.interactableId === interactableId,
+      );
+      if (!targetMesh) return;
+      const mat = targetMesh.material;
+      if (mat && 'emissive' in mat && mat.emissive instanceof THREE.Color) {
+        activeHighlight = {
+          mesh: targetMesh,
+          prevEmissive: mat.emissive.getHex(),
+          prevIntensity: 'emissiveIntensity' in mat && typeof mat.emissiveIntensity === 'number' ? mat.emissiveIntensity : 0,
+          expiresAt: performance.now() + 1800,
+        };
+        mat.emissive.setHex(0x22d3ee);
+        if ('emissiveIntensity' in mat) mat.emissiveIntensity = 0.55;
+      }
+    };
+
+    const startPresetTransition = (
+      to: { position: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fov: number },
+      presetId: RoomCameraPresetId | 'return' | 'custom',
+      roomId: string | null,
+      districtId: MasterplanDistrictId | null,
+      floorY: number,
+      saveHistory = true,
+      baseDurationSec?: number,
+    ) => {
+      if (saveHistory) pushCameraHistory();
+      activeAtlasTrajectory = null;
+      activeCinematicEntry = null;
+      activeChoreography = null;
+
+      const startQuat = camera.quaternion.clone();
+      _quatPos.set(to.position.x, to.position.y, to.position.z);
+      _quatTarget.set(to.target.x, to.target.y, to.target.z);
+      _quatMat.lookAt(_quatPos, _quatTarget, _quatUp);
+      const endQuat = new THREE.Quaternion().setFromRotationMatrix(_quatMat);
+
+      const spec = buildPresetTransitionPath(
+        {
+          position: { x: baseCameraPos.x, y: baseCameraPos.y, z: baseCameraPos.z },
+          target: { x: currentTarget.x, y: currentTarget.y, z: currentTarget.z },
+          fov: camera.fov,
+        },
+        to,
+        {
+          presetId,
+          roomId,
+          districtId,
+          floorY,
+          reducedMotion: capsRef.current.reducedMotion,
+          baseDurationSec,
+        },
+      );
+      activePresetTransition = { spec, elapsedSec: 0, startQuat, endQuat };
+      if (presetId !== 'return' && presetId !== 'custom') {
+        activeCameraPreset = presetId;
+      }
+      targetFov = to.fov;
+      emitCameraState(true);
+      needsRender = true;
+      scheduleTick();
+    };
 
     const emitChoreographyState = (
       state: ChoreographyState,
@@ -681,9 +973,32 @@ export default function SpatialWorldCanvas() {
     if (viewModeRef.current === 'overview') emitAtlasState('CITY_ATLAS', null, 0, null, 1, null);
 
     const interruptChoreography = () => {
+      let interrupted = false;
       if (activeChoreography) {
         activeChoreography = null;
         emitChoreographyState(activeInteriorDistrictId ? 'reveal' : 'explore', activeMasterplanDistrictId, activeAnchorId);
+        interrupted = true;
+      }
+      if (activePresetTransition) {
+        activePresetTransition = null;
+        activeCameraPreset = 'free';
+        interrupted = true;
+      }
+      if (activeCinematicEntry) {
+        const door = physicsWorld.doors.find((item) => item.id === activeCinematicEntry!.path.districtId + ':door:main');
+        if (door) door.manualOpen = false;
+        activeCinematicEntry = null;
+        activeCameraPreset = 'free';
+        interrupted = true;
+      }
+      if (activeAtlasTrajectory) {
+        const door = physicsWorld.doors.find((item) => item.id === activeAtlasTrajectory!.path.districtId + ':door:main');
+        if (door) door.manualOpen = false;
+        activeAtlasTrajectory = null;
+        interrupted = true;
+      }
+      if (interrupted) {
+        emitCameraState(false);
       }
     };
 
@@ -796,6 +1111,9 @@ export default function SpatialWorldCanvas() {
     const renderFrame = () => {
       // Direct crisp cel-shaded render — preserves razor-sharp hand-inked edges with zero bloom haze
       renderer.render(scene, camera);
+      // Synchronized CSS3D DOM overlay using the exact same authoritative camera & wall occlusion
+      syncSpatialHudSurfaces();
+      cssRenderer.render(cssScene, camera);
     };
     (window as unknown as Record<string, unknown>).__draftworkRendererMetrics = () =>
       collectRendererMetrics(renderer);
@@ -1027,7 +1345,11 @@ export default function SpatialWorldCanvas() {
         // In Walk mode, changing routes NEVER teleports through walls; preserve valid physical capsule!
         masterplanRoamActive = true;
         activeChoreography = null;
-        const splitDesktop = !mobile && wMode === 'destination' && panelOpenRef.current;
+        const activeWallSurface = getSpatialHudSurfaceForRoute(window.location.pathname);
+        const insideWallRoom =
+          activeWallSurface !== null && activeInteriorDistrictId === activeWallSurface.districtId;
+        const splitDesktop =
+          !insideWallRoom && !mobile && wMode === 'destination' && panelOpenRef.current;
         const fx = Math.sin(playerState.yaw);
         const fz = Math.cos(playerState.yaw);
         // Screen-right vector (forward × up) shifts the building left into the open Split viewport
@@ -1038,10 +1360,10 @@ export default function SpatialWorldCanvas() {
         const cosP = Math.cos(playerState.pitch);
         desiredTarget.set(
           playerState.x + fx * cosP * 24 + rx * splitShift,
-          playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24 + 2.4,
+          playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24 + (insideWallRoom ? 0 : 2.4),
           playerState.z + fz * cosP * 24 + rz * splitShift,
         );
-        targetFov = 58;
+        targetFov = insideWallRoom && activeWallSurface ? activeWallSurface.interiorViewPose.fov : 58;
       } else {
         flightStartPos.copy(baseCameraPos);
         desiredPos.set(playerState.x - 42, Math.max(38, playerState.y + 44), playerState.z - 68);
@@ -1731,20 +2053,27 @@ export default function SpatialWorldCanvas() {
             settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
           updateRenderSettings({ cameraMode: 'first-person' });
             targetFov = 58;
+            activeCameraPreset = 'hud';
             emitChoreographyState('engage', finished.districtId, null);
             emitAtlasState('FIRST_PERSON_INTERIOR', finished.districtId, atlasSelectedFloorIndex, finished.roomId);
+            emitCameraState(false);
           } else if (finished.kind === 'return-building') {
             activeMasterplanDistrictId = finished.districtId;
             activeInteriorDistrictId = null;
+            activeCameraPreset = 'free';
+            cameraHistoryStack.length = 0;
             masterplanRoamActive = true;
             settingsRef.current = { ...settingsRef.current, cameraMode: 'orbit' };
             updateRenderSettings({ cameraMode: 'orbit' });
             targetFov = getBuildingExteriorPose(finished.districtId, { isMobile: (container.clientWidth || window.innerWidth) < 960 }).fov;
             emitChoreographyState('explore', finished.districtId, null);
             emitAtlasState('BUILDING_OVERVIEW', finished.districtId);
+            emitCameraState(false);
           } else {
             activeMasterplanDistrictId = null;
             activeInteriorDistrictId = null;
+            activeCameraPreset = 'free';
+            cameraHistoryStack.length = 0;
             masterplanRoamActive = false;
             settingsRef.current = { ...settingsRef.current, cameraMode: 'orbit' };
             updateRenderSettings({ cameraMode: 'orbit' });
@@ -1756,6 +2085,7 @@ export default function SpatialWorldCanvas() {
             targetFov = getCityAtlasDefaultPose({ isMobile: (container.clientWidth || window.innerWidth) < 960 }).fov;
             emitChoreographyState('explore', null, null);
             emitAtlasState('CITY_ATLAS', null, 0, null, 1, null);
+            emitCameraState(false);
           }
           runMasterplanStreaming(now, true);
         } else if (now - trajectory.lastSnapshotAt > 140) {
@@ -1768,10 +2098,112 @@ export default function SpatialWorldCanvas() {
         needsRender = true;
       }
 
+      // Phase 3: Smooth spline + quaternion-slerp cinematic room entry → HUD framing
+      let quaternionActive = false;
+      if (activeCinematicEntry) {
+        const entry = activeCinematicEntry;
+        entry.elapsedSec += capsRef.current.reducedMotion ? Math.max(1, entry.path.durationSec) : dt;
+        const rawT = entry.path.durationSec <= 0 ? 1 : Math.min(1, entry.elapsedSec / entry.path.durationSec);
+        const easedT = easeArchitectural(rawT);
+        const pos = sampleSplinePolyline(entry.path.positions, easedT);
+        const tgt = sampleSplinePolyline(entry.path.lookTargets, easedT);
+        desiredPos.set(pos.x, pos.y, pos.z);
+        desiredTarget.set(tgt.x, tgt.y, tgt.z);
+        baseCameraPos.copy(desiredPos);
+        currentTarget.copy(desiredTarget);
+        targetFov = sampleFovCurve(entry.path.fovStops, easedT);
+        flightTotalDist = 0;
+
+        _quatMat.lookAt(baseCameraPos, currentTarget, _quatUp);
+        _quatNext.setFromRotationMatrix(_quatMat);
+        if (capsRef.current.reducedMotion || rawT >= 1) {
+          camera.quaternion.copy(_quatNext);
+        } else {
+          camera.quaternion.slerp(_quatNext, Math.min(1, dt * 8.5));
+        }
+        quaternionActive = true;
+
+        if (!entry.doorOpened && rawT >= entry.path.doorOpenAtProgress && entry.path.doorOpenAtProgress < 1) {
+          const door = physicsWorld.doors.find((item) => item.id === entry.path.districtId + ':door:main');
+          if (door) door.manualOpen = true;
+          entry.doorOpened = true;
+        }
+        if (rawT >= 1) {
+          const done = entry.path;
+          activeCinematicEntry = null;
+          const door = physicsWorld.doors.find((item) => item.id === done.districtId + ':door:main');
+          if (door) door.manualOpen = false;
+          const arr = done.arrivalPose;
+          const yaw = Math.atan2(arr.target.x - arr.position.x, arr.target.z - arr.position.z);
+          const hDist = Math.max(0.01, Math.hypot(arr.target.x - arr.position.x, arr.target.z - arr.position.z));
+          playerState = createInitialPlayerState(arr.position.x, arr.floorY, arr.position.z, yaw);
+          playerState.pitch = Math.atan2(arr.target.y - arr.position.y, hDist);
+          baseCameraPos.set(arr.position.x, arr.position.y, arr.position.z);
+          desiredPos.copy(baseCameraPos);
+          desiredTarget.set(arr.target.x, arr.target.y, arr.target.z);
+          currentTarget.copy(desiredTarget);
+          targetFov = arr.fov;
+          activeMasterplanDistrictId = done.districtId;
+          activeInteriorDistrictId = done.districtId;
+          atlasSelectedDistrictId = done.districtId;
+          atlasSelectedRoomId = done.roomId;
+          atlasCameraState = 'FIRST_PERSON_INTERIOR';
+          activeCameraPreset = done.targetPresetId;
+          masterplanRoamActive = true;
+          settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+          updateRenderSettings({ cameraMode: 'first-person' });
+          emitChoreographyState('engage', done.districtId, null);
+          emitAtlasState('FIRST_PERSON_INTERIOR', done.districtId, atlasSelectedFloorIndex, done.roomId);
+          emitCameraState(false);
+          runMasterplanStreaming(now, true);
+        }
+        needsRender = true;
+      }
+
+      // Phase 3: Smooth interruptible quaternion-slerped preset / interaction / return transition
+      if (activePresetTransition) {
+        const tr = activePresetTransition;
+        tr.elapsedSec += capsRef.current.reducedMotion ? Math.max(1, tr.spec.durationSec) : dt;
+        const rawT = tr.spec.durationSec <= 0 ? 1 : Math.min(1, tr.elapsedSec / tr.spec.durationSec);
+        const easedT = easeArchitectural(rawT);
+        const pos = sampleSplinePolyline(tr.spec.controlPositions, easedT);
+        const tgt = sampleSplinePolyline(tr.spec.controlTargets, easedT);
+        baseCameraPos.set(pos.x, pos.y, pos.z);
+        desiredPos.copy(baseCameraPos);
+        currentTarget.set(tgt.x, tgt.y, tgt.z);
+        desiredTarget.copy(currentTarget);
+        targetFov = tr.spec.from.fov + (tr.spec.to.fov - tr.spec.from.fov) * easedT;
+        _quatCur.slerpQuaternions(tr.startQuat, tr.endQuat, easedT);
+        camera.quaternion.copy(_quatCur);
+        quaternionActive = true;
+        flightTotalDist = 0;
+
+        if (rawT >= 1) {
+          const done = tr.spec;
+          activePresetTransition = null;
+          const yaw = Math.atan2(done.to.target.x - done.to.position.x, done.to.target.z - done.to.position.z);
+          const hDist = Math.max(0.01, Math.hypot(done.to.target.x - done.to.position.x, done.to.target.z - done.to.position.z));
+          playerState = createInitialPlayerState(done.to.position.x, done.floorY, done.to.position.z, yaw);
+          playerState.pitch = Math.atan2(done.to.target.y - done.to.position.y, hDist);
+          baseCameraPos.set(done.to.position.x, done.to.position.y, done.to.position.z);
+          desiredPos.copy(baseCameraPos);
+          desiredTarget.set(done.to.target.x, done.to.target.y, done.to.target.z);
+          currentTarget.copy(desiredTarget);
+          targetFov = done.to.fov;
+          emitCameraState(false);
+        }
+        needsRender = true;
+      }
+
+      if (activeHighlight && now >= activeHighlight.expiresAt) {
+        clearHighlight();
+        needsRender = true;
+      }
+
       // Exponential frame-rate-independent damping on baseCameraPos (never accumulates offsets)
       const posDist = baseCameraPos.distanceTo(desiredPos);
       const tgtDist = currentTarget.distanceTo(desiredTarget);
-      const moving = posDist > 0.025 || tgtDist > 0.025 || Boolean(activeChoreography);
+      const moving = posDist > 0.025 || tgtDist > 0.025 || Boolean(activeChoreography) || Boolean(activePresetTransition) || Boolean(activeCinematicEntry);
       let arcOffsetY = 0;
 
       if (moving) {
@@ -1858,8 +2290,10 @@ export default function SpatialWorldCanvas() {
         palette.setTransitionPulse(transitionVel);
         palette.setHoverPulse(hoverPulse);
 
-        // Compose final camera pose: exact physics eye coordinates in Walk mode, gentle parallax only in Orbit
-        if (isFP) {
+        // Compose final camera pose: quaternion-slerp during cinematic/preset transitions, exact eye pos in Walk, gentle parallax in Orbit
+        if (quaternionActive) {
+          camera.position.copy(baseCameraPos);
+        } else if (isFP) {
           camera.position.copy(baseCameraPos);
           camera.lookAt(currentTarget);
         } else {
@@ -1881,7 +2315,7 @@ export default function SpatialWorldCanvas() {
         needsRender = true;
       } else if (moving || isFP || needsRender) {
         camera.position.set(baseCameraPos.x, baseCameraPos.y + arcOffsetY, baseCameraPos.z);
-        camera.lookAt(currentTarget);
+        if (!quaternionActive) camera.lookAt(currentTarget);
       }
 
       // Advance damped spatial task artifact transitions (back-end confirmed status/completion moves)
@@ -1936,6 +2370,7 @@ export default function SpatialWorldCanvas() {
       if (
         moving || tasksMoving || idleAnim || keys.size > 0 ||
         activeTransitJourney !== null || activeAtlasTrajectory !== null ||
+        activePresetTransition !== null || activeCinematicEntry !== null ||
         doorsAnimating || elevatorsMoving
       ) {
         afterDraw(tick);
@@ -1967,6 +2402,44 @@ export default function SpatialWorldCanvas() {
     // Frame active Sanctuary / Task Court immediately on mount if data is already ready
     if (isSanctuaryRef.current && cachedSanctuaryLayout !== null) {
       setCameraTargetFromState();
+    } else if (viewModeRef.current === 'district') {
+      const initSurface = getSpatialHudSurfaceForRoute(window.location.pathname);
+      if (initSurface) {
+        const initSpec = MEGABUILDING_SPECS.find((b) => b.districtId === initSurface.districtId);
+        if (initSpec) {
+          const camX = initSpec.worldCenterX + initSurface.interiorViewPose.camLocal.x;
+          const camY = initSurface.interiorViewPose.camLocal.y;
+          const camZ = initSpec.worldCenterZ + initSurface.interiorViewPose.camLocal.z;
+          const lookX = initSpec.worldCenterX + initSurface.interiorViewPose.lookLocal.x;
+          const lookY = initSurface.interiorViewPose.lookLocal.y;
+          const lookZ = initSpec.worldCenterZ + initSurface.interiorViewPose.lookLocal.z;
+          const initYaw = Math.atan2(lookX - camX, lookZ - camZ);
+          const initPitch = Math.atan2(lookY - camY, Math.hypot(lookX - camX, lookZ - camZ));
+          playerState = createInitialPlayerState(camX, 0, camZ, initYaw);
+          playerState.pitch = initPitch;
+          activeMasterplanDistrictId = initSpec.districtId;
+          activeInteriorDistrictId = initSpec.districtId;
+          atlasSelectedDistrictId = initSpec.districtId;
+          atlasSelectedFloorIndex = 0;
+          atlasSelectedRoomId = initSurface.roomId;
+          atlasCameraState = 'FIRST_PERSON_INTERIOR';
+          masterplanRoamActive = true;
+          settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+          updateRenderSettings({ cameraMode: 'first-person' });
+          baseCameraPos.set(camX, camY, camZ);
+          desiredPos.copy(baseCameraPos);
+          desiredTarget.set(lookX, lookY, lookZ);
+          currentTarget.copy(desiredTarget);
+          camera.position.copy(baseCameraPos);
+          camera.lookAt(currentTarget);
+          targetFov = initSurface.interiorViewPose.fov;
+          camera.fov = targetFov + (camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0);
+          camera.updateProjectionMatrix();
+          activeCameraPreset = 'hud';
+          emitCameraState(false);
+          runMasterplanStreaming(performance.now(), true);
+        }
+      }
     }
 
     // Initial synchronous draw so first frame is immediately populated
@@ -2368,8 +2841,25 @@ export default function SpatialWorldCanvas() {
         if (el && typeof target.targetFloor === 'number') {
           callElevatorToFloor(el, target.targetFloor);
         }
-      } else if ((target.kind === 'workstation' || target.kind === 'display') && target.route) {
-        window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: target.route }));
+      } else if (target.kind === 'workstation' || target.kind === 'display') {
+        pulseObjectHighlight(target.id);
+        if (activeInteriorDistrictId && atlasSelectedRoomId) {
+          const focusPresetId: RoomCameraPresetId = target.kind === 'display' ? 'hud' : 'workstation';
+          const pose = resolveWorldCameraPreset(activeInteriorDistrictId, atlasSelectedRoomId, focusPresetId);
+          if (pose) {
+            startPresetTransition(
+              { position: pose.position, target: pose.target, fov: pose.fov },
+              focusPresetId,
+              atlasSelectedRoomId,
+              activeInteriorDistrictId,
+              pose.floorY,
+              true,
+            );
+          }
+        }
+        if (target.route && target.kind === 'display') {
+          window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: target.route }));
+        }
       } else if (target.kind === 'transit-terminal' && target.stationId) {
         window.dispatchEvent(new CustomEvent(NOCTURNE_OPEN_TERMINAL_EVENT, { detail: { stationId: target.stationId } }));
       } else if (target.kind === 'maglev-board' && target.stationId) {
@@ -2401,10 +2891,54 @@ export default function SpatialWorldCanvas() {
       if (editable || e.metaKey || e.altKey) return;
       if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].includes(e.code)) {
+        interruptChoreography();
         keys.add(e.code);
         scheduleTick();
       } else if (e.code === 'KeyE') {
         performInteract();
+      } else if (e.code === 'Escape') {
+        // Respect open modal dialogs / command palettes before handling spatial camera return
+        if (document.querySelector('[role="dialog"]')) return;
+        if (activeCinematicEntry || activePresetTransition) {
+          interruptChoreography();
+          return;
+        }
+        if (cameraHistoryStack.length > 0) {
+          const prev = cameraHistoryStack.pop()!;
+          activeCameraPreset = prev.preset;
+          startPresetTransition(
+            { position: prev.position, target: prev.target, fov: prev.fov },
+            'return',
+            prev.roomId,
+            prev.districtId,
+            prev.floorY,
+            false,
+          );
+          return;
+        }
+        if (activeInteriorDistrictId && atlasSelectedRoomId && activeCameraPreset !== 'hud') {
+          const hudPose = resolveWorldCameraPreset(activeInteriorDistrictId, atlasSelectedRoomId, 'hud');
+          if (hudPose) {
+            startPresetTransition(
+              { position: hudPose.position, target: hudPose.target, fov: hudPose.fov },
+              'hud',
+              atlasSelectedRoomId,
+              activeInteriorDistrictId,
+              hudPose.floorY,
+              false,
+            );
+            return;
+          }
+        }
+        if (activeInteriorDistrictId && canTransitionAtlasState(atlasCameraState, 'RETURN_TO_BUILDING')) {
+          window.dispatchEvent(new CustomEvent<AtlasCommandDetail>(NOCTURNE_ATLAS_COMMAND_EVENT, {
+            detail: { type: 'return-building', districtId: activeInteriorDistrictId },
+          }));
+        } else if (atlasSelectedDistrictId && canTransitionAtlasState(atlasCameraState, 'RETURN_TO_ATLAS')) {
+          window.dispatchEvent(new CustomEvent<AtlasCommandDetail>(NOCTURNE_ATLAS_COMMAND_EVENT, {
+            detail: { type: 'return-atlas', districtId: atlasSelectedDistrictId },
+          }));
+        }
       }
     };
 
@@ -2528,13 +3062,19 @@ export default function SpatialWorldCanvas() {
       } else if (command.type === 'return-building' && districtId) {
         const path = buildReturnToBuildingPath(districtId, startPos, startTarget, { isMobile: mobile });
         activeChoreography = null;
+        activePresetTransition = null;
+        activeCinematicEntry = null;
         activeAtlasTrajectory = { path, elapsedSec: 0, doorOpened: false, lastSnapshotAt: 0 };
         emitAtlasState('RETURN_TO_BUILDING', districtId, atlasSelectedFloorIndex, atlasSelectedRoomId, 0, null);
+        emitCameraState(true);
       } else if (command.type === 'return-atlas' && districtId) {
         const path = buildReturnToAtlasPath(districtId, startPos, startTarget, { isMobile: mobile });
         activeChoreography = null;
+        activePresetTransition = null;
+        activeCinematicEntry = null;
         activeAtlasTrajectory = { path, elapsedSec: 0, doorOpened: false, lastSnapshotAt: 0 };
         emitAtlasState('RETURN_TO_ATLAS', districtId, atlasSelectedFloorIndex, atlasSelectedRoomId, 0, null);
+        emitCameraState(true);
       } else if (command.type === 'open-workspace') {
         const selected = districtId && atlasSelectedRoomId
           ? getAtlasRoom(districtId, atlasSelectedRoomId)
@@ -2683,54 +3223,226 @@ export default function SpatialWorldCanvas() {
       scheduleTick();
     };
 
+    const focusCameraOnWallSurface = (surfaceId: string) => {
+      const sSpec = getSpatialHudSurfaceById(surfaceId);
+      if (!sSpec) return;
+      const spec = MEGABUILDING_SPECS.find((b) => b.districtId === sSpec.districtId);
+      if (!spec) return;
+      const camX = spec.worldCenterX + sSpec.interiorViewPose.camLocal.x;
+      const camY = sSpec.interiorViewPose.camLocal.y;
+      const camZ = spec.worldCenterZ + sSpec.interiorViewPose.camLocal.z;
+      const lookX = spec.worldCenterX + sSpec.interiorViewPose.lookLocal.x;
+      const lookY = sSpec.interiorViewPose.lookLocal.y;
+      const lookZ = spec.worldCenterZ + sSpec.interiorViewPose.lookLocal.z;
+
+      atlasSelectedDistrictId = spec.districtId;
+      atlasSelectedFloorIndex = 0;
+      atlasSelectedRoomId = sSpec.roomId;
+      atlasCameraState = 'FIRST_PERSON_INTERIOR';
+      emitAtlasState('FIRST_PERSON_INTERIOR', spec.districtId, 0, sSpec.roomId);
+      settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+      updateRenderSettings({ cameraMode: 'first-person' });
+      masterplanRoamActive = true;
+      activeMasterplanDistrictId = spec.districtId;
+      activeInteriorDistrictId = spec.districtId;
+      emitChoreographyState('engage', spec.districtId, null);
+
+      const dist = Math.hypot(baseCameraPos.x - camX, baseCameraPos.y - camY, baseCameraPos.z - camZ);
+      if (dist > 0.35 && !capsRef.current.reducedMotion && activeInteriorDistrictId === spec.districtId) {
+        startPresetTransition(
+          {
+            position: { x: camX, y: camY, z: camZ },
+            target: { x: lookX, y: lookY, z: lookZ },
+            fov: sSpec.interiorViewPose.fov,
+          },
+          'hud',
+          sSpec.roomId,
+          spec.districtId,
+          0,
+          false,
+          0.95,
+        );
+      } else {
+        const yaw = Math.atan2(lookX - camX, lookZ - camZ);
+        const pitch = Math.atan2(lookY - camY, Math.hypot(lookX - camX, lookZ - camZ));
+        playerState = createInitialPlayerState(camX, 0, camZ, yaw);
+        playerState.pitch = pitch;
+        activeAtlasTrajectory = null;
+        activeCinematicEntry = null;
+        activePresetTransition = null;
+        activeChoreography = null;
+        baseCameraPos.set(camX, camY, camZ);
+        desiredPos.copy(baseCameraPos);
+        desiredTarget.set(lookX, lookY, lookZ);
+        currentTarget.copy(desiredTarget);
+        camera.position.copy(baseCameraPos);
+        camera.lookAt(currentTarget);
+        targetFov = sSpec.interiorViewPose.fov;
+        camera.fov = targetFov + (camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0);
+        camera.updateProjectionMatrix();
+        activeCameraPreset = 'hud';
+        emitCameraState(false);
+      }
+      runMasterplanStreaming(performance.now(), true);
+      lastOrientationEmit = 0;
+      needsRender = true;
+      scheduleTick();
+    };
+
+    const onResetWallView = (e: Event) => {
+      const surfaceId = (e as CustomEvent<{ surfaceId?: string }>).detail?.surfaceId;
+      if (surfaceId) focusCameraOnWallSurface(surfaceId);
+    };
+
+    const onCameraPreset = (e: Event) => {
+      const detail = (e as CustomEvent<CameraPresetCommandDetail>).detail;
+      if (!detail) return;
+      if (detail.preset === 'exit-building') {
+        clearHighlight();
+        cameraHistoryStack.length = 0;
+        const dId = activeInteriorDistrictId ?? atlasSelectedDistrictId;
+        if (dId) {
+          activeCameraPreset = 'free';
+          window.dispatchEvent(new CustomEvent<AtlasCommandDetail>(NOCTURNE_ATLAS_COMMAND_EVENT, {
+            detail: { type: 'return-building', districtId: dId },
+          }));
+        }
+        return;
+      }
+      if (detail.preset === 'return') {
+        if (cameraHistoryStack.length > 0) {
+          const prev = cameraHistoryStack.pop()!;
+          activeCameraPreset = prev.preset;
+          startPresetTransition(
+            { position: prev.position, target: prev.target, fov: prev.fov },
+            'return',
+            prev.roomId,
+            prev.districtId,
+            prev.floorY,
+            false,
+          );
+        } else if (activeInteriorDistrictId && atlasSelectedRoomId) {
+          const hudPose = resolveWorldCameraPreset(activeInteriorDistrictId, atlasSelectedRoomId, 'hud');
+          if (hudPose) {
+            startPresetTransition(
+              { position: hudPose.position, target: hudPose.target, fov: hudPose.fov },
+              'hud',
+              atlasSelectedRoomId,
+              activeInteriorDistrictId,
+              hudPose.floorY,
+              false,
+            );
+          }
+        }
+        return;
+      }
+      const targetRoomId = detail.roomId ?? atlasSelectedRoomId;
+      const dId = activeInteriorDistrictId ?? atlasSelectedDistrictId;
+      if (!targetRoomId || !dId) return;
+      const pose = resolveWorldCameraPreset(dId, targetRoomId, detail.preset);
+      if (!pose) return;
+      startPresetTransition(
+        { position: pose.position, target: pose.target, fov: pose.fov },
+        detail.preset,
+        targetRoomId,
+        dId,
+        pose.floorY,
+        true,
+      );
+    };
+
     const onRoomTravel = (e: Event) => {
-      const custom = e as CustomEvent<{ roomId?: string }>;
+      const custom = e as CustomEvent<{ roomId?: string; instant?: boolean }>;
       const roomId = custom.detail?.roomId;
       if (!roomId) return;
       const room = getEndpointRoomByRoomId(roomId);
       if (!room) return;
       const spec = MEGABUILDING_SPECS.find((b) => b.districtId === room.districtId);
       if (!spec) return;
-      const floorStep = spec.floors[1]?.elevationY ?? 5.4;
-      const pose = getBuildingRoomCameraPose(
-        room,
-        spec.widthM,
-        spec.depthM,
-        spec.atriumWidthM,
-        spec.atriumDepthM,
-        spec.wallThicknessM,
-        floorStep,
-      );
-      const worldX = spec.worldCenterX + pose.localCamOffset.x;
-      const worldZ = spec.worldCenterZ + pose.localCamOffset.z;
-      const floorY = spec.floors[room.floorIndex]?.elevationY ?? 0;
-      const lookX = spec.worldCenterX + pose.localLookOffset.x;
-      const lookZ = spec.worldCenterZ + pose.localLookOffset.z;
-      const yaw = Math.atan2(lookX - worldX, lookZ - worldZ);
+      clearHighlight();
+      cameraHistoryStack.length = 0;
+      const wallSurface = getSpatialHudSurfaceForRoom(roomId);
+      if (wallSurface && activeInteriorDistrictId === spec.districtId && custom.detail?.instant) {
+        focusCameraOnWallSurface(wallSurface.id);
+        return;
+      }
 
-      playerState = createInitialPlayerState(worldX, floorY, worldZ, yaw);
+      // Smooth cinematic room entry (exterior approach -> doorway -> room entry -> HUD framing)
+      const cinematic = buildCinematicRoomEntryToHudPath(
+        spec.districtId,
+        roomId,
+        { x: baseCameraPos.x, y: baseCameraPos.y, z: baseCameraPos.z },
+        { x: currentTarget.x, y: currentTarget.y, z: currentTarget.z },
+        camera.fov,
+        { reducedMotion: capsRef.current.reducedMotion || Boolean(custom.detail?.instant), targetPresetId: 'hud' },
+      );
+
       atlasSelectedDistrictId = spec.districtId;
       atlasSelectedFloorIndex = room.floorIndex;
       atlasSelectedRoomId = room.roomId;
+      activeMasterplanDistrictId = spec.districtId;
+      activeInteriorDistrictId = spec.districtId;
+      masterplanRoamActive = true;
+      activeAtlasTrajectory = null;
+      activePresetTransition = null;
+      activeChoreography = null;
+
+      if (cinematic && cinematic.durationSec > 0) {
+        atlasCameraState = 'ROOM_ENTRY';
+        activeCinematicEntry = { path: cinematic, elapsedSec: 0, doorOpened: false, lastSnapshotAt: 0 };
+        emitAtlasState('ROOM_ENTRY', spec.districtId, room.floorIndex, room.roomId, 0, null);
+        emitChoreographyState('enter', spec.districtId, null);
+        emitCameraState(true);
+        runMasterplanStreaming(performance.now(), true);
+        needsRender = true;
+        scheduleTick();
+        return;
+      }
+
+      if (cinematic) {
+        const arr = cinematic.arrivalPose;
+        const yaw = Math.atan2(arr.target.x - arr.position.x, arr.target.z - arr.position.z);
+        const horizDist = Math.max(0.01, Math.hypot(arr.target.x - arr.position.x, arr.target.z - arr.position.z));
+        playerState = createInitialPlayerState(arr.position.x, arr.floorY, arr.position.z, yaw);
+        playerState.pitch = Math.atan2(arr.target.y - arr.position.y, horizDist);
+        baseCameraPos.set(arr.position.x, arr.position.y, arr.position.z);
+        desiredPos.copy(baseCameraPos);
+        desiredTarget.set(arr.target.x, arr.target.y, arr.target.z);
+        currentTarget.copy(desiredTarget);
+        camera.position.copy(baseCameraPos);
+        camera.lookAt(currentTarget);
+        targetFov = arr.fov;
+        activeCameraPreset = 'hud';
+      } else {
+        const floorStep = spec.floors[1]?.elevationY ?? 5.4;
+        const floorY = spec.floors[room.floorIndex]?.elevationY ?? 0;
+        const pose = getBuildingRoomCameraPose(
+          room, spec.widthM, spec.depthM, spec.atriumWidthM, spec.atriumDepthM, spec.wallThicknessM, floorStep,
+        );
+        const worldX = spec.worldCenterX + pose.localCamOffset.x;
+        const camY = floorY + PLAYER_EYE_HEIGHT_M;
+        const worldZ = spec.worldCenterZ + pose.localCamOffset.z;
+        const lookX = spec.worldCenterX + pose.localLookOffset.x;
+        const lookY = floorY + 1.35;
+        const lookZ = spec.worldCenterZ + pose.localLookOffset.z;
+        const yaw = Math.atan2(lookX - worldX, lookZ - worldZ);
+        playerState = createInitialPlayerState(worldX, floorY, worldZ, yaw);
+        baseCameraPos.set(worldX, camY, worldZ);
+        desiredPos.copy(baseCameraPos);
+        desiredTarget.set(lookX, lookY, lookZ);
+        currentTarget.copy(desiredTarget);
+        camera.position.copy(baseCameraPos);
+        camera.lookAt(currentTarget);
+        targetFov = pose.fov ?? 58;
+        activeCameraPreset = 'free';
+      }
+
       atlasCameraState = 'FIRST_PERSON_INTERIOR';
       emitAtlasState('FIRST_PERSON_INTERIOR', spec.districtId, room.floorIndex, room.roomId);
       settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
       updateRenderSettings({ cameraMode: 'first-person' });
-      activeAtlasTrajectory = null;
-      activeChoreography = null;
-      masterplanRoamActive = true;
-      activeMasterplanDistrictId = spec.districtId;
-      activeInteriorDistrictId = spec.districtId;
-      activeChoreography = null;
       emitChoreographyState('engage', spec.districtId, null);
-
-      baseCameraPos.set(worldX, floorY + PLAYER_EYE_HEIGHT_M, worldZ);
-      desiredPos.copy(baseCameraPos);
-      desiredTarget.set(lookX, floorY + 1.35, lookZ);
-      currentTarget.copy(desiredTarget);
-      camera.position.copy(baseCameraPos);
-      camera.lookAt(currentTarget);
-      targetFov = pose.fov ?? 58;
+      emitCameraState(false);
       runMasterplanStreaming(performance.now(), true);
       lastOrientationEmit = 0;
       needsRender = true;
@@ -2792,6 +3504,7 @@ export default function SpatialWorldCanvas() {
       camera.fov = targetFov + aspectBoost;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh, false);
+      cssRenderer.setSize(nw, nh);
       needsRender = true;
       scheduleTick();
     };
@@ -2842,6 +3555,8 @@ export default function SpatialWorldCanvas() {
     window.addEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
     window.addEventListener(NOCTURNE_ATLAS_COMMAND_EVENT, onAtlasCommand);
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
+    window.addEventListener(NOCTURNE_RESET_WALL_VIEW_EVENT, onResetWallView);
+    window.addEventListener(NOCTURNE_CAMERA_PRESET_EVENT, onCameraPreset);
     window.addEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
     window.addEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);
     window.addEventListener(NOCTURNE_POINTER_LOCK_EVENT, onTogglePointerLock);
@@ -2862,6 +3577,7 @@ export default function SpatialWorldCanvas() {
 
     return () => {
       disposed = true;
+      clearHighlight();
       if (rafId) cancelAnimationFrame(rafId);
       if (timerId) window.clearTimeout(timerId);
       if (document.pointerLockElement === canvas) {
@@ -2885,6 +3601,8 @@ export default function SpatialWorldCanvas() {
       window.removeEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
       window.removeEventListener(NOCTURNE_ATLAS_COMMAND_EVENT, onAtlasCommand);
       window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
+      window.removeEventListener(NOCTURNE_RESET_WALL_VIEW_EVENT, onResetWallView);
+      window.removeEventListener(NOCTURNE_CAMERA_PRESET_EVENT, onCameraPreset);
       window.removeEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
       window.removeEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);
       window.removeEventListener(NOCTURNE_POINTER_LOCK_EVENT, onTogglePointerLock);
@@ -2894,7 +3612,14 @@ export default function SpatialWorldCanvas() {
       window.removeEventListener(NOCTURNE_BOARD_TRANSIT_EVENT, onBoardTransit);
       window.removeEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
-      disposeAll([taskCourt, masterplan, masterplanMats, skyDomeGeo, envTarget, ...palette.disposables]);
+      for (const entry of surfaceEntries) {
+        registerSurfaceRef.current(entry.spec.id, null);
+        cssScene.remove(entry.cssObject);
+      }
+      if (cssRenderer.domElement.parentNode === container) {
+        container.removeChild(cssRenderer.domElement);
+      }
+      disposeAll([taskCourt, masterplan, masterplanMats, skyDomeGeo, envTarget, ...surfaceFrameDisposables, ...palette.disposables]);
       renderer.dispose();
       delete (window as unknown as Record<string, unknown>).__draftworkRendererMetrics;
       hoverCbRef.current(null);

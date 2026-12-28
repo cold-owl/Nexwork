@@ -38,6 +38,11 @@ import {
   type RoomArchetype,
   type RoomLightingMood,
 } from './nocturneEndpointRegistry';
+import {
+  buildRoomComposition,
+  type CompositionFurnitureKind,
+  type RoomCompositionSpec,
+} from './nocturneRoomComposition';
 
 export type BuildingFacadeSide = 'north' | 'south' | 'east' | 'west';
 
@@ -161,6 +166,7 @@ export interface MegabuildingSpec {
   walls: WallSegmentSpec[];
   stairs: StairFlightSpec[];
   furniture: FurnitureSpec[];
+  compositions: RoomCompositionSpec[];
   elevator: {
     id: string;
     label: string;
@@ -359,7 +365,47 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
   const furniture: FurnitureSpec[] = [];
   const rooms: RoomSpec[] = [];
   const stairs: StairFlightSpec[] = [];
+  const compositions: RoomCompositionSpec[] = [];
   const interactables: BuildingInteractableSpec[] = [];
+
+  const mapFurnKind = (k: CompositionFurnitureKind): FurnitureSpec['kind'] => {
+    switch (k) {
+      case 'server-rack':
+      case 'trophy-case':
+      case 'bookshelf':
+        return 'bookshelf';
+      case 'lecture-row':
+      case 'sofa-cluster':
+      case 'bench':
+        return 'bench';
+      case 'pedestal':
+      case 'podium':
+      case 'kiosk':
+        return 'kiosk';
+      case 'planter':
+        return 'planter';
+      case 'counter':
+        return 'counter';
+      case 'table':
+        return 'table';
+      case 'desk':
+      case 'chair':
+        return 'desk';
+      default:
+        return 'console';
+    }
+  };
+
+  const bldgGeom = {
+    districtId: t.districtId,
+    widthM: w,
+    depthM: d,
+    atriumWidthM: atriumW,
+    atriumDepthM: atriumD,
+    wallThicknessM: wt,
+    floorHeightM: t.floorHeightM,
+    entranceSide: t.entranceSide,
+  };
 
   // 1. Ground floor slab (solid full footprint, top at Y = 0)
   walls.push({
@@ -658,17 +704,90 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
     // Build real interior atrium arrival rooms if present on this floor
     for (const r of flRooms) {
       if (r.roomId === 'cn-arrival-atrium' || r.roomId === 'ac-entrance') {
-        const b = computeRoomBoundsInBuilding(r, w, d, atriumW, atriumD, wt);
-        const wsX = -11.5;
-        const wsZ = r.roomId === 'cn-arrival-atrium' ? 4.5 : -4.5;
+        const comp = buildRoomComposition(r, bldgGeom);
+        compositions.push(comp);
+        const ws = comp.primaryWorkstation;
         rooms.push({
           id: r.roomId,
           name: r.roomName,
           floorIndex: fi,
-          minX: b.minX,
-          maxX: b.maxX,
-          minZ: b.minZ,
-          maxZ: b.maxZ,
+          minX: comp.dimensions.minX,
+          maxX: comp.dimensions.maxX,
+          minZ: comp.dimensions.minZ,
+          maxZ: comp.dimensions.maxZ,
+          purpose: r.roomPurpose,
+          endpointId: r.endpointId,
+          route: r.route,
+          archetype: r.roomArchetype,
+          accentHex: r.accentHex,
+          lightingMood: r.lightingMood,
+          doorFacing: comp.hudMount.wall === 'north' ? 'south' : 'north',
+          workstationLabel: r.workstationLabel,
+        });
+        for (const f of comp.furniture) {
+          if (!f.collides) continue;
+          furniture.push({
+            id: f.id,
+            kind: mapFurnKind(f.kind),
+            floorIndex: fi,
+            x: f.x,
+            z: f.z,
+            w: f.w,
+            d: f.d,
+            h: f.h,
+          });
+        }
+        interactables.push({
+          id: `${r.roomId}:int:ws`,
+          kind: 'workstation',
+          label: r.workstationLabel,
+          subtitle: `${r.roomName} · ${r.floorLabel}`,
+          actionLabel: r.workstationActionLabel,
+          localX: ws.x,
+          localY: flY + 1.35,
+          localZ: ws.z,
+          floorIndex: fi,
+          route: getConcreteNavigationRoute(r),
+          roomId: r.roomId,
+        });
+      }
+    }
+
+    // Build every dedicated perimeter room sorted strictly by slot-computed bounds (never declaration order!)
+    const perimeterWithBounds = perimeter.map((r) => ({
+      room: r,
+      bounds: computeRoomBoundsInBuilding(r, w, d, atriumW, atriumD, wt),
+    }));
+    const northPlaced = perimeterWithBounds
+      .filter((x) => x.bounds.doorFacing === 'south')
+      .sort((a, b) => a.bounds.minX - b.bounds.minX);
+    const southPlaced = perimeterWithBounds
+      .filter((x) => x.bounds.doorFacing === 'north')
+      .sort((a, b) => a.bounds.minX - b.bounds.minX);
+    void northCount;
+
+    const placeBand = (band: typeof perimeterWithBounds, isNorthBand: boolean) => {
+      band.forEach(({ room: r, bounds: b }, bandIdx) => {
+        const comp = buildRoomComposition(r, bldgGeom);
+        compositions.push(comp);
+        const rMinX = b.minX;
+        const rMaxX = b.maxX;
+        const rMinZ = b.minZ;
+        const rMaxZ = b.maxZ;
+        const rCx = b.centerX;
+        const rW = rMaxX - rMinX;
+        const rD = rMaxZ - rMinZ;
+        const roomPartH = t.floorHeightM - 0.6;
+        const portalClearH = 3.25;
+
+        rooms.push({
+          id: r.roomId,
+          name: r.roomName,
+          floorIndex: fi,
+          minX: rMinX,
+          maxX: rMaxX,
+          minZ: rMinZ,
+          maxZ: rMaxZ,
           purpose: r.roomPurpose,
           endpointId: r.endpointId,
           route: r.route,
@@ -678,269 +797,103 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
           doorFacing: b.doorFacing,
           workstationLabel: r.workstationLabel,
         });
-        furniture.push({
-          id: `${r.roomId}:ws-desk`,
-          kind: 'console',
-          floorIndex: fi,
-          x: wsX,
-          z: wsZ,
-          w: 3.8,
-          d: 1.4,
-          h: 1.15,
-        });
+
+        // Full-height divider partition between adjacent rooms in the same band
+        if (bandIdx > 0) {
+          const divX = rMinX - 0.6;
+          const divDepth = Math.max(4, rD - 1.4);
+          const divCz = isNorthBand ? rMinZ + divDepth * 0.5 : rMaxZ - divDepth * 0.5;
+          walls.push({
+            id: `${r.roomId}:div:w`,
+            x: divX,
+            y: flY + roomPartH * 0.5,
+            z: divCz,
+            w: 0.36,
+            h: roomPartH,
+            d: divDepth,
+            kind: 'partition',
+          });
+        }
+
+        // Skip placing a front wall across the North/South entrance corridor axis so walking straight in works cleanly!
+        const overlapsEntranceAxis =
+          fi === 0 &&
+          ((t.entranceSide === 'north' && isNorthBand && rMinX < 6 && rMaxX > -6) ||
+            (t.entranceSide === 'south' && !isNorthBand && rMinX < 6 && rMaxX > -6));
+
+        // Enclosed room front walls flanking a framed doorway portal + overhead header lintel
+        if (!overlapsEntranceAxis && rW >= 7.5) {
+          const portalW = Math.min(5.2, Math.max(3.4, rW * 0.44));
+          const sideW = Math.max(0.8, (rW - portalW) * 0.5);
+          const frontZ = isNorthBand ? rMaxZ - 0.25 : rMinZ + 0.25;
+          const lintelH = Math.max(0.6, roomPartH - portalClearH);
+          walls.push(
+            {
+              id: `${r.roomId}:front:l`,
+              x: rMinX + sideW * 0.5,
+              y: flY + roomPartH * 0.5,
+              z: frontZ,
+              w: sideW,
+              h: roomPartH,
+              d: 0.34,
+              kind: 'partition',
+            },
+            {
+              id: `${r.roomId}:front:r`,
+              x: rMaxX - sideW * 0.5,
+              y: flY + roomPartH * 0.5,
+              z: frontZ,
+              w: sideW,
+              h: roomPartH,
+              d: 0.34,
+              kind: 'partition',
+            },
+            {
+              id: `${r.roomId}:front:lintel`,
+              x: rCx,
+              y: flY + portalClearH + lintelH * 0.5,
+              z: frontZ,
+              w: portalW + 0.12,
+              h: lintelH,
+              d: 0.38,
+              kind: 'partition',
+            },
+          );
+        }
+
+        // Sync colliders directly from the room's composition furniture list
+        for (const f of comp.furniture) {
+          if (!f.collides) continue;
+          furniture.push({
+            id: f.id,
+            kind: mapFurnKind(f.kind),
+            floorIndex: fi,
+            x: f.x,
+            z: f.z,
+            w: f.w,
+            d: f.d,
+            h: f.h,
+          });
+        }
+
         interactables.push({
           id: `${r.roomId}:int:ws`,
           kind: 'workstation',
           label: r.workstationLabel,
           subtitle: `${r.roomName} · ${r.floorLabel}`,
           actionLabel: r.workstationActionLabel,
-          localX: wsX,
+          localX: comp.primaryWorkstation.x,
           localY: flY + 1.35,
-          localZ: wsZ,
+          localZ: comp.primaryWorkstation.z,
           floorIndex: fi,
           route: getConcreteNavigationRoute(r),
           roomId: r.roomId,
         });
-      }
-    }
-
-    // Build every dedicated perimeter room from the single-source-of-truth registry bounds
-    perimeter.forEach((r, pIdx) => {
-      const b = computeRoomBoundsInBuilding(r, w, d, atriumW, atriumD, wt);
-      const isNorthBand = pIdx < northCount;
-      const bandIdx = isNorthBand ? pIdx : pIdx - northCount;
-      const rMinX = b.minX;
-      const rMaxX = b.maxX;
-      const rMinZ = b.minZ;
-      const rMaxZ = b.maxZ;
-      const rCx = b.centerX;
-      const rW = rMaxX - rMinX;
-      const rD = rMaxZ - rMinZ;
-      const roomPartH = t.floorHeightM - 0.6;
-      const portalClearH = 3.25;
-
-      rooms.push({
-        id: r.roomId,
-        name: r.roomName,
-        floorIndex: fi,
-        minX: rMinX,
-        maxX: rMaxX,
-        minZ: rMinZ,
-        maxZ: rMaxZ,
-        purpose: r.roomPurpose,
-        endpointId: r.endpointId,
-        route: r.route,
-        archetype: r.roomArchetype,
-        accentHex: r.accentHex,
-        lightingMood: r.lightingMood,
-        doorFacing: b.doorFacing,
-        workstationLabel: r.workstationLabel,
       });
+    };
 
-      // Full-height divider partition between adjacent rooms in the same band
-      if (bandIdx > 0) {
-        const divX = rMinX - 0.6;
-        const divDepth = Math.max(4, rD - 1.4);
-        const divCz = isNorthBand ? rMinZ + divDepth * 0.5 : rMaxZ - divDepth * 0.5;
-        walls.push({
-          id: `${r.roomId}:div:w`,
-          x: divX,
-          y: flY + roomPartH * 0.5,
-          z: divCz,
-          w: 0.36,
-          h: roomPartH,
-          d: divDepth,
-          kind: 'partition',
-        });
-      }
-
-      // Skip placing a front wall across the North/South entrance corridor axis so walking straight in works cleanly!
-      const overlapsEntranceAxis =
-        fi === 0 &&
-        ((t.entranceSide === 'north' && isNorthBand && rMinX < 6 && rMaxX > -6) ||
-          (t.entranceSide === 'south' && !isNorthBand && rMinX < 6 && rMaxX > -6));
-
-      // Enclosed room front walls flanking a framed doorway portal + overhead header lintel
-      if (!overlapsEntranceAxis && rW >= 7.5) {
-        const portalW = Math.min(5.2, Math.max(3.4, rW * 0.44));
-        const sideW = Math.max(0.8, (rW - portalW) * 0.5);
-        const frontZ = isNorthBand ? rMaxZ - 0.25 : rMinZ + 0.25;
-        const lintelH = Math.max(0.6, roomPartH - portalClearH);
-        walls.push(
-          {
-            id: `${r.roomId}:front:l`,
-            x: rMinX + sideW * 0.5,
-            y: flY + roomPartH * 0.5,
-            z: frontZ,
-            w: sideW,
-            h: roomPartH,
-            d: 0.34,
-            kind: 'partition',
-          },
-          {
-            id: `${r.roomId}:front:r`,
-            x: rMaxX - sideW * 0.5,
-            y: flY + roomPartH * 0.5,
-            z: frontZ,
-            w: sideW,
-            h: roomPartH,
-            d: 0.34,
-            kind: 'partition',
-          },
-          {
-            id: `${r.roomId}:front:lintel`,
-            x: rCx,
-            y: flY + portalClearH + lintelH * 0.5,
-            z: frontZ,
-            w: portalW + 0.12,
-            h: lintelH,
-            d: 0.38,
-            kind: 'partition',
-          },
-        );
-      }
-
-      // Place workstation strictly off the ground-floor central entrance path
-      const wsX = overlapsEntranceAxis ? rCx + Math.min(5.2, rW * 0.28) : b.workstationX;
-      const wsZ = isNorthBand
-        ? rMinZ + Math.min(4.8, rD * 0.36)
-        : rMaxZ - Math.min(4.8, rD * 0.36);
-
-      const wsKind: FurnitureSpec['kind'] =
-        r.roomArchetype === 'planning-table' || r.roomArchetype === 'meeting-room' || r.roomArchetype === 'timeline-gallery'
-          ? 'table'
-          : r.roomArchetype === 'commerce-exchange' || r.roomArchetype === 'reception-desk' || r.roomArchetype === 'catalog-desk' || r.roomArchetype === 'wallet-vault'
-            ? 'counter'
-            : r.roomArchetype === 'auth-kiosk' || r.roomArchetype === 'private-booth'
-              ? 'kiosk'
-              : 'console';
-
-      const wsW = Math.min(wsKind === 'table' ? 4.4 : 3.4, Math.max(1.8, rW * 0.38));
-      const wsD = wsKind === 'table' ? 1.85 : 1.25;
-      const wsH = wsKind === 'kiosk' ? 1.45 : wsKind === 'table' ? 0.88 : 1.12;
-
-      furniture.push({
-        id: `${r.roomId}:ws`,
-        kind: wsKind,
-        floorIndex: fi,
-        x: wsX,
-        z: wsZ,
-        w: wsW,
-        d: wsD,
-        h: wsH,
-      });
-
-      // Add archetype-specific secondary furnishings for distinct room purpose & visual identity
-      if (
-        (r.roomArchetype === 'archive-stacks' || r.roomArchetype === 'reading-room' || r.roomArchetype === 'mentor-study') &&
-        rW >= 10
-      ) {
-        furniture.push({
-          id: `${r.roomId}:shelf:0`,
-          kind: 'bookshelf',
-          floorIndex: fi,
-          x: rMinX + 1.35,
-          z: (rMinZ + rMaxZ) * 0.5,
-          w: 0.78,
-          d: Math.min(4.8, rD * 0.45),
-          h: 3.0,
-        });
-        if (rW >= 18) {
-          furniture.push({
-            id: `${r.roomId}:shelf:1`,
-            kind: 'bookshelf',
-            floorIndex: fi,
-            x: rMaxX - 1.35,
-            z: (rMinZ + rMaxZ) * 0.5,
-            w: 0.78,
-            d: Math.min(4.8, rD * 0.45),
-            h: 3.0,
-          });
-        }
-      } else if (
-        (r.roomArchetype === 'lecture-hall' || r.roomArchetype === 'forum-lounge') &&
-        rW >= 11
-      ) {
-        furniture.push({
-          id: `${r.roomId}:row:0`,
-          kind: 'bench',
-          floorIndex: fi,
-          x: rCx,
-          z: isNorthBand ? wsZ + 3.0 : wsZ - 3.0,
-          w: Math.min(5.2, rW * 0.52),
-          d: 0.78,
-          h: 0.52,
-        });
-        if (rD >= 14) {
-          furniture.push({
-            id: `${r.roomId}:row:1`,
-            kind: 'bench',
-            floorIndex: fi,
-            x: rCx,
-            z: isNorthBand ? wsZ + 5.0 : wsZ - 5.0,
-            w: Math.min(5.6, rW * 0.56),
-            d: 0.78,
-            h: 0.52,
-          });
-        }
-      } else if (
-        (r.roomArchetype === 'server-bay' || r.roomArchetype === 'coding-lab' || r.roomArchetype === 'admin-ops') &&
-        rW >= 10
-      ) {
-        furniture.push({
-          id: `${r.roomId}:rack:0`,
-          kind: 'bookshelf',
-          floorIndex: fi,
-          x: rMaxX - 1.35,
-          z: (rMinZ + rMaxZ) * 0.5,
-          w: 0.92,
-          d: Math.min(4.6, rD * 0.44),
-          h: 2.75,
-        });
-      } else if (
-        (r.roomArchetype === 'planning-table' || r.roomArchetype === 'meeting-room' || r.roomArchetype === 'timeline-gallery') &&
-        rW >= 12
-      ) {
-        furniture.push({
-          id: `${r.roomId}:seat:0`,
-          kind: 'bench',
-          floorIndex: fi,
-          x: wsX,
-          z: isNorthBand ? wsZ + 2.4 : wsZ - 2.4,
-          w: Math.min(3.8, wsW),
-          d: 0.65,
-          h: 0.48,
-        });
-      } else if (
-        (r.roomArchetype === 'wallet-vault' || r.roomArchetype === 'commerce-exchange' || r.roomArchetype === 'analytics-observatory') &&
-        rW >= 10
-      ) {
-        furniture.push({
-          id: `${r.roomId}:kiosk:aux`,
-          kind: 'kiosk',
-          floorIndex: fi,
-          x: rMinX + 2.2,
-          z: isNorthBand ? rMinZ + 2.6 : rMaxZ - 2.6,
-          w: 1.4,
-          d: 0.95,
-          h: 1.42,
-        });
-      }
-
-      interactables.push({
-        id: `${r.roomId}:int:ws`,
-        kind: 'workstation',
-        label: r.workstationLabel,
-        subtitle: `${r.roomName} · ${r.floorLabel}`,
-        actionLabel: r.workstationActionLabel,
-        localX: wsX,
-        localY: flY + 1.35,
-        localZ: wsZ,
-        floorIndex: fi,
-        route: getConcreteNavigationRoute(r),
-        roomId: r.roomId,
-      });
-    });
+    placeBand(northPlaced, true);
+    placeBand(southPlaced, false);
   }
 
   // Retain central fallback atrium label record if building has no ground atrium room
@@ -1037,6 +990,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
     walls,
     stairs,
     furniture,
+    compositions,
     elevator: {
       id: elId,
       label: `${t.name.split(' ')[0]} Lift`,
