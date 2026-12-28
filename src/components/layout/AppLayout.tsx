@@ -26,7 +26,9 @@ import {
   portalTransitionController,
   type PortalTransitionSnapshot,
 } from '../../lib/portalTransitionController';
+import { bindPortalAndDisplayControllers } from '../../lib/portalTransitionCoordinator';
 import { worldDisplayController } from '../../lib/worldDisplayController';
+import { useRouteReadiness } from '../../app/RouteReadinessContext';
 import {
   getActivePresentationSlot,
   resolveAdaptiveWorkspaceLayout,
@@ -137,10 +139,12 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   } = useWorld();
   const { user } = useAuth();
   const { capabilities } = useSpatial();
+  const { readiness } = useRouteReadiness();
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
   const lastSyncedDestinationRef = useRef<CanonicalDestination | null>(null);
   const lastRoomTravelAtRef = useRef<number>(0);
   const lastRoomTravelRoomIdRef = useRef<string | null>(null);
+  const lastPortalOwnedRoomRef = useRef<{ roomId: string; atMs: number } | null>(null);
   const prevUserIdRef = useRef<string | null>(user?.id ?? null);
   const destination = useMemo(
     () => resolveCanonicalDestination(pathname, search),
@@ -209,6 +213,10 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     window.addEventListener('nocturne:navigate', onSpatialNavigate);
     window.addEventListener('nocturne:open-people', onOpenPeople);
 
+    const unsubPortalDisplay = bindPortalAndDisplayControllers(
+      portalTransitionController,
+      worldDisplayController,
+    );
     const unsubPortalState = portalTransitionController.subscribe((s) => {
       setPortalSnap(s);
     });
@@ -218,11 +226,12 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           portalTransitionController.fail(req.transitionId, 'Invalid portal destination route.');
           return;
         }
+        lastPortalOwnedRoomRef.current = {
+          roomId: req.display.roomId,
+          atMs: performance.now(),
+        };
         setWorkspaceMode('destination');
         navigate(req.route);
-        requestAnimationFrame(() => {
-          portalTransitionController.markRouteReady(req.transitionId);
-        });
       } catch (err) {
         portalTransitionController.fail(
           req.transitionId,
@@ -231,14 +240,14 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       }
     });
     const unsubPortalClose = portalTransitionController.onCloseView(() => {
-      // Reveal live 3D room beneath collapsing portal surface
+      // Reveal live 3D room beneath collapsing portal surface while preserving workspace state
       setWorkspaceMode('explore');
-      worldDisplayController.closeWorkspace();
     });
     const onPopState = () => {
       portalTransitionController.syncExternalRouteChange(
         window.location.pathname,
         window.location.search,
+        { fromPopState: true },
       );
     };
     window.addEventListener('popstate', onPopState);
@@ -248,6 +257,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       window.removeEventListener('nocturne:navigate', onSpatialNavigate);
       window.removeEventListener('nocturne:open-people', onOpenPeople);
       window.removeEventListener('popstate', onPopState);
+      unsubPortalDisplay();
       unsubPortalState();
       unsubPortalNavigate();
       unsubPortalClose();
@@ -259,6 +269,56 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     portalTransitionController.syncExternalRouteChange(pathname, search);
   }, [pathname, search]);
 
+  // Actual route readiness gate: mark portal ready ONLY after destination route commits,
+  // exits Suspense, has no ErrorBoundary crash, and is not a 404/missing route.
+  useEffect(() => {
+    const isNavigating =
+      (portalSnap.state === 'approaching' || portalSnap.state === 'expanding') &&
+      portalSnap.navigated &&
+      !portalSnap.routeReady &&
+      Boolean(portalSnap.expectedNavigation);
+    if (!isNavigating || !portalSnap.expectedNavigation) return;
+
+    const txId = portalSnap.transitionId;
+
+    if (readiness.error) {
+      portalTransitionController.fail(txId, readiness.error);
+      return;
+    }
+
+    const committedRoute = `${readiness.committedPath}${readiness.committedSearch}`;
+    const matchesExpected = portalTransitionController.matchesExpectedNavigation(
+      readiness.committedPath,
+      readiness.committedSearch,
+      txId,
+    );
+
+    if (matchesExpected && readiness.isNotFound && readiness.missingRoute === committedRoute) {
+      portalTransitionController.fail(txId, 'Destination chamber not found.');
+      return;
+    }
+
+    if (matchesExpected && !readiness.isSuspended && !readiness.isNotFound) {
+      portalTransitionController.markRouteReady(txId);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const current = portalTransitionController.getSnapshot();
+      if (current.transitionId === txId && current.navigated && !current.routeReady) {
+        portalTransitionController.fail(txId, 'Destination timed out while loading.');
+      }
+    }, 12000);
+    return () => window.clearTimeout(timer);
+  }, [
+    portalSnap.state,
+    portalSnap.transitionId,
+    portalSnap.navigated,
+    portalSnap.routeReady,
+    portalSnap.expectedNavigation,
+    readiness,
+  ]);
+
   // Handle session expiration or sign-out cleanly during an active portal transition or open display
   useEffect(() => {
     const prevId = prevUserIdRef.current;
@@ -268,9 +328,9 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       if (portalTransitionController.isActive()) {
         portalTransitionController.cancel('session-expired');
       } else if (portalTransitionController.isOpen()) {
-        portalTransitionController.syncExternalRouteChange('/__session_expired__', '');
+        portalTransitionController.clearOpenOrigin('session-expired');
       }
-      worldDisplayController.closeWorkspace();
+      worldDisplayController.clearTransientState();
     }
   }, [user]);
 
@@ -321,6 +381,18 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     lastSyncedDestinationRef.current = destination;
 
     if (!action.shouldTravelCamera) return;
+    // Do not trigger competing exterior/room camera travel when an active or just-completed
+    // portal transition already owns the destination room camera choreography.
+    const portalOwned = lastPortalOwnedRoomRef.current;
+    if (
+      (portalTransitionController.isActive() &&
+        portalTransitionController.getSnapshot().roomId === action.targetRoomId) ||
+      (portalOwned &&
+        portalOwned.roomId === action.targetRoomId &&
+        performance.now() - portalOwned.atMs < 2000)
+    ) {
+      return;
+    }
     if (
       performance.now() - lastRoomTravelAtRef.current < 1200 &&
       lastRoomTravelRoomIdRef.current === action.targetRoomId
@@ -330,6 +402,12 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
     const timer = window.setTimeout(
       () => {
+        if (
+          portalTransitionController.isActive() &&
+          portalTransitionController.getSnapshot().roomId === action.targetRoomId
+        ) {
+          return;
+        }
         if (
           performance.now() - lastRoomTravelAtRef.current < 1200 &&
           lastRoomTravelRoomIdRef.current === action.targetRoomId
@@ -609,9 +687,10 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         {/* Screen-space Portal Transition Layer (visual portal mask, zero duplicate route tree) */}
         <PortalTransitionLayer />
 
-        {/* Phase 3 Adaptive Workspace Host (single authoritative React route tree across desktop/tablet/mobile) */}
-        {showRoomStage ? (
+        {/* Phase 3 Adaptive Workspace Host (kept mounted on room-stage routes while exploring so form values, editor state, and scrollTop survive) */}
+        {!isHomeHub && !isProjectSanctuary ? (
           <AdaptiveWorkspaceHost
+            isVisible={showRoomStage}
             layout={workspaceLayout}
             viewport={adaptiveViewport}
             identity={workspaceIdentity}

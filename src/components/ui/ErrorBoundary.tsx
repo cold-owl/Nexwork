@@ -3,6 +3,9 @@ import { Button } from './Button';
 
 interface Props {
   children: ReactNode;
+  resetKey?: string;
+  onError?: (error: Error) => void;
+  onReset?: () => void;
 }
 
 interface State {
@@ -16,8 +19,16 @@ export class ErrorBoundary extends Component<Props, State> {
     return { hasError: true };
   }
 
-  componentDidCatch(_error: Error, _info: ErrorInfo) {
-    // Keep error handling quiet; do not emit stack traces into UI or leak client state.
+  componentDidUpdate(prevProps: Props) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+      this.props.onReset?.();
+    }
+  }
+
+  componentDidCatch(error: Error, _info: ErrorInfo) {
+    // Keep error handling quiet; notify recovery hooks without leaking stack traces into UI.
+    this.props.onError?.(error);
   }
 
   render() {
@@ -37,7 +48,11 @@ export class ErrorBoundary extends Component<Props, State> {
               variant="secondary"
               onClick={() => {
                 this.setState({ hasError: false });
-                window.location.href = '/';
+                if (this.props.onReset) {
+                  this.props.onReset();
+                } else {
+                  window.location.href = '/';
+                }
               }}
             >
               Return home

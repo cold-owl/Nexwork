@@ -10,11 +10,15 @@ import {
 } from 'react';
 import { useAuth } from './AuthContext';
 import { usePersonalization } from './PersonalizationContext';
-import { getAuthToken } from '../services/api';
+import { ApiError, apiRequest } from '../services/api';
 import type { MasterplanDistrictId } from '../lib/nocturneMasterplan';
 import {
-  NOCTURNE_WS_PATH,
+  CLIENT_HEARTBEAT_INTERVAL_MS,
+  REALTIME_STATUS_ENDPOINT,
+  REALTIME_TICKET_ENDPOINT,
   type ClientRealtimeMessage,
+  type RealtimeStatusResponse,
+  type RealtimeTicketResponse,
   type RemoteParticipant,
   type RoomChatMessage,
   type RoomInviteEvent,
@@ -22,10 +26,16 @@ import {
   type WorkspaceRealtimeEvent,
 } from '../lib/nocturneRealtime';
 
-export type RealtimeConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+export type RealtimeConnectionStatus =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'unavailable';
 
 interface RealtimeContextValue {
   status: RealtimeConnectionStatus;
+  unavailableReason: string | null;
   selfUserId: string | null;
   participants: RemoteParticipant[];
   onlineCount: number;
@@ -47,6 +57,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const { prefs } = usePersonalization();
   const [status, setStatus] = useState<RealtimeConnectionStatus>('disconnected');
+  const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
   const [selfUserId, setSelfUserId] = useState<string | null>(null);
   const [participantsMap, setParticipantsMap] = useState<Map<string, RemoteParticipant>>(
     () => new Map(),
@@ -59,6 +70,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
   const socketRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
+  const heartbeatTimerRef = useRef<number | null>(null);
   const backoffMsRef = useRef(1000);
   const activeRoomRef = useRef<{ roomScope: string; districtId: MasterplanDistrictId; roomId: string }>({
     roomScope: 'public:central-nexus',
@@ -124,9 +136,14 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     });
   }, [prefs.availability, prefs.presenceVisibility, prefs.statusMessage, prefs.avatarColorHex, sendRaw]);
 
-  // Establish single authenticated WebSocket connection per signed-in user session
+  // Establish single authenticated WebSocket connection using short-lived, single-use tickets
+  // (raw session bearer tokens are NEVER sent in WebSocket query strings).
   useEffect(() => {
     if (!user) {
+      if (heartbeatTimerRef.current) {
+        window.clearInterval(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
+      }
       if (socketRef.current) {
         socketRef.current.close();
         socketRef.current = null;
@@ -136,6 +153,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         reconnectTimerRef.current = null;
       }
       setStatus('disconnected');
+      setUnavailableReason(null);
       setSelfUserId(null);
       setParticipantsMap(new Map());
       setRoomMessages([]);
@@ -145,15 +163,76 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     }
 
     let disposed = false;
+    let stopReconnect = false;
 
-    const connect = () => {
-      if (disposed) return;
+    const clearHeartbeat = () => {
+      if (heartbeatTimerRef.current) {
+        window.clearInterval(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (disposed || stopReconnect) return;
+      const delay = backoffMsRef.current;
+      backoffMsRef.current = Math.min(15_000, backoffMsRef.current * 1.8);
+      reconnectTimerRef.current = window.setTimeout(() => {
+        void connect();
+      }, delay);
+    };
+
+    const connect = async () => {
+      if (disposed || stopReconnect) return;
       setStatus((prev) => (prev === 'disconnected' ? 'connecting' : 'reconnecting'));
 
+      // 1. Check honest server capability before attempting WS handshake
+      let rtStatus: RealtimeStatusResponse;
+      try {
+        rtStatus = await apiRequest<RealtimeStatusResponse>(REALTIME_STATUS_ENDPOINT);
+      } catch {
+        if (!disposed) {
+          setStatus('reconnecting');
+          scheduleReconnect();
+        }
+        return;
+      }
+
+      if (disposed) return;
+      if (!rtStatus.available) {
+        stopReconnect = true;
+        setStatus('unavailable');
+        setUnavailableReason(rtStatus.reason ?? 'Live realtime is not configured in this environment.');
+        setParticipantsMap(new Map());
+        setRoomMessages([]);
+        return;
+      }
+
+      // 2. Request a short-lived, single-use, origin-bound WebSocket connection ticket
+      let ticketRes: RealtimeTicketResponse;
+      try {
+        ticketRes = await apiRequest<RealtimeTicketResponse>(REALTIME_TICKET_ENDPOINT, {
+          method: 'POST',
+        });
+      } catch (err) {
+        if (disposed) return;
+        if (err instanceof ApiError && (err.status === 503 || err.status === 401 || err.status === 403)) {
+          stopReconnect = true;
+          setStatus(err.status === 503 ? 'unavailable' : 'disconnected');
+          setUnavailableReason(err.message);
+          setParticipantsMap(new Map());
+          return;
+        }
+        setStatus('reconnecting');
+        scheduleReconnect();
+        return;
+      }
+
+      if (disposed) return;
+
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const token = getAuthToken();
-      const qs = token ? `?token=${encodeURIComponent(token)}` : '';
-      const ws = new WebSocket(`${proto}//${window.location.host}${NOCTURNE_WS_PATH}${qs}`);
+      const ws = new WebSocket(
+        `${proto}//${window.location.host}${ticketRes.wsPath}?ticket=${encodeURIComponent(ticketRes.ticket)}`,
+      );
       socketRef.current = ws;
 
       ws.onopen = () => {
@@ -163,6 +242,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         }
         backoffMsRef.current = 1000;
         setStatus('connected');
+        setUnavailableReason(null);
         setRoomError(null);
 
         // Immediately push current presence preferences & active room scope
@@ -182,6 +262,13 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
             ...activeRoomRef.current,
           } satisfies ClientRealtimeMessage),
         );
+
+        clearHeartbeat();
+        heartbeatTimerRef.current = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'presence:heartbeat' } satisfies ClientRealtimeMessage));
+          }
+        }, CLIENT_HEARTBEAT_INTERVAL_MS);
       };
 
       ws.onmessage = (ev) => {
@@ -189,6 +276,19 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         try {
           msg = JSON.parse(String(ev.data)) as ServerRealtimeMessage;
         } catch {
+          return;
+        }
+        if (msg.type === 'connection:revoked') {
+          stopReconnect = true;
+          clearHeartbeat();
+          setStatus('disconnected');
+          setUnavailableReason(msg.reason);
+          setParticipantsMap(new Map());
+          setRoomMessages([]);
+          setRoomError(msg.reason);
+          return;
+        }
+        if (msg.type === 'presence:pong') {
           return;
         }
         if (msg.type === 'presence:snapshot') {
@@ -247,24 +347,31 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (closeEvent) => {
+        clearHeartbeat();
         if (disposed) return;
         socketRef.current = null;
+        if (closeEvent.code === 4001) {
+          stopReconnect = true;
+          setStatus('disconnected');
+          setParticipantsMap(new Map());
+          return;
+        }
+        if (stopReconnect) return;
         setStatus('reconnecting');
-        const delay = backoffMsRef.current;
-        backoffMsRef.current = Math.min(15_000, backoffMsRef.current * 1.8);
-        reconnectTimerRef.current = window.setTimeout(connect, delay);
+        scheduleReconnect();
       };
 
       ws.onerror = () => {
-        // Close triggers exponential reconnect
+        // Close handler manages backoff reconnection
       };
     };
 
-    connect();
+    void connect();
 
     return () => {
       disposed = true;
+      clearHeartbeat();
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
@@ -316,13 +423,14 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   );
 
   const onlineCount = useMemo(
-    () => participants.filter((p) => p.visibility !== 'invisible').length,
-    [participants],
+    () => (status === 'connected' ? participants.filter((p) => p.visibility !== 'invisible').length : 0),
+    [participants, status],
   );
 
   const value = useMemo<RealtimeContextValue>(
     () => ({
       status,
+      unavailableReason,
       selfUserId,
       participants,
       onlineCount,
@@ -339,6 +447,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     }),
     [
       status,
+      unavailableReason,
       selfUserId,
       participants,
       onlineCount,

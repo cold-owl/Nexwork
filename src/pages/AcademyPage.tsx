@@ -419,12 +419,65 @@ export default function AcademyPage() {
   const isStudyChamber = activeChamber === 'languages' || activeChamber === 'labs' || activeChamber === 'assignments';
   const activeLessonUnlocked = planTracks.length > 0 && unmetPrerequisiteIds(activeLesson).length === 0;
   useEffect(() => {
+    const closeActiveSession = (
+      session: { sessionId: string; lessonId: string; userId: string } | null,
+      keepalive = false,
+    ) => {
+      if (!session) return;
+      if (activeSessionRef.current?.sessionId === session.sessionId) {
+        activeSessionRef.current = null;
+      }
+      void apiRequest<{ closed: boolean; status: string; progress?: LessonProgressRecord | null }>(
+        `/api/academy/lessons/${encodeURIComponent(session.lessonId)}/session/close`,
+        {
+          method: 'POST',
+          keepalive,
+          body: JSON.stringify({ sessionId: session.sessionId }),
+        },
+      ).catch(() => {
+        // Best-effort close; server-side inactivity timeout also expires abandoned sessions.
+      });
+    };
+
     if (!signedIn || !user?.id || !isStudyChamber || !activeLessonUnlocked || activeLesson.id === EMPTY_ACADEMY_LESSON.id) {
+      if (activeSessionRef.current) {
+        closeActiveSession(activeSessionRef.current, false);
+      }
       return;
     }
     const lessonId = activeLesson.id;
     const userId = user.id;
     let cancelled = false;
+
+    const sendHeartbeat = (activeFlag: boolean, keepalive = false) => {
+      const current = activeSessionRef.current;
+      if (!current || current.lessonId !== lessonId || current.userId !== userId) return;
+      const seq = ++sessionSeqRef.current;
+      void apiRequest<{ progress?: LessonProgressRecord | null; status?: string }>(
+        `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/heartbeat`,
+        {
+          method: 'POST',
+          keepalive,
+          body: JSON.stringify({
+            sessionId: current.sessionId,
+            active: activeFlag,
+            idempotencyKey: `${current.sessionId}:${seq}`,
+          }),
+        },
+      )
+        .then((res) => {
+          if (!cancelled && res.progress) {
+            setProgress((prev) => ({ ...prev, [lessonId]: res.progress! }));
+          }
+        })
+        .catch((err) => {
+          if (err instanceof ApiError && (err.status === 404 || err.status === 409)) {
+            if (activeSessionRef.current?.sessionId === current.sessionId) {
+              activeSessionRef.current = null;
+            }
+          }
+        });
+    };
 
     const startSession = async () => {
       if (
@@ -434,12 +487,18 @@ export default function AcademyPage() {
       ) {
         return;
       }
+      if (activeSessionRef.current) {
+        closeActiveSession(activeSessionRef.current, false);
+      }
       try {
         const res = await apiRequest<{ sessionId: string; progress?: LessonProgressRecord | null }>(
           `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/start`,
           { method: 'POST', body: JSON.stringify({}) },
         );
-        if (cancelled) return;
+        if (cancelled) {
+          closeActiveSession({ sessionId: res.sessionId, lessonId, userId }, true);
+          return;
+        }
         activeSessionRef.current = { sessionId: res.sessionId, lessonId, userId };
         if (res.progress) {
           setProgress((prev) => ({ ...prev, [lessonId]: res.progress! }));
@@ -454,39 +513,50 @@ export default function AcademyPage() {
 
     void startSession();
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        sendHeartbeat(false, true);
+      } else if (document.visibilityState === 'visible') {
+        if (activeSessionRef.current?.lessonId === lessonId && activeSessionRef.current?.userId === userId) {
+          sendHeartbeat(true, false);
+        } else {
+          void startSession();
+        }
+      }
+    };
+
+    const handlePageHide = () => {
+      if (activeSessionRef.current) {
+        closeActiveSession(activeSessionRef.current, true);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+
     const interval = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      const active = activeSessionRef.current;
-      if (!active || active.lessonId !== lessonId || active.userId !== userId) return;
-      const seq = ++sessionSeqRef.current;
-      void apiRequest<{ progress?: LessonProgressRecord | null }>(
-        `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/heartbeat`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            sessionId: active.sessionId,
-            active: true,
-            idempotencyKey: `${active.sessionId}:${seq}`,
-          }),
-        },
-      )
-        .then((res) => {
-          if (!cancelled && res.progress) {
-            setProgress((prev) => ({ ...prev, [lessonId]: res.progress! }));
-          }
-        })
-        .catch((err) => {
-          if (!cancelled && err instanceof ApiError && (err.status === 404 || err.status === 409)) {
-            activeSessionRef.current = null;
-          }
-        });
+      if (!activeSessionRef.current || activeSessionRef.current.lessonId !== lessonId || activeSessionRef.current.userId !== userId) {
+        void startSession();
+        return;
+      }
+      sendHeartbeat(true, false);
     }, 45_000);
 
     return () => {
       cancelled = true;
       window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      if (
+        activeSessionRef.current &&
+        activeSessionRef.current.lessonId === lessonId &&
+        activeSessionRef.current.userId === userId
+      ) {
+        closeActiveSession(activeSessionRef.current, true);
+      }
     };
-  }, [activeChamber, activeLesson.id, activeLessonUnlocked, isStudyChamber, signedIn, user?.id]);
+  }, [activeLesson.id, activeLessonUnlocked, isStudyChamber, signedIn, user?.id]);
 
   // Reconcile selectedTrackId and selectedLessonId strictly against the active plan.
   useEffect(() => {
@@ -629,18 +699,32 @@ export default function AcademyPage() {
     hintsUsed: number;
   }): Promise<AcademyLabSubmitOutcome> => {
     try {
+      const sanitizedPayload = activeLesson.exercise.kind === 'mcq'
+        ? payload
+        : {
+            lessonId: payload.lessonId,
+            codeOrAnswer: payload.codeOrAnswer,
+            hintsUsed: payload.hintsUsed,
+          };
       const res = await apiRequest<{
         submission: AcademySubmissionFeedback;
+        verificationStatus?: 'verified_completion' | 'advisory_feedback';
         progress: LessonProgressRecord;
         mastery: Record<string, ConceptMasteryRecord>;
       }>('/api/academy/submissions', {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify(sanitizedPayload),
       });
       setProgress((prev) => ({ ...prev, [payload.lessonId]: res.progress }));
       setMastery(res.mastery);
       void loadOverview();
-      return { submission: res.submission };
+      return {
+        submission: {
+          ...res.submission,
+          verificationStatus: res.verificationStatus ?? res.submission.verificationStatus,
+        },
+        verificationStatus: res.verificationStatus,
+      };
     } catch (error) {
       return { error: classifyApiError(error).message };
     }

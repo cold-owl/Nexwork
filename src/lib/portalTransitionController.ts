@@ -39,6 +39,16 @@ export interface PortalCameraPose {
   presetId: RoomCameraPresetId | 'free';
 }
 
+export interface ExpectedPortalNavigation {
+  transitionId: number;
+  route: string;
+  pathname: string;
+  search: string;
+  roomId: string;
+  registeredAtMs: number;
+  matched: boolean;
+}
+
 export interface PortalTransitionSnapshot {
   transitionId: number;
   state: PortalTransitionState;
@@ -47,6 +57,8 @@ export interface PortalTransitionSnapshot {
   roomId: string | null;
   districtId: MasterplanDistrictId | null;
   destinationRoute: string | null;
+  originRoute: string | null;
+  expectedNavigation: ExpectedPortalNavigation | null;
   accentHex: string;
   sectorCode: string;
   title: string;
@@ -58,6 +70,7 @@ export interface PortalTransitionSnapshot {
   reducedMotion: boolean;
   navigated: boolean;
   routeReady: boolean;
+  waitingForRoute: boolean;
   error: string | null;
 }
 
@@ -65,6 +78,7 @@ export interface PortalBeginOpenOptions {
   displayId: string;
   pathParams?: Record<string, string>;
   queryParams?: Record<string, string>;
+  originRoute?: string | null;
   originPose?: PortalCameraPose | null;
   targetPose?: PortalCameraPose | null;
   originRect?: ProjectedRect | null;
@@ -127,6 +141,55 @@ function cloneRect(rect: ProjectedRect | null | undefined): ProjectedRect | null
   return { ...rect };
 }
 
+function normalizeSearchQuery(search: string): string {
+  if (!search) return '';
+  const raw = search.startsWith('?') ? search.slice(1) : search;
+  if (!raw) return '';
+  const params = new URLSearchParams(raw);
+  const sorted = new URLSearchParams();
+  for (const key of [...new Set(params.keys())].sort()) {
+    for (const val of params.getAll(key)) {
+      sorted.append(key, val);
+    }
+  }
+  const encoded = sorted.toString();
+  return encoded ? `?${encoded}` : '';
+}
+
+function normalizeRouteParts(pathname: string, search = ''): {
+  pathname: string;
+  search: string;
+  route: string;
+  roomId: string;
+} {
+  const cleanPath = (pathname || '/').startsWith('/') ? pathname || '/' : `/${pathname}`;
+  const trimmedPath = cleanPath.length > 1 ? cleanPath.replace(/\/+$/, '') : '/';
+  const normalizedSearch = normalizeSearchQuery(search);
+  const roomId = resolveEndpointRoomForUrl(trimmedPath, normalizedSearch).roomId;
+  return {
+    pathname: trimmedPath,
+    search: normalizedSearch,
+    route: `${trimmedPath}${normalizedSearch}`,
+    roomId,
+  };
+}
+
+function splitRouteString(route: string): {
+  pathname: string;
+  search: string;
+  route: string;
+  roomId: string;
+} {
+  const [rawPath = '/', rawSearch = ''] = route.split('?');
+  return normalizeRouteParts(rawPath, rawSearch ? `?${rawSearch}` : '');
+}
+
+function cloneExpectedNavigation(
+  nav: ExpectedPortalNavigation | null,
+): ExpectedPortalNavigation | null {
+  return nav ? { ...nav } : null;
+}
+
 export class PortalTransitionController {
   private transitionSeq = 0;
   private state: PortalTransitionState = 'idle';
@@ -135,6 +198,8 @@ export class PortalTransitionController {
   private roomId: string | null = null;
   private districtId: MasterplanDistrictId | null = null;
   private destinationRoute: string | null = null;
+  private originRoute: string | null = null;
+  private expectedNavigation: ExpectedPortalNavigation | null = null;
   private accentHex = DEFAULT_ACCENT;
   private sectorCode = '';
   private title = '';
@@ -157,6 +222,7 @@ export class PortalTransitionController {
   private readonly cancelListeners = new Set<(snapshot: PortalTransitionSnapshot, reason: string) => void>();
   private readonly failListeners = new Set<(snapshot: PortalTransitionSnapshot, error: string) => void>();
   private readonly closeViewListeners = new Set<(snapshot: PortalTransitionSnapshot) => void>();
+  private readonly originClearedListeners = new Set<(reason: string) => void>();
 
   getSnapshot(): PortalTransitionSnapshot {
     return {
@@ -167,6 +233,8 @@ export class PortalTransitionController {
       roomId: this.roomId,
       districtId: this.districtId,
       destinationRoute: this.destinationRoute,
+      originRoute: this.originRoute,
+      expectedNavigation: cloneExpectedNavigation(this.expectedNavigation),
       accentHex: this.accentHex,
       sectorCode: this.sectorCode,
       title: this.title,
@@ -178,6 +246,7 @@ export class PortalTransitionController {
       reducedMotion: this.reducedMotion,
       navigated: this.navigated,
       routeReady: this.routeReady,
+      waitingForRoute: this.state === 'expanding' && this.progress >= 1 && !this.routeReady,
       error: this.error,
     };
   }
@@ -235,12 +304,15 @@ export class PortalTransitionController {
     });
 
     const txId = ++this.transitionSeq;
+    const normalizedOrigin = options.originRoute ? splitRouteString(options.originRoute).route : null;
     this.state = 'preparing';
     this.direction = 'open';
     this.displayId = display.id;
     this.roomId = display.roomId;
     this.districtId = display.districtId;
     this.destinationRoute = route;
+    this.originRoute = normalizedOrigin;
+    this.expectedNavigation = null;
     this.accentHex = display.appearance.accent;
     this.sectorCode = display.appearance.sectorCode;
     this.title = display.destination.title;
@@ -292,8 +364,49 @@ export class PortalTransitionController {
   }
 
   /**
+   * Register the expected internal destination route for an active portal transition.
+   * Called before invoking router navigation so pathname/query synchronization recognizes
+   * the internally initiated navigation and does not self-cancel.
+   */
+  registerExpectedNavigation(transitionId: number, route: string): ExpectedPortalNavigation | null {
+    if (!this.matchesActive(transitionId)) return null;
+    const parts = splitRouteString(route);
+    const originMatches = this.originRoute !== null && this.originRoute === parts.route;
+    this.expectedNavigation = {
+      transitionId,
+      route: parts.route,
+      pathname: parts.pathname,
+      search: parts.search,
+      roomId: parts.roomId,
+      registeredAtMs: Date.now(),
+      matched: originMatches,
+    };
+    return cloneExpectedNavigation(this.expectedNavigation);
+  }
+
+  /**
+   * Check whether a given pathname + search matches the currently expected internal navigation.
+   * Matches exact URL or same pathname + same canonical room (content-only query differences).
+   */
+  matchesExpectedNavigation(
+    pathname: string,
+    search = '',
+    transitionId?: number,
+  ): boolean {
+    const exp = this.expectedNavigation;
+    if (!exp) return false;
+    if (transitionId !== undefined && exp.transitionId !== transitionId) return false;
+    if (exp.transitionId !== this.transitionSeq) return false;
+    const actual = normalizeRouteParts(pathname, search);
+    if (actual.pathname !== exp.pathname) return false;
+    if (actual.search === exp.search) return true;
+    return actual.roomId === exp.roomId;
+  }
+
+  /**
    * Request authoritative router navigation strictly once per active transition.
-   * Safe against repeated calls or stale transition IDs.
+   * Registers the expected destination BEFORE notifying router listeners so synchronous
+   * route effects never misclassify the transition as external navigation.
    */
   requestNavigation(transitionId: number): boolean {
     if (!this.matchesActive(transitionId)) return false;
@@ -304,6 +417,7 @@ export class PortalTransitionController {
       this.fail(transitionId, 'Missing display or destination route.');
       return false;
     }
+    this.registerExpectedNavigation(transitionId, this.destinationRoute);
     this.navigated = true;
     this.emitState();
     const req: PortalNavigateRequest = {
@@ -316,22 +430,39 @@ export class PortalTransitionController {
     return true;
   }
 
+  /**
+   * Record that the actual destination React route has committed and exited Suspense/error states.
+   * If the portal expansion already finished while waiting (`progress >= 1`), immediately
+   * completes opening into `'open'` so the transition never stalls waiting for another frame.
+   */
   markRouteReady(transitionId: number): boolean {
     if (transitionId !== this.transitionSeq) return false;
+    if (this.state === 'idle' || this.state === 'cancelled') return false;
     if (this.routeReady) return true;
     this.routeReady = true;
     this.emitState();
+    if (this.state === 'expanding' && this.progress >= 1) {
+      this.completeOpen(transitionId);
+    }
     return true;
   }
 
+  /**
+   * Transition from `'expanding'` to `'open'`.
+   * Strictly requires `routeReady === true` so the portal never reveals an unmounted,
+   * suspended, or failed route as falsely ready.
+   */
   completeOpen(transitionId: number): boolean {
     if (!this.matchesActive(transitionId)) return false;
     if (!this.navigated) {
       this.requestNavigation(transitionId);
     }
+    if (!this.routeReady) return false;
     if (!this.transitionTo('open')) return false;
     this.direction = 'none';
     this.progress = 1;
+    this.expectedNavigation = null;
+    this.originRoute = null;
     const snap = this.getSnapshot();
     this.emitState();
     for (const fn of this.completeListeners) fn(snap);
@@ -388,6 +519,8 @@ export class PortalTransitionController {
     this.roomId = null;
     this.districtId = null;
     this.destinationRoute = null;
+    this.originRoute = null;
+    this.expectedNavigation = null;
     this.originPose = null;
     this.targetPose = null;
     this.originRect = null;
@@ -407,11 +540,16 @@ export class PortalTransitionController {
     for (const fn of this.rectListeners) fn(rect, transitionId);
   }
 
-  /** Lightweight per-frame progress update (never triggers full React state updates). */
+  /** Lightweight per-frame progress update (never triggers per-frame React state updates). */
   updateProgress(transitionId: number, progress: number): void {
     if (transitionId !== this.transitionSeq || !this.isActive()) return;
+    const wasWaiting = this.state === 'expanding' && this.progress >= 1 && !this.routeReady;
     const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
     this.progress = clamped;
+    const nowWaiting = this.state === 'expanding' && this.progress >= 1 && !this.routeReady;
+    if (wasWaiting !== nowWaiting) {
+      this.emitState();
+    }
     for (const fn of this.progressListeners) fn(clamped, this.state, transitionId);
   }
 
@@ -441,23 +579,19 @@ export class PortalTransitionController {
     for (const fn of this.cancelListeners) fn(snap, reason);
 
     // Return immediately to clean idle so no cancelled overlay ever blocks input
-    this.state = 'idle';
-    this.displayId = null;
-    this.roomId = null;
-    this.districtId = null;
-    this.destinationRoute = null;
-    this.originPose = null;
-    this.targetPose = null;
-    this.originRect = null;
-    this.navigated = false;
-    this.routeReady = false;
-    this.error = null;
+    this.resetToIdle(null);
     this.emitState();
   }
 
   /** Recover gracefully from navigation/WebGL failure without trapping input. */
   fail(transitionId: number, error: string): void {
     if (transitionId !== this.transitionSeq && transitionId !== 0) return;
+    const prevId = this.transitionSeq;
+    const wasActive = this.isActive();
+    const prevDisplayId = this.displayId;
+    const prevRoomId = this.roomId;
+    const prevDistrictId = this.districtId;
+    const prevReduced = this.reducedMotion;
     this.transitionSeq++;
     this.error = error;
     this.state = 'cancelled';
@@ -465,49 +599,78 @@ export class PortalTransitionController {
     this.progress = 0;
     const snap = this.getSnapshot();
     this.emitState();
+    if (wasActive) {
+      this.emitCamera({
+        transitionId: prevId,
+        action: 'cancel',
+        displayId: prevDisplayId,
+        roomId: prevRoomId,
+        districtId: prevDistrictId,
+        targetPose: null,
+        reducedMotion: prevReduced,
+      });
+    }
     for (const fn of this.failListeners) fn(snap, error);
 
-    this.state = 'idle';
-    this.displayId = null;
-    this.roomId = null;
-    this.districtId = null;
-    this.destinationRoute = null;
-    this.originPose = null;
-    this.targetPose = null;
-    this.originRect = null;
-    this.navigated = false;
-    this.routeReady = false;
+    this.resetToIdle(error);
     this.emitState();
   }
 
-  /** Drop portal origin cleanly when user navigates directly via URL / browser back-forward. */
-  syncExternalRouteChange(pathname: string, search = ''): void {
+  /** Clear an open portal origin without animating (e.g. external navigation or session expiration). */
+  clearOpenOrigin(reason = 'origin-cleared'): void {
+    if (this.state !== 'open') return;
+    this.resetToIdle(null);
+    this.emitState();
+    for (const fn of this.originClearedListeners) fn(reason);
+  }
+
+  /**
+   * Synchronize route changes with the active/open portal transition.
+   *
+   * - Recognizes internally initiated portal navigations via `expectedNavigation`
+   *   (exact URL match or same pathname + same canonical room for content-only query updates).
+   * - Ignores a stale pre-navigation pathname effect matching `originRoute` before the router
+   *   commits (unless triggered by browser popstate).
+   * - Cancels active transitions for genuinely external paths, room-selecting query switches,
+   *   or browser back/forward navigation.
+   * - Clears open portal origin cleanly (and notifies `originClearedListeners`) when leaving
+   *   the open canonical room.
+   */
+  syncExternalRouteChange(
+    pathname: string,
+    search = '',
+    options: { fromPopState?: boolean } = {},
+  ): void {
+    const actual = normalizeRouteParts(pathname, search);
+
     if (this.isActive()) {
+      const exp = this.expectedNavigation;
+      if (exp && exp.transitionId === this.transitionSeq) {
+        if (this.matchesExpectedNavigation(actual.pathname, actual.search, exp.transitionId)) {
+          // If the user explicitly pressed browser back/forward to return to the origin route
+          // after navigation already matched, treat it as external cancellation.
+          if (options.fromPopState && this.originRoute && actual.route === this.originRoute && exp.matched) {
+            this.cancel('external-navigation');
+            return;
+          }
+          exp.matched = true;
+          return;
+        }
+        // Before React Router commits the newly requested route, ignore a non-popstate
+        // effect that reports the untouched origin route.
+        if (!options.fromPopState && !exp.matched && this.originRoute && actual.route === this.originRoute) {
+          return;
+        }
+      }
       this.cancel('external-navigation');
       return;
     }
+
     if (this.state === 'open' && this.destinationRoute) {
-      const [destPath, destQuery = ''] = this.destinationRoute.split('?');
-      const normalizedSearch = search.startsWith('?') ? search : search ? `?${search}` : '';
-      const normalizedDestSearch = destQuery ? `?${destQuery}` : '';
-      const samePath = pathname === destPath;
-      const sameRoom =
-        samePath &&
-        resolveEndpointRoomForUrl(pathname, normalizedSearch).roomId ===
-          resolveEndpointRoomForUrl(destPath, normalizedDestSearch).roomId;
+      const dest = splitRouteString(this.destinationRoute);
+      const sameRoom = actual.pathname === dest.pathname && actual.roomId === dest.roomId;
       if (!sameRoom) {
-        this.state = 'idle';
-        this.direction = 'none';
-        this.displayId = null;
-        this.roomId = null;
-        this.districtId = null;
-        this.destinationRoute = null;
-        this.originPose = null;
-        this.targetPose = null;
-        this.originRect = null;
-        this.navigated = false;
-        this.routeReady = false;
-        this.emitState();
+        this.clearOpenOrigin(options.fromPopState ? 'popstate' : 'external-navigation');
       }
     }
   }
@@ -557,6 +720,11 @@ export class PortalTransitionController {
     return () => this.closeViewListeners.delete(fn);
   }
 
+  onOriginCleared(fn: (reason: string) => void): () => void {
+    this.originClearedListeners.add(fn);
+    return () => this.originClearedListeners.delete(fn);
+  }
+
   dispose(): void {
     this.stateListeners.clear();
     this.rectListeners.clear();
@@ -567,19 +735,26 @@ export class PortalTransitionController {
     this.cancelListeners.clear();
     this.failListeners.clear();
     this.closeViewListeners.clear();
+    this.originClearedListeners.clear();
+    this.resetToIdle(null);
+  }
+
+  private resetToIdle(error: string | null): void {
     this.state = 'idle';
     this.direction = 'none';
     this.displayId = null;
     this.roomId = null;
     this.districtId = null;
     this.destinationRoute = null;
+    this.originRoute = null;
+    this.expectedNavigation = null;
     this.originPose = null;
     this.targetPose = null;
     this.originRect = null;
     this.progress = 0;
     this.navigated = false;
     this.routeReady = false;
-    this.error = null;
+    this.error = error;
   }
 
   private matchesActive(transitionId: number): boolean {

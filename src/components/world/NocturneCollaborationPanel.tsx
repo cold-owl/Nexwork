@@ -47,6 +47,7 @@ export function NocturneCollaborationPanel({
   const { prefs, updatePrefs } = usePersonalization();
   const {
     status,
+    unavailableReason,
     selfUserId,
     participants,
     onlineCount,
@@ -98,7 +99,9 @@ export function NocturneCollaborationPanel({
         ? 'Connecting'
         : status === 'reconnecting'
           ? 'Reconnecting'
-          : 'Signed out';
+          : status === 'unavailable'
+            ? 'Unavailable'
+            : 'Offline';
 
   return (
     <>
@@ -117,7 +120,11 @@ export function NocturneCollaborationPanel({
             <Users className="w-4 h-4 text-accent shrink-0" />
             <span className="text-[12.5px] font-semibold truncate">People</span>
             <span className="font-mono text-[10.5px] text-ink-muted tabular-nums">
-              {user ? `${onlineCount} online · ${statusLabel}` : 'Sign in required'}
+              {user
+                ? status === 'unavailable'
+                  ? 'Realtime unavailable'
+                  : `${onlineCount} online · ${statusLabel}`
+                : 'Sign in required'}
             </span>
           </div>
           <button
@@ -236,11 +243,13 @@ export function NocturneCollaborationPanel({
                     maxLength={480}
                     disabled={status !== 'connected' || Boolean(roomError)}
                     placeholder={
-                      status !== 'connected'
-                        ? 'Connecting to room…'
-                        : roomError
-                          ? 'Unavailable for this room'
-                          : 'Message this room…'
+                      status === 'unavailable'
+                        ? unavailableReason ?? 'Realtime is not configured'
+                        : status !== 'connected'
+                          ? 'Connecting to room…'
+                          : roomError
+                            ? 'Unavailable for this room'
+                            : 'Message this room…'
                     }
                     aria-label="Room chat message"
                     className="flex-1 h-9 px-3 bg-canvas border border-line text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent disabled:opacity-50"

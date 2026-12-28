@@ -17,6 +17,9 @@ EMAIL_PROVIDER = ""
 EMAIL_FROM_ADDRESS = ""
 EMAIL_FROM_NAME = "Draftwork"
 APP_PUBLIC_URL = ""
+# Keep realtime disabled until D1 migration 0031 and the Durable Object migration
+# below are explicitly deployed and verified in Cloudflare.
+REALTIME_ENABLED = "false"
 
 # Cloudflare D1 primary relational database (only active binding in this phase)
 [[d1_databases]]
@@ -24,6 +27,21 @@ binding = "DB"
 database_name = "draftwork-db"
 database_id = "9cc4c558-81e7-4e24-bd7c-67262d55850f"
 migrations_dir = "database/migrations"
+
+# Cloudflare Durable Object realtime hub (unenabled while REALTIME_ENABLED = "false").
+# To activate after deploying migration 0031_realtime_tickets.sql:
+#   1. Uncomment the [[durable_objects.bindings]] and [[migrations]] blocks below.
+#   2. Set REALTIME_ENABLED = "true" for the target environment.
+#   3. Deploy with `wrangler deploy` and verify /api/realtime/status reports durable-objects.
+#
+# [[durable_objects.bindings]]
+# name = "REALTIME_DO"
+# class_name = "NocturneRealtimeHubDO"
+#
+# [[migrations]]
+# tag = "v1"
+# new_sqlite_classes = ["NocturneRealtimeHubDO"]
+
 
 # Environment-specific variables & secrets (configure via `wrangler secret put` or Cloudflare dashboard; never commit values):
 # - ALLOWED_ORIGINS (required in staging/production; comma-separated exact https:// origins, no wildcards)

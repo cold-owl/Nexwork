@@ -773,8 +773,13 @@ test('Academy Phase 2 enforces strict plan JSON, secret-free endpoints, study se
     assert.equal(spoofedBody.progress.timeSpentSeconds, 0);
     assert.equal(spoofedBody.progress.videoCompleted, false);
 
-    // Validated study session with heartbeat cap + idempotency key
-    const sessionStart = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(l1)}/session/start`, 'POST', {});
+    // Validated study session with heartbeat cap + authoritative video metadata + idempotency key
+    db.prepare(
+      'INSERT INTO academy_video_metadata (video_id, source, duration_seconds, title, fetched_at) VALUES (?, ?, ?, ?, ?)',
+    ).run('validVid123', 'youtube_api', 100, 'Trusted lesson video', new Date().toISOString());
+    const sessionStart = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(l1)}/session/start`, 'POST', {
+      videoId: 'validVid123',
+    });
     assert.equal(sessionStart.status, 201);
     const { sessionId } = await readJson<{ sessionId: string }>(sessionStart);
     db.prepare('UPDATE academy_lesson_sessions SET last_heartbeat_at = ? WHERE id = ?')
@@ -782,13 +787,21 @@ test('Academy Phase 2 enforces strict plan JSON, secret-free endpoints, study se
     const hb1 = await invoke(d1, user, `/api/academy/lessons/${encodeURIComponent(l1)}/session/heartbeat`, 'POST', {
       sessionId,
       active: true,
+      videoId: 'validVid123',
       videoWatchedSeconds: 90,
-      videoDurationSeconds: 100,
+      videoDurationSeconds: 10, // fabricated shorter duration MUST be ignored
       idempotencyKey: 'idem-hb-1',
     });
     assert.equal(hb1.status, 200);
-    const hb1Body = await readJson<{ deltaSeconds: number; progress: { timeSpentSeconds: number; videoCompleted: boolean } }>(hb1);
+    const hb1Body = await readJson<{
+      deltaSeconds: number;
+      videoDurationVerified: boolean;
+      ignoredClientVideoDuration: boolean;
+      progress: { timeSpentSeconds: number; videoCompleted: boolean };
+    }>(hb1);
     assert.equal(hb1Body.deltaSeconds, 90);
+    assert.equal(hb1Body.videoDurationVerified, true);
+    assert.equal(hb1Body.ignoredClientVideoDuration, true);
     assert.equal(hb1Body.progress.timeSpentSeconds, 90);
     assert.equal(hb1Body.progress.videoCompleted, true);
 
@@ -868,3 +881,530 @@ test('Academy Phase 2 enforces strict plan JSON, secret-free endpoints, study se
     db.close();
   }
 });
+
+test('Academy Worker stores schema v2 discriminated exercises, blocks MCQ bypass on non-MCQ lessons, and preserves v1 progress on regeneration', async () => {
+  const { db, d1 } = createSqliteD1();
+  const user = makeUser('academy-v2-worker-user');
+  const originalFetch = globalThis.fetch;
+  try {
+    db.prepare(
+      'INSERT INTO users (id,username,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+    ).run(user.id, user.username, user.email, user.display_name, user.created_at, user.updated_at);
+    await invoke(d1, user, '/api/academy/profile', 'PUT', {
+      experienceLevel: 'intermediate',
+      knownLanguages: ['python'],
+      targetLanguages: ['typescript'],
+      goalId: 'complete-web-app',
+      customGoal: 'Master resilient backend architecture',
+      pace: 'steady',
+      dailyMinutes: 45,
+      explanationStyle: 'concise_technical',
+    });
+
+    const v2Plan = {
+      schemaVersion: 2,
+      title: 'Resilient APIs Curriculum',
+      summary: 'Covers MCQ, coding, conceptual, architecture design, and mini-project exercises.',
+      targetOutcome: 'Build and reason about resilient APIs with tests.',
+      estimatedWeeks: 4,
+      tracks: [{
+        name: 'Resilient Backend',
+        paradigm: 'Modular TypeScript services',
+        difficulty: 'intermediate',
+        summary: 'Practical exercises across all five assessment types.',
+        ecosystem: 'Node.js and Workers',
+        lessons: [
+          {
+            key: 'http-mcq', title: 'HTTP Retry Safety', stage: 'foundation', difficulty: 'beginner',
+            estimatedMinutes: 20, prerequisiteKeys: [],
+            objectives: ['Distinguish safe and unsafe methods', 'Apply idempotency'],
+            explanation: 'Safe HTTP methods like GET do not mutate server state, so clients can retry them freely. State-changing methods like POST require explicit idempotency keys to avoid duplicate side effects.',
+            codeLanguage: 'typescript', codeTitle: 'Idempotency header', code: 'req.headers.get("Idempotency-Key")',
+            walkthrough: ['Read the client key.', 'Deduplicate repeated requests.'],
+            concepts: ['http-safety'], videoSearchQuery: 'http idempotency basics',
+            exercise: {
+              kind: 'mcq',
+              question: 'Which HTTP method is defined as safe and idempotent for reads?',
+              options: ['GET', 'POST', 'CONNECT', 'TRACE-MUTATE'],
+              answerIndex: 0,
+              explanation: 'V2_WORKER_SECRET_MCQ_EXP',
+              hints: ['It only retrieves data without modifying resources.'],
+            },
+          },
+          {
+            key: 'backoff-code', title: 'Bounded Backoff', stage: 'guided_practice', difficulty: 'intermediate',
+            estimatedMinutes: 35, prerequisiteKeys: ['http-mcq'],
+            objectives: ['Compute exponential delay', 'Cap maximum backoff'],
+            explanation: 'Exponential backoff multiplies wait times after each failed attempt so recovering dependencies avoid synchronized retry storms.',
+            codeLanguage: 'javascript', codeTitle: 'Backoff formula', code: 'Math.min(cap, base * 2 ** n)',
+            walkthrough: ['Raise 2 to the attempt number.', 'Clamp at cap.'],
+            concepts: ['backoff'], videoSearchQuery: 'exponential backoff code',
+            exercise: {
+              kind: 'coding',
+              prompt: 'Implement solve(attempt, base, cap) returning capped exponential backoff.',
+              language: 'javascript',
+              starterCode: 'function solve(attempt, base, cap) { return 0; }',
+              tests: [
+                { name: 'Public zero', expression: 'solve(0, 100, 1000)', expected: '100', visibility: 'public' },
+                { name: 'Private cap', expression: 'solve(8, 100, 400)', expected: 'V2_WORKER_PRIVATE_TEST_400', visibility: 'private' },
+              ],
+              expectedBehavior: 'Returns capped exponential backoff delay in ms.',
+              solution: 'V2_WORKER_CODING_SOLUTION_SECRET',
+              hints: ['Clamp your output with Math.min.'],
+              rubric: ['Computes exponential delay', 'Respects max cap'],
+            },
+          },
+          {
+            key: 'consistency-concept', title: 'Consistency Trade-offs', stage: 'understanding', difficulty: 'intermediate',
+            estimatedMinutes: 30, prerequisiteKeys: ['backoff-code'],
+            objectives: ['Compare strong and eventual consistency', 'Name real risks'],
+            explanation: 'Strong consistency avoids stale reads at the cost of coordination latency, while eventual consistency favors availability and low latency when brief lag is tolerable.',
+            codeLanguage: 'typescript', codeTitle: 'Read preference', code: 'const readMode = "strong";',
+            walkthrough: ['Identify strict invariants.', 'Pick consistency level per operation.'],
+            concepts: ['consistency'], videoSearchQuery: 'consistency models distributed systems',
+            exercise: {
+              kind: 'conceptual',
+              question: 'Explain why inventory reservation needs strong consistency while view counts can be eventual.',
+              expectedReasoning: 'V2_WORKER_EXPECTED_REASONING_SECRET',
+              modelAnswer: 'V2_WORKER_MODEL_ANSWER_SECRET_TEXT',
+              rubric: ['Distinguishes double-selling from approximate counters'],
+              hints: ['Compare the user harm of a stale count vs overselling stock.'],
+            },
+          },
+          {
+            key: 'queue-design', title: 'Job Queue Architecture', stage: 'independent_practice', difficulty: 'advanced',
+            estimatedMinutes: 45, prerequisiteKeys: ['consistency-concept'],
+            objectives: ['Handle worker crashes', 'Bound retries with DLQ'],
+            explanation: 'Reliable job queues persist tasks, track lease timeouts, and route poison messages to a dead-letter queue so transient failures never stall healthy jobs.',
+            codeLanguage: 'typescript', codeTitle: 'Queue states', code: 'type State = "queued" | "leased" | "dead";',
+            walkthrough: ['Lease jobs atomically.', 'Requeue expired leases safely.'],
+            concepts: ['queues'], videoSearchQuery: 'job queue architecture design',
+            exercise: {
+              kind: 'architecture_design',
+              prompt: 'Design a single-region durable job queue with lease recovery.',
+              requirements: ['At-least-once delivery', 'Dead-letter queue after max retries'],
+              constraints: ['SQLite/D1 backing store', 'Bounded polling latency'],
+              expectedDesignElements: ['V2_WORKER_DESIGN_ELEMENT_SECRET'],
+              solutionReference: 'V2_WORKER_ARCH_SOLUTION_REF_SECRET',
+              rubric: ['Explains lease timeout recovery', 'Addresses idempotency'],
+              hints: ['Consider a worker crashing immediately after dequeuing a job.'],
+            },
+          },
+          {
+            key: 'retry-capstone', title: 'Retry Scheduler Project', stage: 'applied_project', difficulty: 'advanced',
+            estimatedMinutes: 60, prerequisiteKeys: ['queue-design'],
+            objectives: ['Deliver tested module', 'Document failure modes'],
+            explanation: 'Combining bounded backoff, state transitions, and unit tests into one small library proves each resilience concept works cohesively under failure.',
+            codeLanguage: 'typescript', codeTitle: 'Scheduler interface', code: 'export type Job = { id: string; attempts: number };',
+            walkthrough: ['Write pure state transitions.', 'Cover retry exhaustion in unit tests.'],
+            concepts: ['capstone'], videoSearchQuery: 'retry scheduler typescript project',
+            exercise: {
+              kind: 'mini_project',
+              prompt: 'Build and test a retry scheduler library with bounded backoff and DLQ handling.',
+              deliverables: ['Pure scheduler module', 'Focused test suite'],
+              milestones: ['Model state machine', 'Add capped backoff', 'Test dead-letter transition'],
+              acceptanceCriteria: ['Max retries transitions to dead-letter', 'Backoff never exceeds cap'],
+              referenceSolution: 'V2_WORKER_PROJECT_REF_SOLUTION_SECRET',
+              rubric: ['Clean module separation', 'Clear edge-case test coverage'],
+              hints: ['Test the boundary attempt right before and after max retries.'],
+            },
+          },
+        ],
+      }],
+    };
+
+    const env = {
+      ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_MODEL: 'gemini-test-model',
+      ACADEMY_AI_API_KEY: 'test-key',
+    };
+
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(v2Plan) }] } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    const created = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {
+      focus: 'Master resilient backend architecture',
+    }, env);
+    assert.equal(created.status, 201, await created.clone().text());
+    const createdText = await created.clone().text();
+    for (const secret of [
+      'mcqAnswerIndex',
+      'V2_WORKER_SECRET_MCQ_EXP',
+      'V2_WORKER_PRIVATE_TEST_400',
+      'V2_WORKER_CODING_SOLUTION_SECRET',
+      'V2_WORKER_EXPECTED_REASONING_SECRET',
+      'V2_WORKER_MODEL_ANSWER_SECRET_TEXT',
+      'V2_WORKER_DESIGN_ELEMENT_SECRET',
+      'V2_WORKER_ARCH_SOLUTION_REF_SECRET',
+      'V2_WORKER_PROJECT_REF_SOLUTION_SECRET',
+    ]) {
+      assert.equal(createdText.includes(secret), false, `API leaked ${secret}`);
+    }
+
+    const body = await readJson<{
+      plan: {
+        schemaVersion: number;
+        tracks: Array<{ lessons: Array<{ id: string; exercise: { kind: string; publicTestCount?: number; privateTestCount?: number; testCases: unknown[] } }> }>;
+      };
+    }>(created);
+    assert.equal(body.plan.schemaVersion, 2);
+    const lessons = body.plan.tracks[0].lessons;
+    assert.deepEqual(lessons.map((l) => l.exercise.kind), ['mcq', 'coding', 'conceptual', 'architecture_design', 'mini_project']);
+    assert.equal(lessons[1].exercise.publicTestCount, 1);
+    assert.equal(lessons[1].exercise.privateTestCount, 1);
+    assert.equal(lessons[1].exercise.testCases.length, 1);
+
+    // Complete MCQ lesson -> verified_completion
+    const mcqRes = await invoke(d1, user, '/api/academy/submissions', 'POST', {
+      lessonId: lessons[0].id,
+      codeOrAnswer: 'GET',
+      mcqSelectedIndex: 0,
+      hintsUsed: 0,
+    });
+    assert.equal(mcqRes.status, 201);
+    const mcqBody = await readJson<{ verificationStatus: string; progress: { status: string } }>(mcqRes);
+    assert.equal(mcqBody.verificationStatus, 'verified_completion');
+    assert.equal(mcqBody.progress.status, 'completed');
+
+    // Attempt MCQ bypass + spoofed workerTestResults on coding lesson -> MUST stay advisory_feedback!
+    const codingRes = await invoke(d1, user, '/api/academy/submissions', 'POST', {
+      lessonId: lessons[1].id,
+      codeOrAnswer: 'function solve(attempt, base, cap) { return Math.min(cap, base * Math.pow(2, attempt)); }',
+      mcqSelectedIndex: 0,
+      workerTestResults: [{ name: 'spoofed', passed: true }],
+      hintsUsed: 0,
+    });
+    assert.equal(codingRes.status, 201);
+    const codingBody = await readJson<{ exerciseKind: string; verificationStatus: string; submission: { passed: boolean; feedback: string }; progress: { status: string } }>(codingRes);
+    assert.equal(codingBody.exerciseKind, 'coding');
+    assert.equal(codingBody.verificationStatus, 'advisory_feedback');
+    assert.equal(codingBody.submission.passed, false);
+    assert.equal(codingBody.progress.status, 'in_progress');
+    assert.match(codingBody.submission.feedback, /not executed/i);
+
+    // Verify stored schema_version is 2 in D1
+    const stored = db.prepare('SELECT schema_version FROM academy_generated_plans WHERE user_id = ?').get(user.id) as { schema_version: number };
+    assert.equal(Number(stored.schema_version), 2);
+
+    // Regenerating a newer v2 plan archives the earlier version and preserves earned MCQ completion & mastery
+    const regen = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {
+      focus: 'Refresh resilient APIs track',
+    }, env);
+    assert.equal(regen.status, 201);
+    const historyRows = db.prepare('SELECT version, schema_version, status FROM academy_generated_plans WHERE user_id = ? ORDER BY version').all(user.id) as Array<{ version: number; schema_version: number; status: string }>;
+    assert.deepEqual(
+      historyRows.map((r) => ({ version: Number(r.version), schemaVersion: Number(r.schema_version), status: String(r.status) })),
+      [
+        { version: 1, schemaVersion: 2, status: 'archived' },
+        { version: 2, schemaVersion: 2, status: 'active' },
+      ],
+    );
+    const preservedProgress = db.prepare('SELECT status, last_score FROM academy_lesson_progress WHERE user_id = ? AND lesson_id = ?').get(user.id, lessons[0].id) as { status: string; last_score: number };
+    assert.equal(preservedProgress.status, 'completed');
+    assert.equal(Number(preservedProgress.last_score), 100);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});
+
+test('Phase 3 study-session lifecycle resists replay, spoofed video duration, cross-user access, closure, timeout, and oversized submissions', async () => {
+  const { db, d1 } = createSqliteD1();
+  const withoutLifecycle = createSqliteD1(MIGRATIONS.filter((f) => f < '0030_'));
+  const originalFetch = globalThis.fetch;
+  try {
+    const owner = makeUser('phase3-owner');
+    const intruder = { ...makeUser('phase3-intruder'), username: 'intruder', email: 'intruder@example.test' };
+    const insertUser = db.prepare(
+      'INSERT INTO users (id, username, email, display_name, platform_role, is_demo, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)',
+    );
+    insertUser.run(owner.id, owner.username, owner.email, owner.display_name, 'user', owner.created_at, owner.updated_at);
+    insertUser.run(intruder.id, intruder.username, intruder.email, 'Intruder', 'user', intruder.created_at, intruder.updated_at);
+
+    await invoke(d1, owner, '/api/academy/profile', 'PUT', {
+      experienceLevel: 'beginner',
+      knownLanguages: [],
+      targetLanguages: ['javascript'],
+      goalId: 'python-zero',
+      customGoal: 'Session integrity',
+      pace: 'steady',
+      dailyMinutes: 30,
+      explanationStyle: 'step_by_step',
+    });
+
+    const planPayload = {
+      schemaVersion: 2,
+      title: 'Session Integrity Track',
+      summary: 'Focused study plan for lifecycle tests.',
+      targetOutcome: 'Verify session invariants.',
+      estimatedWeeks: 1,
+      tracks: [{
+        name: 'Session Architecture',
+        paradigm: 'Finite state machines',
+        difficulty: 'beginner',
+        summary: 'Practical state machine lifecycle exercises.',
+        ecosystem: 'TypeScript',
+        lessons: [
+          {
+            key: 'lesson-1', title: 'State Machines', stage: 'foundation', difficulty: 'beginner',
+            estimatedMinutes: 15, prerequisiteKeys: [],
+            objectives: ['Identify terminal states', 'Enforce transitions'],
+            explanation: 'A study session moves through active, inactive, closed, and expired states. Terminal states such as closed and expired never accept further progress updates.',
+            codeLanguage: 'typescript', codeTitle: 'State type', code: 'type Status = "active" | "inactive" | "closed" | "expired";',
+            walkthrough: ['Start active.', 'Pause to inactive.', 'End closed or expired.'],
+            concepts: ['state'], videoSearchQuery: 'finite state machines',
+            exercise: {
+              kind: 'mcq',
+              question: 'Which state is terminal and cannot accept further heartbeats?',
+              options: ['active', 'closed', 'inactive', 'resuming'],
+              answerIndex: 1,
+              explanation: 'Closed is a terminal state, so heartbeats must be rejected.',
+              hints: ['Look for the state representing an ended session.'],
+            },
+          },
+          {
+            key: 'lesson-2', title: 'Idle Pause', stage: 'understanding', difficulty: 'beginner',
+            estimatedMinutes: 15, prerequisiteKeys: ['lesson-1'],
+            objectives: ['Pause on hidden tab', 'Skip idle gaps'],
+            explanation: 'When a learner hides their browser tab, the client sends an inactive heartbeat so idle gaps are never credited as active study time.',
+            codeLanguage: 'typescript', codeTitle: 'Pause', code: 'const active = document.visibilityState === "visible";',
+            walkthrough: ['Observe visibilitychange.', 'Send active: false.'],
+            concepts: ['visibility'], videoSearchQuery: 'page visibility api',
+            exercise: {
+              kind: 'mcq',
+              question: 'How much study time is credited while a tab is hidden?',
+              options: ['Zero seconds', 'Full elapsed time', 'Half elapsed time', 'Double time'],
+              answerIndex: 0,
+              explanation: 'Hidden or inactive periods never credit study time.',
+              hints: ['Think about preventing passive inflation.'],
+            },
+          },
+          {
+            key: 'lesson-3', title: 'Replay Safety', stage: 'guided_practice', difficulty: 'intermediate',
+            estimatedMinutes: 20, prerequisiteKeys: ['lesson-2'],
+            objectives: ['Use idempotency keys', 'Block duplicate updates'],
+            explanation: 'Storing every seen idempotency key per session guarantees replayed older heartbeat requests cannot double-count study time.',
+            codeLanguage: 'sql', codeTitle: 'Heartbeat table', code: 'PRIMARY KEY (session_id, idempotency_key)',
+            walkthrough: ['Insert key with OR IGNORE.', 'Skip update if 0 rows changed.'],
+            concepts: ['idempotency'], videoSearchQuery: 'idempotency keys sql',
+            exercise: {
+              kind: 'mcq',
+              question: 'Why must all heartbeat keys be stored instead of only the last key?',
+              options: ['To allow older replays to be deduplicated', 'To slow down queries', 'To trust client clocks', 'To skip ownership checks'],
+              answerIndex: 0,
+              explanation: 'Older replayed keys bypass a single-column last_idempotency_key check.',
+              hints: ['Consider an out-of-order replay.'],
+            },
+          },
+          {
+            key: 'lesson-4', title: 'Video Verification', stage: 'assessment', difficulty: 'intermediate',
+            estimatedMinutes: 20, prerequisiteKeys: ['lesson-3'],
+            objectives: ['Verify video duration server-side', 'Clamp watched deltas'],
+            explanation: 'Client-reported video duration can be forged, so the server must verify metadata via trusted APIs and clamp watched seconds to elapsed deltas.',
+            codeLanguage: 'typescript', codeTitle: 'Clamp delta', code: 'Math.min(requestedAdvance, deltaSeconds);',
+            walkthrough: ['Fetch authoritative duration.', 'Reject unverified completion claims.'],
+            concepts: ['integrity'], videoSearchQuery: 'server side validation',
+            exercise: {
+              kind: 'mcq',
+              question: 'Where should authoritative video duration come from?',
+              options: ['Trusted server-side metadata', 'Browser query params', 'Client localStorage', 'Hardcoded fallback'],
+              answerIndex: 0,
+              explanation: 'Only server-verified metadata can establish authoritative video duration.',
+              hints: ['Never trust browser-supplied duration.'],
+            },
+          },
+        ],
+      }],
+    };
+
+    // Mock Gemini plan generation and YouTube search + contentDetails endpoints
+    globalThis.fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('youtube/v3/search')) {
+        return new Response(JSON.stringify({
+          items: [{ id: { videoId: 'ytTrust1234' }, snippet: { title: 'FSM Tutorial', channelTitle: 'CS Lab' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.includes('youtube/v3/videos')) {
+        return new Response(JSON.stringify({
+          items: [{ id: 'ytTrust1234', contentDetails: { duration: 'PT3M20S' }, snippet: { title: 'FSM Tutorial' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify(planPayload) }] } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+
+    const planRes = await invoke(d1, owner, '/api/academy/plan/generate', 'POST', { focus: 'FSM' }, {
+      ACADEMY_AI_PROVIDER: 'gemini',
+      ACADEMY_AI_MODEL: 'gemini-test-model',
+      ACADEMY_AI_API_KEY: 'test-key',
+    });
+    assert.equal(planRes.status, 201, await planRes.clone().text());
+    const planBody = await readJson<{ plan: { tracks: Array<{ lessons: Array<{ id: string }> }> } }>(planRes);
+    const lessonId = planBody.plan.tracks[0].lessons[0].id;
+
+    // 1. Video discovery fetches authoritative duration (200s) and persists it server-side
+    const ytRes = await invoke(d1, null, '/api/academy/videos?q=fsm', 'GET', undefined, {
+      YOUTUBE_API_KEY: 'test-yt-key',
+    });
+    assert.equal(ytRes.status, 200);
+    const ytBody = await readJson<{ videos: Array<{ videoId: string; durationSeconds: number; durationVerified: boolean }> }>(ytRes);
+    assert.equal(ytBody.videos[0].videoId, 'ytTrust1234');
+    assert.equal(ytBody.videos[0].durationSeconds, 200);
+    assert.equal(ytBody.videos[0].durationVerified, true);
+
+    // 2. Start session without videoId; fabricated client videoDurationSeconds is rejected
+    const start1 = await invoke(d1, owner, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/start`, 'POST', {});
+    assert.equal(start1.status, 201);
+    const { sessionId: s1 } = await readJson<{ sessionId: string }>(start1);
+
+    db.prepare('UPDATE academy_lesson_sessions SET last_heartbeat_at = ? WHERE id = ?')
+      .run(new Date(Date.now() - 35_000).toISOString(), s1);
+    const spoofHb = await invoke(d1, owner, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/heartbeat`, 'POST', {
+      sessionId: s1,
+      active: true,
+      videoWatchedSeconds: 30,
+      videoDurationSeconds: 15, // fabricated duration!
+      idempotencyKey: 'replay-key-old',
+    });
+    assert.equal(spoofHb.status, 200);
+    const spoofBody = await readJson<{
+      deltaSeconds: number;
+      videoDurationVerified: boolean;
+      ignoredClientVideoDuration: boolean;
+      progress: { timeSpentSeconds: number; videoCompleted: boolean };
+    }>(spoofHb);
+    assert.equal(spoofBody.videoDurationVerified, false);
+    assert.equal(spoofBody.ignoredClientVideoDuration, true);
+    assert.equal(spoofBody.progress.videoCompleted, false);
+    const timeAfterHb1 = spoofBody.progress.timeSpentSeconds;
+    assert.ok(timeAfterHb1 >= 34 && timeAfterHb1 <= 36);
+
+    // 3. Second heartbeat with a new key advances time and attaches verified 200s video (clamped to delta)
+    db.prepare('UPDATE academy_lesson_sessions SET last_heartbeat_at = ? WHERE id = ?')
+      .run(new Date(Date.now() - 40_000).toISOString(), s1);
+    const hb2 = await invoke(d1, owner, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/heartbeat`, 'POST', {
+      sessionId: s1,
+      active: true,
+      videoId: 'ytTrust1234',
+      videoWatchedSeconds: 199, // excessive claim!
+      idempotencyKey: 'replay-key-new',
+    });
+    assert.equal(hb2.status, 200);
+    const hb2Body = await readJson<{ progress: { timeSpentSeconds: number; videoCompleted: boolean } }>(hb2);
+    assert.equal(hb2Body.progress.videoCompleted, false);
+    const storedSession = db.prepare('SELECT video_watched_seconds, video_duration_seconds, video_duration_verified FROM academy_lesson_sessions WHERE id = ?').get(s1) as {
+      video_watched_seconds: number;
+      video_duration_seconds: number;
+      video_duration_verified: number;
+    };
+    assert.equal(Number(storedSession.video_duration_seconds), 200);
+    assert.equal(Number(storedSession.video_duration_verified), 1);
+    assert.ok(Number(storedSession.video_watched_seconds) <= 41);
+
+    // 4. Replaying the OLDER key ('replay-key-old') MUST be deduplicated (zero double-counting!)
+    const replayedOld = await invoke(d1, owner, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/heartbeat`, 'POST', {
+      sessionId: s1,
+      active: true,
+      idempotencyKey: 'replay-key-old',
+    });
+    assert.equal(replayedOld.status, 200);
+    const replayedBody = await readJson<{ deduplicated: boolean; deltaSeconds: number; progress: { timeSpentSeconds: number } }>(replayedOld);
+    assert.equal(replayedBody.deduplicated, true);
+    assert.equal(replayedBody.deltaSeconds, 0);
+    assert.equal(replayedBody.progress.timeSpentSeconds, hb2Body.progress.timeSpentSeconds);
+
+    // 5. Cross-user & stale session access rejected with 404
+    const crossHb = await invoke(d1, intruder, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/heartbeat`, 'POST', {
+      sessionId: s1,
+      active: true,
+    });
+    assert.ok(crossHb.status === 404 || crossHb.status === 409);
+    const crossClose = await invoke(d1, intruder, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/close`, 'POST', {
+      sessionId: s1,
+    });
+    assert.equal(crossClose.status, 404);
+    const staleHb = await invoke(d1, owner, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/heartbeat`, 'POST', {
+      sessionId: 'ls_does_not_exist',
+      active: true,
+    });
+    assert.equal(staleHb.status, 404);
+
+    // 6. Explicit close marks session closed; repeat close is idempotent; heartbeat after close returns 409 with zero progress added
+    const close1 = await invoke(d1, owner, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/close`, 'POST', { sessionId: s1 });
+    assert.equal(close1.status, 200);
+    assert.equal((await readJson<{ status: string; alreadyClosed: boolean }>(close1)).alreadyClosed, false);
+
+    const close2 = await invoke(d1, owner, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/close`, 'POST', { sessionId: s1 });
+    assert.equal(close2.status, 200);
+    assert.equal((await readJson<{ alreadyClosed: boolean }>(close2)).alreadyClosed, true);
+
+    const afterCloseHb = await invoke(d1, owner, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/heartbeat`, 'POST', {
+      sessionId: s1,
+      active: true,
+      idempotencyKey: 'after-close-key',
+    });
+    assert.equal(afterCloseHb.status, 409);
+    assert.equal((await readJson<{ code: string }>(afterCloseHb)).code, 'SESSION_CLOSED');
+
+    // 7. Inactivity expiration persists status = 'expired' and rejects further heartbeats with 409
+    const start2 = await invoke(d1, owner, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/start`, 'POST', {});
+    assert.equal(start2.status, 201);
+    const { sessionId: s2 } = await readJson<{ sessionId: string }>(start2);
+    db.prepare('UPDATE academy_lesson_sessions SET last_heartbeat_at = ? WHERE id = ?')
+      .run(new Date(Date.now() - 360_000).toISOString(), s2);
+    const expiredHb = await invoke(d1, owner, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/heartbeat`, 'POST', {
+      sessionId: s2,
+      active: true,
+    });
+    assert.equal(expiredHb.status, 409);
+    assert.equal((await readJson<{ code: string }>(expiredHb)).code, 'SESSION_EXPIRED');
+    const expiredRow = db.prepare('SELECT status, expired_at FROM academy_lesson_sessions WHERE id = ?').get(s2) as { status: string; expired_at: string | null };
+    assert.equal(expiredRow.status, 'expired');
+    assert.ok(expiredRow.expired_at);
+
+    // 8. Oversized multibyte UTF-8 submission (>12,000 bytes, <12,000 chars) rejected with 400
+    const oversized = await invoke(d1, owner, '/api/academy/submissions', 'POST', {
+      lessonId,
+      codeOrAnswer: '🚀'.repeat(4_000),
+      mcqSelectedIndex: 1,
+      hintsUsed: 0,
+    });
+    assert.equal(oversized.status, 400);
+
+    // 9. Completing lesson never reverts to in_progress on new session start
+    const passRes = await invoke(d1, owner, '/api/academy/submissions', 'POST', {
+      lessonId,
+      codeOrAnswer: 'closed',
+      mcqSelectedIndex: 1,
+      hintsUsed: 0,
+    });
+    assert.equal(passRes.status, 201);
+    const startAfterPass = await invoke(d1, owner, `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/start`, 'POST', {});
+    assert.equal(startAfterPass.status, 201);
+    assert.equal((await readJson<{ progress: { status: string } }>(startAfterPass)).progress.status, 'completed');
+
+    // 10. Missing 0030 migration reports 0030_academy_session_lifecycle.sql cleanly
+    withoutLifecycle.db.prepare(
+      'INSERT INTO users (id, username, email, display_name, platform_role, is_demo, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)',
+    ).run(owner.id, owner.username, owner.email, owner.display_name, 'user', owner.created_at, owner.updated_at);
+    withoutLifecycle.db.prepare(
+      'INSERT INTO academy_generated_plans (id, user_id, version, schema_version, status, title, summary, target_outcome, estimated_weeks, plan_json, provider, model, created_at, updated_at) VALUES (?, ?, 1, 2, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)',
+    ).run('p-legacy', owner.id, 'active', 'Legacy', 'Sum', 'Out', JSON.stringify(planPayload), 'gemini', 'm', owner.created_at, owner.updated_at);
+    const legacyPlanRes = await invoke(withoutLifecycle.d1, owner, '/api/academy/plan', 'GET');
+    assert.equal(legacyPlanRes.status, 200);
+    const legacyPlanBody = await readJson<{ plan: { tracks: Array<{ lessons: Array<{ id: string }> }> } }>(legacyPlanRes);
+    const legacyLessonId = legacyPlanBody.plan.tracks[0].lessons[0].id;
+    const migRes = await invoke(withoutLifecycle.d1, owner, `/api/academy/lessons/${encodeURIComponent(legacyLessonId)}/session/start`, 'POST', {});
+    assert.equal(migRes.status, 501);
+    const migBody = await readJson<{ requiredMigration: string }>(migRes);
+    assert.equal(migBody.requiredMigration, '0030_academy_session_lifecycle.sql');
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+    withoutLifecycle.db.close();
+  }
+});
+

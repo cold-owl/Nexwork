@@ -128,6 +128,17 @@ import { handleEcosystemWorkerRoute } from './ecosystem.ts';
 import { handleEconomyWorkerRoute } from './economy.ts';
 import { handleAcademyWorkerRoute } from './academy.ts';
 import { getAiAssistantProviderStatus, handleAiAssistantWorkerRoute } from './aiAssistant.ts';
+import {
+  getRealtimeStatus,
+  handleRealtimeHttpRoute,
+  handleRealtimeWebSocketUpgrade,
+  isRealtimeConfigured,
+  notifyRealtimeMembershipChanged,
+  notifyRealtimeSessionRevoked,
+  notifyRealtimeUserRevoked,
+} from './realtime.ts';
+export { NocturneRealtimeHubDO } from './realtimeDo.ts';
+import { NOCTURNE_WS_PATH } from '../../src/lib/nocturneRealtime.ts';
 import type { RuntimeCapabilitiesResponse } from '../../src/lib/apiEndpointRegistry.ts';
 import { normalizeEnvironment } from '../../src/lib/runtimeConfig.ts';
 import type { Env } from './types.ts';
@@ -143,7 +154,7 @@ function getIntegrationStatus(env: Env): IntegrationStatus {
     emailDeliveryConfigured: email.configured,
     emailProvider: email.provider,
     r2Configured: false,
-    realtimeDurableObjects: 'planned',
+    realtimeDurableObjects: isRealtimeConfigured(env) ? 'configured' : 'unconfigured',
   };
 }
 
@@ -161,6 +172,10 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const { pathname } = url;
   const method = request.method.toUpperCase();
+
+  if (pathname === NOCTURNE_WS_PATH) {
+    return handleRealtimeWebSocketUpgrade(request, env);
+  }
 
   if (method === 'OPTIONS') {
     return preflightResponse(request, env);
@@ -184,6 +199,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     pathname === '/api/auth/request-email-verification' ||
     pathname === '/api/auth/verify-email' ||
     pathname === '/api/auth/change-password' ||
+    pathname === '/api/auth/logout-all' ||
     pathname === '/api/auth/deactivate';
   const isAiEndpoint =
     pathname.startsWith('/api/ai/') ||
@@ -256,7 +272,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           d1: d1Ok,
           r2: false,
           kv: false,
-          durableObjects: false,
+          durableObjects: isRealtimeConfigured(env),
           turnstile: Boolean(env.TURNSTILE_SECRET_KEY),
           githubOAuth: getGithubOAuthStatus(env).oauthReady,
           emailDelivery: resolveEmailConfig(env).configured,
@@ -325,6 +341,14 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         cloudCompute: { available: false, mode: 'unconfigured', reason: 'Remote container compute provider is not configured.' },
         voiceChat: { available: false, mode: 'unconfigured', reason: 'Real-time voice transport provider is not configured.' },
         payments: { available: false, mode: 'unconfigured', reason: 'Real-money payment processing remains disabled until configured.' },
+        realtime: (() => {
+          const rt = getRealtimeStatus(env);
+          return {
+            available: rt.available,
+            mode: rt.mode === 'durable-objects' ? 'live' : 'unconfigured',
+            reason: rt.reason,
+          };
+        })(),
       },
     };
     return jsonResponse(payload, 200, request, env, { noStore: true });
@@ -334,17 +358,93 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   // display-friendly; the canonical /api/config/integrations response stays typed.
   if (pathname === '/api/integrations/health' && method === 'GET') {
     const status = getIntegrationStatus(env);
+    const aiConfigured = getAiAssistantProviderStatus(env).configured;
+    const emailGmailConfigured = Boolean(
+      env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET && env.GMAIL_REFRESH_TOKEN && env.EMAIL_FROM_ADDRESS,
+    );
     return jsonResponse({
       runtime: status.runtime,
       database: status.database,
       githubOAuth: status.githubOAuthConfigured ? 'configured' : 'not configured',
+      githubWebhooks: env.GITHUB_WEBHOOK_SECRET ? 'configured' : 'not configured',
       turnstile: status.turnstileConfigured ? 'configured' : 'not configured',
       emailDelivery: status.emailDeliveryConfigured ? 'configured' : 'not configured',
       emailProvider: status.emailProvider || 'not configured',
-      aiProvider: getAiAssistantProviderStatus(env).configured ? 'configured' : 'not configured',
+      emailGmail: emailGmailConfigured ? 'configured' : 'not configured',
+      emailResend: env.RESEND_API_KEY ? 'configured' : 'not configured',
+      aiProvider: aiConfigured ? 'configured' : 'not configured',
       r2: status.r2Configured ? 'configured' : 'not configured',
+      r2Storage: env.R2_BUCKET ? 'configured' : 'not configured',
       realtime: status.realtimeDurableObjects,
+      discordWebhook: 'not configured',
+      slackWebhook: 'not configured',
+      calendarSync: 'not configured',
     }, 200, request, env, { noStore: true });
+  }
+
+  // Server-side Cloudflare Turnstile token verification endpoint (matches Express preview parity)
+  if (pathname === '/api/turnstile/verify' && method === 'POST') {
+    const secret = env.TURNSTILE_SECRET_KEY;
+    if (!secret) {
+      return jsonResponse(
+        {
+          configured: false,
+          success: false,
+          code: 'CAPABILITY_UNAVAILABLE',
+          error: 'Turnstile secret key is not configured.',
+        },
+        503,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const body = await readJsonBody<{ token?: unknown }>(request);
+    if (!body.ok) {
+      return jsonResponse({ configured: true, success: false, error: body.error }, body.status, request, env, { noStore: true });
+    }
+    const token = typeof body.data?.token === 'string' ? body.data.token.trim() : '';
+    if (!token || token.length > 4096) {
+      return jsonResponse(
+        { configured: true, success: false, error: 'Missing or invalid Turnstile verification token.' },
+        400,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    try {
+      const form = new URLSearchParams({ secret, response: token });
+      const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        body: form,
+        signal: controller.signal,
+      });
+      const data = (await verifyRes.json()) as { success?: boolean; 'error-codes'?: string[] };
+      return jsonResponse(
+        {
+          configured: true,
+          success: Boolean(data.success),
+          errorCodes: data['error-codes'] ?? [],
+        },
+        200,
+        request,
+        env,
+        { noStore: true },
+      );
+    } catch {
+      return jsonResponse(
+        { configured: true, success: false, error: 'Failed to reach Turnstile verification endpoint.' },
+        502,
+        request,
+        env,
+        { noStore: true },
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -396,6 +496,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
 
   if (pathname === '/api/auth/logout' && method === 'POST') {
     await revokeSession(env.DB, token);
+    await notifyRealtimeSessionRevoked(env, token);
     const setCookie = transport === 'bearer' ? undefined : buildClearSessionCookie(env);
     return jsonResponse({ ok: true }, 200, request, env, { noStore: true, setCookie });
   }
@@ -404,6 +505,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     const auth = await requireAuth();
     if (!auth.user) return auth.response;
     await revokeAllSessions(env.DB, auth.user.id);
+    await notifyRealtimeUserRevoked(env, auth.user.id);
     const setCookie = transport === 'bearer' ? undefined : buildClearSessionCookie(env);
     return jsonResponse({ ok: true }, 200, request, env, { noStore: true, setCookie });
   }
@@ -427,6 +529,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     if ('error' in result) {
       return jsonResponse({ error: result.error }, result.status, request, env, { noStore: true });
     }
+    await notifyRealtimeUserRevoked(env, auth.user.id, token);
     return jsonResponse(result, 200, request, env, { noStore: true });
   }
 
@@ -449,6 +552,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     if ('error' in result) {
       return jsonResponse({ error: result.error }, result.status, request, env, { noStore: true });
     }
+    await notifyRealtimeUserRevoked(env, auth.user.id);
     const setCookie = transport === 'bearer' ? undefined : buildClearSessionCookie(env);
     return jsonResponse(result, 200, request, env, { noStore: true, setCookie });
   }
@@ -463,6 +567,9 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       setCookie: clearCookie,
     });
   }
+
+  const realtimeResponse = await handleRealtimeHttpRoute(request, env, pathname, method, token, requireAuth);
+  if (realtimeResponse) return realtimeResponse;
 
   const emailResponse = await handleEmailWorkerRoute(request, env, pathname, method, requireAuth);
   if (emailResponse) return emailResponse;
@@ -634,6 +741,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     if (typeof result === 'object' && 'error' in result) {
       return jsonResponse({ error: result.error }, result.status, request, env, { noStore: true });
     }
+    await notifyRealtimeMembershipChanged(env, project.slug, contributorMatch[1]);
     return jsonResponse({ ok: true }, 200, request, env, { noStore: true });
   }
 

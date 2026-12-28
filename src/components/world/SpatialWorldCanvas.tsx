@@ -2190,7 +2190,7 @@ export default function SpatialWorldCanvas() {
           if ((pSnap.reducedMotion && expT >= 0.1) || expT >= 0.52) {
             portalTransitionController.requestNavigation(pSnap.transitionId);
           }
-          if (expT >= 1) {
+          if (expT >= 1 && pSnap.routeReady) {
             portalTransitionController.completeOpen(pSnap.transitionId);
           }
         } else if (pSnap.state === 'collapsing') {
@@ -2961,9 +2961,10 @@ export default function SpatialWorldCanvas() {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable);
-      if (editable || e.metaKey || e.altKey) return;
+      if (editable || e.metaKey || e.altKey || e.defaultPrevented) return;
       if (portalTransitionController.isBlockingWorldInput()) {
         if (e.code === 'Escape' || e.key === 'Escape') {
+          e.preventDefault();
           portalTransitionController.cancel('escape');
         }
         return;
@@ -3055,8 +3056,14 @@ export default function SpatialWorldCanvas() {
         window.clearTimeout(timerId);
         timerId = 0;
       }
-      // Cancel any active portal transition cleanly so overlays never stick on WebGL loss.
+      // Cancel any active portal transition, camera choreography, and held input cleanly so overlays never stick on WebGL loss.
+      interruptChoreography();
+      keys.clear();
+      pointerDown = false;
+      activePointers.clear();
+      clearHighlight();
       portalTransitionController.fail(0, 'WebGL context lost');
+      worldDisplayController.clearTransientState();
       // Keep canvas mounted so webglcontextrestored can fire and recover gracefully.
       setWorldFallback(true);
     };
@@ -3440,6 +3447,11 @@ export default function SpatialWorldCanvas() {
       if (!roomId) return;
       const room = getEndpointRoomByRoomId(roomId);
       if (!room) return;
+      // Avoid competing camera travel while a portal transition owns this room's camera.
+      const activePortal = portalTransitionController.getSnapshot();
+      if (portalTransitionController.isActive() && activePortal.roomId === roomId) {
+        return;
+      }
       const spec = MEGABUILDING_SPECS.find((b) => b.districtId === room.districtId);
       if (!spec) return;
       clearHighlight();
@@ -3690,19 +3702,30 @@ export default function SpatialWorldCanvas() {
       const originRect = projectDisplayToScreen(req.display.id, _portalRect);
       keys.clear();
       pointerDown = false;
-      portalTransitionController.beginOpen({
+      activePointers.clear();
+      const startedTxId = portalTransitionController.beginOpen({
         displayId: req.display.id,
+        originRoute: `${window.location.pathname}${window.location.search}`,
         originPose,
         targetPose,
         originRect,
         reducedMotion: capsRef.current.reducedMotion,
       });
+      if (startedTxId === null) {
+        worldDisplayController.cancelActivation(req.display.id);
+      }
       needsRender = true;
       scheduleTick();
     });
     const unsubPortalCamera = portalTransitionController.onCameraAction((act) => {
       if (act.action === 'cancel') {
         interruptChoreography();
+        keys.clear();
+        pointerDown = false;
+        activePointers.clear();
+        clearHighlight();
+        needsRender = true;
+        scheduleTick();
         return;
       }
       if (act.targetPose) {

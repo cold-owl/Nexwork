@@ -292,7 +292,11 @@ export class PreviewStore {
 
   resolveSession(token: string | undefined): StoredUser | null {
     if (!token) return null;
-    const tokenHash = this.hashToken(token);
+    return this.resolveSessionByHash(this.hashToken(token));
+  }
+
+  resolveSessionByHash(tokenHash: string | undefined): StoredUser | null {
+    if (!tokenHash) return null;
     const session = this.db.sessions.find((s) => s.tokenHash === tokenHash);
     if (!session) return null;
     if (Date.parse(session.expiresAt) < Date.now()) {

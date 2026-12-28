@@ -244,6 +244,56 @@ export class WorldDisplayController {
     for (const fn of this.listeners.workspaceClose) fn(req);
   }
 
+  /**
+   * Transition an activating display to settled `'selected'` state once its portal finishes opening.
+   */
+  markSelected(displayId: string): void {
+    if (!displayId || !getWorldDisplayById(displayId)) return;
+    if (this.activeId !== displayId && this.selectedId !== displayId) return;
+    const changed = this.activeId !== null || this.selectedId !== displayId;
+    this.activeId = null;
+    this.selectedId = displayId;
+    if (changed) {
+      this.emitVisual(displayId);
+      this.emitState();
+    }
+  }
+
+  /**
+   * Cancel an in-flight or rejected display activation without leaving it stuck
+   * in `'activating'`/`'selected'` state or blocked by the double-tap cooldown.
+   */
+  cancelActivation(displayId?: string): void {
+    const touched = new Set<string>();
+    if (displayId) {
+      if (this.activeId === displayId) {
+        this.activeId = null;
+        touched.add(displayId);
+      }
+      if (this.selectedId === displayId) {
+        this.selectedId = null;
+        touched.add(displayId);
+      }
+      if (this.lastActivationDisplayId === displayId) {
+        this.lastActivationDisplayId = null;
+        this.lastActivationAt = -Infinity;
+      }
+    } else {
+      if (this.activeId) {
+        touched.add(this.activeId);
+        this.activeId = null;
+      }
+      if (this.selectedId) {
+        touched.add(this.selectedId);
+        this.selectedId = null;
+      }
+      this.lastActivationDisplayId = null;
+      this.lastActivationAt = -Infinity;
+    }
+    for (const id of touched) this.emitVisual(id);
+    if (touched.size > 0) this.emitState();
+  }
+
   /** Reset transient hover/focus/selection state (e.g. leaving building or unmount). */
   clearTransientState(): void {
     const touched = new Set<string>();
@@ -255,6 +305,8 @@ export class WorldDisplayController {
     this.focusedId = null;
     this.selectedId = null;
     this.activeId = null;
+    this.lastActivationDisplayId = null;
+    this.lastActivationAt = -Infinity;
     for (const id of touched) this.emitVisual(id);
     if (touched.size > 0) this.emitState();
   }

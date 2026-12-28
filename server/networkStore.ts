@@ -1024,6 +1024,45 @@ export function registerNetworkRoutes(
     res.json({ ok: true });
   });
 
+  app.patch('/api/network/spaces/:slug/members/:userId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const space = [...spaces.values()].find((s) => s.slug === req.params.slug);
+    if (!space) {
+      res.status(404).json({ error: 'Space not found.' });
+      return;
+    }
+    const actor = getSpaceMember(space.id, user.id);
+    const isPlatformMod = user.platformRole === 'admin' || user.platformRole === 'moderator';
+    if (!isPlatformMod && (!actor || !['owner', 'admin', 'moderator'].includes(actor.role))) {
+      res.status(403).json({ error: 'Space moderation privileges required.' });
+      return;
+    }
+    const target = getSpaceMember(space.id, req.params.userId);
+    if (!target) {
+      res.status(404).json({ error: 'Member not found.' });
+      return;
+    }
+    if (target.role === 'owner') {
+      res.status(403).json({ error: 'Cannot modify the space owner.' });
+      return;
+    }
+    if (
+      typeof req.body?.role === 'string' &&
+      ['admin', 'moderator', 'member'].includes(req.body.role) &&
+      (actor?.role === 'owner' || isPlatformMod)
+    ) {
+      target.role = req.body.role as 'admin' | 'moderator' | 'member';
+    }
+    if (
+      typeof req.body?.status === 'string' &&
+      ['active', 'pending', 'banned'].includes(req.body.status)
+    ) {
+      target.status = req.body.status as 'active' | 'pending' | 'banned';
+    }
+    res.json({ ok: true, userId: target.userId, role: target.role, status: target.status });
+  });
+
   app.post('/api/network/recommendations/:targetUserId/feedback', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;

@@ -2314,4 +2314,14 @@ export function registerV4Routes(
     audit(user, null, 'reputation.attribution_dispute_opened', 'attribution_dispute', record.id);
     res.status(201).json({ attributionDispute: record });
   });
+
+  app.get('/api/admin/attribution-disputes', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!isAdminOrMod(user)) {
+      res.status(403).json({ error: 'Moderator or administrator access is required.' });
+      return;
+    }
+    res.json({ attributionDisputes });
+  });
 }

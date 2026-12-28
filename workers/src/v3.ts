@@ -177,43 +177,26 @@ export async function handleV3WorkerRoute(
     return null;
   }
 
-  if (pathname === '/api/integrations/health' && method === 'GET') {
-    const emailCfg = resolveEmailConfig(env);
-    return jsonResponse(
-      {
-        githubOAuth: env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET ? 'configured' : 'unconfigured',
-        githubWebhooks: env.GITHUB_WEBHOOK_SECRET ? 'configured' : 'unconfigured',
-        emailProvider: emailCfg.configured ? emailCfg.provider : 'unconfigured',
-        emailGmail:
-          env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET && env.GMAIL_REFRESH_TOKEN && env.EMAIL_FROM_ADDRESS
-            ? 'configured'
-            : 'unconfigured',
-        emailResend: env.RESEND_API_KEY ? 'configured' : 'unconfigured',
-        turnstile: env.TURNSTILE_SECRET_KEY ? 'configured' : 'unconfigured',
-        aiProvider: (env.AI_PROVIDER && env.AI_API_KEY) || env.GEMINI_API_KEY ? 'configured' : 'unconfigured',
-        r2Storage: env.R2_BUCKET ? 'configured' : 'unconfigured',
-        discordWebhook: 'unconfigured',
-        slackWebhook: 'unconfigured',
-        calendarSync: 'unconfigured',
-      },
-      200,
-      request,
-      env,
-      { noStore: true }
-    );
-  }
-
   if (pathname === '/api/health/ready' && method === 'GET') {
+    let dbOk = false;
+    try {
+      const row = await env.DB.prepare('SELECT 1 AS ok').first<{ ok: number }>();
+      dbOk = Boolean(row && row.ok === 1);
+    } catch {
+      dbOk = false;
+    }
     return jsonResponse(
       {
-        status: 'ready',
+        status: dbOk ? 'ready' : 'degraded',
+        db: dbOk,
         timestamp: new Date().toISOString(),
         runtime: 'cloudflare-workers',
         securityHeaders: SECURITY_HEADER_ASSESSMENT,
       },
-      200,
+      dbOk ? 200 : 503,
       request,
-      env
+      env,
+      { noStore: true }
     );
   }
 

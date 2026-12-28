@@ -6,7 +6,12 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { PreviewStore } from './server/store.ts';
-import { attachNocturneRealtimeHub, type NocturneRealtimeHub } from './server/realtimeHub.ts';
+import {
+  REALTIME_STATUS_ENDPOINT,
+  REALTIME_TICKET_ENDPOINT,
+  attachNocturneRealtimeHub,
+  type NocturneRealtimeHub,
+} from './server/realtimeHub.ts';
 import {
   DEFAULT_PERSONALIZATION_PREFS,
   sanitizePersonalizationPrefs,
@@ -149,7 +154,7 @@ function getIntegrationStatus(): IntegrationStatus {
     emailDeliveryConfigured: email.configured,
     emailProvider: email.provider,
     r2Configured: false,
-    realtimeDurableObjects: 'planned',
+    realtimeDurableObjects: 'unconfigured',
   };
 }
 
@@ -280,12 +285,53 @@ async function startServer() {
         }
       }
     }
+    const privateNoStorePrefixes = [
+      '/api/auth/',
+      '/api/wallet',
+      '/api/admin/',
+      '/api/users/me',
+      '/api/dashboard',
+      '/api/notifications',
+      '/api/network/',
+      '/api/academy/',
+      '/api/github/',
+      '/api/api-keys',
+      '/api/ecosystem/me/',
+      '/api/realtime/',
+      '/api/economy/',
+      '/api/ai/',
+      '/api/hiring/',
+      '/api/freelance/',
+      '/api/disputes',
+      '/api/attribution-disputes',
+      '/api/eligibility/',
+      '/api/portfolio/me',
+      '/api/achievements/me',
+      '/api/collaboration/applications/',
+      '/api/extensions/me/',
+      '/api/gaming/me',
+      '/api/nysor/lobby/me',
+      '/api/email/',
+      '/api/health',
+      '/api/integrations/health',
+      '/api/turnstile/verify',
+      '/api/notices/active',
+    ];
+    if (
+      req.path.startsWith('/api/') &&
+      (privateNoStorePrefixes.some((p) => req.path.startsWith(p)) ||
+        Boolean(req.header('authorization')) ||
+        Boolean(req.header('cookie')))
+    ) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
     next();
   });
 
   // Health and integration readiness
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', integrations: getIntegrationStatus() });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ status: 'ok', runtime: 'preview-express', integrations: getIntegrationStatus() });
   });
 
   app.get('/api/config/integrations', (_req, res) => {
@@ -338,7 +384,9 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', (req, res) => {
-    store.revokeSession(extractBearerToken(req));
+    const sessionToken = extractSessionInfo(req).token;
+    store.revokeSession(sessionToken);
+    realtimeHub?.revokeSession(sessionToken);
     clearSessionCookie(req, res);
     res.json({ ok: true });
   });
@@ -347,6 +395,7 @@ async function startServer() {
     const user = requireAuth(req, res);
     if (!user) return;
     store.revokeAllSessions(user.id);
+    realtimeHub?.revokeUser(user.id);
     clearSessionCookie(req, res);
     res.json({ ok: true });
   });
@@ -359,16 +408,18 @@ async function startServer() {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid password change request.' });
       return;
     }
+    const currentToken = extractSessionInfo(req).token;
     const result = await store.changePassword(
       user.id,
       parsed.data.currentPassword,
       parsed.data.newPassword,
-      extractBearerToken(req),
+      currentToken,
     );
     if ('error' in result) {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    realtimeHub?.revokeUser(user.id, currentToken);
     res.json(result);
   });
 
@@ -385,6 +436,7 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    realtimeHub?.revokeUser(user.id);
     clearSessionCookie(req, res);
     res.json(result);
   });
@@ -580,6 +632,7 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    realtimeHub?.notifyMembershipChanged(project.slug, req.params.memberUserId);
     res.json({ ok: true });
   });
 
@@ -1151,14 +1204,20 @@ async function startServer() {
 
   // Server-side Cloudflare Turnstile token verification endpoint
   app.post('/api/turnstile/verify', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const secret = process.env.TURNSTILE_SECRET_KEY;
     if (!secret) {
-      res.status(501).json({ configured: false, success: false, error: 'Turnstile secret key is not configured.' });
+      res.status(503).json({
+        configured: false,
+        success: false,
+        code: 'CAPABILITY_UNAVAILABLE',
+        error: 'Turnstile secret key is not configured.',
+      });
       return;
     }
     const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
-    if (!token) {
-      res.status(400).json({ configured: true, success: false, error: 'Missing Turnstile verification token.' });
+    if (!token || token.length > 4096) {
+      res.status(400).json({ configured: true, success: false, error: 'Missing or invalid Turnstile verification token.' });
       return;
     }
     const controller = new AbortController();
@@ -1273,10 +1332,58 @@ async function startServer() {
         cloudCompute: { available: false, mode: 'unconfigured', reason: 'Remote container compute provider is not configured.' },
         voiceChat: { available: false, mode: 'unconfigured', reason: 'Real-time voice transport provider is not configured.' },
         payments: { available: false, mode: 'unconfigured', reason: 'Real-money payment processing remains disabled until configured.' },
+        realtime: {
+          available: Boolean(realtimeHub),
+          mode: realtimeHub ? 'preview-memory' : 'unconfigured',
+          reason: 'Express WebSocket preview adapter; production uses Cloudflare Durable Objects (migration 0031).',
+        },
       },
     };
     res.setHeader('Cache-Control', 'no-store');
     res.json(payload);
+  });
+
+  app.get(REALTIME_STATUS_ENDPOINT, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!realtimeHub) {
+      res.json({
+        available: false,
+        mode: 'unconfigured',
+        transport: 'none',
+        wsPath: '/ws/nocturne',
+        ticketEndpoint: REALTIME_TICKET_ENDPOINT,
+        reason: 'Realtime hub is not attached in this server instance.',
+      });
+      return;
+    }
+    res.json(realtimeHub.getStatus());
+  });
+
+  app.post(REALTIME_TICKET_ENDPOINT, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!realtimeHub) {
+      res.status(503).json({
+        error: 'Realtime hub is not configured in this server instance.',
+        code: 'REALTIME_UNCONFIGURED',
+      });
+      return;
+    }
+    const sessionToken = extractSessionInfo(req).token;
+    const forwardedProto = req.header('x-forwarded-proto');
+    const result = realtimeHub.issueTicket(
+      user,
+      sessionToken,
+      req.header('origin'),
+      req.header('host'),
+      forwardedProto,
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json(result.payload);
   });
 
   // Honest GitHub capability introspection for preview UI (never fabricates repo/profile data)

@@ -1,14 +1,22 @@
-import { Suspense, lazy } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { Suspense, lazy, useCallback, type ReactNode } from 'react';
+import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ThemeProvider } from './app/ThemeContext';
 import { AuthProvider } from './app/AuthContext';
 import { PersonalizationProvider } from './app/PersonalizationContext';
 import { RealtimeProvider } from './app/RealtimeContext';
 import { SpatialProvider } from './app/SpatialContext';
+import {
+  RouteCommitBeacon,
+  RouteMissingBeacon,
+  RouteReadinessProvider,
+  RouteSuspendedBeacon,
+  useRouteReadiness,
+} from './app/RouteReadinessContext';
 import { AppLayout } from './components/layout/AppLayout';
 import LandingPage from './pages/LandingPage';
 import { LinkButton } from './components/ui/Button';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { portalTransitionController } from './lib/portalTransitionController';
 import { BRAND_CONFIG } from './config/brand';
 
 const DiscoverPage = lazy(() => import('./pages/DiscoverPage'));
@@ -54,6 +62,7 @@ const SimpleDocumentPage = lazy(() => import('./pages/InfoPages').then((m) => ({
 function RouteFallback() {
   return (
     <div className="max-w-[1240px] mx-auto px-5 md:px-8 py-14 space-y-6" aria-busy="true">
+      <RouteSuspendedBeacon />
       <div className="space-y-2 border-b border-[var(--sketch-outline)]/22 pb-5">
         <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">
           Preparing Chamber
@@ -73,6 +82,7 @@ function RouteFallback() {
 function NotFoundPage() {
   return (
     <div className="max-w-[680px] mx-auto px-5 py-20 text-left drafting-plate my-10 p-8">
+      <RouteMissingBeacon />
       <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-accent">Unmapped Sector · 404</p>
       <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-ink">
         This chamber has not been drafted yet.
@@ -88,6 +98,43 @@ function NotFoundPage() {
   );
 }
 
+function RouteErrorBoundaryShell({ children }: { children: ReactNode }) {
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const { reportRouteError, clearRouteError } = useRouteReadiness();
+
+  const handleError = useCallback(
+    (error: Error) => {
+      const message = error.message || 'Destination failed to load.';
+      reportRouteError(message);
+      const snap = portalTransitionController.getSnapshot();
+      if (portalTransitionController.isActive()) {
+        portalTransitionController.fail(snap.transitionId, message);
+      } else if (portalTransitionController.isOpen()) {
+        portalTransitionController.clearOpenOrigin('route-error');
+      }
+    },
+    [reportRouteError],
+  );
+
+  const handleReset = useCallback(() => {
+    clearRouteError();
+    if (pathname !== '/') {
+      navigate('/');
+    }
+  }, [clearRouteError, navigate, pathname]);
+
+  return (
+    <ErrorBoundary
+      resetKey={`${pathname}${search}`}
+      onError={handleError}
+      onReset={handleReset}
+    >
+      {children}
+    </ErrorBoundary>
+  );
+}
+
 export default function App() {
   return (
     <ThemeProvider>
@@ -96,9 +143,11 @@ export default function App() {
             <PersonalizationProvider>
               <RealtimeProvider>
                 <BrowserRouter>
+                  <RouteReadinessProvider>
             <AppLayout>
-              <ErrorBoundary>
+              <RouteErrorBoundaryShell>
                 <Suspense fallback={<RouteFallback />}>
+                  <RouteCommitBeacon />
                   <Routes>
                     <Route path="/" element={<LandingPage />} />
                     <Route path="/discover" element={<DiscoverPage />} />
@@ -230,8 +279,9 @@ export default function App() {
                   <Route path="*" element={<NotFoundPage />} />
                 </Routes>
               </Suspense>
-              </ErrorBoundary>
+              </RouteErrorBoundaryShell>
             </AppLayout>
+                  </RouteReadinessProvider>
                   </BrowserRouter>
               </RealtimeProvider>
             </PersonalizationProvider>

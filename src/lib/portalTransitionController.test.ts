@@ -14,6 +14,8 @@ import {
   type Vec3Like,
 } from './portalProjection';
 import { getWorldDisplayForRoom } from './worldDisplayRegistry';
+import { WorldDisplayController } from './worldDisplayController';
+import { bindPortalAndDisplayControllers } from './portalTransitionCoordinator';
 
 function makeIdentityMat4(): number[] {
   return [
@@ -76,6 +78,7 @@ test('Duplicate activation is rejected while active or already open on the same 
   assert.equal(ctrl.beginOpen({ displayId: display.id }), null);
 
   assert.equal(ctrl.startExpanding(tx1), true);
+  assert.equal(ctrl.markRouteReady(tx1), true);
   assert.equal(ctrl.completeOpen(tx1), true);
   assert.equal(ctrl.getSnapshot().state, 'open');
 
@@ -103,6 +106,7 @@ test('Stale transition callbacks cannot mutate or complete a newer transition', 
   assert.equal(ctrl.getSnapshot().state, 'expanding');
   assert.equal(ctrl.getSnapshot().navigated, false);
 
+  assert.equal(ctrl.markRouteReady(tx2), true);
   assert.equal(ctrl.completeOpen(tx2), true);
   assert.equal(ctrl.getSnapshot().state, 'open');
   ctrl.dispose();
@@ -120,6 +124,7 @@ test('Router navigation runs strictly once per transition with resolved canonica
   assert.ok(tx !== null);
   assert.equal(ctrl.requestNavigation(tx), true);
   assert.equal(ctrl.requestNavigation(tx), false);
+  assert.equal(ctrl.markRouteReady(tx), true);
   assert.equal(ctrl.completeOpen(tx), true);
 
   assert.equal(navigatedRoutes.length, 1);
@@ -161,6 +166,7 @@ test('Reverse close transition restores the captured origin camera pose cleanly'
   const openTx = ctrl.beginOpen({ displayId: display.id, originPose, targetPose });
   assert.ok(openTx !== null);
   ctrl.startExpanding(openTx);
+  ctrl.markRouteReady(openTx);
   ctrl.completeOpen(openTx);
 
   const closeTx = ctrl.beginClose({ reducedMotion: false });
@@ -284,4 +290,128 @@ test('Projection computes accurate screen bounds, clamps resize, and handles off
   fillUnitFaceCorners(unitQuad, 0.5);
   assert.equal(unitQuad[0].x, -0.5);
   assert.equal(unitQuad[2].y, 0.5);
+});
+
+test('Internal portal navigation does not self-cancel, while external, room-selecting query, and popstate changes cancel cleanly', () => {
+  const discover = getWorldDisplayForRoom('pd-discovery-gallery');
+  const review = getWorldDisplayForRoom('tc-review-territory');
+  assert.ok(discover && review);
+
+  const ctrl = new PortalTransitionController();
+  const tx = ctrl.beginOpen({
+    displayId: discover.id,
+    originRoute: '/',
+    reducedMotion: true,
+  });
+  assert.ok(tx !== null);
+
+  // Register expected internal route synchronously on navigate
+  assert.equal(ctrl.requestNavigation(tx), true);
+  assert.equal(ctrl.getSnapshot().expectedNavigation?.transitionId, tx);
+  assert.equal(ctrl.getSnapshot().expectedNavigation?.pathname, '/discover');
+
+  // Matching internal route change MUST NOT cancel
+  ctrl.syncExternalRouteChange('/discover', '');
+  assert.equal(ctrl.getSnapshot().state, 'expanding');
+  assert.equal(ctrl.getSnapshot().expectedNavigation?.matched, true);
+
+  // Content-only query on same room MUST NOT cancel
+  ctrl.syncExternalRouteChange('/discover', '?q=kestrel&sort=popular');
+  assert.equal(ctrl.getSnapshot().state, 'expanding');
+
+  // Room-selecting query change (?view=roadmap switches room) MUST cancel
+  ctrl.syncExternalRouteChange('/discover', '?view=roadmap');
+  assert.equal(ctrl.getSnapshot().state, 'idle');
+  assert.equal(ctrl.isBlockingWorldInput(), false);
+
+  // Pre-navigation origin route effect ignored, popstate back to origin cancels
+  const tx2 = ctrl.beginOpen({
+    displayId: review.id,
+    originRoute: '/discover',
+    reducedMotion: true,
+  });
+  assert.ok(tx2 !== null);
+  ctrl.requestNavigation(tx2);
+  ctrl.syncExternalRouteChange('/discover', '');
+  assert.equal(ctrl.getSnapshot().state, 'expanding');
+  ctrl.syncExternalRouteChange('/discover', '', { fromPopState: true });
+  assert.equal(ctrl.getSnapshot().state, 'idle');
+
+  // Genuinely external pathname cancels immediately
+  const tx3 = ctrl.beginOpen({
+    displayId: discover.id,
+    originRoute: '/',
+    reducedMotion: true,
+  });
+  assert.ok(tx3 !== null);
+  ctrl.requestNavigation(tx3);
+  ctrl.syncExternalRouteChange('/repositories', '');
+  assert.equal(ctrl.getSnapshot().state, 'idle');
+  ctrl.dispose();
+});
+
+test('Portal refuses to open before real route readiness and auto-completes once expanded destination commits', () => {
+  const display = getWorldDisplayForRoom('pd-discovery-gallery');
+  assert.ok(display);
+  const ctrl = new PortalTransitionController();
+
+  const tx = ctrl.beginOpen({ displayId: display.id, originRoute: '/', reducedMotion: false });
+  assert.ok(tx !== null);
+  ctrl.startExpanding(tx);
+  ctrl.requestNavigation(tx);
+  ctrl.updateProgress(tx, 1);
+
+  // Portal has visually finished expanding, but route is NOT ready yet
+  assert.equal(ctrl.getSnapshot().waitingForRoute, true);
+  assert.equal(ctrl.completeOpen(tx), false);
+  assert.equal(ctrl.getSnapshot().state, 'expanding');
+
+  // Once the real route commits and exits Suspense, markRouteReady completes to open immediately
+  assert.equal(ctrl.markRouteReady(tx), true);
+  assert.equal(ctrl.getSnapshot().state, 'open');
+  assert.equal(ctrl.getSnapshot().waitingForRoute, false);
+  ctrl.dispose();
+});
+
+test('Unified coordinator keeps PortalTransitionController and WorldDisplayController synchronized across open, cancel, fail, and external navigation', () => {
+  const display = getWorldDisplayForRoom('pd-discovery-gallery');
+  assert.ok(display);
+  const portal = new PortalTransitionController();
+  const displays = new WorldDisplayController({ activationCooldownMs: 5000 });
+  const unbind = bindPortalAndDisplayControllers(portal, displays);
+
+  // 1. Open -> display transitions from 'activating' to 'selected'
+  assert.ok(displays.selectDisplay(display.id, { requestCamera: false, openWorkspace: false }));
+  assert.equal(displays.getVisualState(display.id), 'activating');
+  const tx1 = portal.beginOpen({ displayId: display.id, originRoute: '/', reducedMotion: true });
+  assert.ok(tx1 !== null);
+  portal.markRouteReady(tx1);
+  portal.completeOpen(tx1);
+  assert.equal(displays.getVisualState(display.id), 'selected');
+
+  // 2. External navigation away while open clears BOTH portal origin AND display selection
+  portal.syncExternalRouteChange('/repositories', '');
+  assert.equal(portal.getSnapshot().state, 'idle');
+  assert.equal(displays.getVisualState(display.id), 'idle');
+
+  // 3. Cancel immediately clears display and resets cooldown so retry works right away
+  assert.ok(displays.selectDisplay(display.id, { requestCamera: false, openWorkspace: false }));
+  const tx2 = portal.beginOpen({ displayId: display.id, originRoute: '/', reducedMotion: false });
+  assert.ok(tx2 !== null);
+  portal.cancel('escape');
+  assert.equal(displays.getVisualState(display.id), 'idle');
+  assert.ok(displays.selectDisplay(display.id, { requestCamera: false, openWorkspace: false }));
+
+  // 4. Fail (e.g. WebGL context loss or lazy load error) clears display AND emits camera cancel
+  const camActions: string[] = [];
+  portal.onCameraAction((a) => camActions.push(a.action));
+  const tx3 = portal.beginOpen({ displayId: display.id, originRoute: '/', reducedMotion: false });
+  assert.ok(tx3 !== null);
+  portal.fail(tx3, 'Chunk load error');
+  assert.equal(displays.getVisualState(display.id), 'idle');
+  assert.equal(camActions.includes('cancel'), true);
+
+  unbind();
+  portal.dispose();
+  displays.dispose();
 });

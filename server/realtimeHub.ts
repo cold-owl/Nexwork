@@ -1,87 +1,136 @@
+/**
+ * Express Preview Real-Time Hub — Parity Adapter for Local Development.
+ *
+ * Security invariants (matching Cloudflare Workers + Durable Objects):
+ *   1. Session bearer tokens are NEVER accepted in WebSocket query strings.
+ *   2. Clients authenticate via `POST /api/realtime/ticket` and receive a 30s,
+ *      single-use, origin-bound ticket; only SHA-256 hashes are stored in memory.
+ *   3. Exact `Origin` header validation is enforced on both ticket issuance and
+ *      WebSocket upgrade requests (missing, `null`, malformed, or cross-origin
+ *      attempts are rejected with HTTP 403).
+ *   4. Per-user connection caps, payload byte limits, per-user & per-room sliding
+ *      window rate limits, stale presence expiry, session revocation, and active
+ *      project membership re-verification are enforced identically.
+ *
+ * Note: This hub is strictly for local Express preview development and does NOT
+ * prove live Cloudflare Durable Object deployment.
+ */
+
 import type http from 'node:http';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { PreviewStore } from './store.ts';
 import type { StoredUser } from './seedData.ts';
-import type { MasterplanDistrictId } from '../src/lib/nocturneMasterplan.ts';
+import { AVATAR_COAT_PALETTE } from '../src/lib/nocturnePersonalization.ts';
 import {
-  AVATAR_COAT_PALETTE,
-  type PresenceAvailability,
-  type PresenceVisibility,
-} from '../src/lib/nocturnePersonalization.ts';
-import {
-  MAX_CHAT_MESSAGE_LEN,
-  MAX_STATUS_MESSAGE_LEN,
+  CHAT_RATE_LIMIT_MAX_PER_WINDOW,
+  CHAT_RATE_LIMIT_MS,
+  CHAT_RATE_WINDOW_MS,
+  MAX_CONNECTIONS_PER_USER,
+  MAX_ROOM_HISTORY,
+  MOVE_RATE_LIMIT_MS,
   NOCTURNE_WS_PATH,
-  clampCoord,
+  REALTIME_STATUS_ENDPOINT,
+  REALTIME_TICKET_ENDPOINT,
+  REALTIME_TICKET_TTL_SECONDS,
+  ROOM_CHAT_MAX_PER_WINDOW,
+  TICKET_RATE_MAX_PER_WINDOW,
+  TICKET_RATE_WINDOW_MS,
+  checkSlidingWindowRateLimit,
   extractProjectSlugFromScope,
+  isAllowedWsOrigin,
+  isPresenceFresh,
   isPublicRoomScope,
   isValidRoomScope,
+  normalizeExactOrigin,
+  parseAndValidateClientMessage,
   sanitizeRealtimeText,
-  type ClientRealtimeMessage,
+  type RealtimeStatusResponse,
+  type RealtimeTicketResponse,
   type RemoteParticipant,
   type RoomChatMessage,
   type ServerRealtimeMessage,
   type WorkspaceRealtimeEvent,
 } from '../src/lib/nocturneRealtime.ts';
 
+interface StoredTicket {
+  userId: string;
+  sessionTokenHash: string;
+  origin: string;
+  expiresAtMs: number;
+  createdAtMs: number;
+}
+
 interface ConnectedClient {
   socket: WebSocket;
-  user: StoredUser;
+  userId: string;
+  username: string;
+  displayName: string;
+  sessionTokenHash: string;
   participant: RemoteParticipant;
   lastMoveMs: number;
   lastChatMs: number;
+  chatTimestamps: number[];
   alive: boolean;
 }
 
-const MAX_ROOM_HISTORY = 40;
 const HEARTBEAT_INTERVAL_MS = 15_000;
-const MOVE_RATE_LIMIT_MS = 75; // ~13 Hz ceiling per socket
-const CHAT_RATE_LIMIT_MS = 350;
+const MAX_TRACKED_ROOMS = 200;
 
-function parseCookieToken(cookieHeader: string | undefined, cookieName: string): string | undefined {
-  if (!cookieHeader) return undefined;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx === -1) continue;
-    const key = part.slice(0, idx).trim();
-    if (key === cookieName) {
-      const value = part.slice(idx + 1).trim();
-      if (!value) return undefined;
-      try {
-        return decodeURIComponent(value);
-      } catch {
-        return undefined;
-      }
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function getAllowedPreviewOrigins(req: http.IncomingMessage): string[] {
+  const allowed: string[] = [];
+  const configured = process.env.ALLOWED_ORIGINS ?? '';
+  for (const part of configured.split(',')) {
+    const normalized = normalizeExactOrigin(part);
+    if (normalized && !allowed.includes(normalized)) {
+      allowed.push(normalized);
     }
   }
-  return undefined;
+  const host = req.headers.host?.trim();
+  if (host && /^[a-zA-Z0-9.:[\]-]+$/.test(host)) {
+    const forwardedProto = req.headers['x-forwarded-proto'];
+    const proto = typeof forwardedProto === 'string' && forwardedProto.split(',')[0].trim() === 'https' ? 'https' : 'http';
+    const sameOrigin = normalizeExactOrigin(`${proto}://${host}`);
+    if (sameOrigin && !allowed.includes(sameOrigin)) {
+      allowed.push(sameOrigin);
+    }
+  }
+  return allowed;
 }
 
-function normalizeDistrict(val: unknown): MasterplanDistrictId {
-  const valid = new Set<MasterplanDistrictId>([
-    'central-nexus',
-    'project-district',
-    'task-court',
-    'archive',
-    'observatory',
-    'commons',
-    'frontier',
-    'exchange',
-    'the-academy',
-  ]);
-  return typeof val === 'string' && valid.has(val as MasterplanDistrictId)
-    ? (val as MasterplanDistrictId)
-    : 'central-nexus';
+function writeHttpReject(socket: { write: (data: string) => void; destroy: () => void }, status: number, text: string): void {
+  const body = JSON.stringify({ error: text });
+  socket.write(
+    `HTTP/1.1 ${status} ${text}\r\n` +
+      `Content-Type: application/json; charset=utf-8\r\n` +
+      `Content-Length: ${Buffer.byteLength(body)}\r\n` +
+      `Cache-Control: no-store\r\n` +
+      `Connection: close\r\n\r\n` +
+      body,
+  );
+  socket.destroy();
 }
+
+export type TicketIssueResult =
+  | { ok: true; payload: RealtimeTicketResponse }
+  | { ok: false; status: number; error: string };
 
 export interface NocturneRealtimeHub {
+  getStatus: () => RealtimeStatusResponse;
+  issueTicket: (user: StoredUser, sessionToken: string | undefined, originHeader: string | undefined, hostHeader: string | undefined, forwardedProto?: string) => TicketIssueResult;
   broadcastProjectUpdate: (
     projectSlug: string,
     kind: WorkspaceRealtimeEvent['kind'],
     summary: string,
     actorName: string,
   ) => void;
+  revokeSession: (sessionToken: string | undefined) => void;
+  revokeUser: (userId: string, keepSessionToken?: string) => void;
+  notifyMembershipChanged: (projectSlug: string, userId: string) => void;
   getOnlineCount: () => number;
   close: () => void;
 }
@@ -89,11 +138,24 @@ export interface NocturneRealtimeHub {
 export function attachNocturneRealtimeHub(
   server: http.Server,
   store: PreviewStore,
-  sessionCookieName = 'draftwork_session',
+  _sessionCookieName = 'draftwork_session',
+  options?: { now?: () => number },
 ): NocturneRealtimeHub {
+  const now = options?.now ?? (() => Date.now());
   const wss = new WebSocketServer({ noServer: true });
   const clients = new Set<ConnectedClient>();
+  const tickets = new Map<string, StoredTicket>();
+  const ticketRateByUser = new Map<string, number[]>();
   const roomHistory = new Map<string, RoomChatMessage[]>();
+  const roomChatWindows = new Map<string, number[]>();
+
+  function pruneExpiredTickets(nowMs: number): void {
+    for (const [hash, record] of tickets) {
+      if (record.expiresAtMs <= nowMs) {
+        tickets.delete(hash);
+      }
+    }
+  }
 
   function sendJson(socket: WebSocket, msg: ServerRealtimeMessage): void {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -138,7 +200,12 @@ export function attachNocturneRealtimeHub(
     return { allowed: false, reason: 'Active project membership is required to join this studio room.' };
   }
 
-  function canViewerSeeParticipant(viewer: StoredUser, target: RemoteParticipant): boolean {
+  function resolveActiveClientUser(client: ConnectedClient): StoredUser | null {
+    return store.resolveSessionByHash(client.sessionTokenHash);
+  }
+
+  function canViewerSeeParticipant(viewer: StoredUser, target: RemoteParticipant, nowMs: number): boolean {
+    if (!isPresenceFresh(target.updatedAt, nowMs)) return false;
     if (viewer.id === target.userId) return true;
     if (target.visibility === 'invisible') return false;
     if (target.visibility === 'team' && !sharesProjectMembership(viewer.id, target.userId)) {
@@ -151,11 +218,11 @@ export function attachNocturneRealtimeHub(
     return true;
   }
 
-  /** Deduplicated participant list per userId so multi-tab sessions never spawn duplicate avatars */
-  function buildSnapshotFor(viewer: StoredUser): RemoteParticipant[] {
+  function buildSnapshotFor(viewer: StoredUser, nowMs: number): RemoteParticipant[] {
     const byUserId = new Map<string, RemoteParticipant>();
     for (const c of clients) {
-      if (!canViewerSeeParticipant(viewer, c.participant)) continue;
+      if (!isPresenceFresh(c.participant.updatedAt, nowMs)) continue;
+      if (!canViewerSeeParticipant(viewer, c.participant, nowMs)) continue;
       const existing = byUserId.get(c.participant.userId);
       if (!existing || c.participant.updatedAt > existing.updatedAt) {
         byUserId.set(c.participant.userId, c.participant);
@@ -164,45 +231,124 @@ export function attachNocturneRealtimeHub(
     return Array.from(byUserId.values());
   }
 
-  function broadcastPresenceUpdate(sender: ConnectedClient): void {
+  function broadcastPresenceUpdate(sender: ConnectedClient, nowMs: number): void {
     for (const peer of clients) {
-      if (canViewerSeeParticipant(peer.user, sender.participant)) {
+      const peerUser = resolveActiveClientUser(peer);
+      if (!peerUser) {
+        revokeClient(peer, 'Session expired or revoked.');
+        continue;
+      }
+      if (canViewerSeeParticipant(peerUser, sender.participant, nowMs)) {
         sendJson(peer.socket, { type: 'presence:update', participant: sender.participant });
-      } else if (peer.user.id !== sender.user.id) {
-        sendJson(peer.socket, { type: 'presence:leave', userId: sender.user.id });
+      } else if (peer.userId !== sender.userId) {
+        sendJson(peer.socket, { type: 'presence:leave', userId: sender.userId });
       }
     }
   }
 
-  function hasOtherVisibleSocket(userId: string, excluding: ConnectedClient): boolean {
+  function hasOtherFreshSocket(userId: string, excluding: ConnectedClient, nowMs: number): boolean {
     for (const c of clients) {
-      if (c !== excluding && c.user.id === userId) return true;
+      if (c !== excluding && c.userId === userId && isPresenceFresh(c.participant.updatedAt, nowMs)) {
+        return true;
+      }
     }
     return false;
+  }
+
+  function revokeClient(client: ConnectedClient, reason: string): void {
+    if (!clients.has(client)) return;
+    clients.delete(client);
+    sendJson(client.socket, { type: 'connection:revoked', reason });
+    try {
+      client.socket.close(4001, reason.slice(0, 120));
+    } catch {
+      // Ignore already-closed socket
+    }
+    const nowMs = now();
+    if (!hasOtherFreshSocket(client.userId, client, nowMs)) {
+      for (const peer of clients) {
+        sendJson(peer.socket, { type: 'presence:leave', userId: client.userId });
+      }
+    }
+  }
+
+  function appendHistory(roomScope: string, chatMsg: RoomChatMessage): void {
+    const existing = roomHistory.get(roomScope) ?? [];
+    roomHistory.delete(roomScope);
+    roomHistory.set(roomScope, [...existing, chatMsg].slice(-MAX_ROOM_HISTORY));
+    while (roomHistory.size > MAX_TRACKED_ROOMS) {
+      const oldestKey = roomHistory.keys().next().value;
+      if (oldestKey !== undefined) {
+        roomHistory.delete(oldestKey);
+      } else {
+        break;
+      }
+    }
   }
 
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname !== NOCTURNE_WS_PATH) return;
 
-    const cookieToken = parseCookieToken(req.headers.cookie, sessionCookieName);
-    const queryToken = url.searchParams.get('token') ?? undefined;
-    const authHeader = req.headers.authorization;
-    const bearerToken = authHeader?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-    const user = store.resolveSession(bearerToken ?? cookieToken ?? queryToken);
+    // Strictly forbid raw session bearer tokens in WebSocket query strings
+    if (url.searchParams.has('token')) {
+      writeHttpReject(socket, 401, 'Session bearer tokens are forbidden in WebSocket query strings');
+      return;
+    }
 
-    if (!user) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
-      socket.destroy();
+    const allowedOrigins = getAllowedPreviewOrigins(req);
+    const matchedOrigin = isAllowedWsOrigin(req.headers.origin, allowedOrigins);
+    if (!matchedOrigin) {
+      writeHttpReject(socket, 403, 'Cross-origin or missing Origin WebSocket connection rejected');
+      return;
+    }
+
+    const rawTicket = url.searchParams.get('ticket')?.trim();
+    if (!rawTicket || rawTicket.length < 24 || rawTicket.length > 128) {
+      writeHttpReject(socket, 401, 'Missing or invalid WebSocket ticket');
+      return;
+    }
+
+    const nowMs = now();
+    pruneExpiredTickets(nowMs);
+    const ticketHash = sha256Hex(rawTicket);
+    const ticketRecord = tickets.get(ticketHash);
+    if (!ticketRecord || ticketRecord.expiresAtMs <= nowMs || ticketRecord.origin !== matchedOrigin) {
+      tickets.delete(ticketHash);
+      writeHttpReject(socket, 401, 'Invalid, expired, origin-mismatched, or already used ticket');
+      return;
+    }
+    // Single-use atomic consume (synchronous delete in JS event loop)
+    tickets.delete(ticketHash);
+
+    const user = store.resolveSessionByHash(ticketRecord.sessionTokenHash);
+    if (!user || user.id !== ticketRecord.userId) {
+      writeHttpReject(socket, 401, 'Associated session is no longer active');
+      return;
+    }
+
+    // Enforce per-user connection cap after dropping stale sockets
+    let activeForUser = 0;
+    for (const existing of Array.from(clients)) {
+      if (existing.userId !== user.id) continue;
+      if (!isPresenceFresh(existing.participant.updatedAt, nowMs)) {
+        revokeClient(existing, 'Presence expired.');
+        continue;
+      }
+      activeForUser += 1;
+    }
+    if (activeForUser >= MAX_CONNECTIONS_PER_USER) {
+      writeHttpReject(socket, 429, `Too many active realtime connections (max ${MAX_CONNECTIONS_PER_USER})`);
       return;
     }
 
     wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, user);
+      wss.emit('connection', ws, user, ticketRecord.sessionTokenHash);
     });
   });
 
-  wss.on('connection', (socket: WebSocket, user: StoredUser) => {
+  wss.on('connection', (socket: WebSocket, user: StoredUser, sessionTokenHash: string) => {
+    const nowMs = now();
     const initialParticipant: RemoteParticipant = {
       userId: user.id,
       username: user.username,
@@ -218,131 +364,190 @@ export function attachNocturneRealtimeHub(
       y: 0,
       z: 36,
       yaw: 0,
-      updatedAt: Date.now(),
+      updatedAt: nowMs,
     };
 
     const client: ConnectedClient = {
       socket,
-      user,
+      userId: user.id,
+      username: user.username,
+      displayName: user.displayName,
+      sessionTokenHash,
       participant: initialParticipant,
       lastMoveMs: 0,
       lastChatMs: 0,
+      chatTimestamps: [],
       alive: true,
     };
     clients.add(client);
 
-    // Send initial authorized presence snapshot & current room chat history
     sendJson(socket, {
       type: 'presence:snapshot',
       selfUserId: user.id,
-      participants: buildSnapshotFor(user),
+      participants: buildSnapshotFor(user, nowMs),
     });
     sendJson(socket, {
       type: 'room:history',
       roomScope: initialParticipant.roomScope,
       messages: roomHistory.get(initialParticipant.roomScope) ?? [],
     });
-    broadcastPresenceUpdate(client);
+    broadcastPresenceUpdate(client, nowMs);
 
     socket.on('pong', () => {
       client.alive = true;
     });
 
     socket.on('message', (rawBuf) => {
-      if (rawBuf instanceof Buffer && rawBuf.length > 8192) return;
-      let msg: ClientRealtimeMessage;
-      try {
-        msg = JSON.parse(String(rawBuf)) as ClientRealtimeMessage;
-      } catch {
+      const payloadInput = Buffer.isBuffer(rawBuf)
+        ? new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
+        : Array.isArray(rawBuf)
+          ? Buffer.concat(rawBuf)
+          : (rawBuf as ArrayBuffer);
+
+      const parsed = parseAndValidateClientMessage(payloadInput);
+      if (!parsed.ok) {
+        sendJson(socket, {
+          type: 'room:error',
+          roomScope: client.participant.roomScope,
+          message: parsed.error,
+        });
         return;
       }
-      if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
-      const now = Date.now();
+
+      const currentMs = now();
+      const msg = parsed.message;
+
+      if (msg.type === 'presence:move') {
+        if (currentMs - client.lastMoveMs < MOVE_RATE_LIMIT_MS) return;
+        client.lastMoveMs = currentMs;
+        client.participant.x = msg.x;
+        client.participant.y = msg.y;
+        client.participant.z = msg.z;
+        client.participant.yaw = msg.yaw;
+        client.participant.districtId = msg.districtId;
+        client.participant.roomId = msg.roomId || client.participant.roomId;
+        client.participant.updatedAt = currentMs;
+        broadcastPresenceUpdate(client, currentMs);
+        return;
+      }
+
+      const activeUser = resolveActiveClientUser(client);
+      if (!activeUser) {
+        revokeClient(client, 'Session expired or revoked.');
+        return;
+      }
+
+      if (msg.type === 'presence:heartbeat') {
+        client.participant.updatedAt = currentMs;
+        sendJson(socket, { type: 'presence:pong', serverTime: currentMs });
+        return;
+      }
 
       if (msg.type === 'room:join') {
-        const access = canAccessRoom(user, msg.roomScope);
+        const access = canAccessRoom(activeUser, msg.roomScope);
         if (!access.allowed) {
           sendJson(socket, {
             type: 'room:error',
-            roomScope: String(msg.roomScope ?? ''),
+            roomScope: msg.roomScope,
             message: access.reason ?? 'Access denied for this room.',
           });
           return;
         }
         client.participant.roomScope = msg.roomScope;
-        client.participant.districtId = normalizeDistrict(msg.districtId);
-        client.participant.roomId = sanitizeRealtimeText(msg.roomId, 64) || 'cn-arrival-atrium';
-        client.participant.updatedAt = now;
+        client.participant.districtId = msg.districtId;
+        client.participant.roomId = msg.roomId;
+        client.participant.updatedAt = currentMs;
         sendJson(socket, {
           type: 'room:history',
           roomScope: msg.roomScope,
           messages: roomHistory.get(msg.roomScope) ?? [],
         });
-        broadcastPresenceUpdate(client);
-        return;
-      }
-
-      if (msg.type === 'presence:move') {
-        if (now - client.lastMoveMs < MOVE_RATE_LIMIT_MS) return;
-        client.lastMoveMs = now;
-        client.participant.x = clampCoord(msg.x);
-        client.participant.y = clampCoord(msg.y, 180);
-        client.participant.z = clampCoord(msg.z);
-        client.participant.yaw = clampCoord(msg.yaw, Math.PI * 8);
-        client.participant.districtId = normalizeDistrict(msg.districtId);
-        client.participant.roomId = sanitizeRealtimeText(msg.roomId, 64) || client.participant.roomId;
-        client.participant.updatedAt = now;
-        broadcastPresenceUpdate(client);
+        broadcastPresenceUpdate(client, currentMs);
         return;
       }
 
       if (msg.type === 'presence:status') {
-        const validAvail: readonly PresenceAvailability[] = ['available', 'busy', 'focusing', 'away'];
-        const validVis: readonly PresenceVisibility[] = ['everyone', 'team', 'invisible'];
-        if (validAvail.includes(msg.availability)) {
-          client.participant.availability = msg.availability;
-        }
-        if (validVis.includes(msg.visibility)) {
-          client.participant.visibility = msg.visibility;
-        }
-        if (typeof msg.avatarColorHex === 'number' && AVATAR_COAT_PALETTE.includes(msg.avatarColorHex)) {
+        client.participant.availability = msg.availability;
+        client.participant.visibility = msg.visibility;
+        if (AVATAR_COAT_PALETTE.includes(msg.avatarColorHex)) {
           client.participant.avatarColorHex = msg.avatarColorHex;
         }
-        client.participant.statusMessage = sanitizeRealtimeText(msg.statusMessage, MAX_STATUS_MESSAGE_LEN);
-        client.participant.updatedAt = now;
-        broadcastPresenceUpdate(client);
+        client.participant.statusMessage = msg.statusMessage;
+        client.participant.updatedAt = currentMs;
+        broadcastPresenceUpdate(client, currentMs);
         return;
       }
 
       if (msg.type === 'room:chat') {
-        if (now - client.lastChatMs < CHAT_RATE_LIMIT_MS) return;
-        client.lastChatMs = now;
-        const access = canAccessRoom(user, msg.roomScope);
+        if (currentMs - client.lastChatMs < CHAT_RATE_LIMIT_MS) {
+          sendJson(socket, {
+            type: 'room:error',
+            roomScope: msg.roomScope,
+            message: 'Slow down before sending another message.',
+          });
+          return;
+        }
+        const userRate = checkSlidingWindowRateLimit(
+          client.chatTimestamps,
+          currentMs,
+          CHAT_RATE_WINDOW_MS,
+          CHAT_RATE_LIMIT_MAX_PER_WINDOW,
+        );
+        client.chatTimestamps = userRate.nextTimestamps;
+        if (!userRate.allowed) {
+          sendJson(socket, {
+            type: 'room:error',
+            roomScope: msg.roomScope,
+            message: 'Chat rate limit reached. Please wait a few seconds.',
+          });
+          return;
+        }
+        const roomWindow = checkSlidingWindowRateLimit(
+          roomChatWindows.get(msg.roomScope) ?? [],
+          currentMs,
+          CHAT_RATE_WINDOW_MS,
+          ROOM_CHAT_MAX_PER_WINDOW,
+        );
+        roomChatWindows.set(msg.roomScope, roomWindow.nextTimestamps);
+        if (!roomWindow.allowed) {
+          sendJson(socket, {
+            type: 'room:error',
+            roomScope: msg.roomScope,
+            message: 'Room chat is temporarily busy. Please try again shortly.',
+          });
+          return;
+        }
+        const access = canAccessRoom(activeUser, msg.roomScope);
         if (!access.allowed) {
           sendJson(socket, {
             type: 'room:error',
-            roomScope: String(msg.roomScope ?? ''),
+            roomScope: msg.roomScope,
             message: access.reason ?? 'You cannot post in this room.',
           });
           return;
         }
-        const text = sanitizeRealtimeText(msg.text, MAX_CHAT_MESSAGE_LEN);
-        if (!text) return;
+        client.lastChatMs = currentMs;
+        client.participant.updatedAt = currentMs;
+
         const chatMsg: RoomChatMessage = {
           id: crypto.randomUUID(),
           roomScope: msg.roomScope,
-          userId: user.id,
-          username: user.username,
-          displayName: user.displayName,
-          text,
-          createdAt: new Date(now).toISOString(),
+          userId: activeUser.id,
+          username: activeUser.username,
+          displayName: activeUser.displayName,
+          text: msg.text,
+          createdAt: new Date(currentMs).toISOString(),
         };
-        const existingHist = roomHistory.get(msg.roomScope) ?? [];
-        const nextHist = [...existingHist, chatMsg].slice(-MAX_ROOM_HISTORY);
-        roomHistory.set(msg.roomScope, nextHist);
+        appendHistory(msg.roomScope, chatMsg);
 
         for (const peer of clients) {
-          if (peer.participant.roomScope === msg.roomScope && canAccessRoom(peer.user, msg.roomScope).allowed) {
+          if (peer.participant.roomScope !== msg.roomScope) continue;
+          const peerUser = resolveActiveClientUser(peer);
+          if (!peerUser) {
+            revokeClient(peer, 'Session expired or revoked.');
+            continue;
+          }
+          if (canAccessRoom(peerUser, msg.roomScope).allowed) {
             sendJson(peer.socket, { type: 'room:chat', message: chatMsg });
           }
         }
@@ -350,29 +555,32 @@ export function attachNocturneRealtimeHub(
       }
 
       if (msg.type === 'room:invite') {
-        const access = canAccessRoom(user, msg.roomScope);
+        const access = canAccessRoom(activeUser, msg.roomScope);
         if (!access.allowed) {
           sendJson(socket, {
             type: 'room:error',
-            roomScope: String(msg.roomScope ?? ''),
+            roomScope: msg.roomScope,
             message: access.reason ?? 'Cannot invite to a room you do not have access to.',
           });
           return;
         }
-        const safeRoute = typeof msg.route === 'string' && msg.route.startsWith('/') && !msg.route.startsWith('//')
-          ? msg.route.slice(0, 180)
-          : '/';
         const invite = {
           id: crypto.randomUUID(),
-          fromUserId: user.id,
-          fromDisplayName: user.displayName,
+          fromUserId: activeUser.id,
+          fromDisplayName: activeUser.displayName,
           roomScope: msg.roomScope,
-          roomLabel: sanitizeRealtimeText(msg.roomLabel, 80) || 'Shared room',
-          route: safeRoute,
-          at: new Date(now).toISOString(),
+          roomLabel: msg.roomLabel,
+          route: msg.route,
+          at: new Date(currentMs).toISOString(),
         };
         for (const peer of clients) {
-          if (peer.user.id === msg.targetUserId && canAccessRoom(peer.user, msg.roomScope).allowed) {
+          if (peer.userId !== msg.targetUserId) continue;
+          const peerUser = resolveActiveClientUser(peer);
+          if (!peerUser) {
+            revokeClient(peer, 'Session expired or revoked.');
+            continue;
+          }
+          if (canAccessRoom(peerUser, msg.roomScope).allowed) {
             sendJson(peer.socket, { type: 'room:invite', invite });
           }
         }
@@ -380,20 +588,33 @@ export function attachNocturneRealtimeHub(
     });
 
     socket.on('close', () => {
+      if (!clients.has(client)) return;
       clients.delete(client);
-      if (!hasOtherVisibleSocket(user.id, client)) {
+      const closeMs = now();
+      if (!hasOtherFreshSocket(client.userId, client, closeMs)) {
         for (const peer of clients) {
-          sendJson(peer.socket, { type: 'presence:leave', userId: user.id });
+          sendJson(peer.socket, { type: 'presence:leave', userId: client.userId });
         }
       }
     });
   });
 
   const heartbeat = setInterval(() => {
-    for (const c of clients) {
-      if (!c.alive) {
+    const nowMs = now();
+    pruneExpiredTickets(nowMs);
+    for (const c of Array.from(clients)) {
+      if (!c.alive || !isPresenceFresh(c.participant.updatedAt, nowMs)) {
         c.socket.terminate();
         clients.delete(c);
+        if (!hasOtherFreshSocket(c.userId, c, nowMs)) {
+          for (const peer of clients) {
+            sendJson(peer.socket, { type: 'presence:leave', userId: c.userId });
+          }
+        }
+        continue;
+      }
+      if (!resolveActiveClientUser(c)) {
+        revokeClient(c, 'Session expired or revoked.');
         continue;
       }
       c.alive = false;
@@ -405,8 +626,73 @@ export function attachNocturneRealtimeHub(
       }
     }
   }, HEARTBEAT_INTERVAL_MS);
+  heartbeat.unref?.();
 
   return {
+    getStatus(): RealtimeStatusResponse {
+      return {
+        available: true,
+        mode: 'preview-memory',
+        transport: 'express-ws-preview',
+        wsPath: NOCTURNE_WS_PATH,
+        ticketEndpoint: REALTIME_TICKET_ENDPOINT,
+      };
+    },
+    issueTicket(user, sessionToken, originHeader, hostHeader, forwardedProto) {
+      if (!sessionToken) {
+        return { ok: false, status: 401, error: 'Sign in required for this action.' };
+      }
+      const fakeReq = {
+        headers: {
+          host: hostHeader,
+          'x-forwarded-proto': forwardedProto,
+        },
+      } as unknown as http.IncomingMessage;
+      const allowedOrigins = getAllowedPreviewOrigins(fakeReq);
+      const matchedOrigin = isAllowedWsOrigin(originHeader, allowedOrigins);
+      if (!matchedOrigin) {
+        return {
+          ok: false,
+          status: 403,
+          error: 'Valid allowlisted Origin header is required to issue a realtime ticket.',
+        };
+      }
+
+      const nowMs = now();
+      pruneExpiredTickets(nowMs);
+      const rate = checkSlidingWindowRateLimit(
+        ticketRateByUser.get(user.id) ?? [],
+        nowMs,
+        TICKET_RATE_WINDOW_MS,
+        TICKET_RATE_MAX_PER_WINDOW,
+      );
+      ticketRateByUser.set(user.id, rate.nextTimestamps);
+      if (!rate.allowed) {
+        return { ok: false, status: 429, error: 'Too many realtime ticket requests. Please wait a moment.' };
+      }
+
+      const ticket = crypto.randomBytes(32).toString('base64url');
+      const ticketHash = sha256Hex(ticket);
+      const sessionTokenHash = sha256Hex(sessionToken);
+      const expiresAtMs = nowMs + REALTIME_TICKET_TTL_SECONDS * 1000;
+      tickets.set(ticketHash, {
+        userId: user.id,
+        sessionTokenHash,
+        origin: matchedOrigin,
+        expiresAtMs,
+        createdAtMs: nowMs,
+      });
+
+      return {
+        ok: true,
+        payload: {
+          ticket,
+          expiresAt: new Date(expiresAtMs).toISOString(),
+          wsPath: NOCTURNE_WS_PATH,
+          mode: 'preview-memory',
+        },
+      };
+    },
     broadcastProjectUpdate(projectSlug, kind, summary, actorName) {
       const targetScope = `project:${projectSlug}`;
       const evt: WorkspaceRealtimeEvent = {
@@ -414,26 +700,78 @@ export function attachNocturneRealtimeHub(
         kind,
         summary: sanitizeRealtimeText(summary, 160),
         actorName: sanitizeRealtimeText(actorName, 64),
-        at: new Date().toISOString(),
+        at: new Date(now()).toISOString(),
       };
-      for (const peer of clients) {
-        const check = canAccessRoom(peer.user, targetScope);
-        if (check.allowed) {
+      for (const peer of Array.from(clients)) {
+        const peerUser = resolveActiveClientUser(peer);
+        if (!peerUser) {
+          revokeClient(peer, 'Session expired or revoked.');
+          continue;
+        }
+        if (canAccessRoom(peerUser, targetScope).allowed) {
           sendJson(peer.socket, { type: 'workspace:event', event: evt });
         }
       }
     },
+    revokeSession(sessionToken) {
+      if (!sessionToken) return;
+      const hash = sha256Hex(sessionToken);
+      for (const c of Array.from(clients)) {
+        if (c.sessionTokenHash === hash) {
+          revokeClient(c, 'Session signed out or revoked.');
+        }
+      }
+    },
+    revokeUser(userId, keepSessionToken) {
+      const keepHash = keepSessionToken ? sha256Hex(keepSessionToken) : null;
+      for (const c of Array.from(clients)) {
+        if (c.userId === userId && (!keepHash || c.sessionTokenHash !== keepHash)) {
+          revokeClient(c, 'All sessions revoked.');
+        }
+      }
+    },
+    notifyMembershipChanged(projectSlug, userId) {
+      const targetScope = `project:${projectSlug}`;
+      const nowMs = now();
+      for (const c of Array.from(clients)) {
+        if (c.userId !== userId || c.participant.roomScope !== targetScope) continue;
+        const activeUser = resolveActiveClientUser(c);
+        if (!activeUser) {
+          revokeClient(c, 'Session expired or revoked.');
+          continue;
+        }
+        if (!canAccessRoom(activeUser, targetScope).allowed) {
+          c.participant.roomScope = 'public:central-nexus';
+          c.participant.districtId = 'central-nexus';
+          c.participant.roomId = 'cn-arrival-atrium';
+          c.participant.updatedAt = nowMs;
+          sendJson(c.socket, {
+            type: 'room:error',
+            roomScope: targetScope,
+            message: 'Your access to this project room was removed.',
+          });
+          sendJson(c.socket, {
+            type: 'room:history',
+            roomScope: 'public:central-nexus',
+            messages: roomHistory.get('public:central-nexus') ?? [],
+          });
+          broadcastPresenceUpdate(c, nowMs);
+        }
+      }
+    },
     getOnlineCount() {
+      const nowMs = now();
       const uniqueVisible = new Set<string>();
       for (const c of clients) {
-        if (c.participant.visibility !== 'invisible') {
-          uniqueVisible.add(c.user.id);
+        if (isPresenceFresh(c.participant.updatedAt, nowMs) && c.participant.visibility !== 'invisible') {
+          uniqueVisible.add(c.userId);
         }
       }
       return uniqueVisible.size;
     },
     close() {
       clearInterval(heartbeat);
+      tickets.clear();
       for (const c of clients) {
         c.socket.close();
       }
@@ -442,3 +780,5 @@ export function attachNocturneRealtimeHub(
     },
   };
 }
+
+export { REALTIME_STATUS_ENDPOINT, REALTIME_TICKET_ENDPOINT };

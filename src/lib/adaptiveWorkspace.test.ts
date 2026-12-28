@@ -77,6 +77,7 @@ test('2. Workspace opening, portal handoff, and closing preserve route and retur
   const tx = ctrl.beginOpen({ displayId: display.id, originPose, reducedMotion: true });
   assert.ok(tx !== null);
   assert.equal(resolveWorkspaceSource(ctrl.getSnapshot().state, ctrl.getSnapshot().displayId), 'portal');
+  assert.equal(ctrl.markRouteReady(tx), true);
   assert.equal(ctrl.completeOpen(tx), true);
 
   const openIdentity = resolveWorkspaceIdentity({
@@ -109,6 +110,7 @@ test('3 & 4. Route changes while open preserve active presentation mode and drop
   const ctrl = new PortalTransitionController();
   const tx = ctrl.beginOpen({ displayId: display.id, reducedMotion: true });
   assert.ok(tx !== null);
+  ctrl.markRouteReady(tx);
   ctrl.completeOpen(tx);
 
   // Navigating to a sibling route drops the stale display origin while keeping workspace usable
@@ -119,6 +121,7 @@ test('3 & 4. Route changes while open preserve active presentation mode and drop
   // Same destination route preserves portal origin
   const tx2 = ctrl.beginOpen({ displayId: display.id, reducedMotion: true });
   assert.ok(tx2 !== null);
+  ctrl.markRouteReady(tx2);
   ctrl.completeOpen(tx2);
   ctrl.syncExternalRouteChange('/discover');
   assert.equal(ctrl.getSnapshot().state, 'open');

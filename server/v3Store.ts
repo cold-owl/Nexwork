@@ -1598,37 +1598,46 @@ export function registerV3Routes(
   });
 
   app.get('/api/integrations/health', (_req, res) => {
+    const emailCfg = resolveEmailConfig(process.env);
+    const aiCfg = resolveAiConfig();
+    const gmailConfigured = Boolean(
+      process.env.GMAIL_CLIENT_ID &&
+        process.env.GMAIL_CLIENT_SECRET &&
+        process.env.GMAIL_REFRESH_TOKEN &&
+        process.env.EMAIL_FROM_ADDRESS,
+    );
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
-      githubOAuth: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) ? 'configured' : 'unconfigured',
-      githubWebhooks: Boolean(process.env.GITHUB_WEBHOOK_SECRET) ? 'configured' : 'unconfigured',
-      emailProvider: resolveEmailConfig(process.env).configured ? resolveEmailConfig(process.env).provider : 'unconfigured',
-      emailGmail:
-        Boolean(
-          process.env.GMAIL_CLIENT_ID &&
-            process.env.GMAIL_CLIENT_SECRET &&
-            process.env.GMAIL_REFRESH_TOKEN &&
-            process.env.EMAIL_FROM_ADDRESS,
-        )
-          ? 'configured'
-          : 'unconfigured',
-      emailResend: Boolean(process.env.RESEND_API_KEY) ? 'configured' : 'unconfigured',
-      turnstile: Boolean(process.env.TURNSTILE_SECRET_KEY) ? 'configured' : 'unconfigured',
-      aiProvider: resolveAiConfig().configured && resolveAiConfig().adapterReady ? 'configured' : 'unconfigured',
-      r2Storage: 'unconfigured',
-      discordWebhook: 'unconfigured',
-      slackWebhook: 'unconfigured',
-      calendarSync: 'unconfigured',
+      runtime: 'preview-express',
+      database: 'In-memory relational preview store (Cloudflare D1 migration ready)',
+      githubOAuth: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) ? 'configured' : 'not configured',
+      githubWebhooks: Boolean(process.env.GITHUB_WEBHOOK_SECRET) ? 'configured' : 'not configured',
+      turnstile: Boolean(process.env.TURNSTILE_SECRET_KEY) ? 'configured' : 'not configured',
+      emailDelivery: emailCfg.configured ? 'configured' : 'not configured',
+      emailProvider: emailCfg.configured ? emailCfg.provider : 'not configured',
+      emailGmail: gmailConfigured ? 'configured' : 'not configured',
+      emailResend: Boolean(process.env.RESEND_API_KEY) ? 'configured' : 'not configured',
+      aiProvider: aiCfg.configured && aiCfg.adapterReady ? 'configured' : 'not configured',
+      r2: 'not configured',
+      r2Storage: 'not configured',
+      realtime: 'unconfigured',
+      discordWebhook: 'not configured',
+      slackWebhook: 'not configured',
+      calendarSync: 'not configured',
     });
   });
 
   // --- WORKSTREAM 7 & 8: Admin, Analytics, Governance, Readiness ---
   app.get('/api/notices/active', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ notices: notices.filter((n) => n.isActive) });
   });
 
   app.get('/api/health/ready', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       status: 'ready',
+      db: true,
       timestamp: new Date().toISOString(),
       runtime: 'preview-express',
       securityHeaders: SECURITY_HEADER_ASSESSMENT,

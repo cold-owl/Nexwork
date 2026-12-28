@@ -211,23 +211,120 @@ export type AssignmentKind =
 
 export type CodeExecutionSupport = 'browser_worker' | 'sql_preview' | 'html_preview' | 'guidance_only';
 
-export interface AcademyExercise {
+export type AcademyExerciseKind =
+  | 'mcq'
+  | 'coding'
+  | 'conceptual'
+  | 'architecture_design'
+  | 'mini_project';
+
+export interface AcademyExerciseTestCase {
+  name: string;
+  expression: string;
+  expected: string;
+  visibility?: 'public' | 'private';
+}
+
+export interface AcademyExerciseBase {
   id: string;
   title: string;
-  kind: AssignmentKind;
   difficulty: ExperienceLevel;
   prompt: string;
   starterCode: string;
+  /** Strictly server-side for AI-authored plans; replaced with a safe hint in public projections. */
   expectedOutputHint: string;
   hints: string[];
   evaluationCriteria: string[];
-  testCases: Array<{
-    name: string;
-    expression: string;
-    expected: string;
-  }>;
-  mcqOptions?: string[];
+  rubric?: string[];
+  testCases: AcademyExerciseTestCase[];
+}
+
+export interface McqExercise extends AcademyExerciseBase {
+  kind: 'mcq';
+  mcqOptions: string[];
+  /** Strictly server-side; stripped before sending to the browser or AI Mentor. */
   mcqAnswerIndex?: number;
+  /** Strictly server-side post-attempt explanation; stripped from public lesson projections. */
+  answerExplanation?: string;
+}
+
+export interface CodingExercise extends AcademyExerciseBase {
+  kind: 'coding';
+  language: string;
+  expectedBehavior: string;
+  publicTestCount?: number;
+  privateTestCount?: number;
+  executionMode?: 'advisory_local_only' | 'isolated_server_sandbox';
+  /** Strictly server-side reference solution; stripped from public projections. */
+  solution?: string;
+}
+
+export interface ConceptualExercise extends AcademyExerciseBase {
+  kind: 'conceptual';
+  rubric: string[];
+  /** Strictly server-side expected reasoning checklist; stripped from public projections. */
+  expectedReasoning?: string;
+  /** Strictly server-side model answer; stripped from public projections. */
+  modelAnswer?: string;
+}
+
+export interface ArchitectureDesignExercise extends AcademyExerciseBase {
+  kind: 'architecture_design';
+  requirements: string[];
+  constraints: string[];
+  rubric: string[];
+  /** Strictly server-side expected design elements; stripped from public projections. */
+  expectedDesignElements?: string[];
+  /** Strictly server-side reference architecture; stripped from public projections. */
+  solutionReference?: string;
+}
+
+export interface MiniProjectExercise extends AcademyExerciseBase {
+  kind: 'mini_project';
+  deliverables: string[];
+  milestones: string[];
+  acceptanceCriteria: string[];
+  rubric: string[];
+  /** Strictly server-side reference implementation; stripped from public projections. */
+  referenceSolution?: string;
+}
+
+export type DiscriminatedAcademyExercise =
+  | McqExercise
+  | CodingExercise
+  | ConceptualExercise
+  | ArchitectureDesignExercise
+  | MiniProjectExercise;
+
+export interface AcademyExercise extends AcademyExerciseBase {
+  kind: AssignmentKind;
+  mcqOptions?: string[];
+  /** Strictly server-side; stripped before sending to the browser or AI Mentor. */
+  mcqAnswerIndex?: number;
+  /** Strictly server-side post-attempt explanation; stripped from public lesson projections. */
+  answerExplanation?: string;
+  language?: string;
+  expectedBehavior?: string;
+  publicTestCount?: number;
+  privateTestCount?: number;
+  executionMode?: 'advisory_local_only' | 'isolated_server_sandbox';
+  /** Strictly server-side reference solution; stripped from public projections. */
+  solution?: string;
+  /** Strictly server-side expected reasoning; stripped from public projections. */
+  expectedReasoning?: string;
+  /** Strictly server-side model answer; stripped from public projections. */
+  modelAnswer?: string;
+  requirements?: string[];
+  constraints?: string[];
+  /** Strictly server-side expected design elements; stripped from public projections. */
+  expectedDesignElements?: string[];
+  /** Strictly server-side reference architecture; stripped from public projections. */
+  solutionReference?: string;
+  deliverables?: string[];
+  milestones?: string[];
+  acceptanceCriteria?: string[];
+  /** Strictly server-side reference project solution; stripped from public projections. */
+  referenceSolution?: string;
 }
 
 export interface AcademyLesson {
@@ -267,6 +364,7 @@ export interface AcademyLanguageTrack {
 export interface AcademyGeneratedPlan {
   id: string;
   version: number;
+  schemaVersion?: number;
   title: string;
   summary: string;
   targetOutcome: string;

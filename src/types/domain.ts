@@ -313,7 +313,7 @@ export interface IntegrationStatus {
   emailDeliveryConfigured: boolean;
   emailProvider?: 'gmail' | 'resend' | 'none';
   r2Configured: boolean;
-  realtimeDurableObjects: 'planned';
+  realtimeDurableObjects: 'planned' | 'unconfigured' | 'configured';
 }
 
 export interface SearchResults {

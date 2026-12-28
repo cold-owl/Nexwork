@@ -48,6 +48,7 @@ export function PortalTransitionLayer() {
   const stateRef = useRef<PortalTransitionState>(snap.state);
   const progressRef = useRef<number>(snap.progress);
   const reducedRef = useRef<boolean>(snap.reducedMotion);
+  const routeReadyRef = useRef<boolean>(snap.routeReady);
 
   useEffect(() => {
     const applyGeometry = (
@@ -95,7 +96,8 @@ export function PortalTransitionLayer() {
 
       if (state === 'expanding') {
         // 0..0.72 expands smoothly from projected display bounds to full workspace;
-        // 0.72..1.0 gently fades away revealing the live single DOM route tree beneath.
+        // 0.78..1.0 gently fades away ONLY once the actual destination route is ready,
+        // holding opaque while Suspense/chunk loading completes.
         const expandT = Math.min(1, progress / 0.72);
         const eased = easePortalExpansion(expandT);
         const r = interpolatePortalRect(src, vp, eased, interpRectRef.current);
@@ -103,7 +105,8 @@ export function PortalTransitionLayer() {
         panel.style.top = `${r.top}px`;
         panel.style.width = `${r.width}px`;
         panel.style.height = `${r.height}px`;
-        const fadeOut = progress > 0.78 ? 1 - (progress - 0.78) / 0.22 : 1;
+        const fadeOut =
+          routeReadyRef.current && progress > 0.78 ? 1 - (progress - 0.78) / 0.22 : 1;
         const opacity = (0.76 + expandT * 0.24) * fadeOut;
         panel.style.opacity = Math.max(0, opacity).toFixed(3);
         veil.style.opacity = Math.max(0, 0.3 + (expandT * 0.55 - (1 - fadeOut) * 0.85)).toFixed(3);
@@ -140,6 +143,7 @@ export function PortalTransitionLayer() {
       stateRef.current = next.state;
       progressRef.current = next.progress;
       reducedRef.current = next.reducedMotion;
+      routeReadyRef.current = next.routeReady;
       if (next.originRect?.valid) {
         latestRectRef.current = { ...next.originRect };
       }
@@ -243,7 +247,11 @@ export function PortalTransitionLayer() {
             className="font-mono text-[10px] tracking-[0.04em] truncate ml-2"
             style={{ color: mutedColor }}
           >
-            {snap.direction === 'close' ? 'Returning' : 'Opening'}
+            {snap.direction === 'close'
+              ? 'Returning'
+              : snap.waitingForRoute
+                ? 'Loading destination'
+                : 'Opening'}
           </span>
         </div>
 

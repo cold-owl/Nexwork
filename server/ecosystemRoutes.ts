@@ -805,6 +805,85 @@ export function registerEcosystemRoutes(
     res.json({ ok: true, status: decision });
   });
 
+  app.patch('/api/guilds/:slug/members/:userId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const g = guilds.find((x) => x.slug === req.params.slug || x.id === req.params.slug);
+    if (!g) {
+      res.status(404).json({ error: 'Guild not found.' });
+      return;
+    }
+    const actor = g.members.get(user.id);
+    if (!actor || (actor.role !== 'owner' && actor.role !== 'admin' && actor.role !== 'moderator' && !isPrivileged(user))) {
+      res.status(403).json({ error: 'Moderator, admin, or owner role is required to update guild members.' });
+      return;
+    }
+    const target = g.members.get(req.params.userId);
+    if (!target) {
+      res.status(404).json({ error: 'Guild member not found.' });
+      return;
+    }
+    if (target.role === 'owner' && !isPrivileged(user)) {
+      res.status(403).json({ error: 'Cannot modify the guild owner.' });
+      return;
+    }
+    const nextStatus = typeof req.body?.status === 'string' ? req.body.status : undefined;
+    if (nextStatus === 'removed' || nextStatus === 'banned' || nextStatus === 'left') {
+      g.members.delete(req.params.userId);
+      for (const sq of g.squads) {
+        sq.memberIds.delete(req.params.userId);
+      }
+      res.json({ ok: true, userId: req.params.userId, role: target.role, status: nextStatus });
+      return;
+    }
+    const requestedRole = typeof req.body?.role === 'string' ? req.body.role : undefined;
+    if (requestedRole && ['admin', 'moderator', 'member'].includes(requestedRole)) {
+      if (actor.role !== 'owner' && actor.role !== 'admin' && !isPrivileged(user)) {
+        res.status(403).json({ error: 'Only guild owners or admins can change member roles.' });
+        return;
+      }
+      target.role = requestedRole as 'admin' | 'moderator' | 'member';
+    }
+    res.json({ ok: true, userId: target.userId, role: target.role, status: 'active' });
+  });
+
+  app.post('/api/guilds/:slug/challenges', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const g = guilds.find((x) => x.slug === req.params.slug || x.id === req.params.slug);
+    if (!g) {
+      res.status(404).json({ error: 'Guild not found.' });
+      return;
+    }
+    const actor = g.members.get(user.id);
+    if (!actor || (actor.role !== 'owner' && actor.role !== 'admin' && actor.role !== 'moderator' && !isPrivileged(user))) {
+      res.status(403).json({ error: 'Moderator, admin, or owner role is required to enter a guild in a challenge.' });
+      return;
+    }
+    const challengeSlug = typeof req.body?.challengeSlug === 'string' ? req.body.challengeSlug.trim() : '';
+    const challenge = challenges.find((c) => c.slug === challengeSlug || c.id === challengeSlug);
+    if (!challenge) {
+      res.status(404).json({ error: 'Challenge not found.' });
+      return;
+    }
+    if (challenge.participationMode === 'individual') {
+      res.status(400).json({ error: 'This challenge is individual-only.' });
+      return;
+    }
+    if (!['open', 'in_progress'].includes(challenge.status)) {
+      res.status(400).json({ error: 'Challenge is not open for new entries.' });
+      return;
+    }
+    if (challenge.guildId === g.id) {
+      res.status(409).json({ error: 'Your guild is already entered in this challenge.' });
+      return;
+    }
+    challenge.guildId = g.id;
+    challenge.guildName = g.name;
+    challenge.guildSlug = g.slug;
+    res.status(201).json({ ok: true });
+  });
+
   // -------------------------------------------------------------------------
   // Collaboration roles & applications
   // -------------------------------------------------------------------------

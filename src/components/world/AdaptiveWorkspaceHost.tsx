@@ -26,6 +26,8 @@ interface AdaptiveWorkspaceHostProps {
   portalActive: boolean;
   /** Focus `<main>` automatically when opened from a portal display (skip on direct URL load) */
   shouldFocusOnOpen: boolean;
+  /** Keep host mounted while exploring the 3D world without capturing focus or input */
+  isVisible?: boolean;
   /** Optional loading / error message surface */
   statusBanner?: ReactNode;
   children: ReactNode;
@@ -56,61 +58,76 @@ export function AdaptiveWorkspaceHost({
   onCancelPortal,
   portalActive,
   shouldFocusOnOpen,
+  isVisible = true,
   statusBanner,
   children,
 }: AdaptiveWorkspaceHostProps) {
   const hostRef = useRef<HTMLElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const priorFocusRef = useRef<HTMLElement | null>(null);
+  const wasVisibleRef = useRef<boolean>(false);
 
   const containerHeightPx = computeWorkspaceContainerHeightPx(viewport, TOP_BAR_HEIGHT_PX);
   const isFramed = !layout.fullBleed;
 
-  // Capture focus when mounting from a portal trigger & restore on unmount
+  // Capture focus when becoming visible from a portal trigger & restore when hiding/unmounting
   useEffect(() => {
-    const activeEl = document.activeElement;
-    if (activeEl instanceof HTMLElement && activeEl !== document.body) {
-      priorFocusRef.current = activeEl;
+    const justShown = isVisible && !wasVisibleRef.current;
+    const justHidden = !isVisible && wasVisibleRef.current;
+    wasVisibleRef.current = isVisible;
+
+    if (justShown) {
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLElement && activeEl !== document.body) {
+        priorFocusRef.current = activeEl;
+      }
+      if (shouldFocusOnOpen) {
+        const raf = window.requestAnimationFrame(() => {
+          const mainEl = document.getElementById('main-content');
+          if (mainEl) {
+            mainEl.focus({ preventScroll: true });
+          } else {
+            surfaceRef.current?.focus({ preventScroll: true });
+          }
+        });
+        return () => {
+          window.cancelAnimationFrame(raf);
+        };
+      }
     }
 
-    if (shouldFocusOnOpen) {
-      const raf = window.requestAnimationFrame(() => {
-        const mainEl = document.getElementById('main-content');
-        if (mainEl) {
-          mainEl.focus({ preventScroll: true });
-        } else {
-          surfaceRef.current?.focus({ preventScroll: true });
-        }
-      });
-      return () => {
-        window.cancelAnimationFrame(raf);
-        const prev = priorFocusRef.current;
-        if (prev && prev.isConnected) {
-          prev.focus({ preventScroll: true });
-        } else {
-          document.querySelector<HTMLElement>('[data-testid="draftwork-world-root"]')?.focus?.({
-            preventScroll: true,
-          });
-        }
-      };
+    if (justHidden) {
+      const prev = priorFocusRef.current;
+      if (prev && prev.isConnected) {
+        prev.focus({ preventScroll: true });
+      } else if (hostRef.current?.contains(document.activeElement)) {
+        document.querySelector<HTMLElement>('[data-testid="draftwork-world-root"]')?.focus?.({
+          preventScroll: true,
+        });
+      }
     }
 
+    return undefined;
+  }, [isVisible, shouldFocusOnOpen]);
+
+  useEffect(() => {
     return () => {
       const prev = priorFocusRef.current;
       if (prev && prev.isConnected) {
         prev.focus({ preventScroll: true });
       }
     };
-  }, [shouldFocusOnOpen]);
+  }, []);
 
-  // Scoped Escape key handling: respect inputs, editors, open modals, and top-bar menus
+  // Scoped Escape key handling: active only while visible or while a portal animation is running
   useEffect(() => {
+    if (!isVisible && !portalActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const action = resolveWorkspaceEscapeAction({
         key: e.key,
         code: e.code,
-        workspaceOpen: true,
+        workspaceOpen: isVisible,
         portalActive,
         isEditable: isEditableEventTarget(target),
         hasOpenDialog: Boolean(document.querySelector('[role="dialog"]')),
@@ -126,10 +143,11 @@ export function AdaptiveWorkspaceHost({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [portalActive, onCancelPortal, onReturnToWorld]);
+  }, [isVisible, portalActive, onCancelPortal, onReturnToWorld]);
 
   // Stop wheel / pointer / touch events on the open workspace frame from leaking to the world canvas
   const stopWorldLeak = (e: { stopPropagation: () => void }) => {
+    if (!isVisible) return;
     e.stopPropagation();
   };
 
@@ -137,7 +155,10 @@ export function AdaptiveWorkspaceHost({
     <section
       ref={hostRef}
       aria-label={`${districtLabel} workspace`}
+      aria-hidden={!isVisible}
+      inert={!isVisible}
       data-testid="adaptive-workspace-host"
+      data-workspace-hidden={isVisible ? 'false' : 'true'}
       data-workspace-presentation={layout.mode}
       data-workspace-source={identity.source}
       data-workspace-display-id={identity.displayId ?? ''}
@@ -153,10 +174,11 @@ export function AdaptiveWorkspaceHost({
         paddingRight: isFramed ? `${layout.gutterX}px` : 'env(safe-area-inset-right, 0px)',
         paddingTop: isFramed ? `${layout.gutterTop}px` : '0px',
         paddingBottom: isFramed ? `${layout.gutterBottom}px` : 'env(safe-area-inset-bottom, 0px)',
+        visibility: isVisible ? 'visible' : 'hidden',
       }}
     >
       {/* Subtle architectural vignette framing the live 3D room (zero heavy blur, zero click capture when outside) */}
-      {isFramed && layout.showSurroundingWorld ? (
+      {isVisible && isFramed && layout.showSurroundingWorld ? (
         <div
           aria-hidden="true"
           className="fixed inset-x-0 bottom-0 pointer-events-none"
@@ -171,12 +193,14 @@ export function AdaptiveWorkspaceHost({
       {/* Rectilinear architectural workspace plane (no rounded cards, no glassmorphism) */}
       <div
         ref={surfaceRef}
-        tabIndex={-1}
+        tabIndex={isVisible ? -1 : undefined}
         data-testid="adaptive-workspace-surface"
         onWheel={stopWorldLeak}
         onPointerDown={stopWorldLeak}
         onTouchStart={stopWorldLeak}
-        className={`relative pointer-events-auto flex flex-col w-full h-full min-h-0 overflow-hidden bg-canvas select-text touch-pan-y focus:outline-none ${
+        className={`relative flex flex-col w-full h-full min-h-0 overflow-hidden bg-canvas select-text touch-pan-y focus:outline-none ${
+          isVisible ? 'pointer-events-auto' : 'pointer-events-none'
+        } ${
           isFramed
             ? 'border border-[var(--sketch-outline)]/38 shadow-[0_22px_58px_rgba(14,16,30,0.28)] dark:shadow-[0_26px_70px_rgba(0,0,0,0.58)]'
             : 'border-t-0'

@@ -36,6 +36,44 @@ export interface Env {
   YOUTUBE_API_KEY?: string;
   // Optional Cloudflare R2 binding (unconfigured in current phase)
   R2_BUCKET?: unknown;
+  // Optional Cloudflare Durable Object binding for production WebSocket realtime
+  REALTIME_DO?: DurableObjectNamespaceLike;
+  REALTIME_ENABLED?: string;
+}
+
+export interface DurableObjectIdLike {
+  toString(): string;
+}
+
+export interface DurableObjectStubLike {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
+export interface DurableObjectNamespaceLike {
+  idFromName(name: string): DurableObjectIdLike;
+  get(id: DurableObjectIdLike): DurableObjectStubLike;
+}
+
+export interface DurableObjectStorageLike {
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  put<T = unknown>(key: string, value: T): Promise<void>;
+  delete(key: string): Promise<boolean>;
+  getAlarm(): Promise<number | null>;
+  setAlarm(scheduledTime: number): Promise<void>;
+}
+
+export interface HibernatableWebSocketLike {
+  readyState?: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  serializeAttachment(value: unknown): void;
+  deserializeAttachment(): unknown;
+}
+
+export interface DurableObjectStateLike {
+  storage: DurableObjectStorageLike;
+  acceptWebSocket(ws: HibernatableWebSocketLike, tags?: string[]): void;
+  getWebSockets(tag?: string): HibernatableWebSocketLike[];
 }
 
 export interface D1Result<T = unknown> {

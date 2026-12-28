@@ -512,12 +512,14 @@ export function UnifiedTopBar() {
             aria-label={
               user && realtimeStatus === 'connected'
                 ? `People and live collaboration (${onlineCount} online)`
-                : 'People and live collaboration'
+                : user && realtimeStatus === 'unavailable'
+                  ? 'People and live collaboration (unavailable)'
+                  : 'People and live collaboration'
             }
-            title="People & live room"
+            title={realtimeStatus === 'unavailable' ? 'People (realtime unconfigured)' : 'People & live room'}
           >
             <Users className="w-3.5 h-3.5" aria-hidden="true" />
-            {user && onlineCount > 0 ? (
+            {user && realtimeStatus === 'connected' && onlineCount > 0 ? (
               <span className="font-mono text-[10px] font-bold text-accent tabular-nums">
                 {onlineCount}
               </span>

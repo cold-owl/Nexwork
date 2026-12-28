@@ -1,0 +1,545 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import worker from './index.ts';
+import { sha256Hex } from './crypto.ts';
+import { NocturneRealtimeHubDO } from './realtimeDo.ts';
+import {
+  CHAT_RATE_LIMIT_MAX_PER_WINDOW,
+  CHAT_RATE_LIMIT_MS,
+  MAX_CONNECTIONS_PER_USER,
+  MAX_ROOM_HISTORY,
+  MAX_WS_PAYLOAD_BYTES,
+  NOCTURNE_WS_PATH,
+  PRESENCE_TTL_MS,
+  REALTIME_STATUS_ENDPOINT,
+  REALTIME_TICKET_ENDPOINT,
+  type ServerRealtimeMessage,
+} from '../../src/lib/nocturneRealtime.ts';
+import type {
+  D1Database,
+  D1PreparedStatement,
+  DurableObjectNamespaceLike,
+  DurableObjectStateLike,
+  DurableObjectStorageLike,
+  Env,
+  HibernatableWebSocketLike,
+} from './types.ts';
+
+function createD1FromSqlite(db: DatabaseSync): D1Database {
+  const wrap = (sql: string, bound: unknown[] = []): D1PreparedStatement => ({
+    bind(...values: unknown[]) {
+      return wrap(sql, values);
+    },
+    async all<T = unknown>() {
+      const stmt = db.prepare(sql);
+      const rows = stmt.all(...(bound as never[])) as T[];
+      return { results: rows };
+    },
+    async first<T = unknown>() {
+      const stmt = db.prepare(sql);
+      const row = stmt.get(...(bound as never[])) as T | undefined;
+      return row ?? null;
+    },
+    async run() {
+      const stmt = db.prepare(sql);
+      const result = stmt.run(...(bound as never[]));
+      return { success: true, meta: { changes: Number(result.changes ?? 0) } };
+    },
+  });
+  return {
+    prepare(sql: string) {
+      return wrap(sql);
+    },
+    async batch(statements: D1PreparedStatement[]) {
+      const out = [];
+      for (const s of statements) {
+        await s.run();
+        out.push({ results: [], success: true, meta: {} });
+      }
+      return out;
+    },
+  };
+}
+
+function createTestDatabase(): { sqlite: DatabaseSync; d1: D1Database } {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  const migrationsDir = path.resolve(process.cwd(), 'database/migrations');
+  const files = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => /^\d{4}_.+\.sql$/.test(f))
+    .sort();
+  for (const file of files) {
+    sqlite.exec(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));
+  }
+  return { sqlite, d1: createD1FromSqlite(sqlite) };
+}
+
+class FakeWebSocket implements HibernatableWebSocketLike {
+  readyState = 1;
+  sent: ServerRealtimeMessage[] = [];
+  closeInfo: { code?: number; reason?: string } | null = null;
+  private attachmentData: string | null = null;
+
+  send(data: string): void {
+    this.sent.push(JSON.parse(data) as ServerRealtimeMessage);
+  }
+  close(code?: number, reason?: string): void {
+    this.readyState = 3;
+    this.closeInfo = { code, reason };
+  }
+  serializeAttachment(value: unknown): void {
+    this.attachmentData = JSON.stringify(value);
+  }
+  deserializeAttachment(): unknown {
+    return this.attachmentData ? JSON.parse(this.attachmentData) : null;
+  }
+  drain(): ServerRealtimeMessage[] {
+    const out = this.sent;
+    this.sent = [];
+    return out;
+  }
+}
+
+class FakeDurableObjectState implements DurableObjectStateLike {
+  private readonly store = new Map<string, string>();
+  private readonly sockets: Array<{ ws: FakeWebSocket; tags: string[] }> = [];
+  private alarmAt: number | null = null;
+
+  storage: DurableObjectStorageLike = {
+    get: async <T = unknown>(key: string): Promise<T | undefined> => {
+      const raw = this.store.get(key);
+      return raw === undefined ? undefined : (JSON.parse(raw) as T);
+    },
+    put: async <T = unknown>(key: string, value: T): Promise<void> => {
+      this.store.set(key, JSON.stringify(value));
+    },
+    delete: async (key: string): Promise<boolean> => this.store.delete(key),
+    getAlarm: async (): Promise<number | null> => this.alarmAt,
+    setAlarm: async (scheduledTime: number): Promise<void> => {
+      this.alarmAt = scheduledTime;
+    },
+  };
+
+  acceptWebSocket(ws: HibernatableWebSocketLike, tags: string[] = []): void {
+    this.sockets.push({ ws: ws as FakeWebSocket, tags: [...tags] });
+  }
+
+  getWebSockets(tag?: string): HibernatableWebSocketLike[] {
+    return this.sockets
+      .filter((entry) => entry.ws.readyState === 1 && (!tag || entry.tags.includes(tag)))
+      .map((entry) => entry.ws);
+  }
+
+  getAlarmTime(): number | null {
+    return this.alarmAt;
+  }
+}
+
+interface TestHarness {
+  sqlite: DatabaseSync;
+  env: Env;
+  state: FakeDurableObjectState;
+  getHub: () => NocturneRealtimeHubDO;
+  simulateHibernationRestart: () => void;
+  getLastServerSocket: () => FakeWebSocket;
+  advanceClock: (ms: number) => void;
+  nowMs: () => number;
+  seedUserAndSession: (opts: {
+    id: string;
+    username: string;
+    displayName?: string;
+    platformRole?: 'user' | 'moderator' | 'admin';
+    deactivated?: boolean;
+    expiresInMs?: number;
+  }) => Promise<{ token: string; tokenHash: string }>;
+  seedProject: (opts: { id: string; slug: string; ownerId: string; memberIds?: string[] }) => void;
+  requestTicket: (token: string | null, origin?: string) => Promise<Response>;
+  upgradeWs: (query: string, origin?: string) => Promise<Response>;
+}
+
+function createHarness(opts?: { realtimeEnabled?: boolean; allowedOrigins?: string }): TestHarness {
+  const { sqlite, d1 } = createTestDatabase();
+  let currentNow = Date.now();
+  const state = new FakeDurableObjectState();
+  const createdServerSockets: FakeWebSocket[] = [];
+  let idCounter = 0;
+
+  const makeOptions = () => ({
+    now: () => currentNow,
+    randomId: () => `msg-${++idCounter}`,
+    createWebSocketPair: () => {
+      const client = new FakeWebSocket();
+      const server = new FakeWebSocket();
+      createdServerSockets.push(server);
+      return { client, server };
+    },
+    createUpgradeResponse: (client: HibernatableWebSocketLike) => {
+      // Node's Response forbids status 101; represent successful DO upgrade cleanly with status 200 + header marker.
+      const res = new Response(JSON.stringify({ upgraded: true, hasClient: Boolean(client) }), {
+        status: 200,
+        headers: { 'x-test-upgraded': '101' },
+      });
+      return res;
+    },
+  });
+
+  const env: Env = {
+    DB: d1,
+    APP_NAME: 'Draftwork',
+    ENVIRONMENT: 'production',
+    ALLOWED_ORIGINS: opts?.allowedOrigins ?? 'https://app.draftwork.example',
+    SESSION_TRANSPORT: 'dual',
+    REALTIME_ENABLED: opts?.realtimeEnabled === false ? 'false' : 'true',
+  };
+
+  let hub = new NocturneRealtimeHubDO(state, env, makeOptions());
+  const namespace: DurableObjectNamespaceLike = {
+    idFromName: (name) => ({ toString: () => name }),
+    get: () => ({ fetch: (input, init) => hub.fetch(new Request(input, init)) }),
+  };
+  env.REALTIME_DO = opts?.realtimeEnabled === false ? undefined : namespace;
+
+  return {
+    sqlite,
+    env,
+    state,
+    getHub: () => hub,
+    simulateHibernationRestart: () => {
+      hub = new NocturneRealtimeHubDO(state, env, makeOptions());
+    },
+    getLastServerSocket: () => {
+      const last = createdServerSockets.at(-1);
+      assert.ok(last, 'Expected a server socket to have been created');
+      return last;
+    },
+    advanceClock: (ms) => {
+      currentNow += ms;
+    },
+    nowMs: () => currentNow,
+    async seedUserAndSession({ id, username, displayName, platformRole = 'user', deactivated = false, expiresInMs = 3_600_000 }) {
+      const nowIso = new Date(currentNow).toISOString();
+      sqlite
+        .prepare(
+          `INSERT INTO users (id, username, email, display_name, platform_role, deactivated_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(id, username, `${username}@example.com`, displayName ?? username, platformRole, deactivated ? nowIso : null, nowIso, nowIso);
+      const token = `session-token-${id}-${crypto.randomUUID()}`;
+      const tokenHash = await sha256Hex(token);
+      sqlite
+        .prepare(
+          `INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(`sess-${id}-${crypto.randomUUID()}`, id, tokenHash, new Date(currentNow + expiresInMs).toISOString(), nowIso);
+      return { token, tokenHash };
+    },
+    seedProject({ id, slug, ownerId, memberIds = [] }) {
+      const nowIso = new Date(currentNow).toISOString();
+      sqlite
+        .prepare(
+          `INSERT INTO projects (id, slug, owner_id, name, short_description, full_description, category, project_type, difficulty, last_activity_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'Short desc', 'Full desc', 'Developer Tools', 'new_idea', 'intermediate', ?, ?, ?)`,
+        )
+        .run(id, slug, ownerId, slug, nowIso, nowIso, nowIso);
+      for (const mId of memberIds) {
+        sqlite
+          .prepare(
+            `INSERT INTO project_members (id, project_id, user_id, role, membership_status, joined_at)
+             VALUES (?, ?, ?, 'contributor', 'active', ?)`,
+          )
+          .run(`pm-${id}-${mId}`, id, mId, nowIso);
+      }
+    },
+    requestTicket(token, origin = 'https://app.draftwork.example') {
+      const headers = new Headers({ 'x-requested-with': 'Draftwork' });
+      if (origin) headers.set('origin', origin);
+      if (token) headers.set('authorization', `Bearer ${token}`);
+      return worker.fetch(
+        new Request(`https://api.draftwork.example${REALTIME_TICKET_ENDPOINT}`, { method: 'POST', headers }),
+        env,
+      );
+    },
+    upgradeWs(query, origin = 'https://app.draftwork.example') {
+      const headers = new Headers({ upgrade: 'websocket', connection: 'Upgrade' });
+      if (origin) headers.set('origin', origin);
+      return worker.fetch(
+        new Request(`https://api.draftwork.example${NOCTURNE_WS_PATH}${query}`, { method: 'GET', headers }),
+        env,
+      );
+    },
+  };
+}
+
+describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
+  it('honestly reports unconfigured when REALTIME_DO is unbound and returns 503 for ticket/WS', async () => {
+    const h = createHarness({ realtimeEnabled: false });
+    const alice = await h.seedUserAndSession({ id: 'u1', username: 'alice' });
+
+    const statusRes = await worker.fetch(
+      new Request(`https://api.draftwork.example${REALTIME_STATUS_ENDPOINT}`),
+      h.env,
+    );
+    assert.equal(statusRes.status, 200);
+    const statusBody = (await statusRes.json()) as { available: boolean; mode: string; transport: string };
+    assert.equal(statusBody.available, false);
+    assert.equal(statusBody.mode, 'unconfigured');
+    assert.equal(statusBody.transport, 'none');
+
+    const capRes = await worker.fetch(
+      new Request('https://api.draftwork.example/api/capabilities'),
+      h.env,
+    );
+    const capBody = (await capRes.json()) as { capabilities: { realtime: { available: boolean; mode: string } } };
+    assert.equal(capBody.capabilities.realtime.available, false);
+    assert.equal(capBody.capabilities.realtime.mode, 'unconfigured');
+
+    const healthRes = await worker.fetch(
+      new Request('https://api.draftwork.example/api/health'),
+      h.env,
+    );
+    const healthBody = (await healthRes.json()) as {
+      bindings: { durableObjects: boolean };
+      integrations: { realtimeDurableObjects: string };
+    };
+    assert.equal(healthBody.bindings.durableObjects, false);
+    assert.equal(healthBody.integrations.realtimeDurableObjects, 'unconfigured');
+
+    const ticketRes = await h.requestTicket(alice.token);
+    assert.equal(ticketRes.status, 503);
+
+    const wsRes = await h.upgradeWs('?ticket=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+    assert.equal(wsRes.status, 503);
+  });
+
+  it('requires auth, enforces exact Origin, hashes tickets, forbids ?token=, and rejects replay/expiry', async () => {
+    const h = createHarness();
+    const alice = await h.seedUserAndSession({ id: 'u1', username: 'alice', displayName: 'Alice' });
+
+    // Unauthenticated ticket request -> 401
+    assert.equal((await h.requestTicket(null)).status, 401);
+
+    // Cross-origin / null / missing Origin -> 403
+    assert.equal((await h.requestTicket(alice.token, 'https://evil.example')).status, 403);
+    assert.equal((await h.requestTicket(alice.token, 'null')).status, 403);
+    assert.equal((await h.requestTicket(alice.token, '')).status, 403);
+
+    // Valid ticket issuance stores only SHA-256 hash in D1 (never plaintext ticket)
+    const ticketRes = await h.requestTicket(alice.token);
+    assert.equal(ticketRes.status, 201);
+    const { ticket } = (await ticketRes.json()) as { ticket: string };
+    const stored = h.sqlite.prepare('SELECT ticket_hash, origin, consumed_at FROM realtime_ws_tickets').all() as Array<{
+      ticket_hash: string;
+      origin: string;
+      consumed_at: string | null;
+    }>;
+    assert.equal(stored.length, 1);
+    assert.notEqual(stored[0].ticket_hash, ticket);
+    assert.equal(stored[0].ticket_hash, await sha256Hex(ticket));
+    assert.equal(stored[0].origin, 'https://app.draftwork.example');
+    assert.equal(stored[0].consumed_at, null);
+
+    // Raw session bearer token in query string is strictly forbidden -> 401
+    assert.equal((await h.upgradeWs(`?token=${encodeURIComponent(alice.token)}`)).status, 401);
+
+    // Cross-origin / missing / null Origin WS upgrade -> 403
+    assert.equal((await h.upgradeWs(`?ticket=${encodeURIComponent(ticket)}`, 'https://evil.example')).status, 403);
+    assert.equal((await h.upgradeWs(`?ticket=${encodeURIComponent(ticket)}`, 'null')).status, 403);
+    assert.equal((await h.upgradeWs(`?ticket=${encodeURIComponent(ticket)}`, '')).status, 403);
+
+    // Valid single-use upgrade succeeds
+    const okRes = await h.upgradeWs(`?ticket=${encodeURIComponent(ticket)}`);
+    assert.equal(okRes.headers.get('x-test-upgraded'), '101');
+
+    // Replayed ticket is rejected -> 401
+    assert.equal((await h.upgradeWs(`?ticket=${encodeURIComponent(ticket)}`)).status, 401);
+
+    // Expired ticket is rejected -> 401
+    const expTicketRes = await h.requestTicket(alice.token);
+    const { ticket: expTicket } = (await expTicketRes.json()) as { ticket: string };
+    h.sqlite
+      .prepare('UPDATE realtime_ws_tickets SET expires_at = ? WHERE ticket_hash = ?')
+      .run(new Date(h.nowMs() - 1000).toISOString(), await sha256Hex(expTicket));
+    assert.equal((await h.upgradeWs(`?ticket=${encodeURIComponent(expTicket)}`)).status, 401);
+  });
+
+  it('deduplicates multi-tab presence, enforces MAX_CONNECTIONS_PER_USER, and survives hibernation restart', async () => {
+    const h = createHarness();
+    const alice = await h.seedUserAndSession({ id: 'u1', username: 'alice', displayName: 'Alice' });
+    const sockets: FakeWebSocket[] = [];
+
+    for (let i = 0; i < MAX_CONNECTIONS_PER_USER; i += 1) {
+      const t = (await (await h.requestTicket(alice.token)).json()) as { ticket: string };
+      const res = await h.upgradeWs(`?ticket=${encodeURIComponent(t.ticket)}`);
+      assert.equal(res.headers.get('x-test-upgraded'), '101');
+      sockets.push(h.getLastServerSocket());
+    }
+
+    // 6th simultaneous connection is capped with 429
+    const extraTicket = (await (await h.requestTicket(alice.token)).json()) as { ticket: string };
+    assert.equal((await h.upgradeWs(`?ticket=${encodeURIComponent(extraTicket.ticket)}`)).status, 429);
+
+    // Simulate Durable Object hibernation eviction + restart
+    h.simulateHibernationRestart();
+
+    const statusRes = await h.getHub().fetch(new Request('https://realtime.internal/internal/status'));
+    const statusJson = (await statusRes.json()) as { onlineCount: number; socketCount: number };
+    assert.equal(statusJson.onlineCount, 1); // deduplicated across 5 tabs
+    assert.equal(statusJson.socketCount, MAX_CONNECTIONS_PER_USER);
+
+    // Heartbeat on surviving socket after hibernation still works
+    sockets[0].drain();
+    await h.getHub().webSocketMessage(sockets[0], JSON.stringify({ type: 'presence:heartbeat' }));
+    assert.ok(sockets[0].sent.some((m) => m.type === 'presence:pong'));
+  });
+
+  it('enforces private room auth, membership revocation eviction, and session revocation', async () => {
+    const h = createHarness();
+    const owner = await h.seedUserAndSession({ id: 'owner', username: 'owner', displayName: 'Owner' });
+    const member = await h.seedUserAndSession({ id: 'member', username: 'member', displayName: 'Member' });
+    const outsider = await h.seedUserAndSession({ id: 'outsider', username: 'outsider', displayName: 'Outsider' });
+
+    h.seedProject({ id: 'proj-1', slug: 'secret-lab', ownerId: 'owner', memberIds: ['member'] });
+
+    const connectUser = async (token: string) => {
+      const { ticket } = (await (await h.requestTicket(token)).json()) as { ticket: string };
+      assert.equal((await h.upgradeWs(`?ticket=${encodeURIComponent(ticket)}`)).headers.get('x-test-upgraded'), '101');
+      return h.getLastServerSocket();
+    };
+
+    const ownerWs = await connectUser(owner.token);
+    const memberWs = await connectUser(member.token);
+    const outsiderWs = await connectUser(outsider.token);
+    ownerWs.drain();
+    memberWs.drain();
+    outsiderWs.drain();
+
+    // Outsider cannot join or chat in private project room
+    await h.getHub().webSocketMessage(
+      outsiderWs,
+      JSON.stringify({ type: 'room:join', roomScope: 'project:secret-lab', districtId: 'project-district', roomId: 'r1' }),
+    );
+    assert.ok(outsiderWs.drain().some((m) => m.type === 'room:error'));
+
+    // Member joins and chats successfully
+    await h.getHub().webSocketMessage(
+      ownerWs,
+      JSON.stringify({ type: 'room:join', roomScope: 'project:secret-lab', districtId: 'project-district', roomId: 'r1' }),
+    );
+    await h.getHub().webSocketMessage(
+      memberWs,
+      JSON.stringify({ type: 'room:join', roomScope: 'project:secret-lab', districtId: 'project-district', roomId: 'r1' }),
+    );
+    ownerWs.drain();
+    memberWs.drain();
+
+    await h.getHub().webSocketMessage(
+      memberWs,
+      JSON.stringify({ type: 'room:chat', roomScope: 'project:secret-lab', text: 'Private milestone update' }),
+    );
+    assert.ok(ownerWs.drain().some((m) => m.type === 'room:chat'));
+    assert.equal(outsiderWs.drain().some((m) => m.type === 'room:chat'), false);
+
+    // Project event only reaches authorized members
+    await h.getHub().fetch(
+      new Request('https://realtime.internal/internal/project-event', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          projectSlug: 'secret-lab',
+          kind: 'task_created',
+          summary: 'Added task',
+          actorName: 'Owner',
+          at: new Date(h.nowMs()).toISOString(),
+        }),
+      }),
+    );
+    assert.ok(memberWs.drain().some((m) => m.type === 'workspace:event'));
+    assert.equal(outsiderWs.drain().some((m) => m.type === 'workspace:event'), false);
+
+    // Removing member evicts them from project room and blocks further chat
+    h.sqlite.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').run('proj-1', 'member');
+    await h.getHub().fetch(
+      new Request('https://realtime.internal/internal/membership-changed', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ projectSlug: 'secret-lab', userId: 'member' }),
+      }),
+    );
+    assert.ok(memberWs.drain().some((m) => m.type === 'room:error'));
+
+    h.advanceClock(CHAT_RATE_LIMIT_MS + 10);
+    await h.getHub().webSocketMessage(
+      memberWs,
+      JSON.stringify({ type: 'room:chat', roomScope: 'project:secret-lab', text: 'Should be blocked' }),
+    );
+    assert.ok(memberWs.drain().some((m) => m.type === 'room:error'));
+
+    // Session revocation closes open socket immediately and blocks messages
+    h.sqlite.prepare('DELETE FROM sessions WHERE token_hash = ?').run(owner.tokenHash);
+    await h.getHub().fetch(
+      new Request('https://realtime.internal/internal/revoke-session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionTokenHash: owner.tokenHash }),
+      }),
+    );
+    assert.equal(ownerWs.closeInfo?.code, 4001);
+    assert.ok(ownerWs.drain().some((m) => m.type === 'connection:revoked'));
+  });
+
+  it('bounds room history to MAX_ROOM_HISTORY, enforces rate limits & payload limits, and expires stale presence via alarm()', async () => {
+    const h = createHarness();
+    const alice = await h.seedUserAndSession({ id: 'u1', username: 'alice' });
+    const { ticket } = (await (await h.requestTicket(alice.token)).json()) as { ticket: string };
+    await h.upgradeWs(`?ticket=${encodeURIComponent(ticket)}`);
+    const ws = h.getLastServerSocket();
+    ws.drain();
+
+    // Oversized payload is rejected cleanly
+    await h.getHub().webSocketMessage(
+      ws,
+      JSON.stringify({ type: 'room:chat', roomScope: 'public:central-nexus', text: 'x'.repeat(MAX_WS_PAYLOAD_BYTES) }),
+    );
+    assert.ok(ws.drain().some((m) => m.type === 'room:error'));
+
+    // Per-user sliding window chat rate limit kicks in
+    let rateLimited = false;
+    for (let i = 0; i < CHAT_RATE_LIMIT_MAX_PER_WINDOW + 2; i += 1) {
+      h.advanceClock(CHAT_RATE_LIMIT_MS + 10);
+      await h.getHub().webSocketMessage(
+        ws,
+        JSON.stringify({ type: 'room:chat', roomScope: 'public:central-nexus', text: `msg ${i}` }),
+      );
+      if (ws.drain().some((m) => m.type === 'room:error' && m.message.includes('rate limit'))) {
+        rateLimited = true;
+      }
+    }
+    assert.equal(rateLimited, true);
+
+    // Fill room history beyond MAX_ROOM_HISTORY and verify bounded persistence
+    for (let i = 0; i < MAX_ROOM_HISTORY + 12; i += 1) {
+      h.advanceClock(1_500);
+      await h.getHub().webSocketMessage(
+        ws,
+        JSON.stringify({ type: 'room:chat', roomScope: 'public:central-nexus', text: `hist ${i}` }),
+      );
+    }
+    const storedHistory = (await h.state.storage.get<unknown[]>('history:public:central-nexus')) ?? [];
+    assert.equal(storedHistory.length, MAX_ROOM_HISTORY);
+
+    // Stale presence expiry closes socket during alarm()
+    h.advanceClock(PRESENCE_TTL_MS + 1_000);
+    await h.getHub().alarm();
+    assert.equal(ws.readyState, 3);
+
+    const statusRes = await h.getHub().fetch(new Request('https://realtime.internal/internal/status'));
+    const statusJson = (await statusRes.json()) as { onlineCount: number; socketCount: number };
+    assert.equal(statusJson.onlineCount, 0);
+    assert.equal(statusJson.socketCount, 0);
+  });
+});

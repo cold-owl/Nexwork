@@ -15,6 +15,7 @@ export type EndpointSupportState =
   | 'preview-adapter'
   | 'worker-only'
   | 'capability-gated'
+  | 'not-implemented-501'
   | 'deprecated-501';
 
 export type EndpointAuthLevel = 'public' | 'user' | 'mod' | 'admin' | 'webhook';
@@ -49,6 +50,7 @@ export const API_ENDPOINT_CAPABILITY_KEYS = [
   'cloudCompute',
   'voiceChat',
   'payments',
+  'realtime',
 ] as const;
 
 export type ApiCapabilityKey = (typeof API_ENDPOINT_CAPABILITY_KEYS)[number];
@@ -82,6 +84,7 @@ export const API_ENDPOINT_REGISTRY: readonly ApiEndpointRecord[] = [
   { method: 'POST', path: '/api/auth/register', domain: 'auth', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'POST', path: '/api/auth/login', domain: 'auth', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'POST', path: '/api/auth/logout', domain: 'auth', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'POST', path: '/api/auth/logout-all', domain: 'auth', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', notes: 'Revokes all active sessions for the current user and clears session cookie.' },
   { method: 'GET', path: '/api/auth/me', domain: 'auth', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'POST', path: '/api/auth/change-password', domain: 'auth', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'POST', path: '/api/auth/deactivate', domain: 'auth', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
@@ -109,8 +112,8 @@ export const API_ENDPOINT_REGISTRY: readonly ApiEndpointRecord[] = [
   { method: 'POST', path: '/api/projects/:slug/bookmark', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'POST', path: '/api/projects/:slug/join', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'DELETE', path: '/api/projects/:slug/join', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
-  { method: 'PATCH', path: '/api/projects/:slug/members/:userId', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
-  { method: 'DELETE', path: '/api/projects/:slug/members/:userId', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'PATCH', path: '/api/projects/:slug/contributors/:memberUserId', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'DELETE', path: '/api/projects/:slug/contributors/:memberUserId', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'POST', path: '/api/projects/:slug/tasks', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'PATCH', path: '/api/projects/:slug/tasks/:taskId', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'DELETE', path: '/api/projects/:slug/tasks/:taskId', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
@@ -135,35 +138,64 @@ export const API_ENDPOINT_REGISTRY: readonly ApiEndpointRecord[] = [
   { method: 'POST', path: '/api/community/:id/react', domain: 'community', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'POST', path: '/api/community/:id/comments', domain: 'community', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'DELETE', path: '/api/community/:id/comments/:commentId', domain: 'community', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'GET', path: '/api/community/topics', domain: 'community', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0008_v3_community_mentorship.sql' },
+  { method: 'GET', path: '/api/community/topics/subscriptions', domain: 'community', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0008_v3_community_mentorship.sql' },
+  { method: 'POST', path: '/api/community/topics/subscriptions', domain: 'community', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0008_v3_community_mentorship.sql' },
+  { method: 'GET', path: '/api/community/bookmarks', domain: 'community', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0008_v3_community_mentorship.sql' },
+  { method: 'POST', path: '/api/community/:id/bookmark', domain: 'community', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0008_v3_community_mentorship.sql' },
+  { method: 'GET', path: '/api/community/accepted-answers', domain: 'community', auth: 'public', express: 'preview-adapter', worker: 'not-implemented-501', proxy: 'forwarded', migration: '0008_v3_community_mentorship.sql', notes: 'Returns 501 pendingV3Migration on Worker until D1 handler is implemented.' },
+  { method: 'POST', path: '/api/community/:postId/accept-answer', domain: 'community', auth: 'user', express: 'preview-adapter', worker: 'not-implemented-501', proxy: 'forwarded', migration: '0008_v3_community_mentorship.sql', notes: 'Returns 501 pendingV3Migration on Worker until D1 handler is implemented.' },
+  { method: 'GET', path: '/api/community/:postId/revisions', domain: 'community', auth: 'public', express: 'preview-adapter', worker: 'not-implemented-501', proxy: 'forwarded', migration: '0008_v3_community_mentorship.sql', notes: 'Returns 501 pendingV3Migration on Worker until D1 handler is implemented.' },
+  { method: 'GET', path: '/api/community/:postId/related', domain: 'community', auth: 'public', express: 'preview-adapter', worker: 'not-implemented-501', proxy: 'forwarded', migration: '0008_v3_community_mentorship.sql', notes: 'Returns 501 pendingV3Migration on Worker until D1 handler is implemented.' },
+  { method: 'GET', path: '/api/community/reputation/:username', domain: 'community', auth: 'public', express: 'preview-adapter', worker: 'not-implemented-501', proxy: 'forwarded', migration: '0008_v3_community_mentorship.sql', notes: 'Returns 501 pendingV3Migration on Worker until D1 handler is implemented.' },
   { method: 'GET', path: '/api/search', domain: 'search', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'POST', path: '/api/reports', domain: 'moderation', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'GET', path: '/api/users/search', domain: 'users', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'PATCH', path: '/api/users/me', domain: 'users', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'GET', path: '/api/users/me/export', domain: 'users', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'GET', path: '/api/users/me/coordination', domain: 'users', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'PATCH', path: '/api/users/me/coordination', domain: 'users', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'GET', path: '/api/users/me/personalization', domain: 'users', auth: 'user', express: 'preview-adapter', worker: 'missing', proxy: 'forwarded', notes: 'Express preview in-memory preference store; not yet backed by D1 on Worker.' },
+  { method: 'PATCH', path: '/api/users/me/personalization', domain: 'users', auth: 'user', express: 'preview-adapter', worker: 'missing', proxy: 'forwarded', notes: 'Express preview in-memory preference store; not yet backed by D1 on Worker.' },
+  { method: 'DELETE', path: '/api/users/me/personalization', domain: 'users', auth: 'user', express: 'preview-adapter', worker: 'missing', proxy: 'forwarded', notes: 'Express preview in-memory preference store; not yet backed by D1 on Worker.' },
   { method: 'GET', path: '/api/users/:username', domain: 'users', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'GET', path: '/api/presence/summary', domain: 'presence', auth: 'public', express: 'preview-adapter', worker: 'missing', proxy: 'forwarded', notes: 'Express preview realtime presence summary; Worker uses Durable Objects via /api/realtime/status.' },
   { method: 'GET', path: '/api/dashboard', domain: 'dashboard', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'GET', path: '/api/notifications', domain: 'notifications', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'GET', path: '/api/notifications/preferences', domain: 'notifications', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'PATCH', path: '/api/notifications/preferences', domain: 'notifications', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'POST', path: '/api/notifications/:id/read', domain: 'notifications', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
   { method: 'POST', path: '/api/notifications/read-all', domain: 'notifications', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'GET', path: '/api/invitations/mine', domain: 'invitations', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'POST', path: '/api/invitations/:id/respond', domain: 'invitations', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded' },
+  { method: 'POST', path: '/api/webhooks/github', domain: 'webhooks', auth: 'webhook', express: 'parity', worker: 'parity', proxy: 'forwarded', notes: 'HMAC-verified GitHub webhook receiver; exempt from browser Origin CSRF.' },
 
   // GitHub OAuth & Ecosystem
   { method: 'GET', path: '/api/github/status', domain: 'github', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'githubOAuth' },
   { method: 'GET', path: '/api/github/oauth/start', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubOAuth' },
   { method: 'GET', path: '/api/github/oauth/launch', domain: 'github', auth: 'public', express: 'worker-only', worker: 'capability-gated', proxy: 'direct-only', capabilityKey: 'githubOAuth', migration: '0019_github_oauth_connections.sql' },
   { method: 'GET', path: '/api/github/oauth/callback', domain: 'github', auth: 'public', express: 'worker-only', worker: 'capability-gated', proxy: 'direct-only', capabilityKey: 'githubOAuth', migration: '0019_github_oauth_connections.sql' },
-  { method: 'GET', path: '/api/github/callback', domain: 'github', auth: 'public', express: 'deprecated-501', worker: 'deprecated-501', proxy: 'forwarded', notes: 'Legacy alias superseded by /api/github/oauth/callback.' },
+  { method: 'GET', path: '/api/github/callback', domain: 'github', auth: 'public', express: 'preview-adapter', worker: 'deprecated-501', proxy: 'forwarded', notes: 'Legacy callback: Express preview implements PKCE callback adapter when credentials are set; Worker returns 501 pointing to /api/github/oauth/callback.' },
   { method: 'GET', path: '/api/github/connection', domain: 'github', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'githubOAuth' },
   { method: 'DELETE', path: '/api/github/connection', domain: 'github', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'githubOAuth' },
   { method: 'GET', path: '/api/github/capabilities', domain: 'github', auth: 'user', express: 'preview-adapter', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
   { method: 'GET', path: '/api/github/profile', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
   { method: 'GET', path: '/api/github/repositories', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
   { method: 'POST', path: '/api/github/repositories', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
+  { method: 'ANY', path: '/api/github/repositories/:owner/:repo/*', domain: 'github', auth: 'user', express: 'missing', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
   { method: 'GET', path: '/api/github/activity', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
   { method: 'GET', path: '/api/github/analytics', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
   { method: 'GET', path: '/api/github/github-projects', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
   { method: 'GET', path: '/api/github/notifications', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
   { method: 'POST', path: '/api/github/notifications/sync', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
   { method: 'GET', path: '/api/github/organizations', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
+  { method: 'GET', path: '/api/github/organizations/:org/repos', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql', notes: 'Express returns 503 via app.use(/api/github/organizations) mount.' },
+  { method: 'GET', path: '/api/github/organizations/:org/teams', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql', notes: 'Express returns 503 via app.use(/api/github/organizations) mount.' },
+  { method: 'GET', path: '/api/github/copilot', domain: 'github', auth: 'user', express: 'missing', worker: 'worker-only', proxy: 'forwarded', capabilityKey: 'githubEcosystem', notes: 'Worker-only informational route explaining GitHub OAuth does not expose Copilot APIs.' },
+  { method: 'GET', path: '/api/github/packages', domain: 'github', auth: 'user', express: 'missing', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
+  { method: 'POST', path: '/api/github/import-preview', domain: 'github', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'githubOAuth' },
   { method: 'POST', path: '/api/github/import-project', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
-  { method: 'ANY', path: '/api/projects/:slug/github', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
+  { method: 'ANY', path: '/api/projects/:slug/github/*', domain: 'github', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'githubEcosystem', migration: '0020_github_ecosystem_integration.sql' },
 
   // Draftwork Ecosystem (now backed by real preview adapter on Express + D1 on Worker!)
   { method: 'GET', path: '/api/challenges/meta', domain: 'ecosystem', auth: 'public', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', capabilityKey: 'ecosystem', migration: '0021_draftwork_ecosystem.sql' },
@@ -185,6 +217,8 @@ export const API_ENDPOINT_REGISTRY: readonly ApiEndpointRecord[] = [
   { method: 'POST', path: '/api/guilds/:slug/squads/:squadId/join', domain: 'ecosystem', auth: 'user', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', capabilityKey: 'ecosystem', migration: '0021_draftwork_ecosystem.sql' },
   { method: 'POST', path: '/api/guilds/:slug/invitations', domain: 'ecosystem', auth: 'user', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', capabilityKey: 'ecosystem', migration: '0021_draftwork_ecosystem.sql' },
   { method: 'POST', path: '/api/guilds/invitations/:inviteId/respond', domain: 'ecosystem', auth: 'user', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', capabilityKey: 'ecosystem', migration: '0021_draftwork_ecosystem.sql' },
+  { method: 'PATCH', path: '/api/guilds/:slug/members/:userId', domain: 'ecosystem', auth: 'user', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', capabilityKey: 'ecosystem', migration: '0021_draftwork_ecosystem.sql' },
+  { method: 'POST', path: '/api/guilds/:slug/challenges', domain: 'ecosystem', auth: 'user', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', capabilityKey: 'ecosystem', migration: '0021_draftwork_ecosystem.sql' },
 
   { method: 'GET', path: '/api/collaboration/roles', domain: 'ecosystem', auth: 'public', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', capabilityKey: 'ecosystem', migration: '0021_draftwork_ecosystem.sql' },
   { method: 'POST', path: '/api/collaboration/roles', domain: 'ecosystem', auth: 'user', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', capabilityKey: 'ecosystem', migration: '0021_draftwork_ecosystem.sql' },
@@ -232,8 +266,9 @@ export const API_ENDPOINT_REGISTRY: readonly ApiEndpointRecord[] = [
   { method: 'POST', path: '/api/academy/plan/generate', domain: 'academy', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'academyAi', migration: '0027_ai_authored_academy_plans.sql' },
   { method: 'PUT', path: '/api/academy/profile', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0026_the_academy.sql' },
   { method: 'GET', path: '/api/academy/lessons/:lessonId', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0026_the_academy.sql' },
-  { method: 'POST', path: '/api/academy/lessons/:lessonId/session/start', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0028_academy_integrity_and_quotas.sql' },
-  { method: 'POST', path: '/api/academy/lessons/:lessonId/session/heartbeat', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0028_academy_integrity_and_quotas.sql' },
+  { method: 'POST', path: '/api/academy/lessons/:lessonId/session/start', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0030_academy_session_lifecycle.sql' },
+  { method: 'POST', path: '/api/academy/lessons/:lessonId/session/heartbeat', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0030_academy_session_lifecycle.sql' },
+  { method: 'POST', path: '/api/academy/lessons/:lessonId/session/close', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0030_academy_session_lifecycle.sql' },
   { method: 'POST', path: '/api/academy/lessons/:lessonId/progress', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0026_the_academy.sql' },
   { method: 'POST', path: '/api/academy/submissions', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0026_the_academy.sql' },
   { method: 'GET', path: '/api/academy/mentor/messages', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0026_the_academy.sql' },
@@ -245,11 +280,55 @@ export const API_ENDPOINT_REGISTRY: readonly ApiEndpointRecord[] = [
   { method: 'POST', path: '/api/academy/forum/:id/accept', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0026_the_academy.sql' },
   { method: 'POST', path: '/api/academy/forum/:id/report', domain: 'academy', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'academy', migration: '0026_the_academy.sql' },
 
-  // Modular platform subsystems (v3, v4, Network, v6, v7 Gaming, v8 Nysor Lobby, AI Assistant)
+  // Project automations (Express preview adapter; Worker returns 501 pendingV3Migration)
+  { method: 'GET', path: '/api/projects/:slug/automations', domain: 'automation', auth: 'user', express: 'preview-adapter', worker: 'not-implemented-501', proxy: 'forwarded', migration: '0010_v3_ai_automation_admin.sql', notes: 'Returns 501 pendingV3Migration on Worker until D1 handler is implemented.' },
+  { method: 'POST', path: '/api/projects/:slug/automations', domain: 'automation', auth: 'user', express: 'preview-adapter', worker: 'not-implemented-501', proxy: 'forwarded', migration: '0010_v3_ai_automation_admin.sql', notes: 'Returns 501 pendingV3Migration on Worker until D1 handler is implemented.' },
+  { method: 'POST', path: '/api/projects/:slug/automations/:id/dry-run', domain: 'automation', auth: 'user', express: 'preview-adapter', worker: 'not-implemented-501', proxy: 'forwarded', migration: '0010_v3_ai_automation_admin.sql', notes: 'Returns 501 pendingV3Migration on Worker until D1 handler is implemented.' },
+  { method: 'DELETE', path: '/api/projects/:slug/automations/:id', domain: 'automation', auth: 'user', express: 'preview-adapter', worker: 'not-implemented-501', proxy: 'forwarded', migration: '0010_v3_ai_automation_admin.sql', notes: 'Returns 501 pendingV3Migration on Worker until D1 handler is implemented.' },
+
+  // Phase 2.6 project collaboration extensions (invitations, dependencies, reactions, onboarding, docs, ADRs, RFCs, changelog, templates, attachments, updates)
+  { method: 'ANY', path: '/api/projects/:slug/invitations/*', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+  { method: 'ANY', path: '/api/projects/:slug/tasks/*', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+  { method: 'ANY', path: '/api/projects/:slug/discussions/*', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+  { method: 'ANY', path: '/api/projects/:slug/onboarding/*', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+  { method: 'ANY', path: '/api/projects/:slug/docs/*', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+  { method: 'POST', path: '/api/projects/:slug/diagrams/validate', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+  { method: 'ANY', path: '/api/projects/:slug/adrs/*', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+  { method: 'ANY', path: '/api/projects/:slug/rfcs/*', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+  { method: 'ANY', path: '/api/projects/:slug/changelog/*', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+  { method: 'ANY', path: '/api/projects/:slug/task-templates/*', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+  { method: 'ANY', path: '/api/projects/:slug/attachments/*', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+  { method: 'ANY', path: '/api/projects/:slug/updates/*', domain: 'projects', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0004_phase26_collaboration.sql' },
+
+  // Modular platform subsystems (v3, v4, Network, v6, v7 Gaming, v8 Nysor Lobby, AI Assistant, Realtime)
+  { method: 'ANY', path: '/api/api-keys/*', domain: 'api-keys', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0010_v3_ai_automation_admin.sql' },
+  { method: 'ANY', path: '/api/mentorship/*', domain: 'mentorship', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0008_v3_community_mentorship.sql' },
+  { method: 'ANY', path: '/api/organizations/*', domain: 'organizations', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0009_v3_orgs_opportunities.sql' },
+  { method: 'ANY', path: '/api/opportunities/*', domain: 'opportunities', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0009_v3_orgs_opportunities.sql' },
+  { method: 'ANY', path: '/api/talent/*', domain: 'talent', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0009_v3_orgs_opportunities.sql' },
+  { method: 'ANY', path: '/api/portfolio/*', domain: 'portfolio', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'GET', path: '/api/case-studies/:username/:slug', domain: 'portfolio', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'GET', path: '/api/reputation/:username', domain: 'reputation', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'GET', path: '/api/marketplace/meta', domain: 'marketplace', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'ANY', path: '/api/freelance/*', domain: 'freelance', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'ANY', path: '/api/hiring/*', domain: 'hiring', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'ANY', path: '/api/contracts/*', domain: 'contracts', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'ANY', path: '/api/achievements/*', domain: 'achievements', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'ANY', path: '/api/eligibility/*', domain: 'eligibility', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'ANY', path: '/api/disputes/*', domain: 'disputes', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'POST', path: '/api/attribution-disputes', domain: 'disputes', auth: 'user', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'GET', path: '/api/admin/attribution-disputes', domain: 'disputes', auth: 'mod', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', migration: '0005_v4_portfolio_marketplace.sql' },
+  { method: 'ANY', path: '/api/payments/*', domain: 'payments', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'payments' },
+  { method: 'ANY', path: '/api/cloud/*', domain: 'cloud', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'cloudCompute' },
+  { method: 'ANY', path: '/api/extensions/*', domain: 'extensions', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0013_v6_extensions_cloud.sql' },
+  { method: 'GET', path: '/api/network/voice/status', domain: 'network', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', capabilityKey: 'voiceChat' },
+  { method: 'PATCH', path: '/api/network/spaces/:slug/members/:userId', domain: 'network', auth: 'user', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', migration: '0011_network_social_discovery.sql' },
   { method: 'ANY', path: '/api/network/*', domain: 'network', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0011_network_social_discovery.sql' },
   { method: 'ANY', path: '/api/gaming/*', domain: 'gaming', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0014_v7_gaming_hub.sql' },
   { method: 'ANY', path: '/api/nysor/*', domain: 'nysor', auth: 'public', express: 'parity', worker: 'parity', proxy: 'forwarded', migration: '0015_v8_nysor_lobby.sql' },
   { method: 'ANY', path: '/api/ai/*', domain: 'ai', auth: 'user', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'aiAssistant' },
+  { method: 'GET', path: '/api/realtime/status', domain: 'realtime', auth: 'public', express: 'preview-adapter', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'realtime', migration: '0031_realtime_tickets.sql' },
+  { method: 'POST', path: '/api/realtime/ticket', domain: 'realtime', auth: 'user', express: 'preview-adapter', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'realtime', migration: '0031_realtime_tickets.sql', notes: 'Issues 30s single-use origin-bound WebSocket connection ticket; stores only SHA-256 hash.' },
   { method: 'ANY', path: '/api/admin/*', domain: 'admin', auth: 'mod', express: 'parity', worker: 'parity', proxy: 'forwarded' },
 ];
 
@@ -260,6 +339,9 @@ export function buildEndpointRegistrySummary() {
     expressPreviewAdapter: 0,
     expressCapabilityGated: 0,
     expressWorkerOnly: 0,
+    expressMissing: 0,
+    workerMissing: 0,
+    notImplemented501: 0,
     deprecated501: 0,
   };
   for (const r of API_ENDPOINT_REGISTRY) {
@@ -267,6 +349,9 @@ export function buildEndpointRegistrySummary() {
     else if (r.express === 'preview-adapter') counts.expressPreviewAdapter += 1;
     else if (r.express === 'capability-gated') counts.expressCapabilityGated += 1;
     else if (r.express === 'worker-only') counts.expressWorkerOnly += 1;
+    else if (r.express === 'missing') counts.expressMissing += 1;
+    if (r.worker === 'missing') counts.workerMissing += 1;
+    if (r.express === 'not-implemented-501' || r.worker === 'not-implemented-501') counts.notImplemented501 += 1;
     if (r.express === 'deprecated-501' || r.worker === 'deprecated-501') counts.deprecated501 += 1;
   }
   return counts;
