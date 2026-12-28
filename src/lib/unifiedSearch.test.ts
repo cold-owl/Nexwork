@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { queryUnifiedWorld } from './unifiedSearch';
+import { isPhysicalSearchResult, queryUnifiedWorld } from './unifiedSearch';
 
 test('empty query returns core spatial locations first', () => {
   const results = queryUnifiedWorld('');
@@ -36,3 +36,23 @@ test('searching architecture topic finds clean architecture diagram route', () =
   const results = queryUnifiedWorld('clean architecture');
   assert.ok(results.some((r) => r.group === 'Architecture' && r.route?.startsWith('/academy/architecture')));
 });
+
+test('physical search results preserve roomId, buildingId, and Observatory district resolution', () => {
+  const roadmapHit = queryUnifiedWorld('roadmaps').find((r) => r.route === '/discover?view=roadmap');
+  assert.ok(roadmapHit);
+  assert.equal(isPhysicalSearchResult(roadmapHit), true);
+  assert.equal(roadmapHit.districtId, 'observatory');
+  assert.ok(roadmapHit.roomId);
+  assert.ok(roadmapHit.buildingId);
+
+  const academyLabHit = queryUnifiedWorld('labs').find((r) => r.group === 'Academy');
+  assert.ok(academyLabHit);
+  assert.equal(isPhysicalSearchResult(academyLabHit), true);
+  assert.equal(academyLabHit.districtId, 'the-academy');
+  assert.ok(academyLabHit.roomId);
+
+  const actionHit = queryUnifiedWorld('settings').find((r) => r.group === 'Action');
+  assert.ok(actionHit);
+  assert.equal(isPhysicalSearchResult(actionHit), false);
+});
+

@@ -1828,13 +1828,59 @@ export const NOCTURNE_ENDPOINT_ROOMS: readonly SpatialEndpointRoom[] = [
   }),
 ];
 
+export const VALID_ACADEMY_CHAMBERS: ReadonlySet<string> = new Set([
+  'entrance',
+  'languages',
+  'architecture',
+  'labs',
+  'library',
+  'theatre',
+  'assignments',
+  'forum',
+  'mentor',
+  'achievements',
+]);
+
+function splitUrlPathAndSearch(pathname: string, explicitSearch = ''): { path: string; search: string } {
+  const raw = pathname || '/';
+  const hashIdx = raw.indexOf('#');
+  const noHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const qIndex = noHash.indexOf('?');
+  const pathPart = qIndex >= 0 ? noHash.slice(0, qIndex) : noHash;
+  const embeddedSearch = qIndex >= 0 ? noHash.slice(qIndex + 1) : '';
+  const effectiveSearch = explicitSearch
+    ? explicitSearch.startsWith('?')
+      ? explicitSearch.slice(1)
+      : explicitSearch
+    : embeddedSearch;
+  const normalizedPath = (pathPart || '/').toLowerCase().replace(/\/+$/, '') || '/';
+  return { path: normalizedPath, search: effectiveSearch };
+}
+
+function safeDecodeSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+const SINGLE_SEGMENT_PROJECT_RE = /^\/projects\/([^/]+)$/i;
+const SINGLE_SEGMENT_ORG_RE = /^\/organizations\/([^/]+)$/i;
+const SINGLE_SEGMENT_GUILD_RE = /^\/guilds\/([^/]+)$/i;
+const SINGLE_SEGMENT_CHALLENGE_RE = /^\/challenges\/([^/]+)$/i;
+const SINGLE_SEGMENT_USER_RE = /^\/u\/([^/]+)$/i;
+const USER_PORTFOLIO_RE = /^\/u\/([^/]+)\/portfolio$/i;
+const PORTFOLIO_ALIAS_RE = /^\/portfolio\/([^/]+)$/i;
+const SINGLE_SEGMENT_ACADEMY_RE = /^\/academy\/([^/]+)$/i;
+
 /**
  * Resolve any live URL (`pathname` + optional `search`) to its exact dedicated
- * room entry in `NOCTURNE_ENDPOINT_ROOMS`.
+ * room entry in `NOCTURNE_ENDPOINT_ROOMS` using strict segment-boundary matching.
  */
 export function resolveEndpointRoomForUrl(pathname: string, search = ''): SpatialEndpointRoom {
-  const path = (pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
-  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const { path, search: effectiveSearch } = splitUrlPathAndSearch(pathname, search);
+  const params = new URLSearchParams(effectiveSearch);
   const tab = params.get('tab')?.toLowerCase() ?? null;
   const section = params.get('section')?.toLowerCase() ?? null;
   const track = params.get('track')?.toLowerCase() ?? null;
@@ -1849,16 +1895,16 @@ export function resolveEndpointRoomForUrl(pathname: string, search = ''): Spatia
   if (path === '/verify-email') return byId('auth-verify');
   if (path === '/forgot-password') return byId('auth-forgot');
   if (path === '/reset-password') return byId('auth-reset');
-  if (path.startsWith('/settings')) return byId('settings');
-  if (path.startsWith('/ecosystem')) return byId('ecosystem');
-  if (path.startsWith('/contact')) return byId('contact');
-  if (path.startsWith('/admin')) return byId('admin');
+  if (path === '/settings') return byId('settings');
+  if (path === '/ecosystem') return byId('ecosystem');
+  if (path === '/contact') return byId('contact');
+  if (path === '/admin') return byId('admin');
 
-  if (path.startsWith('/discover')) {
+  if (path === '/discover') {
     return view === 'roadmap' ? byId('observatory-roadmap') : byId('discover');
   }
   if (path === '/projects/create') return byId('project-create');
-  if (path.startsWith('/projects/')) {
+  if (SINGLE_SEGMENT_PROJECT_RE.test(path)) {
     if (tab === 'tasks') return byId('project-tasks');
     if (tab === 'roadmap') return byId('project-roadmap');
     if (tab === 'knowledge' || tab === 'docs') return byId('project-docs');
@@ -1869,11 +1915,11 @@ export function resolveEndpointRoomForUrl(pathname: string, search = ''): Spatia
     if (tab === 'activity') return byId('project-activity');
     return byId('project-overview');
   }
-  if (path.startsWith('/extensions')) return byId('extensions');
+  if (path === '/extensions') return byId('extensions');
   if (path === '/organizations') return byId('organizations');
-  if (path.startsWith('/organizations/')) return byId('organization-detail');
+  if (SINGLE_SEGMENT_ORG_RE.test(path)) return byId('organization-detail');
 
-  if (path.startsWith('/dashboard')) {
+  if (path === '/dashboard') {
     const status = params.get('status')?.toLowerCase() ?? null;
     if (status === 'open') return byId('dashboard-backlog');
     if (status === 'in_progress') return byId('dashboard-in-progress');
@@ -1881,21 +1927,21 @@ export function resolveEndpointRoomForUrl(pathname: string, search = ''): Spatia
     if (status === 'completed') return byId('dashboard-completed');
     return byId('dashboard');
   }
-  if (path.startsWith('/cloud')) return byId('cloud');
-  if (path.startsWith('/assistant')) return byId('assistant');
+  if (path === '/cloud') return byId('cloud');
+  if (path === '/assistant') return byId('assistant');
 
-  if (path.startsWith('/repositories')) return byId('repositories');
-  if (path.startsWith('/search')) return byId('search');
-  if (path.startsWith('/about')) return byId('about');
-  if (path.startsWith('/guidelines')) return byId('guidelines');
-  if (path.startsWith('/privacy')) return byId('privacy');
-  if (path.startsWith('/terms')) return byId('terms');
+  if (path === '/repositories') return byId('repositories');
+  if (path === '/search') return byId('search');
+  if (path === '/about') return byId('about');
+  if (path === '/guidelines') return byId('guidelines');
+  if (path === '/privacy') return byId('privacy');
+  if (path === '/terms') return byId('terms');
 
-  if (path.startsWith('/roadmap') || path.startsWith('/analytics')) return byId('observatory-roadmap');
-  if (path.startsWith('/notifications')) return byId('notifications');
+  if (path === '/roadmap' || path === '/analytics') return byId('observatory-roadmap');
+  if (path === '/notifications') return byId('notifications');
 
-  if (path.startsWith('/community')) return byId('community');
-  if (path.startsWith('/network')) {
+  if (path === '/community') return byId('community');
+  if (path === '/network') {
     if (tab === 'messages') return byId('network-messages');
     if (tab === 'spaces') return byId('network-spaces');
     if (tab === 'events') return byId('network-events');
@@ -1904,24 +1950,23 @@ export function resolveEndpointRoomForUrl(pathname: string, search = ''): Spatia
     return byId('network-discover');
   }
   if (path === '/guilds') return byId('guilds');
-  if (path.startsWith('/guilds/')) return byId('guild-detail');
-  if (path.startsWith('/collaboration')) return byId('collaboration');
-  if (path.startsWith('/opportunities')) return byId('opportunities');
-  if (path.startsWith('/talent')) return byId('talent');
-  if (path.startsWith('/portfolio/')) return byId('portfolio');
-  if (path.startsWith('/u/') && path.endsWith('/portfolio')) return byId('portfolio');
-  if (path.startsWith('/u/')) return byId('profile');
+  if (SINGLE_SEGMENT_GUILD_RE.test(path)) return byId('guild-detail');
+  if (path === '/collaboration') return byId('collaboration');
+  if (path === '/opportunities') return byId('opportunities');
+  if (path === '/talent') return byId('talent');
+  if (PORTFOLIO_ALIAS_RE.test(path) || USER_PORTFOLIO_RE.test(path)) return byId('portfolio');
+  if (SINGLE_SEGMENT_USER_RE.test(path)) return byId('profile');
 
-  if (path.startsWith('/gaming')) {
+  if (path === '/gaming') {
     return track === 'nysor' ? byId('gaming-nysor') : byId('gaming');
   }
-  if (path.startsWith('/nysor')) return byId('nysor-lobby');
+  if (path === '/nysor') return byId('nysor-lobby');
   if (path === '/challenges') return byId('challenges');
-  if (path.startsWith('/challenges/')) return byId('challenge-detail');
-  if (path.startsWith('/leaderboards')) return byId('leaderboards');
-  if (path.startsWith('/achievements')) return byId('achievements');
+  if (SINGLE_SEGMENT_CHALLENGE_RE.test(path)) return byId('challenge-detail');
+  if (path === '/leaderboards') return byId('leaderboards');
+  if (path === '/achievements') return byId('achievements');
 
-  if (path.startsWith('/wallet') || path.startsWith('/credits')) {
+  if (path === '/wallet' || path === '/credits') {
     if (section === 'dp') return byId('wallet-dp');
     if (section === 'reputation') return byId('wallet-reputation');
     if (section === 'commerce') return byId('wallet-commerce');
@@ -1930,20 +1975,18 @@ export function resolveEndpointRoomForUrl(pathname: string, search = ''): Spatia
     if (section === 'timeline') return byId('wallet-timeline');
     return byId('wallet-overview');
   }
-  if (path.startsWith('/services') || path.startsWith('/orders')) return byId('services');
+  if (path === '/services' || path === '/orders') return byId('services');
 
-  if (path === '/academy' || path === '/academy/entrance') return byId('academy-entrance');
-  if (path === '/academy/languages') return byId('academy-languages');
-  if (path === '/academy/architecture') return byId('academy-architecture');
-  if (path === '/academy/labs') return byId('academy-labs');
-  if (path === '/academy/library') return byId('academy-library');
-  if (path === '/academy/theatre') return byId('academy-theatre');
-  if (path === '/academy/assignments') return byId('academy-assignments');
-  if (path === '/academy/forum') return byId('academy-forum');
-  if (path === '/academy/mentor') return byId('academy-mentor');
-  if (path === '/academy/achievements') return byId('academy-achievements');
-  if (path.startsWith('/academy/')) return byId('academy-entrance');
-  if (path.startsWith('/mentorship')) return byId('mentorship');
+  if (path === '/academy') return byId('academy-entrance');
+  const academyMatch = SINGLE_SEGMENT_ACADEMY_RE.exec(path);
+  if (academyMatch) {
+    const chamber = safeDecodeSegment(academyMatch[1]).toLowerCase();
+    if (VALID_ACADEMY_CHAMBERS.has(chamber)) {
+      return byId(`academy-${chamber}`);
+    }
+    return byId('home');
+  }
+  if (path === '/mentorship') return byId('mentorship');
 
   return byId('home');
 }
@@ -1955,32 +1998,14 @@ const RECOGNIZED_EXACT_PATHS: ReadonlySet<string> = new Set([
   '/verify-email',
   '/forgot-password',
   '/reset-password',
-  '/projects/create',
-  '/organizations',
-  '/guilds',
-  '/challenges',
-  '/academy',
-  '/academy/entrance',
-  '/academy/languages',
-  '/academy/architecture',
-  '/academy/labs',
-  '/academy/library',
-  '/academy/theatre',
-  '/academy/assignments',
-  '/academy/forum',
-  '/academy/mentor',
-  '/academy/achievements',
-]);
-
-const RECOGNIZED_PREFIXES: readonly string[] = [
   '/settings',
   '/ecosystem',
   '/contact',
   '/admin',
   '/discover',
-  '/projects/',
+  '/projects/create',
   '/extensions',
-  '/organizations/',
+  '/organizations',
   '/dashboard',
   '/cloud',
   '/assistant',
@@ -1995,33 +2020,46 @@ const RECOGNIZED_PREFIXES: readonly string[] = [
   '/notifications',
   '/community',
   '/network',
-  '/guilds/',
+  '/guilds',
   '/collaboration',
   '/opportunities',
   '/talent',
-  '/portfolio/',
-  '/u/',
   '/gaming',
   '/nysor',
-  '/challenges/',
+  '/challenges',
   '/leaderboards',
   '/achievements',
   '/wallet',
   '/credits',
   '/services',
   '/orders',
-  '/academy/',
+  '/academy',
   '/mentorship',
+]);
+
+const RECOGNIZED_DYNAMIC_PATTERNS: readonly RegExp[] = [
+  SINGLE_SEGMENT_PROJECT_RE,
+  SINGLE_SEGMENT_ORG_RE,
+  SINGLE_SEGMENT_GUILD_RE,
+  SINGLE_SEGMENT_CHALLENGE_RE,
+  SINGLE_SEGMENT_USER_RE,
+  USER_PORTFOLIO_RE,
+  PORTFOLIO_ALIAS_RE,
 ];
 
 /**
- * Returns true when `pathname` corresponds to a known application route in the city registry.
- * Distinguishes unknown 404 paths from Central Nexus Arrival Courtyard (`/`).
+ * Returns true strictly when `pathname` matches a real route declared in `src/App.tsx`.
+ * Strips any embedded query/hash before matching and rejects invalid prefixes (e.g. `/communityx`)
+ * and unknown multi-segment or unknown Academy chamber URLs.
  */
 export function isRecognizedEndpointUrl(pathname: string): boolean {
-  const path = (pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+  const { path } = splitUrlPathAndSearch(pathname);
   if (RECOGNIZED_EXACT_PATHS.has(path)) return true;
-  return RECOGNIZED_PREFIXES.some((prefix) => path.startsWith(prefix));
+  const academyMatch = SINGLE_SEGMENT_ACADEMY_RE.exec(path);
+  if (academyMatch) {
+    return VALID_ACADEMY_CHAMBERS.has(safeDecodeSegment(academyMatch[1]).toLowerCase());
+  }
+  return RECOGNIZED_DYNAMIC_PATTERNS.some((re) => re.test(path));
 }
 
 export function getEndpointRoomsByDistrict(districtId: MasterplanDistrictId): SpatialEndpointRoom[] {
@@ -2032,8 +2070,66 @@ export function getEndpointRoomByRoomId(roomId: string): SpatialEndpointRoom | u
   return NOCTURNE_ENDPOINT_ROOMS.find((r) => r.roomId === roomId);
 }
 
+const DYNAMIC_PARAM_RE = /:[a-zA-Z0-9_]+/;
+
+/** Returns true when the room's canonical route contains a dynamic path parameter (e.g. `:slug`, `:username`). */
+export function isDynamicRouteTemplate(route: string): boolean {
+  const pathOnly = route.split('?')[0].split('#')[0];
+  return DYNAMIC_PARAM_RE.test(pathOnly);
+}
+
+export interface DynamicRouteContext {
+  slug?: string;
+  projectSlug?: string;
+  orgSlug?: string;
+  guildSlug?: string;
+  challengeSlug?: string;
+  username?: string;
+  chamber?: string;
+}
+
+/**
+ * Build a concrete navigable route for a room when valid dynamic context exists.
+ * Returns `null` when required dynamic parameters are missing so callers never
+ * silently redirect a parameterized room label to an unrelated generic page.
+ */
+export function resolveDynamicRouteWithContext(
+  room: SpatialEndpointRoom,
+  context: DynamicRouteContext = {},
+): string | null {
+  if (!isDynamicRouteTemplate(room.route)) {
+    return room.route;
+  }
+
+  let resolved = room.route;
+  if (resolved.includes(':slug')) {
+    let slug = context.slug;
+    if (resolved.startsWith('/projects/')) slug = context.projectSlug ?? context.slug;
+    else if (resolved.startsWith('/organizations/')) slug = context.orgSlug ?? context.slug;
+    else if (resolved.startsWith('/guilds/')) slug = context.guildSlug ?? context.slug;
+    else if (resolved.startsWith('/challenges/')) slug = context.challengeSlug ?? context.slug;
+    if (!slug || !slug.trim()) return null;
+    resolved = resolved.replace(':slug', encodeURIComponent(slug.trim()));
+  }
+  if (resolved.includes(':username')) {
+    const username = context.username?.trim();
+    if (!username) return null;
+    resolved = resolved.replace(':username', encodeURIComponent(username));
+  }
+  if (resolved.includes(':chamber')) {
+    const chamber = context.chamber?.trim().toLowerCase();
+    if (!chamber || !VALID_ACADEMY_CHAMBERS.has(chamber)) return null;
+    resolved = resolved.replace(':chamber', encodeURIComponent(chamber));
+  }
+  return resolved;
+}
+
+/**
+ * Returns a safe browsable parent directory route when jumping without dynamic item context.
+ * Generic navigation UIs should exclude parameterized rooms (via `isDynamicRouteTemplate`)
+ * rather than presenting them as specific item destinations.
+ */
 export function getConcreteNavigationRoute(room: SpatialEndpointRoom): string {
-  // Replace dynamic route params with safe browsable fallback parent routes when jumping from directory
   if (room.route.includes(':slug')) {
     if (room.route.startsWith('/projects/')) return '/discover';
     if (room.route.startsWith('/organizations/')) return '/organizations';

@@ -447,42 +447,76 @@ export function getDistrictForRoute(pathname: string): WorldDistrictId {
   const path = (pathname || '/').toLowerCase().split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
   if (path === '/') return 'home';
 
-  // Handle route aliases and secondary pages before broad prefixes. A route that
-  // is not the home route must never fall through to "home", which activates the
-  // city overview and overlays the Atlas on ordinary application pages.
-  if (path.startsWith('/dashboard') || path.startsWith('/notifications') || path.startsWith('/assistant')) {
+  // Handle exact and single-segment routes matching src/App.tsx. Invalid prefixes
+  // (e.g. /communityx, /walletfoo) must never match valid districts.
+  if (path === '/dashboard' || path === '/notifications' || path === '/assistant') {
     return 'dashboard';
   }
-  if (path.startsWith('/nysor')) return 'nysor';
-  if (path.startsWith('/academy') || path.startsWith('/mentorship')) return 'academy';
-  if (path.startsWith('/gaming') || path.startsWith('/challenges') || path.startsWith('/leaderboards') || path.startsWith('/achievements')) {
+  if (path === '/nysor') return 'nysor';
+  if (path === '/academy' || /^\/academy\/(entrance|languages|architecture|labs|library|theatre|assignments|forum|mentor|achievements)$/.test(path) || path === '/mentorship') {
+    return 'academy';
+  }
+  if (
+    path === '/gaming' ||
+    path === '/challenges' ||
+    /^\/challenges\/[^/]+$/.test(path) ||
+    path === '/leaderboards' ||
+    path === '/achievements'
+  ) {
     return 'gaming';
   }
-  if (path.startsWith('/wallet') || path.startsWith('/credits') || path.startsWith('/commerce') ||
-      path.startsWith('/cloud') || path.startsWith('/services') || path.startsWith('/orders')) {
+  if (
+    path === '/wallet' ||
+    path === '/credits' ||
+    path === '/cloud' ||
+    path === '/services' ||
+    path === '/orders'
+  ) {
     return 'wallet';
   }
-  if (path.startsWith('/community') || path.startsWith('/network') || path.startsWith('/guilds') ||
-      path.startsWith('/collaboration') ||
-      path.startsWith('/opportunities') || path.startsWith('/talent')) {
+  if (
+    path === '/community' ||
+    path === '/network' ||
+    path === '/guilds' ||
+    /^\/guilds\/[^/]+$/.test(path) ||
+    path === '/collaboration' ||
+    path === '/opportunities' ||
+    path === '/talent' ||
+    /^\/u\/[^/]+(?:\/portfolio)?$/.test(path) ||
+    /^\/portfolio\/[^/]+$/.test(path)
+  ) {
     return 'community';
   }
-  if (path.startsWith('/u/') || path.startsWith('/portfolio')) return 'community';
-  if (path.startsWith('/profile')) return 'profile';
-  if (path.startsWith('/projects')) return 'projects';
-  if (path.startsWith('/organizations') || path.startsWith('/discover') || path.startsWith('/search') || path.startsWith('/repositories') ||
-      path.startsWith('/about') || path.startsWith('/privacy') || path.startsWith('/terms') ||
-      path.startsWith('/guidelines') || path.startsWith('/extensions')) {
+  if (path === '/projects/create' || /^\/projects\/[^/]+$/.test(path)) return 'projects';
+  if (
+    path === '/organizations' ||
+    /^\/organizations\/[^/]+$/.test(path) ||
+    path === '/discover' ||
+    path === '/search' ||
+    path === '/repositories' ||
+    path === '/about' ||
+    path === '/privacy' ||
+    path === '/terms' ||
+    path === '/guidelines' ||
+    path === '/extensions'
+  ) {
     return 'discover';
   }
-  if (path.startsWith('/settings') || path.startsWith('/ecosystem') || path.startsWith('/admin') ||
-      path.startsWith('/login') || path.startsWith('/register') || path.startsWith('/verify-email') ||
-      path.startsWith('/forgot-password') || path.startsWith('/reset-password') || path.startsWith('/contact')) {
+  if (
+    path === '/settings' ||
+    path === '/ecosystem' ||
+    path === '/admin' ||
+    path === '/login' ||
+    path === '/register' ||
+    path === '/verify-email' ||
+    path === '/forgot-password' ||
+    path === '/reset-password' ||
+    path === '/contact'
+  ) {
     return 'settings';
   }
 
-  // Unknown non-home routes should remain in a neutral app district, not activate
-  // the city Atlas. Settings is the safest non-game fallback for future routes.
+  // Unknown non-home routes remain in a neutral app district, not the city Atlas.
   return 'settings';
 }
 

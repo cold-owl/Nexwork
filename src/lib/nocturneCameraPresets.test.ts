@@ -92,3 +92,24 @@ test('Reduced motion collapses transition durations cleanly to zero and FOV inte
   assert.equal(sampleFovCurve([48, 60, 54], 0.5), 60);
   assert.equal(sampleFovCurve([48, 60, 54], 1), 54);
 });
+
+test('buildCinematicRoomEntryToHudPath stops crisply at entry framing without duplicate trailing waypoints', () => {
+  const path = buildCinematicRoomEntryToHudPath(
+    'archive',
+    'ar-repo-stacks',
+    { x: 600, y: 120, z: 600 },
+    { x: 0, y: 0, z: 0 },
+    48,
+    { reducedMotion: false, targetPresetId: 'entry' },
+  );
+  assert.ok(path);
+  assert.equal(path.targetPresetId, 'entry');
+  assert.equal(path.arrivalPose.presetId, 'entry');
+  assert.equal(path.fovStops.length, path.positions.length);
+
+  const prev = path.positions[path.positions.length - 2];
+  const last = path.positions[path.positions.length - 1];
+  const trailingDist = Math.hypot(last.x - prev.x, last.y - prev.y, last.z - prev.z);
+  assert.ok(trailingDist > 0.1, `Expected distinct final waypoint, got distance ${trailingDist}`);
+});
+

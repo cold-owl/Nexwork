@@ -116,8 +116,16 @@ test('WorldDisplayController handles hover, focus, selection, debounce, workspac
   assert.equal(dup, null);
   assert.equal(selectedEvents.length, 1);
 
-  // Selecting a different display transitions cleanly with zero conflicting state
+  // Rapid cross-display click while discoverId is still actively transitioning is rejected
   clock += 50;
+  assert.equal(ctrl.selectDisplay(dashboardId, { source: 'keyboard' }), null);
+  assert.equal(ctrl.getVisualState(discoverId), 'activating');
+  assert.equal(ctrl.getVisualState(dashboardId), 'idle');
+  assert.equal(selectedEvents.length, 1);
+
+  // Once discoverId settles to 'selected', switching to a different display transitions cleanly
+  ctrl.markSelected(discoverId);
+  assert.equal(ctrl.getVisualState(discoverId), 'selected');
   const second = ctrl.selectDisplay(dashboardId, { source: 'keyboard' });
   assert.ok(second);
   assert.equal(second.route, '/dashboard');

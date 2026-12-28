@@ -62,9 +62,11 @@ export interface RouteCoverageEntry {
  * Zero routes are silently ignored.
  */
 export const ROUTE_COVERAGE_MANIFEST: readonly RouteCoverageEntry[] = [
-  // Open 3D arrival concourses (valid spatial rooms, excluded from wall display bezels)
+  // Open 3D arrival concourse (pure 3D hub, excluded from wall display bezels)
   { pattern: '/', classification: 'spatial-open-concourse', requiresAuth: false, roomSelectingQueryParams: [], samplePath: '/', notes: 'Central Nexus Arrival Courtyard (pure 3D hub).' },
-  { pattern: '/academy', classification: 'spatial-open-concourse', requiresAuth: false, roomSelectingQueryParams: [], samplePath: '/academy', notes: 'Academy entrance concourse.' },
+
+  // Dedicated spatial rooms with display anchors
+  { pattern: '/academy', classification: 'spatial-room', requiresAuth: false, roomSelectingQueryParams: [], samplePath: '/academy', notes: 'Academy Grand Entrance workspace room.' },
 
   // Dedicated spatial rooms with display anchors
   { pattern: '/discover', classification: 'query-driven-parent', requiresAuth: false, roomSelectingQueryParams: ['view'], samplePath: '/discover', notes: 'Project Discovery Gallery; ?view=roadmap resolves to Observatory.' },
@@ -185,32 +187,40 @@ export interface RouteSyncAction {
 
 function getRoomSelectingKeysForPath(pathname: string): readonly string[] {
   const lower = pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  if (lower.startsWith('/projects/') && lower !== '/projects/create') return ROOM_SELECTING_QUERY_PARAMS['/projects/'];
-  if (lower.startsWith('/discover')) return ROOM_SELECTING_QUERY_PARAMS['/discover'];
-  if (lower.startsWith('/dashboard')) return ROOM_SELECTING_QUERY_PARAMS['/dashboard'];
-  if (lower.startsWith('/wallet')) return ROOM_SELECTING_QUERY_PARAMS['/wallet'];
-  if (lower.startsWith('/credits')) return ROOM_SELECTING_QUERY_PARAMS['/credits'];
-  if (lower.startsWith('/gaming')) return ROOM_SELECTING_QUERY_PARAMS['/gaming'];
-  if (lower.startsWith('/network')) return ROOM_SELECTING_QUERY_PARAMS['/network'];
+  if (/^\/projects\/(?!create$)[^/]+$/i.test(lower)) return ROOM_SELECTING_QUERY_PARAMS['/projects/'];
+  if (lower === '/discover') return ROOM_SELECTING_QUERY_PARAMS['/discover'];
+  if (lower === '/dashboard') return ROOM_SELECTING_QUERY_PARAMS['/dashboard'];
+  if (lower === '/wallet') return ROOM_SELECTING_QUERY_PARAMS['/wallet'];
+  if (lower === '/credits') return ROOM_SELECTING_QUERY_PARAMS['/credits'];
+  if (lower === '/gaming') return ROOM_SELECTING_QUERY_PARAMS['/gaming'];
+  if (lower === '/network') return ROOM_SELECTING_QUERY_PARAMS['/network'];
   return [];
+}
+
+function safeDecode(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 function extractRouteParams(pathname: string): Record<string, string> {
   const out: Record<string, string> = {};
   const projectMatch = /^\/projects\/(?!create$)([^/]+)\/?$/i.exec(pathname);
-  if (projectMatch) out.slug = decodeURIComponent(projectMatch[1]);
+  if (projectMatch) out.slug = safeDecode(projectMatch[1]);
   const orgMatch = /^\/organizations\/([^/]+)\/?$/i.exec(pathname);
-  if (orgMatch) out.slug = decodeURIComponent(orgMatch[1]);
+  if (orgMatch) out.slug = safeDecode(orgMatch[1]);
   const guildMatch = /^\/guilds\/([^/]+)\/?$/i.exec(pathname);
-  if (guildMatch) out.slug = decodeURIComponent(guildMatch[1]);
+  if (guildMatch) out.slug = safeDecode(guildMatch[1]);
   const chalMatch = /^\/challenges\/([^/]+)\/?$/i.exec(pathname);
-  if (chalMatch) out.slug = decodeURIComponent(chalMatch[1]);
+  if (chalMatch) out.slug = safeDecode(chalMatch[1]);
   const userMatch = /^\/u\/([^/]+)(?:\/portfolio)?\/?$/i.exec(pathname);
-  if (userMatch) out.username = decodeURIComponent(userMatch[1]);
+  if (userMatch) out.username = safeDecode(userMatch[1]);
   const portfolioMatch = /^\/portfolio\/([^/]+)\/?$/i.exec(pathname);
-  if (portfolioMatch) out.username = decodeURIComponent(portfolioMatch[1]);
+  if (portfolioMatch) out.username = safeDecode(portfolioMatch[1]);
   const academyMatch = /^\/academy\/([^/]+)\/?$/i.exec(pathname);
-  if (academyMatch) out.chamber = decodeURIComponent(academyMatch[1]).toLowerCase();
+  if (academyMatch) out.chamber = safeDecode(academyMatch[1]).toLowerCase();
   return out;
 }
 

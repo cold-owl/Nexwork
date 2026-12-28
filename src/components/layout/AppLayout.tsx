@@ -45,11 +45,17 @@ import { useRealtime } from '../../app/RealtimeContext';
 import { apiRequest } from '../../services/api';
 import { getDistrictById } from '../../lib/spatialWorld';
 import {
+  NOCTURNE_INTERACTION_STATE_EVENT,
+  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
   NOCTURNE_TRANSITION_EVENT,
+  type SpatialInteractionStateSnapshot,
   type SpatialTransitionSnapshot,
 } from '../../lib/nocturneEvents';
-import { getEndpointRoomByRoomId } from '../../lib/nocturneEndpointRegistry';
+import {
+  getConcreteNavigationRoute,
+  getEndpointRoomByRoomId,
+} from '../../lib/nocturneEndpointRegistry';
 import {
   buildRouteSyncAction,
   resolveCanonicalDestination,
@@ -126,6 +132,12 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const {
     location: spatialLocation,
     transitionState,
+    navigationIntent,
+    beginWorldTravel,
+    beginPortalNavigation,
+    completePortalOpen,
+    cancelPortalToWorld,
+    beginInAppNavigation,
     activeDistrict,
     viewMode,
     workspaceMode,
@@ -135,6 +147,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     toggleFocusedWorkspace,
     hudHidden,
     isProjectSanctuary,
+    worldReady,
     worldFallback,
   } = useWorld();
   const { user } = useAuth();
@@ -142,9 +155,11 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const { readiness } = useRouteReadiness();
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
   const lastSyncedDestinationRef = useRef<CanonicalDestination | null>(null);
-  const lastRoomTravelAtRef = useRef<number>(0);
-  const lastRoomTravelRoomIdRef = useRef<string | null>(null);
-  const lastPortalOwnedRoomRef = useRef<{ roomId: string; atMs: number } | null>(null);
+  const lastPhysicalRoomIdRef = useRef<string | null>(null);
+  const lastPhysicalDistrictIdRef = useRef<string | null>(null);
+  const pendingInitialCameraRoomRef = useRef<string | null>(null);
+  const navigationIntentRef = useRef(navigationIntent);
+  navigationIntentRef.current = navigationIntent;
   const prevUserIdRef = useRef<string | null>(user?.id ?? null);
   const destination = useMemo(
     () => resolveCanonicalDestination(pathname, search),
@@ -197,19 +212,34 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       const roomId = detail?.roomId;
       const room = roomId ? getEndpointRoomByRoomId(roomId) : undefined;
       if (room) {
-        lastRoomTravelRoomIdRef.current = room.roomId;
-        lastRoomTravelAtRef.current = performance.now();
+        lastPhysicalRoomIdRef.current = room.roomId;
+        lastPhysicalDistrictIdRef.current = null;
+      }
+    };
+    const onMasterplanTravel = (e: Event) => {
+      const detail = (e as CustomEvent<{ districtId?: string }>).detail;
+      if (detail?.districtId) {
+        lastPhysicalDistrictIdRef.current = detail.districtId;
+        lastPhysicalRoomIdRef.current = null;
       }
     };
     const onSpatialNavigate = (e: Event) => {
-      const rawRoute = (e as CustomEvent<string>).detail;
+      const rawDetail = (e as CustomEvent<string | { route?: string; intent?: 'world-travel' | 'in-app' }>).detail;
+      const rawRoute = typeof rawDetail === 'string' ? rawDetail : rawDetail?.route;
+      const requestedIntent = typeof rawDetail === 'string' ? undefined : rawDetail?.intent;
       if (typeof rawRoute !== 'string' || !rawRoute.startsWith('/') || rawRoute.startsWith('//')) return;
+      if (requestedIntent === 'world-travel') {
+        beginWorldTravel(rawRoute);
+      } else if (requestedIntent === 'in-app') {
+        beginInAppNavigation(rawRoute);
+      }
       navigate(rawRoute);
     };
     const onOpenPeople = () => {
       setPeopleOpen(true);
     };
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
+    window.addEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
     window.addEventListener('nocturne:navigate', onSpatialNavigate);
     window.addEventListener('nocturne:open-people', onOpenPeople);
 
@@ -226,12 +256,12 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           portalTransitionController.fail(req.transitionId, 'Invalid portal destination route.');
           return;
         }
-        lastPortalOwnedRoomRef.current = {
-          roomId: req.display.roomId,
-          atMs: performance.now(),
-        };
-        setWorkspaceMode('destination');
-        navigate(req.route);
+        // Keep AdaptiveWorkspaceHost hidden until PortalTransitionController reaches 'open'
+        beginPortalNavigation(req.route);
+        const currentUrl = `${window.location.pathname}${window.location.search}`;
+        if (currentUrl !== req.route) {
+          navigate(req.route);
+        }
       } catch (err) {
         portalTransitionController.fail(
           req.transitionId,
@@ -239,9 +269,34 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         );
       }
     });
+    const unsubPortalComplete = portalTransitionController.onComplete((snap) => {
+      if (snap.state === 'open') {
+        lastPhysicalRoomIdRef.current = null;
+        completePortalOpen();
+      }
+    });
+    const unsubPortalCancel = portalTransitionController.onCancel((_snap, reason) => {
+      if (reason !== 'external-navigation' && navigationIntentRef.current === 'portal') {
+        cancelPortalToWorld();
+      }
+    });
+    const unsubPortalFail = portalTransitionController.onFail((snap, error) => {
+      window.dispatchEvent(
+        new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+          detail: {
+            id: snap.displayId ?? 'portal',
+            state: 'error',
+            label: error || 'Unable to open this display.',
+          },
+        }),
+      );
+      if (navigationIntentRef.current === 'portal') {
+        cancelPortalToWorld();
+      }
+    });
     const unsubPortalClose = portalTransitionController.onCloseView(() => {
       // Reveal live 3D room beneath collapsing portal surface while preserving workspace state
-      setWorkspaceMode('explore');
+      cancelPortalToWorld();
     });
     const onPopState = () => {
       portalTransitionController.syncExternalRouteChange(
@@ -254,15 +309,26 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
     return () => {
       window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
+      window.removeEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
       window.removeEventListener('nocturne:navigate', onSpatialNavigate);
       window.removeEventListener('nocturne:open-people', onOpenPeople);
       window.removeEventListener('popstate', onPopState);
       unsubPortalDisplay();
       unsubPortalState();
       unsubPortalNavigate();
+      unsubPortalComplete();
+      unsubPortalCancel();
+      unsubPortalFail();
       unsubPortalClose();
     };
-  }, [navigate, setWorkspaceMode]);
+  }, [
+    beginInAppNavigation,
+    beginPortalNavigation,
+    beginWorldTravel,
+    cancelPortalToWorld,
+    completePortalOpen,
+    navigate,
+  ]);
 
   // Keep portal origin state synchronized with direct URL / link / query navigation
   useEffect(() => {
@@ -380,54 +446,95 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
     lastSyncedDestinationRef.current = destination;
 
-    if (!action.shouldTravelCamera) return;
-    // Do not trigger competing exterior/room camera travel when an active or just-completed
-    // portal transition already owns the destination room camera choreography.
-    const portalOwned = lastPortalOwnedRoomRef.current;
-    if (
-      (portalTransitionController.isActive() &&
-        portalTransitionController.getSnapshot().roomId === action.targetRoomId) ||
-      (portalOwned &&
-        portalOwned.roomId === action.targetRoomId &&
-        performance.now() - portalOwned.atMs < 2000)
-    ) {
-      return;
-    }
-    if (
-      performance.now() - lastRoomTravelAtRef.current < 1200 &&
-      lastRoomTravelRoomIdRef.current === action.targetRoomId
-    ) {
+    if (!action.shouldTravelCamera) {
+      if (lastPhysicalRoomIdRef.current && lastPhysicalRoomIdRef.current !== destination.roomId) {
+        lastPhysicalRoomIdRef.current = null;
+      }
       return;
     }
 
-    const timer = window.setTimeout(
-      () => {
-        if (
-          portalTransitionController.isActive() &&
-          portalTransitionController.getSnapshot().roomId === action.targetRoomId
-        ) {
-          return;
-        }
-        if (
-          performance.now() - lastRoomTravelAtRef.current < 1200 &&
-          lastRoomTravelRoomIdRef.current === action.targetRoomId
-        ) {
-          return;
-        }
-        window.dispatchEvent(
-          new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, {
-            detail: {
-              roomId: action.targetRoomId,
-              sameBuilding: action.sameBuilding,
-              preserveWorkspace: true,
-            },
-          }),
-        );
-      },
-      isInitialLoad ? 220 : 0,
+    // Do not trigger competing exterior/room camera travel when an active or open
+    // portal transition owns the destination room camera choreography.
+    const portalOwnedSnap = portalTransitionController.getSnapshot();
+    if (
+      (portalTransitionController.isActive() || portalTransitionController.isOpen()) &&
+      portalOwnedSnap.roomId === action.targetRoomId
+    ) {
+      return;
+    }
+    // Do not duplicate or override camera travel when a physical room-travel command already
+    // owns this room — including parameterized rooms (e.g. pd-project-tasks) that fall back
+    // to a shared URL like /discover.
+    const activePhysicalRoom = lastPhysicalRoomIdRef.current
+      ? getEndpointRoomByRoomId(lastPhysicalRoomIdRef.current)
+      : undefined;
+    if (
+      activePhysicalRoom &&
+      (activePhysicalRoom.roomId === action.targetRoomId ||
+        (navigationIntentRef.current === 'world-travel' &&
+          getConcreteNavigationRoute(activePhysicalRoom) === `${pathname}${search}`))
+    ) {
+      return;
+    }
+    // Do not pull the player into a room when an explicit plaza travel owns this district.
+    if (
+      lastPhysicalDistrictIdRef.current === destination.districtId &&
+      navigationIntentRef.current === 'world-travel'
+    ) {
+      return;
+    }
+    if (lastPhysicalRoomIdRef.current && lastPhysicalRoomIdRef.current !== action.targetRoomId) {
+      lastPhysicalRoomIdRef.current = null;
+    }
+    if (
+      lastPhysicalDistrictIdRef.current &&
+      lastPhysicalDistrictIdRef.current !== destination.districtId
+    ) {
+      lastPhysicalDistrictIdRef.current = null;
+    }
+
+    if (isInitialLoad && !worldReady) {
+      pendingInitialCameraRoomRef.current = action.targetRoomId;
+      return;
+    }
+    pendingInitialCameraRoomRef.current = null;
+
+    window.dispatchEvent(
+      new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, {
+        detail: {
+          roomId: action.targetRoomId,
+          sameBuilding: action.sameBuilding,
+          preserveWorkspace: true,
+        },
+      }),
     );
-    return () => window.clearTimeout(timer);
-  }, [destination, transitionState, capabilities.reducedMotion]);
+  }, [destination, transitionState, capabilities.reducedMotion, worldReady]);
+
+  // Once the persistent 3D world reports ready on an initial direct URL load, frame that room once.
+  useEffect(() => {
+    if (!worldReady || !pendingInitialCameraRoomRef.current) return;
+    const targetRoomId = pendingInitialCameraRoomRef.current;
+    pendingInitialCameraRoomRef.current = null;
+    const portalOwnedSnap = portalTransitionController.getSnapshot();
+    if (
+      (portalTransitionController.isActive() || portalTransitionController.isOpen()) &&
+      portalOwnedSnap.roomId === targetRoomId
+    ) {
+      return;
+    }
+    if (lastPhysicalRoomIdRef.current === targetRoomId) {
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, {
+        detail: {
+          roomId: targetRoomId,
+          sameBuilding: false,
+          preserveWorkspace: true,
+        },
+      }),
+    );
+  }, [worldReady]);
 
   useEffect(() => {
     let active = true;
@@ -455,7 +562,13 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     workspaceMode,
     hudHidden,
   });
-  const showRoomStage = presentationSlot === 'adaptive-workspace';
+  const portalActive =
+    portalSnap.state === 'preparing' ||
+    portalSnap.state === 'approaching' ||
+    portalSnap.state === 'expanding' ||
+    portalSnap.state === 'collapsing' ||
+    portalSnap.state === 'returning';
+  const showRoomStage = presentationSlot === 'adaptive-workspace' && !portalActive;
   const showNotice = !spatialLocation.isAdmin && !hudHidden && Boolean(notice && notice.id !== dismissedId);
   const panelAccent =
     spatialTheme.accentHex ||
@@ -463,12 +576,6 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
   const webglAvailable =
     !worldFallback && (capabilities.webgl2Supported || capabilities.webglSupported);
-  const portalActive =
-    portalSnap.state === 'preparing' ||
-    portalSnap.state === 'approaching' ||
-    portalSnap.state === 'expanding' ||
-    portalSnap.state === 'collapsing' ||
-    portalSnap.state === 'returning';
   const workspaceSource = resolveWorkspaceSource(portalSnap.state, portalSnap.displayId);
   const workspaceLayout = resolveAdaptiveWorkspaceLayout({
     viewport: adaptiveViewport,
@@ -670,14 +777,14 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         ) : null}
 
         {/* Minimal hairline room-camera preset bar (active inside 3D rooms, never overlapping open workspace) */}
-        {!hudHidden && !showRoomStage ? <SpatialCameraPresetBar /> : null}
+        <SpatialCameraPresetBar visible={!hudHidden && !showRoomStage} />
 
         {/* Clear resume control when exploring a destination route's 3D room */}
-        {!hudHidden && !isHomeHub && !isProjectSanctuary && workspaceMode === 'explore' ? (
+        {!hudHidden && !portalActive && !isHomeHub && !isProjectSanctuary && workspaceMode === 'explore' ? (
           <button
             type="button"
             data-testid="workspace-reopen-button"
-            onClick={() => setWorkspaceMode('destination')}
+            onClick={() => beginInAppNavigation(spatialLocation.routeKey)}
             className="fixed bottom-4 right-4 z-30 min-h-[36px] px-3 bg-canvas/95 border border-[var(--sketch-outline)]/40 hover:border-accent text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.09em] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
           >
             Open workspace

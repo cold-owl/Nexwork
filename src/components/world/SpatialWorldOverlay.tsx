@@ -316,6 +316,8 @@ export function SpatialWorldOverlay() {
       ['BUILDING_OVERVIEW', 'FLOOR_SELECTION', 'ROOM_SELECTION'].includes(atlasState) ? (
         <aside
           aria-label={`${selectedBuilding.name} directory`}
+          data-district-id={selectedBuilding.districtId}
+          data-room-id={selectedRoom?.roomId ?? undefined}
           className="pointer-events-auto fixed right-0 top-[44px] bottom-0 w-[min(340px,100vw)] flex flex-col bg-canvas border-l-2 border-[var(--sketch-outline)]/35 text-ink overflow-hidden"
         >
           <div className="px-4 py-3.5 border-b border-line">
@@ -394,22 +396,7 @@ export function SpatialWorldOverlay() {
             <button
               type="button"
               disabled={!selectedRoom}
-              onClick={() =>
-                selectedRoom &&
-                sendAtlasCommand({
-                  type: 'open-workspace',
-                  districtId: selectedBuilding.districtId,
-                  roomId: selectedRoom.roomId,
-                  route: selectedRoom.route,
-                })
-              }
-              className="flex-1 min-h-[38px] bg-accent-solid hover:bg-accent-solid-hover text-white text-xs font-bold cursor-pointer disabled:opacity-45"
-            >
-              Enter location
-            </button>
-            <button
-              type="button"
-              disabled={!selectedRoom}
+              data-testid="atlas-enter-room-button"
               onClick={() =>
                 selectedRoom &&
                 sendAtlasCommand({
@@ -418,9 +405,18 @@ export function SpatialWorldOverlay() {
                   roomId: selectedRoom.roomId,
                 })
               }
-              className="min-h-[38px] px-2.5 border-b-2 border-[var(--sketch-outline)]/45 hover:border-accent text-ink hover:text-accent text-xs font-bold cursor-pointer disabled:opacity-45"
+              className="flex-1 min-h-[38px] bg-accent-solid hover:bg-accent-solid-hover text-white text-xs font-bold cursor-pointer disabled:opacity-45"
             >
-              Walk in
+              Enter room
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                sendAtlasCommand({ type: 'return-atlas', districtId: selectedBuilding.districtId })
+              }
+              className="min-h-[38px] px-2.5 border-b-2 border-[var(--sketch-outline)]/45 hover:border-accent text-ink hover:text-accent text-xs font-bold cursor-pointer"
+            >
+              Atlas
             </button>
           </div>
         </aside>

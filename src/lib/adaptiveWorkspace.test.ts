@@ -76,6 +76,24 @@ test('2. Workspace opening, portal handoff, and closing preserve route and retur
   };
   const tx = ctrl.beginOpen({ displayId: display.id, originPose, reducedMotion: true });
   assert.ok(tx !== null);
+  assert.equal(resolveWorkspaceSource('preparing', display.id), 'portal');
+  assert.equal(
+    resolveWorkspaceIdentity({
+      routeTitle: 'Projects',
+      routeRoomName: 'Project Discovery Gallery',
+      routeDistrictId: 'project-district',
+      routeBayLabel: 'Titanium Pavilion',
+      routeAccentHex: '#22d3ee',
+      portalState: 'preparing',
+      portalDisplayId: display.id,
+      portalRoomId: display.roomId,
+      portalDistrictId: display.districtId,
+      portalTitle: 'Project Discovery',
+      portalSectorCode: 'SEC-PD',
+      portalAccentHex: '#22d3ee',
+    }).source,
+    'portal',
+  );
   assert.equal(resolveWorkspaceSource(ctrl.getSnapshot().state, ctrl.getSnapshot().displayId), 'portal');
   assert.equal(ctrl.markRouteReady(tx), true);
   assert.equal(ctrl.completeOpen(tx), true);

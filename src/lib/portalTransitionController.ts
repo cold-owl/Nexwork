@@ -84,6 +84,8 @@ export interface PortalBeginOpenOptions {
   originRect?: ProjectedRect | null;
   reducedMotion?: boolean;
   skipCamera?: boolean;
+  /** When true, rejects activation unless a valid physical display originRect and originPose are supplied. */
+  requirePhysicalOrigin?: boolean;
 }
 
 export interface PortalNavigateRequest {
@@ -291,6 +293,14 @@ export class PortalTransitionController {
       this.error = `Display "${options.displayId}" is unavailable.`;
       this.emitState();
       return null;
+    }
+
+    if (options.requirePhysicalOrigin) {
+      if (!options.originPose || !options.originRect?.valid) {
+        this.error = 'No valid physical display origin is visible.';
+        this.emitState();
+        return null;
+      }
     }
 
     // If switching from another open portal, cleanly reset to idle before preparing
@@ -558,6 +568,7 @@ export class PortalTransitionController {
     if (this.state === 'idle') return;
     const prevId = this.transitionSeq;
     const wasActive = this.isActive();
+    const restorePose = clonePose(this.originPose);
     this.transitionSeq++;
     this.state = 'cancelled';
     this.direction = 'none';
@@ -572,7 +583,7 @@ export class PortalTransitionController {
         displayId: this.displayId,
         roomId: this.roomId,
         districtId: this.districtId,
-        targetPose: null,
+        targetPose: restorePose,
         reducedMotion: this.reducedMotion,
       });
     }
@@ -592,6 +603,7 @@ export class PortalTransitionController {
     const prevRoomId = this.roomId;
     const prevDistrictId = this.districtId;
     const prevReduced = this.reducedMotion;
+    const restorePose = clonePose(this.originPose);
     this.transitionSeq++;
     this.error = error;
     this.state = 'cancelled';
@@ -606,7 +618,7 @@ export class PortalTransitionController {
         displayId: prevDisplayId,
         roomId: prevRoomId,
         districtId: prevDistrictId,
-        targetPose: null,
+        targetPose: restorePose,
         reducedMotion: prevReduced,
       });
     }

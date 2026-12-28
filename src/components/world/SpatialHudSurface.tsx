@@ -291,7 +291,13 @@ const PRESET_BAR_ITEMS: Array<{ id: CameraPresetCommandAction; label: string }> 
  * Minimal hairline bottom-left spatial camera preset strip active inside any of the 79 rooms.
  * Drives smooth quaternion-slerped transitions, history return, and building exit cleanly.
  */
-export function SpatialCameraPresetBar({ hasWallControls }: { hasWallControls?: boolean }) {
+export function SpatialCameraPresetBar({
+  hasWallControls,
+  visible = true,
+}: {
+  hasWallControls?: boolean;
+  visible?: boolean;
+}) {
   const [camState, setCamState] = useState<CameraStateSnapshot | null>(null);
 
   useEffect(() => {
@@ -305,7 +311,7 @@ export function SpatialCameraPresetBar({ hasWallControls }: { hasWallControls?: 
     };
   }, []);
 
-  if (!camState?.inBuilding || !camState.roomId) return null;
+  if (!visible || !camState?.inBuilding || !camState.roomId) return null;
 
   const dispatchPreset = (preset: CameraPresetCommandAction) => {
     window.dispatchEvent(

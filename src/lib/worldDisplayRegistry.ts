@@ -114,7 +114,6 @@ export interface WorldDisplayDefinition {
  */
 export const DISPLAY_EXCLUDED_ROOM_IDS: ReadonlySet<string> = new Set([
   'cn-arrival-atrium',
-  'ac-entrance',
 ]);
 
 const DISTRICT_BEZEL_TONE: Record<MasterplanDistrictId, WorldDisplayBezelTone> = {
@@ -283,7 +282,19 @@ function buildDisplayDefinition(room: SpatialEndpointRoom): WorldDisplayDefiniti
       action: 'open-workspace',
       cameraPreset,
       enabled: concreteRoute.startsWith('/') && !concreteRoute.startsWith('//'),
-      actionLabel: room.workstationActionLabel || `Open ${room.label}`,
+      actionLabel: isParameterized
+        ? room.route.startsWith('/projects/')
+          ? 'Browse projects'
+          : room.route.startsWith('/organizations/')
+            ? 'Browse organizations'
+            : room.route.startsWith('/guilds/')
+              ? 'Browse guilds'
+              : room.route.startsWith('/challenges/')
+                ? 'Browse challenges'
+                : room.route.includes(':username')
+                  ? 'Browse members'
+                  : room.workstationActionLabel || `Open ${room.label}`
+        : room.workstationActionLabel || `Open ${room.label}`,
     },
   };
 }

@@ -9,9 +9,12 @@
 
 import type { MasterplanDistrictId } from './nocturneMasterplan';
 import {
-  getConcreteNavigationRoute,
+  getEndpointRoomByRoomId,
   getEndpointRoomsByDistrict,
+  isDynamicRouteTemplate,
+  resolveDynamicRouteWithContext,
   resolveEndpointRoomForUrl,
+  type DynamicRouteContext,
   type SpatialEndpointRoom,
 } from './nocturneEndpointRegistry';
 import type { WorldDistrictId, WorkspaceCompositionMode } from './spatialWorld';
@@ -96,7 +99,7 @@ export const NOCTURNE_PLACES: readonly UnifiedPlace[] = [
     label: 'Roadmaps',
     worldName: 'Observatory',
     purpose: 'Roadmaps, milestones, timelines, and project progress',
-    route: '/discover?view=roadmap',
+    route: '/roadmap',
     appDistrictId: 'discover',
     defaultWorkspaceMode: 'destination',
     showInQuickStrip: false,
@@ -152,11 +155,105 @@ export function getPlaceByMasterplanId(id: MasterplanDistrictId): UnifiedPlace {
 }
 
 /**
- * Resolve ANY application route pathname to its canonical physical district
- * so the 3D world and application workspace never drift out of sync.
+ * Safely split a combined route string (such as `/discover?view=roadmap`) into
+ * separate `pathname` and `search` components without losing query parameters.
+ */
+export function parseRouteParts(route: string, explicitSearch = ''): { pathname: string; search: string } {
+  const raw = (route || '/').trim();
+  const hashIdx = raw.indexOf('#');
+  const noHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const qIdx = noHash.indexOf('?');
+  const pathname = (qIdx >= 0 ? noHash.slice(0, qIdx) : noHash) || '/';
+  const embeddedSearch = qIdx >= 0 ? noHash.slice(qIdx) : '';
+  const normalizedExplicit = explicitSearch
+    ? explicitSearch.startsWith('?')
+      ? explicitSearch
+      : `?${explicitSearch}`
+    : '';
+  return {
+    pathname,
+    search: normalizedExplicit || embeddedSearch,
+  };
+}
+
+export interface PhysicalDestinationInput {
+  route?: string;
+  districtId?: MasterplanDistrictId;
+  buildingId?: string;
+  roomId?: string;
+}
+
+export interface PhysicalDestinationTarget {
+  districtId: MasterplanDistrictId;
+  buildingId: string;
+  roomId: string;
+  room: SpatialEndpointRoom;
+  route: string;
+  pathname: string;
+  search: string;
+}
+
+/**
+ * Resolve a physical navigation target while strictly preserving an explicit
+ * `roomId`, `buildingId`, and `districtId` whenever provided, and separating
+ * query strings from pathnames when resolving from a route URL.
+ */
+export function resolvePhysicalDestination(input: PhysicalDestinationInput): PhysicalDestinationTarget {
+  const parsed = input.route ? parseRouteParts(input.route) : null;
+  let room: SpatialEndpointRoom | undefined = input.roomId
+    ? getEndpointRoomByRoomId(input.roomId)
+    : undefined;
+
+  if (!room && parsed) {
+    const resolvedFromRoute = resolveEndpointRoomForUrl(parsed.pathname, parsed.search);
+    if (
+      resolvedFromRoute.endpointId === 'home' &&
+      input.districtId &&
+      input.districtId !== 'central-nexus'
+    ) {
+      room = getEndpointRoomsByDistrict(input.districtId)[0] ?? resolvedFromRoute;
+    } else {
+      room = resolvedFromRoute;
+    }
+  }
+
+  if (!room && input.districtId) {
+    const place = getPlaceByMasterplanId(input.districtId);
+    const placeParts = parseRouteParts(place.route);
+    room =
+      resolveEndpointRoomForUrl(placeParts.pathname, placeParts.search) ??
+      getEndpointRoomsByDistrict(input.districtId)[0];
+  }
+
+  if (!room) {
+    room = resolveEndpointRoomForUrl('/');
+  }
+
+  const safeInputRoute =
+    input.route && input.route.startsWith('/') && !input.route.startsWith('//')
+      ? input.route
+      : null;
+  const route = safeInputRoute ?? resolveDynamicRouteWithContext(room) ?? '/';
+  const routeParts = parseRouteParts(route);
+
+  return {
+    districtId: room.districtId,
+    buildingId: input.buildingId && input.buildingId === room.buildingId ? input.buildingId : room.buildingId,
+    roomId: room.roomId,
+    room,
+    route,
+    pathname: routeParts.pathname,
+    search: routeParts.search,
+  };
+}
+
+/**
+ * Resolve ANY application route pathname (+ optional query string, embedded or separate)
+ * to its canonical physical district so the 3D world and application workspace never drift.
  */
 export function resolveMasterplanDistrictForRoute(pathname: string, search = ''): MasterplanDistrictId {
-  return resolveEndpointRoomForUrl(pathname, search).districtId;
+  const parts = parseRouteParts(pathname, search);
+  return resolveEndpointRoomForUrl(parts.pathname, parts.search).districtId;
 }
 
 export function resolvePlaceForRoute(pathname: string, search = ''): UnifiedPlace {
@@ -191,32 +288,34 @@ export function shouldShowWorldExplorationChrome(state: {
  * their parent district's primary route (e.g. `/settings`, `/login`, `/u/:name`).
  */
 export function resolveHeaderRouteLabel(pathname: string): string {
-  const path = pathname.toLowerCase();
-  if (path.startsWith('/admin')) return 'Admin';
-  if (path.startsWith('/settings')) return 'Settings';
-  if (path.startsWith('/ecosystem')) return 'Ecosystem';
-  if (path.startsWith('/profile') || path.startsWith('/u/') || path.startsWith('/portfolio/')) return 'Profile';
-  if (path.startsWith('/login')) return 'Sign in';
-  if (path.startsWith('/register')) return 'Create account';
-  if (path.startsWith('/forgot-password') || path.startsWith('/reset-password') || path.startsWith('/verify-email')) {
+  const path = parseRouteParts(pathname).pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  const isPathOrChild = (base: string) => path === base || path.startsWith(`${base}/`);
+
+  if (path === '/admin') return 'Admin';
+  if (path === '/settings') return 'Settings';
+  if (path === '/ecosystem') return 'Ecosystem';
+  if (path === '/profile' || isPathOrChild('/u') || isPathOrChild('/portfolio')) return 'Profile';
+  if (path === '/login') return 'Sign in';
+  if (path === '/register') return 'Create account';
+  if (path === '/forgot-password' || path === '/reset-password' || path === '/verify-email') {
     return 'Account';
   }
-  if (path.startsWith('/projects/create')) return 'New project';
-  if (path.startsWith('/projects/')) return 'Project';
-  if (path.startsWith('/services') || path.startsWith('/orders')) return 'Commerce';
-  if (path.startsWith('/nysor')) return 'Nysor';
-  if (path.startsWith('/gaming')) return 'Gaming';
-  if (path.startsWith('/challenges')) return 'Challenges';
-  if (path.startsWith('/leaderboards')) return 'Leaderboards';
-  if (path.startsWith('/achievements')) return 'Achievements';
-  if (path.startsWith('/network')) return 'Network';
-  if (path.startsWith('/search')) return 'Search';
-  if (path.startsWith('/cloud')) return 'Cloud';
-  if (path.startsWith('/extensions')) return 'Extensions';
-  if (path.startsWith('/organizations')) return 'Organizations';
-  if (path.startsWith('/opportunities') || path.startsWith('/talent')) return 'Opportunities';
-  if (path.startsWith('/mentorship')) return 'Mentorship';
-  if (path.startsWith('/assistant')) return 'Assistant';
+  if (path === '/projects/create') return 'New project';
+  if (/^\/projects\/[^/]+$/.test(path)) return 'Project';
+  if (path === '/services' || path === '/orders') return 'Commerce';
+  if (path === '/nysor') return 'Nysor';
+  if (path === '/gaming') return 'Gaming';
+  if (path === '/challenges' || /^\/challenges\/[^/]+$/.test(path)) return 'Challenges';
+  if (path === '/leaderboards') return 'Leaderboards';
+  if (path === '/achievements') return 'Achievements';
+  if (path === '/network') return 'Network';
+  if (path === '/search') return 'Search';
+  if (path === '/cloud') return 'Cloud';
+  if (path === '/extensions') return 'Extensions';
+  if (path === '/organizations' || /^\/organizations\/[^/]+$/.test(path)) return 'Organizations';
+  if (path === '/opportunities' || path === '/talent') return 'Opportunities';
+  if (path === '/mentorship') return 'Mentorship';
+  if (path === '/assistant') return 'Assistant';
   return resolvePlaceForRoute(pathname).label;
 }
 
@@ -227,20 +326,21 @@ export interface NavigableDistrictDoorway {
 
 /**
  * Returns district rooms deduplicated strictly by their concrete navigable URL
- * so room doorway corridors never render multiple buttons pointing to the same
- * fallback route (e.g. five `:slug` project sub-rooms all collapsing to `/discover`).
+ * and excluding dynamic `:slug`/`:username` template rooms whenever concrete context
+ * is unavailable so doorway strips never point unrelated labels at a generic parent page.
  */
 export function getUniqueNavigableDistrictRooms(
   districtId: MasterplanDistrictId,
   limit = 8,
+  context?: DynamicRouteContext,
 ): NavigableDistrictDoorway[] {
   const rooms = getEndpointRoomsByDistrict(districtId);
   const seenRoutes = new Set<string>();
   const unique: NavigableDistrictDoorway[] = [];
 
   for (const room of rooms) {
-    // Skip dynamic `:slug` sub-rooms when no concrete project is selected
-    const route = getConcreteNavigationRoute(room);
+    if (isDynamicRouteTemplate(room.route) && !context) continue;
+    const route = resolveDynamicRouteWithContext(room, context);
     if (!route || seenRoutes.has(route)) continue;
     seenRoutes.add(route);
     unique.push({ room, route });

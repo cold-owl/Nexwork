@@ -240,7 +240,13 @@ export function resolveWorkspaceSource(
   portalState: PortalTransitionState,
   portalDisplayId: string | null,
 ): AdaptiveWorkspaceSource {
-  if (portalDisplayId && (portalState === 'open' || portalState === 'expanding' || portalState === 'approaching')) {
+  if (
+    portalDisplayId &&
+    (portalState === 'open' ||
+      portalState === 'expanding' ||
+      portalState === 'approaching' ||
+      portalState === 'preparing')
+  ) {
     return 'portal';
   }
   return 'direct';
@@ -267,7 +273,10 @@ export function resolveWorkspaceIdentity(input: {
 }): WorkspaceControlIdentity {
   const fromPortal =
     Boolean(input.portalDisplayId) &&
-    (input.portalState === 'open' || input.portalState === 'expanding' || input.portalState === 'approaching');
+    (input.portalState === 'open' ||
+      input.portalState === 'expanding' ||
+      input.portalState === 'approaching' ||
+      input.portalState === 'preparing');
 
   if (fromPortal) {
     return {

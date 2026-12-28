@@ -43,9 +43,12 @@ import {
 import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
 import {
   NOCTURNE_HOME_ROAM_EVENT,
-  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
 } from '../../lib/nocturneEvents';
-import { queryUnifiedWorld, type UnifiedSearchResult } from '../../lib/unifiedSearch';
+import {
+  isPhysicalSearchResult,
+  queryUnifiedWorld,
+  type UnifiedSearchResult,
+} from '../../lib/unifiedSearch';
 import { SpatialSettingsPanel } from '../settings/SpatialSettingsPanel';
 import { IllustratedSketchEmblem } from './IllustratedSketchEmblem';
 
@@ -77,8 +80,9 @@ export function UnifiedTopBar() {
     previousContext,
     returnToPreviousContext,
     recentProjects,
-    setViewMode,
-    setWorkspaceMode,
+    beginInAppNavigation,
+    beginWorldTravel,
+    travelToPhysicalDestination,
   } = useWorld();
 
   const [query, setQuery] = useState('');
@@ -244,48 +248,78 @@ export function UnifiedTopBar() {
     return [...localHits, ...dynamicHits];
   }, [query, remote, extHits]);
 
-  const openDestination = useCallback(
-    (route: string, _districtId?: MasterplanDistrictId, _roomId?: string) => {
-      setSearchOpen(false);
-      setSwitcherOpen(false);
-      setSettingsOpen(false);
-      setQuery('');
-      searchInputRef.current?.blur();
+  const closeMenusAndClearSearch = useCallback(() => {
+    setSearchOpen(false);
+    setSwitcherOpen(false);
+    setSettingsOpen(false);
+    setQuery('');
+    searchInputRef.current?.blur();
+  }, []);
 
+  const openPhysicalDestination = useCallback(
+    (target: {
+      route?: string;
+      districtId?: MasterplanDistrictId;
+      buildingId?: string;
+      roomId?: string;
+      mode?: 'room' | 'plaza';
+      syncRoute?: boolean;
+    }) => {
+      closeMenusAndClearSearch();
+      if (target.route === '/') {
+        window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
+      }
+      travelToPhysicalDestination(target);
+    },
+    [closeMenusAndClearSearch, travelToPhysicalDestination],
+  );
+
+  const openAppRoute = useCallback(
+    (route: string) => {
+      closeMenusAndClearSearch();
       if (route === '/') {
         window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
-        setViewMode('overview');
-        setWorkspaceMode('explore');
+        beginWorldTravel('/');
         navigate('/');
         return;
       }
-
-      setViewMode('district');
-      setWorkspaceMode('destination');
+      beginInAppNavigation(route);
       navigate(route);
     },
-    [navigate, setViewMode, setWorkspaceMode],
+    [beginInAppNavigation, beginWorldTravel, closeMenusAndClearSearch, navigate],
   );
 
   const walkDistrictPlaza = useCallback(
     (districtId: MasterplanDistrictId) => {
-      setSearchOpen(false);
-      setSwitcherOpen(false);
-      setSettingsOpen(false);
-      setViewMode('district');
-      setWorkspaceMode('explore');
+      closeMenusAndClearSearch();
       updateRenderSettings({ cameraMode: 'first-person' });
       if (pathname === '/') {
         window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }));
       }
-      window.dispatchEvent(new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId } }));
+      travelToPhysicalDestination({
+        districtId,
+        mode: 'plaza',
+        syncRoute: false,
+      });
     },
-    [pathname, setViewMode, setWorkspaceMode, updateRenderSettings],
+    [closeMenusAndClearSearch, pathname, travelToPhysicalDestination, updateRenderSettings],
   );
 
   const runSearchResult = (item: UnifiedSearchResult | undefined) => {
-    if (!item?.route) return;
-    openDestination(item.route, item.districtId, item.roomId);
+    if (!item?.route && !item?.roomId) return;
+    if (isPhysicalSearchResult(item)) {
+      openPhysicalDestination({
+        route: item.route,
+        districtId: item.districtId,
+        buildingId: item.buildingId,
+        roomId: item.roomId,
+        mode: 'room',
+      });
+      return;
+    }
+    if (item.route) {
+      openAppRoute(item.route);
+    }
   };
 
   const switcherRoomMatches = useMemo(() => {
@@ -321,8 +355,7 @@ export function UnifiedTopBar() {
               setSwitcherOpen(false);
               setSettingsOpen(false);
               window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
-              setViewMode('overview');
-              setWorkspaceMode('explore');
+              beginWorldTravel('/');
             }}
             className="min-h-[34px] pr-1.5 shrink-0 text-ink inline-flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             aria-label="Draftwork — Arrival Courtyard"
@@ -463,6 +496,9 @@ export function UnifiedTopBar() {
                     aria-selected={idx === activeResultIdx}
                     onMouseEnter={() => setActiveResultIdx(idx)}
                     onClick={() => runSearchResult(item)}
+                    data-testid={`search-result-${item.id}`}
+                    data-room-id={item.roomId ?? undefined}
+                    data-district-id={item.districtId ?? undefined}
                     className={`w-full px-3.5 py-2 text-left flex items-center justify-between gap-3 cursor-pointer transition-colors ${
                       idx === activeResultIdx ? 'bg-[var(--bg-secondary)]' : 'bg-canvas hover:bg-[var(--bg-secondary)]'
                     }`}
@@ -590,7 +626,7 @@ export function UnifiedTopBar() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => openDestination('/projects/create', 'project-district')}
+                  onClick={() => openAppRoute('/projects/create')}
                   className="min-h-[30px] px-2.5 bg-accent-solid text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3 h-3" />
@@ -643,7 +679,17 @@ export function UnifiedTopBar() {
                         <div key={rm.roomId} className="py-2 flex items-center justify-between gap-2">
                           <button
                             type="button"
-                            onClick={() => openDestination(targetRoute, rm.districtId, rm.roomId)}
+                            data-room-id={rm.roomId}
+                            data-district-id={rm.districtId}
+                            onClick={() =>
+                              openPhysicalDestination({
+                                route: targetRoute,
+                                districtId: rm.districtId,
+                                buildingId: rm.buildingId,
+                                roomId: rm.roomId,
+                                mode: 'room',
+                              })
+                            }
                             className="min-w-0 flex-1 text-left cursor-pointer hover:text-accent"
                           >
                             <div className="text-xs font-bold text-ink truncate">{rm.roomName}</div>
@@ -696,7 +742,14 @@ export function UnifiedTopBar() {
                           <div className="flex items-center justify-between gap-2">
                             <button
                               type="button"
-                              onClick={() => openDestination(place.route, place.id)}
+                              data-district-id={place.id}
+                              onClick={() =>
+                                openPhysicalDestination({
+                                  route: place.route,
+                                  districtId: place.id,
+                                  mode: 'room',
+                                })
+                              }
                               className="min-w-0 flex-1 text-left cursor-pointer group"
                             >
                               <div className="flex items-center gap-2">
@@ -756,7 +809,17 @@ export function UnifiedTopBar() {
                                   <button
                                     key={rm.roomId}
                                     type="button"
-                                    onClick={() => openDestination(targetRoute, rm.districtId, rm.roomId)}
+                                    data-room-id={rm.roomId}
+                                    data-district-id={rm.districtId}
+                                    onClick={() =>
+                                      openPhysicalDestination({
+                                        route: targetRoute,
+                                        districtId: rm.districtId,
+                                        buildingId: rm.buildingId,
+                                        roomId: rm.roomId,
+                                        mode: 'room',
+                                      })
+                                    }
                                     className="w-full py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:text-accent"
                                   >
                                     <span className="text-[11.5px] font-semibold text-ink truncate">
@@ -784,7 +847,7 @@ export function UnifiedTopBar() {
                 <button
                   key={doc.route}
                   type="button"
-                  onClick={() => openDestination(doc.route, 'archive')}
+                  onClick={() => openAppRoute(doc.route)}
                   className="text-ink-muted hover:text-accent cursor-pointer transition-colors"
                 >
                   {doc.label}
@@ -792,7 +855,7 @@ export function UnifiedTopBar() {
               ))}
               <button
                 type="button"
-                onClick={() => openDestination('/settings', 'central-nexus')}
+                onClick={() => openAppRoute('/settings')}
                 className="text-ink-muted hover:text-accent cursor-pointer transition-colors"
               >
                 Settings

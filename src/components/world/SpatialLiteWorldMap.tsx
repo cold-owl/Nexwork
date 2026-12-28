@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../app/ThemeContext';
 import { useWorld } from '../../app/WorldContext';
 import {
@@ -21,9 +20,8 @@ import { useLocation } from 'react-router-dom';
  */
 export function SpatialLiteWorldMap() {
   const { theme } = useTheme();
-  const navigate = useNavigate();
   const { pathname, search } = useLocation();
-  const { workspaceMode } = useWorld();
+  const { workspaceMode, travelToPhysicalDestination } = useWorld();
 
   const activeMasterplanId = resolveMasterplanDistrictForRoute(pathname, search);
   const [focusedId, setFocusedId] = useState<MasterplanDistrictId>(activeMasterplanId);
@@ -105,13 +103,23 @@ export function SpatialLiteWorldMap() {
           return (
             <g
               key={d.id}
-              onClick={() => navigate(d.route)}
+              onClick={() =>
+                travelToPhysicalDestination({
+                  districtId: d.id,
+                  route: d.route,
+                  mode: 'room',
+                })
+              }
               onMouseEnter={() => setFocusedId(d.id)}
               onFocus={() => setFocusedId(d.id)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  navigate(d.route);
+                  travelToPhysicalDestination({
+                    districtId: d.id,
+                    route: d.route,
+                    mode: 'room',
+                  });
                 }
               }}
               className="cursor-pointer focus:outline-none"

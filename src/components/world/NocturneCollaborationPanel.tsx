@@ -11,6 +11,7 @@ import {
 import { useAuth } from '../../app/AuthContext';
 import { usePersonalization } from '../../app/PersonalizationContext';
 import { useRealtime } from '../../app/RealtimeContext';
+import { useWorld } from '../../app/WorldContext';
 import {
   AVATAR_COAT_PALETTE,
   type PresenceAvailability,
@@ -44,6 +45,7 @@ export function NocturneCollaborationPanel({
 }: NocturneCollaborationPanelProps) {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { travelToPhysicalDestination } = useWorld();
   const { prefs, updatePrefs } = usePersonalization();
   const {
     status,
@@ -79,7 +81,13 @@ export function NocturneCollaborationPanel({
   const handleJoinPeer = (roomId: string) => {
     const rm = getEndpointRoomByRoomId(roomId);
     if (!rm) return;
-    navigate(getConcreteNavigationRoute(rm));
+    travelToPhysicalDestination({
+      districtId: rm.districtId,
+      buildingId: rm.buildingId,
+      roomId: rm.roomId,
+      route: getConcreteNavigationRoute(rm),
+      mode: 'room',
+    });
     onClose();
   };
 

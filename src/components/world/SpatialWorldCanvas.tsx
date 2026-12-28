@@ -1414,7 +1414,11 @@ export default function SpatialWorldCanvas() {
       presetId: activeCameraPreset,
     });
 
-    const projectDisplayToScreen = (displayId: string, outRect: ProjectedRect): ProjectedRect => {
+    const projectDisplayToScreen = (
+      displayId: string,
+      outRect: ProjectedRect,
+      allowFallback = true,
+    ): ProjectedRect => {
       const rect = canvas.getBoundingClientRect();
       const vp = {
         left: rect.left,
@@ -1424,6 +1428,22 @@ export default function SpatialWorldCanvas() {
       };
       const handle = masterplan.displayHandles.get(displayId);
       if (!handle) {
+        if (!allowFallback) {
+          outRect.left = 0;
+          outRect.top = 0;
+          outRect.right = 0;
+          outRect.bottom = 0;
+          outRect.width = 0;
+          outRect.height = 0;
+          outRect.centerX = 0;
+          outRect.centerY = 0;
+          outRect.visibleCornerCount = 0;
+          outRect.offscreen = true;
+          outRect.behindCamera = false;
+          outRect.clamped = false;
+          outRect.valid = false;
+          return outRect;
+        }
         return computeFallbackPortalRect(vp, outRect);
       }
       handle.hitMesh.updateWorldMatrix(true, false);
@@ -1444,7 +1464,7 @@ export default function SpatialWorldCanvas() {
         { clampToViewport: true },
         outRect,
       );
-      if (!projected.valid || projected.offscreen) {
+      if (allowFallback && (!projected.valid || projected.offscreen)) {
         return computeFallbackPortalRect(vp, outRect);
       }
       return projected;
@@ -2855,7 +2875,11 @@ export default function SpatialWorldCanvas() {
                   detail: { id: displayDef.id, state: 'error', label: 'Sign in required.' },
                 }),
               );
-              window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: '/login' }));
+              window.dispatchEvent(
+                new CustomEvent<{ route: string; intent: 'in-app' }>('nocturne:navigate', {
+                  detail: { route: '/login', intent: 'in-app' },
+                }),
+              );
             } else {
               worldDisplayController.selectDisplay(buildingHit.displayId, {
                 source: e.pointerType === 'touch' ? 'touch' : 'pointer',
@@ -2966,7 +2990,11 @@ export default function SpatialWorldCanvas() {
             }),
           );
           if (!authRef.current) {
-            window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: '/login' }));
+            window.dispatchEvent(
+              new CustomEvent<{ route: string; intent: 'in-app' }>('nocturne:navigate', {
+                detail: { route: '/login', intent: 'in-app' },
+              }),
+            );
           }
           return;
         }
@@ -3008,7 +3036,11 @@ export default function SpatialWorldCanvas() {
             }
           }
           if (target.route && target.kind === 'display') {
-            window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: target.route }));
+            window.dispatchEvent(
+              new CustomEvent<{ route: string; intent: 'in-app' }>('nocturne:navigate', {
+                detail: { route: target.route, intent: 'in-app' },
+              }),
+            );
           }
         }
       } else if (target.kind === 'transit-terminal' && target.stationId) {
@@ -3292,7 +3324,11 @@ export default function SpatialWorldCanvas() {
           atlasSelectedFloorIndex = 0;
           atlasCameraState = 'CITY_ATLAS';
           emitAtlasState('CITY_ATLAS', null, 0, null, 1, null);
-          window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: route }));
+          window.dispatchEvent(
+            new CustomEvent<{ route: string; intent: 'in-app' }>('nocturne:navigate', {
+              detail: { route, intent: 'in-app' },
+            }),
+          );
         }
       } else if (command.type === 'cancel') {
         if (districtId && atlasCameraState === 'ROOM_SELECTION' && canTransitionAtlasState(atlasCameraState, 'BUILDING_OVERVIEW')) {
@@ -3559,22 +3595,23 @@ export default function SpatialWorldCanvas() {
       if (!spec) return;
       clearHighlight();
       cameraHistoryStack.length = 0;
-      if (
-        activeInteriorDistrictId === spec.districtId &&
-        (custom.detail?.instant || custom.detail?.sameBuilding)
-      ) {
+      if (activeInteriorDistrictId === spec.districtId && custom.detail?.instant) {
+        // Explicit instant fast-travel may jump straight to the HUD display; normal room-to-room travel uses the atrium-aware path to 'entry'.
         focusCameraOnRoomDisplay(roomId, 'hud');
         return;
       }
 
-      // Smooth cinematic room entry (exterior approach -> doorway -> room entry -> HUD framing)
+      // Smooth cinematic room entry (exterior/atrium -> room entry framing; display activation stays separate)
       const cinematic = buildCinematicRoomEntryToHudPath(
         spec.districtId,
         roomId,
         { x: baseCameraPos.x, y: baseCameraPos.y, z: baseCameraPos.z },
         { x: currentTarget.x, y: currentTarget.y, z: currentTarget.z },
         camera.fov,
-        { reducedMotion: capsRef.current.reducedMotion || Boolean(custom.detail?.instant), targetPresetId: 'hud' },
+        {
+          reducedMotion: capsRef.current.reducedMotion || Boolean(custom.detail?.instant),
+          targetPresetId: custom.detail?.instant ? 'hud' : 'entry',
+        },
       );
 
       atlasSelectedDistrictId = spec.districtId;
@@ -3612,7 +3649,7 @@ export default function SpatialWorldCanvas() {
         camera.position.copy(baseCameraPos);
         camera.lookAt(currentTarget);
         targetFov = arr.fov;
-        activeCameraPreset = 'hud';
+        activeCameraPreset = cinematic.targetPresetId;
       } else {
         const floorStep = spec.floors[1]?.elevationY ?? 5.4;
         const floorY = spec.floors[room.floorIndex]?.elevationY ?? 0;
@@ -3785,6 +3822,19 @@ export default function SpatialWorldCanvas() {
       }
     });
     const unsubDisplayOpen = worldDisplayController.onWorkspaceOpen((req) => {
+      if (activeCinematicEntry) {
+        worldDisplayController.cancelActivation(req.display.id);
+        window.dispatchEvent(
+          new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+            detail: {
+              id: req.display.id,
+              state: 'error',
+              label: 'Wait until room entry finishes to open this display.',
+            },
+          }),
+        );
+        return;
+      }
       const originPose = captureCurrentCameraPose();
       const targetPreset = resolveWorldCameraPreset(
         req.display.districtId,
@@ -3802,7 +3852,20 @@ export default function SpatialWorldCanvas() {
             presetId: req.display.interaction.cameraPreset,
           }
         : null;
-      const originRect = projectDisplayToScreen(req.display.id, _portalRect);
+      const originRect = projectDisplayToScreen(req.display.id, _portalRect, false);
+      if (!masterplan.displayHandles.has(req.display.id) || !originRect.valid || originRect.offscreen) {
+        worldDisplayController.cancelActivation(req.display.id);
+        window.dispatchEvent(
+          new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+            detail: {
+              id: req.display.id,
+              state: 'error',
+              label: 'Move closer to view this display before opening it.',
+            },
+          }),
+        );
+        return;
+      }
       keys.clear();
       pointerDown = false;
       activePointers.clear();
@@ -3813,6 +3876,7 @@ export default function SpatialWorldCanvas() {
         targetPose,
         originRect,
         reducedMotion: capsRef.current.reducedMotion,
+        requirePhysicalOrigin: true,
       });
       if (startedTxId === null) {
         worldDisplayController.cancelActivation(req.display.id);
@@ -3827,6 +3891,24 @@ export default function SpatialWorldCanvas() {
         pointerDown = false;
         activePointers.clear();
         clearHighlight();
+        if (act.targetPose) {
+          startPresetTransition(
+            {
+              position: act.targetPose.position,
+              target: act.targetPose.target,
+              fov: act.targetPose.fov,
+            },
+            act.targetPose.presetId === 'free' ? 'return' : act.targetPose.presetId,
+            act.targetPose.roomId,
+            act.targetPose.districtId,
+            act.targetPose.floorY,
+            false,
+            0.42,
+          );
+          if (act.targetPose.presetId === 'free') {
+            activeCameraPreset = 'free';
+          }
+        }
         needsRender = true;
         scheduleTick();
         return;
@@ -3839,13 +3921,20 @@ export default function SpatialWorldCanvas() {
             target: act.targetPose.target,
             fov: act.targetPose.fov,
           },
-          isReturn ? 'return' : act.targetPose.presetId === 'free' ? 'hud' : act.targetPose.presetId,
+          isReturn
+            ? (act.targetPose.presetId === 'free' ? 'return' : act.targetPose.presetId)
+            : act.targetPose.presetId === 'free'
+              ? 'hud'
+              : act.targetPose.presetId,
           act.targetPose.roomId,
           act.targetPose.districtId,
           act.targetPose.floorY,
           false,
           isReturn ? 0.56 : 0.52,
         );
+        if (isReturn && act.targetPose.presetId === 'free') {
+          activeCameraPreset = 'free';
+        }
       }
     });
     window.addEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildSpatialTransitionPlan,
   resolveSpatialLocation,
+  resolveWorkspaceModeForNavigation,
 } from './spatialLocation.ts';
 
 test('resolveSpatialLocation resolves root courtyard, districts, nested queries, and admin consistently', () => {
@@ -95,3 +96,92 @@ test('Phase 4 single-renderer, WebGL lifecycle, and unified Admin shell invarian
   assert.equal(fs.existsSync('src/components/three/HeroNetworkScene.tsx'), false);
 });
 
+test('resolveWorkspaceModeForNavigation enforces direct, in-app, world-travel, and portal lifecycle rules', () => {
+  const home = resolveSpatialLocation('/');
+  const academy = resolveSpatialLocation('/academy');
+  const academyLabs = resolveSpatialLocation('/academy/labs');
+  const discover = resolveSpatialLocation('/discover');
+
+  // Home always resolves to overview/explore regardless of intent
+  assert.deepEqual(
+    resolveWorkspaceModeForNavigation({
+      location: home,
+      intent: 'direct',
+      previousWorkspaceMode: 'destination',
+    }),
+    { viewMode: 'overview', workspaceMode: 'explore', intent: 'world-travel' },
+  );
+
+  // Direct URL entry opens the React page normally
+  assert.deepEqual(
+    resolveWorkspaceModeForNavigation({
+      location: academy,
+      intent: 'direct',
+      previousWorkspaceMode: 'explore',
+    }),
+    { viewMode: 'district', workspaceMode: 'destination', intent: 'direct' },
+  );
+
+  // Physical world travel keeps workspace hidden even if previously open
+  assert.deepEqual(
+    resolveWorkspaceModeForNavigation({
+      location: academyLabs,
+      intent: 'world-travel',
+      previousWorkspaceMode: 'destination',
+    }),
+    { viewMode: 'district', workspaceMode: 'explore', intent: 'world-travel' },
+  );
+
+  // Portal transition stays hidden during preparing, approaching, and expanding
+  for (const portalState of ['preparing', 'approaching', 'expanding'] as const) {
+    assert.deepEqual(
+      resolveWorkspaceModeForNavigation({
+        location: discover,
+        intent: 'portal',
+        previousWorkspaceMode: 'explore',
+        portalState,
+      }),
+      { viewMode: 'district', workspaceMode: 'explore', intent: 'portal' },
+    );
+  }
+
+  // Portal transition opens the React page once state reaches open
+  assert.deepEqual(
+    resolveWorkspaceModeForNavigation({
+      location: discover,
+      intent: 'portal',
+      previousWorkspaceMode: 'explore',
+      portalState: 'open',
+    }),
+    { viewMode: 'district', workspaceMode: 'destination', intent: 'portal' },
+  );
+
+  // Portal open preserves focused mode if user was already in focused workspace
+  assert.deepEqual(
+    resolveWorkspaceModeForNavigation({
+      location: discover,
+      intent: 'portal',
+      previousWorkspaceMode: 'focused',
+      portalState: 'open',
+    }),
+    { viewMode: 'district', workspaceMode: 'focused', intent: 'portal' },
+  );
+
+  // In-app link navigation preserves focused mode when active and opens destination otherwise
+  assert.deepEqual(
+    resolveWorkspaceModeForNavigation({
+      location: discover,
+      intent: 'in-app',
+      previousWorkspaceMode: 'focused',
+    }),
+    { viewMode: 'district', workspaceMode: 'focused', intent: 'in-app' },
+  );
+  assert.deepEqual(
+    resolveWorkspaceModeForNavigation({
+      location: discover,
+      intent: 'in-app',
+      previousWorkspaceMode: 'explore',
+    }),
+    { viewMode: 'district', workspaceMode: 'destination', intent: 'in-app' },
+  );
+});

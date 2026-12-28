@@ -415,3 +415,171 @@ test('Unified coordinator keeps PortalTransitionController and WorldDisplayContr
   portal.dispose();
   displays.dispose();
 });
+
+test('Rapid clicks across two different displays cannot clobber the active display or launch competing portals', () => {
+  const displayA = getWorldDisplayForRoom('pd-discovery-gallery');
+  const displayB = getWorldDisplayForRoom('tc-review-territory');
+  assert.ok(displayA && displayB);
+  const portal = new PortalTransitionController();
+  const displays = new WorldDisplayController({ activationCooldownMs: 5000 });
+  const unbind = bindPortalAndDisplayControllers(portal, displays);
+
+  assert.ok(displays.selectDisplay(displayA.id, { requestCamera: false, openWorkspace: false }));
+  assert.equal(displays.getVisualState(displayA.id), 'activating');
+
+  // Clicking a second display while displayA is active must be rejected without mutating displayA
+  assert.equal(displays.selectDisplay(displayB.id, { requestCamera: false, openWorkspace: false }), null);
+  assert.equal(displays.getVisualState(displayA.id), 'activating');
+  assert.equal(displays.getVisualState(displayB.id), 'idle');
+
+  const txA = portal.beginOpen({ displayId: displayA.id, originRoute: '/', reducedMotion: false });
+  assert.ok(txA !== null);
+  assert.equal(portal.beginOpen({ displayId: displayB.id, originRoute: '/', reducedMotion: false }), null);
+  assert.equal(portal.getSnapshot().displayId, displayA.id);
+  assert.equal(displays.getVisualState(displayA.id), 'activating');
+
+  unbind();
+  portal.dispose();
+  displays.dispose();
+});
+
+test('Portal requires a valid physical originPose and originRect when requirePhysicalOrigin is true', () => {
+  const display = getWorldDisplayForRoom('pd-discovery-gallery');
+  assert.ok(display);
+  const ctrl = new PortalTransitionController();
+
+  const originPose: PortalCameraPose = {
+    position: { x: 1, y: 1.7, z: 5 },
+    target: { x: 0, y: 1.6, z: 0 },
+    fov: 58,
+    floorY: 0,
+    roomId: display.roomId,
+    districtId: display.districtId,
+    presetId: 'entry',
+  };
+
+  // Missing originPose
+  assert.equal(
+    ctrl.beginOpen({
+      displayId: display.id,
+      requirePhysicalOrigin: true,
+      originRect: {
+        left: 200,
+        top: 160,
+        right: 600,
+        bottom: 420,
+        width: 400,
+        height: 260,
+        centerX: 400,
+        centerY: 290,
+        visibleCornerCount: 4,
+        offscreen: false,
+        behindCamera: false,
+        clamped: false,
+        valid: true,
+      },
+    }),
+    null,
+  );
+  assert.equal(ctrl.getSnapshot().state, 'idle');
+
+  // Invalid originRect
+  assert.equal(
+    ctrl.beginOpen({
+      displayId: display.id,
+      requirePhysicalOrigin: true,
+      originPose,
+      originRect: {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        width: 0,
+        height: 0,
+        centerX: 0,
+        centerY: 0,
+        visibleCornerCount: 0,
+        offscreen: true,
+        behindCamera: true,
+        clamped: false,
+        valid: false,
+      },
+    }),
+    null,
+  );
+  assert.equal(ctrl.getSnapshot().state, 'idle');
+
+  // Valid originPose + originRect opens cleanly
+  const tx = ctrl.beginOpen({
+    displayId: display.id,
+    requirePhysicalOrigin: true,
+    originPose,
+    originRect: {
+      left: 220,
+      top: 180,
+      right: 620,
+      bottom: 440,
+      width: 400,
+      height: 260,
+      centerX: 420,
+      centerY: 310,
+      visibleCornerCount: 4,
+      offscreen: false,
+      behindCamera: false,
+      clamped: false,
+      valid: true,
+    },
+    reducedMotion: true,
+  });
+  assert.ok(tx !== null);
+  assert.equal(ctrl.getSnapshot().state, 'expanding');
+  ctrl.dispose();
+});
+
+test('Cancel and fail mid-approach restore the captured camera originPose instead of stranding the camera', () => {
+  const display = getWorldDisplayForRoom('pd-discovery-gallery');
+  assert.ok(display);
+  const ctrl = new PortalTransitionController();
+
+  const originPose: PortalCameraPose = {
+    position: { x: -21.2, y: 1.72, z: -29.4 },
+    target: { x: -25.6, y: 1.64, z: -38.5 },
+    fov: 62,
+    floorY: 0,
+    roomId: display.roomId,
+    districtId: display.districtId,
+    presetId: 'entry',
+  };
+  const targetPose: PortalCameraPose = {
+    position: { x: -25.6, y: 1.64, z: -34.75 },
+    target: { x: -25.6, y: 1.64, z: -38.5 },
+    fov: 58,
+    floorY: 0,
+    roomId: display.roomId,
+    districtId: display.districtId,
+    presetId: 'hud',
+  };
+
+  const cancelActions: Array<{ action: string; targetPose: PortalCameraPose | null }> = [];
+  ctrl.onCameraAction((act) => cancelActions.push({ action: act.action, targetPose: act.targetPose }));
+
+  const tx1 = ctrl.beginOpen({ displayId: display.id, originPose, targetPose, reducedMotion: false });
+  assert.ok(tx1 !== null);
+  ctrl.cancel('escape');
+
+  const cancelEvt = cancelActions.find((a) => a.action === 'cancel');
+  assert.ok(cancelEvt);
+  assert.deepEqual(cancelEvt.targetPose, originPose);
+
+  cancelActions.length = 0;
+  const tx2 = ctrl.beginOpen({ displayId: display.id, originPose, targetPose, reducedMotion: false });
+  assert.ok(tx2 !== null);
+  ctrl.fail(tx2, 'Route load timed out.');
+
+  const failEvt = cancelActions.find((a) => a.action === 'cancel');
+  assert.ok(failEvt);
+  assert.deepEqual(failEvt.targetPose, originPose);
+
+  ctrl.dispose();
+});
+

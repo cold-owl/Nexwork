@@ -523,26 +523,34 @@ export function buildCinematicRoomEntryToHudPath(
   let baseDurationSec: number;
   let doorOpenAtProgress = 0.24;
 
+  const stopsAtEntry = targetPresetId === 'entry';
+
   if (insideSameBuilding) {
-    // Already inside the same megabuilding: glide cleanly across atrium/floor to entry then HUD
+    // Already inside the same megabuilding: glide cleanly across atrium/floor to entry (and optional HUD)
     const sameFloor = Math.abs(startPos.y - (comp.dimensions.floorY + 1.68)) < 2.4;
     if (sameFloor) {
-      positions = [startPos, entryPosW, finalPosW];
-      lookTargets = [startTarget, entryLookW, finalLookW];
-      fovStops = [startFov, entryPreset.fov, finalPreset.fov];
-      baseDurationSec = 1.45;
+      positions = stopsAtEntry ? [startPos, entryPosW] : [startPos, entryPosW, finalPosW];
+      lookTargets = stopsAtEntry ? [startTarget, entryLookW] : [startTarget, entryLookW, finalLookW];
+      fovStops = stopsAtEntry ? [startFov, entryPreset.fov] : [startFov, entryPreset.fov, finalPreset.fov];
+      baseDurationSec = stopsAtEntry ? 1.15 : 1.45;
       doorOpenAtProgress = 1;
     } else {
       const atriumLow: Vec3 = { x: spec.worldCenterX, y: startPos.y, z: spec.worldCenterZ };
       const atriumHigh: Vec3 = { x: spec.worldCenterX, y: comp.dimensions.floorY + 2.2, z: spec.worldCenterZ };
-      positions = [startPos, atriumLow, atriumHigh, entryPosW, finalPosW];
-      lookTargets = [startTarget, atriumHigh, entryLookW, entryLookW, finalLookW];
-      fovStops = [startFov, 64, 64, entryPreset.fov, finalPreset.fov];
-      baseDurationSec = 2.15;
+      positions = stopsAtEntry
+        ? [startPos, atriumLow, atriumHigh, entryPosW]
+        : [startPos, atriumLow, atriumHigh, entryPosW, finalPosW];
+      lookTargets = stopsAtEntry
+        ? [startTarget, atriumHigh, entryLookW, entryLookW]
+        : [startTarget, atriumHigh, entryLookW, entryLookW, finalLookW];
+      fovStops = stopsAtEntry
+        ? [startFov, 64, 64, entryPreset.fov]
+        : [startFov, 64, 64, entryPreset.fov, finalPreset.fov];
+      baseDurationSec = stopsAtEntry ? 1.85 : 2.15;
       doorOpenAtProgress = 1;
     }
   } else {
-    // Full exterior approach → entrance architecture → pass doorway → atrium → room entry → HUD display
+    // Full exterior approach → entrance architecture → pass doorway → atrium → room entry (→ optional HUD display)
     const outsideApproach: Vec3 = {
       x: doorWorld.x + n.x * 24,
       y: Math.max(4.5, Math.min(12, spec.shellHeightM * 0.28)),
@@ -555,19 +563,35 @@ export function buildCinematicRoomEntryToHudPath(
       y: comp.dimensions.floorY + 2.2,
       z: spec.worldCenterZ,
     };
-    positions =
-      comp.floorIndex > 0
-        ? [startPos, outsideApproach, doorOutside, doorInside, { x: spec.worldCenterX, y: 2.6, z: spec.worldCenterZ }, atriumStage, entryPosW, finalPosW]
-        : [startPos, outsideApproach, doorOutside, doorInside, entryPosW, finalPosW];
-    lookTargets =
-      comp.floorIndex > 0
-        ? [startTarget, doorWorld, doorInside, atriumStage, atriumStage, entryLookW, finalLookW, finalLookW]
-        : [startTarget, doorWorld, doorInside, entryLookW, finalLookW, finalLookW];
-    fovStops =
-      comp.floorIndex > 0
-        ? [startFov, 50, 56, 62, 64, 62, entryPreset.fov, finalPreset.fov]
-        : [startFov, 50, 56, 62, entryPreset.fov, finalPreset.fov];
-    baseDurationSec = comp.floorIndex > 0 ? 3.2 : 2.65;
+    if (stopsAtEntry) {
+      positions =
+        comp.floorIndex > 0
+          ? [startPos, outsideApproach, doorOutside, doorInside, { x: spec.worldCenterX, y: 2.6, z: spec.worldCenterZ }, atriumStage, entryPosW]
+          : [startPos, outsideApproach, doorOutside, doorInside, entryPosW];
+      lookTargets =
+        comp.floorIndex > 0
+          ? [startTarget, doorWorld, doorInside, atriumStage, atriumStage, entryLookW, entryLookW]
+          : [startTarget, doorWorld, doorInside, entryLookW, entryLookW];
+      fovStops =
+        comp.floorIndex > 0
+          ? [startFov, 50, 56, 62, 64, 62, entryPreset.fov]
+          : [startFov, 50, 56, 62, entryPreset.fov];
+      baseDurationSec = comp.floorIndex > 0 ? 2.9 : 2.35;
+    } else {
+      positions =
+        comp.floorIndex > 0
+          ? [startPos, outsideApproach, doorOutside, doorInside, { x: spec.worldCenterX, y: 2.6, z: spec.worldCenterZ }, atriumStage, entryPosW, finalPosW]
+          : [startPos, outsideApproach, doorOutside, doorInside, entryPosW, finalPosW];
+      lookTargets =
+        comp.floorIndex > 0
+          ? [startTarget, doorWorld, doorInside, atriumStage, atriumStage, entryLookW, finalLookW, finalLookW]
+          : [startTarget, doorWorld, doorInside, entryLookW, finalLookW, finalLookW];
+      fovStops =
+        comp.floorIndex > 0
+          ? [startFov, 50, 56, 62, 64, 62, entryPreset.fov, finalPreset.fov]
+          : [startFov, 50, 56, 62, entryPreset.fov, finalPreset.fov];
+      baseDurationSec = comp.floorIndex > 0 ? 3.2 : 2.65;
+    }
     doorOpenAtProgress = 0.2;
   }
 

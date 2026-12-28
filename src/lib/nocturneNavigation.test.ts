@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {
   NOCTURNE_PLACES,
   getPlaceByMasterplanId,
+  parseRouteParts,
   resolveHeaderRouteLabel,
   resolveMasterplanDistrictForRoute,
+  resolvePhysicalDestination,
   resolvePlaceForRoute,
   shouldShowWorldExplorationChrome,
   getUniqueNavigableDistrictRooms,
@@ -118,3 +120,47 @@ test('getUniqueNavigableDistrictRooms never emits duplicate fallback routes', ()
   assert.ok(doorways.length >= 2);
 });
 
+test('Phase 2: embedded query strings resolve Observatory accurately and preserve explicit room identity', () => {
+  assert.deepEqual(parseRouteParts('/discover?view=roadmap'), {
+    pathname: '/discover',
+    search: '?view=roadmap',
+  });
+  assert.equal(resolveMasterplanDistrictForRoute('/discover?view=roadmap'), 'observatory');
+  assert.equal(resolveMasterplanDistrictForRoute('/discover?view=roadmap', ''), 'observatory');
+
+  const observatory = resolvePhysicalDestination({ route: '/discover?view=roadmap' });
+  assert.equal(observatory.districtId, 'observatory');
+  assert.equal(observatory.route, '/discover?view=roadmap');
+  assert.ok(observatory.roomId);
+  assert.ok(observatory.buildingId);
+
+  // Explicit parameterized roomId must NOT be collapsed to the generic /discover room
+  const tasksRoom = resolvePhysicalDestination({
+    districtId: 'project-district',
+    roomId: 'pd-project-tasks',
+    route: '/discover',
+  });
+  assert.equal(tasksRoom.roomId, 'pd-project-tasks');
+  assert.equal(tasksRoom.districtId, 'project-district');
+  assert.equal(tasksRoom.route, '/discover');
+});
+
+test('Phase 2: navigation surfaces dispatch one authoritative command with no conflicting events', async () => {
+  const fs = await import('node:fs');
+
+  const overlaySrc = fs.readFileSync('src/components/world/SpatialWorldOverlay.tsx', 'utf8');
+  assert.equal(overlaySrc.includes("type: 'enter-room'"), true);
+  assert.equal(overlaySrc.includes("type: 'open-workspace'"), false);
+
+  const topBarSrc = fs.readFileSync('src/components/world/UnifiedTopBar.tsx', 'utf8');
+  assert.equal(topBarSrc.includes('_districtId'), false);
+  assert.equal(topBarSrc.includes('_roomId'), false);
+  assert.equal(topBarSrc.includes('NOCTURNE_MASTERPLAN_TRAVEL_EVENT'), false);
+  assert.equal(topBarSrc.includes('NOCTURNE_ROOM_TRAVEL_EVENT'), false);
+  assert.equal(topBarSrc.includes('travelToPhysicalDestination'), true);
+
+  const landingSrc = fs.readFileSync('src/pages/LandingPage.tsx', 'utf8');
+  assert.equal(landingSrc.includes('NOCTURNE_MASTERPLAN_TRAVEL_EVENT'), false);
+  assert.equal(landingSrc.includes('travelToPhysicalDestination'), true);
+  assert.equal(landingSrc.includes('district-signpost-'), true);
+});

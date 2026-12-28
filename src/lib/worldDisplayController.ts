@@ -176,6 +176,9 @@ export class WorldDisplayController {
     if (!display || !display.interaction.enabled) return null;
 
     const timestampMs = this.now();
+    if (this.activeId !== null && this.activeId !== displayId) {
+      return null;
+    }
     if (
       this.lastActivationDisplayId === displayId &&
       timestampMs - this.lastActivationAt < this.cooldownMs

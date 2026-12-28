@@ -52,6 +52,84 @@ export interface SpatialTransitionState {
   progress: number;
 }
 
+/**
+ * Authoritative classification of WHY a route or spatial transition occurred.
+ * Eliminates fragile timeout flags when distinguishing direct URLs, in-app page
+ * navigation, physical world travel, and in-room display portal activations.
+ */
+export type NavigationIntent =
+  | 'direct'       // Direct URL entry, bookmark, reload, or browser back/forward
+  | 'in-app'       // Normal link/action inside an already-open workspace (or explicit workspace open)
+  | 'world-travel' // Physical world navigation; keep workspace hidden until display activation
+  | 'portal';      // Physical in-room display activation via PortalTransitionController
+
+export type PortalLifecycleSnapshot =
+  | 'idle'
+  | 'preparing'
+  | 'approaching'
+  | 'expanding'
+  | 'open'
+  | 'collapsing'
+  | 'returning'
+  | 'cancelled';
+
+export interface NavigationResolutionInput {
+  location: Pick<SpatialLocation, 'isHome' | 'isProjectSanctuary' | 'defaultViewMode' | 'defaultWorkspaceMode'>;
+  intent: NavigationIntent;
+  previousWorkspaceMode: WorkspaceCompositionMode;
+  portalState?: PortalLifecycleSnapshot;
+}
+
+export interface NavigationResolutionResult {
+  viewMode: WorldViewMode;
+  workspaceMode: WorkspaceCompositionMode;
+  intent: NavigationIntent;
+}
+
+/**
+ * Pure deterministic resolver mapping navigation intention + portal state to
+ * (viewMode, workspaceMode). Keeps AdaptiveWorkspaceHost hidden during physical
+ * world travel and during pre-open portal approach/expansion phases.
+ */
+export function resolveWorkspaceModeForNavigation(
+  input: NavigationResolutionInput,
+): NavigationResolutionResult {
+  if (input.location.isHome) {
+    return {
+      viewMode: 'overview',
+      workspaceMode: 'explore',
+      intent: 'world-travel',
+    };
+  }
+
+  if (input.intent === 'world-travel') {
+    return {
+      viewMode: 'district',
+      workspaceMode: 'explore',
+      intent: 'world-travel',
+    };
+  }
+
+  if (input.intent === 'portal') {
+    const portalOpen = input.portalState === 'open';
+    return {
+      viewMode: 'district',
+      workspaceMode: portalOpen
+        ? input.previousWorkspaceMode === 'focused'
+          ? 'focused'
+          : 'destination'
+        : 'explore',
+      intent: 'portal',
+    };
+  }
+
+  return {
+    viewMode: 'district',
+    workspaceMode: input.previousWorkspaceMode === 'focused' ? 'focused' : 'destination',
+    intent: input.intent,
+  };
+}
+
 export interface SpatialLocation {
   /** Unique key representing the canonical destination URL (pathname + normalized query) */
   routeKey: string;
@@ -111,14 +189,28 @@ function normalizeSearch(search: string): string {
   return encoded ? `?${encoded}` : '';
 }
 
+function safeDecodeParam(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 /**
  * Resolve any browser pathname + query string into a single canonical
  * SpatialLocation describing district, building, floor, room, and workspace.
  */
 export function resolveSpatialLocation(pathname: string, search = ''): SpatialLocation {
-  const cleanPath = pathname && pathname.startsWith('/') ? pathname : `/${pathname || ''}`;
+  const rawInput = pathname && pathname.startsWith('/') ? pathname : `/${pathname || ''}`;
+  const hashIdx = rawInput.indexOf('#');
+  const noHash = hashIdx >= 0 ? rawInput.slice(0, hashIdx) : rawInput;
+  const qIdx = noHash.indexOf('?');
+  const rawPath = qIdx >= 0 ? noHash.slice(0, qIdx) : noHash;
+  const embeddedSearch = qIdx >= 0 ? noHash.slice(qIdx) : '';
+  const cleanPath = rawPath.replace(/\/+$/, '') || '/';
   const lowerPath = cleanPath.toLowerCase();
-  const normalizedSearch = normalizeSearch(search);
+  const normalizedSearch = normalizeSearch(search || embeddedSearch);
   const params = new URLSearchParams(normalizedSearch.startsWith('?') ? normalizedSearch.slice(1) : '');
 
   const districtId = resolveMasterplanDistrictForRoute(cleanPath, normalizedSearch);
@@ -131,16 +223,16 @@ export function resolveSpatialLocation(pathname: string, search = ''): SpatialLo
 
   const isHome = lowerPath === '/' || lowerPath === '';
   const isProjectSanctuary = Boolean(projectMatch);
-  const isAcademy = Boolean(academyMatch);
-  const isAdmin = lowerPath === '/admin' || lowerPath.startsWith('/admin/');
+  const isAcademy = Boolean(academyMatch) && room.districtId === 'the-academy';
+  const isAdmin = lowerPath === '/admin';
 
-  const projectSlug = projectMatch ? decodeURIComponent(projectMatch[1]) : null;
+  const projectSlug = projectMatch ? safeDecodeParam(projectMatch[1]) : null;
   const academyChamber = isAcademy
-    ? decodeURIComponent(academyMatch?.[1] || 'entrance').toLowerCase()
+    ? safeDecodeParam(academyMatch?.[1] || 'entrance').toLowerCase()
     : null;
   const projectTab = isProjectSanctuary ? params.get('tab')?.toLowerCase() ?? 'overview' : null;
-  const dashboardStatus = lowerPath.startsWith('/dashboard') ? params.get('status')?.toLowerCase() ?? null : null;
-  const networkTab = lowerPath.startsWith('/network') ? params.get('tab')?.toLowerCase() ?? 'discover' : null;
+  const dashboardStatus = lowerPath === '/dashboard' ? params.get('status')?.toLowerCase() ?? null : null;
+  const networkTab = lowerPath === '/network' ? params.get('tab')?.toLowerCase() ?? 'discover' : null;
 
   let activeWorkspace: SpatialLocation['activeWorkspace'] = 'room-stage';
   if (isHome) activeWorkspace = 'courtyard';

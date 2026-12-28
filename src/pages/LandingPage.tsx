@@ -7,13 +7,9 @@ import {
   DISTRICT_INK_ACCENTS,
   WORLD_WAYSTONE_ARTIFACT,
 } from '../lib/illustratedSpatialSystem';
-import {
-  NOCTURNE_PLACES,
-  resolveMasterplanDistrictForRoute,
-} from '../lib/nocturneNavigation';
+import { NOCTURNE_PLACES } from '../lib/nocturneNavigation';
 import {
   NOCTURNE_HOME_ROAM_EVENT,
-  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
   type NocturneOrientationSnapshot,
@@ -30,7 +26,7 @@ import { LazyIllustratedArtifactViewport } from '../components/world/LazyIllustr
  * click straight into any real district or walk the courtyard.
  */
 export default function LandingPage() {
-  const { recentProjects } = useWorld();
+  const { recentProjects, travelToPhysicalDestination } = useWorld();
   const { theme } = useTheme();
   const [inTransit, setInTransit] = useState(false);
   const [awayFromArrival, setAwayFromArrival] = useState(false);
@@ -71,13 +67,12 @@ export default function LandingPage() {
     .slice()
     .sort((a, b) => a.code.localeCompare(b.code));
 
-  const announceDistrict = (route: string, _label: string) => {
-    const toDistrictId = resolveMasterplanDistrictForRoute(route, '');
-    window.dispatchEvent(
-      new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
-        detail: { districtId: toDistrictId },
-      }),
-    );
+  const travelToDistrict = (districtId: (typeof destinations)[number]['id'], route: string) => {
+    travelToPhysicalDestination({
+      districtId,
+      route,
+      mode: 'room',
+    });
   };
 
   const groundGradient =
@@ -155,11 +150,15 @@ export default function LandingPage() {
                 ? DISTRICT_INK_ACCENTS[place.id].dark
                 : DISTRICT_INK_ACCENTS[place.id].light;
             return (
-              <Link
+              <button
                 key={place.id}
-                to={place.route}
-                onClick={() => announceDistrict(place.route, place.worldName)}
-                className="group shrink-0 inline-flex items-center gap-1.5 text-[12px] font-bold text-ink hover:text-accent transition-colors whitespace-nowrap"
+                type="button"
+                data-testid={`district-signpost-${place.id}`}
+                data-district-id={place.id}
+                data-target-route={place.route}
+                onClick={() => travelToDistrict(place.id, place.route)}
+                aria-label={`Enter ${place.label} (${place.worldName})`}
+                className="group shrink-0 inline-flex items-center gap-1.5 text-[12px] font-bold text-ink hover:text-accent cursor-pointer transition-colors whitespace-nowrap"
               >
                 <span
                   className="font-mono text-[9.5px] font-bold"
@@ -169,7 +168,7 @@ export default function LandingPage() {
                   {place.code}
                 </span>
                 <span>{place.label}</span>
-              </Link>
+              </button>
             );
           })}
         </nav>

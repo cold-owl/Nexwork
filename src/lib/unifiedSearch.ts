@@ -11,9 +11,10 @@ import { ACADEMY_ARCHITECTURE_TOPICS, ACADEMY_CHAMBERS } from './academy';
 import type { MasterplanDistrictId } from './nocturneMasterplan';
 import {
   getConcreteNavigationRoute,
+  resolveEndpointRoomForUrl,
   searchEndpointRooms,
 } from './nocturneEndpointRegistry';
-import { NOCTURNE_PLACES } from './nocturneNavigation';
+import { NOCTURNE_PLACES, parseRouteParts } from './nocturneNavigation';
 
 export type UnifiedSearchGroup =
   | 'Location'
@@ -33,16 +34,42 @@ export interface UnifiedSearchResult {
   group: UnifiedSearchGroup;
   route?: string;
   districtId?: MasterplanDistrictId;
+  buildingId?: string;
   roomId?: string;
   keywords?: string;
 }
 
+export function isPhysicalSearchResult(item: UnifiedSearchResult): boolean {
+  return (
+    item.group === 'Location' ||
+    item.group === 'Room' ||
+    item.group === 'Academy' ||
+    item.group === 'Architecture'
+  );
+}
+
+function withRoomMeta(
+  item: Omit<UnifiedSearchResult, 'districtId' | 'buildingId' | 'roomId'> & {
+    route: string;
+    districtId?: MasterplanDistrictId;
+  },
+): UnifiedSearchResult {
+  const parts = parseRouteParts(item.route);
+  const rm = resolveEndpointRoomForUrl(parts.pathname, parts.search);
+  return {
+    ...item,
+    districtId: item.districtId ?? rm.districtId,
+    buildingId: rm.buildingId,
+    roomId: rm.roomId,
+  };
+}
+
 const ARCHIVE_CHARTER_ITEMS: UnifiedSearchResult[] = [
-  { id: 'doc-about', label: 'About Draftwork', subtitle: 'Archive Vault · Platform mission and architecture', group: 'Room', route: '/about', districtId: 'archive' },
-  { id: 'doc-guidelines', label: 'Community Guidelines', subtitle: 'Archive Vault · Collaboration standards', group: 'Room', route: '/guidelines', districtId: 'archive' },
-  { id: 'doc-privacy', label: 'Privacy Policy', subtitle: 'Archive Vault · Credentials, sessions, and storage', group: 'Room', route: '/privacy', districtId: 'archive' },
-  { id: 'doc-terms', label: 'Terms of Use', subtitle: 'Archive Vault · Licenses and acceptable use', group: 'Room', route: '/terms', districtId: 'archive' },
-  { id: 'doc-contact', label: 'Contact', subtitle: 'Archive Vault · Governance and security disclosures', group: 'Room', route: '/contact', districtId: 'archive' },
+  withRoomMeta({ id: 'doc-about', label: 'About Draftwork', subtitle: 'Archive Vault · Platform mission and architecture', group: 'Room', route: '/about', districtId: 'archive' }),
+  withRoomMeta({ id: 'doc-guidelines', label: 'Community Guidelines', subtitle: 'Archive Vault · Collaboration standards', group: 'Room', route: '/guidelines', districtId: 'archive' }),
+  withRoomMeta({ id: 'doc-privacy', label: 'Privacy Policy', subtitle: 'Archive Vault · Credentials, sessions, and storage', group: 'Room', route: '/privacy', districtId: 'archive' }),
+  withRoomMeta({ id: 'doc-terms', label: 'Terms of Use', subtitle: 'Archive Vault · Licenses and acceptable use', group: 'Room', route: '/terms', districtId: 'archive' }),
+  withRoomMeta({ id: 'doc-contact', label: 'Contact', subtitle: 'Archive Vault · Governance and security disclosures', group: 'Room', route: '/contact', districtId: 'archive' }),
 ];
 
 const QUICK_ACTIONS: UnifiedSearchResult[] = [
@@ -64,39 +91,45 @@ export function queryUnifiedWorld(rawQuery: string, limit = 16): UnifiedSearchRe
   const q = rawQuery.trim().toLowerCase();
   const safeLimit = Math.max(1, Math.min(40, limit));
 
-  const locationItems: UnifiedSearchResult[] = NOCTURNE_PLACES.map((place) => ({
-    id: `loc-${place.id}`,
-    label: place.label,
-    subtitle: `${place.worldName} · ${place.purpose}`,
-    group: 'Location',
-    route: place.route,
-    districtId: place.id,
-    keywords: `${place.worldName} ${place.code}`,
-  }));
+  const locationItems: UnifiedSearchResult[] = NOCTURNE_PLACES.map((place) =>
+    withRoomMeta({
+      id: `loc-${place.id}`,
+      label: place.label,
+      subtitle: `${place.worldName} · ${place.purpose}`,
+      group: 'Location',
+      route: place.route,
+      districtId: place.id,
+      keywords: `${place.worldName} ${place.code}`,
+    }),
+  );
 
   if (!q) {
     return [...locationItems, ...QUICK_ACTIONS.slice(0, 4)].slice(0, safeLimit);
   }
 
-  const academyChamberItems: UnifiedSearchResult[] = ACADEMY_CHAMBERS.map((ch) => ({
-    id: `acad-${ch.id}`,
-    label: ch.label,
-    subtitle: `The Academy · Wing ${ch.index} · ${ch.architecturalIdentity}`,
-    group: 'Academy',
-    route: ch.id === 'entrance' ? '/academy' : `/academy/${ch.id}`,
-    districtId: 'the-academy',
-    keywords: `${ch.shortLabel} lesson learn study`,
-  }));
+  const academyChamberItems: UnifiedSearchResult[] = ACADEMY_CHAMBERS.map((ch) =>
+    withRoomMeta({
+      id: `acad-${ch.id}`,
+      label: ch.label,
+      subtitle: `The Academy · Wing ${ch.index} · ${ch.architecturalIdentity}`,
+      group: 'Academy',
+      route: ch.id === 'entrance' ? '/academy' : `/academy/${ch.id}`,
+      districtId: 'the-academy',
+      keywords: `${ch.shortLabel} lesson learn study`,
+    }),
+  );
 
-  const archItems: UnifiedSearchResult[] = ACADEMY_ARCHITECTURE_TOPICS.map((topic) => ({
-    id: `arch-${topic.id}`,
-    label: topic.title,
-    subtitle: `Architecture Hall · ${topic.category.replace('_', ' ')}`,
-    group: 'Architecture',
-    route: `/academy/architecture?topic=${encodeURIComponent(topic.id)}`,
-    districtId: 'the-academy',
-    keywords: `${topic.summary} ${topic.whyItExists}`,
-  }));
+  const archItems: UnifiedSearchResult[] = ACADEMY_ARCHITECTURE_TOPICS.map((topic) =>
+    withRoomMeta({
+      id: `arch-${topic.id}`,
+      label: topic.title,
+      subtitle: `Architecture Hall · ${topic.category.replace('_', ' ')}`,
+      group: 'Architecture',
+      route: `/academy/architecture?topic=${encodeURIComponent(topic.id)}`,
+      districtId: 'the-academy',
+      keywords: `${topic.summary} ${topic.whyItExists}`,
+    }),
+  );
 
   const roomItems: UnifiedSearchResult[] = searchEndpointRooms(q)
     .slice(0, 12)
@@ -107,6 +140,7 @@ export function queryUnifiedWorld(rawQuery: string, limit = 16): UnifiedSearchRe
       group: 'Room',
       route: getConcreteNavigationRoute(rm),
       districtId: rm.districtId,
+      buildingId: rm.buildingId,
       roomId: rm.roomId,
     }));
 
