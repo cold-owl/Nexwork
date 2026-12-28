@@ -20,7 +20,6 @@ import {
   getConcreteNavigationRoute,
   getEndpointRoomByRoomId,
 } from '../../lib/nocturneEndpointRegistry';
-import { NOCTURNE_ROOM_TRAVEL_EVENT } from '../../lib/nocturneEvents';
 import { isPublicRoomScope } from '../../lib/nocturneRealtime';
 
 interface NocturneCollaborationPanelProps {
@@ -79,7 +78,6 @@ export function NocturneCollaborationPanel({
   const handleJoinPeer = (roomId: string) => {
     const rm = getEndpointRoomByRoomId(roomId);
     if (!rm) return;
-    window.dispatchEvent(new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, { detail: { roomId: rm.roomId } }));
     navigate(getConcreteNavigationRoute(rm));
     onClose();
   };

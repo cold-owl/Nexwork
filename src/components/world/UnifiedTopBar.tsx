@@ -44,7 +44,6 @@ import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
 import {
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
-  NOCTURNE_ROOM_TRAVEL_EVENT,
 } from '../../lib/nocturneEvents';
 import { queryUnifiedWorld, type UnifiedSearchResult } from '../../lib/unifiedSearch';
 import { SpatialSettingsPanel } from '../settings/SpatialSettingsPanel';
@@ -246,7 +245,7 @@ export function UnifiedTopBar() {
   }, [query, remote, extHits]);
 
   const openDestination = useCallback(
-    (route: string, districtId?: MasterplanDistrictId, roomId?: string) => {
+    (route: string, _districtId?: MasterplanDistrictId, _roomId?: string) => {
       setSearchOpen(false);
       setSwitcherOpen(false);
       setSettingsOpen(false);
@@ -263,13 +262,6 @@ export function UnifiedTopBar() {
 
       setViewMode('district');
       setWorkspaceMode('destination');
-      if (roomId) {
-        window.dispatchEvent(new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, { detail: { roomId } }));
-      } else if (districtId) {
-        window.dispatchEvent(
-          new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId } }),
-        );
-      }
       navigate(route);
     },
     [navigate, setViewMode, setWorkspaceMode],

@@ -6,6 +6,8 @@ import { useWorld } from '../../app/WorldContext';
 import { SPATIAL_DEPTH_LAYERS } from '../../lib/illustratedSpatialSystem';
 import { shouldShowWorldExplorationChrome } from '../../lib/nocturneNavigation';
 import { getAtlasBuildings, type AtlasCameraState } from '../../lib/nocturneAtlas';
+import { shouldSuspendWorldInput } from '../../lib/adaptiveWorkspace';
+import { portalTransitionController } from '../../lib/portalTransitionController';
 import {
   NOCTURNE_ATLAS_COMMAND_EVENT,
   NOCTURNE_ATLAS_STATE_EVENT,
@@ -145,6 +147,21 @@ export function SpatialWorldOverlay() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      const isWorkspaceCovering =
+        !spatialLocation.isHome &&
+        !isProjectSanctuary &&
+        viewMode === 'district' &&
+        workspaceMode !== 'explore' &&
+        !hudHidden;
+      if (
+        shouldSuspendWorldInput({
+          workspaceOpen: isWorkspaceCovering,
+          portalActive: portalTransitionController.isBlockingWorldInput(),
+          isFull3DScene: spatialLocation.isHome || isProjectSanctuary,
+        })
+      ) {
+        return;
+      }
       if (homeRoam && pathname === '/') {
         setHomeRoam(false);
         window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
@@ -189,6 +206,10 @@ export function SpatialWorldOverlay() {
     setViewMode,
     updateRenderSettings,
     viewMode,
+    workspaceMode,
+    hudHidden,
+    isProjectSanctuary,
+    spatialLocation.isHome,
   ]);
 
   const isHomeRoute = spatialLocation.isHome;

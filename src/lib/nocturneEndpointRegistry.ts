@@ -1838,6 +1838,7 @@ export function resolveEndpointRoomForUrl(pathname: string, search = ''): Spatia
   const tab = params.get('tab')?.toLowerCase() ?? null;
   const section = params.get('section')?.toLowerCase() ?? null;
   const track = params.get('track')?.toLowerCase() ?? null;
+  const view = params.get('view')?.toLowerCase() ?? null;
 
   const byId = (id: string) =>
     NOCTURNE_ENDPOINT_ROOMS.find((r) => r.endpointId === id) ?? NOCTURNE_ENDPOINT_ROOMS[0];
@@ -1853,7 +1854,9 @@ export function resolveEndpointRoomForUrl(pathname: string, search = ''): Spatia
   if (path.startsWith('/contact')) return byId('contact');
   if (path.startsWith('/admin')) return byId('admin');
 
-  if (path.startsWith('/discover')) return byId('discover');
+  if (path.startsWith('/discover')) {
+    return view === 'roadmap' ? byId('observatory-roadmap') : byId('discover');
+  }
   if (path === '/projects/create') return byId('project-create');
   if (path.startsWith('/projects/')) {
     if (tab === 'tasks') return byId('project-tasks');
@@ -1943,6 +1946,82 @@ export function resolveEndpointRoomForUrl(pathname: string, search = ''): Spatia
   if (path.startsWith('/mentorship')) return byId('mentorship');
 
   return byId('home');
+}
+
+const RECOGNIZED_EXACT_PATHS: ReadonlySet<string> = new Set([
+  '/',
+  '/login',
+  '/register',
+  '/verify-email',
+  '/forgot-password',
+  '/reset-password',
+  '/projects/create',
+  '/organizations',
+  '/guilds',
+  '/challenges',
+  '/academy',
+  '/academy/entrance',
+  '/academy/languages',
+  '/academy/architecture',
+  '/academy/labs',
+  '/academy/library',
+  '/academy/theatre',
+  '/academy/assignments',
+  '/academy/forum',
+  '/academy/mentor',
+  '/academy/achievements',
+]);
+
+const RECOGNIZED_PREFIXES: readonly string[] = [
+  '/settings',
+  '/ecosystem',
+  '/contact',
+  '/admin',
+  '/discover',
+  '/projects/',
+  '/extensions',
+  '/organizations/',
+  '/dashboard',
+  '/cloud',
+  '/assistant',
+  '/repositories',
+  '/search',
+  '/about',
+  '/guidelines',
+  '/privacy',
+  '/terms',
+  '/roadmap',
+  '/analytics',
+  '/notifications',
+  '/community',
+  '/network',
+  '/guilds/',
+  '/collaboration',
+  '/opportunities',
+  '/talent',
+  '/portfolio/',
+  '/u/',
+  '/gaming',
+  '/nysor',
+  '/challenges/',
+  '/leaderboards',
+  '/achievements',
+  '/wallet',
+  '/credits',
+  '/services',
+  '/orders',
+  '/academy/',
+  '/mentorship',
+];
+
+/**
+ * Returns true when `pathname` corresponds to a known application route in the city registry.
+ * Distinguishes unknown 404 paths from Central Nexus Arrival Courtyard (`/`).
+ */
+export function isRecognizedEndpointUrl(pathname: string): boolean {
+  const path = (pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+  if (RECOGNIZED_EXACT_PATHS.has(path)) return true;
+  return RECOGNIZED_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
 export function getEndpointRoomsByDistrict(districtId: MasterplanDistrictId): SpatialEndpointRoom[] {

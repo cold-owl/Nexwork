@@ -4,7 +4,6 @@ import { ArrowUpRight } from 'lucide-react';
 import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
 import type { SpatialEndpointRoom } from '../../lib/nocturneEndpointRegistry';
 import { getUniqueNavigableDistrictRooms } from '../../lib/nocturneNavigation';
-import { NOCTURNE_ROOM_TRAVEL_EVENT } from '../../lib/nocturneEvents';
 
 interface ArchitecturalRoomStageProps {
   districtId: MasterplanDistrictId;
@@ -14,6 +13,8 @@ interface ArchitecturalRoomStageProps {
   economyLabel: string | null;
   noticeBanner: ReactNode;
   scrollRef: React.RefObject<HTMLDivElement | null>;
+  hideTopRule?: boolean;
+  compactHeader?: boolean;
   children: ReactNode;
 }
 
@@ -150,17 +151,13 @@ export function ArchitecturalRoomStage({
   economyLabel,
   noticeBanner,
   scrollRef,
+  hideTopRule = false,
+  compactHeader = false,
   children,
 }: ArchitecturalRoomStageProps) {
   // Academy embeds its own 10 spatial wing arches directly inside the sanctuary hall
   const doorways =
     districtId === 'the-academy' ? [] : getUniqueNavigableDistrictRooms(districtId, 8);
-
-  const handleEnterDoorway = (room: SpatialEndpointRoom) => {
-    window.dispatchEvent(
-      new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, { detail: { roomId: room.roomId } }),
-    );
-  };
 
   return (
     <div className="relative flex flex-col flex-1 min-h-0 w-full overflow-hidden sketch-paper-bg">
@@ -178,31 +175,52 @@ export function ArchitecturalRoomStage({
       />
 
       {/* Top Architectural Wall Frieze — District insignia & unique sibling room doorways */}
-      <div className="relative z-10 border-b border-[var(--sketch-outline)]/22 bg-[var(--bg-secondary)]/72 shrink-0">
-        <span
-          aria-hidden="true"
-          className="block h-[2px] w-full"
-          style={{ backgroundColor: panelAccent }}
-        />
+      {!compactHeader || doorways.length > 1 ? (
+        <div className="relative z-10 border-b border-[var(--sketch-outline)]/18 bg-[var(--bg-secondary)]/55 shrink-0">
+          {!hideTopRule ? (
+            <span
+              aria-hidden="true"
+              className="block h-[2px] w-full"
+              style={{ backgroundColor: panelAccent }}
+            />
+          ) : null}
 
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-2 flex flex-wrap items-center justify-between gap-3">
-          <div className="font-mono text-[10px] tracking-[0.09em] uppercase text-ink-muted flex items-center gap-2 min-w-0">
-            <span style={{ color: panelAccent }} className="font-bold shrink-0">
-              {bayLabel}
-            </span>
-            <span aria-hidden="true">/</span>
-            <span className="hidden sm:inline shrink-0">{currentRoom.floorLabel}</span>
-            <span aria-hidden="true" className="hidden sm:inline">·</span>
-            <span className="text-ink font-semibold truncate">{currentRoom.roomName}</span>
-            {economyLabel ? (
-              <>
-                <span aria-hidden="true" className="hidden md:inline">·</span>
-                <span className="hidden md:inline font-semibold" style={{ color: panelAccent }}>
-                  {economyLabel}
+          <div
+            className={`max-w-[1440px] mx-auto px-3 sm:px-6 flex items-center justify-between gap-3 ${
+              compactHeader ? 'py-1' : 'py-2 flex-wrap'
+            }`}
+          >
+            {!compactHeader ? (
+              <div className="font-mono text-[10px] tracking-[0.09em] uppercase text-ink-muted flex items-center gap-2 min-w-0">
+                <span style={{ color: panelAccent }} className="font-bold shrink-0">
+                  {bayLabel}
                 </span>
-              </>
-            ) : null}
-          </div>
+                <span aria-hidden="true">/</span>
+                <span className="hidden sm:inline shrink-0">{currentRoom.floorLabel}</span>
+                <span aria-hidden="true" className="hidden sm:inline">·</span>
+                <span className="text-ink font-semibold truncate">{currentRoom.roomName}</span>
+                {economyLabel ? (
+                  <>
+                    <span aria-hidden="true" className="hidden md:inline">·</span>
+                    <span className="hidden md:inline font-semibold" style={{ color: panelAccent }}>
+                      {economyLabel}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            ) : (
+              <div className="font-mono text-[9.5px] tracking-[0.08em] uppercase text-ink-muted hidden md:flex items-center gap-1.5 shrink-0">
+                <span>{currentRoom.floorLabel}</span>
+                {economyLabel ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold" style={{ color: panelAccent }}>
+                      {economyLabel}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            )}
 
           {doorways.length > 1 ? (
             <nav
@@ -215,7 +233,6 @@ export function ArchitecturalRoomStage({
                   <Link
                     key={room.roomId}
                     to={route}
-                    onClick={() => handleEnterDoorway(room)}
                     aria-current={isCurrent ? 'page' : undefined}
                     className={`group shrink-0 py-1 border-b-2 text-[11.5px] whitespace-nowrap inline-flex items-center gap-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${
                       isCurrent
@@ -232,8 +249,9 @@ export function ArchitecturalRoomStage({
               })}
             </nav>
           ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {noticeBanner ? <div className="relative z-10 max-w-[1440px] w-full mx-auto">{noticeBanner}</div> : null}
 

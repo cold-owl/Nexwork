@@ -127,20 +127,40 @@ export default function DiscoverPage() {
   }, [loadProjects, user]);
 
   useEffect(() => {
-    const next = new URLSearchParams();
-    if (criteria.query.trim()) next.set('q', criteria.query.trim());
-    if (criteria.category !== 'All') next.set('category', criteria.category);
-    if (criteria.projectType !== 'All') next.set('type', criteria.projectType);
-    if (criteria.technology !== 'All') next.set('tech', criteria.technology);
-    if (criteria.role !== 'All') next.set('role', criteria.role);
-    if (criteria.difficulty !== 'All') next.set('difficulty', criteria.difficulty);
-    if (criteria.maturity !== 'All') next.set('maturity', criteria.maturity);
-    if (criteria.activity !== 'All') next.set('activity', criteria.activity);
-    if (criteria.needsContributorsOnly) next.set('open', '1');
-    if (criteria.beginnersWelcomeOnly) next.set('beginner', '1');
-    if (criteria.noRepoOnly) next.set('norepo', '1');
-    if (criteria.sortBy !== 'activity') next.set('sort', criteria.sortBy);
-    setSearchParams(next, { replace: true });
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        const managedKeys = [
+          'q',
+          'category',
+          'type',
+          'tech',
+          'role',
+          'difficulty',
+          'maturity',
+          'activity',
+          'open',
+          'beginner',
+          'norepo',
+          'sort',
+        ];
+        for (const key of managedKeys) next.delete(key);
+        if (criteria.query.trim()) next.set('q', criteria.query.trim());
+        if (criteria.category !== 'All') next.set('category', criteria.category);
+        if (criteria.projectType !== 'All') next.set('type', criteria.projectType);
+        if (criteria.technology !== 'All') next.set('tech', criteria.technology);
+        if (criteria.role !== 'All') next.set('role', criteria.role);
+        if (criteria.difficulty !== 'All') next.set('difficulty', criteria.difficulty);
+        if (criteria.maturity !== 'All') next.set('maturity', criteria.maturity);
+        if (criteria.activity !== 'All') next.set('activity', criteria.activity);
+        if (criteria.needsContributorsOnly) next.set('open', '1');
+        if (criteria.beginnersWelcomeOnly) next.set('beginner', '1');
+        if (criteria.noRepoOnly) next.set('norepo', '1');
+        if (criteria.sortBy !== 'activity') next.set('sort', criteria.sortBy);
+        return next.toString() === prev.toString() ? prev : next;
+      },
+      { replace: true },
+    );
   }, [criteria, setSearchParams]);
 
   const technologies = useMemo(() => extractAvailableTechnologies(projects), [projects]);

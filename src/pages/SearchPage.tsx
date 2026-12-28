@@ -77,11 +77,13 @@ export default function SearchPage() {
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const trimmed = draftQuery.trim();
+    const next = new URLSearchParams(searchParams);
     if (trimmed) {
-      setSearchParams({ q: trimmed });
+      next.set('q', trimmed);
     } else {
-      setSearchParams({});
+      next.delete('q');
     }
+    setSearchParams(next);
   };
 
   const communityPosts = results.communityPosts ?? [];

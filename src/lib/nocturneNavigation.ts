@@ -156,71 +156,7 @@ export function getPlaceByMasterplanId(id: MasterplanDistrictId): UnifiedPlace {
  * so the 3D world and application workspace never drift out of sync.
  */
 export function resolveMasterplanDistrictForRoute(pathname: string, search = ''): MasterplanDistrictId {
-  const path = pathname.toLowerCase();
-  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-  const tab = params.get('tab')?.toLowerCase() ?? null;
-  const view = params.get('view')?.toLowerCase() ?? null;
-
-  // Prefer the complete endpoint registry so nested routes, aliases, and query tabs
-  // cannot silently fall back to Central Nexus. Keep the shared roadmap override
-  // because /discover?view=roadmap is a cross-project Observatory surface.
-  if (path.startsWith('/discover') && view === 'roadmap') return 'observatory';
-  const endpointRoom = resolveEndpointRoomForUrl(pathname, search);
-  if (path === '/' || endpointRoom.endpointId !== 'home') return endpointRoom.districtId;
-
-  if (path === '/' || path === '' || path.startsWith('/notifications')) return 'central-nexus';
-  if (path.startsWith('/wallet') || path.startsWith('/credits') || path.startsWith('/services') || path.startsWith('/orders')) {
-    return 'exchange';
-  }
-  if (
-    path.startsWith('/academy') ||
-    path.startsWith('/mentorship')
-  ) {
-    return 'the-academy';
-  }
-  if (
-    path.startsWith('/gaming') ||
-    path.startsWith('/nysor') ||
-    path.startsWith('/challenges') ||
-    path.startsWith('/leaderboards') ||
-    path.startsWith('/achievements')
-  ) {
-    return 'frontier';
-  }
-  if (
-    path.startsWith('/community') ||
-    path.startsWith('/network') ||
-    path.startsWith('/guilds') ||
-    path.startsWith('/collaboration') ||
-    path.startsWith('/opportunities') ||
-    path.startsWith('/talent')
-  ) {
-    return 'commons';
-  }
-  if (path.startsWith('/projects/') && (tab === 'roadmap' || tab === 'activity')) {
-    return 'observatory';
-  }
-  if (path.startsWith('/discover') && view === 'roadmap') {
-    return 'observatory';
-  }
-  if (path.startsWith('/projects/') && (tab === 'knowledge' || tab === 'docs')) {
-    return 'archive';
-  }
-  if (path.startsWith('/repositories') || path.startsWith('/search') || path.startsWith('/about') || path.startsWith('/privacy') || path.startsWith('/terms') || path.startsWith('/guidelines')) {
-    return 'archive';
-  }
-  if (path.startsWith('/dashboard') || path.startsWith('/assistant') || path.startsWith('/cloud')) {
-    return 'task-court';
-  }
-  if (
-    path.startsWith('/discover') ||
-    path.startsWith('/projects') ||
-    path.startsWith('/organizations') ||
-    path.startsWith('/extensions')
-  ) {
-    return 'project-district';
-  }
-  return 'central-nexus';
+  return resolveEndpointRoomForUrl(pathname, search).districtId;
 }
 
 export function resolvePlaceForRoute(pathname: string, search = ''): UnifiedPlace {

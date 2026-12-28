@@ -5,6 +5,7 @@ import {
   createArchitectureKitResources,
   populateRoomComposition,
 } from './nocturneArchitectureKit';
+import type { BuiltWorldDisplayHandle } from './nocturneDisplayKit';
 
 /**
  * NOCTURNE — 5-Stage Architectural Builder for Real Enclosed Multi-Floor Megabuildings.
@@ -48,6 +49,7 @@ export interface BuiltMegabuilding {
   doorRig: SlidingDoorRig;
   elevatorRig: ElevatorRig;
   interactableMeshes: THREE.Mesh[];
+  displayHandles: BuiltWorldDisplayHandle[];
   occupancyMats: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial>;
 }
 
@@ -969,10 +971,19 @@ export function buildEnclosedMegabuilding(
     addBox(interiorGroup, geos, bench.w - 0.14, 0.06, bench.d - 0.1, rugBorderMat, bench.x, flY + bench.h + 0.03, bench.z, false, false);
   }
 
+  const displayHandles: BuiltWorldDisplayHandle[] = [];
   for (const comp of spec.compositions) {
     const matchingInt = spec.interactables.find((i) => i.roomId === comp.roomId);
     const wsTargetId = matchingInt?.id ?? `${spec.districtId}:int:ws-primary`;
-    populateRoomComposition(interiorGroup, kitResources, mats, comp, wsTargetId, interactableMeshes);
+    populateRoomComposition(
+      interiorGroup,
+      kitResources,
+      mats,
+      comp,
+      wsTargetId,
+      interactableMeshes,
+      displayHandles,
+    );
   }
 
   root.add(lod3Group, lod1Group, lod0Group, interiorGroup);
@@ -1003,6 +1014,7 @@ export function buildEnclosedMegabuilding(
       doorRight,
     },
     interactableMeshes,
+    displayHandles,
     occupancyMats,
   };
 }

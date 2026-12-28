@@ -17,19 +17,24 @@ import { UnifiedTopBar } from '../world/UnifiedTopBar';
 import { OfflineIndicator } from '../pwa/OfflineIndicator';
 import { SpatialWorldOverlay } from '../world/SpatialWorldOverlay';
 import { ArchitecturalRoomStage } from '../world/ArchitecturalRoomStage';
+import { AdaptiveWorkspaceHost } from '../world/AdaptiveWorkspaceHost';
 import { SpatialLiteWorldMap } from '../world/SpatialLiteWorldMap';
 import { NocturneCollaborationPanel } from '../world/NocturneCollaborationPanel';
+import { SpatialCameraPresetBar } from '../world/SpatialHudSurface';
+import { PortalTransitionLayer } from '../world/PortalTransitionLayer';
 import {
-  SpatialCameraPresetBar,
-  SpatialHudPortal,
-  SpatialHudSurfaceBar,
-  SpatialHudSurfaceProvider,
-  useSpatialHudSurfaceRegistry,
-} from '../world/SpatialHudSurface';
+  portalTransitionController,
+  type PortalTransitionSnapshot,
+} from '../../lib/portalTransitionController';
+import { worldDisplayController } from '../../lib/worldDisplayController';
 import {
-  getSpatialHudSurfaceForRoom,
-  shouldMountWallHud,
-} from '../../lib/spatialHudSurface';
+  getActivePresentationSlot,
+  resolveAdaptiveWorkspaceLayout,
+  resolveWorkspaceIdentity,
+  resolveWorkspaceSource,
+} from '../../lib/adaptiveWorkspace';
+import { useAdaptiveViewport } from '../../hooks/useAdaptiveViewport';
+import { useAuth } from '../../app/AuthContext';
 import { WorldProvider, useWorld } from '../../app/WorldContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
@@ -38,13 +43,16 @@ import { useRealtime } from '../../app/RealtimeContext';
 import { apiRequest } from '../../services/api';
 import { getDistrictById } from '../../lib/spatialWorld';
 import {
-  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
   NOCTURNE_TRANSITION_EVENT,
   type SpatialTransitionSnapshot,
 } from '../../lib/nocturneEvents';
 import { getEndpointRoomByRoomId } from '../../lib/nocturneEndpointRegistry';
-import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
+import {
+  buildRouteSyncAction,
+  resolveCanonicalDestination,
+  type CanonicalDestination,
+} from '../../lib/destinationResolver';
 import { mapTransitionKindToLegacyEventType } from '../../lib/spatialLocation';
 import { formatEconomyBoundaryLabel } from '../../lib/spatialInteractionRegistry';
 import {
@@ -108,7 +116,7 @@ export function useFocusMode(): FocusModeContextValue {
  * Zero 38%/62% website-vs-world split, zero fake ceiling/sill bars, zero legacy SiteFooter.
  */
 function SpatialWorldShell({ children }: { children: ReactNode }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const { theme } = useTheme();
   const { recordWorkspaceRoute } = usePersonalization();
@@ -119,6 +127,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     activeDistrict,
     viewMode,
     workspaceMode,
+    setWorkspaceMode,
     enterFocusedWorkspace,
     exitFocusedWorkspace,
     toggleFocusedWorkspace,
@@ -126,27 +135,25 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     isProjectSanctuary,
     worldFallback,
   } = useWorld();
+  const { user } = useAuth();
   const { capabilities } = useSpatial();
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
-  const lastSyncedDistrictRef = useRef<MasterplanDistrictId | null>(null);
+  const lastSyncedDestinationRef = useRef<CanonicalDestination | null>(null);
   const lastRoomTravelAtRef = useRef<number>(0);
+  const lastRoomTravelRoomIdRef = useRef<string | null>(null);
+  const prevUserIdRef = useRef<string | null>(user?.id ?? null);
+  const destination = useMemo(
+    () => resolveCanonicalDestination(pathname, search),
+    [pathname, search],
+  );
 
+  const adaptiveViewport = useAdaptiveViewport();
   const [notice, setNotice] = useState<ActiveNotice | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
-  const [wallReadMode, setWallReadMode] = useState(false);
-  const [isNarrowViewport, setIsNarrowViewport] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth < 768,
+  const [portalSnap, setPortalSnap] = useState<PortalTransitionSnapshot>(() =>
+    portalTransitionController.getSnapshot(),
   );
-  const { getSurfaceElement, registryVersion } = useSpatialHudSurfaceRegistry();
-
-  useEffect(() => {
-    const onResize = () => {
-      setIsNarrowViewport(window.innerWidth < 768);
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
 
   const focusMode =
     workspaceMode === 'focused' && activeDistrict !== 'home' && viewMode === 'district';
@@ -181,10 +188,12 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onRoomTravel = (e: Event) => {
-      const roomId = (e as CustomEvent<{ roomId?: string }>).detail?.roomId;
+      const detail = (e as CustomEvent<{ roomId?: string; preserveWorkspace?: boolean }>).detail;
+      if (detail?.preserveWorkspace) return;
+      const roomId = detail?.roomId;
       const room = roomId ? getEndpointRoomByRoomId(roomId) : undefined;
       if (room) {
-        lastSyncedDistrictRef.current = room.districtId;
+        lastRoomTravelRoomIdRef.current = room.roomId;
         lastRoomTravelAtRef.current = performance.now();
       }
     };
@@ -199,12 +208,71 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
     window.addEventListener('nocturne:navigate', onSpatialNavigate);
     window.addEventListener('nocturne:open-people', onOpenPeople);
+
+    const unsubPortalState = portalTransitionController.subscribe((s) => {
+      setPortalSnap(s);
+    });
+    const unsubPortalNavigate = portalTransitionController.onNavigate((req) => {
+      try {
+        if (!req.route.startsWith('/') || req.route.startsWith('//')) {
+          portalTransitionController.fail(req.transitionId, 'Invalid portal destination route.');
+          return;
+        }
+        setWorkspaceMode('destination');
+        navigate(req.route);
+        requestAnimationFrame(() => {
+          portalTransitionController.markRouteReady(req.transitionId);
+        });
+      } catch (err) {
+        portalTransitionController.fail(
+          req.transitionId,
+          err instanceof Error ? err.message : 'Portal navigation failed.',
+        );
+      }
+    });
+    const unsubPortalClose = portalTransitionController.onCloseView(() => {
+      // Reveal live 3D room beneath collapsing portal surface
+      setWorkspaceMode('explore');
+      worldDisplayController.closeWorkspace();
+    });
+    const onPopState = () => {
+      portalTransitionController.syncExternalRouteChange(
+        window.location.pathname,
+        window.location.search,
+      );
+    };
+    window.addEventListener('popstate', onPopState);
+
     return () => {
       window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
       window.removeEventListener('nocturne:navigate', onSpatialNavigate);
       window.removeEventListener('nocturne:open-people', onOpenPeople);
+      window.removeEventListener('popstate', onPopState);
+      unsubPortalState();
+      unsubPortalNavigate();
+      unsubPortalClose();
     };
-  }, [navigate]);
+  }, [navigate, setWorkspaceMode]);
+
+  // Keep portal origin state synchronized with direct URL / link / query navigation
+  useEffect(() => {
+    portalTransitionController.syncExternalRouteChange(pathname, search);
+  }, [pathname, search]);
+
+  // Handle session expiration or sign-out cleanly during an active portal transition or open display
+  useEffect(() => {
+    const prevId = prevUserIdRef.current;
+    const nextId = user?.id ?? null;
+    prevUserIdRef.current = nextId;
+    if (prevId !== null && nextId === null) {
+      if (portalTransitionController.isActive()) {
+        portalTransitionController.cancel('session-expired');
+      } else if (portalTransitionController.isOpen()) {
+        portalTransitionController.syncExternalRouteChange('/__session_expired__', '');
+      }
+      worldDisplayController.closeWorkspace();
+    }
+  }, [user]);
 
   // Keep Phase 5 workspace restore & Phase 6 live room presence synced to the canonical spatial location
   useEffect(() => {
@@ -225,11 +293,16 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   ]);
 
   useEffect(() => {
-    if (panelScrollRef.current) {
+    const previous = lastSyncedDestinationRef.current;
+    const isInitialLoad = previous === null;
+    const action = buildRouteSyncAction(previous, destination, { isInitialLoad });
+
+    if (
+      panelScrollRef.current &&
+      (!previous || previous.pathname !== destination.pathname || previous.roomId !== destination.roomId)
+    ) {
       panelScrollRef.current.scrollTop = 0;
     }
-    const targetDistrict = spatialLocation.districtId;
-    const isInitialLoad = lastSyncedDistrictRef.current === null;
 
     if (transitionState.active && !capabilities.reducedMotion) {
       window.dispatchEvent(
@@ -245,35 +318,38 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       );
     }
 
-    if (lastSyncedDistrictRef.current === targetDistrict) return;
-    if (performance.now() - lastRoomTravelAtRef.current < 1200) {
-      lastSyncedDistrictRef.current = targetDistrict;
+    lastSyncedDestinationRef.current = destination;
+
+    if (!action.shouldTravelCamera) return;
+    if (
+      performance.now() - lastRoomTravelAtRef.current < 1200 &&
+      lastRoomTravelRoomIdRef.current === action.targetRoomId
+    ) {
       return;
     }
-    lastSyncedDistrictRef.current = targetDistrict;
-    if (isInitialLoad && targetDistrict === 'central-nexus') return;
-    const wallSurfaceTarget = getSpatialHudSurfaceForRoom(spatialLocation.roomId);
+
     const timer = window.setTimeout(
       () => {
-        if (performance.now() - lastRoomTravelAtRef.current < 1200) return;
-        if (wallSurfaceTarget) {
-          window.dispatchEvent(
-            new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, {
-              detail: { roomId: wallSurfaceTarget.roomId, preserveWorkspace: true },
-            }),
-          );
-        } else {
-          window.dispatchEvent(
-            new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
-              detail: { districtId: targetDistrict },
-            }),
-          );
+        if (
+          performance.now() - lastRoomTravelAtRef.current < 1200 &&
+          lastRoomTravelRoomIdRef.current === action.targetRoomId
+        ) {
+          return;
         }
+        window.dispatchEvent(
+          new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, {
+            detail: {
+              roomId: action.targetRoomId,
+              sameBuilding: action.sameBuilding,
+              preserveWorkspace: true,
+            },
+          }),
+        );
       },
       isInitialLoad ? 220 : 0,
     );
     return () => window.clearTimeout(timer);
-  }, [spatialLocation.districtId, spatialLocation.roomId, spatialLocation.routeKey, transitionState, capabilities.reducedMotion]);
+  }, [destination, transitionState, capabilities.reducedMotion]);
 
   useEffect(() => {
     let active = true;
@@ -294,39 +370,64 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     [focusMode, setFocusMode, toggleFocusMode],
   );
 
-  const wallSurfaceSpec = getSpatialHudSurfaceForRoom(currentRoom.roomId);
-  const canMountOnWall = Boolean(wallSurfaceSpec && !worldFallback && !isNarrowViewport);
-  const wantsWallHud = shouldMountWallHud({
-    roomId: currentRoom.roomId,
-    worldFallback,
-    isNarrowViewport,
-    readMode: wallReadMode,
+  const presentationSlot = getActivePresentationSlot({
+    isHomeHub,
+    isProjectSanctuary,
+    viewMode,
+    workspaceMode,
+    hudHidden,
   });
-  const wallHostElement = useMemo(() => {
-    void registryVersion;
-    return wallSurfaceSpec ? getSurfaceElement(wallSurfaceSpec.id) : null;
-  }, [getSurfaceElement, registryVersion, wallSurfaceSpec]);
-
-  const showWallHud =
-    !isHomeHub &&
-    !isProjectSanctuary &&
-    viewMode === 'district' &&
-    workspaceMode !== 'explore' &&
-    !hudHidden &&
-    wantsWallHud &&
-    wallSurfaceSpec !== null;
-
-  const showRoomStage =
-    !isHomeHub &&
-    !isProjectSanctuary &&
-    viewMode === 'district' &&
-    workspaceMode !== 'explore' &&
-    !hudHidden &&
-    !showWallHud;
+  const showRoomStage = presentationSlot === 'adaptive-workspace';
   const showNotice = !spatialLocation.isAdmin && !hudHidden && Boolean(notice && notice.id !== dismissedId);
   const panelAccent =
     spatialTheme.accentHex ||
     (theme === 'dark' ? currentDistrict.accentCss : currentDistrict.accentCssLight);
+
+  const webglAvailable =
+    !worldFallback && (capabilities.webgl2Supported || capabilities.webglSupported);
+  const portalActive =
+    portalSnap.state === 'preparing' ||
+    portalSnap.state === 'approaching' ||
+    portalSnap.state === 'expanding' ||
+    portalSnap.state === 'collapsing' ||
+    portalSnap.state === 'returning';
+  const workspaceSource = resolveWorkspaceSource(portalSnap.state, portalSnap.displayId);
+  const workspaceLayout = resolveAdaptiveWorkspaceLayout({
+    viewport: adaptiveViewport,
+    webglAvailable,
+    reducedMotion: capabilities.reducedMotion,
+    explicitFocus: focusMode,
+    isFull3DScene: isHomeHub || isProjectSanctuary,
+    workspaceOpen: showRoomStage,
+    portalActive,
+    source: workspaceSource,
+  });
+  const workspaceIdentity = resolveWorkspaceIdentity({
+    routeTitle: spatialLocation.room.label,
+    routeRoomName: currentRoom.roomName,
+    routeDistrictId: currentMasterplanDistrict,
+    routeBayLabel: spatialTheme.bayLabel,
+    routeAccentHex: panelAccent,
+    portalState: portalSnap.state,
+    portalDisplayId: portalSnap.displayId,
+    portalRoomId: portalSnap.roomId,
+    portalDistrictId: portalSnap.districtId,
+    portalTitle: portalSnap.title,
+    portalSectorCode: portalSnap.sectorCode,
+    portalAccentHex: portalSnap.accentHex,
+  });
+
+  const handleReturnToWorld = useCallback(() => {
+    if (portalSnap.state === 'open') {
+      portalTransitionController.beginClose();
+      return;
+    }
+    setWorkspaceMode('explore');
+  }, [portalSnap.state, setWorkspaceMode]);
+
+  const handleCancelPortal = useCallback(() => {
+    portalTransitionController.cancel('escape');
+  }, []);
 
   const noticeBanner =
     showNotice && notice ? (
@@ -364,6 +465,8 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         className="relative min-h-screen w-full overflow-hidden bg-canvas text-ink"
         data-workspace-mode={workspaceMode}
         data-district={activeDistrict}
+        data-canonical-room={destination.roomId}
+        data-destination-mapped={destination.isMapped ? 'true' : 'false'}
       >
         <a
           href="#main-content"
@@ -372,8 +475,18 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           Skip to main content
         </a>
 
-        {/* ONE PERSISTENT WORLD (fills 100% of the screen below the 44px global bar) */}
-        <div className="fixed inset-x-0 top-[44px] bottom-0 z-0">
+        {/* ONE PERSISTENT WORLD (kept mounted below 44px top bar; visually suppressed on mobile focused mode to save battery/GPU) */}
+        <div
+          aria-hidden={workspaceLayout.suppressWorldRendering}
+          data-world-suspended={workspaceLayout.suspendWorldInput ? 'true' : 'false'}
+          data-world-suppressed={workspaceLayout.suppressWorldRendering ? 'true' : 'false'}
+          className={`fixed inset-x-0 top-[44px] bottom-0 z-0 ${
+            workspaceLayout.suspendWorldInput ? 'pointer-events-none' : ''
+          }`}
+          style={{
+            visibility: workspaceLayout.suppressWorldRendering ? 'hidden' : 'visible',
+          }}
+        >
           <WorldErrorBoundary fallback={<SpatialLiteWorldMap />}>
             <Suspense fallback={<SpatialLiteWorldMap />}>
               <SpatialWorldCanvas />
@@ -457,7 +570,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         />
 
         {/* Central Nexus Arrival Courtyard (/) — Pure world, zero floating card box */}
-        {isHomeHub && !hudHidden ? (
+        {presentationSlot === 'courtyard-overlay' ? (
           <main
             id="main-content"
             tabIndex={-1}
@@ -468,7 +581,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         ) : null}
 
         {/* Interactive 3D Project Sanctuary (/projects/:slug) */}
-        {isProjectSanctuary && viewMode === 'district' ? (
+        {presentationSlot === 'sanctuary-overlay' ? (
           <main
             id="main-content"
             tabIndex={-1}
@@ -478,67 +591,55 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </main>
         ) : null}
 
-        {/* Live 3D Wall-Mounted Spatial HUD Surface (single React route instance via Portal) */}
-        {showWallHud && wallSurfaceSpec ? (
-          wallHostElement ? (
-            <SpatialHudPortal
-              spec={wallSurfaceSpec}
-              roomLabel={currentRoom.roomName}
-              floorLabel={currentRoom.floorLabel}
-              bayLabel={spatialTheme.bayLabel}
-              economyLabel={economyLabel}
-              noticeBanner={noticeBanner}
-              scrollRef={panelScrollRef}
-            >
-              {children}
-            </SpatialHudPortal>
-          ) : (
-            <div
-              role="status"
-              className="pointer-events-none fixed inset-x-0 top-[44px] bottom-0 z-10 flex items-center justify-center"
-            >
-              <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] bg-canvas/85 border border-[var(--sketch-outline)]/30 px-3 py-1.5 text-ink-muted">
-                Mounting {currentRoom.roomName} wall display…
-              </span>
-            </div>
-          )
+        {/* Minimal hairline room-camera preset bar (active inside 3D rooms, never overlapping open workspace) */}
+        {!hudHidden && !showRoomStage ? <SpatialCameraPresetBar /> : null}
+
+        {/* Clear resume control when exploring a destination route's 3D room */}
+        {!hudHidden && !isHomeHub && !isProjectSanctuary && workspaceMode === 'explore' ? (
+          <button
+            type="button"
+            data-testid="workspace-reopen-button"
+            onClick={() => setWorkspaceMode('destination')}
+            className="fixed bottom-4 right-4 z-30 min-h-[36px] px-3 bg-canvas/95 border border-[var(--sketch-outline)]/40 hover:border-accent text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.09em] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+          >
+            Open workspace
+          </button>
         ) : null}
 
-        {/* Minimal hairline controls for wall-mounted rooms (Reset view / Read flat) */}
-        {wallSurfaceSpec && !isHomeHub && !isProjectSanctuary && viewMode === 'district' && workspaceMode !== 'explore' && !hudHidden ? (
-          <SpatialHudSurfaceBar
-            surfaceId={wallSurfaceSpec.id}
-            readMode={wallReadMode}
-            onToggleReadMode={() => setWallReadMode((v) => !v)}
-            canMountOnWall={canMountOnWall}
-          />
-        ) : null}
+        {/* Screen-space Portal Transition Layer (visual portal mask, zero duplicate route tree) */}
+        <PortalTransitionLayer />
 
-        {/* Minimal hairline room-camera preset bar (Wide · Entry · HUD · Desk · Detail · Return · Exit) */}
-        {!hudHidden && !wallReadMode ? (
-          <SpatialCameraPresetBar hasWallControls={Boolean(wallSurfaceSpec && canMountOnWall)} />
-        ) : null}
-
-        {/* Full-Bleed 100vw Architectural Interior Room for every other building location */}
+        {/* Phase 3 Adaptive Workspace Host (single authoritative React route tree across desktop/tablet/mobile) */}
         {showRoomStage ? (
-          <section
-            aria-label={`${currentDistrict.label} environment`}
-            data-spatial-presentation={presentation}
-            data-masterplan-district={currentMasterplanDistrict}
-            className="fixed z-20 inset-x-0 top-[44px] bottom-0 flex flex-col overflow-hidden text-ink"
+          <AdaptiveWorkspaceHost
+            layout={workspaceLayout}
+            viewport={adaptiveViewport}
+            identity={workspaceIdentity}
+            districtLabel={currentDistrict.label}
+            masterplanDistrict={currentMasterplanDistrict}
+            spatialPresentation={presentation}
+            portalState={portalSnap.state}
+            explicitFocus={focusMode}
+            onToggleExplicitFocus={toggleFocusMode}
+            onReturnToWorld={handleReturnToWorld}
+            onCancelPortal={handleCancelPortal}
+            portalActive={portalActive}
+            shouldFocusOnOpen={workspaceIdentity.source === 'portal' && portalSnap.state === 'open'}
           >
             <ArchitecturalRoomStage
               districtId={currentMasterplanDistrict}
               bayLabel={spatialTheme.bayLabel}
               currentRoom={currentRoom}
-              panelAccent={panelAccent}
+              panelAccent={workspaceIdentity.accentHex}
               economyLabel={economyLabel}
               noticeBanner={noticeBanner}
               scrollRef={panelScrollRef}
+              hideTopRule
+              compactHeader
             >
               {children}
             </ArchitecturalRoomStage>
-          </section>
+          </AdaptiveWorkspaceHost>
         ) : null}
       </div>
     </FocusModeContext.Provider>
@@ -547,10 +648,8 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
 export function AppLayout({ children }: { children: ReactNode }) {
   return (
-    <SpatialHudSurfaceProvider>
-      <WorldProvider>
-        <SpatialWorldShell>{children}</SpatialWorldShell>
-      </WorldProvider>
-    </SpatialHudSurfaceProvider>
+    <WorldProvider>
+      <SpatialWorldShell>{children}</SpatialWorldShell>
+    </WorldProvider>
   );
 }

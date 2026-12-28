@@ -13,6 +13,12 @@ import type {
   DistrictArchitecturalIdentity,
   RoomCompositionSpec,
 } from '../../lib/nocturneRoomComposition';
+import { getWorldDisplayForRoom } from '../../lib/worldDisplayRegistry';
+import {
+  buildWorldDisplayAnchor,
+  type BuiltWorldDisplayHandle,
+  type DisplayKitContext,
+} from './nocturneDisplayKit';
 
 export interface ArchitectureKitResources {
   geos: {
@@ -423,8 +429,8 @@ function buildPodium(
 
 /**
  * Populate a single architectural room with its ceiling treatment, woven rug,
- * mounted HUD display frame (unless the live Phase 1 CSS3D portal owns it),
- * wall pinboard, warm standing lamp, and full curated furniture set.
+ * unified physical wall-mounted display anchor, wall pinboard, warm standing
+ * lamp, and full curated furniture set.
  */
 export function populateRoomComposition(
   interiorGroup: THREE.Group,
@@ -433,6 +439,7 @@ export function populateRoomComposition(
   comp: RoomCompositionSpec,
   wsTargetId: string,
   interactableMeshes: THREE.Mesh[],
+  displayHandlesOut?: BuiltWorldDisplayHandle[],
 ): void {
   const roomGroup = new THREE.Group();
   const flY = comp.dimensions.floorY;
@@ -529,20 +536,33 @@ export function populateRoomComposition(
     );
 
     // Wall pilasters flanking the HUD & rhythmic bays along wide walls + continuous baseboard
+    const hudHalfW = comp.hudMount.widthM * 0.5;
     addBoxPart(roomGroup, kit, Math.max(4, rW - 0.16), 0.18, 0.14, trimMat, rCx, 0.09, hudWallZLocal + wallFaceOffset);
-    addBoxPart(roomGroup, kit, Math.max(4, rW - 0.16), 0.05, 0.1, lib.bronze, rCx, comp.districtIdentity.dadoHeightM, hudWallZLocal + wallFaceOffset);
+    // Split horizontal dado rail cleanly around the display frame so it never crosses the screen
+    const dadoLeftEdge = comp.dimensions.minX + 0.08;
+    const dadoRightEdge = comp.dimensions.maxX - 0.08;
+    const gapHalfW = hudHalfW + 0.18;
+    const gapLeft = comp.hudMount.localCenter.x - gapHalfW;
+    const gapRight = comp.hudMount.localCenter.x + gapHalfW;
+    if (gapLeft - dadoLeftEdge > 0.25) {
+      const segW = gapLeft - dadoLeftEdge;
+      addBoxPart(roomGroup, kit, segW, 0.05, 0.1, lib.bronze, dadoLeftEdge + segW * 0.5, comp.districtIdentity.dadoHeightM, hudWallZLocal + wallFaceOffset);
+    }
+    if (dadoRightEdge - gapRight > 0.25) {
+      const segW = dadoRightEdge - gapRight;
+      addBoxPart(roomGroup, kit, segW, 0.05, 0.1, lib.bronze, gapRight + segW * 0.5, comp.districtIdentity.dadoHeightM, hudWallZLocal + wallFaceOffset);
+    }
     const pilasterSpacing = rW >= 24 ? 7.2 : 5.8;
     const pilCount = Math.max(2, Math.floor((rW - 1.6) / pilasterSpacing) + 1);
     for (let p = 0; p < pilCount; p++) {
       const px = comp.dimensions.minX + 1.1 + (p / Math.max(1, pilCount - 1)) * (rW - 2.2);
-      // Skip pilasters overlapping the live Phase 1 CSS3D wall display zone
+      // Skip pilasters overlapping the physical wall display anchor zone
       if (Math.abs(px - comp.hudMount.localCenter.x) < comp.hudMount.widthM * 0.5 + 0.72) continue;
       addBoxPart(roomGroup, kit, 0.28, slabY + 0.06, 0.22, trimMat, px, (slabY + 0.06) * 0.5, hudWallZLocal + wallFaceOffset * 1.15);
       addBoxPart(roomGroup, kit, 0.34, 0.08, 0.26, lib.bronze, px, comp.districtIdentity.dadoHeightM, hudWallZLocal + wallFaceOffset * 1.25);
     }
 
-    // Flanking architectural wall sconces or vertical frame bars beside non-portal HUDs
-    const hudHalfW = comp.hudMount.widthM * 0.5;
+    // Flanking architectural wall sconces framing the wall display anchor
     for (const side of [-1, 1]) {
       const sx = comp.hudMount.localCenter.x + side * (hudHalfW + 0.58);
       if (sx > comp.dimensions.minX + 0.8 && sx < comp.dimensions.maxX - 0.8) {
@@ -561,48 +581,35 @@ export function populateRoomComposition(
     addCylPart(roomGroup, kit, 0.28, 0.08, 0.28, kit.mats.lampShade, px, pendantY - 0.02, pz);
   }
 
-  // 3. Physical wall-mounted HUD display bezel for every room
-  // (Skips pd-discovery-gallery because SpatialWorldCanvas mounts the live CSS3D portal frame there!)
-  if (!comp.hudMount.usesLivePortalFrame && comp.roomId !== 'cn-arrival-atrium' && comp.roomId !== 'ac-entrance') {
-    const hg = new THREE.Group();
-    hg.position.set(comp.hudMount.localCenter.x, comp.hudMount.localCenter.y - flY, comp.hudMount.localCenter.z);
-    hg.rotation.y = comp.hudMount.rotationY;
-    const bw = comp.hudMount.widthM;
-    const bh = comp.hudMount.heightM;
-    const bt = 0.12;
-    const isDarkHud = comp.districtId === 'frontier' || comp.districtId === 'task-court' || comp.districtId === 'observatory';
-    const cardMat = isDarkHud ? kit.mats.slateDark : kit.mats.pedestalMarble;
-    const screenBgMat = isDarkHud ? kit.mats.displayScreen : kit.mats.pinPaper;
-
-    addBoxPart(hg, kit, bw + bt * 2, bt, 0.14, trimMat, 0, bh * 0.5 + bt * 0.5, -0.02);
-    addBoxPart(hg, kit, bw + bt * 2, bt, 0.14, trimMat, 0, -(bh * 0.5 + bt * 0.5), -0.02);
-    addBoxPart(hg, kit, bt, bh, 0.14, trimMat, -(bw * 0.5 + bt * 0.5), 0, -0.02);
-    addBoxPart(hg, kit, bt, bh, 0.14, trimMat, bw * 0.5 + bt * 0.5, 0, -0.02);
-    addBoxPart(hg, kit, bw + bt * 2, 0.05, 0.06, accentMat, 0, bh * 0.5 + bt + 0.025, 0.03);
-    // Clean recessed architectural screen plane
-    const screen = addBoxPart(hg, kit, bw, bh, 0.04, screenBgMat, 0, 0, -0.03);
-    // Refined structured dashboard schematic (header rail, sidebar, hero metric bar, 3-card grid)
-    addBoxPart(hg, kit, bw * 0.94, 0.04, 0.02, lib.bronze, 0, bh * 0.3, 0.0);
-    addBoxPart(hg, kit, bw * 0.28, 0.08, 0.022, accentMat, -bw * 0.32, bh * 0.39, 0.005);
-    addBoxPart(hg, kit, bw * 0.12, 0.06, 0.02, trimMat, bw * 0.38, bh * 0.39, 0.005);
-    // Left navigation rail
-    addBoxPart(hg, kit, bw * 0.16, bh * 0.66, 0.02, cardMat, -bw * 0.37, -bh * 0.08, 0.002);
-    addBoxPart(hg, kit, bw * 0.11, 0.05, 0.022, accentMat, -bw * 0.37, bh * 0.14, 0.006);
-    addBoxPart(hg, kit, bw * 0.1, 0.04, 0.022, lib.bronze, -bw * 0.37, bh * 0.04, 0.006);
-    addBoxPart(hg, kit, bw * 0.1, 0.04, 0.022, lib.bronze, -bw * 0.37, -bh * 0.06, 0.006);
-    // Main hero banner + 3 structured content cards
-    addBoxPart(hg, kit, bw * 0.68, bh * 0.16, 0.02, cardMat, bw * 0.1, bh * 0.15, 0.002);
-    addBoxPart(hg, kit, bw * 0.22, 0.045, 0.022, accentMat, -bw * 0.1, bh * 0.16, 0.006);
-    for (let c = 0; c < 3; c++) {
-      const cx = -bw * 0.13 + c * (bw * 0.23);
-      addBoxPart(hg, kit, bw * 0.2, bh * 0.42, 0.02, cardMat, cx, -bh * 0.2, 0.002);
-      addBoxPart(hg, kit, bw * 0.14, 0.035, 0.022, c === 0 ? accentMat : lib.bronze, cx - bw * 0.01, -bh * 0.05, 0.006);
-      addBoxPart(hg, kit, bw * 0.15, 0.025, 0.022, isDarkHud ? kit.mats.ceilingBaffle : kit.mats.slateDark, cx, -bh * 0.16, 0.006);
-      addBoxPart(hg, kit, bw * 0.11, 0.025, 0.022, isDarkHud ? kit.mats.ceilingBaffle : kit.mats.slateDark, cx - bw * 0.02, -bh * 0.24, 0.006);
-    }
-    screen.userData = { interactableId: wsTargetId };
-    interactableMeshes.push(screen);
-    roomGroup.add(hg);
+  // 3. Unified physical wall-mounted display anchor (derived from WORLD_DISPLAY_REGISTRY)
+  const displayDef = getWorldDisplayForRoom(comp.roomId);
+  if (displayDef) {
+    const displayCtx: DisplayKitContext = {
+      unitBox: kit.geos.box,
+      unitCyl: kit.geos.cyl,
+      mats: {
+        slateDark: kit.mats.slateDark,
+        pedestalMarble: kit.mats.pedestalMarble,
+        displayScreen: kit.mats.displayScreen,
+        pinPaper: kit.mats.pinPaper,
+        ceilingBaffle: kit.mats.ceilingBaffle,
+        lampShade: kit.mats.lampShade,
+      },
+      disposables: kit.disposables,
+      getBezelMat: (tone) =>
+        getCachedBezel(kit, tone as DistrictArchitecturalIdentity['bezelStyle']),
+      getAccentMat: (hex) => getCachedAccent(kit, hex),
+    };
+    const handle = buildWorldDisplayAnchor(
+      roomGroup,
+      displayCtx,
+      lib,
+      comp,
+      displayDef,
+      wsTargetId,
+      interactableMeshes,
+    );
+    displayHandlesOut?.push(handle);
   }
 
   // 4. Populate curated multi-part furniture pieces

@@ -34,8 +34,9 @@ const SpatialHudSurfaceContext = createContext<SpatialHudSurfaceRegistryValue>({
 });
 
 /**
- * Provides a zero-60Hz-churn registry mapping `surfaceId -> HTMLDivElement` owned by
- * `CSS3DObject` instances inside `SpatialWorldCanvas`.
+ * @deprecated Retired from active app shell in Diegetic Workspace Phase 1.
+ * Live React routes are no longer mounted into Three.js `CSS3DObject` hosts.
+ * `SpatialCameraPresetBar` in this file remains active for room camera presets.
  */
 export function SpatialHudSurfaceProvider({ children }: { children: ReactNode }) {
   const elementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -87,9 +88,9 @@ interface SpatialHudPortalProps {
 }
 
 /**
- * Portals the single live React route `children` directly onto a 3D wall-mounted
- * `CSS3DObject` DOM container. Stops pointer, wheel, touch, and keyboard propagation
- * so typing, clicking, selecting text, and scrolling never disturb the Three.js camera.
+ * @deprecated Retired in Diegetic Workspace Phase 1 — do not mount live React pages
+ * inside CSS3D geometry. Ordinary responsive React DOM routes render directly inside
+ * `ArchitecturalRoomStage`.
  */
 export function SpatialHudPortal({
   spec,

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 import { useTheme } from '../../app/ThemeContext';
 import { useAuth } from '../../app/AuthContext';
 import { useSpatial } from '../../app/SpatialContext';
@@ -40,20 +39,29 @@ import { createWorldPalette } from './worldMaterials';
 import type { WorldEntityMeta } from './worldBuilders';
 import { createSpatialTaskCourtController } from './spatialTaskBuilders';
 import { SpatialLiteWorldMap } from './SpatialLiteWorldMap';
-import { useSpatialHudSurfaceRegistry } from './SpatialHudSurface';
-import {
-  SPATIAL_HUD_SURFACES,
-  buildWallOccluderBoxes,
-  computeCss3DScale,
-  evaluateSurfaceVisibility,
-  getSpatialHudSurfaceById,
-  getSpatialHudSurfaceForRoom,
-  getSpatialHudSurfaceForRoute,
-} from '../../lib/spatialHudSurface';
 import { disposeAll } from './engine/disposal';
 import { collectRendererMetrics, computeAdaptivePixelRatio } from './engine/renderProfile';
 import { applyWorldLightingPreset } from './engine/worldLighting';
-import { NOCTURNE_RESET_WALL_VIEW_EVENT, NOCTURNE_SCROLL_EVENT } from '../../lib/nocturneEvents';
+import { NOCTURNE_SCROLL_EVENT } from '../../lib/nocturneEvents';
+import {
+  getWorldDisplayById,
+  getWorldDisplayForRoom,
+  getWorldDisplayForUrl,
+} from '../../lib/worldDisplayRegistry';
+import { worldDisplayController } from '../../lib/worldDisplayController';
+import {
+  portalTransitionController,
+  type PortalCameraPose,
+} from '../../lib/portalTransitionController';
+import { ADAPTIVE_BREAKPOINTS, shouldSuspendWorldInput } from '../../lib/adaptiveWorkspace';
+import {
+  computeFallbackPortalRect,
+  createEmptyProjectedRect,
+  fillUnitFaceCorners,
+  projectWorldCornersToScreenRect,
+  type ProjectedRect,
+  type Vec3Like,
+} from '../../lib/portalProjection';
 import {
   WORLD_ENVELOPE,
   getMasterplanCenterWorld,
@@ -214,11 +222,7 @@ export default function SpatialWorldCanvas() {
     taskCourtFilter,
     taskRegionLabelRefs,
   } = useWorld();
-  const { registerSurfaceElement } = useSpatialHudSurfaceRegistry();
-
   const [contextLost, setContextLost] = useState(false);
-  const registerSurfaceRef = useRef(registerSurfaceElement);
-  registerSurfaceRef.current = registerSurfaceElement;
 
   const themeRef = useRef(theme);
   const authRef = useRef(user);
@@ -389,140 +393,7 @@ export default function SpatialWorldCanvas() {
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    // Synchronized CSS3D DOM renderer sharing the exact same container dimensions & single camera
-    const cssRenderer = new CSS3DRenderer();
-    cssRenderer.setSize(width, height);
-    cssRenderer.domElement.style.position = 'absolute';
-    cssRenderer.domElement.style.inset = '0';
-    cssRenderer.domElement.style.width = '100%';
-    cssRenderer.domElement.style.height = '100%';
-    cssRenderer.domElement.style.pointerEvents = 'none';
-    cssRenderer.domElement.style.zIndex = '1';
-    cssRenderer.domElement.setAttribute('data-testid', 'spatial-css3d-layer');
-    container.appendChild(cssRenderer.domElement);
-
-    const cssScene = new THREE.Scene();
-    const wallOccluders = buildWallOccluderBoxes(MEGABUILDING_SPECS);
-    const surfaceFrameGroup = new THREE.Group();
-    const surfaceFrameDisposables: Array<THREE.BufferGeometry | THREE.Material> = [];
-    const surfaceEntries: Array<{
-      spec: (typeof SPATIAL_HUD_SURFACES)[number];
-      cssObject: CSS3DObject;
-      hostEl: HTMLDivElement;
-    }> = [];
-    const bezelMat = new THREE.MeshStandardMaterial({
-      color: 0x202632,
-      roughness: 0.36,
-      metalness: 0.65,
-    });
-    const backingMat = new THREE.MeshStandardMaterial({
-      color: 0x0f141c,
-      roughness: 0.85,
-      metalness: 0.12,
-    });
-    surfaceFrameDisposables.push(bezelMat, backingMat);
-
-    for (const sSpec of SPATIAL_HUD_SURFACES) {
-      const bezelThick = 0.14;
-      const bezelDepth = 0.16;
-      const frame = new THREE.Group();
-      frame.position.set(sSpec.worldCenter.x, sSpec.worldCenter.y, sSpec.worldCenter.z);
-      frame.rotation.set(0, sSpec.rotationY, 0);
-
-      const topBarGeo = new THREE.BoxGeometry(sSpec.widthM + bezelThick * 2, bezelThick, bezelDepth);
-      const topBar = new THREE.Mesh(topBarGeo, bezelMat);
-      topBar.position.set(0, sSpec.heightM * 0.5 + bezelThick * 0.5, -0.04);
-      const botBar = new THREE.Mesh(topBarGeo, bezelMat);
-      botBar.position.set(0, -(sSpec.heightM * 0.5 + bezelThick * 0.5), -0.04);
-
-      const sideBarGeo = new THREE.BoxGeometry(bezelThick, sSpec.heightM, bezelDepth);
-      const leftBar = new THREE.Mesh(sideBarGeo, bezelMat);
-      leftBar.position.set(-(sSpec.widthM * 0.5 + bezelThick * 0.5), 0, -0.04);
-      const rightBar = new THREE.Mesh(sideBarGeo, bezelMat);
-      rightBar.position.set(sSpec.widthM * 0.5 + bezelThick * 0.5, 0, -0.04);
-
-      const backGeo = new THREE.BoxGeometry(sSpec.widthM + 0.04, sSpec.heightM + 0.04, 0.06);
-      const backMesh = new THREE.Mesh(backGeo, backingMat);
-      backMesh.position.set(0, 0, -0.05);
-
-      const accentGeo = new THREE.BoxGeometry(sSpec.widthM + bezelThick * 2, 0.045, 0.03);
-      const accentMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(sSpec.accentHex) });
-      const accentBar = new THREE.Mesh(accentGeo, accentMat);
-      accentBar.position.set(0, sSpec.heightM * 0.5 + bezelThick + 0.025, 0.03);
-
-      // Structural wall mounting cleats connecting bezel flush into backing concrete/titanium wall
-      const bracketGeo = new THREE.BoxGeometry(0.18, 0.28, 0.24);
-      const bracketPositions: ReadonlyArray<readonly [number, number]> = [
-        [-sSpec.widthM * 0.36, sSpec.heightM * 0.35],
-        [sSpec.widthM * 0.36, sSpec.heightM * 0.35],
-        [-sSpec.widthM * 0.36, -sSpec.heightM * 0.35],
-        [sSpec.widthM * 0.36, -sSpec.heightM * 0.35],
-      ];
-      for (const [bx, by] of bracketPositions) {
-        const br = new THREE.Mesh(bracketGeo, bezelMat);
-        br.position.set(bx, by, -0.22);
-        frame.add(br);
-      }
-
-      frame.add(topBar, botBar, leftBar, rightBar, backMesh, accentBar);
-      surfaceFrameGroup.add(frame);
-      surfaceFrameDisposables.push(topBarGeo, sideBarGeo, backGeo, accentGeo, accentMat, bracketGeo);
-
-      const hostEl = document.createElement('div');
-      hostEl.style.width = `${sSpec.pxWidth}px`;
-      hostEl.style.height = `${sSpec.pxHeight}px`;
-      hostEl.style.pointerEvents = 'auto';
-      hostEl.style.userSelect = 'text';
-      hostEl.style.webkitUserSelect = 'text';
-      hostEl.style.overflow = 'hidden';
-      hostEl.style.opacity = '0';
-      hostEl.style.transition = 'opacity 140ms ease-out';
-      hostEl.setAttribute('data-css3d-surface-host', sSpec.id);
-      hostEl.setAttribute('data-surface-visible', 'false');
-      hostEl.setAttribute('data-surface-occluded', 'false');
-
-      const cssObject = new CSS3DObject(hostEl);
-      cssObject.position.set(sSpec.worldCenter.x, sSpec.worldCenter.y, sSpec.worldCenter.z);
-      cssObject.rotation.set(0, sSpec.rotationY, 0);
-      const cssScale = computeCss3DScale(sSpec);
-      cssObject.scale.set(cssScale.x, cssScale.y, cssScale.z);
-      cssObject.visible = false;
-      cssScene.add(cssObject);
-
-      surfaceEntries.push({ spec: sSpec, cssObject, hostEl });
-      registerSurfaceRef.current(sSpec.id, hostEl);
-    }
-
-    const surfaceCamPosTmp = { x: 0, y: 0, z: 0 };
-    const syncSpatialHudSurfaces = () => {
-      surfaceCamPosTmp.x = camera.position.x;
-      surfaceCamPosTmp.y = camera.position.y;
-      surfaceCamPosTmp.z = camera.position.z;
-      for (let i = 0; i < surfaceEntries.length; i++) {
-        const entry = surfaceEntries[i];
-        const vis = evaluateSurfaceVisibility(surfaceCamPosTmp, entry.spec, wallOccluders);
-        entry.cssObject.visible = vis.visible;
-        const opacityStr = vis.opacity.toString();
-        if (entry.hostEl.style.opacity !== opacityStr) {
-          entry.hostEl.style.opacity = opacityStr;
-        }
-        const pe = vis.interactive ? 'auto' : 'none';
-        if (entry.hostEl.style.pointerEvents !== pe) {
-          entry.hostEl.style.pointerEvents = pe;
-        }
-        entry.hostEl.inert = !vis.interactive;
-        entry.hostEl.setAttribute('aria-hidden', vis.visible ? 'false' : 'true');
-        entry.hostEl.setAttribute('data-surface-visible', vis.visible ? 'true' : 'false');
-        entry.hostEl.setAttribute('data-surface-occluded', vis.occluded ? 'true' : 'false');
-        entry.hostEl.setAttribute('data-surface-culled-backface', vis.culledByBackface ? 'true' : 'false');
-        entry.hostEl.setAttribute('data-surface-distance', vis.distanceM.toFixed(2));
-        entry.hostEl.setAttribute('data-surface-facing', vis.facingDot.toFixed(2));
-        entry.hostEl.setAttribute('data-surface-hits', `${vis.hitCount}/${vis.totalRays}`);
-      }
-    };
-
     const scene = new THREE.Scene();
-    scene.add(surfaceFrameGroup);
     // Illustrated sketchbook sky & atmospheric perspective (matches cel-shaded world)
     const initTod = settingsRef.current.timeOfDay;
     const initBgHex = initTod === 'day' ? 0xcfe2f2 : initTod === 'night' ? 0x1d243b : 0xdcb8a2;
@@ -1111,9 +982,6 @@ export default function SpatialWorldCanvas() {
     const renderFrame = () => {
       // Direct crisp cel-shaded render — preserves razor-sharp hand-inked edges with zero bloom haze
       renderer.render(scene, camera);
-      // Synchronized CSS3D DOM overlay using the exact same authoritative camera & wall occlusion
-      syncSpatialHudSurfaces();
-      cssRenderer.render(cssScene, camera);
     };
     (window as unknown as Record<string, unknown>).__draftworkRendererMetrics = () =>
       collectRendererMetrics(renderer);
@@ -1345,11 +1213,11 @@ export default function SpatialWorldCanvas() {
         // In Walk mode, changing routes NEVER teleports through walls; preserve valid physical capsule!
         masterplanRoamActive = true;
         activeChoreography = null;
-        const activeWallSurface = getSpatialHudSurfaceForRoute(window.location.pathname);
-        const insideWallRoom =
-          activeWallSurface !== null && activeInteriorDistrictId === activeWallSurface.districtId;
+        const activeDisplay = getWorldDisplayForUrl(window.location.pathname, window.location.search);
+        const insideDisplayRoom =
+          activeDisplay !== null && activeInteriorDistrictId === activeDisplay.districtId;
         const splitDesktop =
-          !insideWallRoom && !mobile && wMode === 'destination' && panelOpenRef.current;
+          !insideDisplayRoom && !mobile && wMode === 'destination' && panelOpenRef.current;
         const fx = Math.sin(playerState.yaw);
         const fz = Math.cos(playerState.yaw);
         // Screen-right vector (forward × up) shifts the building left into the open Split viewport
@@ -1360,10 +1228,13 @@ export default function SpatialWorldCanvas() {
         const cosP = Math.cos(playerState.pitch);
         desiredTarget.set(
           playerState.x + fx * cosP * 24 + rx * splitShift,
-          playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24 + (insideWallRoom ? 0 : 2.4),
+          playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24 + (insideDisplayRoom ? 0 : 2.4),
           playerState.z + fz * cosP * 24 + rz * splitShift,
         );
-        targetFov = insideWallRoom && activeWallSurface ? activeWallSurface.interiorViewPose.fov : 58;
+        const hudPose = insideDisplayRoom && activeDisplay
+          ? resolveWorldCameraPreset(activeDisplay.districtId, activeDisplay.roomId, activeDisplay.interaction.cameraPreset)
+          : null;
+        targetFov = hudPose ? hudPose.fov : 58;
       } else {
         flightStartPos.copy(baseCameraPos);
         desiredPos.set(playerState.x - 42, Math.max(38, playerState.y + 44), playerState.z - 68);
@@ -1416,6 +1287,8 @@ export default function SpatialWorldCanvas() {
     // Scratch math objects (zero allocations in animation loop)
     const raycaster = new THREE.Raycaster();
     raycaster.layers.set(1);
+    // Dedicated default layer-0 raycaster for interior interactables & physical world display anchors
+    const interactableRaycaster = new THREE.Raycaster();
     const floorRaycaster = new THREE.Raycaster();
     const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const groundHit = new THREE.Vector3();
@@ -1426,6 +1299,83 @@ export default function SpatialWorldCanvas() {
     const rightVec = new THREE.Vector3();
     const upVec = new THREE.Vector3(0, 1, 0);
     const spherical = new THREE.Spherical();
+    // Reusable zero-allocation scratch buffers for screen-space physical display projection
+    const _portalUnitCorners: [Vec3Like, Vec3Like, Vec3Like, Vec3Like] = [
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 },
+    ];
+    fillUnitFaceCorners(_portalUnitCorners, 0.5);
+    const _portalCornerV = new THREE.Vector3();
+    const _portalWorldCorners: [Vec3Like, Vec3Like, Vec3Like, Vec3Like] = [
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 },
+    ];
+    const _portalViewProj = new THREE.Matrix4();
+    const _portalRect = createEmptyProjectedRect();
+    let portalPhaseElapsedSec = 0;
+    let portalActiveTxId = 0;
+    let portalLastState: string = 'idle';
+
+    const PORTAL_EXPAND_DURATION_SEC = 0.48;
+    const PORTAL_REDUCED_DURATION_SEC = 0.16;
+    const PORTAL_COLLAPSE_DURATION_SEC = 0.36;
+
+    const isWorldInputSuspended = () =>
+      shouldSuspendWorldInput({
+        workspaceOpen: panelOpenRef.current && !hudHiddenRef.current,
+        portalActive: portalTransitionController.isBlockingWorldInput(),
+        isFull3DScene: districtRef.current === 'home' || isSanctuaryRef.current,
+      });
+
+    const captureCurrentCameraPose = (): PortalCameraPose => ({
+      position: { x: baseCameraPos.x, y: baseCameraPos.y, z: baseCameraPos.z },
+      target: { x: currentTarget.x, y: currentTarget.y, z: currentTarget.z },
+      fov: camera.fov,
+      floorY: playerState.y,
+      roomId: atlasSelectedRoomId,
+      districtId: activeInteriorDistrictId ?? activeMasterplanDistrictId,
+      presetId: activeCameraPreset,
+    });
+
+    const projectDisplayToScreen = (displayId: string, outRect: ProjectedRect): ProjectedRect => {
+      const rect = canvas.getBoundingClientRect();
+      const vp = {
+        left: rect.left,
+        top: rect.top,
+        width: Math.max(1, rect.width || window.innerWidth),
+        height: Math.max(1, rect.height || window.innerHeight),
+      };
+      const handle = masterplan.displayHandles.get(displayId);
+      if (!handle) {
+        return computeFallbackPortalRect(vp, outRect);
+      }
+      handle.hitMesh.updateWorldMatrix(true, false);
+      camera.updateMatrixWorld();
+      const mw = handle.hitMesh.matrixWorld;
+      for (let i = 0; i < 4; i++) {
+        const u = _portalUnitCorners[i];
+        _portalCornerV.set(u.x, u.y, u.z).applyMatrix4(mw);
+        _portalWorldCorners[i].x = _portalCornerV.x;
+        _portalWorldCorners[i].y = _portalCornerV.y;
+        _portalWorldCorners[i].z = _portalCornerV.z;
+      }
+      _portalViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      const projected = projectWorldCornersToScreenRect(
+        _portalWorldCorners,
+        _portalViewProj.elements,
+        vp,
+        { clampToViewport: true },
+        outRect,
+      );
+      if (!projected.valid || projected.offscreen) {
+        return computeFallbackPortalRect(vp, outRect);
+      }
+      return projected;
+    };
 
     const projectDistrictLabels = () => {
       const cw = container.clientWidth || window.innerWidth;
@@ -1580,13 +1530,28 @@ export default function SpatialWorldCanvas() {
       scheduleTick();
     };
 
+    const isWorldSuppressed = () => {
+      if (document.hidden) return true;
+      if (!panelOpenRef.current || hudHiddenRef.current) return false;
+      if (portalTransitionController.isBlockingWorldInput()) return false;
+      if (isSanctuaryRef.current || districtRef.current === 'home') return false;
+      const vw = container.clientWidth || window.innerWidth;
+      return workspaceModeRef.current === 'focused' || vw <= ADAPTIVE_BREAKPOINTS.mobileMaxWidth;
+    };
+
     const tick = () => {
       rafId = 0;
       timerId = 0;
       if (disposed || glLost) return;
+      if (isWorldSuppressed()) {
+        // Re-check gently without submitting expensive GPU draw calls while hidden/suppressed
+        timerId = window.setTimeout(scheduleTick, 250);
+        return;
+      }
 
       const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      const rawDtSec = Math.min(0.25, Math.max(0.001, (now - lastTime) / 1000));
+      const dt = Math.min(0.05, rawDtSec);
       lastTime = now;
 
       // Movement: true First-Person (1.72 m eye height, mouse-look, walk/sprint, virtual joystick) OR Orbit free-roam
@@ -2163,7 +2128,8 @@ export default function SpatialWorldCanvas() {
       // Phase 3: Smooth interruptible quaternion-slerped preset / interaction / return transition
       if (activePresetTransition) {
         const tr = activePresetTransition;
-        tr.elapsedSec += capsRef.current.reducedMotion ? Math.max(1, tr.spec.durationSec) : dt;
+        const stepDt = portalTransitionController.isActive() ? rawDtSec : dt;
+        tr.elapsedSec += capsRef.current.reducedMotion ? Math.max(1, tr.spec.durationSec) : stepDt;
         const rawT = tr.spec.durationSec <= 0 ? 1 : Math.min(1, tr.elapsedSec / tr.spec.durationSec);
         const easedT = easeArchitectural(rawT);
         const pos = sampleSplinePolyline(tr.spec.controlPositions, easedT);
@@ -2191,6 +2157,59 @@ export default function SpatialWorldCanvas() {
           currentTarget.copy(desiredTarget);
           targetFov = done.to.fov;
           emitCameraState(false);
+        }
+        needsRender = true;
+      }
+
+      // Advance active Diegetic Workspace Portal Transition inside the single render loop
+      const pSnap = portalTransitionController.getSnapshot();
+      if (pSnap.state !== portalLastState || pSnap.transitionId !== portalActiveTxId) {
+        portalLastState = pSnap.state;
+        portalActiveTxId = pSnap.transitionId;
+        portalPhaseElapsedSec = 0;
+      }
+      if (portalTransitionController.isActive() && pSnap.displayId) {
+        const pRect = projectDisplayToScreen(pSnap.displayId, _portalRect);
+        portalTransitionController.updateOriginRect(pSnap.transitionId, pRect);
+
+        if (pSnap.state === 'approaching') {
+          const tr = activePresetTransition;
+          const approachT = tr
+            ? (tr.spec.durationSec <= 0 ? 1 : Math.min(1, tr.elapsedSec / tr.spec.durationSec))
+            : 1;
+          portalTransitionController.updateProgress(pSnap.transitionId, approachT);
+          if (approachT >= 0.72 || !tr) {
+            portalTransitionController.startExpanding(pSnap.transitionId);
+            portalPhaseElapsedSec = 0;
+          }
+        } else if (pSnap.state === 'expanding') {
+          portalPhaseElapsedSec += rawDtSec;
+          const dur = pSnap.reducedMotion ? PORTAL_REDUCED_DURATION_SEC : PORTAL_EXPAND_DURATION_SEC;
+          const expT = Math.min(1, portalPhaseElapsedSec / dur);
+          portalTransitionController.updateProgress(pSnap.transitionId, expT);
+          if ((pSnap.reducedMotion && expT >= 0.1) || expT >= 0.52) {
+            portalTransitionController.requestNavigation(pSnap.transitionId);
+          }
+          if (expT >= 1) {
+            portalTransitionController.completeOpen(pSnap.transitionId);
+          }
+        } else if (pSnap.state === 'collapsing') {
+          portalPhaseElapsedSec += rawDtSec;
+          const colT = Math.min(1, portalPhaseElapsedSec / PORTAL_COLLAPSE_DURATION_SEC);
+          portalTransitionController.updateProgress(pSnap.transitionId, 1 - colT);
+          if (colT >= 1) {
+            portalTransitionController.startReturning(pSnap.transitionId);
+            portalPhaseElapsedSec = 0;
+          }
+        } else if (pSnap.state === 'returning') {
+          const tr = activePresetTransition;
+          const retT = tr
+            ? (tr.spec.durationSec <= 0 ? 1 : Math.min(1, tr.elapsedSec / tr.spec.durationSec))
+            : 1;
+          portalTransitionController.updateProgress(pSnap.transitionId, retT);
+          if (retT >= 1 || !tr) {
+            portalTransitionController.completeReturn(pSnap.transitionId);
+          }
         }
         needsRender = true;
       }
@@ -2367,11 +2386,20 @@ export default function SpatialWorldCanvas() {
         return Math.abs(door.openProgress - (targetOpen ? 1 : 0)) > 0.01;
       });
       const elevatorsMoving = physicsWorld.elevators.some((elevator) => elevator.moving);
+      const mobileFocusedSuppress =
+        panelOpenRef.current &&
+        !hudHiddenRef.current &&
+        districtRef.current !== 'home' &&
+        !isSanctuaryRef.current &&
+        !portalTransitionController.isActive() &&
+        window.innerWidth <= ADAPTIVE_BREAKPOINTS.mobileMaxWidth;
       if (
-        moving || tasksMoving || idleAnim || keys.size > 0 ||
-        activeTransitJourney !== null || activeAtlasTrajectory !== null ||
-        activePresetTransition !== null || activeCinematicEntry !== null ||
-        doorsAnimating || elevatorsMoving
+        !mobileFocusedSuppress &&
+        (moving || tasksMoving || idleAnim || keys.size > 0 ||
+          activeTransitJourney !== null || activeAtlasTrajectory !== null ||
+          activePresetTransition !== null || activeCinematicEntry !== null ||
+          portalTransitionController.isActive() ||
+          doorsAnimating || elevatorsMoving)
       ) {
         afterDraw(tick);
       }
@@ -2403,42 +2431,39 @@ export default function SpatialWorldCanvas() {
     if (isSanctuaryRef.current && cachedSanctuaryLayout !== null) {
       setCameraTargetFromState();
     } else if (viewModeRef.current === 'district') {
-      const initSurface = getSpatialHudSurfaceForRoute(window.location.pathname);
-      if (initSurface) {
-        const initSpec = MEGABUILDING_SPECS.find((b) => b.districtId === initSurface.districtId);
-        if (initSpec) {
-          const camX = initSpec.worldCenterX + initSurface.interiorViewPose.camLocal.x;
-          const camY = initSurface.interiorViewPose.camLocal.y;
-          const camZ = initSpec.worldCenterZ + initSurface.interiorViewPose.camLocal.z;
-          const lookX = initSpec.worldCenterX + initSurface.interiorViewPose.lookLocal.x;
-          const lookY = initSurface.interiorViewPose.lookLocal.y;
-          const lookZ = initSpec.worldCenterZ + initSurface.interiorViewPose.lookLocal.z;
-          const initYaw = Math.atan2(lookX - camX, lookZ - camZ);
-          const initPitch = Math.atan2(lookY - camY, Math.hypot(lookX - camX, lookZ - camZ));
-          playerState = createInitialPlayerState(camX, 0, camZ, initYaw);
-          playerState.pitch = initPitch;
-          activeMasterplanDistrictId = initSpec.districtId;
-          activeInteriorDistrictId = initSpec.districtId;
-          atlasSelectedDistrictId = initSpec.districtId;
-          atlasSelectedFloorIndex = 0;
-          atlasSelectedRoomId = initSurface.roomId;
-          atlasCameraState = 'FIRST_PERSON_INTERIOR';
-          masterplanRoamActive = true;
-          settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
-          updateRenderSettings({ cameraMode: 'first-person' });
-          baseCameraPos.set(camX, camY, camZ);
-          desiredPos.copy(baseCameraPos);
-          desiredTarget.set(lookX, lookY, lookZ);
-          currentTarget.copy(desiredTarget);
-          camera.position.copy(baseCameraPos);
-          camera.lookAt(currentTarget);
-          targetFov = initSurface.interiorViewPose.fov;
-          camera.fov = targetFov + (camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0);
-          camera.updateProjectionMatrix();
-          activeCameraPreset = 'hud';
-          emitCameraState(false);
-          runMasterplanStreaming(performance.now(), true);
-        }
+      const initDisplay = getWorldDisplayForUrl(window.location.pathname, window.location.search);
+      const initPose = initDisplay
+        ? resolveWorldCameraPreset(initDisplay.districtId, initDisplay.roomId, initDisplay.interaction.cameraPreset)
+        : null;
+      if (initDisplay && initPose) {
+        const initYaw = Math.atan2(initPose.target.x - initPose.position.x, initPose.target.z - initPose.position.z);
+        const initPitch = Math.atan2(
+          initPose.target.y - initPose.position.y,
+          Math.hypot(initPose.target.x - initPose.position.x, initPose.target.z - initPose.position.z),
+        );
+        playerState = createInitialPlayerState(initPose.position.x, initPose.floorY, initPose.position.z, initYaw);
+        playerState.pitch = initPitch;
+        activeMasterplanDistrictId = initDisplay.districtId;
+        activeInteriorDistrictId = initDisplay.districtId;
+        atlasSelectedDistrictId = initDisplay.districtId;
+        atlasSelectedFloorIndex = 0;
+        atlasSelectedRoomId = initDisplay.roomId;
+        atlasCameraState = 'FIRST_PERSON_INTERIOR';
+        masterplanRoamActive = true;
+        settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+        updateRenderSettings({ cameraMode: 'first-person' });
+        baseCameraPos.set(initPose.position.x, initPose.position.y, initPose.position.z);
+        desiredPos.copy(baseCameraPos);
+        desiredTarget.set(initPose.target.x, initPose.target.y, initPose.target.z);
+        currentTarget.copy(desiredTarget);
+        camera.position.copy(baseCameraPos);
+        camera.lookAt(currentTarget);
+        targetFov = initPose.fov;
+        camera.fov = targetFov + (camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0);
+        camera.updateProjectionMatrix();
+        activeCameraPreset = initDisplay.interaction.cameraPreset;
+        emitCameraState(false);
+        runMasterplanStreaming(performance.now(), true);
       }
     }
 
@@ -2465,22 +2490,23 @@ export default function SpatialWorldCanvas() {
       return (hits[0]?.object.userData?.atlasDistrictId as MasterplanDistrictId | undefined) ?? null;
     };
 
-    const getBuildingInteractableAtClientPoint = (
+    const getBuildingHitAtClientPoint = (
       clientX: number,
       clientY: number,
-    ): WorldBuildingInteractable | null => {
-      if (masterplan.interactableMeshes.length === 0) return null;
+    ): { interactable: WorldBuildingInteractable | null; displayId: string | null } => {
+      if (masterplan.interactableMeshes.length === 0) return { interactable: null, displayId: null };
       const rect = canvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return null;
+      if (rect.width <= 0 || rect.height <= 0) return { interactable: null, displayId: null };
       pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(masterplan.interactableMeshes, false);
+      interactableRaycaster.setFromCamera(pointerNdc, camera);
+      const hits = interactableRaycaster.intersectObjects(masterplan.interactableMeshes, false);
       if (hits.length > 0) {
-        const hitId = hits[0].object.userData?.interactableId as string | undefined;
-        if (hitId) return interactablesById.get(hitId) ?? null;
+        const hitData = hits[0].object.userData as { interactableId?: string; worldDisplayId?: string } | undefined;
+        const interactable = hitData?.interactableId ? (interactablesById.get(hitData.interactableId) ?? null) : null;
+        return { interactable, displayId: hitData?.worldDisplayId ?? null };
       }
-      return null;
+      return { interactable: null, displayId: null };
     };
 
     const getEntityAtClientPoint = (clientX: number, clientY: number): WorldEntityMeta | null => {
@@ -2511,6 +2537,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      if (isWorldInputSuspended()) return;
       activePointers.add(e.pointerId);
       if (activePointers.size > 1) {
         pointerDown = false;
@@ -2524,6 +2551,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (isWorldInputSuspended()) return;
       const isFP = settingsRef.current.cameraMode === 'first-person' &&
         (viewModeRef.current !== 'overview' || (atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory));
       if (pointerLocked) {
@@ -2623,15 +2651,35 @@ export default function SpatialWorldCanvas() {
             }
           }
         } else {
-          const buildingItem = !isSanctuaryRef.current
-            ? getBuildingInteractableAtClientPoint(e.clientX, e.clientY)
-            : null;
+          const buildingHit = !isSanctuaryRef.current
+            ? getBuildingHitAtClientPoint(e.clientX, e.clientY)
+            : { interactable: null, displayId: null };
+          const buildingItem = buildingHit.interactable;
+          worldDisplayController.setHovered(buildingHit.displayId);
           hoverCbRef.current(null);
           if (hoveredDistrictId !== null) {
             hoveredDistrictId = null;
             applyHighlightDistrict(districtRef.current, false);
           }
-          if (buildingItem) {
+          if (buildingHit.displayId) {
+            const displayDef = getWorldDisplayById(buildingHit.displayId);
+            const allowed = Boolean(displayDef && displayDef.interaction.enabled && (!displayDef.destination.requiresAuth || authRef.current));
+            canvas.style.cursor = allowed ? 'pointer' : 'not-allowed';
+            if (hoveredInteractableId !== buildingHit.displayId && displayDef) {
+              hoveredInteractableId = buildingHit.displayId;
+              window.dispatchEvent(
+                new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+                  detail: {
+                    id: buildingHit.displayId,
+                    state: allowed ? 'hover' : 'idle',
+                    label: allowed
+                      ? `${displayDef.interaction.actionLabel} · ${displayDef.destination.title}`
+                      : `${displayDef.destination.title} (Sign in required)`,
+                  },
+                }),
+              );
+            }
+          } else if (buildingItem) {
             const regEntry = getRegistryEntryById(buildingItem.id);
             const perm = regEntry
               ? canActivateRegistryEntry(regEntry, {
@@ -2720,9 +2768,24 @@ export default function SpatialWorldCanvas() {
             }
           }
         } else if (!isSanctuaryRef.current) {
-          const buildingItem = getBuildingInteractableAtClientPoint(e.clientX, e.clientY);
-          if (buildingItem) {
-            activateInteractable(buildingItem);
+          const buildingHit = getBuildingHitAtClientPoint(e.clientX, e.clientY);
+          if (buildingHit.displayId) {
+            const displayDef = getWorldDisplayById(buildingHit.displayId);
+            if (displayDef?.destination.requiresAuth && !authRef.current) {
+              window.dispatchEvent(
+                new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+                  detail: { id: displayDef.id, state: 'error', label: 'Sign in required.' },
+                }),
+              );
+              window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: '/login' }));
+            } else {
+              worldDisplayController.selectDisplay(buildingHit.displayId, {
+                source: e.pointerType === 'touch' ? 'touch' : 'pointer',
+                requestCamera: false,
+              });
+            }
+          } else if (buildingHit.interactable) {
+            activateInteractable(buildingHit.interactable);
           }
         }
       }
@@ -2746,6 +2809,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const onWheel = (e: WheelEvent) => {
+      if (isWorldInputSuspended()) return;
       e.preventDefault();
       if (settingsRef.current.cameraMode === 'first-person' &&
         (viewModeRef.current !== 'overview' || atlasCameraState === 'FIRST_PERSON_INTERIOR')) return;
@@ -2766,6 +2830,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const onTouchStart = (e: TouchEvent) => {
+      if (isWorldInputSuspended()) return;
       if (e.touches.length === 2) {
         const t0 = e.touches[0];
         const t1 = e.touches[1];
@@ -2842,23 +2907,31 @@ export default function SpatialWorldCanvas() {
           callElevatorToFloor(el, target.targetFloor);
         }
       } else if (target.kind === 'workstation' || target.kind === 'display') {
-        pulseObjectHighlight(target.id);
-        if (activeInteriorDistrictId && atlasSelectedRoomId) {
-          const focusPresetId: RoomCameraPresetId = target.kind === 'display' ? 'hud' : 'workstation';
-          const pose = resolveWorldCameraPreset(activeInteriorDistrictId, atlasSelectedRoomId, focusPresetId);
-          if (pose) {
-            startPresetTransition(
-              { position: pose.position, target: pose.target, fov: pose.fov },
-              focusPresetId,
-              atlasSelectedRoomId,
-              activeInteriorDistrictId,
-              pose.floorY,
-              true,
-            );
+        const displayDef = atlasSelectedRoomId ? getWorldDisplayForRoom(atlasSelectedRoomId) : null;
+        if (displayDef && target.kind === 'display') {
+          worldDisplayController.selectDisplay(displayDef.id, {
+            source: 'keyboard',
+            requestCamera: false,
+          });
+        } else {
+          pulseObjectHighlight(target.id);
+          if (activeInteriorDistrictId && atlasSelectedRoomId) {
+            const focusPresetId: RoomCameraPresetId = target.kind === 'display' ? 'hud' : 'workstation';
+            const pose = resolveWorldCameraPreset(activeInteriorDistrictId, atlasSelectedRoomId, focusPresetId);
+            if (pose) {
+              startPresetTransition(
+                { position: pose.position, target: pose.target, fov: pose.fov },
+                focusPresetId,
+                atlasSelectedRoomId,
+                activeInteriorDistrictId,
+                pose.floorY,
+                true,
+              );
+            }
           }
-        }
-        if (target.route && target.kind === 'display') {
-          window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: target.route }));
+          if (target.route && target.kind === 'display') {
+            window.dispatchEvent(new CustomEvent<string>('nocturne:navigate', { detail: target.route }));
+          }
         }
       } else if (target.kind === 'transit-terminal' && target.stationId) {
         window.dispatchEvent(new CustomEvent(NOCTURNE_OPEN_TERMINAL_EVENT, { detail: { stationId: target.stationId } }));
@@ -2889,6 +2962,13 @@ export default function SpatialWorldCanvas() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
       if (editable || e.metaKey || e.altKey) return;
+      if (portalTransitionController.isBlockingWorldInput()) {
+        if (e.code === 'Escape' || e.key === 'Escape') {
+          portalTransitionController.cancel('escape');
+        }
+        return;
+      }
+      if (isWorldInputSuspended()) return;
       if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].includes(e.code)) {
         interruptChoreography();
@@ -2975,6 +3055,8 @@ export default function SpatialWorldCanvas() {
         window.clearTimeout(timerId);
         timerId = 0;
       }
+      // Cancel any active portal transition cleanly so overlays never stick on WebGL loss.
+      portalTransitionController.fail(0, 'WebGL context lost');
       // Keep canvas mounted so webglcontextrestored can fire and recover gracefully.
       setWorldFallback(true);
     };
@@ -3223,64 +3305,64 @@ export default function SpatialWorldCanvas() {
       scheduleTick();
     };
 
-    const focusCameraOnWallSurface = (surfaceId: string) => {
-      const sSpec = getSpatialHudSurfaceById(surfaceId);
-      if (!sSpec) return;
-      const spec = MEGABUILDING_SPECS.find((b) => b.districtId === sSpec.districtId);
-      if (!spec) return;
-      const camX = spec.worldCenterX + sSpec.interiorViewPose.camLocal.x;
-      const camY = sSpec.interiorViewPose.camLocal.y;
-      const camZ = spec.worldCenterZ + sSpec.interiorViewPose.camLocal.z;
-      const lookX = spec.worldCenterX + sSpec.interiorViewPose.lookLocal.x;
-      const lookY = sSpec.interiorViewPose.lookLocal.y;
-      const lookZ = spec.worldCenterZ + sSpec.interiorViewPose.lookLocal.z;
+    const focusCameraOnRoomDisplay = (roomId: string, presetId: RoomCameraPresetId = 'hud') => {
+      const displayDef = getWorldDisplayForRoom(roomId);
+      const districtId = displayDef?.districtId ?? activeInteriorDistrictId;
+      if (!districtId) return;
+      const pose = resolveWorldCameraPreset(districtId, roomId, presetId);
+      if (!pose) return;
 
-      atlasSelectedDistrictId = spec.districtId;
-      atlasSelectedFloorIndex = 0;
-      atlasSelectedRoomId = sSpec.roomId;
+      const targetRoom = getEndpointRoomByRoomId(roomId);
+      const targetFloorIndex = targetRoom?.floorIndex ?? 0;
+      atlasSelectedDistrictId = districtId;
+      atlasSelectedFloorIndex = targetFloorIndex;
+      atlasSelectedRoomId = roomId;
       atlasCameraState = 'FIRST_PERSON_INTERIOR';
-      emitAtlasState('FIRST_PERSON_INTERIOR', spec.districtId, 0, sSpec.roomId);
+      emitAtlasState('FIRST_PERSON_INTERIOR', districtId, targetFloorIndex, roomId);
       settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
       updateRenderSettings({ cameraMode: 'first-person' });
       masterplanRoamActive = true;
-      activeMasterplanDistrictId = spec.districtId;
-      activeInteriorDistrictId = spec.districtId;
-      emitChoreographyState('engage', spec.districtId, null);
+      activeMasterplanDistrictId = districtId;
+      activeInteriorDistrictId = districtId;
+      emitChoreographyState('engage', districtId, null);
 
-      const dist = Math.hypot(baseCameraPos.x - camX, baseCameraPos.y - camY, baseCameraPos.z - camZ);
-      if (dist > 0.35 && !capsRef.current.reducedMotion && activeInteriorDistrictId === spec.districtId) {
+      const dist = Math.hypot(
+        baseCameraPos.x - pose.position.x,
+        baseCameraPos.y - pose.position.y,
+        baseCameraPos.z - pose.position.z,
+      );
+      if (dist > 0.35 && !capsRef.current.reducedMotion && activeInteriorDistrictId === districtId) {
         startPresetTransition(
-          {
-            position: { x: camX, y: camY, z: camZ },
-            target: { x: lookX, y: lookY, z: lookZ },
-            fov: sSpec.interiorViewPose.fov,
-          },
-          'hud',
-          sSpec.roomId,
-          spec.districtId,
-          0,
+          { position: pose.position, target: pose.target, fov: pose.fov },
+          presetId,
+          roomId,
+          districtId,
+          pose.floorY,
           false,
           0.95,
         );
       } else {
-        const yaw = Math.atan2(lookX - camX, lookZ - camZ);
-        const pitch = Math.atan2(lookY - camY, Math.hypot(lookX - camX, lookZ - camZ));
-        playerState = createInitialPlayerState(camX, 0, camZ, yaw);
+        const yaw = Math.atan2(pose.target.x - pose.position.x, pose.target.z - pose.position.z);
+        const pitch = Math.atan2(
+          pose.target.y - pose.position.y,
+          Math.hypot(pose.target.x - pose.position.x, pose.target.z - pose.position.z),
+        );
+        playerState = createInitialPlayerState(pose.position.x, pose.floorY, pose.position.z, yaw);
         playerState.pitch = pitch;
         activeAtlasTrajectory = null;
         activeCinematicEntry = null;
         activePresetTransition = null;
         activeChoreography = null;
-        baseCameraPos.set(camX, camY, camZ);
+        baseCameraPos.set(pose.position.x, pose.position.y, pose.position.z);
         desiredPos.copy(baseCameraPos);
-        desiredTarget.set(lookX, lookY, lookZ);
+        desiredTarget.set(pose.target.x, pose.target.y, pose.target.z);
         currentTarget.copy(desiredTarget);
         camera.position.copy(baseCameraPos);
         camera.lookAt(currentTarget);
-        targetFov = sSpec.interiorViewPose.fov;
+        targetFov = pose.fov;
         camera.fov = targetFov + (camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0);
         camera.updateProjectionMatrix();
-        activeCameraPreset = 'hud';
+        activeCameraPreset = presetId;
         emitCameraState(false);
       }
       runMasterplanStreaming(performance.now(), true);
@@ -3289,12 +3371,8 @@ export default function SpatialWorldCanvas() {
       scheduleTick();
     };
 
-    const onResetWallView = (e: Event) => {
-      const surfaceId = (e as CustomEvent<{ surfaceId?: string }>).detail?.surfaceId;
-      if (surfaceId) focusCameraOnWallSurface(surfaceId);
-    };
-
     const onCameraPreset = (e: Event) => {
+      if (isWorldInputSuspended()) return;
       const detail = (e as CustomEvent<CameraPresetCommandDetail>).detail;
       if (!detail) return;
       if (detail.preset === 'exit-building') {
@@ -3352,7 +3430,12 @@ export default function SpatialWorldCanvas() {
     };
 
     const onRoomTravel = (e: Event) => {
-      const custom = e as CustomEvent<{ roomId?: string; instant?: boolean }>;
+      const custom = e as CustomEvent<{
+        roomId?: string;
+        instant?: boolean;
+        sameBuilding?: boolean;
+        preserveWorkspace?: boolean;
+      }>;
       const roomId = custom.detail?.roomId;
       if (!roomId) return;
       const room = getEndpointRoomByRoomId(roomId);
@@ -3361,9 +3444,11 @@ export default function SpatialWorldCanvas() {
       if (!spec) return;
       clearHighlight();
       cameraHistoryStack.length = 0;
-      const wallSurface = getSpatialHudSurfaceForRoom(roomId);
-      if (wallSurface && activeInteriorDistrictId === spec.districtId && custom.detail?.instant) {
-        focusCameraOnWallSurface(wallSurface.id);
+      if (
+        activeInteriorDistrictId === spec.districtId &&
+        (custom.detail?.instant || custom.detail?.sameBuilding)
+      ) {
+        focusCameraOnRoomDisplay(roomId, 'hud');
         return;
       }
 
@@ -3504,7 +3589,13 @@ export default function SpatialWorldCanvas() {
       camera.fov = targetFov + aspectBoost;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh, false);
-      cssRenderer.setSize(nw, nh);
+      const pSnapResize = portalTransitionController.getSnapshot();
+      if (portalTransitionController.isActive() && pSnapResize.displayId) {
+        portalTransitionController.updateOriginRect(
+          pSnapResize.transitionId,
+          projectDisplayToScreen(pSnapResize.displayId, _portalRect),
+        );
+      }
       needsRender = true;
       scheduleTick();
     };
@@ -3555,8 +3646,82 @@ export default function SpatialWorldCanvas() {
     window.addEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
     window.addEventListener(NOCTURNE_ATLAS_COMMAND_EVENT, onAtlasCommand);
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
-    window.addEventListener(NOCTURNE_RESET_WALL_VIEW_EVENT, onResetWallView);
     window.addEventListener(NOCTURNE_CAMERA_PRESET_EVENT, onCameraPreset);
+
+    // Subscribe to unified World Display Controller + Portal Transition Controller lifecycle channels
+    const unsubDisplayVisual = worldDisplayController.onVisualStateChange((displayId, state) => {
+      masterplan.setDisplayVisualState(displayId, state);
+      needsRender = true;
+      scheduleTick();
+    });
+    const unsubDisplayCamera = worldDisplayController.onCameraRequest((req) => {
+      // Skip duplicate camera call when a portal transition already owns this display activation
+      if (portalTransitionController.isActive() || portalTransitionController.isOpen()) return;
+      const pose = resolveWorldCameraPreset(req.districtId, req.roomId, req.cameraPreset);
+      if (pose) {
+        startPresetTransition(
+          { position: pose.position, target: pose.target, fov: pose.fov },
+          req.cameraPreset,
+          req.roomId,
+          req.districtId,
+          pose.floorY,
+          true,
+        );
+      }
+    });
+    const unsubDisplayOpen = worldDisplayController.onWorkspaceOpen((req) => {
+      const originPose = captureCurrentCameraPose();
+      const targetPreset = resolveWorldCameraPreset(
+        req.display.districtId,
+        req.display.roomId,
+        req.display.interaction.cameraPreset,
+      );
+      const targetPose: PortalCameraPose | null = targetPreset
+        ? {
+            position: targetPreset.position,
+            target: targetPreset.target,
+            fov: targetPreset.fov,
+            floorY: targetPreset.floorY,
+            roomId: req.display.roomId,
+            districtId: req.display.districtId,
+            presetId: req.display.interaction.cameraPreset,
+          }
+        : null;
+      const originRect = projectDisplayToScreen(req.display.id, _portalRect);
+      keys.clear();
+      pointerDown = false;
+      portalTransitionController.beginOpen({
+        displayId: req.display.id,
+        originPose,
+        targetPose,
+        originRect,
+        reducedMotion: capsRef.current.reducedMotion,
+      });
+      needsRender = true;
+      scheduleTick();
+    });
+    const unsubPortalCamera = portalTransitionController.onCameraAction((act) => {
+      if (act.action === 'cancel') {
+        interruptChoreography();
+        return;
+      }
+      if (act.targetPose) {
+        const isReturn = act.action === 'return';
+        startPresetTransition(
+          {
+            position: act.targetPose.position,
+            target: act.targetPose.target,
+            fov: act.targetPose.fov,
+          },
+          isReturn ? 'return' : act.targetPose.presetId === 'free' ? 'hud' : act.targetPose.presetId,
+          act.targetPose.roomId,
+          act.targetPose.districtId,
+          act.targetPose.floorY,
+          false,
+          isReturn ? 0.56 : 0.52,
+        );
+      }
+    });
     window.addEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
     window.addEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);
     window.addEventListener(NOCTURNE_POINTER_LOCK_EVENT, onTogglePointerLock);
@@ -3573,6 +3738,13 @@ export default function SpatialWorldCanvas() {
     window.addEventListener(NOCTURNE_ELEVATOR_COMMAND_EVENT, onElevatorCommand);
     window.addEventListener(NOCTURNE_BOARD_TRANSIT_EVENT, onBoardTransit);
     window.addEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
+    const onVisibilityChange = () => {
+      if (!document.hidden && !disposed && !glLost) {
+        lastTime = performance.now();
+        requestRenderRef.current();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     document.addEventListener('pointerlockchange', onPointerLockChange);
 
     return () => {
@@ -3601,7 +3773,6 @@ export default function SpatialWorldCanvas() {
       window.removeEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
       window.removeEventListener(NOCTURNE_ATLAS_COMMAND_EVENT, onAtlasCommand);
       window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
-      window.removeEventListener(NOCTURNE_RESET_WALL_VIEW_EVENT, onResetWallView);
       window.removeEventListener(NOCTURNE_CAMERA_PRESET_EVENT, onCameraPreset);
       window.removeEventListener(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT, onChoreographyExit);
       window.removeEventListener(NOCTURNE_INTERIOR_ANCHOR_EVENT, onInteriorAnchor);
@@ -3611,21 +3782,27 @@ export default function SpatialWorldCanvas() {
       window.removeEventListener(NOCTURNE_ELEVATOR_COMMAND_EVENT, onElevatorCommand);
       window.removeEventListener(NOCTURNE_BOARD_TRANSIT_EVENT, onBoardTransit);
       window.removeEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
-      for (const entry of surfaceEntries) {
-        registerSurfaceRef.current(entry.spec.id, null);
-        cssScene.remove(entry.cssObject);
-      }
-      if (cssRenderer.domElement.parentNode === container) {
-        container.removeChild(cssRenderer.domElement);
-      }
-      disposeAll([taskCourt, masterplan, masterplanMats, skyDomeGeo, envTarget, ...surfaceFrameDisposables, ...palette.disposables]);
+      unsubDisplayVisual();
+      unsubDisplayCamera();
+      unsubDisplayOpen();
+      unsubPortalCamera();
+      portalTransitionController.cancel('unmount');
+      worldDisplayController.clearTransientState();
+      disposeAll([taskCourt, masterplan, masterplanMats, skyDomeGeo, envTarget, ...palette.disposables]);
       renderer.dispose();
       delete (window as unknown as Record<string, unknown>).__draftworkRendererMetrics;
       hoverCbRef.current(null);
       window.dispatchEvent(new CustomEvent<ProximityPromptTarget | null>(NOCTURNE_PROXIMITY_EVENT, { detail: null }));
     };
   }, [shouldUseWebGL, setWorldFallback, setWorldReady]);
+
+  const worldSuspended = shouldSuspendWorldInput({
+    workspaceOpen: panelOpen && !hudHidden,
+    portalActive: portalTransitionController.isBlockingWorldInput(),
+    isFull3DScene: activeDistrict === 'home' || isProjectSanctuary,
+  });
 
   if (!shouldUseWebGL) {
     return (
@@ -3635,6 +3812,7 @@ export default function SpatialWorldCanvas() {
         data-district={activeDistrict}
         data-mode={viewMode}
         data-workspace-mode={workspaceMode}
+        data-world-suspended={worldSuspended ? 'true' : 'false'}
         data-project={activeProjectTelemetry?.slug ?? ''}
       >
         <SpatialLiteWorldMap />
@@ -3645,11 +3823,15 @@ export default function SpatialWorldCanvas() {
   return (
     <div
       ref={mountRef}
-      className="fixed inset-0 z-0 touch-none select-none"
+      tabIndex={-1}
+      className={`fixed inset-0 z-0 touch-none select-none focus:outline-none ${
+        worldSuspended ? 'pointer-events-none' : ''
+      }`}
       data-testid="draftwork-world-root"
       data-district={activeDistrict}
       data-mode={viewMode}
       data-workspace-mode={workspaceMode}
+      data-world-suspended={worldSuspended ? 'true' : 'false'}
       data-project={activeProjectTelemetry?.slug ?? ''}
       aria-label={`Draftwork 3D architectural world — currently at ${getDistrictById(activeDistrict).label}`}
     />

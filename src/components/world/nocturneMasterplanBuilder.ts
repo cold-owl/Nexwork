@@ -31,6 +31,11 @@ import {
   buildNocturneTransitNetwork,
 } from './nocturneTransitBuilder';
 import type { MaglevTrainState, PrtPodState } from '../../lib/nocturneTransit';
+import {
+  applyDisplayVisualState,
+  type BuiltWorldDisplayHandle,
+} from './nocturneDisplayKit';
+import type { WorldDisplayInteractionState } from '../../lib/worldDisplayController';
 
 export interface MasterplanDistrictHandle {
   district: MasterplanDistrict;
@@ -51,6 +56,8 @@ export interface NocturneMasterplanRuntime {
   elevatorRigs: Map<string, ElevatorRig>;
   interactableMeshes: THREE.Mesh[];
   buildingSelectionMeshes: THREE.Mesh[];
+  displayHandles: Map<string, BuiltWorldDisplayHandle>;
+  setDisplayVisualState: (displayId: string, state: WorldDisplayInteractionState) => void;
   setBuildingHighlight: (districtId: MasterplanDistrictId | null, mode: 'none' | 'hover' | 'selected') => void;
   syncMechanicals: (doors: DoorState[], elevators: ElevatorState[], playerX: number, playerZ: number) => void;
   syncTransit: (trains: MaglevTrainState[], pods: PrtPodState[], timeSec: number) => void;
@@ -731,6 +738,7 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   const doorRigs = new Map<string, SlidingDoorRig>();
   const elevatorRigs = new Map<string, ElevatorRig>();
   const interactableMeshes: THREE.Mesh[] = [];
+  const displayHandles = new Map<string, BuiltWorldDisplayHandle>();
   const buildingSelectionMeshes: THREE.Mesh[] = [];
   const buildingHighlightFrames = new Map<
     MasterplanDistrictId,
@@ -931,6 +939,9 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     doorRigs.set(built.doorRig.doorId, built.doorRig);
     elevatorRigs.set(built.elevatorRig.elevatorId, built.elevatorRig);
     interactableMeshes.push(...built.interactableMeshes);
+    for (const dh of built.displayHandles) {
+      displayHandles.set(dh.displayId, dh);
+    }
     if (ripple) fountains.push({ ripple, phase: i * 0.37 });
     root.add(handle.root, plazaGroup);
 
@@ -1074,6 +1085,12 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
       }
     }
     refreshHighlightFrames();
+  };
+
+  const setDisplayVisualState: NocturneMasterplanRuntime['setDisplayVisualState'] = (displayId, state) => {
+    const handle = displayHandles.get(displayId);
+    if (!handle) return;
+    applyDisplayVisualState(handle, state);
   };
 
   const syncMechanicals: NocturneMasterplanRuntime['syncMechanicals'] = (doors, elevators, playerX, playerZ) => {
@@ -1261,6 +1278,8 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     elevatorRigs,
     interactableMeshes,
     buildingSelectionMeshes,
+    displayHandles,
+    setDisplayVisualState,
     setBuildingHighlight,
     syncMechanicals,
     syncTransit: physicalTransit.syncVehicles,

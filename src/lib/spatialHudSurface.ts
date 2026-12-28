@@ -1,9 +1,11 @@
 /**
  * NOCTURNE — Spatial HUD Surface Specs, Scaling & Analytical Wall Occlusion.
  *
- * Pure TypeScript math & registry powering wall-mounted CSS3D React interfaces
- * inside Nocturne's architectural rooms. Zero Three.js or DOM dependencies so
- * every invariant is directly unit-testable via `node:test`.
+ * @deprecated Retired from live runtime mounting in Diegetic Workspace Phase 1.
+ * Functional React routes no longer mount inside Three.js CSS3D geometry.
+ * Physical in-world display anchors now derive from `worldDisplayRegistry.ts` and
+ * coordinate interactions through `worldDisplayController.ts`.
+ * This pure-math module is retained strictly for unit-test compatibility.
  */
 
 import { MEGABUILDING_SPECS, type MegabuildingSpec } from './nocturneBuildingSpecs';
