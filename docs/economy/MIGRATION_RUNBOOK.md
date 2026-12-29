@@ -35,7 +35,8 @@ Deploy the updated application code alongside or before applying `0023`, `0024`,
 After applying:
 - Verify the 5 retired tables are absent.
 - Verify `dp_reward_events`, `request_fingerprint`, `idx_dp_ledger_unique_reversal`, `idx_dp_entitlements_active_non_consumable`, `trg_dp_ledger_block_legacy_migration`, `acceptance_action_id` columns on `gaming_submissions` / `nysor_quest_submissions` / `dp_reward_events`, and the `idx_*_acceptance_action` indexes are present.
-- Run `node scripts/d1-provision.mjs --remote --mode=verify-full` to verify the complete 0001–0033 schema (192 tables, 228 indexes, 35 triggers), every trigger in `APPEND_ONLY_TABLES`, and zero FK violations.
+- Verify the economy-specific tables, indexes, triggers and outbox rows listed above against the target after applying `0022`–`0025`. Do **not** run `verify-full` at this intermediate point unless the target already has the complete `0001`–`0033` chain; that mode deliberately fails while migrations `0026`–`0033` remain pending.
+- Once the target has the full `0001`–`0033` chain, run `node scripts/d1-provision.mjs --remote --mode=verify-full` to verify 192 tables, 228 indexes, 35 triggers, every trigger in `APPEND_ONLY_TABLES`, and zero FK violations.
 
 ## 5. Step 4 — Smoke Check & Paginated Reconciliation
 
