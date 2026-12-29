@@ -10,7 +10,7 @@
 - **Migrations directory:** `database/migrations/`
 - **Preview fallback:** Express API in `server.ts` and supporting `server/` stores; this is not the production Worker runtime.
 
-The repository currently contains migrations `0001`–`0031` (**31 migrations, 190 tables, 225 indexes, 35 triggers, 0 FK issues** in local rehearsal): `0026` (Academy storage), `0027` (AI-authored plans & private answer keys), `0028` (Academy integrity & quotas), `0029` (distributed rate limits), `0030` (Academy study-session lifecycle via row-preserving rebuild), and `0031` (realtime single-use WebSocket tickets). The production Worker routes live in `workers/src/academy.ts` and are dispatched from `workers/src/index.ts`. Their presence in Git does **not** establish which migrations are applied to remote D1. Confirm the remote migration ledger and schema with read-only checks before making any production decision.
+The repository currently contains migrations `0001`–`0033` (33 ordered migrations): `0031` (realtime single-use WebSocket tickets), `0032` (exact distributed sliding-window rate-limit events), and `0033` (account-scoped user personalization). CI rehearses the full migration sequence against SQLite; its reported table/index/trigger totals should be treated as generated verification output rather than hardcoded expectations. The production Worker routes live in `workers/src/academy.ts` and are dispatched from `workers/src/index.ts`. Their presence in Git does **not** establish which migrations are applied to remote D1. Confirm the remote migration ledger and schema with read-only checks before making any production decision.
 
 > **Safety:** Do not run remote migrations, remote seed commands, or deployments unless the user has explicitly approved that exact operation. The separate D1 provisioning guide describes the gates. Migration `0023_remove_legacy_currencies.sql` is destructive and requires its own additional approval.
 
@@ -19,6 +19,14 @@ The repository currently contains migrations `0001`–`0031` (**31 migrations, 1
 Use the package manager and scripts declared by the current `package.json`. The main CI workflow is authoritative for the current validation sequence. The repository's current verification includes the frozen Bun lockfile install, tests, lint/typecheck, build, migration rehearsal, Worker bundle validation, and Playwright desktop/mobile end-to-end tests.
 
 Local or CI success does not prove remote D1 schema state or production deployment status.
+
+## New security and personalization migrations
+
+Before relying on the new behavior in a deployed Worker, confirm the remote D1 migration ledger includes:
+- `0032_sliding_rate_limit_events.sql` — records timestamped rate-limit events so an old request expiring cannot reset newer requests still inside the rolling window.
+- `0033_user_personalization.sql` — stores one sanitized preferences JSON record per authenticated user.
+
+After a separately approved remote migration, verify `GET /api/health` reports both `bindings.distributedRateLimitEvents: true` and `bindings.userPersonalization: true`. The API intentionally reports these as explicit readiness flags; a successful local migration rehearsal is not proof that remote D1 has been updated.
 
 ## Worker configuration and deployment
 
@@ -29,6 +37,11 @@ A normal Worker deployment is a separate operation from D1 migration. Never add 
 ## Optional integrations and secrets
 
 Never commit secrets or expose them through frontend `VITE_*` variables. Configure only after the integration is selected and its callback/origin settings have been verified.
+
+Required cross-runtime security secret:
+- `PROXY_IP_HMAC_SECRET`: generate a unique random value of at least 32 characters and configure the **same secret value** as a Worker secret and a Cloudflare Pages Function secret. The Pages proxy signs the Cloudflare edge-observed client IP with HMAC-SHA256; the Worker verifies the signature, timestamp, method, and path before using that IP for distributed rate limiting. The proxy strips browser-supplied copies of these headers. Configure this secret in both runtimes before relying on per-client rate limits.
+
+To configure the Worker side, use `wrangler secret put PROXY_IP_HMAC_SECRET` in the intended Cloudflare environment. Configure the same value in the Pages project's Functions/runtime secrets (not a `VITE_*` build variable). Verify `GET /api/health` reports `bindings.signedProxyClientIp: true` after deployment. If false, proxied requests fall back to the Worker-observed Cloudflare IP and can share rate-limit buckets.
 
 Potential server-side integration credentials include:
 
