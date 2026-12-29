@@ -4,9 +4,9 @@
  * strictly parameterized SQL, audit logging, and honest 501 responses only when optional
  * migrations are genuinely absent on an unmigrated database.
  */
-import { AI_CAPABILITY_REGISTRY, AI_SAFEGUARDS, ALLOWED_API_KEY_SCOPES } from '../../src/lib/v3AiAutomation.ts';
+import { AI_CAPABILITY_REGISTRY, AI_SAFEGUARDS, ALLOWED_API_KEY_SCOPES, simulateAutomationDryRun } from '../../src/lib/v3AiAutomation.ts';
 import { getEmailProviderHealth, isValidEmailAddress, resolveEmailConfig, sendEmailWithRetry } from '../../src/lib/email.ts';
-import { COMMUNITY_TOPIC_CHANNELS, computeLearningPlanProgress } from '../../src/lib/v3CommunityMentorship.ts';
+import { COMMUNITY_TOPIC_CHANNELS, buildReputationBreakdown, computeLearningPlanProgress, rankRelatedPosts } from '../../src/lib/v3CommunityMentorship.ts';
 import { canTransitionOpportunityStatus, explainTalentMatch, type OpportunityStatus } from '../../src/lib/v3OrgsOpportunities.ts';
 import { SECURITY_HEADER_ASSESSMENT } from '../../src/lib/v3AdminPlatform.ts';
 import { isSafeHttpUrl } from '../../src/lib/validation.ts';
@@ -1514,6 +1514,161 @@ export async function handleV3WorkerRoute(
       if (isMissingSchemaError(err)) {
         return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
       }
+      throw err;
+    }
+  }
+
+  // Community 2.0: accepted answers, revision history, related posts, and attribution.
+  if (pathname === '/api/community/accepted-answers' && method === 'GET') {
+    try {
+      const rows = await env.DB.prepare(
+        'SELECT aa.post_id, aa.comment_id, u.username AS accepted_by, aa.accepted_at ' +
+        'FROM community_accepted_answers aa LEFT JOIN users u ON u.id = aa.accepted_by_user_id'
+      ).all<{ post_id: string; comment_id: string; accepted_by: string | null; accepted_at: string }>();
+      const acceptedAnswers: Record<string, { commentId: string; acceptedBy: string; acceptedAt: string }> = {};
+      for (const row of rows.results ?? []) {
+        acceptedAnswers[row.post_id] = {
+          commentId: row.comment_id,
+          acceptedBy: row.accepted_by ?? '',
+          acceptedAt: row.accepted_at,
+        };
+      }
+      return jsonResponse({ acceptedAnswers }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      throw err;
+    }
+  }
+
+  const communityAcceptMatch = /^\/api\/community\/([^/]+)\/accept-answer$/.exec(pathname);
+  if (communityAcceptMatch && method === 'POST') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+    const postId = decodeURIComponent(communityAcceptMatch[1]);
+    const body = await readJsonBody<{ commentId?: unknown }>(request);
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const commentId = typeof body.data?.commentId === 'string' ? body.data.commentId.trim() : '';
+    if (!commentId || commentId.length > 128) {
+      return jsonResponse({ error: 'Provide a valid commentId.' }, 400, request, env, { noStore: true });
+    }
+    try {
+      const post = await env.DB.prepare(
+        'SELECT id, user_id, project_id FROM community_posts WHERE id = ? AND is_demo = 0',
+      ).bind(postId).first<{ id: string; user_id: string; project_id: string | null }>();
+      if (!post) return jsonResponse({ error: 'Community post not found.' }, 404, request, env, { noStore: true });
+      if (post.user_id !== auth.user.id && !isAdminOrMod(auth.user)) {
+        return jsonResponse({ error: 'Only the question author or a moderator can mark an accepted answer.' }, 403, request, env, { noStore: true });
+      }
+      const reply = await env.DB.prepare(
+        'SELECT id FROM community_post_comments WHERE id = ? AND post_id = ? AND is_demo = 0',
+      ).bind(commentId, post.id).first<{ id: string }>();
+      if (!reply) {
+        return jsonResponse({ error: 'The selected reply does not belong to this post.' }, 400, request, env, { noStore: true });
+      }
+      const acceptedAt = new Date().toISOString();
+      await env.DB.prepare(
+        'INSERT INTO community_accepted_answers (post_id, comment_id, accepted_by_user_id, accepted_at) VALUES (?, ?, ?, ?) ' +
+        'ON CONFLICT(post_id) DO UPDATE SET comment_id = excluded.comment_id, accepted_by_user_id = excluded.accepted_by_user_id, accepted_at = excluded.accepted_at',
+      ).bind(post.id, commentId, auth.user.id, acceptedAt).run();
+      await writeAuditLog(env.DB, auth.user.id, 'community.answer_accepted', 'community_post', post.id, post.project_id);
+      return jsonResponse({
+        postId: post.id,
+        accepted: { commentId, acceptedBy: auth.user.username, acceptedAt },
+      }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      throw err;
+    }
+  }
+
+  const communityRevisionsMatch = /^\/api\/community\/([^/]+)\/revisions$/.exec(pathname);
+  if (communityRevisionsMatch && method === 'GET') {
+    const postId = decodeURIComponent(communityRevisionsMatch[1]);
+    try {
+      const post = await env.DB.prepare('SELECT id FROM community_posts WHERE id = ? AND is_demo = 0')
+        .bind(postId).first<{ id: string }>();
+      if (!post) return jsonResponse({ error: 'Community post not found.' }, 404, request, env, { noStore: true });
+      const rows = await env.DB.prepare(
+        'SELECT r.version_number, r.title, r.content, r.edit_summary, r.created_at, u.username AS editor ' +
+        'FROM community_post_revisions r LEFT JOIN users u ON u.id = r.editor_id ' +
+        'WHERE r.post_id = ? ORDER BY r.version_number DESC LIMIT 20',
+      ).bind(post.id).all<{
+        version_number: number;
+        title: string;
+        content: string;
+        edit_summary: string;
+        created_at: string;
+        editor: string | null;
+      }>();
+      return jsonResponse({
+        revisions: (rows.results ?? []).map((row) => ({
+          version: Number(row.version_number),
+          title: row.title,
+          content: row.content,
+          editSummary: row.edit_summary,
+          editor: row.editor ?? 'Former member',
+          createdAt: row.created_at,
+        })),
+      }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      throw err;
+    }
+  }
+
+  const communityRelatedMatch = /^\/api\/community\/([^/]+)\/related$/.exec(pathname);
+  if (communityRelatedMatch && method === 'GET') {
+    const postId = decodeURIComponent(communityRelatedMatch[1]);
+    try {
+      const rows = await env.DB.prepare(
+        'SELECT p.id, p.user_id AS userId, p.project_id AS projectId, p.category, p.title, p.content, ' +
+        'p.reactions_count AS reactionsCount, p.created_at AS createdAt, p.updated_at AS updatedAt, ' +
+        'u.username, u.display_name AS displayName ' +
+        'FROM community_posts p JOIN users u ON u.id = p.user_id WHERE p.is_demo = 0 ' +
+        'ORDER BY p.created_at DESC LIMIT 100',
+      ).all<{
+        id: string; userId: string; projectId: string | null; category: string; title: string; content: string;
+        reactionsCount: number; createdAt: string; updatedAt: string; username: string; displayName: string;
+      }>();
+      const allPosts = rows.results ?? [];
+      const post = allPosts.find((candidate) => candidate.id === postId);
+      if (!post) return jsonResponse({ error: 'Community post not found.' }, 404, request, env, { noStore: true });
+      const related = rankRelatedPosts(post, allPosts, 4);
+      return jsonResponse({ related }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
+      throw err;
+    }
+  }
+
+  const communityReputationMatch = /^\/api\/community\/reputation\/([^/]+)$/.exec(pathname);
+  if (communityReputationMatch && method === 'GET') {
+    const username = decodeURIComponent(communityReputationMatch[1]);
+    try {
+      const target = await env.DB.prepare(
+        'SELECT id, username FROM users WHERE username = ? COLLATE NOCASE AND deactivated_at IS NULL',
+      ).bind(username).first<{ id: string; username: string }>();
+      if (!target) return jsonResponse({ error: 'Developer not found.' }, 404, request, env, { noStore: true });
+      const counts = await env.DB.prepare(
+        "SELECT " +
+        "(SELECT COUNT(*) FROM contributions WHERE user_id = ? AND verification_status = 'maintainer_approved' AND is_demo = 0) AS maintainer_approved, " +
+        "(SELECT COUNT(*) FROM community_accepted_answers aa JOIN community_post_comments c ON c.id = aa.comment_id WHERE c.user_id = ? AND c.is_demo = 0) AS accepted_answers, " +
+        "(SELECT COUNT(*) FROM community_posts WHERE user_id = ? AND is_demo = 0) AS published_posts, " +
+        "(SELECT COUNT(*) FROM contributions WHERE user_id = ? AND verification_status = 'self_reported' AND is_demo = 0) AS self_reported",
+      ).bind(target.id, target.id, target.id, target.id).first<{
+        maintainer_approved: number; accepted_answers: number; published_posts: number; self_reported: number;
+      }>();
+      return jsonResponse({
+        username: target.username,
+        reputation: buildReputationBreakdown({
+          maintainerApprovedContributions: Number(counts?.maintainer_approved ?? 0),
+          acceptedAnswers: Number(counts?.accepted_answers ?? 0),
+          publishedPosts: Number(counts?.published_posts ?? 0),
+          selfReportedContributions: Number(counts?.self_reported ?? 0),
+        }),
+      }, 200, request, env, { noStore: true });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0008_v3_community_mentorship.sql');
       throw err;
     }
   }
