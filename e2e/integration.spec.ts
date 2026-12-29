@@ -86,7 +86,10 @@ test.describe('Integrated Express runtime, security boundaries, spatial navigati
 
     // Logout must revoke session immediately (with required same-origin CSRF header)
     const logoutRes = await page.request.post('/api/auth/logout', {
-      headers: { 'X-Requested-With': 'Draftwork' },
+      headers: {
+        'X-Requested-With': 'Draftwork',
+        Origin: new URL(page.url()).origin,
+      },
     });
     expect([200, 204]).toContain(logoutRes.status());
     const [meAfterLogout, walletAfterLogout] = await Promise.all([
