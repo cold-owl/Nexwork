@@ -17,6 +17,15 @@ export const PERSONALIZATION_STORAGE_KEY = 'nocturne:personalization:v1';
 export const WORKSPACE_RESTORE_STORAGE_KEY = 'nocturne:workspace-restore:v1';
 export const DISMISSED_NOTIFS_STORAGE_KEY = 'nocturne:dismissed-notifs:v1';
 
+/** Keep signed-in account caches separate; the legacy base keys remain anonymous-only. */
+export function getPersonalizationStorageKey(userId?: string | null): string {
+  return userId ? `${PERSONALIZATION_STORAGE_KEY}:user:${encodeURIComponent(userId)}` : PERSONALIZATION_STORAGE_KEY;
+}
+
+export function getWorkspaceRestoreStorageKey(userId?: string | null): string {
+  return userId ? `${WORKSPACE_RESTORE_STORAGE_KEY}:user:${encodeURIComponent(userId)}` : WORKSPACE_RESTORE_STORAGE_KEY;
+}
+
 export type PreferredWorkspaceLayout = 'split' | 'world' | 'focus';
 export type InterfaceDensity = 'comfortable' | 'compact';
 export type ReducedMotionPreference = 'system' | 'reduced' | 'standard';
