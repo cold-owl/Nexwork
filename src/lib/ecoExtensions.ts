@@ -149,7 +149,7 @@ export interface ExtensionManifestInput {
 }
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,47}$/;
-const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[a-zA-Z0-9.-]+)?$/;
+const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const DEP_RANGE_RE = /^(?:\^|~|>=|=)?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const EMBEDDED_SECRET_RE = /\b(?:sk-[a-zA-Z0-9]{16,}|ghp_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})\b/;
 
@@ -172,16 +172,57 @@ export function isValidSemver(version: string): boolean {
 }
 
 export function compareSemver(a: string, b: string): number {
-  const parse = (v: string) => {
-    const core = v.split('-')[0].split('.').map((n) => Number.parseInt(n, 10));
-    return [core[0] || 0, core[1] || 0, core[2] || 0];
+  const parse = (version: string) => {
+    const match = SEMVER_RE.exec(version);
+    if (!match) {
+      throw new TypeError(`Invalid semantic version: ${version}`);
+    }
+    return {
+      core: [match[1], match[2], match[3]],
+      prerelease: match[4]?.split('.') ?? null,
+    };
   };
-  const pa = parse(a);
-  const pb = parse(b);
+
+  // Compare decimal strings without losing precision for large SemVer identifiers.
+  const compareNumericStrings = (left: string, right: string): number => {
+    const normalizedLeft = left.replace(/^0+(?=\\d)/, '');
+    const normalizedRight = right.replace(/^0+(?=\\d)/, '');
+    if (normalizedLeft.length !== normalizedRight.length) {
+      return normalizedLeft.length > normalizedRight.length ? 1 : -1;
+    }
+    if (normalizedLeft === normalizedRight) return 0;
+    return normalizedLeft > normalizedRight ? 1 : -1;
+  };
+
+  const compareIdentifiers = (left: string, right: string): number => {
+    const leftNumeric = /^\\d+$/.test(left);
+    const rightNumeric = /^\\d+$/.test(right);
+    if (leftNumeric && rightNumeric) return compareNumericStrings(left, right);
+    if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+    if (left === right) return 0;
+    return left > right ? 1 : -1;
+  };
+
+  const left = parse(a);
+  const right = parse(b);
+
   for (let i = 0; i < 3; i += 1) {
-    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+    const order = compareNumericStrings(left.core[i], right.core[i]);
+    if (order !== 0) return order;
   }
-  return 0;
+
+  // A normal release has higher precedence than any prerelease of that release.
+  if (left.prerelease === null && right.prerelease === null) return 0;
+  if (left.prerelease === null) return 1;
+  if (right.prerelease === null) return -1;
+
+  const sharedLength = Math.min(left.prerelease.length, right.prerelease.length);
+  for (let i = 0; i < sharedLength; i += 1) {
+    const order = compareIdentifiers(left.prerelease[i], right.prerelease[i]);
+    if (order !== 0) return order;
+  }
+  if (left.prerelease.length === right.prerelease.length) return 0;
+  return left.prerelease.length > right.prerelease.length ? 1 : -1;
 }
 
 export function checkPermissionBoundary(
