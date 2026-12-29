@@ -175,7 +175,7 @@ Generated from `src/lib/nocturneEndpointRegistry.ts` and `src/lib/nocturneBuildi
 | Alias Route | Canonical Room |
 | --- | --- |
 | `/analytics` | `ob-horizon-overview` |
+| `/network?tab=discover` | `cm-network-lobby` |
+| `/portfolio/:username` | `cm-portfolio-gallery` |
 | `/credits` | `ex-wallet-overview` |
-| `/orders` | `ex-services-orders` |
-| `/commerce` | `ex-commerce-counter` |
-| `/profile` | `co-profile-desk` |
+| `/orders` | `ex-services-exchange` |

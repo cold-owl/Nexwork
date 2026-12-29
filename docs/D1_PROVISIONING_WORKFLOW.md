@@ -14,7 +14,9 @@ This guide documents the manual, approval-gated workflow for the configured remo
 
 The repository currently defines a contiguous migration sequence from `0001_initial_schema.sql` through `0033_user_personalization.sql`. The script also retains legacy baseline and v3 verification modes. Use `verify-full` for the current full-schema assertion; do not mistake the historical `verify` (19-table) or `verify-v3` modes for full-schema verification.
 
-**Critical distinction:** CI now rehearses the complete 0001–0033 migration chain in an in-memory SQLite database and verifies the expected full schema. This is a local/CI validation only; it is not a remote D1 inspection. The remote production migration ledger and schema remain unverified until the read-only workflow is run against the actual database.
+**Separate evidence layers:** CI rehearses the complete 0001–0033 migration chain in an in-memory SQLite database. Remote production D1 was separately migrated and inspected on 2026-12-29. Migration workflow [run #32](https://github.com/cold-owl/Nexwork/actions/runs/52522857909) applied the eight pending migrations and verified 192 tables, 228 indexes, 35 triggers, the complete 33/33 ledger, and zero foreign-key violations. The subsequent read-only [inspect run #33](https://github.com/cold-owl/Nexwork/actions/runs/52525854149) confirmed `FULL_SCHEMA_UP_TO_DATE`, 0 pending migrations, 192/192 row-count inspections, and 0 FK violations.
+
+These results prove the remote D1 schema/ledger state at that time. They do not prove the deployed Worker version, Pages build, bindings/secrets, or external integrations are correct; verify those independently.
 
 ## 1. Workflow safety
 
@@ -60,7 +62,7 @@ The workflow requires:
 
 Migration 0023 drops five legacy/conversion tables: `dp_legacy_migration_snapshots`, `dp_legacy_migration_batches`, `credit_ledger_entries`, `gaming_points_ledger`, and `nysor_progression_ledger`. Before allowing it, the script requires its explicit destructive approval and verifies zero rows and zero incoming foreign-key references across all five retired tables. Any failure must stop the operation for manual review.
 
-Migrations 0022 and 0024–0025 establish/harden the current DP reward ledger and atomic reward outbox. The current CI rehearsal covers migrations 0001–0033. Migrations 0032 and 0033 add distributed sliding-window rate-limit events and account-scoped personalization storage. These local/CI results do not establish that the remote production database has applied the same migrations; none of these figures establish production state.
+Migrations 0022 and 0024–0025 establish/harden the current DP reward ledger and atomic reward outbox. The current CI rehearsal covers migrations 0001–0033. Migrations 0032 and 0033 add distributed sliding-window rate-limit events and account-scoped personalization storage. The remote production D1 database has now been observed at 33/33 migrations; see the verified state and workflow evidence above. Continue to keep CI rehearsal, remote D1 state, and deployed Worker runtime state separate.
 
 ## 5. Backup and restore gate
 

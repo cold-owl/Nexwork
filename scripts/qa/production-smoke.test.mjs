@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateAcademySandboxResponse } from './production-smoke.mjs';
+import { evaluateAcademySandboxResponse, validateWorkerReadinessPayload } from './production-smoke.mjs';
 
 const validSandbox = {
   status: 200,
@@ -52,4 +52,18 @@ test('production smoke rejects missing opaque-frame response protections', () =>
   };
   const results = evaluateAcademySandboxResponse(response);
   assert.equal(results.find((item) => item.id === 'academy:sandbox:frame-policy')?.status, 'FAIL');
+});
+
+
+test('production readiness rejects degraded D1 health instead of reporting a pass', () => {
+  assert.equal(validateWorkerReadinessPayload({ status: 'ready', db: true }), null);
+  assert.match(
+    validateWorkerReadinessPayload({ status: 'degraded', db: false }) ?? '',
+    /degraded|unavailable/i,
+  );
+  assert.match(
+    validateWorkerReadinessPayload({ status: 'ready', db: false }) ?? '',
+    /degraded|unavailable/i,
+  );
+  assert.match(validateWorkerReadinessPayload(null) ?? '', /JSON object/i);
 });

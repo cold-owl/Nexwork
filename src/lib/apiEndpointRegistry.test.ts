@@ -10,6 +10,7 @@ import {
 import {
   discoverExpressRoutes,
   discoverWorkerRoutes,
+  normalizeRoutePath,
   registryEntryMatchesRoute,
 } from '../../scripts/apiRouteDiscovery.ts';
 import { PRIVATE_NO_STORE_PREFIXES } from '../../functions/api/[[path]].ts';
@@ -180,4 +181,28 @@ test('Runtime parity, proxy direct-only invariants, and no shadowed Worker dupli
     [],
     'Every registered API endpoint must have an explicit Worker implementation or capability state',
   );
+});
+
+
+test('every statically referenced page API path is covered by the endpoint registry', () => {
+  const pagesDir = path.resolve(process.cwd(), 'src/pages');
+  const pageFiles = fs.readdirSync(pagesDir).filter((file) => file.endsWith('.tsx')).sort();
+  const missing: string[] = [];
+
+  for (const file of pageFiles) {
+    const source = fs.readFileSync(path.join(pagesDir, file), 'utf8');
+    for (const match of source.matchAll(/['"`](\/api\/[^'"`]+)['"`]/g)) {
+      const raw = match[1]
+        .replace(/\$\{qs\}/g, '')
+        .replace(/\$\{[^}]+\}/g, ':param')
+        .split('?')[0];
+      const route = normalizeRoutePath(raw);
+      const covered = API_ENDPOINT_REGISTRY.some((entry) =>
+        registryEntryMatchesRoute(entry, { method: 'ANY', path: route }),
+      );
+      if (!covered) missing.push(`${file}: ${raw}`);
+    }
+  }
+
+  assert.deepEqual(missing, [], 'Page API calls missing from API_ENDPOINT_REGISTRY');
 });

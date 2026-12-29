@@ -9,6 +9,17 @@ import {
 export const DEFAULT_FRONTEND_URL = 'https://draftwork-ewr.pages.dev';
 export const DEFAULT_API_URL = 'https://draftwork-api.saikiadhrishit.workers.dev';
 
+/** Treat a degraded D1 readiness response as a failed production check. */
+export function validateWorkerReadinessPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return 'Expected a readiness JSON object.';
+  }
+  if (payload.status !== 'ready' || payload.db !== true) {
+    return 'Worker readiness is degraded or the D1 database is unavailable.';
+  }
+  return null;
+}
+
 /**
  * Strictly read-only HTTP fetch wrapper. Refuses non-GET/HEAD methods so production
  * smoke checks can never accidentally mutate data.
@@ -327,10 +338,10 @@ export async function runProductionSmokeChecks({
   await checkJsonEndpoint({
     id: 'api:health:ready',
     area: 'Core API',
-    name: 'Worker /api/health/ready responds cleanly',
+    name: 'Worker D1 readiness (/api/health/ready)',
     url: `${cleanApi}/api/health/ready`,
-    expectedStatus: [200, 503],
-    validate: (d) => (d && typeof d === 'object' ? null : 'Expected JSON object.'),
+    expectedStatus: 200,
+    validate: validateWorkerReadinessPayload,
   });
 
   await checkJsonEndpoint({

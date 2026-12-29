@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   DISTRICT_BUILDING_INFO,
   NOCTURNE_ENDPOINT_ROOMS,
@@ -266,3 +268,21 @@ test('searchEndpointRooms finds dedicated rooms by label, building, district, an
   assert.equal(searchEndpointRooms('zzz-nonexistent-room-token').length, 0);
 });
 
+
+
+test('NOCTURNE route alias documentation matches the canonical room registry', () => {
+  const docsPath = path.resolve(process.cwd(), 'docs/NOCTURNE_ENDPOINT_COVERAGE.md');
+  const docs = fs.readFileSync(docsPath, 'utf8');
+  const aliasSection = docs.split('## Route Aliases')[1] ?? '';
+  const documented = [...aliasSection.matchAll(/^\| `([^\`]+)` \| `([^\`]+)` \|$/gm)]
+    .map((match) => ({ route: match[1], roomId: match[2] }))
+    .sort((a, b) => a.route.localeCompare(b.route));
+
+  const expected = NOCTURNE_ENDPOINT_ROOMS.flatMap((room) =>
+    room.aliases
+      .filter((route) => route !== room.route)
+      .map((route) => ({ route, roomId: room.roomId })),
+  ).sort((a, b) => a.route.localeCompare(b.route));
+
+  assert.deepEqual(documented, expected, 'Documented aliases must match the actual room registry exactly.');
+});

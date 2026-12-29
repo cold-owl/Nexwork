@@ -13,9 +13,11 @@ Keep these states separate:
 - **Remote D1 state:** the actual `d1_migrations` ledger and schema observed by a read-only remote check.
 - **Deployed runtime state:** the Worker version and bindings currently serving requests.
 
-The current in-memory SQLite rehearsal covers all 33 migrations and verifies the expected full schema: 192 tables, 228 indexes, 35 triggers, and zero foreign-key violations. The rehearsal also checks critical migration invariants, including the row-preserving rebuild in migration 0030. This is a repository/CI validation result, not evidence that remote production D1 has applied the same migrations. Production migration state must be established from the remote `d1_migrations` ledger and schema.
+The in-memory SQLite rehearsal covers all 33 migrations and verifies the expected full schema: 192 tables, 228 indexes, 35 triggers, and zero foreign-key violations. It also checks critical migration invariants, including the row-preserving rebuild in migration 0030. This is a repository/CI validation result, separate from remote production evidence.
 
-Do not claim a production migration or deployment has occurred unless the corresponding remote operation and result have been observed.
+**Remote production D1 state (verified 2026-12-29):** migration workflow [run #32](https://github.com/cold-owl/Nexwork/actions/runs/52522857909) applied migrations `0026`–`0033` and passed full verification: 33/33 migrations, 192/192 tables, 228/228 indexes, 35/35 triggers, valid migration ledger, and zero foreign-key violations. The subsequent read-only inspection [run #33](https://github.com/cold-owl/Nexwork/actions/runs/52525854149) reported `FULL_SCHEMA_UP_TO_DATE`, zero pending migrations, 192/192 tables inspected for row counts, and zero foreign-key violations. The pre-migration populated-table counts remained present in that inspection.
+
+This verifies the D1 schema and migration ledger only. It does **not** prove which Worker version is serving traffic, that optional external providers are configured, or that every live UI flow works. Record those as separate deployed-runtime and smoke-test evidence. Do not claim a production deployment unless the corresponding remote deployment result has been observed.
 
 ## 2. Backup before migration
 
@@ -28,7 +30,7 @@ Before any staging or production migration:
 5. Restore it into an isolated database and verify the restored data and schema.
 6. Record the target migration ledger and current Worker deployment/version identifier.
 
-The D1 provisioning workflow's uploaded artifact is retained for 14 days. It is a temporary convenience copy, not durable backup storage and not proof of a successful restore.
+The D1 provisioning workflow's uploaded artifact is retained for **3 days**. It is a temporary convenience copy, not durable backup storage and not proof of a successful restore.
 
 ## 3. Migration policy
 
