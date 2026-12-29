@@ -41,7 +41,11 @@ import type { WorldEntityMeta } from './worldBuilders';
 import { createSpatialTaskCourtController } from './spatialTaskBuilders';
 import { SpatialLiteWorldMap } from './SpatialLiteWorldMap';
 import { disposeAll } from './engine/disposal';
-import { collectRendererMetrics, computeAdaptivePixelRatio } from './engine/renderProfile';
+import {
+  collectRendererMetrics,
+  computeAdaptivePixelRatio,
+  computeGovernorResolutionScale,
+} from './engine/renderProfile';
 import { applyWorldLightingPreset } from './engine/worldLighting';
 import { NOCTURNE_SCROLL_EVENT } from '../../lib/nocturneEvents';
 import {
@@ -555,10 +559,25 @@ export default function SpatialWorldCanvas() {
     skyDomeMesh.name = 'nocturne-standalone-sky-dome';
     scene.add(skyDomeMesh);
 
+    const initialGpuClass = classifyGpuClass(capsRef.current.rendererName, isSw);
+    const initialQualityProfileId: QualityProfileId = selectInitialQualityProfile({
+      rendererName: capsRef.current.rendererName,
+      isSoftwareGl: isSw,
+      webgl2Supported: capsRef.current.webgl2Supported,
+      deviceMemoryGb: capsRef.current.deviceMemoryGb,
+      hardwareConcurrency: capsRef.current.hardwareConcurrency,
+      maxTextureSize: capsRef.current.maxTextureSize,
+      saveData: capsRef.current.saveData,
+      reducedMotion: capsRef.current.reducedMotion,
+    });
+
     // Mount the continuous 6,000 × 6,000 m NOCTURNE megacity with 9 REAL enclosed megabuildings
     const masterplanMats = createNocturneMaterialLibrary(maxAniso);
     masterplanMats.applyTimeOfDay(initTod);
-    const masterplan = buildNocturneMasterplan(masterplanMats);
+    const masterplan = buildNocturneMasterplan(masterplanMats, {
+      initialProfileId: initialQualityProfileId,
+      skipInitialInterior: viewModeRef.current === 'overview',
+    });
     scene.add(masterplan.root);
 
     // Build single-source-of-truth physics world & interactable registry for all 9 buildings + physical transit network
@@ -1025,17 +1044,9 @@ export default function SpatialWorldCanvas() {
       }
     };
 
-    const gpuClass = classifyGpuClass(capsRef.current.rendererName, isSw);
-    let currentQualityProfile: QualityProfileId = selectInitialQualityProfile({
-      rendererName: capsRef.current.rendererName,
-      isSoftwareGl: isSw,
-      webgl2Supported: capsRef.current.webgl2Supported,
-      deviceMemoryGb: capsRef.current.deviceMemoryGb,
-      hardwareConcurrency: capsRef.current.hardwareConcurrency,
-      maxTextureSize: capsRef.current.maxTextureSize,
-      saveData: capsRef.current.saveData,
-      reducedMotion: capsRef.current.reducedMotion,
-    });
+    const gpuClass = initialGpuClass;
+    let currentQualityProfile: QualityProfileId = initialQualityProfileId;
+    let adaptiveResolutionScale = 1.0;
     let contextRestoreCount = 0;
     let restoreFailureCount = 0;
     let lastStreamingSnapshot: StreamingSnapshot | null = null;
@@ -1058,6 +1069,7 @@ export default function SpatialWorldCanvas() {
       const snapshot: StreamingSnapshot = masterplan.updateStreaming({
         cameraX: camera.position.x,
         cameraZ: camera.position.z,
+        cameraY: camera.position.y,
         velocityX: vx,
         velocityZ: vz,
         targetDistrictId: activeMasterplanDistrictId,
@@ -1234,7 +1246,7 @@ export default function SpatialWorldCanvas() {
       const nextDpr = computeAdaptivePixelRatio({
         isSoftwareGl: isSw,
         maxPixelRatio: Math.min(initialTier.maxPixelRatio, prof.pixelRatioCap),
-        resolutionScale: s.resolutionScale,
+        resolutionScale: s.resolutionScale * adaptiveResolutionScale,
       });
       renderer.setPixelRatio(nextDpr);
       const wantShadows = !isSw && prof.enableShadows && initialTier.shadows && s.shadows;
@@ -1995,6 +2007,7 @@ export default function SpatialWorldCanvas() {
       const remotesNeedRender = remoteAvatars.update(dt, camera.position, {
         reducedMotion: capsRef.current.reducedMotion,
         budget: remoteBudget,
+        camera,
       });
       if (remotesNeedRender) needsRender = true;
 
@@ -2670,6 +2683,7 @@ export default function SpatialWorldCanvas() {
           crowdDensity: clampCrowdDensity(settingsRef.current.crowdDensity, activeProf.crowdDensity),
           drawDistance: clampDrawDistance(settingsRef.current.drawDistance, activeProf.drawDistance),
           motionScale,
+          cameraY: camera.position.y,
         });
         needsRender = true;
       } else if (moving || isFP || needsRender) {
@@ -2698,19 +2712,36 @@ export default function SpatialWorldCanvas() {
             slowFrameStreak = Math.max(0, slowFrameStreak - 1);
             fastFrameStreak = Math.max(0, fastFrameStreak - 1);
           }
-          const governed = selectNextQualityProfile({
-            current: currentQualityProfile,
+          // First step internal rendering resolution smoothly before dropping profile fidelity
+          const resStep = computeGovernorResolutionScale({
+            currentScale: adaptiveResolutionScale,
             avgFrameMs,
             consecutiveSlowFrames: slowFrameStreak,
             consecutiveFastFrames: fastFrameStreak,
           });
-          if (governed.next !== currentQualityProfile) {
-            currentQualityProfile = governed.next;
-            applyQualityProfileLive(currentQualityProfile, true);
-          }
-          if (governed.resetCounters) {
-            slowFrameStreak = 0;
-            fastFrameStreak = 0;
+          if (resStep.nextScale !== adaptiveResolutionScale) {
+            adaptiveResolutionScale = resStep.nextScale;
+            applyQualityProfileLive(currentQualityProfile, false);
+            if (resStep.resetCounters) {
+              slowFrameStreak = 0;
+              fastFrameStreak = 0;
+            }
+          } else {
+            const governed = selectNextQualityProfile({
+              current: currentQualityProfile,
+              avgFrameMs,
+              consecutiveSlowFrames: slowFrameStreak,
+              consecutiveFastFrames: fastFrameStreak,
+            });
+            if (governed.next !== currentQualityProfile) {
+              currentQualityProfile = governed.next;
+              adaptiveResolutionScale = 1.0;
+              applyQualityProfileLive(currentQualityProfile, true);
+            }
+            if (governed.resetCounters) {
+              slowFrameStreak = 0;
+              fastFrameStreak = 0;
+            }
           }
         }
         const camMovedDist = Math.hypot(camera.position.x - lastStreamCamX, camera.position.z - lastStreamCamZ);
@@ -2869,6 +2900,15 @@ export default function SpatialWorldCanvas() {
       return null;
     };
 
+    const getRemoteAvatarAtClientPoint = (clientX: number, clientY: number) => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      interactableRaycaster.setFromCamera(pointerNdc, camera);
+      return remoteAvatars.pickAvatar(interactableRaycaster);
+    };
+
     const updateCursorWorldPoint = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
@@ -2997,6 +3037,30 @@ export default function SpatialWorldCanvas() {
             }
           }
         } else {
+          const avatarHit = getRemoteAvatarAtClientPoint(e.clientX, e.clientY);
+          if (avatarHit) {
+            worldDisplayController.setHovered(null);
+            hoverCbRef.current(null);
+            if (hoveredDistrictId !== null) {
+              hoveredDistrictId = null;
+              applyHighlightDistrict(districtRef.current, false);
+            }
+            canvas.style.cursor = 'pointer';
+            const avatarHoverKey = `avatar:${avatarHit.userId}`;
+            if (hoveredInteractableId !== avatarHoverKey) {
+              hoveredInteractableId = avatarHoverKey;
+              window.dispatchEvent(
+                new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+                  detail: {
+                    id: avatarHoverKey,
+                    state: 'hover',
+                    label: `View profile · ${avatarHit.displayName}`,
+                  },
+                }),
+              );
+            }
+            return;
+          }
           const buildingHit = !isSanctuaryRef.current
             ? getBuildingHitAtClientPoint(e.clientX, e.clientY)
             : { interactable: null, displayId: null };
@@ -3113,7 +3177,21 @@ export default function SpatialWorldCanvas() {
               });
             }
           }
-        } else if (!isSanctuaryRef.current) {
+        } else {
+          const avatarHit = getRemoteAvatarAtClientPoint(e.clientX, e.clientY);
+          if (avatarHit) {
+            hoverCbRef.current(null);
+            window.dispatchEvent(
+              new CustomEvent<OpenCollabEventDetail>(NOCTURNE_OPEN_COLLAB_EVENT, {
+                detail: {
+                  tab: 'people',
+                  selectedUserId: avatarHit.userId,
+                  selectedUsername: avatarHit.username,
+                  source: 'avatar',
+                },
+              }),
+            );
+          } else if (!isSanctuaryRef.current) {
           const buildingHit = getBuildingHitAtClientPoint(e.clientX, e.clientY);
           if (buildingHit.displayId) {
             const displayDef = getWorldDisplayById(buildingHit.displayId);
@@ -3136,6 +3214,7 @@ export default function SpatialWorldCanvas() {
             }
           } else if (buildingHit.interactable) {
             activateInteractable(buildingHit.interactable);
+          }
           }
         }
       }

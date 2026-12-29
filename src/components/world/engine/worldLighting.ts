@@ -31,51 +31,58 @@ export function applyWorldLightingPreset(
 ): AppliedLightingState {
   const isDay = tod === 'day';
   const isNight = tod === 'night';
-  const bg = isDay ? 0x9bc4e6 : isNight ? 0x1b2238 : 0xdfa98c;
-  const fog = isDay ? 0xefe6d2 : isNight ? 0x26304f : 0xe8cbb8;
-  const drawMult = drawDistance === 'near' ? 1.55 : drawDistance === 'medium' ? 1.15 : 1.0;
+  const bg = isDay ? 0x9ac6e8 : isNight ? 0x19233d : 0xd99e85;
+  const fog = isDay ? 0xede5d3 : isNight ? 0x243154 : 0xe9c4ab;
+  const drawMult = drawDistance === 'near' ? 1.5 : drawDistance === 'medium' ? 1.15 : 1.0;
 
   if (targets.scene.background instanceof THREE.Color) {
     targets.scene.background.setHex(bg);
   }
   if (targets.scene.fog instanceof THREE.FogExp2) {
     targets.scene.fog.color.setHex(fog);
-    targets.scene.fog.density = (isDay ? 0.00018 : isNight ? 0.00026 : 0.00022) * drawMult;
+    targets.scene.fog.density = (isDay ? 0.00017 : isNight ? 0.00024 : 0.00020) * drawMult;
   }
 
-  const lightFlag = isDay ? 1.0 : isNight ? 0.0 : 0.6;
+  const lightFlag = isDay ? 1.0 : isNight ? 0.0 : 0.56;
+  const keyX = isDay ? 76 : isNight ? -52 : -92;
+  const keyY = isDay ? 96 : isNight ? 62 : 38;
+  const keyZ = isDay ? 58 : isNight ? -44 : 64;
+
   const skyUniforms = targets.skyMaterial.uniforms;
-  skyUniforms.uZenith.value.setHex(isDay ? 0x6ca4d9 : isNight ? 0x121930 : 0x6a6e9c);
-  skyUniforms.uMid.value.setHex(isDay ? 0x9bc4e6 : isNight ? 0x202b47 : 0xb88ea3);
-  skyUniforms.uHorizon.value.setHex(isDay ? 0xf2e8d4 : isNight ? 0x324066 : 0xf2c9a2);
-  skyUniforms.uElectricShadow.value.setHex(isDay ? 0x8cb0d1 : isNight ? 0x1c2640 : 0x917899);
-  skyUniforms.uNeonViolet.value.setHex(isDay ? 0x87a8c9 : isNight ? 0x455887 : 0xc79282);
+  skyUniforms.uZenith.value.setHex(isDay ? 0x5f9bd6 : isNight ? 0x101830 : 0x5a6399);
+  skyUniforms.uMid.value.setHex(isDay ? 0x9ac6e8 : isNight ? 0x1e2b4d : 0xb5869f);
+  skyUniforms.uHorizon.value.setHex(isDay ? 0xede5d3 : isNight ? 0x2e3f69 : 0xf4c396);
+  skyUniforms.uElectricShadow.value.setHex(isDay ? 0x84aacf : isNight ? 0x192442 : 0x8c7096);
+  skyUniforms.uNeonViolet.value.setHex(isDay ? 0x7fa3c9 : isNight ? 0x42578a : 0xd48e79);
   skyUniforms.uIsLight.value = lightFlag;
+  if (skyUniforms.uSunDir?.value instanceof THREE.Vector3) {
+    skyUniforms.uSunDir.value.set(keyX, keyY, keyZ).normalize();
+  }
 
   const floorUniforms = targets.liquidFloorMaterial.uniforms;
-  floorUniforms.uBaseColor.value.setHex(isDay ? 0xede4d1 : isNight ? 0x29324a : 0xdccab8);
-  floorUniforms.uMidTone.value.setHex(isDay ? 0xe0d5bd : isNight ? 0x323d59 : 0xcfb9a5);
-  floorUniforms.uDeepGlow.value.setHex(isDay ? 0xd4c7ab : isNight ? 0x3c4a6b : 0xc2ab97);
-  floorUniforms.uHorizonColor.value.setHex(isDay ? 0xf2e8d4 : isNight ? 0x324066 : 0xf2c9a2);
+  floorUniforms.uBaseColor.value.setHex(isDay ? 0xede4d1 : isNight ? 0x283452 : 0xdcc5b0);
+  floorUniforms.uMidTone.value.setHex(isDay ? 0xe0d5bd : isNight ? 0x314063 : 0xcfb49c);
+  floorUniforms.uDeepGlow.value.setHex(isDay ? 0xd4c7ab : isNight ? 0x3b4d75 : 0xc2a38a);
+  floorUniforms.uHorizonColor.value.setHex(isDay ? 0xede5d3 : isNight ? 0x2e3f69 : 0xf4c396);
   floorUniforms.uIsLight.value = lightFlag;
 
-  targets.scene.environmentIntensity = 0.25;
-  targets.renderer.toneMappingExposure = 1.0;
+  targets.scene.environmentIntensity = isDay ? 0.28 : isNight ? 0.34 : 0.26;
+  targets.renderer.toneMappingExposure = isDay ? 1.03 : isNight ? 1.12 : 1.06;
 
-  targets.hemi.color.setHex(isDay ? 0xf0f6ff : isNight ? 0x8ea8db : 0xffe4cc);
-  targets.hemi.groundColor.setHex(isDay ? 0x9e927c : isNight ? 0x2c344d : 0x73626b);
-  targets.hemi.intensity = isDay ? 1.05 : isNight ? 0.85 : 0.98;
+  targets.hemi.color.setHex(isDay ? 0xeef5ff : isNight ? 0x8faae3 : 0xffe0c4);
+  targets.hemi.groundColor.setHex(isDay ? 0xa3957d : isNight ? 0x2d3857 : 0x78606d);
+  targets.hemi.intensity = isDay ? 1.08 : isNight ? 0.92 : 1.02;
 
-  targets.keyLight.color.setHex(isDay ? 0xfff5db : isNight ? 0xd4e2ff : 0xffd2a1);
-  targets.keyLight.intensity = isDay ? 1.95 : isNight ? 1.15 : 1.75;
-  targets.keyLight.position.set(isDay ? 72 : 48, isDay ? 98 : 54, isDay ? 56 : 42);
+  targets.keyLight.color.setHex(isDay ? 0xfff3d4 : isNight ? 0xcfdfff : 0xffbe7a);
+  targets.keyLight.intensity = isDay ? 2.02 : isNight ? 1.22 : 1.88;
+  targets.keyLight.position.set(keyX, keyY, keyZ);
 
-  targets.fillLight.color.setHex(isDay ? 0xcde2f7 : 0x8ea8db);
-  targets.fillLight.intensity = isDay ? 0.55 : isNight ? 0.42 : 0.48;
+  targets.fillLight.color.setHex(isDay ? 0xc8e0f7 : isNight ? 0x89a6de : 0x99a4d6);
+  targets.fillLight.intensity = isDay ? 0.56 : isNight ? 0.48 : 0.54;
 
-  const targetRimIntensity = isDay ? 0.65 : isNight ? 0.85 : 0.8;
-  const targetHubIntensity = isDay ? 4 : isNight ? 10 : 8;
-  targets.rimLight.color.setHex(isDay ? 0xffdfa8 : isNight ? 0x99b3f0 : 0xffb380);
+  const targetRimIntensity = isDay ? 0.68 : isNight ? 0.92 : 0.88;
+  const targetHubIntensity = isDay ? 4 : isNight ? 11 : 9;
+  targets.rimLight.color.setHex(isDay ? 0xffdfa8 : isNight ? 0xa4bef5 : 0xffaa75);
   targets.rimLight.intensity = targetRimIntensity;
   targets.hubPoint.intensity = targetHubIntensity;
 

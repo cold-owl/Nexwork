@@ -46,6 +46,8 @@ export interface NocturneMaterialLibrary {
   roadAsphalt: THREE.MeshToonMaterial;
   sidewalkStone: THREE.MeshToonMaterial;
   terrainGround: THREE.MeshToonMaterial;
+  parkTurf: THREE.MeshToonMaterial;
+  buildingAoMat: THREE.MeshBasicMaterial;
   horizonRidge: THREE.MeshToonMaterial;
   // Lighting Fixtures (warm lantern & skylight gouache glows)
   lightPrimaryWarm: THREE.MeshToonMaterial;
@@ -373,6 +375,50 @@ function createIllustratedWaterTexture(disposables: Array<{ dispose: () => void 
   return tex;
 }
 
+/** Shared soft baked contact-AO apron texture for grounding buildings without shadow-map cost */
+function createBuildingAoTexture(disposables: Array<{ dispose: () => void }>): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  // Draw soft concentric rounded-rect shadow falloff mimicking warm-ink bounce occlusion
+  const layers: Array<{ pad: number; radius: number; alpha: number }> = [
+    { pad: 2, radius: 22, alpha: 0.08 },
+    { pad: 10, radius: 18, alpha: 0.14 },
+    { pad: 18, radius: 14, alpha: 0.22 },
+    { pad: 26, radius: 10, alpha: 0.34 },
+  ];
+  for (const l of layers) {
+    const x = l.pad;
+    const y = l.pad;
+    const w = size - l.pad * 2;
+    const h = size - l.pad * 2;
+    const r = l.radius;
+    ctx.fillStyle = `rgba(34, 28, 51, ${l.alpha})`;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  disposables.push(tex);
+  return tex;
+}
+
 export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMaterialLibrary {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends THREE.Material>(m: T): T => {
@@ -575,12 +621,44 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
   const roadAsphalt = makeToon({ color: 0xffffff, map: roadTex });
   const sidewalkStone = makeToon({ color: 0xe8ddc8, map: limeTex });
   const terrainGround = makeToon({
-    color: 0xd8d0be,
+    color: 0xe6decb,
     map: terrainTex,
     polygonOffset: true,
     polygonOffsetFactor: 4,
     polygonOffsetUnits: 4,
   });
+  const parkTurfTex = createIllustratedBlockTexture({
+    seed: 9421,
+    baseHex: '#b9cc9e',
+    altHex: '#a5bd8a',
+    inkHex: '#4f6346',
+    rows: 4,
+    cols: 4,
+    repeatX: 3,
+    repeatY: 3,
+    hatchCount: 16,
+    anisotropy: maxAnisotropy,
+    disposables,
+  });
+  const parkTurf = makeToon({
+    color: 0xffffff,
+    map: parkTurfTex,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  });
+  const buildingAoTex = createBuildingAoTexture(disposables);
+  const buildingAoMat = track(
+    new THREE.MeshBasicMaterial({
+      map: buildingAoTex,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
   const horizonRidge = makeToon({ color: 0x99aec4 });
   const distantMonolith = makeToon({ color: 0x91a4bd });
 
@@ -630,8 +708,12 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
       inkLineSoftMat.opacity = 0.38;
 
       terrainGround.color.setHex(0xede6d8);
-      horizonRidge.color.setHex(0x99aec4);
-      distantMonolith.color.setHex(0x91a4bd);
+      parkTurf.color.setHex(0xf4f7ec);
+      buildingAoMat.opacity = 0.36;
+      buildingAoMat.color.setHex(0xffffff);
+      foliageCanopy.color.setHex(0x78b57d);
+      horizonRidge.color.setHex(0x9cb3c9);
+      distantMonolith.color.setHex(0x94a8c2);
       waterSurface.color.setHex(0xffffff);
       limestone.color.setHex(0xffffff);
       travertine.color.setHex(0xffffff);
@@ -660,18 +742,22 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
       inkLineSoftMat.opacity = 0.56;
 
       // Storybook Twilight Ink palette — still readable & richly tinted, never pure black
-      terrainGround.color.setHex(0x3a4966);
-      horizonRidge.color.setHex(0x2d3852);
-      distantMonolith.color.setHex(0x3c4966);
-      waterSurface.color.setHex(0x527fa3);
-      limestone.color.setHex(0x9ca5bd);
-      travertine.color.setHex(0x9494ad);
-      sculptedStone.color.setHex(0x8891ab);
-      satinAluminium.color.setHex(0x7c8aa6);
-      cityTowerFacade.color.setHex(0x9aa4bd);
-      cityTowerFacade.emissiveIntensity = 0.92;
-      arcologyCladding.color.setHex(0x8d9cb8);
-      arcologyCladding.emissiveIntensity = 0.98;
+      terrainGround.color.setHex(0x3a4b6b);
+      parkTurf.color.setHex(0x4b636e);
+      buildingAoMat.opacity = 0.62;
+      buildingAoMat.color.setHex(0x8899cc);
+      foliageCanopy.color.setHex(0x4b7870);
+      horizonRidge.color.setHex(0x2d3a57);
+      distantMonolith.color.setHex(0x3d4d6e);
+      waterSurface.color.setHex(0x5282a8);
+      limestone.color.setHex(0xa3aec7);
+      travertine.color.setHex(0x9c9db8);
+      sculptedStone.color.setHex(0x8f98b5);
+      satinAluminium.color.setHex(0x8291b0);
+      cityTowerFacade.color.setHex(0xa1acc7);
+      cityTowerFacade.emissiveIntensity = 1.05;
+      arcologyCladding.color.setHex(0x94a4c2);
+      arcologyCladding.emissiveIntensity = 1.08;
       lightPrimaryWarm.emissiveIntensity = 0.95;
       lightPrimaryWhite.emissiveIntensity = 0.82;
       lightFunctionalPath.emissiveIntensity = 0.72;
@@ -691,18 +777,22 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
       inkLineSoftMat.color.setHex(0x302642);
       inkLineSoftMat.opacity = 0.45;
 
-      terrainGround.color.setHex(0xcab6a2);
-      horizonRidge.color.setHex(0x7f88ab);
-      distantMonolith.color.setHex(0x888ea8);
-      waterSurface.color.setHex(0x7aa3bd);
-      limestone.color.setHex(0xf7e3cf);
-      travertine.color.setHex(0xebd2ba);
-      sculptedStone.color.setHex(0xdcc6b4);
-      satinAluminium.color.setHex(0xc9c3d4);
-      cityTowerFacade.color.setHex(0xebd8cc);
-      cityTowerFacade.emissiveIntensity = 0.52;
-      arcologyCladding.color.setHex(0xd4cfe0);
-      arcologyCladding.emissiveIntensity = 0.56;
+      terrainGround.color.setHex(0xcfb79f);
+      parkTurf.color.setHex(0xc7c29e);
+      buildingAoMat.opacity = 0.48;
+      buildingAoMat.color.setHex(0xffe0c4);
+      foliageCanopy.color.setHex(0x739c70);
+      horizonRidge.color.setHex(0x7c84ad);
+      distantMonolith.color.setHex(0x878ca8);
+      waterSurface.color.setHex(0x79a4bd);
+      limestone.color.setHex(0xfce6d0);
+      travertine.color.setHex(0xf0d5ba);
+      sculptedStone.color.setHex(0xe0c8b4);
+      satinAluminium.color.setHex(0xcbc4d6);
+      cityTowerFacade.color.setHex(0xf0d9cb);
+      cityTowerFacade.emissiveIntensity = 0.58;
+      arcologyCladding.color.setHex(0xd8d1e3);
+      arcologyCladding.emissiveIntensity = 0.62;
       lightPrimaryWarm.emissiveIntensity = 0.72;
       lightPrimaryWhite.emissiveIntensity = 0.6;
       lightFunctionalPath.emissiveIntensity = 0.52;
@@ -746,6 +836,8 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
     roadAsphalt,
     sidewalkStone,
     terrainGround,
+    parkTurf,
+    buildingAoMat,
     horizonRidge,
     lightPrimaryWarm,
     lightPrimaryWhite,

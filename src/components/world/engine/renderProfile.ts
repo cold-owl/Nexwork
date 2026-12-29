@@ -73,3 +73,78 @@ export class FrameTimeSampler {
     this.sampleCount = 0;
   }
 }
+
+export interface AdaptiveResolutionInput {
+  currentScale: number;
+  avgFrameMs: number;
+  consecutiveSlowFrames: number;
+  consecutiveFastFrames: number;
+  minScale?: number;
+  maxScale?: number;
+}
+
+export interface AdaptiveResolutionResult {
+  nextScale: number;
+  resetCounters: boolean;
+}
+
+/**
+ * Steps internal rendering resolution gently downward under sustained slow frames
+ * before forcing a coarser quality profile, and restores sharpness once headroom returns.
+ */
+export function computeGovernorResolutionScale(
+  input: AdaptiveResolutionInput,
+): AdaptiveResolutionResult {
+  const minScale = input.minScale ?? 0.7;
+  const maxScale = input.maxScale ?? 1.0;
+  const current = Math.max(minScale, Math.min(maxScale, input.currentScale));
+
+  if (input.consecutiveSlowFrames >= 18 && input.avgFrameMs > 28 && current > minScale) {
+    const stepped = Math.max(minScale, Math.round((current - 0.1) * 100) / 100);
+    return { nextScale: stepped, resetCounters: true };
+  }
+
+  if (input.consecutiveFastFrames >= 45 && input.avgFrameMs < 12.5 && current < maxScale) {
+    const stepped = Math.min(maxScale, Math.round((current + 0.05) * 100) / 100);
+    return { nextScale: stepped, resetCounters: true };
+  }
+
+  return { nextScale: current, resetCounters: false };
+}
+
+/**
+ * Estimates actual GPU memory bytes for a Texture, accounting for mipmap chains
+ * when `generateMipmaps` is enabled.
+ */
+export function estimateTextureBytes(texture: {
+  image?: unknown;
+  generateMipmaps?: boolean;
+} | null | undefined, fallbackWidth = 512, fallbackHeight = 128): number {
+  if (!texture) return 0;
+  const img = texture.image as { width?: number; height?: number } | undefined;
+  const w = Math.max(1, img?.width ?? fallbackWidth);
+  const h = Math.max(1, img?.height ?? fallbackHeight);
+  const baseBytes = w * h * 4;
+  return texture.generateMipmaps === false ? baseBytes : Math.ceil((baseBytes * 4) / 3);
+}
+
+/**
+ * Estimates actual BufferAttribute + index array bytes for a BufferGeometry.
+ */
+export function estimateGeometryBytes(geometry: {
+  attributes?: Record<string, { array?: { byteLength?: number } }>;
+  index?: { array?: { byteLength?: number } } | null;
+} | null | undefined): number {
+  if (!geometry) return 0;
+  let bytes = 0;
+  if (geometry.attributes) {
+    for (const attr of Object.values(geometry.attributes)) {
+      bytes += attr?.array?.byteLength ?? 0;
+    }
+  }
+  if (geometry.index?.array?.byteLength) {
+    bytes += geometry.index.array.byteLength;
+  }
+  return bytes;
+}
+

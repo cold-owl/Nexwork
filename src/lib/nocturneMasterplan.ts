@@ -897,7 +897,7 @@ export function classifyGpuClass(rendererName: string, isSoftwareGl: boolean): G
   if (/NVIDIA|GeForce|RTX|GTX|Quadro|Radeon\s+RX\s*[56789]|Radeon\s+PRO|Arc\s+A[57]\d\d/i.test(r)) {
     return 'discrete';
   }
-  if (/Apple\s+M[1-9]|Iris\s*Xe|Radeon\s+7[68]0M|Radeon\s+8[689]0M|Arc\s+Graphics/i.test(r)) {
+  if (/Apple\s+M[1-9]|Iris(?:\(R\))?\s*Xe|Radeon\s+7[68]0M|Radeon\s+8[689]0M|Arc\s+Graphics/i.test(r)) {
     return 'integrated-modern';
   }
   if (/Mali|Adreno|PowerVR|Apple\s+GPU/i.test(r)) {

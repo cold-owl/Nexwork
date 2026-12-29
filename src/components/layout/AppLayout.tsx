@@ -199,6 +199,8 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const [collabTab, setCollabTab] = useState<'room' | 'people' | 'me' | undefined>(undefined);
   const [collabPrefill, setCollabPrefill] = useState<string | null>(null);
   const [collabNotice, setCollabNotice] = useState<string | null>(null);
+  const [collabSelectedUserId, setCollabSelectedUserId] = useState<string | null>(null);
+  const [collabSelectedUsername, setCollabSelectedUsername] = useState<string | null>(null);
   const [squadStationOpen, setSquadStationOpen] = useState(false);
   const [squadStationTab, setSquadStationTab] = useState<SquadStationTab | undefined>(undefined);
   const [squadStationNotice, setSquadStationNotice] = useState<string | null>(null);
@@ -275,7 +277,18 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       }
       navigate(rawRoute);
     };
-    const onOpenPeople = () => {
+    const onOpenPeople = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenCollabEventDetail | undefined>).detail;
+      if (detail?.tab) setCollabTab(detail.tab);
+      if (typeof detail?.prefill === 'string') setCollabPrefill(detail.prefill);
+      if (typeof detail?.notice === 'string') setCollabNotice(detail.notice);
+      if (typeof detail?.selectedUserId === 'string') {
+        setCollabSelectedUserId(detail.selectedUserId);
+        setCollabTab('people');
+      }
+      if (typeof detail?.selectedUsername === 'string') {
+        setCollabSelectedUsername(detail.selectedUsername);
+      }
       setPeopleOpen(true);
     };
     const onOpenCollab = (ev: Event) => {
@@ -283,6 +296,13 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       if (detail?.tab) setCollabTab(detail.tab);
       if (typeof detail?.prefill === 'string') setCollabPrefill(detail.prefill);
       if (typeof detail?.notice === 'string') setCollabNotice(detail.notice);
+      if (typeof detail?.selectedUserId === 'string') {
+        setCollabSelectedUserId(detail.selectedUserId);
+        if (!detail.tab) setCollabTab('people');
+      }
+      if (typeof detail?.selectedUsername === 'string') {
+        setCollabSelectedUsername(detail.selectedUsername);
+      }
       setPeopleOpen(true);
     };
     const onOpenSquadStation = (ev: Event) => {
@@ -862,11 +882,15 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
             setCollabNotice(null);
             setCollabPrefill(null);
             setCollabTab(undefined);
+            setCollabSelectedUserId(null);
+            setCollabSelectedUsername(null);
           }}
           roomLabel={spatialLocation.roomName}
           currentRoute={spatialLocation.routeKey}
           initialTab={collabTab}
           initialPrefill={collabPrefill}
+          initialSelectedUserId={collabSelectedUserId}
+          initialSelectedUsername={collabSelectedUsername}
           notice={collabNotice}
           playerPos={playerPos}
         />

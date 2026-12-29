@@ -87,6 +87,7 @@ export interface NocturneMasterplanRuntime {
   updateStreaming: (params: {
     cameraX: number;
     cameraZ: number;
+    cameraY?: number;
     velocityX: number;
     velocityZ: number;
     targetDistrictId?: MasterplanDistrictId | null;
@@ -101,6 +102,7 @@ export interface NocturneMasterplanRuntime {
       crowdDensity: 'off' | 'low' | 'medium' | 'high';
       drawDistance: 'near' | 'medium' | 'far';
       motionScale: number;
+      cameraY?: number;
     },
   ) => void;
   getLifecycleStats: () => AssetCacheStats;
@@ -253,6 +255,7 @@ function buildUrbanSectorsLayerB(
   geos: THREE.BufferGeometry[],
   mats: NocturneMaterialLibrary,
   rng: () => number,
+  aoFootprints: Array<{ x: number; z: number; w: number; d: number; yaw: number }>,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = 'megacity-layer-b-urban-sectors';
@@ -351,6 +354,9 @@ function buildUrbanSectorsLayerB(
     stripsCyan.setMatrixAt(idx, b.accentType === 0 ? dummy.matrix : zeroScale);
     stripsViolet.setMatrixAt(idx, b.accentType === 1 ? dummy.matrix : zeroScale);
     stripsAmber.setMatrixAt(idx, b.accentType === 2 ? dummy.matrix : zeroScale);
+
+    // Record footprint for shared baked contact-AO apron instancing
+    aoFootprints.push({ x: b.x, z: b.z, w: b.w * 1.48, d: b.d * 1.48, yaw: b.yaw });
   });
 
   [podiums, shafts, crowns, stripsCyan, stripsViolet, stripsAmber].forEach((im) => {
@@ -366,6 +372,7 @@ function buildUrbanSectorsLayerB(
 function buildArcologiesLayerC(
   geos: THREE.BufferGeometry[],
   mats: NocturneMaterialLibrary,
+  aoFootprints: Array<{ x: number; z: number; w: number; d: number; yaw: number }>,
 ): { group: THREE.Group; beacons: THREE.Mesh[] } {
   const group = new THREE.Group();
   group.name = 'megacity-layer-c-arcologies';
@@ -376,6 +383,13 @@ function buildArcologiesLayerC(
     const x = Math.cos(a.angleRad) * a.radiusM;
     const z = Math.sin(a.angleRad) * a.radiusM;
     const accentMat = pickNeonMat(mats, a.accent);
+    aoFootprints.push({
+      x,
+      z,
+      w: a.baseRadiusM * 3.1,
+      d: a.baseRadiusM * 3.1,
+      yaw: -a.angleRad,
+    });
 
     const ag = new THREE.Group();
     ag.position.set(x, 0, z);
@@ -651,7 +665,7 @@ interface ParkAmbientHandles {
   rippleSouth: THREE.Mesh;
   rippleNorth: THREE.Mesh;
   breezeCrowns: Array<{ mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number }>;
-  lanternMat: THREE.MeshStandardMaterial;
+  lanternMat: THREE.MeshToonMaterial;
 }
 
 /** Build landscaped civic arrival plaza (paving, reflecting pools, instanced planters, trees & benches) outside a building entrance */
@@ -870,13 +884,12 @@ function buildCivicEntrancePlaza(
       breezeCrowns.push({ mesh: crown, baseX: p.plazaX, baseZ: p.plazaZ, phase: idx * 1.45 });
     });
 
-    // Six warm garden lantern bollards sharing a single low-cost breathing emissive material (zero extra PointLights)
-    const parkLanternMat = new THREE.MeshStandardMaterial({
-      color: 0xffe4b5,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 0.85,
-      roughness: 0.35,
-      metalness: 0.05,
+    // Six warm garden lantern bollards matching the world's 4-band cel-shaded toon pipeline
+    const parkLanternMat = new THREE.MeshToonMaterial({
+      gradientMap: mats.toonGradient,
+      color: 0xfff0cc,
+      emissive: 0xf0a642,
+      emissiveIntensity: 0.72,
     });
     disposables.push(parkLanternMat);
     for (const l of DRAFTWORK_PARK_LANTERNS) {
@@ -983,7 +996,15 @@ function buildMasterplanDistrictShell(
   };
 }
 
-export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): NocturneMasterplanRuntime {
+export interface BuildNocturneMasterplanOptions {
+  initialProfileId?: QualityProfileId;
+  skipInitialInterior?: boolean;
+}
+
+export function buildNocturneMasterplan(
+  mats: NocturneMaterialLibrary,
+  options?: BuildNocturneMasterplanOptions,
+): NocturneMasterplanRuntime {
   const root = new THREE.Group();
   root.name = 'nocturne-megacity-6000x6000';
   const geos: THREE.BufferGeometry[] = [];
@@ -1017,9 +1038,10 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   ground.receiveShadow = true;
   root.add(ground);
 
-  // Outer megacity structural layers (Layers B, C, D)
-  const layerB = buildUrbanSectorsLayerB(geos, mats, rng);
-  const layerC = buildArcologiesLayerC(geos, mats);
+  // Outer megacity structural layers (Layers B, C, D) + shared baked contact-AO footprints
+  const aoFootprints: Array<{ x: number; z: number; w: number; d: number; yaw: number }> = [];
+  const layerB = buildUrbanSectorsLayerB(geos, mats, rng, aoFootprints);
+  const layerC = buildArcologiesLayerC(geos, mats, aoFootprints);
   const layerD = buildHorizonLayerD(geos, mats, rng);
   root.add(layerB, layerC.group, layerD);
 
@@ -1037,7 +1059,8 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   const roadSegments = getMasterplanRoadSegments();
   const streetLights: Array<{ x: number; z: number; yaw: number }> = [];
   const treeSpecs: Array<{ x: number; z: number; scale: number; tint: number }> = [];
-  const foliageTints = [0x4b6855, 0x55735e, 0x435e4c, 0x5d7a61];
+  // Harmonious sunlit storybook greens (multiplied over mats.foliageCanopy)
+  const foliageTints = [0xc2e6bc, 0xcce8b0, 0xb2dbb9, 0xd4ebb8];
 
   // Radial outer arterial boulevards starting OUTSIDE core districts (never slicing across Central Nexus)
   for (let i = 0; i < 4; i++) {
@@ -1050,7 +1073,8 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     arm.position.set(mx, 0, mz);
     arm.rotation.y = Math.atan2(Math.cos(a), Math.sin(a));
     addBox(arm, unitBox, 26, 0.96, armLen, mats.roadAsphalt, 0, -0.46, 0, false, true);
-    addBox(arm, unitBox, 0.55, 0.08, armLen - 40, mats.neonCyan, 0, 0.08, 0, false, false);
+    // Unified warm ivory-gold median stripe matching inner district boulevards
+    addBox(arm, unitBox, 0.52, 0.08, armLen - 40, mats.lightFunctionalPath, 0, 0.08, 0, false, false);
     root.add(arm);
   }
 
@@ -1208,6 +1232,15 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     if (parkAmbient) parkAmbientRuntime = parkAmbient;
     root.add(handle.root, plazaGroup);
 
+    // Record hero building footprint for unified baked contact-AO apron instancing
+    aoFootprints.push({
+      x: handle.spec.worldCenterX,
+      z: handle.spec.worldCenterZ,
+      w: handle.spec.widthM * 1.38 + 26,
+      d: handle.spec.depthM * 1.38 + 26,
+      yaw: 0,
+    });
+
     // Invisible building-footprint raycast proxy on layer 1 (strictly real building dimensions)
     const spec = handle.spec;
     const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
@@ -1269,9 +1302,87 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   // Flush globally instanced civic plaza props (planters, trees, benches, paving joints) across all 9 districts
   plazaBatcher.flush(root, extraDisposables);
 
+  // One InstancedMesh of manicured park turf aprons framing each hero district
+  const lawnGeo = trackGeo(geos, new THREE.PlaneGeometry(1, 1));
+  lawnGeo.rotateX(-Math.PI / 2);
+  const lawnPads = new THREE.InstancedMesh(lawnGeo, mats.parkTurf, MASTERPLAN_DISTRICTS.length);
+  lawnPads.name = 'megacity-district-turf-aprons';
+  lawnPads.receiveShadow = true;
+  const lawnDummy = new THREE.Object3D();
+  MASTERPLAN_DISTRICTS.forEach((d, idx) => {
+    const spec = districts[d.id].spec;
+    lawnDummy.position.set(spec.worldCenterX, -0.81, spec.worldCenterZ);
+    lawnDummy.rotation.set(0, 0, 0);
+    lawnDummy.scale.set(spec.widthM + 68, 1, spec.depthM + 68);
+    lawnDummy.updateMatrix();
+    lawnPads.setMatrixAt(idx, lawnDummy.matrix);
+  });
+  lawnPads.instanceMatrix.needsUpdate = true;
+  lawnPads.computeBoundingSphere();
+  root.add(lawnPads);
+
+  // One InstancedMesh of low botanical corner shrub clusters framing each district setback
+  const shrubCount = MASTERPLAN_DISTRICTS.length * 8;
+  const shrubGeo = trackGeo(geos, new THREE.DodecahedronGeometry(1, 0));
+  const shrubs = new THREE.InstancedMesh(shrubGeo, mats.foliageCanopy, shrubCount);
+  shrubs.name = 'megacity-district-corner-shrubs';
+  shrubs.receiveShadow = true;
+  const shrubTint = new THREE.Color();
+  let shrubIdx = 0;
+  MASTERPLAN_DISTRICTS.forEach((d) => {
+    const spec = districts[d.id].spec;
+    const rx = spec.widthM * 0.5 + 26;
+    const rz = spec.depthM * 0.5 + 26;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const cx = spec.worldCenterX + sx * rx;
+        const cz = spec.worldCenterZ + sz * rz;
+        // Two-lobe natural cluster per corner
+        for (let k = 0; k < 2; k++) {
+          const ox = k === 0 ? 0 : sx * -3.4;
+          const oz = k === 0 ? sz * -3.4 : 0;
+          const sc = k === 0 ? 2.8 + rng() * 0.9 : 2.0 + rng() * 0.8;
+          lawnDummy.position.set(cx + ox, sc * 0.35 - 0.55, cz + oz);
+          lawnDummy.rotation.set(0, rng() * Math.PI * 2, 0);
+          lawnDummy.scale.set(sc * 1.15, sc * 0.72, sc * 1.05);
+          lawnDummy.updateMatrix();
+          shrubs.setMatrixAt(shrubIdx, lawnDummy.matrix);
+          shrubTint.setHex(foliageTints[(shrubIdx + k) % foliageTints.length]);
+          shrubs.setColorAt(shrubIdx, shrubTint);
+          shrubIdx += 1;
+        }
+      }
+    }
+  });
+  shrubs.instanceMatrix.needsUpdate = true;
+  if (shrubs.instanceColor) shrubs.instanceColor.needsUpdate = true;
+  shrubs.computeBoundingSphere();
+  root.add(shrubs);
+
+  // One InstancedMesh of soft baked contact-AO aprons beneath ALL hero buildings,
+  // Layer B urban towers, and Layer C arcologies (grounds city even with shadow maps off)
+  if (aoFootprints.length > 0) {
+    const aoGeo = trackGeo(geos, new THREE.PlaneGeometry(1, 1));
+    aoGeo.rotateX(-Math.PI / 2);
+    const aoMesh = new THREE.InstancedMesh(aoGeo, mats.buildingAoMat, aoFootprints.length);
+    aoMesh.name = 'megacity-baked-building-ao';
+    aoMesh.renderOrder = 1;
+    aoFootprints.forEach((fp, idx) => {
+      lawnDummy.position.set(fp.x, -0.77, fp.z);
+      lawnDummy.rotation.set(0, fp.yaw, 0);
+      lawnDummy.scale.set(fp.w, 1, fp.d);
+      lawnDummy.updateMatrix();
+      aoMesh.setMatrixAt(idx, lawnDummy.matrix);
+    });
+    aoMesh.instanceMatrix.needsUpdate = true;
+    aoMesh.computeBoundingSphere();
+    root.add(aoMesh);
+  }
+
   // Reference-counted LRU cache for expensive multi-floor building interiors
-  const initialProfile = QUALITY_PROFILES.balanced;
-  let activeStreamingProfileId: QualityProfileId = 'balanced';
+  const initProfileId: QualityProfileId = options?.initialProfileId ?? 'balanced';
+  const initialProfile = QUALITY_PROFILES[initProfileId];
+  let activeStreamingProfileId: QualityProfileId = initProfileId;
   const interiorCache = new AssetCacheManager<BuiltMegabuildingInterior>(
     {
       maxCached: initialProfile.maxResidentInteriors,
@@ -1460,6 +1571,13 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     if (params.activeInteriorDistrictId) interiorActiveIds.add(params.activeInteriorDistrictId);
     if (params.targetDistrictId) interiorActiveIds.add(params.targetDistrictId);
 
+    const prof = QUALITY_PROFILES[params.profileId];
+    const maxInteriorBuildsPerTick =
+      params.profileId === 'mobile' || params.profileId === 'performance'
+        ? 1
+        : Math.min(2, prof.maxConcurrentLoads);
+    let builtThisTick = 0;
+
     for (const d of MASTERPLAN_DISTRICTS) {
       const handle = districts[d.id];
       const entry = snap.districtLods[d.id];
@@ -1468,13 +1586,22 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
       handle.lod1Group.visible = entry.lod === 'LOD0' || entry.lod === 'LOD1' || entry.lod === 'LOD2';
       handle.lod0Group.visible = entry.lod === 'LOD0' || entry.lod === 'LOD1' || interiorActiveIds.has(d.id);
 
-      const shouldLoadInterior = entry.lod === 'LOD0' || interiorActiveIds.has(d.id);
+      const isHighOverview = params.cameraY !== undefined && params.cameraY > 260;
+      const shouldLoadInterior =
+        (!isHighOverview && entry.lod === 'LOD0') || interiorActiveIds.has(d.id);
       const key = `district:${d.id}:interior`;
       const isRetained = retainedInteriorIds.has(d.id);
 
       if (shouldLoadInterior && !isRetained) {
+        const isExplicitTarget = interiorActiveIds.has(d.id);
+        // Never exceed per-tick concurrency budget for speculative proximity loads
+        if (!isExplicitTarget && builtThisTick >= maxInteriorBuildsPerTick) continue;
+        const statsBefore = interiorCache.getStats();
         retainedInteriorIds.add(d.id);
         interiorCache.acquire(key, () => buildMegabuildingInterior(handle.spec, mats, sharedKit));
+        if (interiorCache.getStats().builds > statsBefore.builds) {
+          builtThisTick += 1;
+        }
         if (streamer.getAssetRefCount(key) === 0) {
           streamer.retainAsset(key);
         }
@@ -1555,7 +1682,18 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
       sh.obj.rotation.y = -sh.angle + (sh.speedRadPerSec > 0 ? Math.PI : 0);
     }
 
+    // Subtle slow breathing pulse on distant arcology beacon needles
+    if (s > 0 && layerC.group.visible) {
+      for (let i = 0; i < layerC.beacons.length; i++) {
+        const b = layerC.beacons[i];
+        b.scale.y = 0.94 + Math.sin(timeSec * 0.9 + i * 1.1) * 0.08 * s;
+      }
+    }
+
     if (s <= 0) return;
+    // Skip imperceptible ground-level ripples, lantern pulses, and foliage sway from high aerial overview
+    const highAerialView = (opts.cameraY ?? 0) > 260;
+    if (highAerialView) return;
 
     // Animated plaza reflecting pool ripple rings
     for (const fn of fountains) {
@@ -1578,8 +1716,8 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
       }
     }
 
-    // Gentle harmonic foliage breeze on boulevard trees
-    if (treeHandles && treeHandles.trees.length > 0 && Math.floor(timeSec * 12) !== Math.floor((timeSec - dt) * 12)) {
+    // Gentle harmonic foliage breeze on boulevard trees (6 Hz update avoids redundant matrix uploads)
+    if (treeHandles && treeHandles.trees.length > 0 && Math.floor(timeSec * 6) !== Math.floor((timeSec - dt) * 6)) {
       const breeze = Math.sin(timeSec * 1.1) * 0.22 * s;
       for (let i = 0; i < treeHandles.trees.length; i++) {
         const t = treeHandles.trees[i];
@@ -1594,20 +1732,22 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     }
   };
 
-  // Run initial streaming & animation positioning pass so Frame 1 is fully populated
+  // Run initial streaming & animation positioning pass respecting the caller's actual quality profile
   updateStreaming({
     cameraX: 0,
     cameraZ: 0,
+    cameraY: options?.skipInitialInterior ? 505 : 0,
     velocityX: 0,
     velocityZ: 0,
-    targetDistrictId: 'central-nexus',
-    profileId: 'balanced',
+    targetDistrictId: options?.skipInitialInterior ? null : 'central-nexus',
+    profileId: initProfileId,
   });
   animate(1.2, 0.016, {
     ambientMotion: false,
-    crowdDensity: 'medium',
-    drawDistance: 'far',
+    crowdDensity: initialProfile.crowdDensity,
+    drawDistance: initialProfile.drawDistance,
     motionScale: 1,
+    cameraY: options?.skipInitialInterior ? 505 : 0,
   });
 
   const getLifecycleStats = () => interiorCache.getStats();

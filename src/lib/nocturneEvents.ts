@@ -69,6 +69,9 @@ export interface OpenCollabEventDetail {
   tab?: 'room' | 'people' | 'me';
   prefill?: string;
   notice?: string;
+  selectedUserId?: string;
+  selectedUsername?: string;
+  source?: 'avatar' | 'panel' | 'event';
 }
 
 export interface ApproachParticipantEventDetail {

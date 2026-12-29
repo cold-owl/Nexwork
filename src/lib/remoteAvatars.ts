@@ -37,6 +37,8 @@ export const REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS = 8.0;
 export const REMOTE_AVATAR_WORLD_HALF_EXTENT_M = 3_200;
 export const REMOTE_AVATAR_MIN_Y_M = -40;
 export const REMOTE_AVATAR_MAX_Y_M = 400;
+/** Throttle idle breathing animation redraws to ~8 Hz so stationary peers don't burn 60 FPS. */
+export const REMOTE_AVATAR_IDLE_RENDER_INTERVAL_MS = 125;
 
 export type RemoteAvatarLod = 'full' | 'simplified' | 'culled';
 
@@ -84,6 +86,7 @@ export interface RemoteAvatarBudgetConfig {
 
 export interface RemoteAvatarRegistry {
   entries: Map<string, RemoteAvatarRuntimeState>;
+  lastIdleRenderAtMs?: number;
 }
 
 export interface RemoteAvatarSyncResult {
@@ -430,7 +433,17 @@ export function stepRemoteAvatars(
       );
       e.anim = stepped.state;
       e.lastPose = stepped.pose;
-      if (!reduced) needsRender = true;
+      const distToTarget = Math.hypot(e.targetX - e.x, e.targetY - e.y, e.targetZ - e.z);
+      const yawToTarget = Math.abs(shortestAngleDeltaRad(e.yaw, e.targetYaw));
+      if (e.isMoving || distToTarget >= 0.005 || yawToTarget >= 0.002) {
+        needsRender = true;
+      } else if (!reduced) {
+        const lastIdle = registry.lastIdleRenderAtMs ?? -Infinity;
+        if (options.nowMs - lastIdle >= REMOTE_AVATAR_IDLE_RENDER_INTERVAL_MS) {
+          needsRender = true;
+          registry.lastIdleRenderAtMs = options.nowMs;
+        }
+      }
     } else {
       e.lod = 'simplified';
       e.lastPose = null;

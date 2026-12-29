@@ -632,6 +632,7 @@ function createNocturneSkyMaterial(isDark: boolean): THREE.ShaderMaterial {
       uElectricShadow: { value: new THREE.Color(isDark ? 0x564680 : 0x9b7cc7) },
       uNeonViolet: { value: new THREE.Color(isDark ? 0x8b67d6 : 0x7c4fd1) },
       uMoodGlow: { value: new THREE.Color(isDark ? 0x8b67d6 : 0x7c4fd1) },
+      uSunDir: { value: new THREE.Vector3(0.55, 0.72, 0.42).normalize() },
       uIsLight: { value: isDark ? 0.0 : 1.0 },
     },
     vertexShader: /* glsl */ `
@@ -651,33 +652,62 @@ function createNocturneSkyMaterial(isDark: boolean): THREE.ShaderMaterial {
       uniform vec3 uElectricShadow;
       uniform vec3 uNeonViolet;
       uniform vec3 uMoodGlow;
+      uniform vec3 uSunDir;
       uniform float uIsLight;
       varying vec3 vDir;
       ${GLSL_NOISE_CHUNK}
       void main() {
         float h = clamp(vDir.y, 0.0, 1.0);
         float t = uTime * 0.04 + uScroll * 0.4;
+        vec3 dir = normalize(vDir);
+        vec3 sunDir = normalize(uSunDir);
 
         // Painted cel-stepped atmospheric sky gradient
         vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
-        col = mix(col, uZenith, smoothstep(0.22, 0.72, h));
+        col = mix(col, uZenith, smoothstep(0.22, 0.74, h));
 
-        // Stylized gouache cloud bands (stepped silhouette edges instead of foggy noise)
-        vec2 skyUv = vDir.xz / (h + 0.36);
+        // Warm atmospheric forward-scatter glow near the sun/moon azimuth
+        float sunDot = max(dot(dir, sunDir), 0.0);
+        float hazeScatter = pow(sunDot, 5.0) * (1.0 - smoothstep(0.1, 0.75, h));
+        vec3 scatterColor = mix(vec3(0.45, 0.56, 0.85), vec3(1.0, 0.86, 0.66), clamp(uIsLight * 1.15, 0.0, 1.0));
+        col = mix(col, scatterColor, hazeScatter * mix(0.22, 0.34, uIsLight));
+
+        // Subtle high-altitude twinkling star specks strictly in twilight/night sky
+        float nightFactor = clamp(1.0 - uIsLight * 1.85, 0.0, 1.0);
+        if (nightFactor > 0.02 && h > 0.08) {
+          vec2 starGrid = floor(dir.xz / (h + 0.45) * 95.0);
+          float sHash = fract(sin(dot(starGrid, vec2(127.1, 311.7))) * 43758.5453);
+          float twinkle = 0.65 + 0.35 * sin(uTime * 1.7 + sHash * 41.0);
+          float star = step(0.992, sHash) * smoothstep(0.08, 0.34, h) * twinkle * nightFactor;
+          col += vec3(0.94, 0.96, 1.0) * star * 0.68;
+        }
+
+        // Stylized gouache cloud bands (two parallax layers for subtle drift)
+        vec2 skyUv = dir.xz / (h + 0.36);
         float c1 = fbm(skyUv * 0.95 + vec2(t * 0.16, -t * 0.06));
         float c2 = fbm(skyUv * 1.45 + vec2(-t * 0.11, t * 0.08) + 4.3);
-        float cloudBand = smoothstep(0.04, 0.14, h) * (1.0 - smoothstep(0.32, 0.62, h));
-        float puff = smoothstep(0.54, 0.59, c1) * cloudBand;
+        float cirrus = fbm(skyUv * vec2(0.55, 2.2) + vec2(t * 0.22, 1.7));
+        float cloudBand = smoothstep(0.04, 0.14, h) * (1.0 - smoothstep(0.32, 0.64, h));
+        float puff = smoothstep(0.53, 0.59, c1) * cloudBand;
         float puffShade = smoothstep(0.46, 0.53, c2) * puff;
-        vec3 cloudLit = mix(vec3(0.99, 0.96, 0.90), vec3(0.32, 0.38, 0.54), 1.0 - uIsLight);
-        vec3 cloudShadow = mix(uElectricShadow, uMid, 0.52);
-        col = mix(col, cloudShadow, puffShade * 0.45);
-        col = mix(col, cloudLit, puff * mix(0.36, 0.78, uIsLight));
+        float wispy = smoothstep(0.60, 0.69, cirrus) * smoothstep(0.18, 0.42, h) * (1.0 - smoothstep(0.56, 0.82, h));
+        vec3 cloudLit = mix(vec3(0.38, 0.45, 0.64), vec3(0.99, 0.96, 0.90), uIsLight);
+        vec3 cloudShadow = mix(uElectricShadow, uMid, 0.48);
+        col = mix(col, cloudLit, wispy * mix(0.12, 0.28, uIsLight));
+        col = mix(col, cloudShadow, puffShade * 0.44);
+        col = mix(col, cloudLit, puff * mix(0.34, 0.78, uIsLight));
 
-        // Subtle warm painted horizon halo
-        float horizonWash = pow(1.0 - h, 4.2);
-        col = mix(col, uHorizon, horizonWash * 0.42);
-        col = mix(col, uMoodGlow, smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(0.12, 0.32, h)) * 0.06);
+        // Crisp cel-stepped Sun (day/evening) or luminous Moon (night) disc + painted halo
+        float disc = smoothstep(0.9968, 0.9982, sunDot);
+        float halo = smoothstep(0.980, 0.9975, sunDot) * 0.36;
+        vec3 bodyColor = mix(vec3(0.90, 0.94, 1.0), vec3(1.0, 0.96, 0.82), clamp(uIsLight * 1.4, 0.0, 1.0));
+        col = mix(col, mix(bodyColor, uHorizon, 0.32), halo * smoothstep(0.0, 0.12, dir.y));
+        col = mix(col, bodyColor, disc * smoothstep(0.01, 0.06, dir.y) * 0.92);
+
+        // Subtle warm painted horizon halo + tasteful district atmospheric tint
+        float horizonWash = pow(1.0 - h, 4.0);
+        col = mix(col, uHorizon, horizonWash * 0.44);
+        col = mix(col, uMoodGlow, smoothstep(0.0, 0.14, h) * (1.0 - smoothstep(0.14, 0.38, h)) * 0.12);
 
         col = mix(uHorizon, col, smoothstep(-0.04, 0.04, vDir.y));
         gl_FragColor = vec4(col, 1.0);
@@ -1220,6 +1250,7 @@ export function createWorldPalette(
   ];
 
   const targetGlow = new THREE.Color(isDark ? 0x8b67d6 : 0x7c4fd1);
+  const targetHorizonTint = new THREE.Color(isDark ? 0x2e3f69 : 0xede5d3);
   let rippleStartElapsed = -10.0;
 
   const setTime = (t: number) => {
@@ -1268,11 +1299,15 @@ export function createWorldPalette(
     }
   };
 
-  const setMood = (_zenithHex: number, _horizonHex: number, glowHex: number, blend: number) => {
+  const setMood = (_zenithHex: number, horizonHex: number, glowHex: number, blend: number) => {
+    const k = Math.min(1, Math.max(0, blend));
     targetGlow.setHex(glowHex);
-    skyMaterial.uniforms.uMoodGlow.value.lerp(targetGlow, blend * 0.25);
-    liquidFloorMaterial.uniforms.uMoodGlow.value.lerp(targetGlow, blend * 0.45);
-    ribbonActive.uniforms.uColor.value.lerp(targetGlow, blend);
+    skyMaterial.uniforms.uMoodGlow.value.lerp(targetGlow, k * 0.35);
+    liquidFloorMaterial.uniforms.uMoodGlow.value.lerp(targetGlow, k * 0.45);
+    // Gentle horizon mood drift keeps transitions between districts atmospheric yet cohesive
+    targetHorizonTint.setHex(horizonHex);
+    skyMaterial.uniforms.uMoodGlow.value.lerp(targetHorizonTint, k * 0.08);
+    ribbonActive.uniforms.uColor.value.lerp(targetGlow, k);
   };
 
   const applyTheme = (nextTheme: 'dark' | 'light') => {

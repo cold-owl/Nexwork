@@ -79,86 +79,94 @@ function createContactShadowTexture(): THREE.CanvasTexture | THREE.DataTexture {
   return tex;
 }
 
-export function createLocalPlayerCharacter(
-  options: CreateLocalPlayerCharacterOptions = {},
-): LocalPlayerCharacterRig {
-  const geometries: THREE.BufferGeometry[] = [];
-  const materials: THREE.Material[] = [];
-  const textures: THREE.Texture[] = [];
-
-  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-    geometries.push(g);
-    return g;
+interface SharedAvatarAssetPool {
+  refCount: number;
+  toonRamp: THREE.DataTexture;
+  shadowTex: THREE.CanvasTexture | THREE.DataTexture;
+  lapelMat: THREE.MeshToonMaterial;
+  trouserMat: THREE.MeshToonMaterial;
+  skinMat: THREE.MeshToonMaterial;
+  inkMat: THREE.MeshToonMaterial;
+  satchelMat: THREE.MeshToonMaterial;
+  visorMat: THREE.MeshStandardMaterial;
+  shadowMat: THREE.MeshBasicMaterial;
+  geos: {
+    shadow: THREE.BufferGeometry;
+    torso: THREE.BufferGeometry;
+    lapel: THREE.BufferGeometry;
+    coatTail: THREE.BufferGeometry;
+    collar: THREE.BufferGeometry;
+    scarfTail: THREE.BufferGeometry;
+    satchel: THREE.BufferGeometry;
+    head: THREE.BufferGeometry;
+    hair: THREE.BufferGeometry;
+    visor: THREE.BufferGeometry;
+    armSleeve: THREE.BufferGeometry;
+    hand: THREE.BufferGeometry;
+    leg: THREE.BufferGeometry;
+    boot: THREE.BufferGeometry;
   };
-  const trackMat = <T extends THREE.Material>(m: T): T => {
-    materials.push(m);
-    return m;
+  allDisposables: Array<{ dispose: () => void }>;
+}
+
+let sharedAvatarPool: SharedAvatarAssetPool | null = null;
+
+/** Bake subtle vertical ambient-occlusion gradient into vertex colors (zero extra textures or draw calls) */
+function applyVerticalAoVertexColors(
+  geo: THREE.BufferGeometry,
+  bottomShade: number,
+  topShade: number,
+): void {
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox;
+  const pos = geo.getAttribute('position');
+  if (!bb || !pos) return;
+  const span = Math.max(1e-4, bb.max.y - bb.min.y);
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const t = Math.max(0, Math.min(1, (pos.getY(i) - bb.min.y) / span));
+    const shade = bottomShade + (topShade - bottomShade) * t;
+    // Very slight warm-top / cool-bottom tint enhances figure readability in both day and night lighting
+    colors[i * 3] = Math.min(1.06, shade * (0.98 + t * 0.03));
+    colors[i * 3 + 1] = Math.min(1.06, shade * (0.98 + t * 0.02));
+    colors[i * 3 + 2] = Math.min(1.06, shade * (1.02 - t * 0.02));
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+function acquireSharedAvatarPool(): SharedAvatarAssetPool {
+  if (sharedAvatarPool) {
+    sharedAvatarPool.refCount += 1;
+    return sharedAvatarPool;
+  }
+  const allDisposables: Array<{ dispose: () => void }> = [];
+  const track = <T extends { dispose: () => void }>(r: T): T => {
+    allDisposables.push(r);
+    return r;
   };
-  const trackTex = <T extends THREE.Texture>(t: T): T => {
-    textures.push(t);
-    return t;
-  };
 
-  let currentCoatHex = resolveAvatarCoatColor(options.coatColorHex);
-  let disposed = false;
-  let partCount = 0;
+  const toonRamp = track(createToonRampTexture());
+  const shadowTex = track(createContactShadowTexture());
 
-  const toonRamp = trackTex(createToonRampTexture());
-  const shadowTex = trackTex(createContactShadowTexture());
-
-  // Materials (shared across parts, varied visual finish between coat, trim, skin, visor)
-  const coatMat = trackMat(
-    new THREE.MeshToonMaterial({
-      color: currentCoatHex,
-      gradientMap: toonRamp,
-    }),
+  const lapelMat = track(new THREE.MeshToonMaterial({ color: 0xf4eee0, gradientMap: toonRamp }));
+  const trouserMat = track(
+    new THREE.MeshToonMaterial({ color: 0x2f2a42, gradientMap: toonRamp, vertexColors: true }),
   );
-  const coatTrimMat = trackMat(
-    new THREE.MeshToonMaterial({
-      color: shadeHexColor(currentCoatHex, 0.72),
-      gradientMap: toonRamp,
-    }),
+  const skinMat = track(
+    new THREE.MeshToonMaterial({ color: 0xeac8ae, gradientMap: toonRamp, vertexColors: true }),
   );
-  const lapelMat = trackMat(
-    new THREE.MeshToonMaterial({
-      color: 0xf1eadc,
-      gradientMap: toonRamp,
-    }),
-  );
-  const trouserMat = trackMat(
-    new THREE.MeshToonMaterial({
-      color: 0x2c273d,
-      gradientMap: toonRamp,
-    }),
-  );
-  const skinMat = trackMat(
-    new THREE.MeshToonMaterial({
-      color: 0xe6c4aa,
-      gradientMap: toonRamp,
-    }),
-  );
-  const inkMat = trackMat(
-    new THREE.MeshToonMaterial({
-      color: 0x1f1930,
-      gradientMap: toonRamp,
-    }),
-  );
-  const satchelMat = trackMat(
-    new THREE.MeshToonMaterial({
-      color: 0x8b674d,
-      gradientMap: toonRamp,
-    }),
-  );
-  const visorMat = trackMat(
+  const inkMat = track(new THREE.MeshToonMaterial({ color: 0x1f1930, gradientMap: toonRamp }));
+  const satchelMat = track(new THREE.MeshToonMaterial({ color: 0x946d4f, gradientMap: toonRamp }));
+  const visorMat = track(
     new THREE.MeshStandardMaterial({
-      color: 0x98b7e8,
-      emissive: 0x45629a,
-      emissiveIntensity: 0.35,
-      roughness: 0.22,
-      metalness: 0.45,
+      color: 0xaad0f5,
+      emissive: 0x4f74b8,
+      emissiveIntensity: 0.42,
+      roughness: 0.18,
+      metalness: 0.5,
     }),
   );
-  const shadowMat = trackMat(
+  const shadowMat = track(
     new THREE.MeshBasicMaterial({
       map: shadowTex,
       transparent: true,
@@ -168,6 +176,117 @@ export function createLocalPlayerCharacter(
       polygonOffsetUnits: -1,
     }),
   );
+
+  const shadow = track(new THREE.CircleGeometry(DIM.shadowRadiusM, 18));
+  shadow.rotateX(-Math.PI / 2);
+  const torso = track(
+    new THREE.CylinderGeometry(DIM.torsoTopRadiusM, DIM.torsoBottomRadiusM, DIM.torsoHeightM, 10, 1),
+  );
+  applyVerticalAoVertexColors(torso, 0.78, 1.04);
+  const lapel = track(new THREE.BoxGeometry(0.11, 0.42, 0.04));
+  const coatTail = track(new THREE.BoxGeometry(0.36, DIM.coatTailHeightM, 0.08));
+  applyVerticalAoVertexColors(coatTail, 0.72, 0.94);
+  const collar = track(new THREE.TorusGeometry(0.14, 0.042, 6, 12));
+  collar.rotateX(Math.PI / 2);
+  applyVerticalAoVertexColors(collar, 0.84, 1.04);
+  const scarfTail = track(new THREE.BoxGeometry(0.085, 0.28, 0.026));
+  applyVerticalAoVertexColors(scarfTail, 0.76, 1.02);
+  const satchel = track(new THREE.BoxGeometry(0.10, 0.19, 0.17));
+  const head = track(new THREE.SphereGeometry(DIM.headRadiusM, 12, 10));
+  applyVerticalAoVertexColors(head, 0.85, 1.04);
+  const hair = track(
+    new THREE.SphereGeometry(DIM.headRadiusM * 1.07, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
+  );
+  const visor = track(new THREE.BoxGeometry(0.19, 0.044, 0.055));
+  const armSleeve = track(new THREE.CapsuleGeometry(0.056, 0.34, 4, 8));
+  applyVerticalAoVertexColors(armSleeve, 0.80, 1.03);
+  const hand = track(new THREE.SphereGeometry(0.046, 8, 6));
+  applyVerticalAoVertexColors(hand, 0.88, 1.02);
+  const leg = track(new THREE.CylinderGeometry(0.072, 0.060, 0.66, 8));
+  applyVerticalAoVertexColors(leg, 0.74, 0.98);
+  const boot = track(new THREE.BoxGeometry(0.125, 0.11, 0.23));
+
+  sharedAvatarPool = {
+    refCount: 1,
+    toonRamp,
+    shadowTex,
+    lapelMat,
+    trouserMat,
+    skinMat,
+    inkMat,
+    satchelMat,
+    visorMat,
+    shadowMat,
+    geos: {
+      shadow,
+      torso,
+      lapel,
+      coatTail,
+      collar,
+      scarfTail,
+      satchel,
+      head,
+      hair,
+      visor,
+      armSleeve,
+      hand,
+      leg,
+      boot,
+    },
+    allDisposables,
+  };
+  return sharedAvatarPool;
+}
+
+function releaseSharedAvatarPool(pool: SharedAvatarAssetPool): void {
+  if (sharedAvatarPool !== pool) return;
+  pool.refCount -= 1;
+  if (pool.refCount <= 0) {
+    for (const d of pool.allDisposables) d.dispose();
+    sharedAvatarPool = null;
+  }
+}
+
+export function getSharedAvatarPoolStats(): {
+  active: boolean;
+  refCount: number;
+  geometryCount: number;
+  sharedMaterialCount: number;
+  textureCount: number;
+} {
+  if (!sharedAvatarPool) {
+    return { active: false, refCount: 0, geometryCount: 0, sharedMaterialCount: 0, textureCount: 0 };
+  }
+  return {
+    active: true,
+    refCount: sharedAvatarPool.refCount,
+    geometryCount: Object.keys(sharedAvatarPool.geos).length,
+    sharedMaterialCount: 7,
+    textureCount: 2,
+  };
+}
+
+export function createLocalPlayerCharacter(
+  options: CreateLocalPlayerCharacterOptions = {},
+): LocalPlayerCharacterRig {
+  const pool = acquireSharedAvatarPool();
+  const { geos, toonRamp, lapelMat, trouserMat, skinMat, inkMat, satchelMat, visorMat, shadowMat } = pool;
+
+  let currentCoatHex = resolveAvatarCoatColor(options.coatColorHex);
+  let disposed = false;
+  let partCount = 0;
+
+  // Per-instance mutable coat materials (only 2 unique materials per avatar!)
+  const coatMat = new THREE.MeshToonMaterial({
+    color: currentCoatHex,
+    gradientMap: toonRamp,
+    vertexColors: true,
+  });
+  const coatTrimMat = new THREE.MeshToonMaterial({
+    color: shadeHexColor(currentCoatHex, 0.72),
+    gradientMap: toonRamp,
+    vertexColors: true,
+  });
 
   const castShadow = Boolean(options.castShadow);
   const makeMesh = (
@@ -189,9 +308,7 @@ export function createLocalPlayerCharacter(
   root.name = 'local-player-character';
 
   // Soft grounded contact shadow disc (prevents floating visual read)
-  const shadowGeo = trackGeo(new THREE.CircleGeometry(DIM.shadowRadiusM, 18));
-  shadowGeo.rotateX(-Math.PI / 2);
-  const contactShadow = makeMesh('player-contact-shadow', shadowGeo, shadowMat, false);
+  const contactShadow = makeMesh('player-contact-shadow', geos.shadow, shadowMat, false);
   contactShadow.position.y = 0.02;
   contactShadow.renderOrder = 1;
   root.add(contactShadow);
@@ -208,23 +325,13 @@ export function createLocalPlayerCharacter(
   bodyPivot.add(torsoPivot);
 
   // 1. Primary silhouette: tailored long coat torso
-  const torsoGeo = trackGeo(
-    new THREE.CylinderGeometry(
-      DIM.torsoTopRadiusM,
-      DIM.torsoBottomRadiusM,
-      DIM.torsoHeightM,
-      10,
-      1,
-    ),
-  );
-  const torsoMesh = makeMesh('player-coat-torso', torsoGeo, coatMat);
+  const torsoMesh = makeMesh('player-coat-torso', geos.torso, coatMat);
   torsoMesh.position.y = DIM.torsoHeightM * 0.5;
   torsoMesh.scale.set(1.08, 1, 0.78);
   torsoPivot.add(torsoMesh);
 
   // 2. Inner lapel / shirt front accent (clear forward facing cue on +Z)
-  const lapelGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.42, 0.04));
-  const lapelMesh = makeMesh('player-coat-lapel', lapelGeo, lapelMat, false);
+  const lapelMesh = makeMesh('player-coat-lapel', geos.lapel, lapelMat, false);
   lapelMesh.position.set(0, 0.30, 0.145);
   torsoPivot.add(lapelMesh);
 
@@ -234,15 +341,12 @@ export function createLocalPlayerCharacter(
   coatTailPivot.position.set(0, 0.04, -0.05);
   torsoPivot.add(coatTailPivot);
 
-  const coatTailGeo = trackGeo(new THREE.BoxGeometry(0.36, DIM.coatTailHeightM, 0.08));
-  const coatTailMesh = makeMesh('player-coat-tail', coatTailGeo, coatTrimMat);
+  const coatTailMesh = makeMesh('player-coat-tail', geos.coatTail, coatTrimMat);
   coatTailMesh.position.set(0, -DIM.coatTailHeightM * 0.46, -0.05);
   coatTailPivot.add(coatTailMesh);
 
   // 4. Collar / scarf wrap + dynamic trailing scarf tail
-  const collarGeo = trackGeo(new THREE.TorusGeometry(0.14, 0.042, 6, 12));
-  collarGeo.rotateX(Math.PI / 2);
-  const collarMesh = makeMesh('player-scarf-collar', collarGeo, coatTrimMat);
+  const collarMesh = makeMesh('player-scarf-collar', geos.collar, coatTrimMat);
   collarMesh.position.set(0, DIM.neckYFromHipM - 0.02, 0);
   torsoPivot.add(collarMesh);
 
@@ -251,14 +355,12 @@ export function createLocalPlayerCharacter(
   scarfTailPivot.position.set(0.06, DIM.neckYFromHipM - 0.03, -0.13);
   torsoPivot.add(scarfTailPivot);
 
-  const scarfTailGeo = trackGeo(new THREE.BoxGeometry(0.085, 0.28, 0.026));
-  const scarfTailMesh = makeMesh('player-scarf-tail', scarfTailGeo, coatTrimMat, false);
+  const scarfTailMesh = makeMesh('player-scarf-tail', geos.scarfTail, coatTrimMat, false);
   scarfTailMesh.position.set(0, -0.13, -0.02);
   scarfTailPivot.add(scarfTailMesh);
 
   // 5. Crossbody messenger satchel (asymmetric silhouette & back/side read)
-  const satchelGeo = trackGeo(new THREE.BoxGeometry(0.10, 0.19, 0.17));
-  const satchelMesh = makeMesh('player-satchel', satchelGeo, satchelMat);
+  const satchelMesh = makeMesh('player-satchel', geos.satchel, satchelMat);
   satchelMesh.position.set(-0.21, 0.08, -0.03);
   satchelMesh.rotation.z = 0.08;
   torsoPivot.add(satchelMesh);
@@ -269,39 +371,31 @@ export function createLocalPlayerCharacter(
   headPivot.position.set(0, DIM.neckYFromHipM, 0);
   torsoPivot.add(headPivot);
 
-  const headGeo = trackGeo(new THREE.SphereGeometry(DIM.headRadiusM, 12, 10));
-  const headMesh = makeMesh('player-head', headGeo, skinMat);
+  const headMesh = makeMesh('player-head', geos.head, skinMat);
   headMesh.position.y = DIM.headCenterYFromHipM - DIM.neckYFromHipM;
   headPivot.add(headMesh);
 
-  const hairGeo = trackGeo(
-    new THREE.SphereGeometry(DIM.headRadiusM * 1.07, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
-  );
-  const hairMesh = makeMesh('player-hair-cap', hairGeo, inkMat, false);
+  const hairMesh = makeMesh('player-hair-cap', geos.hair, inkMat, false);
   hairMesh.position.set(0, DIM.headCenterYFromHipM - DIM.neckYFromHipM + 0.015, -0.012);
   hairMesh.rotation.x = -0.22;
   headPivot.add(hairMesh);
 
   // Directional optical brow/visor facing +Z
-  const visorGeo = trackGeo(new THREE.BoxGeometry(0.19, 0.044, 0.055));
-  const visorMesh = makeMesh('player-visor', visorGeo, visorMat, false);
+  const visorMesh = makeMesh('player-visor', geos.visor, visorMat, false);
   visorMesh.position.set(0, DIM.headCenterYFromHipM - DIM.neckYFromHipM + 0.015, DIM.headRadiusM - 0.012);
   headPivot.add(visorMesh);
 
-  // 7–8. Left & Right Arms (shared geometries for lightweight draw/memory footprint)
-  const armSleeveGeo = trackGeo(new THREE.CapsuleGeometry(0.056, 0.34, 4, 8));
-  const handGeo = trackGeo(new THREE.SphereGeometry(0.046, 8, 6));
-
+  // 7–8. Left & Right Arms (shared pooled geometries for lightweight draw/memory footprint)
   const createArm = (side: -1 | 1, label: string): THREE.Group => {
     const pivot = new THREE.Group();
     pivot.name = label;
     pivot.position.set(side * DIM.shoulderOffsetXM, DIM.shoulderYFromHipM, 0);
 
-    const sleeve = makeMesh(`${label}-sleeve`, armSleeveGeo, coatMat);
+    const sleeve = makeMesh(`${label}-sleeve`, geos.armSleeve, coatMat);
     sleeve.position.y = -0.22;
     pivot.add(sleeve);
 
-    const hand = makeMesh(`${label}-hand`, handGeo, skinMat, false);
+    const hand = makeMesh(`${label}-hand`, geos.hand, skinMat, false);
     hand.position.y = -0.45;
     pivot.add(hand);
 
@@ -313,19 +407,16 @@ export function createLocalPlayerCharacter(
   const rightArmPivot = createArm(-1, 'player-arm-right');
 
   // 9–10. Left & Right Legs (trouser + boot resting flush on y = 0)
-  const legGeo = trackGeo(new THREE.CylinderGeometry(0.072, 0.060, 0.66, 8));
-  const bootGeo = trackGeo(new THREE.BoxGeometry(0.125, 0.11, 0.23));
-
   const createLeg = (side: -1 | 1, label: string): THREE.Group => {
     const pivot = new THREE.Group();
     pivot.name = label;
     pivot.position.set(side * 0.105, 0, 0);
 
-    const leg = makeMesh(`${label}-trouser`, legGeo, trouserMat);
+    const leg = makeMesh(`${label}-trouser`, geos.leg, trouserMat);
     leg.position.y = -0.36;
     pivot.add(leg);
 
-    const boot = makeMesh(`${label}-boot`, bootGeo, inkMat);
+    const boot = makeMesh(`${label}-boot`, geos.boot, inkMat);
     // Boot bottom sits strictly at -hipHeightM (= world y = 0 in neutral pose)
     boot.position.set(0, -DIM.hipHeightM + 0.055, 0.042);
     pivot.add(boot);
@@ -375,25 +466,9 @@ export function createLocalPlayerCharacter(
     if (root.parent) {
       root.parent.remove(root);
     }
-    const disposedSet = new Set<{ dispose: () => void }>();
-    for (const g of geometries) {
-      if (!disposedSet.has(g)) {
-        disposedSet.add(g);
-        g.dispose();
-      }
-    }
-    for (const m of materials) {
-      if (!disposedSet.has(m)) {
-        disposedSet.add(m);
-        m.dispose();
-      }
-    }
-    for (const t of textures) {
-      if (!disposedSet.has(t)) {
-        disposedSet.add(t);
-        t.dispose();
-      }
-    }
+    coatMat.dispose();
+    coatTrimMat.dispose();
+    releaseSharedAvatarPool(pool);
   };
 
   return {

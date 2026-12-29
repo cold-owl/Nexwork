@@ -9,6 +9,7 @@ import {
 } from './nocturneArchitectureKit';
 import type { BuiltWorldDisplayHandle } from './nocturneDisplayKit';
 import { safeDisposeResource } from './engine/assetLifecycle';
+import { estimateGeometryBytes, estimateTextureBytes } from './engine/renderProfile';
 import {
   DRAFTWORK_CAFETERIA_COUNTER,
   DRAFTWORK_CAFETERIA_INTERACTABLES,
@@ -249,10 +250,17 @@ function pickPalette(spec: MegabuildingSpec, mats: NocturneMaterialLibrary) {
 }
 
 /** Generate a crisp illustrated vellum architectural inscription plaque matching the sketchbook palette */
-export function makeSignageTexture(title: string, subtitle: string, accentCss: string): THREE.CanvasTexture {
+export function makeSignageTexture(
+  title: string,
+  subtitle: string,
+  accentCss: string,
+  opts?: { width?: number; height?: number },
+): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 148;
+  c.width = opts?.width ?? 1024;
+  c.height = opts?.height ?? 148;
+  const sx = c.width / 1024;
+  const sy = c.height / 148;
   const ctx = c.getContext('2d')!;
 
   // Warm parchment vellum plaque base
@@ -265,56 +273,57 @@ export function makeSignageTexture(title: string, subtitle: string, accentCss: s
   // Subtle horizontal sketchbook ruling lines
   ctx.strokeStyle = 'rgba(34, 28, 51, 0.08)';
   ctx.lineWidth = 1;
-  for (let y = 18; y < c.height; y += 16) {
+  for (let y = 18 * sy; y < c.height; y += 16 * sy) {
     ctx.beginPath();
-    ctx.moveTo(14, y);
-    ctx.lineTo(c.width - 14, y);
+    ctx.moveTo(14 * sx, y);
+    ctx.lineTo(c.width - 14 * sx, y);
     ctx.stroke();
   }
 
   // Hand-inked outer & inset frame borders
   ctx.strokeStyle = '#221c33';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(5, 5, c.width - 10, c.height - 10);
-  ctx.lineWidth = 2;
-  ctx.strokeRect(16, 16, c.width - 32, c.height - 32);
+  ctx.lineWidth = Math.max(2, 6 * sx);
+  ctx.strokeRect(5 * sx, 5 * sy, c.width - 10 * sx, c.height - 10 * sy);
+  ctx.lineWidth = Math.max(1, 2 * sx);
+  ctx.strokeRect(16 * sx, 16 * sy, c.width - 32 * sx, c.height - 32 * sy);
 
   // District accent vertical bar & bottom datum rule
   ctx.fillStyle = accentCss;
-  ctx.fillRect(16, 16, 12, c.height - 32);
-  ctx.fillRect(16, c.height - 22, c.width - 32, 4);
+  ctx.fillRect(16 * sx, 16 * sy, Math.max(4, 12 * sx), c.height - 32 * sy);
+  ctx.fillRect(16 * sx, c.height - 22 * sy, c.width - 32 * sx, Math.max(2, 4 * sy));
 
   // Brass corner mounting rivets
   ctx.fillStyle = '#c9834b';
   ctx.strokeStyle = '#221c33';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = Math.max(1, 2 * sx);
   for (const [rx, ry] of [
-    [32, 30],
-    [c.width - 32, 30],
-    [32, c.height - 30],
-    [c.width - 32, c.height - 30],
+    [32 * sx, 30 * sy],
+    [c.width - 32 * sx, 30 * sy],
+    [32 * sx, c.height - 30 * sy],
+    [c.width - 32 * sx, c.height - 30 * sy],
   ]) {
     ctx.beginPath();
-    ctx.arc(rx, ry, 5, 0, Math.PI * 2);
+    ctx.arc(rx, ry, Math.max(2.5, 5 * sx), 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
 
   // Dynamic font fit so long titles retain generous horizontal breathing room
-  const maxTextW = c.width - 130;
-  let titlePx = 44;
+  const maxTextW = c.width - 130 * sx;
+  let titlePx = Math.round(44 * sy);
+  const minTitlePx = Math.round(26 * sy);
   ctx.font = `700 ${titlePx}px "Archivo", "Manrope", system-ui, sans-serif`;
-  while (titlePx > 26 && ctx.measureText(title).width > maxTextW) {
-    titlePx -= 2;
+  while (titlePx > minTitlePx && ctx.measureText(title).width > maxTextW) {
+    titlePx -= Math.max(1, Math.round(2 * sy));
     ctx.font = `700 ${titlePx}px "Archivo", "Manrope", system-ui, sans-serif`;
   }
   ctx.fillStyle = '#1e1a2e';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title, 54, 58);
+  ctx.fillText(title, 54 * sx, 58 * sy);
 
-  ctx.font = '600 20px "JetBrains Mono", monospace';
+  ctx.font = `600 ${Math.max(10, Math.round(20 * sy))}px "JetBrains Mono", monospace`;
   ctx.fillStyle = '#4e4466';
-  ctx.fillText(subtitle.toUpperCase(), 54, 102);
+  ctx.fillText(subtitle.toUpperCase(), 54 * sx, 102 * sy);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -763,8 +772,7 @@ export function buildMegabuildingInterior(
   const trackOwnedTex = (t: THREE.CanvasTexture): THREE.CanvasTexture => {
     ownedDisposables.push(t);
     textureCount += 1;
-    const img = t.image as { width?: number; height?: number } | undefined;
-    textureBytes += (img?.width ?? 512) * (img?.height ?? 128) * 4;
+    textureBytes += estimateTextureBytes(t, 512, 96);
     return t;
   };
 
@@ -965,7 +973,9 @@ export function buildMegabuildingInterior(
       }
     }
 
-    const elSignTex = trackOwnedTex(makeSignageTexture(`L${fl.index + 1}`, spec.name.split(' ')[0] ?? 'Floor', accentHex));
+    const elSignTex = trackOwnedTex(
+      makeSignageTexture(`L${fl.index + 1}`, spec.name.split(' ')[0] ?? 'Floor', accentHex, { width: 384, height: 74 }),
+    );
     const elSignMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: elSignTex }));
     const elPlaque = new THREE.Mesh(sharedKit.geos.plane, elSignMat);
     elPlaque.scale.set(2.4, 0.68, 1);
@@ -1009,6 +1019,7 @@ export function buildMegabuildingInterior(
           rm.name,
           `${spec.floors[rm.floorIndex]?.label ?? `L${rm.floorIndex + 1}`} · ${rm.workstationLabel ?? 'Station'}`,
           roomAccentHex,
+          { width: 512, height: 74 },
         ),
       );
       const roomSignMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: roomTex }));
@@ -1198,8 +1209,8 @@ export function buildMegabuildingInterior(
     interiorGroup.add(stageBanner);
   }
 
-  const batchCount = batcher.flush(interiorGroup, ownedDisposables);
-
+  // Populate all rooms INTO the shared building-level batcher so identical furniture,
+  // beams, pilasters, pinboards & static display frames share minimal InstancedMeshes.
   for (const comp of spec.compositions) {
     const matchingInt = spec.interactables.find((i) => i.roomId === comp.roomId);
     const wsTargetId = matchingInt?.id ?? `${spec.districtId}:int:ws-primary`;
@@ -1212,16 +1223,23 @@ export function buildMegabuildingInterior(
       interactableMeshes,
       displayHandles,
       ownedDisposables,
+      batcher,
     );
   }
+  batcher.setOffsetY(0);
 
-  // Rough VRAM/RAM estimate for LRU cache budgeting (signage CanvasTextures + instance matrices + owned geos)
+  const batchStats = batcher.flushWithStats(interiorGroup, ownedDisposables);
+
+  // Accurate GPU/RAM estimate for LRU cache budgeting (mipmapped CanvasTextures + actual owned geo buffers + instance matrices)
+  let ownedGeoBytes = 0;
+  for (const g of ownedGeos) {
+    ownedGeoBytes += estimateGeometryBytes(g);
+  }
   const estimatedBytes =
     textureBytes +
-    ownedGeos.length * 4 * 1024 +
-    batchCount * 32 * 1024 +
-    spec.rooms.length * 64 * 1024 +
-    128 * 1024;
+    ownedGeoBytes +
+    batchStats.instanceMatrixBytes +
+    materialCount * 4 * 1024;
 
   const dispose = () => {
     for (const g of ownedGeos) safeDisposeResource(g);

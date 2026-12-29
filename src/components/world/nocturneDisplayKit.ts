@@ -21,6 +21,24 @@ export interface DisplayKitContext {
   disposables: Array<THREE.BufferGeometry | THREE.Material | THREE.Texture>;
   getBezelMat: (tone: string) => THREE.Material;
   getAccentMat: (hex: string) => THREE.Material;
+  addStaticPart?: (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    opts?: {
+      parentX?: number;
+      parentY?: number;
+      parentZ?: number;
+      parentRotY?: number;
+      castShadow?: boolean;
+      receiveShadow?: boolean;
+    },
+  ) => void;
 }
 
 export interface BuiltWorldDisplayHandle {
@@ -62,7 +80,26 @@ function addPart(
  * Zero CanvasTextures, zero screenshots, zero duplicated React route trees, zero rounded cards.
  */
 function buildPreviewMotif(
-  hg: THREE.Group,
+  addStatic: (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+  ) => void,
+  addDynamic: (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+  ) => void,
   ctx: DisplayKitContext,
   lib: NocturneMaterialLibrary,
   previewType: WorldDisplayPreviewType,
@@ -75,6 +112,24 @@ function buildPreviewMotif(
   const cardMat = darkSubstrate ? ctx.mats.slateDark : ctx.mats.pedestalMarble;
   const lineMat = darkSubstrate ? ctx.mats.ceilingBaffle : ctx.mats.slateDark;
   const box = ctx.unitBox;
+  const addPart = (
+    _ignored: unknown,
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+  ) => {
+    if (mat === accentMat) {
+      addDynamic(geo, mat, w, h, d, x, y, z);
+    } else {
+      addStatic(geo, mat, w, h, d, x, y, z);
+    }
+  };
+  const hg = null;
 
   // Shared thin top architectural datum bar across every motif
   addPart(hg, box, lib.bronze, bw * 0.92, 0.032, 0.018, 0, bh * 0.34, 0.004);
@@ -263,11 +318,48 @@ export function buildWorldDisplayAnchor(
   const bt = dt === 'ops-telemetry' || dt === 'arena-board' ? 0.16 : dt === 'gallery-panel' ? 0.095 : 0.12;
   const depth = dt === 'vault-slate' ? 0.22 : dt === 'gallery-panel' ? 0.11 : 0.15;
 
+  const anchorParent = {
+    parentX: comp.hudMount.localCenter.x,
+    parentY: comp.hudMount.localCenter.y - flY,
+    parentZ: comp.hudMount.localCenter.z,
+    parentRotY: comp.hudMount.rotationY,
+    castShadow: false,
+    receiveShadow: true,
+  };
+  const addStatic = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+  ) => {
+    if (ctx.addStaticPart) {
+      ctx.addStaticPart(geo, mat, w, h, d, x, y, z, anchorParent);
+    } else {
+      addPart(hg, geo, mat, w, h, d, x, y, z);
+    }
+  };
+  const addDynamic = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+  ) => {
+    addPart(hg, geo, mat, w, h, d, x, y, z);
+  };
+
   // Perimeter bezel frame
-  addPart(hg, ctx.unitBox, trimMat, bw + bt * 2, bt, depth, 0, bh * 0.5 + bt * 0.5, -0.02);
-  addPart(hg, ctx.unitBox, trimMat, bw + bt * 2, bt, depth, 0, -(bh * 0.5 + bt * 0.5), -0.02);
-  addPart(hg, ctx.unitBox, trimMat, bt, bh, depth, -(bw * 0.5 + bt * 0.5), 0, -0.02);
-  addPart(hg, ctx.unitBox, trimMat, bt, bh, depth, bw * 0.5 + bt * 0.5, 0, -0.02);
+  addStatic(ctx.unitBox, trimMat, bw + bt * 2, bt, depth, 0, bh * 0.5 + bt * 0.5, -0.02);
+  addStatic(ctx.unitBox, trimMat, bw + bt * 2, bt, depth, 0, -(bh * 0.5 + bt * 0.5), -0.02);
+  addStatic(ctx.unitBox, trimMat, bt, bh, depth, -(bw * 0.5 + bt * 0.5), 0, -0.02);
+  addStatic(ctx.unitBox, trimMat, bt, bh, depth, bw * 0.5 + bt * 0.5, 0, -0.02);
 
   // Structural rear cleats anchoring frame flush into wall
   for (const [cx, cy] of [
@@ -276,35 +368,35 @@ export function buildWorldDisplayAnchor(
     [-bw * 0.38, -bh * 0.34],
     [bw * 0.38, -bh * 0.34],
   ] as const) {
-    addPart(hg, ctx.unitBox, trimMat, 0.14, 0.22, 0.18, cx, cy, -0.14);
+    addStatic(ctx.unitBox, trimMat, 0.14, 0.22, 0.18, cx, cy, -0.14);
   }
 
   // Display-type architectural accents
   if (dt === 'gallery-panel' || dt === 'monument-wall') {
     // Slender top cornice overhang + bronze bottom sill ledge
-    addPart(hg, ctx.unitBox, lib.bronze, bw + bt * 2.6, 0.06, 0.26, 0, bh * 0.5 + bt + 0.04, 0.04);
-    addPart(hg, ctx.unitBox, trimMat, bw + bt * 2.4, 0.08, 0.22, 0, -(bh * 0.5 + bt + 0.03), 0.03);
+    addStatic(ctx.unitBox, lib.bronze, bw + bt * 2.6, 0.06, 0.26, 0, bh * 0.5 + bt + 0.04, 0.04);
+    addStatic(ctx.unitBox, trimMat, bw + bt * 2.4, 0.08, 0.22, 0, -(bh * 0.5 + bt + 0.03), 0.03);
   } else if (dt === 'ops-telemetry' || dt === 'arena-board') {
     // Flanking vertical side light ears framing high-priority telemetry & arena screens
     for (const s of [-1, 1]) {
-      addPart(hg, ctx.unitBox, accentMat, 0.045, bh * 0.62, 0.04, s * (bw * 0.5 + bt + 0.05), 0, 0.03);
+      addDynamic(ctx.unitBox, accentMat, 0.045, bh * 0.62, 0.04, s * (bw * 0.5 + bt + 0.05), 0, 0.03);
     }
   } else if (dt === 'academy-lectern') {
     // Warm timber lower chalk rail anchoring lecture & studio screens
-    addPart(hg, ctx.unitBox, lib.warmTimber, bw + bt * 2.2, 0.08, 0.24, 0, -(bh * 0.5 + bt + 0.02), 0.06);
+    addStatic(ctx.unitBox, lib.warmTimber, bw + bt * 2.2, 0.08, 0.24, 0, -(bh * 0.5 + bt + 0.02), 0.06);
   } else if (dt === 'archive-folio') {
     // Twin brass bookmark vertical fins flanking walnut folio frame
     for (const s of [-1, 1]) {
-      addPart(hg, ctx.unitBox, lib.bronze, 0.06, bh + bt * 2, 0.18, s * (bw * 0.5 + bt + 0.03), 0, 0.01);
+      addStatic(ctx.unitBox, lib.bronze, 0.06, bh + bt * 2, 0.18, s * (bw * 0.5 + bt + 0.03), 0, 0.01);
     }
   }
 
   // Restrained upper emissive accent rail + right-hand status affordance beacon
-  addPart(hg, ctx.unitBox, accentMat, bw + bt * 2, 0.045, 0.055, 0, bh * 0.5 + bt + 0.025, 0.028);
-  addPart(hg, ctx.unitCyl, indicatorMat, 0.09, 0.03, 0.09, bw * 0.5 - 0.18, -(bh * 0.5 + bt * 0.5), 0.065);
+  addDynamic(ctx.unitBox, accentMat, bw + bt * 2, 0.045, 0.055, 0, bh * 0.5 + bt + 0.025, 0.028);
+  addDynamic(ctx.unitCyl, indicatorMat, 0.09, 0.03, 0.09, bw * 0.5 - 0.18, -(bh * 0.5 + bt * 0.5), 0.065);
 
   // Subtle top-left architectural sector nameplate backing strip
-  addPart(hg, ctx.unitBox, lib.bronze, Math.min(1.8, bw * 0.3), 0.14, 0.035, -bw * 0.34, bh * 0.5 + bt + 0.14, 0.01);
+  addStatic(ctx.unitBox, lib.bronze, Math.min(1.8, bw * 0.3), 0.14, 0.035, -bw * 0.34, bh * 0.5 + bt + 0.14, 0.01);
 
   // Recessed interactive display hit plane — ONLY this mesh triggers world-display selection
   const hitMesh = addPart(hg, ctx.unitBox, screenBgMat, bw, bh, 0.04, 0, 0, -0.025, false);
@@ -318,7 +410,8 @@ export function buildWorldDisplayAnchor(
   };
 
   buildPreviewMotif(
-    hg,
+    addStatic,
+    addDynamic,
     ctx,
     lib,
     display.appearance.previewType,

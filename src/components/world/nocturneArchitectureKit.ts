@@ -35,6 +35,7 @@ export class InteriorInstanceBatcher {
   private readonly geoIds = new WeakMap<THREE.BufferGeometry, number>();
   private nextMatId = 1;
   private nextGeoId = 1;
+  private offsetY = 0;
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpEuler = new THREE.Euler();
@@ -43,6 +44,14 @@ export class InteriorInstanceBatcher {
   private readonly tmpParentQuat = new THREE.Quaternion();
   private readonly tmpLocalMat = new THREE.Matrix4();
   private readonly tmpParentMat = new THREE.Matrix4();
+
+  setOffsetY(y: number): void {
+    this.offsetY = y;
+  }
+
+  getOffsetY(): number {
+    return this.offsetY;
+  }
 
   private getGeoId(geo: THREE.BufferGeometry): number {
     let id = this.geoIds.get(geo);
@@ -92,15 +101,16 @@ export class InteriorInstanceBatcher {
       this.buckets.set(key, bucket);
     }
 
-    this.tmpPos.set(x, y, z);
+    const hasParent = Boolean(opts?.parentX || opts?.parentY || opts?.parentZ || opts?.parentRotY);
+    this.tmpPos.set(x, hasParent ? y : y + this.offsetY, z);
     this.tmpEuler.set(opts?.rotX ?? 0, opts?.rotY ?? 0, opts?.rotZ ?? 0);
     this.tmpQuat.setFromEuler(this.tmpEuler);
     this.tmpScale.set(w, h, d);
     this.tmpLocalMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
 
-    if (opts?.parentX || opts?.parentY || opts?.parentZ || opts?.parentRotY) {
-      this.tmpParentPos.set(opts.parentX ?? 0, opts.parentY ?? 0, opts.parentZ ?? 0);
-      this.tmpEuler.set(0, opts.parentRotY ?? 0, 0);
+    if (hasParent) {
+      this.tmpParentPos.set(opts?.parentX ?? 0, (opts?.parentY ?? 0) + this.offsetY, opts?.parentZ ?? 0);
+      this.tmpEuler.set(0, opts?.parentRotY ?? 0, 0);
       this.tmpParentQuat.setFromEuler(this.tmpEuler);
       this.tmpScale.set(1, 1, 1);
       this.tmpParentMat.compose(this.tmpParentPos, this.tmpParentQuat, this.tmpScale);
@@ -111,9 +121,14 @@ export class InteriorInstanceBatcher {
     }
   }
 
-  /** Flush all queued instances into `targetGroup` as InstancedMeshes; tracks instance buffers in `ownedDisposables`. */
-  flush(targetGroup: THREE.Object3D, ownedDisposables: Array<{ dispose: () => void }>): number {
+  /** Flush all queued instances into `targetGroup` as InstancedMeshes and return byte stats. */
+  flushWithStats(
+    targetGroup: THREE.Object3D,
+    ownedDisposables: Array<{ dispose: () => void }>,
+  ): { instanceMeshCount: number; singleMeshCount: number; instanceMatrixBytes: number } {
     let instanceMeshCount = 0;
+    let singleMeshCount = 0;
+    let instanceMatrixBytes = 0;
     for (const bucket of this.buckets.values()) {
       const count = bucket.matrices.length;
       if (count === 0) continue;
@@ -123,6 +138,7 @@ export class InteriorInstanceBatcher {
         if (bucket.castShadow) m.castShadow = true;
         m.receiveShadow = bucket.receiveShadow;
         targetGroup.add(m);
+        singleMeshCount += 1;
         continue;
       }
       const im = new THREE.InstancedMesh(bucket.geo, bucket.mat, count);
@@ -136,9 +152,15 @@ export class InteriorInstanceBatcher {
       targetGroup.add(im);
       ownedDisposables.push(im);
       instanceMeshCount += 1;
+      instanceMatrixBytes += im.instanceMatrix.array.byteLength;
     }
     this.buckets.clear();
-    return instanceMeshCount;
+    return { instanceMeshCount, singleMeshCount, instanceMatrixBytes };
+  }
+
+  /** Flush all queued instances into `targetGroup` as InstancedMeshes; tracks instance buffers in `ownedDisposables`. */
+  flush(targetGroup: THREE.Object3D, ownedDisposables: Array<{ dispose: () => void }>): number {
+    return this.flushWithStats(targetGroup, ownedDisposables).instanceMeshCount;
   }
 }
 
@@ -384,17 +406,40 @@ function buildPlanter(
   lib: NocturneMaterialLibrary,
   f: CompositionFurniturePlacement,
   seed: number,
+  batcher?: InteriorInstanceBatcher,
 ) {
+  const foliageMats = [kit.mats.foliageDeep, kit.mats.foliageMid, kit.mats.foliageBright];
+  if (batcher) {
+    const p = { parentX: f.x, parentY: 0, parentZ: f.z, parentRotY: f.rotationY, receiveShadow: false };
+    batcher.addBox(kit.geos.cyl, kit.mats.ceramic, f.w * 0.88, 0.56, f.d * 0.88, 0, 0.28, 0, p);
+    batcher.addBox(kit.geos.cyl, lib.bronze, f.w * 0.94, 0.06, f.d * 0.94, 0, 0.54, 0, p);
+    batcher.addBox(kit.geos.cyl, kit.mats.soil, f.w * 0.78, 0.05, f.d * 0.78, 0, 0.55, 0, p);
+    batcher.addBox(kit.geos.cyl, lib.darkHardwood, 0.09, 0.78, 0.09, 0, 0.92, 0, p);
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + seed * 0.4;
+      const rad = i === 0 ? 0.05 : 0.22 + ((seed + i) % 3) * 0.05;
+      const scale = i === 0 ? 0.52 : 0.34 + ((seed + i) % 2) * 0.08;
+      batcher.addBox(
+        kit.geos.sphere,
+        foliageMats[(seed + i) % foliageMats.length],
+        scale,
+        scale * 0.85,
+        scale,
+        Math.cos(ang) * rad,
+        1.24 + (i === 0 ? 0.2 : 0),
+        Math.sin(ang) * rad,
+        p,
+      );
+    }
+    return;
+  }
   const g = new THREE.Group();
   g.position.set(f.x, 0, f.z);
   g.rotation.y = f.rotationY;
-  // Ceramic architectural pot + soil bed + timber rim
   addCylPart(g, kit, f.w * 0.44, 0.56, f.d * 0.44, kit.mats.ceramic, 0, 0.28, 0);
   addCylPart(g, kit, f.w * 0.47, 0.06, f.d * 0.47, lib.bronze, 0, 0.54, 0);
   addCylPart(g, kit, f.w * 0.39, 0.05, f.d * 0.39, kit.mats.soil, 0, 0.55, 0);
-  // Multi-stem indoor tree / broad-leaf cluster varied deterministically by seed
   addCylPart(g, kit, 0.045, 0.78, 0.045, lib.darkHardwood, 0, 0.92, 0);
-  const foliageMats = [kit.mats.foliageDeep, kit.mats.foliageMid, kit.mats.foliageBright];
   const clusters = 4;
   for (let i = 0; i < clusters; i++) {
     const ang = (i / clusters) * Math.PI * 2 + seed * 0.4;
@@ -415,25 +460,30 @@ function buildPedestal(
   f: CompositionFurniturePlacement,
   accentHex: string,
   seed: number,
+  batcher?: InteriorInstanceBatcher,
 ) {
+  const modelMat = seed % 2 === 0 ? kit.mats.trophyGold : getCachedAccent(kit, accentHex);
+  const artifactGeo = seed % 3 === 0 ? kit.geos.cone : kit.geos.box;
+  if (batcher) {
+    const p = { parentX: f.x, parentY: 0, parentZ: f.z, parentRotY: f.rotationY };
+    batcher.addBox(kit.geos.box, kit.mats.pedestalMarble, f.w, 0.14, f.d, 0, 0.07, 0, p);
+    batcher.addBox(kit.geos.box, kit.mats.pedestalMarble, f.w * 0.78, 0.86, f.d * 0.78, 0, 0.56, 0, p);
+    batcher.addBox(kit.geos.box, lib.bronze, f.w * 0.84, 0.045, f.d * 0.84, 0, 1.0, 0, p);
+    batcher.addBox(artifactGeo, modelMat, 0.32, 0.42, 0.32, 0, 1.25, 0, { ...p, rotY: 0.55, receiveShadow: false });
+    batcher.addBox(kit.geos.box, lib.clearGlass, f.w * 0.66, 0.56, f.d * 0.66, 0, 1.3, 0, { ...p, receiveShadow: false });
+    return;
+  }
   const g = new THREE.Group();
   g.position.set(f.x, 0, f.z);
   g.rotation.y = f.rotationY;
-  // Stepped marble plinth + brass collar + display artifact inside glass vitrine
   addBoxPart(g, kit, f.w, 0.14, f.d, kit.mats.pedestalMarble, 0, 0.07, 0);
   addBoxPart(g, kit, f.w * 0.78, 0.86, f.d * 0.78, kit.mats.pedestalMarble, 0, 0.56, 0);
   addBoxPart(g, kit, f.w * 0.84, 0.045, f.d * 0.84, lib.bronze, 0, 1.0, 0);
-  // Subtle geometric architectural scale model artifact
-  const modelMat = seed % 2 === 0 ? kit.mats.trophyGold : getCachedAccent(kit, accentHex);
-  const artifact = new THREE.Mesh(
-    seed % 3 === 0 ? kit.geos.cone : kit.geos.box,
-    modelMat,
-  );
+  const artifact = new THREE.Mesh(artifactGeo, modelMat);
   artifact.scale.set(0.32, 0.42, 0.32);
   artifact.position.set(0, 1.25, 0);
   artifact.rotation.y = 0.55;
   g.add(artifact);
-  // Translucent vitrine cover
   addBoxPart(g, kit, f.w * 0.66, 0.56, f.d * 0.66, lib.clearGlass, 0, 1.3, 0);
   parent.add(g);
 }
@@ -444,22 +494,41 @@ function buildTrophyCase(
   lib: NocturneMaterialLibrary,
   f: CompositionFurniturePlacement,
   accentHex: string,
+  batcher?: InteriorInstanceBatcher,
 ) {
+  const span = Math.max(f.w, f.d);
+  const count = Math.max(3, Math.floor(span / 0.72));
+  const accentMat = getCachedAccent(kit, accentHex);
+  if (batcher) {
+    const p = { parentX: f.x, parentY: 0, parentZ: f.z, parentRotY: f.rotationY };
+    batcher.addBox(kit.geos.box, kit.mats.slateDark, span, 0.56, 0.74, 0, 0.28, 0, p);
+    batcher.addBox(kit.geos.box, lib.bronze, span + 0.08, 0.08, 0.8, 0, 0.58, 0, p);
+    batcher.addBox(kit.geos.box, lib.bronze, span + 0.08, 0.1, 0.8, 0, f.h - 0.05, 0, p);
+    batcher.addBox(kit.geos.box, lib.bronze, 0.08, f.h - 0.6, 0.7, -span * 0.5, f.h * 0.5 + 0.25, 0, p);
+    batcher.addBox(kit.geos.box, lib.bronze, 0.08, f.h - 0.6, 0.7, span * 0.5, f.h * 0.5 + 0.25, 0, p);
+    batcher.addBox(kit.geos.box, lib.bronze, span - 0.12, 0.04, 0.64, 0, 1.22, 0, p);
+    batcher.addBox(kit.geos.box, lib.bronze, span - 0.12, 0.04, 0.64, 0, 1.76, 0, p);
+    batcher.addBox(kit.geos.box, accentMat, span - 0.14, 0.04, 0.1, 0, f.h - 0.12, 0.26, { ...p, receiveShadow: false });
+    for (let i = 0; i < count; i++) {
+      const tx = -span * 0.36 + (i / Math.max(1, count - 1)) * (span * 0.72);
+      const mat = i % 2 === 0 ? kit.mats.trophyGold : kit.mats.trophySilver;
+      batcher.addBox(kit.geos.cyl, mat, 0.18, 0.28, 0.18, tx, 1.38, 0, { ...p, receiveShadow: false });
+      batcher.addBox(kit.geos.cyl, mat, 0.26, 0.16, 0.26, tx, 1.92, 0, { ...p, receiveShadow: false });
+    }
+    batcher.addBox(kit.geos.box, lib.clearGlass, span - 0.12, f.h - 0.66, 0.04, 0, 1.44, 0.33, { ...p, receiveShadow: false });
+    return;
+  }
   const g = new THREE.Group();
   g.position.set(f.x, 0, f.z);
   g.rotation.y = f.rotationY;
-  const span = Math.max(f.w, f.d);
   addBoxPart(g, kit, span, 0.56, 0.74, kit.mats.slateDark, 0, 0.28, 0);
   addBoxPart(g, kit, span + 0.08, 0.08, 0.8, lib.bronze, 0, 0.58, 0);
   addBoxPart(g, kit, span + 0.08, 0.1, 0.8, lib.bronze, 0, f.h - 0.05, 0);
-  // Side bronze pilasters & shelves
   addBoxPart(g, kit, 0.08, f.h - 0.6, 0.7, lib.bronze, -span * 0.5, f.h * 0.5 + 0.25, 0);
   addBoxPart(g, kit, 0.08, f.h - 0.6, 0.7, lib.bronze, span * 0.5, f.h * 0.5 + 0.25, 0);
   addBoxPart(g, kit, span - 0.12, 0.04, 0.64, lib.bronze, 0, 1.22, 0);
   addBoxPart(g, kit, span - 0.12, 0.04, 0.64, lib.bronze, 0, 1.76, 0);
-  addBoxPart(g, kit, span - 0.14, 0.04, 0.1, getCachedAccent(kit, accentHex), 0, f.h - 0.12, 0.26);
-  // Gold & silver trophy cups / awards across shelves
-  const count = Math.max(3, Math.floor(span / 0.72));
+  addBoxPart(g, kit, span - 0.14, 0.04, 0.1, accentMat, 0, f.h - 0.12, 0.26);
   for (let i = 0; i < count; i++) {
     const tx = -span * 0.36 + (i / Math.max(1, count - 1)) * (span * 0.72);
     const mat = i % 2 === 0 ? kit.mats.trophyGold : kit.mats.trophySilver;
@@ -518,16 +587,26 @@ function buildLectureRow(
   lib: NocturneMaterialLibrary,
   f: CompositionFurniturePlacement,
   seatMat: THREE.Material,
+  batcher?: InteriorInstanceBatcher,
 ) {
+  if (batcher) {
+    const p = { parentX: f.x, parentY: 0, parentZ: f.z, parentRotY: f.rotationY };
+    batcher.addBox(kit.geos.box, lib.warmTimber, f.w, 0.08, 0.36, 0, 0.78, 0.24, p);
+    batcher.addBox(kit.geos.box, kit.mats.slateDark, f.w - 0.16, 0.74, 0.08, 0, 0.37, 0.34, p);
+    batcher.addBox(kit.geos.box, seatMat, f.w - 0.1, 0.09, 0.44, 0, 0.48, -0.14, p);
+    batcher.addBox(kit.geos.box, lib.warmTimber, f.w - 0.1, 0.42, 0.08, 0, 0.72, -0.34, p);
+    for (const sx of [-1, 1]) {
+      batcher.addBox(kit.geos.box, kit.mats.slateDark, 0.1, 0.84, f.d - 0.08, sx * (f.w * 0.5 - 0.08), 0.42, 0, p);
+    }
+    return;
+  }
   const g = new THREE.Group();
   g.position.set(f.x, 0, f.z);
   g.rotation.y = f.rotationY;
-  // Continuous timber desk rail + seating bench + upholstered backrest
   addBoxPart(g, kit, f.w, 0.08, 0.36, lib.warmTimber, 0, 0.78, 0.24);
   addBoxPart(g, kit, f.w - 0.16, 0.74, 0.08, kit.mats.slateDark, 0, 0.37, 0.34);
   addBoxPart(g, kit, f.w - 0.1, 0.09, 0.44, seatMat, 0, 0.48, -0.14);
   addBoxPart(g, kit, f.w - 0.1, 0.42, 0.08, lib.warmTimber, 0, 0.72, -0.34);
-  // End modesty legs
   for (const sx of [-1, 1]) {
     addBoxPart(g, kit, 0.1, 0.84, f.d - 0.08, kit.mats.slateDark, sx * (f.w * 0.5 - 0.08), 0.42, 0);
   }
@@ -540,17 +619,28 @@ function buildSofaCluster(
   lib: NocturneMaterialLibrary,
   f: CompositionFurniturePlacement,
   seatMat: THREE.Material,
+  batcher?: InteriorInstanceBatcher,
 ) {
+  const sofaW = Math.min(3.0, f.w * 0.74);
+  if (batcher) {
+    const p = { parentX: f.x, parentY: 0, parentZ: f.z, parentRotY: f.rotationY };
+    batcher.addBox(kit.geos.box, seatMat, sofaW, 0.34, 0.84, 0, 0.24, -0.45, p);
+    batcher.addBox(kit.geos.box, seatMat, sofaW, 0.46, 0.22, 0, 0.58, -0.78, p);
+    batcher.addBox(kit.geos.box, lib.warmTimber, 0.22, 0.44, 0.84, -sofaW * 0.5 + 0.11, 0.36, -0.45, p);
+    batcher.addBox(kit.geos.box, lib.warmTimber, 0.22, 0.44, 0.84, sofaW * 0.5 - 0.11, 0.36, -0.45, p);
+    batcher.addBox(kit.geos.box, lib.warmTimber, sofaW * 0.56, 0.07, 0.68, 0, 0.38, 0.52, p);
+    batcher.addBox(kit.geos.box, kit.mats.slateDark, 0.07, 0.36, 0.07, -sofaW * 0.22, 0.18, 0.52, p);
+    batcher.addBox(kit.geos.box, kit.mats.slateDark, 0.07, 0.36, 0.07, sofaW * 0.22, 0.18, 0.52, p);
+    batcher.addBox(kit.geos.box, kit.bookMats[0], 0.34, 0.06, 0.26, -0.22, 0.445, 0.52, p);
+    return;
+  }
   const g = new THREE.Group();
   g.position.set(f.x, 0, f.z);
   g.rotation.y = f.rotationY;
-  const sofaW = Math.min(3.0, f.w * 0.74);
-  // Main upholstered sofa + armrests + back cushion
   addBoxPart(g, kit, sofaW, 0.34, 0.84, seatMat, 0, 0.24, -0.45);
   addBoxPart(g, kit, sofaW, 0.46, 0.22, seatMat, 0, 0.58, -0.78);
   addBoxPart(g, kit, 0.22, 0.44, 0.84, lib.warmTimber, -sofaW * 0.5 + 0.11, 0.36, -0.45);
   addBoxPart(g, kit, 0.22, 0.44, 0.84, lib.warmTimber, sofaW * 0.5 - 0.11, 0.36, -0.45);
-  // Low oak coffee table facing sofa with small book stack
   addBoxPart(g, kit, sofaW * 0.56, 0.07, 0.68, lib.warmTimber, 0, 0.38, 0.52);
   addBoxPart(g, kit, 0.07, 0.36, 0.07, kit.mats.slateDark, -sofaW * 0.22, 0.18, 0.52);
   addBoxPart(g, kit, 0.07, 0.36, 0.07, kit.mats.slateDark, sofaW * 0.22, 0.18, 0.52);
@@ -594,12 +684,18 @@ export function populateRoomComposition(
   interactableMeshes: THREE.Mesh[],
   displayHandlesOut?: BuiltWorldDisplayHandle[],
   ownedDisposables?: Array<{ dispose: () => void }>,
+  sharedBatcher?: InteriorInstanceBatcher,
 ): void {
   const roomGroup = new THREE.Group();
   const flY = comp.dimensions.floorY;
   roomGroup.position.set(0, flY, 0);
   const localDisposables = ownedDisposables ?? [];
-  const batcher = new InteriorInstanceBatcher();
+  const ownsBatcher = !sharedBatcher;
+  const batcher = sharedBatcher ?? new InteriorInstanceBatcher();
+  const prevOffsetY = batcher.getOffsetY();
+  if (!ownsBatcher) {
+    batcher.setOffsetY(flY);
+  }
 
   const seatMat =
     comp.districtId === 'commons' || comp.districtId === 'archive'
@@ -738,6 +834,8 @@ export function populateRoomComposition(
       getBezelMat: (tone) =>
         getCachedBezel(kit, tone as DistrictArchitecturalIdentity['bezelStyle']),
       getAccentMat: (hex) => getCachedAccent(kit, hex),
+      addStaticPart: (geo, mat, w, h, d, x, y, z, opts) =>
+        batcher.addBox(geo, mat, w, h, d, x, y, z, opts),
     };
     const handle = buildWorldDisplayAnchor(
       roomGroup,
@@ -752,23 +850,23 @@ export function populateRoomComposition(
     displayHandlesOut?.push(handle);
   }
 
-  // 4. Populate curated multi-part furniture pieces (repeated micro-parts batched into InstancedMesh)
+  // 4. Populate curated multi-part furniture pieces (repeated micro-parts batched into building InstancedMeshes)
   comp.furniture.forEach((f, idx) => {
     const seed = idx * 11 + comp.floorIndex * 7 + comp.roomName.length;
     if (f.kind === 'chair') {
       buildChair(roomGroup, kit, lib, f, seatMat, batcher);
     } else if (f.kind === 'planter') {
-      buildPlanter(roomGroup, kit, lib, f, seed);
+      buildPlanter(roomGroup, kit, lib, f, seed, batcher);
     } else if (f.kind === 'pedestal') {
-      buildPedestal(roomGroup, kit, lib, f, comp.hudMount.accentHex, seed);
+      buildPedestal(roomGroup, kit, lib, f, comp.hudMount.accentHex, seed, batcher);
     } else if (f.kind === 'trophy-case') {
-      buildTrophyCase(roomGroup, kit, lib, f, comp.hudMount.accentHex);
+      buildTrophyCase(roomGroup, kit, lib, f, comp.hudMount.accentHex, batcher);
     } else if (f.kind === 'server-rack') {
       buildServerRack(roomGroup, kit, f, seed, batcher);
     } else if (f.kind === 'lecture-row') {
-      buildLectureRow(roomGroup, kit, lib, f, seatMat);
+      buildLectureRow(roomGroup, kit, lib, f, seatMat, batcher);
     } else if (f.kind === 'sofa-cluster') {
-      buildSofaCluster(roomGroup, kit, lib, f, seatMat);
+      buildSofaCluster(roomGroup, kit, lib, f, seatMat, batcher);
     } else if (f.kind === 'podium') {
       buildPodium(roomGroup, kit, lib, f, wsTargetId, interactableMeshes);
     } else if (f.kind === 'console') {
@@ -858,7 +956,11 @@ export function populateRoomComposition(
     }
   });
 
-  // Flush all batched static furniture, books, server racks, beams, pilasters & pinboards into minimal InstancedMeshes
-  batcher.flush(roomGroup, localDisposables);
+  // Flush only when caller did not provide a building-level sharedBatcher
+  if (ownsBatcher) {
+    batcher.flush(roomGroup, localDisposables);
+  } else {
+    batcher.setOffsetY(prevOffsetY);
+  }
   interiorGroup.add(roomGroup);
 }
