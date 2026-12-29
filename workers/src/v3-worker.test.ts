@@ -243,18 +243,35 @@ test('Worker account personalization is authenticated, D1-persistent, sanitized,
     assert.equal(stored.cameraSensitivity, 2);
     assert.equal('ignoredServerField' in stored, false);
 
-    // Partial updates merge with the authenticated account's stored preferences.
-    const secondPatch = await call(env, '/api/users/me/personalization', {
-      method: 'PATCH',
-      token: firstToken,
-      body: { movementSpeed: 1.3 },
-    });
+    // Partial updates merge with stored preferences; concurrent tabs must not
+    // overwrite unrelated keys when their writes arrive at the same time.
+    const [secondPatch, concurrentAvailability, concurrentStatus] = await Promise.all([
+      call(env, '/api/users/me/personalization', {
+        method: 'PATCH',
+        token: firstToken,
+        body: { movementSpeed: 1.3 },
+      }),
+      call(env, '/api/users/me/personalization', {
+        method: 'PATCH',
+        token: firstToken,
+        body: { preferredLayout: 'focus' },
+      }),
+      call(env, '/api/users/me/personalization', {
+        method: 'PATCH',
+        token: firstToken,
+        body: { statusMessage: 'Updated from another tab' },
+      }),
+    ]);
     assert.equal(secondPatch.status, 200);
+    assert.equal(concurrentAvailability.status, 200);
+    assert.equal(concurrentStatus.status, 200);
     const firstRead = await call(env, '/api/users/me/personalization', { token: firstToken });
     assert.equal(firstRead.status, 200);
     const firstPrefs = firstRead.json.preferences as Record<string, unknown>;
     assert.deepEqual(firstPrefs.favoriteRoomIds, ['cn-arrival-atrium']);
     assert.equal(firstPrefs.movementSpeed, 1.3);
+    assert.equal(firstPrefs.preferredLayout, 'focus');
+    assert.equal(firstPrefs.statusMessage, 'Updated from another tab');
 
     const secondRead = await call(env, '/api/users/me/personalization', { token: secondToken });
     assert.equal(secondRead.status, 200);
