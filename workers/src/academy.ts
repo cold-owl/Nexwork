@@ -620,7 +620,7 @@ function publicAiStatus(env: Env) {
     aiDiagnostics: diagnostics,
     youtubeConfigured: Boolean(env.YOUTUBE_API_KEY?.trim()),
     executionCapabilities: {
-      javascript: 'isolated_web_worker_advisory',
+      javascript: 'opaque_origin_worker_advisory',
       htmlCss: 'sandboxed_iframe',
       otherLanguages: 'guidance_only',
       verifiedExecution: resolveVerifiedExecutionCapability(),
