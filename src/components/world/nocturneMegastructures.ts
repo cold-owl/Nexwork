@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { MasterplanDistrict, MasterplanDistrictId } from '../../lib/nocturneMasterplan';
+import type { MasterplanDistrict } from '../../lib/nocturneMasterplan';
 import {
   DISTRICT_ARCHITECTURE_SPECS,
   type InteriorAnchorSpec,
