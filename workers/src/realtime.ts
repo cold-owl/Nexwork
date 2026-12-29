@@ -95,6 +95,39 @@ export async function handleRealtimeHttpRoute(
     return jsonResponse(getRealtimeStatus(env), 200, request, env, { noStore: true });
   }
 
+  // Preserve the preview-compatible public summary while sourcing live counts from
+  // the single global Durable Object (deduplicated by user, excluding invisible users).
+  if (pathname === '/api/presence/summary' && method === 'GET') {
+    if (!isRealtimeConfigured(env)) {
+      return jsonResponse(
+        { onlineCount: 0, available: false, reason: getRealtimeStatus(env).reason },
+        200,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    const hub = getHubStub(env);
+    if (!hub) {
+      return jsonResponse({ error: 'Realtime presence is unavailable.', code: 'REALTIME_UNAVAILABLE' }, 503, request, env, { noStore: true });
+    }
+    try {
+      const status = await hub.fetch('https://realtime.internal/internal/status', { method: 'GET' });
+      if (!status.ok) {
+        return jsonResponse({ error: 'Realtime presence is unavailable.', code: 'REALTIME_UNAVAILABLE' }, 503, request, env, { noStore: true });
+      }
+      const data = await status.json() as { onlineCount?: unknown; socketCount?: unknown };
+      const onlineCount = Number(data.onlineCount);
+      const socketCount = Number(data.socketCount);
+      if (!Number.isSafeInteger(onlineCount) || onlineCount < 0 || !Number.isSafeInteger(socketCount) || socketCount < 0) {
+        return jsonResponse({ error: 'Realtime presence returned an invalid status.', code: 'REALTIME_INVALID_STATUS' }, 502, request, env, { noStore: true });
+      }
+      return jsonResponse({ onlineCount, available: true }, 200, request, env, { noStore: true });
+    } catch {
+      return jsonResponse({ error: 'Realtime presence is unavailable.', code: 'REALTIME_UNAVAILABLE' }, 503, request, env, { noStore: true });
+    }
+  }
+
   if (pathname === REALTIME_TICKET_ENDPOINT && method === 'POST') {
     const auth = await requireAuth();
     if (!auth.user || !sessionToken) return auth.response;
