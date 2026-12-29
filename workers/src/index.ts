@@ -208,7 +208,8 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   );
   const trustedClientIp = verifiedProxyIp ?? extractTrustedClientIp(request);
   const isPagesProxyHop = request.headers.get(TRUSTED_PROXY_IP_HEADERS.hop) === 'pages';
-  if (isPagesProxyHop && isMutatingMethod(method) && !verifiedProxyIp) {
+  const isStrictEnvironment = ['production', 'staging'].includes((env.ENVIRONMENT ?? '').toLowerCase());
+  if (isPagesProxyHop && isStrictEnvironment && isMutatingMethod(method) && !verifiedProxyIp) {
     return jsonResponse(
       { error: 'The Pages proxy could not authenticate client IP metadata. Configure PROXY_IP_HMAC_SECRET in both Cloudflare runtimes.', code: 'PROXY_IP_VERIFICATION_UNAVAILABLE' },
       503,
@@ -217,7 +218,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       { noStore: true },
     );
   }
-  const allowMemoryRateLimitFallback = !['production', 'staging'].includes((env.ENVIRONMENT ?? '').toLowerCase());
+  const allowMemoryRateLimitFallback = !isStrictEnvironment;
 
   // CSRF / Origin validation on all state-changing routes
   const csrf = verifyCsrf(request, env, authSource);
