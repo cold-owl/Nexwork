@@ -174,7 +174,7 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-discovery-gallery');
 
     // Pin the current workstation using the control visible at this viewport.
-    await pinCurrentWorkstation('Discovery Gallery');
+    await pinCurrentWorkstation('Project Discovery Gallery');
 
     // Physically enter a second workstation, then pin it too.
     await page.locator('[data-testid="location-switcher-button"]').click();
