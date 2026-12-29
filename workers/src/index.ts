@@ -164,6 +164,17 @@ function getIntegrationStatus(env: Env): IntegrationStatus {
   };
 }
 
+async function hasD1Table(env: Env, tableName: 'rate_limit_events' | 'user_personalization'): Promise<boolean> {
+  try {
+    const row = await env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+    ).bind(tableName).first<{ name: string }>();
+    return Boolean(row?.name);
+  } catch {
+    return false;
+  }
+}
+
 function matchPath(pathname: string, pattern: RegExp): string[] | null {
   const match = pathname.match(pattern);
   if (!match) return null;
@@ -276,6 +287,10 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   // -------------------------------------------------------------------------
   if (pathname === '/api/health' && method === 'GET') {
     const d1Ok = await pingDatabase(env.DB);
+    const [rateLimitEventsReady, personalizationReady] = await Promise.all([
+      hasD1Table(env, 'rate_limit_events'),
+      hasD1Table(env, 'user_personalization'),
+    ]);
     return jsonResponse(
       {
         status: d1Ok ? 'ok' : 'degraded',
@@ -283,6 +298,9 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         integrations: getIntegrationStatus(env),
         bindings: {
           d1: d1Ok,
+          distributedRateLimitEvents: rateLimitEventsReady,
+          userPersonalization: personalizationReady,
+          signedProxyClientIp: Boolean(env.PROXY_IP_HMAC_SECRET && env.PROXY_IP_HMAC_SECRET.length >= 32),
           r2: false,
           kv: false,
           durableObjects: isRealtimeConfigured(env),
