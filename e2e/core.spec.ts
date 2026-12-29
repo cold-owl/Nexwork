@@ -217,6 +217,49 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     monitor.detach();
   });
 
+  test('spatial history restores the previous context and workspace mode after reload', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const monitor = attachRuntimeMonitor(page);
+    await page.goto('/discover');
+
+    const appShell = page.locator('[data-canonical-room]');
+    const host = page.locator('[data-testid="adaptive-workspace-host"]');
+    const customBack = page.locator('[data-testid="unified-top-bar"] button[aria-label^="Return to "]');
+
+    await page.locator('a[href="/extensions"]').click();
+    await expect(page).toHaveURL(/\\/extensions$/);
+    await page.locator('a[href="/organizations"]').click();
+    await expect(page).toHaveURL(/\\/organizations$/);
+
+    // Save an explore-mode current slot while preserving the browser's prior room.
+    await page.locator('[data-testid="portal-return-button"]').click();
+    await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
+    await expect(host).toHaveAttribute('data-workspace-hidden', 'true');
+
+    await page.reload();
+    await expect(page).toHaveURL(/\\/organizations$/);
+    await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-orgs-hall');
+    await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
+    await expect(host).toHaveAttribute('data-workspace-hidden', 'true');
+    await expect(customBack).toHaveAttribute('aria-label', 'Return to Extensions');
+
+    // Reload must not erase the prior slot or its destination-mode state.
+    await page.goBack();
+    await expect(page).toHaveURL(/\\/extensions$/);
+    await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-extensions-atelier');
+    await expect(appShell).toHaveAttribute('data-workspace-mode', 'destination');
+    await expect(host).toHaveAttribute('data-workspace-hidden', 'false');
+
+    await page.goForward();
+    await expect(page).toHaveURL(/\\/organizations$/);
+    await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
+    await expect(host).toHaveAttribute('data-workspace-hidden', 'true');
+
+    expect(monitor.pageErrors).toEqual([]);
+    expect(monitor.apiServerErrors).toEqual([]);
+    monitor.detach();
+  });
+
   test('Observatory query destination, valid dynamic routes, and invalid path prefixes resolve strictly', async ({ page }) => {
     const monitor = attachRuntimeMonitor(page);
     const appShell = page.locator('[data-canonical-room]');
