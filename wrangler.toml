@@ -44,6 +44,7 @@ migrations_dir = "database/migrations"
 
 
 # Environment-specific variables & secrets (configure via `wrangler secret put` or Cloudflare dashboard; never commit values):
+# - PROXY_IP_HMAC_SECRET (required for distinct per-client rate limits through the Pages proxy; same random 32+ character secret must also be set as a Cloudflare Pages Function secret)
 # - ALLOWED_ORIGINS (required in staging/production; comma-separated exact https:// origins, no wildcards)
 # - APP_PUBLIC_URL (required in staging/production; public frontend origin, e.g. https://<your-pages-domain>)
 # - GEMINI_API_KEY (optional; detected by Worker health status)
