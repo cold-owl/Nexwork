@@ -173,5 +173,5 @@ test('Runtime parity, proxy direct-only invariants, and no shadowed Worker dupli
   const summary = buildEndpointRegistrySummary();
   assert.ok(summary.expressPreviewAdapter >= 25, 'Expected Express preview adapters for ecosystem & economy');
   assert.equal(summary.deprecated501, 1, 'Only legacy /api/github/callback should remain deprecated-501');
-  assert.equal(summary.notImplemented501, 9, 'Expected 9 explicit pendingV3Migration routes on Worker');
+  assert.equal(summary.notImplemented501, 0, 'All explicitly registered Worker routes must have an implemented handler');
 });
