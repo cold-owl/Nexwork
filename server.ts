@@ -1426,6 +1426,25 @@ async function startServer() {
     });
   });
 
+  // Explicit preview capability responses for GitHub repository subresources and packages.
+  // These features require the encrypted token storage available only on the Worker + D1 runtime.
+  const githubPreviewUnavailable = (req: express.Request, res: express.Response) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    res.status(503).json({
+      error: 'GitHub repository content and package APIs require encrypted token storage on the Cloudflare Workers + D1 backend (migrations 0019/0020).',
+      code: 'INTEGRATION_NOT_CONFIGURED',
+      capability: 'githubEcosystem',
+      configured: false,
+      runtime: 'preview-express',
+    });
+  };
+  app.all('/api/github/repositories/:owner/:repo/*', githubPreviewUnavailable);
+  app.get('/api/github/packages', githubPreviewUnavailable);
+
+  // GitHub Copilot is intentionally Worker-only: GitHub OAuth does not grant access to Copilot APIs.
+  // The Worker endpoint returns an informational response without pretending Copilot access exists.
+
   // GitHub ecosystem endpoints requiring encrypted D1 token storage on Cloudflare Workers
   app.use(
     [
