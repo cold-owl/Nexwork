@@ -300,17 +300,19 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
   '0029_distributed_rate_limits.sql',
   '0030_academy_session_lifecycle.sql',
   '0031_realtime_tickets.sql',
+  '0032_sliding_rate_limit_events.sql',
+  '0033_user_personalization.sql',
 ]);
 
 export const MIGRATION_RANGE_LABEL = `0001-${String(ALL_MIGRATIONS_FULL.length).padStart(4, '0')}`;
-export const EXPECTED_FULL_INDEX_COUNT = 225;
+export const EXPECTED_FULL_INDEX_COUNT = 228;
 export const EXPECTED_FULL_TRIGGER_COUNT = 35;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
   'academy_ai_usage_reservations', 'academy_concept_mastery', 'academy_forum_posts', 'academy_forum_replies',
   'academy_forum_reports', 'academy_lesson_progress', 'academy_lesson_sessions', 'academy_learner_profiles',
   'academy_mentor_messages', 'academy_session_heartbeats', 'academy_submissions', 'academy_generated_plans',
-  'academy_video_metadata', 'rate_limit_buckets', 'realtime_ws_tickets',
+  'academy_video_metadata', 'rate_limit_buckets', 'rate_limit_events', 'realtime_ws_tickets',
   'account_restrictions', 'ai_usage_logs', 'api_keys', 'async_team_updates',
   'attribution_disputes', 'audit_logs', 'automation_executions', 'bookmarks',
   'cloud_workspace_records', 'community_accepted_answers', 'community_bookmarks',
@@ -368,7 +370,7 @@ export const EXPECTED_FULL_TABLES = Object.freeze([
   'dp_user_entitlements', 'draftwork_points_balances', 'draftwork_points_ledger',
   'economy_audit_log',
   'task_dependencies', 'task_templates', 'task_watchers',
-  'user_coordination_preferences', 'user_eligibility_declarations', 'users',
+  'user_coordination_preferences', 'user_eligibility_declarations', 'user_personalization', 'users',
 ]);
 
 /**
