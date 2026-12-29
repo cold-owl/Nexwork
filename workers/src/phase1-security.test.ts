@@ -162,10 +162,25 @@ test('Rate limiter ignores spoofed X-Forwarded-For and enforces D1 limits atomic
     const afterWindow = await checkDistributedRateLimit(d1, makeReq(), distPolicy, 71_000);
     assert.equal(afterWindow.allowed, true);
 
-    // Raw IP address must never appear in rate_limit_buckets
-    const rows = db.prepare('SELECT bucket_key FROM rate_limit_buckets').all() as Array<{ bucket_key: string }>;
-    assert.equal(rows.length, 1);
-    assert.doesNotMatch(rows[0].bucket_key, /198\.51\.100\.25/);
+    // Raw IP addresses must never appear in rate-limit keys.
+    const rows = db.prepare('SELECT bucket_key FROM rate_limit_events').all() as Array<{ bucket_key: string }>;
+    assert.ok(rows.length >= 1);
+    for (const row of rows) assert.doesNotMatch(row.bucket_key, /198\.51\.100\.25/);
+
+    // Exact rolling window: expiring the first event must not discard later requests.
+    const staggeredPolicy = { bucket: 'staggered-auth', maxRequests: 3, windowMs: 60_000 };
+    const staggeredReq = () => new Request('https://api.example/api/auth/login', {
+      method: 'POST',
+      headers: { 'cf-connecting-ip': '198.51.100.26' },
+    });
+    assert.equal((await checkDistributedRateLimit(d1, staggeredReq(), staggeredPolicy, 0)).allowed, true);
+    assert.equal((await checkDistributedRateLimit(d1, staggeredReq(), staggeredPolicy, 20_000)).allowed, true);
+    assert.equal((await checkDistributedRateLimit(d1, staggeredReq(), staggeredPolicy, 40_000)).allowed, true);
+    assert.equal((await checkDistributedRateLimit(d1, staggeredReq(), staggeredPolicy, 60_001)).allowed, true);
+    const stillFull = await checkDistributedRateLimit(d1, staggeredReq(), staggeredPolicy, 70_001);
+    assert.equal(stillFull.allowed, false);
+    assert.equal(stillFull.retryAfterSeconds, 10);
+    assert.equal((await checkDistributedRateLimit(d1, staggeredReq(), staggeredPolicy, 80_001)).allowed, true);
   } finally {
     db.close();
   }
