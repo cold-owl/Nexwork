@@ -190,4 +190,64 @@ test.describe('Integrated Express runtime, security boundaries, spatial navigati
     expect(monitor.apiServerErrors).toEqual([]);
     monitor.detach();
   });
+  test('Academy JavaScript runs in an opaque-origin Worker without app-origin APIs', async ({ page }) => {
+    await page.goto('/');
+    const result = await page.evaluate(async () => {
+      const frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.title = 'Opaque-origin Academy sandbox test';
+      frame.src = '/academy-sandbox.html';
+      document.body.appendChild(frame);
+
+      return await new Promise<{ eventOrigin: string; payload: Record<string, unknown> }>((resolve, reject) => {
+        const timeout = window.setTimeout(() => {
+          window.removeEventListener('message', onMessage);
+          frame.remove();
+          reject(new Error('Opaque-origin Academy sandbox did not return a result.'));
+        }, 6000);
+
+        const onMessage = (event: MessageEvent) => {
+          if (event.source !== frame.contentWindow || event.origin !== 'null') return;
+          const payload = event.data as Record<string, unknown> | null;
+          if (!payload || payload.type !== 'academy-sandbox-result') return;
+          window.clearTimeout(timeout);
+          window.removeEventListener('message', onMessage);
+          frame.remove();
+          resolve({ eventOrigin: event.origin, payload });
+        };
+
+        window.addEventListener('message', onMessage);
+        frame.addEventListener('load', () => {
+          frame.contentWindow?.postMessage({
+            type: 'academy-sandbox-run',
+            runId: 'e2e-opaque-origin-boundary',
+            code: [
+              'function solve() {',
+              "  const realm = ({}).constructor.constructor('return this')();",
+              '  return JSON.stringify({',
+              '    origin: realm.location.origin,',
+              '    fetch: typeof realm.fetch,',
+              '    worker: typeof realm.Worker,',
+              '    postMessage: typeof realm.postMessage',
+              '  });',
+              '}',
+            ].join('\\n'),
+            tests: [{
+              name: 'Guest code cannot recover app-origin browser APIs',
+              expression: 'solve()',
+              expected: '{"origin":"null","fetch":"undefined","worker":"undefined","postMessage":"undefined"}',
+            }],
+          }, '*');
+        }, { once: true });
+      });
+    });
+
+    expect(result.eventOrigin).toBe('null');
+    expect(result.payload.opaqueOrigin).toBe(true);
+    expect(result.payload.ok).toBe(true);
+    const tests = result.payload.tests as Array<{ name: string; passed: boolean }>;
+    expect(tests).toHaveLength(1);
+    expect(tests[0].passed).toBe(true);
+  });
+
 });
