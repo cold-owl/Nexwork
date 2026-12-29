@@ -16,7 +16,7 @@ export interface PinnedWorkstationCandidate {
 function isNavigableLocalRoute(route: string): boolean {
   if (!route.startsWith('/') || route.startsWith('//')) return false;
   const pathname = route.split(/[?#]/, 1)[0] ?? '';
-  return !/(^|\\/)\:[a-zA-Z0-9_]+/.test(pathname);
+  return !pathname.split('/').some((segment) => segment.startsWith(':'));
 }
 
 /**
