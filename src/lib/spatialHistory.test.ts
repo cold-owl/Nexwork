@@ -9,6 +9,8 @@ import {
   matchesPendingIntentTarget,
   normalizeRouteKey,
   readBrowserHistoryIdx,
+  readBrowserHistoryKey,
+  restoreSpatialHistory,
   updateCurrentHistoryEntryState,
   type SpatialHistoryEntry,
 } from './spatialHistory';
@@ -49,6 +51,65 @@ test('readBrowserHistoryIdx validates non-negative integer idx values only', () 
   assert.equal(readBrowserHistoryIdx(null), null);
   assert.equal(readBrowserHistoryIdx(undefined), null);
   assert.equal(readBrowserHistoryIdx({}), null);
+  assert.equal(readBrowserHistoryKey({ key: 'slot-abc' }), 'slot-abc');
+  assert.equal(readBrowserHistoryKey({ key: 42 }), null);
+  assert.equal(readBrowserHistoryKey(null), null);
+});
+
+test('reload restoration retains the active history slot, previous context, and saved workspace mode', () => {
+  let state = createInitialSpatialHistory(makeEntry(0, '/', { historyKey: 'home-key' }));
+  ({ state } = applyNavigationToHistory(
+    state,
+    makeEntry(1, '/discover', {
+      historyKey: 'discover-key',
+      workspaceMode: 'explore',
+      viewMode: 'district',
+      intent: 'world-travel',
+    }),
+    'PUSH',
+  ));
+  ({ state } = applyNavigationToHistory(
+    state,
+    makeEntry(2, '/wallet?section=dp', {
+      historyKey: 'wallet-key',
+      workspaceMode: 'focused',
+      viewMode: 'district',
+      intent: 'in-app',
+    }),
+    'PUSH',
+  ));
+
+  const restored = restoreSpatialHistory(
+    JSON.stringify(state),
+    makeEntry(2, '/wallet?section=dp', { historyKey: 'wallet-key' }),
+  );
+  assert.equal(restored.currentIdx, 2);
+  assert.equal(restored.entries.length, 3);
+  assert.equal(restored.entries[2].workspaceMode, 'focused');
+  assert.equal(restored.entries[2].intent, 'in-app');
+  assert.equal(getPreviousSpatialContext(restored)?.route, '/discover');
+  assert.equal(getPreviousSpatialContext(restored)?.delta, -1);
+});
+
+test('reload restoration rejects mismatched active routes, browser keys, and malformed storage', () => {
+  const state = createInitialSpatialHistory(makeEntry(0, '/', { historyKey: 'old-key' }));
+  const serialized = JSON.stringify(state);
+
+  const changedKey = restoreSpatialHistory(
+    serialized,
+    makeEntry(0, '/', { historyKey: 'new-key' }),
+  );
+  assert.equal(changedKey.entries.length, 1);
+  assert.equal(changedKey.entries[0].historyKey, 'new-key');
+  assert.equal(getPreviousSpatialContext(changedKey), null);
+
+  const changedRoute = restoreSpatialHistory(serialized, makeEntry(0, '/discover'));
+  assert.equal(changedRoute.entries.length, 1);
+  assert.equal(changedRoute.entries[0].route, '/discover');
+
+  const malformed = restoreSpatialHistory('{not-json', makeEntry(3, '/wallet'));
+  assert.equal(malformed.currentIdx, 3);
+  assert.equal(malformed.entries[0].route, '/wallet');
 });
 
 test('normalizeRouteKey strips hash, trailing slash, and sorts query parameters deterministically', () => {
