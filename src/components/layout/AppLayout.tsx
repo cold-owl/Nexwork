@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { AlertTriangle, Info, UserPlus, X } from 'lucide-react';
+import { AlertTriangle, Eye, Info, UserPlus, X } from 'lucide-react';
 import { UnifiedTopBar } from '../world/UnifiedTopBar';
 import { OfflineIndicator } from '../pwa/OfflineIndicator';
 import { SpatialWorldOverlay } from '../world/SpatialWorldOverlay';
@@ -147,6 +147,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     exitFocusedWorkspace,
     toggleFocusedWorkspace,
     hudHidden,
+    setHudHidden,
     isProjectSanctuary,
     worldReady,
     worldFallback,
@@ -803,6 +804,21 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           worldFallback={worldFallback}
           onOpenWorkspaceFallback={() => beginInAppNavigation(spatialLocation.routeKey)}
         />
+
+        {/* Recovery control when spatial HUD is hidden so users are never trapped */}
+        {hudHidden ? (
+          <button
+            type="button"
+            data-testid="restore-hud-button"
+            onClick={() => setHudHidden(false)}
+            aria-label="Show spatial HUD"
+            className="fixed top-[54px] right-4 min-h-[36px] px-3 bg-canvas/95 border border-[var(--sketch-outline)]/40 hover:border-accent text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.09em] inline-flex items-center gap-1.5 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            style={{ zIndex: SPATIAL_OVERLAY_Z.buildingDirectory + 1 }}
+          >
+            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+            Show HUD
+          </button>
+        ) : null}
 
         {/* Clear resume control when exploring a destination route's 3D room */}
         {!hudHidden && !portalActive && !isHomeHub && !isProjectSanctuary && workspaceMode === 'explore' ? (

@@ -528,6 +528,15 @@ export function SpatialWorldOverlay() {
         </button>
       ) : null}
 
+      {/* Subtle center aim reticle strictly during active first-person exploration */}
+      {showExplorationChrome && !hudHidden && !workspaceVisible && !ownership.portalBlocking && !orientation.activeElevator && !worldFallback ? (
+        <div
+          aria-hidden="true"
+          data-testid="exploration-reticle"
+          className="pointer-events-none fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full border-2 border-[var(--sketch-outline)]/75 bg-surface/80"
+        />
+      ) : null}
+
       {/* Single authoritative proximity activation prompt (owned exclusively by SpatialWorldOverlay) */}
       {ownership.showProximityPrompt && orientation.nearbyInteractable ? (
         <div
@@ -547,6 +556,9 @@ export function SpatialWorldOverlay() {
             </div>
             <div className="font-mono text-[10px] text-ink-muted leading-tight mt-0.5">
               {orientation.nearbyInteractable.label}
+              {orientation.nearbyInteractable.distanceM > 0
+                ? ` · ${orientation.nearbyInteractable.distanceM.toFixed(1)}m`
+                : ''}
             </div>
           </div>
           <button
@@ -614,32 +626,40 @@ export function SpatialWorldOverlay() {
             </span>
             <span className="font-mono text-xs font-bold text-accent">
               L{orientation.activeElevator.currentFloor + 1}
+              {orientation.activeElevator.moving ? ` → L${orientation.activeElevator.targetFloor + 1}` : ''}
             </span>
           </div>
           <div className="divide-y divide-line">
             {orientation.activeElevator.floors
               .slice()
               .reverse()
-              .map((fl) => (
-                <button
-                  key={fl.index}
-                  type="button"
-                  onClick={() =>
-                    window.dispatchEvent(
-                      new CustomEvent(NOCTURNE_ELEVATOR_COMMAND_EVENT, {
-                        detail: {
-                          elevatorId: orientation.activeElevator!.elevatorId,
-                          targetFloor: fl.index,
-                        },
-                      }),
-                    )
-                  }
-                  className="w-full min-h-[36px] px-1 flex items-center justify-between font-mono text-[11px] font-bold cursor-pointer hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
-                >
-                  <span>{fl.label}</span>
-                  <span className="text-ink-muted">{fl.elevationY.toFixed(0)}m</span>
-                </button>
-              ))}
+              .map((fl) => {
+                const isCurrent =
+                  orientation.activeElevator!.currentFloor === fl.index && !orientation.activeElevator!.moving;
+                return (
+                  <button
+                    key={fl.index}
+                    type="button"
+                    aria-current={isCurrent ? 'location' : undefined}
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent(NOCTURNE_ELEVATOR_COMMAND_EVENT, {
+                          detail: {
+                            elevatorId: orientation.activeElevator!.elevatorId,
+                            targetFloor: fl.index,
+                          },
+                        }),
+                      )
+                    }
+                    className={`w-full min-h-[36px] px-1 flex items-center justify-between font-mono text-[11px] font-bold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
+                      isCurrent ? 'text-accent' : 'text-ink hover:text-accent'
+                    }`}
+                  >
+                    <span>{fl.label}</span>
+                    <span className="text-ink-muted">{fl.elevationY.toFixed(0)}m</span>
+                  </button>
+                );
+              })}
           </div>
         </aside>
       ) : null}

@@ -721,7 +721,20 @@ export function UnifiedTopBar() {
                             {rm.buildingName} · {rm.floorLabel}
                           </div>
                         </button>
-                        <DoorOpen className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openAppRoute(targetRoute)}
+                            aria-label={`Open ${rm.roomName} workspace`}
+                            title="Open workspace directly"
+                            data-testid={`switcher-open-app-${rm.roomId}`}
+                            className="min-h-[30px] px-1.5 font-mono text-[10px] font-bold text-ink-muted hover:text-accent inline-flex items-center gap-0.5 cursor-pointer"
+                          >
+                            App
+                            <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                          <DoorOpen className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -829,29 +842,41 @@ export function UnifiedTopBar() {
                           {isExpanded ? (
                             <div className="mt-1.5 pl-6 divide-y divide-line/60">
                               {rooms.map(({ room: rm, route: targetRoute }) => (
-                                <button
-                                  key={rm.roomId}
-                                  type="button"
-                                  data-room-id={rm.roomId}
-                                  data-district-id={rm.districtId}
-                                  onClick={() =>
-                                    openPhysicalDestination({
-                                      route: targetRoute,
-                                      districtId: rm.districtId,
-                                      buildingId: rm.buildingId,
-                                      roomId: rm.roomId,
-                                      mode: 'room',
-                                    })
-                                  }
-                                  className="w-full py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:text-accent"
-                                >
-                                  <span className="text-[11.5px] font-semibold text-ink truncate">
-                                    {rm.roomName}
-                                  </span>
-                                  <span className="font-mono text-[9.5px] text-ink-muted shrink-0">
-                                    {rm.floorLabel}
-                                  </span>
-                                </button>
+                                <div key={rm.roomId} className="py-1.5 flex items-center justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    data-room-id={rm.roomId}
+                                    data-district-id={rm.districtId}
+                                    onClick={() =>
+                                      openPhysicalDestination({
+                                        route: targetRoute,
+                                        districtId: rm.districtId,
+                                        buildingId: rm.buildingId,
+                                        roomId: rm.roomId,
+                                        mode: 'room',
+                                      })
+                                    }
+                                    className="min-w-0 flex-1 text-left cursor-pointer hover:text-accent flex items-center justify-between gap-2"
+                                  >
+                                    <span className="text-[11.5px] font-semibold text-ink truncate">
+                                      {rm.roomName}
+                                    </span>
+                                    <span className="font-mono text-[9.5px] text-ink-muted shrink-0">
+                                      {rm.floorLabel}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openAppRoute(targetRoute)}
+                                    aria-label={`Open ${rm.roomName} workspace`}
+                                    title="Open workspace directly"
+                                    data-testid={`switcher-open-app-${rm.roomId}`}
+                                    className="px-1 font-mono text-[9.5px] font-bold text-ink-muted hover:text-accent inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
+                                  >
+                                    App
+                                    <ArrowUpRight className="w-2.5 h-2.5" aria-hidden="true" />
+                                  </button>
+                                </div>
                               ))}
                             </div>
                           ) : null}

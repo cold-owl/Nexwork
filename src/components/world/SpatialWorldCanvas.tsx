@@ -3715,7 +3715,20 @@ export default function SpatialWorldCanvas() {
         y: anchor.localCamPos.y,
         z: center.z + anchor.localCamPos.z,
       });
+      if (activeCinematicEntry) {
+        const door = physicsWorld.doors.find((item) => item.id === activeCinematicEntry!.path.districtId + ':door:main');
+        if (door) door.manualOpen = false;
+        activeCinematicEntry = null;
+      }
+      if (activeAtlasTrajectory) {
+        const door = physicsWorld.doors.find((item) => item.id === activeAtlasTrajectory!.path.districtId + ':door:main');
+        if (door) door.manualOpen = false;
+        activeAtlasTrajectory = null;
+      }
+      activePresetTransition = null;
       activeChoreography = null;
+      pushCameraHistory();
+      activeCameraPreset = 'free';
       activeInteriorDistrictId = targetId;
       activeMasterplanDistrictId = targetId;
       flightStartPos.copy(baseCameraPos);
@@ -3727,6 +3740,7 @@ export default function SpatialWorldCanvas() {
       );
       flightTotalDist = flightStartPos.distanceTo(desiredPos);
       emitChoreographyState('engage', targetId, anchor.id);
+      emitCameraState(false);
       runMasterplanStreaming(performance.now(), true);
       needsRender = true;
       scheduleTick();

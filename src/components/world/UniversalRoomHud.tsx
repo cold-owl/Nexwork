@@ -45,8 +45,10 @@ import {
   NOCTURNE_ATLAS_STATE_EVENT,
   NOCTURNE_CAMERA_PRESET_EVENT,
   NOCTURNE_CAMERA_STATE_EVENT,
+  NOCTURNE_CHOREOGRAPHY_STATE_EVENT,
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_INTERACTION_STATE_EVENT,
+  NOCTURNE_INTERIOR_ANCHOR_EVENT,
   NOCTURNE_OPEN_TERMINAL_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
@@ -60,6 +62,17 @@ import {
   type SpatialInteractionStateSnapshot,
   type TransitJourneySnapshot,
 } from '../../lib/nocturneEvents';
+import {
+  isSameChoreographyForHud,
+  resolveInteriorAtriumSnapshot,
+  type ChoreographySnapshot,
+  type InteriorAtriumSnapshot,
+} from '../../lib/interiorAtriumAnchors';
+import type { InteriorAnchorSpec } from '../../lib/nocturneChoreography';
+import {
+  InteriorAtriumBaysMenu,
+  InteriorAtriumBaysPanel,
+} from './InteriorAtriumBaysMenu';
 import { shouldShowWorldExplorationChrome } from '../../lib/nocturneNavigation';
 import {
   SPATIAL_OVERLAY_Z,
@@ -162,6 +175,7 @@ function renderActionIcon(icon: ContextualActionIcon) {
 export interface UniversalRoomHudViewProps {
   hudState: RoomHudState;
   contextualActions: ContextualActionResolution;
+  interiorAtrium?: InteriorAtriumSnapshot | null;
   realtimeLabel: string;
   portalLabel: string;
   workspaceReopenVisible?: boolean;
@@ -177,6 +191,8 @@ export interface UniversalRoomHudViewProps {
   onReturnBuilding: () => void;
   onReturnAtlas: () => void;
   onExecuteContextualAction: (action: ResolvedContextualHudAction) => void;
+  onSelectInteriorAnchor?: (anchor: InteriorAnchorSpec) => void;
+  onOpenAnchorRoute?: (route: string) => void;
 }
 
 /**
@@ -189,6 +205,7 @@ export interface UniversalRoomHudViewProps {
 export function UniversalRoomHudView({
   hudState,
   contextualActions,
+  interiorAtrium = null,
   realtimeLabel,
   portalLabel,
   workspaceReopenVisible = false,
@@ -204,6 +221,8 @@ export function UniversalRoomHudView({
   onReturnBuilding,
   onReturnAtlas,
   onExecuteContextualAction,
+  onSelectInteriorAnchor,
+  onOpenAnchorRoute,
 }: UniversalRoomHudViewProps) {
   const isMobile =
     hudState.responsiveMode === 'mobile-sheet' || viewportWidth < 768;
@@ -215,18 +234,21 @@ export function UniversalRoomHudView({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [floorMenuOpen, setFloorMenuOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [baysMenuOpen, setBaysMenuOpen] = useState(false);
   const [pendingConfirmAction, setPendingConfirmAction] =
     useState<ResolvedContextualHudAction | null>(null);
 
   const asideRef = useRef<HTMLElement | null>(null);
   const toolsToggleRef = useRef<HTMLButtonElement | null>(null);
   const floorToggleRef = useRef<HTMLButtonElement | null>(null);
+  const baysToggleRef = useRef<HTMLButtonElement | null>(null);
   const detailsToggleRef = useRef<HTMLButtonElement | null>(null);
 
   // Clear stale popovers/confirmations whenever the active room changes.
   useEffect(() => {
     setFloorMenuOpen(false);
     setToolsMenuOpen(false);
+    setBaysMenuOpen(false);
     setPendingConfirmAction(null);
   }, [hudState.identity.roomId]);
 
@@ -278,7 +300,7 @@ export function UniversalRoomHudView({
 
   // Scoped Escape handling: close open HUD confirmation/menus before Escape exits the 3D room.
   useEffect(() => {
-    if (!pendingConfirmAction && !toolsMenuOpen && !floorMenuOpen && !detailsOpen) return;
+    if (!pendingConfirmAction && !toolsMenuOpen && !baysMenuOpen && !floorMenuOpen && !detailsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (pendingConfirmAction) {
@@ -290,6 +312,11 @@ export function UniversalRoomHudView({
         e.stopPropagation();
         setToolsMenuOpen(false);
         toolsToggleRef.current?.focus();
+      } else if (baysMenuOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setBaysMenuOpen(false);
+        baysToggleRef.current?.focus();
       } else if (floorMenuOpen) {
         e.preventDefault();
         e.stopPropagation();
@@ -304,7 +331,7 @@ export function UniversalRoomHudView({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [pendingConfirmAction, toolsMenuOpen, floorMenuOpen, detailsOpen]);
+  }, [pendingConfirmAction, toolsMenuOpen, baysMenuOpen, floorMenuOpen, detailsOpen]);
 
   const motionClass = isStaticMotion ? 'transition-none' : 'transition-colors duration-150';
   const displayState = hudState.display;
@@ -333,6 +360,7 @@ export function UniversalRoomHudView({
     if (!action.available || !action.dispatch) return;
     if (action.requiresConfirmation) {
       setToolsMenuOpen(false);
+      setBaysMenuOpen(false);
       setFloorMenuOpen(false);
       setPendingConfirmAction(action);
       return;
@@ -372,6 +400,97 @@ export function UniversalRoomHudView({
         className="absolute inset-y-0 left-0 w-[2px]"
         style={{ backgroundColor: hudState.identity.accentHex }}
       />
+
+      {/* Active upward-opening popover slot (outside Row 2's overflow-x-auto so menus never clip) */}
+      {(toolsMenuOpen && contextualActions.secondaryActions.length > 0) ||
+      (baysMenuOpen && interiorAtrium && onSelectInteriorAnchor) ||
+      (floorMenuOpen && hudState.navigation.totalFloors > 1) ? (
+        <div
+          className="absolute left-3 bottom-full mb-1.5 max-w-[calc(100vw-32px)]"
+          style={{ zIndex: SPATIAL_OVERLAY_Z.hudRail + 5 }}
+        >
+          {toolsMenuOpen && contextualActions.secondaryActions.length > 0 ? (
+            <div
+              role="menu"
+              aria-label="Room contextual tools"
+              data-testid="hud-context-menu"
+              className="min-w-[232px] max-w-[min(300px,calc(100vw-32px))] max-h-[min(320px,50vh)] overflow-y-auto bg-[#0e1014] border border-[#3a414e] py-1"
+            >
+              {contextualActions.secondaryActions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  role="menuitem"
+                  disabled={!action.available}
+                  onClick={() => triggerAction(action)}
+                  data-testid={`hud-menu-action-${action.id}`}
+                  className={`w-full px-2.5 py-2 text-left flex items-start gap-2 font-mono ${motionClass} ${focusClass} ${
+                    action.available
+                      ? 'text-[#d5dae2] hover:bg-[#191d24] cursor-pointer'
+                      : 'text-[#6a7280] cursor-not-allowed'
+                  }`}
+                >
+                  <span className="mt-0.5">{renderActionIcon(action.icon)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[10px] font-medium leading-tight">
+                      {action.label}
+                      {action.requiresConfirmation ? ' · Confirm' : ''}
+                    </span>
+                    <span className="block text-[8.5px] text-[#848d9b] leading-snug mt-0.5">
+                      {action.available ? action.description : action.disabledReason ?? 'Unavailable'}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {baysMenuOpen && interiorAtrium && onSelectInteriorAnchor ? (
+            <InteriorAtriumBaysPanel
+              snapshot={interiorAtrium}
+              motionClass={motionClass}
+              focusClass={focusClass}
+              onSelectAnchor={(anchor) => {
+                setBaysMenuOpen(false);
+                onSelectInteriorAnchor(anchor);
+              }}
+              onOpenAnchorRoute={(route) => {
+                setBaysMenuOpen(false);
+                onOpenAnchorRoute?.(route);
+              }}
+            />
+          ) : null}
+
+          {floorMenuOpen && hudState.navigation.totalFloors > 1 ? (
+            <div
+              role="menu"
+              aria-label="Building floors"
+              data-testid="hud-floor-menu"
+              className="min-w-[168px] max-h-[min(300px,45vh)] overflow-y-auto bg-[#0e1014] border border-[#3a414e] py-1"
+            >
+              {hudState.navigation.availableFloors.map((floor) => (
+                <button
+                  key={floor.index}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setFloorMenuOpen(false);
+                    onSwitchFloor(floor.index);
+                  }}
+                  className={`w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left font-mono text-[9.5px] cursor-pointer ${motionClass} ${focusClass} ${
+                    floor.isCurrent
+                      ? 'bg-[#222833] text-[#eef1f5]'
+                      : 'text-[#aeb6c3] hover:bg-[#191d24] hover:text-[#eef1f5]'
+                  }`}
+                >
+                  <span>{floor.label}</span>
+                  <span className="text-[#7e8796]">{floor.roomCount} rm</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Row 1: Room Identity & Read-Only Environment Status */}
       <div className="pl-3 pr-2 py-2 flex items-center justify-between gap-3 border-b border-[#252a33]">
@@ -496,6 +615,7 @@ export function UniversalRoomHudView({
             onClick={() => {
               setDetailsOpen((prev) => !prev);
               setToolsMenuOpen(false);
+              setBaysMenuOpen(false);
               setFloorMenuOpen(false);
             }}
             aria-expanded={detailsOpen}
@@ -592,6 +712,12 @@ export function UniversalRoomHudView({
               Sync: <span className="text-[#c5ccd6]">{realtimeLabel}</span>
             </span>
           ) : null}
+          {!isFallback ? (
+            <span>
+              Controls:{' '}
+              <span className="text-[#c5ccd6]">WASD walk · Shift run · Drag look · E interact</span>
+            </span>
+          ) : null}
           {secondaryIndicators.map((indicator) => (
             <span key={indicator.id} className="uppercase tracking-[0.06em]">
               {indicator.label}:{' '}
@@ -651,6 +777,7 @@ export function UniversalRoomHudView({
                 type="button"
                 onClick={() => {
                   setToolsMenuOpen((prev) => !prev);
+                  setBaysMenuOpen(false);
                   setFloorMenuOpen(false);
                 }}
                 aria-expanded={toolsMenuOpen}
@@ -665,44 +792,32 @@ export function UniversalRoomHudView({
                   <ChevronUp className="w-3 h-3" aria-hidden="true" />
                 )}
               </button>
-
-              {toolsMenuOpen ? (
-                <div
-                  role="menu"
-                  aria-label="Room contextual tools"
-                  data-testid="hud-context-menu"
-                  className="absolute left-0 bottom-9 min-w-[232px] max-w-[300px] bg-[#0e1014] border border-[#3a414e] py-1"
-                  style={{ zIndex: SPATIAL_OVERLAY_Z.hudRail + 5 }}
-                >
-                  {contextualActions.secondaryActions.map((action) => (
-                    <button
-                      key={action.id}
-                      type="button"
-                      role="menuitem"
-                      disabled={!action.available}
-                      onClick={() => triggerAction(action)}
-                      data-testid={`hud-menu-action-${action.id}`}
-                      className={`w-full px-2.5 py-2 text-left flex items-start gap-2 font-mono ${motionClass} ${focusClass} ${
-                        action.available
-                          ? 'text-[#d5dae2] hover:bg-[#191d24] cursor-pointer'
-                          : 'text-[#6a7280] cursor-not-allowed'
-                      }`}
-                    >
-                      <span className="mt-0.5">{renderActionIcon(action.icon)}</span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[10px] font-medium leading-tight">
-                          {action.label}
-                          {action.requiresConfirmation ? ' · Confirm' : ''}
-                        </span>
-                        <span className="block text-[8.5px] text-[#848d9b] leading-snug mt-0.5">
-                          {action.available ? action.description : action.disabledReason ?? 'Unavailable'}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
             </div>
+          ) : null}
+
+          {/* Interior Atrium Bays (sculpted DISTRICT_ARCHITECTURE_SPECS camera anchors) */}
+          {interiorAtrium && onSelectInteriorAnchor ? (
+            <InteriorAtriumBaysMenu
+              snapshot={interiorAtrium}
+              open={baysMenuOpen}
+              showPanel={false}
+              motionClass={motionClass}
+              focusClass={focusClass}
+              toggleRef={baysToggleRef}
+              onToggle={() => {
+                setBaysMenuOpen((prev) => !prev);
+                setToolsMenuOpen(false);
+                setFloorMenuOpen(false);
+              }}
+              onSelectAnchor={(anchor) => {
+                setBaysMenuOpen(false);
+                onSelectInteriorAnchor(anchor);
+              }}
+              onOpenAnchorRoute={(route) => {
+                setBaysMenuOpen(false);
+                onOpenAnchorRoute?.(route);
+              }}
+            />
           ) : null}
 
           <div aria-hidden="true" className="h-5 w-px bg-[#2b313c] mx-0.5 shrink-0" />
@@ -741,6 +856,7 @@ export function UniversalRoomHudView({
                 onClick={() => {
                   setFloorMenuOpen((prev) => !prev);
                   setToolsMenuOpen(false);
+                  setBaysMenuOpen(false);
                 }}
                 aria-expanded={floorMenuOpen}
                 aria-haspopup="menu"
@@ -750,35 +866,6 @@ export function UniversalRoomHudView({
                 <Layers className="w-3 h-3 text-[#8c95a4]" aria-hidden="true" />
                 <span>L{hudState.navigation.floorIndex + 1}</span>
               </button>
-              {floorMenuOpen ? (
-                <div
-                  role="menu"
-                  aria-label="Building floors"
-                  data-testid="hud-floor-menu"
-                  className="absolute left-0 bottom-9 min-w-[168px] bg-[#0e1014] border border-[#3a414e] py-1"
-                  style={{ zIndex: SPATIAL_OVERLAY_Z.hudRail + 5 }}
-                >
-                  {hudState.navigation.availableFloors.map((floor) => (
-                    <button
-                      key={floor.index}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setFloorMenuOpen(false);
-                        onSwitchFloor(floor.index);
-                      }}
-                      className={`w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left font-mono text-[9.5px] cursor-pointer ${motionClass} ${focusClass} ${
-                        floor.isCurrent
-                          ? 'bg-[#222833] text-[#eef1f5]'
-                          : 'text-[#aeb6c3] hover:bg-[#191d24] hover:text-[#eef1f5]'
-                      }`}
-                    >
-                      <span>{floor.label}</span>
-                      <span className="text-[#7e8796]">{floor.roomCount} rm</span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
             </div>
           ) : null}
 
@@ -899,6 +986,11 @@ export function UniversalRoomHud({
   const [cameraState, setCameraState] = useState<CameraStateSnapshot | null>(null);
   const [orientation, setOrientation] = useState<NocturneOrientationSnapshot | null>(null);
   const [atlasState, setAtlasState] = useState<AtlasStateSnapshot | null>(null);
+  const [choreography, setChoreography] = useState<ChoreographySnapshot>({
+    state: 'explore',
+    districtId: null,
+    anchorId: null,
+  });
   const [travelRoomId, setTravelRoomId] = useState<string | null>(null);
   const [exitedToExterior, setExitedToExterior] = useState(false);
   const [homeRoam, setHomeRoam] = useState(false);
@@ -996,6 +1088,17 @@ export function UniversalRoomHud({
       }
     };
 
+    const onChoreographyState = (e: Event) => {
+      const detail = (e as CustomEvent<Partial<ChoreographySnapshot>>).detail;
+      if (!detail?.state) return;
+      const next: ChoreographySnapshot = {
+        state: detail.state,
+        districtId: detail.districtId ?? null,
+        anchorId: detail.anchorId ?? null,
+      };
+      setChoreography((prev) => (isSameChoreographyForHud(prev, next) ? prev : next));
+    };
+
     const unsubDisplayState = worldDisplayController.onStateChange(() => {
       setDisplayVisualVersion((v) => v + 1);
     });
@@ -1011,6 +1114,7 @@ export function UniversalRoomHud({
     window.addEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
     window.addEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
     window.addEventListener(NOCTURNE_INTERACTION_STATE_EVENT, onInteraction);
+    window.addEventListener(NOCTURNE_CHOREOGRAPHY_STATE_EVENT, onChoreographyState);
 
     return () => {
       if (interactionTimerRef.current !== null) {
@@ -1027,6 +1131,7 @@ export function UniversalRoomHud({
       window.removeEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
       window.removeEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
       window.removeEventListener(NOCTURNE_INTERACTION_STATE_EVENT, onInteraction);
+      window.removeEventListener(NOCTURNE_CHOREOGRAPHY_STATE_EVENT, onChoreographyState);
     };
   }, []);
 
@@ -1246,6 +1351,41 @@ export function UniversalRoomHud({
     [currentRoute, worldFallback, onOpenWorkspaceFallback, dynamicContext, handleCameraPreset],
   );
 
+  const interiorAtrium = useMemo(() => {
+    if (!hudState || !isVisible) return null;
+    return resolveInteriorAtriumSnapshot({
+      roomDistrictId: hudState.identity.districtId,
+      inBuilding: Boolean(cameraState?.inBuilding || orientation?.insideBuilding),
+      worldFallback,
+      choreography,
+    });
+  }, [hudState, isVisible, cameraState?.inBuilding, orientation?.insideBuilding, worldFallback, choreography]);
+
+  const handleSelectInteriorAnchor = useCallback(
+    (anchor: InteriorAnchorSpec) => {
+      const targetDistrictId = interiorAtrium?.districtId ?? hudState?.identity.districtId;
+      if (!targetDistrictId) return;
+      window.dispatchEvent(
+        new CustomEvent(NOCTURNE_INTERIOR_ANCHOR_EVENT, {
+          detail: { districtId: targetDistrictId, anchorId: anchor.id },
+        }),
+      );
+    },
+    [interiorAtrium?.districtId, hudState?.identity.districtId],
+  );
+
+  const handleOpenAnchorRoute = useCallback(
+    (route: string) => {
+      if (!route.startsWith('/') || route.startsWith('//') || route.includes(':')) return;
+      window.dispatchEvent(
+        new CustomEvent<{ route: string; intent: 'in-app' }>('nocturne:navigate', {
+          detail: { route, intent: 'in-app' },
+        }),
+      );
+    },
+    [],
+  );
+
   if (!isVisible || !hudState || !contextualActions) return null;
 
   const realtimeLabel = formatRealtimeStatusLabel(
@@ -1271,6 +1411,7 @@ export function UniversalRoomHud({
     <UniversalRoomHudView
       hudState={hudState}
       contextualActions={contextualActions}
+      interiorAtrium={interiorAtrium}
       realtimeLabel={realtimeLabel}
       portalLabel={portalLabel}
       workspaceReopenVisible={workspaceReopenVisible}
@@ -1286,6 +1427,8 @@ export function UniversalRoomHud({
       onReturnBuilding={handleReturnBuilding}
       onReturnAtlas={handleReturnAtlas}
       onExecuteContextualAction={handleExecuteContextualAction}
+      onSelectInteriorAnchor={handleSelectInteriorAnchor}
+      onOpenAnchorRoute={handleOpenAnchorRoute}
     />
   );
 }
