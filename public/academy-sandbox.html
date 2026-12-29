@@ -18,7 +18,7 @@
     return;
   }
 
-  const workerSource = String.raw\`'use strict';
+  const workerSource = String.raw`'use strict';
 
 const workerScope = self;
 const nativePostMessage = workerScope.postMessage.bind(workerScope);
@@ -167,7 +167,7 @@ workerScope.addEventListener('message', (event) => {
     });
   }
 });
-\`;
+`;
 
   let activeWorker = null;
   let activeObjectUrl = null;

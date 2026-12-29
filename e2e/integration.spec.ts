@@ -196,9 +196,6 @@ test.describe('Integrated Express runtime, security boundaries, spatial navigati
       const frame = document.createElement('iframe');
       frame.setAttribute('sandbox', 'allow-scripts');
       frame.title = 'Opaque-origin Academy sandbox test';
-      frame.src = '/academy-sandbox.html';
-      document.body.appendChild(frame);
-
       return await new Promise<{ eventOrigin: string; payload: Record<string, unknown> }>((resolve, reject) => {
         const timeout = window.setTimeout(() => {
           window.removeEventListener('message', onMessage);
@@ -239,6 +236,8 @@ test.describe('Integrated Express runtime, security boundaries, spatial navigati
             }],
           }, '*');
         }, { once: true });
+        frame.src = '/academy-sandbox.html';
+        document.body.appendChild(frame);
       });
     });
 

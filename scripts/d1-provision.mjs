@@ -373,6 +373,38 @@ export const EXPECTED_FULL_TABLES = Object.freeze([
   'user_coordination_preferences', 'user_eligibility_declarations', 'user_personalization', 'users',
 ]);
 
+export const MIGRATION_CREATED_TABLES = Object.freeze({
+  '0026_the_academy.sql': [
+    'academy_learner_profiles', 'academy_lesson_progress', 'academy_concept_mastery',
+    'academy_submissions', 'academy_mentor_messages', 'academy_forum_posts',
+    'academy_forum_replies', 'academy_forum_reports',
+  ],
+  '0027_ai_authored_academy_plans.sql': ['academy_generated_plans'],
+  '0028_academy_integrity_and_quotas.sql': ['academy_lesson_sessions', 'academy_ai_usage_reservations'],
+  '0029_distributed_rate_limits.sql': ['rate_limit_buckets'],
+  '0030_academy_session_lifecycle.sql': ['academy_session_heartbeats', 'academy_video_metadata'],
+  '0031_realtime_tickets.sql': ['realtime_ws_tickets'],
+  '0032_sliding_rate_limit_events.sql': ['rate_limit_events'],
+  '0033_user_personalization.sql': ['user_personalization'],
+});
+
+/**
+ * Expected table inventory for a contiguous migration prefix. Tables created by
+ * migrations that are still pending are excluded; the 0001-0025 base inventory
+ * therefore resolves to 175 tables, and 0033 resolves to all 192 tables.
+ */
+export function expectedTablesForMigrationPrefix(migrationNames = []) {
+  const applied = new Set(migrationNames);
+  const notYetCreated = new Set(
+    Object.entries(MIGRATION_CREATED_TABLES)
+      .filter(([migration]) => !applied.has(migration))
+      .flatMap(([, tables]) => tables),
+  );
+  return EXPECTED_FULL_TABLES.filter((name) => !notYetCreated.has(name));
+}
+
+const TABLE_MANIFEST_START_MIGRATION_COUNT = 25;
+
 /**
  * Strictly validates that applied migrations in d1_migrations form a duplicate-free,
  * gap-free, in-order contiguous prefix of the expected migration sequence.
@@ -681,6 +713,13 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
   );
   const fullTableSet = new Set(EXPECTED_FULL_TABLES);
   const ledger = validateMigrationLedgerOrder(migrationNames, ALL_MIGRATIONS_FULL);
+  const expectedPrefixTables =
+    ledger.isContiguousPrefix && migrationNames.length >= TABLE_MANIFEST_START_MIGRATION_COUNT
+      ? expectedTablesForMigrationPrefix(migrationNames)
+      : null;
+  const missingExpectedTables = expectedPrefixTables
+    ? expectedPrefixTables.filter((name) => !tableNames.includes(name))
+    : [];
   // The three legacy ledgers exist on the live 0021 schema and are intentionally
   // removed by 0023. Permit only this explicit set while 0023 is still pending.
   const cleanupPending = ledger.pending.includes('0023_remove_legacy_currencies.sql');
@@ -750,6 +789,25 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
     };
   }
 
+  if (expectedPrefixTables && missingExpectedTables.length > 0) {
+    reasons.push(
+      `The contiguous migration ledger is through ${migrationNames.at(-1)}, but ${missingExpectedTables.length} expected table(s) are missing: ${missingExpectedTables.join(', ')}`,
+    );
+    return {
+      status: 'INCONSISTENT_STATE',
+      safeToMigrate: false,
+      reasons,
+      tableNames,
+      unexpectedTables,
+      appliedMigrations: migrationNames,
+      pendingMigrations: ledger.pending,
+      ledger,
+      expectedTableCount: expectedPrefixTables.length,
+      missingExpectedTables,
+      nonEmptyTables,
+    };
+  }
+
   // Read-only 0023 preflight: prove every currently required retired table is
   // empty and has no inbound FK from an active table before declaring the plan ready.
   // The separate destructive approval is still required by migrate mode.
@@ -801,6 +859,8 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
       safeToMigrate: false,
       reasons: [`All ${ALL_MIGRATIONS_FULL.length} contiguous migrations (${MIGRATION_RANGE_LABEL}) and ${EXPECTED_FULL_TABLES.length} expected tables are already present.`],
       tableNames,
+      expectedTableCount: expectedPrefixTables?.length ?? EXPECTED_FULL_TABLES.length,
+      missingExpectedTables,
       unexpectedTables,
       appliedMigrations: migrationNames,
       pendingMigrations: [],
@@ -842,6 +902,8 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
     appliedMigrations: migrationNames,
     pendingMigrations: ledger.pending,
     ledger,
+    expectedTableCount: expectedPrefixTables?.length ?? null,
+    missingExpectedTables,
     nonEmptyTables,
     ...(cleanupPreflight ? { cleanupPreflight } : {}),
   };
@@ -1329,58 +1391,11 @@ function runInspect(targetFlag) {
   console.log(`\n=== Draftwork D1 Inspection (${DATABASE_NAME} / ${targetFlag}) ===`);
   console.log('\n1. Running wrangler d1 migrations list...');
   runWrangler(['d1', 'migrations', 'list', DATABASE_NAME, targetFlag], { inheritOutput: true });
-
-  console.log('\n2. Inspecting sqlite_master objects and d1_migrations ledger...');
-  const objects = collectRemoteObjects(targetFlag);
-  const migrationNames = collectMigrationNames(objects, targetFlag);
-  const userTables = objects
-    .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
-    .map((o) => String(o.name));
-
-  // Verify table inventory BEFORE issuing individual COUNT(*) queries
-  const expectedSet = new Set(EXPECTED_TABLES);
-  const unexpectedTables = userTables.filter((name) => !expectedSet.has(name));
-  const missingTables = EXPECTED_TABLES.filter((name) => !userTables.includes(name));
-  let rowCounts = {};
-  if (userTables.length > 0 && unexpectedTables.length === 0) {
-    if (missingTables.length === 0) {
-      console.log(`\n3. All ${EXPECTED_TABLES.length} expected tables found. Counting rows per table...`);
-      rowCounts = collectRowCounts(EXPECTED_TABLES, targetFlag);
-    } else {
-      console.log(
-        `\n3. Partial schema (${userTables.length}/${EXPECTED_TABLES.length} expected tables). Counting existing tables...`,
-      );
-      rowCounts = collectRowCounts(userTables, targetFlag);
-    }
-  } else if (unexpectedTables.length > 0) {
-    console.log(`\n3. Unexpected table(s) detected (${unexpectedTables.join(', ')}). Skipping row-count queries.`);
-  }
-
-  const state = evaluateRemoteState(objects, migrationNames, rowCounts);
-
-  console.log('\n=== Remote State Report ===');
-  console.log(`Status:              ${state.status}`);
-  console.log(`Safe to migrate now: ${state.safeToMigrate ? 'YES (awaiting explicit approval)' : 'NO'}`);
-  console.log(`User tables found:   ${state.tableNames.length}/${EXPECTED_TABLES.length}`);
-  console.log(`Migrations table:    ${state.hasMigrationsTable ? 'present' : 'not yet created'}`);
-  console.log(`Recorded migrations: ${state.appliedMigrations.length > 0 ? state.appliedMigrations.join(', ') : '(none)'}`);
-  if (state.nonEmptyTables.length > 0) {
-    console.log('Non-empty tables:');
-    for (const entry of state.nonEmptyTables) {
-      console.log(`  - ${entry.table}: ${entry.count} row(s)`);
-    }
-  } else {
-    console.log('Non-empty tables:    (none)');
-  }
-  if (state.reasons.length > 0) {
-    console.log('Notes / Blockers:');
-    for (const reason of state.reasons) {
-      console.log(`  - ${reason}`);
-    }
-  }
-  return state;
+  console.log(`\n2. Inspecting all current user tables and validating the contiguous ${MIGRATION_RANGE_LABEL} schema prefix...`);
+  const plan = runPlanUpgrade(targetFlag);
+  console.log(`Migrations table:    ${plan.hasMigrationsTable ? 'present' : 'not yet created'}`);
+  return plan;
 }
-
 function runVerify(targetFlag) {
   console.log(`\n=== Draftwork D1 Schema Verification (${DATABASE_NAME} / ${targetFlag}) ===`);
   const objects = collectRemoteObjects(targetFlag);
@@ -1507,6 +1522,14 @@ function runPlanUpgrade(targetFlag) {
   console.log(`Safe to upgrade:     ${plan.safeToMigrate && seq.ok ? 'YES (contiguous additive sequence)' : 'NO'}`);
   console.log(`Applied migrations:  ${plan.appliedMigrations.length}/${ALL_MIGRATIONS_FULL.length}`);
   console.log(`Pending migrations:  ${plan.pendingMigrations.length}`);
+  console.log(`User tables:         ${plan.tableNames.length}/${plan.expectedTableCount ?? 'manifest not asserted for this prefix'}`);
+  console.log(`Table row counts:    ${userTables.length}/${userTables.length} inspected`);
+  if (plan.nonEmptyTables.length > 0) {
+    console.log('Non-empty tables:');
+    for (const entry of plan.nonEmptyTables) console.log(`  - ${entry.table}: ${entry.count} row(s)`);
+  } else {
+    console.log('Non-empty tables:    (none; all current user tables were counted)');
+  }
   if (plan.pendingMigrations.length > 0) {
     for (const name of plan.pendingMigrations) console.log(`  - ${name}`);
   }
@@ -1519,7 +1542,8 @@ function runPlanUpgrade(targetFlag) {
     console.log(`  - Incoming active-table FK references: ${plan.cleanupPreflight.incomingFkRefs.length}`);
     console.log('  - Separate destructive approval is still required when running migrate mode.');
   }
-  return { ...plan, seqOk: seq.ok };
+  const hasMigrationsTable = objects.some((o) => o.type === 'table' && String(o.name) === 'd1_migrations');
+  return { ...plan, seqOk: seq.ok, hasMigrationsTable };
 }
 
 function collectLegacyIncomingFkRefs(userTables, targetFlag) {
@@ -1599,9 +1623,7 @@ function main() {
   if (mode === 'inspect') {
     const state = runInspect(targetFlag);
     if (
-      state.status === 'UNEXPECTED_TABLES' ||
-      state.status === 'INCONSISTENT_STATE' ||
-      state.status === 'ALREADY_PARTIAL_SCHEMA'
+      !state.seqOk || (!state.safeToMigrate && state.status !== 'FULL_SCHEMA_UP_TO_DATE')
     ) {
       console.error('\nSTOPPED: Remote database state requires manual review before applying migrations.');
       process.exit(1);
@@ -1646,7 +1668,7 @@ function main() {
   }
 
   if (mode === 'migrate') {
-    // The production upgrade target is the complete contiguous sequence (0001-0026).
+    // The production upgrade target is the complete contiguous sequence (0001-0033).
     const plan = runPlanUpgrade(targetFlag);
     if (!plan.seqOk) {
       console.error('\nSTOPPED: Migration files are not a valid contiguous sequence.');

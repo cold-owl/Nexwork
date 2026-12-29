@@ -28,6 +28,7 @@ import {
 } from '../../src/lib/nocturneRealtime.ts';
 import { bytesToBase64Url, sha256Hex } from './crypto.ts';
 import { jsonResponse, parseAllowedOrigins } from './http.ts';
+import { checkDistributedRateLimit } from './rateLimit.ts';
 import { GLOBAL_REALTIME_DO_NAME } from './realtimeDo.ts';
 import type { UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
@@ -160,22 +161,33 @@ export async function handleRealtimeHttpRoute(
     }
 
     const nowMs = Date.now();
-    const windowCutoffIso = new Date(nowMs - TICKET_RATE_WINDOW_MS).toISOString();
-    const recentRow = await env.DB
-      .prepare(
-        `SELECT COUNT(*) AS cnt FROM realtime_ws_tickets
-         WHERE user_id = ? AND created_at > ?`,
-      )
-      .bind(auth.user.id, windowCutoffIso)
-      .first<{ cnt: number }>();
+    const strictEnvironment = ['production', 'staging'].includes((env.ENVIRONMENT ?? '').toLowerCase());
+    const userSubject = await sha256Hex(`draftwork-realtime-ticket:${auth.user.id}`);
+    const ticketRateLimit = await checkDistributedRateLimit(
+      env.DB,
+      request,
+      { bucket: 'realtime-ticket', maxRequests: TICKET_RATE_MAX_PER_WINDOW, windowMs: TICKET_RATE_WINDOW_MS },
+      nowMs,
+      userSubject,
+      !strictEnvironment,
+    );
 
-    if ((recentRow?.cnt ?? 0) >= TICKET_RATE_MAX_PER_WINDOW) {
+    if (ticketRateLimit.unavailable) {
+      return jsonResponse(
+        { error: 'Realtime ticket rate-limit storage is unavailable.', code: 'RATE_LIMIT_STORAGE_UNAVAILABLE' },
+        503,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
+    if (!ticketRateLimit.allowed) {
       return jsonResponse(
         { error: 'Too many realtime ticket requests. Please wait a moment.' },
         429,
         request,
         env,
-        { noStore: true },
+        { noStore: true, extraHeaders: { 'Retry-After': String(ticketRateLimit.retryAfterSeconds) } },
       );
     }
 

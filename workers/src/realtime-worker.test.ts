@@ -16,6 +16,7 @@ import {
   PRESENCE_TTL_MS,
   REALTIME_STATUS_ENDPOINT,
   REALTIME_TICKET_ENDPOINT,
+  TICKET_RATE_MAX_PER_WINDOW,
   type ServerRealtimeMessage,
 } from '../../src/lib/nocturneRealtime.ts';
 import type {
@@ -378,6 +379,32 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
     assert.equal((await h.upgradeWs(`?ticket=${encodeURIComponent(expTicket)}`)).status, 401);
   });
 
+  it('atomically rate-limits concurrent realtime ticket issuance per user across Worker isolates', async () => {
+    const h = createHarness();
+    const alice = await h.seedUserAndSession({ id: 'u-rate-limit', username: 'rate-limit-alice' });
+    const attempts = await Promise.all(
+      Array.from({ length: TICKET_RATE_MAX_PER_WINDOW + 5 }, () => h.requestTicket(alice.token)),
+    );
+    const issued = attempts.filter((response) => response.status === 201);
+    const limited = attempts.filter((response) => response.status === 429);
+    assert.equal(issued.length, TICKET_RATE_MAX_PER_WINDOW);
+    assert.equal(limited.length, 5);
+    assert.equal(limited[0].headers.get('retry-after'), '60');
+
+    const ticketRows = h.sqlite.prepare('SELECT COUNT(*) AS count FROM realtime_ws_tickets').get() as { count: number };
+    assert.equal(Number(ticketRows.count), TICKET_RATE_MAX_PER_WINDOW);
+
+    const subject = await sha256Hex('draftwork-realtime-ticket:u-rate-limit');
+    const expectedBucket = (await sha256Hex(`realtime-ticket:${subject}`)).slice(0, 32);
+    const eventRows = h.sqlite
+      .prepare('SELECT bucket_key FROM rate_limit_events WHERE bucket_key = ?')
+      .all(expectedBucket) as Array<{ bucket_key: string }>;
+    assert.equal(eventRows.length, TICKET_RATE_MAX_PER_WINDOW);
+    assert.ok(eventRows.every((row) => !row.bucket_key.includes('u-rate-limit')));
+
+    const bob = await h.seedUserAndSession({ id: 'u-rate-limit-bob', username: 'rate-limit-bob' });
+    assert.equal((await h.requestTicket(bob.token)).status, 201, 'another user has an independent quota');
+  });
   it('deduplicates multi-tab presence, enforces MAX_CONNECTIONS_PER_USER, and survives hibernation restart', async () => {
     const h = createHarness();
     const alice = await h.seedUserAndSession({ id: 'u1', username: 'alice', displayName: 'Alice' });

@@ -27,6 +27,7 @@ import {
   evaluateRemoteState,
   evaluateSchemaVerification,
   evaluateSeedVerification,
+  expectedTablesForMigrationPrefix,
   formatWranglerFailure,
   parseWranglerJson,
   validateMigrationFileSequence,
@@ -425,6 +426,37 @@ test('evaluateAdditiveUpgradeState approves contiguous baseline upgrade through 
   assert.deepEqual(baselineVerify.unexpectedMigrations, ['0018_gmail_oauth_launch_tickets.sql']);
 });
 
+test('D1 inspection recognizes the exact 0001-0025 schema prefix and blocks missing prefix tables', () => {
+  const through0025 = ALL_MIGRATIONS_FULL.slice(0, 25);
+  const db = loadLocalMigratedDbThrough(through0025);
+  try {
+    const objects = db
+      .prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index', 'trigger')")
+      .all();
+    objects.push({ type: 'table', name: 'd1_migrations' });
+
+    const expectedTables = expectedTablesForMigrationPrefix(through0025);
+    assert.equal(expectedTables.length, 175);
+
+    const ready = evaluateAdditiveUpgradeState(objects, through0025, {});
+    assert.equal(ready.status, 'READY_FULL_UPGRADE', JSON.stringify(ready));
+    assert.equal(ready.safeToMigrate, true);
+    assert.equal(ready.tableNames.length, 175);
+    assert.equal(ready.expectedTableCount, 175);
+    assert.deepEqual(ready.missingExpectedTables, []);
+    assert.equal(ready.pendingMigrations.length, 8);
+    assert.equal(ready.pendingMigrations[0], '0026_the_academy.sql');
+    assert.equal(ready.pendingMigrations.at(-1), '0033_user_personalization.sql');
+
+    const missingCoreTable = objects.filter((object) => !(object.type === 'table' && object.name === 'network_profiles'));
+    const blocked = evaluateAdditiveUpgradeState(missingCoreTable, through0025, {});
+    assert.equal(blocked.status, 'INCONSISTENT_STATE');
+    assert.equal(blocked.safeToMigrate, false);
+    assert.ok(blocked.missingExpectedTables.includes('network_profiles'));
+  } finally {
+    db.close();
+  }
+});
 test('0023 cleanup preflight allows retired tables to be absent only before their creating migration', async () => {
   const { evaluate0023CleanupPreconditions, APPROVAL_PHRASES } = await import('./d1-provision.mjs');
   const baseline = ALL_MIGRATIONS_FULL.slice(0, 4);
