@@ -19,6 +19,7 @@ on:
           - plan-upgrade
           - verify-full
           - verify-seed
+          - backup
           - migrate
           - seed
       confirm_action:
@@ -28,6 +29,11 @@ on:
         default: ""
       confirm_legacy_cleanup:
         description: "Required separately ONLY if 0023_remove_legacy_currencies.sql is pending: APPROVE_CLEANUP_LEGACY_CURRENCIES"
+        required: false
+        type: string
+        default: ""
+      confirm_backup_restore:
+        description: "Required for migrate after you have copied a backup to durable storage and successfully restored it to an isolated D1 database: BACKUP_STORED_AND_RESTORE_VERIFIED"
         required: false
         type: string
         default: ""
@@ -63,8 +69,19 @@ jobs:
             exit 1
           fi
 
-      - name: Export remote D1 backup before full migration
+      - name: Require independently stored backup and successful restore rehearsal
         if: inputs.mode == 'migrate'
+        env:
+          BACKUP_RESTORE_APPROVAL: ${{ inputs.confirm_backup_restore }}
+        run: |
+          REQUIRED="BACKUP_STORED_AND_RESTORE_VERIFIED"
+          if [ "$BACKUP_RESTORE_APPROVAL" != "$REQUIRED" ]; then
+            echo "ERROR: Before migrate, run backup mode, copy the export to durable access-controlled storage, restore it to an isolated D1 database, verify restored data/schema, and then enter the exact confirmation phrase: $REQUIRED"
+            exit 1
+          fi
+
+      - name: Export remote D1 backup
+        if: inputs.mode == 'backup' || inputs.mode == 'migrate'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -75,6 +92,7 @@ jobs:
           echo "::warning::Temporary 14-day artifact created. Copy to durable external backup storage and verify restore before relying on it for rollback."
 
       - name: Run safe D1 provisioning step
+        if: inputs.mode != 'backup'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -84,11 +102,11 @@ jobs:
           CI: "true"
         run: node scripts/d1-provision.mjs --remote --mode="$D1_MODE"
 
-      - name: Upload temporary pre-migration D1 backup artifact (14-day retention)
-        if: always() && inputs.mode == 'migrate'
+      - name: Upload temporary remote D1 backup artifact (3-day retention)
+        if: always() && (inputs.mode == 'backup' || inputs.mode == 'migrate')
         uses: actions/upload-artifact@v4
         with:
           name: draftwork-db-pre-migration-${{ github.run_id }}
           path: draftwork-db-pre-migration-${{ github.run_id }}.sql
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
