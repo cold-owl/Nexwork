@@ -31,14 +31,37 @@ import {
   type SpaceType,
 } from '../../src/lib/ecoNetwork.ts';
 import { isSafeHttpUrl } from '../../src/lib/validation.ts';
+import { sha256Hex } from './crypto.ts';
 import { isMissingSchemaError, isUniqueConstraintError, normalizeSlug, safeJsonParse } from './d1Compat.ts';
 import { jsonResponse, readJsonBody } from './http.ts';
 import { parseStringArray, toPublicUser, type UserRow } from './mappers.ts';
-import { checkRateLimit } from './rateLimit.ts';
+import { checkDistributedRateLimit } from './rateLimit.ts';
 import type { D1Database, Env } from './types.ts';
 
 type RequireAuthFn = () => Promise<{ user: UserRow; response: null } | { user: null; response: Response }>;
 type OptionalUserFn = () => Promise<UserRow | null>;
+
+async function checkNetworkUserRateLimit(
+  db: D1Database,
+  request: Request,
+  env: Env,
+  userId: string,
+  bucket: string,
+  maxRequests: number,
+) {
+  // Use a one-way identity digest as the limiter subject: raw user IDs never
+  // enter rate_limit_events, and limits survive Worker isolate replacement.
+  const subjectKey = await sha256Hex(`draftwork-network-user:${userId}`);
+  const strictEnvironment = ['production', 'staging'].includes((env.ENVIRONMENT ?? '').toLowerCase());
+  return checkDistributedRateLimit(
+    db,
+    request,
+    { bucket, maxRequests, windowMs: 60 * 1000 },
+    Date.now(),
+    subjectKey,
+    !strictEnvironment,
+  );
+}
 
 interface NetworkProfileRow {
   user_id: string;
@@ -1351,7 +1374,10 @@ async function handleNetworkRouteInner(
   if (pathname === '/api/network/connections/request' && method === 'POST') {
     const auth = await requireAuth();
     if (!auth.user) return auth.response;
-    const rl = await checkRateLimit(request, { bucket: `net-conn:${auth.user.id}`, maxRequests: 20, windowMs: 60 * 1000 });
+    const rl = await checkNetworkUserRateLimit(db, request, env, auth.user.id, 'net-conn', 20);
+    if (rl.unavailable) {
+      return jsonResponse({ error: 'Distributed rate-limit storage is unavailable.', code: 'RATE_LIMIT_STORAGE_UNAVAILABLE' }, 503, request, env, { noStore: true });
+    }
     if (!rl.allowed) {
       return jsonResponse({ error: 'Too many connection requests sent recently. Please slow down.' }, 429, request, env, { noStore: true });
     }
@@ -1848,7 +1874,10 @@ async function handleNetworkRouteInner(
   if (convMessagesMatch && method === 'POST') {
     const auth = await requireAuth();
     if (!auth.user) return auth.response;
-    const rl = await checkRateLimit(request, { bucket: `net-dm:${auth.user.id}`, maxRequests: 40, windowMs: 60 * 1000 });
+    const rl = await checkNetworkUserRateLimit(db, request, env, auth.user.id, 'net-dm', 40);
+    if (rl.unavailable) {
+      return jsonResponse({ error: 'Distributed rate-limit storage is unavailable.', code: 'RATE_LIMIT_STORAGE_UNAVAILABLE' }, 503, request, env, { noStore: true });
+    }
     if (!rl.allowed) {
       return jsonResponse({ error: 'Rate limit exceeded. Please pause before sending more messages.' }, 429, request, env, { noStore: true });
     }
@@ -2618,7 +2647,10 @@ async function handleNetworkRouteInner(
   if (chMsgsMatch && method === 'POST') {
     const auth = await requireAuth();
     if (!auth.user) return auth.response;
-    const rl = await checkRateLimit(request, { bucket: `net-ch:${auth.user.id}`, maxRequests: 40, windowMs: 60 * 1000 });
+    const rl = await checkNetworkUserRateLimit(db, request, env, auth.user.id, 'net-ch', 40);
+    if (rl.unavailable) {
+      return jsonResponse({ error: 'Distributed rate-limit storage is unavailable.', code: 'RATE_LIMIT_STORAGE_UNAVAILABLE' }, 503, request, env, { noStore: true });
+    }
     if (!rl.allowed) {
       return jsonResponse({ error: 'Rate limit exceeded. Please wait briefly before posting again.' }, 429, request, env, { noStore: true });
     }
