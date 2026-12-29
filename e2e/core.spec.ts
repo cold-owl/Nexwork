@@ -227,9 +227,9 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     const customBack = page.locator('[data-testid="unified-top-bar"] button[aria-label^="Return to "]');
 
     await page.locator('a[href="/extensions"]').click();
-    await expect(page).toHaveURL(/\\/extensions$/);
+    await expect(page).toHaveURL(/\/extensions$/);
     await page.locator('a[href="/organizations"]').click();
-    await expect(page).toHaveURL(/\\/organizations$/);
+    await expect(page).toHaveURL(/\/organizations$/);
 
     // Save an explore-mode current slot while preserving the browser's prior room.
     await page.locator('[data-testid="portal-return-button"]').click();
@@ -237,7 +237,7 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     await expect(host).toHaveAttribute('data-workspace-hidden', 'true');
 
     await page.reload();
-    await expect(page).toHaveURL(/\\/organizations$/);
+    await expect(page).toHaveURL(/\/organizations$/);
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-orgs-hall');
     await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
     await expect(host).toHaveAttribute('data-workspace-hidden', 'true');
@@ -245,13 +245,13 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
 
     // Reload must not erase the prior slot or its destination-mode state.
     await page.goBack();
-    await expect(page).toHaveURL(/\\/extensions$/);
+    await expect(page).toHaveURL(/\/extensions$/);
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-extensions-atelier');
     await expect(appShell).toHaveAttribute('data-workspace-mode', 'destination');
     await expect(host).toHaveAttribute('data-workspace-hidden', 'false');
 
     await page.goForward();
-    await expect(page).toHaveURL(/\\/organizations$/);
+    await expect(page).toHaveURL(/\/organizations$/);
     await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
     await expect(host).toHaveAttribute('data-workspace-hidden', 'true');
 
