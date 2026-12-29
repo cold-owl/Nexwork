@@ -136,7 +136,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
   const scheduleServerSync = useCallback(
     (next: NocturnePersonalizationPrefs) => {
       clearPendingServerSync();
-      if (!user) return;
+      if (!user || ownerUserId !== userId || !hydrated) return;
       syncTimerRef.current = window.setTimeout(() => {
         syncTimerRef.current = null;
         apiRequest('/api/users/me/personalization', {
@@ -147,7 +147,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
         });
       }, 280);
     },
-    [user, clearPendingServerSync],
+    [user, clearPendingServerSync, ownerUserId, userId, hydrated],
   );
 
   // Never let a queued preference update cross an account boundary or outlive this provider.
@@ -157,6 +157,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
 
   const updatePrefs = useCallback(
     (patch: Partial<NocturnePersonalizationPrefs>) => {
+      if (ownerUserId !== userId || (userId !== null && !hydrated)) return;
       setPrefs((prev) => {
         const base = ownerUserId === userId ? prev : readLocalPrefs(userId);
         const clean = sanitizePersonalizationPrefs({ ...base, ...patch });
@@ -165,11 +166,12 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
         return clean;
       });
     },
-    [scheduleServerSync, ownerUserId, userId],
+    [scheduleServerSync, ownerUserId, userId, hydrated],
   );
 
   const toggleFavorite = useCallback(
     (roomId: string) => {
+      if (ownerUserId !== userId || (userId !== null && !hydrated)) return;
       setPrefs((prev) => {
         const base = ownerUserId === userId ? prev : readLocalPrefs(userId);
         const next = sanitizePersonalizationPrefs({
@@ -181,7 +183,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
         return next;
       });
     },
-    [scheduleServerSync, ownerUserId, userId],
+    [scheduleServerSync, ownerUserId, userId, hydrated],
   );
 
   const isFavorite = useCallback(
@@ -191,6 +193,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
 
   const dismissRecommendation = useCallback(
     (recId: string) => {
+      if (ownerUserId !== userId || (userId !== null && !hydrated)) return;
       setPrefs((prev) => {
         const base = ownerUserId === userId ? prev : readLocalPrefs(userId);
         if (base.dismissedRecommendationIds.includes(recId)) return base;
@@ -203,7 +206,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
         return next;
       });
     },
-    [scheduleServerSync, ownerUserId, userId],
+    [scheduleServerSync, ownerUserId, userId, hydrated],
   );
 
   const clearDismissedRecommendations = useCallback(() => {
@@ -211,6 +214,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
   }, [updatePrefs]);
 
   const resetPersonalization = useCallback(() => {
+    if (ownerUserId !== userId || (userId !== null && !hydrated)) return;
     clearPendingServerSync();
     const clean = sanitizePersonalizationPrefs(DEFAULT_PERSONALIZATION_PREFS);
     setOwnerUserId(userId);
@@ -227,9 +231,10 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
         // Non-blocking reset
       });
     }
-  }, [user, userId, clearPendingServerSync]);
+  }, [user, userId, ownerUserId, hydrated, clearPendingServerSync]);
 
   const recordWorkspaceRoute = useCallback((route: string, roomId: string | null) => {
+    if (ownerUserId !== userId || (userId !== null && !hydrated)) return;
     if (!route.startsWith('/') || route.startsWith('//')) return;
     if (route === '/login' || route === '/register' || route === '/forgot-password' || route === '/reset-password') {
       return;
@@ -246,9 +251,10 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
       writeWorkspaceSnapshot(next, userId);
       return next;
     });
-  }, [ownerUserId, userId]);
+  }, [ownerUserId, userId, hydrated]);
 
   const recordProjectTab = useCallback((slug: string, tab: string) => {
+    if (ownerUserId !== userId || (userId !== null && !hydrated)) return;
     if (!slug || !/^[a-z0-9_-]{1,64}$/i.test(tab)) return;
     setWorkspaceSnapshot((prev) => {
       const base = ownerUserId === userId ? prev : null;
@@ -262,9 +268,10 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
       writeWorkspaceSnapshot(next, userId);
       return next;
     });
-  }, [ownerUserId, userId]);
+  }, [ownerUserId, userId, hydrated]);
 
   const recordDashboardFilter = useCallback((filter: string | null) => {
+    if (ownerUserId !== userId || (userId !== null && !hydrated)) return;
     setWorkspaceSnapshot((prev) => {
       const base = ownerUserId === userId ? prev : null;
       const next: WorkspaceRestoreSnapshot = {
@@ -277,7 +284,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
       writeWorkspaceSnapshot(next, userId);
       return next;
     });
-  }, [ownerUserId, userId]);
+  }, [ownerUserId, userId, hydrated]);
 
   // Broadcast prefs changes for Three.js canvas loop without React prop-drilling at 60Hz
   useEffect(() => {
