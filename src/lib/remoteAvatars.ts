@@ -132,8 +132,9 @@ export function isRenderableRemoteParticipant(
   if (typeof p.userId !== 'string' || p.userId.trim().length === 0) return false;
   if (selfUserId && p.userId === selfUserId) return false;
 
-  // Never render invisible participants
+  // Never render invisible participants or users who left the 3D World session
   if (p.visibility === 'invisible') return false;
+  if (p.inWorld === false) return false;
   if (p.visibility !== 'everyone' && p.visibility !== 'team') return false;
 
   // Require valid canonical world location

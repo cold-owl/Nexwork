@@ -15,6 +15,7 @@ import type { MasterplanDistrictId } from '../lib/nocturneMasterplan';
 import {
   NOCTURNE_LOCAL_MOVE_EVENT,
   NOCTURNE_REMOTE_PARTICIPANTS_EVENT,
+  NOCTURNE_WORLD_LEAVE_EVENT,
   type LocalMoveEventDetail,
 } from '../lib/nocturneEvents';
 import {
@@ -22,6 +23,7 @@ import {
   REALTIME_STATUS_ENDPOINT,
   REALTIME_TICKET_ENDPOINT,
   type ClientRealtimeMessage,
+  type PhysicalLocationKind,
   type RealtimeStatusResponse,
   type RealtimeTicketResponse,
   type RemoteParticipant,
@@ -30,6 +32,15 @@ import {
   type ServerRealtimeMessage,
   type WorkspaceRealtimeEvent,
 } from '../lib/nocturneRealtime';
+import {
+  DEFAULT_WORLD_ROOM_SCOPE,
+  computeMembershipAfterJoinError,
+  createDefaultRoomMembership,
+  hasRoomMembershipChanged,
+  resolveWorldRoomMembershipTarget,
+  type PhysicalWorldRoomLocation,
+  type RoomMembershipTarget,
+} from '../lib/worldRoomMembership';
 
 export type RealtimeConnectionStatus =
   | 'disconnected'
@@ -37,6 +48,12 @@ export type RealtimeConnectionStatus =
   | 'connected'
   | 'reconnecting'
   | 'unavailable';
+
+interface RoomJoinMetadata {
+  locationKind?: PhysicalLocationKind;
+  buildingId?: string;
+  stationId?: string;
+}
 
 interface RealtimeContextValue {
   status: RealtimeConnectionStatus;
@@ -49,7 +66,14 @@ interface RealtimeContextValue {
   roomError: string | null;
   pendingInvite: RoomInviteEvent | null;
   lastWorkspaceEvent: WorkspaceRealtimeEvent | null;
-  joinRoom: (roomScope: string, districtId: MasterplanDistrictId, roomId: string) => void;
+  joinRoom: (
+    roomScope: string,
+    districtId: MasterplanDistrictId,
+    roomId: string,
+    meta?: RoomJoinMetadata,
+  ) => void;
+  setActiveProjectScope: (projectSlug: string | null) => void;
+  leaveWorldSession: () => void;
   sendChat: (text: string) => boolean;
   sendInvite: (targetUserId: string, roomScope: string, roomLabel: string, route: string) => void;
   dismissInvite: () => void;
@@ -57,6 +81,18 @@ interface RealtimeContextValue {
 }
 
 const RealtimeContext = createContext<RealtimeContextValue | null>(null);
+
+function toRoomJoinMessage(target: RoomMembershipTarget): ClientRealtimeMessage {
+  return {
+    type: 'room:join',
+    roomScope: target.roomScope,
+    districtId: target.districtId,
+    roomId: target.roomId,
+    ...(target.locationKind ? { locationKind: target.locationKind } : {}),
+    ...(target.buildingId ? { buildingId: target.buildingId } : {}),
+    ...(target.stationId ? { stationId: target.stationId } : {}),
+  };
+}
 
 export function RealtimeProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -67,7 +103,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const [participantsMap, setParticipantsMap] = useState<Map<string, RemoteParticipant>>(
     () => new Map(),
   );
-  const [currentRoomScope, setCurrentRoomScope] = useState<string>('public:central-nexus');
+  const [currentRoomScope, setCurrentRoomScope] = useState<string>(DEFAULT_WORLD_ROOM_SCOPE);
   const [roomMessages, setRoomMessages] = useState<RoomChatMessage[]>([]);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [pendingInvite, setPendingInvite] = useState<RoomInviteEvent | null>(null);
@@ -77,11 +113,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const reconnectTimerRef = useRef<number | null>(null);
   const heartbeatTimerRef = useRef<number | null>(null);
   const backoffMsRef = useRef(1000);
-  const activeRoomRef = useRef<{ roomScope: string; districtId: MasterplanDistrictId; roomId: string }>({
-    roomScope: 'public:central-nexus',
-    districtId: 'central-nexus',
-    roomId: 'cn-arrival-atrium',
-  });
+  const physicalLocationRef = useRef<PhysicalWorldRoomLocation | null>(null);
+  const activeProjectSlugRef = useRef<string | null>(null);
+  const activeRoomRef = useRef<RoomMembershipTarget>(createDefaultRoomMembership());
+  const confirmedRoomRef = useRef<RoomMembershipTarget>(createDefaultRoomMembership());
+  const pendingProjectEvictionRef = useRef(false);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const selfUserIdRef = useRef<string | null>(null);
@@ -98,17 +134,72 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const applyRoomMembership = useCallback(
+    (next: RoomMembershipTarget, options?: { forceSend?: boolean }) => {
+      const prev = activeRoomRef.current;
+      const changed = hasRoomMembershipChanged(prev, next);
+      if (!changed && !options?.forceSend) return;
+
+      const scopeChanged = prev.roomScope !== next.roomScope;
+      activeRoomRef.current = next;
+      if (scopeChanged) {
+        setCurrentRoomScope(next.roomScope);
+        setRoomMessages([]);
+        setRoomError(null);
+      }
+      sendRaw(toRoomJoinMessage(next));
+    },
+    [sendRaw],
+  );
+
+  const syncMembershipFromWorldAndProject = useCallback(
+    (options?: { forceSend?: boolean }) => {
+      const next = resolveWorldRoomMembershipTarget({
+        physicalLocation: physicalLocationRef.current,
+        projectSlug: activeProjectSlugRef.current,
+      });
+      applyRoomMembership(next, options);
+    },
+    [applyRoomMembership],
+  );
+
+  const leaveWorldSession = useCallback(() => {
+    physicalLocationRef.current = null;
+    sendRaw({ type: 'world:leave' });
+    // If not inside an authorized project workspace, return active scope metadata to default
+    if (!activeProjectSlugRef.current) {
+      const fallback = createDefaultRoomMembership();
+      activeRoomRef.current = fallback;
+      confirmedRoomRef.current = fallback;
+      pendingProjectEvictionRef.current = false;
+      setCurrentRoomScope(fallback.roomScope);
+      setRoomMessages([]);
+      setRoomError(null);
+    }
+  }, [sendRaw]);
+
   // Push remote participant updates out to the 3D scene via DOM event (never triggers 60Hz React rerenders)
   useEffect(() => {
-    const remotes = Array.from(participantsMap.values()).filter((p) => p.userId !== selfUserId);
+    const remotes = Array.from(participantsMap.values()).filter(
+      (p) => p.userId !== selfUserId && p.inWorld !== false,
+    );
     window.dispatchEvent(new CustomEvent(NOCTURNE_REMOTE_PARTICIPANTS_EVENT, { detail: remotes }));
   }, [participantsMap, selfUserId]);
 
-  // Listen for throttled local player movement events emitted by SpatialWorldCanvas
+  // Listen for throttled local player movement events emitted by SpatialWorldCanvas.
+  // Physical movement updates presence coordinates AND switches public social room membership
+  // automatically while preserving active project-workspace membership.
   useEffect(() => {
     const onLocalMove = (ev: Event) => {
       const detail = (ev as CustomEvent<LocalMoveEventDetail>).detail;
       if (!detail) return;
+      physicalLocationRef.current = {
+        districtId: detail.districtId,
+        roomId: detail.roomId,
+        locationKind: detail.locationKind,
+        ...(detail.buildingId ? { buildingId: detail.buildingId } : {}),
+        ...(detail.stationId ? { stationId: detail.stationId } : {}),
+      };
       sendRaw({
         type: 'presence:move',
         x: detail.x,
@@ -121,10 +212,18 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         ...(detail.buildingId ? { buildingId: detail.buildingId } : {}),
         ...(detail.stationId ? { stationId: detail.stationId } : {}),
       });
+      syncMembershipFromWorldAndProject();
+    };
+    const onWorldLeave = () => {
+      leaveWorldSession();
     };
     window.addEventListener(NOCTURNE_LOCAL_MOVE_EVENT, onLocalMove);
-    return () => window.removeEventListener(NOCTURNE_LOCAL_MOVE_EVENT, onLocalMove);
-  }, [sendRaw]);
+    window.addEventListener(NOCTURNE_WORLD_LEAVE_EVENT, onWorldLeave);
+    return () => {
+      window.removeEventListener(NOCTURNE_LOCAL_MOVE_EVENT, onLocalMove);
+      window.removeEventListener(NOCTURNE_WORLD_LEAVE_EVENT, onWorldLeave);
+    };
+  }, [leaveWorldSession, sendRaw, syncMembershipFromWorldAndProject]);
 
   // Broadcast presence status/privacy/avatar color changes immediately
   useEffect(() => {
@@ -153,6 +252,12 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
       }
+      physicalLocationRef.current = null;
+      pendingProjectEvictionRef.current = false;
+      const fallback = createDefaultRoomMembership();
+      activeRoomRef.current = fallback;
+      confirmedRoomRef.current = fallback;
+      setCurrentRoomScope(fallback.roomScope);
       setStatus('disconnected');
       setUnavailableReason(null);
       setSelfUserId(null);
@@ -246,7 +351,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         setUnavailableReason(null);
         setRoomError(null);
 
-        // Immediately push current presence preferences & active room scope
+        // Immediately push current presence preferences & active World/project room membership
         const p = prefsRef.current;
         ws.send(
           JSON.stringify({
@@ -257,12 +362,13 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
             avatarColorHex: p.avatarColorHex,
           } satisfies ClientRealtimeMessage),
         );
-        ws.send(
-          JSON.stringify({
-            type: 'room:join',
-            ...activeRoomRef.current,
-          } satisfies ClientRealtimeMessage),
-        );
+        const target = resolveWorldRoomMembershipTarget({
+          physicalLocation: physicalLocationRef.current,
+          projectSlug: activeProjectSlugRef.current,
+        });
+        activeRoomRef.current = target;
+        setCurrentRoomScope(target.roomScope);
+        ws.send(JSON.stringify(toRoomJoinMessage(target)));
 
         clearHeartbeat();
         heartbeatTimerRef.current = window.setInterval(() => {
@@ -320,8 +426,17 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         }
         if (msg.type === 'room:history') {
           if (msg.roomScope === activeRoomRef.current.roomScope) {
+            confirmedRoomRef.current = activeRoomRef.current;
+            pendingProjectEvictionRef.current = false;
             setRoomMessages(msg.messages);
             setRoomError(null);
+          } else if (pendingProjectEvictionRef.current && msg.roomScope === DEFAULT_WORLD_ROOM_SCOPE) {
+            pendingProjectEvictionRef.current = false;
+            const fallback = createDefaultRoomMembership();
+            activeRoomRef.current = fallback;
+            confirmedRoomRef.current = fallback;
+            setCurrentRoomScope(fallback.roomScope);
+            setRoomMessages(msg.messages);
           }
           return;
         }
@@ -335,6 +450,18 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (msg.type === 'room:error') {
+          const reconciled = computeMembershipAfterJoinError(
+            confirmedRoomRef.current,
+            activeRoomRef.current,
+            msg.roomScope,
+          );
+          if (reconciled.reverted) {
+            activeRoomRef.current = reconciled.nextActive;
+            setCurrentRoomScope(reconciled.nextActive.roomScope);
+          }
+          if (reconciled.pendingProjectEviction) {
+            pendingProjectEvictionRef.current = true;
+          }
           setRoomError(msg.message);
           return;
         }
@@ -385,14 +512,34 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const joinRoom = useCallback(
-    (roomScope: string, districtId: MasterplanDistrictId, roomId: string) => {
-      activeRoomRef.current = { roomScope, districtId, roomId };
-      setCurrentRoomScope(roomScope);
-      setRoomError(null);
-      setRoomMessages([]);
-      sendRaw({ type: 'room:join', roomScope, districtId, roomId });
+    (
+      roomScope: string,
+      districtId: MasterplanDistrictId,
+      roomId: string,
+      meta?: RoomJoinMetadata,
+    ) => {
+      const next: RoomMembershipTarget = {
+        roomScope,
+        districtId,
+        roomId,
+        ...(meta?.locationKind ? { locationKind: meta.locationKind } : {}),
+        ...(meta?.buildingId ? { buildingId: meta.buildingId } : {}),
+        ...(meta?.stationId ? { stationId: meta.stationId } : {}),
+        isProjectScoped: roomScope.startsWith('project:'),
+      };
+      applyRoomMembership(next, { forceSend: true });
     },
-    [sendRaw],
+    [applyRoomMembership],
+  );
+
+  const setActiveProjectScope = useCallback(
+    (projectSlug: string | null) => {
+      const normalized = projectSlug && projectSlug.trim() ? projectSlug.trim() : null;
+      if (activeProjectSlugRef.current === normalized) return;
+      activeProjectSlugRef.current = normalized;
+      syncMembershipFromWorldAndProject();
+    },
+    [syncMembershipFromWorldAndProject],
   );
 
   const sendChat = useCallback(
@@ -441,6 +588,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       pendingInvite,
       lastWorkspaceEvent,
       joinRoom,
+      setActiveProjectScope,
+      leaveWorldSession,
       sendChat,
       sendInvite,
       dismissInvite,
@@ -458,6 +607,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       pendingInvite,
       lastWorkspaceEvent,
       joinRoom,
+      setActiveProjectScope,
+      leaveWorldSession,
       sendChat,
       sendInvite,
       dismissInvite,

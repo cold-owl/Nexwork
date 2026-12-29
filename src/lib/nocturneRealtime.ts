@@ -129,6 +129,8 @@ export interface RemoteParticipant {
   y: number;
   z: number;
   yaw: number;
+  /** Optional World session flag (`false` when signed-in user exited 3D World). */
+  inWorld?: boolean;
   updatedAt: number;
 }
 
@@ -203,6 +205,9 @@ export type ClientRealtimeMessage =
       roomScope: string;
       roomLabel: string;
       route: string;
+    }
+  | {
+      type: 'world:leave';
     };
 
 export type ServerRealtimeMessage =
@@ -408,6 +413,10 @@ export function parseAndValidateClientMessage(raw: string | ArrayBuffer | Uint8A
 
   if (type === 'presence:heartbeat') {
     return { ok: true, message: { type: 'presence:heartbeat' } };
+  }
+
+  if (type === 'world:leave') {
+    return { ok: true, message: { type: 'world:leave' } };
   }
 
   if (type === 'room:join') {

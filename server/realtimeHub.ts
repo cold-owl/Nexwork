@@ -211,6 +211,7 @@ export function attachNocturneRealtimeHub(
     if (target.visibility === 'team' && !sharesProjectMembership(viewer.id, target.userId)) {
       return false;
     }
+    if (target.inWorld === false && isPublicRoomScope(target.roomScope)) return false;
     if (!isPublicRoomScope(target.roomScope)) {
       const check = canAccessRoom(viewer, target.roomScope);
       if (!check.allowed) return false;
@@ -444,6 +445,7 @@ export function attachNocturneRealtimeHub(
           if (msg.buildingId) client.participant.buildingId = msg.buildingId;
           if (msg.stationId) client.participant.stationId = msg.stationId;
         }
+        client.participant.inWorld = true;
         client.participant.updatedAt = currentMs;
         broadcastPresenceUpdate(client, currentMs);
         return;
@@ -458,6 +460,17 @@ export function attachNocturneRealtimeHub(
       if (msg.type === 'presence:heartbeat') {
         client.participant.updatedAt = currentMs;
         sendJson(socket, { type: 'presence:pong', serverTime: currentMs });
+        return;
+      }
+
+      if (msg.type === 'world:leave') {
+        client.participant.inWorld = false;
+        client.participant.roomId = '';
+        delete client.participant.locationKind;
+        delete client.participant.buildingId;
+        delete client.participant.stationId;
+        client.participant.updatedAt = currentMs;
+        broadcastPresenceUpdate(client, currentMs);
         return;
       }
 

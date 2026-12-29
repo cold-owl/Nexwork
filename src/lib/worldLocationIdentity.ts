@@ -32,6 +32,14 @@ import {
   isValidPhysicalLocationKind,
   type PhysicalLocationKind,
 } from './nocturneRealtime.ts';
+import {
+  DRAFTWORK_CAFETERIA_DISPLAY_NAME,
+  DRAFTWORK_CAFETERIA_ID,
+} from './draftworkCafeteria.ts';
+import {
+  DRAFTWORK_PARK_DISPLAY_NAME,
+  DRAFTWORK_PARK_ID,
+} from './draftworkPark.ts';
 
 export {
   CANONICAL_LOCATION_ID_PATTERN,
@@ -117,6 +125,17 @@ export function resolvePhysicalWorldLocation(
         buildingId: candidateRoom.buildingId,
         floorIndex: candidateRoom.floorIndex,
         isRegisteredRoom: true,
+      };
+    }
+
+    if (input.roomId === DRAFTWORK_CAFETERIA_ID) {
+      return {
+        locationId: DRAFTWORK_CAFETERIA_ID,
+        locationKind: 'atrium',
+        districtId: 'commons',
+        buildingId: buildBuildingId('commons'),
+        floorIndex: 0,
+        isRegisteredRoom: false,
       };
     }
 
@@ -213,6 +232,10 @@ export function parseNonRoomPhysicalLocationId(locationId: string): ParsedNonRoo
     const districtId = locationId.slice('exterior:'.length);
     if (!isValidMasterplanDistrictId(districtId)) return null;
     return { kind: 'exterior', districtId };
+  }
+
+  if (locationId === DRAFTWORK_CAFETERIA_ID) {
+    return { kind: 'atrium', districtId: 'commons', buildingId: buildBuildingId('commons') };
   }
 
   if (locationId.endsWith(':r:atrium')) {
@@ -326,6 +349,12 @@ export function resolveParticipantLocationTarget(
 
   const parsedNonRoom = parseNonRoomPhysicalLocationId(input.roomId);
   if (parsedNonRoom) {
+    const label =
+      input.roomId === DRAFTWORK_CAFETERIA_ID
+        ? `${DRAFTWORK_CAFETERIA_DISPLAY_NAME} · Commons Hall`
+        : input.roomId === DRAFTWORK_PARK_ID
+          ? `${DRAFTWORK_PARK_DISPLAY_NAME} · Commons`
+          : formatNonRoomLabel(parsedNonRoom);
     return {
       ok: true,
       kind: parsedNonRoom.kind,
@@ -333,7 +362,7 @@ export function resolveParticipantLocationTarget(
       districtId: parsedNonRoom.districtId,
       buildingId: parsedNonRoom.buildingId,
       stationId: parsedNonRoom.stationId,
-      label: formatNonRoomLabel(parsedNonRoom),
+      label,
       route: null,
       travelMode: 'plaza',
     };

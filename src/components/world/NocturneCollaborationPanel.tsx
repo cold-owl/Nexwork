@@ -1,9 +1,16 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Briefcase,
+  Coffee,
+  Compass,
   MapPin,
+  MessageSquare,
   MicOff,
+  Presentation,
   Send,
+  Shield,
+  Trees,
   UserPlus,
   Users,
   X,
@@ -23,12 +30,34 @@ import {
   formatParticipantLocationLabel,
   resolveParticipantLocationTarget,
 } from '../../lib/worldLocationIdentity';
+import {
+  NOCTURNE_APPROACH_PARTICIPANT_EVENT,
+  NOCTURNE_ATLAS_COMMAND_EVENT,
+  NOCTURNE_ENTER_CAFETERIA_EVENT,
+  NOCTURNE_ENTER_PARK_EVENT,
+  NOCTURNE_OPEN_HIRING_HALL_EVENT,
+  NOCTURNE_OPEN_SQUAD_STATION_EVENT,
+  NOCTURNE_OPEN_THEATRE_EVENT,
+  type ApproachParticipantEventDetail,
+  type AtlasCommandDetail,
+  type OpenHiringHallEventDetail,
+  type OpenSquadStationEventDetail,
+  type OpenTheatreEventDetail,
+} from '../../lib/nocturneEvents';
+import {
+  DRAFTWORK_CAFETERIA_ROOM_SCOPE,
+  sortParticipantsByProximity,
+} from '../../lib/draftworkCafeteria';
 
 interface NocturneCollaborationPanelProps {
   open: boolean;
   onClose: () => void;
   roomLabel: string;
   currentRoute: string;
+  initialTab?: 'room' | 'people' | 'me';
+  initialPrefill?: string | null;
+  notice?: string | null;
+  playerPos?: { x: number; y: number; z: number } | null;
 }
 
 const AVAILABILITY_DOT: Record<PresenceAvailability, string> = {
@@ -43,6 +72,10 @@ export function NocturneCollaborationPanel({
   onClose,
   roomLabel,
   currentRoute,
+  initialTab,
+  initialPrefill,
+  notice,
+  playerPos = null,
 }: NocturneCollaborationPanelProps) {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -63,14 +96,27 @@ export function NocturneCollaborationPanel({
     clearRoomError,
   } = useRealtime();
 
-  const [tab, setTab] = useState<'room' | 'people' | 'me'>('room');
-  const [draft, setDraft] = useState('');
+  const [tab, setTab] = useState<'room' | 'people' | 'me'>(initialTab ?? 'room');
+  const [draft, setDraft] = useState(initialPrefill ?? '');
   const [invitedIds, setInvitedIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    if (!open) return;
+    if (initialTab) setTab(initialTab);
+    if (initialPrefill) setDraft(initialPrefill);
+  }, [open, initialTab, initialPrefill]);
 
   if (!open) return null;
 
   const sameRoomPeers = participants.filter((p) => p.roomScope === currentRoomScope);
   const otherPeers = participants.filter((p) => p.userId !== selfUserId);
+  const sortedParticipants = sortParticipantsByProximity(
+    participants,
+    selfUserId,
+    playerPos,
+    currentRoomScope,
+  );
+  const isInCafeteriaScope = currentRoomScope === DRAFTWORK_CAFETERIA_ROOM_SCOPE;
 
   const handleSend = (e: FormEvent) => {
     e.preventDefault();
@@ -115,6 +161,72 @@ export function NocturneCollaborationPanel({
       next.add(targetUserId);
       return next;
     });
+  };
+
+  const handleEnterCafeteria = () => {
+    window.dispatchEvent(new CustomEvent(NOCTURNE_ENTER_CAFETERIA_EVENT));
+    onClose();
+  };
+
+  const handleEnterPark = () => {
+    window.dispatchEvent(new CustomEvent(NOCTURNE_ENTER_PARK_EVENT));
+    onClose();
+  };
+
+  const handleOpenAtlas = () => {
+    window.dispatchEvent(
+      new CustomEvent<AtlasCommandDetail>(NOCTURNE_ATLAS_COMMAND_EVENT, {
+        detail: { type: 'return-atlas' },
+      }),
+    );
+    onClose();
+  };
+
+  const handleOpenSquadStation = () => {
+    window.dispatchEvent(
+      new CustomEvent<OpenSquadStationEventDetail>(NOCTURNE_OPEN_SQUAD_STATION_EVENT, {
+        detail: { tab: 'roles' },
+      }),
+    );
+    onClose();
+  };
+
+  const handleOpenHiringHall = () => {
+    window.dispatchEvent(
+      new CustomEvent<OpenHiringHallEventDetail>(NOCTURNE_OPEN_HIRING_HALL_EVENT, {
+        detail: { tab: 'opportunities' },
+      }),
+    );
+    onClose();
+  };
+
+  const handleOpenTheatre = () => {
+    window.dispatchEvent(
+      new CustomEvent<OpenTheatreEventDetail>(NOCTURNE_OPEN_THEATRE_EVENT, {
+        detail: { tab: 'stage' },
+      }),
+    );
+    onClose();
+  };
+
+  const handleApproachPeer = (participant: RemoteParticipant) => {
+    window.dispatchEvent(
+      new CustomEvent<ApproachParticipantEventDetail>(NOCTURNE_APPROACH_PARTICIPANT_EVENT, {
+        detail: {
+          x: participant.x,
+          y: participant.y,
+          z: participant.z,
+          districtId: participant.districtId,
+          roomId: participant.roomId,
+        },
+      }),
+    );
+    onClose();
+  };
+
+  const handleStartChatWithPeer = (participant: RemoteParticipant) => {
+    setDraft(`@${participant.username} `);
+    setTab('room');
   };
 
   const statusLabel =
@@ -168,16 +280,67 @@ export function NocturneCollaborationPanel({
             <p className="text-xs leading-relaxed text-ink-secondary">
               Sign in to see collaborators walking the city, chat inside public and project rooms, invite teammates, and receive live task updates.
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                navigate('/login');
-              }}
-              className="h-9 px-4 bg-accent-solid hover:bg-accent-solid-hover text-white text-xs font-medium cursor-pointer"
-            >
-              Sign in
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  navigate('/login');
+                }}
+                className="h-9 px-4 bg-accent-solid hover:bg-accent-solid-hover text-white text-xs font-medium cursor-pointer"
+              >
+                Sign in
+              </button>
+              {worldEligible ? (
+                <>
+                  <button
+                    type="button"
+                    data-testid="enter-cafeteria-button"
+                    onClick={handleEnterCafeteria}
+                    className="h-9 px-3.5 border border-line hover:bg-canvas text-ink text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Coffee className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span>Enter Cafeteria</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="enter-park-button"
+                    onClick={handleEnterPark}
+                    className="h-9 px-3.5 border border-line hover:bg-canvas text-ink text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trees className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>Enter Park</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="open-squad-station-button"
+                    onClick={handleOpenSquadStation}
+                    className="h-9 px-3.5 border border-line hover:bg-canvas text-ink text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Shield className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span>Squad Station</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="open-hiring-hall-button"
+                    onClick={handleOpenHiringHall}
+                    className="h-9 px-3.5 border border-line hover:bg-canvas text-ink text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Briefcase className="w-3.5 h-3.5 text-accent shrink-0" />
+                    <span>Hiring Hall</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="open-theatre-button"
+                    onClick={handleOpenTheatre}
+                    className="h-9 px-3.5 border border-line hover:bg-canvas text-ink text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Presentation className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span>Theatre</span>
+                  </button>
+                </>
+              ) : null}
+            </div>
           </div>
         ) : (
           <>
@@ -207,6 +370,65 @@ export function NocturneCollaborationPanel({
               ))}
             </div>
 
+            {worldEligible ? (
+              <div className="px-4 py-2 border-b border-line bg-canvas/40 flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleEnterCafeteria}
+                  className="h-7 px-2.5 border border-line hover:border-accent text-[10.5px] font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  data-testid="enter-cafeteria-button"
+                >
+                  <Coffee className="w-3 h-3 text-amber-500 shrink-0" />
+                  <span>{isInCafeteriaScope ? 'Cafeteria bar' : 'Cafeteria'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleEnterPark}
+                  className="h-7 px-2.5 border border-line hover:border-accent text-[10.5px] font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  data-testid="enter-park-button"
+                >
+                  <Trees className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Park</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenSquadStation}
+                  className="h-7 px-2.5 border border-line hover:border-accent text-[10.5px] font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  data-testid="open-squad-station-button"
+                >
+                  <Shield className="w-3 h-3 text-amber-500 shrink-0" />
+                  <span>Squad Station</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenHiringHall}
+                  className="h-7 px-2.5 border border-line hover:border-accent text-[10.5px] font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  data-testid="open-hiring-hall-button"
+                >
+                  <Briefcase className="w-3 h-3 text-accent shrink-0" />
+                  <span>Hiring Hall</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenTheatre}
+                  className="h-7 px-2.5 border border-line hover:border-accent text-[10.5px] font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  data-testid="open-theatre-button"
+                >
+                  <Presentation className="w-3 h-3 text-amber-500 shrink-0" />
+                  <span>Theatre</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenAtlas}
+                  className="h-7 px-2.5 border border-line hover:border-accent text-[10.5px] font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  data-testid="open-atlas-button"
+                >
+                  <Compass className="w-3 h-3 text-ink-muted shrink-0" />
+                  <span>Destinations</span>
+                </button>
+              </div>
+            ) : null}
+
             {tab === 'room' ? (
               <div className="flex-1 flex flex-col min-h-0">
                 <div className="px-4 py-2.5 border-b border-line bg-canvas/50 shrink-0">
@@ -214,6 +436,11 @@ export function NocturneCollaborationPanel({
                   <div className="font-mono text-[10px] text-ink-muted truncate">
                     {isPublicRoomScope(currentRoomScope) ? 'Public room channel' : 'Project-member room channel'} · {currentRoomScope}
                   </div>
+                  {notice ? (
+                    <div className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+                      {notice}
+                    </div>
+                  ) : null}
                 </div>
 
                 {roomError ? (
@@ -293,11 +520,16 @@ export function NocturneCollaborationPanel({
 
             {tab === 'people' ? (
               <div className="flex-1 overflow-y-auto divide-y divide-line">
-                {participants.map((p) => {
+                {sortedParticipants.map(({ participant: p, distanceM, isNearby }) => {
                   const isSelf = p.userId === selfUserId;
                   const target = resolveParticipantLocationTarget(p);
                   const locationLabel = formatParticipantLocationLabel(p);
                   const canJoin = target.ok && (worldEligible || target.route !== null);
+                  const canApproach =
+                    worldEligible &&
+                    !isSelf &&
+                    p.inWorld !== false &&
+                    p.roomScope === currentRoomScope;
                   return (
                     <div key={p.userId} className="px-4 py-3 flex items-start justify-between gap-3">
                       <div className="min-w-0">
@@ -315,6 +547,8 @@ export function NocturneCollaborationPanel({
                         </div>
                         <div className="mt-0.5 font-mono text-[10.5px] text-ink-muted truncate">
                           {locationLabel}
+                          {!isSelf && distanceM !== null ? ` · ${distanceM}m away` : ''}
+                          {isNearby ? ' · nearby' : ''}
                         </div>
                         {p.statusMessage ? (
                           <p className="mt-1 text-[11.5px] text-ink-secondary truncate">
@@ -323,8 +557,18 @@ export function NocturneCollaborationPanel({
                         ) : null}
                       </div>
                       {!isSelf ? (
-                        <div className="flex items-center gap-1 shrink-0">
-                          {canJoin ? (
+                        <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                          {canApproach ? (
+                            <button
+                              type="button"
+                              onClick={() => handleApproachPeer(p)}
+                              className="h-7 px-2 border border-line hover:border-accent text-[11px] text-ink-secondary hover:text-ink inline-flex items-center gap-1 cursor-pointer"
+                              title="Walk over next to this participant"
+                            >
+                              <MapPin className="w-3 h-3" />
+                              Approach
+                            </button>
+                          ) : canJoin ? (
                             <button
                               type="button"
                               onClick={() => handleJoinPeer(p)}
@@ -333,6 +577,17 @@ export function NocturneCollaborationPanel({
                             >
                               <MapPin className="w-3 h-3" />
                               Go
+                            </button>
+                          ) : null}
+                          {p.roomScope === currentRoomScope ? (
+                            <button
+                              type="button"
+                              onClick={() => handleStartChatWithPeer(p)}
+                              className="h-7 px-2 border border-line hover:border-accent text-[11px] text-ink-secondary hover:text-ink inline-flex items-center gap-1 cursor-pointer"
+                              title="Start a conversation in room chat"
+                            >
+                              <MessageSquare className="w-3 h-3" />
+                              Chat
                             </button>
                           ) : null}
                           <button

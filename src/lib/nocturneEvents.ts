@@ -38,7 +38,46 @@ export const NOCTURNE_RESET_WALL_VIEW_EVENT = 'nocturne:reset-wall-view';
 export const NOCTURNE_CAMERA_PRESET_EVENT = 'nocturne:camera-preset';
 export const NOCTURNE_CAMERA_STATE_EVENT = 'nocturne:camera-state';
 export const NOCTURNE_LOCAL_MOVE_EVENT = 'nocturne:local-move';
+export const NOCTURNE_WORLD_LEAVE_EVENT = 'nocturne:world-leave';
 export const NOCTURNE_REMOTE_PARTICIPANTS_EVENT = 'nocturne:remote-participants';
+export const NOCTURNE_OPEN_COLLAB_EVENT = 'nocturne:open-collab';
+export const NOCTURNE_ENTER_CAFETERIA_EVENT = 'nocturne:enter-cafeteria';
+export const NOCTURNE_ENTER_PARK_EVENT = 'nocturne:enter-park';
+export const NOCTURNE_ENTER_THEATRE_EVENT = 'nocturne:enter-theatre';
+export const NOCTURNE_OPEN_SQUAD_STATION_EVENT = 'nocturne:open-squad-station';
+export const NOCTURNE_OPEN_HIRING_HALL_EVENT = 'nocturne:open-hiring-hall';
+export const NOCTURNE_OPEN_THEATRE_EVENT = 'nocturne:open-theatre';
+export const NOCTURNE_APPROACH_PARTICIPANT_EVENT = 'nocturne:approach-participant';
+
+export interface OpenSquadStationEventDetail {
+  tab?: 'roles' | 'guilds' | 'projects' | 'manage';
+  notice?: string;
+}
+
+export interface OpenHiringHallEventDetail {
+  tab?: 'opportunities' | 'talent' | 'organizations' | 'post' | 'applications';
+  notice?: string;
+}
+
+export interface OpenTheatreEventDetail {
+  tab?: 'stage' | 'schedule' | 'attendees' | 'announcements';
+  eventId?: string;
+  notice?: string;
+}
+
+export interface OpenCollabEventDetail {
+  tab?: 'room' | 'people' | 'me';
+  prefill?: string;
+  notice?: string;
+}
+
+export interface ApproachParticipantEventDetail {
+  x: number;
+  y: number;
+  z: number;
+  districtId: MasterplanDistrictId;
+  roomId?: string;
+}
 
 export interface LocalMoveEventDetail {
   x: number;
@@ -144,7 +183,8 @@ export type InteractableKind =
   | 'route-portal'
   | 'transit-terminal'
   | 'maglev-board'
-  | 'pod-board';
+  | 'pod-board'
+  | 'social';
 
 export interface NearbyInteractableSnapshot {
   id: string;

@@ -20,6 +20,9 @@ import { ArchitecturalRoomStage } from '../world/ArchitecturalRoomStage';
 import { AdaptiveWorkspaceHost } from '../world/AdaptiveWorkspaceHost';
 import { SpatialLiteWorldMap } from '../world/SpatialLiteWorldMap';
 import { NocturneCollaborationPanel } from '../world/NocturneCollaborationPanel';
+import SquadStationPanel from '../world/SquadStationPanel';
+import HiringHallPanel from '../world/HiringHallPanel';
+import CommunityTheatrePanel from '../world/CommunityTheatrePanel';
 import { UniversalRoomHud } from '../world/UniversalRoomHud';
 import { SPATIAL_OVERLAY_Z } from '../../lib/spatialOverlayLayout';
 import { PortalTransitionLayer } from '../world/PortalTransitionLayer';
@@ -49,11 +52,27 @@ import { getDistrictById } from '../../lib/spatialWorld';
 import {
   NOCTURNE_INTERACTION_STATE_EVENT,
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
+  NOCTURNE_OPEN_COLLAB_EVENT,
+  NOCTURNE_OPEN_HIRING_HALL_EVENT,
+  NOCTURNE_OPEN_SQUAD_STATION_EVENT,
+  NOCTURNE_OPEN_THEATRE_EVENT,
+  NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
   NOCTURNE_TRANSITION_EVENT,
+  type NocturneOrientationSnapshot,
+  type OpenCollabEventDetail,
+  type OpenHiringHallEventDetail,
+  type OpenSquadStationEventDetail,
+  type OpenTheatreEventDetail,
   type SpatialInteractionStateSnapshot,
   type SpatialTransitionSnapshot,
 } from '../../lib/nocturneEvents';
+import { getSquadStationSpaceByRoomId, type SquadStationTab } from '../../lib/squadStation';
+import { getHiringHallSpaceByRoomId, type HiringHallTab } from '../../lib/hiringHall';
+import {
+  COMMUNITY_THEATRE_ROOM_ID,
+  type CommunityTheatreTab,
+} from '../../lib/communityTheatre';
 import {
   getConcreteNavigationRoute,
   getEndpointRoomByRoomId,
@@ -130,7 +149,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const { theme } = useTheme();
   const { recordWorkspaceRoute } = usePersonalization();
-  const { joinRoom, pendingInvite, dismissInvite } = useRealtime();
+  const { setActiveProjectScope, pendingInvite, dismissInvite } = useRealtime();
   const {
     location: spatialLocation,
     transitionState,
@@ -177,6 +196,20 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<ActiveNotice | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
+  const [collabTab, setCollabTab] = useState<'room' | 'people' | 'me' | undefined>(undefined);
+  const [collabPrefill, setCollabPrefill] = useState<string | null>(null);
+  const [collabNotice, setCollabNotice] = useState<string | null>(null);
+  const [squadStationOpen, setSquadStationOpen] = useState(false);
+  const [squadStationTab, setSquadStationTab] = useState<SquadStationTab | undefined>(undefined);
+  const [squadStationNotice, setSquadStationNotice] = useState<string | null>(null);
+  const [hiringHallOpen, setHiringHallOpen] = useState(false);
+  const [hiringHallTab, setHiringHallTab] = useState<HiringHallTab | undefined>(undefined);
+  const [hiringHallNotice, setHiringHallNotice] = useState<string | null>(null);
+  const [theatreOpen, setTheatreOpen] = useState(false);
+  const [theatreTab, setTheatreTab] = useState<CommunityTheatreTab | undefined>(undefined);
+  const [theatreEventId, setTheatreEventId] = useState<string | null>(null);
+  const [theatreNotice, setTheatreNotice] = useState<string | null>(null);
+  const [playerPos, setPlayerPos] = useState<{ x: number; y: number; z: number } | null>(null);
   const [portalSnap, setPortalSnap] = useState<PortalTransitionSnapshot>(() =>
     portalTransitionController.getSnapshot(),
   );
@@ -245,6 +278,44 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     const onOpenPeople = () => {
       setPeopleOpen(true);
     };
+    const onOpenCollab = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenCollabEventDetail>).detail;
+      if (detail?.tab) setCollabTab(detail.tab);
+      if (typeof detail?.prefill === 'string') setCollabPrefill(detail.prefill);
+      if (typeof detail?.notice === 'string') setCollabNotice(detail.notice);
+      setPeopleOpen(true);
+    };
+    const onOpenSquadStation = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenSquadStationEventDetail>).detail;
+      if (detail?.tab) setSquadStationTab(detail.tab);
+      if (typeof detail?.notice === 'string') setSquadStationNotice(detail.notice);
+      setPeopleOpen(false);
+      setHiringHallOpen(false);
+      setSquadStationOpen(true);
+    };
+    const onOpenHiringHall = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenHiringHallEventDetail>).detail;
+      if (detail?.tab) setHiringHallTab(detail.tab);
+      if (typeof detail?.notice === 'string') setHiringHallNotice(detail.notice);
+      setPeopleOpen(false);
+      setSquadStationOpen(false);
+      setTheatreOpen(false);
+      setHiringHallOpen(true);
+    };
+    const onOpenTheatre = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenTheatreEventDetail>).detail;
+      if (detail?.tab) setTheatreTab(detail.tab);
+      if (typeof detail?.eventId === 'string') setTheatreEventId(detail.eventId);
+      if (typeof detail?.notice === 'string') setTheatreNotice(detail.notice);
+      setPeopleOpen(false);
+      setSquadStationOpen(false);
+      setHiringHallOpen(false);
+      setTheatreOpen(true);
+    };
+    window.addEventListener(NOCTURNE_OPEN_COLLAB_EVENT, onOpenCollab);
+    window.addEventListener(NOCTURNE_OPEN_SQUAD_STATION_EVENT, onOpenSquadStation);
+    window.addEventListener(NOCTURNE_OPEN_HIRING_HALL_EVENT, onOpenHiringHall);
+    window.addEventListener(NOCTURNE_OPEN_THEATRE_EVENT, onOpenTheatre);
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
     window.addEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
     window.addEventListener('nocturne:navigate', onSpatialNavigate);
@@ -317,6 +388,10 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     window.addEventListener('popstate', onPopState);
 
     return () => {
+      window.removeEventListener(NOCTURNE_OPEN_COLLAB_EVENT, onOpenCollab);
+      window.removeEventListener(NOCTURNE_OPEN_SQUAD_STATION_EVENT, onOpenSquadStation);
+      window.removeEventListener(NOCTURNE_OPEN_HIRING_HALL_EVENT, onOpenHiringHall);
+      window.removeEventListener(NOCTURNE_OPEN_THEATRE_EVENT, onOpenTheatre);
       window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
       window.removeEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
       window.removeEventListener('nocturne:navigate', onSpatialNavigate);
@@ -338,6 +413,18 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     completePortalOpen,
     navigate,
   ]);
+
+  // Track live player position only while the People / Cafeteria panel is open
+  useEffect(() => {
+    if (!peopleOpen) return;
+    const onOrientation = (ev: Event) => {
+      const snap = (ev as CustomEvent<NocturneOrientationSnapshot>).detail;
+      if (!snap || typeof snap.playerX !== 'number') return;
+      setPlayerPos({ x: snap.playerX, y: snap.playerY, z: snap.playerZ });
+    };
+    window.addEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
+    return () => window.removeEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
+  }, [peopleOpen]);
 
   // Keep portal origin state synchronized with direct URL / link / query navigation
   useEffect(() => {
@@ -409,22 +496,22 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     }
   }, [user]);
 
-  // Keep Phase 5 workspace restore & Phase 6 live room presence synced to the canonical spatial location
+  // Keep workspace restore synced to routes, while realtime public room membership is driven
+  // by physical World movement (only project workspaces pin a project:<slug> scope).
   useEffect(() => {
     recordWorkspaceRoute(spatialLocation.routeKey, spatialLocation.roomId);
-    const scope =
+    setActiveProjectScope(
       spatialLocation.isProjectSanctuary && spatialLocation.projectSlug
-        ? `project:${spatialLocation.projectSlug}`
-        : `public:${spatialLocation.roomId}`;
-    joinRoom(scope, spatialLocation.districtId, spatialLocation.roomId);
+        ? spatialLocation.projectSlug
+        : null,
+    );
   }, [
     spatialLocation.routeKey,
     spatialLocation.roomId,
-    spatialLocation.districtId,
     spatialLocation.isProjectSanctuary,
     spatialLocation.projectSlug,
     recordWorkspaceRoute,
-    joinRoom,
+    setActiveProjectScope,
   ]);
 
   useEffect(() => {
@@ -770,10 +857,110 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
         <NocturneCollaborationPanel
           open={peopleOpen}
-          onClose={() => setPeopleOpen(false)}
+          onClose={() => {
+            setPeopleOpen(false);
+            setCollabNotice(null);
+            setCollabPrefill(null);
+            setCollabTab(undefined);
+          }}
           roomLabel={spatialLocation.roomName}
           currentRoute={spatialLocation.routeKey}
+          initialTab={collabTab}
+          initialPrefill={collabPrefill}
+          notice={collabNotice}
+          playerPos={playerPos}
         />
+
+        <SquadStationPanel
+          open={squadStationOpen}
+          onClose={() => {
+            setSquadStationOpen(false);
+            setSquadStationTab(undefined);
+            setSquadStationNotice(null);
+          }}
+          initialTab={squadStationTab}
+          initialNotice={squadStationNotice}
+        />
+
+        <HiringHallPanel
+          open={hiringHallOpen}
+          onClose={() => {
+            setHiringHallOpen(false);
+            setHiringHallTab(undefined);
+            setHiringHallNotice(null);
+          }}
+          initialTab={hiringHallTab}
+          initialNotice={hiringHallNotice}
+        />
+
+        <CommunityTheatrePanel
+          open={theatreOpen}
+          onClose={() => {
+            setTheatreOpen(false);
+            setTheatreTab(undefined);
+            setTheatreEventId(null);
+            setTheatreNotice(null);
+          }}
+          initialTab={theatreTab}
+          initialEventId={theatreEventId}
+          initialNotice={theatreNotice}
+        />
+
+        {/* Contextual Squad Station launcher inside Project District & Commons collaboration rooms */}
+        {(() => {
+          const activeSpace = getSquadStationSpaceByRoomId(currentRoom.roomId);
+          if (!activeSpace || squadStationOpen || hiringHallOpen || theatreOpen || hudHidden) return null;
+          return (
+            <button
+              type="button"
+              data-testid="room-squad-station-button"
+              onClick={() => {
+                setSquadStationTab(activeSpace.defaultTab);
+                setSquadStationOpen(true);
+              }}
+              className="fixed bottom-4 left-4 min-h-[36px] px-3 bg-canvas/95 border border-amber-500/50 hover:border-amber-500 text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.08em] cursor-pointer transition-colors"
+              style={{ zIndex: SPATIAL_OVERLAY_Z.workspaceReopen }}
+            >
+              Squad Station · {activeSpace.label}
+            </button>
+          );
+        })()}
+
+        {/* Contextual Hiring Hall launcher inside Commons career rooms & Project District org halls */}
+        {(() => {
+          const activeHiringSpace = getHiringHallSpaceByRoomId(currentRoom.roomId);
+          if (!activeHiringSpace || hiringHallOpen || squadStationOpen || theatreOpen || hudHidden) return null;
+          return (
+            <button
+              type="button"
+              data-testid="room-hiring-hall-button"
+              onClick={() => {
+                setHiringHallTab(activeHiringSpace.defaultTab);
+                setHiringHallOpen(true);
+              }}
+              className="fixed bottom-4 left-4 min-h-[36px] px-3 bg-canvas/95 border border-accent/60 hover:border-accent text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.08em] cursor-pointer transition-colors"
+              style={{ zIndex: SPATIAL_OVERLAY_Z.workspaceReopen }}
+            >
+              Hiring Hall · {activeHiringSpace.label}
+            </button>
+          );
+        })()}
+
+        {/* Contextual Community Theatre launcher inside Commons cm-events-pavilion */}
+        {currentRoom.roomId === COMMUNITY_THEATRE_ROOM_ID && !theatreOpen && !hiringHallOpen && !squadStationOpen && !hudHidden ? (
+          <button
+            type="button"
+            data-testid="room-theatre-button"
+            onClick={() => {
+              setTheatreTab('stage');
+              setTheatreOpen(true);
+            }}
+            className="fixed bottom-4 left-4 min-h-[36px] px-3 bg-canvas/95 border border-amber-500/60 hover:border-amber-500 text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.08em] cursor-pointer transition-colors"
+            style={{ zIndex: SPATIAL_OVERLAY_Z.workspaceReopen }}
+          >
+            Community Theatre · Stage &amp; Events
+          </button>
+        ) : null}
 
         {/* Central Nexus Arrival Courtyard (/) on desktop, scrollable Work Home on ineligible mobile devices */}
         {presentationSlot === 'courtyard-overlay' ? (

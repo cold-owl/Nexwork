@@ -293,6 +293,7 @@ export class NocturneRealtimeHubDO {
       const shared = await doUsersShareProject(this.env.DB, viewer.userId, target.userId);
       if (!shared) return false;
     }
+    if (target.inWorld === false && isPublicRoomScope(target.roomScope)) return false;
     if (!isPublicRoomScope(target.roomScope)) {
       const access = await canUserAccessRoom(this.env.DB, viewer.userId, viewer.platformRole, target.roomScope);
       if (!access.allowed) return false;
@@ -637,6 +638,7 @@ export class NocturneRealtimeHubDO {
         if (msg.buildingId) att.participant.buildingId = msg.buildingId;
         if (msg.stationId) att.participant.stationId = msg.stationId;
       }
+      att.participant.inWorld = true;
       att.participant.updatedAt = nowMs;
       this.writeAttachment(ws, att);
       await this.broadcastPresenceUpdate(att, nowMs);
@@ -658,6 +660,18 @@ export class NocturneRealtimeHubDO {
       this.writeAttachment(ws, att);
       await this.ensureAlarm();
       safeSend(ws, { type: 'presence:pong', serverTime: nowMs });
+      return;
+    }
+
+    if (msg.type === 'world:leave') {
+      att.participant.inWorld = false;
+      att.participant.roomId = '';
+      delete att.participant.locationKind;
+      delete att.participant.buildingId;
+      delete att.participant.stationId;
+      att.participant.updatedAt = nowMs;
+      this.writeAttachment(ws, att);
+      await this.broadcastPresenceUpdate(att, nowMs);
       return;
     }
 

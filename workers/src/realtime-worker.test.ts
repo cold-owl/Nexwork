@@ -587,4 +587,109 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
     assert.equal(statusJson.onlineCount, 0);
     assert.equal(statusJson.socketCount, 0);
   });
+
+  it('switches social room membership cleanly on moves, preserves project scope, and cleans up on world:leave', async () => {
+    const h = createHarness();
+    const alice = await h.seedUserAndSession({ id: 'alice', username: 'alice', displayName: 'Alice' });
+    const bob = await h.seedUserAndSession({ id: 'bob', username: 'bob', displayName: 'Bob' });
+    const carol = await h.seedUserAndSession({ id: 'carol', username: 'carol', displayName: 'Carol' });
+
+    h.seedProject({ id: 'proj-collab', slug: 'collab-room', ownerId: 'alice', memberIds: ['bob'] });
+
+    const connectUser = async (token: string) => {
+      const { ticket } = (await (await h.requestTicket(token)).json()) as { ticket: string };
+      assert.equal((await h.upgradeWs(`?ticket=${encodeURIComponent(ticket)}`)).headers.get('x-test-upgraded'), '101');
+      return h.getLastServerSocket();
+    };
+
+    const aliceWs = await connectUser(alice.token);
+    const bobWs = await connectUser(bob.token);
+    const carolWs = await connectUser(carol.token);
+    aliceWs.drain();
+    bobWs.drain();
+    carolWs.drain();
+
+    // Alice and Bob join the same Commons social location channel
+    await h.getHub().webSocketMessage(
+      aliceWs,
+      JSON.stringify({ type: 'room:join', roomScope: 'public:commons', districtId: 'commons', roomId: 'plaza:commons', locationKind: 'plaza' }),
+    );
+    await h.getHub().webSocketMessage(
+      bobWs,
+      JSON.stringify({ type: 'room:join', roomScope: 'public:commons', districtId: 'commons', roomId: 'commons:r:atrium', locationKind: 'atrium', buildingId: 'bldg-commons' }),
+    );
+    aliceWs.drain();
+    bobWs.drain();
+    carolWs.drain();
+
+    await h.getHub().webSocketMessage(
+      aliceWs,
+      JSON.stringify({ type: 'room:chat', roomScope: 'public:commons', text: 'Meet in Commons' }),
+    );
+    assert.ok(bobWs.drain().some((m) => m.type === 'room:chat' && m.message.roomScope === 'public:commons'));
+    assert.equal(carolWs.drain().some((m) => m.type === 'room:chat'), false);
+
+    // Bob moves to Archive — leaves Commons with no stale room membership
+    await h.getHub().webSocketMessage(
+      bobWs,
+      JSON.stringify({ type: 'room:join', roomScope: 'public:archive', districtId: 'archive', roomId: 'archive:r:atrium', locationKind: 'atrium', buildingId: 'bldg-archive' }),
+    );
+    bobWs.drain();
+    h.advanceClock(CHAT_RATE_LIMIT_MS + 10);
+    await h.getHub().webSocketMessage(
+      aliceWs,
+      JSON.stringify({ type: 'room:chat', roomScope: 'public:commons', text: 'Still in Commons' }),
+    );
+    assert.equal(bobWs.drain().some((m) => m.type === 'room:chat'), false);
+
+    // Alice enters project:collab-room and moves in World — project membership stays intact
+    await h.getHub().webSocketMessage(
+      aliceWs,
+      JSON.stringify({ type: 'room:join', roomScope: 'project:collab-room', districtId: 'archive', roomId: 'plaza:archive', locationKind: 'plaza' }),
+    );
+    await h.getHub().webSocketMessage(
+      bobWs,
+      JSON.stringify({ type: 'room:join', roomScope: 'project:collab-room', districtId: 'project-district', roomId: 'plaza:project-district', locationKind: 'plaza' }),
+    );
+    h.advanceClock(100);
+    await h.getHub().webSocketMessage(
+      aliceWs,
+      JSON.stringify({ type: 'presence:move', x: 120, y: 0, z: -40, yaw: 1.1, districtId: 'observatory', roomId: 'plaza:observatory', locationKind: 'plaza' }),
+    );
+    aliceWs.drain();
+    bobWs.drain();
+    carolWs.drain();
+
+    h.advanceClock(CHAT_RATE_LIMIT_MS + 10);
+    await h.getHub().webSocketMessage(
+      aliceWs,
+      JSON.stringify({ type: 'room:chat', roomScope: 'project:collab-room', text: 'Moved but still on project' }),
+    );
+    assert.ok(bobWs.drain().some((m) => m.type === 'room:chat' && m.message.roomScope === 'project:collab-room'));
+    assert.equal(carolWs.drain().some((m) => m.type === 'room:chat'), false);
+
+    // Leaving World while in a project keeps project chat alive with inWorld=false
+    await h.getHub().webSocketMessage(aliceWs, JSON.stringify({ type: 'world:leave' }));
+    const bobAfterProjectLeave = bobWs.drain();
+    assert.ok(
+      bobAfterProjectLeave.some(
+        (m) => m.type === 'presence:update' && m.participant.userId === 'alice' && m.participant.inWorld === false && m.participant.buildingId === undefined,
+      ),
+    );
+    assert.equal(aliceWs.readyState, 1);
+
+    // Returning to a public location and leaving World sends presence:leave to peers
+    await h.getHub().webSocketMessage(
+      aliceWs,
+      JSON.stringify({ type: 'room:join', roomScope: 'public:commons', districtId: 'commons', roomId: 'plaza:commons', locationKind: 'plaza' }),
+    );
+    h.advanceClock(100);
+    await h.getHub().webSocketMessage(
+      aliceWs,
+      JSON.stringify({ type: 'presence:move', x: 5, y: 0, z: 10, yaw: 0, districtId: 'commons', roomId: 'plaza:commons', locationKind: 'plaza' }),
+    );
+    carolWs.drain();
+    await h.getHub().webSocketMessage(aliceWs, JSON.stringify({ type: 'world:leave' }));
+    assert.ok(carolWs.drain().some((m) => m.type === 'presence:leave' && m.userId === 'alice'));
+  });
 });

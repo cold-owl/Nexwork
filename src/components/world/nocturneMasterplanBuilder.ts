@@ -25,11 +25,21 @@ import type { NocturneMaterialLibrary } from './nocturneMaterials';
 import {
   buildEnclosedMegabuildingShell,
   buildMegabuildingInterior,
+  makeSignageTexture,
   type BuiltMegabuildingInterior,
   type BuiltMegabuildingShell,
   type ElevatorRig,
   type SlidingDoorRig,
 } from './nocturneArchitectureBuilder';
+import {
+  DRAFTWORK_PARK_BENCHES,
+  DRAFTWORK_PARK_INTERACTABLES,
+  DRAFTWORK_PARK_LANTERNS,
+  DRAFTWORK_PARK_PLANTERS,
+  DRAFTWORK_PARK_TABLES,
+  DRAFTWORK_PARK_WAYFINDER,
+  computeParkAmbientMotion,
+} from '../../lib/draftworkPark';
 import {
   InteriorInstanceBatcher,
   createArchitectureKitResources,
@@ -637,14 +647,27 @@ function buildAmbientCrowd(
   return { mesh, headMesh, agents };
 }
 
+interface ParkAmbientHandles {
+  rippleSouth: THREE.Mesh;
+  rippleNorth: THREE.Mesh;
+  breezeCrowns: Array<{ mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number }>;
+  lanternMat: THREE.MeshStandardMaterial;
+}
+
 /** Build landscaped civic arrival plaza (paving, reflecting pools, instanced planters, trees & benches) outside a building entrance */
 function buildCivicEntrancePlaza(
   spec: MegabuildingSpec,
   mats: NocturneMaterialLibrary,
   geos: THREE.BufferGeometry[],
+  disposables: Array<{ dispose: () => void }>,
   sharedKit: ArchitectureKitResources,
   plazaBatcher: InteriorInstanceBatcher,
-): { group: THREE.Group; ripple: THREE.Mesh | null } {
+): {
+  group: THREE.Group;
+  ripple: THREE.Mesh | null;
+  parkAmbient: ParkAmbientHandles | null;
+  interactableMeshes: THREE.Mesh[];
+} {
   const g = new THREE.Group();
   g.position.set(spec.worldCenterX, 0, spec.worldCenterZ);
   const hw = spec.widthM * 0.5;
@@ -738,6 +761,8 @@ function buildCivicEntrancePlaza(
   }
 
   // Subtle concentric water ripple ring on the left reflecting pool
+  let parkAmbient: ParkAmbientHandles | null = null;
+  const plazaInteractables: THREE.Mesh[] = [];
   if (spec.districtId === 'central-nexus' || spec.districtId === 'the-academy' || spec.districtId === 'observatory') {
     ripple = new THREE.Mesh(trackGeo(geos, new THREE.RingGeometry(0.9, 1.15, 24)), mats.fountainRipple);
     ripple.rotation.x = -Math.PI / 2;
@@ -745,8 +770,178 @@ function buildCivicEntrancePlaza(
     pg.add(ripple);
   }
 
+  // Draftwork Park — reuses existing Commons Garden Courtyard & Gathering Plaza assets
+  if (spec.districtId === 'commons') {
+    const rippleGeo = trackGeo(geos, new THREE.RingGeometry(0.9, 1.15, 24));
+    const rippleSouth = new THREE.Mesh(rippleGeo, mats.fountainRipple);
+    rippleSouth.rotation.x = -Math.PI / 2;
+    rippleSouth.position.set(-18, 0.33, 25);
+    pg.add(rippleSouth);
+    const rippleNorth = new THREE.Mesh(rippleGeo, mats.fountainRipple);
+    rippleNorth.rotation.x = -Math.PI / 2;
+    rippleNorth.position.set(18, 0.33, 25);
+    pg.add(rippleNorth);
+
+    // Additional poolside overlook & lawn grove benches (warm timber + dark bronze legs)
+    for (const b of DRAFTWORK_PARK_BENCHES) {
+      const seatY = b.baseY + b.h - 0.06;
+      plazaBatcher.addBox(unitBox, mats.warmTimber, b.w, 0.1, b.d, b.plazaX, seatY, b.plazaZ, {
+        ...parentOpts,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      const alongX = b.w > b.d;
+      const legOffset = (alongX ? b.w : b.d) * 0.36;
+      for (const sgn of [-1, 1]) {
+        plazaBatcher.addBox(
+          unitBox,
+          mats.bronze,
+          alongX ? 0.16 : b.w * 0.82,
+          b.h - 0.1,
+          alongX ? b.d * 0.82 : 0.16,
+          b.plazaX + (alongX ? sgn * legOffset : 0),
+          b.baseY + (b.h - 0.1) * 0.5,
+          b.plazaZ + (alongX ? 0 : sgn * legOffset),
+          { ...parentOpts, castShadow: false, receiveShadow: true },
+        );
+      }
+      // Low timber backrest for relaxed poolside/grove seating
+      plazaBatcher.addBox(
+        unitBox,
+        mats.warmTimber,
+        alongX ? b.w : 0.09,
+        0.34,
+        alongX ? 0.09 : b.d,
+        b.plazaX + (alongX ? 0 : b.plazaX > 0 ? 0.38 : -0.38),
+        b.baseY + b.h + 0.2,
+        b.plazaZ + (alongX ? (b.plazaZ > 25 ? 0.36 : -0.36) : 0),
+        { ...parentOpts, castShadow: false, receiveShadow: true },
+      );
+    }
+
+    // Two quiet shaded timber garden/picnic tables on the North & South lawns
+    for (const t of DRAFTWORK_PARK_TABLES) {
+      plazaBatcher.addBox(unitBox, mats.warmTimber, t.w - 0.7, 0.09, t.d - 0.2, t.plazaX, t.baseY + t.h - 0.045, t.plazaZ, {
+        ...parentOpts,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      for (const dz of [-0.95, 0.95]) {
+        plazaBatcher.addBox(unitCyl, mats.bronze, 0.16, t.h - 0.09, 0.16, t.plazaX, t.baseY + (t.h - 0.09) * 0.5, t.plazaZ + dz, {
+          ...parentOpts,
+          castShadow: false,
+          receiveShadow: true,
+        });
+      }
+      // Attached timber side benches
+      for (const sx of [-0.92, 0.92]) {
+        plazaBatcher.addBox(unitBox, mats.warmTimber, 0.44, 0.08, t.d - 0.4, t.plazaX + sx, t.baseY + 0.46, t.plazaZ, {
+          ...parentOpts,
+          castShadow: true,
+          receiveShadow: true,
+        });
+      }
+    }
+
+    // Four ornamental garden planters with gently swaying upper canopies (shared bollDodec)
+    const breezeCrowns: ParkAmbientHandles['breezeCrowns'] = [];
+    DRAFTWORK_PARK_PLANTERS.forEach((p, idx) => {
+      const s = p.treeScale ?? 0.65;
+      plazaBatcher.addBox(unitBox, mats.travertine, p.w, p.h, p.d, p.plazaX, p.baseY + p.h * 0.5, p.plazaZ, {
+        ...parentOpts,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      plazaBatcher.addBox(unitCyl, mats.treeBark, 0.42 * s, 3.6 * s, 0.42 * s, p.plazaX, p.baseY + p.h + 1.8 * s, p.plazaZ, {
+        ...parentOpts,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      plazaBatcher.addBox(unitDodec, mats.foliageCanopy, 4.4 * s, 2.9 * s, 4.4 * s, p.plazaX, p.baseY + p.h + 3.6 * s, p.plazaZ, {
+        ...parentOpts,
+        castShadow: false,
+        receiveShadow: true,
+      });
+      const crown = new THREE.Mesh(unitDodec, mats.foliageCanopy);
+      crown.scale.set(2.9 * s, 2.4 * s, 2.9 * s);
+      crown.position.set(p.plazaX, p.baseY + p.h + 4.9 * s, p.plazaZ);
+      crown.receiveShadow = true;
+      pg.add(crown);
+      breezeCrowns.push({ mesh: crown, baseX: p.plazaX, baseZ: p.plazaZ, phase: idx * 1.45 });
+    });
+
+    // Six warm garden lantern bollards sharing a single low-cost breathing emissive material (zero extra PointLights)
+    const parkLanternMat = new THREE.MeshStandardMaterial({
+      color: 0xffe4b5,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.85,
+      roughness: 0.35,
+      metalness: 0.05,
+    });
+    disposables.push(parkLanternMat);
+    for (const l of DRAFTWORK_PARK_LANTERNS) {
+      plazaBatcher.addBox(unitCyl, mats.bronze, 0.16, l.h - 0.24, 0.16, l.plazaX, l.baseY + (l.h - 0.24) * 0.5, l.plazaZ, {
+        ...parentOpts,
+        castShadow: false,
+        receiveShadow: true,
+      });
+      const cap = new THREE.Mesh(unitDodec, parkLanternMat);
+      cap.scale.set(0.24, 0.28, 0.24);
+      cap.position.set(l.plazaX, l.baseY + l.h - 0.06, l.plazaZ);
+      pg.add(cap);
+    }
+
+    // Illustrated vellum Park Wayfinding Signpost reusing makeSignageTexture
+    const wf = DRAFTWORK_PARK_WAYFINDER;
+    plazaBatcher.addBox(unitBox, mats.bronze, wf.w, 0.1, wf.d, wf.plazaX, wf.baseY + 0.05, wf.plazaZ, {
+      ...parentOpts,
+      castShadow: false,
+      receiveShadow: true,
+    });
+    plazaBatcher.addBox(unitBox, mats.warmTimber, wf.w - 0.14, wf.h - 0.12, 0.18, wf.plazaX, wf.baseY + 0.1 + (wf.h - 0.12) * 0.5, wf.plazaZ, {
+      ...parentOpts,
+      castShadow: true,
+      receiveShadow: true,
+    });
+    const parkSignTex = makeSignageTexture(
+      'DRAFTWORK PARK',
+      '← Cafeteria & Hall  ·  Pools  ·  City Atlas →',
+      '#2d7d76',
+    );
+    const parkSignMat = new THREE.MeshBasicMaterial({ map: parkSignTex });
+    disposables.push(parkSignTex, parkSignMat);
+    for (const dir of [1, -1]) {
+      const plaque = new THREE.Mesh(sharedKit.geos.plane, parkSignMat);
+      plaque.scale.set(wf.w - 0.04, 0.42, 1);
+      plaque.position.set(wf.plazaX, wf.baseY + wf.h - 0.36, wf.plazaZ + dir * 0.11);
+      plaque.rotation.y = dir > 0 ? 0 : Math.PI;
+      pg.add(plaque);
+    }
+
+    // Invisible lightweight raycast hit boxes for Draftwork Park social & travel interactables
+    const parkHitMat = new THREE.MeshBasicMaterial({ visible: false });
+    disposables.push(parkHitMat);
+    for (const pint of DRAFTWORK_PARK_INTERACTABLES) {
+      const hit = new THREE.Mesh(unitBox, parkHitMat);
+      hit.scale.set(2.4, 2.2, 2.4);
+      hit.position.set(pint.plazaX, pint.localY, pint.plazaZ);
+      hit.userData = {
+        interactableId: pint.id,
+        kind: 'social',
+        label: pint.label,
+        subtitle: pint.subtitle,
+        actionLabel: pint.actionLabel,
+        districtId: 'commons',
+      };
+      pg.add(hit);
+      plazaInteractables.push(hit);
+    }
+
+    parkAmbient = { rippleSouth, rippleNorth, breezeCrowns, lanternMat: parkLanternMat };
+  }
+
   g.add(pg);
-  return { group: g, ripple };
+  return { group: g, ripple, parkAmbient, interactableMeshes: plazaInteractables };
 }
 
 /** Build one real megabuilding exterior shell + civic plaza (interior is constructed lazily on demand) */
@@ -757,10 +952,17 @@ function buildMasterplanDistrictShell(
   disposables: Array<{ dispose: () => void }>,
   sharedKit: ArchitectureKitResources,
   plazaBatcher: InteriorInstanceBatcher,
-): { handle: MasterplanDistrictHandle; shell: BuiltMegabuildingShell; ripple: THREE.Mesh | null; plazaGroup: THREE.Group } {
+): {
+  handle: MasterplanDistrictHandle;
+  shell: BuiltMegabuildingShell;
+  ripple: THREE.Mesh | null;
+  parkAmbient: ParkAmbientHandles | null;
+  plazaInteractables: THREE.Mesh[];
+  plazaGroup: THREE.Group;
+} {
   const spec = MEGABUILDING_SPECS.find((s) => s.districtId === d.id)!;
   const shell = buildEnclosedMegabuildingShell(spec, mats, geos, disposables, sharedKit);
-  const plaza = buildCivicEntrancePlaza(spec, mats, geos, sharedKit, plazaBatcher);
+  const plaza = buildCivicEntrancePlaza(spec, mats, geos, disposables, sharedKit, plazaBatcher);
 
   return {
     handle: {
@@ -775,6 +977,8 @@ function buildMasterplanDistrictShell(
     },
     shell,
     ripple: plaza.ripple,
+    parkAmbient: plaza.parkAmbient,
+    plazaInteractables: plaza.interactableMeshes,
     plazaGroup: plaza.group,
   };
 }
@@ -789,6 +993,7 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   const plazaBatcher = new InteriorInstanceBatcher();
   const streamer = new NocturneWorldStreamer();
   const fountains: Array<{ ripple: THREE.Mesh; phase: number }> = [];
+  let parkAmbientRuntime: ParkAmbientHandles | null = null;
   const doorRigs = new Map<string, SlidingDoorRig>();
   const elevatorRigs = new Map<string, ElevatorRig>();
   const interactableMeshes: THREE.Mesh[] = [];
@@ -988,7 +1193,7 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
   const districts = {} as Record<MasterplanDistrictId, MasterplanDistrictHandle>;
   for (let i = 0; i < MASTERPLAN_DISTRICTS.length; i++) {
     const d = MASTERPLAN_DISTRICTS[i];
-    const { handle, shell, ripple, plazaGroup } = buildMasterplanDistrictShell(
+    const { handle, shell, ripple, parkAmbient, plazaInteractables, plazaGroup } = buildMasterplanDistrictShell(
       d,
       mats,
       geos,
@@ -998,8 +1203,9 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
     );
     districts[d.id] = handle;
     doorRigs.set(shell.doorRig.doorId, shell.doorRig);
-    interactableMeshes.push(...shell.interactableMeshes);
+    interactableMeshes.push(...shell.interactableMeshes, ...plazaInteractables);
     if (ripple) fountains.push({ ripple, phase: i * 0.37 });
+    if (parkAmbient) parkAmbientRuntime = parkAmbient;
     root.add(handle.root, plazaGroup);
 
     // Invisible building-footprint raycast proxy on layer 1 (strictly real building dimensions)
@@ -1356,6 +1562,20 @@ export function buildNocturneMasterplan(mats: NocturneMaterialLibrary): Nocturne
       const phase = (timeSec * 0.55 + fn.phase) % 1;
       const scale = 0.65 + phase * 2.85;
       fn.ripple.scale.set(scale, scale, 1);
+    }
+
+    // Gentle Draftwork Park ambient motion (twin pool ripples, canopy sway, breathing lantern glow)
+    if (parkAmbientRuntime) {
+      const motion = computeParkAmbientMotion(timeSec, s);
+      parkAmbientRuntime.rippleSouth.scale.set(motion.poolRippleSouthScale, motion.poolRippleSouthScale, 1);
+      parkAmbientRuntime.rippleNorth.scale.set(motion.poolRippleNorthScale, motion.poolRippleNorthScale, 1);
+      parkAmbientRuntime.lanternMat.emissiveIntensity = motion.lanternPulse;
+      for (const bc of parkAmbientRuntime.breezeCrowns) {
+        const local = Math.sin(timeSec * 0.85 + bc.phase) * 0.14 * s;
+        bc.mesh.position.x = bc.baseX + local;
+        bc.mesh.position.z = bc.baseZ + motion.canopySwayZ;
+        bc.mesh.rotation.z = motion.canopyRotZ * Math.cos(bc.phase);
+      }
     }
 
     // Gentle harmonic foliage breeze on boulevard trees

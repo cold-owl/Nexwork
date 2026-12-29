@@ -43,6 +43,18 @@ import {
   type CompositionFurnitureKind,
   type RoomCompositionSpec,
 } from './nocturneRoomComposition';
+import {
+  DRAFTWORK_CAFETERIA_BOUNDS,
+  DRAFTWORK_CAFETERIA_DISPLAY_NAME,
+  DRAFTWORK_CAFETERIA_FURNITURE,
+  DRAFTWORK_CAFETERIA_ID,
+  DRAFTWORK_CAFETERIA_INTERACTABLES,
+} from './draftworkCafeteria';
+import {
+  DRAFTWORK_PARK_FURNITURE,
+  DRAFTWORK_PARK_INTERACTABLES,
+  parkPlazaLocalToWorld,
+} from './draftworkPark';
 
 export type BuildingFacadeSide = 'north' | 'south' | 'east' | 'west';
 
@@ -896,6 +908,46 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
     placeBand(southPlaced, false);
   }
 
+  // Draftwork Cafeteria zone inside the existing Commons Main Gathering Hall
+  if (t.districtId === 'commons') {
+    rooms.push({
+      id: DRAFTWORK_CAFETERIA_ID,
+      name: DRAFTWORK_CAFETERIA_DISPLAY_NAME,
+      floorIndex: DRAFTWORK_CAFETERIA_BOUNDS.floorIndex,
+      minX: DRAFTWORK_CAFETERIA_BOUNDS.minX,
+      maxX: DRAFTWORK_CAFETERIA_BOUNDS.maxX,
+      minZ: DRAFTWORK_CAFETERIA_BOUNDS.minZ,
+      maxZ: DRAFTWORK_CAFETERIA_BOUNDS.maxZ,
+      purpose: 'Public gathering cafeteria inside the Commons Main Gathering Hall',
+    });
+    for (const f of DRAFTWORK_CAFETERIA_FURNITURE) {
+      furniture.push({
+        id: f.id,
+        kind: f.kind === 'chair' ? 'bench' : f.kind,
+        floorIndex: 0,
+        x: f.x,
+        z: f.z,
+        w: f.w,
+        d: f.d,
+        h: f.h,
+      });
+    }
+    for (const item of DRAFTWORK_CAFETERIA_INTERACTABLES) {
+      interactables.push({
+        id: item.id,
+        kind: 'social',
+        label: item.label,
+        subtitle: item.subtitle,
+        actionLabel: item.actionLabel,
+        localX: item.localX,
+        localY: item.localY,
+        localZ: item.localZ,
+        floorIndex: 0,
+        roomId: DRAFTWORK_CAFETERIA_ID,
+      });
+    }
+  }
+
   // Retain central fallback atrium label record if building has no ground atrium room
   if (!rooms.some((r) => r.floorIndex === 0 && r.minX <= 0 && r.maxX >= 0 && r.minZ <= 0 && r.maxZ >= 0)) {
     rooms.push({
@@ -1189,6 +1241,41 @@ export function buildMasterPhysicsWorld(): {
         elevatorId: int.elevatorId,
         targetFloor: int.targetFloor,
       });
+    }
+
+    // 7. Draftwork Park outdoor plaza furniture colliders & social/travel interactables
+    if (b.districtId === 'commons') {
+      for (const f of DRAFTWORK_PARK_FURNITURE) {
+        // Plaza uses rotY = +PI/2: plazaZ maps to world X, plazaX maps to world -Z
+        const wpos = parkPlazaLocalToWorld(ox, oz, f.plazaX, f.plazaZ, f.baseY);
+        const halfWorldX = f.d * 0.5;
+        const halfWorldZ = f.w * 0.5;
+        colliders.push({
+          id: f.id,
+          category: 'furniture',
+          minX: wpos.x - halfWorldX,
+          maxX: wpos.x + halfWorldX,
+          minY: f.baseY,
+          maxY: f.baseY + f.h,
+          minZ: wpos.z - halfWorldZ,
+          maxZ: wpos.z + halfWorldZ,
+        });
+      }
+      for (const pint of DRAFTWORK_PARK_INTERACTABLES) {
+        const wpos = parkPlazaLocalToWorld(ox, oz, pint.plazaX, pint.plazaZ, pint.localY);
+        interactables.push({
+          id: pint.id,
+          kind: 'social',
+          label: pint.label,
+          subtitle: pint.subtitle,
+          actionLabel: pint.actionLabel,
+          worldX: wpos.x,
+          worldY: pint.localY,
+          worldZ: wpos.z,
+          floorIndex: 0,
+          districtId: 'commons',
+        });
+      }
     }
   }
 

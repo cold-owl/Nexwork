@@ -142,6 +142,11 @@ import {
   NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_POINTER_LOCK_EVENT,
   NOCTURNE_POINTER_LOCK_STATE_EVENT,
+  NOCTURNE_APPROACH_PARTICIPANT_EVENT,
+  NOCTURNE_ENTER_CAFETERIA_EVENT,
+  NOCTURNE_ENTER_PARK_EVENT,
+  NOCTURNE_ENTER_THEATRE_EVENT,
+  NOCTURNE_OPEN_COLLAB_EVENT,
   NOCTURNE_PROXIMITY_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
   NOCTURNE_STREAMING_SNAPSHOT_EVENT,
@@ -150,6 +155,8 @@ import {
   NOCTURNE_TRANSIT_SKIP_EVENT,
   NOCTURNE_TRANSIT_STATUS_EVENT,
   NOCTURNE_VIRTUAL_MOVE_EVENT,
+  NOCTURNE_WORLD_LEAVE_EVENT,
+  type ApproachParticipantEventDetail,
   type AtlasCommandDetail,
   type AtlasHoverPayload,
   type AtlasStateSnapshot,
@@ -159,12 +166,29 @@ import {
   type LocalMoveEventDetail,
   type NearbyInteractableSnapshot,
   type NocturneOrientationSnapshot,
+  type OpenCollabEventDetail,
   type SpatialInteractionStateSnapshot,
   type SpatialTransitionSnapshot,
   type TransitBoardRequest,
   type TransitJourneySnapshot,
   type TransitLiveStatusSnapshot,
 } from '../../lib/nocturneEvents';
+import {
+  DRAFTWORK_CAFETERIA_ID,
+  getCafeteriaInteractableSpec,
+  getCafeteriaTableById,
+  getDraftworkCafeteriaSpawnWorld,
+} from '../../lib/draftworkCafeteria';
+import {
+  getDraftworkParkSpawnWorld,
+  getParkInteractableSpec,
+  parkPlazaLocalToWorld,
+} from '../../lib/draftworkPark';
+import {
+  COMMUNITY_THEATRE_ROOM_ID,
+  COMMUNITY_THEATRE_STAGE,
+  getCommunityTheatreSpawnWorld,
+} from '../../lib/communityTheatre';
 import { resolvePhysicalWorldLocation } from '../../lib/worldLocationIdentity';
 import {
   createInitialCharacterAnimState,
@@ -3302,6 +3326,99 @@ export default function SpatialWorldCanvas() {
         startTransitJourney({ mode: 'maglev', fromStationId: target.stationId, toStationId: nextStId, lineId: line.id });
       } else if (target.kind === 'pod-board' && target.stationId && target.destinationStationId) {
         startTransitJourney({ mode: 'pod', fromStationId: target.stationId, toStationId: target.destinationStationId });
+      } else if (target.kind === 'social') {
+        const parkInt = getParkInteractableSpec(target.id);
+        if (parkInt) {
+          if (parkInt.role === 'cafeteria-link') {
+            window.dispatchEvent(new CustomEvent(NOCTURNE_ENTER_CAFETERIA_EVENT));
+          } else if (parkInt.role === 'wayfinder') {
+            window.dispatchEvent(
+              new CustomEvent<OpenCollabEventDetail>(NOCTURNE_OPEN_COLLAB_EVENT, {
+                detail: {
+                  tab: 'people',
+                  notice: 'Travel to Draftwork Cafeteria, return to City Atlas, or meet nearby participants.',
+                },
+              }),
+            );
+          } else {
+            const commonsSpec = MEGABUILDING_SPECS.find((b) => b.districtId === 'commons');
+            if (parkInt.gatherPoseLocal && commonsSpec) {
+              const gpos = parkPlazaLocalToWorld(
+                commonsSpec.worldCenterX,
+                commonsSpec.worldCenterZ,
+                parkInt.gatherPoseLocal.plazaX,
+                parkInt.gatherPoseLocal.plazaZ,
+                parkInt.gatherPoseLocal.y,
+              );
+              const gyaw = parkInt.gatherPoseLocal.yaw;
+              playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gyaw);
+              baseCameraPos.set(gpos.x, gpos.y + PLAYER_EYE_HEIGHT_M, gpos.z);
+              desiredPos.copy(baseCameraPos);
+              desiredTarget.set(
+                gpos.x + Math.sin(gyaw) * 8,
+                gpos.y + 1.35,
+                gpos.z + Math.cos(gyaw) * 8,
+              );
+              currentTarget.copy(desiredTarget);
+              camera.position.copy(baseCameraPos);
+              camera.lookAt(currentTarget);
+              lastOrientationEmit = 0;
+            }
+            window.dispatchEvent(
+              new CustomEvent<OpenCollabEventDetail>(NOCTURNE_OPEN_COLLAB_EVENT, {
+                detail: { tab: 'room', notice: `Relaxing at ${parkInt.label} in Draftwork Park.` },
+              }),
+            );
+          }
+          needsRender = true;
+          scheduleTick();
+          return;
+        }
+        const cafeInt = getCafeteriaInteractableSpec(target.id);
+        if (cafeInt?.role === 'menu') {
+          window.dispatchEvent(
+            new CustomEvent<OpenCollabEventDetail>(NOCTURNE_OPEN_COLLAB_EVENT, {
+              detail: { tab: 'people', notice: 'Viewing nearby participants in the Draftwork Cafeteria.' },
+            }),
+          );
+        } else if (cafeInt?.role === 'espresso') {
+          window.dispatchEvent(
+            new CustomEvent<OpenCollabEventDetail>(NOCTURNE_OPEN_COLLAB_EVENT, {
+              detail: { tab: 'room', notice: 'Picked up an espresso at the Draftwork Cafeteria bar.' },
+            }),
+          );
+        } else if (cafeInt?.role === 'table' && cafeInt.tableId) {
+          const tableSpec = getCafeteriaTableById(cafeInt.tableId);
+          const commonsSpec = MEGABUILDING_SPECS.find((b) => b.districtId === 'commons');
+          if (tableSpec && commonsSpec) {
+            const gx = commonsSpec.worldCenterX + tableSpec.gatherPoseLocal.x;
+            const gz = commonsSpec.worldCenterZ + tableSpec.gatherPoseLocal.z;
+            const gyaw = tableSpec.gatherPoseLocal.yaw;
+            playerState = createInitialPlayerState(gx, 0, gz, gyaw);
+            baseCameraPos.set(gx, PLAYER_EYE_HEIGHT_M, gz);
+            desiredPos.copy(baseCameraPos);
+            desiredTarget.set(
+              gx + Math.sin(gyaw) * 4,
+              1.15,
+              gz + Math.cos(gyaw) * 4,
+            );
+            currentTarget.copy(desiredTarget);
+            camera.position.copy(baseCameraPos);
+            camera.lookAt(currentTarget);
+            lastOrientationEmit = 0;
+          }
+          window.dispatchEvent(
+            new CustomEvent<OpenCollabEventDetail>(NOCTURNE_OPEN_COLLAB_EVENT, {
+              detail: { tab: 'room', notice: `Gathered at ${tableSpec?.label ?? 'a table'} — say hello!` },
+            }),
+          );
+        } else {
+          window.dispatchEvent(
+            new CustomEvent<OpenCollabEventDetail>(NOCTURNE_OPEN_COLLAB_EVENT, {
+              detail: { tab: 'room' },
+            }),
+          );
+        }
       }
       needsRender = true;
       scheduleTick();
@@ -4045,6 +4162,170 @@ export default function SpatialWorldCanvas() {
       performInteract();
     };
 
+    const onEnterCafeteria = () => {
+      const spec = MEGABUILDING_SPECS.find((b) => b.districtId === 'commons');
+      if (!spec) return;
+      clearHighlight();
+      cameraHistoryStack.length = 0;
+      activeAtlasTrajectory = null;
+      activePresetTransition = null;
+      activeChoreography = null;
+      activeCinematicEntry = null;
+      orbitUserActive = false;
+
+      const spawn = getDraftworkCafeteriaSpawnWorld(spec.worldCenterX, spec.worldCenterZ);
+      playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
+      masterplanRoamActive = true;
+      activeMasterplanDistrictId = 'commons';
+      activeInteriorDistrictId = 'commons';
+      atlasSelectedDistrictId = 'commons';
+      atlasSelectedFloorIndex = 0;
+      atlasSelectedRoomId = DRAFTWORK_CAFETERIA_ID;
+      atlasCameraState = 'FIRST_PERSON_INTERIOR';
+
+      const lookX = spawn.x + Math.sin(spawn.yaw) * 10;
+      const lookZ = spawn.z + Math.cos(spawn.yaw) * 10 + 1.4;
+      baseCameraPos.set(spawn.x, spawn.y + PLAYER_EYE_HEIGHT_M, spawn.z);
+      desiredPos.copy(baseCameraPos);
+      desiredTarget.set(lookX, spawn.y + 1.25, lookZ);
+      currentTarget.copy(desiredTarget);
+      camera.position.copy(baseCameraPos);
+      camera.lookAt(currentTarget);
+      if (settingsRef.current.cameraMode === 'third-person') {
+        snapThirdPersonToPlayer();
+      }
+      runMasterplanStreaming(performance.now(), true);
+      emitAtlasState('FIRST_PERSON_INTERIOR', 'commons', 0, DRAFTWORK_CAFETERIA_ID, 0, null);
+      emitChoreographyState('enter', 'commons', null);
+      emitCameraState(false);
+      lastOrientationEmit = 0;
+      needsRender = true;
+      scheduleTick();
+    };
+
+    const onEnterPark = () => {
+      const spec = MEGABUILDING_SPECS.find((b) => b.districtId === 'commons');
+      if (!spec) return;
+      clearHighlight();
+      cameraHistoryStack.length = 0;
+      activeAtlasTrajectory = null;
+      activePresetTransition = null;
+      activeChoreography = null;
+      activeCinematicEntry = null;
+      orbitUserActive = false;
+
+      const spawn = getDraftworkParkSpawnWorld(spec.worldCenterX, spec.worldCenterZ);
+      playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
+      masterplanRoamActive = true;
+      activeMasterplanDistrictId = 'commons';
+      activeInteriorDistrictId = null;
+      atlasSelectedDistrictId = 'commons';
+      atlasSelectedFloorIndex = 0;
+      atlasSelectedRoomId = null;
+      atlasCameraState = 'FIRST_PERSON_INTERIOR';
+
+      const lookX = spawn.x + Math.sin(spawn.yaw) * 28;
+      const lookZ = spawn.z + Math.cos(spawn.yaw) * 28;
+      baseCameraPos.set(spawn.x, spawn.y + PLAYER_EYE_HEIGHT_M, spawn.z);
+      desiredPos.copy(baseCameraPos);
+      desiredTarget.set(lookX, spawn.y + 2.2, lookZ);
+      currentTarget.copy(desiredTarget);
+      camera.position.copy(baseCameraPos);
+      camera.lookAt(currentTarget);
+      targetFov = 68;
+      if (settingsRef.current.cameraMode === 'third-person') {
+        snapThirdPersonToPlayer();
+      }
+      runMasterplanStreaming(performance.now(), true);
+      emitAtlasState('FIRST_PERSON_INTERIOR', 'commons', 0, null, 1, null);
+      emitChoreographyState('explore', 'commons', null);
+      emitCameraState(false);
+      lastOrientationEmit = 0;
+      needsRender = true;
+      scheduleTick();
+    };
+
+    const onEnterTheatre = () => {
+      const spec = MEGABUILDING_SPECS.find((b) => b.districtId === 'commons');
+      if (!spec) return;
+      clearHighlight();
+      cameraHistoryStack.length = 0;
+      activeAtlasTrajectory = null;
+      activePresetTransition = null;
+      activeChoreography = null;
+      activeCinematicEntry = null;
+      orbitUserActive = false;
+
+      const spawn = getCommunityTheatreSpawnWorld(spec.worldCenterX, spec.worldCenterZ);
+      playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
+      masterplanRoamActive = true;
+      activeMasterplanDistrictId = 'commons';
+      activeInteriorDistrictId = 'commons';
+      atlasSelectedDistrictId = 'commons';
+      atlasSelectedFloorIndex = 0;
+      atlasSelectedRoomId = COMMUNITY_THEATRE_ROOM_ID;
+      atlasCameraState = 'FIRST_PERSON_INTERIOR';
+
+      const lookX = spec.worldCenterX + COMMUNITY_THEATRE_STAGE.x;
+      const lookZ = spec.worldCenterZ + COMMUNITY_THEATRE_STAGE.z;
+      baseCameraPos.set(spawn.x, spawn.y + PLAYER_EYE_HEIGHT_M, spawn.z);
+      desiredPos.copy(baseCameraPos);
+      desiredTarget.set(lookX, spawn.y + 2.4, lookZ);
+      currentTarget.copy(desiredTarget);
+      camera.position.copy(baseCameraPos);
+      camera.lookAt(currentTarget);
+      targetFov = 66;
+      if (settingsRef.current.cameraMode === 'third-person') {
+        snapThirdPersonToPlayer();
+      }
+      runMasterplanStreaming(performance.now(), true);
+      emitAtlasState('FIRST_PERSON_INTERIOR', 'commons', 0, COMMUNITY_THEATRE_ROOM_ID, 0, null);
+      emitChoreographyState('enter', 'commons', null);
+      emitCameraState(false);
+      lastOrientationEmit = 0;
+      needsRender = true;
+      scheduleTick();
+    };
+
+    const onApproachParticipant = (e: Event) => {
+      const detail = (e as CustomEvent<ApproachParticipantEventDetail>).detail;
+      if (!detail || !Number.isFinite(detail.x) || !Number.isFinite(detail.z)) return;
+      const targetY = Number.isFinite(detail.y) ? detail.y : 0;
+      const dx = playerState.x - detail.x;
+      const dz = playerState.z - detail.z;
+      const dist = Math.hypot(dx, dz);
+      const nx = dist > 0.01 ? dx / dist : 1;
+      const nz = dist > 0.01 ? dz / dist : 0;
+      const standDist = 2.2;
+      const px = detail.x + nx * standDist;
+      const pz = detail.z + nz * standDist;
+      const yaw = Math.atan2(detail.x - px, detail.z - pz);
+
+      activeAtlasTrajectory = null;
+      activePresetTransition = null;
+      activeChoreography = null;
+      activeCinematicEntry = null;
+      orbitUserActive = false;
+
+      playerState = createInitialPlayerState(px, targetY, pz, yaw);
+      masterplanRoamActive = true;
+      activeMasterplanDistrictId = detail.districtId;
+      activeInteriorDistrictId = detail.roomId?.includes(':r:') ? detail.districtId : activeInteriorDistrictId;
+      baseCameraPos.set(px, targetY + PLAYER_EYE_HEIGHT_M, pz);
+      desiredPos.copy(baseCameraPos);
+      desiredTarget.set(detail.x, targetY + 1.35, detail.z);
+      currentTarget.copy(desiredTarget);
+      camera.position.copy(baseCameraPos);
+      camera.lookAt(currentTarget);
+      if (settingsRef.current.cameraMode === 'third-person') {
+        snapThirdPersonToPlayer();
+      }
+      runMasterplanStreaming(performance.now(), true);
+      lastOrientationEmit = 0;
+      needsRender = true;
+      scheduleTick();
+    };
+
     canvas.style.cursor = 'grab';
     canvas.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
@@ -4216,6 +4497,10 @@ export default function SpatialWorldCanvas() {
     };
 
     window.addEventListener(NOCTURNE_INTERACT_EVENT, onInteractEvent);
+    window.addEventListener(NOCTURNE_ENTER_CAFETERIA_EVENT, onEnterCafeteria);
+    window.addEventListener(NOCTURNE_ENTER_PARK_EVENT, onEnterPark);
+    window.addEventListener(NOCTURNE_ENTER_THEATRE_EVENT, onEnterTheatre);
+    window.addEventListener(NOCTURNE_APPROACH_PARTICIPANT_EVENT, onApproachParticipant);
     window.addEventListener(NOCTURNE_ELEVATOR_COMMAND_EVENT, onElevatorCommand);
     window.addEventListener(NOCTURNE_BOARD_TRANSIT_EVENT, onBoardTransit);
     window.addEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
@@ -4260,6 +4545,10 @@ export default function SpatialWorldCanvas() {
       window.removeEventListener(NOCTURNE_POINTER_LOCK_EVENT, onTogglePointerLock);
       window.removeEventListener(NOCTURNE_VIRTUAL_MOVE_EVENT, onVirtualMove);
       window.removeEventListener(NOCTURNE_INTERACT_EVENT, onInteractEvent);
+      window.removeEventListener(NOCTURNE_ENTER_CAFETERIA_EVENT, onEnterCafeteria);
+      window.removeEventListener(NOCTURNE_ENTER_PARK_EVENT, onEnterPark);
+      window.removeEventListener(NOCTURNE_ENTER_THEATRE_EVENT, onEnterTheatre);
+      window.removeEventListener(NOCTURNE_APPROACH_PARTICIPANT_EVENT, onApproachParticipant);
       window.removeEventListener(NOCTURNE_ELEVATOR_COMMAND_EVENT, onElevatorCommand);
       window.removeEventListener(NOCTURNE_BOARD_TRANSIT_EVENT, onBoardTransit);
       window.removeEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
@@ -4271,6 +4560,7 @@ export default function SpatialWorldCanvas() {
       unsubPortalCamera();
       portalTransitionController.cancel('unmount');
       worldDisplayController.clearTransientState();
+      window.dispatchEvent(new CustomEvent(NOCTURNE_WORLD_LEAVE_EVENT));
       applyAvatarColorRef.current = () => {};
       disposeAll([taskCourt, masterplan, masterplanMats, skyDomeGeo, envTarget, remoteAvatars, localCharacter, ...palette.disposables]);
       renderer.dispose();

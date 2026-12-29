@@ -9,6 +9,17 @@ import {
 } from './nocturneArchitectureKit';
 import type { BuiltWorldDisplayHandle } from './nocturneDisplayKit';
 import { safeDisposeResource } from './engine/assetLifecycle';
+import {
+  DRAFTWORK_CAFETERIA_COUNTER,
+  DRAFTWORK_CAFETERIA_INTERACTABLES,
+  DRAFTWORK_CAFETERIA_KIOSK,
+  DRAFTWORK_CAFETERIA_RUG,
+  DRAFTWORK_CAFETERIA_TABLES,
+} from '../../lib/draftworkCafeteria';
+import {
+  COMMUNITY_THEATRE_ENTRANCE_LOCAL,
+  COMMUNITY_THEATRE_STAGE,
+} from '../../lib/communityTheatre';
 
 /**
  * NOCTURNE — 5-Stage Architectural Builder for Real Enclosed Multi-Floor Megabuildings.
@@ -238,7 +249,7 @@ function pickPalette(spec: MegabuildingSpec, mats: NocturneMaterialLibrary) {
 }
 
 /** Generate a crisp illustrated vellum architectural inscription plaque matching the sketchbook palette */
-function makeSignageTexture(title: string, subtitle: string, accentCss: string): THREE.CanvasTexture {
+export function makeSignageTexture(title: string, subtitle: string, accentCss: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = 148;
@@ -1023,6 +1034,168 @@ export function buildMegabuildingInterior(
     batcher.addBox(unitBox, mats.warmTimber, bench.w, 0.12, bench.d, bench.x, flY + bench.h - 0.06, bench.z, { castShadow: true, receiveShadow: true });
     batcher.addBox(unitBox, pal.fin, bench.w - 0.16, bench.h - 0.12, bench.d - 0.4, bench.x, flY + (bench.h - 0.12) * 0.5, bench.z, { castShadow: true, receiveShadow: true });
     batcher.addBox(unitBox, rugBorderMat, bench.w - 0.14, 0.06, bench.d - 0.1, bench.x, flY + bench.h + 0.03, bench.z, { receiveShadow: false });
+  }
+
+  // Draftwork Cafeteria (reuses Commons Main Gathering Hall + sharedKit + InteriorInstanceBatcher)
+  if (spec.districtId === 'commons') {
+    const rug = DRAFTWORK_CAFETERIA_RUG;
+    // Warm woven cafeteria floor runner & amber border inlay
+    batcher.addBox(unitBox, mats.bronze, rug.w + 0.5, 0.024, rug.d + 0.5, rug.x, 0.018, rug.z, { receiveShadow: true });
+    batcher.addBox(unitBox, rugMat, rug.w, 0.032, rug.d, rug.x, 0.028, rug.z, { receiveShadow: true });
+
+    // Timber & brass entrance archway on the East arrival edge
+    const archX = 12.6;
+    for (const az of [5.95, 8.85]) {
+      batcher.addBox(unitBox, mats.travertine, 0.52, 0.34, 0.52, archX, 0.17, az, { receiveShadow: true });
+      batcher.addBox(unitBox, mats.warmTimber, 0.34, 3.2, 0.34, archX, 1.94, az, { castShadow: true, receiveShadow: true });
+    }
+    batcher.addBox(unitBox, mats.warmTimber, 0.38, 0.34, 3.45, archX, 3.58, 7.4, { castShadow: true, receiveShadow: true });
+    batcher.addBox(unitBox, mats.bronze, 0.44, 0.1, 3.55, archX, 3.76, 7.4, { receiveShadow: false });
+
+    const cafeSignTex = trackOwnedTex(
+      makeSignageTexture('DRAFTWORK CAFETERIA', 'Commons Gathering Hall · Espresso & Open Seating', '#f59e0b'),
+    );
+    const cafeSignMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: cafeSignTex }));
+    const cafeSign = new THREE.Mesh(sharedKit.geos.plane, cafeSignMat);
+    cafeSign.scale.set(3.1, 0.58, 1);
+    cafeSign.position.set(archX + 0.24, 3.58, 7.4);
+    cafeSign.rotation.y = Math.PI * 0.5;
+    interiorGroup.add(cafeSign);
+
+    // Espresso & Refreshment Counter
+    const ctr = DRAFTWORK_CAFETERIA_COUNTER;
+    batcher.addBox(unitBox, mats.warmTimber, ctr.w, ctr.h - 0.12, ctr.d, ctr.x, (ctr.h - 0.12) * 0.5, ctr.z, { castShadow: true, receiveShadow: true });
+    batcher.addBox(unitBox, mats.travertine, ctr.w + 0.16, 0.12, ctr.d + 0.16, ctr.x, ctr.h - 0.06, ctr.z, { castShadow: true, receiveShadow: true });
+    batcher.addBox(unitBox, mats.bronze, ctr.w - 0.3, 0.06, 0.08, ctr.x, 0.28, ctr.z - ctr.d * 0.5 - 0.06, { receiveShadow: false });
+    // Dual espresso machines + ceramic mugs + warm pastry display case
+    for (const ex of [-1.6, 0.1]) {
+      batcher.addBox(unitBox, pal.fin, 0.78, 0.56, 0.52, ctr.x + ex, ctr.h + 0.28, ctr.z + 0.1, { castShadow: true, receiveShadow: false });
+      batcher.addBox(unitBox, mats.bronze, 0.62, 0.08, 0.14, ctr.x + ex, ctr.h + 0.24, ctr.z - 0.18, { receiveShadow: false });
+      batcher.addBox(unitCyl, mats.limestone, 0.1, 0.12, 0.1, ctr.x + ex - 0.15, ctr.h + 0.06, ctr.z - 0.24, { receiveShadow: false });
+      batcher.addBox(unitCyl, mats.limestone, 0.1, 0.12, 0.1, ctr.x + ex + 0.15, ctr.h + 0.06, ctr.z - 0.24, { receiveShadow: false });
+    }
+    batcher.addBox(unitBox, mats.clearGlass, 1.35, 0.42, 0.62, ctr.x + 1.85, ctr.h + 0.21, ctr.z - 0.05, { receiveShadow: false });
+    batcher.addBox(unitBox, mats.warmTimber, 1.38, 0.06, 0.66, ctr.x + 1.85, ctr.h + 0.03, ctr.z - 0.05, { receiveShadow: false });
+
+    // Welcome / Menu Board Kiosk near the entrance
+    const k = DRAFTWORK_CAFETERIA_KIOSK;
+    batcher.addBox(unitBox, mats.bronze, k.w, 0.12, k.d, k.x, 0.06, k.z, { receiveShadow: true });
+    batcher.addBox(unitBox, mats.warmTimber, k.w - 0.12, k.h - 0.14, k.d - 0.26, k.x, 0.12 + (k.h - 0.14) * 0.5, k.z, { castShadow: true, receiveShadow: true });
+    const menuTex = trackOwnedTex(
+      makeSignageTexture('MENU & GATHERING', 'Espresso · Pour-Over · Tea · Pull up a chair', '#d97706'),
+    );
+    const menuMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: menuTex }));
+    const menuSign = new THREE.Mesh(sharedKit.geos.plane, menuMat);
+    menuSign.scale.set(k.w - 0.22, 0.56, 1);
+    menuSign.position.set(k.x, k.h - 0.42, k.z - (k.d - 0.26) * 0.5 - 0.02);
+    menuSign.rotation.y = Math.PI;
+    interiorGroup.add(menuSign);
+
+    // 4 Reusable Gathering Tables & Paired Benches / Chairs
+    for (const entry of DRAFTWORK_CAFETERIA_TABLES) {
+      const tbl = entry.table;
+      batcher.addBox(unitBox, mats.warmTimber, tbl.w, 0.08, tbl.d, tbl.x, tbl.h - 0.04, tbl.z, { castShadow: true, receiveShadow: true });
+      batcher.addBox(unitCyl, pal.fin, 0.16, tbl.h - 0.08, 0.16, tbl.x - tbl.w * 0.28, (tbl.h - 0.08) * 0.5, tbl.z, { castShadow: true, receiveShadow: true });
+      batcher.addBox(unitCyl, pal.fin, 0.16, tbl.h - 0.08, 0.16, tbl.x + tbl.w * 0.28, (tbl.h - 0.08) * 0.5, tbl.z, { castShadow: true, receiveShadow: true });
+      batcher.addBox(unitBox, mats.bronze, tbl.w * 0.72, 0.04, 0.36, tbl.x, 0.02, tbl.z, { receiveShadow: false });
+      // Tabletop warm lantern & coffee mugs
+      batcher.addBox(unitCyl, occMat, 0.14, 0.22, 0.14, tbl.x, tbl.h + 0.11, tbl.z, { receiveShadow: false });
+      batcher.addBox(unitCyl, mats.bronze, 0.18, 0.04, 0.18, tbl.x, tbl.h + 0.02, tbl.z, { receiveShadow: false });
+      batcher.addBox(unitCyl, mats.limestone, 0.09, 0.11, 0.09, tbl.x - 0.42, tbl.h + 0.055, tbl.z + 0.22, { receiveShadow: false });
+      batcher.addBox(unitCyl, mats.limestone, 0.09, 0.11, 0.09, tbl.x + 0.38, tbl.h + 0.055, tbl.z - 0.2, { receiveShadow: false });
+
+      for (const s of entry.seats) {
+        if (s.kind === 'bench') {
+          batcher.addBox(unitBox, mats.warmTimber, s.w, 0.08, s.d, s.x, s.h - 0.04, s.z, { castShadow: true, receiveShadow: true });
+          batcher.addBox(unitBox, pal.fin, 0.12, s.h - 0.08, s.d - 0.1, s.x - s.w * 0.38, (s.h - 0.08) * 0.5, s.z, { receiveShadow: true });
+          batcher.addBox(unitBox, pal.fin, 0.12, s.h - 0.08, s.d - 0.1, s.x + s.w * 0.38, (s.h - 0.08) * 0.5, s.z, { receiveShadow: true });
+        } else {
+          batcher.addBox(unitBox, mats.warmTimber, s.w, 0.07, s.d, s.x, s.h - 0.035, s.z, { castShadow: true, receiveShadow: true });
+          batcher.addBox(unitCyl, pal.fin, 0.1, s.h - 0.07, 0.1, s.x, (s.h - 0.07) * 0.5, s.z, { receiveShadow: true });
+          const backSign = s.x < tbl.x ? -1 : 1;
+          batcher.addBox(unitBox, mats.warmTimber, 0.08, 0.42, s.d * 0.88, s.x + backSign * (s.w * 0.42), s.h + 0.21, s.z, { receiveShadow: false });
+        }
+      }
+    }
+
+    // Warm pendant lights suspended cleanly over espresso counter and gathering tables
+    const cafeCeilY = (spec.floors[1]?.elevationY ?? 5.4) - 0.6;
+    for (const px of [-8.8, -2.8, 2.8, 7.8]) {
+      batcher.addBox(unitCyl, mats.bronze, 0.05, 1.35, 0.05, px, cafeCeilY - 0.68, 9.2, { receiveShadow: false });
+      batcher.addBox(unitSphere, occMat, 0.48, 0.42, 0.48, px, cafeCeilY - 1.38, 9.2, { receiveShadow: false });
+    }
+
+    // Lightweight invisible raycast hit volumes for cafeteria interaction points
+    const hitMat = trackOwnedMat(
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+    );
+    for (const item of DRAFTWORK_CAFETERIA_INTERACTABLES) {
+      const hitMesh = new THREE.Mesh(unitBox, hitMat);
+      hitMesh.scale.set(item.role === 'espresso' ? 3.8 : item.role === 'menu' ? 1.5 : 2.1, 1.6, item.role === 'espresso' ? 1.5 : 1.4);
+      hitMesh.position.set(item.localX, item.localY, item.localZ);
+      hitMesh.userData = { interactableId: item.id };
+      interiorGroup.add(hitMesh);
+      interactableMeshes.push(hitMesh);
+    }
+
+    // Commons Community Theatre — Auditorium Entrance & Presentation Stage inside cm-events-pavilion
+    const ent = COMMUNITY_THEATRE_ENTRANCE_LOCAL;
+    const halfEnt = ent.widthM * 0.5;
+    for (const side of [-1, 1]) {
+      const px = ent.x + side * halfEnt;
+      batcher.addBox(unitBox, mats.travertine, 0.58, 0.4, 0.58, px, 0.2, ent.z, { receiveShadow: true });
+      batcher.addBox(unitBox, mats.warmTimber, 0.42, ent.heightM, 0.42, px, 0.4 + ent.heightM * 0.5 - 0.4, ent.z, { castShadow: true, receiveShadow: true });
+      batcher.addBox(unitBox, mats.bronze, 0.48, 0.08, 0.48, px, ent.heightM - 0.04, ent.z, { receiveShadow: false });
+      batcher.addBox(unitCyl, pal.fin, 0.16, 0.92, 0.16, px + side * 0.85, 0.46, ent.z + 0.55, { receiveShadow: true });
+      batcher.addBox(unitSphere, occMat, 0.18, 0.16, 0.18, px + side * 0.85, 0.96, ent.z + 0.55, { receiveShadow: false });
+    }
+    batcher.addBox(unitBox, mats.warmTimber, ent.widthM + 0.9, 0.46, 0.5, ent.x, ent.heightM + 0.16, ent.z, { castShadow: true, receiveShadow: true });
+    batcher.addBox(unitBox, mats.bronze, ent.widthM + 1.0, 0.09, 0.56, ent.x, ent.heightM + 0.42, ent.z, { receiveShadow: false });
+    const theatreSignTex = trackOwnedTex(
+      makeSignageTexture('COMMUNITY THEATRE', 'Live Events · Talks · Demos · Commons Auditorium', '#f59e0b'),
+    );
+    const theatreSignMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: theatreSignTex }));
+    const theatreSignFront = new THREE.Mesh(sharedKit.geos.plane, theatreSignMat);
+    theatreSignFront.scale.set(4.5, 0.72, 1);
+    theatreSignFront.position.set(ent.x, ent.heightM + 0.16, ent.z - 0.28);
+    theatreSignFront.rotation.y = Math.PI;
+    interiorGroup.add(theatreSignFront);
+    const theatreSignBack = new THREE.Mesh(sharedKit.geos.plane, theatreSignMat);
+    theatreSignBack.scale.set(4.5, 0.72, 1);
+    theatreSignBack.position.set(ent.x, ent.heightM + 0.16, ent.z + 0.28);
+    interiorGroup.add(theatreSignBack);
+
+    const st = COMMUNITY_THEATRE_STAGE;
+    batcher.addBox(unitBox, mats.warmTimber, st.w, st.h, st.d, st.x, st.h * 0.5, st.z, { castShadow: true, receiveShadow: true });
+    batcher.addBox(unitBox, mats.bronze, st.w + 0.12, 0.07, 0.09, st.x, st.h - 0.035, st.z - st.d * 0.5 - 0.02, { receiveShadow: false });
+    batcher.addBox(unitBox, rugMat, 2.0, 0.025, 13.0, st.x, 0.015, 22.8, { receiveShadow: true });
+    for (const side of [-1, 1]) {
+      batcher.addBox(unitBox, mats.bronze, 0.08, 0.03, 13.0, st.x + side * 1.04, 0.018, 22.8, { receiveShadow: false });
+      const sx = st.x + side * (st.w * 0.5 - 1.35);
+      batcher.addBox(unitBox, mats.warmTimber, 2.1, st.h * 0.5, 0.55, sx, st.h * 0.25, st.z - st.d * 0.5 - 0.28, { receiveShadow: true });
+    }
+    const prosceniumZ = st.z - 2.05;
+    const beamY = 4.66;
+    const bannerY = 4.14;
+    for (const side of [-1, 1]) {
+      const cx = st.x + side * st.prosceniumHalfSpan;
+      batcher.addBox(unitBox, pal.fin, 0.44, beamY - st.h, 0.44, cx, st.h + (beamY - st.h) * 0.5, prosceniumZ, { castShadow: true, receiveShadow: true });
+      batcher.addBox(unitBox, mats.bronze, 0.52, 0.12, 0.52, cx, st.h + 0.06, prosceniumZ, { receiveShadow: false });
+    }
+    batcher.addBox(unitBox, pal.fin, st.prosceniumHalfSpan * 2 + 0.8, 0.22, 0.34, st.x, beamY, prosceniumZ, { receiveShadow: false });
+    batcher.addBox(unitBox, occMat, st.prosceniumHalfSpan * 1.55, 0.07, 0.16, st.x, beamY - 0.14, prosceniumZ - 0.04, { receiveShadow: false });
+    batcher.addBox(unitBox, pal.fin, 7.68, 0.94, 0.14, st.x, bannerY, prosceniumZ, { receiveShadow: false });
+    batcher.addBox(unitBox, mats.bronze, 7.78, 0.06, 0.18, st.x, bannerY - 0.5, prosceniumZ - 0.02, { receiveShadow: false });
+
+    const stageBannerTex = trackOwnedTex(
+      makeSignageTexture('DRAFTWORK LIVE STAGE', 'Press [E] at Podium or Open Theatre Panel', '#f59e0b'),
+    );
+    const stageBannerMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: stageBannerTex }));
+    const stageBanner = new THREE.Mesh(sharedKit.geos.plane, stageBannerMat);
+    stageBanner.scale.set(7.4, 0.84, 1);
+    stageBanner.position.set(st.x, bannerY, prosceniumZ - 0.08);
+    stageBanner.rotation.y = Math.PI;
+    interiorGroup.add(stageBanner);
   }
 
   const batchCount = batcher.flush(interiorGroup, ownedDisposables);
