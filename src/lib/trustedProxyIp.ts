@@ -5,6 +5,7 @@ export const TRUSTED_PROXY_IP_HEADERS = {
   ip: 'x-nexwork-proxy-client-ip',
   timestamp: 'x-nexwork-proxy-timestamp',
   signature: 'x-nexwork-proxy-signature',
+  hop: 'x-nexwork-proxy-hop',
 } as const;
 
 function isSafeIpAddress(value: string): boolean {
