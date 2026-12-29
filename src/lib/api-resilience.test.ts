@@ -173,19 +173,30 @@ test('apiRequest accepts valid JSON vendor content types and handles 204 respons
   }
 });
 
-test('public/_headers enforces connect-src self and removes obsolete interest-cohort directive', () => {
+test('public/_headers keeps the app CSP strict and confines dynamic execution to the opaque Academy sandbox', () => {
   const headersPath = path.resolve(process.cwd(), 'public/_headers');
   const content = fs.readFileSync(headersPath, 'utf8');
+  const [appRules, sandboxRules = ''] = content.split('/academy-sandbox.html');
 
-  assert.match(content, /connect-src 'self'(?:;|\s|$)/);
-  assert.doesNotMatch(content, /connect-src[^;\n]*workers\.dev/i);
-  assert.match(content, /script-src 'self'(?:;|\s|$)/);
-  assert.match(content, /worker-src 'self'(?:;|\s|$)/);
-  assert.match(content, /frame-src https:\/\/www\.youtube-nocookie\.com(?:;|\s|$)/);
-  assert.match(content, /object-src 'none'(?:;|\s|$)/);
-  assert.match(content, /frame-ancestors 'none'(?:;|\s|$)/);
-  assert.match(content, /base-uri 'self'(?:;|\s|$)/);
+  assert.match(appRules, /connect-src 'self'(?:;|\s|$)/);
+  assert.doesNotMatch(appRules, /connect-src[^;\n]*workers\.dev/i);
+  assert.match(appRules, /script-src 'self'(?:;|\s|$)/);
+  assert.doesNotMatch(appRules, /unsafe-eval/);
+  assert.match(appRules, /worker-src 'self'(?:;|\s|$)/);
+  assert.match(appRules, /frame-src 'self' https:\/\/www\.youtube-nocookie\.com(?:;|\s|$)/);
+  assert.match(appRules, /object-src 'none'(?:;|\s|$)/);
+  assert.match(appRules, /frame-ancestors 'none'(?:;|\s|$)/);
+  assert.match(appRules, /base-uri 'self'(?:;|\s|$)/);
   assert.doesNotMatch(content, /fonts\.googleapis\.com|fonts\.gstatic\.com/i);
   assert.doesNotMatch(content, /interest-cohort/i);
   assert.match(content, /Permissions-Policy:\s*camera=\(\),\s*microphone=\(\),\s*geolocation=\(\)/);
-});
+
+  assert.match(sandboxRules, /! Content-Security-Policy/);
+  assert.match(sandboxRules, /script-src 'unsafe-inline' 'unsafe-eval'/);
+  assert.match(sandboxRules, /worker-src blob:/);
+  assert.match(sandboxRules, /connect-src 'none'/);
+  assert.match(sandboxRules, /frame-ancestors 'self'/);
+  assert.match(sandboxRules, /sandbox allow-scripts/);
+  assert.match(sandboxRules, /! X-Frame-Options/);
+  assert.match(sandboxRules, /X-Frame-Options: SAMEORIGIN/);
+});;
