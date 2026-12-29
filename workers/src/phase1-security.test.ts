@@ -11,6 +11,10 @@ import {
   resetRateLimiterForTests,
 } from './rateLimit.ts';
 import { extractSessionToken, verifyCsrf } from './http.ts';
+import {
+  createTrustedProxyIpHeaders,
+  verifyTrustedProxyIpHeaders,
+} from '../../src/lib/trustedProxyIp.ts';
 import type { D1Database } from './types.ts';
 
 function createRateLimitD1() {
@@ -20,6 +24,10 @@ function createRateLimitD1() {
     'utf8',
   );
   db.exec(sql);
+  db.exec(fs.readFileSync(
+    path.resolve(process.cwd(), 'database/migrations/0032_sliding_rate_limit_events.sql'),
+    'utf8',
+  ));
   const d1 = {
     prepare(query: string) {
       let bound: unknown[] = [];
@@ -67,6 +75,7 @@ test('Proxy strips spoofed forwarding headers and preserves verified cf-connecti
       env: {
         DRAFTWORK_API_ORIGIN: 'https://api.example.test',
         ALLOWED_UPSTREAM_ORIGINS: 'https://api.example.test',
+        PROXY_IP_HMAC_SECRET: 'test-proxy-secret-that-is-at-least-32-bytes-long',
       },
     },
     async (_url, init) => {
@@ -79,10 +88,37 @@ test('Proxy strips spoofed forwarding headers and preserves verified cf-connecti
   );
   assert.equal(res.status, 200);
   assert.ok(captured.headers);
-  assert.equal(captured.headers.get('x-forwarded-for'), '192.0.2.10');
+  assert.equal(captured.headers.get('x-nexwork-proxy-client-ip'), '192.0.2.10');
+  assert.ok(captured.headers.get('x-nexwork-proxy-signature'));
+  assert.equal(captured.headers.get('x-forwarded-for'), null);
   assert.equal(captured.headers.get('x-real-ip'), null);
   assert.equal(captured.headers.get('forwarded'), null);
   assert.equal(captured.headers.get('true-client-ip'), null);
+  assert.equal(
+    await verifyTrustedProxyIpHeaders(
+      captured.headers,
+      'test-proxy-secret-that-is-at-least-32-bytes-long',
+      'GET',
+      '/api/health',
+    ),
+    '192.0.2.10',
+  );
+});
+
+test('Signed proxy IP metadata is method/path/age bound and rejects spoofed or replayed headers', async () => {
+  const secret = 'test-proxy-secret-that-is-at-least-32-bytes-long';
+  const signed = await createTrustedProxyIpHeaders(secret, '198.51.100.25', 'POST', '/api/auth/login', 1_700_000_000_000);
+  assert.ok(signed);
+  assert.equal(await verifyTrustedProxyIpHeaders(signed, secret, 'POST', '/api/auth/login', 1_700_000_030_000), '198.51.100.25');
+  assert.equal(await verifyTrustedProxyIpHeaders(signed, secret, 'GET', '/api/auth/login', 1_700_000_030_000), null);
+  assert.equal(await verifyTrustedProxyIpHeaders(signed, secret, 'POST', '/api/projects', 1_700_000_030_000), null);
+  assert.equal(await verifyTrustedProxyIpHeaders(signed, 'wrong-secret-of-sufficient-length', 'POST', '/api/auth/login', 1_700_000_030_000), null);
+  assert.equal(await verifyTrustedProxyIpHeaders(signed, secret, 'POST', '/api/auth/login', 1_700_000_061_000), null);
+
+  const spoofed = new Headers(signed);
+  spoofed.set('x-nexwork-proxy-client-ip', '203.0.113.90');
+  assert.equal(await verifyTrustedProxyIpHeaders(spoofed, secret, 'POST', '/api/auth/login', 1_700_000_030_000), null);
+  assert.equal(await createTrustedProxyIpHeaders('short', '198.51.100.25', 'GET', '/api/health'), null);
 });
 
 test('Rate limiter ignores spoofed X-Forwarded-For and enforces D1 limits atomically under concurrency', async () => {
