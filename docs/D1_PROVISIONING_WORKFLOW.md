@@ -30,7 +30,8 @@ The workflow supports these modes:
 | `plan-upgrade` | Read-only contiguous-upgrade preflight |
 | `verify-full` | Read-only full 0001–0033 schema, ledger, append-only and FK verification |
 | `verify-seed` | Read-only demo-seed invariant verification |
-| `migrate` | Writes remote D1; requires the migration approval phrase and, when 0023 is pending, a separate destructive cleanup phrase |
+| `backup` | Exports remote D1 and uploads a short-lived (3-day) private workflow artifact; does not modify the database |
+| `migrate` | Writes remote D1; requires the migration approval phrase, independent backup/restore confirmation, and (when 0023 is pending) a separate destructive cleanup phrase |
 | `seed` | Writes demo data; requires its separate seed approval phrase |
 
 ## 2. Required credentials
@@ -42,10 +43,9 @@ Configure `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as repository Actio
 Run the workflow on `main` with:
 
 - `mode = inspect`
-- `confirm_action` blank
-- `confirm_legacy_cleanup` blank
+- all confirmation fields blank
 
-Then run `plan-upgrade` and, where appropriate, `verify-full`. Review the complete output and reconcile the remote `d1_migrations` ledger, table inventory, unexpected objects, and foreign-key integrity. Stop on gaps, unknown migrations, unexpected tables, partial schema, or FK violations.
+Then run `plan-upgrade` and `verify-full`, also with confirmation fields blank. Review the complete output and reconcile the remote `d1_migrations` ledger, table inventory, unexpected objects, and foreign-key integrity. Stop on gaps, unknown migrations, unexpected tables, partial schema, or FK violations. Do not trigger `migrate` until the remote inspection and plan have been reviewed.
 
 Do not infer a production baseline from older operations notes that state migrations 0001–0004 were applied. That statement is historical documentation, not a current remote verification result.
 
@@ -66,13 +66,15 @@ Migrations 0022 and 0024–0025 establish/harden the current DP reward ledger an
 
 Before a remote migration:
 
-1. Export the remote D1 database and confirm the export is non-empty.
-2. Store a copy in durable, access-controlled backup storage outside this repository.
-3. Rehearse restoring the export into an isolated database and verify the restored schema/data.
+1. Run workflow mode `backup` on `main`; download the resulting 3-day workflow artifact immediately.
+2. Store the export in durable, access-controlled backup storage outside this repository and outside ordinary CI artifact retention.
+3. Rehearse restoring that export into an isolated D1 database and verify the restored schema/data.
 4. Record the remote migration ledger and current Worker deployment identifier.
 5. Confirm the backup is usable before proceeding.
+6. During the later `migrate` run, enter `BACKUP_STORED_AND_RESTORE_VERIFIED` in the `confirm_backup_restore` field. The workflow rejects the migration if this exact acknowledgement is absent.
+7. The `migrate` run creates a fresh short-lived export immediately before applying migrations as an additional recovery point.
 
-The workflow's uploaded backup artifact has 14-day retention and is only a temporary convenience copy. It is not the durable backup or a proven restore.
+The workflow artifact has only 3-day retention and is a transfer convenience, not durable storage or proof of a successful restore. Never use the temporary artifact as the only backup.
 
 ## 6. Demo seed
 
