@@ -21,6 +21,8 @@ export type RouterNavigationType = 'POP' | 'PUSH' | 'REPLACE';
 
 export interface SpatialHistoryEntry {
   idx: number;
+  /** React Router's stable key for this browser-history slot (when available). */
+  historyKey?: string;
   route: string;
   pathname: string;
   search: string;
@@ -39,6 +41,9 @@ export interface SpatialHistoryState {
   currentIdx: number;
 }
 
+/** Tab-scoped cache for restoring spatial metadata across a document reload. */
+export const SPATIAL_HISTORY_STORAGE_KEY = 'nexwork.spatial-history.v1';
+
 export interface PreviousSpatialContext extends SpatialHistoryEntry {
   /** Negative relative offset passed directly to React Router `navigate(delta)`. */
   delta: number;
@@ -48,6 +53,12 @@ export function readBrowserHistoryIdx(historyState: unknown): number | null {
   if (!historyState || typeof historyState !== 'object') return null;
   const idx = (historyState as { idx?: unknown }).idx;
   return typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 ? idx : null;
+}
+
+export function readBrowserHistoryKey(historyState: unknown): string | null {
+  if (!historyState || typeof historyState !== 'object') return null;
+  const key = (historyState as { key?: unknown }).key;
+  return typeof key === 'string' && key.length > 0 ? key : null;
 }
 
 export function normalizeRouteKey(route: string): string {
@@ -104,6 +115,73 @@ export function createInitialSpatialHistory(entry: SpatialHistoryEntry): Spatial
     entries: [{ ...entry }],
     currentIdx: entry.idx,
   };
+}
+
+function isStoredSpatialHistoryEntry(value: unknown): value is SpatialHistoryEntry {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    typeof entry.idx === 'number' && Number.isInteger(entry.idx) && entry.idx >= 0 &&
+    (entry.historyKey === undefined || typeof entry.historyKey === 'string') &&
+    typeof entry.route === 'string' &&
+    typeof entry.pathname === 'string' &&
+    typeof entry.search === 'string' &&
+    typeof entry.districtId === 'string' &&
+    typeof entry.masterplanDistrictId === 'string' &&
+    typeof entry.buildingId === 'string' &&
+    typeof entry.roomId === 'string' &&
+    typeof entry.label === 'string' &&
+    (entry.workspaceMode === 'explore' || entry.workspaceMode === 'destination' || entry.workspaceMode === 'focused') &&
+    (entry.viewMode === 'overview' || entry.viewMode === 'district') &&
+    (entry.intent === 'direct' || entry.intent === 'in-app' || entry.intent === 'world-travel' || entry.intent === 'portal')
+  );
+}
+
+/**
+ * Restore the tab's spatial ledger only when its active slot matches the current
+ * browser history index and route. If both sides expose a React Router key, it
+ * must match too; this prevents a stale tab cache from hijacking a new entry.
+ * The current slot and its nearest predecessors are retained when trimming.
+ */
+export function restoreSpatialHistory(
+  serialized: string | null,
+  currentEntry: SpatialHistoryEntry,
+  maxEntries = 60,
+): SpatialHistoryState {
+  const fallback = () => createInitialSpatialHistory(currentEntry);
+  if (!serialized) return fallback();
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(serialized);
+  } catch {
+    return fallback();
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fallback();
+  const rawEntries = (parsed as { entries?: unknown }).entries;
+  if (!Array.isArray(rawEntries)) return fallback();
+
+  const byIndex = new Map<number, SpatialHistoryEntry>();
+  for (const candidate of rawEntries) {
+    if (isStoredSpatialHistoryEntry(candidate)) byIndex.set(candidate.idx, { ...candidate });
+  }
+  const entries = [...byIndex.values()].sort((a, b) => a.idx - b.idx);
+  const currentPosition = entries.findIndex(
+    (entry) =>
+      entry.idx === currentEntry.idx &&
+      normalizeRouteKey(entry.route) === normalizeRouteKey(currentEntry.route) &&
+      !(entry.historyKey && currentEntry.historyKey && entry.historyKey !== currentEntry.historyKey),
+  );
+  if (currentPosition < 0) return fallback();
+
+  const limit = Math.max(1, Math.floor(maxEntries) || 60);
+  const start = Math.max(0, currentPosition - limit + 1);
+  const retained = entries.slice(start, start + limit).map((entry) =>
+    entry.idx === currentEntry.idx
+      ? { ...entry, historyKey: currentEntry.historyKey ?? entry.historyKey }
+      : entry,
+  );
+  return { entries: retained, currentIdx: currentEntry.idx };
 }
 
 function upsertSortedEntry(
