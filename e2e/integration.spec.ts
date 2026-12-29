@@ -33,6 +33,8 @@ test.describe('Integrated Express runtime, security boundaries, spatial navigati
   });
 
   test('register, session persistence, admin denial, direct routes, and logout work end-to-end without mocks', async ({ page }, testInfo) => {
+    // The flow intentionally performs multiple full SPA reloads and authenticated requests.
+    test.setTimeout(90_000);
     if (IS_READ_ONLY) {
       markBlocked(test, testInfo, 'Read-only mode skips mutating registration flow.');
     }
@@ -83,21 +85,20 @@ test.describe('Integrated Express runtime, security boundaries, spatial navigati
     await expect(page).toHaveURL(/\/network/);
 
     // Logout must revoke session immediately (with required same-origin CSRF header)
-    const logoutStatus = await page.evaluate(async () => {
-      const res = await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'X-Requested-With': 'Draftwork' },
-      });
-      return res.status;
+    const logoutRes = await page.request.post('/api/auth/logout', {
+      headers: { 'X-Requested-With': 'Draftwork' },
     });
-    expect([200, 204]).toContain(logoutStatus);
-    const afterLogout = await page.evaluate(async () => {
-      const me = await fetch('/api/auth/me', { credentials: 'include' });
-      const meJson = await me.json();
-      const wallet = await fetch('/api/wallet', { credentials: 'include' });
-      return { meStatus: me.status, user: meJson?.user ?? null, walletStatus: wallet.status };
-    });
+    expect([200, 204]).toContain(logoutRes.status());
+    const [meAfterLogout, walletAfterLogout] = await Promise.all([
+      page.request.get('/api/auth/me'),
+      page.request.get('/api/wallet'),
+    ]);
+    const meAfterLogoutBody = await meAfterLogout.json();
+    const afterLogout = {
+      meStatus: meAfterLogout.status(),
+      user: meAfterLogoutBody?.user ?? null,
+      walletStatus: walletAfterLogout.status(),
+    };
     expect(afterLogout.meStatus).toBe(200);
     expect(afterLogout.user).toBeNull();
     expect([401, 403]).toContain(afterLogout.walletStatus);
