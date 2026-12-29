@@ -68,8 +68,9 @@ export async function checkRateLimit(
   request: Request,
   policy: RateLimitPolicy,
   nowMs = Date.now(),
+  verifiedProxyIp?: string,
 ): Promise<RateLimitResult> {
-  const clientIp = extractTrustedClientIp(request);
+  const clientIp = extractTrustedClientIp(request, verifiedProxyIp);
   const key = await computeBucketKey(policy, clientIp);
   const cutoff = nowMs - policy.windowMs;
 
@@ -107,57 +108,58 @@ export async function checkDistributedRateLimit(
   request: Request,
   policy: RateLimitPolicy,
   nowMs = Date.now(),
+  verifiedProxyIp?: string,
 ): Promise<RateLimitResult> {
   if (!db) {
-    return checkRateLimit(request, policy, nowMs);
+    return checkRateLimit(request, policy, nowMs, verifiedProxyIp);
   }
 
-  const clientIp = extractTrustedClientIp(request);
+  const clientIp = extractTrustedClientIp(request, verifiedProxyIp);
   const key = await computeBucketKey(policy, clientIp);
   const cutoff = nowMs - policy.windowMs;
   const expiresAtMs = nowMs + policy.windowMs;
 
   try {
-    const row = await db
-      .prepare(
-        `INSERT INTO rate_limit_buckets (bucket_key, window_start_ms, request_count, expires_at_ms)
-         VALUES (?1, ?2, 1, ?3)
-         ON CONFLICT(bucket_key) DO UPDATE SET
-           window_start_ms = CASE WHEN rate_limit_buckets.window_start_ms <= ?4 THEN ?2 ELSE rate_limit_buckets.window_start_ms END,
-           request_count = CASE
-             WHEN rate_limit_buckets.window_start_ms <= ?4 THEN 1
-             WHEN rate_limit_buckets.request_count < ?5 + 1 THEN rate_limit_buckets.request_count + 1
-             ELSE rate_limit_buckets.request_count
-           END,
-           expires_at_ms = CASE WHEN rate_limit_buckets.window_start_ms <= ?4 THEN ?3 ELSE rate_limit_buckets.expires_at_ms END
-         RETURNING window_start_ms, request_count`,
-      )
-      .bind(key, nowMs, expiresAtMs, cutoff, policy.maxRequests)
-      .first<{ window_start_ms: number; request_count: number }>();
+    // A single INSERT ... SELECT statement atomically checks the current rolling
+    // window and records an event only when capacity remains. Unlike a fixed
+    // counter, a later request cannot be forgotten when the oldest event expires.
+    const admitted = await db.prepare(
+      `INSERT INTO rate_limit_events (id, bucket_key, created_at_ms, expires_at_ms)
+       SELECT ?1, ?2, ?3, ?4
+       WHERE (
+         SELECT COUNT(*) FROM rate_limit_events
+         WHERE bucket_key = ?2 AND created_at_ms > ?5
+       ) < ?6
+       RETURNING created_at_ms`,
+    ).bind(crypto.randomUUID(), key, nowMs, expiresAtMs, cutoff, policy.maxRequests)
+      .first<{ created_at_ms: number }>();
 
     opsSinceCleanup += 1;
     if (opsSinceCleanup >= 200) {
       opsSinceCleanup = 0;
-      void db.prepare('DELETE FROM rate_limit_buckets WHERE expires_at_ms < ?').bind(nowMs).run().catch(() => {});
+      void db.prepare('DELETE FROM rate_limit_events WHERE expires_at_ms <= ?').bind(nowMs).run().catch(() => {});
     }
 
-    if (!row) {
-      return checkRateLimit(request, policy, nowMs);
-    }
+    if (admitted) return { allowed: true, retryAfterSeconds: 0 };
 
-    const count = Number(row.request_count);
-    const windowStart = Number(row.window_start_ms);
-    if (count > policy.maxRequests) {
-      const retryAfterSeconds = Math.max(1, Math.ceil((windowStart + policy.windowMs - nowMs) / 1000));
-      return { allowed: false, retryAfterSeconds };
-    }
+    const oldest = await db.prepare(
+      'SELECT MIN(created_at_ms) AS oldest_at FROM rate_limit_events WHERE bucket_key = ? AND created_at_ms > ?',
+    ).bind(key, cutoff).first<{ oldest_at: number | null }>();
 
-    return { allowed: true, retryAfterSeconds: 0 };
+    const oldestAt = Number(oldest?.oldest_at);
+    if (!Number.isFinite(oldestAt)) {
+      // Fail closed on an unexpected storage inconsistency instead of bypassing
+      // a distributed limit with an isolate-local fallback.
+      return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(policy.windowMs / 1000)) };
+    }
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldestAt + policy.windowMs - nowMs) / 1000));
+    return { allowed: false, retryAfterSeconds };
   } catch (err) {
-    // Only fall back when the table is missing in minimal unit-test fixtures
     const message = err instanceof Error ? err.message : String(err);
     if (/no such table/i.test(message)) {
-      return checkRateLimit(request, policy, nowMs);
+      // Migration 0032 is required in production. Keep legacy local fixtures usable,
+      // but do not silently pretend to be distributed if the new table is absent.
+      return checkRateLimit(request, policy, nowMs, verifiedProxyIp);
     }
     throw err;
   }
