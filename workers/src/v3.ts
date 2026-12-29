@@ -3535,7 +3535,7 @@ export async function handleV3WorkerRoute(
       projectAutomationsMatch?.[1] ?? automationDryRunMatch?.[1] ?? automationDeleteMatch?.[1] ?? '',
     );
     const project = await env.DB.prepare(
-      'SELECT id, slug, owner_id FROM projects WHERE slug = ? COLLATE NOCASE AND is_draft = 0',
+      'SELECT id, slug, owner_id FROM projects WHERE slug = ? COLLATE NOCASE',
     ).bind(projectSlug).first<{ id: string; slug: string; owner_id: string }>();
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
 
