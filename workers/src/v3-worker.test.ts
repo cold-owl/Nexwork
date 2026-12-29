@@ -280,7 +280,7 @@ test('Worker account personalization is authenticated, D1-persistent, sanitized,
     assert.equal(
       Number(db.raw.prepare('SELECT COUNT(*) AS count FROM user_personalization').get()?.count),
       1,
-      'Only the second user's preference record should remain after resetting the first user',
+      "Only the second user's preference record should remain after resetting the first user",
     );
   } finally {
     db.close();
