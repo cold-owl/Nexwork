@@ -290,6 +290,17 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
     assert.equal(statusBody.mode, 'unconfigured');
     assert.equal(statusBody.transport, 'none');
 
+    const summaryRes = await worker.fetch(
+      new Request('https://api.draftwork.example/api/presence/summary'),
+      h.env,
+    );
+    assert.equal(summaryRes.status, 200);
+    assert.deepEqual(await summaryRes.json(), {
+      onlineCount: 0,
+      available: false,
+      reason: 'Cloudflare Durable Object realtime binding is not enabled in this deployment.',
+    });
+
     const capRes = await worker.fetch(
       new Request('https://api.draftwork.example/api/capabilities'),
       h.env,
@@ -390,6 +401,13 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
     const statusJson = (await statusRes.json()) as { onlineCount: number; socketCount: number };
     assert.equal(statusJson.onlineCount, 1); // deduplicated across 5 tabs
     assert.equal(statusJson.socketCount, MAX_CONNECTIONS_PER_USER);
+
+    const publicSummary = await worker.fetch(
+      new Request('https://api.draftwork.example/api/presence/summary'),
+      h.env,
+    );
+    assert.equal(publicSummary.status, 200);
+    assert.deepEqual(await publicSummary.json(), { onlineCount: 1, available: true });
 
     // Heartbeat on surviving socket after hibernation still works
     sockets[0].drain();
