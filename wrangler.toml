@@ -18,7 +18,8 @@ EMAIL_FROM_ADDRESS = ""
 EMAIL_FROM_NAME = "Draftwork"
 APP_PUBLIC_URL = ""
 # Keep realtime disabled until D1 migration 0031 and the Durable Object migration
-# below are explicitly deployed and verified in Cloudflare.
+# below are explicitly deployed and verified in Cloudflare. Separately, D1 migrations
+# 0032 and 0033 are required for production rate limiting and account personalization.
 REALTIME_ENABLED = "false"
 
 # Cloudflare D1 primary relational database (only active binding in this phase)
