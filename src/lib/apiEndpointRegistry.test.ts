@@ -206,3 +206,29 @@ test('every statically referenced page API path is covered by the endpoint regis
 
   assert.deepEqual(missing, [], 'Page API calls missing from API_ENDPOINT_REGISTRY');
 });
+
+
+test('broad route groups with public reads and authenticated actions are marked mixed-auth', () => {
+  const mixedGroups = [
+    '/api/mentorship/*',
+    '/api/organizations/*',
+    '/api/opportunities/*',
+    '/api/portfolio/*',
+    '/api/freelance/*',
+    '/api/hiring/*',
+    '/api/contracts/*',
+    '/api/achievements/*',
+    '/api/extensions/*',
+    '/api/network/*',
+    '/api/gaming/*',
+    '/api/nysor/*',
+    '/api/ai/*',
+  ];
+
+  for (const route of mixedGroups) {
+    const entry = API_ENDPOINT_REGISTRY.find((item) => item.path === route);
+    assert.ok(entry, `Missing broad route group ${route}`);
+    assert.equal(entry.auth, 'mixed', `${route} must not overstate one auth level for mixed public/private handlers`);
+    assert.match(entry.notes ?? '', /each concrete handler must enforce its own route\/resource authorization/i);
+  }
+});

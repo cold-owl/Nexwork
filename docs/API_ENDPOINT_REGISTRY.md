@@ -12,6 +12,20 @@ Automated verification: `src/lib/apiEndpointRegistry.test.ts` and `workers/src/p
 | Cloudflare Workers + D1 | `workers/src/index.ts` | Web Crypto `PBKDF2-SHA256` (100k iterations, versioned) | `HttpOnly; Secure; SameSite=None; Partitioned` (or `lax` via `COOKIE_SAME_SITE`) | Persistent D1-backed domain handlers across migrations `0001`–`0033`; D1 batches are used for atomic multi-row writes |
 | Cloudflare Pages Proxy | `functions/api/[[path]].ts` | Proxies upstream | Rewrites `draftwork_session` to first-party `HttpOnly; Secure; SameSite=Lax; Path=/` | Fail-closed: requires env `DRAFTWORK_API_ORIGIN` allowlisted in `ALLOWED_UPSTREAM_ORIGINS` (returns `503` otherwise) |
 
+## Authentication Metadata
+
+The registry's `auth` field describes the broad route contract, not a substitute for handler authorization:
+
+| Value | Meaning |
+| --- | --- |
+| `public` | The route is intentionally callable without an authenticated account. |
+| `user` | The route requires an authenticated account. |
+| `mod` / `admin` | The route requires the corresponding elevated platform role. |
+| `webhook` | The route authenticates a provider callback or signed webhook. |
+| `mixed` | A broad route group contains both intentionally public reads and authenticated actions. Each concrete handler must enforce its own access policy and resource-level authorization. |
+
+Do not infer that every route under a `mixed` prefix is public. Tests verify that known mixed groups are explicitly marked rather than misleadingly describing the entire prefix as public or authenticated.
+
 ## D1-Backed Domain Implementations
 
 The Worker implementation is not limited to the core project API. Domain handlers persist their authoritative records in D1 where the required migration is present:
