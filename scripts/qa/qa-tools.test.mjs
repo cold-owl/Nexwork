@@ -100,6 +100,12 @@ test('production smoke checker enforces read-only GET, reports 501 honestly as B
         'permissions-policy': 'camera=(), microphone=(), geolocation=()',
       });
     }
+    if (u.endsWith('/academy-sandbox.html')) {
+      return makeResp(200, "<script>const parentWindow = window.parent; const isOpaqueSandbox = parentWindow !== window && self.origin === 'null';</script>", {
+        'x-frame-options': 'SAMEORIGIN',
+        'content-security-policy': "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; frame-ancestors 'self'; sandbox allow-scripts",
+      });
+    }
     if (u.endsWith('/api/health')) {
       return makeResp(200, { status: 'ok', runtime: 'cloudflare-workers', integrations: {}, bindings: {}, sessionTransport: 'dual' });
     }
