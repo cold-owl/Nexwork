@@ -3520,6 +3520,202 @@ export async function handleV3WorkerRoute(
     }
   }
 
+  // Project automations (migration 0010): persisted rules and explicitly non-executing dry runs.
+  const projectAutomationsMatch = /^\/api\/projects\/([^/]+)\/automations$/.exec(pathname);
+  const automationDryRunMatch = /^\/api\/projects\/([^/]+)\/automations\/([^/]+)\/dry-run$/.exec(pathname);
+  const automationDeleteMatch = /^\/api\/projects\/([^/]+)\/automations\/([^/]+)$/.exec(pathname);
+
+  if ((projectAutomationsMatch && (method === 'GET' || method === 'POST')) ||
+      (automationDryRunMatch && method === 'POST') ||
+      (automationDeleteMatch && method === 'DELETE')) {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+
+    const projectSlug = decodeURIComponent(
+      projectAutomationsMatch?.[1] ?? automationDryRunMatch?.[1] ?? automationDeleteMatch?.[1] ?? '',
+    );
+    const project = await env.DB.prepare(
+      'SELECT id, slug, owner_id FROM projects WHERE slug = ? COLLATE NOCASE AND is_draft = 0',
+    ).bind(projectSlug).first<{ id: string; slug: string; owner_id: string }>();
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+
+    try {
+      const membership = project.owner_id === auth.user.id
+        ? { role: 'owner' }
+        : await env.DB.prepare(
+            "SELECT role FROM project_members WHERE project_id = ? AND user_id = ? AND membership_status = 'active'",
+          ).bind(project.id, auth.user.id).first<{ role: string }>();
+      const role = membership?.role ?? null;
+      const canManage = role === 'owner' || role === 'maintainer';
+      const canView = Boolean(role) || isAdminOrMod(auth.user);
+
+      if (projectAutomationsMatch && method === 'GET') {
+        if (!canView) {
+          return jsonResponse({ error: 'Only project members or administrators can view project automations.' }, 403, request, env, { noStore: true });
+        }
+        const [rules, executions] = await Promise.all([
+          env.DB.prepare(
+            'SELECT id, project_id, name, trigger_event, action_type, config_json, is_enabled, require_confirmation, created_by_user_id, created_at, updated_at ' +
+            'FROM project_automations WHERE project_id = ? ORDER BY created_at DESC LIMIT 100',
+          ).bind(project.id).all<{
+            id: string; project_id: string; name: string; trigger_event: string; action_type: string; config_json: string;
+            is_enabled: number; require_confirmation: number; created_by_user_id: string | null; created_at: string; updated_at: string;
+          }>(),
+          env.DB.prepare(
+            'SELECT e.id, e.automation_id, e.mode, e.status, e.summary, e.executed_by_user_id, e.executed_at ' +
+            'FROM automation_executions e JOIN project_automations a ON a.id = e.automation_id ' +
+            'WHERE a.project_id = ? ORDER BY e.executed_at DESC LIMIT 25',
+          ).bind(project.id).all<{
+            id: string; automation_id: string; mode: string; status: string; summary: string;
+            executed_by_user_id: string | null; executed_at: string;
+          }>(),
+        ]);
+        return jsonResponse({
+          automations: (rules.results ?? []).map((row) => ({
+            id: row.id,
+            projectId: row.project_id,
+            name: row.name,
+            triggerEvent: row.trigger_event,
+            actionType: row.action_type,
+            config: (() => { try { return JSON.parse(row.config_json) as Record<string, unknown>; } catch { return {}; } })(),
+            isEnabled: Number(row.is_enabled) === 1,
+            requireConfirmation: Number(row.require_confirmation) === 1,
+            createdByUserId: row.created_by_user_id,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+          })),
+          executions: (executions.results ?? []).map((row) => ({
+            id: row.id,
+            automationId: row.automation_id,
+            mode: row.mode,
+            status: row.status,
+            summary: row.summary,
+            executedByUserId: row.executed_by_user_id,
+            executedAt: row.executed_at,
+          })),
+        }, 200, request, env, { noStore: true });
+      }
+
+      if (projectAutomationsMatch && method === 'POST') {
+        if (!canManage) {
+          return jsonResponse({ error: 'Only project owners and maintainers can create automations.' }, 403, request, env, { noStore: true });
+        }
+        const body = await readJsonBody<{
+          name?: unknown; triggerEvent?: unknown; actionType?: unknown; config?: unknown;
+          isEnabled?: unknown; requireConfirmation?: unknown;
+        }>(request);
+        if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+        const name = typeof body.data?.name === 'string' ? body.data.name.trim() : '';
+        if (name.length < 3 || name.length > 80) {
+          return jsonResponse({ error: 'Provide an automation name between 3 and 80 characters.' }, 400, request, env, { noStore: true });
+        }
+        const validTriggers = new Set([
+          'task_created', 'task_stalled', 'contribution_submitted',
+          'milestone_due_soon', 'project_inactive', 'github_pr_opened',
+        ]);
+        const validActions = new Set([
+          'notify_maintainers', 'post_reminder', 'queue_webhook', 'flag_review_needed',
+        ]);
+        const triggerEvent = typeof body.data.triggerEvent === 'string'
+          ? body.data.triggerEvent : 'contribution_submitted';
+        const actionType = typeof body.data.actionType === 'string'
+          ? body.data.actionType : 'notify_maintainers';
+        if (!validTriggers.has(triggerEvent) || !validActions.has(actionType)) {
+          return jsonResponse({ error: 'Choose a supported automation trigger and action.' }, 400, request, env, { noStore: true });
+        }
+        const config = body.data.config === undefined ? {} : body.data.config;
+        if (!config || typeof config !== 'object' || Array.isArray(config)) {
+          return jsonResponse({ error: 'Automation config must be a JSON object.' }, 400, request, env, { noStore: true });
+        }
+        const configJson = JSON.stringify(config);
+        if (configJson.length > 8_000) {
+          return jsonResponse({ error: 'Automation config must be 8 KB or smaller.' }, 413, request, env, { noStore: true });
+        }
+        if (body.data.isEnabled !== undefined && typeof body.data.isEnabled !== 'boolean') {
+          return jsonResponse({ error: 'isEnabled must be a boolean.' }, 400, request, env, { noStore: true });
+        }
+        if (body.data.requireConfirmation !== undefined && typeof body.data.requireConfirmation !== 'boolean') {
+          return jsonResponse({ error: 'requireConfirmation must be a boolean.' }, 400, request, env, { noStore: true });
+        }
+        const id = `auto-${crypto.randomUUID()}`;
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          'INSERT INTO project_automations (id, project_id, name, trigger_event, action_type, config_json, is_enabled, require_confirmation, created_by_user_id, created_at, updated_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ).bind(
+          id, project.id, name, triggerEvent, actionType, configJson,
+          body.data.isEnabled === true ? 1 : 0,
+          body.data.requireConfirmation === false ? 0 : 1,
+          auth.user.id, now, now,
+        ).run();
+        await writeAuditLog(env.DB, auth.user.id, 'automation.created', 'automation', id, project.id, { triggerEvent, actionType });
+        return jsonResponse({
+          automation: {
+            id, projectId: project.id, name, triggerEvent, actionType, config,
+            isEnabled: body.data.isEnabled === true,
+            requireConfirmation: body.data.requireConfirmation !== false,
+            createdByUserId: auth.user.id, createdAt: now, updatedAt: now,
+          },
+        }, 201, request, env, { noStore: true });
+      }
+
+      if (automationDryRunMatch && method === 'POST') {
+        if (!canManage && !isAdminOrMod(auth.user)) {
+          return jsonResponse({ error: 'Only project owners or maintainers can run automation dry runs.' }, 403, request, env, { noStore: true });
+        }
+        const id = decodeURIComponent(automationDryRunMatch[2]);
+        const rule = await env.DB.prepare(
+          'SELECT id, name, trigger_event, action_type, is_enabled, require_confirmation ' +
+          'FROM project_automations WHERE id = ? AND project_id = ?',
+        ).bind(id, project.id).first<{
+          id: string; name: string; trigger_event: string; action_type: string; is_enabled: number; require_confirmation: number;
+        }>();
+        if (!rule) return jsonResponse({ error: 'Automation rule not found.' }, 404, request, env, { noStore: true });
+        const sim = simulateAutomationDryRun({
+          name: rule.name,
+          triggerEvent: rule.trigger_event,
+          actionType: rule.action_type,
+          isEnabled: Number(rule.is_enabled) === 1,
+          requireConfirmation: Number(rule.require_confirmation) === 1,
+        });
+        const result = {
+          id: `aex-${crypto.randomUUID()}`,
+          automationId: rule.id,
+          mode: 'dry_run',
+          status: sim.wouldExecute ? 'simulated' : 'skipped',
+          summary: sim.summary,
+          executedByUserId: auth.user.id,
+          executedAt: new Date().toISOString(),
+        };
+        await env.DB.prepare(
+          'INSERT INTO automation_executions (id, automation_id, mode, status, summary, executed_by_user_id, executed_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ).bind(
+          result.id, result.automationId, result.mode, result.status, result.summary, auth.user.id, result.executedAt,
+        ).run();
+        await writeAuditLog(env.DB, auth.user.id, 'automation.dry_run', 'automation', rule.id, project.id, { status: result.status });
+        return jsonResponse({ result }, 200, request, env, { noStore: true });
+      }
+
+      if (automationDeleteMatch && method === 'DELETE') {
+        if (!canManage && !isAdminOrMod(auth.user)) {
+          return jsonResponse({ error: 'Only project owners or maintainers can delete automations.' }, 403, request, env, { noStore: true });
+        }
+        const id = decodeURIComponent(automationDeleteMatch[2]);
+        const deleted = await env.DB.prepare(
+          'DELETE FROM project_automations WHERE id = ? AND project_id = ?',
+        ).bind(id, project.id).run();
+        if (!Number(deleted.meta?.changes ?? 0)) {
+          return jsonResponse({ error: 'Automation rule not found.' }, 404, request, env, { noStore: true });
+        }
+        await writeAuditLog(env.DB, auth.user.id, 'automation.deleted', 'automation', id, project.id);
+        return jsonResponse({ ok: true, id }, 200, request, env, { noStore: true });
+      }
+    } catch (err) {
+      if (isMissingSchemaError(err)) return pendingV3Migration(request, env, '0010_v3_ai_automation_admin.sql');
+      throw err;
+    }
+  }
+
   // Remaining additive Draftwork 3.0 routes enforce auth on private/mutating requests before reporting pending migrations
   const requiresAuthBefore501 =
     method !== 'GET' ||
