@@ -624,3 +624,17 @@ test('evaluate0023CleanupPreconditions blocks non-empty tables, external FKs, mi
 });
 
 
+
+
+test('remote D1 workflow stays manual and requires a durable backup restore before migrate', () => {
+  const workflowPath = path.resolve(process.cwd(), '.github/workflows/d1-provision-once.yml');
+  const workflow = fs.readFileSync(workflowPath, 'utf8');
+  assert.match(workflow, /^on:\\s*$[\\s\\S]*?^  workflow_dispatch:/m);
+  assert.doesNotMatch(workflow, /^  (push|pull_request|schedule):/m);
+  assert.match(workflow, /^          - backup$/m);
+  assert.match(workflow, /confirm_backup_restore:/);
+  assert.match(workflow, /BACKUP_STORED_AND_RESTORE_VERIFIED/);
+  assert.match(workflow, /if: inputs\\.mode == 'backup' \\|\\| inputs\\.mode == 'migrate'/);
+  assert.match(workflow, /if: inputs\\.mode != 'backup'/);
+  assert.match(workflow, /retention-days: 3/);
+});
