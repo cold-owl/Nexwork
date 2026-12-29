@@ -5,6 +5,20 @@
 **Repository source of truth:** `cold-owl/Nexwork`  
 **Brand config:** `src/config/brand.ts`
 
+
+> **Current implementation snapshot — 2026-12-29**
+>
+> Use this snapshot and the executable source of truth before relying on historical status rows below. Several roadmap sections describe earlier phases and have not yet been reconciled with the current Worker handlers and migration chain.
+>
+> - **Schema:** repository migrations are contiguous from `0001` through `0033`. CI's in-memory SQLite rehearsal validates the 33-migration chain (192 tables, 228 indexes, 35 triggers, zero foreign-key violations). This does not prove the remote production D1 ledger is current.
+> - **Network:** the Cloudflare Worker implementation is D1-backed in `workers/src/network.ts`; the previous “placeholder Worker / no D1 implementation” description is obsolete. `workers/src/v5-network-worker.test.ts` covers baseline migration gating and an end-to-end D1 flow across profiles, discovery, connections, blocks, direct messages, Spaces, events and reports. Production availability still depends on the deployed Worker and remote D1 migration 0012.
+> - **Endpoint inventory:** `src/lib/apiEndpointRegistry.ts` is the route-status source of truth; `workers/src/index.ts` and the domain handlers are the runtime source of truth. A registered route or local test does not establish production deployment.
+> - **GitHub OAuth:** the canonical callback is `/api/github/oauth/callback`; `/api/github/callback` is a deprecated compatibility endpoint. Live OAuth still requires provider configuration and runtime verification.
+> - **Recent infrastructure:** migrations `0030`–`0033` add the Academy session lifecycle rebuild, realtime tickets, distributed sliding-window rate-limit events and account-scoped personalization. Their production state must be verified remotely.
+> - **Release gates:** the desktop/mobile Playwright suite, strict Worker/Pages security configuration, remote D1 schema, bindings/secrets and backup/restore are separate verification requirements. Do not treat local CI or repository contents as production evidence.
+>
+> The historical tracker below is retained for traceability, not as a current machine-verified backlog. Reconcile each item against current routes, migrations, tests and deployed capability status before starting duplicate implementation.
+
 ---
 
 ## 1. Phase 0 — Application Architecture Audit
