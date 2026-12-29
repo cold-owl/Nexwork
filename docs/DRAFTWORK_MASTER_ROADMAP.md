@@ -303,7 +303,7 @@ Applied production baseline `0001`–`0004` (19 tables) remains untouched and `s
 
 ## 5. Draftwork Network (v5) — Social Discovery, Explainable Matching & Realtime Communities
 
-**Status:** Implemented & verified locally (Express preview + Worker parity + isolated SQLite `0001`–`0012` migrations). **Not deployed** to Cloudflare; production D1 remains untouched on migrations `0001`–`0004`.
+**Status:** D1-backed Worker implementation and local integration coverage are present. Production D1 migration state and deployed Worker version are **unverified**; do not infer that the remote database is still at `0001`–`0004` or that migration `0012` is applied.
 
 ### Capabilities Built
 - **Shared Taxonomy & Matching Engine (`src/lib/ecoNetwork.ts`):**
@@ -314,9 +314,10 @@ Applied production baseline `0001`–`0004` (19 tables) remains untouched and `s
   - Honest WebRTC/Durable Objects voice & video provider abstraction (`getRealtimeVoiceStatus`) reporting `unconfigured` until real transport infrastructure (Cloudflare Calls or LiveKit + Durable Objects) is provisioned.
 - **Additive D1 Migration (`database/migrations/0012_v5_draftwork_network.sql`):**
   - Strictly additive (zero `DROP TABLE` / `DROP COLUMN`). Covers `network_profiles`, `network_hidden_recommendations`, `network_match_feedback`, `network_connections`, `network_follows`, `network_blocks`, `dm_conversations`, `dm_participants`, `dm_messages` (with unique deduplication index on `client_message_id`), `dm_reactions`, `network_spaces`, `network_space_members`, `network_space_invites`, `network_channels`, `network_channel_messages`, `network_channel_reactions`, `network_events`, `network_event_registrations`, and `network_reports`.
-- **Express Backend (`server/networkStore.ts`) & Cloudflare Worker Parity (`workers/src/network.ts`):**
-  - Full RBAC, anti-spam rate limiting, message deduplication, threads, reactions, pins, edit/delete, mute/archive, safe `http(s)` meeting URL validation, private channel access checks, block enforcement, and admin-only safety reports queue.
-  - Worker serves stateless `/api/network/meta`, `/api/network/voice/status`, and authenticated `/api/network/parse-interests`; enforces `401`/`403` before returning `501 migration_pending` for `0012`-backed routes.
+- **Express Preview (`server/networkStore.ts`) & Cloudflare Worker D1 implementation (`workers/src/network.ts`):**
+  - Parameterized D1 handlers cover profiles/privacy, discovery/matching, connections/follows/blocks, direct and group messaging, message reactions and moderation controls, Spaces/membership/invites/channels/threads, events/registrations, and safety reports.
+  - Worker-side authorization covers membership, visibility, blocks, minor-safety rules and moderation. D1 persistence is exercised in `workers/src/v5-network-worker.test.ts`; baseline-only schemas receive an explicit `501 migration_pending` response after the relevant auth/RBAC checks.
+  - Production readiness still requires read-only confirmation of remote migration `0012`, deployed Worker version and a credential-safe smoke test; these checks are tracked in issue #4.
 - **Frontend Integration:**
   - Dedicated `/network` hub (`src/pages/NetworkPage.tsx`) with sub-navigation: Network Home, Discover People, My Network (connections/follows/blocks), Messages (1:1 & group DMs), Community Spaces (Discord-style channels & threads), Events (RSVP & timezone), and Networking Preferences.
   - Integrated into `SiteHeader` (clean 5-link bar), `SiteFooter`, `CommandPalette`, `DashboardPage`, `ProfilePage` (`NetworkProfileSection`), `ProjectDetailPage` (`ProjectCollaboratorsPanel`), and `AdminPage` (Network safety reports queue).
