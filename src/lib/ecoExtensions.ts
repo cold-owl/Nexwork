@@ -185,8 +185,8 @@ export function compareSemver(a: string, b: string): number {
 
   // Compare decimal strings without losing precision for large SemVer identifiers.
   const compareNumericStrings = (left: string, right: string): number => {
-    const normalizedLeft = left.replace(/^0+(?=\\d)/, '');
-    const normalizedRight = right.replace(/^0+(?=\\d)/, '');
+    const normalizedLeft = left.replace(/^0+(?=\d)/, '');
+    const normalizedRight = right.replace(/^0+(?=\d)/, '');
     if (normalizedLeft.length !== normalizedRight.length) {
       return normalizedLeft.length > normalizedRight.length ? 1 : -1;
     }
@@ -195,8 +195,8 @@ export function compareSemver(a: string, b: string): number {
   };
 
   const compareIdentifiers = (left: string, right: string): number => {
-    const leftNumeric = /^\\d+$/.test(left);
-    const rightNumeric = /^\\d+$/.test(right);
+    const leftNumeric = /^\d+$/.test(left);
+    const rightNumeric = /^\d+$/.test(right);
     if (leftNumeric && rightNumeric) return compareNumericStrings(left, right);
     if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
     if (left === right) return 0;
