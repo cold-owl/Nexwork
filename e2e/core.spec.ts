@@ -149,6 +149,22 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
   });
 
   test('pinned workstations switch directly with one click or keyboard shortcut', async ({ page }) => {
+    const pinCurrentWorkstation = async (roomName: string) => {
+      const topBarPin = page.locator('[data-testid="unified-top-bar"] button[aria-label^="Save "]');
+      if (await topBarPin.isVisible()) {
+        await topBarPin.click();
+        return;
+      }
+
+      // The compact top bar hides its current-room star; pin from the location drawer instead.
+      const switcherButton = page.locator('[data-testid="location-switcher-button"]');
+      const drawer = page.locator('[data-testid="location-switcher-drawer"]');
+      if (!(await drawer.isVisible())) await switcherButton.click();
+      await page.locator('input[aria-label="Filter districts or rooms"]').fill(roomName);
+      await drawer.getByRole('button', { name: `Pin ${roomName} workstation for quick switching` }).click();
+      if (await drawer.isVisible()) await switcherButton.click();
+    };
+
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const monitor = attachRuntimeMonitor(page);
     const appShell = page.locator('[data-canonical-room]');
@@ -157,8 +173,8 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     await page.goto('/discover');
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-discovery-gallery');
 
-    // Pin the current workstation.
-    await page.locator('[data-testid="unified-top-bar"] button[aria-label^="Save "]').click();
+    // Pin the current workstation using the control visible at this viewport.
+    await pinCurrentWorkstation('Discovery Gallery');
 
     // Physically enter a second workstation, then pin it too.
     await page.locator('[data-testid="location-switcher-button"]').click();
@@ -166,7 +182,7 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     await page.locator('[data-testid="location-switcher-drawer"] [data-room-id="pd-extensions-atelier"]').click();
     await expect(page).toHaveURL(/\/extensions$/);
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-extensions-atelier');
-    await page.locator('[data-testid="unified-top-bar"] button[aria-label^="Save "]').click();
+    await pinCurrentWorkstation('Extensions Atelier');
 
     // One click jumps to the next pinned physical workstation, not its workspace.
     await expect(quickSwitch).toBeEnabled();
