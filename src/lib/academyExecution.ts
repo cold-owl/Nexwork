@@ -3,7 +3,7 @@
  *
  * Security invariant:
  * Arbitrary learner code NEVER runs in the Express server or Cloudflare API Worker.
- * Browser execution runs solely in a terminable dedicated Web Worker for advisory feedback.
+ * Browser execution runs in a terminable Worker created inside a sandboxed iframe with an opaque origin and network-denying CSP.
  * Verified server-side execution requires a separately isolated sandbox service configured
  * with explicit runtime, memory, timeout, termination, network, filesystem, and I/O limits.
  */
