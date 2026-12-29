@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
@@ -36,12 +37,14 @@ import {
   resolveHeaderRouteLabel,
 } from '../../lib/nocturneNavigation';
 import {
+  getEndpointRoomByRoomId,
   getEndpointRoomsByDistrict,
   resolveDynamicRouteWithContext,
   searchEndpointRooms,
   type DynamicRouteContext,
 } from '../../lib/nocturneEndpointRegistry';
 import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
+import { getNextPinnedWorkstation, type WorkstationSwitchDirection } from '../../lib/workstationSwitcher';
 import {
   NOCTURNE_HOME_ROAM_EVENT,
 } from '../../lib/nocturneEvents';
@@ -72,7 +75,7 @@ export function UnifiedTopBar() {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const { user } = useAuth();
-  const { isFavorite, toggleFavorite } = usePersonalization();
+  const { prefs, isFavorite, toggleFavorite } = usePersonalization();
   const { onlineCount, status: realtimeStatus } = useRealtime();
   const { theme, toggleTheme } = useTheme();
   const { updateRenderSettings } = useSpatial();
@@ -353,6 +356,80 @@ export function UnifiedTopBar() {
       .filter((entry): entry is { room: typeof entry.room; route: string } => entry.route !== null);
   }, [switcherFilter, dynamicRouteContext]);
 
+  // Pinned workstation targets are resolved against the current dynamic route context.
+  // Unresolvable parameterized rooms stay pinned but are skipped until their context is available.
+  const favoriteWorkstations = useMemo(
+    () =>
+      prefs.favoriteRoomIds.flatMap((roomId) => {
+        const room = getEndpointRoomByRoomId(roomId);
+        if (!room) return [];
+        const route = resolveDynamicRouteWithContext(room, dynamicRouteContext);
+        return route ? [{ ...room, route }] : [];
+      }),
+    [prefs.favoriteRoomIds, dynamicRouteContext],
+  );
+
+  const switchPinnedWorkstation = useCallback(
+    (direction: WorkstationSwitchDirection): boolean => {
+      const target = getNextPinnedWorkstation(
+        favoriteWorkstations,
+        currentRoom.roomId,
+        direction,
+      );
+      if (!target) return false;
+      openPhysicalDestination({
+        route: target.route,
+        districtId: target.districtId,
+        buildingId: target.buildingId,
+        roomId: target.roomId,
+        mode: 'room',
+      });
+      return true;
+    },
+    [favoriteWorkstations, currentRoom.roomId, openPhysicalDestination],
+  );
+
+  // Ctrl/⌘ + Shift + Left/Right switches directly between pinned physical rooms.
+  // Do not steal the shortcut while the user is typing or editing content.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        !(e.ctrlKey || e.metaKey) ||
+        !e.shiftKey ||
+        e.altKey ||
+        e.repeat ||
+        (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isEditable) return;
+
+      const direction = e.key === 'ArrowRight' ? 'next' : 'previous';
+      if (switchPinnedWorkstation(direction)) e.preventDefault();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [switchPinnedWorkstation]);
+
+  const nextPinnedWorkstation = getNextPinnedWorkstation(
+    favoriteWorkstations,
+    currentRoom.roomId,
+    'next',
+  );
+  const switchWorkstationTitle = nextPinnedWorkstation
+    ? `Next workstation: ${nextPinnedWorkstation.workstationLabel} · ${nextPinnedWorkstation.buildingName} (Ctrl/⌘+Shift+→)`
+    : favoriteWorkstations.length > 0
+      ? 'Pin another workstation with the star to enable one-step switching'
+      : 'Pin workstations with the star to enable one-step switching';
+
   return (
     <>
       <header
@@ -545,6 +622,21 @@ export function UnifiedTopBar() {
 
         {/* Right: Few Essential Shortcuts */}
         <nav aria-label="Essential shortcuts" className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          <button
+            type="button"
+            data-testid="quick-workstation-switch"
+            onClick={() => switchPinnedWorkstation('next')}
+            disabled={!nextPinnedWorkstation}
+            aria-label={
+              nextPinnedWorkstation
+                ? `Switch to next pinned workstation: ${nextPinnedWorkstation.workstationLabel}`
+                : switchWorkstationTitle
+            }
+            title={switchWorkstationTitle}
+            className="h-8 w-8 text-ink-secondary hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
           {!isHomeRoute ? (
             <button
               type="button"
