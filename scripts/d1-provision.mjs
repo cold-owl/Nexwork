@@ -699,11 +699,10 @@ export function evaluate0023CleanupPreconditions({
 }
 
 /**
- * Evaluates whether a production D1 database (e.g. baseline 0001-0004) can safely run
- * `wrangler d1 migrations apply` to reach the full contiguous migration sequence.
- * Explicitly blocks skipped/out-of-order migration ledgers such as [0001..0004, 0018].
+ * Evaluates whether a production D1 database can safely run the remaining migration sequence.
+ * Blocks skipped/out-of-order ledgers, schema drift, and pre-existing foreign-key violations.
  */
-export function evaluateAdditiveUpgradeState(objects, migrationNames = [], tableRowCounts = {}, incomingFkRefs = []) {
+export function evaluateAdditiveUpgradeState(objects, migrationNames = [], tableRowCounts = {}, incomingFkRefs = [], fkViolations = []) {
   const tableNames = objects
     .filter((o) => o.type === 'table' && isUserTable(String(o.name)))
     .map((o) => String(o.name))
@@ -808,6 +807,24 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
     };
   }
 
+  if (fkViolations.length > 0) {
+    reasons.push(`Existing foreign-key violations detected (${fkViolations.length}); resolve them before applying any migration.`);
+    return {
+      status: 'FOREIGN_KEY_VIOLATIONS',
+      safeToMigrate: false,
+      reasons,
+      tableNames,
+      unexpectedTables,
+      appliedMigrations: migrationNames,
+      pendingMigrations: ledger.pending,
+      ledger,
+      expectedTableCount: expectedPrefixTables?.length ?? null,
+      missingExpectedTables,
+      fkViolations,
+      nonEmptyTables,
+    };
+  }
+
   // Read-only 0023 preflight: prove every currently required retired table is
   // empty and has no inbound FK from an active table before declaring the plan ready.
   // The separate destructive approval is still required by migrate mode.
@@ -895,7 +912,7 @@ export function evaluateAdditiveUpgradeState(objects, migrationNames = [], table
     status: 'READY_FULL_UPGRADE',
     safeToMigrate: true,
     reasons: [
-      `Contiguous prefix (${migrationNames.length}/${ALL_MIGRATIONS_FULL.length}) verified; ${ledger.pending.length} strictly additive migration(s) pending in order.`,
+      `Contiguous prefix (${migrationNames.length}/${ALL_MIGRATIONS_FULL.length}) and current foreign-key integrity verified; ${ledger.pending.length} migration(s) pending in order.`,
     ],
     tableNames,
     unexpectedTables,
@@ -1517,13 +1534,18 @@ function runPlanUpgrade(targetFlag) {
     .map((o) => String(o.name));
   const rowCounts = collectRowCounts(userTables, targetFlag);
   const incomingFkRefs = collectLegacyIncomingFkRefs(userTables, targetFlag);
-  const plan = evaluateAdditiveUpgradeState(objects, migrationNames, rowCounts, incomingFkRefs);
+  const fkViolations = executeSqlJson('PRAGMA foreign_key_check;', targetFlag);
+  const plan = evaluateAdditiveUpgradeState(objects, migrationNames, rowCounts, incomingFkRefs, fkViolations);
   console.log(`Status:              ${plan.status}`);
-  console.log(`Safe to upgrade:     ${plan.safeToMigrate && seq.ok ? 'YES (contiguous additive sequence)' : 'NO'}`);
+  console.log(`Safe to upgrade:     ${plan.safeToMigrate && seq.ok ? 'YES (contiguous migration sequence + schema/FK checks)' : 'NO'}`);
   console.log(`Applied migrations:  ${plan.appliedMigrations.length}/${ALL_MIGRATIONS_FULL.length}`);
   console.log(`Pending migrations:  ${plan.pendingMigrations.length}`);
   console.log(`User tables:         ${plan.tableNames.length}/${plan.expectedTableCount ?? 'manifest not asserted for this prefix'}`);
   console.log(`Table row counts:    ${userTables.length}/${userTables.length} inspected`);
+  console.log(`FK violations:       ${plan.fkViolations?.length ?? 0}`);
+  if (plan.fkViolations?.length > 0) {
+    console.error(`FK violations detected: ${JSON.stringify(plan.fkViolations)}`);
+  }
   if (plan.nonEmptyTables.length > 0) {
     console.log('Non-empty tables:');
     for (const entry of plan.nonEmptyTables) console.log(`  - ${entry.table}: ${entry.count} row(s)`);

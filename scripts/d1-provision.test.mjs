@@ -447,6 +447,18 @@ test('D1 inspection recognizes the exact 0001-0025 schema prefix and blocks miss
     assert.equal(ready.pendingMigrations.length, 8);
     assert.equal(ready.pendingMigrations[0], '0026_the_academy.sql');
     assert.equal(ready.pendingMigrations.at(-1), '0033_user_personalization.sql');
+    assert.deepEqual(ready.fkViolations ?? [], []);
+
+    const fkBlocked = evaluateAdditiveUpgradeState(
+      objects,
+      through0025,
+      {},
+      [],
+      [{ table: 'network_profiles', rowid: 7, parent: 'users', fkid: 0 }],
+    );
+    assert.equal(fkBlocked.status, 'FOREIGN_KEY_VIOLATIONS');
+    assert.equal(fkBlocked.safeToMigrate, false);
+    assert.equal(fkBlocked.fkViolations.length, 1);
 
     const missingCoreTable = objects.filter((object) => !(object.type === 'table' && object.name === 'network_profiles'));
     const blocked = evaluateAdditiveUpgradeState(missingCoreTable, through0025, {});
