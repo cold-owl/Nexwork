@@ -402,7 +402,7 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
           )}
           <p className="font-mono text-[11px] leading-relaxed text-ink-muted">
             {sandboxMode === 'js'
-              ? 'Local Run executes off the main thread in a dedicated, terminable same-origin Web Worker (never in the API Worker). Results are advisory only and never count as server-verified completion.'
+              ? 'Local Run uses a sandboxed opaque-origin frame and a terminable Worker. The code cannot read this app's storage or call its APIs; results are advisory and never count as server-verified completion.'
               : sandboxMode === 'html'
                 ? 'HTML preview renders inside a restricted iframe with scripts disabled. Submissions receive advisory rubric feedback.'
                 : 'No isolated server-side code execution service is configured for this language. Arbitrary learner code is never executed in the API Worker; submissions receive advisory rubric feedback.'}
