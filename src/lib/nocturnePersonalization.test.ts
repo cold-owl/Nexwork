@@ -9,6 +9,7 @@ import {
   parseWorkspaceRestoreSnapshot,
   prioritizeAndDedupeNotifications,
   sanitizePersonalizationPrefs,
+  sanitizePersonalizationPrefsPatch,
   toggleFavoriteRoom,
 } from './nocturnePersonalization.ts';
 import type { NotificationItem, ProjectSummary } from '../types/domain.ts';
@@ -42,6 +43,20 @@ describe('NOCTURNE Phase 5 — Personalization & Adaptive Experience', () => {
     assert.ok(!clean.statusMessage.includes('<') && !clean.statusMessage.includes('>'));
     assert.deepEqual(clean.favoriteRoomIds, ['cn-arrival-atrium', 'pd-project-command']);
     assert.deepEqual(clean.dismissedRecommendationIds, ['a', 'b']);
+  });
+
+  it('sanitizes only supplied preference fields for atomic cross-tab updates', () => {
+    const patch = sanitizePersonalizationPrefsPatch({
+      availability: 'busy',
+      cameraSensitivity: 99,
+      unknownPreference: 'ignore-me',
+    });
+    assert.deepEqual(patch, {
+      availability: 'busy',
+      cameraSensitivity: 2,
+    });
+    assert.deepEqual(sanitizePersonalizationPrefsPatch({}), {});
+    assert.deepEqual(sanitizePersonalizationPrefsPatch(['invalid']), {});
   });
 
   it('parses malformed JSON gracefully back to defaults', () => {
