@@ -193,10 +193,14 @@ test('Network per-user connection quotas remain enforced across simulated Worker
     assert.equal(exceeded.status, 429);
     assert.match(String(exceeded.json.error), /Too many connection requests/i);
 
-    const persisted = db.raw.prepare(
-      "SELECT COUNT(*) AS count FROM rate_limit_events WHERE bucket_key = ?",
-    ).get('not-a-raw-user-id') as { count: number } | undefined;
-    assert.equal(persisted, undefined, 'rate-limit storage must not expose raw user identifiers as bucket keys');
+    const persistedBuckets = db.raw.prepare(
+      'SELECT bucket_key FROM rate_limit_events',
+    ).all();
+    assert.ok(persistedBuckets.length >= 20, 'distributed quota events must persist in D1');
+    assert.ok(
+      persistedBuckets.every((row) => !String(row.bucket_key).includes(alice.userId)),
+      'rate-limit storage must not expose raw user identifiers as bucket keys',
+    );
   } finally {
     db.close();
     resetRateLimiterForTests();
