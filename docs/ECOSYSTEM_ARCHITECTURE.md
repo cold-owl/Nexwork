@@ -16,9 +16,9 @@ AI is optional supporting infrastructure. It must not silently publish, spend, e
 - **Production API implementation:** Cloudflare Worker in `workers/src/index.ts`.
 - **Database:** Cloudflare D1 through the `DB` binding.
 - **Preview/local fallback:** Express in `server.ts` and the supporting `server/` stores.
-- **Schema history:** forward-only migrations `0001`–`0031` in `database/migrations/`.
+- **Schema history:** forward-only migrations `0001`–`0033` in `database/migrations/`.
 
-Local in-memory SQLite rehearsal (`npm run db:rehearse`) verifies the full 31-migration chain (**190 tables, 225 indexes, 35 triggers, 0 foreign-key issues**), including row preservation through the `0030_academy_session_lifecycle.sql` table rebuild. Local or CI rehearsal does **not** establish production D1 state.
+Local in-memory SQLite rehearsal (`npm run db:rehearse`) verifies the full 33-migration chain (**192 tables, 228 indexes, 35 triggers, 0 foreign-key issues**), including row preservation through the `0030_academy_session_lifecycle.sql` table rebuild. Local or CI rehearsal does **not** establish production D1 state.
 
 Express preview implements `71` preview-adapter routes covering community/automation tables and economy/ecosystem flows; on the Worker, `9` legacy v3 community/automation routes explicitly return `501 pendingV3Migration`, `/api/github/callback` returns `deprecated-501`, and `/api/realtime/*` is capability-gated behind `REALTIME_ENABLED` + `REALTIME_DO` + `0031`.
 
@@ -73,7 +73,7 @@ Hard invariants:
 - Legacy GP, NP and DWC currency ledgers and conversion infrastructure are retired by the intended post-migration schema.
 - Payment provider, payout and escrow/custody operations remain disabled until separately selected, configured, reviewed, tested and explicitly approved.
 
-The schema history matters: migration 0022 is additive and initially preserves legacy tables; migration 0023 destructively drops the legacy conversion/currency tables; migrations 0024 and 0025 add hardening and atomic reward-outbox guarantees; migrations 0026–0028 add persistent Academy storage, AI-authored plans, and integrity/quota protections; migration 0029 adds distributed rate-limit buckets; migration 0030 performs a row-preserving rebuild of `academy_lesson_sessions` for replay-safe heartbeats and verified video metadata; migration 0031 adds short-lived SHA-256-hashed WebSocket tickets. Do not claim those changes exist in production without verifying the remote migration ledger.
+The schema history matters: migration 0022 is additive and initially preserves legacy tables; migration 0023 destructively drops the legacy conversion/currency tables; migrations 0024 and 0025 add hardening and atomic reward-outbox guarantees; migrations 0026–0028 add persistent Academy storage, AI-authored plans, and integrity/quota protections; migration 0029 adds distributed rate-limit buckets; migration 0030 performs a row-preserving rebuild of `academy_lesson_sessions` for replay-safe heartbeats and verified video metadata; migration 0031 adds short-lived SHA-256-hashed WebSocket tickets; migration 0032 adds exact distributed sliding-window rate-limit events; migration 0033 adds account-scoped personalization storage. Do not claim those changes exist in production without verifying the remote migration ledger.
 
 See `docs/economy/ECONOMY_ARCHITECTURE.md` and `docs/economy/MIGRATION_RUNBOOK.md`.
 
