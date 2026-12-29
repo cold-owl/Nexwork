@@ -191,3 +191,98 @@ test('Worker v3 parity: X-Request-Id, CORS expose, 401/403 before 501, real base
     db.close();
   }
 });
+
+
+test('Worker account personalization is authenticated, D1-persistent, sanitized, and isolated per user', async () => {
+  const db = new BaselineSqliteD1();
+  const env = makeEnv(db);
+  try {
+    db.raw.exec(fs.readFileSync(
+      path.resolve(process.cwd(), 'database/migrations/0033_user_personalization.sql'),
+      'utf8',
+    ));
+
+    const register = async (username: string) => call(env, '/api/auth/register', {
+      method: 'POST',
+      body: {
+        username,
+        email: `${username}@example.test`,
+        password: 'StrongPassword123!',
+        displayName: username,
+        skills: ['TypeScript'],
+      },
+    });
+    const first = await register('personalize-one');
+    const second = await register('personalize-two');
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+    const firstToken = String(first.json.token);
+    const secondToken = String(second.json.token);
+
+    const unauthorized = await call(env, '/api/users/me/personalization');
+    assert.equal(unauthorized.status, 401);
+
+    const patch = await call(env, '/api/users/me/personalization', {
+      method: 'PATCH',
+      token: firstToken,
+      body: {
+        favoriteRoomIds: ['cn-arrival-atrium'],
+        presenceVisibility: 'invisible',
+        availability: 'busy',
+        statusMessage: 'Focused work',
+        cameraSensitivity: 99,
+        ignoredServerField: 'must-not-persist',
+      },
+    });
+    assert.equal(patch.status, 200);
+    const stored = patch.json.preferences as Record<string, unknown>;
+    assert.deepEqual(stored.favoriteRoomIds, ['cn-arrival-atrium']);
+    assert.equal(stored.presenceVisibility, 'invisible');
+    assert.equal(stored.availability, 'busy');
+    assert.equal(stored.statusMessage, 'Focused work');
+    assert.equal(stored.cameraSensitivity, 2);
+    assert.equal('ignoredServerField' in stored, false);
+
+    // Partial updates merge with the authenticated account's stored preferences.
+    const secondPatch = await call(env, '/api/users/me/personalization', {
+      method: 'PATCH',
+      token: firstToken,
+      body: { movementSpeed: 1.3 },
+    });
+    assert.equal(secondPatch.status, 200);
+    const firstRead = await call(env, '/api/users/me/personalization', { token: firstToken });
+    assert.equal(firstRead.status, 200);
+    const firstPrefs = firstRead.json.preferences as Record<string, unknown>;
+    assert.deepEqual(firstPrefs.favoriteRoomIds, ['cn-arrival-atrium']);
+    assert.equal(firstPrefs.movementSpeed, 1.3);
+
+    const secondRead = await call(env, '/api/users/me/personalization', { token: secondToken });
+    assert.equal(secondRead.status, 200);
+    const secondPrefs = secondRead.json.preferences as Record<string, unknown>;
+    assert.deepEqual(secondPrefs.favoriteRoomIds, []);
+    assert.equal(secondPrefs.presenceVisibility, 'everyone');
+
+    const invalid = await call(env, '/api/users/me/personalization', {
+      method: 'PATCH',
+      token: firstToken,
+      body: ['not', 'an', 'object'],
+    });
+    assert.equal(invalid.status, 400);
+
+    const reset = await call(env, '/api/users/me/personalization', {
+      method: 'DELETE',
+      token: firstToken,
+    });
+    assert.equal(reset.status, 200);
+    assert.deepEqual((reset.json.preferences as Record<string, unknown>).favoriteRoomIds, []);
+    const secondAfterReset = await call(env, '/api/users/me/personalization', { token: secondToken });
+    assert.deepEqual((secondAfterReset.json.preferences as Record<string, unknown>).favoriteRoomIds, []);
+    assert.equal(
+      Number(db.raw.prepare('SELECT COUNT(*) AS count FROM user_personalization').get()?.count),
+      1,
+      'Only the second user's preference record should remain after resetting the first user',
+    );
+  } finally {
+    db.close();
+  }
+});
