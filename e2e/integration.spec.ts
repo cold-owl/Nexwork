@@ -231,7 +231,7 @@ test.describe('Integrated Express runtime, security boundaries, spatial navigati
               '    postMessage: typeof realm.postMessage',
               '  });',
               '}',
-            ].join('\\n'),
+            ].join('\n'),
             tests: [{
               name: 'Guest code cannot recover app-origin browser APIs',
               expression: 'solve()',
