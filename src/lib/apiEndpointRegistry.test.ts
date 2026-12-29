@@ -172,6 +172,7 @@ test('Runtime parity, proxy direct-only invariants, and no shadowed Worker dupli
   // Summary counts remain truthful
   const summary = buildEndpointRegistrySummary();
   assert.ok(summary.expressPreviewAdapter >= 25, 'Expected Express preview adapters for ecosystem & economy');
+  assert.equal(summary.expressMissing, 0, 'Every registered endpoint must have an explicit Express support state');
   assert.equal(summary.deprecated501, 1, 'Only legacy /api/github/callback should remain deprecated-501');
   assert.equal(summary.notImplemented501, 0, 'All explicitly registered Worker routes must have an implemented handler');
   assert.deepEqual(
