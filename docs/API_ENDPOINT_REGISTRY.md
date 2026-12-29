@@ -25,7 +25,7 @@ The Worker implementation is not limited to the core project API. Domain handler
 | Economy | `workers/src/economy.ts`, `workers/src/dpService.ts` | Migrations `0022`–`0025`; append-only ledger, idempotency and atomic reward/outbox safeguards. |
 | Academy | `workers/src/academy.ts` | Migrations `0026`–`0030`; learner plans, progress, submissions, study sessions and quotas. AI providers and YouTube metadata remain separately configured capabilities. |
 | Realtime | `workers/src/realtime.ts`, `workers/src/realtimeDo.ts` | Ticket schema `0031`; exact distributed rate-limit events `0032`. Durable Objects remain disabled until the binding and deployment migration are enabled. |
-| Personalization | `workers/src/personalization.ts` | Account-scoped persistence via migration `0033`. |
+| Personalization | Authenticated route in `workers/src/index.ts` | Account-scoped persistence via migration `0033`. |
 
 Repository implementations and migration rehearsals do not prove that a remote production D1 database has applied the relevant schema or that the deployed Worker contains the same code. Verify the remote `d1_migrations` ledger, Worker deployment and bindings independently.
 
