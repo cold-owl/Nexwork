@@ -42,6 +42,9 @@ import {
   matchesPendingIntentTarget,
   normalizeRouteKey,
   readBrowserHistoryIdx,
+  readBrowserHistoryKey,
+  restoreSpatialHistory,
+  SPATIAL_HISTORY_STORAGE_KEY,
   updateCurrentHistoryEntryState,
   type PreviousSpatialContext,
   type SpatialHistoryEntry,
@@ -211,6 +214,19 @@ function writeHistoryToStorage(history: WorldHistoryState): void {
   }
 }
 
+function readSpatialHistoryFromStorage(currentEntry: SpatialHistoryEntry): SpatialHistoryState {
+  if (typeof window === 'undefined') return createInitialSpatialHistory(currentEntry);
+  try {
+    return restoreSpatialHistory(
+      window.sessionStorage.getItem(SPATIAL_HISTORY_STORAGE_KEY),
+      currentEntry,
+    );
+  } catch {
+    // Storage may be disabled; retain the same safe direct-load behavior.
+    return createInitialSpatialHistory(currentEntry);
+  }
+}
+
 export function WorldProvider({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
@@ -253,9 +269,11 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const [selectedDiscoverSlug, setSelectedDiscoverSlug] = useState<string | null>(null);
   const [lastWorldEvent, setLastWorldEvent] = useState<WorldFeedbackEvent | null>(null);
   const [spatialHistory, setSpatialHistory] = useState<SpatialHistoryState>(() => {
-    const idx = readBrowserHistoryIdx(typeof window !== 'undefined' ? window.history.state : null) ?? 0;
-    return createInitialSpatialHistory({
+    const browserHistoryState = typeof window !== 'undefined' ? window.history.state : null;
+    const idx = readBrowserHistoryIdx(browserHistoryState) ?? 0;
+    return readSpatialHistoryFromStorage({
       idx,
+      historyKey: readBrowserHistoryKey(browserHistoryState) ?? undefined,
       route: location.routeKey,
       pathname: location.pathname,
       search: location.search,
@@ -288,6 +306,14 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const viewModeRef = useRef<WorldViewMode>(location.defaultViewMode);
   const pendingIntentRef = useRef<{ intent: NavigationIntent; targetPath?: string } | null>(null);
   spatialHistoryRef.current = spatialHistory;
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(SPATIAL_HISTORY_STORAGE_KEY, JSON.stringify(spatialHistory));
+    } catch {
+      // Keep navigation functional when session storage is unavailable or full.
+    }
+  }, [spatialHistory]);
   navigationIntentRef.current = navigationIntent;
   workspaceModeRef.current = workspaceMode;
   viewModeRef.current = viewMode;
@@ -559,11 +585,15 @@ export function WorldProvider({ children }: { children: ReactNode }) {
 
     const pending = pendingIntentRef.current;
     const portalSnap = portalTransitionController.getSnapshot();
-    const existingSlot = isPop
+    const browserHistoryKey = readBrowserHistoryKey(
+      typeof window !== 'undefined' ? window.history.state : null,
+    );
+    const existingSlot = isPop || isInitialLoad
       ? spatialHistoryRef.current.entries.find(
           (e) =>
             e.idx === entryIdx &&
-            normalizeRouteKey(e.route) === normalizeRouteKey(location.routeKey),
+            normalizeRouteKey(e.route) === normalizeRouteKey(location.routeKey) &&
+            !(e.historyKey && browserHistoryKey && e.historyKey !== browserHistoryKey),
         ) ?? null
       : null;
 
@@ -576,9 +606,9 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       effectiveIntent = 'world-travel';
       nextViewMode = 'overview';
       nextWorkspaceMode = 'explore';
-    } else if (isPop && existingSlot) {
-      // Browser Back/Forward restores the exact saved spatial state for this history slot
-      // without pushing the exited route onto any stack.
+    } else if ((isPop || isInitialLoad) && existingSlot) {
+      // Reload and browser Back/Forward restore the exact saved spatial state for this
+      // browser-history slot without pushing the exited route onto any stack.
       pendingIntentRef.current = null;
       nextViewMode = existingSlot.viewMode;
       nextWorkspaceMode = existingSlot.workspaceMode;
@@ -627,6 +657,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
 
     const candidateEntry: SpatialHistoryEntry = {
       idx: entryIdx,
+      historyKey: browserHistoryKey ?? undefined,
       route: location.routeKey,
       pathname: location.pathname,
       search: location.search,
