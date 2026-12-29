@@ -361,7 +361,9 @@ export function getActivePresentationSlot(input: {
   hudHidden: boolean;
 }): 'none' | 'courtyard-overlay' | 'sanctuary-overlay' | 'adaptive-workspace' {
   if (input.isHomeHub && !input.hudHidden) return 'courtyard-overlay';
-  if (input.isProjectSanctuary && input.viewMode === 'district') return 'sanctuary-overlay';
+  if (input.isProjectSanctuary && input.viewMode === 'district' && input.workspaceMode !== 'explore' && !input.hudHidden) {
+    return 'sanctuary-overlay';
+  }
   if (!input.isHomeHub && !input.isProjectSanctuary && input.viewMode === 'district' && input.workspaceMode !== 'explore' && !input.hudHidden) {
     return 'adaptive-workspace';
   }

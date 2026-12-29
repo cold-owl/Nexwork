@@ -189,7 +189,7 @@ export interface RoomHudNavigationState {
 
 export interface RoomHudCameraState {
   inBuilding: boolean;
-  cameraMode: 'orbit' | 'first-person';
+  cameraMode: 'orbit' | 'first-person' | 'third-person';
   activePreset: CameraStateSnapshot['activePreset'];
   canReturn: boolean;
   transitioning: boolean;

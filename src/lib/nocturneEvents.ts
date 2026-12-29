@@ -6,6 +6,7 @@
  */
 
 import type { MasterplanDistrictId } from './nocturneMasterplan';
+import type { PhysicalLocationKind } from './nocturneRealtime';
 
 export const NOCTURNE_POINTER_LOCK_EVENT = 'draftwork:toggle-pointer-lock';
 export const NOCTURNE_POINTER_LOCK_STATE_EVENT = 'draftwork:pointer-lock-state';
@@ -36,6 +37,21 @@ export const NOCTURNE_SCROLL_EVENT = 'draftwork:scroll-progress';
 export const NOCTURNE_RESET_WALL_VIEW_EVENT = 'nocturne:reset-wall-view';
 export const NOCTURNE_CAMERA_PRESET_EVENT = 'nocturne:camera-preset';
 export const NOCTURNE_CAMERA_STATE_EVENT = 'nocturne:camera-state';
+export const NOCTURNE_LOCAL_MOVE_EVENT = 'nocturne:local-move';
+export const NOCTURNE_REMOTE_PARTICIPANTS_EVENT = 'nocturne:remote-participants';
+
+export interface LocalMoveEventDetail {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  districtId: MasterplanDistrictId;
+  /** Canonical physical location/room ID (never derived from display labels). */
+  roomId: string;
+  locationKind: PhysicalLocationKind;
+  buildingId?: string;
+  stationId?: string;
+}
 
 export type CameraPresetCommandAction =
   | 'establishing'
@@ -192,12 +208,16 @@ export interface TransitLiveStatusSnapshot {
 }
 
 export interface NocturneOrientationSnapshot {
-  cameraMode: 'first-person' | 'orbit';
+  cameraMode: 'first-person' | 'third-person' | 'orbit';
   districtId: MasterplanDistrictId;
   districtName: string;
+  buildingId?: string | null;
   buildingName: string | null;
   floorIndex: number;
   floorLabel: string;
+  locationId?: string;
+  locationKind?: PhysicalLocationKind;
+  stationId?: string | null;
   roomName: string | null;
   insideBuilding: boolean;
   grounded: boolean;

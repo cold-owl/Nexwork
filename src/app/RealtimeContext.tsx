@@ -13,6 +13,11 @@ import { usePersonalization } from './PersonalizationContext';
 import { ApiError, apiRequest } from '../services/api';
 import type { MasterplanDistrictId } from '../lib/nocturneMasterplan';
 import {
+  NOCTURNE_LOCAL_MOVE_EVENT,
+  NOCTURNE_REMOTE_PARTICIPANTS_EVENT,
+  type LocalMoveEventDetail,
+} from '../lib/nocturneEvents';
+import {
   CLIENT_HEARTBEAT_INTERVAL_MS,
   REALTIME_STATUS_ENDPOINT,
   REALTIME_TICKET_ENDPOINT,
@@ -96,20 +101,13 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   // Push remote participant updates out to the 3D scene via DOM event (never triggers 60Hz React rerenders)
   useEffect(() => {
     const remotes = Array.from(participantsMap.values()).filter((p) => p.userId !== selfUserId);
-    window.dispatchEvent(new CustomEvent('nocturne:remote-participants', { detail: remotes }));
+    window.dispatchEvent(new CustomEvent(NOCTURNE_REMOTE_PARTICIPANTS_EVENT, { detail: remotes }));
   }, [participantsMap, selfUserId]);
 
   // Listen for throttled local player movement events emitted by SpatialWorldCanvas
   useEffect(() => {
     const onLocalMove = (ev: Event) => {
-      const detail = (ev as CustomEvent<{
-        x: number;
-        y: number;
-        z: number;
-        yaw: number;
-        districtId: MasterplanDistrictId;
-        roomId: string;
-      }>).detail;
+      const detail = (ev as CustomEvent<LocalMoveEventDetail>).detail;
       if (!detail) return;
       sendRaw({
         type: 'presence:move',
@@ -119,10 +117,13 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         yaw: detail.yaw,
         districtId: detail.districtId,
         roomId: detail.roomId,
+        ...(detail.locationKind ? { locationKind: detail.locationKind } : {}),
+        ...(detail.buildingId ? { buildingId: detail.buildingId } : {}),
+        ...(detail.stationId ? { stationId: detail.stationId } : {}),
       });
     };
-    window.addEventListener('nocturne:local-move', onLocalMove);
-    return () => window.removeEventListener('nocturne:local-move', onLocalMove);
+    window.addEventListener(NOCTURNE_LOCAL_MOVE_EVENT, onLocalMove);
+    return () => window.removeEventListener(NOCTURNE_LOCAL_MOVE_EVENT, onLocalMove);
   }, [sendRaw]);
 
   // Broadcast presence status/privacy/avatar color changes immediately

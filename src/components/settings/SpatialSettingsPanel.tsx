@@ -20,6 +20,12 @@ import { TIER_CONFIGS, type QualityPreference } from '../../lib/spatialEngine';
 import { SpatialStage } from '../spatial/SpatialStage';
 import { PWAInstallRow } from '../pwa/PWAInstallRow';
 import { Button } from '../ui/Button';
+import {
+  MAX_THIRD_PERSON_DISTANCE_M,
+  MIN_THIRD_PERSON_DISTANCE_M,
+  THIRD_PERSON_DISTANCE_STEP_M,
+  clampThirdPersonDistance,
+} from '../../lib/thirdPersonCamera';
 
 const PREF_OPTIONS: Array<{ id: QualityPreference; label: string; hint: string }> = [
   { id: 'auto', label: 'Auto', hint: 'Matches device GPU capability' },
@@ -37,6 +43,7 @@ const TIME_OPTIONS: Array<{ id: NocturneTimeOfDay; label: string }> = [
 const CAMERA_OPTIONS: Array<{ id: NocturneCameraMode; label: string }> = [
   { id: 'orbit', label: 'Orbit' },
   { id: 'first-person', label: 'First-person' },
+  { id: 'third-person', label: 'Third-person' },
 ];
 
 const RES_OPTIONS: Array<0.65 | 0.85 | 1.0 | 1.25> = [0.65, 0.85, 1.0, 1.25];
@@ -281,6 +288,37 @@ export function SpatialSettingsPanel() {
                     </button>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <label htmlFor="third-person-distance" className="text-xs font-medium text-ink block">
+                  Follow distance
+                </label>
+                <span className="text-[11px] text-ink-muted">
+                  Camera boom length in third-person mode
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <input
+                  id="third-person-distance"
+                  type="range"
+                  min={MIN_THIRD_PERSON_DISTANCE_M}
+                  max={MAX_THIRD_PERSON_DISTANCE_M}
+                  step={THIRD_PERSON_DISTANCE_STEP_M}
+                  value={renderSettings.thirdPersonDistanceM}
+                  onChange={(e) =>
+                    updateRenderSettings({
+                      thirdPersonDistanceM: clampThirdPersonDistance(Number(e.target.value)),
+                    })
+                  }
+                  aria-label="Third-person follow distance"
+                  className="w-28 accent-[var(--color-accent)] cursor-pointer"
+                />
+                <span className="font-mono text-[11px] text-ink w-10 text-right tabular-nums">
+                  {renderSettings.thirdPersonDistanceM.toFixed(1)}m
+                </span>
               </div>
             </div>
 

@@ -1,5 +1,6 @@
 import { Suspense, lazy } from 'react';
 import { useSpatial } from '../../app/SpatialContext';
+import { useWorldAvailability } from '../../hooks/useWorldAvailability';
 import type { ChamberArtifactSpec } from '../../lib/illustratedSpatialSystem';
 import { IllustratedSketchEmblem } from './IllustratedSketchEmblem';
 
@@ -58,11 +59,12 @@ export function LazyIllustratedArtifactViewport({
   label,
 }: LazyIllustratedArtifactViewportProps) {
   const { tierConfig } = useSpatial();
+  const worldAvailability = useWorldAvailability();
   const fallback = (
     <ArtifactEmblemFallback spec={spec} size={size} className={className} label={label} />
   );
 
-  if (!tierConfig.useWebGL) {
+  if (!tierConfig.useWebGL || !worldAvailability.eligible) {
     return fallback;
   }
 

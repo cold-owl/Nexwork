@@ -24,6 +24,7 @@ import { useRealtime } from '../../app/RealtimeContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
 import { useWorld } from '../../app/WorldContext';
+import { useWorldAvailability } from '../../hooks/useWorldAvailability';
 import { apiRequest } from '../../services/api';
 import type { SearchResults } from '../../types/domain';
 import {
@@ -87,7 +88,12 @@ export function UnifiedTopBar() {
     beginInAppNavigation,
     beginWorldTravel,
     travelToPhysicalDestination,
+    experienceMode,
+    lastWorkRoute,
+    enterWorld,
+    openWork,
   } = useWorld();
+  const worldEligible = useWorldAvailability().eligible;
 
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -103,6 +109,12 @@ export function UnifiedTopBar() {
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!worldEligible && settingsOpen) {
+      setSettingsOpen(false);
+    }
+  }, [worldEligible, settingsOpen]);
 
   const isHomeRoute = spatialLocation.isHome;
   const currentPlace = spatialLocation.place;
@@ -270,33 +282,43 @@ export function UnifiedTopBar() {
       syncRoute?: boolean;
     }) => {
       closeMenusAndClearSearch();
+      if (!worldEligible) {
+        const nextRoute = target.route || '/';
+        beginInAppNavigation(nextRoute);
+        navigate(nextRoute);
+        return;
+      }
       if (target.route === '/') {
         window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
       }
       travelToPhysicalDestination(target);
     },
-    [closeMenusAndClearSearch, travelToPhysicalDestination],
+    [beginInAppNavigation, closeMenusAndClearSearch, navigate, travelToPhysicalDestination, worldEligible],
   );
 
   const openAppRoute = useCallback(
     (route: string) => {
       closeMenusAndClearSearch();
       if (route === '/') {
-        window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
-        beginWorldTravel('/');
+        if (worldEligible) {
+          window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
+          beginWorldTravel('/');
+        } else {
+          beginInAppNavigation('/');
+        }
         navigate('/');
         return;
       }
       beginInAppNavigation(route);
       navigate(route);
     },
-    [beginInAppNavigation, beginWorldTravel, closeMenusAndClearSearch, navigate],
+    [beginInAppNavigation, beginWorldTravel, closeMenusAndClearSearch, navigate, worldEligible],
   );
 
   const walkDistrictPlaza = useCallback(
     (districtId: MasterplanDistrictId) => {
       closeMenusAndClearSearch();
-      updateRenderSettings({ cameraMode: 'first-person' });
+      updateRenderSettings({ cameraMode: 'third-person' });
       if (pathname === '/') {
         window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }));
       }
@@ -457,8 +479,12 @@ export function UnifiedTopBar() {
               setSearchOpen(false);
               setSwitcherOpen(false);
               setSettingsOpen(false);
-              window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
-              beginWorldTravel('/');
+              if (worldEligible) {
+                window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
+                beginWorldTravel('/');
+              } else {
+                beginInAppNavigation('/');
+              }
             }}
             className="min-h-[34px] pr-1.5 shrink-0 text-ink inline-flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             aria-label="Draftwork — Arrival Courtyard"
@@ -622,6 +648,63 @@ export function UnifiedTopBar() {
 
         {/* Right: Few Essential Shortcuts */}
         <nav aria-label="Essential shortcuts" className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          {worldEligible ? (
+            <>
+              <div
+                role="group"
+                aria-label="Experience mode"
+                data-testid="experience-mode-switch"
+                className="inline-flex items-center h-[28px] border border-[var(--sketch-outline)]/32 bg-[var(--bg-secondary)] shrink-0 mr-1"
+              >
+                <button
+                  type="button"
+                  data-testid="switch-to-work-button"
+                  aria-pressed={experienceMode === 'work'}
+                  onClick={() => {
+                    closeMenusAndClearSearch();
+                    openWork();
+                  }}
+                  title={
+                    experienceMode === 'work'
+                      ? 'Work mode active'
+                      : spatialLocation.isHome
+                        ? `Open Work (${lastWorkRoute ?? '/discover'})`
+                        : 'Return to Work'
+                  }
+                  className={`h-full px-2.5 text-[10.5px] font-mono font-bold uppercase tracking-[0.08em] inline-flex items-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
+                    experienceMode === 'work'
+                      ? 'bg-ink text-canvas'
+                      : 'text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  Work
+                </button>
+                <button
+                  type="button"
+                  data-testid="switch-to-world-button"
+                  aria-pressed={experienceMode === 'world'}
+                  onClick={() => {
+                    closeMenusAndClearSearch();
+                    enterWorld();
+                  }}
+                  title={
+                    experienceMode === 'world'
+                      ? 'World mode active'
+                      : 'Enter Draftwork World without losing your current route'
+                  }
+                  className={`h-full px-2.5 text-[10.5px] font-mono font-bold uppercase tracking-[0.08em] border-l border-[var(--sketch-outline)]/28 inline-flex items-center gap-1 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
+                    experienceMode === 'world'
+                      ? 'bg-ink text-canvas'
+                      : 'text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  <Compass className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>World</span>
+                </button>
+              </div>
+              <span className="h-3.5 w-px bg-[var(--sketch-outline)]/25 shrink-0 mr-0.5" aria-hidden="true" />
+            </>
+          ) : null}
           <button
             type="button"
             data-testid="quick-workstation-switch"
@@ -698,20 +781,22 @@ export function UnifiedTopBar() {
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setSearchOpen(false);
-              setSwitcherOpen(false);
-              setSettingsOpen((v) => !v);
-            }}
-            aria-expanded={settingsOpen}
-            className="h-8 w-8 text-ink-secondary hover:text-ink hidden sm:flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-            aria-label="Display & rendering settings"
-            title="Display & rendering"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-          </button>
+          {worldEligible ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchOpen(false);
+                setSwitcherOpen(false);
+                setSettingsOpen((v) => !v);
+              }}
+              aria-expanded={settingsOpen}
+              className="h-8 w-8 text-ink-secondary hover:text-ink hidden sm:flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+              aria-label="Display & rendering settings"
+              title="Display & rendering"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+          ) : null}
 
           <Link
             to={user ? `/u/${encodeURIComponent(user.username)}` : '/login'}
@@ -740,7 +825,9 @@ export function UnifiedTopBar() {
             style={{ zIndex: SPATIAL_DEPTH_LAYERS['hud-drawer'].zIndex }}
           >
             <div className="h-11 px-4 border-b border-line flex items-center justify-between gap-2 shrink-0">
-              <span className="font-display text-sm font-bold tracking-tight">World Locations</span>
+              <span className="font-display text-sm font-bold tracking-tight">
+                {worldEligible ? 'World Locations' : 'Locations'}
+              </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -929,15 +1016,17 @@ export function UnifiedTopBar() {
                                   aria-hidden="true"
                                 />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => walkDistrictPlaza(place.id)}
-                                className="min-h-[30px] font-mono text-[10px] font-bold text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
-                                title={`Explore ${place.worldName} plaza`}
-                              >
-                                <Compass className="w-3 h-3" aria-hidden="true" />
-                                Walk
-                              </button>
+                              {worldEligible ? (
+                                <button
+                                  type="button"
+                                  onClick={() => walkDistrictPlaza(place.id)}
+                                  className="min-h-[30px] font-mono text-[10px] font-bold text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                  title={`Explore ${place.worldName} plaza`}
+                                >
+                                  <Compass className="w-3 h-3" aria-hidden="true" />
+                                  Walk
+                                </button>
+                              ) : null}
                             </div>
                           </div>
 
@@ -1025,7 +1114,7 @@ export function UnifiedTopBar() {
       ) : null}
 
       {/* Display & Rendering Drawer */}
-      {settingsOpen ? (
+      {worldEligible && settingsOpen ? (
         <>
           <div
             aria-hidden="true"

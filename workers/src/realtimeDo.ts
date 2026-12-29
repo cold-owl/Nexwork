@@ -618,7 +618,25 @@ export class NocturneRealtimeHubDO {
       att.participant.z = msg.z;
       att.participant.yaw = msg.yaw;
       att.participant.districtId = msg.districtId;
-      att.participant.roomId = msg.roomId || att.participant.roomId;
+      if (msg.roomId) {
+        att.participant.roomId = msg.roomId;
+      }
+      if (msg.locationKind) {
+        att.participant.locationKind = msg.locationKind;
+        if (msg.buildingId) {
+          att.participant.buildingId = msg.buildingId;
+        } else {
+          delete att.participant.buildingId;
+        }
+        if (msg.stationId) {
+          att.participant.stationId = msg.stationId;
+        } else {
+          delete att.participant.stationId;
+        }
+      } else {
+        if (msg.buildingId) att.participant.buildingId = msg.buildingId;
+        if (msg.stationId) att.participant.stationId = msg.stationId;
+      }
       att.participant.updatedAt = nowMs;
       this.writeAttachment(ws, att);
       await this.broadcastPresenceUpdate(att, nowMs);
@@ -656,6 +674,31 @@ export class NocturneRealtimeHubDO {
       att.participant.roomScope = msg.roomScope;
       att.participant.districtId = msg.districtId;
       att.participant.roomId = msg.roomId;
+      if (msg.locationKind) {
+        att.participant.locationKind = msg.locationKind;
+        if (msg.buildingId) {
+          att.participant.buildingId = msg.buildingId;
+        } else {
+          delete att.participant.buildingId;
+        }
+        if (msg.stationId) {
+          att.participant.stationId = msg.stationId;
+        } else {
+          delete att.participant.stationId;
+        }
+      } else {
+        delete att.participant.locationKind;
+        if (msg.buildingId) {
+          att.participant.buildingId = msg.buildingId;
+        } else {
+          delete att.participant.buildingId;
+        }
+        if (msg.stationId) {
+          att.participant.stationId = msg.stationId;
+        } else {
+          delete att.participant.stationId;
+        }
+      }
       att.participant.updatedAt = nowMs;
       this.writeAttachment(ws, att);
       safeSend(ws, {

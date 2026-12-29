@@ -255,7 +255,7 @@ export function IllustratedSpatialHud() {
         sendAtlasCommand({ type: 'cancel' });
       } else if (orientation.insideBuilding) {
         window.dispatchEvent(new CustomEvent(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT));
-      } else if (renderSettings.cameraMode === 'first-person') {
+      } else if (renderSettings.cameraMode === 'first-person' || renderSettings.cameraMode === 'third-person') {
         updateRenderSettings({ cameraMode: 'orbit' });
       }
     };

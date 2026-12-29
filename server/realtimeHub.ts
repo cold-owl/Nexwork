@@ -425,7 +425,25 @@ export function attachNocturneRealtimeHub(
         client.participant.z = msg.z;
         client.participant.yaw = msg.yaw;
         client.participant.districtId = msg.districtId;
-        client.participant.roomId = msg.roomId || client.participant.roomId;
+        if (msg.roomId) {
+          client.participant.roomId = msg.roomId;
+        }
+        if (msg.locationKind) {
+          client.participant.locationKind = msg.locationKind;
+          if (msg.buildingId) {
+            client.participant.buildingId = msg.buildingId;
+          } else {
+            delete client.participant.buildingId;
+          }
+          if (msg.stationId) {
+            client.participant.stationId = msg.stationId;
+          } else {
+            delete client.participant.stationId;
+          }
+        } else {
+          if (msg.buildingId) client.participant.buildingId = msg.buildingId;
+          if (msg.stationId) client.participant.stationId = msg.stationId;
+        }
         client.participant.updatedAt = currentMs;
         broadcastPresenceUpdate(client, currentMs);
         return;
@@ -456,6 +474,31 @@ export function attachNocturneRealtimeHub(
         client.participant.roomScope = msg.roomScope;
         client.participant.districtId = msg.districtId;
         client.participant.roomId = msg.roomId;
+        if (msg.locationKind) {
+          client.participant.locationKind = msg.locationKind;
+          if (msg.buildingId) {
+            client.participant.buildingId = msg.buildingId;
+          } else {
+            delete client.participant.buildingId;
+          }
+          if (msg.stationId) {
+            client.participant.stationId = msg.stationId;
+          } else {
+            delete client.participant.stationId;
+          }
+        } else {
+          delete client.participant.locationKind;
+          if (msg.buildingId) {
+            client.participant.buildingId = msg.buildingId;
+          } else {
+            delete client.participant.buildingId;
+          }
+          if (msg.stationId) {
+            client.participant.stationId = msg.stationId;
+          } else {
+            delete client.participant.stationId;
+          }
+        }
         client.participant.updatedAt = currentMs;
         sendJson(socket, {
           type: 'room:history',

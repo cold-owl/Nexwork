@@ -13,9 +13,18 @@ import { apiRequest } from '../services/api';
 import { useAuth } from './AuthContext';
 import { useSpatial } from './SpatialContext';
 import {
+  NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
 } from '../lib/nocturneEvents';
+import {
+  LAST_WORK_ROUTE_STORAGE_KEY,
+  resolveEnterWorldAction,
+  resolveExperienceMode,
+  resolveOpenWorkAction,
+  sanitizeWorkRoute,
+  type ExperienceMode,
+} from '../lib/experienceSwitch';
 import { getEndpointRoomByRoomId } from '../lib/nocturneEndpointRegistry';
 import { resolvePhysicalDestination } from '../lib/nocturneNavigation';
 import type { MasterplanDistrictId } from '../lib/nocturneMasterplan';
@@ -142,6 +151,10 @@ interface WorldContextValue {
   enterFocusedWorkspace: () => void;
   exitFocusedWorkspace: () => void;
   toggleFocusedWorkspace: () => void;
+  experienceMode: ExperienceMode;
+  lastWorkRoute: string | null;
+  enterWorld: () => void;
+  openWork: () => void;
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
   togglePanel: () => void;
@@ -227,12 +240,30 @@ function readSpatialHistoryFromStorage(currentEntry: SpatialHistoryEntry): Spati
   }
 }
 
+function readLastWorkRouteFromStorage(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return sanitizeWorkRoute(window.sessionStorage.getItem(LAST_WORK_ROUTE_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function writeLastWorkRouteToStorage(route: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(LAST_WORK_ROUTE_STORAGE_KEY, route);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export function WorldProvider({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const navigationType = useNavigationType();
   const { user } = useAuth();
-  const { capabilities } = useSpatial();
+  const { capabilities, updateRenderSettings } = useSpatial();
 
   const location = useMemo(() => resolveSpatialLocation(pathname, search), [pathname, search]);
   const activeDistrict = location.appDistrictId;
@@ -292,6 +323,13 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const [sanctuaryEditing, setSanctuaryEditing] = useState(false);
   const [focusedTaskRegion, setFocusedTaskRegion] = useState<TaskRegionId | null>(null);
   const [taskCourtFilter, setTaskCourtFilter] = useState<TaskCourtFilter>(EMPTY_TASK_FILTER);
+  const [lastWorkRoute, setLastWorkRoute] = useState<string | null>(() => {
+    if (!location.isHome) return sanitizeWorkRoute(location.routeKey);
+    return readLastWorkRouteFromStorage();
+  });
+  const lastWorkWorkspaceModeRef = useRef<Exclude<WorkspaceCompositionMode, 'explore'>>(
+    location.defaultWorkspaceMode === 'focused' ? 'focused' : 'destination',
+  );
   const prevLocationRef = useRef<SpatialLocation | null>(null);
 
   const isProjectSanctuary = location.isProjectSanctuary;
@@ -317,6 +355,17 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   navigationIntentRef.current = navigationIntent;
   workspaceModeRef.current = workspaceMode;
   viewModeRef.current = viewMode;
+  if (!location.isHome && workspaceMode !== 'explore') {
+    lastWorkWorkspaceModeRef.current = workspaceMode;
+  }
+
+  useEffect(() => {
+    if (location.isHome) return;
+    const sanitized = sanitizeWorkRoute(location.routeKey);
+    if (!sanitized) return;
+    setLastWorkRoute((prev) => (prev === sanitized ? prev : sanitized));
+    writeLastWorkRouteToStorage(sanitized);
+  }, [location.isHome, location.routeKey]);
 
   const panelOpen =
     viewMode === 'district' &&
@@ -875,6 +924,101 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     patchCurrentHistoryEntry({ viewMode: 'district', workspaceMode: nextWorkspace });
   }, [activeDistrict, patchCurrentHistoryEntry]);
 
+  const enterWorld = useCallback(() => {
+    const portalSnap = portalTransitionController.getSnapshot();
+    const action = resolveEnterWorldAction({
+      isHome: location.isHome,
+      currentRouteKey: location.routeKey,
+      viewMode: viewModeRef.current,
+      workspaceMode: workspaceModeRef.current,
+      portalState: portalSnap.state,
+      hudHidden,
+    });
+
+    if (action.preservedWorkRoute) {
+      setLastWorkRoute(action.preservedWorkRoute);
+      writeLastWorkRouteToStorage(action.preservedWorkRoute);
+    }
+    if (action.preservedWorkspaceMode) {
+      lastWorkWorkspaceModeRef.current = action.preservedWorkspaceMode;
+    }
+
+    setHudHidden(false);
+    setShortcutsOpen(false);
+    setHoveredEntity(null);
+
+    if (action.kind === 'close-portal') {
+      portalTransitionController.beginClose();
+      return;
+    }
+    if (action.kind === 'cancel-portal') {
+      portalTransitionController.cancel('escape');
+      return;
+    }
+
+    pendingIntentRef.current = null;
+    updateRenderSettings({ cameraMode: 'third-person' });
+    setIntentImmediate('world-travel');
+    setViewModeState(action.nextViewMode);
+    setWorkspaceModeState('explore');
+    patchCurrentHistoryEntry({
+      viewMode: action.nextViewMode,
+      workspaceMode: 'explore',
+      intent: 'world-travel',
+    });
+  }, [hudHidden, location.isHome, location.routeKey, patchCurrentHistoryEntry, setIntentImmediate, updateRenderSettings]);
+
+  const openWork = useCallback(() => {
+    const action = resolveOpenWorkAction({
+      isHome: location.isHome,
+      currentRouteKey: location.routeKey,
+      viewMode: viewModeRef.current,
+      workspaceMode: workspaceModeRef.current,
+      hudHidden,
+      lastWorkRoute,
+      lastWorkWorkspaceMode: lastWorkWorkspaceModeRef.current,
+    });
+
+    setHudHidden(false);
+    setShortcutsOpen(false);
+    setHoveredEntity(null);
+
+    if (action.kind === 'navigate-work-route' && action.targetRoute) {
+      if (portalTransitionController.isActive() || portalTransitionController.isOpen()) {
+        portalTransitionController.cancel('external-navigation');
+      }
+      window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
+      pendingIntentRef.current = { intent: 'in-app', targetPath: action.targetRoute };
+      setIntentImmediate('in-app');
+      setViewModeState(action.nextViewMode);
+      setWorkspaceModeState(action.nextWorkspaceMode);
+      navigate(action.targetRoute);
+      return;
+    }
+
+    if (action.kind === 'already-work') {
+      return;
+    }
+
+    pendingIntentRef.current = null;
+    setIntentImmediate('in-app');
+    setViewModeState(action.nextViewMode);
+    setWorkspaceModeState(action.nextWorkspaceMode);
+    patchCurrentHistoryEntry({
+      viewMode: action.nextViewMode,
+      workspaceMode: action.nextWorkspaceMode,
+      intent: 'in-app',
+    });
+  }, [
+    hudHidden,
+    lastWorkRoute,
+    location.isHome,
+    location.routeKey,
+    navigate,
+    patchCurrentHistoryEntry,
+    setIntentImmediate,
+  ]);
+
   const togglePanel = useCallback(() => {
     if (activeDistrict === 'home') return;
     const nextWorkspace: WorkspaceCompositionMode =
@@ -985,6 +1129,16 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const isWorldActive = worldReady && !worldFallback;
+  const experienceMode = useMemo(
+    () =>
+      resolveExperienceMode({
+        isHome: location.isHome,
+        viewMode,
+        workspaceMode,
+        hudHidden,
+      }),
+    [hudHidden, location.isHome, viewMode, workspaceMode],
+  );
   const previousContext = useMemo(() => getPreviousSpatialContext(spatialHistory), [spatialHistory]);
 
   const value = useMemo<WorldContextValue>(
@@ -1006,6 +1160,10 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       enterFocusedWorkspace,
       exitFocusedWorkspace,
       toggleFocusedWorkspace,
+      experienceMode,
+      lastWorkRoute,
+      enterWorld,
+      openWork,
       panelOpen,
       setPanelOpen,
       togglePanel,
@@ -1075,6 +1233,10 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       enterFocusedWorkspace,
       exitFocusedWorkspace,
       toggleFocusedWorkspace,
+      experienceMode,
+      lastWorkRoute,
+      enterWorld,
+      openWork,
       panelOpen,
       setPanelOpen,
       togglePanel,

@@ -35,6 +35,39 @@ export const TICKET_RATE_MAX_PER_WINDOW = 20;
 export const PRESENCE_TTL_MS = 90_000;
 export const CLIENT_HEARTBEAT_INTERVAL_MS = 30_000;
 
+export type PhysicalLocationKind =
+  | 'room'
+  | 'atrium'
+  | 'plaza'
+  | 'transit-concourse'
+  | 'transit-platform'
+  | 'exterior';
+
+export const VALID_LOCATION_KINDS: ReadonlySet<PhysicalLocationKind> = new Set<PhysicalLocationKind>([
+  'room',
+  'atrium',
+  'plaza',
+  'transit-concourse',
+  'transit-platform',
+  'exterior',
+]);
+
+/** Strict canonical identifier shape: lowercase ASCII, digits, hyphens, colons (max 64 chars). */
+export const CANONICAL_LOCATION_ID_PATTERN = /^[a-z0-9][a-z0-9:-]{0,63}$/;
+
+export function isValidPhysicalLocationKind(value: unknown): value is PhysicalLocationKind {
+  return typeof value === 'string' && VALID_LOCATION_KINDS.has(value as PhysicalLocationKind);
+}
+
+export function isValidPhysicalLocationId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= MAX_ROOM_ID_LEN &&
+    CANONICAL_LOCATION_ID_PATTERN.test(value)
+  );
+}
+
 export const VALID_DISTRICTS: ReadonlySet<MasterplanDistrictId> = new Set<MasterplanDistrictId>([
   'central-nexus',
   'project-district',
@@ -88,6 +121,9 @@ export interface RemoteParticipant {
   statusMessage: string;
   districtId: MasterplanDistrictId;
   roomId: string;
+  locationKind?: PhysicalLocationKind;
+  buildingId?: string;
+  stationId?: string;
   roomScope: string; // e.g. "public:central-nexus" or "project:kestrel-spatial-engine"
   x: number;
   y: number;
@@ -130,6 +166,9 @@ export type ClientRealtimeMessage =
       roomScope: string;
       districtId: MasterplanDistrictId;
       roomId: string;
+      locationKind?: PhysicalLocationKind;
+      buildingId?: string;
+      stationId?: string;
     }
   | {
       type: 'presence:move';
@@ -139,6 +178,9 @@ export type ClientRealtimeMessage =
       yaw: number;
       districtId: MasterplanDistrictId;
       roomId: string;
+      locationKind?: PhysicalLocationKind;
+      buildingId?: string;
+      stationId?: string;
     }
   | {
       type: 'presence:status';
@@ -372,18 +414,39 @@ export function parseAndValidateClientMessage(raw: string | ArrayBuffer | Uint8A
     if (!isValidRoomScope(record.roomScope)) {
       return { ok: false, error: 'Invalid room scope.' };
     }
+    const locationKind = isValidPhysicalLocationKind(record.locationKind)
+      ? record.locationKind
+      : undefined;
+    const buildingId = isValidPhysicalLocationId(record.buildingId)
+      ? record.buildingId
+      : undefined;
+    const stationId = isValidPhysicalLocationId(record.stationId)
+      ? record.stationId
+      : undefined;
     return {
       ok: true,
       message: {
         type: 'room:join',
         roomScope: record.roomScope,
         districtId: normalizeDistrictId(record.districtId),
-        roomId: sanitizeRealtimeText(record.roomId, MAX_ROOM_ID_LEN) || 'cn-arrival-atrium',
+        roomId: isValidPhysicalLocationId(record.roomId) ? record.roomId : 'cn-arrival-atrium',
+        ...(locationKind ? { locationKind } : {}),
+        ...(buildingId ? { buildingId } : {}),
+        ...(stationId ? { stationId } : {}),
       },
     };
   }
 
   if (type === 'presence:move') {
+    const locationKind = isValidPhysicalLocationKind(record.locationKind)
+      ? record.locationKind
+      : undefined;
+    const buildingId = isValidPhysicalLocationId(record.buildingId)
+      ? record.buildingId
+      : undefined;
+    const stationId = isValidPhysicalLocationId(record.stationId)
+      ? record.stationId
+      : undefined;
     return {
       ok: true,
       message: {
@@ -393,7 +456,10 @@ export function parseAndValidateClientMessage(raw: string | ArrayBuffer | Uint8A
         z: clampCoord(record.z),
         yaw: clampCoord(record.yaw, Math.PI * 8),
         districtId: normalizeDistrictId(record.districtId),
-        roomId: sanitizeRealtimeText(record.roomId, MAX_ROOM_ID_LEN),
+        roomId: isValidPhysicalLocationId(record.roomId) ? record.roomId : '',
+        ...(locationKind ? { locationKind } : {}),
+        ...(buildingId ? { buildingId } : {}),
+        ...(stationId ? { stationId } : {}),
       },
     };
   }

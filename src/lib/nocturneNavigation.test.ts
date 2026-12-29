@@ -65,6 +65,7 @@ test('game exploration chrome (crosshair, WASD, joystick) never leaks onto works
     inTransit: false,
   };
   assert.equal(shouldShowWorldExplorationChrome(base), true);
+  assert.equal(shouldShowWorldExplorationChrome({ ...base, cameraMode: 'third-person' }), true);
   assert.equal(shouldShowWorldExplorationChrome({ ...base, workspaceVisible: true }), false);
   assert.equal(shouldShowWorldExplorationChrome({ ...base, isProjectSanctuary: true }), false);
   assert.equal(shouldShowWorldExplorationChrome({ ...base, homeHeroVisible: true }), false);

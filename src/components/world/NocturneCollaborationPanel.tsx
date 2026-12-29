@@ -12,16 +12,17 @@ import { useAuth } from '../../app/AuthContext';
 import { usePersonalization } from '../../app/PersonalizationContext';
 import { useRealtime } from '../../app/RealtimeContext';
 import { useWorld } from '../../app/WorldContext';
+import { useWorldAvailability } from '../../hooks/useWorldAvailability';
 import {
   AVATAR_COAT_PALETTE,
   type PresenceAvailability,
   type PresenceVisibility,
 } from '../../lib/nocturnePersonalization';
+import { isPublicRoomScope, type RemoteParticipant } from '../../lib/nocturneRealtime';
 import {
-  getConcreteNavigationRoute,
-  getEndpointRoomByRoomId,
-} from '../../lib/nocturneEndpointRegistry';
-import { isPublicRoomScope } from '../../lib/nocturneRealtime';
+  formatParticipantLocationLabel,
+  resolveParticipantLocationTarget,
+} from '../../lib/worldLocationIdentity';
 
 interface NocturneCollaborationPanelProps {
   open: boolean;
@@ -45,7 +46,8 @@ export function NocturneCollaborationPanel({
 }: NocturneCollaborationPanelProps) {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { travelToPhysicalDestination } = useWorld();
+  const { travelToPhysicalDestination, beginInAppNavigation } = useWorld();
+  const worldEligible = useWorldAvailability().eligible;
   const { prefs, updatePrefs } = usePersonalization();
   const {
     status,
@@ -78,16 +80,31 @@ export function NocturneCollaborationPanel({
     }
   };
 
-  const handleJoinPeer = (roomId: string) => {
-    const rm = getEndpointRoomByRoomId(roomId);
-    if (!rm) return;
-    travelToPhysicalDestination({
-      districtId: rm.districtId,
-      buildingId: rm.buildingId,
-      roomId: rm.roomId,
-      route: getConcreteNavigationRoute(rm),
-      mode: 'room',
-    });
+  const handleJoinPeer = (participant: RemoteParticipant) => {
+    const target = resolveParticipantLocationTarget(participant);
+    if (!target.ok) return;
+    if (!worldEligible) {
+      if (!target.route) return;
+      beginInAppNavigation(target.route);
+      navigate(target.route);
+      onClose();
+      return;
+    }
+    if (target.kind === 'room') {
+      travelToPhysicalDestination({
+        districtId: target.districtId,
+        buildingId: target.buildingId,
+        roomId: target.room.roomId,
+        route: target.route,
+        mode: 'room',
+      });
+    } else {
+      travelToPhysicalDestination({
+        districtId: target.districtId,
+        mode: 'plaza',
+        syncRoute: false,
+      });
+    }
     onClose();
   };
 
@@ -278,7 +295,9 @@ export function NocturneCollaborationPanel({
               <div className="flex-1 overflow-y-auto divide-y divide-line">
                 {participants.map((p) => {
                   const isSelf = p.userId === selfUserId;
-                  const rm = getEndpointRoomByRoomId(p.roomId);
+                  const target = resolveParticipantLocationTarget(p);
+                  const locationLabel = formatParticipantLocationLabel(p);
+                  const canJoin = target.ok && (worldEligible || target.route !== null);
                   return (
                     <div key={p.userId} className="px-4 py-3 flex items-start justify-between gap-3">
                       <div className="min-w-0">
@@ -295,7 +314,7 @@ export function NocturneCollaborationPanel({
                           </span>
                         </div>
                         <div className="mt-0.5 font-mono text-[10.5px] text-ink-muted truncate">
-                          {rm ? `${rm.buildingName} · ${rm.roomName}` : p.districtId}
+                          {locationLabel}
                         </div>
                         {p.statusMessage ? (
                           <p className="mt-1 text-[11.5px] text-ink-secondary truncate">
@@ -305,12 +324,12 @@ export function NocturneCollaborationPanel({
                       </div>
                       {!isSelf ? (
                         <div className="flex items-center gap-1 shrink-0">
-                          {rm ? (
+                          {canJoin ? (
                             <button
                               type="button"
-                              onClick={() => handleJoinPeer(p.roomId)}
+                              onClick={() => handleJoinPeer(p)}
                               className="h-7 px-2 border border-line hover:border-accent text-[11px] text-ink-secondary hover:text-ink inline-flex items-center gap-1 cursor-pointer"
-                              title="Go to their room"
+                              title={target.ok && target.kind === 'room' ? 'Go to their room' : 'Go to their district location'}
                             >
                               <MapPin className="w-3 h-3" />
                               Go
@@ -408,29 +427,31 @@ export function NocturneCollaborationPanel({
                   />
                 </div>
 
-                <div className="space-y-2">
-                  <span className="block font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-muted">
-                    Avatar coat color
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {AVATAR_COAT_PALETTE.map((hex) => {
-                      const css = `#${hex.toString(16).padStart(6, '0')}`;
-                      const active = prefs.avatarColorHex === hex;
-                      return (
-                        <button
-                          key={hex}
-                          type="button"
-                          onClick={() => updatePrefs({ avatarColorHex: hex })}
-                          aria-label={`Select coat color ${css}`}
-                          className={`w-6 h-6 border cursor-pointer transition-transform ${
-                            active ? 'border-accent scale-110' : 'border-line hover:scale-105'
-                          }`}
-                          style={{ backgroundColor: css }}
-                        />
-                      );
-                    })}
+                {worldEligible ? (
+                  <div className="space-y-2">
+                    <span className="block font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-muted">
+                      Avatar coat color
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {AVATAR_COAT_PALETTE.map((hex) => {
+                        const css = `#${hex.toString(16).padStart(6, '0')}`;
+                        const active = prefs.avatarColorHex === hex;
+                        return (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => updatePrefs({ avatarColorHex: hex })}
+                            aria-label={`Select coat color ${css}`}
+                            className={`w-6 h-6 border cursor-pointer transition-transform ${
+                              active ? 'border-accent scale-110' : 'border-line hover:scale-105'
+                            }`}
+                            style={{ backgroundColor: css }}
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                ) : null}
               </div>
             ) : null}
           </>

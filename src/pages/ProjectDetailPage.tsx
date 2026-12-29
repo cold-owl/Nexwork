@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import { useOptionalWorld } from '../app/WorldContext';
+import { useWorldAvailability } from '../hooks/useWorldAvailability';
 import type {
   DifficultyLevel,
   DiscussionKind,
@@ -48,6 +49,7 @@ export default function ProjectDetailPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const world = useOptionalWorld();
+  const worldAvailability = useWorldAvailability();
 
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [docs, setDocs] = useState<SpatialDocItem[]>([]);
@@ -1052,7 +1054,7 @@ export default function ProjectDetailPage() {
       taskCourtFilter={taskCourtFilter}
       onTaskCourtFilterChange={applyTaskCourtFilter}
       taskRegionLabelRefs={taskRegionLabelRefs}
-      worldFallback={world?.worldFallback ?? false}
+      worldFallback={!worldAvailability.eligible || (world?.worldFallback ?? false)}
       onAddTaskDependency={handleAddTaskDependency}
       onRemoveTaskDependency={handleRemoveTaskDependency}
     />

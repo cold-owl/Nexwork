@@ -1206,11 +1206,14 @@ export function locatePlayerInWorld(
 ): {
   districtId: MasterplanDistrictId;
   districtName: string;
+  buildingId: string | null;
   buildingName: string | null;
   floorIndex: number;
   floorLabel: string;
+  roomId: string | null;
   roomName: string | null;
   insideBuilding: boolean;
+  nearPlaza: boolean;
 } {
   let nearestDist = Infinity;
   let nearest = MEGABUILDING_SPECS[0];
@@ -1244,15 +1247,21 @@ export function locatePlayerInWorld(
           lz >= r.minZ &&
           lz <= r.maxZ,
       );
+      const atriumFallback = b.rooms.find(
+        (r) => r.floorIndex === 0 && r.id === `${b.districtId}:r:atrium`,
+      );
       const dMeta = MASTERPLAN_DISTRICTS.find((d) => d.id === b.districtId)!;
       return {
         districtId: b.districtId,
         districtName: dMeta.name,
+        buildingId: `bldg-${b.districtId}`,
         buildingName: b.name,
         floorIndex: floorIdx,
         floorLabel: floorObj.label,
-        roomName: room?.name ?? b.rooms[0]?.name ?? null,
+        roomId: room?.id ?? atriumFallback?.id ?? `${b.districtId}:r:atrium`,
+        roomName: room?.name ?? atriumFallback?.name ?? b.rooms[0]?.name ?? null,
         insideBuilding: true,
+        nearPlaza: false,
       };
     }
 
@@ -1264,13 +1273,17 @@ export function locatePlayerInWorld(
   }
 
   const dMeta = MASTERPLAN_DISTRICTS.find((d) => d.id === nearest.districtId)!;
+  const nearPlaza = nearestDist < 125;
   return {
     districtId: nearest.districtId,
     districtName: dMeta.name,
+    buildingId: null,
     buildingName: null,
     floorIndex: 0,
     floorLabel: 'Street · Plaza',
-    roomName: nearestDist < 125 ? `${dMeta.name} Plaza` : 'Boulevard',
+    roomId: null,
+    roomName: nearPlaza ? `${dMeta.name} Plaza` : 'Boulevard',
     insideBuilding: false,
+    nearPlaza,
   };
 }

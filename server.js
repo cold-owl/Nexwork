@@ -4376,6 +4376,21 @@ var ROOM_CHAT_MAX_PER_WINDOW = 40;
 var TICKET_RATE_WINDOW_MS = 6e4;
 var TICKET_RATE_MAX_PER_WINDOW = 20;
 var PRESENCE_TTL_MS = 9e4;
+var VALID_LOCATION_KINDS = /* @__PURE__ */ new Set([
+  "room",
+  "atrium",
+  "plaza",
+  "transit-concourse",
+  "transit-platform",
+  "exterior"
+]);
+var CANONICAL_LOCATION_ID_PATTERN = /^[a-z0-9][a-z0-9:-]{0,63}$/;
+function isValidPhysicalLocationKind(value) {
+  return typeof value === "string" && VALID_LOCATION_KINDS.has(value);
+}
+function isValidPhysicalLocationId(value) {
+  return typeof value === "string" && value.length >= 1 && value.length <= MAX_ROOM_ID_LEN && CANONICAL_LOCATION_ID_PATTERN.test(value);
+}
 var VALID_DISTRICTS2 = /* @__PURE__ */ new Set([
   "central-nexus",
   "project-district",
@@ -4510,17 +4525,26 @@ function parseAndValidateClientMessage(raw) {
     if (!isValidRoomScope(record.roomScope)) {
       return { ok: false, error: "Invalid room scope." };
     }
+    const locationKind = isValidPhysicalLocationKind(record.locationKind) ? record.locationKind : void 0;
+    const buildingId = isValidPhysicalLocationId(record.buildingId) ? record.buildingId : void 0;
+    const stationId = isValidPhysicalLocationId(record.stationId) ? record.stationId : void 0;
     return {
       ok: true,
       message: {
         type: "room:join",
         roomScope: record.roomScope,
         districtId: normalizeDistrictId(record.districtId),
-        roomId: sanitizeRealtimeText(record.roomId, MAX_ROOM_ID_LEN) || "cn-arrival-atrium"
+        roomId: isValidPhysicalLocationId(record.roomId) ? record.roomId : "cn-arrival-atrium",
+        ...locationKind ? { locationKind } : {},
+        ...buildingId ? { buildingId } : {},
+        ...stationId ? { stationId } : {}
       }
     };
   }
   if (type === "presence:move") {
+    const locationKind = isValidPhysicalLocationKind(record.locationKind) ? record.locationKind : void 0;
+    const buildingId = isValidPhysicalLocationId(record.buildingId) ? record.buildingId : void 0;
+    const stationId = isValidPhysicalLocationId(record.stationId) ? record.stationId : void 0;
     return {
       ok: true,
       message: {
@@ -4530,7 +4554,10 @@ function parseAndValidateClientMessage(raw) {
         z: clampCoord(record.z),
         yaw: clampCoord(record.yaw, Math.PI * 8),
         districtId: normalizeDistrictId(record.districtId),
-        roomId: sanitizeRealtimeText(record.roomId, MAX_ROOM_ID_LEN)
+        roomId: isValidPhysicalLocationId(record.roomId) ? record.roomId : "",
+        ...locationKind ? { locationKind } : {},
+        ...buildingId ? { buildingId } : {},
+        ...stationId ? { stationId } : {}
       }
     };
   }
@@ -4875,7 +4902,25 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
         client.participant.z = msg.z;
         client.participant.yaw = msg.yaw;
         client.participant.districtId = msg.districtId;
-        client.participant.roomId = msg.roomId || client.participant.roomId;
+        if (msg.roomId) {
+          client.participant.roomId = msg.roomId;
+        }
+        if (msg.locationKind) {
+          client.participant.locationKind = msg.locationKind;
+          if (msg.buildingId) {
+            client.participant.buildingId = msg.buildingId;
+          } else {
+            delete client.participant.buildingId;
+          }
+          if (msg.stationId) {
+            client.participant.stationId = msg.stationId;
+          } else {
+            delete client.participant.stationId;
+          }
+        } else {
+          if (msg.buildingId) client.participant.buildingId = msg.buildingId;
+          if (msg.stationId) client.participant.stationId = msg.stationId;
+        }
         client.participant.updatedAt = currentMs;
         broadcastPresenceUpdate(client, currentMs);
         return;
@@ -4903,6 +4948,31 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
         client.participant.roomScope = msg.roomScope;
         client.participant.districtId = msg.districtId;
         client.participant.roomId = msg.roomId;
+        if (msg.locationKind) {
+          client.participant.locationKind = msg.locationKind;
+          if (msg.buildingId) {
+            client.participant.buildingId = msg.buildingId;
+          } else {
+            delete client.participant.buildingId;
+          }
+          if (msg.stationId) {
+            client.participant.stationId = msg.stationId;
+          } else {
+            delete client.participant.stationId;
+          }
+        } else {
+          delete client.participant.locationKind;
+          if (msg.buildingId) {
+            client.participant.buildingId = msg.buildingId;
+          } else {
+            delete client.participant.buildingId;
+          }
+          if (msg.stationId) {
+            client.participant.stationId = msg.stationId;
+          } else {
+            delete client.participant.stationId;
+          }
+        }
         client.participant.updatedAt = currentMs;
         sendJson(socket, {
           type: "room:history",
@@ -14603,7 +14673,7 @@ var ALLOWED_SPDX_LICENSES = [
   "UNLICENSED"
 ];
 var SLUG_RE = /^[a-z0-9][a-z0-9-]{2,47}$/;
-var SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[a-zA-Z0-9.-]+)?$/;
+var SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 var DEP_RANGE_RE = /^(?:\^|~|>=|=)?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 var EMBEDDED_SECRET_RE = /\b(?:sk-[a-zA-Z0-9]{16,}|ghp_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})\b/;
 function isValidSafeHttpsUrl(raw) {
@@ -14622,16 +14692,49 @@ function isValidSemver(version) {
   return SEMVER_RE.test(version);
 }
 function compareSemver(a, b) {
-  const parse = (v) => {
-    const core = v.split("-")[0].split(".").map((n) => Number.parseInt(n, 10));
-    return [core[0] || 0, core[1] || 0, core[2] || 0];
+  const parse = (version) => {
+    const match = SEMVER_RE.exec(version);
+    if (!match) {
+      throw new TypeError(`Invalid semantic version: ${version}`);
+    }
+    return {
+      core: [match[1], match[2], match[3]],
+      prerelease: match[4]?.split(".") ?? null
+    };
   };
-  const pa = parse(a);
-  const pb = parse(b);
+  const compareNumericStrings = (left2, right2) => {
+    const normalizedLeft = left2.replace(/^0+(?=\d)/, "");
+    const normalizedRight = right2.replace(/^0+(?=\d)/, "");
+    if (normalizedLeft.length !== normalizedRight.length) {
+      return normalizedLeft.length > normalizedRight.length ? 1 : -1;
+    }
+    if (normalizedLeft === normalizedRight) return 0;
+    return normalizedLeft > normalizedRight ? 1 : -1;
+  };
+  const compareIdentifiers = (left2, right2) => {
+    const leftNumeric = /^\d+$/.test(left2);
+    const rightNumeric = /^\d+$/.test(right2);
+    if (leftNumeric && rightNumeric) return compareNumericStrings(left2, right2);
+    if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+    if (left2 === right2) return 0;
+    return left2 > right2 ? 1 : -1;
+  };
+  const left = parse(a);
+  const right = parse(b);
   for (let i = 0; i < 3; i += 1) {
-    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+    const order = compareNumericStrings(left.core[i], right.core[i]);
+    if (order !== 0) return order;
   }
-  return 0;
+  if (left.prerelease === null && right.prerelease === null) return 0;
+  if (left.prerelease === null) return 1;
+  if (right.prerelease === null) return -1;
+  const sharedLength = Math.min(left.prerelease.length, right.prerelease.length);
+  for (let i = 0; i < sharedLength; i += 1) {
+    const order = compareIdentifiers(left.prerelease[i], right.prerelease[i]);
+    if (order !== 0) return order;
+  }
+  if (left.prerelease.length === right.prerelease.length) return 0;
+  return left.prerelease.length > right.prerelease.length ? 1 : -1;
 }
 function checkPermissionBoundary(kind, permissions) {
   const meta = EXTENSION_KIND_META[kind];
@@ -26128,6 +26231,19 @@ async function startServer() {
       runtime: "preview-express"
     });
   });
+  const githubPreviewUnavailable = (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    res.status(503).json({
+      error: "GitHub repository content and package APIs require encrypted token storage on the Cloudflare Workers + D1 backend (migrations 0019/0020).",
+      code: "INTEGRATION_NOT_CONFIGURED",
+      capability: "githubEcosystem",
+      configured: false,
+      runtime: "preview-express"
+    });
+  };
+  app.all("/api/github/repositories/:owner/:repo/*", githubPreviewUnavailable);
+  app.get("/api/github/packages", githubPreviewUnavailable);
   app.use(
     [
       "/api/github/repositories",

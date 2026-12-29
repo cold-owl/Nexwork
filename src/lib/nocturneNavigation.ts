@@ -269,7 +269,7 @@ export function resolvePlaceForRoute(pathname: string, search = ''): UnifiedPlac
  * or interacting with a focused/split workspace or modal dialog.
  */
 export function shouldShowWorldExplorationChrome(state: {
-  cameraMode: 'first-person' | 'orbit';
+  cameraMode: 'first-person' | 'third-person' | 'orbit';
   viewMode: 'district' | 'overview' | 'explore';
   workspaceVisible: boolean;
   isProjectSanctuary: boolean;
@@ -281,7 +281,7 @@ export function shouldShowWorldExplorationChrome(state: {
   if (state.workspaceVisible || state.isProjectSanctuary) return false;
   if (state.homeHeroVisible) return false;
   if (state.viewMode === 'overview') return false;
-  return state.cameraMode === 'first-person';
+  return state.cameraMode === 'first-person' || state.cameraMode === 'third-person';
 }
 
 /**

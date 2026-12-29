@@ -25,7 +25,7 @@ import {
   type WorkspaceCompositionMode,
 } from './spatialWorld';
 
-export type SpatialCameraMode = 'first-person' | 'orbit';
+export type SpatialCameraMode = 'first-person' | 'third-person' | 'orbit';
 
 export type SpatialTransitionKind =
   | 'none'

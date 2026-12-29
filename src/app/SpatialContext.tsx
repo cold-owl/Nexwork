@@ -13,15 +13,22 @@ import {
   type QualityTier,
   type TierRenderConfig,
 } from '../lib/spatialEngine';
+import { getCurrentWorldAvailability } from '../hooks/useWorldAvailability';
+import {
+  DEFAULT_THIRD_PERSON_DISTANCE_M,
+  clampThirdPersonDistance,
+  type NocturneCameraModeId,
+} from '../lib/thirdPersonCamera';
 
 export type NocturneTimeOfDay = 'day' | 'evening' | 'night';
-export type NocturneCameraMode = 'orbit' | 'first-person';
+export type NocturneCameraMode = NocturneCameraModeId;
 export type NocturneCrowdDensity = 'off' | 'low' | 'medium' | 'high';
 export type NocturneDrawDistance = 'near' | 'medium' | 'far';
 
 export interface NocturneRenderSettings {
   timeOfDay: NocturneTimeOfDay;
   cameraMode: NocturneCameraMode;
+  thirdPersonDistanceM: number;
   resolutionScale: 0.65 | 0.85 | 1.0 | 1.25;
   shadows: boolean;
   reflections: boolean;
@@ -37,6 +44,7 @@ export const NOCTURNE_SETTINGS_STORAGE_KEY = 'draftwork.nocturne.render-settings
 export const DEFAULT_RENDER_SETTINGS: NocturneRenderSettings = {
   timeOfDay: 'day',
   cameraMode: 'first-person',
+  thirdPersonDistanceM: DEFAULT_THIRD_PERSON_DISTANCE_M,
   resolutionScale: 1.0,
   shadows: true,
   reflections: true,
@@ -79,6 +87,20 @@ const DEFAULT_CAPS: HardwareCapabilities = {
   coarsePointer: false,
 };
 
+const UNPROBED_INELIGIBLE_CAPS: HardwareCapabilities = {
+  webgl2Supported: false,
+  webglSupported: false,
+  webgpuSupported: false,
+  isSoftwareGl: false,
+  rendererName: 'Skipped (World unavailable on this device)',
+  deviceMemoryGb: null,
+  hardwareConcurrency: null,
+  maxTextureSize: null,
+  reducedMotion: false,
+  saveData: false,
+  coarsePointer: true,
+};
+
 const SpatialContext = createContext<SpatialContextValue | null>(null);
 
 function readSavedPreference(): QualityPreference {
@@ -102,9 +124,12 @@ function readSavedRenderSettings(): NocturneRenderSettings {
           ? parsed.timeOfDay
           : DEFAULT_RENDER_SETTINGS.timeOfDay,
       cameraMode:
-        parsed.cameraMode === 'first-person' || parsed.cameraMode === 'orbit'
+        parsed.cameraMode === 'first-person' ||
+        parsed.cameraMode === 'third-person' ||
+        parsed.cameraMode === 'orbit'
           ? parsed.cameraMode
           : DEFAULT_RENDER_SETTINGS.cameraMode,
+      thirdPersonDistanceM: clampThirdPersonDistance(parsed.thirdPersonDistanceM),
       resolutionScale:
         parsed.resolutionScale === 0.65 ||
         parsed.resolutionScale === 0.85 ||
@@ -138,21 +163,49 @@ function readSavedRenderSettings(): NocturneRenderSettings {
 export function SpatialProvider({ children }: { children: ReactNode }) {
   const [preference, setPreferenceState] = useState<QualityPreference>(readSavedPreference);
   const [renderSettings, setRenderSettings] = useState<NocturneRenderSettings>(readSavedRenderSettings);
-  const [capabilities, setCapabilities] = useState<HardwareCapabilities>(DEFAULT_CAPS);
+  const [capabilities, setCapabilities] = useState<HardwareCapabilities>(() =>
+    typeof window !== 'undefined' && !getCurrentWorldAvailability().eligible
+      ? {
+          ...UNPROBED_INELIGIBLE_CAPS,
+          reducedMotion: Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
+        }
+      : DEFAULT_CAPS,
+  );
   const [thermalStepDown, setThermalStepDown] = useState(0);
   const budgetRef = useRef(createFrameBudgetState());
+  const webglProbedRef = useRef(false);
 
   useEffect(() => {
-    const probed = probeBrowserCapabilities();
-    setCapabilities(probed);
-
     const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const pointerMq = window.matchMedia?.('(pointer: fine)');
+
+    const probeIfEligible = () => {
+      if (webglProbedRef.current) return;
+      if (!getCurrentWorldAvailability().eligible) {
+        setCapabilities({
+          ...UNPROBED_INELIGIBLE_CAPS,
+          reducedMotion: Boolean(mq?.matches),
+        });
+        return;
+      }
+      webglProbedRef.current = true;
+      setCapabilities(probeBrowserCapabilities());
+    };
+
+    probeIfEligible();
+
     const onMotionChange = (e: MediaQueryListEvent) => {
       setCapabilities((prev) => ({ ...prev, reducedMotion: e.matches }));
     };
     mq?.addEventListener?.('change', onMotionChange);
+    window.addEventListener('resize', probeIfEligible, { passive: true });
+    window.addEventListener('orientationchange', probeIfEligible, { passive: true });
+    pointerMq?.addEventListener?.('change', probeIfEligible);
     return () => {
       mq?.removeEventListener?.('change', onMotionChange);
+      window.removeEventListener('resize', probeIfEligible);
+      window.removeEventListener('orientationchange', probeIfEligible);
+      pointerMq?.removeEventListener?.('change', probeIfEligible);
     };
   }, []);
 
