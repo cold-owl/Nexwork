@@ -222,4 +222,4 @@ A write requires explicit approval for the exact environment and operation, a ve
   ```bash
   npx wrangler d1 export draftwork-db --remote --output=backup-$(date +%Y%m%d-%H%M%S).sql
   ```
-- Never run `DROP TABLE` or rewrite applied migrations in production. Always add the next unused numbered migration after the current latest migration (`0033`), verify locally against seeded data, export a snapshot, and then apply remotely.
+- Never run `DROP TABLE` or rewrite applied migrations in production. Add the next unused numbered migration after the current latest migration (`0033`), rehearse it locally against seeded data, and update the full-schema verifier. For remote writes, use the manual D1 provisioning workflow only after the read-only plan, durable backup/restore rehearsal, and required approval phrases; do not invoke `wrangler d1 migrations apply --remote` as an ad-hoc release step.
