@@ -1,6 +1,6 @@
 # Economy Migration Runbook (`0022`, `0023`, `0024`, & `0025`)
 
-> **Status:** Migrations `0022_unified_draftwork_economy.sql`, `0023_remove_legacy_currencies.sql`, `0024_economy_hardening.sql`, and `0025_atomic_review_outbox.sql` are implemented. The last documented local in-memory rehearsal covered the chain through 0025 (25 migrations, 175 tables, 208 indexes, 35 triggers, 0 FK issues). Migration 0026 (Academy) was added afterward and is outside that rehearsal result; the updated full chain needs a fresh rehearsal. **Production D1 has not been modified by this runbook.**
+> **Status:** Economy migrations `0022`–`0025` are implemented. The current repository/CI in-memory rehearsal covers the complete `0001`–`0033` chain and verifies **192 tables, 228 indexes, 35 triggers and zero foreign-key violations**. This rehearsal does not prove that remote production D1 has applied any of these migrations. The runbook remains read-only until the exact target and operation receive explicit approval; production migrations and deployment are separate operations.
 
 ## 1. Preconditions & Durable Backup Policy
 
@@ -35,7 +35,7 @@ Deploy the updated application code alongside or before applying `0023`, `0024`,
 After applying:
 - Verify the 5 retired tables are absent.
 - Verify `dp_reward_events`, `request_fingerprint`, `idx_dp_ledger_unique_reversal`, `idx_dp_entitlements_active_non_consumable`, `trg_dp_ledger_block_legacy_migration`, `acceptance_action_id` columns on `gaming_submissions` / `nysor_quest_submissions` / `dp_reward_events`, and the `idx_*_acceptance_action` indexes are present.
-- Run `node scripts/d1-provision.mjs --remote --mode=verify-full` to verify all 175 tables, 208 indexes, 35 triggers, every trigger in `APPEND_ONLY_TABLES`, and zero FK violations.
+- Run `node scripts/d1-provision.mjs --remote --mode=verify-full` to verify the complete 0001–0033 schema (192 tables, 228 indexes, 35 triggers), every trigger in `APPEND_ONLY_TABLES`, and zero FK violations.
 
 ## 5. Step 4 — Smoke Check & Paginated Reconciliation
 
@@ -53,6 +53,17 @@ Promote to production only after staging smoke checks pass and written approval 
 - If a post-release defect occurs, roll back the Worker/Pages deployment first. Restoring dropped legacy tables requires the verified durable backup export captured before `0023`.
 
 
-## 7. Follow-on schema migration — Academy (`0026`)
+## 7. Follow-on schema migrations — Academy and platform infrastructure (`0026`–`0033`)
 
-`0026_the_academy.sql` is a separate additive product migration, not part of the DP economy changes above. It adds learner profiles, lesson progress, concept mastery, submissions, mentor messages and Academy forum tables. The full D1 provisioning verifier now includes migration 0026 and its expected schema objects. Before any remote application, rehearse the complete 0001–0026 chain, inspect the actual remote ledger and schema, create and verify a durable backup, and obtain explicit approval for the exact target. Do not infer that production has 0026 from the repository alone.
+These migrations are outside the economy feature but are part of the current full D1 schema:
+
+- `0026_the_academy.sql` — learner profiles, progress, concept mastery, submissions, mentor messages and Academy forum tables.
+- `0027_ai_authored_academy_plans.sql` — persisted, versioned learner plans and protected answer-key data.
+- `0028_academy_integrity_and_quotas.sql` — integrity checks, study-session quotas and AI usage reservations.
+- `0029_distributed_rate_limits.sql` — initial distributed rate-limit bucket schema.
+- `0030_academy_session_lifecycle.sql` — row-preserving session-table rebuild, replay-safe heartbeats and verified video metadata.
+- `0031_realtime_tickets.sql` — short-lived, hashed, single-use realtime WebSocket tickets.
+- `0032_sliding_rate_limit_events.sql` — atomic rolling-window rate-limit events shared across Worker isolates.
+- `0033_user_personalization.sql` — account-scoped user personalization.
+
+Before applying any pending migration remotely, run the current read-only inspection and full-schema plan, verify the actual remote migration ledger, export a durable backup and rehearse restore, then obtain explicit approval for the exact environment and write operation. Do not infer production state from repository files or CI rehearsal.
