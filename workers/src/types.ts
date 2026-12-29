@@ -6,6 +6,8 @@ export interface Env {
   APP_NAME: string;
   ENVIRONMENT: string;
   ALLOWED_ORIGINS?: string;
+  // Must match the Cloudflare Pages secret used to authenticate proxied client-IP metadata.
+  PROXY_IP_HMAC_SECRET?: string;
   SESSION_TRANSPORT?: SessionTransportMode;
   COOKIE_SAME_SITE?: CookieSameSiteMode;
   // Optional secrets configured via `wrangler secret put <NAME>`
