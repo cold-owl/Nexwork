@@ -187,6 +187,23 @@ export function sanitizePersonalizationPrefs(raw: unknown): NocturnePersonalizat
   };
 }
 
+/**
+ * Sanitizes only the supplied preference fields. This lets the API merge partial
+ * changes atomically without replacing unrelated values from another browser tab.
+ */
+export function sanitizePersonalizationPrefsPatch(raw: unknown): Partial<NocturnePersonalizationPrefs> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const source = raw as Record<string, unknown>;
+  const clean = sanitizePersonalizationPrefs({ ...DEFAULT_PERSONALIZATION_PREFS, ...source });
+  const patch: Record<string, unknown> = {};
+  for (const key of Object.keys(DEFAULT_PERSONALIZATION_PREFS) as Array<keyof NocturnePersonalizationPrefs>) {
+    if (Object.prototype.hasOwnProperty.call(source, key)) {
+      patch[key] = clean[key];
+    }
+  }
+  return patch as Partial<NocturnePersonalizationPrefs>;
+}
+
 export function parsePersonalizationPrefs(rawJson: string | null | undefined): NocturnePersonalizationPrefs {
   if (!rawJson) return sanitizePersonalizationPrefs(null);
   try {
