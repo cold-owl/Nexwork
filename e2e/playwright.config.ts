@@ -7,6 +7,9 @@ const ROOT_DIR = path.resolve(E2E_DIR, '..');
 const baseURL = process.env.E2E_BASE_URL || 'http://localhost:3000';
 const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/.test(baseURL);
 const startLocalServer = isLocal && process.env.E2E_NO_WEBSERVER !== 'true';
+const localUrl = new URL(baseURL);
+const localPort = localUrl.port || '3000';
+const localOrigin = `http://${localUrl.hostname}:${localPort}`;
 
 export default defineConfig({
   testDir: E2E_DIR,
@@ -55,8 +58,18 @@ export default defineConfig({
   ],
   webServer: startLocalServer
     ? {
-        command: 'NODE_ENV=production PORT=3000 node server.js',
+        command: 'node server.js',
         cwd: ROOT_DIR,
+        env: {
+          // Exercise the compiled production bundle with explicit test-only origins.
+          // ENVIRONMENT=test avoids production secret/origin validation while NODE_ENV
+          // keeps the server serving dist/ rather than Vite middleware.
+          NODE_ENV: 'production',
+          ENVIRONMENT: 'test',
+          APP_PUBLIC_URL: localOrigin,
+          ALLOWED_ORIGINS: localOrigin,
+          PORT: localPort,
+        },
         url: `${baseURL.replace(/\/$/, '')}/api/health`,
         reuseExistingServer: !process.env.CI,
         timeout: 60_000,
