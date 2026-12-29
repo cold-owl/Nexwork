@@ -44,16 +44,47 @@ function createFullMigratedD1(): { db: DatabaseSync; d1: D1Database } {
     },
     async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
       const out: D1Result<T>[] = [];
-      for (const s of statements) {
-        const res = await s.run();
-        out.push({ results: [], success: res.success, meta: res.meta });
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        for (const statement of statements) {
+          const result = await statement.run();
+          if (!result.success) {
+            throw new Error('SQLite D1 batch statement failed.');
+          }
+          out.push({ results: [], success: result.success, meta: result.meta });
+        }
+        db.exec('COMMIT;');
+        return out;
+      } catch (error) {
+        try {
+          db.exec('ROLLBACK;');
+        } catch {
+          // Preserve the original statement failure.
+        }
+        throw error;
       }
-      return out;
     },
   };
 
   return { db, d1 };
 }
+
+test('SQLite D1 batch adapter rolls back every statement when one statement fails', async () => {
+  const { db, d1 } = createFullMigratedD1();
+  try {
+    db.exec('CREATE TABLE d1_batch_atomicity_probe (id INTEGER PRIMARY KEY, unique_value TEXT NOT NULL UNIQUE);');
+    await assert.rejects(
+      d1.batch([
+        d1.prepare('INSERT INTO d1_batch_atomicity_probe (id, unique_value) VALUES (?, ?)').bind(1, 'duplicate'),
+        d1.prepare('INSERT INTO d1_batch_atomicity_probe (id, unique_value) VALUES (?, ?)').bind(2, 'duplicate'),
+      ]),
+    );
+    const row = db.prepare('SELECT COUNT(*) AS count FROM d1_batch_atomicity_probe').get() as { count: number };
+    assert.equal(row.count, 0, 'the first statement must be rolled back with the failed second statement');
+  } finally {
+    db.close();
+  }
+});
 
 function makeEnv(d1: D1Database, overrides: Partial<Env> = {}): Env {
   return {
