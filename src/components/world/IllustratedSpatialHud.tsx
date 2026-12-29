@@ -12,7 +12,6 @@ import {
   Plus,
   Search,
   Sun,
-  Sunset,
   User,
   X,
 } from 'lucide-react';
@@ -166,7 +165,6 @@ export function IllustratedSpatialHud() {
     districtId: null,
     anchorId: null,
   });
-  const [transition, setTransition] = useState<SpatialTransitionSnapshot | null>(null);
   const [activeInteraction, setActiveInteraction] = useState<SpatialInteractionStateSnapshot | null>(null);
 
   const [directoryOpen, setDirectoryOpen] = useState(false);
@@ -217,25 +215,6 @@ export function IllustratedSpatialHud() {
       }
     };
 
-    let clearTimer: number | null = null;
-    const onTransition = (e: Event) => {
-      const detail = (e as CustomEvent<SpatialTransitionSnapshot>).detail;
-      if (!detail) return;
-      if (clearTimer !== null) {
-        window.clearTimeout(clearTimer);
-        clearTimer = null;
-      }
-      if (detail.phase === 'idle' || detail.phase === 'complete') {
-        setTransition(null);
-        return;
-      }
-      setTransition(detail);
-      clearTimer = window.setTimeout(() => {
-        setTransition(null);
-        clearTimer = null;
-      }, detail.type === 'environmental' ? 1250 : 700);
-    };
-
     let interactionTimer: number | null = null;
     const onInteraction = (e: Event) => {
       const detail = (e as CustomEvent<SpatialInteractionStateSnapshot>).detail;
@@ -284,19 +263,16 @@ export function IllustratedSpatialHud() {
     window.addEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
     window.addEventListener(NOCTURNE_ATLAS_STATE_EVENT, onAtlasState);
     window.addEventListener(NOCTURNE_CHOREOGRAPHY_STATE_EVENT, onChoreography);
-    window.addEventListener(NOCTURNE_TRANSITION_EVENT, onTransition);
     window.addEventListener(NOCTURNE_INTERACTION_STATE_EVENT, onInteraction);
     window.addEventListener('nocturne:navigate', onNavigate);
     window.addEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
     window.addEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      if (clearTimer !== null) window.clearTimeout(clearTimer);
       if (interactionTimer !== null) window.clearTimeout(interactionTimer);
       window.removeEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
       window.removeEventListener(NOCTURNE_ATLAS_STATE_EVENT, onAtlasState);
       window.removeEventListener(NOCTURNE_CHOREOGRAPHY_STATE_EVENT, onChoreography);
-      window.removeEventListener(NOCTURNE_TRANSITION_EVENT, onTransition);
       window.removeEventListener(NOCTURNE_INTERACTION_STATE_EVENT, onInteraction);
       window.removeEventListener('nocturne:navigate', onNavigate);
       window.removeEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
