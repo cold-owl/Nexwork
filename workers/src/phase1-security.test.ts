@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { proxyApiRequest } from '../../functions/api/[[path]].ts';
+import worker from './index.ts';
 import {
   checkDistributedRateLimit,
   checkRateLimit,
@@ -94,6 +95,7 @@ test('Proxy strips spoofed forwarding headers and preserves verified cf-connecti
   assert.equal(captured.headers.get('x-real-ip'), null);
   assert.equal(captured.headers.get('forwarded'), null);
   assert.equal(captured.headers.get('true-client-ip'), null);
+  assert.equal(captured.headers.get('x-nexwork-proxy-hop'), 'pages');
   assert.equal(
     await verifyTrustedProxyIpHeaders(
       captured.headers,
@@ -249,4 +251,59 @@ test('Session extraction in dual mode consistently prioritizes explicit Bearer o
   const cookieExtracted = extractSessionToken(cookieOnlyReq, { SESSION_TRANSPORT: 'dual' });
   assert.equal(cookieExtracted.source, 'cookie');
   assert.equal(cookieExtracted.token, 'ambient-cookie-tok');
+});
+
+
+test('Production limits fail closed without D1 event storage and Pages proxy fails closed without its HMAC secret', async () => {
+  resetRateLimiterForTests();
+  const request = new Request('https://api.example/api/auth/login', {
+    method: 'POST',
+    headers: { 'x-forwarded-for': '203.0.113.8' },
+  });
+  const unavailable = await checkDistributedRateLimit(
+    undefined,
+    request,
+    { bucket: 'production-auth', maxRequests: 2, windowMs: 60_000 },
+    10_000,
+    undefined,
+    false,
+  );
+  assert.deepEqual(unavailable, { allowed: false, retryAfterSeconds: 60, unavailable: true });
+
+  const { db, d1 } = createRateLimitD1();
+  try {
+    const env = {
+      DB: d1,
+      APP_NAME: 'Draftwork',
+      ENVIRONMENT: 'production',
+      ALLOWED_ORIGINS: 'https://draftwork-ewr.pages.dev',
+      SESSION_TRANSPORT: 'dual' as const,
+      COOKIE_SAME_SITE: 'none' as const,
+    };
+    const upstreamRequest = new Request('https://draftwork-ewr.pages.dev/api/auth/login', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://draftwork-ewr.pages.dev',
+        'cf-connecting-ip': '203.0.113.9',
+      },
+      body: JSON.stringify({ email: 'nobody@example.test', password: 'bad-password' }),
+    });
+    const response = await proxyApiRequest(
+      {
+        request: upstreamRequest,
+        env: {
+          DRAFTWORK_API_ORIGIN: 'https://draftwork-api.example.test',
+          ALLOWED_UPSTREAM_ORIGINS: 'https://draftwork-api.example.test',
+          // Intentionally no PROXY_IP_HMAC_SECRET.
+        },
+      },
+      async (url, init) => worker.fetch(new Request(url, init), env),
+    );
+    assert.equal(response.status, 503);
+    const body = await response.json() as { code?: string };
+    assert.equal(body.code, 'PROXY_IP_VERIFICATION_UNAVAILABLE');
+  } finally {
+    db.close();
+  }
 });
