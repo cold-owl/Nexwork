@@ -1318,6 +1318,31 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         { noStore: true },
       );
     }
+    // Preserve an immutable revision snapshot before changing the current post.
+    // This remains optional on baseline D1 databases where migration 0008 is pending.
+    try {
+      const latestRevision = await env.DB.prepare(
+        'SELECT COALESCE(MAX(version_number), 0) AS max_version FROM community_post_revisions WHERE post_id = ?',
+      ).bind(existing.id).first<{ max_version: number }>();
+      const versionNumber = Number(latestRevision?.max_version ?? 0) + 1;
+      await env.DB.prepare(
+        'INSERT INTO community_post_revisions (id, post_id, editor_id, version_number, title, content, category, edit_summary, created_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).bind(
+        `cpr-${crypto.randomUUID()}`,
+        existing.id,
+        auth.user.id,
+        versionNumber,
+        existing.title,
+        existing.content,
+        existing.category,
+        'Snapshot captured before edit',
+        new Date().toISOString(),
+      ).run();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/no such table|no such column/i.test(message)) throw error;
+    }
     const post = await updateCommunityPost(env.DB, existing.id, auth.user.id, parsed.data);
     return jsonResponse({ post }, 200, request, env, { noStore: true });
   }
