@@ -122,7 +122,6 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
 
   const scheduleServerSync = useCallback(
     (next: NocturnePersonalizationPrefs) => {
-      if (!user) return;
       clearPendingServerSync();
       if (!user) return;
       syncTimerRef.current = window.setTimeout(() => {
