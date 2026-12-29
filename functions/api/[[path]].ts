@@ -157,6 +157,7 @@ const UNTRUSTED_FORWARDING_HEADERS = new Set<string>([
   TRUSTED_PROXY_IP_HEADERS.ip,
   TRUSTED_PROXY_IP_HEADERS.timestamp,
   TRUSTED_PROXY_IP_HEADERS.signature,
+  TRUSTED_PROXY_IP_HEADERS.hop,
 ]);
 
 async function buildUpstreamHeaders(request: Request, incomingUrl: URL, env: ProxyEnv): Promise<Headers> {
@@ -168,6 +169,10 @@ async function buildUpstreamHeaders(request: Request, incomingUrl: URL, env: Pro
     if (lower.startsWith('cf-')) return;
     out.set(key, value);
   });
+
+  // Mark this as a Pages proxy hop even when signing is misconfigured, so the
+  // Worker can fail closed on mutations instead of sharing the "unknown" IP bucket.
+  out.set(TRUSTED_PROXY_IP_HEADERS.hop, 'pages');
 
   // Sign Cloudflare's edge-observed IP for the cross-zone Worker hop. The Worker
   // verifies the HMAC before using it; unsigned forwarding headers are never trusted.
