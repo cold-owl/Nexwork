@@ -262,6 +262,14 @@ test('Worker account personalization is authenticated, D1-persistent, sanitized,
     assert.deepEqual(secondPrefs.favoriteRoomIds, []);
     assert.equal(secondPrefs.presenceVisibility, 'everyone');
 
+    // Persist a preference for account two; account one must not see or delete it.
+    const secondUserPatch = await call(env, '/api/users/me/personalization', {
+      method: 'PATCH',
+      token: secondToken,
+      body: { availability: 'focusing' },
+    });
+    assert.equal(secondUserPatch.status, 200);
+
     const invalid = await call(env, '/api/users/me/personalization', {
       method: 'PATCH',
       token: firstToken,
