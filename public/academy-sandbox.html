@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Academy execution sandbox</title>
+</head>
+<body>
+<script>
+(() => {
+  'use strict';
+
+  const parentWindow = window.parent;
+  const isOpaqueSandbox = parentWindow !== window && self.origin === 'null';
+  if (!isOpaqueSandbox) {
+    document.body.textContent = 'This execution surface must be embedded in a sandboxed frame.';
+    return;
+  }
+
+  const workerSource = String.raw\`'use strict';
+
+const workerScope = self;
+const nativePostMessage = workerScope.postMessage.bind(workerScope);
+const MAX_CODE_BYTES = 12000;
+const MAX_OUTPUT_CHARS = 8000;
+const MAX_TESTS = 20;
+const MAX_VALUE_CHARS = 500;
+
+const blockedGlobals = [
+  'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts',
+  'indexedDB', 'caches', 'navigator', 'BroadcastChannel', 'Worker',
+  'SharedWorker', 'ServiceWorker', 'WebTransport', 'RTCPeerConnection',
+  'webkitRTCPeerConnection', 'postMessage', 'self', 'globalThis',
+  'window', 'document', 'localStorage', 'sessionStorage',
+];
+
+for (const name of blockedGlobals) {
+  try {
+    Object.defineProperty(workerScope, name, {
+      value: undefined,
+      writable: false,
+      configurable: false,
+    });
+  } catch {
+    try {
+      workerScope[name] = undefined;
+    } catch {
+      // CSP and the opaque worker origin remain the primary network boundary.
+    }
+  }
+}
+
+function clampText(value, maxChars) {
+  const text = typeof value === 'string' ? value : String(value == null ? '' : value);
+  return text.length > maxChars ? text.slice(0, maxChars) + '\\n…[truncated]' : text;
+}
+
+function appendLog(logs, lengthRef, args) {
+  if (lengthRef.value >= MAX_OUTPUT_CHARS) return;
+  const line = args.map((item) => {
+    if (typeof item === 'string') return item;
+    try {
+      return JSON.stringify(item);
+    } catch {
+      return String(item);
+    }
+  }).join(' ');
+  const remaining = MAX_OUTPUT_CHARS - lengthRef.value;
+  const clipped = line.slice(0, remaining);
+  logs.push(clipped);
+  lengthRef.value += clipped.length + 1;
+}
+
+workerScope.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || data.type !== 'academy-sandbox-run' || typeof data.runId !== 'string') return;
+
+  const code = typeof data.code === 'string' ? data.code : '';
+  const codeBytes = new TextEncoder().encode(code).byteLength;
+  if (codeBytes > MAX_CODE_BYTES) {
+    nativePostMessage({
+      type: 'academy-sandbox-worker-result',
+      runId: data.runId,
+      ok: false,
+      output: '',
+      tests: [],
+      error: 'Code exceeds the 12,000 byte sandbox limit.',
+      truncated: false,
+    });
+    return;
+  }
+
+  const rawTests = Array.isArray(data.tests) ? data.tests.slice(0, MAX_TESTS) : [];
+  const logs = [];
+  const lengthRef = { value: 0 };
+  const fakeConsole = {
+    log: (...args) => appendLog(logs, lengthRef, args),
+    warn: (...args) => appendLog(logs, lengthRef, args),
+    error: (...args) => appendLog(logs, lengthRef, args),
+  };
+  const functionArguments = blockedGlobals;
+  const blockedValues = functionArguments.map(() => undefined);
+
+  try {
+    const fn = new Function(
+      'console',
+      ...functionArguments,
+      '"use strict";\\n' + code + '\\n;return { solve: typeof solve === "function" ? solve : undefined };',
+    );
+    const exported = fn(fakeConsole, ...blockedValues);
+
+    const tests = [];
+    for (const testCase of rawTests) {
+      if (!testCase || typeof testCase.expression !== 'string') continue;
+      const expected = clampText(testCase.expected, MAX_VALUE_CHARS);
+      try {
+        const evaluate = new Function(
+          'solve',
+          ...functionArguments,
+          '"use strict"; return (' + testCase.expression + ');',
+        );
+        const actual = evaluate(exported && exported.solve, ...blockedValues);
+        let serialized;
+        try {
+          const json = JSON.stringify(actual);
+          serialized = json === undefined ? String(actual) : json;
+        } catch {
+          serialized = String(actual);
+        }
+        tests.push({
+          name: clampText(testCase.name || 'test', 120),
+          passed: String(actual) === expected || serialized === expected,
+          actual: clampText(serialized, MAX_VALUE_CHARS),
+          expected,
+        });
+      } catch (error) {
+        tests.push({
+          name: clampText(testCase.name || 'test', 120),
+          passed: false,
+          actual: clampText(error && error.message ? error.message : String(error), MAX_VALUE_CHARS),
+          expected,
+        });
+      }
+    }
+
+    const output = logs.join('\\n');
+    const truncated = lengthRef.value >= MAX_OUTPUT_CHARS;
+    nativePostMessage({
+      type: 'academy-sandbox-worker-result',
+      runId: data.runId,
+      ok: true,
+      output: truncated ? output + '\\n…[output truncated at 8,000 chars]' : output,
+      tests,
+      error: null,
+      truncated,
+    });
+  } catch (error) {
+    nativePostMessage({
+      type: 'academy-sandbox-worker-result',
+      runId: data.runId,
+      ok: false,
+      output: logs.join('\\n').slice(0, MAX_OUTPUT_CHARS),
+      tests: [],
+      error: clampText(error && error.message ? error.message : String(error), 1000),
+      truncated: lengthRef.value >= MAX_OUTPUT_CHARS,
+    });
+  }
+});
+\`;
+
+  let activeWorker = null;
+  let activeObjectUrl = null;
+  let activeTimer = 0;
+  let activeRunId = null;
+
+  function stopActiveRun() {
+    if (activeTimer) {
+      window.clearTimeout(activeTimer);
+      activeTimer = 0;
+    }
+    if (activeWorker) {
+      activeWorker.terminate();
+      activeWorker = null;
+    }
+    if (activeObjectUrl) {
+      URL.revokeObjectURL(activeObjectUrl);
+      activeObjectUrl = null;
+    }
+    activeRunId = null;
+  }
+
+  function sendResult(runId, result) {
+    parentWindow.postMessage({
+      type: 'academy-sandbox-result',
+      runId,
+      opaqueOrigin: true,
+      ...result,
+    }, '*');
+  }
+
+  function fail(runId, message) {
+    stopActiveRun();
+    sendResult(runId, {
+      ok: false,
+      output: '',
+      tests: [],
+      error: message,
+      timedOut: false,
+      truncated: false,
+    });
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== parentWindow) return;
+    const data = event.data;
+    if (!data || typeof data !== 'object') return;
+
+    if (data.type === 'academy-sandbox-cancel' && data.runId === activeRunId) {
+      stopActiveRun();
+      return;
+    }
+
+    if (data.type !== 'academy-sandbox-run' || typeof data.runId !== 'string') return;
+    if (activeWorker) stopActiveRun();
+
+    const runId = data.runId;
+    if (!isOpaqueSandbox) {
+      fail(runId, 'The JavaScript runner did not receive an opaque sandbox origin.');
+      return;
+    }
+
+    try {
+      activeRunId = runId;
+      activeObjectUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
+      activeWorker = new Worker(activeObjectUrl, { name: 'academy-opaque-origin-sandbox' });
+      activeWorker.onmessage = (workerEvent) => {
+        const result = workerEvent.data;
+        if (!result || result.type !== 'academy-sandbox-worker-result' || result.runId !== runId) return;
+        stopActiveRun();
+        sendResult(runId, {
+          ok: Boolean(result.ok),
+          output: typeof result.output === 'string' ? result.output : '',
+          tests: Array.isArray(result.tests) ? result.tests.slice(0, 20) : [],
+          error: typeof result.error === 'string' ? result.error : null,
+          timedOut: false,
+          truncated: Boolean(result.truncated),
+        });
+      };
+      activeWorker.onerror = (workerEvent) => {
+        workerEvent.preventDefault();
+        fail(runId, 'The isolated execution Worker stopped because of a runtime or security error.');
+      };
+      activeTimer = window.setTimeout(() => {
+        stopActiveRun();
+        sendResult(runId, {
+          ok: false,
+          output: '',
+          tests: [],
+          error: 'Execution stopped after the 1,500 ms time limit.',
+          timedOut: true,
+          truncated: false,
+        });
+      }, 1600);
+      activeWorker.postMessage({
+        type: 'academy-sandbox-run',
+        runId,
+        code: typeof data.code === 'string' ? data.code : '',
+        tests: Array.isArray(data.tests) ? data.tests.slice(0, 20) : [],
+      });
+    } catch (error) {
+      fail(runId, error && error.message ? error.message : 'Could not start the opaque-origin execution Worker.');
+    }
+  });
+})();
+</script>
+</body>
+</html>
