@@ -60,7 +60,7 @@ import {
 } from './http.ts';
 import { toPublicUser } from './mappers.ts';
 import { checkDistributedRateLimit, extractTrustedClientIp, RATE_LIMIT_POLICIES } from './rateLimit.ts';
-import { verifyTrustedProxyIpHeaders } from '../../src/lib/trustedProxyIp.ts';
+import { TRUSTED_PROXY_IP_HEADERS, verifyTrustedProxyIpHeaders } from '../../src/lib/trustedProxyIp.ts';
 import {
   addCommunityComment,
   addDiscussionComment,
@@ -207,6 +207,17 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     pathname,
   );
   const trustedClientIp = verifiedProxyIp ?? extractTrustedClientIp(request);
+  const isPagesProxyHop = request.headers.get(TRUSTED_PROXY_IP_HEADERS.hop) === 'pages';
+  if (isPagesProxyHop && isMutatingMethod(method) && !verifiedProxyIp) {
+    return jsonResponse(
+      { error: 'The Pages proxy could not authenticate client IP metadata. Configure PROXY_IP_HMAC_SECRET in both Cloudflare runtimes.', code: 'PROXY_IP_VERIFICATION_UNAVAILABLE' },
+      503,
+      request,
+      env,
+      { noStore: true },
+    );
+  }
+  const allowMemoryRateLimitFallback = !['production', 'staging'].includes((env.ENVIRONMENT ?? '').toLowerCase());
 
   // CSRF / Origin validation on all state-changing routes
   const csrf = verifyCsrf(request, env, authSource);
@@ -230,7 +241,10 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     pathname === '/api/academy/plan/generate' ||
     pathname === '/api/academy/mentor/ask';
   if (isAuthEndpoint && method === 'POST') {
-    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.auth, Date.now(), trustedClientIp);
+    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.auth, Date.now(), trustedClientIp, allowMemoryRateLimitFallback);
+    if (rl.unavailable) {
+      return jsonResponse({ error: 'Distributed rate-limit storage is unavailable. Apply D1 migration 0032 before accepting mutations.', code: 'RATE_LIMIT_STORAGE_UNAVAILABLE' }, 503, request, env, { noStore: true });
+    }
     if (!rl.allowed) {
       return jsonResponse(
         { error: 'Too many authentication attempts. Please wait before trying again.' },
@@ -241,7 +255,10 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       );
     }
   } else if (isAiEndpoint && isMutatingMethod(method)) {
-    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.ai, Date.now(), trustedClientIp);
+    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.ai, Date.now(), trustedClientIp, allowMemoryRateLimitFallback);
+    if (rl.unavailable) {
+      return jsonResponse({ error: 'Distributed rate-limit storage is unavailable. Apply D1 migration 0032 before accepting mutations.', code: 'RATE_LIMIT_STORAGE_UNAVAILABLE' }, 503, request, env, { noStore: true });
+    }
     if (!rl.allowed) {
       return jsonResponse(
         { error: 'Too many AI requests. Please wait before trying again.' },
@@ -252,7 +269,10 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       );
     }
   } else if (isMutatingMethod(method)) {
-    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.mutation, Date.now(), trustedClientIp);
+    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.mutation, Date.now(), trustedClientIp, allowMemoryRateLimitFallback);
+    if (rl.unavailable) {
+      return jsonResponse({ error: 'Distributed rate-limit storage is unavailable. Apply D1 migration 0032 before accepting mutations.', code: 'RATE_LIMIT_STORAGE_UNAVAILABLE' }, 503, request, env, { noStore: true });
+    }
     if (!rl.allowed) {
       return jsonResponse(
         { error: 'Rate limit exceeded. Please try again shortly.' },
