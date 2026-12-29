@@ -46,6 +46,7 @@ import {
   DEFAULT_PERSONALIZATION_PREFS,
   parsePersonalizationPrefs,
   sanitizePersonalizationPrefs,
+  sanitizePersonalizationPrefsPatch,
 } from '../../src/lib/nocturnePersonalization.ts';
 import {
   buildClearSessionCookie,
@@ -1446,19 +1447,24 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         return jsonResponse({ error: 'Preferences must be a JSON object.' }, 400, request, env, { noStore: true });
       }
 
-      const existing = await env.DB.prepare(
-        'SELECT preferences_json FROM user_personalization WHERE user_id = ?',
-      ).bind(auth.user.id).first<{ preferences_json: string }>();
-      const current = parsePersonalizationPrefs(existing?.preferences_json);
-      const preferences = sanitizePersonalizationPrefs({
-        ...current,
-        ...(body.data as Record<string, unknown>),
-      });
+      const patch = sanitizePersonalizationPrefsPatch(body.data);
       const updatedAt = new Date().toISOString();
-      await env.DB.prepare(
-        'INSERT INTO user_personalization (user_id, preferences_json, updated_at) VALUES (?, ?, ?) ' +
-        'ON CONFLICT(user_id) DO UPDATE SET preferences_json = excluded.preferences_json, updated_at = excluded.updated_at',
-      ).bind(auth.user.id, JSON.stringify(preferences), updatedAt).run();
+      const row = await env.DB.prepare(
+        `INSERT INTO user_personalization (user_id, preferences_json, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           preferences_json = json_patch(
+             CASE
+               WHEN json_valid(user_personalization.preferences_json)
+               THEN user_personalization.preferences_json
+               ELSE '{}'
+             END,
+             excluded.preferences_json
+           ),
+           updated_at = excluded.updated_at
+         RETURNING preferences_json`,
+      ).bind(auth.user.id, JSON.stringify(patch), updatedAt)
+        .first<{ preferences_json: string }>();
+      const preferences = parsePersonalizationPrefs(row?.preferences_json);
 
       return jsonResponse({ preferences }, 200, request, env, { noStore: true });
     } catch (error) {
