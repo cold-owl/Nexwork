@@ -109,7 +109,7 @@ test('production smoke checker enforces read-only GET, reports 501 honestly as B
     if (u.endsWith('/api/health')) {
       return makeResp(200, { status: 'ok', runtime: 'cloudflare-workers', integrations: {}, bindings: {}, sessionTransport: 'dual' });
     }
-    if (u.endsWith('/api/health/ready')) return makeResp(200, { ok: true });
+    if (u.endsWith('/api/health/ready')) return makeResp(200, { status: 'ready', db: true, runtime: 'cloudflare-workers' });
     if (u.endsWith('/api/integrations/health')) return makeResp(200, { githubOAuth: 'unconfigured' });
     if (u.endsWith('/api/notices/active')) return makeResp(200, { notices: [] });
     if (u.endsWith('/api/projects')) return makeResp(200, { projects: [] });
@@ -139,6 +139,23 @@ test('production smoke checker enforces read-only GET, reports 501 honestly as B
   assert.ok(report.blockers.some((b) => b.id === 'gaming:missions'));
   assert.ok(report.blockers.some((b) => b.id === 'portfolio:public'));
   assert.ok(report.notTested.some((n) => n.id === 'prod:mutating-flows'));
+
+  const degradedFetch = async (url, init) => {
+    if (String(url).endsWith('/api/health/ready')) {
+      methodsSeen.add(init?.method ?? 'GET');
+      return makeResp(503, { status: 'degraded', db: false, runtime: 'cloudflare-workers' });
+    }
+    return fakeFetch(url, init);
+  };
+  const degradedReport = await runProductionSmokeChecks({
+    frontendUrl: 'https://pages.example',
+    apiUrl: 'https://api.example',
+    fetchImpl: degradedFetch,
+  });
+  assert.ok(
+    degradedReport.checks.some((check) => check.id === 'api:health:ready' && check.status === 'FAIL'),
+    'D1 readiness HTTP 503 must fail the production smoke report',
+  );
 });
 
 test('seed-preview refuses production targets and seeds/cleans isolated qa-* records idempotently', () => {
