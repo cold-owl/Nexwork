@@ -43,6 +43,11 @@ import {
 } from '../../src/lib/validation.ts';
 import type { IntegrationStatus } from '../../src/types/domain.ts';
 import {
+  DEFAULT_PERSONALIZATION_PREFS,
+  parsePersonalizationPrefs,
+  sanitizePersonalizationPrefs,
+} from '../../src/lib/nocturnePersonalization.ts';
+import {
   buildClearSessionCookie,
   buildSessionCookie,
   extractSessionToken,
@@ -1339,6 +1344,72 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   // -------------------------------------------------------------------------
   // Users (explicitly match /api/users/me BEFORE /api/users/:username)
   // -------------------------------------------------------------------------
+  // Authenticated, D1-backed Nocturne personalization (isolated by user ID).
+  if (pathname === '/api/users/me/personalization' &&
+    (method === 'GET' || method === 'PATCH' || method === 'DELETE')) {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
+
+    try {
+      if (method === 'GET') {
+        const row = await env.DB.prepare(
+          'SELECT preferences_json FROM user_personalization WHERE user_id = ?',
+        ).bind(auth.user.id).first<{ preferences_json: string }>();
+        return jsonResponse(
+          { preferences: parsePersonalizationPrefs(row?.preferences_json) },
+          200,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
+
+      if (method === 'DELETE') {
+        await env.DB.prepare('DELETE FROM user_personalization WHERE user_id = ?')
+          .bind(auth.user.id).run();
+        return jsonResponse(
+          { preferences: sanitizePersonalizationPrefs(DEFAULT_PERSONALIZATION_PREFS) },
+          200,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
+
+      const body = await readJsonBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+      if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) {
+        return jsonResponse({ error: 'Preferences must be a JSON object.' }, 400, request, env, { noStore: true });
+      }
+
+      const existing = await env.DB.prepare(
+        'SELECT preferences_json FROM user_personalization WHERE user_id = ?',
+      ).bind(auth.user.id).first<{ preferences_json: string }>();
+      const current = parsePersonalizationPrefs(existing?.preferences_json);
+      const preferences = sanitizePersonalizationPrefs({
+        ...current,
+        ...(body.data as Record<string, unknown>),
+      });
+      const updatedAt = new Date().toISOString();
+      await env.DB.prepare(
+        'INSERT INTO user_personalization (user_id, preferences_json, updated_at) VALUES (?, ?, ?) ' +
+        'ON CONFLICT(user_id) DO UPDATE SET preferences_json = excluded.preferences_json, updated_at = excluded.updated_at',
+      ).bind(auth.user.id, JSON.stringify(preferences), updatedAt).run();
+
+      return jsonResponse({ preferences }, 200, request, env, { noStore: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/no such table|no such column/i.test(message)) {
+        return jsonResponse({
+          error: 'Account personalization requires D1 migration 0033_user_personalization.sql.',
+          status: 'migration_pending',
+          requiredMigration: '0033_user_personalization.sql',
+        }, 501, request, env, { noStore: true });
+      }
+      throw error;
+    }
+  }
+
   if (pathname === '/api/users/me' && method === 'PATCH') {
     const auth = await requireAuth();
     if (!auth.user) return auth.response;
