@@ -41,7 +41,7 @@ Never commit secrets or expose them through frontend `VITE_*` variables. Configu
 Required cross-runtime security secret:
 - `PROXY_IP_HMAC_SECRET`: generate a unique random value of at least 32 characters and configure the **same secret value** as a Worker secret and a Cloudflare Pages Function secret. The Pages proxy signs the Cloudflare edge-observed client IP with HMAC-SHA256; the Worker verifies the signature, timestamp, method, and path before using that IP for distributed rate limiting. The proxy strips browser-supplied copies of these headers. Configure this secret in both runtimes before relying on per-client rate limits.
 
-To configure the Worker side, use `wrangler secret put PROXY_IP_HMAC_SECRET` in the intended Cloudflare environment. Configure the same value in the Pages project's Functions/runtime secrets (not a `VITE_*` build variable). Verify `GET /api/health` reports `bindings.signedProxyClientIp: true` after deployment. If false, proxied requests fall back to the Worker-observed Cloudflare IP and can share rate-limit buckets.
+To configure the Worker side, use `wrangler secret put PROXY_IP_HMAC_SECRET` in the intended Cloudflare environment. Configure the same value in the Pages project's Functions/runtime secrets (not a `VITE_*` build variable). Verify `GET /api/health` reports `bindings.signedProxyClientIp: true` after deployment. If false, proxied state-changing requests fail closed with HTTP 503 (`PROXY_IP_VERIFICATION_UNAVAILABLE`) rather than sharing an untrusted `unknown` bucket. Configure the secret in both places and retry after deployment.
 
 Potential server-side integration credentials include:
 
