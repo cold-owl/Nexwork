@@ -365,3 +365,188 @@ test('D1 v3 routes: community subscriptions, bookmarks, mentorship, organization
     db.close();
   }
 });
+
+
+
+test('Worker completes community accepted answers, revisions, related posts, reputation, and project automations', async () => {
+  const db = new FullSqliteD1();
+  const env = makeEnv(db);
+  try {
+    const register = async (username: string) => call(env, '/api/auth/register', {
+      method: 'POST',
+      body: {
+        username,
+        email: `${username}@example.test`,
+        password: 'StrongPassword123!',
+        displayName: username,
+        skills: ['TypeScript'],
+      },
+    });
+    const ownerReg = await register('route-owner');
+    const responderReg = await register('route-responder');
+    const outsiderReg = await register('route-outsider');
+    assert.equal(ownerReg.status, 201);
+    assert.equal(responderReg.status, 201);
+    assert.equal(outsiderReg.status, 201);
+    const ownerToken = String(ownerReg.json.token);
+    const responderToken = String(responderReg.json.token);
+    const outsiderToken = String(outsiderReg.json.token);
+    const owner = ownerReg.json.user as Record<string, unknown>;
+    const responder = responderReg.json.user as Record<string, unknown>;
+    const ownerId = String(owner.id);
+    const responderId = String(responder.id);
+
+    const now = new Date().toISOString();
+    const postId = 'post-community-route-check';
+    const relatedPostId = 'post-community-route-related';
+    db.raw.prepare(
+      'INSERT INTO community_posts (id, user_id, project_id, category, title, content, reactions_count, is_demo, created_at, updated_at) VALUES (?, ?, NULL, ?, ?, ?, 0, 0, ?, ?)',
+    ).run(postId, ownerId, 'technical', 'Cloudflare Worker D1 index strategy', 'How should indexes improve query performance in a Cloudflare Worker backed by D1?', now, now);
+    db.raw.prepare(
+      'INSERT INTO community_posts (id, user_id, project_id, category, title, content, reactions_count, is_demo, created_at, updated_at) VALUES (?, ?, NULL, ?, ?, ?, 0, 0, ?, ?)',
+    ).run(relatedPostId, responderId, 'technical', 'D1 index and query performance', 'I am comparing indexes to improve query performance in a D1 database.', now, now);
+    const replyId = 'comment-community-route-reply';
+    db.raw.prepare(
+      'INSERT INTO community_post_comments (id, post_id, user_id, content, is_demo, created_at) VALUES (?, ?, ?, ?, 0, ?)',
+    ).run(replyId, postId, responderId, 'Create indexes for frequently filtered columns and validate query plans.', now);
+
+    assert.equal((await call(env, '/api/community/accepted-answers')).status, 200);
+    const unauthorizedAccept = await call(env, `/api/community/${postId}/accept-answer`, {
+      method: 'POST',
+      body: { commentId: replyId },
+    });
+    assert.equal(unauthorizedAccept.status, 401);
+
+    const forbiddenAccept = await call(env, `/api/community/${postId}/accept-answer`, {
+      method: 'POST',
+      token: outsiderToken,
+      body: { commentId: replyId },
+    });
+    assert.equal(forbiddenAccept.status, 403);
+
+    const invalidAccept = await call(env, `/api/community/${postId}/accept-answer`, {
+      method: 'POST',
+      token: ownerToken,
+      body: { commentId: 'comment-from-another-post' },
+    });
+    assert.equal(invalidAccept.status, 400);
+
+    const accepted = await call(env, `/api/community/${postId}/accept-answer`, {
+      method: 'POST',
+      token: ownerToken,
+      body: { commentId: replyId },
+    });
+    assert.equal(accepted.status, 200);
+    assert.equal((accepted.json.accepted as Record<string, unknown>).commentId, replyId);
+
+    const acceptedList = await call(env, '/api/community/accepted-answers');
+    const acceptedMap = acceptedList.json.acceptedAnswers as Record<string, Record<string, unknown>>;
+    assert.equal(acceptedMap[postId].commentId, replyId);
+    assert.equal(acceptedMap[postId].acceptedBy, 'route-owner');
+
+    const update = await call(env, `/api/community/${postId}`, {
+      method: 'PATCH',
+      token: ownerToken,
+      body: {
+        title: 'Updated D1 index strategy',
+        content: 'Updated notes about indexes and query performance in D1.',
+        category: 'technical',
+      },
+    });
+    assert.equal(update.status, 200);
+    const revisions = await call(env, `/api/community/${postId}/revisions`);
+    assert.equal(revisions.status, 200);
+    const revisionItems = revisions.json.revisions as Array<Record<string, unknown>>;
+    assert.equal(revisionItems.length, 1);
+    assert.equal(revisionItems[0].title, 'Cloudflare Worker D1 index strategy');
+    assert.equal(revisionItems[0].editor, 'route-owner');
+
+    const related = await call(env, `/api/community/${postId}/related`);
+    assert.equal(related.status, 200);
+    assert.equal(
+      (related.json.related as Array<Record<string, unknown>>).some((item) => item.id === relatedPostId),
+      true,
+    );
+
+    const reputation = await call(env, '/api/community/reputation/route-responder');
+    assert.equal(reputation.status, 200);
+    const breakdown = reputation.json.reputation as Record<string, unknown>;
+    assert.equal(breakdown.acceptedAnswers, 1);
+    assert.equal(breakdown.publishedPosts, 1);
+
+    // Project fixture for the persisted automation lifecycle.
+    const projectId = 'project-automation-route-check';
+    db.raw.prepare(
+      'INSERT INTO projects (id, slug, owner_id, name, short_description, full_description, category, project_type, maturity_level, difficulty, visibility, license, accepting_contributors, beginners_welcome, collaborators_sought, getting_started, goals_json, contribution_guidelines, code_of_conduct, is_draft, is_demo, last_activity_at, created_at, updated_at) ' +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, 'new_idea', 'idea', 'intermediate', 'public', 'MIT', 1, 1, 3, '', '[]', '', '', 0, 0, ?, ?, ?)",
+    ).run(projectId, 'automation-route-check', ownerId, 'Automation Route Check', 'Testing project automations', 'Project description', 'tools', now, now, now);
+    db.raw.prepare(
+      "INSERT INTO project_members (id, project_id, user_id, role, membership_status, is_demo, joined_at) VALUES (?, ?, ?, 'owner', 'active', 0, ?)",
+    ).run('membership-automation-owner', projectId, ownerId, now);
+    db.raw.prepare(
+      "INSERT INTO project_members (id, project_id, user_id, role, membership_status, is_demo, joined_at) VALUES (?, ?, ?, 'maintainer', 'active', 0, ?)",
+    ).run('membership-automation-maintainer', projectId, responderId, now);
+
+    const base = '/api/projects/automation-route-check/automations';
+    assert.equal((await call(env, base)).status, 401);
+    assert.equal((await call(env, base, { token: outsiderToken })).status, 403);
+    const memberList = await call(env, base, { token: responderToken });
+    assert.equal(memberList.status, 200);
+    assert.deepEqual(memberList.json.automations, []);
+
+    const invalidAutomation = await call(env, base, {
+      method: 'POST',
+      token: ownerToken,
+      body: { name: 'Bad rule', triggerEvent: 'made_up', actionType: 'notify_maintainers' },
+    });
+    assert.equal(invalidAutomation.status, 400);
+
+    const create = await call(env, base, {
+      method: 'POST',
+      token: ownerToken,
+      body: {
+        name: 'Notify project maintainers',
+        triggerEvent: 'task_created',
+        actionType: 'notify_maintainers',
+        config: { channel: 'project' },
+        isEnabled: true,
+        requireConfirmation: true,
+      },
+    });
+    assert.equal(create.status, 201);
+    const rule = create.json.automation as Record<string, unknown>;
+    assert.equal(rule.isEnabled, true);
+    const ruleId = String(rule.id);
+
+    const dryRun = await call(env, `${base}/${encodeURIComponent(ruleId)}/dry-run`, {
+      method: 'POST',
+      token: responderToken,
+    });
+    assert.equal(dryRun.status, 200);
+    const dryRunResult = dryRun.json.result as Record<string, unknown>;
+    assert.equal(dryRunResult.status, 'simulated');
+    assert.equal(dryRunResult.mode, 'dry_run');
+    assert.match(String(dryRunResult.summary), /Dry run/);
+
+    const listAfterDryRun = await call(env, base, { token: responderToken });
+    assert.equal((listAfterDryRun.json.automations as Array<unknown>).length, 1);
+    assert.equal((listAfterDryRun.json.executions as Array<unknown>).length, 1);
+
+    const forbiddenDelete = await call(env, `${base}/${encodeURIComponent(ruleId)}`, {
+      method: 'DELETE',
+      token: outsiderToken,
+    });
+    assert.equal(forbiddenDelete.status, 403);
+
+    const deleted = await call(env, `${base}/${encodeURIComponent(ruleId)}`, {
+      method: 'DELETE',
+      token: ownerToken,
+    });
+    assert.equal(deleted.status, 200);
+    const afterDelete = await call(env, base, { token: ownerToken });
+    assert.deepEqual(afterDelete.json.automations, []);
+    assert.deepEqual(afterDelete.json.executions, []);
+  } finally {
+    db.close();
+  }
+});
