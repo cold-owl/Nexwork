@@ -816,6 +816,16 @@ export function UnifiedTopBar() {
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
+                            onClick={() => toggleFavorite(rm.roomId)}
+                            aria-pressed={isFavorite(rm.roomId)}
+                            aria-label={isFavorite(rm.roomId) ? `Unpin ${rm.roomName} workstation` : `Pin ${rm.roomName} workstation for quick switching`}
+                            title={isFavorite(rm.roomId) ? 'Remove pinned workstation' : 'Pin for one-step workstation switching'}
+                            className="h-7 w-7 text-ink-muted hover:text-amber flex items-center justify-center cursor-pointer"
+                          >
+                            <Star className={`w-3.5 h-3.5 ${isFavorite(rm.roomId) ? 'fill-amber text-amber' : ''}`} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openAppRoute(targetRoute)}
                             aria-label={`Open ${rm.roomName} workspace`}
                             title="Open workspace directly"
@@ -956,6 +966,16 @@ export function UnifiedTopBar() {
                                     <span className="font-mono text-[9.5px] text-ink-muted shrink-0">
                                       {rm.floorLabel}
                                     </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleFavorite(rm.roomId)}
+                                    aria-pressed={isFavorite(rm.roomId)}
+                                    aria-label={isFavorite(rm.roomId) ? `Unpin ${rm.roomName} workstation` : `Pin ${rm.roomName} workstation for quick switching`}
+                                    title={isFavorite(rm.roomId) ? 'Remove pinned workstation' : 'Pin for one-step workstation switching'}
+                                    className="h-7 w-7 text-ink-muted hover:text-amber flex items-center justify-center cursor-pointer shrink-0"
+                                  >
+                                    <Star className={`w-3.5 h-3.5 ${isFavorite(rm.roomId) ? 'fill-amber text-amber' : ''}`} aria-hidden="true" />
                                   </button>
                                   <button
                                     type="button"
