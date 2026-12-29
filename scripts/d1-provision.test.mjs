@@ -399,7 +399,7 @@ test('evaluateAdditiveUpgradeState approves contiguous baseline upgrade through 
   assert.equal(ready.safeToMigrate, true);
   assert.equal(ready.pendingMigrations.length, 29);
   assert.equal(ready.pendingMigrations[0], '0005_phase2_collaboration.sql');
-  assert.equal(ready.pendingMigrations.at(-1), '0031_realtime_tickets.sql');
+  assert.equal(ready.pendingMigrations.at(-1), '0033_user_personalization.sql');
 
   // Simulate unsafe manual application of 0018 on top of 0001-0004
   const skippedObjects = [
@@ -523,7 +523,7 @@ test('upgrade preflight permits only the declared pre-0023 legacy tables and pro
   );
 });
 
-test('full 0001-0033 SQLite migration sequence passes evaluateFullSchemaVerification with 190 tables, append-only triggers, and 0 FK issues', () => {
+test('full 0001-0033 SQLite migration sequence passes evaluateFullSchemaVerification with 192 tables, append-only triggers, and 0 FK issues', () => {
   const db = loadLocalMigratedDbThrough(ALL_MIGRATIONS_FULL);
   try {
     const objects = db
