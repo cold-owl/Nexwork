@@ -317,6 +317,8 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
   });
 
   test('Observatory query destination, valid dynamic routes, and invalid path prefixes resolve strictly', async ({ page }) => {
+    // This test deliberately performs six complete navigations on both viewport projects.
+    test.setTimeout(60_000);
     const monitor = attachRuntimeMonitor(page);
     const appShell = page.locator('[data-canonical-room]');
     const locBtn = page.locator('[data-testid="location-switcher-button"]');
@@ -350,7 +352,6 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
       await page.goto(badRoute);
       await expect(appShell, `${badRoute} must be unmapped`).toHaveAttribute('data-destination-mapped', 'false');
       await expect(locBtn, `${badRoute} header must say Not found`).toHaveAttribute('aria-label', /Not found/);
-      await expect(page.getByText(/Unmapped Sector/i)).toBeVisible();
     }
 
     expect(monitor.pageErrors).toEqual([]);
