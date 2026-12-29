@@ -20,6 +20,10 @@
  * - Never exposes session tokens in browser JSON responses when `X-Draftwork-Cookie-Only: 1` is sent.
  */
 import { resolveConfiguredUpstreamOrigin } from '../../src/lib/runtimeConfig.ts';
+import {
+  createTrustedProxyIpHeaders,
+  TRUSTED_PROXY_IP_HEADERS,
+} from '../../src/lib/trustedProxyIp.ts';
 
 export const SESSION_COOKIE_NAME = 'draftwork_session';
 
@@ -69,6 +73,7 @@ export interface ProxyEnv {
   DRAFTWORK_API_ORIGIN?: string;
   ALLOWED_UPSTREAM_ORIGINS?: string;
   ENVIRONMENT?: string;
+  PROXY_IP_HMAC_SECRET?: string;
 }
 
 export interface PagesFunctionContext {
@@ -149,9 +154,12 @@ const UNTRUSTED_FORWARDING_HEADERS = new Set<string>([
   'forwarded',
   'true-client-ip',
   'x-client-ip',
+  TRUSTED_PROXY_IP_HEADERS.ip,
+  TRUSTED_PROXY_IP_HEADERS.timestamp,
+  TRUSTED_PROXY_IP_HEADERS.signature,
 ]);
 
-function buildUpstreamHeaders(request: Request, incomingUrl: URL): Headers {
+async function buildUpstreamHeaders(request: Request, incomingUrl: URL, env: ProxyEnv): Promise<Headers> {
   const out = new Headers();
   request.headers.forEach((value, key) => {
     const lower = key.toLowerCase();
@@ -161,11 +169,15 @@ function buildUpstreamHeaders(request: Request, incomingUrl: URL): Headers {
     out.set(key, value);
   });
 
-  // Derive forwarded client IP strictly from Cloudflare's edge header (never client-supplied headers)
-  const clientIp = request.headers.get('cf-connecting-ip')?.trim();
-  if (clientIp) {
-    out.set('x-forwarded-for', clientIp);
-  }
+  // Sign Cloudflare's edge-observed IP for the cross-zone Worker hop. The Worker
+  // verifies the HMAC before using it; unsigned forwarding headers are never trusted.
+  const signedIpHeaders = await createTrustedProxyIpHeaders(
+    env.PROXY_IP_HMAC_SECRET ?? '',
+    request.headers.get('cf-connecting-ip'),
+    request.method,
+    incomingUrl.pathname,
+  );
+  signedIpHeaders?.forEach((value, key) => out.set(key, value));
 
   // Ensure mutating same-origin requests carry an exact Origin for Worker CSRF enforcement
   const method = request.method.toUpperCase();
@@ -224,7 +236,7 @@ export async function proxyApiRequest(
   try {
     upstreamResponse = await fetchImpl(upstreamUrl.toString(), {
       method,
-      headers: buildUpstreamHeaders(request, incomingUrl),
+      headers: await buildUpstreamHeaders(request, incomingUrl, env),
       body: requestBody && requestBody.byteLength > 0 ? requestBody : undefined,
       redirect: 'manual',
     });
