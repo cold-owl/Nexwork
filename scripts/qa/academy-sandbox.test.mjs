@@ -18,6 +18,6 @@ test('Academy sandbox document and generated Worker source are valid JavaScript'
   assert.doesNotThrow(() => new vm.Script(workerSource, { filename: 'academy-sandbox.worker.js' }));
 
   assert.match(inlineScript, /self\.origin === 'null'/);
-  assert.match(inlineScript, /worker-src blob:/);
-  assert.match(inlineScript, /connect-src 'none'/);
+  assert.match(html, /worker-src blob:/);
+  assert.match(html, /connect-src 'none'/);
 });
