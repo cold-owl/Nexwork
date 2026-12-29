@@ -12,8 +12,6 @@ import { useAuth } from './AuthContext';
 import { apiRequest } from '../services/api';
 import {
   DEFAULT_PERSONALIZATION_PREFS,
-  PERSONALIZATION_STORAGE_KEY,
-  WORKSPACE_RESTORE_STORAGE_KEY,
   getPersonalizationStorageKey,
   getWorkspaceRestoreStorageKey,
   parsePersonalizationPrefs,
@@ -160,7 +158,6 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
   const updatePrefs = useCallback(
     (patch: Partial<NocturnePersonalizationPrefs>) => {
       setPrefs((prev) => {
-        const next = sanitizePersonalizationPrefs({ ...prev, ...patch });
         const base = ownerUserId === userId ? prev : readLocalPrefs(userId);
         const clean = sanitizePersonalizationPrefs({ ...base, ...patch });
         writeLocalPrefs(clean, userId);
@@ -188,8 +185,8 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
   );
 
   const isFavorite = useCallback(
-    (roomId: string) => prefs.favoriteRoomIds.includes(roomId),
-    [prefs.favoriteRoomIds],
+    (roomId: string) => activePrefs.favoriteRoomIds.includes(roomId),
+    [activePrefs.favoriteRoomIds],
   );
 
   const dismissRecommendation = useCallback(
