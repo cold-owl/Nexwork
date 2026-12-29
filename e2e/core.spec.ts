@@ -19,6 +19,8 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
   });
 
   test('primary routes render without runtime crashes or horizontal overflow', async ({ page }) => {
+    // Full navigations remount the spatial world; allow sufficient time for the seven-route sweep.
+    test.setTimeout(90_000);
     const monitor = attachRuntimeMonitor(page);
     for (const route of ['/discover', '/community', '/gaming', '/nysor', '/repositories', '/login', '/register']) {
       await page.goto(route);
