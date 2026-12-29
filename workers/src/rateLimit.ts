@@ -10,8 +10,8 @@ import type { D1Database } from './types.ts';
  *   `true-client-ip` headers.
  * - Keys are truncated SHA-256 hashes of (bucket + ':' + clientIp) so raw IP
  *   addresses are never stored in D1 or retained in memory/logs.
- * - Uses atomic D1 SQLite upsert (`INSERT ... ON CONFLICT DO UPDATE ... RETURNING`)
- *   so concurrent requests across isolates cannot bypass limits.
+ * - Uses a single atomic D1 `INSERT ... SELECT ... RETURNING` against timestamped
+ *   events, preserving an exact rolling window under concurrent requests.
  * - Gracefully falls back to the in-memory per-isolate limiter only when no D1
  *   binding is supplied (e.g. local unit tests or dev without DB).
  */
@@ -50,11 +50,15 @@ export function resetRateLimiterForTests(): void {
  * Extract trusted client IP strictly from Cloudflare's verified edge header.
  * Untrusted client-supplied forwarding headers are intentionally ignored.
  */
-export function extractTrustedClientIp(request: Request): string {
+function isSafeClientIp(value: string): boolean {
+  return value.length > 0 && value.length <= 128 && /^[0-9a-fA-F:.]+$/.test(value);
+}
+
+export function extractTrustedClientIp(request: Request, verifiedProxyIp?: string): string {
+  // Only callers that have already verified the Pages HMAC may provide this override.
+  if (verifiedProxyIp && isSafeClientIp(verifiedProxyIp)) return verifiedProxyIp;
   const cfIp = request.headers.get('cf-connecting-ip')?.trim();
-  if (cfIp && cfIp.length <= 128 && !/[\r\n\0]/.test(cfIp)) {
-    return cfIp;
-  }
+  if (cfIp && isSafeClientIp(cfIp)) return cfIp;
   return 'unknown';
 }
 
