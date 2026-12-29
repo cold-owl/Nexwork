@@ -54,7 +54,8 @@ import {
   verifyCsrf,
 } from './http.ts';
 import { toPublicUser } from './mappers.ts';
-import { checkDistributedRateLimit, RATE_LIMIT_POLICIES } from './rateLimit.ts';
+import { checkDistributedRateLimit, extractTrustedClientIp, RATE_LIMIT_POLICIES } from './rateLimit.ts';
+import { verifyTrustedProxyIpHeaders } from '../../src/lib/trustedProxyIp.ts';
 import {
   addCommunityComment,
   addDiscussionComment,
@@ -183,6 +184,13 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
 
   const transport = resolveSessionTransport(env);
   const { token, source: authSource } = extractSessionToken(request, env);
+  const verifiedProxyIp = await verifyTrustedProxyIpHeaders(
+    request.headers,
+    env.PROXY_IP_HMAC_SECRET,
+    method,
+    pathname,
+  );
+  const trustedClientIp = verifiedProxyIp ?? extractTrustedClientIp(request);
 
   // CSRF / Origin validation on all state-changing routes
   const csrf = verifyCsrf(request, env, authSource);
@@ -206,7 +214,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     pathname === '/api/academy/plan/generate' ||
     pathname === '/api/academy/mentor/ask';
   if (isAuthEndpoint && method === 'POST') {
-    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.auth);
+    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.auth, Date.now(), trustedClientIp);
     if (!rl.allowed) {
       return jsonResponse(
         { error: 'Too many authentication attempts. Please wait before trying again.' },
@@ -217,7 +225,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       );
     }
   } else if (isAiEndpoint && isMutatingMethod(method)) {
-    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.ai);
+    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.ai, Date.now(), trustedClientIp);
     if (!rl.allowed) {
       return jsonResponse(
         { error: 'Too many AI requests. Please wait before trying again.' },
@@ -228,7 +236,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       );
     }
   } else if (isMutatingMethod(method)) {
-    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.mutation);
+    const rl = await checkDistributedRateLimit(env.DB, request, RATE_LIMIT_POLICIES.mutation, Date.now(), trustedClientIp);
     if (!rl.allowed) {
       return jsonResponse(
         { error: 'Rate limit exceeded. Please try again shortly.' },
