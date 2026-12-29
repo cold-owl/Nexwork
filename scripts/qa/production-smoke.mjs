@@ -70,6 +70,60 @@ function getHeader(headers, name) {
 }
 
 /**
+ * Validate the dedicated Academy sandbox document independently from the app shell.
+ * Dynamic compilation is permitted only in the opaque-origin frame; its policy must
+ * deny network access and the response must not grant same-origin framing privileges.
+ */
+export function evaluateAcademySandboxResponse({ status, headers, text }) {
+  const contentType = getHeader(headers, 'content-type') ?? '';
+  const contentSecurityPolicy = getHeader(headers, 'content-security-policy') ?? '';
+  const frameOptions = getHeader(headers, 'x-frame-options') ?? '';
+  const csp = contentSecurityPolicy.toLowerCase();
+  const body = typeof text === 'string' ? text : '';
+
+  const tests = [
+    {
+      id: 'academy:sandbox:availability',
+      area: 'Academy Security',
+      name: 'Opaque-origin Academy sandbox document is served as HTML',
+      passed: status === 200 && contentType.toLowerCase().includes('text/html') && body.includes('isOpaqueSandbox'),
+      reason: 'Expected HTTP 200, text/html and the opaque-origin guard in the sandbox document.',
+    },
+    {
+      id: 'academy:sandbox:frame-policy',
+      area: 'Academy Security',
+      name: 'Academy sandbox is restricted to same-site embedding',
+      passed: frameOptions.trim().toLowerCase() === 'sameorigin' && csp.includes("frame-ancestors 'self'") && csp.includes('sandbox allow-scripts'),
+      reason: 'Expected X-Frame-Options SAMEORIGIN, frame-ancestors self and sandbox allow-scripts.',
+    },
+    {
+      id: 'academy:sandbox:network-policy',
+      area: 'Academy Security',
+      name: 'Academy sandbox denies network access and scopes dynamic execution',
+      passed: csp.includes("default-src 'none'") &&
+        csp.includes("script-src 'unsafe-inline' 'unsafe-eval'") &&
+        csp.includes('worker-src blob:') &&
+        csp.includes("connect-src 'none'") &&
+        !csp.includes('https:') &&
+        !csp.includes('http:'),
+      reason: 'Expected default-src none, dynamic compilation only in the sandbox document, blob Worker support and connect-src none.',
+    },
+    {
+      id: 'academy:sandbox:origin-guard',
+      area: 'Academy Security',
+      name: 'Academy sandbox requires an opaque origin',
+      passed: body.includes("self.origin === 'null'") && body.includes('parentWindow !== window') && !body.includes('allow-same-origin'),
+      reason: 'Expected an opaque-origin runtime guard and no allow-same-origin iframe permission.',
+    },
+  ];
+
+  return tests.map((item) => ({
+    ...item,
+    status: item.passed ? STATUS.PASS : STATUS.FAIL,
+  }));
+}
+
+/**
  * Run strictly read-only smoke checks against frontend, same-origin proxy, and Worker API.
  * Never performs mutations, logins, or destructive operations.
  */
@@ -219,6 +273,35 @@ export async function runProductionSmokeChecks({
       reason: validationError ?? 'Schema and status verified; no secret leaks detected.',
     });
     return parsed.value;
+  }
+
+  // 1a. The isolated Academy execution surface has a deliberately different CSP.
+  const academySandbox = await safeReadFetch(fetchImpl, `${cleanFrontend}/academy-sandbox.html`, { timeoutMs });
+  if (!academySandbox.ok) {
+    checks.push({
+      id: 'academy:sandbox:availability',
+      area: 'Academy Security',
+      name: 'Opaque-origin Academy sandbox document is reachable',
+      status: STATUS.FAIL,
+      durationMs: academySandbox.durationMs,
+      reason: `Network error: ${academySandbox.error}`,
+    });
+  } else {
+    for (const result of evaluateAcademySandboxResponse({
+      status: academySandbox.status,
+      headers: academySandbox.headers,
+      text: academySandbox.text,
+    })) {
+      checks.push({
+        id: result.id,
+        area: result.area,
+        name: result.name,
+        status: result.status,
+        httpStatus: academySandbox.status,
+        durationMs: academySandbox.durationMs,
+        reason: result.passed ? 'Sandbox isolation policy verified.' : result.reason,
+      });
+    }
   }
 
   // 2. Worker API & Same-Origin Proxy Health
