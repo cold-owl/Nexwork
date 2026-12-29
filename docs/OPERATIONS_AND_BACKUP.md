@@ -2,7 +2,7 @@
 
 **Worker:** `draftwork-api`  
 **D1 database configured in repository:** `draftwork-db` (`9cc4c558-81e7-4e24-bd7c-67262d55850f`)  
-**Migration source:** `database/migrations/` (`0001`–`0026`)
+**Migration source:** `database/migrations/` (`0001`–`0033`)
 
 ## 1. State and evidence
 
@@ -13,7 +13,7 @@ Keep these states separate:
 - **Remote D1 state:** the actual `d1_migrations` ledger and schema observed by a read-only remote check.
 - **Deployed runtime state:** the Worker version and bindings currently serving requests.
 
-The last documented in-memory rehearsal covered 25 migrations (175 tables, 208 indexes, 35 triggers, zero FK issues). Migration 0026 was added afterward and contributes 8 tables and 5 indexes without adding triggers. The resulting expected schema totals are therefore 183 tables, 213 indexes and 35 triggers, but the extended 26-migration chain has not yet been freshly rehearsed. These figures are repository-derived expectations, not new test results. Local rehearsal does not establish the remote D1 state.
+The current in-memory SQLite rehearsal covers all 33 migrations and verifies the expected full schema: 192 tables, 228 indexes, 35 triggers, and zero foreign-key violations. The rehearsal also checks critical migration invariants, including the row-preserving rebuild in migration 0030. This is a repository/CI validation result, not evidence that remote production D1 has applied the same migrations. Production migration state must be established from the remote `d1_migrations` ledger and schema.
 
 Do not claim a production migration or deployment has occurred unless the corresponding remote operation and result have been observed.
 
@@ -41,6 +41,13 @@ The current economy migration sequence is:
 - `0024_economy_hardening.sql` — additive DP idempotency, reversal/refund, entitlement and reward-outbox hardening.
 - `0025_atomic_review_outbox.sql` — additive acceptance action identifiers and indexes to keep review acceptance and reward-outbox creation atomic.
 - `0026_the_academy.sql` — additive persistent Academy learner profiles, lesson progress, concept mastery, submissions, mentor messages and forum tables.
+- `0027_ai_authored_academy_plans.sql` — adds persisted, versioned AI-authored learner plans and private answer-key storage.
+- `0028_academy_integrity_and_quotas.sql` — adds Academy integrity, usage-quota and reservation controls.
+- `0029_distributed_rate_limits.sql` — introduces the first D1-backed distributed rate-limit bucket schema.
+- `0030_academy_session_lifecycle.sql` — rebuilds Academy lesson sessions while preserving learner session data and adding verified video metadata and replay-safe lifecycle fields.
+- `0031_realtime_tickets.sql` — adds short-lived, hashed, single-use realtime WebSocket tickets.
+- `0032_sliding_rate_limit_events.sql` — adds exact rolling-window rate-limit events to correct fixed-window boundary behaviour.
+- `0033_user_personalization.sql` — persists account-scoped Nocturne personalization preferences.
 
 See `docs/economy/MIGRATION_RUNBOOK.md` for the full preconditions and verification procedure. Never apply remote migrations without explicit approval for the exact environment and operation.
 
