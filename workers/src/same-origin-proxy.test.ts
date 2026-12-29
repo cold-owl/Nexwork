@@ -14,6 +14,7 @@ const TEST_UPSTREAM_ORIGIN = 'https://draftwork-api.saikiadhrishit.workers.dev';
 const TEST_PROXY_ENV = {
   DRAFTWORK_API_ORIGIN: TEST_UPSTREAM_ORIGIN,
   ALLOWED_UPSTREAM_ORIGINS: TEST_UPSTREAM_ORIGIN,
+  PROXY_IP_HMAC_SECRET: 'test-proxy-secret-that-is-at-least-32-bytes-long',
 };
 import worker from './index.ts';
 import type { D1Database, D1PreparedStatement, D1Result, Env } from './types.ts';
@@ -103,9 +104,20 @@ function makeDualEnv(db: D1Database): Env {
     APP_NAME: 'Draftwork',
     ENVIRONMENT: 'production',
     ALLOWED_ORIGINS: 'https://draftwork-ewr.pages.dev,http://localhost:3000',
+    PROXY_IP_HMAC_SECRET: 'test-proxy-secret-that-is-at-least-32-bytes-long',
     SESSION_TRANSPORT: 'dual',
     COOKIE_SAME_SITE: 'none',
   };
+}
+
+async function proxyApiRequestWithEdgeIp(
+  context: Parameters<typeof proxyApiRequest>[0],
+  fetcher: typeof fetch,
+): Promise<Response> {
+  const headers = new Headers(context.request.headers);
+  headers.set('cf-connecting-ip', '198.51.100.88');
+  const request = new Request(context.request, { headers });
+  return proxyApiRequest({ ...context, request }, fetcher);
 }
 
 function extractSessionCookie(headers: Headers): string | null {
@@ -262,7 +274,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
 
   try {
     // 1. Register through proxy WITH X-Draftwork-Cookie-Only: 1 -> token MUST be stripped from JSON
-    const regRes = await proxyApiRequest(
+    const regRes = await proxyApiRequestWithEdgeIp(
       {
         request: new Request('https://draftwork-ewr.pages.dev/api/auth/register', {
           method: 'POST',
@@ -302,7 +314,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     assert.equal((regJson.user as Record<string, unknown>).username, 'shield-user');
 
     // 2. Non-cookie-only API clients keep backward-compatible { user, token } response
-    const apiLoginRes = await proxyApiRequest(
+    const apiLoginRes = await proxyApiRequestWithEdgeIp(
       {
         request: new Request('https://draftwork-ewr.pages.dev/api/auth/login', {
           method: 'POST',
@@ -324,7 +336,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     assert.equal(typeof apiLoginJson.token, 'string');
 
     // 3. Browser cookie-only login persists across reload & reopen via cookie alone
-    const cookieLoginRes = await proxyApiRequest(
+    const cookieLoginRes = await proxyApiRequestWithEdgeIp(
       {
         request: new Request('https://draftwork-ewr.pages.dev/api/auth/login', {
           method: 'POST',
@@ -350,7 +362,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     assert.ok(sessionCookieHeader.startsWith('draftwork_session='));
 
     // /api/auth/me with cookie only (no Authorization header)
-    const meRes = await proxyApiRequest(
+    const meRes = await proxyApiRequestWithEdgeIp(
       {
         request: new Request('https://draftwork-ewr.pages.dev/api/auth/me', {
           headers: { cookie: sessionCookieHeader },
@@ -428,7 +440,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     assert.equal(badCors.headers.get('access-control-allow-origin'), null);
 
     // 5. Logout revokes session server-side and clears cookie
-    const logoutRes = await proxyApiRequest(
+    const logoutRes = await proxyApiRequestWithEdgeIp(
       {
         request: new Request('https://draftwork-ewr.pages.dev/api/auth/logout', {
           method: 'POST',
@@ -446,7 +458,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     const clearedCookie = extractSessionCookie(logoutRes.headers);
     assert.ok(clearedCookie && /Max-Age=0/i.test(clearedCookie));
 
-    const afterLogoutMe = await proxyApiRequest(
+    const afterLogoutMe = await proxyApiRequestWithEdgeIp(
       {
         request: new Request('https://draftwork-ewr.pages.dev/api/auth/me', {
           headers: { cookie: sessionCookieHeader },
@@ -460,7 +472,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     assert.match(extractSessionCookie(afterLogoutMe.headers) ?? '', /Max-Age=0/i);
 
     // 6. Expired session returns null / 401 and clears stale cookie
-    const relogin = await proxyApiRequest(
+    const relogin = await proxyApiRequestWithEdgeIp(
       {
         request: new Request('https://draftwork-ewr.pages.dev/api/auth/login', {
           method: 'POST',
@@ -482,7 +494,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     const expiredCookieHeader = extractSessionCookie(relogin.headers)?.split(';')[0] ?? '';
     db.raw.prepare("UPDATE sessions SET expires_at = '2020-01-01T00:00:00.000Z'").run();
 
-    const expiredMe = await proxyApiRequest(
+    const expiredMe = await proxyApiRequestWithEdgeIp(
       {
         request: new Request('https://draftwork-ewr.pages.dev/api/auth/me', {
           headers: { cookie: expiredCookieHeader },
@@ -494,7 +506,7 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     assert.equal(((await expiredMe.json()) as { user: unknown }).user, null);
     assert.match(extractSessionCookie(expiredMe.headers) ?? '', /Max-Age=0/i);
 
-    const expiredPrivate = await proxyApiRequest(
+    const expiredPrivate = await proxyApiRequestWithEdgeIp(
       {
         request: new Request('https://draftwork-ewr.pages.dev/api/organizations', {
           method: 'POST',
