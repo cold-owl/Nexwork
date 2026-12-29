@@ -29,13 +29,10 @@ function createRunId(): string {
 }
 
 /**
- * Executes JavaScript strictly inside a dedicated, terminable same-origin Web Worker.
- *
- * Guarantees:
- * - Off the main UI thread (infinite loops cannot freeze the renderer).
- * - Terminated unconditionally via `worker.terminate()` on timeout, completion, or cancel.
- * - Enforces strict input byte size, output length, test count, and wall-clock timeout.
- * - Results are strictly advisory and never sent as verified grading evidence.
+ * Executes untrusted JavaScript in a dedicated Worker created by a sandboxed
+ * iframe with a unique opaque origin. The frame has no same-origin access and
+ * a restrictive CSP (connect-src 'none'); Worker APIs are further removed from
+ * the guest global. Results remain advisory and never count as verified grading.
  */
 export function runJavascriptInIsolatedWorker(
   code: string,
@@ -53,11 +50,11 @@ export function runJavascriptInIsolatedWorker(
     });
   }
 
-  if (typeof Worker === 'undefined') {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
     return Promise.resolve({
       output: '',
       tests: [],
-      error: 'Web Worker execution is unavailable in this browser environment.',
+      error: 'The browser sandbox is unavailable in this environment.',
       timedOut: false,
       truncated: false,
     });
@@ -65,31 +62,32 @@ export function runJavascriptInIsolatedWorker(
 
   return new Promise<SandboxRunResult>((resolve) => {
     const runId = createRunId();
-    let worker: Worker;
-    try {
-      worker = new Worker(
-        new URL('../components/academy/academySandbox.worker.ts', import.meta.url),
-        { type: 'module', name: 'academy-advisory-sandbox' },
-      );
-    } catch {
-      resolve({
-        output: '',
-        tests: [],
-        error: 'Could not start the isolated execution Worker under current browser security policy.',
-        timedOut: false,
-        truncated: false,
-      });
-      return;
-    }
+    const frame = document.createElement('iframe');
+    frame.title = 'Isolated Academy JavaScript execution';
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.referrerPolicy = 'no-referrer';
+    frame.style.position = 'fixed';
+    frame.style.left = '-10000px';
+    frame.style.top = '0';
+    frame.style.width = '1px';
+    frame.style.height = '1px';
+    frame.style.border = '0';
+    frame.style.opacity = '0';
+    frame.style.pointerEvents = 'none';
 
     let settled = false;
     let timer = 0;
 
     const cleanup = () => {
       window.clearTimeout(timer);
-      worker.onmessage = null;
-      worker.onerror = null;
-      worker.terminate();
+      window.removeEventListener('message', onMessage);
+      try {
+        frame.contentWindow?.postMessage({ type: 'academy-sandbox-cancel', runId }, '*');
+      } catch {
+        // The frame may not have completed navigation yet.
+      }
+      frame.remove();
     };
 
     const finish = (result: SandboxRunResult) => {
@@ -99,65 +97,72 @@ export function runJavascriptInIsolatedWorker(
       resolve(result);
     };
 
-    worker.onmessage = (event: MessageEvent) => {
-      if (settled) return;
+    const onMessage = (event: MessageEvent) => {
+      if (settled || event.source !== frame.contentWindow || event.origin !== 'null') return;
       const data = event.data as Record<string, unknown> | null;
-      if (!data || data.type !== 'academy-worker-result' || data.runId !== runId) return;
-      const output = typeof data.output === 'string' ? data.output.slice(0, MAX_SANDBOX_OUTPUT_CHARS + 64) : '';
+      if (!data || data.type !== 'academy-sandbox-result' || data.runId !== runId || data.opaqueOrigin !== true) {
+        return;
+      }
+
       const rawTests = Array.isArray(data.tests) ? data.tests.slice(0, MAX_SANDBOX_TESTS) : [];
       const tests: SandboxTestResult[] = rawTests
-        .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
-        .map((t) => ({
-          name: typeof t.name === 'string' ? t.name.slice(0, 120) : 'test',
-          passed: Boolean(t.passed),
-          actual: typeof t.actual === 'string' ? t.actual.slice(0, MAX_TEST_VALUE_CHARS + 24) : undefined,
-          expected: typeof t.expected === 'string' ? t.expected.slice(0, MAX_TEST_VALUE_CHARS + 24) : undefined,
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item) => ({
+          name: typeof item.name === 'string' ? item.name.slice(0, 120) : 'test',
+          passed: Boolean(item.passed),
+          actual: typeof item.actual === 'string' ? item.actual.slice(0, MAX_TEST_VALUE_CHARS + 24) : undefined,
+          expected: typeof item.expected === 'string' ? item.expected.slice(0, MAX_TEST_VALUE_CHARS + 24) : undefined,
         }));
+
       finish({
-        output,
+        output: typeof data.output === 'string' ? data.output.slice(0, MAX_SANDBOX_OUTPUT_CHARS + 64) : '',
         tests,
-        error: data.ok ? null : typeof data.error === 'string' ? data.error.slice(0, 1_000) : 'Execution error.',
-        timedOut: false,
+        error: data.ok ? null : typeof data.error === 'string' ? data.error.slice(0, 1_000) : 'Sandbox execution failed.',
+        timedOut: Boolean(data.timedOut),
         truncated: Boolean(data.truncated),
       });
     };
 
-    worker.onerror = (event: ErrorEvent) => {
-      event.preventDefault();
+    window.addEventListener('message', onMessage);
+    frame.addEventListener('load', () => {
+      frame.contentWindow?.postMessage({
+        type: 'academy-sandbox-run',
+        runId,
+        code,
+        tests: testCases.slice(0, MAX_SANDBOX_TESTS),
+      }, '*');
+    }, { once: true });
+    frame.addEventListener('error', () => {
       finish({
         output: '',
         tests: [],
-        error: event.message ? event.message.slice(0, 500) : 'Isolated Worker terminated due to a runtime error.',
+        error: 'The opaque-origin sandbox frame could not be loaded.',
         timedOut: false,
         truncated: false,
       });
-    };
-
-    onRegisterCleanup?.(() => {
-      finish({
-        output: '',
-        tests: [],
-        error: 'Sandbox run cancelled and Worker terminated.',
-        timedOut: false,
-        truncated: false,
-      });
-    });
+    }, { once: true });
 
     timer = window.setTimeout(() => {
       finish({
         output: '',
         tests: [],
-        error: `Execution terminated after ${SANDBOX_TIMEOUT_MS}ms timeout (check for infinite loops or heavy recursion).`,
+        error: `Execution did not return within ${SANDBOX_TIMEOUT_MS + 900}ms. The sandbox frame was terminated.`,
         timedOut: true,
         truncated: false,
       });
-    }, SANDBOX_TIMEOUT_MS);
+    }, SANDBOX_TIMEOUT_MS + 900);
 
-    worker.postMessage({
-      type: 'academy-worker-run',
-      runId,
-      code,
-      tests: testCases.slice(0, MAX_SANDBOX_TESTS),
+    onRegisterCleanup?.(() => {
+      finish({
+        output: '',
+        tests: [],
+        error: 'Sandbox run cancelled and its opaque-origin frame was removed.',
+        timedOut: false,
+        truncated: false,
+      });
     });
+
+    frame.src = new URL('/academy-sandbox.html', window.location.href).toString();
+    document.body.appendChild(frame);
   });
 }
