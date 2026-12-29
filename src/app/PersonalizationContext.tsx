@@ -17,6 +17,7 @@ import {
   parsePersonalizationPrefs,
   parseWorkspaceRestoreSnapshot,
   sanitizePersonalizationPrefs,
+  sanitizePersonalizationPrefsPatch,
   toggleFavoriteRoom,
   type NocturnePersonalizationPrefs,
   type WorkspaceRestoreSnapshot,
@@ -134,14 +135,14 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
   }, [userId, clearPendingServerSync]);
 
   const scheduleServerSync = useCallback(
-    (next: NocturnePersonalizationPrefs) => {
+    (patch: Partial<NocturnePersonalizationPrefs>) => {
       clearPendingServerSync();
-      if (!user || ownerUserId !== userId || !hydrated) return;
+      if (!user || ownerUserId !== userId || !hydrated || Object.keys(patch).length === 0) return;
       syncTimerRef.current = window.setTimeout(() => {
         syncTimerRef.current = null;
         apiRequest('/api/users/me/personalization', {
           method: 'PATCH',
-          body: JSON.stringify(next),
+          body: JSON.stringify(patch),
         }).catch(() => {
           // Non-blocking background sync
         });
@@ -162,7 +163,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
         const base = ownerUserId === userId ? prev : readLocalPrefs(userId);
         const clean = sanitizePersonalizationPrefs({ ...base, ...patch });
         writeLocalPrefs(clean, userId);
-        scheduleServerSync(clean);
+        scheduleServerSync(sanitizePersonalizationPrefsPatch(patch));
         return clean;
       });
     },
@@ -179,7 +180,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
           favoriteRoomIds: toggleFavoriteRoom(base.favoriteRoomIds, roomId),
         });
         writeLocalPrefs(next, userId);
-        scheduleServerSync(next);
+        scheduleServerSync({ favoriteRoomIds: next.favoriteRoomIds });
         return next;
       });
     },
@@ -202,7 +203,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
           dismissedRecommendationIds: [recId, ...base.dismissedRecommendationIds].slice(0, 40),
         });
         writeLocalPrefs(next, userId);
-        scheduleServerSync(next);
+        scheduleServerSync({ dismissedRecommendationIds: next.dismissedRecommendationIds });
         return next;
       });
     },
