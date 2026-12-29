@@ -174,4 +174,9 @@ test('Runtime parity, proxy direct-only invariants, and no shadowed Worker dupli
   assert.ok(summary.expressPreviewAdapter >= 25, 'Expected Express preview adapters for ecosystem & economy');
   assert.equal(summary.deprecated501, 1, 'Only legacy /api/github/callback should remain deprecated-501');
   assert.equal(summary.notImplemented501, 0, 'All explicitly registered Worker routes must have an implemented handler');
+  assert.deepEqual(
+    API_ENDPOINT_REGISTRY.filter((entry) => entry.worker === 'missing').map((entry) => `${entry.method} ${entry.path}`),
+    [],
+    'Every registered API endpoint must have an explicit Worker implementation or capability state',
+  );
 });
