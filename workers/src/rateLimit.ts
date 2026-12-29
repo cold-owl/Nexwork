@@ -29,6 +29,7 @@ export interface RateLimitPolicy {
 export interface RateLimitResult {
   allowed: boolean;
   retryAfterSeconds: number;
+  unavailable?: boolean;
 }
 
 export const RATE_LIMIT_POLICIES: Record<'auth' | 'ai' | 'mutation', RateLimitPolicy> = {
@@ -113,8 +114,10 @@ export async function checkDistributedRateLimit(
   policy: RateLimitPolicy,
   nowMs = Date.now(),
   verifiedProxyIp?: string,
+  allowMemoryFallback = true,
 ): Promise<RateLimitResult> {
   if (!db) {
+    if (!allowMemoryFallback) return { allowed: false, retryAfterSeconds: 60, unavailable: true };
     return checkRateLimit(request, policy, nowMs, verifiedProxyIp);
   }
 
@@ -161,8 +164,9 @@ export async function checkDistributedRateLimit(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (/no such table/i.test(message)) {
-      // Migration 0032 is required in production. Keep legacy local fixtures usable,
-      // but do not silently pretend to be distributed if the new table is absent.
+      // Migration 0032 is mandatory in production. Never silently downgrade a
+      // distributed production limit to an isolate-local bucket.
+      if (!allowMemoryFallback) return { allowed: false, retryAfterSeconds: 60, unavailable: true };
       return checkRateLimit(request, policy, nowMs, verifiedProxyIp);
     }
     throw err;
