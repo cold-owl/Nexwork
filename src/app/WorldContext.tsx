@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useAuth } from './AuthContext';
 import { useSpatial } from './SpatialContext';
@@ -35,17 +35,26 @@ import {
 } from '../lib/spatialTransitionManager';
 import type { CommunityPost, ProjectSummary } from '../types/domain';
 import {
+  applyNavigationToHistory,
+  buildSpatialHistoryLabel,
+  createInitialSpatialHistory,
+  getPreviousSpatialContext,
+  matchesPendingIntentTarget,
+  normalizeRouteKey,
+  readBrowserHistoryIdx,
+  updateCurrentHistoryEntryState,
+  type PreviousSpatialContext,
+  type SpatialHistoryEntry,
+  type SpatialHistoryState,
+} from '../lib/spatialHistory';
+import {
   WORLD_HISTORY_STORAGE_KEY,
-  getDistrictById,
   parseRecentWorldHistory,
-  popSpatialReturnPoint,
-  pushSpatialReturnPoint,
   recordRecentDistrict,
   recordRecentProject,
   resolveDistrictRoute,
   type ActiveProjectTelemetry,
   type RecentProjectItem,
-  type SpatialReturnPoint,
   type WorldDistrictId,
   type WorldHistoryState,
   type WorldViewMode,
@@ -144,7 +153,7 @@ interface WorldContextValue {
   flyToDistrict: (id: WorldDistrictId, options?: { openPanel?: boolean; routeOverride?: string; workspaceMode?: WorkspaceCompositionMode }) => void;
   enterOverview: () => void;
   returnToHub: () => void;
-  previousContext: SpatialReturnPoint | null;
+  previousContext: PreviousSpatialContext | null;
   returnToPreviousContext: () => void;
   worldReady: boolean;
   setWorldReady: (ready: boolean) => void;
@@ -205,6 +214,7 @@ function writeHistoryToStorage(history: WorldHistoryState): void {
 export function WorldProvider({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
+  const navigationType = useNavigationType();
   const { user } = useAuth();
   const { capabilities } = useSpatial();
 
@@ -242,7 +252,23 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const [activeProjectTelemetry, setActiveProjectTelemetryState] = useState<ActiveProjectTelemetry | null>(null);
   const [selectedDiscoverSlug, setSelectedDiscoverSlug] = useState<string | null>(null);
   const [lastWorldEvent, setLastWorldEvent] = useState<WorldFeedbackEvent | null>(null);
-  const [returnStack, setReturnStack] = useState<SpatialReturnPoint[]>([]);
+  const [spatialHistory, setSpatialHistory] = useState<SpatialHistoryState>(() => {
+    const idx = readBrowserHistoryIdx(typeof window !== 'undefined' ? window.history.state : null) ?? 0;
+    return createInitialSpatialHistory({
+      idx,
+      route: location.routeKey,
+      pathname: location.pathname,
+      search: location.search,
+      districtId: location.appDistrictId,
+      masterplanDistrictId: location.districtId,
+      buildingId: location.buildingId,
+      roomId: location.roomId,
+      label: buildSpatialHistoryLabel(location),
+      workspaceMode: location.defaultWorkspaceMode,
+      viewMode: location.defaultViewMode,
+      intent: location.isHome ? 'world-travel' : 'direct',
+    });
+  });
   const [projectSanctuaryData, setProjectSanctuaryDataState] = useState<SanctuarySceneData | null>(null);
   const [sanctuarySelection, setSanctuarySelectionState] = useState<SanctuarySelection>(EMPTY_SANCTUARY_SELECTION);
   const [sanctuaryEditing, setSanctuaryEditing] = useState(false);
@@ -254,15 +280,17 @@ export function WorldProvider({ children }: { children: ReactNode }) {
 
   const sanctuaryLabelRefs = useRef<Partial<Record<SanctuaryZoneId, HTMLButtonElement | null>>>({});
   const taskRegionLabelRefs = useRef<Partial<Record<TaskRegionId, HTMLButtonElement | null>>>({});
-  const prevRouteRef = useRef<{ route: string; districtId: WorldDistrictId; label: string } | null>(null);
-  const poppingRef = useRef(false);
+  const spatialHistoryRef = useRef<SpatialHistoryState>(spatialHistory);
+  const fallbackHistoryIdxRef = useRef<number>(spatialHistory.currentIdx);
   const eventSeqRef = useRef(0);
   const navigationIntentRef = useRef<NavigationIntent>(location.isHome ? 'world-travel' : 'direct');
   const workspaceModeRef = useRef<WorkspaceCompositionMode>(location.defaultWorkspaceMode);
+  const viewModeRef = useRef<WorldViewMode>(location.defaultViewMode);
   const pendingIntentRef = useRef<{ intent: NavigationIntent; targetPath?: string } | null>(null);
-  const popstatePendingRef = useRef(false);
+  spatialHistoryRef.current = spatialHistory;
   navigationIntentRef.current = navigationIntent;
   workspaceModeRef.current = workspaceMode;
+  viewModeRef.current = viewMode;
 
   const panelOpen =
     viewMode === 'district' &&
@@ -287,23 +315,30 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     setActiveProjectTelemetryState(telemetry);
   }, []);
 
-  // Track real return-point stack across route destinations (ignoring same-page tab query changes)
-  useEffect(() => {
-    const districtMeta = getDistrictById(activeDistrict);
-    const label =
-      activeDistrict === 'projects' && pathname.startsWith('/projects/')
-        ? activeProjectTelemetry?.name || decodeURIComponent(pathname.replace('/projects/', '')).replaceAll('-', ' ')
-        : districtMeta.label;
+  const patchCurrentHistoryEntry = useCallback(
+    (
+      patch: Partial<
+        Pick<
+          SpatialHistoryEntry,
+          'workspaceMode' | 'viewMode' | 'intent' | 'label' | 'roomId' | 'buildingId' | 'masterplanDistrictId'
+        >
+      >,
+    ) => {
+      setSpatialHistory((prev) => {
+        const next = updateCurrentHistoryEntryState(prev, patch);
+        spatialHistoryRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
 
-    if (prevRouteRef.current && prevRouteRef.current.route !== pathname) {
-      if (!poppingRef.current) {
-        const prev = prevRouteRef.current;
-        setReturnStack((stack) => pushSpatialReturnPoint(stack, prev));
-      }
-      poppingRef.current = false;
-    }
-    prevRouteRef.current = { route: pathname, districtId: activeDistrict, label };
-  }, [pathname, activeDistrict, activeProjectTelemetry?.name]);
+  // Refresh the current history slot's label once real project telemetry resolves
+  useEffect(() => {
+    if (!isProjectSanctuary || !activeProjectTelemetry?.name) return;
+    const nextLabel = buildSpatialHistoryLabel(location, activeProjectTelemetry.name);
+    patchCurrentHistoryEntry({ label: nextLabel });
+  }, [isProjectSanctuary, activeProjectTelemetry?.name, location, patchCurrentHistoryEntry]);
 
   // Clear project telemetry & sanctuary state when leaving /projects/:slug
   useEffect(() => {
@@ -317,11 +352,9 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     }
   }, [isProjectSanctuary]);
 
-  const normalizeTargetPath = useCallback((route?: string): string | undefined => {
+  const normalizeTargetRoute = useCallback((route?: string): string | undefined => {
     if (!route) return undefined;
-    const [rawPath = '/'] = route.split('?');
-    const clean = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-    return clean.length > 1 ? clean.replace(/\/+$/, '') : '/';
+    return normalizeRouteKey(route);
   }, []);
 
   const setIntentImmediate = useCallback((next: NavigationIntent) => {
@@ -331,14 +364,24 @@ export function WorldProvider({ children }: { children: ReactNode }) {
 
   const beginWorldTravel = useCallback(
     (targetRoute?: string) => {
-      const targetPath = normalizeTargetPath(targetRoute);
-      pendingIntentRef.current = { intent: 'world-travel', targetPath };
+      const targetKey = normalizeTargetRoute(targetRoute);
+      const isSameRoute =
+        !targetKey || matchesPendingIntentTarget(targetKey, location.routeKey, location.pathname);
+      pendingIntentRef.current = isSameRoute ? null : { intent: 'world-travel', targetPath: targetKey };
+      const nextViewMode: WorldViewMode = targetKey === '/' ? 'overview' : 'district';
       setIntentImmediate('world-travel');
-      setViewModeState(targetPath === '/' ? 'overview' : 'district');
+      setViewModeState(nextViewMode);
       setWorkspaceModeState('explore');
       setHoveredEntity(null);
+      if (isSameRoute) {
+        patchCurrentHistoryEntry({
+          workspaceMode: 'explore',
+          viewMode: nextViewMode,
+          intent: 'world-travel',
+        });
+      }
     },
-    [normalizeTargetPath, setIntentImmediate],
+    [location.pathname, location.routeKey, normalizeTargetRoute, patchCurrentHistoryEntry, setIntentImmediate],
   );
 
   const travelToPhysicalDestination = useCallback(
@@ -389,56 +432,85 @@ export function WorldProvider({ children }: { children: ReactNode }) {
 
   const beginPortalNavigation = useCallback(
     (targetRoute?: string) => {
-      const targetPath = normalizeTargetPath(targetRoute);
-      pendingIntentRef.current = { intent: 'portal', targetPath };
+      const targetKey = normalizeTargetRoute(targetRoute);
+      pendingIntentRef.current = { intent: 'portal', targetPath: targetKey };
       setIntentImmediate('portal');
       setViewModeState('district');
       // Keep AdaptiveWorkspaceHost hidden until PortalTransitionController reaches 'open'
       setWorkspaceModeState('explore');
       setHoveredEntity(null);
     },
-    [normalizeTargetPath, setIntentImmediate],
+    [normalizeTargetRoute, setIntentImmediate],
   );
 
   const completePortalOpen = useCallback(() => {
     pendingIntentRef.current = null;
+    const nextWorkspace: WorkspaceCompositionMode =
+      workspaceModeRef.current === 'focused' ? 'focused' : 'destination';
     setIntentImmediate('portal');
     setViewModeState('district');
-    setWorkspaceModeState((prev) => (prev === 'focused' ? 'focused' : 'destination'));
+    setWorkspaceModeState(nextWorkspace);
     setHoveredEntity(null);
-  }, [setIntentImmediate]);
+    patchCurrentHistoryEntry({
+      workspaceMode: nextWorkspace,
+      viewMode: 'district',
+      intent: 'portal',
+    });
+  }, [patchCurrentHistoryEntry, setIntentImmediate]);
 
   const cancelPortalToWorld = useCallback(() => {
     pendingIntentRef.current = null;
     setIntentImmediate('world-travel');
+    setViewModeState(location.isHome ? 'overview' : 'district');
     setWorkspaceModeState('explore');
-  }, [setIntentImmediate]);
+    patchCurrentHistoryEntry({
+      workspaceMode: 'explore',
+      viewMode: location.isHome ? 'overview' : 'district',
+      intent: 'world-travel',
+    });
+  }, [location.isHome, patchCurrentHistoryEntry, setIntentImmediate]);
 
   const beginInAppNavigation = useCallback(
     (targetRoute?: string) => {
-      const targetPath = normalizeTargetPath(targetRoute);
-      if (targetPath === '/') {
-        pendingIntentRef.current = { intent: 'world-travel', targetPath: '/' };
+      const targetKey = normalizeTargetRoute(targetRoute);
+      if (targetKey === '/') {
+        const isSameRoute = location.isHome;
+        pendingIntentRef.current = isSameRoute ? null : { intent: 'world-travel', targetPath: '/' };
         setIntentImmediate('world-travel');
         setViewModeState('overview');
         setWorkspaceModeState('explore');
         setHoveredEntity(null);
+        if (isSameRoute) {
+          patchCurrentHistoryEntry({
+            workspaceMode: 'explore',
+            viewMode: 'overview',
+            intent: 'world-travel',
+          });
+        }
         return;
       }
-      pendingIntentRef.current = { intent: 'in-app', targetPath };
+      const isSameRoute =
+        !targetKey || matchesPendingIntentTarget(targetKey, location.routeKey, location.pathname);
+      const nextWorkspace: WorkspaceCompositionMode =
+        workspaceModeRef.current === 'focused' ? 'focused' : 'destination';
+      pendingIntentRef.current = isSameRoute ? null : { intent: 'in-app', targetPath: targetKey };
       setIntentImmediate('in-app');
       setViewModeState('district');
-      setWorkspaceModeState((prev) => (prev === 'focused' ? 'focused' : 'destination'));
+      setWorkspaceModeState(nextWorkspace);
       setHoveredEntity(null);
+      if (isSameRoute) {
+        patchCurrentHistoryEntry({
+          workspaceMode: nextWorkspace,
+          viewMode: 'district',
+          intent: 'in-app',
+        });
+      }
     },
-    [normalizeTargetPath, setIntentImmediate],
+    [location.isHome, location.pathname, location.routeKey, normalizeTargetRoute, patchCurrentHistoryEntry, setIntentImmediate],
   );
 
-  // Track browser back/forward (popstate) and physical world travel events deterministically (no timers)
+  // Track physical world travel events deterministically (no timers; POP/PUSH/REPLACE comes from React Router)
   useEffect(() => {
-    const onPopState = () => {
-      popstatePendingRef.current = true;
-    };
     const onRoomTravel = (e: Event) => {
       const detail = (e as CustomEvent<{ roomId?: string; preserveWorkspace?: boolean }>).detail;
       if (detail?.preserveWorkspace) return;
@@ -448,71 +520,137 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     const onMasterplanTravel = () => {
       beginWorldTravel();
     };
-    window.addEventListener('popstate', onPopState);
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
     window.addEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
     return () => {
-      window.removeEventListener('popstate', onPopState);
       window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
       window.removeEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
     };
   }, [beginWorldTravel]);
 
-  // Sync spatial composition & deterministic transition state cleanly on every route/query change
+  // Sync spatial composition, browser-history ledger, and deterministic transition state on every route/query commit
   useEffect(() => {
     const prevLoc = prevLocationRef.current;
     prevLocationRef.current = location;
     const isInitialLoad = prevLoc === null;
-    const fromPopState = popstatePendingRef.current;
-    popstatePendingRef.current = false;
+    const isPop = !isInitialLoad && navigationType === 'POP';
 
     const plan = buildSpatialTransitionPlan(prevLoc, location, {
       reducedMotion: capabilities.reducedMotion,
     });
     setTransitionState(plan);
 
-    const currentPathNorm = normalizeTargetPath(location.pathname) ?? '/';
+    const browserIdx = readBrowserHistoryIdx(
+      typeof window !== 'undefined' ? window.history.state : null,
+    );
+    let entryIdx: number;
+    if (browserIdx !== null) {
+      entryIdx = browserIdx;
+    } else if (isInitialLoad) {
+      entryIdx = fallbackHistoryIdxRef.current;
+    } else if (navigationType === 'PUSH') {
+      entryIdx = fallbackHistoryIdxRef.current + 1;
+    } else if (isPop) {
+      entryIdx = Math.max(0, fallbackHistoryIdxRef.current - 1);
+    } else {
+      entryIdx = fallbackHistoryIdxRef.current;
+    }
+    fallbackHistoryIdxRef.current = entryIdx;
+
     const pending = pendingIntentRef.current;
     const portalSnap = portalTransitionController.getSnapshot();
+    const existingSlot = isPop
+      ? spatialHistoryRef.current.entries.find(
+          (e) =>
+            e.idx === entryIdx &&
+            normalizeRouteKey(e.route) === normalizeRouteKey(location.routeKey),
+        ) ?? null
+      : null;
 
     let effectiveIntent: NavigationIntent;
+    let nextViewMode: WorldViewMode;
+    let nextWorkspaceMode: WorkspaceCompositionMode;
+
     if (location.isHome) {
+      pendingIntentRef.current = null;
       effectiveIntent = 'world-travel';
+      nextViewMode = 'overview';
+      nextWorkspaceMode = 'explore';
+    } else if (isPop && existingSlot) {
+      // Browser Back/Forward restores the exact saved spatial state for this history slot
+      // without pushing the exited route onto any stack.
       pendingIntentRef.current = null;
-    } else if (pending && (!pending.targetPath || pending.targetPath === currentPathNorm)) {
-      effectiveIntent = pending.intent;
-      pendingIntentRef.current = null;
-    } else if (
-      portalTransitionController.isActive() &&
-      portalTransitionController.matchesExpectedNavigation(location.pathname, location.search)
-    ) {
-      effectiveIntent = 'portal';
-      pendingIntentRef.current = null;
-    } else if (fromPopState) {
-      effectiveIntent = 'direct';
-      pendingIntentRef.current = null;
-    } else if (isInitialLoad) {
-      effectiveIntent = pending?.intent ?? 'direct';
-      pendingIntentRef.current = null;
-    } else if (
-      navigationIntentRef.current === 'world-travel' &&
-      workspaceModeRef.current === 'explore'
-    ) {
-      // Do not allow passive route sync to override an active physical exploration intent.
-      effectiveIntent = 'world-travel';
+      nextViewMode = existingSlot.viewMode;
+      nextWorkspaceMode = existingSlot.workspaceMode;
+      effectiveIntent =
+        existingSlot.intent === 'portal'
+          ? existingSlot.workspaceMode === 'explore'
+            ? 'world-travel'
+            : 'direct'
+          : existingSlot.intent;
     } else {
-      effectiveIntent = 'in-app';
+      if (
+        pending &&
+        matchesPendingIntentTarget(pending.targetPath, location.routeKey, location.pathname)
+      ) {
+        effectiveIntent = pending.intent;
+        pendingIntentRef.current = null;
+      } else if (
+        portalTransitionController.isActive() &&
+        portalTransitionController.matchesExpectedNavigation(location.pathname, location.search)
+      ) {
+        effectiveIntent = 'portal';
+        pendingIntentRef.current = null;
+      } else if (isPop || isInitialLoad) {
+        effectiveIntent = pending?.intent ?? 'direct';
+        pendingIntentRef.current = null;
+      } else if (
+        navigationIntentRef.current === 'world-travel' &&
+        workspaceModeRef.current === 'explore'
+      ) {
+        // Do not allow passive route sync to override an active physical exploration intent.
+        effectiveIntent = 'world-travel';
+      } else {
+        effectiveIntent = 'in-app';
+      }
+
+      const resolved = resolveWorkspaceModeForNavigation({
+        location,
+        intent: effectiveIntent,
+        previousWorkspaceMode: workspaceModeRef.current,
+        portalState: portalSnap.state,
+      });
+      effectiveIntent = resolved.intent;
+      nextViewMode = resolved.viewMode;
+      nextWorkspaceMode = resolved.workspaceMode;
     }
 
-    const resolved = resolveWorkspaceModeForNavigation({
-      location,
+    const candidateEntry: SpatialHistoryEntry = {
+      idx: entryIdx,
+      route: location.routeKey,
+      pathname: location.pathname,
+      search: location.search,
+      districtId: location.appDistrictId,
+      masterplanDistrictId: location.districtId,
+      buildingId: location.buildingId,
+      roomId: location.roomId,
+      label: existingSlot ? existingSlot.label : buildSpatialHistoryLabel(location),
+      workspaceMode: nextWorkspaceMode,
+      viewMode: nextViewMode,
       intent: effectiveIntent,
-      previousWorkspaceMode: workspaceModeRef.current,
-      portalState: portalSnap.state,
-    });
-    setIntentImmediate(resolved.intent);
-    setViewModeState(resolved.viewMode);
-    setWorkspaceModeState(resolved.workspaceMode);
+    };
+
+    const { state: nextHistoryState } = applyNavigationToHistory(
+      spatialHistoryRef.current,
+      candidateEntry,
+      isInitialLoad ? 'REPLACE' : navigationType,
+    );
+    spatialHistoryRef.current = nextHistoryState;
+    setSpatialHistory(nextHistoryState);
+
+    setIntentImmediate(effectiveIntent);
+    setViewModeState(nextViewMode);
+    setWorkspaceModeState(nextWorkspaceMode);
     setHoveredEntity(null);
     if (!location.isHome) {
       emitWorldEvent({ type: 'destination_entered', targetId: location.appDistrictId });
@@ -559,7 +697,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [location, emitWorldEvent, capabilities.reducedMotion]);
+  }, [location, navigationType, emitWorldEvent, capabilities.reducedMotion, setIntentImmediate]);
 
   // Persist real district visits (excluding home)
   useEffect(() => {
@@ -622,28 +760,47 @@ export function WorldProvider({ children }: { children: ReactNode }) {
 
   const setWorkspaceMode = useCallback(
     (mode: WorkspaceCompositionMode) => {
-      setViewModeState(activeDistrict === 'home' ? 'overview' : 'district');
+      const nextView: WorldViewMode = activeDistrict === 'home' ? 'overview' : 'district';
+      setViewModeState(nextView);
       if (activeDistrict === 'home' || mode === 'explore') {
         pendingIntentRef.current = null;
         setIntentImmediate('world-travel');
         setWorkspaceModeState('explore');
+        patchCurrentHistoryEntry({
+          workspaceMode: 'explore',
+          viewMode: nextView,
+          intent: 'world-travel',
+        });
       } else {
-        if (navigationIntentRef.current === 'world-travel') {
-          setIntentImmediate('in-app');
+        const nextIntent: NavigationIntent =
+          navigationIntentRef.current === 'world-travel' ? 'in-app' : navigationIntentRef.current;
+        if (nextIntent !== navigationIntentRef.current) {
+          setIntentImmediate(nextIntent);
         }
         setWorkspaceModeState(mode);
+        patchCurrentHistoryEntry({
+          workspaceMode: mode,
+          viewMode: nextView,
+          intent: nextIntent,
+        });
       }
       setHoveredEntity(null);
     },
-    [activeDistrict, setIntentImmediate],
+    [activeDistrict, patchCurrentHistoryEntry, setIntentImmediate],
   );
 
   const setPanelOpen = useCallback(
     (open: boolean) => {
+      const nextWorkspace: WorkspaceCompositionMode =
+        activeDistrict === 'home' || !open ? 'explore' : 'destination';
       setViewModeState('district');
-      setWorkspaceModeState(activeDistrict === 'home' || !open ? 'explore' : 'destination');
+      setWorkspaceModeState(nextWorkspace);
+      patchCurrentHistoryEntry({
+        workspaceMode: nextWorkspace,
+        viewMode: 'district',
+      });
     },
-    [activeDistrict],
+    [activeDistrict, patchCurrentHistoryEntry],
   );
 
   const setViewMode = useCallback(
@@ -651,11 +808,16 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       setViewModeState(mode);
       if (mode === 'explore') {
         setWorkspaceModeState('explore');
+        patchCurrentHistoryEntry({ viewMode: mode, workspaceMode: 'explore' });
       } else if (mode === 'district' && activeDistrict !== 'home') {
-        setWorkspaceModeState((cur) => (cur === 'explore' ? 'destination' : cur));
+        const nextWorkspace = workspaceModeRef.current === 'explore' ? 'destination' : workspaceModeRef.current;
+        setWorkspaceModeState(nextWorkspace);
+        patchCurrentHistoryEntry({ viewMode: mode, workspaceMode: nextWorkspace });
+      } else {
+        patchCurrentHistoryEntry({ viewMode: mode });
       }
     },
-    [activeDistrict],
+    [activeDistrict, patchCurrentHistoryEntry],
   );
 
   const enterFocusedWorkspace = useCallback(() => {
@@ -663,43 +825,57 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     setViewModeState('district');
     setWorkspaceModeState('focused');
     setHoveredEntity(null);
-  }, [activeDistrict]);
+    patchCurrentHistoryEntry({ viewMode: 'district', workspaceMode: 'focused' });
+  }, [activeDistrict, patchCurrentHistoryEntry]);
 
   const exitFocusedWorkspace = useCallback(() => {
     if (activeDistrict === 'home') return;
     setViewModeState('district');
     setWorkspaceModeState('destination');
-  }, [activeDistrict]);
+    patchCurrentHistoryEntry({ viewMode: 'district', workspaceMode: 'destination' });
+  }, [activeDistrict, patchCurrentHistoryEntry]);
 
   const toggleFocusedWorkspace = useCallback(() => {
     if (activeDistrict === 'home') return;
+    const nextWorkspace: WorkspaceCompositionMode =
+      workspaceModeRef.current === 'focused' ? 'destination' : 'focused';
     setViewModeState('district');
-    setWorkspaceModeState((prev) => (prev === 'focused' ? 'destination' : 'focused'));
-  }, [activeDistrict]);
+    setWorkspaceModeState(nextWorkspace);
+    patchCurrentHistoryEntry({ viewMode: 'district', workspaceMode: nextWorkspace });
+  }, [activeDistrict, patchCurrentHistoryEntry]);
 
   const togglePanel = useCallback(() => {
     if (activeDistrict === 'home') return;
+    const nextWorkspace: WorkspaceCompositionMode =
+      workspaceModeRef.current === 'explore' ? 'destination' : 'explore';
     setViewModeState('district');
-    setWorkspaceModeState((prev) => (prev === 'explore' ? 'destination' : 'explore'));
-  }, [activeDistrict]);
+    setWorkspaceModeState(nextWorkspace);
+    patchCurrentHistoryEntry({ viewMode: 'district', workspaceMode: nextWorkspace });
+  }, [activeDistrict, patchCurrentHistoryEntry]);
 
   const toggleOverview = useCallback(() => {
-    setViewModeState((prev) => {
-      const next = prev === 'overview' ? 'district' : 'overview';
-      if (next === 'district' && activeDistrict !== 'home') {
-        setWorkspaceModeState((cur) => (cur === 'explore' ? 'destination' : cur));
-      }
-      return next;
-    });
-  }, [activeDistrict]);
+    const nextView: WorldViewMode = viewModeRef.current === 'overview' ? 'district' : 'overview';
+    setViewModeState(nextView);
+    if (nextView === 'district' && activeDistrict !== 'home') {
+      const nextWorkspace = workspaceModeRef.current === 'explore' ? 'destination' : workspaceModeRef.current;
+      setWorkspaceModeState(nextWorkspace);
+      patchCurrentHistoryEntry({ viewMode: nextView, workspaceMode: nextWorkspace });
+    } else {
+      patchCurrentHistoryEntry({ viewMode: nextView });
+    }
+  }, [activeDistrict, patchCurrentHistoryEntry]);
 
   const toggleExplore = useCallback(() => {
+    const nextWorkspace: WorkspaceCompositionMode =
+      activeDistrict === 'home'
+        ? 'explore'
+        : workspaceModeRef.current === 'explore'
+          ? 'destination'
+          : 'explore';
     setViewModeState('district');
-    setWorkspaceModeState((prev) => {
-      if (activeDistrict === 'home') return 'explore';
-      return prev === 'explore' ? 'destination' : 'explore';
-    });
-  }, [activeDistrict]);
+    setWorkspaceModeState(nextWorkspace);
+    patchCurrentHistoryEntry({ viewMode: 'district', workspaceMode: nextWorkspace });
+  }, [activeDistrict, patchCurrentHistoryEntry]);
 
   const toggleHudHidden = useCallback(() => {
     setHudHidden((prev) => !prev);
@@ -733,13 +909,13 @@ export function WorldProvider({ children }: { children: ReactNode }) {
         beginInAppNavigation(targetRoute);
         setWorkspaceModeState(nextMode);
       }
-      if (pathname === targetRoute) {
+      if (normalizeRouteKey(`${pathname}${search}`) === normalizeRouteKey(targetRoute)) {
         setCameraResetSeq((n) => n + 1);
       } else {
         navigate(targetRoute);
       }
     },
-    [beginInAppNavigation, beginWorldTravel, history.recentProjects, navigate, pathname, projects, user?.username],
+    [beginInAppNavigation, beginWorldTravel, history.recentProjects, navigate, pathname, projects, search, user?.username],
   );
 
   const enterOverview = useCallback(() => {
@@ -760,29 +936,25 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   }, [beginWorldTravel, navigate, pathname]);
 
   const returnToPreviousContext = useCallback(() => {
-    const { target, rest } = popSpatialReturnPoint(returnStack);
+    const target = getPreviousSpatialContext(spatialHistoryRef.current);
     if (!target) {
       returnToHub();
       return;
     }
-    poppingRef.current = true;
-    setReturnStack(rest);
+    pendingIntentRef.current = null;
     setHudHidden(false);
     setShortcutsOpen(false);
-    if (target.districtId === 'home') {
-      beginWorldTravel('/');
-    } else {
-      beginInAppNavigation(target.route);
-    }
-    navigate(target.route);
-  }, [beginInAppNavigation, beginWorldTravel, navigate, returnStack, returnToHub]);
+    // Navigate via real browser history delta so Back/Forward remain strictly unified
+    // with zero duplicate pushed entries and zero competing return stack.
+    navigate(target.delta);
+  }, [navigate, returnToHub]);
 
   const requestCameraReset = useCallback(() => {
     setCameraResetSeq((n) => n + 1);
   }, []);
 
   const isWorldActive = worldReady && !worldFallback;
-  const previousContext = returnStack.length > 0 ? returnStack[returnStack.length - 1] : null;
+  const previousContext = useMemo(() => getPreviousSpatialContext(spatialHistory), [spatialHistory]);
 
   const value = useMemo<WorldContextValue>(
     () => ({

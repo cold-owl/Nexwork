@@ -36,9 +36,10 @@ import {
   resolveHeaderRouteLabel,
 } from '../../lib/nocturneNavigation';
 import {
-  getConcreteNavigationRoute,
   getEndpointRoomsByDistrict,
+  resolveDynamicRouteWithContext,
   searchEndpointRooms,
+  type DynamicRouteContext,
 } from '../../lib/nocturneEndpointRegistry';
 import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
 import {
@@ -69,7 +70,7 @@ interface ExtensionSearchHit {
  */
 export function UnifiedTopBar() {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { user } = useAuth();
   const { isFavorite, toggleFavorite } = usePersonalization();
   const { onlineCount, status: realtimeStatus } = useRealtime();
@@ -103,7 +104,7 @@ export function UnifiedTopBar() {
   const isHomeRoute = spatialLocation.isHome;
   const currentPlace = spatialLocation.place;
   const currentRoom = spatialLocation.room;
-  const routeLabel = resolveHeaderRouteLabel(pathname);
+  const routeLabel = resolveHeaderRouteLabel(pathname, search);
   const routeArtifact = useMemo(() => resolveArtifactForRoute(pathname), [pathname]);
   const accentColor =
     theme === 'dark'
@@ -322,10 +323,35 @@ export function UnifiedTopBar() {
     }
   };
 
+  const dynamicRouteContext = useMemo<DynamicRouteContext | undefined>(() => {
+    const safeDecode = (raw: string) => {
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    };
+    const projectSlug = spatialLocation.projectSlug;
+    const orgMatch = /^\/organizations\/([^/]+)\/?$/i.exec(pathname);
+    const guildMatch = /^\/guilds\/([^/]+)\/?$/i.exec(pathname);
+    const challengeMatch = /^\/challenges\/([^/]+)\/?$/i.exec(pathname);
+    const userMatch = /^\/u\/([^/]+)(?:\/portfolio)?\/?$/i.exec(pathname) ?? /^\/portfolio\/([^/]+)\/?$/i.exec(pathname);
+    const ctx: DynamicRouteContext = {};
+    if (projectSlug) ctx.projectSlug = projectSlug;
+    if (orgMatch) ctx.orgSlug = safeDecode(orgMatch[1]);
+    if (guildMatch) ctx.guildSlug = safeDecode(guildMatch[1]);
+    if (challengeMatch) ctx.challengeSlug = safeDecode(challengeMatch[1]);
+    if (userMatch) ctx.username = safeDecode(userMatch[1]);
+    return Object.keys(ctx).length > 0 ? ctx : undefined;
+  }, [pathname, spatialLocation.projectSlug]);
+
   const switcherRoomMatches = useMemo(() => {
     const q = switcherFilter.trim();
-    return q ? searchEndpointRooms(q) : [];
-  }, [switcherFilter]);
+    if (!q) return [];
+    return searchEndpointRooms(q)
+      .map((rm) => ({ room: rm, route: resolveDynamicRouteWithContext(rm, dynamicRouteContext) }))
+      .filter((entry): entry is { room: typeof entry.room; route: string } => entry.route !== null);
+  }, [switcherFilter, dynamicRouteContext]);
 
   return (
     <>
@@ -673,34 +699,31 @@ export function UnifiedTopBar() {
                   <p className="py-8 text-xs text-ink-muted text-center">No matching rooms.</p>
                 ) : (
                   <div className="divide-y divide-line">
-                    {switcherRoomMatches.map((rm) => {
-                      const targetRoute = getConcreteNavigationRoute(rm);
-                      return (
-                        <div key={rm.roomId} className="py-2 flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            data-room-id={rm.roomId}
-                            data-district-id={rm.districtId}
-                            onClick={() =>
-                              openPhysicalDestination({
-                                route: targetRoute,
-                                districtId: rm.districtId,
-                                buildingId: rm.buildingId,
-                                roomId: rm.roomId,
-                                mode: 'room',
-                              })
-                            }
-                            className="min-w-0 flex-1 text-left cursor-pointer hover:text-accent"
-                          >
-                            <div className="text-xs font-bold text-ink truncate">{rm.roomName}</div>
-                            <div className="font-mono text-[10px] text-ink-muted truncate">
-                              {rm.buildingName} · {rm.floorLabel}
-                            </div>
-                          </button>
-                          <DoorOpen className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
-                        </div>
-                      );
-                    })}
+                    {switcherRoomMatches.map(({ room: rm, route: targetRoute }) => (
+                      <div key={rm.roomId} className="py-2 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          data-room-id={rm.roomId}
+                          data-district-id={rm.districtId}
+                          onClick={() =>
+                            openPhysicalDestination({
+                              route: targetRoute,
+                              districtId: rm.districtId,
+                              buildingId: rm.buildingId,
+                              roomId: rm.roomId,
+                              mode: 'room',
+                            })
+                          }
+                          className="min-w-0 flex-1 text-left cursor-pointer hover:text-accent"
+                        >
+                          <div className="text-xs font-bold text-ink truncate">{rm.roomName}</div>
+                          <div className="font-mono text-[10px] text-ink-muted truncate">
+                            {rm.buildingName} · {rm.floorLabel}
+                          </div>
+                        </button>
+                        <DoorOpen className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
+                      </div>
+                    ))}
                   </div>
                 )
               ) : (
@@ -731,7 +754,9 @@ export function UnifiedTopBar() {
                       .sort((a, b) => a.code.localeCompare(b.code))
                       .map((place) => {
                       const isActive = currentPlace.id === place.id;
-                      const rooms = getEndpointRoomsByDistrict(place.id);
+                      const rooms = getEndpointRoomsByDistrict(place.id)
+                        .map((rm) => ({ room: rm, route: resolveDynamicRouteWithContext(rm, dynamicRouteContext) }))
+                        .filter((entry): entry is { room: typeof entry.room; route: string } => entry.route !== null);
                       const isExpanded = expandedDistrictId === place.id;
                       const inkHex =
                         theme === 'dark'
@@ -803,34 +828,31 @@ export function UnifiedTopBar() {
 
                           {isExpanded ? (
                             <div className="mt-1.5 pl-6 divide-y divide-line/60">
-                              {rooms.map((rm) => {
-                                const targetRoute = getConcreteNavigationRoute(rm);
-                                return (
-                                  <button
-                                    key={rm.roomId}
-                                    type="button"
-                                    data-room-id={rm.roomId}
-                                    data-district-id={rm.districtId}
-                                    onClick={() =>
-                                      openPhysicalDestination({
-                                        route: targetRoute,
-                                        districtId: rm.districtId,
-                                        buildingId: rm.buildingId,
-                                        roomId: rm.roomId,
-                                        mode: 'room',
-                                      })
-                                    }
-                                    className="w-full py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:text-accent"
-                                  >
-                                    <span className="text-[11.5px] font-semibold text-ink truncate">
-                                      {rm.roomName}
-                                    </span>
-                                    <span className="font-mono text-[9.5px] text-ink-muted shrink-0">
-                                      {rm.floorLabel}
-                                    </span>
-                                  </button>
-                                );
-                              })}
+                              {rooms.map(({ room: rm, route: targetRoute }) => (
+                                <button
+                                  key={rm.roomId}
+                                  type="button"
+                                  data-room-id={rm.roomId}
+                                  data-district-id={rm.districtId}
+                                  onClick={() =>
+                                    openPhysicalDestination({
+                                      route: targetRoute,
+                                      districtId: rm.districtId,
+                                      buildingId: rm.buildingId,
+                                      roomId: rm.roomId,
+                                      mode: 'room',
+                                    })
+                                  }
+                                  className="w-full py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:text-accent"
+                                >
+                                  <span className="text-[11.5px] font-semibold text-ink truncate">
+                                    {rm.roomName}
+                                  </span>
+                                  <span className="font-mono text-[9.5px] text-ink-muted shrink-0">
+                                    {rm.floorLabel}
+                                  </span>
+                                </button>
+                              ))}
                             </div>
                           ) : null}
                         </div>

@@ -356,7 +356,7 @@ export default function ProjectDetailPage() {
           applyFocusedTaskRegion(null);
         } else if (selectionRef.current.zone !== 'core') {
           applySelection(EMPTY_SANCTUARY_SELECTION);
-        } else if (returnToPreviousContext) {
+        } else if (previousContext && returnToPreviousContext) {
           returnToPreviousContext();
         } else {
           navigate('/discover');
@@ -446,7 +446,7 @@ export default function ProjectDetailPage() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [applyEditing, applySelection, applyFocusedTaskRegion, returnToPreviousContext, navigate]);
+  }, [applyEditing, applySelection, applyFocusedTaskRegion, previousContext, returnToPreviousContext, navigate]);
 
   const requireSignIn = useCallback(() => {
     const tabParam = getTabParamFromSanctuaryZone(selectionRef.current.zone);
@@ -455,12 +455,12 @@ export default function ProjectDetailPage() {
   }, [navigate, slug]);
 
   const handleReturnPrevious = useCallback(() => {
-    if (returnToPreviousContext) {
+    if (previousContext && returnToPreviousContext) {
       returnToPreviousContext();
     } else {
       navigate('/discover');
     }
-  }, [returnToPreviousContext, navigate]);
+  }, [previousContext, returnToPreviousContext, navigate]);
 
   // Actions
   const handleBookmark = async () => {

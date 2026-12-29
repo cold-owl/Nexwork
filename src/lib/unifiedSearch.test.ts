@@ -38,12 +38,18 @@ test('searching architecture topic finds clean architecture diagram route', () =
 });
 
 test('physical search results preserve roomId, buildingId, and Observatory district resolution', () => {
-  const roadmapHit = queryUnifiedWorld('roadmaps').find((r) => r.route === '/discover?view=roadmap');
+  const roadmapResults = queryUnifiedWorld('roadmaps');
+  const roadmapHit = roadmapResults.find((r) => r.route === '/roadmap');
   assert.ok(roadmapHit);
   assert.equal(isPhysicalSearchResult(roadmapHit), true);
   assert.equal(roadmapHit.districtId, 'observatory');
   assert.ok(roadmapHit.roomId);
   assert.ok(roadmapHit.buildingId);
+  assert.equal(
+    roadmapResults.some((r) => r.route === '/discover' && r.roomId === 'ob-roadmap-hall'),
+    false,
+    'dynamic project roadmap room must not masquerade as /discover in generic search',
+  );
 
   const academyLabHit = queryUnifiedWorld('labs').find((r) => r.group === 'Academy');
   assert.ok(academyLabHit);

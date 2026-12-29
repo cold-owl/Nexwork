@@ -492,6 +492,8 @@ export function getDistrictForRoute(pathname: string): WorldDistrictId {
     path === '/organizations' ||
     /^\/organizations\/[^/]+$/.test(path) ||
     path === '/discover' ||
+    path === '/roadmap' ||
+    path === '/analytics' ||
     path === '/search' ||
     path === '/repositories' ||
     path === '/about' ||

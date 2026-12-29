@@ -128,4 +128,62 @@ test.describe('Integrated Express runtime, security boundaries, spatial navigati
     expect(monitor.apiServerErrors).toEqual([]);
     monitor.detach();
   });
+
+  test('query-distinct wallet rooms maintain independent history slots and portal-safe explore/open state', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const monitor = attachRuntimeMonitor(page);
+
+    await page.goto('/wallet');
+    const appShell = page.locator('[data-canonical-room]');
+    const host = page.locator('[data-testid="adaptive-workspace-host"]');
+    const portalLayer = page.locator('[data-testid="portal-transition-layer"]');
+    const customBack = page.locator('[data-testid="unified-top-bar"] button[aria-label^="Return to "]');
+
+    await expect(appShell).toHaveAttribute('data-canonical-room', 'ex-wallet-overview');
+    await expect(portalLayer).toHaveAttribute('data-portal-state', 'idle');
+    await expect(customBack).toHaveCount(0);
+
+    // Navigate to query-distinct wallet rooms using real links
+    await page.locator('a[href*="/wallet?section=dp"]').first().click();
+    await expect(page).toHaveURL(/\/wallet\?section=dp/);
+    await expect(appShell).toHaveAttribute('data-canonical-room', 'ex-dp-ledger');
+    await expect(customBack).toHaveAttribute('aria-label', /Return to Wallet/i);
+
+    await page.locator('a[href*="/wallet?section=gaming"]').first().click();
+    await expect(page).toHaveURL(/\/wallet\?section=gaming/);
+    await expect(appShell).toHaveAttribute('data-canonical-room', 'ex-gaming-ledger');
+    await expect(customBack).toHaveAttribute('aria-label', /Return to DP Wallet/i);
+
+    // Close to physical room: stays on ?section=gaming with workspace hidden and portal idle
+    await page.locator('[data-testid="portal-return-button"]').click();
+    await expect(page).toHaveURL(/\/wallet\?section=gaming/);
+    await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
+    await expect(host).toHaveAttribute('data-workspace-hidden', 'true');
+    await expect(portalLayer).toHaveAttribute('data-portal-state', 'idle');
+
+    // Browser Back restores ?section=dp room & destination mode
+    await page.goBack();
+    await expect(page).toHaveURL(/\/wallet\?section=dp/);
+    await expect(appShell).toHaveAttribute('data-canonical-room', 'ex-dp-ledger');
+    await expect(appShell).toHaveAttribute('data-workspace-mode', 'destination');
+    await expect(host).toHaveAttribute('data-workspace-hidden', 'false');
+
+    // Browser Forward restores ?section=gaming in explore mode
+    await page.goForward();
+    await expect(page).toHaveURL(/\/wallet\?section=gaming/);
+    await expect(appShell).toHaveAttribute('data-canonical-room', 'ex-gaming-ledger');
+    await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
+    await expect(host).toHaveAttribute('data-workspace-hidden', 'true');
+
+    // Custom Back button restores ?section=dp via real history delta
+    const beforeIdx = await page.evaluate(() => window.history.state?.idx ?? -1);
+    await customBack.click();
+    await expect(page).toHaveURL(/\/wallet\?section=dp/);
+    const afterIdx = await page.evaluate(() => window.history.state?.idx ?? -1);
+    expect(afterIdx).toBe(beforeIdx - 1);
+
+    expect(monitor.pageErrors).toEqual([]);
+    expect(monitor.apiServerErrors).toEqual([]);
+    monitor.detach();
+  });
 });

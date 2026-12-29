@@ -8,8 +8,8 @@
 
 import type { MasterplanDistrictId } from './nocturneMasterplan';
 import {
-  getConcreteNavigationRoute,
   getEndpointRoomByRoomId,
+  resolveDynamicRouteWithContext,
 } from './nocturneEndpointRegistry';
 import type { NotificationItem } from '../types/domain';
 
@@ -339,11 +339,13 @@ export function computeAdaptiveRecommendations(
   for (const favId of input.favoriteRoomIds.slice(0, 2)) {
     const rm = getEndpointRoomByRoomId(favId);
     if (!rm) continue;
+    const targetRoute = resolveDynamicRouteWithContext(rm);
+    if (!targetRoute) continue;
     push({
       id: `fav:${favId}`,
       title: rm.roomName,
       reason: `Pinned favorite in ${rm.buildingName}`,
-      route: getConcreteNavigationRoute(rm),
+      route: targetRoute,
       roomId: rm.roomId,
       priority: 60,
       category: 'favorite',
@@ -353,11 +355,13 @@ export function computeAdaptiveRecommendations(
   for (const recId of input.recentRoomIds.slice(0, 2)) {
     const rm = getEndpointRoomByRoomId(recId);
     if (!rm) continue;
+    const targetRoute = resolveDynamicRouteWithContext(rm);
+    if (!targetRoute) continue;
     push({
       id: `recent:${recId}`,
       title: rm.roomName,
       reason: 'Recently visited workspace',
-      route: getConcreteNavigationRoute(rm),
+      route: targetRoute,
       roomId: rm.roomId,
       priority: 45,
       category: 'recent',

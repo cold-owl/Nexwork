@@ -20,7 +20,8 @@ import { ArchitecturalRoomStage } from '../world/ArchitecturalRoomStage';
 import { AdaptiveWorkspaceHost } from '../world/AdaptiveWorkspaceHost';
 import { SpatialLiteWorldMap } from '../world/SpatialLiteWorldMap';
 import { NocturneCollaborationPanel } from '../world/NocturneCollaborationPanel';
-import { SpatialCameraPresetBar } from '../world/SpatialHudSurface';
+import { UniversalRoomHud } from '../world/UniversalRoomHud';
+import { SPATIAL_OVERLAY_Z } from '../../lib/spatialOverlayLayout';
 import { PortalTransitionLayer } from '../world/PortalTransitionLayer';
 import {
   portalTransitionController,
@@ -299,6 +300,8 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       cancelPortalToWorld();
     });
     const onPopState = () => {
+      lastPhysicalRoomIdRef.current = null;
+      lastPhysicalDistrictIdRef.current = null;
       portalTransitionController.syncExternalRouteChange(
         window.location.pathname,
         window.location.search,
@@ -776,8 +779,30 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </main>
         ) : null}
 
-        {/* Minimal hairline room-camera preset bar (active inside 3D rooms, never overlapping open workspace) */}
-        <SpatialCameraPresetBar visible={!hudHidden && !showRoomStage} />
+        {/* Universal Spatial Room HUD (all 79 registered rooms including concourse, never overlapping open workspace) */}
+        <UniversalRoomHud
+          hudHidden={hudHidden}
+          showRoomStage={showRoomStage}
+          portalState={portalSnap.state}
+          workspaceReopenVisible={
+            !hudHidden &&
+            !portalActive &&
+            !isHomeHub &&
+            !isProjectSanctuary &&
+            workspaceMode === 'explore'
+          }
+          isHomeHub={isHomeHub}
+          isProjectSanctuary={isProjectSanctuary}
+          viewMode={viewMode}
+          workspaceMode={workspaceMode}
+          routeRoomId={spatialLocation.roomId}
+          currentRoute={`${pathname}${search}`}
+          hasConcreteRouteParam={Boolean(
+            spatialLocation.projectSlug || spatialLocation.room.route.includes(':') === false,
+          )}
+          worldFallback={worldFallback}
+          onOpenWorkspaceFallback={() => beginInAppNavigation(spatialLocation.routeKey)}
+        />
 
         {/* Clear resume control when exploring a destination route's 3D room */}
         {!hudHidden && !portalActive && !isHomeHub && !isProjectSanctuary && workspaceMode === 'explore' ? (
@@ -785,7 +810,8 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
             type="button"
             data-testid="workspace-reopen-button"
             onClick={() => beginInAppNavigation(spatialLocation.routeKey)}
-            className="fixed bottom-4 right-4 z-30 min-h-[36px] px-3 bg-canvas/95 border border-[var(--sketch-outline)]/40 hover:border-accent text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.09em] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            className="fixed bottom-4 right-4 min-h-[36px] px-3 bg-canvas/95 border border-[var(--sketch-outline)]/40 hover:border-accent text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.09em] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            style={{ zIndex: SPATIAL_OVERLAY_Z.workspaceReopen }}
           >
             Open workspace
           </button>

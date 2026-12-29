@@ -164,3 +164,18 @@ test('Phase 2: navigation surfaces dispatch one authoritative command with no co
   assert.equal(landingSrc.includes('travelToPhysicalDestination'), true);
   assert.equal(landingSrc.includes('district-signpost-'), true);
 });
+
+test('Phase 6: resolveHeaderRouteLabel honors query-driven Observatory destinations and rejects invalid prefixes', () => {
+  assert.equal(resolveHeaderRouteLabel('/discover', '?view=roadmap'), 'Roadmaps');
+  assert.equal(resolveHeaderRouteLabel('/discover?view=roadmap'), 'Roadmaps');
+  assert.equal(resolveHeaderRouteLabel('/discover'), 'Projects');
+  assert.equal(resolveHeaderRouteLabel('/roadmap'), 'Roadmaps');
+  assert.equal(resolveHeaderRouteLabel('/discoverx', '?view=roadmap'), 'Not found');
+  assert.equal(resolveHeaderRouteLabel('/communityx'), 'Not found');
+  assert.equal(resolveHeaderRouteLabel('/academyx'), 'Not found');
+  assert.equal(resolveHeaderRouteLabel('/discover2'), 'Not found');
+  assert.equal(resolveHeaderRouteLabel('/walletfoo'), 'Not found');
+  assert.equal(resolveHeaderRouteLabel('/projects/demo/extra'), 'Not found');
+  assert.equal(resolveHeaderRouteLabel('/academy/nonexistent-chamber'), 'Not found');
+});
+

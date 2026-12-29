@@ -24,6 +24,7 @@ import {
   resolveSpatialLocation,
   type SpatialLocation,
 } from './spatialLocation';
+import { parseRouteParts } from './nocturneNavigation';
 import {
   getWorldDisplayForRoom,
   validateWorldDisplayRegistry,
@@ -435,10 +436,10 @@ export function isSameCanonicalRoomDestination(
   routeA: string,
   routeB: string,
 ): boolean {
-  const [pathA, searchA = ''] = routeA.split('?');
-  const [pathB, searchB = ''] = routeB.split('?');
-  const a = resolveCanonicalDestination(pathA, searchA ? `?${searchA}` : '');
-  const b = resolveCanonicalDestination(pathB, searchB ? `?${searchB}` : '');
+  const partsA = parseRouteParts(routeA);
+  const partsB = parseRouteParts(routeB);
+  const a = resolveCanonicalDestination(partsA.pathname, partsA.search);
+  const b = resolveCanonicalDestination(partsB.pathname, partsB.search);
   return a.isMapped && b.isMapped && a.roomId === b.roomId && a.pathname === b.pathname;
 }
 

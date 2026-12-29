@@ -12,6 +12,7 @@ import {
   getEndpointRoomByRoomId,
   getEndpointRoomsByDistrict,
   isDynamicRouteTemplate,
+  isRecognizedEndpointUrl,
   resolveDynamicRouteWithContext,
   resolveEndpointRoomForUrl,
   type DynamicRouteContext,
@@ -287,14 +288,21 @@ export function shouldShowWorldExplorationChrome(state: {
  * Format compact unified route titles for secondary routes not equal to
  * their parent district's primary route (e.g. `/settings`, `/login`, `/u/:name`).
  */
-export function resolveHeaderRouteLabel(pathname: string): string {
-  const path = parseRouteParts(pathname).pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  const isPathOrChild = (base: string) => path === base || path.startsWith(`${base}/`);
+export function resolveHeaderRouteLabel(pathname: string, search = ''): string {
+  const parts = parseRouteParts(pathname, search);
+  const path = parts.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  const fullUrl = parts.search ? `${path}${parts.search}` : path;
 
+  if (!isRecognizedEndpointUrl(fullUrl)) return 'Not found';
   if (path === '/admin') return 'Admin';
   if (path === '/settings') return 'Settings';
   if (path === '/ecosystem') return 'Ecosystem';
-  if (path === '/profile' || isPathOrChild('/u') || isPathOrChild('/portfolio')) return 'Profile';
+  if (
+    /^\/u\/[^/]+(?:\/portfolio)?$/.test(path) ||
+    /^\/portfolio\/[^/]+$/.test(path)
+  ) {
+    return 'Profile';
+  }
   if (path === '/login') return 'Sign in';
   if (path === '/register') return 'Create account';
   if (path === '/forgot-password' || path === '/reset-password' || path === '/verify-email') {
@@ -313,10 +321,11 @@ export function resolveHeaderRouteLabel(pathname: string): string {
   if (path === '/cloud') return 'Cloud';
   if (path === '/extensions') return 'Extensions';
   if (path === '/organizations' || /^\/organizations\/[^/]+$/.test(path)) return 'Organizations';
+  if (path === '/guilds' || /^\/guilds\/[^/]+$/.test(path)) return 'Guilds';
   if (path === '/opportunities' || path === '/talent') return 'Opportunities';
   if (path === '/mentorship') return 'Mentorship';
   if (path === '/assistant') return 'Assistant';
-  return resolvePlaceForRoute(pathname).label;
+  return resolvePlaceForRoute(parts.pathname, parts.search).label;
 }
 
 export interface NavigableDistrictDoorway {

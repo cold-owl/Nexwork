@@ -3,11 +3,19 @@ import { useLocation } from 'react-router-dom';
 import { DoorOpen } from 'lucide-react';
 import { useSpatial } from '../../app/SpatialContext';
 import { useWorld } from '../../app/WorldContext';
-import { SPATIAL_DEPTH_LAYERS } from '../../lib/illustratedSpatialSystem';
+import { useAdaptiveViewport } from '../../hooks/useAdaptiveViewport';
 import { shouldShowWorldExplorationChrome } from '../../lib/nocturneNavigation';
 import { getAtlasBuildings, type AtlasCameraState } from '../../lib/nocturneAtlas';
 import { shouldSuspendWorldInput } from '../../lib/adaptiveWorkspace';
-import { portalTransitionController } from '../../lib/portalTransitionController';
+import {
+  portalTransitionController,
+  type PortalTransitionState,
+} from '../../lib/portalTransitionController';
+import {
+  SPATIAL_OVERLAY_Z,
+  computeSpatialOverlayLayout,
+  resolveOverlayOwnership,
+} from '../../lib/spatialOverlayLayout';
 import {
   NOCTURNE_ATLAS_COMMAND_EVENT,
   NOCTURNE_ATLAS_STATE_EVENT,
@@ -17,6 +25,7 @@ import {
   NOCTURNE_INTERACTION_STATE_EVENT,
   NOCTURNE_INTERACT_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
+  NOCTURNE_ROOM_TRAVEL_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
   NOCTURNE_VIRTUAL_MOVE_EVENT,
   type AtlasCommandDetail,
@@ -86,12 +95,17 @@ export function SpatialWorldOverlay() {
     workspaceMode,
     isProjectSanctuary,
     hudHidden,
+    worldFallback,
   } = useWorld();
+  const viewport = useAdaptiveViewport();
 
   const [orientation, setOrientation] = useState<NocturneOrientationSnapshot>(INITIAL_ORIENTATION);
   const [atlasSnapshot, setAtlasSnapshot] = useState<AtlasStateSnapshot>(INITIAL_ATLAS_STATE);
   const [activeInteraction, setActiveInteraction] =
     useState<SpatialInteractionStateSnapshot | null>(null);
+  const [portalState, setPortalState] = useState<PortalTransitionState>(
+    () => portalTransitionController.getSnapshot().state,
+  );
   const [homeRoam, setHomeRoam] = useState(false);
   const [inTransit, setInTransit] = useState(false);
 
@@ -115,10 +129,35 @@ export function SpatialWorldOverlay() {
       const detail = (e as CustomEvent<TransitJourneySnapshot>).detail;
       setInTransit(Boolean(detail?.active));
     };
+    const clearTransientPrompts = () => {
+      setOrientation((prev) =>
+        prev.nearbyInteractable || prev.activeElevator
+          ? { ...prev, nearbyInteractable: null, activeElevator: null }
+          : prev,
+      );
+      setActiveInteraction(null);
+    };
     const onAtlasState = (e: Event) => {
       const detail = (e as CustomEvent<AtlasStateSnapshot>).detail;
-      if (detail) setAtlasSnapshot(detail);
+      if (!detail) return;
+      if (
+        detail.state === 'CITY_ATLAS' ||
+        detail.state === 'RETURN_TO_ATLAS' ||
+        detail.state === 'RETURN_TO_BUILDING'
+      ) {
+        clearTransientPrompts();
+      }
+      setAtlasSnapshot(detail);
     };
+    const onRoomTravel = () => {
+      clearTransientPrompts();
+    };
+    const unsubPortal = portalTransitionController.subscribe((snap) => {
+      setPortalState(snap.state);
+      if (snap.state === 'open' || snap.state === 'expanding') {
+        clearTransientPrompts();
+      }
+    });
     let interactionTimer: number | null = null;
     const onInteraction = (e: Event) => {
       const detail = (e as CustomEvent<SpatialInteractionStateSnapshot>).detail;
@@ -146,7 +185,7 @@ export function SpatialWorldOverlay() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       const isWorkspaceCovering =
         !spatialLocation.isHome &&
         !isProjectSanctuary &&
@@ -187,14 +226,17 @@ export function SpatialWorldOverlay() {
     window.addEventListener(NOCTURNE_INTERACTION_STATE_EVENT, onInteraction);
     window.addEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
     window.addEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
+    window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       if (interactionTimer !== null) window.clearTimeout(interactionTimer);
+      unsubPortal();
       window.removeEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
       window.removeEventListener(NOCTURNE_ATLAS_STATE_EVENT, onAtlasState);
       window.removeEventListener(NOCTURNE_INTERACTION_STATE_EVENT, onInteraction);
       window.removeEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
       window.removeEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
+      window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [
@@ -233,6 +275,54 @@ export function SpatialWorldOverlay() {
     overlayOpen: false,
     inTransit,
   });
+
+  const ownership = resolveOverlayOwnership({
+    activeRoomId:
+      orientation.insideBuilding ||
+      atlasState === 'FIRST_PERSON_INTERIOR' ||
+      (!isHomeRoute && workspaceMode === 'explore') ||
+      (isHomeRoute && homeRoam)
+        ? spatialLocation.roomId
+        : null,
+    hudHidden,
+    workspaceVisible,
+    portalState,
+    inTransit,
+    showExplorationChrome,
+    hasNearbyInteractable: Boolean(orientation.nearbyInteractable),
+    hasActiveElevator: Boolean(orientation.activeElevator),
+    hasActiveInteraction: Boolean(activeInteraction && activeInteraction.state !== 'idle'),
+    isHomeRoute,
+    homeRoam,
+    isProjectSanctuary,
+    workspaceMode,
+    coarsePointer: capabilities.coarsePointer,
+    worldFallback,
+  });
+
+  const layout = useMemo(
+    () =>
+      computeSpatialOverlayLayout({
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+        coarsePointer: capabilities.coarsePointer,
+        worldFallback,
+        hudVisible: ownership.showHud,
+        workspaceReopenVisible: ownership.showWorkspaceReopen,
+        exitWalkVisible: ownership.showExitWalk,
+        joystickVisible: ownership.showJoystick,
+      }),
+    [
+      viewport.width,
+      viewport.height,
+      capabilities.coarsePointer,
+      worldFallback,
+      ownership.showHud,
+      ownership.showWorkspaceReopen,
+      ownership.showExitWalk,
+      ownership.showJoystick,
+    ],
+  );
 
   const atlasBuildings = useMemo(() => getAtlasBuildings(), []);
   const hoveredBuilding = useMemo(
@@ -291,10 +381,10 @@ export function SpatialWorldOverlay() {
   return (
     <div
       className="pointer-events-none fixed inset-0 select-none"
-      style={{ zIndex: SPATIAL_DEPTH_LAYERS['hud-chrome'].zIndex - 2 }}
       data-testid="spatial-world-overlay"
       data-district={currentPlace.id}
       data-inside={String(orientation.insideBuilding)}
+      data-viewport-class={layout.viewportClass}
     >
       {/* Subtle environmental signage strictly when hovering a 3D building in City Atlas */}
       {viewMode === 'overview' && atlasState === 'BUILDING_HOVER' && hoveredBuilding ? (
@@ -319,6 +409,7 @@ export function SpatialWorldOverlay() {
           data-district-id={selectedBuilding.districtId}
           data-room-id={selectedRoom?.roomId ?? undefined}
           className="pointer-events-auto fixed right-0 top-[44px] bottom-0 w-[min(340px,100vw)] flex flex-col bg-canvas border-l-2 border-[var(--sketch-outline)]/35 text-ink overflow-hidden"
+          style={{ zIndex: SPATIAL_OVERLAY_Z.buildingDirectory }}
         >
           <div className="px-4 py-3.5 border-b border-line">
             <div className="flex items-center justify-between gap-2">
@@ -437,10 +528,16 @@ export function SpatialWorldOverlay() {
         </button>
       ) : null}
 
-      {/* Minimal proximity prompt strictly when walking near an interactive world object */}
-      {showExplorationChrome && orientation.nearbyInteractable && !orientation.activeElevator ? (
+      {/* Single authoritative proximity activation prompt (owned exclusively by SpatialWorldOverlay) */}
+      {ownership.showProximityPrompt && orientation.nearbyInteractable ? (
         <div
-          className="pointer-events-auto fixed left-1/2 -translate-x-1/2 bottom-[78px] sm:bottom-[32px] flex items-center gap-3 px-4 py-2 bg-canvas border-y-2 border-[var(--sketch-outline)]/45 text-ink"
+          className="pointer-events-auto fixed left-1/2 -translate-x-1/2 flex items-center gap-3 px-4 py-2 bg-canvas border-y-2 border-[var(--sketch-outline)]/45 text-ink shadow-md"
+          style={{
+            zIndex: SPATIAL_OVERLAY_Z.proximityPrompt,
+            bottom: ownership.showHud
+              ? `max(${layout.proximityPrompt.bottomPx}px, var(--spatial-hud-clearance, ${layout.proximityPrompt.bottomPx}px))`
+              : `${layout.proximityPrompt.bottomPx}px`,
+          }}
           data-testid="contextual-interact-prompt"
         >
           <span className="font-mono text-xs font-bold text-accent">[E]</span>
@@ -455,7 +552,7 @@ export function SpatialWorldOverlay() {
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_INTERACT_EVENT))}
-            className="min-h-[32px] px-3 bg-accent-solid text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+            className="min-h-[36px] px-3 bg-accent-solid text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
           >
             <DoorOpen className="w-3.5 h-3.5" aria-hidden="true" />
             Use
@@ -463,14 +560,22 @@ export function SpatialWorldOverlay() {
         </div>
       ) : null}
 
-      {showExplorationChrome && activeInteraction && !orientation.nearbyInteractable ? (
+      {/* Single authoritative interaction feedback toast (never duplicated inside UniversalRoomHud) */}
+      {ownership.showInteractionToast && activeInteraction ? (
         <div
           aria-live="polite"
-          className={`fixed left-1/2 -translate-x-1/2 bottom-10 px-2.5 py-1 bg-canvas border-b-2 font-mono text-[10.5px] font-bold text-ink ${
+          data-testid="spatial-interaction-toast"
+          className={`fixed left-1/2 -translate-x-1/2 px-2.5 py-1 bg-canvas border-b-2 font-mono text-[10.5px] font-bold text-ink ${
             activeInteraction.state === 'error'
               ? 'border-danger text-danger'
               : 'border-[var(--sketch-outline)]/45'
           }`}
+          style={{
+            zIndex: SPATIAL_OVERLAY_Z.interactionToast,
+            bottom: ownership.showHud
+              ? `max(${layout.interactionToast.bottomPx}px, var(--spatial-hud-clearance, ${layout.interactionToast.bottomPx}px))`
+              : `${layout.interactionToast.bottomPx}px`,
+          }}
         >
           <span
             className={`mr-1.5 uppercase ${
@@ -487,10 +592,20 @@ export function SpatialWorldOverlay() {
         </div>
       ) : null}
 
-      {orientation.activeElevator ? (
+      {/* Single authoritative elevator floor selector (gated on ownership & cleared on workspace/exit) */}
+      {ownership.showElevatorPanel && orientation.activeElevator ? (
         <aside
           aria-label="Elevator floor selector"
-          className="pointer-events-auto fixed right-4 bottom-20 sm:bottom-10 w-[200px] bg-canvas border-y-2 border-[var(--sketch-outline)]/45 py-2.5 px-3 text-ink"
+          className="pointer-events-auto fixed bg-canvas border-y-2 border-[var(--sketch-outline)]/45 py-2.5 px-3 text-ink shadow-md"
+          style={{
+            zIndex: SPATIAL_OVERLAY_Z.elevatorPanel,
+            right: `${layout.elevatorPanel.rightPx}px`,
+            width: `${layout.elevatorPanel.widthPx}px`,
+            bottom:
+              ownership.showHud && layout.elevatorPanel.bottomPx > layout.hud.bottomPx
+                ? `max(${layout.elevatorPanel.bottomPx}px, var(--spatial-hud-clearance, ${layout.elevatorPanel.bottomPx}px))`
+                : `${layout.elevatorPanel.bottomPx}px`,
+          }}
           data-testid="elevator-cabin-panel"
         >
           <div className="flex items-center justify-between border-b border-line pb-1.5 mb-1.5">
@@ -519,7 +634,7 @@ export function SpatialWorldOverlay() {
                       }),
                     )
                   }
-                  className="w-full min-h-[34px] px-1 flex items-center justify-between font-mono text-[11px] font-bold cursor-pointer hover:text-accent"
+                  className="w-full min-h-[36px] px-1 flex items-center justify-between font-mono text-[11px] font-bold cursor-pointer hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
                 >
                   <span>{fl.label}</span>
                   <span className="text-ink-muted">{fl.elevationY.toFixed(0)}m</span>
@@ -529,36 +644,45 @@ export function SpatialWorldOverlay() {
         </aside>
       ) : null}
 
-      {isHomeRoute && homeRoam && !inTransit ? (
+      {ownership.showExitWalk ? (
         <button
           type="button"
           onClick={() => {
             setHomeRoam(false);
             window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
           }}
-          className="pointer-events-auto fixed right-4 bottom-4 min-h-[36px] px-3 bg-canvas border-b-2 border-[var(--sketch-outline)]/45 text-ink text-xs font-bold cursor-pointer"
+          className="pointer-events-auto fixed min-h-[36px] px-3 bg-canvas border-b-2 border-[var(--sketch-outline)]/45 text-ink text-xs font-bold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+          style={{
+            zIndex: SPATIAL_OVERLAY_Z.exitWalk,
+            right: `${layout.exitWalk.rightPx}px`,
+            bottom: `${layout.exitWalk.bottomPx}px`,
+          }}
         >
           Exit walk
         </button>
       ) : null}
 
-      {showExplorationChrome && capabilities.coarsePointer ? (
-        <>
+      {ownership.showJoystick ? (
+        <div
+          onPointerDown={handleStickStart}
+          onPointerMove={handleStickMove}
+          onPointerUp={handleStickEnd}
+          onPointerCancel={handleStickEnd}
+          aria-label="Movement joystick"
+          className="pointer-events-auto fixed rounded-full border-2 border-[var(--sketch-outline)]/65 bg-canvas/80 flex items-center justify-center touch-none"
+          style={{
+            zIndex: SPATIAL_OVERLAY_Z.hudRail,
+            left: `${layout.joystick.leftPx}px`,
+            width: `${layout.joystick.sizePx}px`,
+            height: `${layout.joystick.sizePx}px`,
+            bottom: `max(${layout.joystick.bottomPx}px, env(safe-area-inset-bottom))`,
+          }}
+        >
           <div
-            onPointerDown={handleStickStart}
-            onPointerMove={handleStickMove}
-            onPointerUp={handleStickEnd}
-            onPointerCancel={handleStickEnd}
-            aria-label="Movement joystick"
-            className="pointer-events-auto fixed left-4 w-[84px] h-[84px] rounded-full border-2 border-[var(--sketch-outline)]/65 bg-canvas/80 flex items-center justify-center touch-none"
-            style={{ bottom: 'max(16px, env(safe-area-inset-bottom))' }}
-          >
-            <div
-              ref={knobRef}
-              className="w-[32px] h-[32px] rounded-full bg-accent-solid border-2 border-[var(--sketch-outline)] pointer-events-none"
-            />
-          </div>
-        </>
+            ref={knobRef}
+            className="w-[32px] h-[32px] rounded-full bg-accent-solid border-2 border-[var(--sketch-outline)] pointer-events-none"
+          />
+        </div>
       ) : null}
 
       <NocturneTransitTerminal />

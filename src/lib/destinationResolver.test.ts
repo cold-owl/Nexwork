@@ -23,8 +23,22 @@ import {
   resolveWorldDisplayRoute,
   validateWorldDisplayRegistry,
 } from './worldDisplayRegistry';
-import { resolveMasterplanDistrictForRoute } from './nocturneNavigation';
-import { NOCTURNE_ENDPOINT_ROOMS, resolveEndpointRoomForUrl } from './nocturneEndpointRegistry';
+import {
+  getUniqueNavigableDistrictRooms,
+  resolveHeaderRouteLabel,
+  resolveMasterplanDistrictForRoute,
+} from './nocturneNavigation';
+import {
+  isDynamicRouteTemplate,
+  isRecognizedEndpointUrl,
+  NOCTURNE_ENDPOINT_ROOMS,
+  resolveDynamicRouteWithContext,
+  resolveEndpointRoomForUrl,
+} from './nocturneEndpointRegistry';
+import { getDistrictForRoute } from './spatialWorld';
+import { resolveSurfacePresentation } from './spatialTransitionManager';
+import { WorldDisplayController } from './worldDisplayController';
+import { bindPortalAndDisplayControllers } from './portalTransitionCoordinator';
 
 const APP_TSX_PATH = path.resolve(process.cwd(), 'src/App.tsx');
 
@@ -84,10 +98,10 @@ describe('Phase 4 — Universal Route & Room Integration', () => {
     }
   });
 
-  it('3. validates all 77 world display records with zero duplicates or broken references', () => {
+  it('3. validates all 78 world display records with zero duplicates or broken references', () => {
     const validation = validateWorldDisplayRegistry();
     assert.equal(validation.valid, true, validation.errors.join('; '));
-    assert.equal(validation.displayCount, 77);
+    assert.equal(validation.displayCount, 78);
     assert.deepEqual(validation.errors, []);
   });
 
@@ -395,5 +409,206 @@ describe('Phase 4 — Universal Route & Room Integration', () => {
         `${relPath} should not dispatch competing NOCTURNE_ROOM_TRAVEL_EVENT`,
       );
     }
+  });
+
+  it('18. rejects invalid path prefixes and multi-segment unknowns at segment boundaries', () => {
+    const invalidUrls = [
+      '/communityx',
+      '/academyx',
+      '/discover2',
+      '/walletfoo',
+      '/projects/foo/extra',
+      '/academy/nonexistent-chamber',
+      '/u/alice/unknown',
+      '/portfolio/alice/extra',
+      '/roadmap/extra',
+    ];
+    for (const bad of invalidUrls) {
+      assert.equal(isRecognizedEndpointUrl(bad), false, `${bad} must NOT be recognized`);
+      const dest = resolveCanonicalDestination(bad);
+      assert.equal(dest.isMapped, false, `${bad} must resolve unmapped`);
+      assert.equal(dest.classification, 'fallback', `${bad} must classify as fallback`);
+      assert.equal(dest.displayId, null, `${bad} must not attach a displayId`);
+      assert.equal(resolveHeaderRouteLabel(bad), 'Not found', `${bad} header label must not masquerade as Home`);
+    }
+
+    assert.equal(isRecognizedEndpointUrl('/community'), true);
+    assert.equal(isRecognizedEndpointUrl('/academy'), true);
+    assert.equal(isRecognizedEndpointUrl('/academy/labs'), true);
+    assert.equal(isRecognizedEndpointUrl('/discover?view=roadmap'), true);
+    assert.equal(isRecognizedEndpointUrl('/discoverx?view=roadmap'), false);
+    assert.equal(isSameCanonicalRoomDestination('/discover#top', '/discover?q=demo'), true);
+  });
+
+  it('19. requires concrete context before resolving dynamic route templates and omits them from generic navigation', () => {
+    const dynamicRooms = NOCTURNE_ENDPOINT_ROOMS.filter((r) => isDynamicRouteTemplate(r.route));
+    assert.ok(dynamicRooms.length >= 10, 'Expected dynamic template rooms in registry');
+
+    for (const rm of dynamicRooms) {
+      assert.equal(
+        resolveDynamicRouteWithContext(rm),
+        null,
+        `Dynamic room ${rm.roomId} (${rm.route}) must return null without context`,
+      );
+    }
+
+    const tasksRoom = NOCTURNE_ENDPOINT_ROOMS.find((r) => r.endpointId === 'project-tasks')!;
+    assert.equal(
+      resolveDynamicRouteWithContext(tasksRoom, { projectSlug: 'alpha-build' }),
+      '/projects/alpha-build?tab=tasks',
+    );
+    const profileRoom = NOCTURNE_ENDPOINT_ROOMS.find((r) => r.endpointId === 'profile')!;
+    assert.equal(resolveDynamicRouteWithContext(profileRoom, { username: 'elena' }), '/u/elena');
+
+    const genericProjectDoorways = getUniqueNavigableDistrictRooms('project-district', 20);
+    for (const { room, route } of genericProjectDoorways) {
+      assert.equal(isDynamicRouteTemplate(room.route), false, `Generic doorway leaked dynamic room ${room.roomId}`);
+      assert.equal(route, room.route);
+    }
+
+    const contextualProjectDoorways = getUniqueNavigableDistrictRooms('project-district', 20, {
+      projectSlug: 'alpha-build',
+    });
+    assert.ok(
+      contextualProjectDoorways.some((d) => d.route === '/projects/alpha-build?tab=tasks'),
+      'Contextual doorways should resolve concrete project tabs',
+    );
+  });
+
+  it('20. keeps /academy, /academy/:chamber, and /roadmap classification consistent across all resolvers', () => {
+    const academy = resolveCanonicalDestination('/academy');
+    const labs = resolveCanonicalDestination('/academy/labs');
+    assert.equal(academy.classification, 'spatial-room');
+    assert.equal(labs.classification, 'spatial-room');
+    assert.ok(academy.displayId, '/academy must have a display anchor matching spatial-room');
+    assert.ok(labs.displayId, '/academy/labs must have a display anchor');
+    assert.equal(academy.districtId, 'the-academy');
+    assert.equal(labs.districtId, 'the-academy');
+    assert.equal(academy.spatialLocation.activeWorkspace, 'academy-chamber');
+    assert.equal(labs.spatialLocation.activeWorkspace, 'academy-chamber');
+
+    const badChamber = resolveCanonicalDestination('/academy/not-a-real-chamber');
+    assert.equal(badChamber.isMapped, false);
+    assert.equal(badChamber.spatialLocation.isAcademy, false);
+    assert.equal(badChamber.spatialLocation.activeWorkspace, 'room-stage');
+
+    assert.equal(getDistrictForRoute('/roadmap'), 'discover');
+    assert.equal(getDistrictForRoute('/analytics'), 'discover');
+  });
+
+  it('21. resolves Academy to focused-workspace presentation while keeping standard rooms on architectural-display', () => {
+    const academyOpen = resolveSurfacePresentation({
+      districtId: 'the-academy',
+      workspaceMode: 'destination',
+      isProjectSanctuary: false,
+    });
+    assert.equal(academyOpen, 'focused-workspace');
+
+    const academyExplore = resolveSurfacePresentation({
+      districtId: 'the-academy',
+      workspaceMode: 'explore',
+      isProjectSanctuary: false,
+    });
+    assert.equal(academyExplore, 'spatial-3d');
+
+    const discoverOpen = resolveSurfacePresentation({
+      districtId: 'project-district',
+      workspaceMode: 'destination',
+      isProjectSanctuary: false,
+    });
+    assert.equal(discoverOpen, 'hybrid');
+
+    const observatoryOpen = resolveSurfacePresentation({
+      districtId: 'observatory',
+      workspaceMode: 'destination',
+      isProjectSanctuary: false,
+    });
+    assert.equal(observatoryOpen, 'architectural-display');
+
+    const home = resolveSurfacePresentation({
+      districtId: 'central-nexus',
+      workspaceMode: 'explore',
+      isProjectSanctuary: false,
+    });
+    assert.equal(home, 'spatial-3d');
+  });
+
+  it('22. coordinates in-room display activation, portal open, close, and exact origin pose restoration', () => {
+    const displayCtrl = new WorldDisplayController();
+    const portalCtrl = new PortalTransitionController();
+    const unbind = bindPortalAndDisplayControllers(portalCtrl, displayCtrl);
+    const cameraActions: Array<{ action: string; z: number | undefined; preset: string | undefined }> = [];
+    const unsubCam = portalCtrl.onCameraAction((act) => {
+      cameraActions.push({
+        action: act.action,
+        z: act.targetPose?.position.z,
+        preset: act.targetPose?.presetId,
+      });
+    });
+
+    const display = getWorldDisplayById(resolveCanonicalDestination('/repositories').displayId!);
+    assert.ok(display, 'repositories display must exist');
+
+    const originPose = {
+      position: { x: 12, y: 2.2, z: 18 },
+      target: { x: 12, y: 2.0, z: 10 },
+      fov: 52,
+      floorY: 0,
+      roomId: display.roomId,
+      districtId: display.districtId,
+      presetId: 'entry' as const,
+    };
+    const targetPose = {
+      ...originPose,
+      position: { x: 12, y: 2.1, z: 13 },
+      presetId: 'hud' as const,
+    };
+    const rect = computeFallbackPortalRect({ left: 0, top: 44, width: 1440, height: 856 });
+
+    // Activate real display first -> portal begins open
+    const sel = displayCtrl.selectDisplay(display.id, { source: 'pointer' });
+    assert.ok(sel !== null);
+    assert.equal(displayCtrl.getSnapshot().activeDisplayId, display.id);
+
+    const tx = portalCtrl.beginOpen({
+      displayId: display.id,
+      originRoute: '/repositories',
+      originPose,
+      targetPose,
+      originRect: rect,
+      reducedMotion: true,
+      requirePhysicalOrigin: true,
+    });
+    assert.ok(tx !== null);
+    assert.equal(portalCtrl.getSnapshot().roomId, display.roomId);
+    assert.equal(portalCtrl.getSnapshot().originRoute, '/repositories');
+
+    portalCtrl.markRouteReady(tx);
+    portalCtrl.completeOpen(tx);
+    assert.equal(portalCtrl.getSnapshot().state, 'open');
+    assert.equal(displayCtrl.getSnapshot().selectedDisplayId, display.id);
+
+    // Close portal -> returns camera to exact originPose and clears active display
+    const closeTx = portalCtrl.beginClose({ reducedMotion: false });
+    assert.ok(closeTx !== null);
+    assert.equal(portalCtrl.getSnapshot().originRoute, null);
+    assert.equal(portalCtrl.getSnapshot().destinationRoute, '/repositories');
+    assert.equal(portalCtrl.getSnapshot().roomId, display.roomId);
+    assert.equal(portalCtrl.getSnapshot().originPose?.position.z, 18);
+    assert.equal(portalCtrl.getSnapshot().originPose?.presetId, 'entry');
+
+    assert.equal(portalCtrl.startReturning(closeTx), true);
+    const returnAction = cameraActions.find((a) => a.action === 'return');
+    assert.ok(returnAction, 'expected return camera action');
+    assert.equal(returnAction.z, 18);
+    assert.equal(returnAction.preset, 'entry');
+
+    assert.equal(portalCtrl.completeReturn(closeTx), true);
+    assert.equal(portalCtrl.getSnapshot().state, 'idle');
+    assert.equal(portalCtrl.getSnapshot().displayId, null);
+    assert.equal(displayCtrl.getSnapshot().selectedDisplayId, null);
+
+    unsubCam();
+    unbind();
   });
 });

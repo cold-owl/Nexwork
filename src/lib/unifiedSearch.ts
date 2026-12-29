@@ -10,7 +10,7 @@
 import { ACADEMY_ARCHITECTURE_TOPICS, ACADEMY_CHAMBERS } from './academy';
 import type { MasterplanDistrictId } from './nocturneMasterplan';
 import {
-  getConcreteNavigationRoute,
+  isDynamicRouteTemplate,
   resolveEndpointRoomForUrl,
   searchEndpointRooms,
 } from './nocturneEndpointRegistry';
@@ -132,13 +132,14 @@ export function queryUnifiedWorld(rawQuery: string, limit = 16): UnifiedSearchRe
   );
 
   const roomItems: UnifiedSearchResult[] = searchEndpointRooms(q)
+    .filter((rm) => !isDynamicRouteTemplate(rm.route))
     .slice(0, 12)
     .map((rm) => ({
       id: `room-${rm.roomId}`,
       label: rm.roomName,
       subtitle: `${rm.buildingName} · ${rm.floorLabel}`,
       group: 'Room',
-      route: getConcreteNavigationRoute(rm),
+      route: rm.route,
       districtId: rm.districtId,
       buildingId: rm.buildingId,
       roomId: rm.roomId,
