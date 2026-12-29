@@ -87,7 +87,7 @@ export async function verifyTrustedProxyIpHeaders(
   const clientIp = headers.get(TRUSTED_PROXY_IP_HEADERS.ip)?.trim() ?? '';
   const timestamp = headers.get(TRUSTED_PROXY_IP_HEADERS.timestamp)?.trim() ?? '';
   const signature = headers.get(TRUSTED_PROXY_IP_HEADERS.signature)?.trim() ?? '';
-  if (!isSafeIpAddress(clientIp) || !/^\\d{13}$/.test(timestamp)) return null;
+  if (!isSafeIpAddress(clientIp) || !/^[0-9]{13}$/.test(timestamp)) return null;
 
   const timestampMs = Number(timestamp);
   if (!Number.isSafeInteger(timestampMs) || Math.abs(nowMs - timestampMs) > MAX_PROXY_IP_AGE_MS) return null;
