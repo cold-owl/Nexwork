@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import worker from './index.ts';
+import { resetRateLimiterForTests } from './rateLimit.ts';
 import type { D1Database, D1PreparedStatement, D1Result, Env } from './types.ts';
 
 const require = createRequire(import.meta.url);
@@ -163,6 +164,42 @@ test('Worker /api/network/* reports 501 migration_pending on unmigrated 0001-000
     assert.equal(pending.json.status, 'migration_pending');
   } finally {
     db.close();
+  }
+});
+
+test('Network per-user connection quotas remain enforced across simulated Worker isolates', async () => {
+  const db = new SqliteD1(true);
+  const env = makeEnv(db);
+  try {
+    const alice = await registerUser(env, 'alice-net-limit', 'alice-net-limit@example.com');
+
+    for (let attempt = 1; attempt <= 20; attempt += 1) {
+      // A fresh isolate has no access to the previous isolate's in-memory limiter state.
+      resetRateLimiterForTests();
+      const response = await call(env, '/api/network/connections/request', {
+        method: 'POST',
+        token: alice.token,
+        body: { username: 'missing-network-target' },
+      });
+      assert.equal(response.status, 404, `request ${attempt} should reach target lookup before the user quota is exhausted`);
+    }
+
+    resetRateLimiterForTests();
+    const exceeded = await call(env, '/api/network/connections/request', {
+      method: 'POST',
+      token: alice.token,
+      body: { username: 'missing-network-target' },
+    });
+    assert.equal(exceeded.status, 429);
+    assert.match(String(exceeded.json.error), /Too many connection requests/i);
+
+    const persisted = db.raw.prepare(
+      "SELECT COUNT(*) AS count FROM rate_limit_events WHERE bucket_key = ?",
+    ).get('not-a-raw-user-id') as { count: number } | undefined;
+    assert.equal(persisted, undefined, 'rate-limit storage must not expose raw user identifiers as bucket keys');
+  } finally {
+    db.close();
+    resetRateLimiterForTests();
   }
 });
 
