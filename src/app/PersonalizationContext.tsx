@@ -79,6 +79,12 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
   );
   const [hydrated, setHydrated] = useState(false);
   const syncTimerRef = useRef<number | null>(null);
+  const clearPendingServerSync = useCallback(() => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+  }, []);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
 
@@ -117,10 +123,10 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
   const scheduleServerSync = useCallback(
     (next: NocturnePersonalizationPrefs) => {
       if (!user) return;
-      if (syncTimerRef.current) {
-        window.clearTimeout(syncTimerRef.current);
-      }
+      clearPendingServerSync();
+      if (!user) return;
       syncTimerRef.current = window.setTimeout(() => {
+        syncTimerRef.current = null;
         apiRequest('/api/users/me/personalization', {
           method: 'PATCH',
           body: JSON.stringify(next),
@@ -129,16 +135,13 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
         });
       }, 280);
     },
-    [user],
+    [user, clearPendingServerSync],
   );
 
+  // Never let a queued preference update cross an account boundary or outlive this provider.
   useEffect(() => {
-    return () => {
-      if (syncTimerRef.current) {
-        window.clearTimeout(syncTimerRef.current);
-      }
-    };
-  }, []);
+    return () => clearPendingServerSync();
+  }, [clearPendingServerSync, user?.id]);
 
   const updatePrefs = useCallback(
     (patch: Partial<NocturnePersonalizationPrefs>) => {
@@ -193,6 +196,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
   }, [updatePrefs]);
 
   const resetPersonalization = useCallback(() => {
+    clearPendingServerSync();
     const clean = sanitizePersonalizationPrefs(DEFAULT_PERSONALIZATION_PREFS);
     setPrefs(clean);
     writeLocalPrefs(clean);
@@ -207,7 +211,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
         // Non-blocking reset
       });
     }
-  }, [user]);
+  }, [user, clearPendingServerSync]);
 
   const recordWorkspaceRoute = useCallback((route: string, roomId: string | null) => {
     if (!route.startsWith('/') || route.startsWith('//')) return;
