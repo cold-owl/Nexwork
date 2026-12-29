@@ -12,9 +12,9 @@ This guide documents the manual, approval-gated workflow for the configured remo
 - **Provisioning script:** `scripts/d1-provision.mjs`
 - **Manual workflow:** `.github/workflows/d1-provision-once.yml`
 
-The repository currently defines a contiguous migration sequence from `0001_initial_schema.sql` through `0027_ai_authored_academy_plans.sql`. The script also retains legacy baseline and v3 verification modes. Use `verify-full` for the current full-schema assertion; do not mistake the historical `verify` (19-table) or `verify-v3` modes for full-schema verification.
+The repository currently defines a contiguous migration sequence from `0001_initial_schema.sql` through `0033_user_personalization.sql`. The script also retains legacy baseline and v3 verification modes. Use `verify-full` for the current full-schema assertion; do not mistake the historical `verify` (19-table) or `verify-v3` modes for full-schema verification.
 
-**Critical distinction:** CI now rehearses the complete 0001–0027 migration chain in an in-memory SQLite database and verifies the expected full schema. This is a local/CI validation only; it is not a remote D1 inspection. The remote production migration ledger and schema remain unverified until the read-only workflow is run against the actual database.
+**Critical distinction:** CI now rehearses the complete 0001–0033 migration chain in an in-memory SQLite database and verifies the expected full schema. This is a local/CI validation only; it is not a remote D1 inspection. The remote production migration ledger and schema remain unverified until the read-only workflow is run against the actual database.
 
 ## 1. Workflow safety
 
@@ -28,7 +28,7 @@ The workflow supports these modes:
 | `verify` | Historical initial 19-table baseline verification |
 | `verify-v3` | Historical additive 0001–0010 verification |
 | `plan-upgrade` | Read-only contiguous-upgrade preflight |
-| `verify-full` | Read-only full 0001–0027 schema, ledger, append-only and FK verification |
+| `verify-full` | Read-only full 0001–0033 schema, ledger, append-only and FK verification |
 | `verify-seed` | Read-only demo-seed invariant verification |
 | `migrate` | Writes remote D1; requires the migration approval phrase and, when 0023 is pending, a separate destructive cleanup phrase |
 | `seed` | Writes demo data; requires its separate seed approval phrase |
