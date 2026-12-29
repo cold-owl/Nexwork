@@ -85,11 +85,13 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
   const activePrefs = ownerUserId === userId ? prefs : sanitizePersonalizationPrefs(DEFAULT_PERSONALIZATION_PREFS);
   const activeWorkspaceSnapshot = ownerUserId === userId ? workspaceSnapshot : null;
   const syncTimerRef = useRef<number | null>(null);
+  const pendingServerPatchRef = useRef<Partial<NocturnePersonalizationPrefs>>({});
   const clearPendingServerSync = useCallback(() => {
     if (syncTimerRef.current !== null) {
       window.clearTimeout(syncTimerRef.current);
       syncTimerRef.current = null;
     }
+    pendingServerPatchRef.current = {};
   }, []);
   const prefsRef = useRef(activePrefs);
   prefsRef.current = activePrefs;
@@ -136,13 +138,25 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
 
   const scheduleServerSync = useCallback(
     (patch: Partial<NocturnePersonalizationPrefs>) => {
-      clearPendingServerSync();
-      if (!user || ownerUserId !== userId || !hydrated || Object.keys(patch).length === 0) return;
+      if (Object.keys(patch).length === 0) return;
+      if (!user || ownerUserId !== userId || !hydrated) {
+        clearPendingServerSync();
+        return;
+      }
+
+      // Coalesce rapid changes without dropping updates to different preference fields.
+      pendingServerPatchRef.current = { ...pendingServerPatchRef.current, ...patch };
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+      }
       syncTimerRef.current = window.setTimeout(() => {
         syncTimerRef.current = null;
+        const queuedPatch = pendingServerPatchRef.current;
+        pendingServerPatchRef.current = {};
+        if (Object.keys(queuedPatch).length === 0) return;
         apiRequest('/api/users/me/personalization', {
           method: 'PATCH',
-          body: JSON.stringify(patch),
+          body: JSON.stringify(queuedPatch),
         }).catch(() => {
           // Non-blocking background sync
         });
