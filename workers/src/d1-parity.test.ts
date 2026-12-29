@@ -49,16 +49,47 @@ function createSqliteD1(migrations: string[]): { db: DatabaseSync; d1: D1Databas
     },
     async batch(statements: D1PreparedStatement[]) {
       const out = [];
-      for (const s of statements) {
-        const res = await s.run();
-        out.push({ results: [], success: res.success, meta: res.meta });
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        for (const statement of statements) {
+          const result = await statement.run();
+          if (!result.success) {
+            throw new Error('SQLite D1 batch statement failed.');
+          }
+          out.push({ results: [], success: result.success, meta: result.meta });
+        }
+        db.exec('COMMIT;');
+        return out;
+      } catch (error) {
+        try {
+          db.exec('ROLLBACK;');
+        } catch {
+          // Preserve the original statement failure.
+        }
+        throw error;
       }
-      return out;
     },
   };
 
   return { db, d1 };
 }
+
+test('SQLite parity D1 batch adapter rolls back partial writes on statement failure', async () => {
+  const { db, d1 } = createSqliteD1(ALL_MIGRATIONS.slice(0, 4));
+  try {
+    db.exec('CREATE TABLE d1_batch_atomicity_probe (id INTEGER PRIMARY KEY, unique_value TEXT NOT NULL UNIQUE);');
+    await assert.rejects(
+      d1.batch([
+        d1.prepare('INSERT INTO d1_batch_atomicity_probe (id, unique_value) VALUES (?, ?)').bind(1, 'duplicate'),
+        d1.prepare('INSERT INTO d1_batch_atomicity_probe (id, unique_value) VALUES (?, ?)').bind(2, 'duplicate'),
+      ]),
+    );
+    const row = db.prepare('SELECT COUNT(*) AS count FROM d1_batch_atomicity_probe').get() as { count: number };
+    assert.equal(row.count, 0, 'a failed D1 batch must not leave partial data behind');
+  } finally {
+    db.close();
+  }
+});
 
 function makeAuth(user: Partial<UserRow> | null) {
   return async () => {
