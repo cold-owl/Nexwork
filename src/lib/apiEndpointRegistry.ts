@@ -282,7 +282,7 @@ export const API_ENDPOINT_REGISTRY: readonly ApiEndpointRecord[] = [
 
   // Project automations (Express preview adapter; Worker returns 501 pendingV3Migration)
   { method: 'GET', path: '/api/projects/:slug/automations', domain: 'automation', auth: 'user', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', migration: '0010_v3_ai_automation_admin.sql', notes: 'Implemented with authenticated D1-backed Worker storage.' },
-  { method: 'POST', path: '/api/projects/:slug/automations', domain: 'automation', auth: 'user', express: 'preview-adapter', worker: 'not-implemented-501', proxy: 'forwarded', migration: '0010_v3_ai_automation_admin.sql', notes: 'Returns 501 pendingV3Migration on Worker until D1 handler is implemented.' },
+  { method: 'POST', path: '/api/projects/:slug/automations', domain: 'automation', auth: 'user', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', migration: '0010_v3_ai_automation_admin.sql', notes: 'Implemented with authenticated D1-backed Worker storage.' },
   { method: 'POST', path: '/api/projects/:slug/automations/:id/dry-run', domain: 'automation', auth: 'user', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', migration: '0010_v3_ai_automation_admin.sql', notes: 'Implemented with authenticated D1-backed Worker storage.' },
   { method: 'DELETE', path: '/api/projects/:slug/automations/:id', domain: 'automation', auth: 'user', express: 'preview-adapter', worker: 'parity', proxy: 'forwarded', migration: '0010_v3_ai_automation_admin.sql', notes: 'Implemented with authenticated D1-backed Worker storage.' },
 
