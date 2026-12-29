@@ -63,7 +63,15 @@ test('extension manifest validator enforces trust boundaries, semver, safe URLs,
   assert.ok(badUrlAndSecret.errors.some((e) => e.includes('API key or token')));
 
   assert.equal(compareSemver('1.2.0', '1.1.9'), 1);
+  assert.equal(compareSemver('1.0.0-alpha', '1.0.0'), -1);
+  assert.equal(compareSemver('1.0.0-alpha', '1.0.0-alpha.1'), -1);
+  assert.equal(compareSemver('1.0.0-alpha.1', '1.0.0-alpha.beta'), -1);
+  assert.equal(compareSemver('1.0.0-beta.2', '1.0.0-beta.11'), -1);
+  assert.equal(compareSemver('1.0.0-beta.11', '1.0.0-rc.1'), -1);
+  assert.equal(compareSemver('1.0.0+build.1', '1.0.0+build.2'), 0);
+  assert.equal(compareSemver('1.0.0', '1.0.0'), 0);
   assert.equal(isApiCompatible('1.0.0', '1.0.0'), true);
+  assert.equal(isApiCompatible('1.0.0-alpha', '1.0.0'), false);
   assert.equal(isApiCompatible('2.0.0', '1.0.0'), false);
 });
 
