@@ -148,6 +148,46 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     monitor.detach();
   });
 
+  test('pinned workstations switch directly with one click or keyboard shortcut', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const monitor = attachRuntimeMonitor(page);
+    const appShell = page.locator('[data-canonical-room]');
+    const quickSwitch = page.locator('[data-testid="quick-workstation-switch"]');
+
+    await page.goto('/discover');
+    await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-discovery-gallery');
+
+    // Pin the current workstation.
+    await page.locator('[data-testid="unified-top-bar"] button[aria-label^="Save "]').click();
+
+    // Physically enter a second workstation, then pin it too.
+    await page.locator('[data-testid="location-switcher-button"]').click();
+    await page.locator('input[aria-label="Filter districts or rooms"]').fill('Extensions Atelier');
+    await page.locator('[data-testid="location-switcher-drawer"] [data-room-id="pd-extensions-atelier"]').click();
+    await expect(page).toHaveURL(/\/extensions$/);
+    await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-extensions-atelier');
+    await page.locator('[data-testid="unified-top-bar"] button[aria-label^="Save "]').click();
+
+    // One click jumps to the next pinned physical workstation, not its workspace.
+    await expect(quickSwitch).toBeEnabled();
+    await quickSwitch.click();
+    await expect(page).toHaveURL(/\/discover$/);
+    await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-discovery-gallery');
+    await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
+    await expect(page.locator('[data-testid="adaptive-workspace-host"]')).toHaveAttribute('data-workspace-hidden', 'true');
+
+    // Ctrl/Command + Shift + Right performs the same direct switch.
+    await page.keyboard.press('Control+Shift+ArrowRight');
+    await expect(page).toHaveURL(/\/extensions$/);
+    await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-extensions-atelier');
+    await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
+    await expect(page.locator('[data-testid="adaptive-workspace-host"]')).toHaveAttribute('data-workspace-hidden', 'true');
+
+    expect(monitor.pageErrors).toEqual([]);
+    expect(monitor.apiServerErrors).toEqual([]);
+    monitor.detach();
+  });
+
   test('same-building room switching, portal close, Browser Back/Forward, and custom Back stay synchronized', async ({ page }) => {
     const monitor = attachRuntimeMonitor(page);
     await page.goto('/discover');
