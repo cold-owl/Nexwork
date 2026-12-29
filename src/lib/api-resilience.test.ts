@@ -199,4 +199,4 @@ test('public/_headers keeps the app CSP strict and confines dynamic execution to
   assert.match(sandboxRules, /sandbox allow-scripts/);
   assert.match(sandboxRules, /! X-Frame-Options/);
   assert.match(sandboxRules, /X-Frame-Options: SAMEORIGIN/);
-});;
+});
