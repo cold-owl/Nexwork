@@ -7,13 +7,10 @@ import {
   Compass,
   DoorOpen,
   Eye,
-  Map as MapIcon,
   Maximize2,
-  Minimize2,
   Moon,
   Plus,
   Search,
-  SlidersHorizontal,
   Sun,
   Sunset,
   User,
@@ -76,7 +73,6 @@ import {
   type SpatialTransitionSnapshot,
   type TransitJourneySnapshot,
 } from '../../lib/nocturneEvents';
-import { getTransitionTypeLabel } from '../../lib/spatialTransitionManager';
 import { SpatialSettingsPanel } from '../settings/SpatialSettingsPanel';
 import NocturneTransitTerminal from './NocturneTransitTerminal';
 import { IllustratedSketchEmblem } from './IllustratedSketchEmblem';
@@ -144,14 +140,13 @@ export function IllustratedSpatialHud() {
   const { pathname, search } = useLocation();
   const { user } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const { renderSettings, updateRenderSettings, cycleTimeOfDay, capabilities } = useSpatial();
+  const { renderSettings, updateRenderSettings, capabilities } = useSpatial();
   const {
     activeDistrict,
     viewMode,
     setViewMode,
     workspaceMode,
     setWorkspaceMode,
-    toggleFocusedWorkspace,
     hudHidden,
     setHudHidden,
     previousContext,
@@ -367,11 +362,6 @@ export function IllustratedSpatialHud() {
       choreography.state === 'engage' ||
       choreography.state === 'focus');
 
-  const showTransitionBar =
-    !hudHidden &&
-    transition !== null &&
-    (transition.phase === 'transitioning' || transition.phase === 'settling');
-
   const showHoverCue =
     !hudHidden &&
     !isProjectSanctuary &&
@@ -479,18 +469,6 @@ export function IllustratedSpatialHud() {
     window.dispatchEvent(new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId: 'central-nexus' } }));
   }, [setViewMode, setWorkspaceMode, updateRenderSettings]);
 
-  const toggleAtlasOverview = useCallback(() => {
-    if (viewMode === 'overview') {
-      setViewMode('district');
-      setWorkspaceMode(isHomeRoute ? 'explore' : 'destination');
-    } else {
-      window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
-      setHomeRoam(false);
-      setViewMode('overview');
-      updateRenderSettings({ cameraMode: 'orbit' });
-    }
-  }, [isHomeRoute, setViewMode, setWorkspaceMode, updateRenderSettings, viewMode]);
-
   const handleSelectAnchor = useCallback(
     (anchor: InteriorAnchorSpec) => {
       if (!choreography.districtId) return;
@@ -554,9 +532,6 @@ export function IllustratedSpatialHud() {
     theme === 'dark'
       ? DISTRICT_INK_ACCENTS[currentPlace.id].dark
       : DISTRICT_INK_ACCENTS[currentPlace.id].light;
-
-  const TimeIcon =
-    renderSettings.timeOfDay === 'day' ? Sun : renderSettings.timeOfDay === 'evening' ? Sunset : Moon;
 
   if (hudHidden) {
     return (
