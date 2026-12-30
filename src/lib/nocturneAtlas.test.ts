@@ -20,6 +20,7 @@ import {
 } from './nocturneAtlas';
 import { sampleSplinePolyline } from './nocturneChoreography';
 import { MASTERPLAN_DISTRICTS } from './nocturneMasterplan';
+import { MEGABUILDING_SPECS } from './nocturneBuildingSpecs';
 
 test('exposes all 9 real districts with real floors, rooms, and zero orphan destinations', () => {
   const buildings = getAtlasBuildings();
@@ -137,6 +138,71 @@ test('builds continuous descent, physical doorway entry, return-to-building, and
     assert.equal(retAtlas.targetStateAfter, 'CITY_ATLAS');
     const last = retAtlas.positions[retAtlas.positions.length - 1];
     assert.ok(last.y > 400);
+  }
+});
+
+test('all nine building room-entry and exit trajectories cross the real entrance doorway in the correct direction', () => {
+  for (const district of MASTERPLAN_DISTRICTS) {
+    const building = getAtlasBuilding(district.id);
+    const physical = MEGABUILDING_SPECS.find((entry) => entry.districtId === district.id);
+    assert.ok(physical, `Missing physical building spec for ${district.id}`);
+
+    const normal = physical.entranceSide === 'north'
+      ? { x: 0, z: -1 }
+      : physical.entranceSide === 'south'
+        ? { x: 0, z: 1 }
+        : physical.entranceSide === 'east'
+          ? { x: 1, z: 0 }
+          : { x: -1, z: 0 };
+    const doorWorld = physical.entranceSide === 'north' || physical.entranceSide === 'south'
+      ? {
+          x: building.worldCenter.x,
+          z: building.worldCenter.z + (physical.entranceSide === 'north' ? -physical.depthM * 0.5 : physical.depthM * 0.5),
+        }
+      : {
+          x: building.worldCenter.x + (physical.entranceSide === 'west' ? -physical.widthM * 0.5 : physical.widthM * 0.5),
+          z: building.worldCenter.z,
+        };
+    const signedDoorDistance = (point: { x: number; z: number }) =>
+      (point.x - doorWorld.x) * normal.x + (point.z - doorWorld.z) * normal.z;
+    const exterior = getBuildingExteriorPose(district.id);
+    const entry = buildRoomEntryPath(district.id, building.mainEntranceRoomId, exterior.position, exterior.target);
+    const entryCrossing = entry.positions.slice(1, 4);
+    assert.ok(
+      signedDoorDistance(entryCrossing[0]) > 0 &&
+      Math.abs(signedDoorDistance(entryCrossing[1]) - 5.2) < 0.01 &&
+      Math.abs(signedDoorDistance(entryCrossing[2]) + 7.5) < 0.01,
+      `${district.id} room entry must pass from outside through the real doorway to inside`,
+    );
+    assert.ok(entry.doorOpenAtProgress !== undefined && entry.doorOpenAtProgress > 0 && entry.doorOpenAtProgress < 1);
+
+    const arrival = entry.arrivalPlayerState!;
+    const eyePosition = { x: arrival.x, y: arrival.y + 1.72, z: arrival.z };
+    const returnBuilding = buildReturnToBuildingPath(district.id, eyePosition, building.worldCenter);
+    assert.ok(
+      signedDoorDistance(returnBuilding.positions[0]) < 0 &&
+      signedDoorDistance(returnBuilding.positions[1]) < 0 &&
+      Math.abs(signedDoorDistance(returnBuilding.positions[2])) < 0.01 &&
+      signedDoorDistance(returnBuilding.positions[3]) > 0,
+      `${district.id} return-to-building must cross the same doorway from inside to outside`,
+    );
+    assert.ok(
+      returnBuilding.doorOpenAtProgress !== undefined &&
+      returnBuilding.doorOpenAtProgress > 0 &&
+      returnBuilding.doorOpenAtProgress < 1,
+    );
+
+    const returnAtlas = buildReturnToAtlasPath(district.id, eyePosition, building.worldCenter);
+    assert.ok(
+      signedDoorDistance(returnAtlas.positions[0]) < 0 &&
+      signedDoorDistance(returnAtlas.positions[1]) > 0,
+      `${district.id} return-to-atlas must exit through the real doorway before ascending`,
+    );
+    assert.ok(
+      returnAtlas.doorOpenAtProgress !== undefined &&
+      returnAtlas.doorOpenAtProgress > 0 &&
+      returnAtlas.doorOpenAtProgress < 1,
+    );
   }
 });
 
