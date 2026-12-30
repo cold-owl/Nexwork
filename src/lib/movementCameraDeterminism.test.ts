@@ -144,8 +144,15 @@ describe('movement and camera determinism (30 / 60 / 120 / 165 Hz)', () => {
     const yawAssignMatches = src.match(/playerState\.yaw\s*=\s*cameraView\.azimuthRad/g) ?? [];
     assert.equal(yawAssignMatches.length, 3, 'playerState.yaw = cameraView.azimuthRad should only appear in FP look (2) and TP->FP mode switch (1)');
 
-    const fpGuardCount = (src.match(/if \(settingsRef\.current\.cameraMode === 'first-person'\) \{\s*playerState\.yaw = cameraView\.azimuthRad;/g) ?? []).length;
-    assert.equal(fpGuardCount, 2, 'both pointer-lock and pointer-drag look handlers must guard playerState.yaw mutation to first-person');
+    const fpGestureGuardCount = (src.match(/if \(pointerCameraMode === 'first-person'\) \{\s*playerState\.yaw = cameraView\.azimuthRad;/g) ?? []).length;
+    assert.equal(
+      fpGestureGuardCount,
+      2,
+      'both pointer-lock and pointer-drag look handlers must use the captured gesture mode before mutating playerState.yaw',
+    );
+    assert.ok(src.includes('pointerGestureCameraMode = settingsRef.current.cameraMode;'));
+    assert.ok(src.includes('resolveWorldPointerGestureMode({'));
+    assert.ok(src.includes('if (ownedGesture) pointerGestureCameraMode = null;'));
 
     // Every post-init createInitialPlayerState assignment inside arrival/spawn handlers must sync cameraView
     const syncDeclIdx = src.indexOf('const syncCameraViewToPlayer = () =>');
