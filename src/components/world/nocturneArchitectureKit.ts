@@ -101,7 +101,11 @@ export class InteriorInstanceBatcher {
       this.buckets.set(key, bucket);
     }
 
-    const hasParent = Boolean(opts?.parentX || opts?.parentY || opts?.parentZ || opts?.parentRotY);
+    const hasParent =
+      opts?.parentX !== undefined ||
+      opts?.parentY !== undefined ||
+      opts?.parentZ !== undefined ||
+      opts?.parentRotY !== undefined;
     this.tmpPos.set(x, hasParent ? y : y + this.offsetY, z);
     this.tmpEuler.set(opts?.rotX ?? 0, opts?.rotY ?? 0, opts?.rotZ ?? 0);
     this.tmpQuat.setFromEuler(this.tmpEuler);
