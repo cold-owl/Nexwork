@@ -17,6 +17,7 @@ export const WORLD_MOVEMENT_KEYS = new Set<string>([
   'ControlRight',
   'Space',
   'KeyQ',
+  'KeyV',
 ]);
 
 export type WorldInputInvalidationReason =
