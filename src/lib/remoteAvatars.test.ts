@@ -343,11 +343,33 @@ test('applies compact position deltas without allowing stale full snapshots to r
   // roll the target back after a newer compact movement packet was applied.
   syncRemoteParticipants(
     reg,
-    [{ ...initial, x: -12, z: 9, updatedAt: initialAt + 30 }],
+    [{
+      ...initial,
+      username: 'renamed-peer',
+      displayName: 'Renamed Peer',
+      availability: 'busy',
+      visibility: 'invisible',
+      roomScope: 'project:older-scope',
+      districtId: 'archive',
+      roomId: 'plaza:archive',
+      x: -12,
+      z: 9,
+      updatedAt: initialAt + 30,
+    }],
     { selfUserId: 'self', nowMs: initialAt + 100 },
   );
 
+  // Identity and privacy metadata still reconcile even though the snapshot's
+  // pose is older than the compact delta.
+  assert.equal(state.username, 'renamed-peer');
+  assert.equal(state.displayName, 'Renamed Peer');
+  assert.equal(state.availability, 'busy');
+  assert.equal(state.visibility, 'invisible');
+  assert.equal(state.roomScope, initial.roomScope);
+
   assert.equal(state.targetX, 1.5);
   assert.equal(state.targetZ, -2);
+  assert.equal(state.districtId, 'observatory');
+  assert.equal(state.roomId, 'plaza:observatory');
   assert.equal(state.sourceUpdatedAtMs, initialAt + 75);
 });
