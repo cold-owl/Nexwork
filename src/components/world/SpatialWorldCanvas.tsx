@@ -1508,6 +1508,12 @@ export default function SpatialWorldCanvas() {
     const interruptChoreography = () => {
       let interrupted = false;
       if (activeChoreography) {
+        if (activeChoreography.path.kind === 'exit') {
+          const exitDoor = physicsWorld.doors.find(
+            (door) => door.id === `${activeChoreography!.path.districtId}:door:main`,
+          );
+          if (exitDoor) exitDoor.manualOpen = false;
+        }
         activeChoreography = null;
         emitChoreographyState(activeInteriorDistrictId ? 'reveal' : 'explore', activeMasterplanDistrictId, activeAnchorId);
         interrupted = true;
@@ -1681,6 +1687,8 @@ export default function SpatialWorldCanvas() {
 
     function placePlayerAtBuildingExterior(districtId: MasterplanDistrictId): void {
       const spawn = getBuildingExteriorExitSpawnWorld(districtId);
+      const exitDoor = physicsWorld.doors.find((door) => door.id === `${districtId}:door:main`);
+      if (exitDoor) exitDoor.manualOpen = false;
       resetWorldFormForArrival();
       playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
       syncCameraViewToPlayer();
@@ -5531,6 +5539,11 @@ export default function SpatialWorldCanvas() {
     const onChoreographyExit = () => {
       const targetId = activeInteriorDistrictId ?? activeMasterplanDistrictId;
       if (!targetId) return;
+      // Open the physical portal for the entire camera exit. Proximity alone is not
+      // sufficient because the player capsule remains at its interior position during
+      // this camera-owned transition.
+      const exitDoor = physicsWorld.doors.find((door) => door.id === `${targetId}:door:main`);
+      if (exitDoor) exitDoor.manualOpen = true;
       const path = buildDistrictChoreographyPath(targetId, 'exit', {
         x: baseCameraPos.x,
         y: baseCameraPos.y,

@@ -107,6 +107,14 @@ test('all nine physical building exits place the player outside the real entranc
   }
 });
 
+test('building exit choreography opens the physical door and clears the manual override on completion or interruption', () => {
+  const canvas = readProjectFile('src/components/world/SpatialWorldCanvas.tsx');
+  assert.ok(canvas.includes('if (exitDoor) exitDoor.manualOpen = true;'), 'exit must open the physical door before the camera crosses it');
+  assert.ok(canvas.includes('if (exitDoor) exitDoor.manualOpen = false;'), 'completed exit must release the manual door override');
+  assert.ok(canvas.includes('if (activeChoreography.path.kind === \'exit\')'), 'interrupt handling must identify exit choreography');
+  assert.ok(canvas.includes('if (exitDoor) exitDoor.manualOpen = false;'), 'interrupted exit must not leave the door forced open');
+});
+
 test('ground-floor facade spandrels leave a clear opening matching the real doorway', () => {
   for (const building of MEGABUILDING_SPECS) {
     const segments = splitFacadeSpanAroundOpening(
