@@ -245,3 +245,54 @@ test('applies performance budget caps and simplified LOD for distant characters'
   assert.equal(cleared.length, 6);
   assert.equal(reg.entries.size, 0);
 });
+
+
+test('large crowds select the nearest visible budget without requiring a full sort', () => {
+  const reg = createRemoteAvatarRegistry();
+  const now = 400_000;
+  const peers: RemoteParticipant[] = [];
+
+  // A coprime stride intentionally scrambles the insertion order.
+  for (let i = 0; i < 128; i++) {
+    peers.push(makeParticipant({
+      userId: `crowd-${i}`,
+      x: (i * 37) % 128,
+      y: 0,
+      z: 0,
+      updatedAt: now,
+    }));
+  }
+  syncRemoteParticipants(reg, peers, { selfUserId: 'self', nowMs: now });
+
+  const stats = stepRemoteAvatars(
+    reg,
+    { x: 0, y: 0, z: 0 },
+    0.05,
+    {
+      nowMs: now + 50,
+      reducedMotion: true,
+      budget: {
+        maxVisible: 24,
+        maxFullDetail: 12,
+        simplifiedDistanceM: 500,
+        maxDistanceM: 1_000,
+      },
+    },
+  );
+
+  const expectedNearest = peers
+    .slice()
+    .sort((a, b) => a.x - b.x)
+    .slice(0, 24)
+    .map((peer) => peer.userId);
+  const actualVisible = [...reg.entries.values()]
+    .filter((entry) => entry.lod !== 'culled')
+    .sort((a, b) => a.x - b.x)
+    .map((entry) => entry.userId);
+
+  assert.deepEqual(actualVisible, expectedNearest);
+  assert.equal(stats.visibleCount, 24);
+  assert.equal(stats.fullDetailCount, 12);
+  assert.equal(stats.simplifiedCount, 12);
+  assert.equal(stats.culledCount, 104);
+});
