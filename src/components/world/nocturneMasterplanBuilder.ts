@@ -1718,10 +1718,12 @@ export function buildNocturneMasterplan(
         const isExplicitTarget = interiorActiveIds.has(d.id);
         // Never exceed per-tick concurrency budget for speculative proximity loads
         if (!isExplicitTarget && builtThisTick >= maxInteriorBuildsPerTick) continue;
-        const statsBefore = interiorCache.getStats();
         retainedInteriorIds.add(d.id);
-        interiorCache.acquire(key, () => buildMegabuildingInterior(handle.spec, mats, sharedKit));
-        if (interiorCache.getStats().builds > statsBefore.builds) {
+        const acquisition = interiorCache.acquire(
+          key,
+          () => buildMegabuildingInterior(handle.spec, mats, sharedKit),
+        );
+        if (!acquisition.hit) {
           builtThisTick += 1;
         }
         if (streamer.getAssetRefCount(key) === 0) {
