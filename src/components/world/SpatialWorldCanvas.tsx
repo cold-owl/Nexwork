@@ -4062,11 +4062,12 @@ export default function SpatialWorldCanvas() {
       if (portalTransitionController.isBlockingWorldInput() || isWorldInputSuspended()) return;
       if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
       if (isWorldMovementKey(e.code)) {
-        if (e.code === 'Space' || e.code === 'KeyQ') e.preventDefault();
+        if (e.code === 'Space' || e.code === 'KeyQ' || e.code === 'KeyV') e.preventDefault();
         interruptChoreography();
         const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
         if (newlyPressed && e.code === 'Space') inputState.jumpPressed = true;
         if (newlyPressed && e.code === 'KeyQ') inputState.dashPressed = true;
+        if (newlyPressed && e.code === 'KeyV') window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT));
         scheduleTick();
       } else if (e.code === 'KeyE') {
         performInteract();
@@ -4915,8 +4916,70 @@ export default function SpatialWorldCanvas() {
     };
 
     const onDashAbility = () => {
-      if (isWorldInputSuspended() || portalTransitionController.isBlockingWorldInput()) return;
+      if (isWorldInputSuspended() || portalTransitionController.isBlockingWorldInput() || worldFormState.form === 'vehicle') return;
       inputState.dashPressed = true;
+      needsRender = true;
+      scheduleTick();
+    };
+
+    const onTransformForm = () => {
+      if (worldFormState.transition) return;
+      let unavailableReason: string | null = null;
+      if (!isWalkingCameraMode(settingsRef.current.cameraMode) ||
+          (viewModeRef.current === 'overview' && atlasCameraState !== 'FIRST_PERSON_INTERIOR') ||
+          activeInteriorDistrictId !== null || isSanctuaryRef.current) {
+        unavailableReason = 'Transform on an open street or plaza, not inside a building.';
+      } else if (!playerState.grounded || Math.abs(playerState.vy) > 0.05) {
+        unavailableReason = 'Land before transforming.';
+      } else if (playerState.ridingElevatorId || activeTransitJourney) {
+        unavailableReason = 'Finish the current transit or elevator journey first.';
+      } else if (
+        isWorldInputSuspended() ||
+        portalTransitionController.isBlockingWorldInput() ||
+        activeCinematicEntry ||
+        activePresetTransition ||
+        activeAtlasTrajectory ||
+        activeChoreography
+      ) {
+        unavailableReason = 'Wait until the current World transition finishes.';
+      }
+      if (unavailableReason) {
+        window.dispatchEvent(
+          new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+            detail: { id: 'player:form', state: 'error', label: unavailableReason },
+          }),
+        );
+        return;
+      }
+
+      const next = requestWorldFormToggle(worldFormState, capsRef.current.reducedMotion);
+      if (next === worldFormState) return;
+      worldFormState = next;
+      transformationProgress = 0;
+      // Freeze the same player in place during the short transformation sequence.
+      // Preserve world coordinates, yaw, pitch, district, and social location identity.
+      inputState.keys.clear();
+      inputState.virtualMoveX = 0;
+      inputState.virtualMoveZ = 0;
+      inputState.jumpPressed = false;
+      inputState.dashPressed = false;
+      playerState = {
+        ...playerState,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        speedMps: 0,
+        isRunning: false,
+        dashRemainingSec: 0,
+        dashCooldownRemainingSec: 0,
+        dashDirX: 0,
+        dashDirZ: 0,
+      };
+      window.dispatchEvent(
+        new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+          detail: { id: 'player:form', state: 'loading', label: next.transition?.direction === 'to-vehicle' ? 'Transforming into hover vehicle…' : 'Restoring character…' },
+        }),
+      );
       needsRender = true;
       scheduleTick();
     };
@@ -5275,6 +5338,7 @@ export default function SpatialWorldCanvas() {
     window.addEventListener(NOCTURNE_INTERACT_EVENT, onInteractEvent);
     window.addEventListener(NOCTURNE_JUMP_EVENT, onJumpAbility);
     window.addEventListener(NOCTURNE_DASH_EVENT, onDashAbility);
+    window.addEventListener(NOCTURNE_TRANSFORM_EVENT, onTransformForm);
     window.addEventListener(NOCTURNE_ENTER_CAFETERIA_EVENT, onEnterCafeteria);
     window.addEventListener(NOCTURNE_ENTER_PARK_EVENT, onEnterPark);
     window.addEventListener(NOCTURNE_ENTER_THEATRE_EVENT, onEnterTheatre);
@@ -5334,6 +5398,7 @@ export default function SpatialWorldCanvas() {
       window.removeEventListener(NOCTURNE_INTERACT_EVENT, onInteractEvent);
       window.removeEventListener(NOCTURNE_JUMP_EVENT, onJumpAbility);
       window.removeEventListener(NOCTURNE_DASH_EVENT, onDashAbility);
+      window.removeEventListener(NOCTURNE_TRANSFORM_EVENT, onTransformForm);
       window.removeEventListener(NOCTURNE_ENTER_CAFETERIA_EVENT, onEnterCafeteria);
       window.removeEventListener(NOCTURNE_ENTER_PARK_EVENT, onEnterPark);
       window.removeEventListener(NOCTURNE_ENTER_THEATRE_EVENT, onEnterTheatre);
