@@ -134,6 +134,11 @@ describe('draftworkPark', () => {
     assert.equal(getParkInteractableSpec('commons:park:int:cafeteria-link')?.role, 'cafeteria-link');
     assert.equal(getParkInteractableSpec('commons:park:int:wayfinder')?.role, 'wayfinder');
 
+    const facingFixtures: Record<string, string> = {
+      'commons:park:int:pool-deck': 'commons:park:bench-pool-sw',
+      'commons:park:int:north-grove': 'commons:park:table-north',
+      'commons:park:int:south-grove': 'commons:park:table-south',
+    };
     for (const pint of DRAFTWORK_PARK_INTERACTABLES) {
       if (!pint.gatherPoseLocal) continue;
       assert.equal(
@@ -141,6 +146,23 @@ describe('draftworkPark', () => {
         true,
         `gather pose for ${pint.id} is outside park bounds`,
       );
+      const facingFixtureId = facingFixtures[pint.id];
+      const fixture = DRAFTWORK_PARK_FURNITURE.find((item) => item.id === facingFixtureId);
+      assert.ok(fixture, `missing facing fixture for ${pint.id}`);
+      if (fixture) {
+        // Plaza +Z maps to world +X, and plaza +X maps to world -Z.
+        const desiredWorldX = fixture.plazaZ - pint.gatherPoseLocal.plazaZ;
+        const desiredWorldZ = pint.gatherPoseLocal.plazaX - fixture.plazaX;
+        const desiredLength = Math.hypot(desiredWorldX, desiredWorldZ);
+        const forwardX = Math.sin(pint.gatherPoseLocal.yaw);
+        const forwardZ = Math.cos(pint.gatherPoseLocal.yaw);
+        const facingDot =
+          (forwardX * desiredWorldX + forwardZ * desiredWorldZ) / Math.max(1e-6, desiredLength);
+        assert.ok(
+          facingDot > 0.99,
+          `gather pose for ${pint.id} does not face ${facingFixtureId}`,
+        );
+      }
       for (const f of DRAFTWORK_PARK_FURNITURE) {
         assert.equal(
           rectsOverlap(
