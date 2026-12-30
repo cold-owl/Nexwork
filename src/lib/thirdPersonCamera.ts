@@ -482,7 +482,7 @@ export function checkCameraVolumeClearance(
       }
     }
 
-    if (closestId === null || minSurfaceDist <= searchRadius) break;
+    if (closestId !== null && minSurfaceDist <= searchRadius) break;
     searchRadius *= 2;
   }
 
