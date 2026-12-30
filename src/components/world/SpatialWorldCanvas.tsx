@@ -978,7 +978,7 @@ export default function SpatialWorldCanvas() {
         dtSec,
         speedMps: playerState.speedMps,
         lateralSpeedMps: lateralSpeed,
-        boost: false,
+        boost: playerState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
         reducedMotion: capsRef.current.reducedMotion,
       });
       updateLocalCharacterVisibility();
