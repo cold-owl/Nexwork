@@ -628,38 +628,49 @@ interface PedestrianAgent {
   dir: 1 | -1;
 }
 
-/** Subtle non-user ambient pedestrians moving calmly around hero district plazas */
+interface AmbientCrowdBatch {
+  mesh: THREE.InstancedMesh;
+  headMesh: THREE.InstancedMesh;
+  agents: PedestrianAgent[];
+}
+
+/** Subtle deterministic pedestrians grouped per district for independent frustum culling. */
 function buildAmbientCrowd(
   geos: THREE.BufferGeometry[],
   mats: NocturneMaterialLibrary,
   rng: () => number,
-): { mesh: THREE.InstancedMesh; headMesh: THREE.InstancedMesh; agents: PedestrianAgent[] } {
-  const agents: PedestrianAgent[] = [];
-  for (const d of MASTERPLAN_DISTRICTS) {
-    const c = getMasterplanCenterWorld(d);
-    const count = d.id === 'central-nexus' ? 14 : d.id === 'the-academy' ? 12 : 8;
-    const minR = d.id === 'central-nexus' ? 42 : 34;
-    const maxR = d.id === 'central-nexus' ? 62 : 58;
+): AmbientCrowdBatch[] {
+  const bodyGeo = trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.2, 1.42, 12));
+  const headGeo = trackGeo(geos, new THREE.SphereGeometry(0.115, 12, 10));
+
+  return MASTERPLAN_DISTRICTS.map((district) => {
+    const center = getMasterplanCenterWorld(district);
+    const count =
+      district.id === 'central-nexus' ? 14 : district.id === 'the-academy' ? 12 : 8;
+    const minRadius = district.id === 'central-nexus' ? 42 : 34;
+    const maxRadius = district.id === 'central-nexus' ? 62 : 58;
+    const agents: PedestrianAgent[] = [];
+
     for (let i = 0; i < count; i++) {
       agents.push({
-        cx: c.x,
-        cz: c.z,
-        radius: minR + rng() * (maxR - minR),
+        cx: center.x,
+        cz: center.z,
+        radius: minRadius + rng() * (maxRadius - minRadius),
         angle: rng() * Math.PI * 2,
         speed: 0.018 + rng() * 0.022,
         heightScale: 0.9 + rng() * 0.16,
         dir: rng() > 0.5 ? 1 : -1,
       });
     }
-  }
 
-  const bodyGeo = trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.2, 1.42, 12));
-  const headGeo = trackGeo(geos, new THREE.SphereGeometry(0.115, 12, 10));
-  const mesh = new THREE.InstancedMesh(bodyGeo, mats.ambientCitizen, agents.length);
-  const headMesh = new THREE.InstancedMesh(headGeo, mats.titanium, agents.length);
-  mesh.frustumCulled = false;
-  headMesh.frustumCulled = false;
-  return { mesh, headMesh, agents };
+    // The two instanced meshes share geometry/materials, but have local bounds
+    // for only this district's plaza rather than the entire nine-district city.
+    return {
+      mesh: new THREE.InstancedMesh(bodyGeo, mats.ambientCitizen, agents.length),
+      headMesh: new THREE.InstancedMesh(headGeo, mats.titanium, agents.length),
+      agents,
+    };
+  });
 }
 
 interface ParkAmbientHandles {
@@ -1053,9 +1064,10 @@ export function buildNocturneMasterplan(
   const physicalTransit = buildNocturneTransitNetwork(mats);
   root.add(physicalTransit.root);
 
-  // Ambient non-user pedestrian crowd around hero district plazas
+  // Ambient pedestrians are district-local instance batches so off-screen
+  // plazas can be frustum-culled without disabling culling for all crowd geometry.
   const crowd = buildAmbientCrowd(geos, mats, rng);
-  root.add(crowd.mesh, crowd.headMesh);
+  for (const batch of crowd) root.add(batch.mesh, batch.headMesh);
 
   // Interconnected road, boulevard (30m), avenue (18m), and architectural bridge (20m) network
   const roadSegments = getMasterplanRoadSegments();
@@ -1625,7 +1637,8 @@ export function buildNocturneMasterplan(
     layerC.group.visible = opts.drawDistance !== 'near';
     layerD.visible = opts.drawDistance === 'far';
 
-    // Crowd density visibility count (no allocation)
+    // Crowd density visibility count (no allocation). Each district owns a small
+    // spatial batch with a current bounding sphere, so distant districts drop out.
     const ratio =
       opts.crowdDensity === 'off'
         ? 0
@@ -1634,35 +1647,38 @@ export function buildNocturneMasterplan(
           : opts.crowdDensity === 'medium'
             ? 0.7
             : 1.0;
-    const visibleAgents = Math.round(crowd.agents.length * ratio);
-    crowd.mesh.count = visibleAgents;
-    crowd.headMesh.count = visibleAgents;
-    crowd.mesh.visible = visibleAgents > 0;
-    crowd.headMesh.visible = visibleAgents > 0;
-
     const s = opts.ambientMotion ? opts.motionScale : 0;
 
-    // Position crowd silhouettes
-    for (let i = 0; i < visibleAgents; i++) {
-      const ag = crowd.agents[i];
-      if (s > 0) ag.angle += ag.speed * ag.dir * dt * s;
-      const px = ag.cx + Math.cos(ag.angle) * ag.radius;
-      const pz = ag.cz + Math.sin(ag.angle) * ag.radius;
-      const bob = s > 0 ? Math.abs(Math.sin(timeSec * 4.2 + i)) * 0.06 : 0;
-      animDummy.position.set(px, 0.85 * ag.heightScale + bob, pz);
-      animDummy.rotation.set(0, -ag.angle + (ag.dir > 0 ? 0 : Math.PI), 0);
-      animDummy.scale.setScalar(ag.heightScale);
-      animDummy.updateMatrix();
-      crowd.mesh.setMatrixAt(i, animDummy.matrix);
+    for (const batch of crowd) {
+      const visibleAgents = Math.round(batch.agents.length * ratio);
+      batch.mesh.count = visibleAgents;
+      batch.headMesh.count = visibleAgents;
+      batch.mesh.visible = visibleAgents > 0;
+      batch.headMesh.visible = visibleAgents > 0;
+      if (visibleAgents === 0) continue;
 
-      animDummy.position.set(px, 1.72 * ag.heightScale + bob, pz);
-      animDummy.scale.setScalar(ag.heightScale);
-      animDummy.updateMatrix();
-      crowd.headMesh.setMatrixAt(i, animDummy.matrix);
-    }
-    if (visibleAgents > 0) {
-      crowd.mesh.instanceMatrix.needsUpdate = true;
-      crowd.headMesh.instanceMatrix.needsUpdate = true;
+      for (let i = 0; i < visibleAgents; i++) {
+        const ag = batch.agents[i];
+        if (s > 0) ag.angle += ag.speed * ag.dir * dt * s;
+        const px = ag.cx + Math.cos(ag.angle) * ag.radius;
+        const pz = ag.cz + Math.sin(ag.angle) * ag.radius;
+        const bob = s > 0 ? Math.abs(Math.sin(timeSec * 4.2 + i)) * 0.06 : 0;
+        animDummy.position.set(px, 0.85 * ag.heightScale + bob, pz);
+        animDummy.rotation.set(0, -ag.angle + (ag.dir > 0 ? 0 : Math.PI), 0);
+        animDummy.scale.setScalar(ag.heightScale);
+        animDummy.updateMatrix();
+        batch.mesh.setMatrixAt(i, animDummy.matrix);
+
+        animDummy.position.set(px, 1.72 * ag.heightScale + bob, pz);
+        animDummy.scale.setScalar(ag.heightScale);
+        animDummy.updateMatrix();
+        batch.headMesh.setMatrixAt(i, animDummy.matrix);
+      }
+
+      batch.mesh.instanceMatrix.needsUpdate = true;
+      batch.headMesh.instanceMatrix.needsUpdate = true;
+      batch.mesh.computeBoundingSphere();
+      batch.headMesh.computeBoundingSphere();
     }
 
     // Position elevated mag-lev transit pods
