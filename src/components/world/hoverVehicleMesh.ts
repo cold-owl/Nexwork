@@ -285,6 +285,17 @@ export function createHoverVehicle(): HoverVehicleRig {
   let disposed = false;
   let transitionProgress: number | null = null;
   let transitionDirection: 'to-vehicle' | 'to-character' | null = null;
+  let cameraAllowsBody = true;
+
+  const syncBodyVisibility = () => {
+    const transitionAllowsBody =
+      transitionProgress === null || !transitionDirection
+        ? true
+        : transitionDirection === 'to-vehicle'
+          ? transitionProgress >= 0.54
+          : transitionProgress <= 0.46;
+    bodyPivot.visible = cameraAllowsBody && transitionAllowsBody;
+  };
 
   return {
     root,
@@ -292,20 +303,17 @@ export function createHoverVehicle(): HoverVehicleRig {
       root.visible = visible;
     },
     setBodyVisible(visible) {
-      bodyPivot.visible = visible;
+      cameraAllowsBody = visible;
+      syncBodyVisibility();
     },
     setTransition(progress, direction) {
       transitionProgress = progress === null ? null : clamp(progress, 0, 1);
       transitionDirection = direction;
-      if (transitionProgress === null || !transitionDirection) {
-        bodyPivot.visible = true;
-        particleMat.opacity = 0;
-      } else {
-        bodyPivot.visible = transitionDirection === 'to-vehicle'
-          ? transitionProgress >= 0.54
-          : transitionProgress <= 0.46;
-        particleMat.opacity = Math.sin(Math.PI * transitionProgress) * 0.92;
-      }
+      syncBodyVisibility();
+      particleMat.opacity =
+        transitionProgress === null || !transitionDirection
+          ? 0
+          : Math.sin(Math.PI * transitionProgress) * 0.92;
     },
     update(input) {
       if (disposed) return;
