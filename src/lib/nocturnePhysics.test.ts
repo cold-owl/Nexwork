@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DASH_SPEED_MPS,
   PLAYER_EYE_HEIGHT_M,
   PLAYER_HEIGHT_M,
   PLAYER_RADIUS_M,
