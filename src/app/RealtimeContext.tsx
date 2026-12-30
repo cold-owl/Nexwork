@@ -26,6 +26,7 @@ import {
   REALTIME_TICKET_ENDPOINT,
   type ClientRealtimeMessage,
   type PhysicalLocationKind,
+  type PresencePositionUpdate,
   type RealtimeStatusResponse,
   type RealtimeTicketResponse,
   type RemoteParticipant,
@@ -305,7 +306,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
     // Fold bursty remote presence packets into one React state update per frame.
     // A Map retains only the newest state per user while preserving leave/update order.
-    let pendingPresenceUpdates = new Map<string, RemoteParticipant | null>();
+    let pendingPresenceUpdates = new Map<string, RemoteParticipant | PresencePositionUpdate | null>();
     let presenceFlushFrame: number | null = null;
     const flushPendingPresenceUpdates = () => {
       presenceFlushFrame = null;
@@ -317,7 +318,28 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         let next: Map<string, RemoteParticipant> | null = null;
         for (const [userId, participant] of updates) {
           const current = next ?? previous;
-          if (participant) {
+          if (participant && 'type' in participant && participant.type === 'presence:position') {
+            const existing = current.get(userId);
+            // A compact movement delta never creates an avatar on its own; the
+            // full snapshot/presence:update establishes identity and privacy data.
+            if (!existing) continue;
+            const merged: RemoteParticipant = {
+              ...existing,
+              districtId: participant.districtId,
+              roomId: participant.roomId,
+              locationKind: participant.locationKind ?? undefined,
+              buildingId: participant.buildingId ?? undefined,
+              stationId: participant.stationId ?? undefined,
+              x: participant.x,
+              y: participant.y,
+              z: participant.z,
+              yaw: participant.yaw,
+              inWorld: true,
+              updatedAt: participant.updatedAt,
+            };
+            next ??= new Map(previous);
+            next.set(userId, merged);
+          } else if (participant) {
             if (current.get(userId) === participant) continue;
             next ??= new Map(previous);
             next.set(userId, participant);
@@ -491,6 +513,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         }
         if (msg.type === 'presence:update') {
           queuePresenceUpdate(msg.participant.userId, msg.participant);
+          return;
+        }
+        if (msg.type === 'presence:position') {
+          queuePresenceUpdate(msg.userId, msg);
           return;
         }
         if (msg.type === 'presence:leave') {
