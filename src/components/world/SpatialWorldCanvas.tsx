@@ -3674,9 +3674,13 @@ export default function SpatialWorldCanvas() {
         const commonsSpec = MEGABUILDING_SPECS.find((b) => b.districtId === 'commons');
         const parkInt = getParkInteractableSpec(target.id);
         const cafeInt = getCafeteriaInteractableSpec(target.id);
-        const missingParkGatherTarget =
-          Boolean(parkInt && parkInt.role !== 'cafeteria-link' && parkInt.role !== 'wayfinder') &&
-          (!parkInt?.gatherPoseLocal || !commonsSpec);
+        const missingParkGatherTarget = Boolean(
+          parkInt &&
+            ((parkInt.role === 'cafeteria-link' && !commonsSpec) ||
+              (parkInt.role !== 'cafeteria-link' &&
+                parkInt.role !== 'wayfinder' &&
+                (!parkInt.gatherPoseLocal || !commonsSpec))),
+        );
         const missingCafeGatherTarget =
           cafeInt?.role === 'table' &&
           (!cafeInt.tableId || !getCafeteriaTableById(cafeInt.tableId) || !commonsSpec);
