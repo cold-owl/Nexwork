@@ -28,7 +28,7 @@ import {
 } from '../../lib/thirdPersonCamera';
 
 const PREF_OPTIONS: Array<{ id: QualityPreference; label: string; hint: string }> = [
-  { id: 'auto', label: 'Auto', hint: 'Matches device GPU capability' },
+  { id: 'auto', label: 'Auto', hint: 'Choose a smooth setting automatically' },
   { id: 'full', label: 'High', hint: 'More detail when your device can handle it' },
   { id: 'balanced', label: 'Balanced', hint: 'A good mix of detail and smoothness' },
   { id: 'lite', label: 'Lite', hint: 'A lightweight view for less powerful devices' },
@@ -169,7 +169,7 @@ export function SpatialSettingsPanel() {
             <div>
               <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">Current quality</dt>
               <dd className="mt-1 font-mono text-ink">
-                {TIER_CONFIGS[effectiveTier].label}
+                {PREF_OPTIONS.find((option) => option.id === effectiveTier)?.label ?? TIER_CONFIGS[effectiveTier].label}
                 {preference === 'auto' ? ' · Automatic' : ''}
               </dd>
             </div>
@@ -185,7 +185,6 @@ export function SpatialSettingsPanel() {
                 {capabilities.reducedMotion ? 'Reduced' : 'Standard'}
               </dd>
             </div>
-
           </dl>
 
           {thermalStepDown > 0 ? (
