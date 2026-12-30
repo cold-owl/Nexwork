@@ -173,10 +173,19 @@ test('ref-counted asset lifecycle, retry limits, hysteresis bands, and quality g
   assert.equal(hold.next, 'high');
   assert.equal(hold.resetCounters, false);
 
+  const preDowngradeHold = selectNextQualityProfile({
+    current: 'high',
+    avgFrameMs: 32,
+    consecutiveSlowFrames: 35,
+    consecutiveFastFrames: 0,
+  });
+  assert.equal(preDowngradeHold.next, 'high');
+  assert.equal(preDowngradeHold.resetCounters, false);
+
   const down = selectNextQualityProfile({
     current: 'high',
     avgFrameMs: 32,
-    consecutiveSlowFrames: 12,
+    consecutiveSlowFrames: 36,
     consecutiveFastFrames: 0,
   });
   assert.equal(down.next, 'balanced');
