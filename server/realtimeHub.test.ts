@@ -181,6 +181,17 @@ describe('Express Preview Realtime Hub Parity & Security (Phase 4)', () => {
       const owner = store.resolveSession(ownerReg.token)!;
       const member = store.resolveSession(memberReg.token)!;
 
+      const ownerTicket = hub.issueTicket(owner, ownerReg.token, origin, host);
+      assert.equal(ownerTicket.ok, true);
+      if (!ownerTicket.ok) return;
+      const ownerConn = await attemptWs(`ws://${host}${NOCTURNE_WS_PATH}?ticket=${encodeURIComponent(ownerTicket.payload.ticket)}`, {
+        Origin: origin,
+      });
+      assert.equal(ownerConn.status, 101);
+      const ownerWs = ownerConn.ws!;
+      const ownerReceived: ServerRealtimeMessage[] = [];
+      ownerWs.on('message', (buf) => ownerReceived.push(JSON.parse(String(buf)) as ServerRealtimeMessage));
+
       const project = store.createProject(owner.id, {
         name: 'Realtime Test Lab',
         shortDescription: 'Testing private room membership',
@@ -219,6 +230,28 @@ describe('Express Preview Realtime Hub Parity & Security (Phase 4)', () => {
       ws.send(JSON.stringify({ type: 'room:join', roomScope: `project:${project.slug}`, districtId: 'project-district', roomId: 'r1' }));
       await new Promise((r) => setTimeout(r, 30));
       assert.ok(received.some((m) => m.type === 'room:history' && m.roomScope === `project:${project.slug}`));
+
+      ws.send(JSON.stringify({
+        type: 'presence:move',
+        x: 42,
+        y: 0,
+        z: -15,
+        yaw: 0.75,
+        districtId: 'archive',
+        roomId: 'r1',
+      }));
+      await new Promise((r) => setTimeout(r, 30));
+      assert.ok(
+        ownerReceived.some(
+          (m) =>
+            m.type === 'presence:position' &&
+            m.userId === member.id &&
+            m.x === 42 &&
+            m.z === -15 &&
+            m.yaw === 0.75,
+        ),
+        'preview hub should send compact movement deltas to authorized project owners',
+      );
 
       // Remove member and trigger eviction
       store.removeMember(project.id, member.id, owner.id);
