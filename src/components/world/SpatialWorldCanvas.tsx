@@ -994,11 +994,11 @@ export default function SpatialWorldCanvas() {
         worldFormState.transition ? transformationProgress : null,
         worldFormState.transition?.direction ?? null,
       );
-      // Keep the energy fragments visible throughout the sequence, but never
-      // place the vehicle body in front of the first-person eye camera.
-      hoverVehicle.setVisible(Boolean(worldFormState.transition) || vehicleMix > 0.48);
-      // Keep transformation energy visible in first person, but never put the hull
-      // between the eye camera and the world.
+      // The vehicle rig is not rendered during ordinary first-person driving.
+      // Keep its small transformation fragments visible while a form transition owns it.
+      hoverVehicle.setVisible(
+        Boolean(worldFormState.transition) || (vehicleMix > 0.48 && !isFirstPersonEyeCamActive),
+      );
       hoverVehicle.setBodyVisible(!isFirstPersonEyeCamActive);
     };
     let previousCharacterAnimYaw = playerState.yaw;
@@ -1008,7 +1008,8 @@ export default function SpatialWorldCanvas() {
       updateLocalCharacterVisibility();
       const characterVisualActive = localCharacter.root.visible;
       const vehicleVisualActive =
-        worldFormState.form === 'vehicle' || Boolean(worldFormState.transition);
+        Boolean(worldFormState.transition) ||
+        (worldFormState.form === 'vehicle' && !isFirstPersonEyeCamActive);
 
       if (characterVisualActive) {
         localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
