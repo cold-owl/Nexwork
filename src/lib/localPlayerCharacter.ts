@@ -126,18 +126,22 @@ export function shadeHexColor(hex: number, factor: number): number {
   return (r << 16) | (g << 8) | b;
 }
 
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
 function dampValue(current: number, target: number, lambda: number, dt: number): number {
   return current + (target - current) * (1 - Math.exp(-lambda * dt));
 }
 
 function resolveAnimMode(input: CharacterAnimInput): CharacterAnimMode {
-  if (!input.grounded) return 'air';
   if (input.isDashing) return 'dash';
+  if (!input.grounded) return 'air';
   const speed = Number.isFinite(input.speedMps) ? Math.max(0, input.speedMps) : 0;
   const turnRate = Number.isFinite(input.turnRateRadS) ? Math.abs(input.turnRateRadS ?? 0) : 0;
   if (speed < 0.15 && turnRate > 0.65) return 'turn';
   if (speed < 0.15) return 'idle';
-  if (input.isSprinting || speed >= 5.5) return 'sprint';
+  if (input.isSprinting) return 'sprint';
   if (input.isRunning || speed >= 2.6) return 'run';
   return 'walk';
 }
