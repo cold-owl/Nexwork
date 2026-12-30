@@ -3668,6 +3668,32 @@ export default function SpatialWorldCanvas() {
           return;
         }
       }
+      // Preflight custom social destinations before emitting an activation state.
+      // A visible success toast must never outlive a missing pose, table, or building anchor.
+      if (target.kind === 'social') {
+        const commonsSpec = MEGABUILDING_SPECS.find((b) => b.districtId === 'commons');
+        const parkInt = getParkInteractableSpec(target.id);
+        const cafeInt = getCafeteriaInteractableSpec(target.id);
+        const missingParkGatherTarget =
+          Boolean(parkInt && parkInt.role !== 'cafeteria-link' && parkInt.role !== 'wayfinder') &&
+          (!parkInt?.gatherPoseLocal || !commonsSpec);
+        const missingCafeGatherTarget =
+          cafeInt?.role === 'table' &&
+          (!cafeInt.tableId || !getCafeteriaTableById(cafeInt.tableId) || !commonsSpec);
+        if (missingParkGatherTarget || missingCafeGatherTarget) {
+          window.dispatchEvent(
+            new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+              detail: {
+                id: target.id,
+                state: 'error',
+                label: 'This gathering spot is temporarily unavailable. Please try another location.',
+              },
+            }),
+          );
+          return;
+        }
+      }
+
       window.dispatchEvent(
         new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
           detail: { id: target.id, state: 'activated', label: target.label },
