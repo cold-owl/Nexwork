@@ -4003,6 +4003,7 @@ export default function SpatialWorldCanvas() {
         const commonsSpec = MEGABUILDING_SPECS.find((b) => b.districtId === 'commons');
         const parkInt = getParkInteractableSpec(target.id);
         const cafeInt = getCafeteriaInteractableSpec(target.id);
+        const missingSocialTarget = !parkInt && !cafeInt;
         const missingParkGatherTarget = Boolean(
           parkInt &&
             ((parkInt.role === 'cafeteria-link' && !commonsSpec) ||
@@ -4013,13 +4014,15 @@ export default function SpatialWorldCanvas() {
         const missingCafeGatherTarget =
           cafeInt?.role === 'table' &&
           (!cafeInt.tableId || !getCafeteriaTableById(cafeInt.tableId) || !commonsSpec);
-        if (missingParkGatherTarget || missingCafeGatherTarget) {
+        if (missingSocialTarget || missingParkGatherTarget || missingCafeGatherTarget) {
           window.dispatchEvent(
             new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
               detail: {
                 id: target.id,
                 state: 'error',
-                label: 'This gathering spot is temporarily unavailable. Please try another location.',
+                label: missingSocialTarget
+                  ? 'This interaction is no longer available. Please choose another location.'
+                  : 'This gathering spot is temporarily unavailable. Please try another location.',
               },
             }),
           );
@@ -4067,15 +4070,16 @@ export default function SpatialWorldCanvas() {
               );
             }
           }
-          // A workstation's label describes opening its real endpoint, not only
-          // moving the camera toward a console. Keep the camera focus, then navigate.
-          if (target.route && (target.kind === 'display' || target.kind === 'workstation')) {
-            window.dispatchEvent(
-              new CustomEvent<{ route: string; intent: 'in-app' }>('nocturne:navigate', {
-                detail: { route: target.route, intent: 'in-app' },
-              }),
-            );
-          }
+        }
+        // Labels describe opening the endpoint, not only focusing the console.
+        // Displays may be owned by the display controller, but their explicit route
+        // remains the authoritative fallback/navigation action.
+        if (target.route && (target.kind === 'display' || target.kind === 'workstation')) {
+          window.dispatchEvent(
+            new CustomEvent<{ route: string; intent: 'in-app' }>('nocturne:navigate', {
+              detail: { route: target.route, intent: 'in-app' },
+            }),
+          );
         }
       } else if (target.kind === 'transit-terminal' && target.stationId) {
         window.dispatchEvent(new CustomEvent(NOCTURNE_OPEN_TERMINAL_EVENT, { detail: { stationId: target.stationId } }));
@@ -4237,11 +4241,19 @@ export default function SpatialWorldCanvas() {
       if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
       if (isWorldMovementKey(e.code)) {
         if (e.code === 'Space' || e.code === 'KeyQ' || e.code === 'KeyV') e.preventDefault();
+        // Form switching has its own preflight. Do not cancel a choreography before
+        // that preflight decides whether the requested transformation is allowed.
+        if (e.code === 'KeyV') {
+          const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
+          if (newlyPressed) window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT));
+          scheduleTick();
+          return;
+        }
+        if ((e.code === 'Space' || e.code === 'KeyQ') && !canUseCharacterAbilities()) return;
         interruptChoreography();
         const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
         if (newlyPressed && e.code === 'Space') inputState.jumpPressed = true;
         if (newlyPressed && e.code === 'KeyQ') inputState.dashPressed = true;
-        if (newlyPressed && e.code === 'KeyV') window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT));
         scheduleTick();
       } else if (e.code === 'KeyE') {
         performInteract();
@@ -5087,8 +5099,28 @@ export default function SpatialWorldCanvas() {
       performInteract();
     };
 
+    const canUseCharacterAbilities = () => {
+      const atlasInterior = atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory;
+      const walkingCameraActive =
+        isWalkingCameraMode(settingsRef.current.cameraMode) &&
+        (viewModeRef.current !== 'overview' || atlasInterior) &&
+        !(isSanctuaryRef.current && viewModeRef.current === 'district');
+      return (
+        walkingCameraActive &&
+        worldFormState.form === 'character' &&
+        !worldFormState.transition &&
+        !isWorldInputSuspended() &&
+        !portalTransitionController.isBlockingWorldInput() &&
+        !activeTransitJourney &&
+        !activeCinematicEntry &&
+        !activeAtlasTrajectory &&
+        !activePresetTransition &&
+        !activeChoreography
+      );
+    };
+
     const onJumpAbility = () => {
-      if (isWorldInputSuspended() || portalTransitionController.isBlockingWorldInput() || worldFormState.form === 'vehicle') return;
+      if (!canUseCharacterAbilities()) return;
       activateWorldAudioFromGesture();
       if (playerState.grounded) worldAudio.playCue('jump');
       inputState.jumpPressed = true;
@@ -5097,7 +5129,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const onDashAbility = () => {
-      if (isWorldInputSuspended() || portalTransitionController.isBlockingWorldInput() || worldFormState.form === 'vehicle') return;
+      if (!canUseCharacterAbilities()) return;
       activateWorldAudioFromGesture();
       if (playerState.dashCooldownRemainingSec <= 0) worldAudio.playCue('dash');
       inputState.dashPressed = true;
