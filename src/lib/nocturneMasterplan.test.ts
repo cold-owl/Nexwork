@@ -163,6 +163,15 @@ test('ref-counted asset lifecycle, retry limits, hysteresis bands, and quality g
   assert.equal(classifyDistanceBand(prof.immediateRadiusM + 10, prof, 'immediate'), 'immediate');
   assert.equal(classifyDistanceBand(prof.immediateRadiusM + 25, prof, 'immediate'), 'high');
 
+  // Actual tree instance density must stay bounded and decrease on constrained tiers.
+  assert.equal(QUALITY_PROFILES.ultra.treeDensityRatio, 1);
+  assert.ok(QUALITY_PROFILES.high.treeDensityRatio > QUALITY_PROFILES.balanced.treeDensityRatio);
+  assert.ok(QUALITY_PROFILES.balanced.treeDensityRatio > QUALITY_PROFILES.performance.treeDensityRatio);
+  assert.ok(QUALITY_PROFILES.performance.treeDensityRatio > QUALITY_PROFILES.mobile.treeDensityRatio);
+  for (const profile of Object.values(QUALITY_PROFILES)) {
+    assert.ok(profile.treeDensityRatio > 0 && profile.treeDensityRatio <= 1);
+  }
+
   // Quality governor requires streak before stepping down or up
   const hold = selectNextQualityProfile({
     current: 'high',
