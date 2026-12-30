@@ -228,7 +228,8 @@ export const DRAFTWORK_PARK_INTERACTABLES: readonly ParkInteractableSpec[] = Obj
     plazaX: -18,
     plazaZ: 10.6,
     localY: 1.15,
-    gatherPoseLocal: { plazaX: -18, y: 0, plazaZ: 8.6, yaw: 0 },
+    // Plaza +Z maps to world +X; face East toward the pool overlook fixture.
+    gatherPoseLocal: { plazaX: -18, y: 0, plazaZ: 8.6, yaw: Math.PI * 0.5 },
   },
   {
     id: 'commons:park:int:north-grove',
