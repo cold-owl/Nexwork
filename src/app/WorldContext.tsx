@@ -482,6 +482,14 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       if (targetKey === '/') {
         resetArrivalForHomeReturn();
         window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
+        // Returning home is a physical World action as well as a route/camera change.
+        // Re-enter the real Central Nexus plaza so the next orientation snapshot cannot
+        // mark the user as away from arrival and hide the landing signposts again.
+        window.dispatchEvent(
+          new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
+            detail: { districtId: 'central-nexus' },
+          }),
+        );
       }
       cancelPortalIfCompeting(targetKey);
       const isSameRoute =
@@ -602,6 +610,11 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       if (targetKey === '/') {
         resetArrivalForHomeReturn();
         window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
+        window.dispatchEvent(
+          new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
+            detail: { districtId: 'central-nexus' },
+          }),
+        );
         const isSameRoute = location.isHome;
         pendingIntentRef.current = isSameRoute ? null : { intent: 'world-travel', targetPath: '/' };
         setIntentImmediate('world-travel');
