@@ -1844,7 +1844,10 @@ export function buildNocturneMasterplan(
     if (treeHandles.length > 0 && treeMotionDue) {
       const breeze = Math.sin(timeSec * 1.1) * 0.22 * s;
       for (const batch of treeHandles) {
-        for (let i = 0; i < batch.trees.length; i++) {
+        // During active wind, update only rendered instances. On wind shutdown,
+        // reset the full buffer once so later quality increases reveal clean poses.
+        const updateCount = s > 0 ? batch.activeCount : batch.trees.length;
+        for (let i = 0; i < updateCount; i++) {
           const tree = batch.trees[i];
           const globalIndex = batch.indexOffset + i;
           const localSway = breeze * Math.sin(globalIndex * 0.7 + timeSec * 0.5);
