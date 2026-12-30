@@ -1025,6 +1025,8 @@ export function buildNocturneMasterplan(
   mats: NocturneMaterialLibrary,
   options?: BuildNocturneMasterplanOptions,
 ): NocturneMasterplanRuntime {
+  const initProfileId: QualityProfileId = options?.initialProfileId ?? 'balanced';
+  const initialProfile = QUALITY_PROFILES[initProfileId];
   const root = new THREE.Group();
   root.name = 'nocturne-megacity-6000x6000';
   const geos: THREE.BufferGeometry[] = [];
@@ -1232,7 +1234,20 @@ export function buildNocturneMasterplan(
   }
 
   buildInstancedStreetlights(root, geos, mats, streetLights);
-  const treeHandles = buildInstancedTrees(root, geos, mats, treeSpecs);
+  const treeTargetCount = Math.min(
+    treeSpecs.length,
+    Math.max(0, Math.round(treeSpecs.length * initialProfile.treeDensityRatio)),
+  );
+  const selectedTreeSpecs =
+    treeTargetCount === treeSpecs.length
+      ? treeSpecs
+      : Array.from({ length: treeTargetCount }, (_, index) =>
+          treeSpecs[Math.min(
+            treeSpecs.length - 1,
+            Math.floor((index + 0.5) * treeSpecs.length / Math.max(1, treeTargetCount)),
+          )],
+        );
+  const treeHandles = buildInstancedTrees(root, geos, mats, selectedTreeSpecs);
 
   // Build all 9 megabuilding exterior shells + instanced civic plazas (interiors stream lazily on demand)
   const districts = {} as Record<MasterplanDistrictId, MasterplanDistrictHandle>;
@@ -1401,8 +1416,6 @@ export function buildNocturneMasterplan(
   }
 
   // Reference-counted LRU cache for expensive multi-floor building interiors
-  const initProfileId: QualityProfileId = options?.initialProfileId ?? 'balanced';
-  const initialProfile = QUALITY_PROFILES[initProfileId];
   let activeStreamingProfileId: QualityProfileId = initProfileId;
   const interiorCache = new AssetCacheManager<BuiltMegabuildingInterior>(
     {
