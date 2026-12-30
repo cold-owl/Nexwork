@@ -97,6 +97,7 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
   // A position packet can arrive after its snapshot but before React flushes
   // the roster event. Keep only the newest unknown-user delta until identity
   // and profile data are established by a full participant update.
+  const MAX_PENDING_POSITION_UPDATES = 256;
   const pendingPositionUpdates = new Map<string, PresencePositionUpdate>();
   let disposed = false;
 
@@ -376,6 +377,22 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
     }
     const current = pendingPositionUpdates.get(detail.userId);
     if (!current || detail.updatedAt > current.updatedAt) {
+      if (!current && pendingPositionUpdates.size >= MAX_PENDING_POSITION_UPDATES) {
+        // Evict stale entries first, then the oldest remaining entry to bound memory.
+        let oldestId: string | null = null;
+        let oldestTs = Infinity;
+        for (const [id, entry] of pendingPositionUpdates) {
+          if (nowMs - entry.updatedAt > REMOTE_AVATAR_STALE_TTL_MS) {
+            pendingPositionUpdates.delete(id);
+          } else if (entry.updatedAt < oldestTs) {
+            oldestTs = entry.updatedAt;
+            oldestId = id;
+          }
+        }
+        if (pendingPositionUpdates.size >= MAX_PENDING_POSITION_UPDATES && oldestId !== null) {
+          pendingPositionUpdates.delete(oldestId);
+        }
+      }
       pendingPositionUpdates.set(detail.userId, detail);
     }
   };

@@ -424,15 +424,22 @@ describe('movement and camera determinism (30 / 60 / 120 / 165 Hz)', () => {
     const walkIdx = landingSrc.indexOf('Walk streets');
     assert.ok(walkIdx > -1, 'Expected Walk streets button in LandingPage.tsx');
     const walkBlock = landingSrc.slice(Math.max(0, walkIdx - 1100), walkIdx);
-    assert.ok(walkBlock.includes("setViewMode('district')"), 'Walk streets must switch viewMode to district');
     assert.ok(
-      walkBlock.indexOf("setWorkspaceMode('explore')") < walkBlock.indexOf("setViewMode('district')"),
-      "Walk streets must call setWorkspaceMode('explore') before setViewMode('district') so home route is not clobbered back to overview",
+      walkBlock.includes('travelToPhysicalDestination('),
+      'Walk streets must delegate to authoritative travelToPhysicalDestination',
+    );
+    assert.ok(
+      walkBlock.includes("mode: 'plaza'") && walkBlock.includes('syncRoute: false'),
+      'Walk streets must travel to central-nexus plaza without overwriting the route',
     );
     assert.ok(walkBlock.includes('isWalkingCameraMode('), 'Walk streets must ensure a walking cameraMode');
+
+    const worldCtxSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/app/WorldContext.tsx'), 'utf8');
     assert.ok(
-      walkBlock.includes("intentAlreadySet: true"),
-      'Walk streets must pass intentAlreadySet: true so WorldContext does not revert viewMode to overview',
+      worldCtxSrc.includes("setWorkspaceModeState('explore')") &&
+        worldCtxSrc.includes("targetKey === '/' ? 'overview' : 'district'") &&
+        worldCtxSrc.includes('intentAlreadySet: true'),
+      'WorldContext.travelToPhysicalDestination must set explore/district and intentAlreadySet: true so home route is not clobbered back to overview',
     );
 
     const hudSrc = fs.readFileSync(

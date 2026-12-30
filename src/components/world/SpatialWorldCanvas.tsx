@@ -99,7 +99,12 @@ import {
   pushCameraHistoryEntry,
   type CameraHistoryEntry,
 } from './engine/worldCamera';
-import { createGpuFencePacer } from './engine/worldRendering';
+import {
+  FixedStepAccumulator,
+  FrameIntervalRingBuffer,
+  createGpuFencePacer,
+  shouldSuppressWorldLoop,
+} from './engine/worldRendering';
 import { NOCTURNE_SCROLL_EVENT } from '../../lib/nocturneEvents';
 import {
   getWorldDisplayById,
@@ -400,6 +405,7 @@ export default function SpatialWorldCanvas() {
   const applySettingsRef = useRef<() => void>(() => {});
   const applyAvatarColorRef = useRef<(hex: number) => void>(() => {});
   const invalidateInputRef = useRef<(reason: WorldInputInvalidationReason) => void>(() => {});
+  const syncLoopSuspensionRef = useRef<() => void>(() => {});
   const avatarColorHexRef = useRef(prefs.avatarColorHex);
 
   themeRef.current = theme;
@@ -1454,6 +1460,15 @@ export default function SpatialWorldCanvas() {
     let slowFrameStreak = 0;
     let fastFrameStreak = 0;
     let avgFrameMs = 16.0;
+    let lastContinuousRenderTs = 0;
+    let lastCpuRenderMs = 0;
+    let activeShadowMapSize = 0;
+    let shadowMapBytes = 0;
+    let worldLoopSuspended = false;
+    const wallFrameBuffer = new FrameIntervalRingBuffer(120);
+    const cpuFrameBuffer = new FrameIntervalRingBuffer(120);
+    const remoteAvatarCpuBuffer = new FrameIntervalRingBuffer(120);
+    const physicsAccumulator = new FixedStepAccumulator();
     let lastStreamCamX = camera.position.x;
     let lastStreamCamZ = camera.position.z;
     let lastStreamTime = 0;
@@ -1622,6 +1637,17 @@ export default function SpatialWorldCanvas() {
         },
       },
       remoteAvatars: remoteAvatars.getDebugSnapshot(),
+      perf: {
+        adaptiveResolutionScale,
+        avgFrameMs: Math.round(avgFrameMs * 100) / 100,
+        lastCpuRenderMs: Math.round(lastCpuRenderMs * 100) / 100,
+        wallFrame: wallFrameBuffer.getPercentiles(),
+        cpuFrame: cpuFrameBuffer.getPercentiles(),
+        remoteAvatarCpu: remoteAvatarCpuBuffer.getPercentiles(),
+        shadowMapSize: activeShadowMapSize,
+        shadowMapBytes,
+        loopSuspended: worldLoopSuspended,
+      },
     });
 
     const clampDrawDistance = (
@@ -1689,8 +1715,15 @@ export default function SpatialWorldCanvas() {
         safeDisposeResource(keyLight.shadow.map);
         keyLight.shadow.map = null;
       }
+      if (!wantShadows) {
+        activeShadowMapSize = 0;
+        shadowMapBytes = 0;
+      }
       if (wantShadows && prof.shadowMapSize > 0) {
         const nextMapSize = prof.shadowMapSize;
+        activeShadowMapSize = nextMapSize;
+        // Depth texture budget estimate (24/32-bit depth per texel)
+        shadowMapBytes = nextMapSize * nextMapSize * 4;
         if (keyLight.shadow.mapSize.x !== nextMapSize || keyLight.shadow.mapSize.y !== nextMapSize) {
           keyLight.shadow.mapSize.set(nextMapSize, nextMapSize);
           if (keyLight.shadow.map) {
@@ -1763,9 +1796,12 @@ export default function SpatialWorldCanvas() {
           slowFrameStreak = 0;
           fastFrameStreak = 0;
           applyQualityProfileLive(currentQualityProfile, true);
+        } else {
+          applyQualityProfileLive(currentQualityProfile, false);
         }
+      } else {
+        applyQualityProfileLive(currentQualityProfile, false);
       }
-      applyQualityProfileLive(currentQualityProfile, false);
 
       // Clean separation between Human Walk modes (first-person / third-person) & Aerial Orbit mode
       if (s.cameraMode !== prevCameraMode) {
@@ -2277,7 +2313,6 @@ export default function SpatialWorldCanvas() {
     // Frame pacing with WebGL2 FenceSync afterDraw guard for software Chromium
     let disposed = false;
     let glLost = false;
-    let suppressedTimerId = 0;
     let needsRender = true;
     let lastTime = performance.now();
     let shaderTime = 1.2;
@@ -2287,43 +2322,70 @@ export default function SpatialWorldCanvas() {
       isDisposed: () => disposed,
       isContextLost: () => glLost,
     });
+    const isWorldSuppressed = () =>
+      shouldSuppressWorldLoop({
+        documentHidden: document.hidden,
+        panelOpen: panelOpenRef.current,
+        hudHidden: hudHiddenRef.current,
+        portalBlockingInput: portalTransitionController.isBlockingWorldInput(),
+        isSanctuary: isSanctuaryRef.current,
+        isHome: districtRef.current === 'home',
+        workspaceMode: workspaceModeRef.current,
+        viewportWidth: container.clientWidth || window.innerWidth,
+        mobileMaxWidth: ADAPTIVE_BREAKPOINTS.mobileMaxWidth,
+      });
     const afterDraw = (next: () => void, idleDelayMs = 0) => gpuPacer.afterDraw(next, idleDelayMs);
     const scheduleTick = () => {
-      if (suppressedTimerId) return;
+      if (disposed || glLost || isWorldSuppressed()) return;
       gpuPacer.scheduleImmediate(tick);
     };
+    const syncWorldLoopSuspension = () => {
+      if (disposed) return;
+      if (isWorldSuppressed()) {
+        if (!worldLoopSuspended) {
+          worldLoopSuspended = true;
+          gpuPacer.clearScheduled();
+          gpuPacer.flushAllFences();
+          physicsAccumulator.reset();
+          lastContinuousRenderTs = 0;
+          worldAudio.setWorldActive(false);
+        }
+        return;
+      }
+      if (worldLoopSuspended) {
+        worldLoopSuspended = false;
+        lastTime = performance.now();
+        lastContinuousRenderTs = 0;
+        physicsAccumulator.reset();
+        if (worldAudioStarted) worldAudio.setWorldActive(true);
+        if (!glLost) {
+          needsRender = true;
+          scheduleTick();
+        }
+      }
+    };
+    syncLoopSuspensionRef.current = syncWorldLoopSuspension;
+    worldLoopSuspended = isWorldSuppressed();
 
     requestRenderRef.current = () => {
       if (glLost) return;
       needsRender = true;
-      if (document.hidden) return;
+      if (isWorldSuppressed()) {
+        syncWorldLoopSuspension();
+        return;
+      }
       scheduleTick();
-    };
-
-    const isWorldSuppressed = () => {
-      if (document.hidden) return true;
-      if (!panelOpenRef.current || hudHiddenRef.current) return false;
-      if (portalTransitionController.isBlockingWorldInput()) return false;
-      if (isSanctuaryRef.current || districtRef.current === 'home') return false;
-      const vw = container.clientWidth || window.innerWidth;
-      return workspaceModeRef.current === 'focused' || vw <= ADAPTIVE_BREAKPOINTS.mobileMaxWidth;
     };
 
     const tick = () => {
       gpuPacer.consumeRafId();
       if (disposed || glLost) return;
       if (isWorldSuppressed()) {
-        // Suspend Web Audio as well as GPU work while the World is inactive.
-        worldAudio.setWorldActive(false);
-        // Re-check gently without submitting expensive GPU draw calls while hidden/suppressed.
-        if (!suppressedTimerId) {
-          suppressedTimerId = window.setTimeout(() => {
-            suppressedTimerId = 0;
-            scheduleTick();
-          }, 250);
-        }
+        // Pure event-driven suspension: zero polling timers, zero rAF, zero draw calls.
+        syncWorldLoopSuspension();
         return;
       }
+      worldLoopSuspended = false;
       // This only resumes an AudioContext already created by a prior user gesture;
       // it never creates or autoplays a new context when the World becomes visible.
       if (worldAudioStarted) worldAudio.setWorldActive(true);
@@ -2332,6 +2394,7 @@ export default function SpatialWorldCanvas() {
       const rawDtSec = Math.min(0.25, Math.max(0.001, (now - lastTime) / 1000));
       const dt = Math.min(0.05, rawDtSec);
       lastTime = now;
+      const fixedStep = physicsAccumulator.advance(rawDtSec);
 
       // Movement: true First-Person (1.72 m eye height, mouse-look, walk/sprint, virtual joystick) OR Orbit free-roam
       // Never override Project Sanctuary / Task Court camera when inside a project workspace
@@ -2423,34 +2486,41 @@ export default function SpatialWorldCanvas() {
           : 0;
         const vehicleFov = vehicleMode ? Math.min(78, targetFov + vehicleSpeedRatio * 11) : targetFov;
         const previousPlayerYaw = playerState.yaw;
-        playerState = stepPlayerPhysics(
-          playerState,
-          {
-            moveX,
-            moveZ,
-            run: isRunning,
-            pace,
-            worldHalfExtentM: WORLD_ENVELOPE.lengthM * 0.5 - 80,
-            referenceYaw: cameraView.azimuthRad,
-            controlScheme: isThirdPerson ? 'camera-relative' : 'character-relative',
-            useAcceleration: true,
-            jumpPressed: inputState.jumpPressed,
-            dashPressed: inputState.dashPressed,
-            vehicleMode,
-            vehicleBoost: vehicleBoosting,
-          },
-          physicsWorld,
-          dt,
-        );
-        if (vehicleMode) {
+        // Fixed-timestep simulation (60 Hz) with bounded catch-up keeps jump arcs,
+        // acceleration, and wall collision deterministic across 30/60/120/144 Hz monitors.
+        const stepCount = fixedStep.steps;
+        if (stepCount > 0) {
+          for (let sub = 0; sub < stepCount; sub++) {
+            playerState = stepPlayerPhysics(
+              playerState,
+              {
+                moveX,
+                moveZ,
+                run: isRunning,
+                pace,
+                worldHalfExtentM: WORLD_ENVELOPE.lengthM * 0.5 - 80,
+                referenceYaw: cameraView.azimuthRad,
+                controlScheme: isThirdPerson ? 'camera-relative' : 'character-relative',
+                useAcceleration: true,
+                jumpPressed: sub === 0 ? inputState.jumpPressed : false,
+                dashPressed: sub === 0 ? inputState.dashPressed : false,
+                vehicleMode,
+                vehicleBoost: vehicleBoosting,
+              },
+              physicsWorld,
+              fixedStep.fixedDt,
+            );
+          }
+          // Ability requests are one-shot edges: consume only after a real physics substep runs.
+          inputState.jumpPressed = false;
+          inputState.dashPressed = false;
+        }
+        if (vehicleMode && stepCount > 0) {
           // Keep the camera's orbit offset while the vehicle itself steers beneath it.
           const rawYawDelta = playerState.yaw - previousPlayerYaw;
           const yawDelta = ((rawYawDelta + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
           cameraView = createCameraViewAngles(cameraView.azimuthRad + yawDelta, cameraView.elevationRad);
         }
-        // Ability requests are one-shot edges: holding Space/Q must not auto-repeat.
-        inputState.jumpPressed = false;
-        inputState.dashPressed = false;
         const bob =
           !isThirdPerson &&
           playerState.grounded &&
@@ -2581,9 +2651,11 @@ export default function SpatialWorldCanvas() {
         // Do not carry queued movement abilities into an aerial/transition camera mode.
         inputState.jumpPressed = false;
         inputState.dashPressed = false;
-        // Keep physical doors & elevators advancing smoothly even in aerial inspection mode
-        stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, dt);
-        stepElevators(physicsWorld.elevators, dt);
+        // Keep physical doors & elevators advancing deterministically on fixed substeps in aerial mode
+        for (let sub = 0; sub < fixedStep.steps; sub++) {
+          stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, fixedStep.fixedDt);
+          stepElevators(physicsWorld.elevators, fixedStep.fixedDt);
+        }
       }
 
       for (const elevator of physicsWorld.elevators) {
@@ -2602,11 +2674,13 @@ export default function SpatialWorldCanvas() {
           : currentQualityProfile === 'balanced'
             ? { maxVisible: 18, maxFullDetail: 8, simplifiedDistanceM: 26, maxDistanceM: 110 }
             : { maxVisible: 12, maxFullDetail: 6, simplifiedDistanceM: 22, maxDistanceM: 90 };
+      const remoteStepStart = performance.now();
       const remotesNeedRender = remoteAvatars.update(dt, camera.position, {
         reducedMotion: capsRef.current.reducedMotion,
         budget: remoteBudget,
         camera,
       });
+      remoteAvatarCpuBuffer.record(performance.now() - remoteStepStart);
       if (remotesNeedRender) needsRender = true;
 
       // Keep train/pod simulation at frame precision, but copy background transit
@@ -3356,9 +3430,25 @@ export default function SpatialWorldCanvas() {
         const renderStart = performance.now();
         renderFrame();
         const renderMs = performance.now() - renderStart;
+        lastCpuRenderMs = renderMs;
+        cpuFrameBuffer.record(renderMs);
+
+        // Track actual continuous wall frame time so integrated GPUs (where JS submit
+        // returns quickly while the GPU takes 30–50ms) still drive the adaptive governor.
+        const wallFrameDtMs =
+          lastContinuousRenderTs > 0 ? renderStart - lastContinuousRenderTs : 0;
+        const isContinuousFrame = wallFrameDtMs > 0 && wallFrameDtMs < 200;
+        lastContinuousRenderTs = renderStart;
+        if (isContinuousFrame) {
+          wallFrameBuffer.record(wallFrameDtMs);
+        }
+        const effectiveFrameMs = isContinuousFrame
+          ? Math.max(renderMs, wallFrameDtMs)
+          : renderMs;
+
         if (!isSw) {
-          reportFrameRef.current(renderMs);
-          avgFrameMs = avgFrameMs * 0.9 + renderMs * 0.1;
+          reportFrameRef.current(effectiveFrameMs);
+          avgFrameMs = avgFrameMs * 0.9 + effectiveFrameMs * 0.1;
           if (avgFrameMs > 28) {
             slowFrameStreak += 1;
             fastFrameStreak = 0;
@@ -3415,13 +3505,6 @@ export default function SpatialWorldCanvas() {
         return Math.abs(door.openProgress - (targetOpen ? 1 : 0)) > 0.01;
       });
       const elevatorsMoving = physicsWorld.elevators.some((elevator) => elevator.moving);
-      const mobileFocusedSuppress =
-        panelOpenRef.current &&
-        !hudHiddenRef.current &&
-        districtRef.current !== 'home' &&
-        !isSanctuaryRef.current &&
-        !portalTransitionController.isActive() &&
-        window.innerWidth <= ADAPTIVE_BREAKPOINTS.mobileMaxWidth;
       const activeMotion =
         moving ||
         tasksMoving ||
@@ -3439,8 +3522,11 @@ export default function SpatialWorldCanvas() {
         elevatorsMoving;
       const idleOnly = idleAnim && !activeMotion;
       const balancedIdleDelayMs = idleOnly && tierRef.current.tier === 'balanced' ? 1000 / 30 : 0;
-      if (!mobileFocusedSuppress && (activeMotion || idleAnim)) {
+      if (!isWorldSuppressed() && (activeMotion || idleAnim)) {
         afterDraw(tick, balancedIdleDelayMs);
+      } else {
+        // Nothing needs rendering right now; reset wall timer so the next wake-up doesn't skew p95.
+        lastContinuousRenderTs = 0;
       }
     };
 
@@ -3525,7 +3611,7 @@ export default function SpatialWorldCanvas() {
     setWorldReady(true);
 
     if (tierRef.current.idleAnimation && !isSw) {
-      gpuPacer.scheduleImmediate(tick);
+      scheduleTick();
     }
 
     const canvas = renderer.domElement;
@@ -4649,10 +4735,9 @@ export default function SpatialWorldCanvas() {
       // instead of retaining stale fences until the renderer is unmounted.
       gpuPacer.flushAllFences();
       gpuPacer.clearScheduled();
-      if (suppressedTimerId) {
-        window.clearTimeout(suppressedTimerId);
-        suppressedTimerId = 0;
-      }
+      physicsAccumulator.reset();
+      lastContinuousRenderTs = 0;
+      renderer.renderLists.dispose();
       // Cancel any active portal transition, camera choreography, and held input cleanly so overlays never stick on WebGL loss.
       interruptChoreography();
       invalidateInput('context-lost');
@@ -5321,6 +5406,7 @@ export default function SpatialWorldCanvas() {
         );
       }
       needsRender = true;
+      syncWorldLoopSuspension();
       scheduleTick();
     };
 
@@ -5833,22 +5919,19 @@ export default function SpatialWorldCanvas() {
     window.addEventListener(NOCTURNE_ELEVATOR_COMMAND_EVENT, onElevatorCommand);
     window.addEventListener(NOCTURNE_BOARD_TRANSIT_EVENT, onBoardTransit);
     window.addEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
+    const unsubPortalSuspend = portalTransitionController.subscribe(() => {
+      syncWorldLoopSuspension();
+    });
     const onVisibilityChange = () => {
       if (document.hidden) {
         // Stop the entire frame/timer chain while the browser has suspended the tab.
         // Keep needsRender set so the first visible frame catches up immediately.
-        gpuPacer.clearScheduled();
-        if (suppressedTimerId) {
-          window.clearTimeout(suppressedTimerId);
-          suppressedTimerId = 0;
-        }
-        gpuPacer.flushAllFences();
-        worldAudio.setWorldActive(false);
+        syncWorldLoopSuspension();
         invalidateInput('visibility-hidden');
         return;
       }
-      if (worldAudioStarted) worldAudio.setWorldActive(true);
-      if (!disposed && !glLost) {
+      syncWorldLoopSuspension();
+      if (!disposed && !glLost && !isWorldSuppressed()) {
         lastTime = performance.now();
         requestRenderRef.current();
       }
@@ -5861,11 +5944,9 @@ export default function SpatialWorldCanvas() {
       disposed = true;
       clearHighlight();
       gpuPacer.clearScheduled();
-      if (suppressedTimerId) {
-        window.clearTimeout(suppressedTimerId);
-        suppressedTimerId = 0;
-      }
       gpuPacer.flushAllFences();
+      physicsAccumulator.reset();
+      syncLoopSuspensionRef.current = () => {};
       invalidateInput('unmount');
       invalidateInputRef.current = () => {};
       canvas.removeEventListener('pointerdown', onPointerDown);
@@ -5920,6 +6001,7 @@ export default function SpatialWorldCanvas() {
       unsubDisplayCamera();
       unsubDisplayOpen();
       unsubPortalCamera();
+      unsubPortalSuspend();
       portalTransitionController.cancel('unmount');
       worldDisplayController.clearTransientState();
       window.dispatchEvent(new CustomEvent(NOCTURNE_WORLD_LEAVE_EVENT));
@@ -5938,6 +6020,7 @@ export default function SpatialWorldCanvas() {
         remoteAvatars,
         localCharacter, ...palette.disposables,
       ]);
+      renderer.renderLists.dispose();
       renderer.dispose();
       delete (window as unknown as Record<string, unknown>).__draftworkRendererMetrics;
       delete (window as unknown as Record<string, unknown>).__draftworkWorldDebug;
@@ -5959,6 +6042,7 @@ export default function SpatialWorldCanvas() {
     } else if (workspaceMode !== 'explore' && panelOpen && !hudHidden && activeDistrict !== 'home' && !isProjectSanctuary) {
       invalidateInputRef.current('workspace-focus');
     }
+    syncLoopSuspensionRef.current();
   }, [worldSuspended, workspaceMode, panelOpen, hudHidden, activeDistrict, isProjectSanctuary]);
 
   if (!shouldUseWebGL) {

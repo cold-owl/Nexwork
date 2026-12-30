@@ -8,6 +8,7 @@ import {
   CHAT_RATE_LIMIT_MS,
   MAX_CONNECTIONS_PER_USER,
   NOCTURNE_WS_PATH,
+  SESSION_RECHECK_INTERVAL_MS,
   type ServerRealtimeMessage,
 } from '../src/lib/nocturneRealtime.ts';
 
@@ -287,6 +288,90 @@ describe('Express Preview Realtime Hub Parity & Security (Phase 4)', () => {
       assert.ok(received.some((m) => m.type === 'room:error' && m.message.includes('Slow down')));
       void CHAT_RATE_LIMIT_MS;
       ws.close();
+    } finally {
+      hub.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('enforces self-echo skip, spatial interest, invisible privacy, duplicate suppression, and periodic session revocation', async () => {
+    const store = new PreviewStore();
+    const server = http.createServer();
+    let nowMs = Date.now();
+    const hub = attachNocturneRealtimeHub(server, store, 'draftwork_session', { now: () => nowMs });
+    const port = await listen(server);
+    const origin = `http://127.0.0.1:${port}`;
+    const host = `127.0.0.1:${port}`;
+
+    try {
+      const connect = async (name: string) => {
+        const reg = await store.registerUser({
+          displayName: name,
+          username: name.toLowerCase(),
+          email: `${name.toLowerCase()}@example.com`,
+          password: 'StrongPassword123!',
+          skills: ['TypeScript'],
+        });
+        assert.ok('token' in reg);
+        const user = store.resolveSession(reg.token)!;
+        const t = hub.issueTicket(user, reg.token, origin, host);
+        assert.equal(t.ok, true);
+        if (!t.ok) throw new Error('Ticket failed');
+        const conn = await attemptWs(`ws://${host}${NOCTURNE_WS_PATH}?ticket=${encodeURIComponent(t.payload.ticket)}`, { Origin: origin });
+        assert.equal(conn.status, 101);
+        const msgs: ServerRealtimeMessage[] = [];
+        conn.ws!.on('message', (buf) => msgs.push(JSON.parse(String(buf)) as ServerRealtimeMessage));
+        return { user, token: reg.token, ws: conn.ws!, msgs };
+      };
+
+      const mover = await connect('Mover');
+      const near = await connect('Near');
+      const far = await connect('Far');
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+
+      nowMs += 100;
+      far.ws.send(JSON.stringify({ type: 'presence:move', x: 900, y: 0, z: -900, yaw: 0, districtId: 'frontier', roomId: 'plaza:frontier' }));
+      await wait();
+      mover.msgs.length = 0;
+      near.msgs.length = 0;
+      far.msgs.length = 0;
+
+      // Move near origin: near gets delta, sender gets no echo, far (>160m) gets nothing
+      nowMs += 100;
+      const movePacket = JSON.stringify({ type: 'presence:move', x: 5.555, y: 0, z: 36.123, yaw: 0.4444, districtId: 'central-nexus', roomId: 'cn-arrival-atrium' });
+      mover.ws.send(movePacket);
+      await wait();
+      assert.equal(mover.msgs.filter((m) => m.type === 'presence:position').length, 0);
+      assert.equal(far.msgs.filter((m) => m.type === 'presence:position').length, 0);
+      const pos = near.msgs.find((m) => m.type === 'presence:position' && m.userId === mover.user.id);
+      assert.ok(pos && pos.type === 'presence:position');
+      assert.equal(pos.x, 5.56);
+
+      // Duplicate identical move is suppressed
+      near.msgs.length = 0;
+      nowMs += 100;
+      mover.ws.send(movePacket);
+      await wait();
+      assert.equal(near.msgs.length, 0);
+
+      // Invisible suppresses compact deltas completely
+      mover.ws.send(JSON.stringify({ type: 'presence:status', availability: 'busy', visibility: 'invisible', statusMessage: '', avatarColorHex: -1 }));
+      await wait();
+      near.msgs.length = 0;
+      nowMs += 100;
+      mover.ws.send(JSON.stringify({ type: 'presence:move', x: 8, y: 0, z: 36, yaw: 0.2, districtId: 'central-nexus', roomId: 'cn-arrival-atrium' }));
+      await wait();
+      assert.equal(near.msgs.filter((m) => m.type === 'presence:position').length, 0);
+
+      // Periodic session validity check terminates revoked socket on move
+      const closedCode = new Promise<number>((resolve) => far.ws.once('close', (code) => resolve(code)));
+      store.revokeSession(far.token);
+      nowMs += SESSION_RECHECK_INTERVAL_MS + 100;
+      far.ws.send(JSON.stringify({ type: 'presence:move', x: 905, y: 0, z: -900, yaw: 0.1, districtId: 'frontier', roomId: 'plaza:frontier' }));
+      assert.equal(await closedCode, 4001);
+
+      mover.ws.close();
+      near.ws.close();
     } finally {
       hub.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));

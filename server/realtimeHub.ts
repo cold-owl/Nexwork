@@ -23,28 +23,38 @@ import type { PreviewStore } from './store.ts';
 import type { StoredUser } from './seedData.ts';
 import { AVATAR_COAT_PALETTE } from '../src/lib/nocturnePersonalization.ts';
 import {
+  BoundedTtlCache,
   CHAT_RATE_LIMIT_MAX_PER_WINDOW,
   CHAT_RATE_LIMIT_MS,
   CHAT_RATE_WINDOW_MS,
   MAX_CONNECTIONS_PER_USER,
+  MAX_RATE_LIMIT_BUCKETS,
   MAX_ROOM_HISTORY,
   MOVE_RATE_LIMIT_MS,
   NOCTURNE_WS_PATH,
+  PERMISSION_CACHE_MAX_ENTRIES,
+  PERMISSION_CACHE_TTL_MS,
   REALTIME_STATUS_ENDPOINT,
   REALTIME_TICKET_ENDPOINT,
   REALTIME_TICKET_TTL_SECONDS,
   ROOM_CHAT_MAX_PER_WINDOW,
+  SESSION_RECHECK_INTERVAL_MS,
   TICKET_RATE_MAX_PER_WINDOW,
   TICKET_RATE_WINDOW_MS,
   checkSlidingWindowRateLimit,
   extractProjectSlugFromScope,
+  formatCompactPositionUpdate,
   isAllowedWsOrigin,
+  isEquivalentMovePose,
   isPresenceFresh,
   isPublicRoomScope,
   isValidRoomScope,
+  isWithinSpatialInterest,
   normalizeExactOrigin,
   parseAndValidateClientMessage,
+  pruneRateLimitBuckets,
   sanitizeRealtimeText,
+  type MoveSampleLike,
   type RealtimeStatusResponse,
   type RealtimeTicketResponse,
   type RemoteParticipant,
@@ -70,6 +80,7 @@ interface ConnectedClient {
   participant: RemoteParticipant;
   lastMoveMs: number;
   lastChatMs: number;
+  lastSessionVerifiedMs: number;
   chatTimestamps: number[];
   alive: boolean;
 }
@@ -148,12 +159,48 @@ export function attachNocturneRealtimeHub(
   const ticketRateByUser = new Map<string, number[]>();
   const roomHistory = new Map<string, RoomChatMessage[]>();
   const roomChatWindows = new Map<string, number[]>();
+  const roomAccessCache = new BoundedTtlCache<{ allowed: boolean; reason?: string }>(
+    PERMISSION_CACHE_TTL_MS,
+    PERMISSION_CACHE_MAX_ENTRIES,
+  );
+  const sharedProjectCache = new BoundedTtlCache<boolean>(
+    PERMISSION_CACHE_TTL_MS,
+    PERMISSION_CACHE_MAX_ENTRIES,
+  );
+
+  function sharedProjectPairKey(userA: string, userB: string): string {
+    return userA < userB ? `${userA}\0${userB}` : `${userB}\0${userA}`;
+  }
+
+  function invalidateUserCaches(userId: string): void {
+    const prefix = `${userId}\0`;
+    const suffix = `\0${userId}`;
+    roomAccessCache.deleteMatching((key) => key.startsWith(prefix));
+    sharedProjectCache.deleteMatching((key) => key.startsWith(prefix) || key.endsWith(suffix));
+  }
+
+  function invalidateMembershipCaches(userId: string, roomScope: string): void {
+    const scopeSuffix = `\0${roomScope}`;
+    const userPrefix = `${userId}\0`;
+    const userSuffix = `\0${userId}`;
+    roomAccessCache.deleteMatching((key) => key.startsWith(userPrefix) || key.endsWith(scopeSuffix));
+    sharedProjectCache.deleteMatching((key) => key.startsWith(userPrefix) || key.endsWith(userSuffix));
+  }
 
   function pruneExpiredTickets(nowMs: number): void {
     for (const [hash, record] of tickets) {
       if (record.expiresAtMs <= nowMs) {
         tickets.delete(hash);
       }
+    }
+  }
+
+  function sendRaw(socket: WebSocket, payload: string): void {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    try {
+      socket.send(payload);
+    } catch {
+      // Ignore broken pipe; heartbeat cleans up closed sockets
     }
   }
 
@@ -166,38 +213,62 @@ export function attachNocturneRealtimeHub(
     }
   }
 
-  function sharesProjectMembership(userA: string, userB: string): boolean {
+  function sharesProjectMembership(userA: string, userB: string, nowMs: number): boolean {
     if (userA === userB) return true;
+    const key = sharedProjectPairKey(userA, userB);
+    const cached = sharedProjectCache.get(key, nowMs);
+    if (cached !== undefined) return cached;
     const projects = store.listProjects(userA, false);
+    let shared = false;
     for (const p of projects) {
       const detail = store.getProjectDetail(p.slug, userA);
       if (!detail) continue;
       const aMember = detail.ownerId === userA || detail.members.some((m) => m.userId === userA && m.membershipStatus === 'active');
       const bMember = detail.ownerId === userB || detail.members.some((m) => m.userId === userB && m.membershipStatus === 'active');
-      if (aMember && bMember) return true;
+      if (aMember && bMember) {
+        shared = true;
+        break;
+      }
     }
-    return false;
+    sharedProjectCache.set(key, shared, nowMs);
+    return shared;
   }
 
-  function canAccessRoom(user: StoredUser, roomScope: string): { allowed: boolean; reason?: string } {
+  function canAccessRoom(
+    user: StoredUser,
+    roomScope: string,
+    nowMs: number,
+    options?: { bypassCache?: boolean },
+  ): { allowed: boolean; reason?: string } {
     if (!isValidRoomScope(roomScope)) {
       return { allowed: false, reason: 'Invalid room scope.' };
     }
     if (isPublicRoomScope(roomScope)) {
       return { allowed: true };
     }
+    const cacheKey = `${user.id}\0${user.platformRole}\0${roomScope}`;
+    if (!options?.bypassCache) {
+      const cached = roomAccessCache.get(cacheKey, nowMs);
+      if (cached !== undefined) return cached;
+    }
     const slug = extractProjectSlugFromScope(roomScope);
     if (!slug) return { allowed: false, reason: 'Invalid project room.' };
     const project = store.findProjectBySlug(slug);
-    if (!project) return { allowed: false, reason: 'Project room not found.' };
+    if (!project) {
+      const denied = { allowed: false, reason: 'Project room not found.' };
+      roomAccessCache.set(cacheKey, denied, nowMs);
+      return denied;
+    }
     const membership = store.getMembership(project.id, user.id);
     const isAdmin = user.platformRole === 'admin';
     const isOwner = project.ownerId === user.id;
     const isActiveMember = Boolean(membership && membership.membershipStatus === 'active');
-    if (isAdmin || isOwner || isActiveMember) {
-      return { allowed: true };
-    }
-    return { allowed: false, reason: 'Active project membership is required to join this studio room.' };
+    const result =
+      isAdmin || isOwner || isActiveMember
+        ? { allowed: true }
+        : { allowed: false, reason: 'Active project membership is required to join this studio room.' };
+    roomAccessCache.set(cacheKey, result, nowMs);
+    return result;
   }
 
   function resolveActiveClientUser(client: ConnectedClient): StoredUser | null {
@@ -208,71 +279,89 @@ export function attachNocturneRealtimeHub(
     if (!isPresenceFresh(target.updatedAt, nowMs)) return false;
     if (viewer.id === target.userId) return true;
     if (target.visibility === 'invisible') return false;
-    if (target.visibility === 'team' && !sharesProjectMembership(viewer.id, target.userId)) {
+    if (target.visibility === 'team' && !sharesProjectMembership(viewer.id, target.userId, nowMs)) {
       return false;
     }
     if (target.inWorld === false && isPublicRoomScope(target.roomScope)) return false;
     if (!isPublicRoomScope(target.roomScope)) {
-      const check = canAccessRoom(viewer, target.roomScope);
+      const check = canAccessRoom(viewer, target.roomScope, nowMs);
       if (!check.allowed) return false;
     }
     return true;
   }
 
-  function buildSnapshotFor(viewer: StoredUser, nowMs: number): RemoteParticipant[] {
-    const byUserId = new Map<string, RemoteParticipant>();
+  function hasNewerInvisibleSocket(userId: string, nowMs: number, referenceUpdatedAt: number): boolean {
     for (const c of clients) {
-      if (!isPresenceFresh(c.participant.updatedAt, nowMs)) continue;
-      if (!canViewerSeeParticipant(viewer, c.participant, nowMs)) continue;
-      const existing = byUserId.get(c.participant.userId);
-      if (!existing || c.participant.updatedAt > existing.updatedAt) {
-        byUserId.set(c.participant.userId, c.participant);
+      if (c.userId !== userId || !isPresenceFresh(c.participant.updatedAt, nowMs)) continue;
+      if (c.participant.visibility === 'invisible' && c.participant.updatedAt > referenceUpdatedAt) {
+        return true;
       }
     }
-    return Array.from(byUserId.values());
+    return false;
+  }
+
+  function buildSnapshotFor(viewer: StoredUser, nowMs: number): RemoteParticipant[] {
+    const latestByUserId = new Map<string, RemoteParticipant>();
+    for (const c of clients) {
+      if (!isPresenceFresh(c.participant.updatedAt, nowMs)) continue;
+      const existing = latestByUserId.get(c.participant.userId);
+      if (existing && existing.updatedAt >= c.participant.updatedAt) continue;
+      latestByUserId.set(c.participant.userId, c.participant);
+    }
+    const visible: RemoteParticipant[] = [];
+    for (const participant of latestByUserId.values()) {
+      if (canViewerSeeParticipant(viewer, participant, nowMs)) {
+        visible.push(participant);
+      }
+    }
+    return visible;
   }
 
   function broadcastPresenceUpdate(sender: ConnectedClient, nowMs: number): void {
-    for (const peer of clients) {
+    const updatePayload = JSON.stringify({
+      type: 'presence:update',
+      participant: sender.participant,
+    } satisfies ServerRealtimeMessage);
+    const leavePayload = JSON.stringify({
+      type: 'presence:leave',
+      userId: sender.userId,
+    } satisfies ServerRealtimeMessage);
+
+    for (const peer of Array.from(clients)) {
       const peerUser = resolveActiveClientUser(peer);
       if (!peerUser) {
         revokeClient(peer, 'Session expired or revoked.');
         continue;
       }
       if (canViewerSeeParticipant(peerUser, sender.participant, nowMs)) {
-        sendJson(peer.socket, { type: 'presence:update', participant: sender.participant });
+        sendRaw(peer.socket, updatePayload);
       } else if (peer.userId !== sender.userId) {
-        sendJson(peer.socket, { type: 'presence:leave', userId: sender.userId });
+        sendRaw(peer.socket, leavePayload);
       }
     }
   }
 
-  /** Position-only path keeps high-frequency movement packets free of profile metadata. */
+  /**
+   * Position-only path keeps high-frequency movement packets free of profile metadata,
+   * skips self-echo and invisible users, applies spatial interest filtering, and
+   * serializes the compact JSON payload exactly once per broadcast.
+   */
   function broadcastPresencePosition(sender: ConnectedClient, nowMs: number): void {
     const participant = sender.participant;
-    const update: ServerRealtimeMessage = {
-      type: 'presence:position',
-      userId: participant.userId,
-      districtId: participant.districtId,
-      roomId: participant.roomId,
-      locationKind: participant.locationKind ?? null,
-      buildingId: participant.buildingId ?? null,
-      stationId: participant.stationId ?? null,
-      x: participant.x,
-      y: participant.y,
-      z: participant.z,
-      yaw: participant.yaw,
-      updatedAt: participant.updatedAt,
-    };
+    if (participant.visibility === 'invisible') return;
+    if (hasNewerInvisibleSocket(sender.userId, nowMs, participant.updatedAt)) return;
 
-    for (const peer of clients) {
+    const payload = JSON.stringify(formatCompactPositionUpdate(participant));
+    for (const peer of Array.from(clients)) {
+      if (peer.userId === sender.userId) continue;
+      if (!isWithinSpatialInterest(peer.participant, participant)) continue;
       const peerUser = resolveActiveClientUser(peer);
       if (!peerUser) {
         revokeClient(peer, 'Session expired or revoked.');
         continue;
       }
       if (canViewerSeeParticipant(peerUser, participant, nowMs)) {
-        sendJson(peer.socket, update);
+        sendRaw(peer.socket, payload);
       }
     }
   }
@@ -407,6 +496,7 @@ export function attachNocturneRealtimeHub(
       participant: initialParticipant,
       lastMoveMs: 0,
       lastChatMs: 0,
+      lastSessionVerifiedMs: nowMs,
       chatTimestamps: [],
       alive: true,
     };
@@ -450,6 +540,29 @@ export function attachNocturneRealtimeHub(
 
       if (msg.type === 'presence:move') {
         if (currentMs - client.lastMoveMs < MOVE_RATE_LIMIT_MS) return;
+
+        if (currentMs - client.lastSessionVerifiedMs >= SESSION_RECHECK_INTERVAL_MS) {
+          const verifiedUser = resolveActiveClientUser(client);
+          if (!verifiedUser) {
+            revokeClient(client, 'Session expired or revoked.');
+            return;
+          }
+          client.lastSessionVerifiedMs = currentMs;
+        }
+
+        const prevPose: MoveSampleLike = {
+          x: client.participant.x,
+          y: client.participant.y,
+          z: client.participant.z,
+          yaw: client.participant.yaw,
+          districtId: client.participant.districtId,
+          roomId: client.participant.roomId,
+          locationKind: client.participant.locationKind,
+          buildingId: client.participant.buildingId,
+          stationId: client.participant.stationId,
+        };
+        const wasInWorld = client.participant.inWorld !== false;
+
         client.lastMoveMs = currentMs;
         client.participant.x = msg.x;
         client.participant.y = msg.y;
@@ -475,9 +588,24 @@ export function attachNocturneRealtimeHub(
           if (msg.buildingId) client.participant.buildingId = msg.buildingId;
           if (msg.stationId) client.participant.stationId = msg.stationId;
         }
-        const wasInWorld = client.participant.inWorld !== false;
         client.participant.inWorld = true;
         client.participant.updatedAt = currentMs;
+
+        const nextPose: MoveSampleLike = {
+          x: client.participant.x,
+          y: client.participant.y,
+          z: client.participant.z,
+          yaw: client.participant.yaw,
+          districtId: client.participant.districtId,
+          roomId: client.participant.roomId,
+          locationKind: client.participant.locationKind,
+          buildingId: client.participant.buildingId,
+          stationId: client.participant.stationId,
+        };
+        if (wasInWorld && isEquivalentMovePose(prevPose, nextPose, 0.001, 0.0005)) {
+          return;
+        }
+
         // Re-entry must re-establish full avatar identity after world:leave.
         if (wasInWorld) broadcastPresencePosition(client, currentMs);
         else broadcastPresenceUpdate(client, currentMs);
@@ -489,6 +617,7 @@ export function attachNocturneRealtimeHub(
         revokeClient(client, 'Session expired or revoked.');
         return;
       }
+      client.lastSessionVerifiedMs = currentMs;
 
       if (msg.type === 'presence:heartbeat') {
         client.participant.updatedAt = currentMs;
@@ -508,7 +637,7 @@ export function attachNocturneRealtimeHub(
       }
 
       if (msg.type === 'room:join') {
-        const access = canAccessRoom(activeUser, msg.roomScope);
+        const access = canAccessRoom(activeUser, msg.roomScope, currentMs);
         if (!access.allowed) {
           sendJson(socket, {
             type: 'room:error',
@@ -598,6 +727,9 @@ export function attachNocturneRealtimeHub(
           ROOM_CHAT_MAX_PER_WINDOW,
         );
         roomChatWindows.set(msg.roomScope, roomWindow.nextTimestamps);
+        if (roomChatWindows.size > MAX_RATE_LIMIT_BUCKETS) {
+          pruneRateLimitBuckets(roomChatWindows, currentMs, CHAT_RATE_WINDOW_MS, MAX_RATE_LIMIT_BUCKETS);
+        }
         if (!roomWindow.allowed) {
           sendJson(socket, {
             type: 'room:error',
@@ -606,7 +738,7 @@ export function attachNocturneRealtimeHub(
           });
           return;
         }
-        const access = canAccessRoom(activeUser, msg.roomScope);
+        const access = canAccessRoom(activeUser, msg.roomScope, currentMs);
         if (!access.allowed) {
           sendJson(socket, {
             type: 'room:error',
@@ -629,22 +761,23 @@ export function attachNocturneRealtimeHub(
         };
         appendHistory(msg.roomScope, chatMsg);
 
-        for (const peer of clients) {
+        const chatPayload = JSON.stringify({ type: 'room:chat', message: chatMsg } satisfies ServerRealtimeMessage);
+        for (const peer of Array.from(clients)) {
           if (peer.participant.roomScope !== msg.roomScope) continue;
           const peerUser = resolveActiveClientUser(peer);
           if (!peerUser) {
             revokeClient(peer, 'Session expired or revoked.');
             continue;
           }
-          if (canAccessRoom(peerUser, msg.roomScope).allowed) {
-            sendJson(peer.socket, { type: 'room:chat', message: chatMsg });
+          if (canAccessRoom(peerUser, msg.roomScope, currentMs).allowed) {
+            sendRaw(peer.socket, chatPayload);
           }
         }
         return;
       }
 
       if (msg.type === 'room:invite') {
-        const access = canAccessRoom(activeUser, msg.roomScope);
+        const access = canAccessRoom(activeUser, msg.roomScope, currentMs);
         if (!access.allowed) {
           sendJson(socket, {
             type: 'room:error',
@@ -662,15 +795,16 @@ export function attachNocturneRealtimeHub(
           route: msg.route,
           at: new Date(currentMs).toISOString(),
         };
-        for (const peer of clients) {
+        const invitePayload = JSON.stringify({ type: 'room:invite', invite } satisfies ServerRealtimeMessage);
+        for (const peer of Array.from(clients)) {
           if (peer.userId !== msg.targetUserId) continue;
           const peerUser = resolveActiveClientUser(peer);
           if (!peerUser) {
             revokeClient(peer, 'Session expired or revoked.');
             continue;
           }
-          if (canAccessRoom(peerUser, msg.roomScope).allowed) {
-            sendJson(peer.socket, { type: 'room:invite', invite });
+          if (canAccessRoom(peerUser, msg.roomScope, currentMs).allowed) {
+            sendRaw(peer.socket, invitePayload);
           }
         }
       }
@@ -691,6 +825,10 @@ export function attachNocturneRealtimeHub(
   const heartbeat = setInterval(() => {
     const nowMs = now();
     pruneExpiredTickets(nowMs);
+    pruneRateLimitBuckets(roomChatWindows, nowMs, CHAT_RATE_WINDOW_MS, MAX_RATE_LIMIT_BUCKETS);
+    pruneRateLimitBuckets(ticketRateByUser, nowMs, TICKET_RATE_WINDOW_MS, MAX_RATE_LIMIT_BUCKETS);
+    roomAccessCache.pruneExpired(nowMs);
+    sharedProjectCache.pruneExpired(nowMs);
     for (const c of Array.from(clients)) {
       if (!c.alive || !isPresenceFresh(c.participant.updatedAt, nowMs)) {
         c.socket.terminate();
@@ -756,6 +894,9 @@ export function attachNocturneRealtimeHub(
         TICKET_RATE_MAX_PER_WINDOW,
       );
       ticketRateByUser.set(user.id, rate.nextTimestamps);
+      if (ticketRateByUser.size > MAX_RATE_LIMIT_BUCKETS) {
+        pruneRateLimitBuckets(ticketRateByUser, nowMs, TICKET_RATE_WINDOW_MS, MAX_RATE_LIMIT_BUCKETS);
+      }
       if (!rate.allowed) {
         return { ok: false, status: 429, error: 'Too many realtime ticket requests. Please wait a moment.' };
       }
@@ -784,21 +925,23 @@ export function attachNocturneRealtimeHub(
     },
     broadcastProjectUpdate(projectSlug, kind, summary, actorName) {
       const targetScope = `project:${projectSlug}`;
+      const nowMs = now();
       const evt: WorkspaceRealtimeEvent = {
         projectSlug,
         kind,
         summary: sanitizeRealtimeText(summary, 160),
         actorName: sanitizeRealtimeText(actorName, 64),
-        at: new Date(now()).toISOString(),
+        at: new Date(nowMs).toISOString(),
       };
+      const payload = JSON.stringify({ type: 'workspace:event', event: evt } satisfies ServerRealtimeMessage);
       for (const peer of Array.from(clients)) {
         const peerUser = resolveActiveClientUser(peer);
         if (!peerUser) {
           revokeClient(peer, 'Session expired or revoked.');
           continue;
         }
-        if (canAccessRoom(peerUser, targetScope).allowed) {
-          sendJson(peer.socket, { type: 'workspace:event', event: evt });
+        if (canAccessRoom(peerUser, targetScope, nowMs).allowed) {
+          sendRaw(peer.socket, payload);
         }
       }
     },
@@ -807,12 +950,14 @@ export function attachNocturneRealtimeHub(
       const hash = sha256Hex(sessionToken);
       for (const c of Array.from(clients)) {
         if (c.sessionTokenHash === hash) {
+          invalidateUserCaches(c.userId);
           revokeClient(c, 'Session signed out or revoked.');
         }
       }
     },
     revokeUser(userId, keepSessionToken) {
       const keepHash = keepSessionToken ? sha256Hex(keepSessionToken) : null;
+      invalidateUserCaches(userId);
       for (const c of Array.from(clients)) {
         if (c.userId === userId && (!keepHash || c.sessionTokenHash !== keepHash)) {
           revokeClient(c, 'All sessions revoked.');
@@ -822,6 +967,7 @@ export function attachNocturneRealtimeHub(
     notifyMembershipChanged(projectSlug, userId) {
       const targetScope = `project:${projectSlug}`;
       const nowMs = now();
+      invalidateMembershipCaches(userId, targetScope);
       for (const c of Array.from(clients)) {
         if (c.userId !== userId || c.participant.roomScope !== targetScope) continue;
         const activeUser = resolveActiveClientUser(c);
@@ -829,7 +975,7 @@ export function attachNocturneRealtimeHub(
           revokeClient(c, 'Session expired or revoked.');
           continue;
         }
-        if (!canAccessRoom(activeUser, targetScope).allowed) {
+        if (!canAccessRoom(activeUser, targetScope, nowMs, { bypassCache: true }).allowed) {
           c.participant.roomScope = 'public:central-nexus';
           c.participant.districtId = 'central-nexus';
           c.participant.roomId = 'cn-arrival-atrium';

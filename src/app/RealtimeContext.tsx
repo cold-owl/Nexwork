@@ -25,7 +25,9 @@ import {
   MOVE_RATE_LIMIT_MS,
   REALTIME_STATUS_ENDPOINT,
   REALTIME_TICKET_ENDPOINT,
+  hasSignificantMoveDelta,
   type ClientRealtimeMessage,
+  type MoveSampleLike,
   type PhysicalLocationKind,
   type RealtimeStatusResponse,
   type RealtimeTicketResponse,
@@ -116,6 +118,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const reconnectTimerRef = useRef<number | null>(null);
   const heartbeatTimerRef = useRef<number | null>(null);
   const movementQueueRef = useRef<LatestValueThrottle<LocalMoveEventDetail> | null>(null);
+  const lastSentMoveRef = useRef<(MoveSampleLike & { sentAtMs: number }) | null>(null);
   const backoffMsRef = useRef(1000);
   const physicalLocationRef = useRef<PhysicalWorldRoomLocation | null>(null);
   /** Hidden tabs are not live in-world participants; keep last position for resume. */
@@ -171,6 +174,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
   const leaveWorldSession = useCallback(() => {
     movementQueueRef.current?.clear();
+    lastSentMoveRef.current = null;
     physicalLocationRef.current = null;
     worldPausedRef.current = false;
     sendRaw({ type: 'world:leave' });
@@ -203,19 +207,38 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // newest pose instead of sending packets the server will silently discard.
     const movementQueue = createLatestValueThrottle<LocalMoveEventDetail>(
       MOVE_RATE_LIMIT_MS,
-      (detail) =>
-        sendRaw({
-          type: 'presence:move',
+      (detail) => {
+        const nowMs = Date.now();
+        const sample: MoveSampleLike = {
           x: detail.x,
           y: detail.y,
           z: detail.z,
           yaw: detail.yaw,
           districtId: detail.districtId,
           roomId: detail.roomId,
-          ...(detail.locationKind ? { locationKind: detail.locationKind } : {}),
-          ...(detail.buildingId ? { buildingId: detail.buildingId } : {}),
-          ...(detail.stationId ? { stationId: detail.stationId } : {}),
-        }),
+          locationKind: detail.locationKind,
+          buildingId: detail.buildingId || undefined,
+          stationId: detail.stationId || undefined,
+        };
+        if (!hasSignificantMoveDelta(lastSentMoveRef.current, sample, nowMs)) {
+          return;
+        }
+        const sent = sendRaw({
+          type: 'presence:move',
+          x: sample.x,
+          y: sample.y,
+          z: sample.z,
+          yaw: sample.yaw,
+          districtId: sample.districtId,
+          roomId: sample.roomId,
+          ...(sample.locationKind ? { locationKind: sample.locationKind } : {}),
+          ...(sample.buildingId ? { buildingId: sample.buildingId } : {}),
+          ...(sample.stationId ? { stationId: sample.stationId } : {}),
+        });
+        if (sent) {
+          lastSentMoveRef.current = { ...sample, sentAtMs: nowMs };
+        }
+      },
     );
     movementQueueRef.current = movementQueue;
 
@@ -244,6 +267,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         };
       }
       // The first real movement frame after restoration makes the participant live again.
+      if (wasPaused) {
+        lastSentMoveRef.current = null;
+      }
       worldPausedRef.current = false;
       movementQueue.enqueue(detail);
 
@@ -260,6 +286,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     const onVisibilityChange = () => {
       if (!document.hidden || !physicalLocationRef.current || worldPausedRef.current) return;
       movementQueue.clear();
+      lastSentMoveRef.current = null;
       // Retain the last physical location locally, but remove this tab from the
       // live public room roster while its renderer/input loop is suspended.
       worldPausedRef.current = true;
@@ -304,6 +331,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
       }
+      lastSentMoveRef.current = null;
       physicalLocationRef.current = null;
       worldPausedRef.current = false;
       pendingProjectEvictionRef.current = false;
@@ -373,11 +401,17 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
     const scheduleReconnect = () => {
       if (disposed || stopReconnect) return;
-      const delay = backoffMsRef.current;
-      backoffMsRef.current = Math.min(15_000, backoffMsRef.current * 1.8);
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+      }
+      const baseDelay = backoffMsRef.current;
+      backoffMsRef.current = Math.min(15_000, Math.round(backoffMsRef.current * 1.8));
+      // Decorrelated jitter prevents synchronized reconnect storms after restarts.
+      const jitteredDelay = Math.min(15_000, Math.round(baseDelay * (0.75 + Math.random() * 0.5)));
       reconnectTimerRef.current = window.setTimeout(() => {
+        reconnectTimerRef.current = null;
         void connect();
-      }, delay);
+      }, jitteredDelay);
     };
 
     const connect = async () => {
@@ -440,6 +474,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           return;
         }
         backoffMsRef.current = 1000;
+        lastSentMoveRef.current = null;
         setStatus('connected');
         setUnavailableReason(null);
         setRoomError(null);
@@ -596,10 +631,24 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       };
     };
 
+    const onBrowserOnline = () => {
+      if (disposed || stopReconnect) return;
+      const ws = socketRef.current;
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+      backoffMsRef.current = 1000;
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      void connect();
+    };
+    window.addEventListener('online', onBrowserOnline);
+
     void connect();
 
     return () => {
       disposed = true;
+      window.removeEventListener('online', onBrowserOnline);
       clearHeartbeat();
       clearPendingPresenceUpdates();
       if (reconnectTimerRef.current) {

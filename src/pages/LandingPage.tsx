@@ -13,7 +13,6 @@ import { NOCTURNE_PLACES } from '../lib/nocturneNavigation';
 import { isWalkingCameraMode } from '../lib/thirdPersonCamera';
 import {
   NOCTURNE_HOME_ROAM_EVENT,
-  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
   type NocturneOrientationSnapshot,
@@ -35,8 +34,6 @@ export default function LandingPage() {
     recentProjects,
     travelToPhysicalDestination,
     beginInAppNavigation,
-    setViewMode,
-    setWorkspaceMode,
   } = useWorld();
   const { renderSettings, updateRenderSettings } = useSpatial();
   const { theme } = useTheme();
@@ -158,19 +155,18 @@ export default function LandingPage() {
                 type="button"
                 onClick={() => {
                   setRoaming(true);
-                  setWorkspaceMode('explore');
-                  setViewMode('district');
                   if (!isWalkingCameraMode(renderSettings.cameraMode)) {
                     updateRenderSettings({ cameraMode: 'third-person' });
                   }
                   window.dispatchEvent(
                     new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }),
                   );
-                  window.dispatchEvent(
-                    new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
-                      detail: { districtId: 'central-nexus', intentAlreadySet: true },
-                    }),
-                  );
+                  travelToPhysicalDestination({
+                    districtId: 'central-nexus',
+                    route: '/',
+                    mode: 'plaza',
+                    syncRoute: false,
+                  });
                 }}
                 className="pb-0.5 border-b-2 border-accent text-accent hover:text-ink hover:border-ink cursor-pointer transition-colors whitespace-nowrap"
               >

@@ -25,21 +25,31 @@
 
 import { AVATAR_COAT_PALETTE } from '../../src/lib/nocturnePersonalization.ts';
 import {
+  BoundedTtlCache,
   CHAT_RATE_LIMIT_MAX_PER_WINDOW,
   CHAT_RATE_LIMIT_MS,
   CHAT_RATE_WINDOW_MS,
   MAX_CONNECTIONS_PER_USER,
+  MAX_RATE_LIMIT_BUCKETS,
   MAX_ROOM_HISTORY,
   MOVE_RATE_LIMIT_MS,
+  PERMISSION_CACHE_MAX_ENTRIES,
+  PERMISSION_CACHE_TTL_MS,
   PRESENCE_TTL_MS,
   ROOM_CHAT_MAX_PER_WINDOW,
+  SESSION_RECHECK_INTERVAL_MS,
   checkSlidingWindowRateLimit,
   extractProjectSlugFromScope,
+  formatCompactPositionUpdate,
+  isEquivalentMovePose,
   isPresenceFresh,
   isPublicRoomScope,
   isValidRoomScope,
+  isWithinSpatialInterest,
   parseAndValidateClientMessage,
+  pruneRateLimitBuckets,
   sanitizeRealtimeText,
+  type MoveSampleLike,
   type RemoteParticipant,
   type RoomChatMessage,
   type ServerRealtimeMessage,
@@ -88,6 +98,7 @@ export interface RealtimeSocketAttachment {
   connectedAt: number;
   lastMoveMs: number;
   lastChatMs: number;
+  lastSessionVerifiedMs?: number;
   chatTimestamps: number[];
   participant: RemoteParticipant;
 }
@@ -125,6 +136,18 @@ function isAttachment(value: unknown): value is RealtimeSocketAttachment {
   );
 }
 
+function safeSendRaw(ws: HibernatableWebSocketLike, payload: string): boolean {
+  if (typeof ws.readyState === 'number' && ws.readyState !== WS_OPEN_STATE) {
+    return false;
+  }
+  try {
+    ws.send(payload);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function safeSend(ws: HibernatableWebSocketLike, msg: ServerRealtimeMessage): boolean {
   if (typeof ws.readyState === 'number' && ws.readyState !== WS_OPEN_STATE) {
     return false;
@@ -135,6 +158,10 @@ function safeSend(ws: HibernatableWebSocketLike, msg: ServerRealtimeMessage): bo
   } catch {
     return false;
   }
+}
+
+function sharedProjectPairKey(userA: string, userB: string): string {
+  return userA < userB ? `${userA}\0${userB}` : `${userB}\0${userA}`;
 }
 
 function safeClose(ws: HibernatableWebSocketLike, code: number, reason: string): void {
@@ -249,6 +276,18 @@ export class NocturneRealtimeHubDO {
   private readonly now: () => number;
   private readonly makeId: () => string;
   private readonly roomChatWindows = new Map<string, number[]>();
+  private readonly roomAccessCache = new BoundedTtlCache<{ allowed: boolean; reason?: string }>(
+    PERMISSION_CACHE_TTL_MS,
+    PERMISSION_CACHE_MAX_ENTRIES,
+  );
+  private readonly sharedProjectCache = new BoundedTtlCache<boolean>(
+    PERMISSION_CACHE_TTL_MS,
+    PERMISSION_CACHE_MAX_ENTRIES,
+  );
+  private readonly sessionCheckCache = new BoundedTtlCache<{
+    active: boolean;
+    platformRole?: 'user' | 'moderator' | 'admin';
+  }>(SESSION_RECHECK_INTERVAL_MS, PERMISSION_CACHE_MAX_ENTRIES);
 
   constructor(ctx: DurableObjectStateLike, env: Env, options?: RealtimeDoOptions) {
     this.ctx = ctx;
@@ -257,6 +296,93 @@ export class NocturneRealtimeHubDO {
     this.createUpgradeResponse = options?.createUpgradeResponse ?? defaultCreateUpgradeResponse;
     this.now = options?.now ?? (() => Date.now());
     this.makeId = options?.randomId ?? (() => crypto.randomUUID());
+  }
+
+  private async checkRoomAccessCached(
+    userId: string,
+    platformRole: 'user' | 'moderator' | 'admin',
+    roomScope: string,
+    nowMs: number,
+    options?: { bypassCache?: boolean },
+  ): Promise<{ allowed: boolean; reason?: string }> {
+    if (!isValidRoomScope(roomScope)) {
+      return { allowed: false, reason: 'Invalid room scope.' };
+    }
+    if (isPublicRoomScope(roomScope)) {
+      return { allowed: true };
+    }
+    const cacheKey = `${userId}\0${platformRole}\0${roomScope}`;
+    if (!options?.bypassCache) {
+      const cached = this.roomAccessCache.get(cacheKey, nowMs);
+      if (cached !== undefined) return cached;
+    }
+    const result = await canUserAccessRoom(this.env.DB, userId, platformRole, roomScope);
+    this.roomAccessCache.set(cacheKey, result, nowMs);
+    return result;
+  }
+
+  private async checkSharedProjectCached(userA: string, userB: string, nowMs: number): Promise<boolean> {
+    if (userA === userB) return true;
+    const cacheKey = sharedProjectPairKey(userA, userB);
+    const cached = this.sharedProjectCache.get(cacheKey, nowMs);
+    if (cached !== undefined) return cached;
+    const shared = await doUsersShareProject(this.env.DB, userA, userB);
+    this.sharedProjectCache.set(cacheKey, shared, nowMs);
+    return shared;
+  }
+
+  private async checkSessionActiveCached(
+    userId: string,
+    sessionTokenHash: string,
+    nowMs: number,
+    nowIso: string,
+    options?: { bypassCache?: boolean },
+  ): Promise<{ active: boolean; platformRole?: 'user' | 'moderator' | 'admin' }> {
+    const cacheKey = `${userId}\0${sessionTokenHash}`;
+    if (!options?.bypassCache) {
+      const cached = this.sessionCheckCache.get(cacheKey, nowMs);
+      if (cached !== undefined) return cached;
+    }
+    const result = await isSessionStillActive(this.env.DB, userId, sessionTokenHash, nowIso);
+    if (result.active) {
+      this.sessionCheckCache.set(cacheKey, result, nowMs);
+    } else {
+      this.sessionCheckCache.delete(cacheKey);
+      this.invalidateUserCaches(userId);
+    }
+    return result;
+  }
+
+  private invalidateSessionCache(sessionTokenHash: string): void {
+    const suffix = `\0${sessionTokenHash}`;
+    this.sessionCheckCache.deleteMatching((key) => key.endsWith(suffix));
+  }
+
+  private invalidateUserCaches(userId: string): void {
+    const prefix = `${userId}\0`;
+    const suffix = `\0${userId}`;
+    this.roomAccessCache.deleteMatching((key) => key.startsWith(prefix));
+    this.sharedProjectCache.deleteMatching((key) => key.startsWith(prefix) || key.endsWith(suffix));
+    this.sessionCheckCache.deleteMatching((key) => key.startsWith(prefix));
+  }
+
+  private invalidateMembershipCaches(userId: string, roomScope: string): void {
+    const scopeSuffix = `\0${roomScope}`;
+    const userPrefix = `${userId}\0`;
+    const userSuffix = `\0${userId}`;
+    this.roomAccessCache.deleteMatching((key) => key.startsWith(userPrefix) || key.endsWith(scopeSuffix));
+    this.sharedProjectCache.deleteMatching((key) => key.startsWith(userPrefix) || key.endsWith(userSuffix));
+  }
+
+  private hasNewerInvisibleSocket(userId: string, nowMs: number, referenceUpdatedAt: number): boolean {
+    for (const ws of this.ctx.getWebSockets(`user:${userId}`)) {
+      const att = this.readAttachment(ws);
+      if (!att || !isPresenceFresh(att.participant.updatedAt, nowMs)) continue;
+      if (att.participant.visibility === 'invisible' && att.participant.updatedAt > referenceUpdatedAt) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private readAttachment(ws: HibernatableWebSocketLike): RealtimeSocketAttachment | null {
@@ -311,12 +437,12 @@ export class NocturneRealtimeHubDO {
     if (viewer.userId === target.userId) return true;
     if (target.visibility === 'invisible') return false;
     if (target.visibility === 'team') {
-      const shared = await doUsersShareProject(this.env.DB, viewer.userId, target.userId);
+      const shared = await this.checkSharedProjectCached(viewer.userId, target.userId, nowMs);
       if (!shared) return false;
     }
     if (target.inWorld === false && isPublicRoomScope(target.roomScope)) return false;
     if (!isPublicRoomScope(target.roomScope)) {
-      const access = await canUserAccessRoom(this.env.DB, viewer.userId, viewer.platformRole, target.roomScope);
+      const access = await this.checkRoomAccessCached(viewer.userId, viewer.platformRole, target.roomScope, nowMs);
       if (!access.allowed) return false;
     }
     return true;
@@ -371,42 +497,51 @@ export class NocturneRealtimeHubDO {
   }
 
   private async broadcastPresenceUpdate(sender: RealtimeSocketAttachment, nowMs: number): Promise<void> {
+    const updatePayload = JSON.stringify({
+      type: 'presence:update',
+      participant: sender.participant,
+    } satisfies ServerRealtimeMessage);
+    const leavePayload = JSON.stringify({
+      type: 'presence:leave',
+      userId: sender.userId,
+    } satisfies ServerRealtimeMessage);
+
     const viewers = this.collectPresenceViewerGroups();
     await forEachConcurrent(viewers, async ({ viewer, sockets }) => {
       const canSee = await this.canViewerSeeParticipant(viewer, sender.participant, nowMs);
-      for (const socket of sockets) {
-        if (canSee) {
-          safeSend(socket, { type: 'presence:update', participant: sender.participant });
-        } else if (viewer.userId !== sender.userId) {
-          safeSend(socket, { type: 'presence:leave', userId: sender.userId });
+      if (canSee) {
+        for (const socket of sockets) {
+          safeSendRaw(socket, updatePayload);
+        }
+      } else if (viewer.userId !== sender.userId) {
+        for (const socket of sockets) {
+          safeSendRaw(socket, leavePayload);
         }
       }
     });
   }
 
-  /** Position-only path keeps high-frequency movement packets free of profile metadata. */
+  /**
+   * Position-only path keeps high-frequency movement packets free of profile metadata,
+   * suppresses self-echo and invisible users, applies spatial interest filtering, and
+   * serializes the compact JSON payload exactly once per broadcast.
+   */
   private async broadcastPresencePosition(sender: RealtimeSocketAttachment, nowMs: number): Promise<void> {
     const participant = sender.participant;
-    const update: ServerRealtimeMessage = {
-      type: 'presence:position',
-      userId: participant.userId,
-      districtId: participant.districtId,
-      roomId: participant.roomId,
-      locationKind: participant.locationKind ?? null,
-      buildingId: participant.buildingId ?? null,
-      stationId: participant.stationId ?? null,
-      x: participant.x,
-      y: participant.y,
-      z: participant.z,
-      yaw: participant.yaw,
-      updatedAt: participant.updatedAt,
-    };
+    if (participant.visibility === 'invisible') return;
+    if (this.hasNewerInvisibleSocket(sender.userId, nowMs, participant.updatedAt)) return;
 
+    const payload = JSON.stringify(formatCompactPositionUpdate(participant));
     const viewers = this.collectPresenceViewerGroups();
     await forEachConcurrent(viewers, async ({ viewer, sockets }) => {
+      // Never echo a user's own movement delta back to their own tabs.
+      if (viewer.userId === sender.userId) return;
+      // Spatial interest short-circuit runs before auth lookup to avoid wasted work.
+      if (!isWithinSpatialInterest(viewer.participant, participant)) return;
+      // Authorization remains strictly server-authoritative for every candidate viewer.
       if (!(await this.canViewerSeeParticipant(viewer, participant, nowMs))) return;
       for (const socket of sockets) {
-        safeSend(socket, update);
+        safeSendRaw(socket, payload);
       }
     });
   }
@@ -424,9 +559,10 @@ export class NocturneRealtimeHubDO {
 
   private broadcastLeaveIfLast(userId: string, excluding: HibernatableWebSocketLike, nowMs: number): void {
     if (this.hasOtherFreshSocket(userId, excluding, nowMs)) return;
+    const leavePayload = JSON.stringify({ type: 'presence:leave', userId } satisfies ServerRealtimeMessage);
     for (const peerWs of this.ctx.getWebSockets()) {
       if (peerWs === excluding) continue;
-      safeSend(peerWs, { type: 'presence:leave', userId });
+      safeSendRaw(peerWs, leavePayload);
     }
   }
 
@@ -521,6 +657,7 @@ export class NocturneRealtimeHubDO {
         connectedAt: nowMs,
         lastMoveMs: 0,
         lastChatMs: 0,
+        lastSessionVerifiedMs: nowMs,
         chatTimestamps: [],
         participant: initialParticipant,
       };
@@ -558,26 +695,49 @@ export class NocturneRealtimeHubDO {
         actorName: sanitizeRealtimeText(body.actorName, 64),
         at: typeof body.at === 'string' ? body.at : new Date(this.now()).toISOString(),
       };
+      const nowMs = this.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const payload = JSON.stringify({ type: 'workspace:event', event: evt } satisfies ServerRealtimeMessage);
+      const viewers = this.collectPresenceViewerGroups();
       let delivered = 0;
-      const nowIso = new Date(this.now()).toISOString();
-      for (const peerWs of this.ctx.getWebSockets()) {
-        const peer = this.readAttachment(peerWs);
-        if (!peer) continue;
-        const sessionCheck = await isSessionStillActive(this.env.DB, peer.userId, peer.sessionTokenHash, nowIso);
-        if (!sessionCheck.active) {
-          this.revokeSocket(peerWs, peer.userId, 'Session expired or revoked.', this.now());
-          continue;
+      const verifiedSessions = new Map<string, { active: boolean; platformRole?: 'user' | 'moderator' | 'admin' }>();
+
+      await forEachConcurrent(viewers, async ({ viewer, sockets }) => {
+        const activeSockets: Array<{ ws: HibernatableWebSocketLike; role: 'user' | 'moderator' | 'admin' }> = [];
+        for (const ws of sockets) {
+          const att = this.readAttachment(ws);
+          if (!att) continue;
+          let sessionCheck = verifiedSessions.get(att.sessionTokenHash);
+          if (!sessionCheck) {
+            sessionCheck = await this.checkSessionActiveCached(
+              att.userId,
+              att.sessionTokenHash,
+              nowMs,
+              nowIso,
+              { bypassCache: true },
+            );
+            verifiedSessions.set(att.sessionTokenHash, sessionCheck);
+          }
+          if (!sessionCheck.active) {
+            this.revokeSocket(ws, att.userId, 'Session expired or revoked.', nowMs);
+            continue;
+          }
+          activeSockets.push({ ws, role: sessionCheck.platformRole ?? att.platformRole });
         }
-        const access = await canUserAccessRoom(
-          this.env.DB,
-          peer.userId,
-          sessionCheck.platformRole ?? peer.platformRole,
+        if (activeSockets.length === 0) return;
+        const access = await this.checkRoomAccessCached(
+          viewer.userId,
+          activeSockets[0]!.role,
           targetScope,
+          nowMs,
         );
-        if (access.allowed && safeSend(peerWs, { type: 'workspace:event', event: evt })) {
-          delivered += 1;
+        if (!access.allowed) return;
+        for (const { ws } of activeSockets) {
+          if (safeSendRaw(ws, payload)) {
+            delivered += 1;
+          }
         }
-      }
+      });
       return new Response(JSON.stringify({ ok: true, delivered }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -591,10 +751,12 @@ export class NocturneRealtimeHubDO {
         return new Response(JSON.stringify({ error: 'Missing sessionTokenHash.' }), { status: 400 });
       }
       const nowMs = this.now();
+      this.invalidateSessionCache(hash);
       let closed = 0;
       for (const ws of this.ctx.getWebSockets(`session:${hash}`)) {
         const att = this.readAttachment(ws);
         if (att) {
+          this.invalidateUserCaches(att.userId);
           this.revokeSocket(ws, att.userId, 'Session signed out or revoked.', nowMs);
         } else {
           safeClose(ws, 4001, 'Session revoked.');
@@ -615,6 +777,7 @@ export class NocturneRealtimeHubDO {
       }
       const keep = body?.keepSessionHash?.trim();
       const nowMs = this.now();
+      this.invalidateUserCaches(userId);
       let closed = 0;
       for (const ws of this.ctx.getWebSockets(`user:${userId}`)) {
         const att = this.readAttachment(ws);
@@ -637,12 +800,19 @@ export class NocturneRealtimeHubDO {
       }
       const targetScope = `project:${projectSlug}`;
       const nowMs = this.now();
+      this.invalidateMembershipCaches(userId, targetScope);
       let evicted = 0;
       for (const ws of this.ctx.getWebSockets(`user:${userId}`)) {
         const att = this.readAttachment(ws);
         if (!att) continue;
         if (att.participant.roomScope !== targetScope) continue;
-        const access = await canUserAccessRoom(this.env.DB, att.userId, att.platformRole, targetScope);
+        const access = await this.checkRoomAccessCached(
+          att.userId,
+          att.platformRole,
+          targetScope,
+          nowMs,
+          { bypassCache: true },
+        );
         if (!access.allowed) {
           att.participant.roomScope = 'public:central-nexus';
           att.participant.districtId = 'central-nexus';
@@ -693,9 +863,43 @@ export class NocturneRealtimeHubDO {
     const nowIso = new Date(nowMs).toISOString();
     const msg = parsed.message;
 
-    // Fast path for high-frequency movement frames (still capped at ~13 Hz & checked on expiry)
+    // Fast path for high-frequency movement frames (capped at ~13 Hz, periodic session check, duplicate suppression)
     if (msg.type === 'presence:move') {
       if (nowMs - att.lastMoveMs < MOVE_RATE_LIMIT_MS) return;
+
+      const lastVerified = att.lastSessionVerifiedMs ?? att.connectedAt;
+      if (nowMs - lastVerified >= SESSION_RECHECK_INTERVAL_MS) {
+        const check = await this.checkSessionActiveCached(
+          att.userId,
+          att.sessionTokenHash,
+          nowMs,
+          nowIso,
+          { bypassCache: true },
+        );
+        if (!check.active) {
+          this.revokeSocket(ws, att.userId, 'Session expired or revoked.', nowMs);
+          return;
+        }
+        if (check.platformRole && check.platformRole !== att.platformRole) {
+          att.platformRole = check.platformRole;
+          this.invalidateUserCaches(att.userId);
+        }
+        att.lastSessionVerifiedMs = nowMs;
+      }
+
+      const prevPose: MoveSampleLike = {
+        x: att.participant.x,
+        y: att.participant.y,
+        z: att.participant.z,
+        yaw: att.participant.yaw,
+        districtId: att.participant.districtId,
+        roomId: att.participant.roomId,
+        locationKind: att.participant.locationKind,
+        buildingId: att.participant.buildingId,
+        stationId: att.participant.stationId,
+      };
+      const wasInWorld = att.participant.inWorld !== false;
+
       att.lastMoveMs = nowMs;
       att.participant.x = msg.x;
       att.participant.y = msg.y;
@@ -721,10 +925,27 @@ export class NocturneRealtimeHubDO {
         if (msg.buildingId) att.participant.buildingId = msg.buildingId;
         if (msg.stationId) att.participant.stationId = msg.stationId;
       }
-      const wasInWorld = att.participant.inWorld !== false;
       att.participant.inWorld = true;
       att.participant.updatedAt = nowMs;
       this.writeAttachment(ws, att);
+
+      const nextPose: MoveSampleLike = {
+        x: att.participant.x,
+        y: att.participant.y,
+        z: att.participant.z,
+        yaw: att.participant.yaw,
+        districtId: att.participant.districtId,
+        roomId: att.participant.roomId,
+        locationKind: att.participant.locationKind,
+        buildingId: att.participant.buildingId,
+        stationId: att.participant.stationId,
+      };
+
+      // Suppress identical redundant movement frames (TTL already refreshed above).
+      if (wasInWorld && isEquivalentMovePose(prevPose, nextPose, 0.001, 0.0005)) {
+        return;
+      }
+
       // Re-entry must re-establish full avatar identity after world:leave.
       if (wasInWorld) await this.broadcastPresencePosition(att, nowMs);
       else await this.broadcastPresenceUpdate(att, nowMs);
@@ -732,13 +953,21 @@ export class NocturneRealtimeHubDO {
     }
 
     // Re-verify active session & non-deactivated account on all control/content messages
-    const sessionCheck = await isSessionStillActive(this.env.DB, att.userId, att.sessionTokenHash, nowIso);
+    const sessionCheck = await this.checkSessionActiveCached(
+      att.userId,
+      att.sessionTokenHash,
+      nowMs,
+      nowIso,
+      { bypassCache: true },
+    );
     if (!sessionCheck.active) {
       this.revokeSocket(ws, att.userId, 'Session expired or revoked.', nowMs);
       return;
     }
+    att.lastSessionVerifiedMs = nowMs;
     if (sessionCheck.platformRole && sessionCheck.platformRole !== att.platformRole) {
       att.platformRole = sessionCheck.platformRole;
+      this.invalidateUserCaches(att.userId);
     }
 
     if (msg.type === 'presence:heartbeat') {
@@ -762,7 +991,7 @@ export class NocturneRealtimeHubDO {
     }
 
     if (msg.type === 'room:join') {
-      const access = await canUserAccessRoom(this.env.DB, att.userId, att.platformRole, msg.roomScope);
+      const access = await this.checkRoomAccessCached(att.userId, att.platformRole, msg.roomScope, nowMs);
       if (!access.allowed) {
         safeSend(ws, {
           type: 'room:error',
@@ -856,6 +1085,9 @@ export class NocturneRealtimeHubDO {
         ROOM_CHAT_MAX_PER_WINDOW,
       );
       this.roomChatWindows.set(msg.roomScope, roomWindow.nextTimestamps);
+      if (this.roomChatWindows.size > MAX_RATE_LIMIT_BUCKETS) {
+        pruneRateLimitBuckets(this.roomChatWindows, nowMs, CHAT_RATE_WINDOW_MS, MAX_RATE_LIMIT_BUCKETS);
+      }
       if (!roomWindow.allowed) {
         this.writeAttachment(ws, att);
         safeSend(ws, {
@@ -866,7 +1098,7 @@ export class NocturneRealtimeHubDO {
         return;
       }
 
-      const access = await canUserAccessRoom(this.env.DB, att.userId, att.platformRole, msg.roomScope);
+      const access = await this.checkRoomAccessCached(att.userId, att.platformRole, msg.roomScope, nowMs);
       if (!access.allowed) {
         this.writeAttachment(ws, att);
         safeSend(ws, {
@@ -892,19 +1124,33 @@ export class NocturneRealtimeHubDO {
       };
       await this.appendRoomHistory(msg.roomScope, chatMsg);
 
+      const chatPayload = JSON.stringify({ type: 'room:chat', message: chatMsg } satisfies ServerRealtimeMessage);
+      const roomViewers = new Map<string, { viewer: RealtimeSocketAttachment; sockets: HibernatableWebSocketLike[] }>();
       for (const peerWs of this.ctx.getWebSockets()) {
         const peer = this.readAttachment(peerWs);
         if (!peer || peer.participant.roomScope !== msg.roomScope) continue;
-        const peerAccess = await canUserAccessRoom(this.env.DB, peer.userId, peer.platformRole, msg.roomScope);
-        if (peerAccess.allowed) {
-          safeSend(peerWs, { type: 'room:chat', message: chatMsg });
-        }
+        const key = `${peer.userId}:${peer.platformRole}`;
+        const existing = roomViewers.get(key);
+        if (existing) existing.sockets.push(peerWs);
+        else roomViewers.set(key, { viewer: peer, sockets: [peerWs] });
       }
+      await forEachConcurrent(Array.from(roomViewers.values()), async ({ viewer, sockets }) => {
+        const peerAccess = await this.checkRoomAccessCached(
+          viewer.userId,
+          viewer.platformRole,
+          msg.roomScope,
+          nowMs,
+        );
+        if (!peerAccess.allowed) return;
+        for (const peerWs of sockets) {
+          safeSendRaw(peerWs, chatPayload);
+        }
+      });
       return;
     }
 
     if (msg.type === 'room:invite') {
-      const access = await canUserAccessRoom(this.env.DB, att.userId, att.platformRole, msg.roomScope);
+      const access = await this.checkRoomAccessCached(att.userId, att.platformRole, msg.roomScope, nowMs);
       if (!access.allowed) {
         safeSend(ws, {
           type: 'room:error',
@@ -922,12 +1168,18 @@ export class NocturneRealtimeHubDO {
         route: msg.route,
         at: nowIso,
       };
+      const invitePayload = JSON.stringify({ type: 'room:invite', invite } satisfies ServerRealtimeMessage);
       for (const targetWs of this.ctx.getWebSockets(`user:${msg.targetUserId}`)) {
         const targetAtt = this.readAttachment(targetWs);
         if (!targetAtt) continue;
-        const targetAccess = await canUserAccessRoom(this.env.DB, targetAtt.userId, targetAtt.platformRole, msg.roomScope);
+        const targetAccess = await this.checkRoomAccessCached(
+          targetAtt.userId,
+          targetAtt.platformRole,
+          msg.roomScope,
+          nowMs,
+        );
         if (targetAccess.allowed) {
-          safeSend(targetWs, { type: 'room:invite', invite });
+          safeSendRaw(targetWs, invitePayload);
         }
       }
     }
@@ -949,6 +1201,10 @@ export class NocturneRealtimeHubDO {
 
   async alarm(): Promise<void> {
     const nowMs = this.now();
+    pruneRateLimitBuckets(this.roomChatWindows, nowMs, CHAT_RATE_WINDOW_MS, MAX_RATE_LIMIT_BUCKETS);
+    this.roomAccessCache.pruneExpired(nowMs);
+    this.sharedProjectCache.pruneExpired(nowMs);
+    this.sessionCheckCache.pruneExpired(nowMs);
     let remaining = 0;
     for (const ws of this.ctx.getWebSockets()) {
       const att = this.readAttachment(ws);

@@ -395,3 +395,73 @@ test('applies compact position deltas without allowing stale full snapshots to r
   assert.equal(state.targetX, 1.5);
   assert.equal(state.sourceUpdatedAtMs, initialAt + 75);
 });
+
+test('predicts motion between compact packets, converges cleanly when idle, and rejects stale deltas', () => {
+  const reg = createRemoteAvatarRegistry();
+  const t0 = 600_000;
+  syncRemoteParticipants(reg, [makeParticipant({ userId: 'pred-peer', x: 0, y: 0, z: 0, updatedAt: t0 })], {
+    selfUserId: 'self',
+    nowMs: t0,
+  });
+
+  // Moving east at 4 m/s (0.4m per 100ms)
+  const accepted = applyRemoteAvatarPosition(
+    reg,
+    {
+      type: 'presence:position',
+      userId: 'pred-peer',
+      districtId: 'central-nexus',
+      roomId: 'cn-arrival-atrium',
+      locationKind: 'atrium',
+      buildingId: null,
+      stationId: null,
+      x: 0.4,
+      y: 0,
+      z: 0,
+      yaw: 0,
+      updatedAt: t0 + 100,
+    },
+    { nowMs: t0 + 100 },
+  );
+  assert.equal(accepted, true);
+  const state = reg.entries.get('pred-peer')!;
+  assert.ok(state.velX > 3.5 && state.velX <= 4.1);
+
+  // Stale/out-of-order delta is rejected without disturbing velocity or target
+  assert.equal(
+    applyRemoteAvatarPosition(
+      reg,
+      {
+        type: 'presence:position',
+        userId: 'pred-peer',
+        districtId: 'central-nexus',
+        roomId: 'cn-arrival-atrium',
+        locationKind: 'atrium',
+        buildingId: null,
+        stationId: null,
+        x: 0.1,
+        y: 0,
+        z: 0,
+        yaw: 0,
+        updatedAt: t0 + 50,
+      },
+      { nowMs: t0 + 120 },
+    ),
+    false,
+  );
+  assert.equal(state.targetX, 0.4);
+
+  // During the hold window, avatar predicts forward past 0.4 slightly toward 0.4 + v*dt
+  for (let i = 1; i <= 3; i += 1) {
+    stepRemoteAvatars(reg, { x: 0, y: 0, z: 0 }, 0.05, { nowMs: t0 + 100 + i * 50 });
+  }
+  assert.ok(state.x > 0.35 && state.x <= 1.4, 'prediction remains bounded');
+
+  // After updates pause past the hold/idle window, avatar settles back precisely to authoritative targetX
+  for (let i = 1; i <= 20; i += 1) {
+    stepRemoteAvatars(reg, { x: 0, y: 0, z: 0 }, 0.05, { nowMs: t0 + 400 + i * 50 });
+  }
+  assert.equal(state.x, 0.4);
+  assert.equal(state.velX, 0);
+  assert.equal(state.isMoving, false);
+});

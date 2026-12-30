@@ -35,6 +35,12 @@ export const REMOTE_AVATAR_POSITION_LAMBDA = 9.5;
 export const REMOTE_AVATAR_YAW_LAMBDA = 11.0;
 export const REMOTE_AVATAR_IDLE_TIMEOUT_MS = 650;
 export const REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS = 8.0;
+/** Bounded dead-reckoning extrapolation horizon between compact position packets (~2 ticks at 13 Hz). */
+export const REMOTE_AVATAR_MAX_EXTRAPOLATION_SEC = 0.16;
+/** Stop extrapolating and converge cleanly to the last authoritative pose after updates pause. */
+export const REMOTE_AVATAR_EXTRAPOLATION_HOLD_MS = 220;
+/** Hard cap on predicted offset (m) so lag spikes never overshoot avatars through walls. */
+export const REMOTE_AVATAR_MAX_PREDICTION_OFFSET_M = 1.0;
 export const REMOTE_AVATAR_WORLD_HALF_EXTENT_M = 3_200;
 export const REMOTE_AVATAR_MIN_Y_M = -40;
 export const REMOTE_AVATAR_MAX_Y_M = 400;
@@ -63,6 +69,10 @@ export interface RemoteAvatarRuntimeState {
   targetY: number;
   targetZ: number;
   targetYaw: number;
+  /** Clamped velocity (m/s) derived from consecutive authoritative updates for dead-reckoning. */
+  velX: number;
+  velY: number;
+  velZ: number;
   /** Derived movement speed (m/s) for procedural idle/walk/run animation. */
   derivedSpeedMps: number;
   isMoving: boolean;
@@ -238,6 +248,9 @@ export function syncRemoteParticipants(
         targetY: item.y,
         targetZ: item.z,
         targetYaw: item.yaw,
+        velX: 0,
+        velY: 0,
+        velZ: 0,
         derivedSpeedMps: 0,
         isMoving: false,
         lastReceivedAtMs: options.nowMs,
@@ -282,15 +295,31 @@ export function syncRemoteParticipants(
           existing.y = item.y;
           existing.z = item.z;
           existing.yaw = item.yaw;
+          existing.velX = 0;
+          existing.velY = 0;
+          existing.velZ = 0;
           existing.derivedSpeedMps = 0;
           existing.isMoving = false;
         } else if (deltaDist > 0.015) {
-          const instantSpeed = deltaDist / (dtMs / 1000);
-          existing.derivedSpeedMps = Math.min(REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS, instantSpeed);
+          const dtSec = dtMs / 1000;
+          const instantSpeed = deltaDist / dtSec;
+          const clampedSpeed = Math.min(REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS, instantSpeed);
+          const scale = instantSpeed > 0 ? clampedSpeed / instantSpeed : 0;
+          existing.velX = (dx / dtSec) * scale;
+          existing.velY = (dy / dtSec) * scale;
+          existing.velZ = (dz / dtSec) * scale;
+          existing.derivedSpeedMps = clampedSpeed;
           existing.isMoving = true;
         } else if (options.nowMs - existing.lastReceivedAtMs > REMOTE_AVATAR_IDLE_TIMEOUT_MS) {
+          existing.velX = 0;
+          existing.velY = 0;
+          existing.velZ = 0;
           existing.derivedSpeedMps = 0;
           existing.isMoving = false;
+        } else {
+          existing.velX = 0;
+          existing.velY = 0;
+          existing.velZ = 0;
         }
 
         existing.targetX = item.x;
@@ -359,17 +388,31 @@ export function applyRemoteAvatarPosition(
     existing.y = update.y;
     existing.z = update.z;
     existing.yaw = update.yaw;
+    existing.velX = 0;
+    existing.velY = 0;
+    existing.velZ = 0;
     existing.derivedSpeedMps = 0;
     existing.isMoving = false;
   } else if (deltaDist > 0.015) {
-    existing.derivedSpeedMps = Math.min(
-      REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS,
-      deltaDist / (dtMs / 1000),
-    );
+    const dtSec = dtMs / 1000;
+    const instantSpeed = deltaDist / dtSec;
+    const clampedSpeed = Math.min(REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS, instantSpeed);
+    const scale = instantSpeed > 0 ? clampedSpeed / instantSpeed : 0;
+    existing.velX = (dx / dtSec) * scale;
+    existing.velY = (dy / dtSec) * scale;
+    existing.velZ = (dz / dtSec) * scale;
+    existing.derivedSpeedMps = clampedSpeed;
     existing.isMoving = true;
   } else if (options.nowMs - existing.lastReceivedAtMs > REMOTE_AVATAR_IDLE_TIMEOUT_MS) {
+    existing.velX = 0;
+    existing.velY = 0;
+    existing.velZ = 0;
     existing.derivedSpeedMps = 0;
     existing.isMoving = false;
+  } else {
+    existing.velX = 0;
+    existing.velY = 0;
+    existing.velZ = 0;
   }
 
   existing.targetX = update.x;
@@ -520,21 +563,46 @@ export function stepRemoteAvatars(
     const prevZ = e.z;
     const prevYaw = e.yaw;
 
+    const elapsedSinceRecvMs = Math.max(0, options.nowMs - e.lastReceivedAtMs);
     if (reduced) {
       e.x = e.targetX;
       e.y = e.targetY;
       e.z = e.targetZ;
       e.yaw = e.targetYaw;
+      e.velX = 0;
+      e.velY = 0;
+      e.velZ = 0;
     } else {
-      e.x = dampScalar(e.x, e.targetX, REMOTE_AVATAR_POSITION_LAMBDA, dt);
-      e.y = dampScalar(e.y, e.targetY, REMOTE_AVATAR_POSITION_LAMBDA, dt);
-      e.z = dampScalar(e.z, e.targetZ, REMOTE_AVATAR_POSITION_LAMBDA, dt);
+      let goalX = e.targetX;
+      let goalY = e.targetY;
+      let goalZ = e.targetZ;
+
+      if (e.isMoving && elapsedSinceRecvMs <= REMOTE_AVATAR_EXTRAPOLATION_HOLD_MS) {
+        const extrapSec = Math.min(REMOTE_AVATAR_MAX_EXTRAPOLATION_SEC, elapsedSinceRecvMs / 1000);
+        let ox = e.velX * extrapSec;
+        let oy = e.velY * extrapSec;
+        let oz = e.velZ * extrapSec;
+        const offsetLen = Math.hypot(ox, oy, oz);
+        if (offsetLen > REMOTE_AVATAR_MAX_PREDICTION_OFFSET_M) {
+          const clampScale = REMOTE_AVATAR_MAX_PREDICTION_OFFSET_M / offsetLen;
+          ox *= clampScale;
+          oy *= clampScale;
+          oz *= clampScale;
+        }
+        goalX += ox;
+        goalY += oy;
+        goalZ += oz;
+      }
+
+      e.x = dampScalar(e.x, goalX, REMOTE_AVATAR_POSITION_LAMBDA, dt);
+      e.y = dampScalar(e.y, goalY, REMOTE_AVATAR_POSITION_LAMBDA, dt);
+      e.z = dampScalar(e.z, goalZ, REMOTE_AVATAR_POSITION_LAMBDA, dt);
       e.yaw = dampAngleRad(e.yaw, e.targetYaw, REMOTE_AVATAR_YAW_LAMBDA, dt);
     }
 
     const posRem = Math.hypot(e.targetX - e.x, e.targetY - e.y, e.targetZ - e.z);
     const yawRem = Math.abs(shortestAngleDeltaRad(e.yaw, e.targetYaw));
-    if (posRem < 0.005) {
+    if (posRem < 0.005 && (!e.isMoving || elapsedSinceRecvMs > REMOTE_AVATAR_EXTRAPOLATION_HOLD_MS)) {
       e.x = e.targetX;
       e.y = e.targetY;
       e.z = e.targetZ;
@@ -552,12 +620,18 @@ export function stepRemoteAvatars(
       needsRender = true;
     }
 
-    // Decay derived speed smoothly back to idle when updates pause or target reached
-    const staleMotion = options.nowMs - e.lastReceivedAtMs > REMOTE_AVATAR_IDLE_TIMEOUT_MS;
+    // Decay derived speed & prediction velocity back to idle when updates pause or target reached
+    const staleMotion = elapsedSinceRecvMs > REMOTE_AVATAR_IDLE_TIMEOUT_MS;
     if (posRem < 0.03 && staleMotion) {
+      e.velX = 0;
+      e.velY = 0;
+      e.velZ = 0;
       e.derivedSpeedMps = 0;
       e.isMoving = false;
-    } else if (posRem < 0.03) {
+    } else if (posRem < 0.03 && elapsedSinceRecvMs > REMOTE_AVATAR_EXTRAPOLATION_HOLD_MS) {
+      e.velX = 0;
+      e.velY = 0;
+      e.velZ = 0;
       e.derivedSpeedMps = dampScalar(e.derivedSpeedMps, 0, 8, dt);
       if (e.derivedSpeedMps < 0.12) {
         e.derivedSpeedMps = 0;

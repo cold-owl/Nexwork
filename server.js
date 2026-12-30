@@ -4368,6 +4368,13 @@ var ROOM_CHAT_MAX_PER_WINDOW = 40;
 var TICKET_RATE_WINDOW_MS = 6e4;
 var TICKET_RATE_MAX_PER_WINDOW = 20;
 var PRESENCE_TTL_MS = 9e4;
+var SPATIAL_INTEREST_RADIUS_M = 160;
+var SESSION_RECHECK_INTERVAL_MS = 15e3;
+var PERMISSION_CACHE_TTL_MS = 15e3;
+var PERMISSION_CACHE_MAX_ENTRIES = 4096;
+var MAX_RATE_LIMIT_BUCKETS = 2e3;
+var MOVE_DEADBAND_M = 0.04;
+var MOVE_YAW_DEADBAND_RAD = 0.025;
 var VALID_LOCATION_KINDS = /* @__PURE__ */ new Set([
   "room",
   "atrium",
@@ -4450,6 +4457,128 @@ function checkSlidingWindowRateLimit(timestamps, nowMs, windowMs, maxCount) {
   }
   pruned.push(nowMs);
   return { allowed: true, nextTimestamps: pruned.slice(-maxCount) };
+}
+function pruneRateLimitBuckets(buckets, nowMs, windowMs, maxBuckets = MAX_RATE_LIMIT_BUCKETS) {
+  const cutoff = nowMs - windowMs;
+  let removed = 0;
+  for (const [key, timestamps] of buckets) {
+    let hasFresh = false;
+    for (let i = timestamps.length - 1; i >= 0; i -= 1) {
+      if (Number.isFinite(timestamps[i]) && timestamps[i] > cutoff) {
+        hasFresh = true;
+        break;
+      }
+    }
+    if (!hasFresh) {
+      buckets.delete(key);
+      removed += 1;
+    }
+  }
+  while (buckets.size > maxBuckets) {
+    const oldestKey = buckets.keys().next().value;
+    if (oldestKey === void 0) break;
+    buckets.delete(oldestKey);
+    removed += 1;
+  }
+  return removed;
+}
+var BoundedTtlCache = class {
+  constructor(ttlMs = PERMISSION_CACHE_TTL_MS, maxEntries = PERMISSION_CACHE_MAX_ENTRIES) {
+    this.store = /* @__PURE__ */ new Map();
+    this.ttlMs = Math.max(0, ttlMs);
+    this.maxEntries = Math.max(1, Math.floor(maxEntries));
+  }
+  get(key, nowMs) {
+    const entry = this.store.get(key);
+    if (!entry) return void 0;
+    if (nowMs >= entry.expiresAtMs) {
+      this.store.delete(key);
+      return void 0;
+    }
+    this.store.delete(key);
+    this.store.set(key, entry);
+    return entry.value;
+  }
+  set(key, value, nowMs) {
+    if (this.ttlMs <= 0) return;
+    if (this.store.has(key)) {
+      this.store.delete(key);
+    } else if (this.store.size >= this.maxEntries) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey !== void 0) this.store.delete(oldestKey);
+    }
+    this.store.set(key, { value, expiresAtMs: nowMs + this.ttlMs });
+  }
+  delete(key) {
+    return this.store.delete(key);
+  }
+  deleteMatching(predicate) {
+    let removed = 0;
+    for (const key of Array.from(this.store.keys())) {
+      if (predicate(key)) {
+        this.store.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+  pruneExpired(nowMs) {
+    let removed = 0;
+    for (const [key, entry] of this.store) {
+      if (nowMs >= entry.expiresAtMs) {
+        this.store.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+  clear() {
+    this.store.clear();
+  }
+  get size() {
+    return this.store.size;
+  }
+};
+function isWithinSpatialInterest(viewer, sender, radiusM = SPATIAL_INTEREST_RADIUS_M) {
+  if (!isPublicRoomScope(sender.roomScope) && viewer.roomScope === sender.roomScope && sender.roomId !== "" && viewer.roomId === sender.roomId) {
+    return true;
+  }
+  const dx = viewer.x - sender.x;
+  const dz = viewer.z - sender.z;
+  return dx * dx + dz * dz <= radiusM * radiusM;
+}
+function roundTo(val, decimals) {
+  const factor = 10 ** decimals;
+  return Math.round(val * factor) / factor;
+}
+function formatCompactPositionUpdate(participant) {
+  return {
+    type: "presence:position",
+    userId: participant.userId,
+    districtId: participant.districtId,
+    roomId: participant.roomId,
+    locationKind: participant.locationKind ?? null,
+    buildingId: participant.buildingId ?? null,
+    stationId: participant.stationId ?? null,
+    x: roundTo(participant.x, 2),
+    y: roundTo(participant.y, 2),
+    z: roundTo(participant.z, 2),
+    yaw: roundTo(participant.yaw, 3),
+    updatedAt: participant.updatedAt
+  };
+}
+function isEquivalentMovePose(prev, next, posEpsilonM = MOVE_DEADBAND_M, yawEpsilonRad = MOVE_YAW_DEADBAND_RAD) {
+  if (prev.districtId !== next.districtId || prev.roomId !== next.roomId || (prev.locationKind ?? void 0) !== (next.locationKind ?? void 0) || (prev.buildingId ?? void 0) !== (next.buildingId ?? void 0) || (prev.stationId ?? void 0) !== (next.stationId ?? void 0)) {
+    return false;
+  }
+  const dx = next.x - prev.x;
+  const dy = next.y - prev.y;
+  const dz = next.z - prev.z;
+  if (dx * dx + dy * dy + dz * dz > posEpsilonM * posEpsilonM) return false;
+  let yawDiff = next.yaw - prev.yaw;
+  while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+  while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+  return Math.abs(yawDiff) <= yawEpsilonRad;
 }
 function normalizeExactOrigin(rawOrigin) {
   if (!rawOrigin || typeof rawOrigin !== "string") return null;
@@ -4656,11 +4785,42 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
   const ticketRateByUser = /* @__PURE__ */ new Map();
   const roomHistory = /* @__PURE__ */ new Map();
   const roomChatWindows = /* @__PURE__ */ new Map();
+  const roomAccessCache = new BoundedTtlCache(
+    PERMISSION_CACHE_TTL_MS,
+    PERMISSION_CACHE_MAX_ENTRIES
+  );
+  const sharedProjectCache = new BoundedTtlCache(
+    PERMISSION_CACHE_TTL_MS,
+    PERMISSION_CACHE_MAX_ENTRIES
+  );
+  function sharedProjectPairKey(userA, userB) {
+    return userA < userB ? `${userA}\0${userB}` : `${userB}\0${userA}`;
+  }
+  function invalidateUserCaches(userId) {
+    const prefix = `${userId}\0`;
+    const suffix = `\0${userId}`;
+    roomAccessCache.deleteMatching((key) => key.startsWith(prefix));
+    sharedProjectCache.deleteMatching((key) => key.startsWith(prefix) || key.endsWith(suffix));
+  }
+  function invalidateMembershipCaches(userId, roomScope) {
+    const scopeSuffix = `\0${roomScope}`;
+    const userPrefix = `${userId}\0`;
+    const userSuffix = `\0${userId}`;
+    roomAccessCache.deleteMatching((key) => key.startsWith(userPrefix) || key.endsWith(scopeSuffix));
+    sharedProjectCache.deleteMatching((key) => key.startsWith(userPrefix) || key.endsWith(userSuffix));
+  }
   function pruneExpiredTickets(nowMs) {
     for (const [hash, record] of tickets) {
       if (record.expiresAtMs <= nowMs) {
         tickets.delete(hash);
       }
+    }
+  }
+  function sendRaw(socket, payload) {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    try {
+      socket.send(payload);
+    } catch {
     }
   }
   function sendJson(socket, msg) {
@@ -4670,37 +4830,53 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
     } catch {
     }
   }
-  function sharesProjectMembership(userA, userB) {
+  function sharesProjectMembership(userA, userB, nowMs) {
     if (userA === userB) return true;
+    const key = sharedProjectPairKey(userA, userB);
+    const cached = sharedProjectCache.get(key, nowMs);
+    if (cached !== void 0) return cached;
     const projects = store2.listProjects(userA, false);
+    let shared = false;
     for (const p of projects) {
       const detail = store2.getProjectDetail(p.slug, userA);
       if (!detail) continue;
       const aMember = detail.ownerId === userA || detail.members.some((m) => m.userId === userA && m.membershipStatus === "active");
       const bMember = detail.ownerId === userB || detail.members.some((m) => m.userId === userB && m.membershipStatus === "active");
-      if (aMember && bMember) return true;
+      if (aMember && bMember) {
+        shared = true;
+        break;
+      }
     }
-    return false;
+    sharedProjectCache.set(key, shared, nowMs);
+    return shared;
   }
-  function canAccessRoom(user, roomScope) {
+  function canAccessRoom(user, roomScope, nowMs, options2) {
     if (!isValidRoomScope(roomScope)) {
       return { allowed: false, reason: "Invalid room scope." };
     }
     if (isPublicRoomScope(roomScope)) {
       return { allowed: true };
     }
+    const cacheKey = `${user.id}\0${user.platformRole}\0${roomScope}`;
+    if (!options2?.bypassCache) {
+      const cached = roomAccessCache.get(cacheKey, nowMs);
+      if (cached !== void 0) return cached;
+    }
     const slug = extractProjectSlugFromScope(roomScope);
     if (!slug) return { allowed: false, reason: "Invalid project room." };
     const project = store2.findProjectBySlug(slug);
-    if (!project) return { allowed: false, reason: "Project room not found." };
+    if (!project) {
+      const denied = { allowed: false, reason: "Project room not found." };
+      roomAccessCache.set(cacheKey, denied, nowMs);
+      return denied;
+    }
     const membership = store2.getMembership(project.id, user.id);
     const isAdmin = user.platformRole === "admin";
     const isOwner = project.ownerId === user.id;
     const isActiveMember = Boolean(membership && membership.membershipStatus === "active");
-    if (isAdmin || isOwner || isActiveMember) {
-      return { allowed: true };
-    }
-    return { allowed: false, reason: "Active project membership is required to join this studio room." };
+    const result = isAdmin || isOwner || isActiveMember ? { allowed: true } : { allowed: false, reason: "Active project membership is required to join this studio room." };
+    roomAccessCache.set(cacheKey, result, nowMs);
+    return result;
   }
   function resolveActiveClientUser(client) {
     return store2.resolveSessionByHash(client.sessionTokenHash);
@@ -4709,66 +4885,78 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
     if (!isPresenceFresh(target.updatedAt, nowMs)) return false;
     if (viewer.id === target.userId) return true;
     if (target.visibility === "invisible") return false;
-    if (target.visibility === "team" && !sharesProjectMembership(viewer.id, target.userId)) {
+    if (target.visibility === "team" && !sharesProjectMembership(viewer.id, target.userId, nowMs)) {
       return false;
     }
     if (target.inWorld === false && isPublicRoomScope(target.roomScope)) return false;
     if (!isPublicRoomScope(target.roomScope)) {
-      const check = canAccessRoom(viewer, target.roomScope);
+      const check = canAccessRoom(viewer, target.roomScope, nowMs);
       if (!check.allowed) return false;
     }
     return true;
   }
-  function buildSnapshotFor(viewer, nowMs) {
-    const byUserId = /* @__PURE__ */ new Map();
+  function hasNewerInvisibleSocket(userId, nowMs, referenceUpdatedAt) {
     for (const c of clients) {
-      if (!isPresenceFresh(c.participant.updatedAt, nowMs)) continue;
-      if (!canViewerSeeParticipant(viewer, c.participant, nowMs)) continue;
-      const existing = byUserId.get(c.participant.userId);
-      if (!existing || c.participant.updatedAt > existing.updatedAt) {
-        byUserId.set(c.participant.userId, c.participant);
+      if (c.userId !== userId || !isPresenceFresh(c.participant.updatedAt, nowMs)) continue;
+      if (c.participant.visibility === "invisible" && c.participant.updatedAt > referenceUpdatedAt) {
+        return true;
       }
     }
-    return Array.from(byUserId.values());
+    return false;
+  }
+  function buildSnapshotFor(viewer, nowMs) {
+    const latestByUserId = /* @__PURE__ */ new Map();
+    for (const c of clients) {
+      if (!isPresenceFresh(c.participant.updatedAt, nowMs)) continue;
+      const existing = latestByUserId.get(c.participant.userId);
+      if (existing && existing.updatedAt >= c.participant.updatedAt) continue;
+      latestByUserId.set(c.participant.userId, c.participant);
+    }
+    const visible = [];
+    for (const participant of latestByUserId.values()) {
+      if (canViewerSeeParticipant(viewer, participant, nowMs)) {
+        visible.push(participant);
+      }
+    }
+    return visible;
   }
   function broadcastPresenceUpdate(sender, nowMs) {
-    for (const peer of clients) {
+    const updatePayload = JSON.stringify({
+      type: "presence:update",
+      participant: sender.participant
+    });
+    const leavePayload = JSON.stringify({
+      type: "presence:leave",
+      userId: sender.userId
+    });
+    for (const peer of Array.from(clients)) {
       const peerUser = resolveActiveClientUser(peer);
       if (!peerUser) {
         revokeClient(peer, "Session expired or revoked.");
         continue;
       }
       if (canViewerSeeParticipant(peerUser, sender.participant, nowMs)) {
-        sendJson(peer.socket, { type: "presence:update", participant: sender.participant });
+        sendRaw(peer.socket, updatePayload);
       } else if (peer.userId !== sender.userId) {
-        sendJson(peer.socket, { type: "presence:leave", userId: sender.userId });
+        sendRaw(peer.socket, leavePayload);
       }
     }
   }
   function broadcastPresencePosition(sender, nowMs) {
     const participant = sender.participant;
-    const update = {
-      type: "presence:position",
-      userId: participant.userId,
-      districtId: participant.districtId,
-      roomId: participant.roomId,
-      locationKind: participant.locationKind ?? null,
-      buildingId: participant.buildingId ?? null,
-      stationId: participant.stationId ?? null,
-      x: participant.x,
-      y: participant.y,
-      z: participant.z,
-      yaw: participant.yaw,
-      updatedAt: participant.updatedAt
-    };
-    for (const peer of clients) {
+    if (participant.visibility === "invisible") return;
+    if (hasNewerInvisibleSocket(sender.userId, nowMs, participant.updatedAt)) return;
+    const payload = JSON.stringify(formatCompactPositionUpdate(participant));
+    for (const peer of Array.from(clients)) {
+      if (peer.userId === sender.userId) continue;
+      if (!isWithinSpatialInterest(peer.participant, participant)) continue;
       const peerUser = resolveActiveClientUser(peer);
       if (!peerUser) {
         revokeClient(peer, "Session expired or revoked.");
         continue;
       }
       if (canViewerSeeParticipant(peerUser, participant, nowMs)) {
-        sendJson(peer.socket, update);
+        sendRaw(peer.socket, payload);
       }
     }
   }
@@ -4886,6 +5074,7 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
       participant: initialParticipant,
       lastMoveMs: 0,
       lastChatMs: 0,
+      lastSessionVerifiedMs: nowMs,
       chatTimestamps: [],
       alive: true
     };
@@ -4919,6 +5108,26 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
       const msg = parsed.message;
       if (msg.type === "presence:move") {
         if (currentMs - client.lastMoveMs < MOVE_RATE_LIMIT_MS) return;
+        if (currentMs - client.lastSessionVerifiedMs >= SESSION_RECHECK_INTERVAL_MS) {
+          const verifiedUser = resolveActiveClientUser(client);
+          if (!verifiedUser) {
+            revokeClient(client, "Session expired or revoked.");
+            return;
+          }
+          client.lastSessionVerifiedMs = currentMs;
+        }
+        const prevPose = {
+          x: client.participant.x,
+          y: client.participant.y,
+          z: client.participant.z,
+          yaw: client.participant.yaw,
+          districtId: client.participant.districtId,
+          roomId: client.participant.roomId,
+          locationKind: client.participant.locationKind,
+          buildingId: client.participant.buildingId,
+          stationId: client.participant.stationId
+        };
+        const wasInWorld = client.participant.inWorld !== false;
         client.lastMoveMs = currentMs;
         client.participant.x = msg.x;
         client.participant.y = msg.y;
@@ -4944,9 +5153,22 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
           if (msg.buildingId) client.participant.buildingId = msg.buildingId;
           if (msg.stationId) client.participant.stationId = msg.stationId;
         }
-        const wasInWorld = client.participant.inWorld !== false;
         client.participant.inWorld = true;
         client.participant.updatedAt = currentMs;
+        const nextPose = {
+          x: client.participant.x,
+          y: client.participant.y,
+          z: client.participant.z,
+          yaw: client.participant.yaw,
+          districtId: client.participant.districtId,
+          roomId: client.participant.roomId,
+          locationKind: client.participant.locationKind,
+          buildingId: client.participant.buildingId,
+          stationId: client.participant.stationId
+        };
+        if (wasInWorld && isEquivalentMovePose(prevPose, nextPose, 1e-3, 5e-4)) {
+          return;
+        }
         if (wasInWorld) broadcastPresencePosition(client, currentMs);
         else broadcastPresenceUpdate(client, currentMs);
         return;
@@ -4956,6 +5178,7 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
         revokeClient(client, "Session expired or revoked.");
         return;
       }
+      client.lastSessionVerifiedMs = currentMs;
       if (msg.type === "presence:heartbeat") {
         client.participant.updatedAt = currentMs;
         sendJson(socket, { type: "presence:pong", serverTime: currentMs });
@@ -4972,7 +5195,7 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
         return;
       }
       if (msg.type === "room:join") {
-        const access = canAccessRoom(activeUser, msg.roomScope);
+        const access = canAccessRoom(activeUser, msg.roomScope, currentMs);
         if (!access.allowed) {
           sendJson(socket, {
             type: "room:error",
@@ -5060,6 +5283,9 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
           ROOM_CHAT_MAX_PER_WINDOW
         );
         roomChatWindows.set(msg.roomScope, roomWindow.nextTimestamps);
+        if (roomChatWindows.size > MAX_RATE_LIMIT_BUCKETS) {
+          pruneRateLimitBuckets(roomChatWindows, currentMs, CHAT_RATE_WINDOW_MS, MAX_RATE_LIMIT_BUCKETS);
+        }
         if (!roomWindow.allowed) {
           sendJson(socket, {
             type: "room:error",
@@ -5068,7 +5294,7 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
           });
           return;
         }
-        const access = canAccessRoom(activeUser, msg.roomScope);
+        const access = canAccessRoom(activeUser, msg.roomScope, currentMs);
         if (!access.allowed) {
           sendJson(socket, {
             type: "room:error",
@@ -5089,21 +5315,22 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
           createdAt: new Date(currentMs).toISOString()
         };
         appendHistory(msg.roomScope, chatMsg);
-        for (const peer of clients) {
+        const chatPayload = JSON.stringify({ type: "room:chat", message: chatMsg });
+        for (const peer of Array.from(clients)) {
           if (peer.participant.roomScope !== msg.roomScope) continue;
           const peerUser = resolveActiveClientUser(peer);
           if (!peerUser) {
             revokeClient(peer, "Session expired or revoked.");
             continue;
           }
-          if (canAccessRoom(peerUser, msg.roomScope).allowed) {
-            sendJson(peer.socket, { type: "room:chat", message: chatMsg });
+          if (canAccessRoom(peerUser, msg.roomScope, currentMs).allowed) {
+            sendRaw(peer.socket, chatPayload);
           }
         }
         return;
       }
       if (msg.type === "room:invite") {
-        const access = canAccessRoom(activeUser, msg.roomScope);
+        const access = canAccessRoom(activeUser, msg.roomScope, currentMs);
         if (!access.allowed) {
           sendJson(socket, {
             type: "room:error",
@@ -5121,15 +5348,16 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
           route: msg.route,
           at: new Date(currentMs).toISOString()
         };
-        for (const peer of clients) {
+        const invitePayload = JSON.stringify({ type: "room:invite", invite });
+        for (const peer of Array.from(clients)) {
           if (peer.userId !== msg.targetUserId) continue;
           const peerUser = resolveActiveClientUser(peer);
           if (!peerUser) {
             revokeClient(peer, "Session expired or revoked.");
             continue;
           }
-          if (canAccessRoom(peerUser, msg.roomScope).allowed) {
-            sendJson(peer.socket, { type: "room:invite", invite });
+          if (canAccessRoom(peerUser, msg.roomScope, currentMs).allowed) {
+            sendRaw(peer.socket, invitePayload);
           }
         }
       }
@@ -5148,6 +5376,10 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
   const heartbeat = setInterval(() => {
     const nowMs = now();
     pruneExpiredTickets(nowMs);
+    pruneRateLimitBuckets(roomChatWindows, nowMs, CHAT_RATE_WINDOW_MS, MAX_RATE_LIMIT_BUCKETS);
+    pruneRateLimitBuckets(ticketRateByUser, nowMs, TICKET_RATE_WINDOW_MS, MAX_RATE_LIMIT_BUCKETS);
+    roomAccessCache.pruneExpired(nowMs);
+    sharedProjectCache.pruneExpired(nowMs);
     for (const c of Array.from(clients)) {
       if (!c.alive || !isPresenceFresh(c.participant.updatedAt, nowMs)) {
         c.socket.terminate();
@@ -5211,6 +5443,9 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
         TICKET_RATE_MAX_PER_WINDOW
       );
       ticketRateByUser.set(user.id, rate.nextTimestamps);
+      if (ticketRateByUser.size > MAX_RATE_LIMIT_BUCKETS) {
+        pruneRateLimitBuckets(ticketRateByUser, nowMs, TICKET_RATE_WINDOW_MS, MAX_RATE_LIMIT_BUCKETS);
+      }
       if (!rate.allowed) {
         return { ok: false, status: 429, error: "Too many realtime ticket requests. Please wait a moment." };
       }
@@ -5237,21 +5472,23 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
     },
     broadcastProjectUpdate(projectSlug, kind, summary, actorName) {
       const targetScope = `project:${projectSlug}`;
+      const nowMs = now();
       const evt = {
         projectSlug,
         kind,
         summary: sanitizeRealtimeText(summary, 160),
         actorName: sanitizeRealtimeText(actorName, 64),
-        at: new Date(now()).toISOString()
+        at: new Date(nowMs).toISOString()
       };
+      const payload = JSON.stringify({ type: "workspace:event", event: evt });
       for (const peer of Array.from(clients)) {
         const peerUser = resolveActiveClientUser(peer);
         if (!peerUser) {
           revokeClient(peer, "Session expired or revoked.");
           continue;
         }
-        if (canAccessRoom(peerUser, targetScope).allowed) {
-          sendJson(peer.socket, { type: "workspace:event", event: evt });
+        if (canAccessRoom(peerUser, targetScope, nowMs).allowed) {
+          sendRaw(peer.socket, payload);
         }
       }
     },
@@ -5260,12 +5497,14 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
       const hash = sha256Hex(sessionToken);
       for (const c of Array.from(clients)) {
         if (c.sessionTokenHash === hash) {
+          invalidateUserCaches(c.userId);
           revokeClient(c, "Session signed out or revoked.");
         }
       }
     },
     revokeUser(userId, keepSessionToken) {
       const keepHash = keepSessionToken ? sha256Hex(keepSessionToken) : null;
+      invalidateUserCaches(userId);
       for (const c of Array.from(clients)) {
         if (c.userId === userId && (!keepHash || c.sessionTokenHash !== keepHash)) {
           revokeClient(c, "All sessions revoked.");
@@ -5275,6 +5514,7 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
     notifyMembershipChanged(projectSlug, userId) {
       const targetScope = `project:${projectSlug}`;
       const nowMs = now();
+      invalidateMembershipCaches(userId, targetScope);
       for (const c of Array.from(clients)) {
         if (c.userId !== userId || c.participant.roomScope !== targetScope) continue;
         const activeUser = resolveActiveClientUser(c);
@@ -5282,7 +5522,7 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
           revokeClient(c, "Session expired or revoked.");
           continue;
         }
-        if (!canAccessRoom(activeUser, targetScope).allowed) {
+        if (!canAccessRoom(activeUser, targetScope, nowMs, { bypassCache: true }).allowed) {
           c.participant.roomScope = "public:central-nexus";
           c.participant.districtId = "central-nexus";
           c.participant.roomId = "cn-arrival-atrium";

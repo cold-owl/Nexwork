@@ -18,6 +18,12 @@ import {
   estimateGeometryBytes,
   estimateTextureBytes,
 } from './renderProfile.ts';
+import {
+  FIXED_PHYSICS_DT_SEC,
+  FixedStepAccumulator,
+  FrameIntervalRingBuffer,
+  shouldSuppressWorldLoop,
+} from './worldRendering.ts';
 import { InteriorInstanceBatcher } from '../nocturneArchitectureKit.ts';
 import {
   createLocalPlayerCharacter,
@@ -314,5 +320,84 @@ describe('remote avatar idle render throttling', () => {
       nowMs: now0 + REMOTE_AVATAR_IDLE_RENDER_INTERVAL_MS + 16,
     });
     assert.equal(r4.needsRender, true);
+  });
+});
+
+describe('event-driven world loop suppression', () => {
+  const base = {
+    documentHidden: false,
+    panelOpen: true,
+    hudHidden: false,
+    portalBlockingInput: false,
+    isSanctuary: false,
+    isHome: false,
+    workspaceMode: 'destination' as const,
+    viewportWidth: 1280,
+    mobileMaxWidth: 767,
+  };
+
+  it('suspends when tab is hidden regardless of mode', () => {
+    assert.equal(shouldSuppressWorldLoop({ ...base, documentHidden: true, panelOpen: false }), true);
+    assert.equal(shouldSuppressWorldLoop({ ...base, documentHidden: true, isHome: true }), true);
+  });
+
+  it('suspends in focused workspace or mobile width when panel is open', () => {
+    assert.equal(shouldSuppressWorldLoop({ ...base, workspaceMode: 'focused' }), true);
+    assert.equal(shouldSuppressWorldLoop({ ...base, viewportWidth: 390 }), true);
+  });
+
+  it('stays active when exploring World, HUD is hidden, portal is active, home, or sanctuary', () => {
+    assert.equal(shouldSuppressWorldLoop({ ...base, panelOpen: false, workspaceMode: 'focused' }), false);
+    assert.equal(shouldSuppressWorldLoop({ ...base, hudHidden: true, workspaceMode: 'focused' }), false);
+    assert.equal(shouldSuppressWorldLoop({ ...base, portalBlockingInput: true, workspaceMode: 'focused' }), false);
+    assert.equal(shouldSuppressWorldLoop({ ...base, isHome: true, workspaceMode: 'focused' }), false);
+    assert.equal(shouldSuppressWorldLoop({ ...base, isSanctuary: true, workspaceMode: 'focused' }), false);
+    assert.equal(shouldSuppressWorldLoop(base), false);
+  });
+});
+
+describe('FixedStepAccumulator', () => {
+  it('produces consistent total substeps across 30/60/120/144 Hz for 1 second', () => {
+    for (const hz of [30, 60, 120, 144]) {
+      const acc = new FixedStepAccumulator({ fixedDt: FIXED_PHYSICS_DT_SEC });
+      let steps = 0;
+      for (let i = 0; i < hz; i++) {
+        steps += acc.advance(1 / hz).steps;
+      }
+      assert.ok(steps >= 59 && steps <= 60, `Expected ~60 substeps at ${hz}Hz, got ${steps}`);
+    }
+  });
+
+  it('clamps large hitches to bounded substeps (no spiral of death)', () => {
+    const acc = new FixedStepAccumulator({ fixedDt: 1 / 60, maxAccumulatorSec: 0.1, maxSubsteps: 4 });
+    const res = acc.advance(2.5);
+    assert.equal(res.steps, 4);
+    assert.ok(res.droppedSec > 2.0);
+    assert.ok(res.alpha >= 0 && res.alpha <= 1);
+  });
+
+  it('resets remainder cleanly on suppression or resume', () => {
+    const acc = new FixedStepAccumulator({ fixedDt: 1 / 60 });
+    acc.advance(0.01);
+    assert.ok(acc.remainderSec > 0);
+    acc.reset();
+    assert.equal(acc.remainderSec, 0);
+  });
+});
+
+describe('FrameIntervalRingBuffer', () => {
+  it('computes accurate avg, p50, p95, and max across ring wraparound', () => {
+    const buf = new FrameIntervalRingBuffer(10);
+    assert.deepEqual(buf.getPercentiles(), { count: 0, avgMs: 0, p50Ms: 0, p95Ms: 0, maxMs: 0 });
+    // Push 20 values so buffer wraps and retains 11..20
+    for (let i = 1; i <= 20; i++) buf.record(i);
+    const stats = buf.getPercentiles();
+    assert.equal(stats.count, 10);
+    assert.equal(stats.avgMs, 15.5);
+    assert.equal(stats.p50Ms, 15);
+    assert.equal(stats.p95Ms, 20);
+    assert.equal(stats.maxMs, 20);
+    buf.reset();
+    assert.equal(buf.getPercentiles().count, 0);
   });
 });

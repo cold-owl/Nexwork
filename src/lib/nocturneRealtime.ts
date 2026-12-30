@@ -35,6 +35,22 @@ export const TICKET_RATE_MAX_PER_WINDOW = 20;
 export const PRESENCE_TTL_MS = 90_000;
 export const CLIENT_HEARTBEAT_INTERVAL_MS = 30_000;
 
+/** Server-side spatial interest radius for high-frequency compact position deltas (40m buffer beyond 120m client avatar draw distance). */
+export const SPATIAL_INTEREST_RADIUS_M = 160;
+/** Periodic session-validity re-verification window for high-frequency presence:move sockets (keeps D1 near zero while bounding revocation window). */
+export const SESSION_RECHECK_INTERVAL_MS = 15_000;
+/** Short-lived server-authoritative permission cache TTL (explicitly invalidated on membership/session revocation). */
+export const PERMISSION_CACHE_TTL_MS = 15_000;
+export const PERMISSION_CACHE_MAX_ENTRIES = 4_096;
+/** Hard cap on in-memory per-room/per-user rate-limit buckets to prevent unbounded memory growth. */
+export const MAX_RATE_LIMIT_BUCKETS = 2_000;
+
+/** Client-side movement dead-band thresholds to eliminate stationary jitter packets. */
+export const MOVE_DEADBAND_M = 0.04;
+export const MOVE_YAW_DEADBAND_RAD = 0.025;
+/** Periodic refresh interval so active stationary avatars keep their server presence TTL warm. */
+export const MAX_SILENT_MOVE_MS = 10_000;
+
 export type PhysicalLocationKind =
   | 'room'
   | 'atrium'
@@ -353,6 +369,218 @@ export function checkSlidingWindowRateLimit(
   }
   pruned.push(nowMs);
   return { allowed: true, nextTimestamps: pruned.slice(-maxCount) };
+}
+
+/**
+ * Prune expired entries from a rate-limit bucket map and cap its total size
+ * using insertion-order eviction so attacker-supplied keys cannot leak memory.
+ */
+export function pruneRateLimitBuckets(
+  buckets: Map<string, number[]>,
+  nowMs: number,
+  windowMs: number,
+  maxBuckets = MAX_RATE_LIMIT_BUCKETS,
+): number {
+  const cutoff = nowMs - windowMs;
+  let removed = 0;
+  for (const [key, timestamps] of buckets) {
+    let hasFresh = false;
+    for (let i = timestamps.length - 1; i >= 0; i -= 1) {
+      if (Number.isFinite(timestamps[i]) && timestamps[i]! > cutoff) {
+        hasFresh = true;
+        break;
+      }
+    }
+    if (!hasFresh) {
+      buckets.delete(key);
+      removed += 1;
+    }
+  }
+  while (buckets.size > maxBuckets) {
+    const oldestKey = buckets.keys().next().value;
+    if (oldestKey === undefined) break;
+    buckets.delete(oldestKey);
+    removed += 1;
+  }
+  return removed;
+}
+
+/**
+ * Bounded TTL cache with LRU-style insertion refresh and prefix invalidation.
+ * Used for short-lived, explicitly invalidated server authorization checks.
+ */
+export class BoundedTtlCache<V> {
+  private readonly store = new Map<string, { value: V; expiresAtMs: number }>();
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+
+  constructor(ttlMs = PERMISSION_CACHE_TTL_MS, maxEntries = PERMISSION_CACHE_MAX_ENTRIES) {
+    this.ttlMs = Math.max(0, ttlMs);
+    this.maxEntries = Math.max(1, Math.floor(maxEntries));
+  }
+
+  get(key: string, nowMs: number): V | undefined {
+    const entry = this.store.get(key);
+    if (!entry) return undefined;
+    if (nowMs >= entry.expiresAtMs) {
+      this.store.delete(key);
+      return undefined;
+    }
+    // Refresh recency for LRU eviction
+    this.store.delete(key);
+    this.store.set(key, entry);
+    return entry.value;
+  }
+
+  set(key: string, value: V, nowMs: number): void {
+    if (this.ttlMs <= 0) return;
+    if (this.store.has(key)) {
+      this.store.delete(key);
+    } else if (this.store.size >= this.maxEntries) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey !== undefined) this.store.delete(oldestKey);
+    }
+    this.store.set(key, { value, expiresAtMs: nowMs + this.ttlMs });
+  }
+
+  delete(key: string): boolean {
+    return this.store.delete(key);
+  }
+
+  deleteMatching(predicate: (key: string) => boolean): number {
+    let removed = 0;
+    for (const key of Array.from(this.store.keys())) {
+      if (predicate(key)) {
+        this.store.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  pruneExpired(nowMs: number): number {
+    let removed = 0;
+    for (const [key, entry] of this.store) {
+      if (nowMs >= entry.expiresAtMs) {
+        this.store.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  clear(): void {
+    this.store.clear();
+  }
+
+  get size(): number {
+    return this.store.size;
+  }
+}
+
+/**
+ * Spatial interest test for high-frequency compact `presence:position` deltas.
+ * Always pair with server-authoritative authorization (`canViewerSeeParticipant`):
+ * proximity NEVER grants access to private project rooms or invisible users.
+ */
+export function isWithinSpatialInterest(
+  viewer: Pick<RemoteParticipant, 'x' | 'z' | 'roomScope' | 'roomId'>,
+  sender: Pick<RemoteParticipant, 'x' | 'z' | 'roomScope' | 'roomId'>,
+  radiusM = SPATIAL_INTEREST_RADIUS_M,
+): boolean {
+  // Always keep authorized peers inside the same named private project room synced.
+  if (
+    !isPublicRoomScope(sender.roomScope) &&
+    viewer.roomScope === sender.roomScope &&
+    sender.roomId !== '' &&
+    viewer.roomId === sender.roomId
+  ) {
+    return true;
+  }
+  const dx = viewer.x - sender.x;
+  const dz = viewer.z - sender.z;
+  return dx * dx + dz * dz <= radiusM * radiusM;
+}
+
+function roundTo(val: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(val * factor) / factor;
+}
+
+/**
+ * Format a compact position-only update with reduced floating-point precision
+ * (1 cm positional accuracy, ~0.06 deg yaw accuracy) to minimize JSON payload bytes.
+ */
+export function formatCompactPositionUpdate(participant: RemoteParticipant): PresencePositionUpdate {
+  return {
+    type: 'presence:position',
+    userId: participant.userId,
+    districtId: participant.districtId,
+    roomId: participant.roomId,
+    locationKind: participant.locationKind ?? null,
+    buildingId: participant.buildingId ?? null,
+    stationId: participant.stationId ?? null,
+    x: roundTo(participant.x, 2),
+    y: roundTo(participant.y, 2),
+    z: roundTo(participant.z, 2),
+    yaw: roundTo(participant.yaw, 3),
+    updatedAt: participant.updatedAt,
+  };
+}
+
+export interface MoveSampleLike {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  districtId: MasterplanDistrictId;
+  roomId: string;
+  locationKind?: PhysicalLocationKind;
+  buildingId?: string;
+  stationId?: string;
+}
+
+/**
+ * Returns true if two poses have the same discrete location and virtually
+ * identical position/orientation (used for client dead-band and server dedupe).
+ */
+export function isEquivalentMovePose(
+  prev: MoveSampleLike,
+  next: MoveSampleLike,
+  posEpsilonM = MOVE_DEADBAND_M,
+  yawEpsilonRad = MOVE_YAW_DEADBAND_RAD,
+): boolean {
+  if (
+    prev.districtId !== next.districtId ||
+    prev.roomId !== next.roomId ||
+    (prev.locationKind ?? undefined) !== (next.locationKind ?? undefined) ||
+    (prev.buildingId ?? undefined) !== (next.buildingId ?? undefined) ||
+    (prev.stationId ?? undefined) !== (next.stationId ?? undefined)
+  ) {
+    return false;
+  }
+  const dx = next.x - prev.x;
+  const dy = next.y - prev.y;
+  const dz = next.z - prev.z;
+  if (dx * dx + dy * dy + dz * dz > posEpsilonM * posEpsilonM) return false;
+  let yawDiff = next.yaw - prev.yaw;
+  while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+  while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+  return Math.abs(yawDiff) <= yawEpsilonRad;
+}
+
+/**
+ * Client dead-band filter: suppresses redundant stationary jitter frames while
+ * immediately sending discrete location changes and periodic keep-alive moves.
+ */
+export function hasSignificantMoveDelta(
+  prev: (MoveSampleLike & { sentAtMs: number }) | null,
+  next: MoveSampleLike,
+  nowMs: number,
+): boolean {
+  if (!prev) return true;
+  if (nowMs - prev.sentAtMs >= MAX_SILENT_MOVE_MS) return true;
+  return !isEquivalentMovePose(prev, next, MOVE_DEADBAND_M, MOVE_YAW_DEADBAND_RAD);
 }
 
 /**
