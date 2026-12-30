@@ -19,6 +19,7 @@ import {
   PRESENCE_TTL_MS,
   VALID_DISTRICTS,
   isValidPhysicalLocationId,
+  type PresencePositionUpdate,
   type RemoteParticipant,
 } from './nocturneRealtime.ts';
 import { dampAngleRad, dampScalar, shortestAngleDeltaRad } from './thirdPersonCamera.ts';
@@ -247,6 +248,9 @@ export function syncRemoteParticipants(
       registry.entries.set(item.userId, entry);
       spawned.push(item.userId);
     } else {
+      // Delayed full snapshots must never roll back a newer compact position delta.
+      if (item.updatedAt < existing.sourceUpdatedAtMs) continue;
+
       const dx = item.x - existing.targetX;
       const dy = item.y - existing.targetY;
       const dz = item.z - existing.targetZ;
@@ -298,6 +302,73 @@ export function syncRemoteParticipants(
   }
 
   return { spawned, updated, removed, ignored };
+}
+
+/**
+ * Apply a compact movement delta without requiring React roster state to change.
+ * Returns false when the participant has not been established by a full snapshot.
+ */
+export function applyRemoteAvatarPosition(
+  registry: RemoteAvatarRegistry,
+  update: PresencePositionUpdate,
+  options: { nowMs: number; staleTtlMs?: number },
+): boolean {
+  const existing = registry.entries.get(update.userId);
+  if (!existing) return false;
+
+  const staleTtlMs = options.staleTtlMs ?? REMOTE_AVATAR_STALE_TTL_MS;
+  if (
+    !VALID_DISTRICTS.has(update.districtId) ||
+    !isValidPhysicalLocationId(update.roomId) ||
+    !Number.isFinite(update.updatedAt) ||
+    options.nowMs - update.updatedAt > staleTtlMs ||
+    update.updatedAt <= existing.sourceUpdatedAtMs ||
+    !Number.isFinite(update.x) ||
+    !Number.isFinite(update.y) ||
+    !Number.isFinite(update.z) ||
+    !Number.isFinite(update.yaw) ||
+    Math.abs(update.x) > REMOTE_AVATAR_WORLD_HALF_EXTENT_M ||
+    Math.abs(update.z) > REMOTE_AVATAR_WORLD_HALF_EXTENT_M ||
+    update.y < REMOTE_AVATAR_MIN_Y_M ||
+    update.y > REMOTE_AVATAR_MAX_Y_M
+  ) {
+    return false;
+  }
+
+  const dx = update.x - existing.targetX;
+  const dy = update.y - existing.targetY;
+  const dz = update.z - existing.targetZ;
+  const deltaDist = Math.hypot(dx, dy, dz);
+  const dtMs = Math.max(16, update.updatedAt - existing.sourceUpdatedAtMs);
+
+  existing.districtId = update.districtId;
+  existing.roomId = update.roomId;
+
+  if (deltaDist > REMOTE_AVATAR_TELEPORT_SNAP_M) {
+    existing.x = update.x;
+    existing.y = update.y;
+    existing.z = update.z;
+    existing.yaw = update.yaw;
+    existing.derivedSpeedMps = 0;
+    existing.isMoving = false;
+  } else if (deltaDist > 0.015) {
+    existing.derivedSpeedMps = Math.min(
+      REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS,
+      deltaDist / (dtMs / 1000),
+    );
+    existing.isMoving = true;
+  } else if (options.nowMs - existing.lastReceivedAtMs > REMOTE_AVATAR_IDLE_TIMEOUT_MS) {
+    existing.derivedSpeedMps = 0;
+    existing.isMoving = false;
+  }
+
+  existing.targetX = update.x;
+  existing.targetY = update.y;
+  existing.targetZ = update.z;
+  existing.targetYaw = update.yaw;
+  existing.lastReceivedAtMs = options.nowMs;
+  existing.sourceUpdatedAtMs = update.updatedAt;
+  return true;
 }
 
 /** Remove avatars that have not refreshed within `staleTtlMs`. */
