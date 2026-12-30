@@ -23,6 +23,7 @@ export interface HoverVehicleUpdate {
 export interface HoverVehicleRig {
   readonly root: THREE.Group;
   setVisible(visible: boolean): void;
+  setBodyVisible(visible: boolean): void;
   setTransition(progress: number | null, direction: 'to-vehicle' | 'to-character' | null): void;
   update(input: HoverVehicleUpdate): void;
   dispose(): void;
@@ -289,6 +290,9 @@ export function createHoverVehicle(): HoverVehicleRig {
     root,
     setVisible(visible) {
       root.visible = visible;
+    },
+    setBodyVisible(visible) {
+      bodyPivot.visible = visible;
     },
     setTransition(progress, direction) {
       transitionProgress = progress === null ? null : clamp(progress, 0, 1);
