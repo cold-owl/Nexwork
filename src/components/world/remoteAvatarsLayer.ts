@@ -11,15 +11,18 @@
 
 import * as THREE from 'three';
 import { CHARACTER_DIMENSIONS as DIM, resolveAvatarCoatColor } from '../../lib/localPlayerCharacter';
-import { NOCTURNE_REMOTE_PARTICIPANTS_EVENT } from '../../lib/nocturneEvents';
+import { NOCTURNE_REMOTE_PARTICIPANTS_EVENT, NOCTURNE_REMOTE_POSITION_EVENT } from '../../lib/nocturneEvents';
 import {
+  applyRemoteAvatarPosition,
   clearRemoteAvatarRegistry,
   createRemoteAvatarRegistry,
   stepRemoteAvatars,
   syncRemoteParticipants,
+  REMOTE_AVATAR_STALE_TTL_MS,
   type RemoteAvatarBudgetConfig,
   type RemoteAvatarLod,
 } from '../../lib/remoteAvatars';
+import type { PresencePositionUpdate } from '../../lib/nocturneRealtime';
 import {
   createLocalPlayerCharacter,
   type LocalPlayerCharacterRig,
@@ -91,6 +94,10 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
 
   const registry = createRemoteAvatarRegistry();
   const nodes = new Map<string, RemoteAvatarNode>();
+  // A position packet can arrive after its snapshot but before React flushes
+  // the roster event. Keep only the newest unknown-user delta until identity
+  // and profile data are established by a full participant update.
+  const pendingPositionUpdates = new Map<string, PresencePositionUpdate>();
   let disposed = false;
 
   let lastStats = {
@@ -177,6 +184,16 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
       selfUserId: options.getSelfUserId(),
       nowMs,
     });
+
+    for (const [id, update] of pendingPositionUpdates) {
+      const state = registry.entries.get(id);
+      if (!state || nowMs - update.updatedAt > REMOTE_AVATAR_STALE_TTL_MS) {
+        pendingPositionUpdates.delete(id);
+        continue;
+      }
+      applyRemoteAvatarPosition(registry, update, { nowMs });
+      pendingPositionUpdates.delete(id);
+    }
 
     for (const id of res.removed) {
       destroyNode(id);
@@ -316,6 +333,7 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
   };
 
   const clear = (): void => {
+    pendingPositionUpdates.clear();
     const removed = clearRemoteAvatarRegistry(registry);
     for (const id of removed) {
       destroyNode(id);
@@ -335,10 +353,37 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
     const detail = (ev as CustomEvent<unknown>).detail;
     syncParticipants(detail, Date.now());
   };
+  const onRemotePositionEvent = (ev: Event): void => {
+    const detail = (ev as CustomEvent<PresencePositionUpdate>).detail;
+    if (
+      !detail ||
+      detail.type !== 'presence:position' ||
+      typeof detail.userId !== 'string' ||
+      !Number.isFinite(detail.x) ||
+      !Number.isFinite(detail.y) ||
+      !Number.isFinite(detail.z) ||
+      !Number.isFinite(detail.yaw) ||
+      !Number.isFinite(detail.updatedAt)
+    ) {
+      return;
+    }
+
+    const nowMs = Date.now();
+    if (nowMs - detail.updatedAt > REMOTE_AVATAR_STALE_TTL_MS) return;
+    if (applyRemoteAvatarPosition(registry, detail, { nowMs })) {
+      options.onSync?.();
+      return;
+    }
+    const current = pendingPositionUpdates.get(detail.userId);
+    if (!current || detail.updatedAt > current.updatedAt) {
+      pendingPositionUpdates.set(detail.userId, detail);
+    }
+  };
 
   const shouldAttachListener = options.attachWindowListener !== false && typeof window !== 'undefined';
   if (shouldAttachListener) {
     window.addEventListener(NOCTURNE_REMOTE_PARTICIPANTS_EVENT, onRemoteParticipantsEvent);
+    window.addEventListener(NOCTURNE_REMOTE_POSITION_EVENT, onRemotePositionEvent);
   }
 
   const dispose = (): void => {
@@ -346,6 +391,7 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
     disposed = true;
     if (shouldAttachListener) {
       window.removeEventListener(NOCTURNE_REMOTE_PARTICIPANTS_EVENT, onRemoteParticipantsEvent);
+      window.removeEventListener(NOCTURNE_REMOTE_POSITION_EVENT, onRemotePositionEvent);
     }
     clear();
     proxyBodyGeo.dispose();
