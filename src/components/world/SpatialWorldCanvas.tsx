@@ -869,12 +869,17 @@ export default function SpatialWorldCanvas() {
     let activeDistrictAssetId: string | null = null;
     let activeDistrictAssetRoot: THREE.Group | null = null;
     let pendingDistrictAssetKey: string | null = null;
+    let attemptedDistrictAssetKey: string | null = null;
     let districtAssetRequestEpoch = 0;
 
     const updateActiveDistrictAsset = (districtId: MasterplanDistrictId | null): void => {
       const mount = districtId ? districtAssetMounts[districtId] : undefined;
       const nextKey = mount && districtId ? `${districtId}:${mount.assetId}` : null;
-      if (nextKey === activeDistrictAssetKey || nextKey === pendingDistrictAssetKey) return;
+      if (
+        nextKey === activeDistrictAssetKey ||
+        nextKey === pendingDistrictAssetKey ||
+        nextKey === attemptedDistrictAssetKey
+      ) return;
 
       districtAssetRequestEpoch += 1;
       const requestEpoch = districtAssetRequestEpoch;
@@ -888,7 +893,10 @@ export default function SpatialWorldCanvas() {
         activeDistrictAssetKey = null;
       }
 
-      if (!mount || !districtId) return;
+      if (!mount || !districtId) {
+        attemptedDistrictAssetKey = null;
+        return;
+      }
       pendingDistrictAssetKey = nextKey;
 
       void assetPipeline.loadAsset(mount.assetId, { retain: true }).then((result) => {
@@ -904,6 +912,7 @@ export default function SpatialWorldCanvas() {
         }
 
         pendingDistrictAssetKey = null;
+        attemptedDistrictAssetKey = nextKey;
         if (!result.ok || !result.payload.object) return;
 
         const building = MEGABUILDING_SPECS.find((spec) => spec.districtId === districtId);

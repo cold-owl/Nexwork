@@ -157,6 +157,7 @@ test('live World mounts district GLB assets only for the active plaza and keeps 
   assert.ok(worldCanvas.includes('surfaceY: 0.15'));
   assert.ok(worldCanvas.includes('assetPipeline.loadAsset(mount.assetId, { retain: true })'));
   assert.ok(worldCanvas.includes('districtAssetRequestEpoch'));
+  assert.ok(worldCanvas.includes('attemptedDistrictAssetKey'));
 });
 
 test('AssetCacheManager enforces GPU byte budget LRU eviction and single-dispose guarantee', () => {
