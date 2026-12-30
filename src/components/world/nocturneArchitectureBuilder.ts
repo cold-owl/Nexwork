@@ -21,6 +21,7 @@ import {
   COMMUNITY_THEATRE_GEOMETRY,
   DRAFTWORK_CAFETERIA_ARCH,
   getAtriumFixtureSpecs,
+  splitFacadeSpanAroundOpening,
 } from '../../lib/worldGeometryManifest';
 import {
   ART_DIRECTION_TYPOGRAPHY,
@@ -341,7 +342,17 @@ export function buildEnclosedMegabuildingShell(
 
     for (const fl of spec.floors) {
       const spY = fl.elevationY === 0 ? 0.35 : fl.elevationY - 0.15;
-      if (isH) {
+      const shouldSplitDoor = isEntrance && fl.index === 0;
+      if (shouldSplitDoor) {
+        // Keep the entrance threshold visually open; the old full-span beam crossed the portal.
+        for (const segment of splitFacadeSpanAroundOpening(span, spec.doorWidthM, 0.9)) {
+          if (isH) {
+            shellBatcher.addBox(unitBox, pal.trim, segment.spanM, 0.72, 0.9, segment.centerOffsetM, spY, facePos, { castShadow: true, receiveShadow: true });
+          } else {
+            shellBatcher.addBox(unitBox, pal.trim, 0.9, 0.72, segment.spanM, facePos, spY, segment.centerOffsetM, { castShadow: true, receiveShadow: true });
+          }
+        }
+      } else if (isH) {
         shellBatcher.addBox(unitBox, pal.trim, span + 1.8, 0.72, 0.9, 0, spY, facePos, { castShadow: true, receiveShadow: true });
       } else {
         shellBatcher.addBox(unitBox, pal.trim, 0.9, 0.72, span + 1.8, facePos, spY, 0, { castShadow: true, receiveShadow: true });
@@ -351,7 +362,6 @@ export function buildEnclosedMegabuildingShell(
       const winH = Math.max(2.6, floorH - 1.5);
       const winY = fl.elevationY + 0.8 + winH * 0.5;
       const winOffset = facePos + outward * 0.12;
-      const shouldSplitDoor = isEntrance && fl.index === 0;
 
       if (!shouldSplitDoor) {
         if (isH) {

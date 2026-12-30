@@ -11,6 +11,7 @@ import {
   sampleSplinePolyline,
 } from './nocturneChoreography';
 import { NOCTURNE_ASSET_MANIFEST } from './nocturneAssets';
+import { MEGABUILDING_SPECS } from './nocturneBuildingSpecs';
 
 test('all 9 districts define unique futuristic concepts, real walkable portals, and distinct interior anchors', () => {
   const specs = getAllArchitectureSpecs();
@@ -21,10 +22,46 @@ test('all 9 districts define unique futuristic concepts, real walkable portals, 
 
   const anchorIds = new Set<string>();
   for (const s of specs) {
-    assert.ok(s.portal.widthM >= 18, `${s.districtId} portal too narrow for smooth camera pass-through`);
-    assert.ok(s.portal.heightM >= 20, `${s.districtId} portal too low`);
+    const building = MEGABUILDING_SPECS.find((b) => b.districtId === s.districtId)!;
+    assert.equal(s.portal.widthM, building.doorWidthM, `${s.districtId} portal width must match its real door`);
+    assert.equal(s.portal.heightM, building.doorHeightM, `${s.districtId} portal height must match its real door`);
     const nLen = Math.hypot(s.portal.outwardNormal.x, s.portal.outwardNormal.z);
     assert.ok(Math.abs(nLen - 1) < 1e-4, `${s.districtId} portal outwardNormal must be unit length`);
+
+    let expectedX = 0;
+    let expectedZ = 0;
+    let expectedNX = 0;
+    let expectedNZ = 0;
+    switch (building.entranceSide) {
+      case 'north':
+        expectedZ = -building.depthM * 0.5;
+        expectedNZ = -1;
+        break;
+      case 'south':
+        expectedZ = building.depthM * 0.5;
+        expectedNZ = 1;
+        break;
+      case 'west':
+        expectedX = -building.widthM * 0.5;
+        expectedNX = -1;
+        break;
+      case 'east':
+        expectedX = building.widthM * 0.5;
+        expectedNX = 1;
+        break;
+    }
+    assert.ok(Math.abs(s.portal.localCenter.x - expectedX) < 1e-6, `${s.districtId} portal X must match facade`);
+    assert.ok(Math.abs(s.portal.localCenter.z - expectedZ) < 1e-6, `${s.districtId} portal Z must match facade`);
+    assert.equal(s.portal.outwardNormal.x, expectedNX);
+    assert.equal(s.portal.outwardNormal.z, expectedNZ);
+    const [outsidePass, insidePass] = [
+      DISTRICT_ARCHITECTURE_SPECS[s.districtId].portalPassLocal[0],
+      DISTRICT_ARCHITECTURE_SPECS[s.districtId].portalPassLocal[1],
+    ];
+    const outsideDot = (outsidePass.x - expectedX) * expectedNX + (outsidePass.z - expectedZ) * expectedNZ;
+    const insideDot = (insidePass.x - expectedX) * expectedNX + (insidePass.z - expectedZ) * expectedNZ;
+    assert.ok(outsideDot > 0 && insideDot < 0, `${s.districtId} cinematic path must cross the true doorway`);
+    assert.ok(outsidePass.y < building.doorHeightM && insidePass.y < building.doorHeightM, `${s.districtId} camera must clear the doorway lintel`);
     assert.ok(s.anchors.length >= 2, `${s.districtId} must define at least 2 functional interior anchors`);
 
     for (const a of s.anchors) {

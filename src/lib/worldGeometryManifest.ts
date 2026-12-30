@@ -26,6 +26,38 @@ export type GeometrySurfaceRole =
 
 export type FacadeOrientation = 'north' | 'south' | 'east' | 'west';
 
+export interface FacadeSpanSegment {
+  centerOffsetM: number;
+  spanM: number;
+}
+
+/** Split a facade trim/spandrel into two grounded wings around a real doorway. */
+export function splitFacadeSpanAroundOpening(
+  facadeSpanM: number,
+  openingWidthM: number,
+  edgeOverhangM = 0.9,
+): FacadeSpanSegment[] {
+  if (
+    !Number.isFinite(facadeSpanM) ||
+    !Number.isFinite(openingWidthM) ||
+    !Number.isFinite(edgeOverhangM) ||
+    facadeSpanM <= 0 ||
+    openingWidthM <= 0 ||
+    edgeOverhangM < 0
+  ) {
+    return [];
+  }
+  const totalSpan = facadeSpanM + edgeOverhangM * 2;
+  const openingSpan = Math.min(totalSpan, openingWidthM + edgeOverhangM * 2);
+  const wingSpan = (totalSpan - openingSpan) * 0.5;
+  if (wingSpan < 0.2) return [];
+  const centerOffset = openingSpan * 0.5 + wingSpan * 0.5;
+  return [
+    { centerOffsetM: -centerOffset, spanM: wingSpan },
+    { centerOffsetM: centerOffset, spanM: wingSpan },
+  ];
+}
+
 export interface PlazaHostSpec {
   districtId: string;
   worldCenterX: number;

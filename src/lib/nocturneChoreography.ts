@@ -13,6 +13,7 @@ import {
   getMasterplanDistrictById,
   type MasterplanDistrictId,
 } from './nocturneMasterplan';
+import { getMegabuildingSpec } from './nocturneBuildingSpecs';
 
 export type ChoreographyState =
   | 'explore'
@@ -121,6 +122,21 @@ function makePortalEntrance(
   };
 }
 
+/** Build the camera portal from the same facade, width and height used by physics/rendering. */
+function makeBuildingPortalEntrance(districtId: MasterplanDistrictId): PortalSpec {
+  const building = getMegabuildingSpec(districtId);
+  switch (building.entranceSide) {
+    case 'north':
+      return makePortalEntrance(0, -building.depthM * 0.5, 0, -1, building.doorWidthM, building.doorHeightM, 9.5);
+    case 'south':
+      return makePortalEntrance(0, building.depthM * 0.5, 0, 1, building.doorWidthM, building.doorHeightM, 9.5);
+    case 'west':
+      return makePortalEntrance(-building.widthM * 0.5, 0, -1, 0, building.doorWidthM, building.doorHeightM, 9.5);
+    case 'east':
+      return makePortalEntrance(building.widthM * 0.5, 0, 1, 0, building.doorWidthM, building.doorHeightM, 9.5);
+  }
+}
+
 /**
  * Helper computing coherent approach → doorway pass-through → atrium reveal points
  * directly from the building's true entrance portal coordinate and outward normal.
@@ -129,15 +145,17 @@ function buildCoherentWaypoints(portal: PortalSpec, atriumCenter: Vec3, approach
   const { localCenter: p, outwardNormal: n } = portal;
   const sideX = -n.z;
   const sideZ = n.x;
+  // The camera must pass through the real 4.6 m doorway, not above its lintel.
+  const portalEyeY = Math.max(1.7, Math.min(3.2, portal.heightM - 1.2));
   return {
     exteriorApproachLocal: [
       { x: p.x + n.x * 118 + sideX * 26, y: approachEyeY, z: p.z + n.z * 118 + sideZ * 26 },
       { x: p.x + n.x * 62 + sideX * 10, y: Math.max(12, approachEyeY * 0.56), z: p.z + n.z * 62 + sideZ * 10 },
-      { x: p.x + n.x * 24, y: Math.max(6.5, portal.heightM * 0.42), z: p.z + n.z * 24 },
+      { x: p.x + n.x * 24, y: Math.min(portal.heightM - 0.3, portalEyeY + 1.0), z: p.z + n.z * 24 },
     ],
     portalPassLocal: [
-      { x: p.x + n.x * (portal.depthM * 0.9), y: Math.max(5.5, Math.min(portal.heightM * 0.45, 9.5)), z: p.z + n.z * (portal.depthM * 0.9) },
-      { x: p.x - n.x * (portal.depthM * 0.8), y: Math.max(5.8, Math.min(portal.heightM * 0.45, 9.5)), z: p.z - n.z * (portal.depthM * 0.8) },
+      { x: p.x + n.x * (portal.depthM * 0.9), y: portalEyeY, z: p.z + n.z * (portal.depthM * 0.9) },
+      { x: p.x - n.x * (portal.depthM * 0.8), y: portalEyeY, z: p.z - n.z * (portal.depthM * 0.8) },
     ],
     atriumRevealLocal: [
       { x: (p.x + atriumCenter.x) * 0.5, y: interiorEyeY, z: (p.z + atriumCenter.z) * 0.5 },
@@ -148,7 +166,7 @@ function buildCoherentWaypoints(portal: PortalSpec, atriumCenter: Vec3, approach
 
 export const DISTRICT_ARCHITECTURE_SPECS: Record<MasterplanDistrictId, DistrictArchitectureSpec> = {
   'central-nexus': (() => {
-    const portal = makePortalEntrance(0, -76, 0, -1, 28, 34, 16);
+    const portal = makeBuildingPortalEntrance('central-nexus');
     const wp = buildCoherentWaypoints(portal, { x: 0, y: 0, z: -26 }, 44, 11);
     return {
       districtId: 'central-nexus',
@@ -209,7 +227,7 @@ export const DISTRICT_ARCHITECTURE_SPECS: Record<MasterplanDistrictId, DistrictA
   })(),
 
   'project-district': (() => {
-    const portal = makePortalEntrance(-74, 0, -1, 0, 26, 28, 16);
+    const portal = makeBuildingPortalEntrance('project-district');
     const wp = buildCoherentWaypoints(portal, { x: 0, y: 0, z: 0 }, 52, 13);
     return {
       districtId: 'project-district',
@@ -261,7 +279,7 @@ export const DISTRICT_ARCHITECTURE_SPECS: Record<MasterplanDistrictId, DistrictA
   })(),
 
   'task-court': (() => {
-    const portal = makePortalEntrance(0, -56, 0, -1, 24, 24, 14);
+    const portal = makeBuildingPortalEntrance('task-court');
     const wp = buildCoherentWaypoints(portal, { x: 0, y: 0, z: 0 }, 42, 12);
     return {
       districtId: 'task-court',
@@ -313,7 +331,7 @@ export const DISTRICT_ARCHITECTURE_SPECS: Record<MasterplanDistrictId, DistrictA
   })(),
 
   archive: (() => {
-    const portal = makePortalEntrance(62, 0, 1, 0, 22, 28, 16);
+    const portal = makeBuildingPortalEntrance('archive');
     const wp = buildCoherentWaypoints(portal, { x: 0, y: 0, z: 0 }, 44, 14);
     return {
       districtId: 'archive',
@@ -365,7 +383,7 @@ export const DISTRICT_ARCHITECTURE_SPECS: Record<MasterplanDistrictId, DistrictA
   })(),
 
   observatory: (() => {
-    const portal = makePortalEntrance(0, 52, 0, 1, 20, 26, 14);
+    const portal = makeBuildingPortalEntrance('observatory');
     const wp = buildCoherentWaypoints(portal, { x: 0, y: 0, z: 0 }, 56, 16);
     return {
       districtId: 'observatory',
@@ -406,7 +424,7 @@ export const DISTRICT_ARCHITECTURE_SPECS: Record<MasterplanDistrictId, DistrictA
   })(),
 
   commons: (() => {
-    const portal = makePortalEntrance(64, 0, 1, 0, 26, 22, 14);
+    const portal = makeBuildingPortalEntrance('commons');
     const wp = buildCoherentWaypoints(portal, { x: 0, y: 0, z: 0 }, 40, 11);
     return {
       districtId: 'commons',
@@ -447,7 +465,7 @@ export const DISTRICT_ARCHITECTURE_SPECS: Record<MasterplanDistrictId, DistrictA
   })(),
 
   frontier: (() => {
-    const portal = makePortalEntrance(-74, 0, -1, 0, 28, 28, 16);
+    const portal = makeBuildingPortalEntrance('frontier');
     const wp = buildCoherentWaypoints(portal, { x: 0, y: 0, z: 0 }, 52, 14);
     return {
       districtId: 'frontier',
@@ -488,7 +506,7 @@ export const DISTRICT_ARCHITECTURE_SPECS: Record<MasterplanDistrictId, DistrictA
   })(),
 
   exchange: (() => {
-    const portal = makePortalEntrance(-54, 0, -1, 0, 20, 24, 14);
+    const portal = makeBuildingPortalEntrance('exchange');
     const wp = buildCoherentWaypoints(portal, { x: 0, y: 0, z: 0 }, 40, 11);
     return {
       districtId: 'exchange',
@@ -529,7 +547,7 @@ export const DISTRICT_ARCHITECTURE_SPECS: Record<MasterplanDistrictId, DistrictA
   })(),
 
   'the-academy': (() => {
-    const portal = makePortalEntrance(0, 68, 0, 1, 28, 30, 16);
+    const portal = makeBuildingPortalEntrance('the-academy');
     const wp = buildCoherentWaypoints(portal, { x: 0, y: 0, z: 8 }, 54, 14);
     return {
       districtId: 'the-academy',

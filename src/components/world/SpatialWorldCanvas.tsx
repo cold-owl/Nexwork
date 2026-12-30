@@ -190,6 +190,7 @@ import {
 import {
   MEGABUILDING_SPECS,
   buildMasterPhysicsWorld,
+  getBuildingExteriorExitSpawnWorld,
   getPlazaSpawnWorld,
   locatePlayerInWorld,
   type WorldBuildingInteractable,
@@ -1678,6 +1679,29 @@ export default function SpatialWorldCanvas() {
       // Discover highlights run via room & workspace state rather than legacy sculpture nodes.
     };
 
+    function placePlayerAtBuildingExterior(districtId: MasterplanDistrictId): void {
+      const spawn = getBuildingExteriorExitSpawnWorld(districtId);
+      resetWorldFormForArrival();
+      playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
+      syncCameraViewToPlayer();
+
+      activeMasterplanDistrictId = districtId;
+      activeInteriorDistrictId = null;
+      activeAtlasTrajectory = null;
+      activeCinematicEntry = null;
+      activePresetTransition = null;
+      activeChoreography = null;
+      activeCameraPreset = 'free';
+      cameraHistoryStack.length = 0;
+      atlasCameraState = 'BUILDING_OVERVIEW';
+      atlasSelectedDistrictId = districtId;
+      atlasHoveredDistrictId = null;
+      atlasSelectedFloorIndex = 0;
+      atlasSelectedRoomId = null;
+      masterplanRoamActive = true;
+      lastOrientationEmit = 0;
+    }
+
     const renderFrame = () => {
       updateLocalCharacterVisibility();
       // Direct crisp cel-shaded render — preserves razor-sharp hand-inked edges with zero bloom haze
@@ -3142,8 +3166,21 @@ export default function SpatialWorldCanvas() {
           const finished = activeChoreography.path;
           activeChoreography = null;
           if (finished.kind === 'exit') {
-            activeInteriorDistrictId = null;
+            placePlayerAtBuildingExterior(finished.districtId);
+            const nextMode = settingsRef.current.cameraMode === 'first-person' ? 'first-person' : 'third-person';
+            settingsRef.current = { ...settingsRef.current, cameraMode: nextMode };
+            cameraOrch.mode = nextMode;
+            updateRenderSettings({ cameraMode: nextMode });
+            commitPlayerModePose({
+              hudFov: nextMode === 'third-person' ? 62 : 58,
+              firstPersonFov: 58,
+              snap: true,
+              commitNow: true,
+              forceThirdPersonSnap: true,
+            });
             emitChoreographyState('explore', finished.districtId, null);
+            emitAtlasState('BUILDING_OVERVIEW', finished.districtId);
+            emitCameraState(false);
           } else {
             activeInteriorDistrictId = finished.districtId;
             const firstAnchor = DISTRICT_ARCHITECTURE_SPECS[finished.districtId].anchors[0]?.id ?? null;
@@ -3215,9 +3252,9 @@ export default function SpatialWorldCanvas() {
             emitAtlasState('FIRST_PERSON_INTERIOR', finished.districtId, atlasSelectedFloorIndex, finished.roomId);
             emitCameraState(false);
           } else if (finished.kind === 'return-building') {
-            activeMasterplanDistrictId = finished.districtId;
-            activeInteriorDistrictId = null;
+            placePlayerAtBuildingExterior(finished.districtId);
             activeCameraPreset = 'free';
+            atlasCameraState = 'BUILDING_OVERVIEW';
             cameraHistoryStack.length = 0;
             masterplanRoamActive = true;
             settingsRef.current = { ...settingsRef.current, cameraMode: 'orbit' };
@@ -3228,8 +3265,11 @@ export default function SpatialWorldCanvas() {
             emitAtlasState('BUILDING_OVERVIEW', finished.districtId);
             emitCameraState(false);
           } else {
+            // Returning to the city atlas must not leave the physical player inside the old building.
+            placePlayerAtBuildingExterior(finished.districtId);
             activeMasterplanDistrictId = null;
             activeInteriorDistrictId = null;
+            atlasCameraState = 'CITY_ATLAS';
             activeCameraPreset = 'free';
             cameraHistoryStack.length = 0;
             masterplanRoamActive = false;

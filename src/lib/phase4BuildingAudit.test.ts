@@ -6,9 +6,10 @@ import {
   BRIDGE_DECK_STANDARD,
   NOCTURNE_BUILDING_STANDARD,
   computeBridgeRampTransform,
+  splitFacadeSpanAroundOpening,
   validatePhysicsWorldColliders,
 } from './worldGeometryManifest.ts';
-import { MEGABUILDING_SPECS, buildMasterPhysicsWorld } from './nocturneBuildingSpecs.ts';
+import { getBuildingExteriorExitSpawnWorld, locatePlayerInWorld, MEGABUILDING_SPECS, buildMasterPhysicsWorld } from './nocturneBuildingSpecs.ts';
 import { ALL_MASTERPLAN_DISTRICT_IDS, DISTRICT_ART_DIRECTION } from './nocturneArtDirection.ts';
 
 function readProjectFile(relPath: string): string {
@@ -66,6 +67,60 @@ test('NOCTURNE_BUILDING_STANDARD reconciles with all 9 megabuilding specificatio
           `${spec.districtId} partition ${w.id} thickness ${thickness}m outside standard range`,
         );
       }
+    }
+  }
+});
+
+test('all nine physical building exits place the player outside the real entrance facade', () => {
+  for (const building of MEGABUILDING_SPECS) {
+    const spawn = getBuildingExteriorExitSpawnWorld(building.districtId);
+    const location = locatePlayerInWorld(spawn.x, spawn.y, spawn.z);
+    assert.equal(location.insideBuilding, false, `${building.districtId} exit spawn must not remain inside its building`);
+
+    const dx = spawn.x - building.worldCenterX;
+    const dz = spawn.z - building.worldCenterZ;
+    const outwardDistance =
+      building.entranceSide === 'east' ? dx :
+      building.entranceSide === 'west' ? -dx :
+      building.entranceSide === 'south' ? dz : -dz;
+    const halfExtent =
+      building.entranceSide === 'east' || building.entranceSide === 'west'
+        ? building.widthM * 0.5
+        : building.depthM * 0.5;
+    assert.ok(
+      outwardDistance > halfExtent + 2.0,
+      `${building.districtId} exit spawn must clear the facade and player collision radius`,
+    );
+  }
+});
+
+test('ground-floor facade spandrels leave a clear opening matching the real doorway', () => {
+  for (const building of MEGABUILDING_SPECS) {
+    const segments = splitFacadeSpanAroundOpening(
+      building.widthM,
+      building.doorWidthM,
+      0.9,
+    );
+    assert.equal(segments.length, 2);
+    assert.ok(segments[0].centerOffsetM < 0 && segments[1].centerOffsetM > 0);
+    const leftEdge = segments[0].centerOffsetM + segments[0].spanM * 0.5;
+    const rightEdge = segments[1].centerOffsetM - segments[1].spanM * 0.5;
+    assert.ok(Math.abs((rightEdge - leftEdge) - (building.doorWidthM + 1.8)) < 1e-6);
+  }
+
+  const architecture = readProjectFile('src/components/world/nocturneArchitectureBuilder.ts');
+  assert.ok(architecture.includes('splitFacadeSpanAroundOpening(span, spec.doorWidthM, 0.9)'));
+});
+
+test('every megabuilding has a real three-piece entrance cutout and a full shell on its other facades', () => {
+  for (const building of MEGABUILDING_SPECS) {
+    const prefix = `${building.districtId}:ext:${building.entranceSide}`;
+    assert.ok(building.walls.some((w) => w.id === `${prefix}:pier:p`), `${building.districtId} missing positive entrance pier`);
+    assert.ok(building.walls.some((w) => w.id === `${prefix}:pier:n`), `${building.districtId} missing negative entrance pier`);
+    assert.ok(building.walls.some((w) => w.id === `${prefix}:lintel`), `${building.districtId} missing entrance lintel`);
+    for (const side of ['north', 'south', 'east', 'west'] as const) {
+      if (side === building.entranceSide) continue;
+      assert.ok(building.walls.some((w) => w.id === `${building.districtId}:ext:${side}`), `${building.districtId} missing ${side} exterior wall`);
     }
   }
 });

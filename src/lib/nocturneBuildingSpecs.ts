@@ -1190,6 +1190,44 @@ export function getPlazaSpawnWorld(id: MasterplanDistrictId): { x: number; y: nu
   };
 }
 
+/**
+ * Resolve a player-safe point just outside a building's real public entrance.
+ * This is the physical counterpart to the camera-only exit choreography.
+ */
+export function getBuildingExteriorExitSpawnWorld(
+  id: MasterplanDistrictId,
+  clearanceM = 2.8,
+): { x: number; y: number; z: number; yaw: number } {
+  const building = getMegabuildingSpec(id);
+  const clearance = Number.isFinite(clearanceM)
+    ? Math.max(1.5, Math.min(12, clearanceM))
+    : 2.8;
+  let x = building.worldCenterX;
+  let z = building.worldCenterZ;
+  let yaw = 0;
+
+  switch (building.entranceSide) {
+    case 'north':
+      z -= building.depthM * 0.5 + clearance;
+      yaw = Math.PI;
+      break;
+    case 'south':
+      z += building.depthM * 0.5 + clearance;
+      yaw = 0;
+      break;
+    case 'west':
+      x -= building.widthM * 0.5 + clearance;
+      yaw = -Math.PI * 0.5;
+      break;
+    case 'east':
+      x += building.widthM * 0.5 + clearance;
+      yaw = Math.PI * 0.5;
+      break;
+  }
+
+  return { x, y: 0, z, yaw };
+}
+
 export interface WorldBuildingInteractable {
   id: string;
   kind: InteractableKind;
