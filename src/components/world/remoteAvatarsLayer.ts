@@ -207,14 +207,6 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
       };
     }
 
-    for (const id of res.spawned) {
-      const state = registry.entries.get(id);
-      if (!state) continue;
-      if (!nodes.has(id)) {
-        nodes.set(id, createProxyNode(id, state.coatColorHex));
-      }
-    }
-
     for (const id of res.updated) {
       const state = registry.entries.get(id);
       const node = nodes.get(id);
@@ -270,11 +262,26 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
 
     for (const [id, state] of registry.entries) {
       let node = nodes.get(id);
+
+      // Peers outside the LOD/distance budget need no scene node, proxy material,
+      // or frustum test. Keep an existing lightweight proxy cached for peers that
+      // were previously visible, but release any expensive full rig immediately.
+      if (state.lod === 'culled') {
+        if (node) {
+          node.lod = 'culled';
+          node.proxyGroup.visible = false;
+          if (node.fullRig) {
+            node.fullRig.dispose();
+            node.fullRig = null;
+          }
+        }
+        continue;
+      }
+
       if (!node) {
         node = createProxyNode(id, state.coatColorHex);
         nodes.set(id, node);
       }
-
       node.lod = state.lod;
 
       const inFrustum =
@@ -318,13 +325,6 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
         if (inFrustum) {
           node.proxyGroup.position.set(state.x, state.y, state.z);
           node.proxyGroup.rotation.y = state.yaw;
-        }
-      } else {
-        // Culled: hide both representations and release full rig if far away
-        node.proxyGroup.visible = false;
-        if (node.fullRig) {
-          node.fullRig.dispose();
-          node.fullRig = null;
         }
       }
     }
