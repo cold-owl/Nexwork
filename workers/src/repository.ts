@@ -845,32 +845,32 @@ export async function getProjectDetail(
 
   const commentsByDiscussion = new Map<string, DiscussionComment[]>();
   for (const c of discussionCommentsRes.results) {
-      const list = commentsByDiscussion.get(c.discussion_id) ?? [];
-      list.push({
-        id: c.id,
-        discussionId: c.discussion_id,
-        userId: c.user_id,
-        username: c.username,
-        displayName: c.display_name,
-        content: c.content,
-        createdAt: c.created_at,
-      });
-      commentsByDiscussion.set(c.discussion_id, list);
+    const list = commentsByDiscussion.get(c.discussion_id) ?? [];
+    list.push({
+      id: c.id,
+      discussionId: c.discussion_id,
+      userId: c.user_id,
+      username: c.username,
+      displayName: c.display_name,
+      content: c.content,
+      createdAt: c.created_at,
+    });
+    commentsByDiscussion.set(c.discussion_id, list);
   }
 
   const taskCommentsByTask = new Map<string, TaskComment[]>();
   for (const c of taskCommentsRes.results) {
-      const list = taskCommentsByTask.get(c.task_id) ?? [];
-      list.push({
-        id: c.id,
-        taskId: c.task_id,
-        userId: c.user_id,
-        username: c.username,
-        displayName: c.display_name,
-        content: c.content,
-        createdAt: c.created_at,
-      });
-      taskCommentsByTask.set(c.task_id, list);
+    const list = taskCommentsByTask.get(c.task_id) ?? [];
+    list.push({
+      id: c.id,
+      taskId: c.task_id,
+      userId: c.user_id,
+      username: c.username,
+      displayName: c.display_name,
+      content: c.content,
+      createdAt: c.created_at,
+    });
+    taskCommentsByTask.set(c.task_id, list);
   }
 
   const members = membersRes.results.map(mapMemberRow);
