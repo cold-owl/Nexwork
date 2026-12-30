@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DISTRICT_ARCHITECTURE_SPECS } from './nocturneChoreography';
+import { WORLD_SHORTCUT_DEFINITIONS } from './worldShortcutRegistry';
 import { MASTERPLAN_DISTRICTS } from './nocturneMasterplan';
 import {
   formatArchitecturalKindLabel,
@@ -228,7 +229,14 @@ test('4. Recovered legacy features keep clean architectural ownership with zero 
   assert.equal(hudSrc.includes('NOCTURNE_TRANSITION_EVENT'), false);
   assert.equal(hudSrc.includes('NOCTURNE_INTERACT_EVENT'), false);
   assert.equal(hudSrc.includes('elevator-cabin-panel'), false);
-  assert.ok(hudSrc.includes('WASD move · Shift sprint/boost · Space jump · Q dash · V transform · E interact'));
+  assert.ok(hudSrc.includes('data-testid="hud-shortcuts-section"'));
+  assert.ok(hudSrc.includes('getShortcutLegend('));
+  const worldShortcutLabels = WORLD_SHORTCUT_DEFINITIONS
+    .filter((definition) => definition.scope === 'world')
+    .map((definition) => definition.label);
+  for (const label of ['Move', 'Move (alt)', 'Sprint / Boost', 'Jump', 'Dash', 'Drive / Walk', 'Interact']) {
+    assert.ok(worldShortcutLabels.includes(label), `Missing authoritative HUD shortcut label: ${label}`);
+  }
 
   // SpatialWorldCanvas safely interrupts prior glides and saves Return history on anchor jumps.
   const anchorFnMatch = canvasSrc.match(/const onInteriorAnchor =[\s\S]*?scheduleTick\(\);\s*\};/);

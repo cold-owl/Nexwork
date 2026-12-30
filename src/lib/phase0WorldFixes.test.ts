@@ -94,8 +94,12 @@ test('SpatialWorldCanvas guards Ctrl+V/Q/E/Space, allows Space/Q choreography in
   const src = fs.readFileSync(canvasPath, 'utf8');
 
   assert.ok(
-    src.includes('if (editable || e.metaKey || e.altKey || e.ctrlKey || e.defaultPrevented) return;'),
-    'onKeyDown must never hijack Ctrl/Alt/Meta browser shortcuts',
+    src.includes('isShortcutTargetBlocked(e.target, { allowInEditable: false, allowInDialog: false })') &&
+      src.includes('e.metaKey ||') &&
+      src.includes('e.altKey ||') &&
+      src.includes('e.ctrlKey ||') &&
+      src.includes('e.defaultPrevented'),
+    'onKeyDown must reject editable/dialog targets and every Ctrl/Alt/Meta browser shortcut',
   );
   assert.ok(
     src.includes('getCharacterAbilityBlockReason({ allowInterruptChoreography: true })'),

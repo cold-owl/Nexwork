@@ -62,6 +62,26 @@ test('all 9 districts define unique futuristic concepts, real walkable portals, 
     const insideDot = (insidePass.x - expectedX) * expectedNX + (insidePass.z - expectedZ) * expectedNZ;
     assert.ok(outsideDot > 0 && insideDot < 0, `${s.districtId} cinematic path must cross the true doorway`);
     assert.ok(outsidePass.y < building.doorHeightM && insidePass.y < building.doorHeightM, `${s.districtId} camera must clear the doorway lintel`);
+    const enterPath = buildDistrictChoreographyPath(s.districtId, 'enter');
+    const exitPath = buildDistrictChoreographyPath(s.districtId, 'exit');
+    const outsideStart = enterPath.positions.find((point) =>
+      (point.x - expectedX) * expectedNX + (point.z - expectedZ) * expectedNZ > 0,
+    );
+    const insideEnd = enterPath.positions.find((point) =>
+      (point.x - expectedX) * expectedNX + (point.z - expectedZ) * expectedNZ < 0,
+    );
+    assert.ok(outsideStart && insideEnd, `${s.districtId} generated entry path must cross the real doorway`);
+    assert.ok(outsideStart.y < building.doorHeightM && insideEnd.y < building.doorHeightM);
+    assert.equal(exitPath.positions.length, enterPath.positions.length);
+    assert.ok(
+      Math.hypot(
+        exitPath.positions[0].x - enterPath.positions.at(-1)!.x,
+        exitPath.positions[0].y - enterPath.positions.at(-1)!.y,
+        exitPath.positions[0].z - enterPath.positions.at(-1)!.z,
+      ) < 1e-6,
+      `${s.districtId} exit path must start at the interior end of the entry path`,
+    );
+
     assert.ok(s.anchors.length >= 2, `${s.districtId} must define at least 2 functional interior anchors`);
 
     for (const a of s.anchors) {
