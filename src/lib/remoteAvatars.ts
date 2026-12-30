@@ -89,6 +89,11 @@ export interface RemoteAvatarRegistry {
   lastIdleRenderAtMs?: number;
 }
 
+// Reuse the per-registry working set across animation frames. A WeakMap keeps
+// this implementation detail out of the public registry shape and releases the
+// scratch buffer automatically when a world session is disposed.
+const remoteAvatarStepScratch = new WeakMap<RemoteAvatarRegistry, RemoteAvatarRuntimeState[]>();
+
 export interface RemoteAvatarSyncResult {
   spawned: string[];
   updated: string[];
@@ -335,7 +340,13 @@ export function stepRemoteAvatars(
   const reduced = Boolean(options.reducedMotion);
 
   const removedStale = pruneStaleRemoteAvatars(registry, options.nowMs, staleTtlMs);
-  const entries = Array.from(registry.entries.values());
+  let entries = remoteAvatarStepScratch.get(registry);
+  if (!entries) {
+    entries = [];
+    remoteAvatarStepScratch.set(registry, entries);
+  }
+  entries.length = 0;
+  for (const entry of registry.entries.values()) entries.push(entry);
 
   let needsRender = removedStale.length > 0;
 
