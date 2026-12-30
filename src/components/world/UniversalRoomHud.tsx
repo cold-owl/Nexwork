@@ -7,6 +7,7 @@ import {
   BookOpen,
   Briefcase,
   Calendar,
+  CarFront,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -49,6 +50,7 @@ import {
   NOCTURNE_CHOREOGRAPHY_STATE_EVENT,
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_INTERACTION_STATE_EVENT,
+  NOCTURNE_TRANSFORM_EVENT,
   NOCTURNE_INTERIOR_ANCHOR_EVENT,
   NOCTURNE_OPEN_TERMINAL_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
@@ -717,7 +719,7 @@ export function UniversalRoomHudView({
           {!isFallback ? (
             <span>
               Controls:{' '}
-              <span className="text-[#c5ccd6]">WASD move · Shift run · Ctrl sprint · Space jump · Q dash · E interact</span>
+              <span className="text-[#c5ccd6]">WASD move · Shift run · Ctrl sprint · Space jump · Q dash · V transform · E interact</span>
             </span>
           ) : null}
           {secondaryIndicators.map((indicator) => (
@@ -821,6 +823,18 @@ export function UniversalRoomHudView({
               }}
             />
           ) : null}
+
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT))}
+            title="Transform between character and hover vehicle (V)"
+            aria-label="Transform character or vehicle"
+            data-testid="hud-transform-player"
+            className={`min-h-[32px] px-2 inline-flex items-center gap-1 border border-[#28616c] bg-[#12242c] hover:bg-[#1a3540] text-[#b7edf3] font-mono text-[9.5px] uppercase tracking-[0.07em] cursor-pointer shrink-0 ${motionClass} ${focusClass}`}
+          >
+            <CarFront className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Form</span>
+          </button>
 
           <div aria-hidden="true" className="h-5 w-px bg-[#2b313c] mx-0.5 shrink-0" />
 
