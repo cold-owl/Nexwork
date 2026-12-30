@@ -9,6 +9,8 @@ import {
   canTriggerWorldClick,
   classifyWorldPointerDown,
   escapeArbiter,
+  resolveWorldPointerGestureMode,
+  type WorldPointerCameraMode,
   isPrimaryMouseButton,
 } from '../../lib/inputArbitration';
 import {
@@ -2310,6 +2312,7 @@ export default function SpatialWorldCanvas() {
     let orbitUserActive = false;
     let lastPX = 0;
     let lastPY = 0;
+    let pointerGestureCameraMode: WorldPointerCameraMode | null = null;
     let parallaxX = 0;
     let parallaxY = 0;
     let smoothPX = 0;
@@ -3979,6 +3982,7 @@ export default function SpatialWorldCanvas() {
         // Capture may fail on synthetic or unsupported pointers
       }
       if (!ptr.isPrimary || classification === 'multitouch-gesture') return;
+      pointerGestureCameraMode = settingsRef.current.cameraMode;
       lastPX = e.clientX;
       lastPY = e.clientY;
       interruptChoreography();
@@ -3986,7 +3990,14 @@ export default function SpatialWorldCanvas() {
 
     const onPointerMove = (e: PointerEvent) => {
       if (isWorldInputSuspended()) return;
-      const isFP = isWalkingCameraMode(settingsRef.current.cameraMode) &&
+      const pointerCameraMode = resolveWorldPointerGestureMode({
+        pointerDown: inputState.pointerDown,
+        pointerId: e.pointerId,
+        primaryPointerId: inputState.primaryPointerId,
+        gestureMode: pointerGestureCameraMode,
+        currentMode: settingsRef.current.cameraMode,
+      });
+      const isFP = isWalkingCameraMode(pointerCameraMode) &&
         (viewModeRef.current !== 'overview' || (atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory));
       if (inputState.pointerLocked) {
         if (isFP) {
@@ -3995,7 +4006,7 @@ export default function SpatialWorldCanvas() {
             -e.movementX * 0.0028,
             -e.movementY * 0.0024,
           );
-          if (settingsRef.current.cameraMode === 'first-person') {
+          if (pointerCameraMode === 'first-person') {
             playerState.yaw = cameraView.azimuthRad;
             playerState.pitch = cameraView.elevationRad;
           }
@@ -4031,7 +4042,7 @@ export default function SpatialWorldCanvas() {
             -dx * 0.0042,
             -dy * 0.0036,
           );
-          if (settingsRef.current.cameraMode === 'first-person') {
+          if (pointerCameraMode === 'first-person') {
             playerState.yaw = cameraView.azimuthRad;
             playerState.pitch = cameraView.elevationRad;
           }
@@ -4202,7 +4213,9 @@ export default function SpatialWorldCanvas() {
 
     const onPointerUp = (e: PointerEvent) => {
       const hadMultitouch = Boolean(inputState.multitouchActive);
+      const ownedGesture = inputState.primaryPointerId === e.pointerId;
       const { wasSingleClick } = endWorldPointer(inputState, e.pointerId, 6);
+      if (ownedGesture) pointerGestureCameraMode = null;
       releaseCanvasPointerCapture(e.pointerId);
       if (!isPrimaryMouseButton(e.pointerType, e.button)) {
         return;
@@ -4302,12 +4315,16 @@ export default function SpatialWorldCanvas() {
     };
 
     const onPointerCancel = (e: PointerEvent) => {
+      const ownedGesture = inputState.primaryPointerId === e.pointerId;
       releaseCanvasPointerCapture(e.pointerId);
       cancelWorldPointer(inputState, e.pointerId);
+      if (ownedGesture) pointerGestureCameraMode = null;
     };
 
     const onLostPointerCapture = (e: PointerEvent) => {
+      const ownedGesture = inputState.primaryPointerId === e.pointerId;
       cancelWorldPointer(inputState, e.pointerId);
+      if (ownedGesture) pointerGestureCameraMode = null;
     };
 
     const onPointerLeave = () => {

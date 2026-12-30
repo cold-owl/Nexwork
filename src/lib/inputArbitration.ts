@@ -383,6 +383,29 @@ export function classifyWorldPointerDown(input: {
   return 'primary-interaction';
 }
 
+export type WorldPointerCameraMode = 'orbit' | 'first-person' | 'third-person';
+
+/**
+ * A drag is one continuous gesture: a settings/ref update midway through it must
+ * not reinterpret a third-person orbit as first-person look (or vice versa).
+ */
+export function resolveWorldPointerGestureMode(input: {
+  pointerDown: boolean;
+  pointerId: number;
+  primaryPointerId: number | null;
+  gestureMode: WorldPointerCameraMode | null;
+  currentMode: WorldPointerCameraMode;
+}): WorldPointerCameraMode {
+  if (
+    input.pointerDown &&
+    input.primaryPointerId === input.pointerId &&
+    input.gestureMode !== null
+  ) {
+    return input.gestureMode;
+  }
+  return input.currentMode;
+}
+
 export function isPrimaryMouseButton(pointerType: string, button: number): boolean {
   return pointerType !== 'mouse' || button === 0;
 }

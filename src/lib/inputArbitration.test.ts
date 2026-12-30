@@ -10,6 +10,7 @@ import {
   isEditableEscapeTarget,
   isExpandedAriaControlTarget,
   isPrimaryMouseButton,
+  resolveWorldPointerGestureMode,
   resolveEscapeDispatch,
 } from './inputArbitration';
 import {
@@ -267,6 +268,33 @@ describe('inputArbitration — Escape priority & single-action guarantee', () =>
 });
 
 describe('inputArbitration — Pointer button, drag, pointer-lock & multitouch separation', () => {
+  it('keeps camera mode stable for the active pointer gesture', () => {
+    const thirdPersonGesture = {
+      pointerDown: true,
+      pointerId: 7,
+      primaryPointerId: 7,
+      gestureMode: 'third-person' as const,
+      currentMode: 'first-person' as const,
+    };
+    assert.equal(resolveWorldPointerGestureMode(thirdPersonGesture), 'third-person');
+
+    // A non-owning pointer must not inherit the primary pointer's camera mode.
+    assert.equal(
+      resolveWorldPointerGestureMode({ ...thirdPersonGesture, pointerId: 8 }),
+      'first-person',
+    );
+
+    // Once the gesture ends or input is invalidated, use the live camera mode again.
+    assert.equal(
+      resolveWorldPointerGestureMode({ ...thirdPersonGesture, pointerDown: false }),
+      'first-person',
+    );
+    assert.equal(
+      resolveWorldPointerGestureMode({ ...thirdPersonGesture, gestureMode: null }),
+      'first-person',
+    );
+  });
+
   it('restricts mouse down and click activation strictly to the primary pointer button (button === 0)', () => {
     assert.equal(isPrimaryMouseButton('mouse', 0), true);
     assert.equal(isPrimaryMouseButton('mouse', 1), false);
