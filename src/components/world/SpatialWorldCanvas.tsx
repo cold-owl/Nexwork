@@ -4190,6 +4190,7 @@ export default function SpatialWorldCanvas() {
               const gyaw = parkInt.gatherPoseLocal.yaw;
               resetWorldFormForArrival();
               playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gyaw);
+              syncCameraViewToPlayer();
               masterplanRoamActive = true;
               activeMasterplanDistrictId = 'commons';
               activeInteriorDistrictId = null;
@@ -4214,6 +4215,10 @@ export default function SpatialWorldCanvas() {
                   { snap: true, commitNow: true },
                 );
               }
+              emitAtlasState('FIRST_PERSON_INTERIOR', 'commons', 0, null, 1, null);
+              emitChoreographyState('explore', 'commons', null);
+              emitCameraState(false);
+              runMasterplanStreaming(performance.now(), true);
               lastOrientationEmit = 0;
             }
             window.dispatchEvent(
@@ -4276,6 +4281,10 @@ export default function SpatialWorldCanvas() {
                 { snap: true, commitNow: true },
               );
             }
+            emitAtlasState('FIRST_PERSON_INTERIOR', 'commons', 0, DRAFTWORK_CAFETERIA_ID, 0, null);
+            emitChoreographyState('explore', 'commons', null);
+            emitCameraState(false);
+            runMasterplanStreaming(performance.now(), true);
             lastOrientationEmit = 0;
           }
           window.dispatchEvent(
