@@ -266,6 +266,8 @@ const elevatorHeightBuffers = new WeakMap<PhysicsWorld, CachedElevatorHeightBuff
 interface PhysicsStepScratch {
   nearbySolidColliders: AABBCollider[];
   nearbySolidColliderSet: Set<AABBCollider>;
+  collisionResult: CirclePushResult;
+  supportSample: SupportSample;
 }
 
 const physicsStepScratch = new WeakMap<PhysicsWorld, PhysicsStepScratch>();
@@ -276,6 +278,8 @@ function getPhysicsStepScratch(world: PhysicsWorld): PhysicsStepScratch {
     scratch = {
       nearbySolidColliders: [],
       nearbySolidColliderSet: new Set<AABBCollider>(),
+      collisionResult: { x: 0, z: 0, hit: false },
+      supportSample: { supportY: 0, elevatorId: null },
     };
     physicsStepScratch.set(world, scratch);
   }
@@ -838,8 +842,8 @@ export function stepPlayerPhysics(
 
   const colliderCache = getColliderGroups(world);
   const stepScratch = getPhysicsStepScratch(world);
-  const collisionResultScratch: CirclePushResult = { x: 0, z: 0, hit: false };
-  const supportSampleScratch: SupportSample = { supportY: baseGroundY, elevatorId: null };
+  const collisionResultScratch = stepScratch.collisionResult;
+  const supportSampleScratch = stepScratch.supportSample;
   const nearbySolidColliders = stepScratch.nearbySolidColliders;
   const nearbySolidColliderSet = stepScratch.nearbySolidColliderSet;
 
@@ -876,10 +880,10 @@ export function stepPlayerPhysics(
     // Scratch arrays/sets are reused for every substep, avoiding per-frame allocation.
     nearbySolidColliders.length = 0;
     nearbySolidColliderSet.clear();
-    const queryMinX = Math.floor((Math.min(stepStartX, x) - movementRadius - 0.5) / SOLID_COLLIDER_GRID_CELL_M);
-    const queryMaxX = Math.floor((Math.max(stepStartX, x) + movementRadius + 0.5) / SOLID_COLLIDER_GRID_CELL_M);
-    const queryMinZ = Math.floor((Math.min(stepStartZ, z) - movementRadius - 0.5) / SOLID_COLLIDER_GRID_CELL_M);
-    const queryMaxZ = Math.floor((Math.max(stepStartZ, z) + movementRadius + 0.5) / SOLID_COLLIDER_GRID_CELL_M);
+    const queryMinX = Math.floor((Math.min(stepStartX, x) - movementRadius * 2 - 0.25) / SOLID_COLLIDER_GRID_CELL_M);
+    const queryMaxX = Math.floor((Math.max(stepStartX, x) + movementRadius * 2 + 0.25) / SOLID_COLLIDER_GRID_CELL_M);
+    const queryMinZ = Math.floor((Math.min(stepStartZ, z) - movementRadius * 2 - 0.25) / SOLID_COLLIDER_GRID_CELL_M);
+    const queryMaxZ = Math.floor((Math.max(stepStartZ, z) + movementRadius * 2 + 0.25) / SOLID_COLLIDER_GRID_CELL_M);
     for (let cellX = queryMinX; cellX <= queryMaxX; cellX++) {
       for (let cellZ = queryMinZ; cellZ <= queryMaxZ; cellZ++) {
         const bucket = colliderCache.solidGrid.get(getColliderCellKey(cellX, cellZ));
