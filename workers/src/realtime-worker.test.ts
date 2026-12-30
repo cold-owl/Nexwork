@@ -651,6 +651,8 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
       bobWs,
       JSON.stringify({ type: 'room:join', roomScope: 'project:collab-room', districtId: 'project-district', roomId: 'plaza:project-district', locationKind: 'plaza' }),
     );
+    // Clear the one-time visibility transition emitted when Alice entered the project.
+    carolWs.drain();
     h.advanceClock(100);
     await h.getHub().webSocketMessage(
       aliceWs,
@@ -674,6 +676,11 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
       carolMovementMessages.some((message) => message.type === 'presence:position' && message.userId === 'alice'),
       false,
       'unauthorized peers must not receive project-scoped position deltas',
+    );
+    assert.equal(
+      carolMovementMessages.some((message) => message.type === 'presence:leave' && message.userId === 'alice'),
+      false,
+      'position broadcasts must not repeatedly resend a leave already emitted on the scope change',
     );
 
     h.advanceClock(CHAT_RATE_LIMIT_MS + 10);
