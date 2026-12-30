@@ -746,8 +746,16 @@ export async function getProjectDetail(
   if (row.archived_at && row.owner_id !== viewerId) return null;
 
   const [summary] = await hydrateProjectSummaries(db, [row], viewerId);
-  const [membersRes, tasksRes, milestonesRes, discussionsRes, contributionsRes, activityRes] =
-    await Promise.all([
+  const [
+    membersRes,
+    tasksRes,
+    milestonesRes,
+    discussionsRes,
+    contributionsRes,
+    activityRes,
+    discussionCommentsRes,
+    taskCommentsRes,
+  ] = await Promise.all([
       db
         .prepare(
           `SELECT pm.id, pm.project_id, pm.user_id, u.username, u.display_name, u.skills_json,
@@ -807,23 +815,36 @@ export async function getProjectDetail(
         )
         .bind(row.id)
         .all<ActivityRow>(),
+      // Comments are keyed by project ID subqueries so they can be fetched in
+      // parallel with the parent collections instead of waiting for IDs first.
+      db
+        .prepare(
+          `SELECT dc.id, dc.discussion_id, dc.user_id, u.username, u.display_name, dc.content, dc.created_at
+           FROM discussion_comments dc
+           JOIN users u ON u.id = dc.user_id
+           WHERE dc.discussion_id IN (
+             SELECT id FROM project_discussions WHERE project_id = ?
+           )
+           ORDER BY dc.created_at ASC`,
+        )
+        .bind(row.id)
+        .all<DiscussionCommentRow>(),
+      db
+        .prepare(
+          `SELECT tc.id, tc.task_id, tc.user_id, u.username, u.display_name, tc.content, tc.created_at
+           FROM task_comments tc
+           JOIN users u ON u.id = tc.user_id
+           WHERE tc.task_id IN (
+             SELECT id FROM project_tasks WHERE project_id = ?
+           )
+           ORDER BY tc.created_at ASC`,
+        )
+        .bind(row.id)
+        .all<TaskCommentRow>(),
     ]);
 
-  const discussionIds = discussionsRes.results.map((d) => d.id);
   const commentsByDiscussion = new Map<string, DiscussionComment[]>();
-  if (discussionIds.length > 0) {
-    const commentRes = await db
-      .prepare(
-        `SELECT dc.id, dc.discussion_id, dc.user_id, u.username, u.display_name, dc.content, dc.created_at
-         FROM discussion_comments dc
-         JOIN users u ON u.id = dc.user_id
-         WHERE dc.discussion_id IN (${placeholderList(discussionIds.length)})
-         ORDER BY dc.created_at ASC`,
-      )
-      .bind(...discussionIds)
-      .all<DiscussionCommentRow>();
-
-    for (const c of commentRes.results) {
+  for (const c of discussionCommentsRes.results) {
       const list = commentsByDiscussion.get(c.discussion_id) ?? [];
       list.push({
         id: c.id,
@@ -835,23 +856,10 @@ export async function getProjectDetail(
         createdAt: c.created_at,
       });
       commentsByDiscussion.set(c.discussion_id, list);
-    }
   }
 
-  const taskIds = tasksRes.results.map((t) => t.id);
   const taskCommentsByTask = new Map<string, TaskComment[]>();
-  if (taskIds.length > 0) {
-    const tcRes = await db
-      .prepare(
-        `SELECT tc.id, tc.task_id, tc.user_id, u.username, u.display_name, tc.content, tc.created_at
-         FROM task_comments tc
-         JOIN users u ON u.id = tc.user_id
-         WHERE tc.task_id IN (${placeholderList(taskIds.length)})
-         ORDER BY tc.created_at ASC`,
-      )
-      .bind(...taskIds)
-      .all<TaskCommentRow>();
-    for (const c of tcRes.results) {
+  for (const c of taskCommentsRes.results) {
       const list = taskCommentsByTask.get(c.task_id) ?? [];
       list.push({
         id: c.id,
@@ -863,7 +871,6 @@ export async function getProjectDetail(
         createdAt: c.created_at,
       });
       taskCommentsByTask.set(c.task_id, list);
-    }
   }
 
   const members = membersRes.results.map(mapMemberRow);
