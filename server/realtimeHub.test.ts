@@ -253,6 +253,25 @@ describe('Express Preview Realtime Hub Parity & Security (Phase 4)', () => {
         'preview hub should send compact movement deltas to authorized project owners',
       );
 
+      ws.send(JSON.stringify({ type: 'world:leave' }));
+      await new Promise((r) => setTimeout(r, 30));
+      ws.send(JSON.stringify({
+        type: 'presence:move',
+        x: 43,
+        y: 0,
+        z: -16,
+        yaw: 0.8,
+        districtId: 'archive',
+        roomId: 'r1',
+      }));
+      await new Promise((r) => setTimeout(r, 30));
+      assert.ok(
+        ownerReceived.some(
+          (m) => m.type === 'presence:update' && m.participant.userId === member.id && m.participant.inWorld === true,
+        ),
+        'the first movement after world:leave must restore the full participant snapshot',
+      );
+
       // Remove member and trigger eviction
       store.removeMember(project.id, member.id, owner.id);
       hub.notifyMembershipChanged(project.slug, member.id);
