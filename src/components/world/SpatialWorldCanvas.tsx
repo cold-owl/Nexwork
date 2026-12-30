@@ -2261,6 +2261,16 @@ export default function SpatialWorldCanvas() {
     let shaderTime = 1.2;
     const gl = renderer.getContext();
     const isGl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    const pendingGpuFences = new Set<WebGLSync>();
+    const releaseGpuFence = (sync: WebGLSync | null) => {
+      if (!sync) return;
+      pendingGpuFences.delete(sync);
+      try {
+        (gl as WebGL2RenderingContext).deleteSync(sync);
+      } catch {
+        // The context may already be lost; the browser owns invalidated GL resources.
+      }
+    };
 
     const afterDraw = (next: () => void, idleDelayMs = 0) => {
       if (disposed) return;
@@ -2282,10 +2292,11 @@ export default function SpatialWorldCanvas() {
       }
       const gl2 = gl as WebGL2RenderingContext;
       const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (sync) pendingGpuFences.add(sync);
       gl2.flush();
       const poll = () => {
-        if (disposed) {
-          if (sync) gl2.deleteSync(sync);
+        if (disposed || glLost) {
+          releaseGpuFence(sync);
           return;
         }
         if (!sync) {
@@ -2294,9 +2305,9 @@ export default function SpatialWorldCanvas() {
         }
         const status = gl2.getSyncParameter(sync, gl2.SYNC_STATUS);
         if (status === gl2.SIGNALED || status === null) {
-          gl2.deleteSync(sync);
+          releaseGpuFence(sync);
           timerId = window.setTimeout(() => {
-            if (!disposed) rafId = requestAnimationFrame(next);
+            if (!disposed && !glLost) rafId = requestAnimationFrame(next);
           }, 50);
         } else {
           timerId = window.setTimeout(poll, 16);
@@ -4667,6 +4678,9 @@ export default function SpatialWorldCanvas() {
     const onContextLost = (e: Event) => {
       e.preventDefault();
       glLost = true;
+      // A lost context invalidates its sync handles; release our JS references
+      // instead of retaining stale fences until the renderer is unmounted.
+      pendingGpuFences.clear();
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
@@ -5869,6 +5883,8 @@ export default function SpatialWorldCanvas() {
       clearHighlight();
       if (rafId) cancelAnimationFrame(rafId);
       if (timerId) window.clearTimeout(timerId);
+      for (const sync of pendingGpuFences) releaseGpuFence(sync);
+      pendingGpuFences.clear();
       invalidateInput('unmount');
       invalidateInputRef.current = () => {};
       canvas.removeEventListener('pointerdown', onPointerDown);
