@@ -1631,6 +1631,7 @@ export function buildNocturneMasterplan(
 
   let tickCounter = 0;
   let lastAmbientDetailUpdateSec = Number.NEGATIVE_INFINITY;
+  let treeMotionWasActive = false;
   const animDummy = new THREE.Object3D();
 
   const updateStreaming: NocturneMasterplanRuntime['updateStreaming'] = (params) => {
@@ -1820,9 +1821,12 @@ export function buildNocturneMasterplan(
       }
     }
 
-    // Gentle harmonic foliage breeze on boulevard trees (6 Hz update avoids redundant matrix uploads).
-    // Only four quadrant-local top-crown buffers animate; trunks and lower crowns stay static.
-    if (treeHandles.length > 0 && Math.floor(timeSec * 6) !== Math.floor((timeSec - dt) * 6)) {
+    // Gentle harmonic foliage breeze on boulevard trees (6 Hz while enabled).
+    // When motion is disabled, upload the static matrices once, then leave GPU buffers untouched.
+    const treeMotionDue =
+      (s > 0 && Math.floor(timeSec * 6) !== Math.floor((timeSec - dt) * 6)) ||
+      (s === 0 && treeMotionWasActive);
+    if (treeHandles.length > 0 && treeMotionDue) {
       const breeze = Math.sin(timeSec * 1.1) * 0.22 * s;
       for (const batch of treeHandles) {
         for (let i = 0; i < batch.trees.length; i++) {
@@ -1838,6 +1842,7 @@ export function buildNocturneMasterplan(
         batch.crownsTop.instanceMatrix.needsUpdate = true;
       }
     }
+    treeMotionWasActive = s > 0;
   };
 
   // Run initial streaming & animation positioning pass respecting the caller's actual quality profile
