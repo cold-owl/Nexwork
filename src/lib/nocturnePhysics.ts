@@ -485,14 +485,14 @@ function sampleCeilingY(
 /**
  * Step human-scale capsule physics with sub-stepped swept collision resolution.
  * Guarantees:
- * - Zero flying, hovering, noclip, or wall phasing
- * - Wall sliding & jitter-free corners
- * - Legacy pace-free inputs retain walk 1.4 / run 3.0 m/s; explicit paces are 2.0 / 3.2 / 5.5 / 7.5 m/s
- * - Gravity & clean landing
+ * - Swept capsule collision and wall sliding for the on-foot player
+ * - Collision-aware ground-skimming vehicle movement through the same world solver
+ * - Legacy pace-free inputs retain walk 1.4 / run 3.0 m/s; explicit paces are 2.2 / 3.8 / 6.0 / 8.0 m/s
+ * - Grounded-only jump impulse, gravity, ceiling clamping, and clean landing
+ * - Short directional dash using the same substepped collision path
  * - Smooth stairs & elevator rides
  * - Door blocking when closed & clean passage when open
  * - Railing & furniture collision
- * - Overhead ceiling clamping
  */
 export function stepPlayerPhysics(
   state: PlayerPhysicsState,
