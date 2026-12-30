@@ -267,6 +267,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         reconnectTimerRef.current = null;
       }
       physicalLocationRef.current = null;
+      worldPausedRef.current = false;
       pendingProjectEvictionRef.current = false;
       const fallback = createDefaultRoomMembership();
       activeRoomRef.current = fallback;
