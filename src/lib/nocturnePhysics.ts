@@ -266,6 +266,10 @@ const elevatorHeightBuffers = new WeakMap<PhysicsWorld, CachedElevatorHeightBuff
 interface PhysicsStepScratch {
   nearbySolidColliders: AABBCollider[];
   nearbySolidColliderSet: Set<AABBCollider>;
+  nearbyFloors: AABBCollider[];
+  nearbyFloorSet: Set<AABBCollider>;
+  nearbyCeilings: AABBCollider[];
+  nearbyCeilingSet: Set<AABBCollider>;
   collisionResult: CirclePushResult;
   supportSample: SupportSample;
 }
@@ -278,6 +282,10 @@ function getPhysicsStepScratch(world: PhysicsWorld): PhysicsStepScratch {
     scratch = {
       nearbySolidColliders: [],
       nearbySolidColliderSet: new Set<AABBCollider>(),
+      nearbyFloors: [],
+      nearbyFloorSet: new Set<AABBCollider>(),
+      nearbyCeilings: [],
+      nearbyCeilingSet: new Set<AABBCollider>(),
       collisionResult: { x: 0, z: 0, hit: false },
       supportSample: { supportY: 0, elevatorId: null },
     };
@@ -295,6 +303,10 @@ interface CachedColliderGroups {
   floors: AABBCollider[];
   ceilingsAndFloors: AABBCollider[];
   solids: AABBCollider[];
+  floorGrid: Map<string, AABBCollider[]>;
+  globalFloors: AABBCollider[];
+  ceilingGrid: Map<string, AABBCollider[]>;
+  globalCeilingsAndFloors: AABBCollider[];
   solidGrid: Map<string, AABBCollider[]>;
   globalSolids: AABBCollider[];
 }
@@ -314,45 +326,53 @@ function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
   const floors: AABBCollider[] = [];
   const ceilingsAndFloors: AABBCollider[] = [];
   const solids: AABBCollider[] = [];
+  const floorGrid = new Map<string, AABBCollider[]>();
+  const globalFloors: AABBCollider[] = [];
+  const ceilingGrid = new Map<string, AABBCollider[]>();
+  const globalCeilingsAndFloors: AABBCollider[] = [];
   const solidGrid = new Map<string, AABBCollider[]>();
   const globalSolids: AABBCollider[] = [];
-
-  for (const collider of world.colliders) {
-    if (collider.category === 'floor') {
-      floors.push(collider);
-      ceilingsAndFloors.push(collider);
-      continue;
-    }
-    if (collider.category === 'ceiling') {
-      ceilingsAndFloors.push(collider);
-      continue;
-    }
-
-    solids.push(collider);
+  const addToGrid = (grid: Map<string, AABBCollider[]>, global: AABBCollider[], collider: AABBCollider) => {
     const minCellX = Math.floor(collider.minX / SOLID_COLLIDER_GRID_CELL_M);
     const maxCellX = Math.floor(collider.maxX / SOLID_COLLIDER_GRID_CELL_M);
     const minCellZ = Math.floor(collider.minZ / SOLID_COLLIDER_GRID_CELL_M);
     const maxCellZ = Math.floor(collider.maxZ / SOLID_COLLIDER_GRID_CELL_M);
     const cellCount = (maxCellX - minCellX + 1) * (maxCellZ - minCellZ + 1);
-
-    // Large architectural bounds are cheaper to check from a short global list
-    // than to duplicate into dozens or hundreds of spatial buckets.
     if (cellCount > MAX_COLLIDER_GRID_CELLS) {
-      globalSolids.push(collider);
-      continue;
+      global.push(collider);
+      return;
     }
-
     for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
       for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
         const key = getColliderCellKey(cellX, cellZ);
-        let bucket = solidGrid.get(key);
+        let bucket = grid.get(key);
         if (!bucket) {
           bucket = [];
-          solidGrid.set(key, bucket);
+          grid.set(key, bucket);
         }
         bucket.push(collider);
       }
     }
+  };
+
+  for (const collider of world.colliders) {
+    if (collider.category === 'floor') {
+      floors.push(collider);
+      ceilingsAndFloors.push(collider);
+      addToGrid(floorGrid, globalFloors, collider);
+      addToGrid(ceilingGrid, globalCeilingsAndFloors, collider);
+      continue;
+    }
+    if (collider.category === 'ceiling') {
+      ceilingsAndFloors.push(collider);
+      addToGrid(ceilingGrid, globalCeilingsAndFloors, collider);
+      continue;
+    }
+
+    solids.push(collider);
+    // Large architectural bounds are cheaper to check from a short global list
+    // than to duplicate into dozens or hundreds of spatial buckets.
+    addToGrid(solidGrid, globalSolids, collider);
   }
 
   const groups = {
@@ -361,11 +381,53 @@ function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
     floors,
     ceilingsAndFloors,
     solids,
+    floorGrid,
+    globalFloors,
+    ceilingGrid,
+    globalCeilingsAndFloors,
     solidGrid,
     globalSolids,
   };
   colliderGroups.set(world, groups);
   return groups;
+}
+
+function queryColliderGrid(
+  grid: Map<string, AABBCollider[]>,
+  global: AABBCollider[],
+  x: number,
+  z: number,
+  radius: number,
+  candidates: AABBCollider[],
+  candidateSet: Set<AABBCollider>,
+): readonly AABBCollider[] {
+  candidates.length = 0;
+  candidateSet.clear();
+  const minCellX = Math.floor((x - radius) / SOLID_COLLIDER_GRID_CELL_M);
+  const maxCellX = Math.floor((x + radius) / SOLID_COLLIDER_GRID_CELL_M);
+  const minCellZ = Math.floor((z - radius) / SOLID_COLLIDER_GRID_CELL_M);
+  const maxCellZ = Math.floor((z + radius) / SOLID_COLLIDER_GRID_CELL_M);
+  for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+    for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+      const bucket = grid.get(getColliderCellKey(cellX, cellZ));
+      if (!bucket) continue;
+      for (const collider of bucket) {
+        if (candidateSet.has(collider)) continue;
+        candidateSet.add(collider);
+        candidates.push(collider);
+      }
+    }
+  }
+  for (const collider of global) {
+    if (
+      collider.maxX < x - radius || collider.minX > x + radius ||
+      collider.maxZ < z - radius || collider.minZ > z + radius
+    ) continue;
+    if (candidateSet.has(collider)) continue;
+    candidateSet.add(collider);
+    candidates.push(collider);
+  }
+  return candidates;
 }
 
 function getDoorStateMap(world: PhysicsWorld): Map<string, DoorState> {
@@ -590,10 +652,19 @@ function sampleSupportY(
   let elevatorId: string | null = null;
   const maxReachY = currentY + MAX_STEP_HEIGHT_M;
 
-  // Check only cached floor slabs; the full collider list is filtered once per world.
-  for (const c of getColliderGroups(world).floors) {
-    if (x + footprintRadiusM * 0.5 < c.minX || x - footprintRadiusM * 0.5 > c.maxX) continue;
-    if (z + footprintRadiusM * 0.5 < c.minZ || z - footprintRadiusM * 0.5 > c.maxZ) continue;
+  // Query only floor buckets overlapping the player's support footprint.
+  const cache = getColliderGroups(world);
+  const scratch = getPhysicsStepScratch(world);
+  const floorCandidates = queryColliderGrid(
+    cache.floorGrid,
+    cache.globalFloors,
+    x,
+    z,
+    footprintRadiusM * 0.5,
+    scratch.nearbyFloors,
+    scratch.nearbyFloorSet,
+  );
+  for (const c of floorCandidates) {
     if (c.maxY <= maxReachY && c.maxY > supportY) {
       supportY = c.maxY;
     }
@@ -640,9 +711,18 @@ function sampleCeilingY(
   footprintRadiusM = PLAYER_RADIUS_M,
 ): number {
   let ceilingY = Infinity;
-  for (const c of getColliderGroups(world).ceilingsAndFloors) {
-    if (x + footprintRadiusM * 0.65 < c.minX || x - footprintRadiusM * 0.65 > c.maxX) continue;
-    if (z + footprintRadiusM * 0.65 < c.minZ || z - footprintRadiusM * 0.65 > c.maxZ) continue;
+  const cache = getColliderGroups(world);
+  const scratch = getPhysicsStepScratch(world);
+  const ceilingCandidates = queryColliderGrid(
+    cache.ceilingGrid,
+    cache.globalCeilingsAndFloors,
+    x,
+    z,
+    footprintRadiusM * 0.65,
+    scratch.nearbyCeilings,
+    scratch.nearbyCeilingSet,
+  );
+  for (const c of ceilingCandidates) {
     // Ignore slabs below the player's waist
     if (c.minY > currentY + 0.6 && c.minY < ceilingY) {
       ceilingY = c.minY;
