@@ -22,6 +22,7 @@ export interface HoverVehicleUpdate {
 export interface HoverVehicleRig {
   readonly root: THREE.Group;
   setVisible(visible: boolean): void;
+  setTransition(progress: number | null, direction: 'to-vehicle' | 'to-character' | null): void;
   update(input: HoverVehicleUpdate): void;
   dispose(): void;
 }
@@ -221,6 +222,26 @@ export function createHoverVehicle(): HoverVehicleRig {
   );
   dorsalLight.position.set(0, 0.89, -0.69);
 
+  // A small deterministic point cloud gives the transformation a visible energy
+  // gather/scatter moment without a post-processing dependency or unbounded particles.
+  const particleCount = 28;
+  const particlePositions = new Float32Array(particleCount * 3);
+  const particleGeo = geometry(new THREE.BufferGeometry());
+  particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
+  const particleMat = material(new THREE.PointsMaterial({
+    color: 0x74efff,
+    size: 0.075,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true,
+  }));
+  const energyFragments = new THREE.Points(particleGeo, particleMat);
+  energyFragments.name = 'vehicle-transformation-energy-fragments';
+  energyFragments.frustumCulled = false;
+  root.add(energyFragments);
+
   // Soft underside glow is a small translucent mesh, not a post-processing pass.
   const underglow = addMesh(
     geometry(new THREE.CircleGeometry(0.95, 18)),
@@ -236,11 +257,26 @@ export function createHoverVehicle(): HoverVehicleRig {
 
   let elapsed = 0;
   let disposed = false;
+  let transitionProgress: number | null = null;
+  let transitionDirection: 'to-vehicle' | 'to-character' | null = null;
 
   return {
     root,
     setVisible(visible) {
       root.visible = visible;
+    },
+    setTransition(progress, direction) {
+      transitionProgress = progress === null ? null : clamp(progress, 0, 1);
+      transitionDirection = direction;
+      if (transitionProgress === null || !transitionDirection) {
+        bodyPivot.visible = true;
+        particleMat.opacity = 0;
+      } else {
+        bodyPivot.visible = transitionDirection === 'to-vehicle'
+          ? transitionProgress >= 0.54
+          : transitionProgress <= 0.46;
+        particleMat.opacity = Math.sin(Math.PI * transitionProgress) * 0.92;
+      }
     },
     update(input) {
       if (disposed) return;
@@ -254,6 +290,21 @@ export function createHoverVehicle(): HoverVehicleRig {
       bodyPivot.position.y = input.reducedMotion ? 0.44 : 0.44 + Math.sin(elapsed * 5.2) * 0.022;
       bodyPivot.rotation.z = input.reducedMotion ? 0 : -driftRatio * 0.18;
       bodyPivot.rotation.x = input.reducedMotion ? 0 : -speedRatio * 0.025;
+
+      if (transitionProgress !== null && transitionDirection) {
+        for (let i = 0; i < particleCount; i++) {
+          const t = i / particleCount;
+          const angle = t * Math.PI * 2 + (input.reducedMotion ? 0 : elapsed * (transitionDirection === 'to-vehicle' ? 2.8 : -2.8));
+          const gather = transitionDirection === 'to-vehicle' ? 1 - transitionProgress : transitionProgress;
+          const radius = 0.16 + gather * (0.78 + (i % 4) * 0.07);
+          const offset = i * 3;
+          particlePositions[offset] = Math.cos(angle) * radius;
+          particlePositions[offset + 1] = 0.78 + Math.sin(angle * 1.7) * radius * 0.42;
+          particlePositions[offset + 2] = Math.sin(angle) * radius * 1.1;
+        }
+        particleGeo.attributes.position.needsUpdate = true;
+        particleGeo.computeBoundingSphere();
+      }
 
       thrusterMat.emissiveIntensity = 0.55 + speedRatio * 1.15 + (input.boost ? 0.65 : 0);
       glowMat.opacity = 0.42 + speedRatio * 0.40 + (input.boost ? 0.18 : 0);
