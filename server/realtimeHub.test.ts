@@ -254,7 +254,8 @@ describe('Express Preview Realtime Hub Parity & Security (Phase 4)', () => {
       );
 
       ws.send(JSON.stringify({ type: 'world:leave' }));
-      await new Promise((r) => setTimeout(r, 30));
+      // Let the movement rate-limit window expire before the re-entry sample.
+      await new Promise((r) => setTimeout(r, 100));
       ws.send(JSON.stringify({
         type: 'presence:move',
         x: 43,
