@@ -206,6 +206,44 @@ test('all nine building room-entry and exit trajectories cross the real entrance
   }
 });
 
+test('all nine interior atlas-return paths pass through their actual door plane', () => {
+  for (const district of MASTERPLAN_DISTRICTS) {
+    const building = getAtlasBuilding(district.id);
+    const physical = MEGABUILDING_SPECS.find((entry) => entry.districtId === district.id)!;
+    const exterior = getBuildingExteriorPose(district.id);
+    const roomEntry = buildRoomEntryPath(district.id, building.mainEntranceRoomId, exterior.position, exterior.target);
+    const arrival = roomEntry.arrivalPlayerState!;
+    const atlasReturn = buildReturnToAtlasPath(
+      district.id,
+      { x: arrival.x, y: arrival.y + 1.72, z: arrival.z },
+      building.worldCenter,
+    );
+
+    assert.equal(atlasReturn.positions.length, 7, `${district.id} must include explicit interior, door, exterior, and ascent waypoints`);
+    assert.ok(atlasReturn.doorOpenAtProgress !== undefined && atlasReturn.doorOpenAtProgress > 0);
+    const normal = physical.entranceSide === 'north'
+      ? { x: 0, z: -1 }
+      : physical.entranceSide === 'south'
+        ? { x: 0, z: 1 }
+        : physical.entranceSide === 'east'
+          ? { x: 1, z: 0 }
+          : { x: -1, z: 0 };
+    const doorPlaneX = building.worldCenter.x + (
+      physical.entranceSide === 'west' ? -physical.widthM * 0.5 :
+      physical.entranceSide === 'east' ? physical.widthM * 0.5 : 0
+    );
+    const doorPlaneZ = building.worldCenter.z + (
+      physical.entranceSide === 'north' ? -physical.depthM * 0.5 :
+      physical.entranceSide === 'south' ? physical.depthM * 0.5 : 0
+    );
+    const signedDistance = (point: { x: number; z: number }) =>
+      (point.x - doorPlaneX) * normal.x + (point.z - doorPlaneZ) * normal.z;
+    assert.ok(signedDistance(atlasReturn.positions[1]) < 0, `${district.id} must reach the inner door threshold`);
+    assert.ok(Math.abs(signedDistance(atlasReturn.positions[2])) < 0.01, `${district.id} must cross the actual door plane`);
+    assert.ok(signedDistance(atlasReturn.positions[3]) > 0, `${district.id} must clear the outer door threshold`);
+  }
+});
+
 test('resolves deep links and gracefully rejects invalid building IDs', () => {
   assert.equal(findAtlasBuildingById('nonexistent-tower'), null);
   assert.equal(findAtlasBuildingById('exchange')?.districtId, 'exchange');

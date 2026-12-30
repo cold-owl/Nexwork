@@ -702,6 +702,22 @@ export function buildReturnToAtlasPath(
     Math.abs(startPos.z - b.worldCenter.z) < spec.depthM * 0.52 &&
     startPos.y < spec.shellHeightM;
 
+  const doorInside: Vec3 = {
+    x: b.worldCenter.x + doorLocal.x - n.x * 7.5,
+    y: 2.5,
+    z: b.worldCenter.z + doorLocal.z - n.z * 7.5,
+  };
+  const doorWorld: Vec3 = {
+    x: b.worldCenter.x + doorLocal.x,
+    y: 2.5,
+    z: b.worldCenter.z + doorLocal.z,
+  };
+  const doorOutside: Vec3 = {
+    x: b.worldCenter.x + doorLocal.x + n.x * 16,
+    y: 5.5,
+    z: b.worldCenter.z + doorLocal.z + n.z * 16,
+  };
+
   const exitClear: Vec3 = inBuildingXZ
     ? {
         x: b.worldCenter.x + doorLocal.x + n.x * 48,
@@ -720,25 +736,19 @@ export function buildReturnToAtlasPath(
     z: exitClear.z * 0.5 + endPose.position.z * 0.5,
   };
 
+  // Exit through the exact same physical portal used by room entry. A direct
+  // room-to-exterior chord can clip the nearest side wall when the room is offset.
   const positions: Vec3[] = inBuildingXZ
-    ? [
-        startPos,
-        {
-          x: b.worldCenter.x + doorLocal.x + n.x * 10,
-          y: 3.2,
-          z: b.worldCenter.z + doorLocal.z + n.z * 10,
-        },
-        exitClear,
-        climbMid,
-        endPose.position,
-      ]
+    ? [startPos, doorInside, doorWorld, doorOutside, exitClear, climbMid, endPose.position]
     : [startPos, exitClear, climbMid, endPose.position];
 
   const lookTargets: Vec3[] = inBuildingXZ
     ? [
         startTarget,
-        { x: b.worldCenter.x + doorLocal.x + n.x * 18, y: 8, z: b.worldCenter.z + doorLocal.z + n.z * 18 },
-        { x: b.worldCenter.x, y: 20, z: b.worldCenter.z },
+        doorWorld,
+        { x: doorWorld.x, y: 3.0, z: doorWorld.z },
+        { x: doorOutside.x + n.x * 5, y: 9, z: doorOutside.z + n.z * 5 },
+        { x: b.worldCenter.x, y: 22, z: b.worldCenter.z },
         {
           x: b.worldCenter.x * 0.4 + endPose.target.x * 0.6,
           y: 22,
@@ -765,7 +775,7 @@ export function buildReturnToAtlasPath(
     lookTargets,
     durationSec: inBuildingXZ ? 2.9 : 2.25,
     targetStateAfter: 'CITY_ATLAS',
-    doorOpenAtProgress: inBuildingXZ ? 0.05 : undefined,
+    doorOpenAtProgress: inBuildingXZ ? 0.16 : undefined,
   };
 }
 
