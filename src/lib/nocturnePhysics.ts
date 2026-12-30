@@ -265,6 +265,7 @@ const elevatorHeightBuffers = new WeakMap<PhysicsWorld, CachedElevatorHeightBuff
 
 interface CachedColliderGroups {
   source: AABBCollider[];
+  sourceLength: number;
   floors: AABBCollider[];
   ceilingsAndFloors: AABBCollider[];
   solids: AABBCollider[];
@@ -274,7 +275,7 @@ const colliderGroups = new WeakMap<PhysicsWorld, CachedColliderGroups>();
 
 function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
   const cached = colliderGroups.get(world);
-  if (cached && cached.source === world.colliders && cached.floors.length + cached.solids.length + cached.ceilingsAndFloors.filter((item) => item.category === 'ceiling').length === world.colliders.length) {
+  if (cached && cached.source === world.colliders && cached.sourceLength === world.colliders.length) {
     return cached;
   }
 
@@ -291,7 +292,7 @@ function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
       solids.push(collider);
     }
   }
-  const groups = { source: world.colliders, floors, ceilingsAndFloors, solids };
+  const groups = { source: world.colliders, sourceLength: world.colliders.length, floors, ceilingsAndFloors, solids };
   colliderGroups.set(world, groups);
   return groups;
 }
