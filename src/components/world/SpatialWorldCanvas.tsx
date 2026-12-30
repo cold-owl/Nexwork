@@ -1615,6 +1615,12 @@ export default function SpatialWorldCanvas() {
       const wantShadows = !isSw && prof.enableShadows && initialTier.shadows;
       renderer.shadowMap.enabled = wantShadows;
       keyLight.castShadow = wantShadows;
+      if (!wantShadows && keyLight.shadow.map) {
+        // A quality downgrade should return the shadow texture to the GPU budget,
+        // not only stop sampling it.
+        safeDisposeResource(keyLight.shadow.map);
+        keyLight.shadow.map = null;
+      }
       if (wantShadows && prof.shadowMapSize > 0) {
         const nextMapSize = prof.shadowMapSize;
         if (keyLight.shadow.mapSize.x !== nextMapSize || keyLight.shadow.mapSize.y !== nextMapSize) {
