@@ -50,6 +50,7 @@ import {
   NOCTURNE_CHOREOGRAPHY_STATE_EVENT,
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_INTERACTION_STATE_EVENT,
+  NOCTURNE_FORM_STATE_EVENT,
   NOCTURNE_TRANSFORM_EVENT,
   NOCTURNE_INTERIOR_ANCHOR_EVENT,
   NOCTURNE_OPEN_TERMINAL_EVENT,
@@ -63,6 +64,7 @@ import {
   type CameraStateSnapshot,
   type NocturneOrientationSnapshot,
   type SpatialInteractionStateSnapshot,
+  type PlayerFormStateEventDetail,
   type TransitJourneySnapshot,
 } from '../../lib/nocturneEvents';
 import {
@@ -240,6 +242,8 @@ export function UniversalRoomHudView({
   const [baysMenuOpen, setBaysMenuOpen] = useState(false);
   const [pendingConfirmAction, setPendingConfirmAction] =
     useState<ResolvedContextualHudAction | null>(null);
+  const [playerForm, setPlayerForm] = useState<'character' | 'vehicle'>('character');
+  const [playerTransforming, setPlayerTransforming] = useState(false);
 
   const asideRef = useRef<HTMLElement | null>(null);
   const toolsToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -826,14 +830,28 @@ export function UniversalRoomHudView({
 
           <button
             type="button"
+            disabled={playerTransforming}
             onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT))}
-            title="Transform between character and hover vehicle (V)"
-            aria-label="Transform character or vehicle"
+            title={
+              playerTransforming
+                ? 'Transformation in progress'
+                : playerForm === 'vehicle'
+                  ? 'Restore character form (V)'
+                  : 'Transform into hover vehicle (V)'
+            }
+            aria-label={
+              playerTransforming
+                ? 'Transformation in progress'
+                : playerForm === 'vehicle'
+                  ? 'Restore character form'
+                  : 'Transform into hover vehicle'
+            }
+            aria-busy={playerTransforming}
             data-testid="hud-transform-player"
-            className={`min-h-[32px] px-2 inline-flex items-center gap-1 border border-[#28616c] bg-[#12242c] hover:bg-[#1a3540] text-[#b7edf3] font-mono text-[9.5px] uppercase tracking-[0.07em] cursor-pointer shrink-0 ${motionClass} ${focusClass}`}
+            className={`min-h-[32px] px-2 inline-flex items-center gap-1 border border-[#28616c] bg-[#12242c] hover:bg-[#1a3540] text-[#b7edf3] font-mono text-[9.5px] uppercase tracking-[0.07em] cursor-pointer shrink-0 disabled:opacity-55 disabled:cursor-wait ${motionClass} ${focusClass}`}
           >
             <CarFront className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Form</span>
+            <span>{playerTransforming ? 'Shift…' : playerForm === 'vehicle' ? 'Character' : 'Vehicle'}</span>
           </button>
 
           <div aria-hidden="true" className="h-5 w-px bg-[#2b313c] mx-0.5 shrink-0" />
@@ -1081,6 +1099,13 @@ export function UniversalRoomHud({
       setInTransit(Boolean(detail?.active));
     };
 
+    const onPlayerForm = (e: Event) => {
+      const detail = (e as CustomEvent<PlayerFormStateEventDetail>).detail;
+      if (!detail) return;
+      setPlayerForm(detail.form);
+      setPlayerTransforming(detail.transitioning);
+    };
+
     const onInteraction = (e: Event) => {
       const detail = (e as CustomEvent<SpatialInteractionStateSnapshot>).detail;
       if (!detail) return;
@@ -1129,6 +1154,7 @@ export function UniversalRoomHud({
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
     window.addEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
     window.addEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
+    window.addEventListener(NOCTURNE_FORM_STATE_EVENT, onPlayerForm);
     window.addEventListener(NOCTURNE_INTERACTION_STATE_EVENT, onInteraction);
     window.addEventListener(NOCTURNE_CHOREOGRAPHY_STATE_EVENT, onChoreographyState);
 
@@ -1146,6 +1172,7 @@ export function UniversalRoomHud({
       window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
       window.removeEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
       window.removeEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
+      window.removeEventListener(NOCTURNE_FORM_STATE_EVENT, onPlayerForm);
       window.removeEventListener(NOCTURNE_INTERACTION_STATE_EVENT, onInteraction);
       window.removeEventListener(NOCTURNE_CHOREOGRAPHY_STATE_EVENT, onChoreographyState);
     };
