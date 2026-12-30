@@ -30,10 +30,6 @@ export interface NocturneRenderSettings {
   cameraMode: NocturneCameraMode;
   thirdPersonDistanceM: number;
   resolutionScale: 0.65 | 0.85 | 1.0 | 1.25;
-  shadows: boolean;
-  reflections: boolean;
-  bloom: boolean;
-  particles: boolean;
   crowdDensity: NocturneCrowdDensity;
   drawDistance: NocturneDrawDistance;
   ambientMotion: boolean;
@@ -46,10 +42,6 @@ export const DEFAULT_RENDER_SETTINGS: NocturneRenderSettings = {
   cameraMode: 'first-person',
   thirdPersonDistanceM: DEFAULT_THIRD_PERSON_DISTANCE_M,
   resolutionScale: 1.0,
-  shadows: true,
-  reflections: true,
-  bloom: true,
-  particles: true,
   crowdDensity: 'medium',
   drawDistance: 'far',
   ambientMotion: true,
@@ -137,10 +129,6 @@ function readSavedRenderSettings(): NocturneRenderSettings {
         parsed.resolutionScale === 1.25
           ? parsed.resolutionScale
           : DEFAULT_RENDER_SETTINGS.resolutionScale,
-      shadows: typeof parsed.shadows === 'boolean' ? parsed.shadows : DEFAULT_RENDER_SETTINGS.shadows,
-      reflections: typeof parsed.reflections === 'boolean' ? parsed.reflections : DEFAULT_RENDER_SETTINGS.reflections,
-      bloom: typeof parsed.bloom === 'boolean' ? parsed.bloom : DEFAULT_RENDER_SETTINGS.bloom,
-      particles: typeof parsed.particles === 'boolean' ? parsed.particles : DEFAULT_RENDER_SETTINGS.particles,
       crowdDensity:
         parsed.crowdDensity === 'off' ||
         parsed.crowdDensity === 'low' ||
