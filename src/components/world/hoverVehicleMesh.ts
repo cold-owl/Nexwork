@@ -6,6 +6,7 @@
  */
 
 import * as THREE from 'three';
+import { VEHICLE_MAX_SPEED_MPS } from '../../lib/nocturnePhysics';
 
 export interface HoverVehicleUpdate {
   x: number;
@@ -222,6 +223,30 @@ export function createHoverVehicle(): HoverVehicleRig {
   );
   dorsalLight.position.set(0, 0.89, -0.69);
 
+  const trailMat = material(new THREE.MeshBasicMaterial({
+    color: 0x4bdcf4,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  }));
+  const trailGeo = geometry(new THREE.CylinderGeometry(0.12, 0.34, 1.25, 8, 1, true));
+  trailGeo.rotateX(-Math.PI / 2);
+  const trails: THREE.Mesh[] = [];
+  for (const side of [-1, 1] as const) {
+    const trail = addMesh(
+      trailGeo,
+      trailMat,
+      bodyPivot,
+      side < 0 ? 'vehicle-left-energy-trail' : 'vehicle-right-energy-trail',
+    );
+    trail.position.set(side * 0.48, 0.43, -2.02);
+    trail.visible = false;
+    trail.castShadow = false;
+    trail.receiveShadow = false;
+    trails.push(trail);
+  }
+
   // A small deterministic point cloud gives the transformation a visible energy
   // gather/scatter moment without a post-processing dependency or unbounded particles.
   const particleCount = 28;
@@ -282,7 +307,7 @@ export function createHoverVehicle(): HoverVehicleRig {
       if (disposed) return;
       const dt = Number.isFinite(input.dtSec) ? Math.max(0, Math.min(0.1, input.dtSec)) : 0;
       elapsed += input.reducedMotion ? 0 : dt;
-      const speedRatio = clamp(Math.abs(input.speedMps) / 22, 0, 1.25);
+      const speedRatio = clamp(Math.abs(input.speedMps) / VEHICLE_MAX_SPEED_MPS, 0, 1.25);
       const driftRatio = clamp(input.lateralSpeedMps / 10, -1, 1);
 
       root.position.set(input.x, input.y, input.z);
@@ -306,6 +331,12 @@ export function createHoverVehicle(): HoverVehicleRig {
         particleGeo.computeBoundingSphere();
       }
 
+      const trailActive = !input.reducedMotion && speedRatio > 0.10;
+      for (const trail of trails) {
+        trail.visible = trailActive;
+        trail.scale.set(1, 0.20 + speedRatio * 1.15 + (input.boost ? 0.45 : 0), 1);
+      }
+      trailMat.opacity = trailActive ? 0.08 + speedRatio * 0.22 + (input.boost ? 0.12 : 0) : 0;
       thrusterMat.emissiveIntensity = 0.55 + speedRatio * 1.15 + (input.boost ? 0.65 : 0);
       glowMat.opacity = 0.42 + speedRatio * 0.40 + (input.boost ? 0.18 : 0);
       canopyMat.emissiveIntensity = 0.30 + speedRatio * 0.18;
