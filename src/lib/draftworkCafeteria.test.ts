@@ -221,6 +221,13 @@ describe('draftworkCafeteria', () => {
     assert.equal(DRAFTWORK_CAFETERIA_INTERACTABLES.length, 6);
   });
 
+  it('keeps the espresso action truthful until an ordering workflow exists', () => {
+    const espresso = getCafeteriaInteractableSpec('commons:cafeteria:int:espresso');
+    assert.ok(espresso);
+    assert.equal(espresso.actionLabel, 'Chat at espresso bar');
+    assert.doesNotMatch(espresso.actionLabel, /\\b(order|buy|purchase|checkout)\\b/i);
+  });
+
   it('resolves world coordinates, location identity, and social registry membership canonically', () => {
     const commons = getMegabuildingSpec('commons');
     assert.ok(commons);
