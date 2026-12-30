@@ -23,6 +23,8 @@ import {
 import { locatePlayerInWorld, MEGABUILDING_SPECS, getPlazaSpawnWorld } from './nocturneBuildingSpecs.ts';
 import { getStationByDistrict } from './nocturneTransit.ts';
 import { parseAndValidateClientMessage } from './nocturneRealtime.ts';
+import { DRAFTWORK_CAFETERIA_ID } from './draftworkCafeteria.ts';
+import { DRAFTWORK_PARK_ID } from './draftworkPark.ts';
 
 describe('Authoritative physical World location identity', () => {
   it('resolves registered workrooms strictly by canonical roomId even if display labels change', () => {
@@ -120,6 +122,52 @@ describe('Authoritative physical World location identity', () => {
       assert.equal(resolved.locationKind, loc.nearPlaza ? 'plaza' : 'exterior');
       assert.equal(resolved.isRegisteredRoom, false);
       assert.equal(resolved.districtId, loc.districtId);
+    }
+  });
+
+  it('preserves dedicated Cafeteria and Park identities in physical and participant location resolution', () => {
+    const cafe = resolvePhysicalWorldLocation({
+      districtId: 'commons',
+      insideBuilding: true,
+      roomId: DRAFTWORK_CAFETERIA_ID,
+      buildingId: buildBuildingId('commons'),
+      floorIndex: 0,
+    });
+    assert.equal(cafe.locationId, DRAFTWORK_CAFETERIA_ID);
+    assert.equal(cafe.locationKind, 'atrium');
+    assert.equal(cafe.districtId, 'commons');
+    assert.equal(cafe.buildingId, buildBuildingId('commons'));
+    const cafeTarget = resolveParticipantLocationTarget({
+      roomId: cafe.locationId,
+      districtId: cafe.districtId,
+      locationKind: cafe.locationKind,
+      buildingId: cafe.buildingId,
+    });
+    assert.equal(cafeTarget.ok, true);
+    if (cafeTarget.ok) {
+      assert.equal(cafeTarget.locationId, DRAFTWORK_CAFETERIA_ID);
+      assert.ok(cafeTarget.label.includes('Cafeteria'));
+      assert.equal(cafeTarget.route, null);
+    }
+
+    const park = resolvePhysicalWorldLocation({
+      districtId: 'commons',
+      insideBuilding: false,
+      playerY: 0,
+      nearPlaza: true,
+    });
+    assert.equal(park.locationId, DRAFTWORK_PARK_ID);
+    assert.equal(park.locationKind, 'plaza');
+    const parkTarget = resolveParticipantLocationTarget({
+      roomId: park.locationId,
+      districtId: park.districtId,
+      locationKind: park.locationKind,
+    });
+    assert.equal(parkTarget.ok, true);
+    if (parkTarget.ok) {
+      assert.equal(parkTarget.locationId, DRAFTWORK_PARK_ID);
+      assert.ok(parkTarget.label.includes('Draftwork Park'));
+      assert.equal(parkTarget.route, null);
     }
   });
 
