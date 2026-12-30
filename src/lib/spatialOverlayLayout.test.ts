@@ -304,6 +304,24 @@ test('4. Responsive geometry guarantees zero overlap across desktop, tablet, mob
       }
     }
   }
+
+  const tabletLayout = computeSpatialOverlayLayout({
+    viewportWidth: 820,
+    viewportHeight: 1180,
+    coarsePointer: true,
+    hudVisible: true,
+    joystickVisible: true,
+  });
+  const phoneLayout = computeSpatialOverlayLayout({
+    viewportWidth: 390,
+    viewportHeight: 844,
+    coarsePointer: true,
+    hudVisible: true,
+    joystickVisible: true,
+  });
+  assert.equal(tabletLayout.joystick.sizePx, 96);
+  assert.equal(phoneLayout.joystick.sizePx, 84);
+  assert.ok(tabletLayout.joystick.sizePx > phoneLayout.joystick.sizePx);
 });
 
 test('5. Source wiring invariants confirm zero duplicate controls, clean stacking context, and Escape/portal cleanup', () => {

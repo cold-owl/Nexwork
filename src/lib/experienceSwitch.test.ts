@@ -167,7 +167,7 @@ test('getActivePresentationSlot hides project sanctuary when exploring World on 
   );
 });
 
-test('UnifiedTopBar gates Work/World switch strictly on worldEligible with no duplicate nav bar or renderer', () => {
+test('UnifiedTopBar exposes Work/World switch across all viewports while keeping 3D settings gated and avoiding duplicate renderers', () => {
   const topBarSrc = readFileSync(resolve(process.cwd(), 'src/components/world/UnifiedTopBar.tsx'), 'utf8');
   const appLayoutSrc = readFileSync(resolve(process.cwd(), 'src/components/layout/AppLayout.tsx'), 'utf8');
   const appSrc = readFileSync(resolve(process.cwd(), 'src/App.tsx'), 'utf8');
@@ -176,10 +176,7 @@ test('UnifiedTopBar gates Work/World switch strictly on worldEligible with no du
   assert.ok(topBarSrc.includes('data-testid="experience-mode-switch"'));
   assert.ok(topBarSrc.includes('data-testid="switch-to-work-button"'));
   assert.ok(topBarSrc.includes('data-testid="switch-to-world-button"'));
-  assert.ok(
-    /\{worldEligible \? \([\s\S]*?data-testid="experience-mode-switch"/.test(topBarSrc),
-    'Work | World switch must be gated behind worldEligible so mobile never sees World launch controls',
-  );
+  assert.ok(topBarSrc.includes('{worldEligible && settingsOpen ?'));
   assert.ok(appLayoutSrc.includes('enterWorld()'));
   assert.ok(appLayoutSrc.includes('onClick={openWork}'));
   assert.equal((appSrc.match(/<Routes\b/g) ?? []).length, 1);

@@ -655,16 +655,25 @@ function sampleSupportY(
   // Query only floor buckets overlapping the player's support footprint.
   const cache = getColliderGroups(world);
   const scratch = getPhysicsStepScratch(world);
+  const floorPad = footprintRadiusM * 0.5;
   const floorCandidates = queryColliderGrid(
     cache.floorGrid,
     cache.globalFloors,
     x,
     z,
-    footprintRadiusM * 0.5,
+    floorPad,
     scratch.nearbyFloors,
     scratch.nearbyFloorSet,
   );
   for (const c of floorCandidates) {
+    if (
+      x + floorPad < c.minX ||
+      x - floorPad > c.maxX ||
+      z + floorPad < c.minZ ||
+      z - floorPad > c.maxZ
+    ) {
+      continue;
+    }
     if (c.maxY <= maxReachY && c.maxY > supportY) {
       supportY = c.maxY;
     }
@@ -713,16 +722,25 @@ function sampleCeilingY(
   let ceilingY = Infinity;
   const cache = getColliderGroups(world);
   const scratch = getPhysicsStepScratch(world);
+  const ceilingPad = footprintRadiusM * 0.65;
   const ceilingCandidates = queryColliderGrid(
     cache.ceilingGrid,
     cache.globalCeilingsAndFloors,
     x,
     z,
-    footprintRadiusM * 0.65,
+    ceilingPad,
     scratch.nearbyCeilings,
     scratch.nearbyCeilingSet,
   );
   for (const c of ceilingCandidates) {
+    if (
+      x + ceilingPad < c.minX ||
+      x - ceilingPad > c.maxX ||
+      z + ceilingPad < c.minZ ||
+      z - ceilingPad > c.maxZ
+    ) {
+      continue;
+    }
     // Ignore slabs below the player's waist
     if (c.minY > currentY + 0.6 && c.minY < ceilingY) {
       ceilingY = c.minY;
@@ -814,38 +832,14 @@ export function stepPlayerPhysics(
   const isRunning = !vehicleMode && (input.pace ? input.pace !== 'walk' : input.run) && worldMove.speedMps > 0.05;
 
   // Vehicle steering turns the same player body. Momentum follows behind the
-  // changing heading, creating natural drift without adding another physics body.
+  // changing heading, integrated per substep below for 30-165 Hz determinism.
   let vehicleYaw = state.yaw;
-  let vehicleDesiredVx = worldMove.x;
-  let vehicleDesiredVz = worldMove.z;
-  if (vehicleMode) {
-    const currentForward = computeHorizontalForward(state.yaw);
-    const signedSpeed = state.vx * currentForward.x + state.vz * currentForward.z;
-    const speedRatio = Math.min(1, Math.abs(signedSpeed) / Math.max(1, VEHICLE_MAX_SPEED_MPS * 0.65));
-    const steering = Number.isFinite(input.moveX) ? Math.max(-1, Math.min(1, input.moveX)) : 0;
-    const reverseFactor = signedSpeed < -0.2 ? -1 : 1;
-    const yawDelta = steering * reverseFactor * VEHICLE_TURN_RATE_RAD_S * (0.22 + speedRatio * 0.78) * dt;
-    const rawYaw = state.yaw + yawDelta;
-    vehicleYaw = ((rawYaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-
-    const forward = computeHorizontalForward(vehicleYaw);
-    const throttle = Number.isFinite(input.moveZ) ? Math.max(-1, Math.min(1, input.moveZ)) : 0;
-    const currentSpeedAlongHeading = state.vx * forward.x + state.vz * forward.z;
-    let targetSignedSpeed = currentSpeedAlongHeading;
-    if (throttle > 0.01) {
-      targetSignedSpeed = Math.min(maxSpeed, throttle * maxSpeed);
-    } else if (throttle < -0.01) {
-      targetSignedSpeed = Math.max(-VEHICLE_REVERSE_SPEED_MPS, throttle * VEHICLE_REVERSE_SPEED_MPS);
-    } else {
-      const coastStep = VEHICLE_COAST_DECEL_MPS2 * dt;
-      targetSignedSpeed =
-        Math.abs(currentSpeedAlongHeading) <= coastStep
-          ? 0
-          : currentSpeedAlongHeading - Math.sign(currentSpeedAlongHeading) * coastStep;
-    }
-    vehicleDesiredVx = forward.x * targetSignedSpeed;
-    vehicleDesiredVz = forward.z * targetSignedSpeed;
-  }
+  const vehicleSteering = vehicleMode && Number.isFinite(input.moveX)
+    ? Math.max(-1, Math.min(1, input.moveX))
+    : 0;
+  const vehicleThrottle = vehicleMode && Number.isFinite(input.moveZ)
+    ? Math.max(-1, Math.min(1, input.moveZ))
+    : 0;
 
   if (!vehicleMode && input.dashPressed && dashCooldownRemainingSec <= 0) {
     const fallbackForward = computeHorizontalForward(state.yaw);
@@ -887,16 +881,13 @@ export function stepPlayerPhysics(
       }
     }
   }
-  const desiredVx = vehicleMode ? vehicleDesiredVx : worldMove.x + walkwayVx;
-  const desiredVz = vehicleMode ? vehicleDesiredVz : worldMove.z + walkwayVz;
+  const desiredVx = vehicleMode ? 0 : worldMove.x + walkwayVx;
+  const desiredVz = vehicleMode ? 0 : worldMove.z + walkwayVz;
 
   const useAccel = Boolean(input.useAcceleration);
-  let simVx = useAccel ? state.vx : desiredVx;
-  let simVz = useAccel ? state.vz : desiredVz;
-  if (vehicleMode) {
-    simVx = state.vx;
-    simVz = state.vz;
-  }
+  const needsSubsteppedIntegration = useAccel || vehicleMode;
+  let simVx = needsSubsteppedIntegration ? state.vx : desiredVx;
+  let simVz = needsSubsteppedIntegration ? state.vz : desiredVz;
   // A dash is a real velocity impulse, then remains inside the same collision solver.
   if (dashStartedThisStep) {
     simVx = dashDirX * DASH_SPEED_MPS;
@@ -904,15 +895,15 @@ export function stepPlayerPhysics(
   }
 
   // Fixed-maximum substep duration ensures deterministic acceleration/deceleration
-  // under variable frame rates while preventing high-speed collision tunneling.
+  // and vehicle steering under variable frame rates while preventing tunneling.
   const peakSpeed = Math.max(
-    Math.hypot(desiredVx, desiredVz),
+    vehicleMode ? maxSpeed : Math.hypot(desiredVx, desiredVz),
     Math.hypot(simVx, simVz),
     dashRemainingSec > 0 ? DASH_SPEED_MPS : 0,
   );
   const moveDist = peakSpeed * dt;
   const distSubSteps = Math.ceil(moveDist / MAX_LOCOMOTION_SUBSTEP_DIST_M);
-  const timeSubSteps = useAccel ? Math.ceil(dt / MAX_LOCOMOTION_SUBSTEP_SEC) : 1;
+  const timeSubSteps = needsSubsteppedIntegration ? Math.ceil(dt / MAX_LOCOMOTION_SUBSTEP_SEC) : 1;
   const subSteps = Math.max(1, distSubSteps, timeSubSteps);
   const subDt = dt / subSteps;
 
@@ -929,13 +920,39 @@ export function stepPlayerPhysics(
 
   for (let s = 0; s < subSteps; s++) {
     const dashActive = dashRemainingSec > 0;
-    const targetVx = dashActive ? dashDirX * DASH_SPEED_MPS : desiredVx;
-    const targetVz = dashActive ? dashDirZ * DASH_SPEED_MPS : desiredVz;
-    if (useAccel) {
+    let targetVx = dashActive ? dashDirX * DASH_SPEED_MPS : desiredVx;
+    let targetVz = dashActive ? dashDirZ * DASH_SPEED_MPS : desiredVz;
+    if (vehicleMode) {
+      const currentForward = computeHorizontalForward(vehicleYaw);
+      const signedSpeed = simVx * currentForward.x + simVz * currentForward.z;
+      const speedRatio = Math.min(1, Math.abs(signedSpeed) / Math.max(1, VEHICLE_MAX_SPEED_MPS * 0.65));
+      const reverseFactor = signedSpeed < -0.2 ? -1 : 1;
+      const yawDelta = vehicleSteering * reverseFactor * VEHICLE_TURN_RATE_RAD_S * (0.22 + speedRatio * 0.78) * subDt;
+      const rawYaw = vehicleYaw + yawDelta;
+      vehicleYaw = ((rawYaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+
+      const forward = computeHorizontalForward(vehicleYaw);
+      const currentSpeedAlongHeading = simVx * forward.x + simVz * forward.z;
+      let targetSignedSpeed = currentSpeedAlongHeading;
+      if (vehicleThrottle > 0.01) {
+        targetSignedSpeed = Math.min(maxSpeed, vehicleThrottle * maxSpeed);
+      } else if (vehicleThrottle < -0.01) {
+        targetSignedSpeed = Math.max(-VEHICLE_REVERSE_SPEED_MPS, vehicleThrottle * VEHICLE_REVERSE_SPEED_MPS);
+      } else {
+        const coastStep = VEHICLE_COAST_DECEL_MPS2 * subDt;
+        targetSignedSpeed =
+          Math.abs(currentSpeedAlongHeading) <= coastStep
+            ? 0
+            : currentSpeedAlongHeading - Math.sign(currentSpeedAlongHeading) * coastStep;
+      }
+      targetVx = forward.x * targetSignedSpeed;
+      targetVz = forward.z * targetSignedSpeed;
+    }
+    if (needsSubsteppedIntegration) {
       const nextVel = stepVelocityWithAcceleration(simVx, simVz, targetVx, targetVz, subDt, {
         accelerationMps2: vehicleMode ? VEHICLE_ACCEL_MPS2 : input.accelerationMps2,
         decelerationMps2: vehicleMode
-          ? (Math.abs(input.moveZ) > 0.05 ? VEHICLE_BRAKE_MPS2 : VEHICLE_COAST_DECEL_MPS2)
+          ? (Math.abs(vehicleThrottle) > 0.05 ? VEHICLE_BRAKE_MPS2 : VEHICLE_COAST_DECEL_MPS2)
           : input.decelerationMps2,
       });
       simVx = nextVel.vx;
@@ -1017,7 +1034,7 @@ export function stepPlayerPhysics(
 
     // Re-sync velocity when a solid obstruction clipped horizontal displacement
     // so momentum never accumulates invisibly into walls or closed doors.
-    if (useAccel && subDt > 1e-6) {
+    if (needsSubsteppedIntegration && subDt > 1e-6) {
       const displacedX = x - stepStartX;
       const displacedZ = z - stepStartZ;
       const expectedStepDist = Math.hypot(simVx * subDt, simVz * subDt);
@@ -1071,7 +1088,9 @@ export function stepPlayerPhysics(
     vehicleMode ? VEHICLE_COLLISION_RADIUS_M : PLAYER_RADIUS_M,
     supportSampleScratch,
   );
-  const grounded = Math.abs(y - finalSupport.supportY) < 0.05;
+  // Only snap to ground when stationary/descending; upward jump impulse (vy > 0)
+  // must stay airborne even on 120-240 Hz frames where frame-1 rise is < 0.05 m.
+  const grounded = vy <= 0 && Math.abs(y - finalSupport.supportY) < 0.05;
   if (grounded) {
     y = finalSupport.supportY;
     vy = 0;
@@ -1090,9 +1109,9 @@ export function stepPlayerPhysics(
     x,
     y,
     z,
-    vx: useAccel ? simVx : actualVx,
+    vx: needsSubsteppedIntegration ? simVx : actualVx,
     vy,
-    vz: useAccel ? simVz : actualVz,
+    vz: needsSubsteppedIntegration ? simVz : actualVz,
     yaw: nextYaw,
     pitch: state.pitch,
     grounded,

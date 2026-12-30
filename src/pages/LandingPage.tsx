@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Compass } from 'lucide-react';
 import { useWorld } from '../app/WorldContext';
+import { useSpatial } from '../app/SpatialContext';
 import { useTheme } from '../app/ThemeContext';
 import { useWorldAvailability } from '../hooks/useWorldAvailability';
 import {
@@ -9,8 +10,10 @@ import {
   WORLD_WAYSTONE_ARTIFACT,
 } from '../lib/illustratedSpatialSystem';
 import { NOCTURNE_PLACES } from '../lib/nocturneNavigation';
+import { isWalkingCameraMode } from '../lib/thirdPersonCamera';
 import {
   NOCTURNE_HOME_ROAM_EVENT,
+  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
   type NocturneOrientationSnapshot,
@@ -28,16 +31,23 @@ import { LazyIllustratedArtifactViewport } from '../components/world/LazyIllustr
  */
 export default function LandingPage() {
   const navigate = useNavigate();
-  const { recentProjects, travelToPhysicalDestination, beginInAppNavigation } = useWorld();
+  const {
+    recentProjects,
+    travelToPhysicalDestination,
+    beginInAppNavigation,
+    setViewMode,
+    setWorkspaceMode,
+  } = useWorld();
+  const { renderSettings, updateRenderSettings } = useSpatial();
   const { theme } = useTheme();
   const worldAvailability = useWorldAvailability();
-  const worldEligible = worldAvailability.eligible;
+  const full3DEligible = worldAvailability.full3DEligible;
   const [inTransit, setInTransit] = useState(false);
   const [awayFromArrival, setAwayFromArrival] = useState(false);
   const [roaming, setRoaming] = useState(false);
 
   useEffect(() => {
-    if (!worldEligible) return;
+    if (!full3DEligible) return;
     const onJourney = (ev: Event) => {
       const detail = (ev as CustomEvent<TransitJourneySnapshot>).detail;
       setInTransit(Boolean(detail?.active));
@@ -61,112 +71,12 @@ export default function LandingPage() {
       window.removeEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
       window.removeEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
     };
-  }, [worldEligible]);
+  }, [full3DEligible]);
 
   const latestProject = recentProjects[0] ?? null;
   const destinations = NOCTURNE_PLACES.filter((p) => p.id !== 'central-nexus')
     .slice()
     .sort((a, b) => a.code.localeCompare(b.code));
-
-  if (!worldEligible) {
-    const openWorkRoute = (route: string) => {
-      beginInAppNavigation(route);
-      navigate(route);
-    };
-
-    return (
-      <div
-        data-testid="mobile-work-home"
-        className="min-h-full w-full bg-canvas text-ink px-4 sm:px-6 pt-8 pb-12"
-      >
-        <div className="max-w-2xl mx-auto flex flex-col gap-8">
-          <header className="space-y-3 border-b border-[var(--sketch-outline)]/28 pb-6">
-            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-accent">
-              Draftwork · Workspace
-            </p>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.03em] leading-[1.12] text-ink">
-              Build, track, and ship projects from anywhere.
-            </h1>
-            <p className="text-sm text-ink-secondary leading-relaxed max-w-[54ch]">
-              {worldAvailability.message ??
-                'All Draftwork Work tools, projects, tasks, and collaboration remain available here.'}
-            </p>
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => openWorkRoute('/discover')}
-                className="min-h-[40px] px-4 bg-accent-solid hover:bg-accent-solid-hover text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <span>Open Discover</span>
-                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => openWorkRoute('/dashboard')}
-                className="min-h-[40px] px-4 border border-[var(--sketch-outline)]/35 hover:border-accent text-ink text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <span>Dashboard</span>
-              </button>
-              {latestProject ? (
-                <Link
-                  to={`/projects/${encodeURIComponent(latestProject.slug)}`}
-                  onClick={() =>
-                    beginInAppNavigation(`/projects/${encodeURIComponent(latestProject.slug)}`)
-                  }
-                  className="min-h-[40px] px-1 inline-flex items-center gap-1 text-xs font-bold text-accent hover:underline"
-                >
-                  <span className="truncate max-w-[200px]">Resume: {latestProject.name}</span>
-                  <ArrowUpRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                </Link>
-              ) : null}
-            </div>
-          </header>
-
-          <nav aria-label="Workspace sections" className="divide-y divide-line">
-            {destinations.map((place) => {
-              const inkHex =
-                theme === 'dark'
-                  ? DISTRICT_INK_ACCENTS[place.id].dark
-                  : DISTRICT_INK_ACCENTS[place.id].light;
-              return (
-                <Link
-                  key={place.id}
-                  to={place.route}
-                  data-testid={`district-signpost-${place.id}`}
-                  data-district-id={place.id}
-                  data-target-route={place.route}
-                  onClick={() => beginInAppNavigation(place.route)}
-                  className="group py-3.5 flex items-center justify-between gap-4 hover:text-accent transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="font-mono text-[10px] font-bold shrink-0"
-                        style={{ color: inkHex }}
-                        aria-hidden="true"
-                      >
-                        {place.code}
-                      </span>
-                      <span className="text-[14px] font-bold text-ink group-hover:text-accent truncate">
-                        {place.label}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 pl-6 text-xs text-ink-secondary line-clamp-2">
-                      {place.purpose}
-                    </p>
-                  </div>
-                  <ArrowUpRight
-                    className="w-4 h-4 text-ink-muted group-hover:text-accent shrink-0"
-                    aria-hidden="true"
-                  />
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
-      </div>
-    );
-  }
 
   if (inTransit || awayFromArrival || roaming) {
     return null;
@@ -180,13 +90,21 @@ export default function LandingPage() {
     });
   };
 
+  const openDiscoverWork = () => {
+    beginInAppNavigation('/discover');
+    navigate('/discover');
+  };
+
   const groundGradient =
     theme === 'dark'
       ? 'linear-gradient(180deg, rgba(19,23,38,0) 0%, rgba(19,23,38,0.68) 65%, rgba(19,23,38,0.92) 100%)'
       : 'linear-gradient(180deg, rgba(242,232,212,0) 0%, rgba(242,232,212,0.72) 65%, rgba(242,232,212,0.94) 100%)';
 
   return (
-    <div className="relative h-full w-full pointer-events-none flex flex-col justify-end">
+    <div
+      data-testid={full3DEligible ? undefined : 'mobile-world-home'}
+      className="relative h-full w-full pointer-events-none flex flex-col justify-end"
+    >
       {/* Ground-level horizon gradient anchoring the open world signage */}
       <div
         aria-hidden="true"
@@ -211,15 +129,21 @@ export default function LandingPage() {
             <div className="min-w-0">
               <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-accent flex items-center gap-1.5">
                 <Compass className="w-3 h-3 shrink-0" aria-hidden="true" />
-                <span className="truncate">Central Nexus · Arrival Courtyard</span>
+                <span className="truncate">
+                  {full3DEligible
+                    ? 'Central Nexus · Arrival Courtyard'
+                    : 'Central Nexus · Map'}
+                </span>
               </p>
               <h1 className="mt-0.5 font-display text-lg sm:text-2xl font-bold tracking-[-0.025em] text-ink leading-tight">
-                Select a district or walk the city.
+                {full3DEligible
+                  ? 'Select a district or walk the city.'
+                  : 'Explore a district.'}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-4 text-xs font-bold shrink-0">
+          <div className="flex items-center gap-3 sm:gap-4 text-xs font-bold shrink-0">
             {latestProject ? (
               <Link
                 to={`/projects/${encodeURIComponent(latestProject.slug)}`}
@@ -229,18 +153,40 @@ export default function LandingPage() {
                 <ArrowUpRight className="w-3 h-3 shrink-0" aria-hidden="true" />
               </Link>
             ) : null}
-            <button
-              type="button"
-              onClick={() => {
-                setRoaming(true);
-                window.dispatchEvent(
-                  new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }),
-                );
-              }}
-              className="pb-0.5 border-b-2 border-accent text-accent hover:text-ink hover:border-ink cursor-pointer transition-colors whitespace-nowrap"
-            >
-              Walk streets
-            </button>
+            {full3DEligible ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setRoaming(true);
+                  setWorkspaceMode('explore');
+                  setViewMode('district');
+                  if (!isWalkingCameraMode(renderSettings.cameraMode)) {
+                    updateRenderSettings({ cameraMode: 'third-person' });
+                  }
+                  window.dispatchEvent(
+                    new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }),
+                  );
+                  window.dispatchEvent(
+                    new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
+                      detail: { districtId: 'central-nexus', intentAlreadySet: true },
+                    }),
+                  );
+                }}
+                className="pb-0.5 border-b-2 border-accent text-accent hover:text-ink hover:border-ink cursor-pointer transition-colors whitespace-nowrap"
+              >
+                Walk streets
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="mobile-open-work-button"
+                onClick={openDiscoverWork}
+                className="min-h-[36px] px-3 bg-accent-solid hover:bg-accent-solid-hover text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <span>Open Work</span>
+                <ArrowUpRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
 

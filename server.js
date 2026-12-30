@@ -4274,8 +4274,6 @@ var DEFAULT_PERSONALIZATION_PREFS = {
   preferredStartDistrict: "central-nexus",
   preferredLayout: "split",
   interfaceDensity: "comfortable",
-  cameraSensitivity: 1,
-  movementSpeed: 1,
   reducedMotionOverride: "system",
   adaptiveRecommendations: true,
   dismissedRecommendationIds: [],
@@ -4295,10 +4293,6 @@ var VALID_DISTRICTS = /* @__PURE__ */ new Set([
   "exchange",
   "the-academy"
 ]);
-function clampNum(val, min, max, fallback) {
-  if (typeof val !== "number" || !Number.isFinite(val)) return fallback;
-  return Math.max(min, Math.min(max, Number(val.toFixed(2))));
-}
 function sanitizeShortText(val, maxLen) {
   if (typeof val !== "string") return "";
   return val.replace(/[\u0000-\u001f\u007f]/g, "").replace(/[<>]/g, "").trim().slice(0, maxLen);
@@ -4343,8 +4337,6 @@ function sanitizePersonalizationPrefs(raw) {
     preferredStartDistrict,
     preferredLayout,
     interfaceDensity,
-    cameraSensitivity: clampNum(p.cameraSensitivity, 0.5, 2, DEFAULT_PERSONALIZATION_PREFS.cameraSensitivity),
-    movementSpeed: clampNum(p.movementSpeed, 0.7, 1.4, DEFAULT_PERSONALIZATION_PREFS.movementSpeed),
     reducedMotionOverride,
     adaptiveRecommendations: typeof p.adaptiveRecommendations === "boolean" ? p.adaptiveRecommendations : DEFAULT_PERSONALIZATION_PREFS.adaptiveRecommendations,
     dismissedRecommendationIds,
@@ -4753,6 +4745,33 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
       }
     }
   }
+  function broadcastPresencePosition(sender, nowMs) {
+    const participant = sender.participant;
+    const update = {
+      type: "presence:position",
+      userId: participant.userId,
+      districtId: participant.districtId,
+      roomId: participant.roomId,
+      locationKind: participant.locationKind ?? null,
+      buildingId: participant.buildingId ?? null,
+      stationId: participant.stationId ?? null,
+      x: participant.x,
+      y: participant.y,
+      z: participant.z,
+      yaw: participant.yaw,
+      updatedAt: participant.updatedAt
+    };
+    for (const peer of clients) {
+      const peerUser = resolveActiveClientUser(peer);
+      if (!peerUser) {
+        revokeClient(peer, "Session expired or revoked.");
+        continue;
+      }
+      if (canViewerSeeParticipant(peerUser, participant, nowMs)) {
+        sendJson(peer.socket, update);
+      }
+    }
+  }
   function hasOtherFreshSocket(userId, excluding, nowMs) {
     for (const c of clients) {
       if (c !== excluding && c.userId === userId && isPresenceFresh(c.participant.updatedAt, nowMs)) {
@@ -4925,9 +4944,11 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
           if (msg.buildingId) client.participant.buildingId = msg.buildingId;
           if (msg.stationId) client.participant.stationId = msg.stationId;
         }
+        const wasInWorld = client.participant.inWorld !== false;
         client.participant.inWorld = true;
         client.participant.updatedAt = currentMs;
-        broadcastPresenceUpdate(client, currentMs);
+        if (wasInWorld) broadcastPresencePosition(client, currentMs);
+        else broadcastPresenceUpdate(client, currentMs);
         return;
       }
       const activeUser = resolveActiveClientUser(client);

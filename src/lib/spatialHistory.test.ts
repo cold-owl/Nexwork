@@ -277,9 +277,12 @@ test('REPLACE overwrites the current slot while preserving forward history', () 
   assert.equal(state.currentIdx, 0);
 });
 
-test('matchesPendingIntentTarget honors query params when target includes them', () => {
+test('matchesPendingIntentTarget honors query params and rejects distinct room-selecting query variants', () => {
   assert.equal(matchesPendingIntentTarget('/wallet?section=dp', '/wallet?section=dp', '/wallet'), true);
   assert.equal(matchesPendingIntentTarget('/wallet?section=dp', '/wallet?section=gaming', '/wallet'), false);
-  assert.equal(matchesPendingIntentTarget('/wallet', '/wallet?section=gaming', '/wallet'), true);
+  assert.equal(matchesPendingIntentTarget('/wallet', '/wallet?sort=recent', '/wallet'), true);
+  assert.equal(matchesPendingIntentTarget('/wallet', '/wallet?section=gaming', '/wallet'), false);
+  assert.equal(matchesPendingIntentTarget('/discover', '/discover?q=rust', '/discover'), true);
+  assert.equal(matchesPendingIntentTarget('/discover', '/discover?view=roadmap', '/discover'), false);
   assert.equal(matchesPendingIntentTarget(undefined, '/wallet', '/wallet'), true);
 });

@@ -10,6 +10,7 @@ import {
   THIRD_PERSON_MIN_COLLISION_DISTANCE_M,
   THIRD_PERSON_MIN_HEIGHT_ABOVE_GROUND_M,
   THIRD_PERSON_SHOULDER_OFFSET_M,
+  checkCameraVolumeClearance,
   clampThirdPersonBoomPitch,
   clampThirdPersonDistance,
   computeSafeThirdPersonDistance,
@@ -496,3 +497,28 @@ test('hysteresis prevents repeated camera popping around obstruction boundaries'
   assert.ok(maxExpansionPop < 0.12, `expected gentle damped recovery (< 0.12m/frame), got ${maxExpansionPop.toFixed(4)}m`);
   assert.ok(Math.max(...deltas) > 0, 'still smoothly begins recovering when clear');
 });
+
+test('checkCameraVolumeClearance returns promptly for empty, non-solid, and far-away colliders', () => {
+  const t0 = performance.now();
+  const empty = checkCameraVolumeClearance({ x: 0, y: 1.5, z: 0 }, []);
+  assert.equal(empty.clear, true);
+  assert.equal(empty.surfaceDistanceM, Infinity);
+  assert.equal(empty.colliderId, null);
+
+  const nonSolidOnly: AABBCollider[] = [
+    { id: 'curb-only', category: 'curb', minX: -2, maxX: 2, minY: 0, maxY: 0.2, minZ: -2, maxZ: 2 },
+  ];
+  const nonSolidRes = checkCameraVolumeClearance({ x: 0, y: 1.5, z: 0 }, nonSolidOnly);
+  assert.equal(nonSolidRes.clear, true);
+  assert.equal(nonSolidRes.colliderId, null);
+
+  const farWall: AABBCollider[] = [makeWall('far-wall', 900, 902, 0, 4, 900, 902)];
+  const farRes = checkCameraVolumeClearance({ x: 0, y: 1.5, z: 0 }, farWall);
+  assert.equal(farRes.clear, true);
+  assert.equal(farRes.colliderId, 'far-wall');
+  assert.ok(Math.abs(farRes.surfaceDistanceM - Math.hypot(900, 900)) < 1e-6);
+
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 200, `expected bounded clearance queries under 200ms, took ${elapsedMs.toFixed(1)}ms`);
+});
+

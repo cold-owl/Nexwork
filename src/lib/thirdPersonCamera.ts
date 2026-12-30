@@ -28,6 +28,15 @@ interface CameraColliderIndex {
   sourceLength: number;
   grid: Map<string, AABBCollider[]>;
   global: AABBCollider[];
+  hasGridColliders: boolean;
+  gridMinX: number;
+  gridMaxX: number;
+  gridMinZ: number;
+  gridMaxZ: number;
+  gridMinCellX: number;
+  gridMaxCellX: number;
+  gridMinCellZ: number;
+  gridMaxCellZ: number;
   candidates: AABBCollider[];
   candidateSet: Set<AABBCollider>;
 }
@@ -45,6 +54,16 @@ function getCameraColliderIndex(colliders: readonly AABBCollider[]): CameraColli
 
   const grid = new Map<string, AABBCollider[]>();
   const global: AABBCollider[] = [];
+  let hasGridColliders = false;
+  let gridMinX = Infinity;
+  let gridMaxX = -Infinity;
+  let gridMinZ = Infinity;
+  let gridMaxZ = -Infinity;
+  let gridMinCellX = Infinity;
+  let gridMaxCellX = -Infinity;
+  let gridMinCellZ = Infinity;
+  let gridMaxCellZ = -Infinity;
+
   for (const collider of colliders) {
     const minCellX = Math.floor(collider.minX / CAMERA_COLLIDER_GRID_CELL_M);
     const maxCellX = Math.floor(collider.maxX / CAMERA_COLLIDER_GRID_CELL_M);
@@ -55,6 +74,15 @@ function getCameraColliderIndex(colliders: readonly AABBCollider[]): CameraColli
       global.push(collider);
       continue;
     }
+    hasGridColliders = true;
+    if (collider.minX < gridMinX) gridMinX = collider.minX;
+    if (collider.maxX > gridMaxX) gridMaxX = collider.maxX;
+    if (collider.minZ < gridMinZ) gridMinZ = collider.minZ;
+    if (collider.maxZ > gridMaxZ) gridMaxZ = collider.maxZ;
+    if (minCellX < gridMinCellX) gridMinCellX = minCellX;
+    if (maxCellX > gridMaxCellX) gridMaxCellX = maxCellX;
+    if (minCellZ < gridMinCellZ) gridMinCellZ = minCellZ;
+    if (maxCellZ > gridMaxCellZ) gridMaxCellZ = maxCellZ;
     for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
       for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
         const cellKey = cameraColliderCellKey(cellX, cellZ);
@@ -73,6 +101,15 @@ function getCameraColliderIndex(colliders: readonly AABBCollider[]): CameraColli
     sourceLength: colliders.length,
     grid,
     global,
+    hasGridColliders,
+    gridMinX,
+    gridMaxX,
+    gridMinZ,
+    gridMaxZ,
+    gridMinCellX,
+    gridMaxCellX,
+    gridMinCellZ,
+    gridMaxCellZ,
     candidates: [],
     candidateSet: new Set<AABBCollider>(),
   };
@@ -92,18 +129,20 @@ function getCameraColliderCandidates(
   index.candidates.length = 0;
   index.candidateSet.clear();
 
-  const minCellX = Math.floor(minX / CAMERA_COLLIDER_GRID_CELL_M);
-  const maxCellX = Math.floor(maxX / CAMERA_COLLIDER_GRID_CELL_M);
-  const minCellZ = Math.floor(minZ / CAMERA_COLLIDER_GRID_CELL_M);
-  const maxCellZ = Math.floor(maxZ / CAMERA_COLLIDER_GRID_CELL_M);
-  for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
-    for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
-      const bucket = index.grid.get(cameraColliderCellKey(cellX, cellZ));
-      if (!bucket) continue;
-      for (const collider of bucket) {
-        if (index.candidateSet.has(collider)) continue;
-        index.candidateSet.add(collider);
-        index.candidates.push(collider);
+  if (index.hasGridColliders) {
+    const minCellX = Math.max(index.gridMinCellX, Math.floor(minX / CAMERA_COLLIDER_GRID_CELL_M));
+    const maxCellX = Math.min(index.gridMaxCellX, Math.floor(maxX / CAMERA_COLLIDER_GRID_CELL_M));
+    const minCellZ = Math.max(index.gridMinCellZ, Math.floor(minZ / CAMERA_COLLIDER_GRID_CELL_M));
+    const maxCellZ = Math.min(index.gridMaxCellZ, Math.floor(maxZ / CAMERA_COLLIDER_GRID_CELL_M));
+    for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+      for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+        const bucket = index.grid.get(cameraColliderCellKey(cellX, cellZ));
+        if (!bucket) continue;
+        for (const collider of bucket) {
+          if (index.candidateSet.has(collider)) continue;
+          index.candidateSet.add(collider);
+          index.candidates.push(collider);
+        }
       }
     }
   }
@@ -450,40 +489,90 @@ export function checkCameraVolumeClearance(
   colliders: readonly AABBCollider[],
   options?: ThirdPersonCollisionOptions,
 ): CameraVolumeClearanceResult {
+  if (colliders.length === 0) {
+    return {
+      clear: true,
+      signedClearanceM: Infinity,
+      surfaceDistanceM: Infinity,
+      colliderId: null,
+    };
+  }
+
+  const index = getCameraColliderIndex(colliders);
+  if (!index.hasGridColliders && index.global.length === 0) {
+    return {
+      clear: true,
+      signedClearanceM: Infinity,
+      surfaceDistanceM: Infinity,
+      colliderId: null,
+    };
+  }
+
   const radius = resolveCameraRadius(options);
   let minSurfaceDist = Infinity;
   let closestId: string | null = null;
-  let searchRadius = Math.max(CAMERA_COLLIDER_GRID_CELL_M, radius);
 
-  // Expand only when the nearest surface lies outside the current search box.
-  // Once the best distance is <= searchRadius, every collider outside that XZ
-  // region is necessarily farther away, so the returned nearest distance is exact.
-  for (let expansion = 0; expansion < 12; expansion++) {
-    minSurfaceDist = Infinity;
-    closestId = null;
-    const candidates = getCameraColliderCandidates(
-      colliders,
-      position.x - searchRadius,
-      position.x + searchRadius,
-      position.z - searchRadius,
-      position.z + searchRadius,
-    );
-
-    for (let i = 0; i < candidates.length; i++) {
-      const c = candidates[i];
-      if (!isColliderSolidForCamera(c, options)) continue;
-      const dist = distancePointToAABB(position, c);
-      if (
-        dist < minSurfaceDist - 1e-9 ||
-        (Math.abs(dist - minSurfaceDist) <= 1e-9 && (closestId === null || c.id < closestId))
-      ) {
-        minSurfaceDist = dist;
-        closestId = c.id;
-      }
+  // Evaluate large/global colliders once directly so far-away global volumes
+  // never force grid expansion sweeps.
+  for (let i = 0; i < index.global.length; i++) {
+    const c = index.global[i];
+    if (!isColliderSolidForCamera(c, options)) continue;
+    const dist = distancePointToAABB(position, c);
+    if (
+      dist < minSurfaceDist - 1e-9 ||
+      (Math.abs(dist - minSurfaceDist) <= 1e-9 && (closestId === null || c.id < closestId))
+    ) {
+      minSurfaceDist = dist;
+      closestId = c.id;
     }
+  }
 
-    if (closestId !== null && minSurfaceDist <= searchRadius) break;
-    searchRadius *= 2;
+  if (index.hasGridColliders) {
+    let searchRadius = Math.max(CAMERA_COLLIDER_GRID_CELL_M, radius);
+    const maxBoundDist = Math.max(
+      Math.abs(position.x - index.gridMinX),
+      Math.abs(position.x - index.gridMaxX),
+      Math.abs(position.z - index.gridMinZ),
+      Math.abs(position.z - index.gridMaxZ),
+    );
+    const globalBestDist = minSurfaceDist;
+    const globalBestId = closestId;
+
+    // Expand only when the nearest surface may still lie outside the current search box.
+    // Once the best distance is <= searchRadius, OR the search box already covers the
+    // entire occupied grid bounds, the nearest surface result is exact.
+    for (let expansion = 0; expansion < 12; expansion++) {
+      minSurfaceDist = globalBestDist;
+      closestId = globalBestId;
+      const minX = position.x - searchRadius;
+      const maxX = position.x + searchRadius;
+      const minZ = position.z - searchRadius;
+      const maxZ = position.z + searchRadius;
+      const coversAllGrid =
+        minX <= index.gridMinX &&
+        maxX >= index.gridMaxX &&
+        minZ <= index.gridMinZ &&
+        maxZ >= index.gridMaxZ;
+      const candidates = getCameraColliderCandidates(colliders, minX, maxX, minZ, maxZ);
+
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i];
+        if (!isColliderSolidForCamera(c, options)) continue;
+        const dist = distancePointToAABB(position, c);
+        if (
+          dist < minSurfaceDist - 1e-9 ||
+          (Math.abs(dist - minSurfaceDist) <= 1e-9 && (closestId === null || c.id < closestId))
+        ) {
+          minSurfaceDist = dist;
+          closestId = c.id;
+        }
+      }
+
+      if (coversAllGrid) break;
+      if (closestId !== null && minSurfaceDist <= searchRadius) break;
+      if (searchRadius >= maxBoundDist) break;
+      searchRadius = Math.min(searchRadius * 2, maxBoundDist + CAMERA_COLLIDER_GRID_CELL_M);
+    }
   }
 
   if (closestId === null) {
@@ -551,6 +640,16 @@ export function computeSafeThirdPersonDistance(
   options?: ThirdPersonCollisionOptions,
 ): ThirdPersonCollisionResult {
   const fullDist = Math.hypot(idealCamera.x - pivot.x, idealCamera.y - pivot.y, idealCamera.z - pivot.z);
+  if (colliders.length === 0) {
+    return {
+      hit: false,
+      hitFraction: 1,
+      hitDistanceM: fullDist,
+      safeDistanceM: fullDist,
+      hitColliderId: null,
+      contracted: false,
+    };
+  }
   const radius = resolveCameraRadius(options);
   const comfortMinDist = options?.minDistanceM ?? THIRD_PERSON_MIN_COLLISION_DISTANCE_M;
 

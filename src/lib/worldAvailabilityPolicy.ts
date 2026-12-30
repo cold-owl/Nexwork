@@ -22,10 +22,15 @@ import {
 
 export type PrimaryPointerCapability = 'fine' | 'coarse' | 'none' | 'unknown';
 
+export type WorldRenderMode = 'full-3d' | 'adaptive-3d' | 'lite-2d';
+
+export type WorldDeviceClass = 'desktop' | 'tablet' | 'mobile';
+
 export type WorldAvailabilityReason =
   | 'eligible-desktop'
   | 'eligible-hybrid-desktop'
   | 'eligible-desktop-viewport'
+  | 'eligible-adaptive-tablet'
   | 'phone-viewport'
   | 'touch-only-compact'
   | 'no-desktop-interaction';
@@ -58,7 +63,20 @@ export interface WorldAvailabilityPolicyInput {
 }
 
 export interface WorldAvailabilityDecision {
+  /** Mirrors `full3DEligible` so Three.js / WebGL probing stays strictly off on phones. */
   eligible: boolean;
+  /** Axis A: Whether the WebGL 3D World renderer (full or adaptive) is eligible to mount. */
+  full3DEligible: boolean;
+  /** Axis B: Whether the lightweight physical World (SpatialLiteWorldMap + room navigation) is eligible. */
+  liteWorldEligible: true;
+  /** Axis B alias: Whether physical World navigation (explore, rooms, portal return, history) is active. */
+  physicalWorldEligible: true;
+  /** Axis C: Whether Draftwork Work application routes are available. */
+  workAvailable: true;
+  /** Resolved World renderer tier for the current viewport and input environment. */
+  worldMode: WorldRenderMode;
+  /** Classified device form factor based purely on viewport & input signals. */
+  deviceClass: WorldDeviceClass;
   reason: WorldAvailabilityReason;
   /** Normalized view of the signals that produced this decision (useful for diagnostics/tests). */
   signals: {
@@ -71,7 +89,7 @@ export interface WorldAvailabilityDecision {
     hasFineOrHoverPointer: boolean;
     hasDesktopInteraction: boolean;
   };
-  /** User-facing plain-language explanation when ineligible (null when eligible). */
+  /** User-facing plain-language explanation when full 3D is unavailable (null when full 3D eligible). */
   message: string | null;
 }
 
@@ -97,7 +115,10 @@ function normalizePrimaryPointer(
 }
 
 /**
- * Pure resolver determining whether Draftwork World can be launched.
+ * Pure resolver separating:
+ *   A. Full/adaptive 3D renderer eligibility (`full3DEligible`, mirrored by `eligible`).
+ *   B. Lightweight physical World eligibility (`liteWorldEligible` / `physicalWorldEligible`, always true).
+ *   C. Work application availability (`workAvailable`, always true).
  *
  * Intentionally excludes hardware performance signals (RAM, CPU cores, GPU class,
  * software WebGL) so low-end PCs remain eligible and quality scaling stays independent.
@@ -135,21 +156,33 @@ export function resolveWorldAvailability(
     hasDesktopInteraction,
   };
 
-  // 1. Phone-sized viewports cannot launch World regardless of pointer/device class.
+  // 1. Phone-sized viewports use the lightweight 2D physical World (no heavy WebGL/Three.js renderer).
   if (isPhoneViewport) {
     return {
       eligible: false,
+      full3DEligible: false,
+      liteWorldEligible: true,
+      physicalWorldEligible: true,
+      workAvailable: true,
+      worldMode: 'lite-2d',
+      deviceClass: 'mobile',
       reason: 'phone-viewport',
       signals,
-      message: 'Draftwork World requires a larger screen. All Work tools remain available here.',
+      message: 'Lightweight interactive World map active on mobile. Full 3D requires a tablet or desktop screen.',
     };
   }
 
-  // 2. Desktop-width environments (>= 1024px) remain eligible unless explicitly devoid of desktop interaction on a short screen.
+  // 2. Desktop-width environments (>= 1024px) receive the full interactive 3D World.
   if (isDesktopWidth) {
     if (primaryPointer === 'fine') {
       return {
         eligible: true,
+        full3DEligible: true,
+        liteWorldEligible: true,
+        physicalWorldEligible: true,
+        workAvailable: true,
+        worldMode: 'full-3d',
+        deviceClass: 'desktop',
         reason: 'eligible-desktop',
         signals,
         message: null,
@@ -159,6 +192,12 @@ export function resolveWorldAvailability(
       // Covers touchscreen laptops & 2-in-1s whose browser reports a coarse primary pointer.
       return {
         eligible: true,
+        full3DEligible: true,
+        liteWorldEligible: true,
+        physicalWorldEligible: true,
+        workAvailable: true,
+        worldMode: 'full-3d',
+        deviceClass: 'desktop',
         reason: 'eligible-hybrid-desktop',
         signals,
         message: null,
@@ -166,26 +205,45 @@ export function resolveWorldAvailability(
     }
     return {
       eligible: true,
+      full3DEligible: true,
+      liteWorldEligible: true,
+      physicalWorldEligible: true,
+      workAvailable: true,
+      worldMode: 'full-3d',
+      deviceClass: 'desktop',
       reason: 'eligible-desktop-viewport',
       signals,
       message: null,
     };
   }
 
-  // 3. Intermediate widths (640px–1023px): allow desktop/hybrid interaction (e.g. resized laptop windows),
-  //    exclude landscape phones and compact touch-only devices.
+  // 3. Intermediate widths (640px–1023px):
+  //    Short touch-only landscape viewports (phones rotated horizontally) use lite 2D World.
   if (isShortViewport && !hasFineOrHoverPointer && hasKeyboard !== true) {
     return {
       eligible: false,
+      full3DEligible: false,
+      liteWorldEligible: true,
+      physicalWorldEligible: true,
+      workAvailable: true,
+      worldMode: 'lite-2d',
+      deviceClass: 'mobile',
       reason: 'touch-only-compact',
       signals,
-      message: 'Draftwork World needs a desktop-class pointer or keyboard on compact screens. Work stays available.',
+      message: 'Lightweight interactive World map active on compact landscape screens. Full 3D needs a taller viewport or desktop input.',
     };
   }
 
+  //    Non-short tablets & resized desktop windows receive adaptive 3D quality with larger touch controls.
   if (hasDesktopInteraction) {
     return {
       eligible: true,
+      full3DEligible: true,
+      liteWorldEligible: true,
+      physicalWorldEligible: true,
+      workAvailable: true,
+      worldMode: 'adaptive-3d',
+      deviceClass: 'tablet',
       reason: primaryPointer === 'fine' ? 'eligible-desktop' : 'eligible-hybrid-desktop',
       signals,
       message: null,
@@ -193,10 +251,16 @@ export function resolveWorldAvailability(
   }
 
   return {
-    eligible: false,
-    reason: 'no-desktop-interaction',
+    eligible: true,
+    full3DEligible: true,
+    liteWorldEligible: true,
+    physicalWorldEligible: true,
+    workAvailable: true,
+    worldMode: 'adaptive-3d',
+    deviceClass: 'tablet',
+    reason: 'eligible-adaptive-tablet',
     signals,
-    message: 'Draftwork World requires a fine pointer or desktop keyboard controls on this screen size. Work stays available.',
+    message: null,
   };
 }
 

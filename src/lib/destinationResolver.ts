@@ -22,8 +22,16 @@ import {
 } from './nocturneEndpointRegistry';
 import {
   resolveSpatialLocation,
+  resolveWorkspaceModeForNavigation,
+  type NavigationIntent,
+  type PortalLifecycleSnapshot,
   type SpatialLocation,
 } from './spatialLocation';
+import {
+  resolveExperienceMode,
+  type ExperienceMode,
+} from './experienceSwitch';
+import type { WorldViewMode, WorkspaceCompositionMode } from './spatialWorld';
 import { parseRouteParts } from './nocturneNavigation';
 import {
   getWorldDisplayForRoom,
@@ -149,6 +157,7 @@ export interface CanonicalDestination {
   search: string;
   canonicalRoute: string;
   districtId: MasterplanDistrictId;
+  buildingId: string;
   roomId: string;
   roomName: string;
   displayId: string | null;
@@ -164,6 +173,26 @@ export interface CanonicalDestination {
   spatialLocation: SpatialLocation;
   display: WorldDisplayDefinition | null;
   room: SpatialEndpointRoom;
+}
+
+export interface NavigationDecision {
+  canonicalRoute: string;
+  routeKey: string;
+  districtId: MasterplanDistrictId;
+  buildingId: string;
+  roomId: string;
+  roomName: string;
+  displayId: string | null;
+  workspaceMode: WorkspaceCompositionMode;
+  viewMode: WorldViewMode;
+  experienceMode: ExperienceMode;
+  cameraPreset: RoomCameraPresetId;
+  transitionIntent: NavigationIntent;
+  workspacePresentation: AdaptiveWorkspacePresentation;
+  routeSyncAction: RouteSyncAction;
+  isMapped: boolean;
+  requiresAuth: boolean;
+  destination: CanonicalDestination;
 }
 
 export type RouteSyncActionKind =
@@ -294,6 +323,7 @@ export function resolveCanonicalDestination(
     search: spatialLocation.search,
     canonicalRoute: spatialLocation.canonicalPath,
     districtId: spatialLocation.districtId,
+    buildingId: spatialLocation.buildingId,
     roomId: spatialLocation.roomId,
     roomName: spatialLocation.roomName,
     displayId: display?.id ?? null,
@@ -309,6 +339,72 @@ export function resolveCanonicalDestination(
     spatialLocation,
     display,
     room: spatialLocation.room,
+  };
+}
+
+export interface ResolveNavigationDecisionInput {
+  pathname: string;
+  search?: string;
+  intent: NavigationIntent;
+  previousDestination?: CanonicalDestination | null;
+  previousWorkspaceMode?: WorkspaceCompositionMode;
+  portalState?: PortalLifecycleSnapshot;
+  isInitialLoad?: boolean;
+  hudHidden?: boolean;
+  viewport?: AdaptiveViewportMetrics;
+  webglAvailable?: boolean;
+  explicitFocus?: boolean;
+}
+
+/**
+ * Single authoritative navigation decision resolver combining destination metadata,
+ * workspace/view/experience modes, camera preset, transition intent, and camera sync plan.
+ * Reuses existing pure registries and state machines without duplicating route tables.
+ */
+export function resolveNavigationDecision(
+  input: ResolveNavigationDecisionInput,
+): NavigationDecision {
+  const destination = resolveCanonicalDestination(input.pathname, input.search ?? '', {
+    viewport: input.viewport,
+    webglAvailable: input.webglAvailable,
+    explicitFocus: input.explicitFocus,
+  });
+  const modeResult = resolveWorkspaceModeForNavigation({
+    location: destination.spatialLocation,
+    intent: input.intent,
+    previousWorkspaceMode: input.previousWorkspaceMode ?? destination.spatialLocation.defaultWorkspaceMode,
+    portalState: input.portalState,
+  });
+  const experienceMode = resolveExperienceMode({
+    isHome: destination.spatialLocation.isHome,
+    viewMode: modeResult.viewMode,
+    workspaceMode: modeResult.workspaceMode,
+    hudHidden: input.hudHidden,
+  });
+  const routeSyncAction = buildRouteSyncAction(
+    input.previousDestination ?? null,
+    destination,
+    { isInitialLoad: input.isInitialLoad },
+  );
+
+  return {
+    canonicalRoute: destination.canonicalRoute,
+    routeKey: destination.routeKey,
+    districtId: destination.districtId,
+    buildingId: destination.buildingId,
+    roomId: destination.roomId,
+    roomName: destination.roomName,
+    displayId: destination.displayId,
+    workspaceMode: modeResult.workspaceMode,
+    viewMode: modeResult.viewMode,
+    experienceMode,
+    cameraPreset: destination.cameraPreset,
+    transitionIntent: modeResult.intent,
+    workspacePresentation: destination.workspacePresentation,
+    routeSyncAction,
+    isMapped: destination.isMapped,
+    requiresAuth: destination.requiresAuth,
+    destination,
   };
 }
 

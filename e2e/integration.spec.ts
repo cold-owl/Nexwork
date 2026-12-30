@@ -111,13 +111,21 @@ test.describe('Integrated Express runtime, security boundaries, spatial navigati
     monitor.detach();
   });
 
-  test('keyboard skip link, accessible landmarks, world mount/fallback, and reduced motion work cleanly', async ({ page }) => {
+  test('keyboard skip link, accessible landmarks, world mount/fallback, and reduced motion work cleanly', async ({ page }, testInfo) => {
+    const isMobile = testInfo.project.name === 'mobile';
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const monitor = attachRuntimeMonitor(page);
     await page.goto('/');
 
     const worldPresent = await page.locator('[data-testid="draftwork-world-root"], [data-testid="draftwork-world-fallback"]').first().isVisible();
     expect(worldPresent).toBe(true);
+    if (isMobile) {
+      await expect(page.locator('[data-world-eligible]')).toHaveAttribute('data-world-eligible', 'false');
+      await expect(page.locator('[data-world-mode]')).toHaveAttribute('data-world-mode', 'lite-2d');
+      await expect(page.getByTestId('mobile-world-home')).toBeVisible();
+      await expect(page.getByTestId('draftwork-world-fallback')).toBeVisible();
+      await expect(page.locator('canvas')).toHaveCount(0);
+    }
 
     // First Tab should reach the accessible skip link
     await page.keyboard.press('Tab');
@@ -158,12 +166,12 @@ test.describe('Integrated Express runtime, security boundaries, spatial navigati
     await expect(appShell).toHaveAttribute('data-canonical-room', 'ex-gaming-ledger');
     await expect(customBack).toHaveAttribute('aria-label', /Return to DP Wallet/i);
 
-    // Close to physical room: stays on ?section=gaming with workspace hidden and portal idle
+    // Close to physical room: stays on ?section=gaming with workspace hidden and portal idle on ALL viewports
     await page.locator('[data-testid="portal-return-button"]').click();
     await expect(page).toHaveURL(/\/wallet\?section=gaming/);
+    await expect(portalLayer).toHaveAttribute('data-portal-state', 'idle');
     await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
     await expect(host).toHaveAttribute('data-workspace-hidden', 'true');
-    await expect(portalLayer).toHaveAttribute('data-portal-state', 'idle');
 
     // Browser Back restores ?section=dp room & destination mode
     await page.goBack();

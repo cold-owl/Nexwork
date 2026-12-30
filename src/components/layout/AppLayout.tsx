@@ -242,7 +242,9 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
   const adaptiveViewport = useAdaptiveViewport();
   const worldAvailability = useWorldAvailability();
-  const worldEligible = worldAvailability.eligible;
+  const full3DEligible = worldAvailability.full3DEligible;
+  const physicalWorldEligible = worldAvailability.physicalWorldEligible;
+  const worldEligible = full3DEligible;
   const [notice, setNotice] = useState<ActiveNotice | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
@@ -322,7 +324,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       if (typeof rawRoute !== 'string' || !rawRoute.startsWith('/') || rawRoute.startsWith('//')) return;
       if (requestedIntent === 'world-travel') {
         beginWorldTravel(rawRoute);
-      } else if (requestedIntent === 'in-app') {
+      } else {
         beginInAppNavigation(rawRoute);
       }
       navigate(rawRoute);
@@ -714,38 +716,33 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     workspaceMode,
     hudHidden,
   });
-  const presentationSlot = worldEligible
-    ? rawPresentationSlot
-    : isHomeHub
-      ? 'courtyard-overlay'
-      : isProjectSanctuary
-        ? 'sanctuary-overlay'
-        : 'adaptive-workspace';
+  const presentationSlot = rawPresentationSlot;
   const portalActive =
-    worldEligible &&
+    physicalWorldEligible &&
     (portalSnap.state === 'preparing' ||
       portalSnap.state === 'approaching' ||
       portalSnap.state === 'expanding' ||
       portalSnap.state === 'collapsing' ||
       portalSnap.state === 'returning');
   const showRoomStage = presentationSlot === 'adaptive-workspace' && !portalActive;
-  const showNotice = !spatialLocation.isAdmin && (!worldEligible || !hudHidden) && Boolean(notice && notice.id !== dismissedId);
+  const showNotice = !spatialLocation.isAdmin && !hudHidden && Boolean(notice && notice.id !== dismissedId);
   const panelAccent =
     spatialTheme.accentHex ||
     (theme === 'dark' ? currentDistrict.accentCss : currentDistrict.accentCssLight);
 
   const webglAvailable =
-    worldEligible && !worldFallback && (capabilities.webgl2Supported || capabilities.webglSupported);
+    full3DEligible && !worldFallback && (capabilities.webgl2Supported || capabilities.webglSupported);
   const workspaceSource = resolveWorkspaceSource(
-    worldEligible ? portalSnap.state : 'idle',
-    worldEligible ? portalSnap.displayId : null,
+    physicalWorldEligible ? portalSnap.state : 'idle',
+    physicalWorldEligible ? portalSnap.displayId : null,
   );
   const workspaceLayout = resolveAdaptiveWorkspaceLayout({
     viewport: adaptiveViewport,
     webglAvailable,
+    worldNavigationAvailable: physicalWorldEligible,
     reducedMotion: capabilities.reducedMotion,
     explicitFocus: focusMode,
-    isFull3DScene: worldEligible && (isHomeHub || isProjectSanctuary),
+    isFull3DScene: isHomeHub || isProjectSanctuary,
     workspaceOpen: showRoomStage,
     portalActive,
     source: workspaceSource,
@@ -811,9 +808,13 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         data-district={activeDistrict}
         data-canonical-room={destination.roomId}
         data-destination-mapped={destination.isMapped ? 'true' : 'false'}
-        data-world-eligible={worldEligible ? 'true' : 'false'}
+        data-world-eligible={full3DEligible ? 'true' : 'false'}
+        data-full-3d-eligible={full3DEligible ? 'true' : 'false'}
+        data-lite-world-eligible={worldAvailability.liteWorldEligible ? 'true' : 'false'}
+        data-world-mode={worldAvailability.worldMode}
+        data-device-class={worldAvailability.deviceClass}
         data-world-reason={worldAvailability.reason}
-        data-experience-mode={worldEligible ? experienceMode : 'work'}
+        data-experience-mode={experienceMode}
       >
         <a
           href="#main-content"
@@ -822,31 +823,33 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           Skip to main content
         </a>
 
-        {/* ONE PERSISTENT WORLD — never mounted (and never substituted with SpatialLiteWorldMap) on ineligible mobile devices */}
-        {worldEligible ? (
-          <div
-            aria-hidden={workspaceLayout.suppressWorldRendering}
-            data-world-suspended={workspaceLayout.suspendWorldInput ? 'true' : 'false'}
-            data-world-suppressed={workspaceLayout.suppressWorldRendering ? 'true' : 'false'}
-            className={`fixed inset-x-0 top-[44px] bottom-0 z-0 ${
-              workspaceLayout.suspendWorldInput ? 'pointer-events-none' : ''
-            }`}
-            style={{
-              visibility: workspaceLayout.suppressWorldRendering ? 'hidden' : 'visible',
-            }}
-          >
-            <WorldErrorBoundary fallback={<SpatialLiteWorldMap />}>
-              <Suspense fallback={<SpatialLiteWorldMap />}>
+        {/* ONE AUTHORITATIVE WORLD SURFACE: full/adaptive 3D on desktop & tablet, lightweight 2D map on mobile */}
+        <div
+          aria-hidden={full3DEligible ? workspaceLayout.suppressWorldRendering : workspaceMode !== 'explore'}
+          data-world-suspended={workspaceLayout.suspendWorldInput ? 'true' : 'false'}
+          data-world-suppressed={workspaceLayout.suppressWorldRendering ? 'true' : 'false'}
+          className={`fixed inset-x-0 top-[44px] bottom-0 z-0 ${
+            workspaceLayout.suspendWorldInput ? 'pointer-events-none' : ''
+          }`}
+          style={{
+            visibility: full3DEligible && workspaceLayout.suppressWorldRendering ? 'hidden' : 'visible',
+          }}
+        >
+          {full3DEligible ? (
+            <WorldErrorBoundary fallback={<SpatialLiteWorldMap interactive />}>
+              <Suspense fallback={<SpatialLiteWorldMap interactive />}>
                 <SpatialWorldCanvas />
               </Suspense>
             </WorldErrorBoundary>
-          </div>
-        ) : null}
+          ) : (
+            <SpatialLiteWorldMap interactive />
+          )}
+        </div>
 
         {/* Minimal Global Top Bar — The ONLY persistent global utility layer */}
         <UnifiedTopBar />
         <TransitionProgressChrome
-          visible={worldEligible}
+          visible={physicalWorldEligible}
           reducedMotion={capabilities.reducedMotion}
           panelAccent={panelAccent}
         />
@@ -872,6 +875,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
                     const targetRoute = pendingInvite.route;
                     dismissInvite();
                     if (targetRoute.startsWith('/') && !targetRoute.startsWith('//')) {
+                      beginWorldTravel(targetRoute);
                       navigate(targetRoute);
                     }
                   }}
@@ -1005,16 +1009,12 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </button>
         ) : null}
 
-        {/* Central Nexus Arrival Courtyard (/) on desktop, scrollable Work Home on ineligible mobile devices */}
+        {/* Central Nexus Arrival Courtyard (/) — pointer-events-none overlay keeping both 3D and lite map interactive */}
         {presentationSlot === 'courtyard-overlay' ? (
           <main
             id="main-content"
             tabIndex={-1}
-            className={`${
-              worldEligible
-                ? 'pointer-events-none'
-                : 'overflow-y-auto bg-canvas'
-            } fixed inset-x-0 top-[44px] bottom-0 z-20 focus:outline-none`}
+            className="pointer-events-none fixed inset-x-0 top-[44px] bottom-0 z-20 focus:outline-none"
           >
             {children}
           </main>
@@ -1031,8 +1031,8 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </main>
         ) : null}
 
-        {/* Universal Spatial Room HUD (World-eligible desktop/hybrid environments only) */}
-        {worldEligible ? (
+        {/* Universal Spatial Room HUD (active across desktop 3D, adaptive tablet 3D, and mobile lite World) */}
+        {physicalWorldEligible ? (
           <UniversalRoomHud
             hudHidden={hudHidden}
             showRoomStage={showRoomStage}
@@ -1053,13 +1053,13 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
             hasConcreteRouteParam={Boolean(
               spatialLocation.projectSlug || spatialLocation.room.route.includes(':') === false,
             )}
-            worldFallback={worldFallback}
+            worldFallback={!full3DEligible || worldFallback}
             onOpenWorkspaceFallback={openWork}
           />
         ) : null}
 
         {/* Recovery control when spatial HUD is hidden so users are never trapped */}
-        {worldEligible && hudHidden ? (
+        {physicalWorldEligible && hudHidden ? (
           <button
             type="button"
             data-testid="restore-hud-button"
@@ -1073,13 +1073,13 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </button>
         ) : null}
 
-        {/* Clear resume control when exploring a destination route's 3D room */}
-        {worldEligible && !hudHidden && !portalActive && !isHomeHub && !isProjectSanctuary && workspaceMode === 'explore' ? (
+        {/* Clear resume control when exploring a destination route's physical room */}
+        {physicalWorldEligible && !hudHidden && !portalActive && !isHomeHub && !isProjectSanctuary && workspaceMode === 'explore' ? (
           <button
             type="button"
             data-testid="workspace-reopen-button"
             onClick={openWork}
-            className="fixed bottom-4 right-4 min-h-[36px] px-3 bg-canvas/95 border border-[var(--sketch-outline)]/40 hover:border-accent text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.09em] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            className="fixed bottom-4 right-4 min-h-[40px] sm:min-h-[36px] px-3.5 sm:px-3 bg-canvas/95 border border-[var(--sketch-outline)]/40 hover:border-accent text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.09em] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             style={{ zIndex: SPATIAL_OVERLAY_Z.workspaceReopen }}
           >
             Open workspace
@@ -1087,7 +1087,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         ) : null}
 
         {/* Screen-space Portal Transition Layer (visual portal mask, zero duplicate route tree) */}
-        {worldEligible ? <PortalTransitionLayer /> : null}
+        {physicalWorldEligible ? <PortalTransitionLayer /> : null}
 
         {/* Phase 3 Adaptive Workspace Host (kept mounted on room-stage routes while exploring so form values, editor state, and scrollTop survive) */}
         {!isHomeHub && !isProjectSanctuary ? (
@@ -1099,13 +1099,13 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
             districtLabel={currentDistrict.label}
             masterplanDistrict={currentMasterplanDistrict}
             spatialPresentation={presentation}
-            portalState={worldEligible ? portalSnap.state : 'idle'}
+            portalState={physicalWorldEligible ? portalSnap.state : 'idle'}
             explicitFocus={focusMode}
             onToggleExplicitFocus={toggleFocusMode}
             onReturnToWorld={handleReturnToWorld}
             onCancelPortal={handleCancelPortal}
             portalActive={portalActive}
-            shouldFocusOnOpen={worldEligible && workspaceIdentity.source === 'portal' && portalSnap.state === 'open'}
+            shouldFocusOnOpen={physicalWorldEligible && workspaceIdentity.source === 'portal' && portalSnap.state === 'open'}
           >
             <ArchitecturalRoomStage
               districtId={currentMasterplanDistrict}

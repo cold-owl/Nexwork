@@ -11,6 +11,10 @@ export const WORLD_MOVEMENT_KEYS = new Set<string>([
   'KeyA',
   'KeyS',
   'KeyD',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
   'ShiftLeft',
   'ShiftRight',
   'ControlLeft',
@@ -28,6 +32,7 @@ export type WorldInputInvalidationReason =
   | 'pointer-lock-error'
   | 'world-suspended'
   | 'workspace-focus'
+  | 'route-change'
   | 'camera-mode-change'
   | 'editable-focus'
   | 'context-lost'
@@ -226,6 +231,7 @@ export function shouldExitPointerLockForReason(
     case 'visibility-hidden':
     case 'world-suspended':
     case 'workspace-focus':
+    case 'route-change':
     case 'camera-mode-change':
     case 'editable-focus':
     case 'context-lost':
@@ -311,10 +317,12 @@ export function getEffectiveMovementVector(
   }
   let moveX = state.virtualMoveX;
   let moveZ = state.virtualMoveZ;
-  if (state.keys.has('KeyW')) moveZ += 1;
-  if (state.keys.has('KeyS')) moveZ -= 1;
-  if (state.keys.has('KeyA')) moveX -= 1;
-  if (state.keys.has('KeyD')) moveX += 1;
+  if (state.keys.has('KeyW') || state.keys.has('ArrowUp')) moveZ += 1;
+  if (state.keys.has('KeyS') || state.keys.has('ArrowDown')) moveZ -= 1;
+  if (state.keys.has('KeyA') || state.keys.has('ArrowLeft')) moveX -= 1;
+  if (state.keys.has('KeyD') || state.keys.has('ArrowRight')) moveX += 1;
+  moveX = Math.max(-1, Math.min(1, moveX));
+  moveZ = Math.max(-1, Math.min(1, moveZ));
   const holdingRun = state.keys.has('ShiftLeft') || state.keys.has('ShiftRight');
   const holdingSprint = state.keys.has('ControlLeft') || state.keys.has('ControlRight');
   return {

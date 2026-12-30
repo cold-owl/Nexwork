@@ -25,7 +25,11 @@ import {
   sanitizeWorkRoute,
   type ExperienceMode,
 } from '../lib/experienceSwitch';
-import { getEndpointRoomByRoomId } from '../lib/nocturneEndpointRegistry';
+import {
+  getEndpointRoomByRoomId,
+  isDynamicRouteTemplate,
+} from '../lib/nocturneEndpointRegistry';
+import { resolveNavigationDecision } from '../lib/destinationResolver';
 import { resolvePhysicalDestination } from '../lib/nocturneNavigation';
 import type { MasterplanDistrictId } from '../lib/nocturneMasterplan';
 import { portalTransitionController } from '../lib/portalTransitionController';
@@ -33,7 +37,6 @@ import {
   buildSpatialTransitionPlan,
   mapTransitionKindToLegacyEventType,
   resolveSpatialLocation,
-  resolveWorkspaceModeForNavigation,
   type NavigationIntent,
   type SpatialLocation,
   type SpatialTransitionState,
@@ -342,6 +345,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const navigationIntentRef = useRef<NavigationIntent>(location.isHome ? 'world-travel' : 'direct');
   const workspaceModeRef = useRef<WorkspaceCompositionMode>(location.defaultWorkspaceMode);
   const viewModeRef = useRef<WorldViewMode>(location.defaultViewMode);
+  const hudHiddenRef = useRef<boolean>(false);
   const pendingIntentRef = useRef<{ intent: NavigationIntent; targetPath?: string } | null>(null);
   spatialHistoryRef.current = spatialHistory;
   useEffect(() => {
@@ -355,6 +359,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   navigationIntentRef.current = navigationIntent;
   workspaceModeRef.current = workspaceMode;
   viewModeRef.current = viewMode;
+  hudHiddenRef.current = hudHidden;
   if (!location.isHome && workspaceMode !== 'explore') {
     lastWorkWorkspaceModeRef.current = workspaceMode;
   }
@@ -437,9 +442,23 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     setNavigationIntentState(next);
   }, []);
 
+  const cancelPortalIfCompeting = useCallback((targetKey?: string) => {
+    const portalSnap = portalTransitionController.getSnapshot();
+    if (!portalTransitionController.isActive() && !portalTransitionController.isOpen()) return;
+    if (
+      targetKey &&
+      portalSnap.destinationRoute &&
+      normalizeRouteKey(portalSnap.destinationRoute) === targetKey
+    ) {
+      return;
+    }
+    portalTransitionController.cancel('external-navigation');
+  }, []);
+
   const beginWorldTravel = useCallback(
     (targetRoute?: string) => {
       const targetKey = normalizeTargetRoute(targetRoute);
+      cancelPortalIfCompeting(targetKey);
       const isSameRoute =
         !targetKey || matchesPendingIntentTarget(targetKey, location.routeKey, location.pathname);
       pendingIntentRef.current = isSameRoute ? null : { intent: 'world-travel', targetPath: targetKey };
@@ -456,7 +475,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [location.pathname, location.routeKey, normalizeTargetRoute, patchCurrentHistoryEntry, setIntentImmediate],
+    [cancelPortalIfCompeting, location.pathname, location.routeKey, normalizeTargetRoute, patchCurrentHistoryEntry, setIntentImmediate],
   );
 
   const travelToPhysicalDestination = useCallback(
@@ -470,14 +489,14 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       const shouldSyncRoute = request.syncRoute !== false;
       const mode = request.mode ?? 'room';
 
-      // Set world-travel intent BEFORE dispatching travel or updating React Router
+      // Set world-travel intent and cancel any competing portal BEFORE dispatching travel or updating React Router
       // so the workspace never slams open prematurely during physical travel.
       beginWorldTravel(shouldSyncRoute ? target.route : undefined);
 
       if (mode === 'plaza') {
         window.dispatchEvent(
           new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
-            detail: { districtId: target.districtId },
+            detail: { districtId: target.districtId, intentAlreadySet: true },
           }),
         );
       } else {
@@ -487,8 +506,10 @@ export function WorldProvider({ children }: { children: ReactNode }) {
               roomId: target.roomId,
               districtId: target.districtId,
               buildingId: target.buildingId,
+              route: target.route,
               sameBuilding: target.districtId === location.districtId,
               preserveWorkspace: false,
+              intentAlreadySet: true,
               instant: Boolean(request.instant),
             },
           }),
@@ -534,6 +555,10 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   }, [patchCurrentHistoryEntry, setIntentImmediate]);
 
   const cancelPortalToWorld = useCallback(() => {
+    // Do not allow a stale portal cancellation to overwrite a newer non-portal navigation intent
+    if (pendingIntentRef.current && pendingIntentRef.current.intent !== 'portal') {
+      return;
+    }
     pendingIntentRef.current = null;
     setIntentImmediate('world-travel');
     setViewModeState(location.isHome ? 'overview' : 'district');
@@ -548,6 +573,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const beginInAppNavigation = useCallback(
     (targetRoute?: string) => {
       const targetKey = normalizeTargetRoute(targetRoute);
+      cancelPortalIfCompeting(targetKey);
       if (targetKey === '/') {
         const isSameRoute = location.isHome;
         pendingIntentRef.current = isSameRoute ? null : { intent: 'world-travel', targetPath: '/' };
@@ -581,18 +607,31 @@ export function WorldProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [location.isHome, location.pathname, location.routeKey, normalizeTargetRoute, patchCurrentHistoryEntry, setIntentImmediate],
+    [cancelPortalIfCompeting, location.isHome, location.pathname, location.routeKey, normalizeTargetRoute, patchCurrentHistoryEntry, setIntentImmediate],
   );
 
   // Track physical world travel events deterministically (no timers; POP/PUSH/REPLACE comes from React Router)
   useEffect(() => {
     const onRoomTravel = (e: Event) => {
-      const detail = (e as CustomEvent<{ roomId?: string; preserveWorkspace?: boolean }>).detail;
-      if (detail?.preserveWorkspace) return;
+      const detail = (e as CustomEvent<{
+        roomId?: string;
+        route?: string;
+        preserveWorkspace?: boolean;
+        intentAlreadySet?: boolean;
+      }>).detail;
+      if (detail?.preserveWorkspace || detail?.intentAlreadySet) return;
       const room = detail?.roomId ? getEndpointRoomByRoomId(detail.roomId) : undefined;
-      beginWorldTravel(room?.route);
+      const concreteRoute =
+        detail?.route && !isDynamicRouteTemplate(detail.route)
+          ? detail.route
+          : room && !isDynamicRouteTemplate(room.route)
+            ? room.route
+            : undefined;
+      beginWorldTravel(concreteRoute);
     };
-    const onMasterplanTravel = () => {
+    const onMasterplanTravel = (e: Event) => {
+      const detail = (e as CustomEvent<{ intentAlreadySet?: boolean } | undefined>).detail;
+      if (detail?.intentAlreadySet) return;
       beginWorldTravel();
     };
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
@@ -693,15 +732,18 @@ export function WorldProvider({ children }: { children: ReactNode }) {
         effectiveIntent = 'in-app';
       }
 
-      const resolved = resolveWorkspaceModeForNavigation({
-        location,
+      const decision = resolveNavigationDecision({
+        pathname: location.pathname,
+        search: location.search,
         intent: effectiveIntent,
         previousWorkspaceMode: workspaceModeRef.current,
         portalState: portalSnap.state,
+        isInitialLoad,
+        hudHidden: hudHiddenRef.current,
       });
-      effectiveIntent = resolved.intent;
-      nextViewMode = resolved.viewMode;
-      nextWorkspaceMode = resolved.workspaceMode;
+      effectiveIntent = decision.transitionIntent;
+      nextViewMode = decision.viewMode;
+      nextWorkspaceMode = decision.workspaceMode;
     }
 
     const candidateEntry: SpatialHistoryEntry = {
@@ -1115,6 +1157,9 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     if (!target) {
       returnToHub();
       return;
+    }
+    if (portalTransitionController.isActive() || portalTransitionController.isOpen()) {
+      portalTransitionController.cancel('external-navigation');
     }
     pendingIntentRef.current = null;
     setHudHidden(false);

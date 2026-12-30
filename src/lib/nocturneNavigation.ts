@@ -171,6 +171,20 @@ export function parseRouteParts(route: string, explicitSearch = ''): { pathname:
       ? explicitSearch
       : `?${explicitSearch}`
     : '';
+
+  if (embeddedSearch && normalizedExplicit) {
+    const merged = new URLSearchParams(embeddedSearch.slice(1));
+    const override = new URLSearchParams(normalizedExplicit.slice(1));
+    for (const key of new Set(override.keys())) {
+      merged.delete(key);
+      for (const value of override.getAll(key)) {
+        merged.append(key, value);
+      }
+    }
+    const qs = merged.toString();
+    return { pathname, search: qs ? `?${qs}` : '' };
+  }
+
   return {
     pathname,
     search: normalizedExplicit || embeddedSearch,

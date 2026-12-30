@@ -143,7 +143,7 @@ export function computeSpatialOverlayLayout(
   const hudExpanded = Boolean(input.hudExpanded);
 
   const edge = vp === 'desktop' ? 16 : 12;
-  const joystickSize = vp === 'mobile-landscape' ? 72 : 84;
+  const joystickSize = vp === 'tablet' ? 96 : vp === 'mobile-landscape' ? 72 : 84;
   const joystickBottom = 16;
   const joystickTop = joystickVisible ? joystickBottom + joystickSize : 0;
 

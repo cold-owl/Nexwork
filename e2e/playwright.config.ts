@@ -49,6 +49,15 @@ export default defineConfig({
       },
     },
     {
+      name: 'tablet',
+      use: {
+        ...devices['iPad (gen 7)'],
+        viewport: { width: 820, height: 1180 },
+        hasTouch: true,
+        isMobile: false,
+      },
+    },
+    {
       name: 'mobile',
       use: {
         ...devices['Pixel 7'],

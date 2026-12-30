@@ -435,6 +435,15 @@ export default function SpatialWorldCanvas() {
     requestRenderRef.current();
   }, [projectSanctuaryData]);
 
+  const prevRouteInvalidationKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const nextKey = `${activeDistrict}|${viewMode}|${projectSanctuaryData?.slug ?? ''}`;
+    if (prevRouteInvalidationKeyRef.current !== null && prevRouteInvalidationKeyRef.current !== nextKey) {
+      invalidateInputRef.current('route-change');
+    }
+    prevRouteInvalidationKeyRef.current = nextKey;
+  }, [activeDistrict, viewMode, projectSanctuaryData?.slug]);
+
   useEffect(() => {
     snapTargetRef.current();
     requestRenderRef.current();
@@ -754,7 +763,13 @@ export default function SpatialWorldCanvas() {
         reducedMotion: capsRef.current.reducedMotion,
       });
     const resolvePreferredWorldProfile = (autoProfile: QualityProfileId): QualityProfileId => {
-      if (preferenceRef.current === 'auto') return autoProfile;
+      if (preferenceRef.current === 'auto') {
+        const isTabletViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
+        if (isTabletViewport && autoProfile === 'high') {
+          return 'balanced';
+        }
+        return autoProfile;
+      }
       if (tierRef.current.tier === 'full') return 'high';
       if (tierRef.current.tier === 'balanced') return 'balanced';
       return 'mobile';
@@ -1040,10 +1055,8 @@ export default function SpatialWorldCanvas() {
         Boolean(worldFormState.transition) ||
         (worldFormState.form === 'vehicle' && !isFirstPersonEyeCamActive);
 
-      if (characterVisualActive) {
-        localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
-        localCharacter.root.rotation.y = playerState.yaw;
-      }
+      localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
+      localCharacter.root.rotation.y = playerState.yaw;
       const yawDeltaRaw = playerState.yaw - previousCharacterAnimYaw;
       const yawDelta = ((yawDeltaRaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
       const turnRateRadS = dtSec > 1e-4 && Math.abs(yawDelta) < 0.45 ? yawDelta / dtSec : 0;
@@ -1565,11 +1578,11 @@ export default function SpatialWorldCanvas() {
         visible: localCharacter.isVisible(),
         mode: characterAnim.mode,
         position: {
-          x: localCharacter.root.position.x,
-          y: localCharacter.root.position.y,
-          z: localCharacter.root.position.z,
+          x: playerState.x,
+          y: playerState.y,
+          z: playerState.z,
         },
-        yaw: localCharacter.root.rotation.y,
+        yaw: playerState.yaw,
         coatColorHex: localCharacter.getCoatColor(),
         partCount: localCharacter.partCount,
       },
@@ -3010,6 +3023,7 @@ export default function SpatialWorldCanvas() {
             if (arrival) {
               resetWorldFormForArrival();
       playerState = createInitialPlayerState(arrival.x, arrival.y, arrival.z, arrival.yaw);
+              syncCameraViewToPlayer();
             }
             activeMasterplanDistrictId = finished.districtId;
             activeInteriorDistrictId = finished.districtId;
@@ -3506,6 +3520,7 @@ export default function SpatialWorldCanvas() {
         resetWorldFormForArrival();
       playerState = createInitialPlayerState(initPose.position.x, initPose.floorY, initPose.position.z, initYaw);
         playerState.pitch = initPitch;
+        syncCameraViewToPlayer();
         activeMasterplanDistrictId = initDisplay.districtId;
         activeInteriorDistrictId = initDisplay.districtId;
         atlasSelectedDistrictId = initDisplay.districtId;
@@ -4010,14 +4025,16 @@ export default function SpatialWorldCanvas() {
         inputState.pinchDist = 0;
         return;
       }
-      if (e.touches.length >= 2) {
+      // Track only touches targeting the canvas so simultaneous virtual joystick
+      // or action-button thumbs do not cancel camera look or trigger pinch zoom.
+      if (e.targetTouches.length >= 2) {
         inputState.multitouchActive = true;
         inputState.pointerDown = false;
         inputState.primaryPointerId = null;
       }
-      if (e.touches.length === 2) {
-        const t0 = e.touches[0];
-        const t1 = e.touches[1];
+      if (e.targetTouches.length === 2) {
+        const t0 = e.targetTouches[0];
+        const t1 = e.targetTouches[1];
         inputState.pinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
       }
     };
@@ -4027,12 +4044,12 @@ export default function SpatialWorldCanvas() {
         inputState.pinchDist = 0;
         return;
       }
-      if (e.touches.length === 2) {
+      if (e.targetTouches.length === 2) {
         e.preventDefault();
         const inWalkingView = viewModeRef.current !== 'overview' || atlasCameraState === 'FIRST_PERSON_INTERIOR';
         if (settingsRef.current.cameraMode === 'first-person' && inWalkingView) return;
-        const t0 = e.touches[0];
-        const t1 = e.touches[1];
+        const t0 = e.targetTouches[0];
+        const t1 = e.targetTouches[1];
         const d = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
         if (settingsRef.current.cameraMode === 'third-person' && inWalkingView) {
           if (inputState.pinchDist > 0 && d > 0) {
@@ -4068,8 +4085,15 @@ export default function SpatialWorldCanvas() {
     };
 
     const onTouchEndOrCancel = (e: TouchEvent) => {
-      if (e.touches.length < 2) {
+      if (e.type === 'touchcancel') {
+        invalidateInput('pointer-cancel');
+        return;
+      }
+      if (e.targetTouches.length < 2) {
         inputState.pinchDist = 0;
+      }
+      if (e.targetTouches.length === 0) {
+        inputState.multitouchActive = false;
       }
     };
 
@@ -4517,9 +4541,19 @@ export default function SpatialWorldCanvas() {
       if (editable || e.metaKey || e.altKey || e.defaultPrevented) return;
       if (e.code === 'Escape' || e.key === 'Escape') return;
       if (portalTransitionController.isBlockingWorldInput() || isWorldInputSuspended()) return;
-      if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
+      if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
       if (isWorldMovementKey(e.code)) {
-        if (e.code === 'Space' || e.code === 'KeyQ' || e.code === 'KeyV') e.preventDefault();
+        if (
+          e.code === 'Space' ||
+          e.code === 'KeyQ' ||
+          e.code === 'KeyV' ||
+          e.code === 'ArrowUp' ||
+          e.code === 'ArrowDown' ||
+          e.code === 'ArrowLeft' ||
+          e.code === 'ArrowRight'
+        ) {
+          e.preventDefault();
+        }
         // Form switching has its own preflight. Do not cancel a choreography before
         // that preflight decides whether the requested transformation is allowed.
         if (e.code === 'KeyV') {
@@ -4545,6 +4579,7 @@ export default function SpatialWorldCanvas() {
         }
         scheduleTick();
       } else if (e.code === 'KeyE') {
+        if (e.repeat) return;
         if (currentNearbyInteractable) activateWorldAudioFromGesture();
         performInteract();
       }
@@ -4889,6 +4924,7 @@ export default function SpatialWorldCanvas() {
       const spawn = getPlazaSpawnWorld(d.id);
       resetWorldFormForArrival();
       playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
+      syncCameraViewToPlayer();
       masterplanRoamActive = true;
       activeMasterplanDistrictId = d.id;
       activeInteriorDistrictId = null;
@@ -5045,6 +5081,7 @@ export default function SpatialWorldCanvas() {
         resetWorldFormForArrival();
       playerState = createInitialPlayerState(pose.position.x, pose.floorY, pose.position.z, yaw);
         playerState.pitch = pitch;
+        syncCameraViewToPlayer();
         activeAtlasTrajectory = null;
         activeCinematicEntry = null;
         activePresetTransition = null;
@@ -5203,6 +5240,7 @@ export default function SpatialWorldCanvas() {
         resetWorldFormForArrival();
       playerState = createInitialPlayerState(arr.position.x, arr.floorY, arr.position.z, yaw);
         playerState.pitch = Math.atan2(arr.target.y - arr.position.y, horizDist);
+        syncCameraViewToPlayer();
         if (preservedRoomMode === 'third-person') {
           commitPlayerModePose({ hudFov: arr.fov, snap: true, commitNow: true, forceThirdPersonSnap: true });
         } else {
@@ -5232,6 +5270,7 @@ export default function SpatialWorldCanvas() {
         const yaw = Math.atan2(lookX - worldX, lookZ - worldZ);
         resetWorldFormForArrival();
       playerState = createInitialPlayerState(worldX, floorY, worldZ, yaw);
+        syncCameraViewToPlayer();
         if (preservedRoomMode === 'third-person') {
           commitPlayerModePose({ hudFov: pose.fov ?? 58, snap: true, commitNow: true, forceThirdPersonSnap: true });
         } else {
@@ -5559,6 +5598,7 @@ export default function SpatialWorldCanvas() {
       const spawn = getDraftworkParkSpawnWorld(spec.worldCenterX, spec.worldCenterZ);
       resetWorldFormForArrival();
       playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
+      syncCameraViewToPlayer();
       masterplanRoamActive = true;
       activeMasterplanDistrictId = 'commons';
       activeInteriorDistrictId = null;
@@ -5605,6 +5645,7 @@ export default function SpatialWorldCanvas() {
       const spawn = getCommunityTheatreSpawnWorld(spec.worldCenterX, spec.worldCenterZ);
       resetWorldFormForArrival();
       playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
+      syncCameraViewToPlayer();
       masterplanRoamActive = true;
       activeMasterplanDistrictId = 'commons';
       activeInteriorDistrictId = 'commons';
@@ -5659,6 +5700,7 @@ export default function SpatialWorldCanvas() {
 
       resetWorldFormForArrival();
       playerState = createInitialPlayerState(px, targetY, pz, yaw);
+      syncCameraViewToPlayer();
       masterplanRoamActive = true;
       activeMasterplanDistrictId = detail.districtId;
       activeInteriorDistrictId = detail.roomId?.includes(':r:') ? detail.districtId : activeInteriorDistrictId;

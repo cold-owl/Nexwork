@@ -147,6 +147,15 @@ export function PortalTransitionLayer() {
       if (next.originRect?.valid) {
         latestRectRef.current = { ...next.originRect };
       }
+      if (next.state === 'idle' || next.state === 'open' || next.state === 'cancelled') {
+        if (stateRafId) {
+          cancelAnimationFrame(stateRafId);
+          stateRafId = 0;
+        }
+        applyGeometry(next.state, next.progress, next.reducedMotion);
+        setSnap(next);
+        return;
+      }
       setSnap(next);
       if (stateRafId) cancelAnimationFrame(stateRafId);
       stateRafId = requestAnimationFrame(() => {
@@ -167,7 +176,7 @@ export function PortalTransitionLayer() {
     });
 
     const onResize = () => {
-      if (stateRef.current === 'idle' || stateRef.current === 'open') return;
+      if (stateRef.current === 'idle' || stateRef.current === 'open' || stateRef.current === 'cancelled') return;
       applyGeometry(stateRef.current, progressRef.current, reducedRef.current);
     };
     window.addEventListener('resize', onResize);

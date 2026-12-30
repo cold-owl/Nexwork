@@ -1,15 +1,20 @@
 import { expect, test } from '@playwright/test';
 
-test.describe('Explicit Desktop Work <-> World navigation switch', () => {
-  test('desktop user can enter World, return to Work, preserve original destination across home, and keep Locations working', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop', 'Desktop-only experience switch suite');
-
+test.describe('Explicit Work <-> World navigation switch across desktop, tablet, and mobile', () => {
+  test('users on desktop, tablet, and mobile can enter World, return to Work, preserve original destination across home, and keep Locations working', async ({ page }, testInfo) => {
     const workRoute = '/discover?tab=people';
     await page.goto(workRoute);
     await page.waitForLoadState('networkidle');
 
     const shell = page.locator('[data-world-eligible]');
-    await expect(shell).toHaveAttribute('data-world-eligible', 'true');
+    const expectedMode =
+      testInfo.project.name === 'desktop'
+        ? 'full-3d'
+        : testInfo.project.name === 'tablet'
+          ? 'adaptive-3d'
+          : 'lite-2d';
+    await expect(shell).toHaveAttribute('data-world-mode', expectedMode);
+    await expect(shell).toHaveAttribute('data-lite-world-eligible', 'true');
     await expect(shell).toHaveAttribute('data-experience-mode', 'work');
     await expect(page.getByTestId('switch-to-work-button')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('switch-to-world-button')).toHaveAttribute('aria-pressed', 'false');
@@ -21,6 +26,11 @@ test.describe('Explicit Desktop Work <-> World navigation switch', () => {
     await expect(page.getByTestId('switch-to-world-button')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('adaptive-workspace-host')).toHaveAttribute('data-workspace-hidden', 'true');
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(workRoute);
+
+    if (testInfo.project.name === 'mobile') {
+      await expect(page.locator('canvas')).toHaveCount(0);
+      await expect(page.getByTestId('draftwork-world-fallback')).toBeVisible();
+    }
 
     // One deliberate click returns to Work on the exact same route.
     await page.getByTestId('switch-to-work-button').click();
@@ -40,24 +50,14 @@ test.describe('Explicit Desktop Work <-> World navigation switch', () => {
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(workRoute);
     await expect(shell).toHaveAttribute('data-experience-mode', 'work');
 
-    // Existing World Locations drawer remains functional and uses the single authoritative renderer.
+    // World Locations drawer remains functional across all viewports.
     await page.getByTestId('location-switcher-button').click();
     await expect(page.getByTestId('location-switcher-drawer')).toBeVisible();
     await page.getByTestId('location-switcher-drawer').locator('[data-district-id="the-academy"]').click();
     await page.waitForURL(/\/academy/, { timeout: 10_000 });
+    await expect(shell).toHaveAttribute('data-workspace-mode', 'explore');
+
     const authoritativeCanvases = await page.locator('[data-world-suppressed] canvas[data-engine^="three"]').count();
     expect(authoritativeCanvases).toBeLessThanOrEqual(1);
-  });
-
-  test('mobile users never see World launch controls in the top bar', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'mobile', 'Mobile-only assertion');
-
-    await page.goto('/discover');
-    await page.waitForLoadState('networkidle');
-    await expect(page.locator('[data-world-eligible]')).toHaveAttribute('data-world-eligible', 'false');
-    await expect(page.getByTestId('experience-mode-switch')).toHaveCount(0);
-    await expect(page.getByTestId('switch-to-world-button')).toHaveCount(0);
-    await expect(page.getByTestId('switch-to-work-button')).toHaveCount(0);
-    await expect(page.locator('canvas')).toHaveCount(0);
   });
 });

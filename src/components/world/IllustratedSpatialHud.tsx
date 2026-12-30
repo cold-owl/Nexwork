@@ -383,8 +383,8 @@ export function IllustratedSpatialHud() {
 
   const travelToPlaza = useCallback(
     (districtId: MasterplanDistrictId) => {
-      setViewMode('district');
       setWorkspaceMode('explore');
+      setViewMode('district');
       updateRenderSettings({ cameraMode: 'first-person' });
       if (pathname === '/') {
         setHomeRoam(true);
@@ -401,8 +401,8 @@ export function IllustratedSpatialHud() {
     (roomId: string, route: string) => {
       setDirectoryOpen(false);
       setSettingsOpen(false);
-      setViewMode('district');
       setWorkspaceMode('explore');
+      setViewMode('district');
       updateRenderSettings({ cameraMode: 'first-person' });
       if (route === '/') {
         setHomeRoam(true);
@@ -433,11 +433,15 @@ export function IllustratedSpatialHud() {
   );
 
   const walkCity = useCallback(() => {
-    setViewMode('district');
     setWorkspaceMode('explore');
+    setViewMode('district');
     updateRenderSettings({ cameraMode: 'first-person' });
     window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }));
-    window.dispatchEvent(new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId: 'central-nexus' } }));
+    window.dispatchEvent(
+      new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
+        detail: { districtId: 'central-nexus', intentAlreadySet: true },
+      }),
+    );
   }, [setViewMode, setWorkspaceMode, updateRenderSettings]);
 
   const handleSelectAnchor = useCallback(

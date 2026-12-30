@@ -14,6 +14,7 @@
  */
 
 import type { MasterplanDistrictId } from './nocturneMasterplan';
+import { resolveEndpointRoomForUrl } from './nocturneEndpointRegistry';
 import type { NavigationIntent, SpatialLocation } from './spatialLocation';
 import type { WorldDistrictId, WorldViewMode, WorkspaceCompositionMode } from './spatialWorld';
 
@@ -335,5 +336,14 @@ export function matchesPendingIntentTarget(
     return normalizedTarget === normalizedActual;
   }
   const actualPathNorm = normalizeRouteKey(actualPathname);
-  return normalizedTarget === actualPathNorm;
+  if (normalizedTarget !== actualPathNorm) return false;
+  if (!normalizedActual.includes('?')) return true;
+
+  // Bare pathname intent matches content-only queries (e.g. /discover?q=rust),
+  // but must NOT hijack room-selecting query variants (e.g. /wallet?section=gaming
+  // or /discover?view=roadmap) that target a different canonical room.
+  const actualQuery = normalizedActual.slice(normalizedActual.indexOf('?'));
+  const targetRoom = resolveEndpointRoomForUrl(normalizedTarget, '');
+  const actualRoom = resolveEndpointRoomForUrl(actualPathNorm, actualQuery);
+  return targetRoom.roomId === actualRoom.roomId;
 }

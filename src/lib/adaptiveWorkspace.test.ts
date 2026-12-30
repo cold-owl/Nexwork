@@ -362,4 +362,19 @@ test('11 & 12. Reduced-motion and WebGL-unavailable fallbacks remain fully funct
   assert.equal(noWebgl.suppressWorldRendering, true);
   assert.equal(noWebgl.showReturnControl, false);
   assert.equal(noWebgl.showSurroundingWorld, false);
+
+  // Mobile lite World: WebGL unavailable, physical lite map navigation IS available
+  const mobileLite = resolveAdaptiveWorkspaceLayout({
+    viewport: createViewportMetrics(390, 844, { coarsePointer: true }),
+    webglAvailable: false,
+    worldNavigationAvailable: true,
+    reducedMotion: false,
+    workspaceOpen: true,
+    portalActive: false,
+    source: 'direct',
+  });
+  assert.equal(mobileLite.mode, 'focused');
+  assert.equal(mobileLite.fullBleed, true);
+  assert.equal(mobileLite.showReturnControl, true);
+  assert.equal(mobileLite.controlBarHeightPx, 44);
 });

@@ -568,11 +568,17 @@ export class PortalTransitionController {
     if (this.state === 'idle') return;
     const prevId = this.transitionSeq;
     const wasActive = this.isActive();
+    const prevDisplayId = this.displayId;
+    const prevRoomId = this.roomId;
+    const prevDistrictId = this.districtId;
+    const prevReduced = this.reducedMotion;
     const restorePose = clonePose(this.originPose);
-    this.transitionSeq++;
+    const cancelledTxId = ++this.transitionSeq;
     this.state = 'cancelled';
     this.direction = 'none';
     this.progress = 0;
+    this.expectedNavigation = null;
+    this.originRoute = null;
     const snap = this.getSnapshot();
     this.emitState();
 
@@ -580,18 +586,20 @@ export class PortalTransitionController {
       this.emitCamera({
         transitionId: prevId,
         action: 'cancel',
-        displayId: this.displayId,
-        roomId: this.roomId,
-        districtId: this.districtId,
+        displayId: prevDisplayId,
+        roomId: prevRoomId,
+        districtId: prevDistrictId,
         targetPose: restorePose,
-        reducedMotion: this.reducedMotion,
+        reducedMotion: prevReduced,
       });
     }
     for (const fn of this.cancelListeners) fn(snap, reason);
 
-    // Return immediately to clean idle so no cancelled overlay ever blocks input
-    this.resetToIdle(null);
-    this.emitState();
+    // Return immediately to clean idle unless a cancel listener already launched a newer transition
+    if (this.transitionSeq === cancelledTxId) {
+      this.resetToIdle(null);
+      this.emitState();
+    }
   }
 
   /** Recover gracefully from navigation/WebGL failure without trapping input. */
@@ -604,11 +612,13 @@ export class PortalTransitionController {
     const prevDistrictId = this.districtId;
     const prevReduced = this.reducedMotion;
     const restorePose = clonePose(this.originPose);
-    this.transitionSeq++;
+    const failedTxId = ++this.transitionSeq;
     this.error = error;
     this.state = 'cancelled';
     this.direction = 'none';
     this.progress = 0;
+    this.expectedNavigation = null;
+    this.originRoute = null;
     const snap = this.getSnapshot();
     this.emitState();
     if (wasActive) {
@@ -624,8 +634,10 @@ export class PortalTransitionController {
     }
     for (const fn of this.failListeners) fn(snap, error);
 
-    this.resetToIdle(error);
-    this.emitState();
+    if (this.transitionSeq === failedTxId) {
+      this.resetToIdle(error);
+      this.emitState();
+    }
   }
 
   /** Clear an open portal origin without animating (e.g. external navigation or session expiration). */

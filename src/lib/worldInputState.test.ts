@@ -49,6 +49,19 @@ describe('worldInputState', () => {
     assert.equal(releaseWorldKey(state, 'KeyW'), true);
     assert.equal(releaseWorldKey(state, 'KeyW'), false);
     assert.equal(getEffectiveMovementVector(state).moveZ, 0);
+
+    // Arrow keys mirror WASD and overlapping keys clamp per-axis to [-1, 1]
+    assert.equal(pressWorldKey(state, 'ArrowUp'), true);
+    assert.equal(pressWorldKey(state, 'KeyW'), true);
+    assert.equal(pressWorldKey(state, 'ArrowRight'), true);
+    const arrowVec = getEffectiveMovementVector(state);
+    assert.equal(arrowVec.moveZ, 1);
+    assert.equal(arrowVec.moveX, 1);
+    assert.equal(arrowVec.active, true);
+    assert.equal(releaseWorldKey(state, 'ArrowUp'), true);
+    assert.equal(releaseWorldKey(state, 'KeyW'), true);
+    assert.equal(releaseWorldKey(state, 'ArrowRight'), true);
+    assert.equal(getEffectiveMovementVector(state).active, false);
   });
 
   it('sanitizes virtual joystick axes and zeroes them when suspended', () => {
@@ -141,6 +154,7 @@ describe('worldInputState', () => {
       'pointer-lock-error',
       'world-suspended',
       'workspace-focus',
+      'route-change',
       'camera-mode-change',
       'editable-focus',
       'context-lost',
@@ -153,6 +167,7 @@ describe('worldInputState', () => {
     for (const reason of reasons) {
       const state = createWorldInputState();
       pressWorldKey(state, 'KeyW');
+      pressWorldKey(state, 'ArrowUp');
       pressWorldKey(state, 'ShiftLeft');
       setVirtualMoveAxes(state, 0.5, 0.8);
       beginWorldPointer(state, 4);
@@ -160,6 +175,9 @@ describe('worldInputState', () => {
       state.pinchDist = 92;
       state.cursorTargetStrength = 1;
       state.pointerLocked = true;
+      state.jumpPressed = true;
+      state.dashPressed = true;
+      state.vehicleBoostActive = true;
 
       const res = invalidateWorldInput(state, reason);
       assert.equal(res.hadActiveInput, true, `reason=${reason} should report active input`);
@@ -180,6 +198,9 @@ describe('worldInputState', () => {
         expectedLocked,
         `reason=${reason} pointerLocked expectation mismatch`,
       );
+      assert.equal(state.jumpPressed, false, `reason=${reason} must clear jumpPressed`);
+      assert.equal(state.dashPressed, false, `reason=${reason} must clear dashPressed`);
+      assert.equal(state.vehicleBoostActive, false, `reason=${reason} must clear vehicleBoostActive`);
       assert.equal(state.lastInvalidationReason, reason);
       assert.equal(state.invalidationCount, 1);
       assert.equal(getEffectiveMovementVector(state).active, false);
@@ -232,6 +253,7 @@ describe('worldInputState', () => {
       "'camera-mode-change'",
       "'world-suspended'",
       "'workspace-focus'",
+      "'route-change'",
       "'editable-focus'",
       "'context-lost'",
       "'portal-open'",
@@ -242,6 +264,8 @@ describe('worldInputState', () => {
     ]) {
       assert.ok(src.includes(`invalidateInput(${reason}`) || src.includes(`invalidateInputRef.current(${reason}`), `Missing invalidation call for ${reason}`);
     }
+    assert.ok(src.includes('e.targetTouches'), 'canvas touch pinch must track targetTouches so joystick thumb never cancels look');
+    assert.ok(src.includes("e.type === 'touchcancel'"), 'canvas touchcancel must invalidate input');
   });
 
   it('keeps SpatialWorldOverlay virtual joystick capture, blur, visibility, camera-mode, and unmount teardown symmetrical', () => {
@@ -250,11 +274,15 @@ describe('worldInputState', () => {
 
     assert.ok(src.includes('stickPointerIdRef'), 'joystick must track owning pointerId');
     assert.ok(src.includes('onLostPointerCapture={handleStickEnd}'), 'joystick must reset on lost pointer capture');
+    assert.ok(src.includes('boostPointerIdRef'), 'boost button must track owning pointerId');
+    assert.ok(src.includes('resetBoost(false);'), 'overlay must reset boost on invalidation and unmount');
+    assert.ok(src.includes('data-testid="touch-camera-toggle"'), 'touch controls must include contextual camera toggle');
     assert.ok(src.includes("window.addEventListener('blur', onBlur)"), 'overlay must reset stick on blur');
     assert.ok(src.includes("window.removeEventListener('blur', onBlur)"), 'overlay must remove blur listener on unmount');
     assert.ok(src.includes("document.addEventListener('visibilitychange', onVisibilityChange)"), 'overlay must reset stick on visibilitychange');
     assert.ok(src.includes("document.removeEventListener('visibilitychange', onVisibilityChange)"), 'overlay must remove visibilitychange listener on unmount');
     assert.ok(src.includes('resetStick(false);'), 'overlay must reset stick when hidden/inactive/unmounted');
     assert.ok(src.includes('[renderSettings.cameraMode]'), 'overlay must reset stick on camera-mode changes');
+    assert.ok(src.includes('[pathname, playerForm, playerTransforming]'), 'overlay must reset stick/boost on route or form changes');
   });
 });

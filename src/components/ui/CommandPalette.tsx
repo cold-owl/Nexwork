@@ -222,14 +222,12 @@ export function CommandPalette() {
             label: rm.roomName,
             subtitle: `${rm.buildingName} · ${rm.floorLabel} · ${rm.label}`,
             action: () => {
+              world?.setViewMode('district');
+              world?.setWorkspaceMode('explore');
               if (worldEligible) {
-                world?.setViewMode('district');
-                world?.setWorkspaceMode('explore');
                 updateRenderSettings({ cameraMode: 'first-person' });
-                window.dispatchEvent(new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, { detail: { roomId: rm.roomId } }));
-              } else {
-                world?.beginInAppNavigation(targetRoute);
               }
+              window.dispatchEvent(new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, { detail: { roomId: rm.roomId } }));
               navigate(targetRoute);
             },
             group: 'Room',

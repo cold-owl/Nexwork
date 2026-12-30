@@ -124,6 +124,9 @@ export function SpatialWorldOverlay() {
   const stickCenterRef = useRef<{ x: number; y: number } | null>(null);
   const stickActiveRef = useRef(false);
   const stickPointerIdRef = useRef<number | null>(null);
+  const boostBtnRef = useRef<HTMLButtonElement | null>(null);
+  const boostPointerIdRef = useRef<number | null>(null);
+  const boostActiveRef = useRef(false);
 
   useEffect(() => {
     if (pathname !== '/') setHomeRoam(false);
@@ -425,20 +428,59 @@ export function SpatialWorldOverlay() {
     }
   };
 
+  const resetBoost = (forceEmit = false) => {
+    const wasActive = boostActiveRef.current || boostPointerIdRef.current !== null;
+    const activePointerId = boostPointerIdRef.current;
+    boostActiveRef.current = false;
+    boostPointerIdRef.current = null;
+    if (activePointerId !== null && boostBtnRef.current) {
+      try {
+        if (boostBtnRef.current.hasPointerCapture?.(activePointerId)) {
+          boostBtnRef.current.releasePointerCapture(activePointerId);
+        }
+      } catch {
+        // Ignore capture release errors on detached elements
+      }
+    }
+    if (wasActive || forceEmit) {
+      window.dispatchEvent(new CustomEvent(NOCTURNE_VEHICLE_BOOST_EVENT, { detail: false }));
+    }
+  };
+
   useEffect(() => {
     if (!ownership.showJoystick || workspaceVisible || worldFallback) {
       resetStick(false);
+      resetBoost(false);
     }
   }, [ownership.showJoystick, workspaceVisible, worldFallback]);
 
   useEffect(() => {
     resetStick(false);
+    resetBoost(false);
   }, [renderSettings.cameraMode]);
 
   useEffect(() => {
-    const onBlur = () => resetStick(false);
+    resetStick(false);
+    resetBoost(false);
+  }, [pathname, playerForm, playerTransforming]);
+
+  useEffect(() => {
+    if (portalState === 'approaching' || portalState === 'expanding' || portalState === 'open') {
+      resetStick(false);
+      resetBoost(false);
+    }
+  }, [portalState]);
+
+  useEffect(() => {
+    const onBlur = () => {
+      resetStick(false);
+      resetBoost(false);
+    };
     const onVisibilityChange = () => {
-      if (document.hidden) resetStick(false);
+      if (document.hidden) {
+        resetStick(false);
+        resetBoost(false);
+      }
     };
     window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -446,6 +488,7 @@ export function SpatialWorldOverlay() {
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       resetStick(false);
+      resetBoost(false);
     };
   }, []);
 
@@ -782,6 +825,8 @@ export function SpatialWorldOverlay() {
           onClick={() => {
             setHomeRoam(false);
             window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
+            setViewMode('overview');
+            updateRenderSettings({ cameraMode: 'orbit' });
           }}
           className="pointer-events-auto fixed min-h-[36px] px-3 bg-canvas border-b-2 border-[var(--sketch-outline)]/45 text-ink text-xs font-bold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
           style={{
@@ -831,7 +876,9 @@ export function SpatialWorldOverlay() {
                   type="button"
                   aria-label="Jump"
                   onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_JUMP_EVENT))}
-                  className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-[var(--sketch-outline)]/70 bg-canvas/90 text-ink font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  className={`pointer-events-auto rounded-full border-2 border-[var(--sketch-outline)]/70 bg-canvas/90 text-ink font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                    layout.viewportClass === 'tablet' ? 'w-[64px] h-[56px]' : 'w-[58px] h-[52px]'
+                  }`}
                 >
                   JUMP
                 </button>
@@ -839,7 +886,9 @@ export function SpatialWorldOverlay() {
                   type="button"
                   aria-label="Dash"
                   onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_DASH_EVENT))}
-                  className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-accent/70 bg-accent-solid text-white font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  className={`pointer-events-auto rounded-full border-2 border-accent/70 bg-accent-solid text-white font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                    layout.viewportClass === 'tablet' ? 'w-[64px] h-[56px]' : 'w-[58px] h-[52px]'
+                  }`}
                 >
                   DASH
                 </button>
@@ -847,21 +896,64 @@ export function SpatialWorldOverlay() {
             ) : null}
             {!playerTransforming && playerForm === 'vehicle' ? (
               <button
+                ref={boostBtnRef}
                 type="button"
                 aria-label="Hold boost"
                 onPointerDown={(event) => {
-                  event.currentTarget.setPointerCapture(event.pointerId);
+                  if (boostPointerIdRef.current !== null && boostPointerIdRef.current !== event.pointerId) return;
+                  boostPointerIdRef.current = event.pointerId;
+                  boostActiveRef.current = true;
+                  try {
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                  } catch {
+                    // Ignore capture errors on synthetic pointers
+                  }
                   window.dispatchEvent(new CustomEvent(NOCTURNE_VEHICLE_BOOST_EVENT, { detail: true }));
                 }}
-                onPointerUp={() => window.dispatchEvent(new CustomEvent(NOCTURNE_VEHICLE_BOOST_EVENT, { detail: false }))}
-                onPointerCancel={() => window.dispatchEvent(new CustomEvent(NOCTURNE_VEHICLE_BOOST_EVENT, { detail: false }))}
-                onLostPointerCapture={() => window.dispatchEvent(new CustomEvent(NOCTURNE_VEHICLE_BOOST_EVENT, { detail: false }))}
-                className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-accent/80 bg-accent-solid text-white font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                onPointerUp={(event) => {
+                  if (boostPointerIdRef.current !== null && event.pointerId !== boostPointerIdRef.current) return;
+                  resetBoost(false);
+                }}
+                onPointerCancel={(event) => {
+                  if (boostPointerIdRef.current !== null && event.pointerId !== boostPointerIdRef.current) return;
+                  resetBoost(false);
+                }}
+                onLostPointerCapture={(event) => {
+                  if (boostPointerIdRef.current !== null && event.pointerId !== boostPointerIdRef.current) return;
+                  resetBoost(false);
+                }}
+                className={`pointer-events-auto rounded-full border-2 border-accent/80 bg-accent-solid text-white font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                  layout.viewportClass === 'tablet' ? 'w-[64px] h-[56px]' : 'w-[58px] h-[52px]'
+                }`}
                 style={{ touchAction: 'none' }}
               >
                 BOOST
               </button>
             ) : null}
+            <button
+              type="button"
+              aria-label={
+                renderSettings.cameraMode === 'third-person'
+                  ? 'Switch to first-person camera'
+                  : 'Switch to third-person camera'
+              }
+              title={
+                renderSettings.cameraMode === 'third-person'
+                  ? 'First-person camera'
+                  : 'Third-person camera'
+              }
+              data-testid="touch-camera-toggle"
+              onClick={() =>
+                updateRenderSettings({
+                  cameraMode: renderSettings.cameraMode === 'third-person' ? 'first-person' : 'third-person',
+                })
+              }
+              className={`pointer-events-auto rounded-full border-2 border-[var(--sketch-outline)]/60 bg-canvas/90 text-ink font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                layout.viewportClass === 'tablet' ? 'w-[64px] h-[56px]' : 'w-[58px] h-[52px]'
+              }`}
+            >
+              {renderSettings.cameraMode === 'third-person' ? '1P' : '3P'}
+            </button>
             <button
               type="button"
               aria-label={
@@ -874,7 +966,9 @@ export function SpatialWorldOverlay() {
               title={playerTransforming ? 'Transformation in progress' : playerForm === 'vehicle' ? 'Return to character' : 'Transform into hover vehicle'}
               disabled={playerTransforming}
               onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT))}
-              className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-[#4e9eaa]/80 bg-[#142a35]/95 text-[#aeeaf2] font-mono text-[9px] font-bold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-55"
+              className={`pointer-events-auto rounded-full border-2 border-[#4e9eaa]/80 bg-[#142a35]/95 text-[#aeeaf2] font-mono text-[9px] font-bold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-55 ${
+                layout.viewportClass === 'tablet' ? 'w-[64px] h-[56px]' : 'w-[58px] h-[52px]'
+              }`}
             >
               {playerTransforming ? 'SHIFT' : playerForm === 'vehicle' ? 'WALK' : 'VEH'}
             </button>

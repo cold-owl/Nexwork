@@ -158,7 +158,6 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
         return;
       }
 
-      // The compact top bar hides its current-room star; pin from the location drawer instead.
       const switcherButton = page.locator('[data-testid="location-switcher-button"]');
       const drawer = page.locator('[data-testid="location-switcher-drawer"]');
       if (!(await drawer.isVisible())) await switcherButton.click();
@@ -175,10 +174,8 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     await page.goto('/discover');
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-discovery-gallery');
 
-    // Pin the current workstation using the control visible at this viewport.
     await pinCurrentWorkstation('Project Discovery Gallery');
 
-    // Physically enter a second workstation, then pin it too.
     await page.locator('[data-testid="location-switcher-button"]').click();
     await page.locator('input[aria-label="Filter districts or rooms"]').fill('Extensions Atelier');
     await page.locator('[data-testid="location-switcher-drawer"] [data-room-id="pd-extensions-atelier"]').click();
@@ -186,7 +183,6 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-extensions-atelier');
     await pinCurrentWorkstation('Extensions Atelier');
 
-    // One click jumps to the next pinned physical workstation, not its workspace.
     await expect(quickSwitch).toBeEnabled();
     await quickSwitch.click();
     await expect(page).toHaveURL(/\/discover$/);
@@ -194,7 +190,6 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
     await expect(page.locator('[data-testid="adaptive-workspace-host"]')).toHaveAttribute('data-workspace-hidden', 'true');
 
-    // Ctrl/Command + Shift + Right performs the same direct switch.
     await page.keyboard.press('Control+Shift+ArrowRight');
     await expect(page).toHaveURL(/\/extensions$/);
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-extensions-atelier');
@@ -218,7 +213,6 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     await expect(appShell).toHaveAttribute('data-workspace-mode', 'destination');
     await expect(customBack).toHaveCount(0);
 
-    // Switch rooms within Titanium Pavilion (Project District)
     await page.locator('a[href="/extensions"]').click();
     await expect(page).toHaveURL(/\/extensions$/);
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-extensions-atelier');
@@ -229,7 +223,7 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-orgs-hall');
     await expect(customBack).toHaveAttribute('aria-label', 'Return to Extensions');
 
-    // Close workspace/portal -> MUST stay on /organizations in explore mode (not navigate away)
+    // Close workspace/portal -> MUST stay on /organizations in explore mode across all viewports
     await page.locator('[data-testid="portal-return-button"]').click();
     await expect(page).toHaveURL(/\/organizations$/);
     await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
@@ -289,7 +283,6 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     await page.locator('a[href="/organizations"]').click();
     await expect(page).toHaveURL(/\/organizations$/);
 
-    // Save an explore-mode current slot while preserving the browser's prior room.
     await page.locator('[data-testid="portal-return-button"]').click();
     await expect(appShell).toHaveAttribute('data-workspace-mode', 'explore');
     await expect(host).toHaveAttribute('data-workspace-hidden', 'true');
@@ -301,7 +294,6 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
     await expect(host).toHaveAttribute('data-workspace-hidden', 'true');
     await expect(customBack).toHaveAttribute('aria-label', 'Return to Extensions');
 
-    // Reload must not erase the prior slot or its destination-mode state.
     await page.goBack();
     await expect(page).toHaveURL(/\/extensions$/);
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-extensions-atelier');

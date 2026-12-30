@@ -39,6 +39,8 @@ export interface AdaptiveViewportMetrics {
 export interface AdaptiveWorkspacePolicyInput {
   viewport: AdaptiveViewportMetrics;
   webglAvailable: boolean;
+  /** True when physical World navigation (3D or lite 2D map) is available to return to. Defaults to `webglAvailable`. */
+  worldNavigationAvailable?: boolean;
   reducedMotion: boolean;
   /** User-requested explicit fullscreen focus mode override (desktop/tablet). */
   explicitFocus?: boolean;
@@ -174,6 +176,7 @@ export function resolveAdaptiveWorkspaceLayout(
     portalActive: input.portalActive,
     isFull3DScene: input.isFull3DScene,
   });
+  const canReturnToWorld = input.worldNavigationAvailable ?? input.webglAvailable;
 
   if (mode === 'focused') {
     return {
@@ -192,7 +195,7 @@ export function resolveAdaptiveWorkspaceLayout(
       controlBarHeightPx: input.viewport.coarsePointer || input.viewport.width <= ADAPTIVE_BREAKPOINTS.mobileMaxWidth ? 44 : 40,
       suspendWorldInput,
       reducedMotion: input.reducedMotion,
-      showReturnControl: input.webglAvailable,
+      showReturnControl: canReturnToWorld,
     };
   }
 
@@ -211,7 +214,7 @@ export function resolveAdaptiveWorkspaceLayout(
       controlBarHeightPx: ultraShort ? 38 : 42,
       suspendWorldInput,
       reducedMotion: input.reducedMotion,
-      showReturnControl: input.webglAvailable,
+      showReturnControl: canReturnToWorld,
     };
   }
 
