@@ -76,6 +76,7 @@ export interface AssetCacheCallbacks<T extends OwnedAsset> {
  */
 export class AssetCacheManager<T extends OwnedAsset> {
   private readonly entries = new Map<string, CacheEntry<T>>();
+  private readonly cachedEvictionScratch: CacheEntry<T>[] = [];
   private readonly previouslyDisposed = new Set<string>();
   private readonly callbacks: AssetCacheCallbacks<T>;
   private budget: AssetCacheBudget;
@@ -221,34 +222,45 @@ export class AssetCacheManager<T extends OwnedAsset> {
    * `maxCached` and `maxBudgetBytes` are respected. Active entries are never evicted.
    */
   evictIfOverBudget(): string[] {
-    const evictedIds: string[] = [];
-    const getCachedEntries = () =>
-      Array.from(this.entries.values())
-        .filter((e) => !e.disposed && e.refCount === 0)
-        .sort((a, b) => a.lastUsedSeq - b.lastUsedSeq);
+    const cached = this.cachedEvictionScratch;
+    cached.length = 0;
 
-    const calcTotalBytes = () => {
-      let sum = 0;
-      for (const e of this.entries.values()) {
-        if (!e.disposed) sum += e.asset.estimatedBytes;
-      }
-      return sum;
-    };
+    // Count resident bytes and collect only unreferenced entries in one pass.
+    // Most acquire/release calls are under budget, so they now avoid allocating
+    // and sorting a temporary array altogether.
+    let totalBytes = 0;
+    for (const entry of this.entries.values()) {
+      if (entry.disposed) continue;
+      totalBytes += entry.asset.estimatedBytes;
+      if (entry.refCount === 0) cached.push(entry);
+    }
 
-    const cached = getCachedEntries();
-    let totalBytes = calcTotalBytes();
     let cachedCount = cached.length;
+    if (cachedCount <= this.budget.maxCached && totalBytes <= this.budget.maxBudgetBytes) {
+      cached.length = 0;
+      return [];
+    }
 
-    for (const candidate of cached) {
-      const overCount = cachedCount > this.budget.maxCached;
-      const overBytes = totalBytes > this.budget.maxBudgetBytes;
-      if (!overCount && !overBytes) break;
-      totalBytes -= candidate.asset.estimatedBytes;
-      cachedCount -= 1;
-      evictedIds.push(candidate.asset.id);
-      this.callbacks.onEvict?.(candidate.asset);
-      this.evictions += 1;
-      this.safeDispose(candidate);
+    const evictedIds: string[] = [];
+    try {
+      // Pay the sort cost only when an actual cache budget has been exceeded.
+      cached.sort((a, b) => a.lastUsedSeq - b.lastUsedSeq);
+
+      for (const candidate of cached) {
+        const overCount = cachedCount > this.budget.maxCached;
+        const overBytes = totalBytes > this.budget.maxBudgetBytes;
+        if (!overCount && !overBytes) break;
+        totalBytes -= candidate.asset.estimatedBytes;
+        cachedCount -= 1;
+        evictedIds.push(candidate.asset.id);
+        this.callbacks.onEvict?.(candidate.asset);
+        this.evictions += 1;
+        this.safeDispose(candidate);
+      }
+    } finally {
+      // Keep the scratch allocation reusable even when an external dispose
+      // callback throws during eviction.
+      cached.length = 0;
     }
 
     return evictedIds;
