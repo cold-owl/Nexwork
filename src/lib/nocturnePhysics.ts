@@ -247,6 +247,48 @@ export interface PhysicsWorld {
   groundY?: number;
 }
 
+interface CachedDoorStateMap {
+  source: DoorState[];
+  map: Map<string, DoorState>;
+}
+
+interface CachedElevatorHeightBuffer {
+  source: ElevatorState[];
+  values: Float64Array;
+}
+
+// The scene's collider/door/elevator registries are stable after construction.
+// Reuse these per-world lookup structures across physics steps to avoid 60 Hz
+// Map allocations. Weak keys allow worlds from tests/scenes to be collected.
+const doorStateMaps = new WeakMap<PhysicsWorld, CachedDoorStateMap>();
+const elevatorHeightBuffers = new WeakMap<PhysicsWorld, CachedElevatorHeightBuffer>();
+
+function getDoorStateMap(world: PhysicsWorld): Map<string, DoorState> {
+  const cached = doorStateMaps.get(world);
+  if (cached && cached.source === world.doors && cached.map.size === world.doors.length) {
+    return cached.map;
+  }
+  const map = new Map<string, DoorState>();
+  for (const door of world.doors) map.set(door.id, door);
+  doorStateMaps.set(world, { source: world.doors, map });
+  return map;
+}
+
+function captureElevatorHeights(world: PhysicsWorld): Float64Array {
+  let cached = elevatorHeightBuffers.get(world);
+  if (!cached || cached.source !== world.elevators || cached.values.length !== world.elevators.length) {
+    cached = {
+      source: world.elevators,
+      values: new Float64Array(world.elevators.length),
+    };
+    elevatorHeightBuffers.set(world, cached);
+  }
+  for (let i = 0; i < world.elevators.length; i++) {
+    cached.values[i] = world.elevators[i].currentY;
+  }
+  return cached.values;
+}
+
 export function createInitialPlayerState(x: number, y: number, z: number, yaw = 0): PlayerPhysicsState {
   return {
     x,
@@ -505,19 +547,12 @@ export function stepPlayerPhysics(
 
   const baseGroundY = world.groundY ?? 0;
 
-  // Track elevator vertical movement before stepping player
-  const prevElevatorY = new Map<string, number>();
-  for (const el of world.elevators) {
-    prevElevatorY.set(el.id, el.currentY);
-  }
+  // Reuse per-world caches; only the numeric elevator snapshot is refreshed.
+  const previousElevatorHeights = captureElevatorHeights(world);
+  const doorMap = getDoorStateMap(world);
 
   stepDoors(world.doors, state.x, state.y, state.z, dt);
   stepElevators(world.elevators, dt);
-
-  const doorMap = new Map<string, DoorState>();
-  for (const d of world.doors) {
-    doorMap.set(d.id, d);
-  }
 
   // If riding an elevator cab, carry feet vertically with the cab floor
   let x = state.x;
@@ -540,9 +575,10 @@ export function stepPlayerPhysics(
   }
 
   if (ridingElevatorId) {
-    const el = world.elevators.find((e) => e.id === ridingElevatorId);
+    const elevatorIndex = world.elevators.findIndex((e) => e.id === ridingElevatorId);
+    const el = elevatorIndex >= 0 ? world.elevators[elevatorIndex] : undefined;
     if (el && x >= el.minX - 0.1 && x <= el.maxX + 0.1 && z >= el.minZ - 0.1 && z <= el.maxZ + 0.1) {
-      const elDelta = el.currentY - (prevElevatorY.get(el.id) ?? el.currentY);
+      const elDelta = el.currentY - previousElevatorHeights[elevatorIndex];
       y += elDelta;
       vy = 0;
     } else {
