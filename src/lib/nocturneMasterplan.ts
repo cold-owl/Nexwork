@@ -744,6 +744,8 @@ export interface QualityProfileConfig {
   pixelRatioCap: number;
   enableAmbientAnimation: boolean;
   enableInteriorLighting: boolean;
+  /** Fraction of deterministic boulevard tree instances retained at this tier. */
+  treeDensityRatio: number;
   lightingComplexity: 'full' | 'standard' | 'minimal';
   drawDistance: 'far' | 'medium' | 'near';
   crowdDensity: 'high' | 'medium' | 'low' | 'off';
@@ -766,6 +768,7 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     pixelRatioCap: 2.0,
     enableAmbientAnimation: true,
     enableInteriorLighting: true,
+    treeDensityRatio: 1.0,
     lightingComplexity: 'full',
     drawDistance: 'far',
     crowdDensity: 'high',
@@ -788,6 +791,7 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     enablePostProcessing: true,
     enableAmbientAnimation: true,
     enableInteriorLighting: true,
+    treeDensityRatio: 0.85,
     lightingComplexity: 'full',
     drawDistance: 'far',
     crowdDensity: 'medium',
@@ -809,6 +813,7 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     pixelRatioCap: 1.5,
     enableAmbientAnimation: true,
     enableInteriorLighting: true,
+    treeDensityRatio: 0.65,
     lightingComplexity: 'standard',
     drawDistance: 'medium',
     crowdDensity: 'medium',
@@ -831,6 +836,7 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     enablePostProcessing: false,
     enableAmbientAnimation: true,
     enableInteriorLighting: false,
+    treeDensityRatio: 0.45,
     lightingComplexity: 'minimal',
     drawDistance: 'medium',
     crowdDensity: 'low',
@@ -853,6 +859,7 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     enablePostProcessing: false,
     enableAmbientAnimation: false,
     enableInteriorLighting: false,
+    treeDensityRatio: 0.35,
     lightingComplexity: 'minimal',
     drawDistance: 'near',
     crowdDensity: 'low',
