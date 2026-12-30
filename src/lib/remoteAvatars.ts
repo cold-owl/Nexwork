@@ -248,48 +248,51 @@ export function syncRemoteParticipants(
       registry.entries.set(item.userId, entry);
       spawned.push(item.userId);
     } else {
-      // Delayed full snapshots must never roll back a newer compact position delta.
-      if (item.updatedAt < existing.sourceUpdatedAtMs) continue;
-
-      const dx = item.x - existing.targetX;
-      const dy = item.y - existing.targetY;
-      const dz = item.z - existing.targetZ;
-      const deltaDist = Math.hypot(dx, dy, dz);
-      const dtMs = Math.max(16, options.nowMs - existing.lastReceivedAtMs);
-
+      // Older full snapshots can still carry newer-arriving profile/privacy
+      // metadata, but their position must not rewind a newer compact delta.
+      const positionIsStale = item.updatedAt < existing.sourceUpdatedAtMs;
       existing.username = typeof item.username === 'string' && item.username ? item.username : existing.username;
       existing.displayName =
         typeof item.displayName === 'string' && item.displayName ? item.displayName : existing.displayName;
       existing.coatColorHex = coatColorHex;
       existing.availability = item.availability;
       existing.visibility = item.visibility;
-      existing.districtId = item.districtId;
-      existing.roomId = item.roomId;
-      existing.roomScope = typeof item.roomScope === 'string' ? item.roomScope : existing.roomScope;
 
-      const teleported = deltaDist > REMOTE_AVATAR_TELEPORT_SNAP_M;
-      if (teleported) {
-        existing.x = item.x;
-        existing.y = item.y;
-        existing.z = item.z;
-        existing.yaw = item.yaw;
-        existing.derivedSpeedMps = 0;
-        existing.isMoving = false;
-      } else if (deltaDist > 0.015) {
-        const instantSpeed = deltaDist / (dtMs / 1000);
-        existing.derivedSpeedMps = Math.min(REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS, instantSpeed);
-        existing.isMoving = true;
-      } else if (options.nowMs - existing.lastReceivedAtMs > REMOTE_AVATAR_IDLE_TIMEOUT_MS) {
-        existing.derivedSpeedMps = 0;
-        existing.isMoving = false;
+      if (!positionIsStale) {
+        const dx = item.x - existing.targetX;
+        const dy = item.y - existing.targetY;
+        const dz = item.z - existing.targetZ;
+        const deltaDist = Math.hypot(dx, dy, dz);
+        const dtMs = Math.max(16, options.nowMs - existing.lastReceivedAtMs);
+
+        existing.districtId = item.districtId;
+        existing.roomId = item.roomId;
+        existing.roomScope = typeof item.roomScope === 'string' ? item.roomScope : existing.roomScope;
+
+        const teleported = deltaDist > REMOTE_AVATAR_TELEPORT_SNAP_M;
+        if (teleported) {
+          existing.x = item.x;
+          existing.y = item.y;
+          existing.z = item.z;
+          existing.yaw = item.yaw;
+          existing.derivedSpeedMps = 0;
+          existing.isMoving = false;
+        } else if (deltaDist > 0.015) {
+          const instantSpeed = deltaDist / (dtMs / 1000);
+          existing.derivedSpeedMps = Math.min(REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS, instantSpeed);
+          existing.isMoving = true;
+        } else if (options.nowMs - existing.lastReceivedAtMs > REMOTE_AVATAR_IDLE_TIMEOUT_MS) {
+          existing.derivedSpeedMps = 0;
+          existing.isMoving = false;
+        }
+
+        existing.targetX = item.x;
+        existing.targetY = item.y;
+        existing.targetZ = item.z;
+        existing.targetYaw = item.yaw;
+        existing.lastReceivedAtMs = options.nowMs;
+        existing.sourceUpdatedAtMs = item.updatedAt;
       }
-
-      existing.targetX = item.x;
-      existing.targetY = item.y;
-      existing.targetZ = item.z;
-      existing.targetYaw = item.yaw;
-      existing.lastReceivedAtMs = options.nowMs;
-      existing.sourceUpdatedAtMs = item.updatedAt;
       updated.push(item.userId);
     }
   }
