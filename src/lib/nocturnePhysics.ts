@@ -529,6 +529,7 @@ export function stepPlayerPhysics(
   let dashCooldownRemainingSec = Math.max(0, (state.dashCooldownRemainingSec ?? 0) - dt);
   let dashDirX = Number.isFinite(state.dashDirX) ? state.dashDirX : 0;
   let dashDirZ = Number.isFinite(state.dashDirZ) ? state.dashDirZ : 0;
+  const vehicleMode = Boolean(input.vehicleMode);
   let usedDash = dashRemainingSec > 0;
   let dashStartedThisStep = false;
 
@@ -551,7 +552,6 @@ export function stepPlayerPhysics(
 
   // Explicit decoupled movement basis (camera azimuth or character heading).
   // Diagonal inputs are normalized so they never exceed the configured speed cap.
-  const vehicleMode = Boolean(input.vehicleMode);
   const maxSpeed = vehicleMode
     ? (input.vehicleBoost ? VEHICLE_BOOST_SPEED_MPS : VEHICLE_MAX_SPEED_MPS)
     : input.pace
