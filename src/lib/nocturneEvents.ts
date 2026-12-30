@@ -51,6 +51,7 @@ export const NOCTURNE_CAMERA_STATE_EVENT = 'nocturne:camera-state';
 export const NOCTURNE_LOCAL_MOVE_EVENT = 'nocturne:local-move';
 export const NOCTURNE_WORLD_LEAVE_EVENT = 'nocturne:world-leave';
 export const NOCTURNE_REMOTE_PARTICIPANTS_EVENT = 'nocturne:remote-participants';
+export const NOCTURNE_REMOTE_POSITION_EVENT = 'nocturne:remote-position';
 export const NOCTURNE_OPEN_COLLAB_EVENT = 'nocturne:open-collab';
 export const NOCTURNE_ENTER_CAFETERIA_EVENT = 'nocturne:enter-cafeteria';
 export const NOCTURNE_ENTER_PARK_EVENT = 'nocturne:enter-park';
