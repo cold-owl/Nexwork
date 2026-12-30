@@ -303,24 +303,37 @@ export class NocturneRealtimeHubDO {
 
   private async buildSnapshotFor(viewer: RealtimeSocketAttachment, nowMs: number): Promise<RemoteParticipant[]> {
     const byUserId = new Map<string, RemoteParticipant>();
+    const visibilityByViewer = new Map<string, boolean>();
     for (const ws of this.ctx.getWebSockets()) {
       const att = this.readAttachment(ws);
       if (!att) continue;
       if (!isPresenceFresh(att.participant.updatedAt, nowMs)) continue;
       const existing = byUserId.get(att.userId);
       if (existing && existing.updatedAt >= att.participant.updatedAt) continue;
-      if (await this.canViewerSeeParticipant(viewer, att.participant, nowMs)) {
-        byUserId.set(att.userId, att.participant);
+
+      const viewerKey = `${viewer.userId}:${att.platformRole}`;
+      let canSee = visibilityByViewer.get(viewerKey);
+      if (canSee === undefined) {
+        canSee = await this.canViewerSeeParticipant(viewer, att.participant, nowMs);
+        visibilityByViewer.set(viewerKey, canSee);
       }
+      if (canSee) byUserId.set(att.userId, att.participant);
     }
     return Array.from(byUserId.values());
   }
 
   private async broadcastPresenceUpdate(sender: RealtimeSocketAttachment, nowMs: number): Promise<void> {
+    const visibilityByViewer = new Map<string, boolean>();
     for (const peerWs of this.ctx.getWebSockets()) {
       const peer = this.readAttachment(peerWs);
       if (!peer) continue;
-      if (await this.canViewerSeeParticipant(peer, sender.participant, nowMs)) {
+      const viewerKey = `${peer.userId}:${peer.platformRole}`;
+      let canSee = visibilityByViewer.get(viewerKey);
+      if (canSee === undefined) {
+        canSee = await this.canViewerSeeParticipant(peer, sender.participant, nowMs);
+        visibilityByViewer.set(viewerKey, canSee);
+      }
+      if (canSee) {
         safeSend(peerWs, { type: 'presence:update', participant: sender.participant });
       } else if (peer.userId !== sender.userId) {
         safeSend(peerWs, { type: 'presence:leave', userId: sender.userId });
@@ -346,10 +359,17 @@ export class NocturneRealtimeHubDO {
       updatedAt: participant.updatedAt,
     };
 
+    const visibilityByViewer = new Map<string, boolean>();
     for (const peerWs of this.ctx.getWebSockets()) {
       const peer = this.readAttachment(peerWs);
       if (!peer) continue;
-      if (await this.canViewerSeeParticipant(peer, participant, nowMs)) {
+      const viewerKey = `${peer.userId}:${peer.platformRole}`;
+      let canSee = visibilityByViewer.get(viewerKey);
+      if (canSee === undefined) {
+        canSee = await this.canViewerSeeParticipant(peer, participant, nowMs);
+        visibilityByViewer.set(viewerKey, canSee);
+      }
+      if (canSee) {
         safeSend(peerWs, update);
       } else if (peer.userId !== sender.userId) {
         safeSend(peerWs, { type: 'presence:leave', userId: sender.userId });
