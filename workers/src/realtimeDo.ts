@@ -328,6 +328,35 @@ export class NocturneRealtimeHubDO {
     }
   }
 
+  /** Position-only path keeps high-frequency movement packets free of profile metadata. */
+  private async broadcastPresencePosition(sender: RealtimeSocketAttachment, nowMs: number): Promise<void> {
+    const participant = sender.participant;
+    const update: ServerRealtimeMessage = {
+      type: 'presence:position',
+      userId: participant.userId,
+      districtId: participant.districtId,
+      roomId: participant.roomId,
+      locationKind: participant.locationKind ?? null,
+      buildingId: participant.buildingId ?? null,
+      stationId: participant.stationId ?? null,
+      x: participant.x,
+      y: participant.y,
+      z: participant.z,
+      yaw: participant.yaw,
+      updatedAt: participant.updatedAt,
+    };
+
+    for (const peerWs of this.ctx.getWebSockets()) {
+      const peer = this.readAttachment(peerWs);
+      if (!peer) continue;
+      if (await this.canViewerSeeParticipant(peer, participant, nowMs)) {
+        safeSend(peerWs, update);
+      } else if (peer.userId !== sender.userId) {
+        safeSend(peerWs, { type: 'presence:leave', userId: sender.userId });
+      }
+    }
+  }
+
   private hasOtherFreshSocket(userId: string, excluding: HibernatableWebSocketLike, nowMs: number): boolean {
     for (const ws of this.ctx.getWebSockets(`user:${userId}`)) {
       if (ws === excluding) continue;
@@ -641,7 +670,7 @@ export class NocturneRealtimeHubDO {
       att.participant.inWorld = true;
       att.participant.updatedAt = nowMs;
       this.writeAttachment(ws, att);
-      await this.broadcastPresenceUpdate(att, nowMs);
+      await this.broadcastPresencePosition(att, nowMs);
       return;
     }
 
