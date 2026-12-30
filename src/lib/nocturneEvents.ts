@@ -21,6 +21,13 @@ export const NOCTURNE_INTERACT_EVENT = 'nocturne:interact';
 export const NOCTURNE_JUMP_EVENT = 'nocturne:jump';
 export const NOCTURNE_DASH_EVENT = 'nocturne:dash';
 export const NOCTURNE_TRANSFORM_EVENT = 'nocturne:transform-player-form';
+export const NOCTURNE_FORM_STATE_EVENT = 'nocturne:player-form-state';
+export const NOCTURNE_VEHICLE_BOOST_EVENT = 'nocturne:vehicle-boost';
+
+export interface PlayerFormStateEventDetail {
+  form: 'character' | 'vehicle';
+  transitioning: boolean;
+}
 export const NOCTURNE_ELEVATOR_COMMAND_EVENT = 'nocturne:elevator-command';
 export const NOCTURNE_ORIENTATION_EVENT = 'nocturne:orientation-snapshot';
 export const NOCTURNE_OPEN_TERMINAL_EVENT = 'nocturne:open-transit-terminal';
