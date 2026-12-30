@@ -23,6 +23,7 @@
 import {
   MAX_LOCOMOTION_SUBSTEP_DIST_M,
   MAX_LOCOMOTION_SUBSTEP_SEC,
+  computeHorizontalForward,
   resolveWorldMovementVector,
   stepVelocityWithAcceleration,
   updateCharacterHeading,
@@ -43,6 +44,12 @@ export const PLAYER_PACE_SPEEDS_MPS: Readonly<Record<PlayerMovementPace, number>
   burst: 8.0,
 };
 export const GRAVITY_MPS2 = 9.81;
+export const JUMP_IMPULSE_MPS = 5.8;
+/** Short collision-aware ground-skimming dash envelope. */
+export const DASH_SPEED_MPS = 9.5;
+export const DASH_DURATION_SEC = 0.22;
+export const DASH_COOLDOWN_SEC = 0.85;
+const DASH_STEER_LAMBDA = 5.0;
 export const MAX_STEP_HEIGHT_M = 0.42;
 export const MAX_SLOPE_RAD = Math.PI / 5; // 36 deg
 export const ELEVATOR_SPEED_MPS = 3.2;
@@ -146,6 +153,13 @@ export interface PlayerPhysicsState {
   ridingElevatorId: string | null;
   speedMps: number;
   isRunning: boolean;
+  /** Remaining active dash time; zero means no dash is active. */
+  dashRemainingSec: number;
+  /** Remaining time before another dash may start. */
+  dashCooldownRemainingSec: number;
+  /** Current horizontal dash direction, normalized when active. */
+  dashDirX: number;
+  dashDirZ: number;
 }
 
 export interface PlayerInput {
@@ -178,6 +192,10 @@ export interface PlayerInput {
   decelerationMps2?: number;
   /** Heading alignment damping rate (1/s) in `'camera-relative'` mode. */
   turnLambda?: number;
+  /** One-shot jump request; only accepted while grounded. */
+  jumpPressed?: boolean;
+  /** One-shot dash request; ignored while the dash cooldown is active. */
+  dashPressed?: boolean;
 }
 
 export interface MovingWalkwayVolume {
@@ -229,6 +247,10 @@ export function createInitialPlayerState(x: number, y: number, z: number, yaw = 
     ridingElevatorId: null,
     speedMps: 0,
     isRunning: false,
+    dashRemainingSec: 0,
+    dashCooldownRemainingSec: 0,
+    dashDirX: 0,
+    dashDirZ: 0,
   };
 }
 
@@ -482,6 +504,17 @@ export function stepPlayerPhysics(
   let z = state.z;
   let vy = state.vy;
   let ridingElevatorId = state.ridingElevatorId;
+  let dashRemainingSec = Math.max(0, state.dashRemainingSec ?? 0);
+  let dashCooldownRemainingSec = Math.max(0, (state.dashCooldownRemainingSec ?? 0) - dt);
+  let dashDirX = Number.isFinite(state.dashDirX) ? state.dashDirX : 0;
+  let dashDirZ = Number.isFinite(state.dashDirZ) ? state.dashDirZ : 0;
+  let usedDash = dashRemainingSec > 0;
+
+  // Jump is edge-triggered by the input layer and only starts from a grounded state.
+  if (input.jumpPressed && state.grounded) {
+    vy = JUMP_IMPULSE_MPS;
+    ridingElevatorId = null;
+  }
 
   if (ridingElevatorId) {
     const el = world.elevators.find((e) => e.id === ridingElevatorId);
@@ -512,6 +545,27 @@ export function stepPlayerPhysics(
   );
   const isRunning = (input.pace ? input.pace !== 'walk' : input.run) && worldMove.speedMps > 0.05;
 
+  if (input.dashPressed && dashCooldownRemainingSec <= 0) {
+    const fallbackForward = computeHorizontalForward(state.yaw);
+    const dashLength = worldMove.speedMps > 0.05 ? Math.hypot(worldMove.dirX, worldMove.dirZ) : 0;
+    dashDirX = dashLength > 1e-6 ? worldMove.dirX / dashLength : fallbackForward.x;
+    dashDirZ = dashLength > 1e-6 ? worldMove.dirZ / dashLength : fallbackForward.z;
+    dashRemainingSec = DASH_DURATION_SEC;
+    dashCooldownRemainingSec = DASH_COOLDOWN_SEC;
+    usedDash = true;
+  }
+
+  if (dashRemainingSec > 0 && worldMove.speedMps > 0.05) {
+    const steer = 1 - Math.exp(-DASH_STEER_LAMBDA * dt);
+    const steeredX = dashDirX + (worldMove.dirX - dashDirX) * steer;
+    const steeredZ = dashDirZ + (worldMove.dirZ - dashDirZ) * steer;
+    const steeredLength = Math.hypot(steeredX, steeredZ);
+    if (steeredLength > 1e-6) {
+      dashDirX = steeredX / steeredLength;
+      dashDirZ = steeredZ / steeredLength;
+    }
+  }
+
   // Assisted propulsion from physical moving walkways / travelators
   let walkwayVx = 0;
   let walkwayVz = 0;
@@ -539,7 +593,11 @@ export function stepPlayerPhysics(
 
   // Fixed-maximum substep duration ensures deterministic acceleration/deceleration
   // under variable frame rates while preventing high-speed collision tunneling.
-  const peakSpeed = Math.max(Math.hypot(desiredVx, desiredVz), Math.hypot(simVx, simVz));
+  const peakSpeed = Math.max(
+    Math.hypot(desiredVx, desiredVz),
+    Math.hypot(simVx, simVz),
+    dashRemainingSec > 0 ? DASH_SPEED_MPS : 0,
+  );
   const moveDist = peakSpeed * dt;
   const distSubSteps = Math.ceil(moveDist / MAX_LOCOMOTION_SUBSTEP_DIST_M);
   const timeSubSteps = useAccel ? Math.ceil(dt / MAX_LOCOMOTION_SUBSTEP_SEC) : 1;
@@ -551,17 +609,21 @@ export function stepPlayerPhysics(
   const halfExtent = input.worldHalfExtentM ?? 2900;
 
   for (let s = 0; s < subSteps; s++) {
+    const dashActive = dashRemainingSec > 0;
+    const targetVx = dashActive ? dashDirX * DASH_SPEED_MPS : desiredVx;
+    const targetVz = dashActive ? dashDirZ * DASH_SPEED_MPS : desiredVz;
     if (useAccel) {
-      const nextVel = stepVelocityWithAcceleration(simVx, simVz, desiredVx, desiredVz, subDt, {
+      const nextVel = stepVelocityWithAcceleration(simVx, simVz, targetVx, targetVz, subDt, {
         accelerationMps2: input.accelerationMps2,
         decelerationMps2: input.decelerationMps2,
       });
       simVx = nextVel.vx;
       simVz = nextVel.vz;
     } else {
-      simVx = desiredVx;
-      simVz = desiredVz;
+      simVx = targetVx;
+      simVz = targetVz;
     }
+    if (dashActive) usedDash = true;
 
     const stepStartX = x;
     const stepStartZ = z;
@@ -648,6 +710,8 @@ export function stepPlayerPhysics(
       y = Math.max(floorClamp, maxFeetY);
       if (vy > 0) vy = 0;
     }
+
+    dashRemainingSec = Math.max(0, dashRemainingSec - subDt);
   }
 
   // Final grounding evaluation
@@ -678,6 +742,10 @@ export function stepPlayerPhysics(
     grounded,
     ridingElevatorId,
     speedMps: Math.hypot(actualVx, actualVz),
-    isRunning,
+    isRunning: isRunning || usedDash,
+    dashRemainingSec,
+    dashCooldownRemainingSec,
+    dashDirX: dashRemainingSec > 0 ? dashDirX : 0,
+    dashDirZ: dashRemainingSec > 0 ? dashDirZ : 0,
   };
 }
