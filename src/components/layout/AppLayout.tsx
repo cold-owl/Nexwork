@@ -42,7 +42,7 @@ import {
 import { useAdaptiveViewport } from '../../hooks/useAdaptiveViewport';
 import { useWorldAvailability } from '../../hooks/useWorldAvailability';
 import { useAuth } from '../../app/AuthContext';
-import { WorldProvider, useWorld } from '../../app/WorldContext';
+import { WorldProvider, useWorld, useWorldTransition } from '../../app/WorldContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
 import { usePersonalization } from '../../app/PersonalizationContext';
@@ -129,6 +129,55 @@ export function useFocusMode(): FocusModeContextValue {
   return useContext(FocusModeContext);
 }
 
+function TransitionProgressChrome({
+  reducedMotion,
+  panelAccent,
+}: {
+  reducedMotion: boolean;
+  panelAccent: string;
+}) {
+  const transitionState = useWorldTransition();
+
+  useEffect(() => {
+    if (!transitionState.active || reducedMotion) return;
+    window.dispatchEvent(
+      new CustomEvent<SpatialTransitionSnapshot>(NOCTURNE_TRANSITION_EVENT, {
+        detail: {
+          type: mapTransitionKindToLegacyEventType(transitionState.kind),
+          phase: transitionState.phase,
+          label: transitionState.label,
+          toDistrictId: transitionState.toDistrictId,
+          progress: transitionState.progress,
+        },
+      }),
+    );
+  }, [transitionState, reducedMotion]);
+
+  if (!transitionState.active || reducedMotion) return null;
+  return (
+    <div
+      aria-hidden="true"
+      data-testid="spatial-transition-indicator"
+      className="pointer-events-none fixed inset-x-0 top-[44px] z-50"
+    >
+      <div className="h-[2px] w-full bg-transparent overflow-hidden">
+        <div
+          className="h-full transition-none"
+          style={{
+            width: `${Math.max(8, Math.round(transitionState.progress * 100))}%`,
+            backgroundColor: panelAccent,
+          }}
+        />
+      </div>
+      <div className="px-3 py-0.5 text-right">
+        <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] bg-canvas/85 px-1.5 py-0.5 text-ink-muted">
+          {getTransitionTypeLabel(mapTransitionKindToLegacyEventType(transitionState.kind))} · {transitionState.label}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /**
  * UNIFIED SINGLE-WORLD SHELL.
  *
@@ -152,7 +201,6 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const { setActiveProjectScope, pendingInvite, dismissInvite } = useRealtime();
   const {
     location: spatialLocation,
-    transitionState,
     navigationIntent,
     beginWorldTravel,
     beginPortalNavigation,
@@ -546,20 +594,6 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       panelScrollRef.current.scrollTop = 0;
     }
 
-    if (transitionState.active && !capabilities.reducedMotion) {
-      window.dispatchEvent(
-        new CustomEvent<SpatialTransitionSnapshot>(NOCTURNE_TRANSITION_EVENT, {
-          detail: {
-            type: mapTransitionKindToLegacyEventType(transitionState.kind),
-            phase: transitionState.phase,
-            label: transitionState.label,
-            toDistrictId: transitionState.toDistrictId,
-            progress: transitionState.progress,
-          },
-        }),
-      );
-    }
-
     lastSyncedDestinationRef.current = destination;
 
     if (!worldEligible || !action.shouldTravelCamera) {
@@ -624,7 +658,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         },
       }),
     );
-  }, [destination, transitionState, capabilities.reducedMotion, worldReady, worldEligible]);
+  }, [destination, worldReady, worldEligible]);
 
   // Once the persistent 3D world reports ready on an initial direct URL load, frame that room once.
   useEffect(() => {
@@ -809,27 +843,11 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
         {/* Minimal Global Top Bar — The ONLY persistent global utility layer */}
         <UnifiedTopBar />
-        {worldEligible && transitionState.active && !capabilities.reducedMotion ? (
-          <div
-            aria-hidden="true"
-            data-testid="spatial-transition-indicator"
-            className="pointer-events-none fixed inset-x-0 top-[44px] z-50"
-          >
-            <div className="h-[2px] w-full bg-transparent overflow-hidden">
-              <div
-                className="h-full transition-none"
-                style={{
-                  width: `${Math.max(8, Math.round(transitionState.progress * 100))}%`,
-                  backgroundColor: panelAccent,
-                }}
-              />
-            </div>
-            <div className="px-3 py-0.5 text-right">
-              <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] bg-canvas/85 px-1.5 py-0.5 text-ink-muted">
-                {getTransitionTypeLabel(mapTransitionKindToLegacyEventType(transitionState.kind))} · {transitionState.label}
-              </span>
-            </div>
-          </div>
+        {worldEligible ? (
+          <TransitionProgressChrome
+            reducedMotion={capabilities.reducedMotion}
+            panelAccent={panelAccent}
+          />
         ) : null}
         <OfflineIndicator />
 
