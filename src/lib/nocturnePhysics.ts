@@ -50,6 +50,16 @@ export const DASH_SPEED_MPS = 9.5;
 export const DASH_DURATION_SEC = 0.22;
 export const DASH_COOLDOWN_SEC = 0.85;
 const DASH_STEER_LAMBDA = 5.0;
+/** Ground-skimming hover-vehicle envelope, in world metres and seconds. */
+export const VEHICLE_MAX_SPEED_MPS = 22.0;
+export const VEHICLE_BOOST_SPEED_MPS = 28.0;
+export const VEHICLE_REVERSE_SPEED_MPS = 6.5;
+export const VEHICLE_ACCEL_MPS2 = 24.0;
+export const VEHICLE_BRAKE_MPS2 = 34.0;
+export const VEHICLE_COAST_DECEL_MPS2 = 2.4;
+export const VEHICLE_TURN_RATE_RAD_S = 2.35;
+export const VEHICLE_COLLISION_RADIUS_M = 0.68;
+export const VEHICLE_COLLISION_HEIGHT_M = 1.05;
 export const MAX_STEP_HEIGHT_M = 0.42;
 export const MAX_SLOPE_RAD = Math.PI / 5; // 36 deg
 export const ELEVATOR_SPEED_MPS = 3.2;
@@ -196,6 +206,10 @@ export interface PlayerInput {
   jumpPressed?: boolean;
   /** One-shot dash request; ignored while the dash cooldown is active. */
   dashPressed?: boolean;
+  /** Use the ground-skimming hover-vehicle handling envelope on the same capsule solver. */
+  vehicleMode?: boolean;
+  /** Held boost increases the vehicle's forward speed limit. */
+  vehicleBoost?: boolean;
 }
 
 export interface MovingWalkwayVolume {
@@ -391,6 +405,7 @@ function sampleSupportY(
   z: number,
   world: PhysicsWorld,
   baseGroundY: number,
+  footprintRadiusM = PLAYER_RADIUS_M,
 ): { supportY: number; elevatorId: string | null } {
   let supportY = baseGroundY;
   // Underground portals/tunnels lower the effective floor datum beneath street level
@@ -410,8 +425,8 @@ function sampleSupportY(
   // Check static floor slabs (only those with walkable top inside reach)
   for (const c of world.colliders) {
     if (c.category !== 'floor') continue;
-    if (x + PLAYER_RADIUS_M * 0.5 < c.minX || x - PLAYER_RADIUS_M * 0.5 > c.maxX) continue;
-    if (z + PLAYER_RADIUS_M * 0.5 < c.minZ || z - PLAYER_RADIUS_M * 0.5 > c.maxZ) continue;
+    if (x + footprintRadiusM * 0.5 < c.minX || x - footprintRadiusM * 0.5 > c.maxX) continue;
+    if (z + footprintRadiusM * 0.5 < c.minZ || z - footprintRadiusM * 0.5 > c.maxZ) continue;
     if (c.maxY <= maxReachY && c.maxY > supportY) {
       supportY = c.maxY;
     }
@@ -447,12 +462,18 @@ function sampleSupportY(
 }
 
 /** Check minimum ceiling Y directly overhead inside player's footprint */
-function sampleCeilingY(x: number, currentY: number, z: number, world: PhysicsWorld): number {
+function sampleCeilingY(
+  x: number,
+  currentY: number,
+  z: number,
+  world: PhysicsWorld,
+  footprintRadiusM = PLAYER_RADIUS_M,
+): number {
   let ceilingY = Infinity;
   for (const c of world.colliders) {
     if (c.category !== 'ceiling' && c.category !== 'floor') continue;
-    if (x + PLAYER_RADIUS_M * 0.65 < c.minX || x - PLAYER_RADIUS_M * 0.65 > c.maxX) continue;
-    if (z + PLAYER_RADIUS_M * 0.65 < c.minZ || z - PLAYER_RADIUS_M * 0.65 > c.maxZ) continue;
+    if (x + footprintRadiusM * 0.65 < c.minX || x - footprintRadiusM * 0.65 > c.maxX) continue;
+    if (z + footprintRadiusM * 0.65 < c.minZ || z - footprintRadiusM * 0.65 > c.maxZ) continue;
     // Ignore slabs below the player's waist
     if (c.minY > currentY + 0.6 && c.minY < ceilingY) {
       ceilingY = c.minY;
@@ -512,7 +533,7 @@ export function stepPlayerPhysics(
   let dashStartedThisStep = false;
 
   // Jump is edge-triggered by the input layer and only starts from a grounded state.
-  if (input.jumpPressed && state.grounded) {
+  if (!vehicleMode && input.jumpPressed && state.grounded) {
     vy = JUMP_IMPULSE_MPS;
     ridingElevatorId = null;
   }
@@ -530,23 +551,60 @@ export function stepPlayerPhysics(
 
   // Explicit decoupled movement basis (camera azimuth or character heading).
   // Diagonal inputs are normalized so they never exceed the configured speed cap.
-  const maxSpeed = input.pace
-    ? PLAYER_PACE_SPEEDS_MPS[input.pace]
-    : input.run
-      ? RUN_SPEED_MPS
-      : WALK_SPEED_MPS;
+  const vehicleMode = Boolean(input.vehicleMode);
+  const maxSpeed = vehicleMode
+    ? (input.vehicleBoost ? VEHICLE_BOOST_SPEED_MPS : VEHICLE_MAX_SPEED_MPS)
+    : input.pace
+      ? PLAYER_PACE_SPEEDS_MPS[input.pace]
+      : input.run
+        ? RUN_SPEED_MPS
+        : WALK_SPEED_MPS;
   const basisYaw =
-    input.referenceYaw !== undefined && Number.isFinite(input.referenceYaw)
+    !vehicleMode && input.referenceYaw !== undefined && Number.isFinite(input.referenceYaw)
       ? input.referenceYaw
       : state.yaw;
   const worldMove = resolveWorldMovementVector(
-    { moveX: input.moveX, moveZ: input.moveZ },
+    { moveX: vehicleMode ? 0 : input.moveX, moveZ: vehicleMode ? 0 : input.moveZ },
     basisYaw,
     maxSpeed,
   );
-  const isRunning = (input.pace ? input.pace !== 'walk' : input.run) && worldMove.speedMps > 0.05;
+  const isRunning = !vehicleMode && (input.pace ? input.pace !== 'walk' : input.run) && worldMove.speedMps > 0.05;
 
-  if (input.dashPressed && dashCooldownRemainingSec <= 0) {
+  // Vehicle steering turns the same player body. Momentum follows behind the
+  // changing heading, creating natural drift without adding another physics body.
+  let vehicleYaw = state.yaw;
+  let vehicleDesiredVx = worldMove.x;
+  let vehicleDesiredVz = worldMove.z;
+  if (vehicleMode) {
+    const currentForward = computeHorizontalForward(state.yaw);
+    const signedSpeed = state.vx * currentForward.x + state.vz * currentForward.z;
+    const speedRatio = Math.min(1, Math.abs(signedSpeed) / Math.max(1, VEHICLE_MAX_SPEED_MPS * 0.65));
+    const steering = Number.isFinite(input.moveX) ? Math.max(-1, Math.min(1, input.moveX)) : 0;
+    const reverseFactor = signedSpeed < -0.2 ? -1 : 1;
+    const yawDelta = steering * reverseFactor * VEHICLE_TURN_RATE_RAD_S * (0.22 + speedRatio * 0.78) * dt;
+    const rawYaw = state.yaw + yawDelta;
+    vehicleYaw = ((rawYaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+
+    const forward = computeHorizontalForward(vehicleYaw);
+    const throttle = Number.isFinite(input.moveZ) ? Math.max(-1, Math.min(1, input.moveZ)) : 0;
+    const currentSpeedAlongHeading = state.vx * forward.x + state.vz * forward.z;
+    let targetSignedSpeed = currentSpeedAlongHeading;
+    if (throttle > 0.01) {
+      targetSignedSpeed = Math.min(maxSpeed, throttle * maxSpeed);
+    } else if (throttle < -0.01) {
+      targetSignedSpeed = Math.max(-VEHICLE_REVERSE_SPEED_MPS, throttle * VEHICLE_REVERSE_SPEED_MPS);
+    } else {
+      const coastStep = VEHICLE_COAST_DECEL_MPS2 * dt;
+      targetSignedSpeed =
+        Math.abs(currentSpeedAlongHeading) <= coastStep
+          ? 0
+          : currentSpeedAlongHeading - Math.sign(currentSpeedAlongHeading) * coastStep;
+    }
+    vehicleDesiredVx = forward.x * targetSignedSpeed;
+    vehicleDesiredVz = forward.z * targetSignedSpeed;
+  }
+
+  if (!vehicleMode && input.dashPressed && dashCooldownRemainingSec <= 0) {
     const fallbackForward = computeHorizontalForward(state.yaw);
     const dashLength = worldMove.speedMps > 0.05 ? Math.hypot(worldMove.dirX, worldMove.dirZ) : 0;
     dashDirX = dashLength > 1e-6 ? worldMove.dirX / dashLength : fallbackForward.x;
@@ -557,7 +615,7 @@ export function stepPlayerPhysics(
     dashStartedThisStep = true;
   }
 
-  if (dashRemainingSec > 0 && worldMove.speedMps > 0.05) {
+  if (!vehicleMode && dashRemainingSec > 0 && worldMove.speedMps > 0.05) {
     const steer = 1 - Math.exp(-DASH_STEER_LAMBDA * dt);
     const steeredX = dashDirX + (worldMove.dirX - dashDirX) * steer;
     const steeredZ = dashDirZ + (worldMove.dirZ - dashDirZ) * steer;
@@ -586,12 +644,16 @@ export function stepPlayerPhysics(
       }
     }
   }
-  const desiredVx = worldMove.x + walkwayVx;
-  const desiredVz = worldMove.z + walkwayVz;
+  const desiredVx = vehicleMode ? vehicleDesiredVx : worldMove.x + walkwayVx;
+  const desiredVz = vehicleMode ? vehicleDesiredVz : worldMove.z + walkwayVz;
 
   const useAccel = Boolean(input.useAcceleration);
   let simVx = useAccel ? state.vx : desiredVx;
   let simVz = useAccel ? state.vz : desiredVz;
+  if (vehicleMode) {
+    simVx = state.vx;
+    simVz = state.vz;
+  }
   // A dash is a real velocity impulse, then remains inside the same collision solver.
   if (dashStartedThisStep) {
     simVx = dashDirX * DASH_SPEED_MPS;
@@ -621,8 +683,10 @@ export function stepPlayerPhysics(
     const targetVz = dashActive ? dashDirZ * DASH_SPEED_MPS : desiredVz;
     if (useAccel) {
       const nextVel = stepVelocityWithAcceleration(simVx, simVz, targetVx, targetVz, subDt, {
-        accelerationMps2: input.accelerationMps2,
-        decelerationMps2: input.decelerationMps2,
+        accelerationMps2: vehicleMode ? VEHICLE_ACCEL_MPS2 : input.accelerationMps2,
+        decelerationMps2: vehicleMode
+          ? (Math.abs(input.moveZ) > 0.05 ? VEHICLE_BRAKE_MPS2 : VEHICLE_COAST_DECEL_MPS2)
+          : input.decelerationMps2,
       });
       simVx = nextVel.vx;
       simVz = nextVel.vz;
@@ -648,15 +712,18 @@ export function stepPlayerPhysics(
         const insideZ = state.z >= el.minZ && state.z <= el.maxZ;
         if (insideX && insideZ && Math.abs(el.currentY - y) < 1.2) {
           // Keep player safely inside moving elevator cab
-          x = Math.max(el.minX + PLAYER_RADIUS_M, Math.min(el.maxX - PLAYER_RADIUS_M, x));
-          z = Math.max(el.minZ + PLAYER_RADIUS_M, Math.min(el.maxZ - PLAYER_RADIUS_M, z));
+          const movementRadius = vehicleMode ? VEHICLE_COLLISION_RADIUS_M : PLAYER_RADIUS_M;
+          x = Math.max(el.minX + movementRadius, Math.min(el.maxX - movementRadius, x));
+          z = Math.max(el.minZ + movementRadius, Math.min(el.maxZ - movementRadius, z));
         }
       }
     }
 
     // 3 relaxation iterations resolve corner contacts cleanly without jitter/tunneling
     const feetCheckY = y + MAX_STEP_HEIGHT_M * 0.55;
-    const headCheckY = y + PLAYER_HEIGHT_M - 0.08;
+    const movementRadius = vehicleMode ? VEHICLE_COLLISION_RADIUS_M : PLAYER_RADIUS_M;
+    const movementHeight = vehicleMode ? VEHICLE_COLLISION_HEIGHT_M : PLAYER_HEIGHT_M;
+    const headCheckY = y + movementHeight - 0.08;
 
     for (let iter = 0; iter < 3; iter++) {
       let anyHit = false;
@@ -665,7 +732,7 @@ export function stepPlayerPhysics(
         if (!isColliderActive(c, doorMap)) continue;
         // Skip colliders completely above player head or below step threshold
         if (c.maxY <= feetCheckY || c.minY >= headCheckY) continue;
-        const res = pushCircleOutOfAABBXZ(x, z, PLAYER_RADIUS_M, c);
+        const res = pushCircleOutOfAABBXZ(x, z, movementRadius, c);
         if (res.hit) {
           x = res.x;
           z = res.z;
@@ -689,7 +756,7 @@ export function stepPlayerPhysics(
     }
 
     // Ground & stair/elevator vertical support snapping + gravity
-    const support = sampleSupportY(x, y, z, world, baseGroundY);
+    const support = sampleSupportY(x, y, z, world, baseGroundY, movementRadius);
     if (y <= support.supportY + 0.08 && vy <= 0) {
       y = support.supportY;
       vy = 0;
@@ -710,8 +777,8 @@ export function stepPlayerPhysics(
     }
 
     // Overhead ceiling clamping (player head never clips through slabs/ceilings)
-    const ceilingY = sampleCeilingY(x, y, z, world);
-    const maxFeetY = ceilingY - PLAYER_HEIGHT_M;
+    const ceilingY = sampleCeilingY(x, y, z, world, movementRadius);
+    const maxFeetY = ceilingY - movementHeight;
     if (Number.isFinite(maxFeetY) && y > maxFeetY) {
       const floorClamp = support.supportY;
       y = Math.max(floorClamp, maxFeetY);
@@ -722,7 +789,14 @@ export function stepPlayerPhysics(
   }
 
   // Final grounding evaluation
-  const finalSupport = sampleSupportY(x, y, z, world, baseGroundY);
+  const finalSupport = sampleSupportY(
+    x,
+    y,
+    z,
+    world,
+    baseGroundY,
+    vehicleMode ? VEHICLE_COLLISION_RADIUS_M : PLAYER_RADIUS_M,
+  );
   const grounded = Math.abs(y - finalSupport.supportY) < 0.05;
   if (grounded) {
     y = finalSupport.supportY;
@@ -732,8 +806,9 @@ export function stepPlayerPhysics(
 
   const actualVx = (x - startX) / dt;
   const actualVz = (z - startZ) / dt;
-  const nextYaw =
-    input.controlScheme === 'camera-relative'
+  const nextYaw = vehicleMode
+    ? vehicleYaw
+    : input.controlScheme === 'camera-relative'
       ? updateCharacterHeading(state.yaw, worldMove, 'camera-relative', basisYaw, dt, input.turnLambda)
       : state.yaw;
 
