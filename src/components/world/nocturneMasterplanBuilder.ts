@@ -935,7 +935,7 @@ function buildCivicEntrancePlaza(
         0.34,
         alongX ? 0.09 : b.d,
         b.plazaX + (alongX ? 0 : b.plazaX > 0 ? 0.38 : -0.38),
-        b.baseY + b.h + 0.2,
+        b.baseY + b.h + 0.11,
         b.plazaZ + (alongX ? (b.plazaZ > 25 ? 0.36 : -0.36) : 0),
         { ...parentOpts, castShadow: false, receiveShadow: true },
       );

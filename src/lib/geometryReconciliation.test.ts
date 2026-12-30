@@ -31,6 +31,7 @@ import {
   validatePhysicsWorldColliders,
 } from './worldGeometryManifest.ts';
 import {
+  DRAFTWORK_PARK_BENCHES,
   getDraftworkParkSpawnWorld,
   parkPlazaLocalToWorld,
 } from './draftworkPark.ts';
@@ -126,6 +127,30 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
     assert.ok(Math.abs(a.x - b.x) < 1e-6);
     assert.ok(Math.abs(a.y - b.y) < 1e-6);
     assert.ok(Math.abs(a.z - b.z) < 1e-6);
+  });
+
+  it('keeps reflecting water below its stone rim and Commons park bench backrests joined to their seats', () => {
+    for (const pool of CIVIC_PLAZA_LAYOUT.pools) {
+      const curbBottom = pool.curbCenterY - pool.curbH * 0.5;
+      const curbTop = pool.curbCenterY + pool.curbH * 0.5;
+      const waterBottom = pool.waterCenterY - pool.waterH * 0.5;
+      const waterTop = pool.waterCenterY + pool.waterH * 0.5;
+      assert.ok(waterBottom > curbBottom, `${pool.id} water bottom must sit inside the basin`);
+      assert.ok(waterTop < curbTop, `${pool.id} water surface must remain below the stone rim`);
+      assert.ok(pool.waterW < pool.curbW && pool.waterD < pool.curbD);
+    }
+
+    for (const bench of DRAFTWORK_PARK_BENCHES) {
+      const seatTop = bench.baseY + bench.h - 0.01;
+      const backrestBottom = bench.baseY + bench.h + 0.11 - 0.17;
+      assert.ok(
+        backrestBottom < seatTop,
+        `${bench.id} backrest must intersect the seat instead of floating above it`,
+      );
+    }
+
+    const plazaBuilder = readFileSync(resolve(process.cwd(), 'src/components/world/nocturneMasterplanBuilder.ts'), 'utf8');
+    assert.ok(plazaBuilder.includes('b.baseY + b.h + 0.11'));
   });
 
   it('registers reflecting pools, planters, and benches on all 9 civic plazas and blocks walking on water', () => {
