@@ -240,6 +240,7 @@ test('4. LandingPage, WorldContext, SpatialWorldCanvas, and AppLayout wire autho
   assert.ok(beginWorldTravelSrc.includes('NOCTURNE_HOME_ROAM_EVENT'));
   assert.ok(beginWorldTravelSrc.includes('NOCTURNE_MASTERPLAN_TRAVEL_EVENT'));
   assert.ok(beginWorldTravelSrc.includes("districtId: 'central-nexus'"));
+  assert.ok(beginWorldTravelSrc.includes('intentAlreadySet: true'));
 
   const beginInAppStart = worldCtxSrc.indexOf('const beginInAppNavigation');
   const beginInAppEnd = worldCtxSrc.indexOf('Authoritative global bridge', beginInAppStart);
@@ -249,6 +250,7 @@ test('4. LandingPage, WorldContext, SpatialWorldCanvas, and AppLayout wire autho
   assert.ok(beginInAppSrc.includes('NOCTURNE_HOME_ROAM_EVENT'));
   assert.ok(beginInAppSrc.includes('NOCTURNE_MASTERPLAN_TRAVEL_EVENT'));
   assert.ok(beginInAppSrc.includes("districtId: 'central-nexus'"));
+  assert.ok(beginInAppSrc.includes('intentAlreadySet: true'));
 
   // SpatialWorldCanvas shows interactive lite map while WebGL initializes (never blank!)
   assert.ok(canvasSrc.includes('draftwork-world-loading-map'));

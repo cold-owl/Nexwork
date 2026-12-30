@@ -487,7 +487,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
         // mark the user as away from arrival and hide the landing signposts again.
         window.dispatchEvent(
           new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
-            detail: { districtId: 'central-nexus' },
+            detail: { districtId: 'central-nexus', intentAlreadySet: true },
           }),
         );
       }
@@ -612,7 +612,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
         window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
         window.dispatchEvent(
           new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
-            detail: { districtId: 'central-nexus' },
+            detail: { districtId: 'central-nexus', intentAlreadySet: true },
           }),
         );
         const isSameRoute = location.isHome;
