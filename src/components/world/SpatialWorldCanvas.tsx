@@ -3935,6 +3935,19 @@ export default function SpatialWorldCanvas() {
       }
       // Validate required targets before emitting a success state. These IDs are
       // generated from the same world registries, but can be stale during transitions.
+      const maglevLineForTarget =
+        target.kind === 'maglev-board' && target.stationId
+          ? MAGLEV_LINES.find(
+              (line) => line.id === target.lineId && line.stationIds.includes(target.stationId!),
+            ) ?? MAGLEV_LINES.find((line) => line.stationIds.includes(target.stationId!))
+          : null;
+      const maglevNextStationId =
+        target.kind === 'maglev-board' && target.stationId && maglevLineForTarget
+          ? maglevLineForTarget.stationIds[
+              (maglevLineForTarget.stationIds.indexOf(target.stationId) + 1) %
+                maglevLineForTarget.stationIds.length
+            ] ?? null
+          : null;
       let unavailableReason: string | null = null;
       if (target.kind === 'door' && (!target.doorId || !physicsWorld.doors.some((door) => door.id === target.doorId))) {
         unavailableReason = 'This door is temporarily unavailable.';
@@ -3949,17 +3962,18 @@ export default function SpatialWorldCanvas() {
         unavailableReason = 'This elevator stop is temporarily unavailable.';
       } else if (
         target.kind === 'transit-terminal' &&
-        (!target.stationId || !MAGLEV_LINES.some((line) => line.stationIds.includes(target.stationId!)))
+        (!target.stationId ||
+          !getStationById(target.stationId) ||
+          !MAGLEV_LINES.some((line) => line.stationIds.includes(target.stationId!)))
       ) {
         unavailableReason = 'This transit terminal is temporarily unavailable.';
       } else if (
         target.kind === 'maglev-board' &&
         (!target.stationId ||
-          !MAGLEV_LINES.some(
-            (line) =>
-              line.stationIds.includes(target.stationId!) &&
-              (!target.lineId || line.id === target.lineId),
-          ))
+          !getStationById(target.stationId) ||
+          !maglevLineForTarget ||
+          !maglevNextStationId ||
+          !buildTransitJourney('maglev', target.stationId, maglevNextStationId))
       ) {
         unavailableReason = 'This Maglev platform is temporarily unavailable.';
       } else if (
@@ -3967,6 +3981,8 @@ export default function SpatialWorldCanvas() {
         (!target.stationId ||
           !target.podStopId ||
           !target.destinationStationId ||
+          !getStationById(target.stationId) ||
+          !getStationById(target.destinationStationId) ||
           !PRT_POD_STOPS.some(
             (stop) =>
               stop.id === target.podStopId &&
@@ -3977,7 +3993,8 @@ export default function SpatialWorldCanvas() {
                     destination.id === destinationId && destination.stationId === target.destinationStationId,
                 ),
               ),
-          ))
+          ) ||
+          !buildTransitJourney('pod', target.stationId, target.destinationStationId))
       ) {
         unavailableReason = 'This pod route is temporarily unavailable.';
       } else if (
@@ -4074,7 +4091,7 @@ export default function SpatialWorldCanvas() {
         // Labels describe opening the endpoint, not only focusing the console.
         // Displays may be owned by the display controller, but their explicit route
         // remains the authoritative fallback/navigation action.
-        if (target.route && (target.kind === 'display' || target.kind === 'workstation')) {
+        if (target.route && (target.kind === 'workstation' || (target.kind === 'display' && !displayDef))) {
           window.dispatchEvent(
             new CustomEvent<{ route: string; intent: 'in-app' }>('nocturne:navigate', {
               detail: { route: target.route, intent: 'in-app' },
@@ -4083,23 +4100,15 @@ export default function SpatialWorldCanvas() {
         }
       } else if (target.kind === 'transit-terminal' && target.stationId) {
         window.dispatchEvent(new CustomEvent(NOCTURNE_OPEN_TERMINAL_EVENT, { detail: { stationId: target.stationId } }));
-      } else if (target.kind === 'maglev-board' && target.stationId) {
-        // Direct platform boarding: choose a line that actually serves this station.
-        const line =
-          MAGLEV_LINES.find((candidate) => candidate.id === target.lineId && candidate.stationIds.includes(target.stationId!)) ??
-          MAGLEV_LINES.find((candidate) => candidate.stationIds.includes(target.stationId!));
-        if (!line) {
-          window.dispatchEvent(
-            new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
-              detail: { id: target.id, state: 'error', label: 'No Maglev service is available at this platform.' },
-            }),
-          );
-          return;
-        }
-        const idx = line.stationIds.indexOf(target.stationId);
-        const nextStId = line.stationIds[(idx + 1) % line.stationIds.length] ?? line.stationIds[0];
+      } else if (target.kind === 'maglev-board' && target.stationId && maglevLineForTarget && maglevNextStationId) {
+        // The preflight above verifies the next stop can form a real journey.
         worldAudio.playCue('station-chime');
-        startTransitJourney({ mode: 'maglev', fromStationId: target.stationId, toStationId: nextStId, lineId: line.id });
+        startTransitJourney({
+          mode: 'maglev',
+          fromStationId: target.stationId,
+          toStationId: maglevNextStationId,
+          lineId: maglevLineForTarget.id,
+        });
       } else if (target.kind === 'pod-board' && target.stationId && target.destinationStationId) {
         worldAudio.playCue('station-chime');
         startTransitJourney({ mode: 'pod', fromStationId: target.stationId, toStationId: target.destinationStationId });
