@@ -26,6 +26,8 @@ import {
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_INTERACTION_STATE_EVENT,
   NOCTURNE_INTERACT_EVENT,
+  NOCTURNE_JUMP_EVENT,
+  NOCTURNE_DASH_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
@@ -779,28 +781,54 @@ export function SpatialWorldOverlay() {
       ) : null}
 
       {ownership.showJoystick ? (
-        <div
-          ref={stickHostRef}
-          onPointerDown={handleStickStart}
-          onPointerMove={handleStickMove}
-          onPointerUp={handleStickEnd}
-          onPointerCancel={handleStickEnd}
-          onLostPointerCapture={handleStickEnd}
-          aria-label="Movement joystick"
-          className="pointer-events-auto fixed rounded-full border-2 border-[var(--sketch-outline)]/65 bg-canvas/80 flex items-center justify-center touch-none"
-          style={{
-            zIndex: SPATIAL_OVERLAY_Z.hudRail,
-            left: `${layout.joystick.leftPx}px`,
-            width: `${layout.joystick.sizePx}px`,
-            height: `${layout.joystick.sizePx}px`,
-            bottom: `max(${layout.joystick.bottomPx}px, env(safe-area-inset-bottom))`,
-          }}
-        >
+        <>
           <div
-            ref={knobRef}
-            className="w-[32px] h-[32px] rounded-full bg-accent-solid border-2 border-[var(--sketch-outline)] pointer-events-none"
-          />
-        </div>
+            ref={stickHostRef}
+            onPointerDown={handleStickStart}
+            onPointerMove={handleStickMove}
+            onPointerUp={handleStickEnd}
+            onPointerCancel={handleStickEnd}
+            onLostPointerCapture={handleStickEnd}
+            aria-label="Movement joystick"
+            className="pointer-events-auto fixed rounded-full border-2 border-[var(--sketch-outline)]/65 bg-canvas/80 flex items-center justify-center touch-none"
+            style={{
+              zIndex: SPATIAL_OVERLAY_Z.hudRail,
+              left: `${layout.joystick.leftPx}px`,
+              width: `${layout.joystick.sizePx}px`,
+              height: `${layout.joystick.sizePx}px`,
+              bottom: `max(${layout.joystick.bottomPx}px, env(safe-area-inset-bottom))`,
+            }}
+          >
+            <div
+              ref={knobRef}
+              className="w-[32px] h-[32px] rounded-full bg-accent-solid border-2 border-[var(--sketch-outline)] pointer-events-none"
+            />
+          </div>
+          <div
+            className="pointer-events-none fixed right-4 flex flex-col gap-2"
+            style={{
+              zIndex: SPATIAL_OVERLAY_Z.hudRail,
+              bottom: `max(${Math.max(layout.joystick.bottomPx, ownership.showExitWalk ? layout.exitWalk.bottomPx + 46 : 8)}px, env(safe-area-inset-bottom))`,
+            }}
+          >
+            <button
+              type="button"
+              aria-label="Jump"
+              onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_JUMP_EVENT))}
+              className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-[var(--sketch-outline)]/70 bg-canvas/90 text-ink font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              JUMP
+            </button>
+            <button
+              type="button"
+              aria-label="Dash"
+              onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_DASH_EVENT))}
+              className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-accent/70 bg-accent-solid text-white font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              DASH
+            </button>
+          </div>
+        </>
       ) : null}
 
       <NocturneTransitTerminal />
