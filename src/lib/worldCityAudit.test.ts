@@ -16,6 +16,8 @@ import {
   PLAYER_RADIUS_M,
   callElevatorToFloor,
   createInitialPlayerState,
+  isColliderActive,
+  stepDoors,
   stepPlayerPhysics,
 } from './nocturnePhysics.ts';
 
@@ -50,6 +52,43 @@ function getSolidHitsAtPoint(
 }
 
 describe('NOCTURNE nine-district city architecture & reachability audit', () => {
+  it('registers a live, interactable sliding entrance door and collider for all nine buildings', () => {
+    const { world, interactables } = buildFullWorld();
+    assert.equal(world.doors.length, MEGABUILDING_SPECS.length);
+
+    const doorsById = new Map(world.doors.map((door) => [door.id, door]));
+    for (const building of MEGABUILDING_SPECS) {
+      const doorId = `${building.districtId}:door:main`;
+      const door = doorsById.get(doorId);
+      assert.ok(door, `${building.districtId} missing physical sliding door state`);
+      assert.equal(door.widthM, building.doorWidthM);
+      assert.equal(door.heightM, building.doorHeightM);
+      assert.equal(door.manualOpen, false);
+      assert.equal(door.slideAxis, building.entranceSide === 'north' || building.entranceSide === 'south' ? 'x' : 'z');
+
+      const collider = world.colliders.find((candidate) => candidate.id === `${doorId}:col`);
+      assert.ok(collider, `${building.districtId} missing door collision volume`);
+      assert.equal(door.collider, collider);
+      assert.equal(collider.doorId, doorId);
+
+      const interactable = interactables.find((candidate) => candidate.doorId === doorId);
+      assert.ok(interactable, `${building.districtId} missing raycast/proximity door interactable`);
+      assert.equal(interactable.kind, 'door');
+
+      const doorMap = new Map(world.doors.map((entry) => [entry.id, entry]));
+      assert.equal(isColliderActive(collider, doorMap), true, `${building.districtId} door must block while closed`);
+      door.manualOpen = true;
+      stepDoors(world.doors, door.centerX, 0, door.centerZ, 1);
+      assert.equal(door.openProgress, 1, `${building.districtId} door must animate fully open`);
+      assert.equal(isColliderActive(collider, doorMap), false, `${building.districtId} door collider must release when open`);
+
+      door.manualOpen = false;
+      stepDoors(world.doors, door.centerX + 100, 0, door.centerZ + 100, 1);
+      assert.equal(door.openProgress, 0, `${building.districtId} door must animate closed when unoccupied`);
+      assert.equal(isColliderActive(collider, doorMap), true, `${building.districtId} closed door must restore collision`);
+    }
+  });
+
   it('keeps every building monumental entrance unobstructed from plaza into the atrium', () => {
     const { world } = buildFullWorld();
     for (const b of MEGABUILDING_SPECS) {
