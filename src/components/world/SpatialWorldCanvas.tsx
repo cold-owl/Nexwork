@@ -1624,6 +1624,20 @@ export default function SpatialWorldCanvas() {
             keyLight.shadow.map = null;
           }
         }
+        // The renderer starts with shadows off to avoid allocating a map before
+        // the live profile is known. Configure the orthographic caster here so
+        // re-enabling shadows does not rely on Three.js's tiny default frustum.
+        const shadowCamera = keyLight.shadow.camera as THREE.OrthographicCamera;
+        const shadowExtent = 64;
+        shadowCamera.near = 10;
+        shadowCamera.far = 200;
+        shadowCamera.left = -shadowExtent;
+        shadowCamera.right = shadowExtent;
+        shadowCamera.top = shadowExtent;
+        shadowCamera.bottom = -shadowExtent;
+        shadowCamera.updateProjectionMatrix();
+        keyLight.shadow.bias = -0.0004;
+        keyLight.shadow.normalBias = 0.028;
       }
       applyLightingPreset(s.timeOfDay);
       if (syncStreaming) {
