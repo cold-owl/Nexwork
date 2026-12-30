@@ -29,6 +29,8 @@ import {
   NOCTURNE_JUMP_EVENT,
   NOCTURNE_DASH_EVENT,
   NOCTURNE_TRANSFORM_EVENT,
+  NOCTURNE_FORM_STATE_EVENT,
+  NOCTURNE_VEHICLE_BOOST_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
@@ -38,6 +40,7 @@ import {
   type NocturneOrientationSnapshot,
   type SpatialInteractionStateSnapshot,
   type TransitJourneySnapshot,
+  type PlayerFormStateEventDetail,
 } from '../../lib/nocturneEvents';
 import NocturneTransitTerminal from './NocturneTransitTerminal';
 
@@ -113,6 +116,8 @@ export function SpatialWorldOverlay() {
   );
   const [homeRoam, setHomeRoam] = useState(false);
   const [inTransit, setInTransit] = useState(false);
+  const [playerForm, setPlayerForm] = useState<'character' | 'vehicle'>('character');
+  const [playerTransforming, setPlayerTransforming] = useState(false);
 
   const knobRef = useRef<HTMLDivElement | null>(null);
   const stickHostRef = useRef<HTMLDivElement | null>(null);
@@ -135,6 +140,12 @@ export function SpatialWorldOverlay() {
     const onJourney = (e: Event) => {
       const detail = (e as CustomEvent<TransitJourneySnapshot>).detail;
       setInTransit(Boolean(detail?.active));
+    };
+    const onPlayerFormState = (e: Event) => {
+      const detail = (e as CustomEvent<PlayerFormStateEventDetail>).detail;
+      if (!detail) return;
+      setPlayerForm(detail.form);
+      setPlayerTransforming(Boolean(detail.transitioning));
     };
     const clearTransientPrompts = () => {
       setOrientation((prev) =>
@@ -270,6 +281,7 @@ export function SpatialWorldOverlay() {
     window.addEventListener(NOCTURNE_INTERACTION_STATE_EVENT, onInteraction);
     window.addEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
     window.addEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
+    window.addEventListener(NOCTURNE_FORM_STATE_EVENT, onPlayerFormState);
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -283,6 +295,7 @@ export function SpatialWorldOverlay() {
       window.removeEventListener(NOCTURNE_INTERACTION_STATE_EVENT, onInteraction);
       window.removeEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
       window.removeEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
+      window.removeEventListener(NOCTURNE_FORM_STATE_EVENT, onPlayerFormState);
       window.removeEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
       window.removeEventListener('keydown', onKeyDown);
     };
@@ -812,29 +825,51 @@ export function SpatialWorldOverlay() {
               bottom: `max(${Math.max(layout.joystick.bottomPx, ownership.showExitWalk ? layout.exitWalk.bottomPx + 46 : 8)}px, env(safe-area-inset-bottom))`,
             }}
           >
-            <button
-              type="button"
-              aria-label="Jump"
-              onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_JUMP_EVENT))}
-              className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-[var(--sketch-outline)]/70 bg-canvas/90 text-ink font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              JUMP
-            </button>
-            <button
-              type="button"
-              aria-label="Dash"
-              onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_DASH_EVENT))}
-              className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-accent/70 bg-accent-solid text-white font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              DASH
-            </button>
+            {!playerTransforming && playerForm === 'character' ? (
+              <>
+                <button
+                  type="button"
+                  aria-label="Jump"
+                  onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_JUMP_EVENT))}
+                  className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-[var(--sketch-outline)]/70 bg-canvas/90 text-ink font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                  JUMP
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dash"
+                  onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_DASH_EVENT))}
+                  className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-accent/70 bg-accent-solid text-white font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                  DASH
+                </button>
+              </>
+            ) : null}
+            {!playerTransforming && playerForm === 'vehicle' ? (
+              <button
+                type="button"
+                aria-label="Hold boost"
+                onPointerDown={(event) => {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  window.dispatchEvent(new CustomEvent(NOCTURNE_VEHICLE_BOOST_EVENT, { detail: true }));
+                }}
+                onPointerUp={() => window.dispatchEvent(new CustomEvent(NOCTURNE_VEHICLE_BOOST_EVENT, { detail: false }))}
+                onPointerCancel={() => window.dispatchEvent(new CustomEvent(NOCTURNE_VEHICLE_BOOST_EVENT, { detail: false }))}
+                onLostPointerCapture={() => window.dispatchEvent(new CustomEvent(NOCTURNE_VEHICLE_BOOST_EVENT, { detail: false }))}
+                className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-accent/80 bg-accent-solid text-white font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                style={{ touchAction: 'none' }}
+              >
+                BOOST
+              </button>
+            ) : null}
             <button
               type="button"
               aria-label="Transform character or vehicle"
+              disabled={playerTransforming}
               onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT))}
-              className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-[#4e9eaa]/80 bg-[#142a35]/95 text-[#aeeaf2] font-mono text-[9px] font-bold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-[#4e9eaa]/80 bg-[#142a35]/95 text-[#aeeaf2] font-mono text-[9px] font-bold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-55"
             >
-              FORM
+              {playerTransforming ? 'SHIFT' : 'FORM'}
             </button>
           </div>
         </>
