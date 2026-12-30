@@ -17,6 +17,8 @@ import {
 } from './communityTheatre.ts';
 import type { CommunityPost, ProjectSummary } from '../types/domain.ts';
 import type { RemoteParticipant } from './nocturneRealtime.ts';
+import { buildMasterPhysicsWorld, getMegabuildingSpec } from './nocturneBuildingSpecs.ts';
+import { RENDER_PHYSICS_ASSET_MANIFEST } from './worldGeometryManifest.ts';
 
 const baseEvent = (over: Partial<TheatreEventRecord> = {}): TheatreEventRecord => ({
   id: 'ev-1',
@@ -50,6 +52,30 @@ describe('communityTheatre', () => {
     assert.equal(spawn.x, -320 + COMMUNITY_THEATRE_SPAWN_LOCAL.x);
     assert.equal(spawn.z, 310 + COMMUNITY_THEATRE_SPAWN_LOCAL.z);
     assert.ok(COMMUNITY_THEATRE_STAGE.z - COMMUNITY_THEATRE_STAGE.d * 0.5 > 31.24);
+  });
+
+  it('binds the visible speaker podium to the real Browse Events action and matching collider', () => {
+    const commons = getMegabuildingSpec('commons');
+    const theatreComposition = commons.compositions.find((composition) => composition.roomId === COMMUNITY_THEATRE_ROOM_ID);
+    assert.ok(theatreComposition, 'expected a generated auditorium room composition');
+    assert.equal(theatreComposition.primaryWorkstation.id, `${COMMUNITY_THEATRE_ROOM_ID}:ws`);
+    assert.equal(theatreComposition.primaryWorkstation.kind, 'podium');
+    assert.equal(theatreComposition.primaryWorkstation.baseY, COMMUNITY_THEATRE_STAGE.h);
+
+    const podiumMapping = RENDER_PHYSICS_ASSET_MANIFEST.find((asset) => asset.assetKey === 'theatre-podium');
+    assert.ok(podiumMapping);
+    assert.equal(podiumMapping.colliderIdPattern, `${COMMUNITY_THEATRE_ROOM_ID}:ws`);
+    assert.equal(podiumMapping.colliderCategory, 'furniture');
+
+    const { physicsWorld, interactables } = buildMasterPhysicsWorld();
+    const podiumCollider = physicsWorld.colliders.find((collider) => collider.id === `${COMMUNITY_THEATRE_ROOM_ID}:ws`);
+    assert.ok(podiumCollider, 'speaker podium must block movement at its raised stage position');
+    assert.equal(podiumCollider.minY, COMMUNITY_THEATRE_STAGE.h);
+
+    const podiumAction = interactables.find((item) => item.id === `${COMMUNITY_THEATRE_ROOM_ID}:int:ws`);
+    assert.ok(podiumAction, 'visible podium must resolve to a registered interaction');
+    assert.equal(podiumAction.actionLabel, 'Browse events');
+    assert.equal(podiumAction.route, COMMUNITY_THEATRE_ROUTE);
   });
 
   it('sorts live events before scheduled and filters cancelled items out', () => {
