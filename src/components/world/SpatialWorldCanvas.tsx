@@ -2201,10 +2201,15 @@ export default function SpatialWorldCanvas() {
       timerId = 0;
       if (disposed || glLost) return;
       if (isWorldSuppressed()) {
-        // Re-check gently without submitting expensive GPU draw calls while hidden/suppressed
+        // Suspend Web Audio as well as GPU work while the World is inactive.
+        worldAudio.setWorldActive(false);
+        // Re-check gently without submitting expensive GPU draw calls while hidden/suppressed.
         timerId = window.setTimeout(scheduleTick, 250);
         return;
       }
+      // This only resumes an AudioContext already created by a prior user gesture;
+      // it never creates or autoplays a new context when the World becomes visible.
+      if (worldAudioStarted) worldAudio.setWorldActive(true);
 
       const now = performance.now();
       const rawDtSec = Math.min(0.25, Math.max(0.001, (now - lastTime) / 1000));
@@ -5549,7 +5554,7 @@ export default function SpatialWorldCanvas() {
         invalidateInput('visibility-hidden');
         return;
       }
-      activateWorldAudioFromGesture();
+      if (worldAudioStarted) worldAudio.setWorldActive(true);
       if (!disposed && !glLost) {
         lastTime = performance.now();
         requestRenderRef.current();
