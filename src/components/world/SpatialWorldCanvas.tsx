@@ -179,6 +179,8 @@ import {
   NOCTURNE_CHOREOGRAPHY_STATE_EVENT,
   NOCTURNE_ELEVATOR_COMMAND_EVENT,
   NOCTURNE_INTERACT_EVENT,
+  NOCTURNE_JUMP_EVENT,
+  NOCTURNE_DASH_EVENT,
   NOCTURNE_INTERACTION_STATE_EVENT,
   NOCTURNE_INTERIOR_ANCHOR_EVENT,
   NOCTURNE_LOCAL_MOVE_EVENT,
@@ -4815,6 +4817,20 @@ export default function SpatialWorldCanvas() {
       performInteract();
     };
 
+    const onJumpAbility = () => {
+      if (isWorldInputSuspended() || portalTransitionController.isBlockingWorldInput()) return;
+      inputState.jumpPressed = true;
+      needsRender = true;
+      scheduleTick();
+    };
+
+    const onDashAbility = () => {
+      if (isWorldInputSuspended() || portalTransitionController.isBlockingWorldInput()) return;
+      inputState.dashPressed = true;
+      needsRender = true;
+      scheduleTick();
+    };
+
     const onEnterCafeteria = () => {
       const spec = MEGABUILDING_SPECS.find((b) => b.districtId === 'commons');
       if (!spec) return;
@@ -5167,6 +5183,8 @@ export default function SpatialWorldCanvas() {
     };
 
     window.addEventListener(NOCTURNE_INTERACT_EVENT, onInteractEvent);
+    window.addEventListener(NOCTURNE_JUMP_EVENT, onJumpAbility);
+    window.addEventListener(NOCTURNE_DASH_EVENT, onDashAbility);
     window.addEventListener(NOCTURNE_ENTER_CAFETERIA_EVENT, onEnterCafeteria);
     window.addEventListener(NOCTURNE_ENTER_PARK_EVENT, onEnterPark);
     window.addEventListener(NOCTURNE_ENTER_THEATRE_EVENT, onEnterTheatre);
@@ -5224,6 +5242,8 @@ export default function SpatialWorldCanvas() {
       window.removeEventListener(NOCTURNE_POINTER_LOCK_EVENT, onTogglePointerLock);
       window.removeEventListener(NOCTURNE_VIRTUAL_MOVE_EVENT, onVirtualMove);
       window.removeEventListener(NOCTURNE_INTERACT_EVENT, onInteractEvent);
+      window.removeEventListener(NOCTURNE_JUMP_EVENT, onJumpAbility);
+      window.removeEventListener(NOCTURNE_DASH_EVENT, onDashAbility);
       window.removeEventListener(NOCTURNE_ENTER_CAFETERIA_EVENT, onEnterCafeteria);
       window.removeEventListener(NOCTURNE_ENTER_PARK_EVENT, onEnterPark);
       window.removeEventListener(NOCTURNE_ENTER_THEATRE_EVENT, onEnterTheatre);
