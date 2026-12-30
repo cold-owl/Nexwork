@@ -8,7 +8,7 @@
  * - Capsule height: 1.72 m
  * - Eye height above feet: 1.64 m
  * - Capsule radius: 0.30 m
- * - In-world paces: walk 2.0, run 3.2, sprint 5.5, burst 7.5 m/s
+ * - In-world paces: walk 2.2, run 3.8, sprint 6.0, burst 8.0 m/s
  * - Legacy callers retain 1.4 / 3.0 m/s when no pace is provided
  * - Gravity: 9.81 m/s²
  * - Max step height: 0.42 m
@@ -37,10 +37,10 @@ export const RUN_SPEED_MPS = 3.0;
 /** Explicit in-world movement paces; legacy callers may omit pace. */
 export type PlayerMovementPace = 'walk' | 'run' | 'sprint' | 'burst';
 export const PLAYER_PACE_SPEEDS_MPS: Readonly<Record<PlayerMovementPace, number>> = {
-  walk: 2.0,
-  run: 3.2,
-  sprint: 5.5,
-  burst: 7.5,
+  walk: 2.2,
+  run: 3.8,
+  sprint: 6.0,
+  burst: 8.0,
 };
 export const GRAVITY_MPS2 = 9.81;
 export const MAX_STEP_HEIGHT_M = 0.42;
