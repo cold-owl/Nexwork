@@ -772,14 +772,17 @@ export default function SpatialWorldCanvas() {
         if (j.mode === 'pod') {
           const stop = PRT_POD_STOPS.find((p) => p.stationId === destSt.id);
           if (stop) {
-            playerState = createInitialPlayerState(stop.x, 0, stop.z, stop.yaw);
+            resetWorldFormForArrival();
+      playerState = createInitialPlayerState(stop.x, 0, stop.z, stop.yaw);
           } else {
             const sp = getPlazaSpawnWorld(destSt.districtId);
-            playerState = createInitialPlayerState(sp.x, sp.y, sp.z, sp.yaw);
+            resetWorldFormForArrival();
+      playerState = createInitialPlayerState(sp.x, sp.y, sp.z, sp.yaw);
           }
         } else {
           const ps = destSt.platformSpawn;
-          playerState = createInitialPlayerState(ps.x, ps.y, ps.z, ps.yaw);
+          resetWorldFormForArrival();
+      playerState = createInitialPlayerState(ps.x, ps.y, ps.z, ps.yaw);
         }
         commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
       }
@@ -826,6 +829,13 @@ export default function SpatialWorldCanvas() {
     const hoverVehicle = createHoverVehicle();
     hoverVehicle.setVisible(false);
     scene.add(hoverVehicle.root);
+    const resetWorldFormForArrival = () => {
+      // Venue entry, transit arrival, and participant approach are character-scale
+      // destinations. Restore the same player to character form before placing them.
+      worldFormState = createInitialWorldTransformationState();
+      transformationProgress = 0;
+      hoverVehicle.setVisible(false);
+    };
     const remoteAvatars = createRemoteAvatarsLayer({
       getSelfUserId: () => (authRef.current?.id != null ? String(authRef.current.id) : null),
       onSync: () => {
@@ -2688,7 +2698,8 @@ export default function SpatialWorldCanvas() {
           } else if (finished.kind === 'room-entry') {
             const arrival = finished.arrivalPlayerState;
             if (arrival) {
-              playerState = createInitialPlayerState(arrival.x, arrival.y, arrival.z, arrival.yaw);
+              resetWorldFormForArrival();
+      playerState = createInitialPlayerState(arrival.x, arrival.y, arrival.z, arrival.yaw);
             }
             activeMasterplanDistrictId = finished.districtId;
             activeInteriorDistrictId = finished.districtId;
@@ -2792,7 +2803,8 @@ export default function SpatialWorldCanvas() {
           const arr = done.arrivalPose;
           const yaw = Math.atan2(arr.target.x - arr.position.x, arr.target.z - arr.position.z);
           const hDist = Math.max(0.01, Math.hypot(arr.target.x - arr.position.x, arr.target.z - arr.position.z));
-          playerState = createInitialPlayerState(arr.position.x, arr.floorY, arr.position.z, yaw);
+          resetWorldFormForArrival();
+      playerState = createInitialPlayerState(arr.position.x, arr.floorY, arr.position.z, yaw);
           playerState.pitch = Math.atan2(arr.target.y - arr.position.y, hDist);
           syncCameraViewToPlayer();
           activeMasterplanDistrictId = done.districtId;
@@ -2855,7 +2867,8 @@ export default function SpatialWorldCanvas() {
           activePresetTransition = null;
           const yaw = Math.atan2(done.to.target.x - done.to.position.x, done.to.target.z - done.to.position.z);
           const hDist = Math.max(0.01, Math.hypot(done.to.target.x - done.to.position.x, done.to.target.z - done.to.position.z));
-          playerState = createInitialPlayerState(done.to.position.x, done.floorY, done.to.position.z, yaw);
+          resetWorldFormForArrival();
+      playerState = createInitialPlayerState(done.to.position.x, done.floorY, done.to.position.z, yaw);
           playerState.pitch = Math.atan2(done.to.target.y - done.to.position.y, hDist);
           syncCameraViewToPlayer();
           commitPoseIntent(
@@ -3168,7 +3181,8 @@ export default function SpatialWorldCanvas() {
           initPose.target.y - initPose.position.y,
           Math.hypot(initPose.target.x - initPose.position.x, initPose.target.z - initPose.position.z),
         );
-        playerState = createInitialPlayerState(initPose.position.x, initPose.floorY, initPose.position.z, initYaw);
+        resetWorldFormForArrival();
+      playerState = createInitialPlayerState(initPose.position.x, initPose.floorY, initPose.position.z, initYaw);
         playerState.pitch = initPitch;
         activeMasterplanDistrictId = initDisplay.districtId;
         activeInteriorDistrictId = initDisplay.districtId;
@@ -3953,7 +3967,8 @@ export default function SpatialWorldCanvas() {
                 parkInt.gatherPoseLocal.y,
               );
               const gyaw = parkInt.gatherPoseLocal.yaw;
-              playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gyaw);
+              resetWorldFormForArrival();
+      playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gyaw);
               if (settingsRef.current.cameraMode === 'third-person') {
                 commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
               } else {
@@ -4006,7 +4021,8 @@ export default function SpatialWorldCanvas() {
               commonsSpec.worldCenterZ,
             );
             const fwd = computeHorizontalForward(gpos.yaw);
-            playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gpos.yaw);
+            resetWorldFormForArrival();
+      playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gpos.yaw);
             syncCameraViewToPlayer();
             if (settingsRef.current.cameraMode === 'third-person') {
               commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
@@ -4407,6 +4423,7 @@ export default function SpatialWorldCanvas() {
       // Strict anti-teleportation rule: travel ALWAYS arrives OUTSIDE on the public civic plaza
       // facing the monumental entrance doors. Entry into interiors happens physically on foot!
       const spawn = getPlazaSpawnWorld(d.id);
+      resetWorldFormForArrival();
       playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
       masterplanRoamActive = true;
       activeMasterplanDistrictId = d.id;
@@ -4561,7 +4578,8 @@ export default function SpatialWorldCanvas() {
           pose.target.y - pose.position.y,
           Math.hypot(pose.target.x - pose.position.x, pose.target.z - pose.position.z),
         );
-        playerState = createInitialPlayerState(pose.position.x, pose.floorY, pose.position.z, yaw);
+        resetWorldFormForArrival();
+      playerState = createInitialPlayerState(pose.position.x, pose.floorY, pose.position.z, yaw);
         playerState.pitch = pitch;
         activeAtlasTrajectory = null;
         activeCinematicEntry = null;
@@ -4718,7 +4736,8 @@ export default function SpatialWorldCanvas() {
         const arr = cinematic.arrivalPose;
         const yaw = Math.atan2(arr.target.x - arr.position.x, arr.target.z - arr.position.z);
         const horizDist = Math.max(0.01, Math.hypot(arr.target.x - arr.position.x, arr.target.z - arr.position.z));
-        playerState = createInitialPlayerState(arr.position.x, arr.floorY, arr.position.z, yaw);
+        resetWorldFormForArrival();
+      playerState = createInitialPlayerState(arr.position.x, arr.floorY, arr.position.z, yaw);
         playerState.pitch = Math.atan2(arr.target.y - arr.position.y, horizDist);
         if (preservedRoomMode === 'third-person') {
           commitPlayerModePose({ hudFov: arr.fov, snap: true, commitNow: true, forceThirdPersonSnap: true });
@@ -4747,7 +4766,8 @@ export default function SpatialWorldCanvas() {
         const lookY = floorY + 1.35;
         const lookZ = spec.worldCenterZ + pose.localLookOffset.z;
         const yaw = Math.atan2(lookX - worldX, lookZ - worldZ);
-        playerState = createInitialPlayerState(worldX, floorY, worldZ, yaw);
+        resetWorldFormForArrival();
+      playerState = createInitialPlayerState(worldX, floorY, worldZ, yaw);
         if (preservedRoomMode === 'third-person') {
           commitPlayerModePose({ hudFov: pose.fov ?? 58, snap: true, commitNow: true, forceThirdPersonSnap: true });
         } else {
@@ -4997,6 +5017,7 @@ export default function SpatialWorldCanvas() {
 
       const spawn = getDraftworkCafeteriaSpawnWorld(spec.worldCenterX, spec.worldCenterZ);
       const spawnFwd = computeHorizontalForward(spawn.yaw);
+      resetWorldFormForArrival();
       playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
       syncCameraViewToPlayer();
       masterplanRoamActive = true;
@@ -5043,6 +5064,7 @@ export default function SpatialWorldCanvas() {
       orbitUserActive = false;
 
       const spawn = getDraftworkParkSpawnWorld(spec.worldCenterX, spec.worldCenterZ);
+      resetWorldFormForArrival();
       playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
       masterplanRoamActive = true;
       activeMasterplanDistrictId = 'commons';
@@ -5088,6 +5110,7 @@ export default function SpatialWorldCanvas() {
       orbitUserActive = false;
 
       const spawn = getCommunityTheatreSpawnWorld(spec.worldCenterX, spec.worldCenterZ);
+      resetWorldFormForArrival();
       playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
       masterplanRoamActive = true;
       activeMasterplanDistrictId = 'commons';
@@ -5141,6 +5164,7 @@ export default function SpatialWorldCanvas() {
       activeCinematicEntry = null;
       orbitUserActive = false;
 
+      resetWorldFormForArrival();
       playerState = createInitialPlayerState(px, targetY, pz, yaw);
       masterplanRoamActive = true;
       activeMasterplanDistrictId = detail.districtId;
