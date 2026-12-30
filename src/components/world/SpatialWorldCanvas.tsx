@@ -934,8 +934,15 @@ export default function SpatialWorldCanvas() {
             inSanctuaryOverview,
           }),
       );
-      // The vehicle body is hidden from the eye camera so it never blocks first-person sight.
-      hoverVehicle.setVisible(vehicleMix > 0.48 && !isFirstPersonEyeCamActive);
+      hoverVehicle.setTransition(
+        worldFormState.transition ? transformationProgress : null,
+        worldFormState.transition?.direction ?? null,
+      );
+      // Keep the energy fragments visible throughout the sequence, but never
+      // place the vehicle body in front of the first-person eye camera.
+      hoverVehicle.setVisible(
+        (Boolean(worldFormState.transition) || vehicleMix > 0.48) && !isFirstPersonEyeCamActive,
+      );
     };
     const syncLocalCharacter = (dtSec: number) => {
       localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
@@ -972,7 +979,6 @@ export default function SpatialWorldCanvas() {
         boost: false,
         reducedMotion: capsRef.current.reducedMotion,
       });
-      hoverVehicle.setVisible(vehicleMix > 0.48 && !isFirstPersonEyeCamActive);
       updateLocalCharacterVisibility();
     };
     if (isWalkingCameraMode(settingsRef.current.cameraMode) && viewModeRef.current !== 'overview' && !isSanctuaryRef.current) {
