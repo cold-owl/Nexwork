@@ -6,6 +6,30 @@
 
 import type { WorldDistrictId } from './spatialWorld';
 
+export {
+  ASSET_TIER_BUDGETS,
+  WORLD_LOCAL_ASSETS,
+  WORLD_LOCAL_ASSETS_BY_ID,
+  checkAssetAgainstTierBudget,
+  estimateManifestTextureGpuBytes,
+  getAssetsForDistrict,
+  getAssetsForRoute,
+  getTotalManifestBudgetSummary,
+  hasVerifiedLicense,
+  isLocalAssetPath,
+  isPowerOfTwo,
+  resolveAnisotropyForTier,
+  type AssetProvenance,
+  type AssetTierBudget,
+  type WorldAssetBudget,
+  type WorldAssetCategory,
+  type WorldAssetColorSpace,
+  type WorldAssetCompression,
+  type WorldAssetFormat,
+  type WorldAssetSourceKind,
+  type WorldLocalAssetSpec,
+} from './worldAssetManifest';
+
 export type NocturneAssetRole =
   | 'primary-megastructure'
   | 'legacy-background'

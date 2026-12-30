@@ -17,7 +17,9 @@
     "qa:smoke": "node scripts/qa/production-smoke.mjs --out-dir artifacts",
     "qa:report": "node scripts/qa/report.mjs --playwright-json artifacts/playwright-results.json --out-dir artifacts",
     "qa:seed:local": "QA_ENV=local node scripts/qa/seed-preview.mjs",
-    "perf:world": "tsx scripts/perf/remote-avatar-benchmark.ts"
+    "perf:world": "tsx scripts/perf/remote-avatar-benchmark.ts",
+    "assets:generate": "node scripts/generate-world-assets.mjs",
+    "assets:validate": "tsx scripts/validate-world-assets.mjs"
   },
   "dependencies": {
     "@fontsource/archivo": "^6.0.1",

@@ -162,7 +162,7 @@ export function computeSpatialOverlayLayout(
   let hudRight: number | null = null;
   let hudBottom = edge;
   let hudMaxWidth = Math.max(260, w - edge * 2);
-  let hudHeight = vp === 'desktop' ? 86 : vp === 'tablet' ? 84 : 88;
+  let hudHeight = vp === 'desktop' ? 72 : vp === 'tablet' ? 72 : 76;
   if (hudExpanded) {
     hudHeight += vp === 'mobile-portrait' ? 56 : 36;
   }
@@ -179,17 +179,17 @@ export function computeSpatialOverlayLayout(
     hudRight = rightCornerVisible ? edge + rightReserveWidth : edge;
     hudBottom = edge;
     hudMaxWidth = Math.max(240, w - hudLeft - hudRight);
-    hudHeight = hudExpanded ? 112 : 76;
+    hudHeight = hudExpanded ? 104 : 64;
   } else if (vp === 'tablet') {
     hudLeft = joystickVisible ? edge + joystickSize + gap : edge;
     hudRight = rightCornerVisible ? edge + rightReserveWidth : edge;
     hudBottom = edge;
-    hudMaxWidth = Math.max(300, Math.min(760, w - hudLeft - hudRight));
+    hudMaxWidth = Math.max(300, Math.min(680, w - hudLeft - hudRight));
   } else {
-    // Desktop: bottom-left dock clearing right-side workspace-reopen button horizontally.
+    // Desktop: compact bottom-left dock clearing right-side workspace-reopen button horizontally.
     hudLeft = edge;
     hudBottom = edge;
-    hudMaxWidth = Math.min(920, Math.max(360, w - edge * 2 - rightReserveWidth));
+    hudMaxWidth = Math.min(640, Math.max(340, w - edge * 2 - rightReserveWidth));
     hudRight = null;
   }
 

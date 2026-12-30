@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import {
+  ALL_MASTERPLAN_DISTRICT_IDS,
+  DISTRICT_ART_DIRECTION,
+  NOCTURNE_LIGHTING_PRESETS,
+  type NocturneTimeOfDay,
+} from '../../lib/nocturneArtDirection';
+import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
 
 /**
  * UNIFIED 2.5D ILLUSTRATED SKETCHBOOK MATERIAL LIBRARY.
@@ -6,7 +13,7 @@ import * as THREE from 'three';
  * Replaces the legacy dark metallic PBR palette across the ENTIRE 6,000 × 6,000 m
  * megacity so every building, plaza, streetlamp, tree, transit pod, bridge, and
  * outer skyline tower shares the exact same cel-shaded, hand-inked, gouache-textured
- * cartoon aesthetic as the illustrated HUD and 3D artifacts.
+ * aesthetic defined in `nocturneArtDirection.ts`.
  *
  * Zero external downloads — 100% procedural DataTexture toon ramps & Canvas2D art.
  */
@@ -63,10 +70,13 @@ export interface NocturneMaterialLibrary {
   darkBronzeFin: THREE.MeshToonMaterial;
   interiorDisplayBacking: THREE.MeshToonMaterial;
   interiorCoveWash: THREE.MeshToonMaterial;
-  // Selective illustrated landmark accents (cobalt, teal, amber)
+  // Selective illustrated mineral landmark accents (teal, cobalt, ochre — kept under legacy keys)
   neonCyan: THREE.MeshToonMaterial;
   neonBlue: THREE.MeshToonMaterial;
   neonAmber: THREE.MeshToonMaterial;
+  // Pooled per-district identity materials (shared across shells, crowns, roofs & interiors)
+  districtAccents: Record<MasterplanDistrictId, THREE.MeshToonMaterial>;
+  districtRoofs: Record<MasterplanDistrictId, THREE.MeshToonMaterial>;
   // Outer city rings & living world
   cityTowerFacade: THREE.MeshToonMaterial;
   arcologyCladding: THREE.MeshToonMaterial;
@@ -75,7 +85,7 @@ export interface NocturneMaterialLibrary {
   ambientCitizen: THREE.MeshToonMaterial;
   fountainRipple: THREE.MeshToonMaterial;
   // Dynamic Day / Evening / Night storybook palette calibration (zero rebuilds)
-  applyTimeOfDay: (mode: 'day' | 'evening' | 'night') => void;
+  applyTimeOfDay: (mode: NocturneTimeOfDay) => void;
   refreshTexturesAfterContextRestore: () => void;
   dispose: () => void;
 }
@@ -426,13 +436,14 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
     return m;
   };
 
-  // Crisp 4-band cartoon cel ramp shared by EVERY object in the world
-  const toonGradient = createToonGradient([106, 158, 214, 255]);
+  // Crisp 4-band cartoon cel ramp shared by EVERY object in the world & 2.5D artifacts
+  const dayPreset = NOCTURNE_LIGHTING_PRESETS.day;
+  const toonGradient = createToonGradient(dayPreset.toonRampStops);
   disposables.push(toonGradient);
 
   const inkOutlineMat = track(
     new THREE.MeshBasicMaterial({
-      color: 0x221c33,
+      color: dayPreset.inkOutlineHex,
       side: THREE.BackSide,
     }),
   );
@@ -605,14 +616,14 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
 
   const terrainTex = createIllustratedBlockTexture({
     seed: 9137,
-    baseHex: '#e6dfd0',
-    altHex: '#ddd4c2',
-    inkHex: '#6b6258',
-    rows: 4,
-    cols: 4,
-    repeatX: 160,
-    repeatY: 160,
-    hatchCount: 10,
+    baseHex: '#efe8da',
+    altHex: '#e7decc',
+    inkHex: '#a3998b',
+    rows: 2,
+    cols: 2,
+    repeatX: 64,
+    repeatY: 64,
+    hatchCount: 6,
     anisotropy: maxAnisotropy,
     disposables,
   });
@@ -670,9 +681,25 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
   const lightAccentViolet = makeToon({ color: 0x6c63cc, emissive: 0x5c53b8, emissiveIntensity: 0.38 });
   const lightFunctionalPath = makeToon({ color: 0xfae6b8, emissive: 0xf2c879, emissiveIntensity: 0.28 });
 
-  const neonCyan = makeToon({ color: 0x3b9fb5, emissive: 0x2d8ba1, emissiveIntensity: 0.35 });
-  const neonBlue = makeToon({ color: 0x4b74c7, emissive: 0x3c64b5, emissiveIntensity: 0.35 });
-  const neonAmber = makeToon({ color: 0xe08d3c, emissive: 0xd1792c, emissiveIntensity: 0.35 });
+  const neonCyan = makeToon({ color: 0x1d7887, emissive: 0x1d7887, emissiveIntensity: 0.22 });
+  const neonBlue = makeToon({ color: 0x2864a8, emissive: 0x2864a8, emissiveIntensity: 0.22 });
+  const neonAmber = makeToon({ color: 0xa36222, emissive: 0xa36222, emissiveIntensity: 0.24 });
+
+  // Pooled per-district identity accents & roof/parapet pigments (reused across all geometry)
+  const districtAccents = {} as Record<MasterplanDistrictId, THREE.MeshToonMaterial>;
+  const districtRoofs = {} as Record<MasterplanDistrictId, THREE.MeshToonMaterial>;
+  for (const id of ALL_MASTERPLAN_DISTRICT_IDS) {
+    const profile = DISTRICT_ART_DIRECTION[id];
+    districtAccents[id] = makeToon({
+      color: profile.accentHexLight,
+      emissive: profile.accentHexLight,
+      emissiveIntensity: 0.2,
+    });
+    districtRoofs[id] = makeToon({
+      color: profile.roofTintHex,
+      map: concTex,
+    });
+  }
 
   const interiorDisplayBacking = makeToon({ color: 0x2b324a, emissive: 0x3b4466, emissiveIntensity: 0.2 });
   const interiorCoveWash = makeToon({ color: 0xfff3d8, emissive: 0xf7d89c, emissiveIntensity: 0.4 });
@@ -699,111 +726,56 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
   });
   const ambientCitizen = makeToon({ color: 0xd96f55 });
 
-  const applyTimeOfDay = (mode: 'day' | 'evening' | 'night') => {
-    if (mode === 'day') {
-      inkOutlineMat.color.setHex(0x221c33);
-      inkLineMat.color.setHex(0x221c33);
-      inkLineMat.opacity = 0.72;
-      inkLineSoftMat.color.setHex(0x2a233d);
-      inkLineSoftMat.opacity = 0.38;
+  const applyTimeOfDay = (mode: NocturneTimeOfDay) => {
+    const p = NOCTURNE_LIGHTING_PRESETS[mode];
+    const isDark = mode === 'night';
 
-      terrainGround.color.setHex(0xede6d8);
-      parkTurf.color.setHex(0xf4f7ec);
-      buildingAoMat.opacity = 0.36;
-      buildingAoMat.color.setHex(0xffffff);
-      foliageCanopy.color.setHex(0x78b57d);
-      horizonRidge.color.setHex(0x9cb3c9);
-      distantMonolith.color.setHex(0x94a8c2);
-      waterSurface.color.setHex(0xffffff);
-      limestone.color.setHex(0xffffff);
-      travertine.color.setHex(0xffffff);
-      sculptedStone.color.setHex(0xe8decb);
-      satinAluminium.color.setHex(0xd8dfe8);
-      cityTowerFacade.color.setHex(0xffffff);
-      cityTowerFacade.emissiveIntensity = 0.08;
-      arcologyCladding.color.setHex(0xffffff);
-      arcologyCladding.emissiveIntensity = 0.1;
-      lightPrimaryWarm.emissiveIntensity = 0.22;
-      lightPrimaryWhite.emissiveIntensity = 0.18;
-      lightFunctionalPath.emissiveIntensity = 0.18;
-      lightSecondarySilver.emissiveIntensity = 0.15;
-      lightSkylight.emissiveIntensity = 0.22;
-      lightAccentViolet.emissiveIntensity = 0.24;
-      neonCyan.emissiveIntensity = 0.24;
-      neonBlue.emissiveIntensity = 0.22;
-      neonAmber.emissiveIntensity = 0.22;
-      transitPodBody.emissiveIntensity = 0.1;
-      fountainRipple.emissiveIntensity = 0.2;
-    } else if (mode === 'night') {
-      inkOutlineMat.color.setHex(0x0b0d17);
-      inkLineMat.color.setHex(0x0b0d17);
-      inkLineMat.opacity = 0.88;
-      inkLineSoftMat.color.setHex(0x111524);
-      inkLineSoftMat.opacity = 0.56;
+    inkOutlineMat.color.setHex(p.inkOutlineHex);
+    inkLineMat.color.setHex(p.inkLineHex);
+    inkLineMat.opacity = p.inkLineOpacity;
+    inkLineSoftMat.color.setHex(p.inkLineSoftHex);
+    inkLineSoftMat.opacity = p.inkLineSoftOpacity;
 
-      // Storybook Twilight Ink palette — still readable & richly tinted, never pure black
-      terrainGround.color.setHex(0x3a4b6b);
-      parkTurf.color.setHex(0x4b636e);
-      buildingAoMat.opacity = 0.62;
-      buildingAoMat.color.setHex(0x8899cc);
-      foliageCanopy.color.setHex(0x4b7870);
-      horizonRidge.color.setHex(0x2d3a57);
-      distantMonolith.color.setHex(0x3d4d6e);
-      waterSurface.color.setHex(0x5282a8);
-      limestone.color.setHex(0xa3aec7);
-      travertine.color.setHex(0x9c9db8);
-      sculptedStone.color.setHex(0x8f98b5);
-      satinAluminium.color.setHex(0x8291b0);
-      cityTowerFacade.color.setHex(0xa1acc7);
-      cityTowerFacade.emissiveIntensity = 1.05;
-      arcologyCladding.color.setHex(0x94a4c2);
-      arcologyCladding.emissiveIntensity = 1.08;
-      lightPrimaryWarm.emissiveIntensity = 0.95;
-      lightPrimaryWhite.emissiveIntensity = 0.82;
-      lightFunctionalPath.emissiveIntensity = 0.72;
-      lightSecondarySilver.emissiveIntensity = 0.45;
-      lightSkylight.emissiveIntensity = 0.55;
-      lightAccentViolet.emissiveIntensity = 0.82;
-      neonCyan.emissiveIntensity = 0.82;
-      neonBlue.emissiveIntensity = 0.78;
-      neonAmber.emissiveIntensity = 0.88;
-      transitPodBody.emissiveIntensity = 0.58;
-      fountainRipple.emissiveIntensity = 0.55;
-    } else {
-      // Cozy Golden Hour Gouache
-      inkOutlineMat.color.setHex(0x231b30);
-      inkLineMat.color.setHex(0x231b30);
-      inkLineMat.opacity = 0.76;
-      inkLineSoftMat.color.setHex(0x302642);
-      inkLineSoftMat.opacity = 0.45;
+    terrainGround.color.setHex(p.terrainTintHex);
+    parkTurf.color.setHex(p.parkTurfTintHex);
+    buildingAoMat.opacity = p.buildingAoOpacity;
+    buildingAoMat.color.setHex(p.buildingAoTintHex);
+    foliageCanopy.color.setHex(p.foliageTintHex);
+    horizonRidge.color.setHex(p.horizonRidgeHex);
+    distantMonolith.color.setHex(p.distantMonolithHex);
+    waterSurface.color.setHex(p.waterTintHex);
+    limestone.color.setHex(p.limestoneTintHex);
+    travertine.color.setHex(p.travertineTintHex);
+    sculptedStone.color.setHex(p.sculptedStoneTintHex);
+    satinAluminium.color.setHex(p.satinAluminiumTintHex);
+    cityTowerFacade.color.setHex(p.cityTowerTintHex);
+    cityTowerFacade.emissiveIntensity = p.cityTowerEmissive;
+    arcologyCladding.color.setHex(p.arcologyTintHex);
+    arcologyCladding.emissiveIntensity = p.arcologyEmissive;
+    lightPrimaryWarm.emissiveIntensity = p.lanternEmissive;
+    lightPrimaryWhite.emissiveIntensity = p.whiteLightEmissive;
+    lightFunctionalPath.emissiveIntensity = p.pathLightEmissive;
+    lightSecondarySilver.emissiveIntensity = p.silverLightEmissive;
+    lightSkylight.emissiveIntensity = p.skylightEmissive;
+    lightAccentViolet.emissiveIntensity = p.accentEmissive;
+    neonCyan.emissiveIntensity = p.accentEmissive;
+    neonBlue.emissiveIntensity = p.accentEmissive;
+    neonAmber.emissiveIntensity = p.amberEmissive;
+    transitPodBody.emissiveIntensity = p.transitPodEmissive;
+    fountainRipple.emissiveIntensity = p.rippleEmissive;
 
-      terrainGround.color.setHex(0xcfb79f);
-      parkTurf.color.setHex(0xc7c29e);
-      buildingAoMat.opacity = 0.48;
-      buildingAoMat.color.setHex(0xffe0c4);
-      foliageCanopy.color.setHex(0x739c70);
-      horizonRidge.color.setHex(0x7c84ad);
-      distantMonolith.color.setHex(0x878ca8);
-      waterSurface.color.setHex(0x79a4bd);
-      limestone.color.setHex(0xfce6d0);
-      travertine.color.setHex(0xf0d5ba);
-      sculptedStone.color.setHex(0xe0c8b4);
-      satinAluminium.color.setHex(0xcbc4d6);
-      cityTowerFacade.color.setHex(0xf0d9cb);
-      cityTowerFacade.emissiveIntensity = 0.58;
-      arcologyCladding.color.setHex(0xd8d1e3);
-      arcologyCladding.emissiveIntensity = 0.62;
-      lightPrimaryWarm.emissiveIntensity = 0.72;
-      lightPrimaryWhite.emissiveIntensity = 0.6;
-      lightFunctionalPath.emissiveIntensity = 0.52;
-      lightSecondarySilver.emissiveIntensity = 0.34;
-      lightSkylight.emissiveIntensity = 0.42;
-      lightAccentViolet.emissiveIntensity = 0.58;
-      neonCyan.emissiveIntensity = 0.58;
-      neonBlue.emissiveIntensity = 0.55;
-      neonAmber.emissiveIntensity = 0.68;
-      transitPodBody.emissiveIntensity = 0.38;
-      fountainRipple.emissiveIntensity = 0.42;
+    for (const id of ALL_MASTERPLAN_DISTRICT_IDS) {
+      const profile = DISTRICT_ART_DIRECTION[id];
+      const hex = isDark ? profile.accentHexDark : profile.accentHexLight;
+      districtAccents[id].color.set(hex);
+      districtAccents[id].emissive.set(hex);
+      districtAccents[id].emissiveIntensity = p.accentEmissive;
+      districtRoofs[id].color.set(profile.roofTintHex);
+      if (isDark) {
+        districtRoofs[id].color.multiplyScalar(0.72);
+      } else if (mode === 'evening') {
+        districtRoofs[id].color.lerp(new THREE.Color(0xe6bfa0), 0.16);
+      }
     }
   };
 
@@ -854,6 +826,8 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
     neonCyan,
     neonBlue,
     neonAmber,
+    districtAccents,
+    districtRoofs,
     cityTowerFacade,
     arcologyCladding,
     distantMonolith,

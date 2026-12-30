@@ -31,6 +31,7 @@ function renderRoomHud(
     viewportHeight?: number;
     joystickVisible?: boolean;
     exitWalkVisible?: boolean;
+    defaultMenuOpen?: boolean;
   } = {},
 ) {
   const hudState = buildRoomHudStateSnapshot({
@@ -64,6 +65,7 @@ function renderRoomHud(
       viewportHeight: overrides.viewportHeight ?? 900,
       coarsePointer: Boolean(overrides.coarsePointer),
       reducedMotion: Boolean(overrides.reducedMotion),
+      defaultMenuOpen: Boolean(overrides.defaultMenuOpen),
       onCameraPreset: noop,
       onTravelRoom: noop,
       onSwitchFloor: noop,
@@ -100,7 +102,21 @@ test('1. UniversalRoomHudView renders cleanly for every presentation mode', () =
     assert.ok(html.includes(`data-room-id="${sample.roomId}"`));
     assert.ok(html.includes('data-display-distinct="true"'));
     assert.ok(html.includes(`>${sample.badge}</span>`));
-    assert.ok(html.includes('data-testid="spatial-camera-preset-bar"'));
+    assert.ok(html.includes('data-testid="hud-context-menu-toggle"'));
+    assert.equal(html.includes('data-testid="spatial-camera-preset-bar"'), false);
+
+    const open = renderRoomHud(sample.roomId, {
+      defaultMenuOpen: true,
+      cameraState: {
+        inBuilding: true,
+        districtId: null,
+        roomId: sample.roomId,
+        activePreset: 'entry',
+        canReturn: true,
+        transitioning: false,
+      },
+    });
+    assert.ok(open.html.includes('data-testid="spatial-camera-preset-bar"'));
   }
 });
 
@@ -190,15 +206,16 @@ test('4 & 5. Room travel, floor switching, and sibling room navigation update ac
   assert.equal(resolveFirstRoomOnFloor('task-court', 2), 'tc-cloud-bay');
   assert.equal(resolveFirstRoomOnFloor('task-court', 99), null);
 
-  // Sibling navigation buttons render enabled for multi-room buildings
-  const { html } = renderRoomHud('tc-workflow-court');
+  // Sibling navigation & floor switcher render cleanly inside the progressive-disclosure Controls drawer
+  const { html } = renderRoomHud('tc-workflow-court', { defaultMenuOpen: true });
   assert.ok(html.includes('data-testid="hud-prev-room"'));
   assert.ok(html.includes('data-testid="hud-next-room"'));
   assert.ok(html.includes('data-testid="hud-floor-switcher"'));
 });
 
-test('6. Camera preset controls expose existing Wide, Entry, HUD, Desk, Detail, Return, and Exit actions', () => {
+test('6. Camera preset controls expose existing Wide, Entry, HUD, Desk, Detail, Return, and Exit actions inside Controls drawer', () => {
   const { html } = renderRoomHud('pd-discovery-gallery', {
+    defaultMenuOpen: true,
     cameraState: {
       inBuilding: true,
       districtId: 'project-district',

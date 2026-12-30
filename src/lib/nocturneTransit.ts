@@ -673,14 +673,14 @@ export function stepMaglevTrains(trains: MaglevTrainState[], dtRaw: number): voi
 /** Personal Rapid-Transit (PRT) Pod Stops placed cleanly along outer district plaza aprons (clear of pools & doorways) */
 export const PRT_POD_STOPS: readonly PrtPodStopSpec[] = [
   { id: 'pod-cn', districtId: 'central-nexus', stationId: 'st-central-nexus', label: 'Central Plaza Pod Stop', x: 46, z: -78, yaw: Math.PI, connectedStopIds: ['pod-pd', 'pod-tc', 'pod-ar'] },
-  { id: 'pod-pd', districtId: 'project-district', stationId: 'st-project-district', label: 'Project Pavilion Pod Stop', x: 210, z: -22, yaw: Math.PI * 0.5, connectedStopIds: ['pod-cn', 'pod-ex'] },
+  { id: 'pod-pd', districtId: 'project-district', stationId: 'st-project-district', label: 'Project Pavilion Pod Stop', x: 188, z: -22, yaw: Math.PI * 0.5, connectedStopIds: ['pod-cn', 'pod-ex'] },
   { id: 'pod-tc', districtId: 'task-court', stationId: 'st-task-court', label: 'Task Court Pod Stop', x: 48, z: 242, yaw: 0, connectedStopIds: ['pod-cn', 'pod-cm'] },
-  { id: 'pod-ar', districtId: 'archive', stationId: 'st-archive', label: 'Archive Plaza Pod Stop', x: -248, z: -50, yaw: -Math.PI * 0.5, connectedStopIds: ['pod-cn', 'pod-cm'] },
-  { id: 'pod-ex', districtId: 'exchange', stationId: 'st-exchange', label: 'Exchange Plaza Pod Stop', x: 556, z: -66, yaw: Math.PI * 0.5, connectedStopIds: ['pod-pd', 'pod-fr'] },
-  { id: 'pod-fr', districtId: 'frontier', stationId: 'st-frontier', label: 'Frontier Arena Pod Stop', x: 588, z: 298, yaw: Math.PI * 0.5, connectedStopIds: ['pod-ex', 'pod-tc'] },
-  { id: 'pod-cm', districtId: 'commons', stationId: 'st-commons', label: 'Commons Plaza Pod Stop', x: -244, z: 290, yaw: -Math.PI * 0.5, connectedStopIds: ['pod-tc', 'pod-ar'] },
+  { id: 'pod-ar', districtId: 'archive', stationId: 'st-archive', label: 'Archive Plaza Pod Stop', x: -232, z: -50, yaw: -Math.PI * 0.5, connectedStopIds: ['pod-cn', 'pod-cm'] },
+  { id: 'pod-ex', districtId: 'exchange', stationId: 'st-exchange', label: 'Exchange Plaza Pod Stop', x: 536, z: -66, yaw: Math.PI * 0.5, connectedStopIds: ['pod-pd', 'pod-fr'] },
+  { id: 'pod-fr', districtId: 'frontier', stationId: 'st-frontier', label: 'Frontier Arena Pod Stop', x: 570, z: 298, yaw: Math.PI * 0.5, connectedStopIds: ['pod-ex', 'pod-tc'] },
+  { id: 'pod-cm', districtId: 'commons', stationId: 'st-commons', label: 'Commons Plaza Pod Stop', x: -218, z: 290, yaw: -Math.PI * 0.5, connectedStopIds: ['pod-tc', 'pod-ar'] },
   { id: 'pod-ob', districtId: 'observatory', stationId: 'st-observatory', label: 'Observatory Pod Stop', x: 32, z: -488, yaw: 0, connectedStopIds: ['pod-ac', 'pod-cn'] },
-  { id: 'pod-ac', districtId: 'the-academy', stationId: 'st-the-academy', label: 'Academy Quad Pod Stop', x: 298, z: -468, yaw: 0, connectedStopIds: ['pod-ob', 'pod-pd'] },
+  { id: 'pod-ac', districtId: 'the-academy', stationId: 'st-the-academy', label: 'Academy Quad Pod Stop', x: 284, z: -468, yaw: 0, connectedStopIds: ['pod-ob', 'pod-pd'] },
 ];
 
 export const PRT_POD_ROUTES: readonly PrtPodRouteSpec[] = [
@@ -692,8 +692,8 @@ export const PRT_POD_ROUTES: readonly PrtPodRouteSpec[] = [
     waypoints: [
       { x: 46, y: 0.45, z: -78 },
       { x: 118, y: 0.45, z: -78 },
-      { x: 158, y: 0.45, z: -22 },
-      { x: 210, y: 0.45, z: -22 },
+      { x: 152, y: 0.45, z: -22 },
+      { x: 188, y: 0.45, z: -22 },
     ],
   },
   {
@@ -719,7 +719,7 @@ export const PRT_POD_ROUTES: readonly PrtPodRouteSpec[] = [
       { x: 46, y: 0.45, z: -102 },
       { x: -120, y: 0.45, z: -102 },
       { x: -195, y: 0.45, z: -88 },
-      { x: -248, y: 0.45, z: -50 },
+      { x: -232, y: 0.45, z: -50 },
     ],
   },
   {
@@ -728,9 +728,9 @@ export const PRT_POD_ROUTES: readonly PrtPodRouteSpec[] = [
     toStopId: 'pod-ac',
     colorHex: 0x60a5fa,
     waypoints: [
-      { x: 22, y: 0.45, z: -488 },
+      { x: 32, y: 0.45, z: -488 },
       { x: 110, y: 0.45, z: -468 },
-      { x: 298, y: 0.45, z: -468 },
+      { x: 284, y: 0.45, z: -468 },
     ],
   },
   {
@@ -739,10 +739,10 @@ export const PRT_POD_ROUTES: readonly PrtPodRouteSpec[] = [
     toStopId: 'pod-ex',
     colorHex: 0x38bdf8,
     waypoints: [
-      { x: 210, y: 0.45, z: -22 },
+      { x: 188, y: 0.45, z: -22 },
       { x: 350, y: 0.45, z: -98 },
-      { x: 490, y: 0.45, z: -98 },
-      { x: 556, y: 0.45, z: -66 },
+      { x: 480, y: 0.45, z: -98 },
+      { x: 536, y: 0.45, z: -66 },
     ],
   },
   {
@@ -751,9 +751,9 @@ export const PRT_POD_ROUTES: readonly PrtPodRouteSpec[] = [
     toStopId: 'pod-tc',
     colorHex: 0xf59e0b,
     waypoints: [
-      { x: -244, y: 0.45, z: 290 },
+      { x: -218, y: 0.45, z: 290 },
       { x: -130, y: 0.45, z: 242 },
-      { x: 28, y: 0.45, z: 242 },
+      { x: 48, y: 0.45, z: 242 },
     ],
   },
   {
@@ -762,9 +762,9 @@ export const PRT_POD_ROUTES: readonly PrtPodRouteSpec[] = [
     toStopId: 'pod-fr',
     colorHex: 0x38bdf8,
     waypoints: [
-      { x: 556, y: 0.45, z: -66 },
-      { x: 556, y: 0.45, z: 120 },
-      { x: 588, y: 0.45, z: 298 },
+      { x: 536, y: 0.45, z: -66 },
+      { x: 536, y: 0.45, z: 120 },
+      { x: 570, y: 0.45, z: 298 },
     ],
   },
 ];
@@ -837,7 +837,7 @@ export const SKYBRIDGES: readonly SkybridgeSpec[] = [
     id: 'sb-cn-pd',
     label: 'Central–Project Skywalk',
     minX: 84,
-    maxX: 232,
+    maxX: 218,
     minZ: -38,
     maxZ: -30,
     elevationY: MAGLEV_PLATFORM_Y,
@@ -847,8 +847,8 @@ export const SKYBRIDGES: readonly SkybridgeSpec[] = [
   {
     id: 'sb-ob-ac',
     label: 'Horizon Campus Skybridge',
-    minX: 46,
-    maxX: 256,
+    minX: 62,
+    maxX: 242,
     minZ: -552,
     maxZ: -544,
     elevationY: MAGLEV_PLATFORM_Y,
@@ -860,8 +860,8 @@ export const SKYBRIDGES: readonly SkybridgeSpec[] = [
     label: 'Cultural Colonnade Bridge',
     minX: -326,
     maxX: -318,
-    minZ: -26,
-    maxZ: 264,
+    minZ: -12,
+    maxZ: 248,
     elevationY: MAGLEV_PLATFORM_Y,
     axis: 'z',
     accentKey: 'amber',
@@ -911,7 +911,7 @@ export const UNDERGROUND_SEGMENTS: readonly UndergroundSegmentSpec[] = [
     label: 'Archive Subterranean Passage',
     minX: -264,
     maxX: -255.6,
-    minZ: -70,
+    minZ: -65,
     maxZ: 4.2,
     floorY: UNDERGROUND_FLOOR_Y,
     ceilingY: UNDERGROUND_CEILING_Y,
@@ -959,13 +959,13 @@ export function buildEscalatorSpecs(): EscalatorSpec[] {
     }
   }
 
-  // 2. Skybridge access escalators at endpoints not directly touching a station
+  // 2. Skybridge access escalators kept cleanly outside every building's exterior shell wall
   escalators.push(
     {
       id: 'esc-sb-cn-pd-east',
       label: 'Project Skywalk Escalator',
-      minX: 232,
-      maxX: 246,
+      minX: 218,
+      maxX: 232,
       minZ: -36.5,
       maxZ: -31.5,
       axis: 'x',
@@ -976,8 +976,8 @@ export function buildEscalatorSpecs(): EscalatorSpec[] {
     {
       id: 'esc-sb-ob-ac-west',
       label: 'Observatory Skybridge Escalator',
-      minX: 32,
-      maxX: 46,
+      minX: 48,
+      maxX: 62,
       minZ: -550.5,
       maxZ: -545.5,
       axis: 'x',
@@ -988,8 +988,8 @@ export function buildEscalatorSpecs(): EscalatorSpec[] {
     {
       id: 'esc-sb-ob-ac-east',
       label: 'Academy Skybridge Escalator',
-      minX: 256,
-      maxX: 270,
+      minX: 242,
+      maxX: 256,
       minZ: -550.5,
       maxZ: -545.5,
       axis: 'x',
@@ -1002,8 +1002,8 @@ export function buildEscalatorSpecs(): EscalatorSpec[] {
       label: 'Archive Bridge Escalator',
       minX: -324.5,
       maxX: -319.5,
-      minZ: -40,
-      maxZ: -26,
+      minZ: -26,
+      maxZ: -12,
       axis: 'z',
       startY: 0,
       endY: MAGLEV_PLATFORM_Y,
@@ -1014,14 +1014,14 @@ export function buildEscalatorSpecs(): EscalatorSpec[] {
       label: 'Commons Bridge Escalator',
       minX: -324.5,
       maxX: -319.5,
-      minZ: 264,
-      maxZ: 278,
+      minZ: 248,
+      maxZ: 262,
       axis: 'z',
       startY: MAGLEV_PLATFORM_Y,
       endY: 0,
       assistSpeedMps: 0,
     },
-    // 3. Underground transit portal escalators (Y=0 <-> Y=-4.2)
+    // 3. Underground transit portal escalators (Y=0 <-> Y=-4.2), clear of reflecting pools
     {
       id: 'esc-ug-cn',
       label: 'Central Underground Escalator',
@@ -1039,8 +1039,8 @@ export function buildEscalatorSpecs(): EscalatorSpec[] {
       label: 'Archive Underground Escalator',
       minX: -262.5,
       maxX: -257.5,
-      minZ: -84,
-      maxZ: -70,
+      minZ: -79,
+      maxZ: -65,
       axis: 'z',
       startY: 0,
       endY: UNDERGROUND_FLOOR_Y,

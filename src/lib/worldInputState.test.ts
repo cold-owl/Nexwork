@@ -276,7 +276,8 @@ describe('worldInputState', () => {
     assert.ok(src.includes('onLostPointerCapture={handleStickEnd}'), 'joystick must reset on lost pointer capture');
     assert.ok(src.includes('boostPointerIdRef'), 'boost button must track owning pointerId');
     assert.ok(src.includes('resetBoost(false);'), 'overlay must reset boost on invalidation and unmount');
-    assert.ok(src.includes('data-testid="touch-camera-toggle"'), 'touch controls must include contextual camera toggle');
+    const hudSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/world/UniversalRoomHud.tsx'), 'utf8');
+    assert.ok(hudSrc.includes('data-testid="hud-camera-mode-toggle"'), 'HUD Controls menu must include contextual camera toggle');
     assert.ok(src.includes("window.addEventListener('blur', onBlur)"), 'overlay must reset stick on blur');
     assert.ok(src.includes("window.removeEventListener('blur', onBlur)"), 'overlay must remove blur listener on unmount');
     assert.ok(src.includes("document.addEventListener('visibilitychange', onVisibilityChange)"), 'overlay must reset stick on visibilitychange');

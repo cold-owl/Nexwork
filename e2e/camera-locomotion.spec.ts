@@ -147,10 +147,14 @@ test.describe('Phase 6 — Camera and locomotion integration verification', () =
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForTimeout(250);
 
-    // 4. Camera presets (WIDE / ENTRY / DESK / DETAIL)
-    const presetBar = page.getByTestId('spatial-camera-preset-bar');
-    if (await presetBar.isVisible()) {
+    // 4. Camera presets (WIDE / ENTRY / DESK / DETAIL) inside unified Controls drawer
+    const controlsToggle = page.getByTestId('hud-context-menu-toggle');
+    if (await controlsToggle.isVisible()) {
       for (const preset of ['WIDE', 'ENTRY', 'DESK', 'DETAIL']) {
+        if (!(await page.getByTestId('spatial-camera-preset-bar').isVisible())) {
+          await controlsToggle.click();
+        }
+        const presetBar = page.getByTestId('spatial-camera-preset-bar');
         const btn = presetBar.getByRole('button', { name: preset, exact: true });
         if (await btn.isVisible()) {
           await btn.click();
@@ -159,23 +163,29 @@ test.describe('Phase 6 — Camera and locomotion integration verification', () =
           assertFinitePose(snap!, `preset-${preset}`);
         }
       }
-    }
 
-    // 5. Room switching (next / prev) & floor switching
-    const nextRoom = page.getByTestId('hud-next-room');
-    if (await nextRoom.isVisible()) {
-      await nextRoom.click();
-      await page.waitForTimeout(350);
-      const afterRoom = await readWorldDebug(page);
-      assertFinitePose(afterRoom!, 'afterNextRoom');
-      expect(afterRoom!.cameraMode).toBe('third-person');
-    }
+      // 5. Room switching (next / prev) & floor switching
+      if (!(await page.getByTestId('hud-next-room').isVisible())) {
+        await controlsToggle.click();
+      }
+      const nextRoom = page.getByTestId('hud-next-room');
+      if (await nextRoom.isVisible()) {
+        await nextRoom.click();
+        await page.waitForTimeout(350);
+        const afterRoom = await readWorldDebug(page);
+        assertFinitePose(afterRoom!, 'afterNextRoom');
+        expect(afterRoom!.cameraMode).toBe('third-person');
+      }
 
-    const floorBtn = page.getByTestId('hud-floor-switcher');
-    if (await floorBtn.isVisible()) {
-      await floorBtn.click();
-      await expect(page.getByTestId('hud-floor-menu')).toBeVisible();
-      await page.keyboard.press('Escape');
+      if (!(await page.getByTestId('hud-floor-switcher').isVisible())) {
+        await controlsToggle.click();
+      }
+      const floorBtn = page.getByTestId('hud-floor-switcher');
+      if (await floorBtn.isVisible()) {
+        await floorBtn.click();
+        await expect(page.getByTestId('hud-floor-menu')).toBeVisible();
+        await page.keyboard.press('Escape');
+      }
     }
 
     // 6. Transit panel open & close

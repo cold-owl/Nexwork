@@ -680,7 +680,7 @@ function buildShortcutsAndCorridors(
 
   // 2. Covered Twin-Lane Moving Walkway Travelator (Central Nexus <-> Task Court)
   const beltTex = createChevronBeltTexture(disposables);
-  const beltMat = new THREE.MeshStandardMaterial({ map: beltTex, roughness: 0.55, metalness: 0.35 });
+  const beltMat = new THREE.MeshToonMaterial({ map: beltTex, gradientMap: mats.toonGradient });
   disposables.push(beltMat);
 
   for (const mw of MOVING_WALKWAYS) {

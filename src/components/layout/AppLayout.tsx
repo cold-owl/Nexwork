@@ -953,62 +953,6 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           initialNotice={theatreNotice}
         />
 
-        {/* Contextual Squad Station launcher inside Project District & Commons collaboration rooms */}
-        {(() => {
-          const activeSpace = getSquadStationSpaceByRoomId(currentRoom.roomId);
-          if (!activeSpace || squadStationOpen || hiringHallOpen || theatreOpen || hudHidden) return null;
-          return (
-            <button
-              type="button"
-              data-testid="room-squad-station-button"
-              onClick={() => {
-                setSquadStationTab(activeSpace.defaultTab);
-                setSquadStationOpen(true);
-              }}
-              className="fixed bottom-4 left-4 min-h-[36px] px-3 bg-canvas/95 border border-amber-500/50 hover:border-amber-500 text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.08em] cursor-pointer transition-colors"
-              style={{ zIndex: SPATIAL_OVERLAY_Z.workspaceReopen }}
-            >
-              Squad Station · {activeSpace.label}
-            </button>
-          );
-        })()}
-
-        {/* Contextual Hiring Hall launcher inside Commons career rooms & Project District org halls */}
-        {(() => {
-          const activeHiringSpace = getHiringHallSpaceByRoomId(currentRoom.roomId);
-          if (!activeHiringSpace || hiringHallOpen || squadStationOpen || theatreOpen || hudHidden) return null;
-          return (
-            <button
-              type="button"
-              data-testid="room-hiring-hall-button"
-              onClick={() => {
-                setHiringHallTab(activeHiringSpace.defaultTab);
-                setHiringHallOpen(true);
-              }}
-              className="fixed bottom-4 left-4 min-h-[36px] px-3 bg-canvas/95 border border-accent/60 hover:border-accent text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.08em] cursor-pointer transition-colors"
-              style={{ zIndex: SPATIAL_OVERLAY_Z.workspaceReopen }}
-            >
-              Hiring Hall · {activeHiringSpace.label}
-            </button>
-          );
-        })()}
-
-        {/* Contextual Community Theatre launcher inside Commons cm-events-pavilion */}
-        {currentRoom.roomId === COMMUNITY_THEATRE_ROOM_ID && !theatreOpen && !hiringHallOpen && !squadStationOpen && !hudHidden ? (
-          <button
-            type="button"
-            data-testid="room-theatre-button"
-            onClick={() => {
-              setTheatreTab('stage');
-              setTheatreOpen(true);
-            }}
-            className="fixed bottom-4 left-4 min-h-[36px] px-3 bg-canvas/95 border border-amber-500/60 hover:border-amber-500 text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.08em] cursor-pointer transition-colors"
-            style={{ zIndex: SPATIAL_OVERLAY_Z.workspaceReopen }}
-          >
-            Community Theatre · Stage &amp; Events
-          </button>
-        ) : null}
-
         {/* Central Nexus Arrival Courtyard (/) — pointer-events-none overlay keeping both 3D and lite map interactive */}
         {presentationSlot === 'courtyard-overlay' ? (
           <main
@@ -1054,6 +998,42 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
               spatialLocation.projectSlug || spatialLocation.room.route.includes(':') === false,
             )}
             worldFallback={!full3DEligible || worldFallback}
+            featuredActivity={(() => {
+              if (squadStationOpen || hiringHallOpen || theatreOpen || hudHidden) return null;
+              const activeSpace = getSquadStationSpaceByRoomId(currentRoom.roomId);
+              if (activeSpace) {
+                return {
+                  label: 'Squad Station',
+                  testId: 'room-squad-station-button',
+                  onClick: () => {
+                    setSquadStationTab(activeSpace.defaultTab);
+                    setSquadStationOpen(true);
+                  },
+                };
+              }
+              const activeHiringSpace = getHiringHallSpaceByRoomId(currentRoom.roomId);
+              if (activeHiringSpace) {
+                return {
+                  label: 'Hiring Hall',
+                  testId: 'room-hiring-hall-button',
+                  onClick: () => {
+                    setHiringHallTab(activeHiringSpace.defaultTab);
+                    setHiringHallOpen(true);
+                  },
+                };
+              }
+              if (currentRoom.roomId === COMMUNITY_THEATRE_ROOM_ID) {
+                return {
+                  label: 'Community Theatre',
+                  testId: 'room-theatre-button',
+                  onClick: () => {
+                    setTheatreTab('stage');
+                    setTheatreOpen(true);
+                  },
+                };
+              }
+              return null;
+            })()}
             onOpenWorkspaceFallback={openWork}
           />
         ) : null}
@@ -1079,8 +1059,11 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
             type="button"
             data-testid="workspace-reopen-button"
             onClick={openWork}
-            className="fixed bottom-4 right-4 min-h-[40px] sm:min-h-[36px] px-3.5 sm:px-3 bg-canvas/95 border border-[var(--sketch-outline)]/40 hover:border-accent text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.09em] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-            style={{ zIndex: SPATIAL_OVERLAY_Z.workspaceReopen }}
+            className="fixed right-4 min-h-[44px] sm:min-h-[36px] px-3.5 sm:px-3 bg-canvas/95 border border-[var(--sketch-outline)]/40 hover:border-accent text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.09em] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            style={{
+              zIndex: SPATIAL_OVERLAY_Z.workspaceReopen,
+              bottom: 'max(16px, env(safe-area-inset-bottom, 0px))',
+            }}
           >
             Open workspace
           </button>

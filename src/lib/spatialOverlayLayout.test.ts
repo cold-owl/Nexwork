@@ -361,3 +361,38 @@ test('5. Source wiring invariants confirm zero duplicate controls, clean stackin
   // AppLayout aligns workspace-reopen-button with SPATIAL_OVERLAY_Z.
   assert.ok(appLayoutSrc.includes('SPATIAL_OVERLAY_Z.workspaceReopen'));
 });
+
+test('6. Simplified World UI enforces mobile sticky cap, zero horizontal HUD scroll, and zero duplicate navigation controls', () => {
+  const hudSrc = readFileSync(resolve(process.cwd(), 'src/components/world/UniversalRoomHud.tsx'), 'utf8');
+  const topBarSrc = readFileSync(resolve(process.cwd(), 'src/components/world/UnifiedTopBar.tsx'), 'utf8');
+  const hostSrc = readFileSync(resolve(process.cwd(), 'src/components/world/AdaptiveWorkspaceHost.tsx'), 'utf8');
+
+  // Collapsed mobile portrait HUD stays well below 15% of viewport height.
+  const mobileLayout = computeSpatialOverlayLayout({
+    viewportWidth: 390,
+    viewportHeight: 844,
+    coarsePointer: true,
+    hudVisible: true,
+    joystickVisible: true,
+    workspaceReopenVisible: true,
+  });
+  assert.ok(
+    mobileLayout.hud.estimatedHeightPx / 844 <= 0.15,
+    `Mobile HUD height (${mobileLayout.hud.estimatedHeightPx}px) exceeds 15% sticky budget`,
+  );
+
+  // Primary HUD surface has no horizontal scrolling toolbar.
+  assert.equal(hudSrc.includes('overflow-x-auto'), false);
+
+  // Top bar has zero duplicate drawer search input (unified single query state).
+  assert.equal(topBarSrc.includes('switcherFilter'), false);
+  assert.ok(topBarSrc.includes('data-testid="topbar-more-button"'));
+
+  // AdaptiveWorkspaceHost has one return-to-world button (no duplicate X close button).
+  assert.ok(hostSrc.includes('data-testid="portal-return-button"'));
+  assert.equal(hostSrc.includes('data-testid="workspace-close-button"'), false);
+
+  // UniversalRoomHud uses throttled orientation updates to avoid jitter rerenders.
+  assert.ok(hudSrc.includes('createLatestValueThrottle'));
+});
+

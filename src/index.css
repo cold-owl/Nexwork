@@ -72,6 +72,17 @@
   --danger-soft: rgba(161, 50, 69, 0.13);
   --grid-dot: rgba(34, 28, 51, 0.11);
   --arch-line: rgba(34, 28, 51, 0.08);
+
+  /* Canonical 9-district mineral pigment accents (synced with src/lib/nocturneArtDirection.ts) */
+  --district-nexus: #4f46b8;
+  --district-projects: #1d7887;
+  --district-tasks: #6448b5;
+  --district-archive: #a36222;
+  --district-observatory: #2864a8;
+  --district-commons: #995c2d;
+  --district-frontier: #574bb0;
+  --district-exchange: #8c6918;
+  --district-academy: #3f51b5;
 }
 
 /* Twilight Sketchbook — Deep Inked Slate, Chalk Cream & Cel-Shaded Warm Accents */
@@ -116,6 +127,17 @@
   --danger-soft: rgba(242, 130, 148, 0.16);
   --grid-dot: rgba(245, 239, 224, 0.075);
   --arch-line: rgba(245, 239, 224, 0.06);
+
+  /* Canonical 9-district mineral pigment accents (Twilight Ink high-contrast variants) */
+  --district-nexus: #98a4ff;
+  --district-projects: #5ad0de;
+  --district-tasks: #b49cff;
+  --district-archive: #f2b368;
+  --district-observatory: #7ab2f5;
+  --district-commons: #f0a46b;
+  --district-frontier: #a699ff;
+  --district-exchange: #e6c36c;
+  --district-academy: #8fa2ff;
 }
 
 html {

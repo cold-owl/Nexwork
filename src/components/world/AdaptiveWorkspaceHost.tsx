@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Compass, Maximize2, Minimize2, X } from 'lucide-react';
+import { Compass, Maximize2, Minimize2 } from 'lucide-react';
 import {
   TOP_BAR_HEIGHT_PX,
   computeWorkspaceContainerHeightPx,
@@ -299,33 +299,20 @@ export function AdaptiveWorkspaceHost({
               </button>
             ) : null}
 
-            {/* Primary return-to-room / return-to-world control */}
+            {/* Single predictable return-to-room / return-to-world action (also bound to Esc) */}
             {layout.showReturnControl ? (
               <button
                 type="button"
                 data-testid="portal-return-button"
                 onClick={onReturnToWorld}
                 aria-label={identity.source === 'portal' ? 'Return to room display' : 'Return to 3D world'}
+                title={identity.source === 'portal' ? 'Return to room display (Esc)' : 'Return to world (Esc)'}
                 className={`min-h-[36px] px-2.5 border border-[var(--sketch-outline)]/30 hover:border-accent bg-canvas text-ink font-mono text-[10px] font-semibold uppercase tracking-[0.09em] inline-flex items-center gap-1.5 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${
-                  layout.mode === 'focused' ? 'min-h-[40px]' : ''
+                  layout.mode === 'focused' ? 'min-h-[44px]' : ''
                 }`}
               >
                 <Compass className="w-3 h-3 text-accent shrink-0" aria-hidden="true" />
                 <span>{identity.source === 'portal' ? 'Return to room' : 'World'}</span>
-              </button>
-            ) : null}
-
-            {/* Explicit close / collapse button on desktop & tablet */}
-            {layout.mode !== 'focused' && layout.showReturnControl ? (
-              <button
-                type="button"
-                data-testid="workspace-close-button"
-                onClick={onReturnToWorld}
-                aria-label="Close workspace"
-                title="Close workspace (Esc)"
-                className="min-h-[36px] min-w-[36px] text-ink-secondary hover:text-ink inline-flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             ) : null}
           </div>

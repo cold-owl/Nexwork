@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { NOCTURNE_LIGHTING_PRESETS } from '../../lib/nocturneArtDirection';
 
 export interface WorldPalette {
   /** Tactile obsidian & brushed titanium-silver architectural materials */
@@ -618,6 +619,8 @@ export const NocturnePostShader = {
 };
 
 function createNocturneSkyMaterial(isDark: boolean): THREE.ShaderMaterial {
+  const preset = isDark ? NOCTURNE_LIGHTING_PRESETS.night : NOCTURNE_LIGHTING_PRESETS.day;
+  const [kx, ky, kz] = preset.keyLightPos;
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -626,14 +629,14 @@ function createNocturneSkyMaterial(isDark: boolean): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 1.2 },
       uScroll: { value: 0.0 },
-      uZenith: { value: new THREE.Color(isDark ? 0x16162a : 0xdad5e6) },
-      uMid: { value: new THREE.Color(isDark ? 0x24213e : 0xe9e4f2) },
-      uHorizon: { value: new THREE.Color(isDark ? 0x3b335c : 0xf4f1f8) },
-      uElectricShadow: { value: new THREE.Color(isDark ? 0x564680 : 0x9b7cc7) },
-      uNeonViolet: { value: new THREE.Color(isDark ? 0x8b67d6 : 0x7c4fd1) },
-      uMoodGlow: { value: new THREE.Color(isDark ? 0x8b67d6 : 0x7c4fd1) },
-      uSunDir: { value: new THREE.Vector3(0.55, 0.72, 0.42).normalize() },
-      uIsLight: { value: isDark ? 0.0 : 1.0 },
+      uZenith: { value: new THREE.Color(preset.skyZenithHex) },
+      uMid: { value: new THREE.Color(preset.skyMidHex) },
+      uHorizon: { value: new THREE.Color(preset.skyHorizonHex) },
+      uElectricShadow: { value: new THREE.Color(preset.skyCloudShadowHex) },
+      uNeonViolet: { value: new THREE.Color(preset.skyHorizonTintHex) },
+      uMoodGlow: { value: new THREE.Color(preset.skyHorizonTintHex) },
+      uSunDir: { value: new THREE.Vector3(kx, ky, kz).normalize() },
+      uIsLight: { value: preset.skyLightFlag },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -1474,5 +1477,94 @@ export function createWorldPalette(
     setMood,
     disposables,
     applyTheme,
+  };
+}
+
+/**
+ * Lightweight atmosphere-only palette for the unified cel-shaded masterplan world.
+ * Allocates ONLY the sky dome shader and horizon ground uniform shell — skipping
+ * all 6 legacy 256×256 PBR Canvas2D texture sets, 4 smoked-glass shaders, 2 ribbon
+ * shaders, 3 volumetric shaft shaders, and 20+ unused MeshStandardMaterials.
+ */
+export interface WorldAtmospherePalette {
+  skyMaterial: THREE.ShaderMaterial;
+  liquidFloorMaterial: THREE.ShaderMaterial;
+  setTime: (t: number) => void;
+  setCursorWorld: (x: number, z: number, strength: number) => void;
+  triggerRipple: (x: number, z: number, nowElapsed: number) => void;
+  setTransitionPulse: (strength: number) => void;
+  setScrollInfluence: (progress: number) => void;
+  setHoverPulse: (strength: number) => void;
+  setMood: (_zenithHex: number, horizonHex: number, glowHex: number, blend: number) => void;
+  applyTheme: (nextTheme: 'dark' | 'light') => void;
+  disposables: Array<{ dispose: () => void }>;
+}
+
+export function createWorldAtmospherePalette(theme: 'dark' | 'light'): WorldAtmospherePalette {
+  const isDark = theme === 'dark';
+  const skyMaterial = createNocturneSkyMaterial(isDark);
+  const liquidFloorMaterial = createObsidianFloorMaterial(isDark);
+  const targetGlow = new THREE.Color(isDark ? 0x42578a : 0x92a8c8);
+  const targetHorizonTint = new THREE.Color(
+    isDark ? NOCTURNE_LIGHTING_PRESETS.night.skyHorizonHex : NOCTURNE_LIGHTING_PRESETS.day.skyHorizonHex,
+  );
+  let rippleStartElapsed = -10.0;
+
+  return {
+    skyMaterial,
+    liquidFloorMaterial,
+    setTime: (t: number) => {
+      skyMaterial.uniforms.uTime.value = t;
+      liquidFloorMaterial.uniforms.uTime.value = t;
+      const age = Math.max(0, t - 1.2 - rippleStartElapsed);
+      liquidFloorMaterial.uniforms.uRippleAge.value = age;
+      if (age > 4.5 && liquidFloorMaterial.uniforms.uRippleStrength.value > 0) {
+        liquidFloorMaterial.uniforms.uRippleStrength.value = 0;
+      }
+    },
+    setCursorWorld: (x: number, z: number, strength: number) => {
+      liquidFloorMaterial.uniforms.uCursorWorld.value.set(x, 0, z);
+      liquidFloorMaterial.uniforms.uCursorStrength.value = strength;
+    },
+    triggerRipple: (x: number, z: number, nowElapsed: number) => {
+      liquidFloorMaterial.uniforms.uRippleCenter.value.set(x, z);
+      liquidFloorMaterial.uniforms.uRippleAge.value = 0.0;
+      liquidFloorMaterial.uniforms.uRippleStrength.value = 1.0;
+      rippleStartElapsed = nowElapsed;
+    },
+    setTransitionPulse: () => {
+      // Retired legacy smoked-glass pulse; sky dome handles calm mood transitions.
+    },
+    setScrollInfluence: (progress: number) => {
+      const clamped = Math.max(0, Math.min(1, progress));
+      skyMaterial.uniforms.uScroll.value = clamped;
+      liquidFloorMaterial.uniforms.uScroll.value = clamped;
+    },
+    setHoverPulse: () => {
+      // Retired legacy smoked-glass hover pulse.
+    },
+    setMood: (_zenithHex: number, horizonHex: number, glowHex: number, blend: number) => {
+      const k = Math.min(1, Math.max(0, blend));
+      targetGlow.setHex(glowHex);
+      skyMaterial.uniforms.uMoodGlow.value.lerp(targetGlow, k * 0.25);
+      liquidFloorMaterial.uniforms.uMoodGlow.value.lerp(targetGlow, k * 0.3);
+      targetHorizonTint.setHex(horizonHex);
+      skyMaterial.uniforms.uMoodGlow.value.lerp(targetHorizonTint, k * 0.08);
+    },
+    applyTheme: (nextTheme: 'dark' | 'light') => {
+      const preset = nextTheme === 'dark' ? NOCTURNE_LIGHTING_PRESETS.night : NOCTURNE_LIGHTING_PRESETS.day;
+      skyMaterial.uniforms.uZenith.value.setHex(preset.skyZenithHex);
+      skyMaterial.uniforms.uMid.value.setHex(preset.skyMidHex);
+      skyMaterial.uniforms.uHorizon.value.setHex(preset.skyHorizonHex);
+      skyMaterial.uniforms.uElectricShadow.value.setHex(preset.skyCloudShadowHex);
+      skyMaterial.uniforms.uNeonViolet.value.setHex(preset.skyHorizonTintHex);
+      skyMaterial.uniforms.uIsLight.value = preset.skyLightFlag;
+      liquidFloorMaterial.uniforms.uBaseColor.value.setHex(preset.groundBaseHex);
+      liquidFloorMaterial.uniforms.uMidTone.value.setHex(preset.groundMidHex);
+      liquidFloorMaterial.uniforms.uDeepGlow.value.setHex(preset.groundDeepHex);
+      liquidFloorMaterial.uniforms.uHorizonColor.value.setHex(preset.skyHorizonHex);
+      liquidFloorMaterial.uniforms.uIsLight.value = preset.skyLightFlag;
+    },
+    disposables: [skyMaterial, liquidFloorMaterial],
   };
 }

@@ -22,10 +22,12 @@ import { escapeArbiter } from '../../lib/inputArbitration';
 import { useWorld } from '../../app/WorldContext';
 import {
   DISTRICT_INK_ACCENTS,
+  ILLUSTRATED_PALETTES,
   SPATIAL_DEPTH_LAYERS,
   WORLD_WAYSTONE_ARTIFACT,
   resolveArtifactForRoute,
 } from '../../lib/illustratedSpatialSystem';
+import { hexToRgb } from '../../lib/nocturneArtDirection';
 import { IllustratedArtifactViewport } from './IllustratedArtifactViewport';
 import {
   NOCTURNE_PLACES,
@@ -827,13 +829,12 @@ export function IllustratedSpatialHud() {
       {/* ── UNBOXED WORLD-SPACE CITY ATLAS COMPOSITION WITH LIVE 3D WAYSTONE ── */}
       {viewMode === 'overview' && (atlasState === 'CITY_ATLAS' || atlasState === 'BUILDING_HOVER') ? (() => {
         const isNightScene = renderSettings.timeOfDay === 'night';
+        const heroPal = isNightScene ? ILLUSTRATED_PALETTES.dark : ILLUSTRATED_PALETTES.light;
+        const [wr, wg, wb] = hexToRgb(heroPal.paper);
+        const [rr, rg, rb] = hexToRgb(heroPal.ink);
         const heroWash = isNightScene
-          ? 'radial-gradient(ellipse 68% 62% at 0% 100%, rgba(19, 25, 44, 0.86) 0%, rgba(19, 25, 44, 0.48) 50%, rgba(19, 25, 44, 0) 84%)'
-          : 'radial-gradient(ellipse 68% 62% at 0% 100%, rgba(246, 239, 224, 0.90) 0%, rgba(246, 239, 224, 0.56) 50%, rgba(246, 239, 224, 0) 84%)';
-        const heroInk = isNightScene ? 'text-[#f5efe0]' : 'text-[#1e1a2e]';
-        const heroInkMuted = isNightScene ? 'text-[#d1cab9]' : 'text-[#3c3450]';
-        const heroRule = isNightScene ? 'border-[#f5efe0]/35' : 'border-[#221c33]/35';
-        const heroAccent = isNightScene ? 'text-[#9fa9ff]' : 'text-[#4338aa]';
+          ? `radial-gradient(ellipse 68% 62% at 0% 100%, rgba(${wr}, ${wg}, ${wb}, 0.88) 0%, rgba(${wr}, ${wg}, ${wb}, 0.50) 50%, rgba(${wr}, ${wg}, ${wb}, 0) 84%)`
+          : `radial-gradient(ellipse 68% 62% at 0% 100%, rgba(${wr}, ${wg}, ${wb}, 0.90) 0%, rgba(${wr}, ${wg}, ${wb}, 0.56) 50%, rgba(${wr}, ${wg}, ${wb}, 0) 84%)`;
         return (
           <>
             <div
@@ -842,7 +843,7 @@ export function IllustratedSpatialHud() {
               style={{ background: heroWash }}
             />
             <div className="pointer-events-auto fixed left-5 bottom-5 sm:left-8 sm:bottom-8 max-w-[420px] w-[calc(100vw-2.5rem)]">
-              <div className={`relative flex flex-col gap-2 ${heroInk}`}>
+              <div className="relative flex flex-col gap-2" style={{ color: heroPal.ink }}>
                 {/* Floating live cel-shaded 3D Waystone artifact with zero enclosing frame */}
                 <div className="hidden sm:block pointer-events-auto mb-1 -ml-3">
                   <IllustratedArtifactViewport
@@ -852,26 +853,47 @@ export function IllustratedSpatialHud() {
                   />
                 </div>
 
-                <div className={`inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.14em] font-bold ${heroAccent}`}>
+                <div
+                  className="inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.14em] font-bold"
+                  style={{ color: heroPal.accent }}
+                >
                   <Compass className="w-3.5 h-3.5" />
                   <span>City Atlas · Field Guide</span>
                 </div>
 
                 {hoveredAtlasBuilding ? (
-                  <div className={`pb-2 border-b ${heroRule}`}>
-                    <p className={`font-display text-2xl sm:text-[28px] font-bold leading-tight tracking-[-0.03em] ${heroInk}`}>
+                  <div
+                    className="pb-2 border-b"
+                    style={{ borderColor: `rgba(${rr}, ${rg}, ${rb}, 0.32)` }}
+                  >
+                    <p
+                      className="font-display text-2xl sm:text-[28px] font-bold leading-tight tracking-[-0.03em]"
+                      style={{ color: heroPal.ink }}
+                    >
                       {hoveredAtlasBuilding.name}
                     </p>
-                    <p className={`font-mono text-[11px] uppercase mt-1 ${heroInkMuted}`}>
+                    <p
+                      className="font-mono text-[11px] uppercase mt-1"
+                      style={{ color: heroPal.inkSecondary }}
+                    >
                       {hoveredAtlasBuilding.districtName} · {hoveredAtlasBuilding.totalRooms} rooms
                     </p>
                   </div>
                 ) : (
-                  <div className={`pb-2.5 border-b ${heroRule}`}>
-                    <h1 className={`font-display text-2xl sm:text-[32px] font-bold leading-[1.08] tracking-[-0.03em] ${heroInk}`}>
+                  <div
+                    className="pb-2.5 border-b"
+                    style={{ borderColor: `rgba(${rr}, ${rg}, ${rb}, 0.32)` }}
+                  >
+                    <h1
+                      className="font-display text-2xl sm:text-[32px] font-bold leading-[1.08] tracking-[-0.03em]"
+                      style={{ color: heroPal.ink }}
+                    >
                       Enter a living illustrated world.
                     </h1>
-                    <p className={`mt-1.5 text-[13px] leading-snug max-w-[36ch] ${heroInkMuted}`}>
+                    <p
+                      className="mt-1.5 text-[13px] leading-snug max-w-[36ch]"
+                      style={{ color: heroPal.inkSecondary }}
+                    >
                       Click any cel-shaded building to inspect its rooms, walk the streets, or step right into the Academy.
                     </p>
                   </div>
@@ -888,20 +910,26 @@ export function IllustratedSpatialHud() {
                   <button
                     type="button"
                     onClick={walkCity}
-                    className={`min-h-[40px] border-b-2 ${heroRule} hover:border-accent ${heroInk} hover:text-accent text-xs font-bold cursor-pointer transition-colors`}
+                    className="min-h-[40px] border-b-2 hover:border-accent hover:text-accent text-xs font-bold cursor-pointer transition-colors"
+                    style={{
+                      color: heroPal.ink,
+                      borderColor: `rgba(${rr}, ${rg}, ${rb}, 0.32)`,
+                    }}
                   >
                     Walk city
                   </button>
                   <Link
                     to="/dashboard"
-                    className={`min-h-[40px] inline-flex items-center border-b border-transparent hover:border-accent ${heroInkMuted} hover:text-accent text-xs font-semibold transition-colors`}
+                    className="min-h-[40px] inline-flex items-center border-b border-transparent hover:border-accent hover:text-accent text-xs font-semibold transition-colors"
+                    style={{ color: heroPal.inkSecondary }}
                   >
                     Dashboard
                   </Link>
                   <button
                     type="button"
                     onClick={() => setDirectoryOpen(true)}
-                    className={`min-h-[40px] border-b border-transparent hover:border-accent ${heroInkMuted} hover:text-accent text-xs font-semibold cursor-pointer transition-colors`}
+                    className="min-h-[40px] border-b border-transparent hover:border-accent hover:text-accent text-xs font-semibold cursor-pointer transition-colors"
+                    style={{ color: heroPal.inkSecondary }}
                   >
                     Places
                   </button>

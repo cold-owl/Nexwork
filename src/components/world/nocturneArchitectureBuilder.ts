@@ -22,6 +22,11 @@ import {
   DRAFTWORK_CAFETERIA_ARCH,
   getAtriumFixtureSpecs,
 } from '../../lib/worldGeometryManifest';
+import {
+  ART_DIRECTION_TYPOGRAPHY,
+  DISTRICT_ART_DIRECTION,
+  SIGNAGE_PLAQUE_STYLE,
+} from '../../lib/nocturneArtDirection';
 
 /**
  * NOCTURNE — 5-Stage Architectural Builder for Real Enclosed Multi-Floor Megabuildings.
@@ -145,109 +150,18 @@ function addScaledBox(
 }
 
 function pickPalette(spec: MegabuildingSpec, mats: NocturneMaterialLibrary) {
-  const accentMat =
-    spec.accentKey === 'cyan'
-      ? mats.neonCyan
-      : spec.accentKey === 'blue'
-        ? mats.neonBlue
-        : spec.accentKey === 'amber'
-          ? mats.neonAmber
-          : spec.accentKey === 'white'
-            ? mats.lightPrimaryWhite
-            : mats.lightAccentViolet;
-
-  switch (spec.style) {
-    case 'rotunda-civic':
-      return {
-        primary: mats.limestone,
-        secondary: mats.polishedConcrete,
-        trim: mats.titanium,
-        fin: mats.gunmetal,
-        floorMat: mats.travertine,
-        interiorWall: mats.limestone,
-        accent: accentMat,
-      };
-    case 'cantilever-studio':
-      return {
-        primary: mats.satinAluminium,
-        secondary: mats.texturedConcrete,
-        trim: mats.brushedSteel,
-        fin: mats.anodizedAluminium,
-        floorMat: mats.polishedConcrete,
-        interiorWall: mats.compositePanel,
-        accent: accentMat,
-      };
-    case 'terraced-court':
-      return {
-        primary: mats.basalt,
-        secondary: mats.texturedConcrete,
-        trim: mats.gunmetal,
-        fin: mats.brushedSteel,
-        floorMat: mats.polishedConcrete,
-        interiorWall: mats.texturedConcrete,
-        accent: accentMat,
-      };
-    case 'clerestory-archive':
-      return {
-        primary: mats.travertine,
-        secondary: mats.limestone,
-        trim: mats.darkBronzeFin,
-        fin: mats.bronze,
-        floorMat: mats.warmTimber,
-        interiorWall: mats.travertine,
-        accent: accentMat,
-      };
-    case 'panoramic-observatory':
-      return {
-        primary: mats.titanium,
-        secondary: mats.limestone,
-        trim: mats.brushedSteel,
-        fin: mats.gunmetal,
-        floorMat: mats.polishedConcrete,
-        interiorWall: mats.satinAluminium,
-        accent: accentMat,
-      };
-    case 'timber-commons':
-      return {
-        primary: mats.limestone,
-        secondary: mats.warmTimber,
-        trim: mats.darkBronzeFin,
-        fin: mats.warmTimber,
-        floorMat: mats.darkHardwood,
-        interiorWall: mats.travertine,
-        accent: accentMat,
-      };
-    case 'arena-frontier':
-      return {
-        primary: mats.gunmetal,
-        secondary: mats.basalt,
-        trim: mats.anodizedAluminium,
-        fin: mats.titanium,
-        floorMat: mats.basalt,
-        interiorWall: mats.compositePanel,
-        accent: accentMat,
-      };
-    case 'vault-exchange':
-      return {
-        primary: mats.travertine,
-        secondary: mats.gunmetal,
-        trim: mats.bronze,
-        fin: mats.darkBronzeFin,
-        floorMat: mats.polishedConcrete,
-        interiorWall: mats.limestone,
-        accent: accentMat,
-      };
-    case 'academy-quad':
-      return {
-        primary: mats.limestone,
-        secondary: mats.satinAluminium,
-        trim: mats.brushedSteel,
-        fin: mats.warmTimber,
-        floorMat: mats.travertine,
-        interiorWall: mats.limestone,
-        accent: accentMat,
-      };
-  }
+  const profile = DISTRICT_ART_DIRECTION[spec.districtId];
+  const r = profile.materialRoles;
+  return {
+    primary: mats[r.primary],
+    secondary: mats[r.secondary],
+    trim: mats[r.trim],
+    fin: mats[r.fin],
+    floorMat: mats[r.floor],
+    interiorWall: mats[r.interiorWall],
+    roof: mats.districtRoofs[spec.districtId],
+    accent: mats.districtAccents[spec.districtId],
+  };
 }
 
 /** Generate a crisp illustrated vellum architectural inscription plaque matching the sketchbook palette */
@@ -264,15 +178,15 @@ export function makeSignageTexture(
   const sy = c.height / 148;
   const ctx = c.getContext('2d')!;
 
-  // Warm parchment vellum plaque base
+  // Warm parchment vellum plaque base (from unified SIGNAGE_PLAQUE_STYLE)
   const bg = ctx.createLinearGradient(0, 0, 0, c.height);
-  bg.addColorStop(0, '#fbf6eb');
-  bg.addColorStop(1, '#ede1c9');
+  bg.addColorStop(0, SIGNAGE_PLAQUE_STYLE.vellumTopHex);
+  bg.addColorStop(1, SIGNAGE_PLAQUE_STYLE.vellumBottomHex);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, c.width, c.height);
 
   // Subtle horizontal sketchbook ruling lines
-  ctx.strokeStyle = 'rgba(34, 28, 51, 0.08)';
+  ctx.strokeStyle = SIGNAGE_PLAQUE_STYLE.rulingLineCss;
   ctx.lineWidth = 1;
   for (let y = 18 * sy; y < c.height; y += 16 * sy) {
     ctx.beginPath();
@@ -282,7 +196,7 @@ export function makeSignageTexture(
   }
 
   // Hand-inked outer & inset frame borders
-  ctx.strokeStyle = '#221c33';
+  ctx.strokeStyle = SIGNAGE_PLAQUE_STYLE.inkBorderHex;
   ctx.lineWidth = Math.max(2, 6 * sx);
   ctx.strokeRect(5 * sx, 5 * sy, c.width - 10 * sx, c.height - 10 * sy);
   ctx.lineWidth = Math.max(1, 2 * sx);
@@ -294,8 +208,8 @@ export function makeSignageTexture(
   ctx.fillRect(16 * sx, c.height - 22 * sy, c.width - 32 * sx, Math.max(2, 4 * sy));
 
   // Brass corner mounting rivets
-  ctx.fillStyle = '#c9834b';
-  ctx.strokeStyle = '#221c33';
+  ctx.fillStyle = SIGNAGE_PLAQUE_STYLE.rivetBrassHex;
+  ctx.strokeStyle = SIGNAGE_PLAQUE_STYLE.inkBorderHex;
   ctx.lineWidth = Math.max(1, 2 * sx);
   for (const [rx, ry] of [
     [32 * sx, 30 * sy],
@@ -313,17 +227,17 @@ export function makeSignageTexture(
   const maxTextW = c.width - 130 * sx;
   let titlePx = Math.round(44 * sy);
   const minTitlePx = Math.round(26 * sy);
-  ctx.font = `700 ${titlePx}px "Archivo", "Manrope", system-ui, sans-serif`;
+  ctx.font = `${ART_DIRECTION_TYPOGRAPHY.signageTitleWeight} ${titlePx}px ${ART_DIRECTION_TYPOGRAPHY.displayFamily}`;
   while (titlePx > minTitlePx && ctx.measureText(title).width > maxTextW) {
     titlePx -= Math.max(1, Math.round(2 * sy));
-    ctx.font = `700 ${titlePx}px "Archivo", "Manrope", system-ui, sans-serif`;
+    ctx.font = `${ART_DIRECTION_TYPOGRAPHY.signageTitleWeight} ${titlePx}px ${ART_DIRECTION_TYPOGRAPHY.displayFamily}`;
   }
-  ctx.fillStyle = '#1e1a2e';
+  ctx.fillStyle = SIGNAGE_PLAQUE_STYLE.inkTitleHex;
   ctx.textBaseline = 'middle';
   ctx.fillText(title, 54 * sx, 58 * sy);
 
-  ctx.font = `600 ${Math.max(10, Math.round(20 * sy))}px "JetBrains Mono", monospace`;
-  ctx.fillStyle = '#4e4466';
+  ctx.font = `${ART_DIRECTION_TYPOGRAPHY.signageSubtitleWeight} ${Math.max(10, Math.round(20 * sy))}px ${ART_DIRECTION_TYPOGRAPHY.monoFamily}`;
+  ctx.fillStyle = SIGNAGE_PLAQUE_STYLE.inkSubtitleHex;
   ctx.fillText(subtitle.toUpperCase(), 54 * sx, 102 * sy);
 
   const tex = new THREE.CanvasTexture(c);
@@ -334,15 +248,7 @@ export function makeSignageTexture(
 }
 
 function resolveAccentHex(spec: MegabuildingSpec): string {
-  return spec.accentKey === 'cyan'
-    ? '#22d3ee'
-    : spec.accentKey === 'blue'
-      ? '#3b82f6'
-      : spec.accentKey === 'amber'
-        ? '#f59e0b'
-        : spec.accentKey === 'white'
-          ? '#e2e8f0'
-          : '#a855f7';
+  return DISTRICT_ART_DIRECTION[spec.districtId].accentHexLight;
 }
 
 /**
@@ -394,10 +300,10 @@ export function buildEnclosedMegabuildingShell(
   const sideRoofW = (w - skyW) * 0.5 + 1.4;
   const sideRoofD = (d - skyD) * 0.5 + 1.4;
 
-  addBox(lod3Group, geos, w + 4.4, roofThick, sideRoofD + 1.2, pal.secondary, 0, roofY, -(skyD * 0.5 + sideRoofD * 0.5), true, true);
-  addBox(lod3Group, geos, w + 4.4, roofThick, sideRoofD + 1.2, pal.secondary, 0, roofY, skyD * 0.5 + sideRoofD * 0.5, true, true);
-  addBox(lod3Group, geos, sideRoofW + 1.2, roofThick, skyD, pal.secondary, -(skyW * 0.5 + sideRoofW * 0.5), roofY, 0, true, true);
-  addBox(lod3Group, geos, sideRoofW + 1.2, roofThick, skyD, pal.secondary, skyW * 0.5 + sideRoofW * 0.5, roofY, 0, true, true);
+  addBox(lod3Group, geos, w + 4.4, roofThick, sideRoofD + 1.2, pal.roof, 0, roofY, -(skyD * 0.5 + sideRoofD * 0.5), true, true);
+  addBox(lod3Group, geos, w + 4.4, roofThick, sideRoofD + 1.2, pal.roof, 0, roofY, skyD * 0.5 + sideRoofD * 0.5, true, true);
+  addBox(lod3Group, geos, sideRoofW + 1.2, roofThick, skyD, pal.roof, -(skyW * 0.5 + sideRoofW * 0.5), roofY, 0, true, true);
+  addBox(lod3Group, geos, sideRoofW + 1.2, roofThick, skyD, pal.roof, skyW * 0.5 + sideRoofW * 0.5, roofY, 0, true, true);
 
   const skylight = new THREE.Mesh(
     trackGeo(geos, new THREE.BoxGeometry(skyW, 0.25, skyD)),
@@ -565,13 +471,12 @@ export function buildEnclosedMegabuildingShell(
 
   const signTex = makeSignageTexture(spec.name, `L1–L${spec.floors.length} · PUBLIC ENTRY`, accentHex);
   disposables.push(signTex);
-  const signMat = new THREE.MeshStandardMaterial({
+  const signMat = new THREE.MeshToonMaterial({
     map: signTex,
-    roughness: 0.42,
-    metalness: 0.25,
-    emissive: new THREE.Color('#dbe7f8'),
+    gradientMap: mats.toonGradient,
+    emissive: new THREE.Color('#fff7e6'),
     emissiveMap: signTex,
-    emissiveIntensity: 0.48,
+    emissiveIntensity: 0.22,
   });
   disposables.push(signMat);
   const signMesh = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(signW, signH)), signMat);
@@ -610,11 +515,16 @@ export function buildEnclosedMegabuildingShell(
     addBox(lod3Group, geos, 14, 34, 14, pal.primary, w * 0.34, h + 17, -d * 0.22, true, true);
     addScaledBox(lod0Group, unitBox, 14.6, 0.3, 14.6, pal.accent, w * 0.34, h + 33.4, -d * 0.22, false, false);
   } else if (spec.style === 'terraced-court') {
-    const terrColors = [0x64748b, 0x3b82f6, 0x8b5cf6, 0x10b981];
+    const terrColors = DISTRICT_ART_DIRECTION['task-court'].subWingHexes ?? ['#647087', '#3f68a8', '#6a58a8', '#3c7a62'];
     terrColors.forEach((hex, idx) => {
       const tx = -24 + idx * 16;
       addBox(lod3Group, geos, 10, 6.5 + idx * 1.6, 12, pal.secondary, tx, h + 3.2 + idx * 0.8, -12, true, true);
-      const tMat = new THREE.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: 0.75, roughness: 0.3 });
+      const tMat = new THREE.MeshToonMaterial({
+        color: hex,
+        emissive: hex,
+        emissiveIntensity: 0.24,
+        gradientMap: mats.toonGradient,
+      });
       disposables.push(tMat);
       addScaledBox(lod0Group, unitBox, 9.6, 0.28, 0.35, tMat, tx, h + 6.6 + idx * 1.6, -5.9, false, false);
     });
@@ -887,7 +797,8 @@ export function buildMegabuildingInterior(
   occupancyMats.push(occMat);
 
   const rugMat = sharedKit.mats.rugNeutral;
-  const rugBorderMat = trackOwnedMat(new THREE.MeshToonMaterial({ color: accentHex, gradientMap: mats.toonGradient }));
+  // Reuse pooled district accent material across rug borders, benches, and wayfinding columns
+  const rugBorderMat = pal.accent;
   const chalkMat = sharedKit.mats.chalkBoard;
   const pinPaperMat = sharedKit.mats.pinPaper;
   const soilMat = sharedKit.mats.soil;
@@ -1065,7 +976,7 @@ export function buildMegabuildingInterior(
     batcher.addBox(unitBox, mats.bronze, 0.44, 0.1, arch.lintelD + 0.1, arch.x, arch.totalH - 0.05, arch.centerZ, { receiveShadow: false });
 
     const cafeSignTex = trackOwnedTex(
-      makeSignageTexture('DRAFTWORK CAFETERIA', 'Commons Gathering Hall · Espresso & Open Seating', '#f59e0b'),
+      makeSignageTexture('DRAFTWORK CAFETERIA', 'Commons Gathering Hall · Espresso & Open Seating', DISTRICT_ART_DIRECTION.commons.accentHexLight),
     );
     const cafeSignMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: cafeSignTex }));
     const cafeSign = new THREE.Mesh(sharedKit.geos.plane, cafeSignMat);
@@ -1094,7 +1005,7 @@ export function buildMegabuildingInterior(
     batcher.addBox(unitBox, mats.bronze, k.w, 0.12, k.d, k.x, 0.06, k.z, { receiveShadow: true });
     batcher.addBox(unitBox, mats.warmTimber, k.w - 0.12, k.h - 0.14, k.d - 0.26, k.x, 0.12 + (k.h - 0.14) * 0.5, k.z, { castShadow: true, receiveShadow: true });
     const menuTex = trackOwnedTex(
-      makeSignageTexture('MENU & GATHERING', 'Espresso · Pour-Over · Tea · Pull up a chair', '#d97706'),
+      makeSignageTexture('MENU & GATHERING', 'Espresso · Pour-Over · Tea · Pull up a chair', DISTRICT_ART_DIRECTION.commons.accentHexLight),
     );
     const menuMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: menuTex }));
     const menuSign = new THREE.Mesh(sharedKit.geos.plane, menuMat);
@@ -1164,7 +1075,7 @@ export function buildMegabuildingInterior(
     batcher.addBox(unitBox, mats.warmTimber, ent.widthM + 0.9, 0.46, 0.5, ent.x, ent.heightM + 0.16, ent.z, { castShadow: true, receiveShadow: true });
     batcher.addBox(unitBox, mats.bronze, ent.widthM + 1.0, 0.09, 0.56, ent.x, ent.heightM + 0.42, ent.z, { receiveShadow: false });
     const theatreSignTex = trackOwnedTex(
-      makeSignageTexture('COMMUNITY THEATRE', 'Live Events · Talks · Demos · Commons Auditorium', '#f59e0b'),
+      makeSignageTexture('COMMUNITY THEATRE', 'Live Events · Talks · Demos · Commons Auditorium', DISTRICT_ART_DIRECTION.commons.accentHexLight),
     );
     const theatreSignMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: theatreSignTex }));
     const theatreSignFront = new THREE.Mesh(sharedKit.geos.plane, theatreSignMat);
@@ -1200,7 +1111,7 @@ export function buildMegabuildingInterior(
     batcher.addBox(unitBox, mats.bronze, 7.78, 0.06, 0.18, st.x, bannerY - 0.5, prosceniumZ - 0.02, { receiveShadow: false });
 
     const stageBannerTex = trackOwnedTex(
-      makeSignageTexture('DRAFTWORK LIVE STAGE', 'Press [E] at Podium or Open Theatre Panel', '#f59e0b'),
+      makeSignageTexture('DRAFTWORK LIVE STAGE', 'Press [E] at Podium or Open Theatre Panel', DISTRICT_ART_DIRECTION.commons.accentHexLight),
     );
     const stageBannerMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: stageBannerTex }));
     const stageBanner = new THREE.Mesh(sharedKit.geos.plane, stageBannerMat);

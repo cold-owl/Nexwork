@@ -237,6 +237,20 @@ export interface UndergroundVolume {
   ceilingY: number;
 }
 
+export interface OrientedDeckVolume {
+  id: string;
+  centerX: number;
+  centerZ: number;
+  /** World-space rotation matching Three.js roadGroup.rotation.y = atan2(dx, dz) */
+  rotY: number;
+  halfWidthM: number;
+  halfLengthM: number;
+  /** Local Z=-halfLengthM top elevation (m) */
+  startY: number;
+  /** Local Z=+halfLengthM top elevation (m) */
+  endY: number;
+}
+
 export interface PhysicsWorld {
   colliders: AABBCollider[];
   stairs: StairVolume[];
@@ -244,6 +258,7 @@ export interface PhysicsWorld {
   elevators: ElevatorState[];
   movingWalkways?: MovingWalkwayVolume[];
   undergroundZones?: UndergroundVolume[];
+  orientedDecks?: OrientedDeckVolume[];
   groundY?: number;
 }
 
@@ -676,6 +691,31 @@ function sampleSupportY(
     }
     if (c.maxY <= maxReachY && c.maxY > supportY) {
       supportY = c.maxY;
+    }
+  }
+
+  // Check oriented elevated bridge decks and sloped approach ramps
+  if (world.orientedDecks) {
+    for (const d of world.orientedDecks) {
+      const dx = x - d.centerX;
+      const dz = z - d.centerZ;
+      const cosR = Math.cos(d.rotY);
+      const sinR = Math.sin(d.rotY);
+      // Transform world offset into roadGroup local XZ space (inverse of Y rotation)
+      const localX = dx * cosR - dz * sinR;
+      const localZ = dx * sinR + dz * cosR;
+      if (
+        Math.abs(localX) > d.halfWidthM + 0.1 ||
+        Math.abs(localZ) > d.halfLengthM + 0.15
+      ) {
+        continue;
+      }
+      const tRaw = (localZ + d.halfLengthM) / Math.max(0.001, d.halfLengthM * 2);
+      const t = Math.max(0, Math.min(1, tRaw));
+      const deckY = d.startY + (d.endY - d.startY) * t;
+      if (deckY <= maxReachY && deckY > supportY) {
+        supportY = deckY;
+      }
     }
   }
 

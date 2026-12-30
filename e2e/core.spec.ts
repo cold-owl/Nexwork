@@ -152,17 +152,22 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
 
   test('pinned workstations switch directly with one click or keyboard shortcut', async ({ page }) => {
     const pinCurrentWorkstation = async (roomName: string) => {
-      const topBarPin = page.locator('[data-testid="unified-top-bar"] button[aria-label^="Save "]');
-      if (await topBarPin.isVisible()) {
-        await topBarPin.click();
+      const moreButton = page.locator('[data-testid="topbar-more-button"]');
+      await moreButton.click();
+      const pinItem = page.locator('[data-testid="topbar-more-menu"]').getByRole('menuitem', { name: /Pin workstation/i });
+      if (await pinItem.isVisible()) {
+        await pinItem.click();
         return;
       }
+      await page.keyboard.press('Escape');
 
+      const searchInput = page.locator('[data-testid="global-search-input"]');
       const switcherButton = page.locator('[data-testid="location-switcher-button"]');
       const drawer = page.locator('[data-testid="location-switcher-drawer"]');
       if (!(await drawer.isVisible())) await switcherButton.click();
-      await page.locator('input[aria-label="Filter districts or rooms"]').fill(roomName);
+      await searchInput.fill(roomName);
       await drawer.getByRole('button', { name: `Pin ${roomName} workstation for quick switching` }).click();
+      await searchInput.fill('');
       if (await drawer.isVisible()) await switcherButton.click();
     };
 
@@ -176,8 +181,9 @@ test.describe('Core navigation, responsiveness, and session flow', () => {
 
     await pinCurrentWorkstation('Project Discovery Gallery');
 
+    const searchInput = page.locator('[data-testid="global-search-input"]');
     await page.locator('[data-testid="location-switcher-button"]').click();
-    await page.locator('input[aria-label="Filter districts or rooms"]').fill('Extensions Atelier');
+    await searchInput.fill('Extensions Atelier');
     await page.locator('[data-testid="location-switcher-drawer"] [data-room-id="pd-extensions-atelier"]').click();
     await expect(page).toHaveURL(/\/extensions$/);
     await expect(appShell).toHaveAttribute('data-canonical-room', 'pd-extensions-atelier');

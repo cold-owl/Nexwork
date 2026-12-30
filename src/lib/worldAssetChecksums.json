@@ -1,0 +1,66 @@
+{
+  "/assets/models/nexus-waystone.glb": {
+    "bytes": 44260,
+    "sha256": "14443759dc4ddeff5663e89d8e4d67b4a38ee7368bd032d7c7c4a26020768937"
+  },
+  "/assets/models/archive-monolith.glb": {
+    "bytes": 11840,
+    "sha256": "2545ef81e2cb49502ad55cd3f988971cdc7e733a4d356ac0e49becf9e4f79283"
+  },
+  "/assets/models/observatory-orrery.glb": {
+    "bytes": 43324,
+    "sha256": "1daf0442b06232a4f5028d25a93123444bb9ed6dbb053db3e89ad15120554e71"
+  },
+  "/assets/models/workstation-console.glb": {
+    "bytes": 13448,
+    "sha256": "5647a078aa2a4178ce922cf6abf2b1c7dbc5ce979a2909d5aecdb48bffe1f968"
+  },
+  "/assets/models/lounge-planter.glb": {
+    "bytes": 15692,
+    "sha256": "82bafb8fd371781fdcd8ca2d1cb4c5fb482acb190db02ee113758dd1a465ae37"
+  },
+  "/assets/models/transit-kiosk.glb": {
+    "bytes": 11840,
+    "sha256": "7aa9bd87f4b54d0bd747caff06026df8e2842881b05f0a4621a35f56ff62f805"
+  },
+  "/assets/textures/travertine-albedo.png": {
+    "bytes": 327356,
+    "sha256": "1b9cc4914e211be0e862d71d37dedf672fdd92e70e8535c67c46acbfd855ef5c"
+  },
+  "/assets/textures/warm-oak-albedo.png": {
+    "bytes": 255756,
+    "sha256": "ca067a5d1b38f54fc1227187840e8e792a168104c9d4ba28241db94de629c5af"
+  },
+  "/assets/textures/architectural-concrete-albedo.png": {
+    "bytes": 48814,
+    "sha256": "c4fd7282dcc300786387db612f0855ee13f0d5a2c2cfa4b140100daaf5c01e41"
+  },
+  "/assets/textures/plaza-terrazzo-albedo.png": {
+    "bytes": 199736,
+    "sha256": "06ab06e569c0034c31e5811233237d82ceab57124ef12b22b7df61dcd46a59fc"
+  },
+  "/assets/textures/stone-normal.png": {
+    "bytes": 172418,
+    "sha256": "987e436b119acb864242acdeb2446eca6ba002ca7fb556dffa27938fed16fb6b"
+  },
+  "/assets/env/draftwork-twilight.hdr": {
+    "bytes": 32881,
+    "sha256": "fcfcd28cf74b99401cc917b814b6bb1ee562497dd9f290840b182e39425320bf"
+  },
+  "/assets/decoders/draco/draco_decoder.wasm": {
+    "bytes": 285747,
+    "sha256": "c55a594e8ffd18426d36b27fea9618af3df5e173640a3e56d46f09d76f0574f2"
+  },
+  "/assets/decoders/draco/draco_wasm_wrapper.js": {
+    "bytes": 58763,
+    "sha256": "e8049906ef3f8f75d3456c22a3f31bfdfe5b5b5bd09ccdec613b9e9a49d554d8"
+  },
+  "/assets/decoders/basis/basis_transcoder.wasm": {
+    "bytes": 527333,
+    "sha256": "6cf17dc889352c42e9acf8897107978d127005fe3386c36a0e3845e27967630a"
+  },
+  "/assets/decoders/basis/basis_transcoder.js": {
+    "bytes": 57529,
+    "sha256": "8478b5b6d6b74e7d3082b89f6417321d8d1dc0307f2b30d4484bb11b441696a1"
+  }
+}

@@ -11,8 +11,17 @@ import {
 } from '../../lib/spatialTaskCourt';
 import type { SanctuarySceneData, SanctuarySelection } from '../../lib/projectSanctuary';
 import type { WorldEntityMeta } from './worldBuilders';
-import type { WorldPalette } from './worldMaterials';
 import { createTaskArtifactFaceTexture } from './spatialTaskTextures';
+
+export interface TaskCourtMaterials {
+  obsidianMatte: THREE.Material;
+  nightVioletMatte: THREE.Material;
+  brushedSilver: THREE.Material;
+  silverGlow: THREE.Material;
+  neonVioletGlow: THREE.Material;
+  hitProxy: THREE.Material;
+  toonGradient?: THREE.DataTexture | null;
+}
 
 interface TaskArtifactInstance {
   id: string;
@@ -20,7 +29,7 @@ interface TaskArtifactInstance {
   bladePivot: THREE.Group;
   spine: THREE.Mesh;
   faceMesh: THREE.Mesh;
-  faceMat: THREE.MeshStandardMaterial;
+  faceMat: THREE.MeshToonMaterial;
   faceTex: THREE.CanvasTexture;
   faceKey: string;
   crestBar: THREE.Mesh;
@@ -230,7 +239,7 @@ function makeFaceKey(node: TaskCourtNode, theme: string, selected: boolean, dimm
  * and beveled anodized display cradles with zero harsh card boxes or legacy decals.
  */
 export function createSpatialTaskCourtController(
-  palette: WorldPalette,
+  palette: TaskCourtMaterials,
   projectsOrigin: { x: number; y: number; z: number },
   registerInteractable: (obj: THREE.Object3D) => void,
   unregisterInteractable: (obj: THREE.Object3D) => void,
@@ -268,79 +277,69 @@ export function createSpatialTaskCourtController(
   const proxyGeo = trackGeo(new THREE.BoxGeometry(1.22, 1.72, 0.82));
   const arrowGeo = trackGeo(new THREE.ConeGeometry(0.044, 0.13, 10));
 
-  // Calm matte architectural materials (subtle contrast, restrained violet strictly on focus/selection)
-  const terraceDeckMat = new THREE.MeshStandardMaterial({
-    color: 0x110e19,
-    roughness: 0.72,
-    metalness: 0.2,
+  // Unified cel-shaded architectural materials (mineral slate/indigo, restrained iris only on focus/selection)
+  const toonGrad = palette.toonGradient ?? undefined;
+  const terraceDeckMat = new THREE.MeshToonMaterial({
+    gradientMap: toonGrad,
+    color: 0x3f4759,
   });
-  const terraceFocusMat = new THREE.MeshStandardMaterial({
-    color: 0x1b132b,
-    roughness: 0.6,
-    metalness: 0.28,
+  const terraceFocusMat = new THREE.MeshToonMaterial({
+    gradientMap: toonGrad,
+    color: 0x4f4a78,
   });
-  const terraceDoneMat = new THREE.MeshStandardMaterial({
-    color: 0x0c0a12,
-    roughness: 0.82,
-    metalness: 0.14,
+  const terraceDoneMat = new THREE.MeshToonMaterial({
+    gradientMap: toonGrad,
+    color: 0x334742,
   });
-  const trimIdleMat = new THREE.MeshStandardMaterial({
-    color: 0x5c526e,
-    roughness: 0.4,
-    metalness: 0.68,
+  const trimIdleMat = new THREE.MeshToonMaterial({
+    gradientMap: toonGrad,
+    color: 0x736c82,
   });
-  const trimFocusMat = new THREE.MeshStandardMaterial({
-    color: 0xb46bfa,
-    emissive: 0x7629d9,
-    emissiveIntensity: 0.64,
-    roughness: 0.22,
-    metalness: 0.44,
+  const trimFocusMat = new THREE.MeshToonMaterial({
+    gradientMap: toonGrad,
+    color: 0x6448b5,
+    emissive: 0x5c47a8,
+    emissiveIntensity: 0.42,
   });
-  const depActiveMat = new THREE.MeshStandardMaterial({
-    color: 0x9b6ae0,
-    emissive: 0x5b21b6,
-    emissiveIntensity: 0.36,
-    roughness: 0.36,
-    metalness: 0.38,
+  const depActiveMat = new THREE.MeshToonMaterial({
+    gradientMap: toonGrad,
+    color: 0x6a58a8,
+    emissive: 0x4f46b8,
+    emissiveIntensity: 0.28,
     transparent: true,
     opacity: 0.58,
   });
-  const depQuietMat = new THREE.MeshStandardMaterial({
-    color: 0x6b5c85,
-    roughness: 0.55,
-    metalness: 0.3,
+  const depQuietMat = new THREE.MeshToonMaterial({
+    gradientMap: toonGrad,
+    color: 0x647087,
     transparent: true,
-    opacity: 0.2,
+    opacity: 0.22,
   });
-  const depResolvedMat = new THREE.MeshStandardMaterial({
-    color: 0x9a90ac,
-    roughness: 0.48,
-    metalness: 0.55,
+  const depResolvedMat = new THREE.MeshToonMaterial({
+    gradientMap: toonGrad,
+    color: 0x8b95a8,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.3,
   });
-  const depDimMat = new THREE.MeshStandardMaterial({
-    color: 0x453b57,
-    roughness: 0.8,
-    metalness: 0.15,
+  const depDimMat = new THREE.MeshToonMaterial({
+    gradientMap: toonGrad,
+    color: 0x4f5668,
     transparent: true,
-    opacity: 0.08,
+    opacity: 0.1,
   });
-  const depHighlightMat = new THREE.MeshStandardMaterial({
-    color: 0xd8b4fe,
-    emissive: 0xa855f7,
-    emissiveIntensity: 0.95,
-    roughness: 0.2,
-    metalness: 0.4,
+  const depHighlightMat = new THREE.MeshToonMaterial({
+    gradientMap: toonGrad,
+    color: 0x8f9bff,
+    emissive: 0x5d68db,
+    emissiveIntensity: 0.56,
     transparent: true,
-    opacity: 0.94,
+    opacity: 0.92,
   });
-  const blockedBracketMat = new THREE.MeshStandardMaterial({
-    color: 0xd66d86,
-    emissive: 0x8a2840,
-    emissiveIntensity: 0.32,
-    roughness: 0.38,
-    metalness: 0.48,
+  const blockedBracketMat = new THREE.MeshToonMaterial({
+    gradientMap: toonGrad,
+    color: 0xb0485c,
+    emissive: 0x7d293a,
+    emissiveIntensity: 0.24,
   });
 
   staticMats.push(
@@ -701,13 +700,12 @@ export function createSpatialTaskCourtController(
         bladePivot.add(bodyMesh);
 
         const faceTex = createTaskArtifactFaceTexture(node, theme, maxAnisotropy);
-        const faceMat = new THREE.MeshStandardMaterial({
+        const faceMat = new THREE.MeshToonMaterial({
+          gradientMap: toonGrad,
           map: faceTex,
           emissive: 0xffffff,
           emissiveMap: faceTex,
           emissiveIntensity: node.status === 'completed' ? 0.08 : 0.14,
-          roughness: 0.46,
-          metalness: 0.1,
         });
         const faceMesh = new THREE.Mesh(faceGeo, faceMat);
         faceMesh.position.z = 0.036;

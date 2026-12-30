@@ -20,6 +20,7 @@
 import {
   MASTERPLAN_DISTRICTS,
   getMasterplanCenterWorld,
+  getMasterplanRoadSegments,
   type MasterplanDistrictId,
 } from './nocturneMasterplan';
 import type {
@@ -27,6 +28,7 @@ import type {
   DoorState,
   ElevatorFloorStop,
   ElevatorState,
+  OrientedDeckVolume,
   PhysicsWorld,
   StairVolume,
 } from './nocturnePhysics';
@@ -440,7 +442,21 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
     kind: 'slab',
   });
 
-  // 2. Upper floor slabs built as 4 strips around the open atrium cutout + railings
+  // Pre-compute elevator shaft (NE atrium bay — clear of east entrance axis z=0 & corner column)
+  // and upper staircase bounds so upper floor slabs leave exact vertical openings.
+  const elMinX = ahw + 2.2;
+  const elMaxX = ahw + 6.6;
+  const elMinZ = -ahd + 0.8;
+  const elMaxZ = -ahd + 5.2;
+  const elCenterX = (elMinX + elMaxX) * 0.5;
+  const elCenterZ = (elMinZ + elMaxZ) * 0.5;
+
+  const upperStairMinX = -(ahw + 6.4);
+  const upperStairMaxX = -(ahw + 1.4);
+  const upperStairMinZ = -ahd - 0.4;
+  const upperStairMaxZ = ahd - 1.2;
+
+  // 2. Upper floor slabs built as strips around the open atrium, elevator shaft & upper stairwell cutouts
   for (let fi = 1; fi < t.floorsCount; fi++) {
     const flY = floors[fi].elevationY;
     const thick = floors[fi].slabThicknessM;
@@ -460,7 +476,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
         kind: 'slab',
       });
     }
-    // South strip (+ahd to maxZ) — leaves stairwell cutout on the right side for L1->L2
+    // South strip (+ahd to maxZ)
     const southD = hd - ahd;
     if (southD > 1) {
       walls.push({
@@ -474,33 +490,122 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
         kind: 'slab',
       });
     }
-    // West strip (-hw to -ahw, between -ahd and +ahd)
+    // West strip (-hw to -ahw, between -ahd and +ahd) — cut out upper stairwell opening on fi >= 2
     const westW = hw - ahw;
     if (westW > 1) {
-      walls.push({
-        id: `${t.districtId}:slab:f${fi}:w`,
-        x: -(ahw + westW * 0.5),
-        y: slabCenterY,
-        z: 0,
-        w: westW,
-        h: thick,
-        d: atriumD,
-        kind: 'slab',
-      });
+      if (fi >= 2 && t.floorsCount >= 3 && upperStairMinX > -hw + 0.5 && upperStairMaxX < -ahw - 0.5) {
+        const cutMinZ = Math.max(-ahd, upperStairMinZ);
+        const cutMaxZ = Math.min(ahd, upperStairMaxZ);
+        const outerW = upperStairMinX - (-hw);
+        if (outerW > 0.4) {
+          walls.push({
+            id: `${t.districtId}:slab:f${fi}:w:outer`,
+            x: -hw + outerW * 0.5,
+            y: slabCenterY,
+            z: 0,
+            w: outerW,
+            h: thick,
+            d: atriumD,
+            kind: 'slab',
+          });
+        }
+        const innerW = -ahw - upperStairMaxX;
+        if (innerW > 0.4) {
+          walls.push({
+            id: `${t.districtId}:slab:f${fi}:w:inner`,
+            x: upperStairMaxX + innerW * 0.5,
+            y: slabCenterY,
+            z: 0,
+            w: innerW,
+            h: thick,
+            d: atriumD,
+            kind: 'slab',
+          });
+        }
+        const southLandingD = ahd - cutMaxZ;
+        if (southLandingD > 0.4) {
+          walls.push({
+            id: `${t.districtId}:slab:f${fi}:w:south`,
+            x: (upperStairMinX + upperStairMaxX) * 0.5,
+            y: slabCenterY,
+            z: cutMaxZ + southLandingD * 0.5,
+            w: upperStairMaxX - upperStairMinX,
+            h: thick,
+            d: southLandingD,
+            kind: 'slab',
+          });
+        }
+        void cutMinZ;
+      } else {
+        walls.push({
+          id: `${t.districtId}:slab:f${fi}:w`,
+          x: -(ahw + westW * 0.5),
+          y: slabCenterY,
+          z: 0,
+          w: westW,
+          h: thick,
+          d: atriumD,
+          kind: 'slab',
+        });
+      }
     }
-    // East strip (+ahw to +hw, between -ahd and +ahd)
+    // East strip (+ahw to +hw, between -ahd and +ahd) — cut out open elevator shaft vertically on ALL upper floors
     const eastW = hw - ahw;
     if (eastW > 1) {
-      walls.push({
-        id: `${t.districtId}:slab:f${fi}:e`,
-        x: ahw + eastW * 0.5,
-        y: slabCenterY,
-        z: 0,
-        w: eastW,
-        h: thick,
-        d: atriumD,
-        kind: 'slab',
-      });
+      const cutMinZ = Math.max(-ahd, elMinZ);
+      const cutMaxZ = Math.min(ahd, elMaxZ);
+      const northCapD = cutMinZ - (-ahd);
+      if (northCapD > 0.4) {
+        walls.push({
+          id: `${t.districtId}:slab:f${fi}:e:north`,
+          x: ahw + eastW * 0.5,
+          y: slabCenterY,
+          z: -ahd + northCapD * 0.5,
+          w: eastW,
+          h: thick,
+          d: northCapD,
+          kind: 'slab',
+        });
+      }
+      const southCapD = ahd - cutMaxZ;
+      if (southCapD > 0.4) {
+        walls.push({
+          id: `${t.districtId}:slab:f${fi}:e:south`,
+          x: ahw + eastW * 0.5,
+          y: slabCenterY,
+          z: cutMaxZ + southCapD * 0.5,
+          w: eastW,
+          h: thick,
+          d: southCapD,
+          kind: 'slab',
+        });
+      }
+      const lobbyW = elMinX - ahw;
+      if (lobbyW > 0.4) {
+        walls.push({
+          id: `${t.districtId}:slab:f${fi}:e:lobby`,
+          x: ahw + lobbyW * 0.5,
+          y: slabCenterY,
+          z: (cutMinZ + cutMaxZ) * 0.5,
+          w: lobbyW,
+          h: thick,
+          d: cutMaxZ - cutMinZ,
+          kind: 'slab',
+        });
+      }
+      const backW = hw - elMaxX;
+      if (backW > 0.4) {
+        walls.push({
+          id: `${t.districtId}:slab:f${fi}:e:back`,
+          x: elMaxX + backW * 0.5,
+          y: slabCenterY,
+          z: (cutMinZ + cutMaxZ) * 0.5,
+          w: backW,
+          h: thick,
+          d: cutMaxZ - cutMinZ,
+          kind: 'slab',
+        });
+      }
     }
 
     // Physical waist-high glass/metal atrium railings around balcony cutout
@@ -677,10 +782,10 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
   if (t.floorsCount >= 3) {
     stairs.push({
       id: `${t.districtId}:stair:upper`,
-      minX: -(ahw + 6.4),
-      maxX: -(ahw + 1.4),
-      minZ: -ahd - 0.4,
-      maxZ: ahd - 1.2,
+      minX: upperStairMinX,
+      maxX: upperStairMaxX,
+      minZ: upperStairMinZ,
+      maxZ: upperStairMaxZ,
       axis: 'z',
       fromFloor: 1,
       toFloor: 2,
@@ -688,13 +793,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
   }
 
   // 7. Enclosed Glass Elevator Shaft on the NE side of the atrium serving ALL floors
-  const elMinX = ahw + 2.2;
-  const elMaxX = ahw + 6.6;
-  const elMinZ = -2.2;
-  const elMaxZ = 2.2;
-  const elCenterX = (elMinX + elMaxX) * 0.5;
-  const elCenterZ = (elMinZ + elMaxZ) * 0.5;
-
+  // (bounds pre-computed above so upper floor slabs cut out cleanly around the shaft)
   // Solid side walls of elevator shaft (west side left open as doorSide = 'west')
   const elH = shellH - 1.2;
   walls.push(
@@ -820,21 +919,29 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
           workstationLabel: r.workstationLabel,
         });
 
-        // Full-height divider partition between adjacent rooms in the same band
+        // Full-height divider partition between adjacent rooms in the same band,
+        // omitting any divider that would bisect the ground-floor North/South entrance corridor.
         if (bandIdx > 0) {
           const divX = rMinX - 0.6;
-          const divDepth = Math.max(4, rD - 1.4);
-          const divCz = isNorthBand ? rMinZ + divDepth * 0.5 : rMaxZ - divDepth * 0.5;
-          walls.push({
-            id: `${r.roomId}:div:w`,
-            x: divX,
-            y: flY + roomPartH * 0.5,
-            z: divCz,
-            w: 0.36,
-            h: roomPartH,
-            d: divDepth,
-            kind: 'partition',
-          });
+          const blocksEntranceAxis =
+            fi === 0 &&
+            ((t.entranceSide === 'north' && isNorthBand) ||
+              (t.entranceSide === 'south' && !isNorthBand)) &&
+            Math.abs(divX) < doorW * 0.5 + 0.8;
+          if (!blocksEntranceAxis) {
+            const divDepth = Math.max(4, rD - 1.4);
+            const divCz = isNorthBand ? rMinZ + divDepth * 0.5 : rMaxZ - divDepth * 0.5;
+            walls.push({
+              id: `${r.roomId}:div:w`,
+              x: divX,
+              y: flY + roomPartH * 0.5,
+              z: divCz,
+              w: 0.36,
+              h: roomPartH,
+              d: divDepth,
+              kind: 'partition',
+            });
+          }
         }
 
         // Skip placing a front wall across the North/South entrance corridor axis so walking straight in works cleanly!
@@ -1330,8 +1437,64 @@ export function buildMasterPhysicsWorld(): {
     }
   }
 
+  // 10. Walkable oriented decks & sloped approach ramps for elevated inter-district road bridges
+  // (matches nocturneMasterplanBuilder.ts deck elevation Y=6.9m and rampLen=28m / rampRise=6.0m).
+  const orientedDecks: OrientedDeckVolume[] = [];
+  const setbackByDistrict = new Map<MasterplanDistrictId, number>();
+  for (const bSpec of MEGABUILDING_SPECS) {
+    setbackByDistrict.set(bSpec.districtId, Math.max(bSpec.widthM, bSpec.depthM) * 0.5 + 32);
+  }
+  for (const seg of getMasterplanRoadSegments()) {
+    if (seg.kind !== 'bridge') continue;
+    const fullDx = seg.end.x - seg.start.x;
+    const fullDz = seg.end.z - seg.start.z;
+    const fullLen = Math.hypot(fullDx, fullDz);
+    if (fullLen < 1) continue;
+    const ux = fullDx / fullLen;
+    const uz = fullDz / fullLen;
+    const trimStart = setbackByDistrict.get(seg.from) ?? 72;
+    const trimEnd = setbackByDistrict.get(seg.to) ?? 72;
+    const length = fullLen - trimStart - trimEnd;
+    if (length < 24) continue;
+    const sx = seg.start.x + ux * trimStart;
+    const sz = seg.start.z + uz * trimStart;
+    const ex = seg.end.x - ux * trimEnd;
+    const ez = seg.end.z - uz * trimEnd;
+    const mx = (sx + ex) * 0.5;
+    const mz = (sz + ez) * 0.5;
+    const rotY = Math.atan2(fullDx, fullDz);
+    const deckTopY = 6.9;
+    const halfWidthM = seg.widthM * 0.5 + 4.2;
+    orientedDecks.push({
+      id: `${seg.id}:deck`,
+      centerX: mx,
+      centerZ: mz,
+      rotY,
+      halfWidthM,
+      halfLengthM: length * 0.5,
+      startY: deckTopY,
+      endY: deckTopY,
+    });
+    const rampLen = 28;
+    const sinR = Math.sin(rotY);
+    const cosR = Math.cos(rotY);
+    for (const endDir of [-1, 1]) {
+      const localZ = endDir * (length * 0.5 + rampLen * 0.5 - 1.5);
+      orientedDecks.push({
+        id: `${seg.id}:ramp:${endDir < 0 ? 'n' : 'p'}`,
+        centerX: mx + sinR * localZ,
+        centerZ: mz + cosR * localZ,
+        rotY,
+        halfWidthM: seg.widthM * 0.5 + 2.1,
+        halfLengthM: rampLen * 0.5,
+        startY: endDir < 0 ? 0 : deckTopY,
+        endY: endDir < 0 ? deckTopY : 0,
+      });
+    }
+  }
+
   return {
-    physicsWorld: { colliders, stairs, doors, elevators, groundY: 0 },
+    physicsWorld: { colliders, stairs, doors, elevators, orientedDecks, groundY: 0 },
     interactables,
   };
 }

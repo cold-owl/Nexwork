@@ -20,6 +20,7 @@ import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
 import { TIER_CONFIGS, type QualityPreference } from '../../lib/spatialEngine';
 import { SpatialStage } from '../spatial/SpatialStage';
 import { PWAInstallRow } from '../pwa/PWAInstallRow';
+import { AssetPipelineInspector } from './AssetPipelineInspector';
 import { Button } from '../ui/Button';
 import { loadAudioPrefs, saveAudioPrefs, type NocturneAudioPrefs } from '../../lib/nocturneAudio';
 import { NOCTURNE_AUDIO_PREFS_EVENT } from '../../lib/nocturneEvents';
@@ -735,6 +736,8 @@ export function SpatialSettingsPanel() {
           </div>
         </div>
       </div>
+
+      <AssetPipelineInspector />
     </section>
   );
 }

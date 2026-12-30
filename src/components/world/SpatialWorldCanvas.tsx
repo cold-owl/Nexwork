@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { useTheme } from '../../app/ThemeContext';
 import { useAuth } from '../../app/AuthContext';
 import { usePersonalization } from '../../app/PersonalizationContext';
@@ -63,7 +62,7 @@ import {
   getTaskCourtOverviewCameraPose,
   type TaskRegionId,
 } from '../../lib/spatialTaskCourt';
-import { createWorldPalette } from './worldMaterials';
+import { createWorldAtmospherePalette } from './worldMaterials';
 import type { WorldEntityMeta } from './worldBuilders';
 import { createSpatialTaskCourtController } from './spatialTaskBuilders';
 import { SpatialLiteWorldMap } from './SpatialLiteWorldMap';
@@ -74,6 +73,33 @@ import {
   computeGovernorResolutionScale,
 } from './engine/renderProfile';
 import { applyWorldLightingPreset } from './engine/worldLighting';
+import {
+  buildWorldEnvTarget,
+  releaseCanvasPointerCaptureSafely,
+  releaseCanvasPointerLockSafely,
+  resolvePreferredWorldProfile,
+  selectHardwareWorldProfile,
+} from './engine/worldSceneLifecycle';
+import { createWorldAssetPipeline } from './engine/worldAssetPipeline';
+import { civicPlazaLocalToWorld } from '../../lib/worldGeometryManifest';
+import {
+  loadDiscoveredStations,
+  persistDiscoveredStation,
+  resolveTransitArrivalPose,
+} from './engine/worldTransitRuntime';
+import {
+  createHighlightController,
+  intersectGroundPlaneAtClientPoint,
+  pickAtlasBuildingAtClientPoint,
+  pickBuildingInteractableAtClientPoint,
+  pickSanctuaryEntityAtClientPoint,
+} from './engine/worldInteraction';
+import {
+  createPortalCameraSnapshot,
+  pushCameraHistoryEntry,
+  type CameraHistoryEntry,
+} from './engine/worldCamera';
+import { createGpuFencePacer } from './engine/worldRendering';
 import { NOCTURNE_SCROLL_EVENT } from '../../lib/nocturneEvents';
 import {
   getWorldDisplayById,
@@ -114,7 +140,6 @@ import {
   classifyGpuClass,
   getMasterplanCenterWorld,
   getMasterplanDistrictById,
-  selectInitialQualityProfile,
   selectNextQualityProfile,
   type MasterplanDistrictId,
   type QualityProfileId,
@@ -671,14 +696,7 @@ export default function SpatialWorldCanvas() {
     commitCameraToThree({ forceProjectionUpdate: true });
 
     const isDarkInit = themeRef.current === 'dark';
-    const buildEnvTarget = (): THREE.WebGLRenderTarget => {
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      try {
-        return pmrem.fromScene(new RoomEnvironment(), 0.05);
-      } finally {
-        pmrem.dispose();
-      }
-    };
+    const buildEnvTarget = (): THREE.WebGLRenderTarget => buildWorldEnvTarget(renderer);
     let envTarget = buildEnvTarget();
     scene.environment = envTarget.texture;
     scene.environmentIntensity = 0.25;
@@ -724,57 +742,37 @@ export default function SpatialWorldCanvas() {
     hubPoint.position.set(0, 11.2, 5.5);
     scene.add(hubPoint);
 
-    // Gentle cursor-reactive electric violet light floating over the stone basin
-    const cursorLight = new THREE.PointLight(0xa855f7, 0, 22, 1.8);
+    // Gentle cursor-reactive sketchbook indigo light floating over the courtyard plaza
+    const cursorLight = new THREE.PointLight(isDarkInit ? 0x8f9bff : 0x4f46b8, 0, 22, 1.8);
     cursorLight.position.set(0, 2.4, 0);
     scene.add(cursorLight);
 
-    let targetHubIntensity = isDarkInit ? 18 : 6;
-    let targetRimIntensity = isDarkInit ? 1.45 : 0.58;
+    let targetHubIntensity = isDarkInit ? 11 : 4;
+    let targetRimIntensity = isDarkInit ? 0.92 : 0.68;
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy?.() ?? 1;
-    const palette = createWorldPalette(themeRef.current, maxAniso, isSw);
-    // Standalone atmospheric sky dome only — zero legacy sculpture meshes are built or mounted.
+    const palette = createWorldAtmospherePalette(themeRef.current);
+    // Standalone atmospheric sky dome only — zero legacy sculpture meshes or unused PBR maps are built.
     const skyDomeGeo = new THREE.SphereGeometry(4600, 32, 24);
     const skyDomeMesh = new THREE.Mesh(skyDomeGeo, palette.skyMaterial);
     skyDomeMesh.name = 'nocturne-standalone-sky-dome';
     scene.add(skyDomeMesh);
 
     const initialGpuClass = classifyGpuClass(capsRef.current.rendererName, isSw);
-    const initialQualityProfileId: QualityProfileId = selectInitialQualityProfile({
-      rendererName: capsRef.current.rendererName,
-      isSoftwareGl: isSw,
-      webgl2Supported: capsRef.current.webgl2Supported,
-      deviceMemoryGb: capsRef.current.deviceMemoryGb,
-      hardwareConcurrency: capsRef.current.hardwareConcurrency,
-      maxTextureSize: capsRef.current.maxTextureSize,
-      saveData: capsRef.current.saveData,
-      reducedMotion: capsRef.current.reducedMotion,
-    });
     const selectCurrentHardwareWorldProfile = (): QualityProfileId =>
-      selectInitialQualityProfile({
-        rendererName: capsRef.current.rendererName,
-        isSoftwareGl: capsRef.current.isSoftwareGl,
-        webgl2Supported: capsRef.current.webgl2Supported,
-        deviceMemoryGb: capsRef.current.deviceMemoryGb,
-        hardwareConcurrency: capsRef.current.hardwareConcurrency,
-        maxTextureSize: capsRef.current.maxTextureSize,
-        saveData: capsRef.current.saveData,
-        reducedMotion: capsRef.current.reducedMotion,
+      selectHardwareWorldProfile(capsRef.current);
+    const initialQualityProfileId: QualityProfileId = selectHardwareWorldProfile({
+      ...capsRef.current,
+      isSoftwareGl: isSw,
+    });
+    const resolvePreferredWorldProfileLocal = (autoProfile: QualityProfileId): QualityProfileId =>
+      resolvePreferredWorldProfile({
+        autoProfile,
+        preference: preferenceRef.current,
+        deviceTier: tierRef.current.tier,
+        viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1280,
       });
-    const resolvePreferredWorldProfile = (autoProfile: QualityProfileId): QualityProfileId => {
-      if (preferenceRef.current === 'auto') {
-        const isTabletViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
-        if (isTabletViewport && autoProfile === 'high') {
-          return 'balanced';
-        }
-        return autoProfile;
-      }
-      if (tierRef.current.tier === 'full') return 'high';
-      if (tierRef.current.tier === 'balanced') return 'balanced';
-      return 'mobile';
-    };
-    const initialWorldQualityProfileId = resolvePreferredWorldProfile(initialQualityProfileId);
+    const initialWorldQualityProfileId = resolvePreferredWorldProfileLocal(initialQualityProfileId);
 
     // Mount the continuous 6,000 × 6,000 m NOCTURNE megacity with 9 REAL enclosed megabuildings
     const masterplanMats = createNocturneMaterialLibrary(maxAniso);
@@ -784,6 +782,69 @@ export default function SpatialWorldCanvas() {
       skipInitialInterior: viewModeRef.current === 'overview',
     });
     scene.add(masterplan.root);
+
+    // Unified local-only asset pipeline (GLB/Meshopt/Draco/KTX2/PNG/HDR + LRU cache + procedural fallback)
+    const assetPipeline = createWorldAssetPipeline({
+      renderer,
+      maxAnisotropy: maxAniso,
+      initialProfileId: initialWorldQualityProfileId,
+    });
+    (window as unknown as Record<string, unknown>).__draftworkAssetPipeline = () =>
+      assetPipeline.getSnapshot();
+    const localAssetAnchorGroup = new THREE.Group();
+    localAssetAnchorGroup.name = 'draftwork-local-asset-anchors';
+    scene.add(localAssetAnchorGroup);
+    let usingHdrEnv = false;
+    let lastPreloadedDistrictId: MasterplanDistrictId | null = null;
+
+    // Upgrade PMREM environment asynchronously from local Radiance RGBE HDR (falls back cleanly to RoomEnvironment)
+    if (!isSw) {
+      void assetPipeline.loadAsset('env:draftwork-twilight', { retain: true }).then((res) => {
+        if (disposed || glLost || !res.ok || !res.payload.envTarget) return;
+        const previousFallback = envTarget;
+        scene.environment = res.payload.envTarget.texture;
+        usingHdrEnv = true;
+        previousFallback.dispose();
+        needsRender = true;
+        scheduleTick();
+      });
+    }
+
+    // Mount sculpted local GLB landmark & wayfinding kiosk on unobstructed Central Nexus plaza spots
+    const nexusSpec = MEGABUILDING_SPECS.find((b) => b.districtId === 'central-nexus');
+    if (nexusSpec) {
+      void assetPipeline.loadAsset('model:landmark-nexus-waystone', { retain: true }).then((res) => {
+        if (disposed || !res.ok || !res.payload.object) return;
+        const pos = civicPlazaLocalToWorld(nexusSpec, -36, 25, 0.14);
+        const clone = res.payload.object;
+        clone.position.set(pos.x, pos.y, pos.z);
+        clone.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+        localAssetAnchorGroup.add(clone);
+        needsRender = true;
+        scheduleTick();
+      });
+      void assetPipeline.loadAsset('model:prop-transit-kiosk', { retain: true }).then((res) => {
+        if (disposed || !res.ok || !res.payload.object) return;
+        const pos = civicPlazaLocalToWorld(nexusSpec, 11.5, 40, 0.06);
+        const kiosk = res.payload.object;
+        kiosk.position.set(pos.x, pos.y, pos.z);
+        kiosk.rotation.y = Math.PI;
+        localAssetAnchorGroup.add(kiosk);
+        needsRender = true;
+        scheduleTick();
+      });
+    }
+
+    // Lazy route-based asset preloading for initial route
+    void assetPipeline.preloadForRoute(
+      window.location.pathname,
+      resolveMasterplanDistrictForRoute(window.location.pathname, window.location.search),
+    );
 
     // Build single-source-of-truth physics world & interactable registry for all 9 buildings + physical transit network
     const { physicsWorld, interactables: worldInteractables } = buildMasterPhysicsWorld();
@@ -799,26 +860,9 @@ export default function SpatialWorldCanvas() {
     masterplan.syncTransit(maglevTrains, prtPods, 0);
     let transitVisualSyncAccumulatorSec = 0;
     let activeTransitJourney: ActiveTransitJourney | null = null;
-    const DISCOVERED_STATIONS_KEY = 'nocturne_discovered_stations_v1';
-    const discoveredStations = new Set<string>(['st-central-nexus']);
-    try {
-      const saved = window.localStorage.getItem(DISCOVERED_STATIONS_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as string[];
-        if (Array.isArray(parsed)) parsed.forEach((id) => discoveredStations.add(id));
-      }
-    } catch {
-      // Ignore storage errors cleanly
-    }
+    const discoveredStations = loadDiscoveredStations();
     const markStationDiscovered = (stationId: string) => {
-      if (!discoveredStations.has(stationId)) {
-        discoveredStations.add(stationId);
-        try {
-          window.localStorage.setItem(DISCOVERED_STATIONS_KEY, JSON.stringify([...discoveredStations]));
-        } catch {
-          // Ignore storage errors cleanly
-        }
-      }
+      persistDiscoveredStation(discoveredStations, stationId);
     };
     const startTransitJourney = (req: TransitBoardRequest) => {
       const j = buildTransitJourney(req.mode, req.fromStationId, req.toStationId);
@@ -826,7 +870,7 @@ export default function SpatialWorldCanvas() {
       activeTransitJourney = j;
       markStationDiscovered(req.fromStationId);
       settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
-          updateRenderSettings({ cameraMode: 'first-person' });
+      updateRenderSettings({ cameraMode: 'first-person' });
       window.dispatchEvent(
         new CustomEvent<TransitJourneySnapshot>(NOCTURNE_TRANSIT_JOURNEY_EVENT, {
           detail: {
@@ -850,23 +894,10 @@ export default function SpatialWorldCanvas() {
       worldAudio.playCue('station-chime');
       activeTransitJourney = null;
       markStationDiscovered(j.toStationId);
-      const destSt = getStationById(j.toStationId);
-      if (destSt) {
-        if (j.mode === 'pod') {
-          const stop = PRT_POD_STOPS.find((p) => p.stationId === destSt.id);
-          if (stop) {
-            resetWorldFormForArrival();
-      playerState = createInitialPlayerState(stop.x, 0, stop.z, stop.yaw);
-          } else {
-            const sp = getPlazaSpawnWorld(destSt.districtId);
-            resetWorldFormForArrival();
-      playerState = createInitialPlayerState(sp.x, sp.y, sp.z, sp.yaw);
-          }
-        } else {
-          const ps = destSt.platformSpawn;
-          resetWorldFormForArrival();
-      playerState = createInitialPlayerState(ps.x, ps.y, ps.z, ps.yaw);
-        }
+      const arrivalPose = resolveTransitArrivalPose(j);
+      if (arrivalPose) {
+        resetWorldFormForArrival();
+        playerState = createInitialPlayerState(arrivalPose.x, arrivalPose.y, arrivalPose.z, arrivalPose.yaw);
         commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
       }
       window.dispatchEvent(
@@ -1212,14 +1243,14 @@ export default function SpatialWorldCanvas() {
     let activePresetTransition: { spec: PresetTransitionSpec; elapsedSec: number; startQuat: THREE.Quaternion; endQuat: THREE.Quaternion } | null = null;
     let activeCinematicEntry: { path: CinematicEntryPath; elapsedSec: number; doorOpened: boolean; lastSnapshotAt: number } | null = null;
     let activeCameraPreset: CameraStateSnapshot['activePreset'] = 'free';
-    const cameraHistoryStack: Array<{ position: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fov: number; roomId: string | null; districtId: MasterplanDistrictId | null; floorY: number; preset: CameraStateSnapshot['activePreset'] }> = [];
+    const cameraHistoryStack: CameraHistoryEntry[] = [];
     const _quatMat = new THREE.Matrix4();
     const _quatTarget = new THREE.Vector3();
     const _quatPos = new THREE.Vector3();
     const _quatUp = new THREE.Vector3(0, 1, 0);
     const _quatCur = new THREE.Quaternion();
     const _quatNext = new THREE.Quaternion();
-    let activeHighlight: { mesh: THREE.Mesh; prevEmissive: number; prevIntensity: number; expiresAt: number } | null = null;
+    const highlightController = createHighlightController(() => masterplan.interactableMeshes);
     let lastCameraStateKey = '';
 
     const emitCameraState = (transitioning?: boolean) => {
@@ -1251,7 +1282,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const pushCameraHistory = () => {
-      cameraHistoryStack.push({
+      pushCameraHistoryEntry(cameraHistoryStack, {
         position: { x: baseCameraPos.x, y: baseCameraPos.y, z: baseCameraPos.z },
         target: { x: currentTarget.x, y: currentTarget.y, z: currentTarget.z },
         fov: targetFov,
@@ -1260,39 +1291,10 @@ export default function SpatialWorldCanvas() {
         floorY: playerState.y,
         preset: activeCameraPreset,
       });
-      if (cameraHistoryStack.length > 8) cameraHistoryStack.shift();
     };
 
-    const clearHighlight = () => {
-      if (!activeHighlight) return;
-      const mat = activeHighlight.mesh.material;
-      if (mat && 'emissive' in mat && mat.emissive instanceof THREE.Color) {
-        mat.emissive.setHex(activeHighlight.prevEmissive);
-        if ('emissiveIntensity' in mat && typeof mat.emissiveIntensity === 'number') {
-          mat.emissiveIntensity = activeHighlight.prevIntensity;
-        }
-      }
-      activeHighlight = null;
-    };
-
-    const pulseObjectHighlight = (interactableId: string) => {
-      clearHighlight();
-      const targetMesh = masterplan.interactableMeshes.find(
-        (m) => (m.userData as { interactableId?: string })?.interactableId === interactableId,
-      );
-      if (!targetMesh) return;
-      const mat = targetMesh.material;
-      if (mat && 'emissive' in mat && mat.emissive instanceof THREE.Color) {
-        activeHighlight = {
-          mesh: targetMesh,
-          prevEmissive: mat.emissive.getHex(),
-          prevIntensity: 'emissiveIntensity' in mat && typeof mat.emissiveIntensity === 'number' ? mat.emissiveIntensity : 0,
-          expiresAt: performance.now() + 1800,
-        };
-        mat.emissive.setHex(0x22d3ee);
-        if ('emissiveIntensity' in mat) mat.emissiveIntensity = 0.55;
-      }
-    };
+    const clearHighlight = () => highlightController.clear();
+    const pulseObjectHighlight = (interactableId: string) => highlightController.pulse(interactableId);
 
     const startPresetTransition = (
       to: { position: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fov: number },
@@ -1484,6 +1486,12 @@ export default function SpatialWorldCanvas() {
       });
       lastStreamingSnapshot = snapshot;
 
+      const preloadDistrictTarget = activeInteriorDistrictId ?? activeMasterplanDistrictId;
+      if (preloadDistrictTarget && preloadDistrictTarget !== lastPreloadedDistrictId) {
+        lastPreloadedDistrictId = preloadDistrictTarget;
+        void assetPipeline.preloadForDistrict(preloadDistrictTarget);
+      }
+
       if (forceEmit || nowMs - lastSnapshotEmitTime >= 400) {
         lastSnapshotEmitTime = nowMs;
         window.dispatchEvent(new CustomEvent<StreamingSnapshot>(NOCTURNE_STREAMING_SNAPSHOT_EVENT, { detail: snapshot }));
@@ -1505,8 +1513,18 @@ export default function SpatialWorldCanvas() {
     const projectPavilion = getMasterplanDistrictById('project-district');
     const projectsOriginRaw = getMasterplanCenterWorld(projectPavilion);
     const projectsOrigin = { x: projectsOriginRaw.x, y: 0, z: projectsOriginRaw.z };
+    const taskCourtHitProxy = new THREE.MeshBasicMaterial({ visible: false });
+    palette.disposables.push(taskCourtHitProxy);
     const taskCourt = createSpatialTaskCourtController(
-      palette,
+      {
+        obsidianMatte: masterplanMats.gunmetal,
+        nightVioletMatte: masterplanMats.basalt,
+        brushedSilver: masterplanMats.brushedSteel,
+        silverGlow: masterplanMats.lightSecondarySilver,
+        neonVioletGlow: masterplanMats.districtAccents['task-court'],
+        hitProxy: taskCourtHitProxy,
+        toonGradient: masterplanMats.toonGradient,
+      },
       { x: projectsOrigin.x, y: 0, z: projectsOrigin.z },
       registerSanctuaryInteractable,
       unregisterSanctuaryInteractable,
@@ -1573,6 +1591,7 @@ export default function SpatialWorldCanvas() {
       restoreFailureCount,
       renderer: collectRendererMetrics(renderer),
       lifecycle: masterplan.getLifecycleStats(),
+      assets: assetPipeline.getSnapshot(),
       streaming: lastStreamingSnapshot,
       localCharacter: {
         visible: localCharacter.isVisible(),
@@ -1652,6 +1671,7 @@ export default function SpatialWorldCanvas() {
 
     const applyQualityProfileLive = (profileId: QualityProfileId, syncStreaming = false) => {
       const prof = QUALITY_PROFILES[profileId];
+      assetPipeline.setProfile(profileId);
       const s = settingsRef.current;
       const activeTier = tierRef.current;
       const nextDpr = computeAdaptivePixelRatio({
@@ -1736,7 +1756,7 @@ export default function SpatialWorldCanvas() {
               : nextEffectiveTier === 'lite'
                 ? 'mobile'
                 : autoHardwareProfile
-            : resolvePreferredWorldProfile(autoHardwareProfile);
+            : resolvePreferredWorldProfileLocal(autoHardwareProfile);
         if (preferredProfile !== currentQualityProfile) {
           currentQualityProfile = preferredProfile;
           adaptiveResolutionScale = 1.0;
@@ -2056,13 +2076,7 @@ export default function SpatialWorldCanvas() {
       });
 
     const releasePointerLockSafely = () => {
-      try {
-        if (document.pointerLockElement === canvas) {
-          document.exitPointerLock?.();
-        }
-      } catch {
-        // Ignore browser pointer-lock teardown errors (e.g., sandboxed iframe)
-      }
+      releaseCanvasPointerLockSafely(canvas);
       if (inputState.pointerLocked) {
         inputState.pointerLocked = false;
         window.dispatchEvent(new CustomEvent<boolean>(NOCTURNE_POINTER_LOCK_STATE_EVENT, { detail: false }));
@@ -2071,13 +2085,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const releaseCanvasPointerCapture = (pointerId: number) => {
-      try {
-        if (canvas.hasPointerCapture?.(pointerId)) {
-          canvas.releasePointerCapture(pointerId);
-        }
-      } catch {
-        // Pointer may already be released or detached
-      }
+      releaseCanvasPointerCaptureSafely(canvas, pointerId);
     };
 
     const invalidateInput = (
@@ -2105,15 +2113,17 @@ export default function SpatialWorldCanvas() {
     };
     invalidateInputRef.current = (reason) => invalidateInput(reason);
 
-    const captureCurrentCameraPose = (): PortalCameraPose => ({
-      position: { x: baseCameraPos.x, y: baseCameraPos.y, z: baseCameraPos.z },
-      target: { x: currentTarget.x, y: currentTarget.y, z: currentTarget.z },
-      fov: camera.fov,
-      floorY: playerState.y,
-      roomId: atlasSelectedRoomId,
-      districtId: activeInteriorDistrictId ?? activeMasterplanDistrictId,
-      presetId: activeCameraPreset,
-    });
+    const captureCurrentCameraPose = (): PortalCameraPose =>
+      createPortalCameraSnapshot({
+        baseCameraPos,
+        currentTarget,
+        fov: camera.fov,
+        floorY: playerState.y,
+        roomId: atlasSelectedRoomId,
+        activeInteriorDistrictId,
+        activeMasterplanDistrictId,
+        presetId: activeCameraPreset,
+      });
 
     const projectDisplayToScreen = (
       displayId: string,
@@ -2267,72 +2277,20 @@ export default function SpatialWorldCanvas() {
     // Frame pacing with WebGL2 FenceSync afterDraw guard for software Chromium
     let disposed = false;
     let glLost = false;
-    let rafId = 0;
-    let timerId = 0;
+    let suppressedTimerId = 0;
     let needsRender = true;
     let lastTime = performance.now();
     let shaderTime = 1.2;
-    const gl = renderer.getContext();
-    const isGl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
-    const pendingGpuFences = new Set<WebGLSync>();
-    const releaseGpuFence = (sync: WebGLSync | null) => {
-      if (!sync) return;
-      pendingGpuFences.delete(sync);
-      try {
-        (gl as WebGL2RenderingContext).deleteSync(sync);
-      } catch {
-        // The context may already be lost; the browser owns invalidated GL resources.
-      }
-    };
-
-    const afterDraw = (next: () => void, idleDelayMs = 0) => {
-      if (disposed) return;
-      if (!isSw) {
-        if (idleDelayMs > 0) {
-          timerId = window.setTimeout(() => {
-            if (!disposed) rafId = requestAnimationFrame(next);
-          }, idleDelayMs);
-        } else {
-          rafId = requestAnimationFrame(next);
-        }
-        return;
-      }
-      if (!isGl2) {
-        timerId = window.setTimeout(() => {
-          if (!disposed) rafId = requestAnimationFrame(next);
-        }, 80);
-        return;
-      }
-      const gl2 = gl as WebGL2RenderingContext;
-      const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      if (sync) pendingGpuFences.add(sync);
-      gl2.flush();
-      const poll = () => {
-        if (disposed || glLost) {
-          releaseGpuFence(sync);
-          return;
-        }
-        if (!sync) {
-          timerId = window.setTimeout(next, 60);
-          return;
-        }
-        const status = gl2.getSyncParameter(sync, gl2.SYNC_STATUS);
-        if (status === gl2.SIGNALED || status === null) {
-          releaseGpuFence(sync);
-          timerId = window.setTimeout(() => {
-            if (!disposed && !glLost) rafId = requestAnimationFrame(next);
-          }, 50);
-        } else {
-          timerId = window.setTimeout(poll, 16);
-        }
-      };
-      timerId = window.setTimeout(poll, 16);
-    };
-
+    const gpuPacer = createGpuFencePacer({
+      gl: renderer.getContext(),
+      isSoftwareGl: isSw,
+      isDisposed: () => disposed,
+      isContextLost: () => glLost,
+    });
+    const afterDraw = (next: () => void, idleDelayMs = 0) => gpuPacer.afterDraw(next, idleDelayMs);
     const scheduleTick = () => {
-      if (disposed || glLost || document.hidden) return;
-      if (rafId || timerId) return;
-      rafId = requestAnimationFrame(tick);
+      if (suppressedTimerId) return;
+      gpuPacer.scheduleImmediate(tick);
     };
 
     requestRenderRef.current = () => {
@@ -2352,14 +2310,18 @@ export default function SpatialWorldCanvas() {
     };
 
     const tick = () => {
-      rafId = 0;
-      timerId = 0;
+      gpuPacer.consumeRafId();
       if (disposed || glLost) return;
       if (isWorldSuppressed()) {
         // Suspend Web Audio as well as GPU work while the World is inactive.
         worldAudio.setWorldActive(false);
         // Re-check gently without submitting expensive GPU draw calls while hidden/suppressed.
-        timerId = window.setTimeout(scheduleTick, 250);
+        if (!suppressedTimerId) {
+          suppressedTimerId = window.setTimeout(() => {
+            suppressedTimerId = 0;
+            scheduleTick();
+          }, 250);
+        }
         return;
       }
       // This only resumes an AudioContext already created by a prior user gesture;
@@ -3262,8 +3224,9 @@ export default function SpatialWorldCanvas() {
         needsRender = true;
       }
 
-      if (activeHighlight && now >= activeHighlight.expiresAt) {
-        clearHighlight();
+      const hadHighlight = highlightController.getActive() !== null;
+      highlightController.tick(now);
+      if (hadHighlight && highlightController.getActive() === null) {
         needsRender = true;
       }
 
@@ -3562,55 +3525,24 @@ export default function SpatialWorldCanvas() {
     setWorldReady(true);
 
     if (tierRef.current.idleAnimation && !isSw) {
-      rafId = requestAnimationFrame(tick);
+      gpuPacer.scheduleImmediate(tick);
     }
 
     const canvas = renderer.domElement;
 
     let hoveredInteractableId: string | null = null;
 
-    const getAtlasBuildingAtClientPoint = (clientX: number, clientY: number): MasterplanDistrictId | null => {
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return null;
-      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(masterplan.buildingSelectionMeshes, false);
-      return (hits[0]?.object.userData?.atlasDistrictId as MasterplanDistrictId | undefined) ?? null;
-    };
+    const getAtlasBuildingAtClientPoint = (clientX: number, clientY: number): MasterplanDistrictId | null =>
+      pickAtlasBuildingAtClientPoint(canvas, camera, raycaster, pointerNdc, masterplan.buildingSelectionMeshes, clientX, clientY);
 
     const getBuildingHitAtClientPoint = (
       clientX: number,
       clientY: number,
-    ): { interactable: WorldBuildingInteractable | null; displayId: string | null } => {
-      if (masterplan.interactableMeshes.length === 0) return { interactable: null, displayId: null };
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return { interactable: null, displayId: null };
-      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-      interactableRaycaster.setFromCamera(pointerNdc, camera);
-      const hits = interactableRaycaster.intersectObjects(masterplan.interactableMeshes, false);
-      if (hits.length > 0) {
-        const hitData = hits[0].object.userData as { interactableId?: string; worldDisplayId?: string } | undefined;
-        const interactable = hitData?.interactableId ? (interactablesById.get(hitData.interactableId) ?? null) : null;
-        return { interactable, displayId: hitData?.worldDisplayId ?? null };
-      }
-      return { interactable: null, displayId: null };
-    };
+    ): { interactable: WorldBuildingInteractable | null; displayId: string | null } =>
+      pickBuildingInteractableAtClientPoint(canvas, camera, interactableRaycaster, pointerNdc, masterplan.interactableMeshes, interactablesById, clientX, clientY);
 
-    const getEntityAtClientPoint = (clientX: number, clientY: number): WorldEntityMeta | null => {
-      if (!isSanctuaryRef.current || taskCourtInteractables.length === 0) return null;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return null;
-      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(taskCourtInteractables, false);
-      if (hits.length > 0) {
-        return (hits[0].object.userData?.entity as WorldEntityMeta | undefined) ?? null;
-      }
-      return null;
-    };
+    const getEntityAtClientPoint = (clientX: number, clientY: number): WorldEntityMeta | null =>
+      pickSanctuaryEntityAtClientPoint(canvas, camera, raycaster, pointerNdc, isSanctuaryRef.current, taskCourtInteractables, clientX, clientY);
 
     const getRemoteAvatarAtClientPoint = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
@@ -3622,12 +3554,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const updateCursorWorldPoint = (clientX: number, clientY: number) => {
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-      floorRaycaster.setFromCamera(pointerNdc, camera);
-      if (floorRaycaster.ray.intersectPlane(groundPlane, groundHit)) {
+      if (intersectGroundPlaneAtClientPoint(canvas, camera, floorRaycaster, pointerNdc, groundPlane, groundHit, clientX, clientY)) {
         cursorTargetX = Math.max(-54, Math.min(54, groundHit.x));
         cursorTargetZ = Math.max(-54, Math.min(54, groundHit.z));
         inputState.cursorTargetStrength = 1.0;
@@ -4720,14 +4647,11 @@ export default function SpatialWorldCanvas() {
       glLost = true;
       // A lost context invalidates its sync handles; release our JS references
       // instead of retaining stale fences until the renderer is unmounted.
-      pendingGpuFences.clear();
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      if (timerId) {
-        window.clearTimeout(timerId);
-        timerId = 0;
+      gpuPacer.flushAllFences();
+      gpuPacer.clearScheduled();
+      if (suppressedTimerId) {
+        window.clearTimeout(suppressedTimerId);
+        suppressedTimerId = 0;
       }
       // Cancel any active portal transition, camera choreography, and held input cleanly so overlays never stick on WebGL loss.
       interruptChoreography();
@@ -5913,15 +5837,12 @@ export default function SpatialWorldCanvas() {
       if (document.hidden) {
         // Stop the entire frame/timer chain while the browser has suspended the tab.
         // Keep needsRender set so the first visible frame catches up immediately.
-        if (rafId) {
-          cancelAnimationFrame(rafId);
-          rafId = 0;
+        gpuPacer.clearScheduled();
+        if (suppressedTimerId) {
+          window.clearTimeout(suppressedTimerId);
+          suppressedTimerId = 0;
         }
-        if (timerId) {
-          window.clearTimeout(timerId);
-          timerId = 0;
-        }
-        for (const sync of pendingGpuFences) releaseGpuFence(sync);
+        gpuPacer.flushAllFences();
         worldAudio.setWorldActive(false);
         invalidateInput('visibility-hidden');
         return;
@@ -5939,10 +5860,12 @@ export default function SpatialWorldCanvas() {
     return () => {
       disposed = true;
       clearHighlight();
-      if (rafId) cancelAnimationFrame(rafId);
-      if (timerId) window.clearTimeout(timerId);
-      for (const sync of pendingGpuFences) releaseGpuFence(sync);
-      pendingGpuFences.clear();
+      gpuPacer.clearScheduled();
+      if (suppressedTimerId) {
+        window.clearTimeout(suppressedTimerId);
+        suppressedTimerId = 0;
+      }
+      gpuPacer.flushAllFences();
       invalidateInput('unmount');
       invalidateInputRef.current = () => {};
       canvas.removeEventListener('pointerdown', onPointerDown);
@@ -6004,10 +5927,21 @@ export default function SpatialWorldCanvas() {
       worldAudio.updateVehicleState({ active: false, speedMps: 0 });
       worldAudio.dispose();
       hoverVehicle.dispose();
-      disposeAll([taskCourt, masterplan, masterplanMats, skyDomeGeo, envTarget, remoteAvatars, localCharacter, ...palette.disposables]);
+      scene.remove(localAssetAnchorGroup);
+      assetPipeline.dispose();
+      disposeAll([
+        taskCourt,
+        masterplan,
+        masterplanMats,
+        skyDomeGeo,
+        ...(usingHdrEnv ? [] : [envTarget]),
+        remoteAvatars,
+        localCharacter, ...palette.disposables,
+      ]);
       renderer.dispose();
       delete (window as unknown as Record<string, unknown>).__draftworkRendererMetrics;
       delete (window as unknown as Record<string, unknown>).__draftworkWorldDebug;
+      delete (window as unknown as Record<string, unknown>).__draftworkAssetPipeline;
       hoverCbRef.current(null);
       window.dispatchEvent(new CustomEvent<ProximityPromptTarget | null>(NOCTURNE_PROXIMITY_EVENT, { detail: null }));
     };

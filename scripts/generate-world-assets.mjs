@@ -1,0 +1,837 @@
+#!/usr/bin/env node
+/**
+ * Deterministic generator for Draftwork World local assets.
+ *
+ * Produces 100% first-party, offline-bundled assets under `public/assets/`:
+ *  - Binary glTF 2.0 (.glb) landmark & room prop models with normals, UVs, PBR materials
+ *  - Seamless power-of-2 architectural PNG textures (albedo + tangent-space normal map)
+ *  - Compact Radiance RGBE (.hdr) twilight architectural environment map
+ *  - Local copies of Three.js Draco & Basis Universal decoders (Apache-2.0, verified on disk)
+ *
+ * Also writes `src/lib/worldAssetChecksums.json` with exact byte lengths & SHA-256 digests
+ * so `scripts/validate-world-assets.mjs` and unit tests verify integrity deterministically.
+ *
+ * Usage: node scripts/generate-world-assets.mjs
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+
+const ROOT = process.cwd();
+const ASSETS_DIR = path.join(ROOT, 'public', 'assets');
+const MODELS_DIR = path.join(ASSETS_DIR, 'models');
+const TEXTURES_DIR = path.join(ASSETS_DIR, 'textures');
+const ENV_DIR = path.join(ASSETS_DIR, 'env');
+const DRACO_DIR = path.join(ASSETS_DIR, 'decoders', 'draco');
+const BASIS_DIR = path.join(ASSETS_DIR, 'decoders', 'basis');
+const CHECKSUMS_PATH = path.join(ROOT, 'src', 'lib', 'worldAssetChecksums.json');
+
+for (const dir of [MODELS_DIR, TEXTURES_DIR, ENV_DIR, DRACO_DIR, BASIS_DIR]) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic PRNG
+// ---------------------------------------------------------------------------
+function makeRng(seed) {
+  let a = seed | 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Pure-Node PNG encoder (zlib deflate + CRC32)
+// ---------------------------------------------------------------------------
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, 'ascii');
+  const body = Buffer.concat([typeBuf, data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body), 0);
+  return Buffer.concat([len, body, crc]);
+}
+
+function encodePngRgba(width, height, rgba) {
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // color type RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const stride = width * 4;
+  const raw = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 0; // filter None
+    rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  }
+  const idat = zlib.deflateSync(raw, { level: 9 });
+  return Buffer.concat([signature, pngChunk('IHDR', ihdr), pngChunk('IDAT', idat), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+function clampByte(v) {
+  return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+}
+
+// ---------------------------------------------------------------------------
+// Seamless Architectural Textures
+// ---------------------------------------------------------------------------
+function generateTravertineTexture(size = 512) {
+  const rng = makeRng(104729);
+  const rgba = Buffer.alloc(size * size * 4);
+  const rows = 8;
+  const rowH = size / rows;
+  const cols = 4;
+  const colW = size / cols;
+
+  // Per-block warm tint offset
+  const tints = Array.from({ length: rows * cols }, () => (rng() - 0.5) * 18);
+
+  for (let y = 0; y < size; y++) {
+    const r = Math.floor(y / rowH);
+    const ly = y % rowH;
+    const isHJoint = ly < 3 || ly === rowH - 1;
+    const vein = Math.sin((y / size) * Math.PI * 16) * 5 + Math.cos((y / size) * Math.PI * 38) * 2.5;
+    for (let x = 0; x < size; x++) {
+      const stagger = r % 2 === 1 ? colW * 0.5 : 0;
+      const sx = (x + stagger) % size;
+      const c = Math.floor(sx / colW);
+      const lx = sx % colW;
+      const isVJoint = lx < 3;
+      const grain = (rng() - 0.5) * 10;
+      const pit = rng() > 0.992 ? -22 : 0;
+      const wave = Math.sin(((x + y * 0.35) / size) * Math.PI * 12) * 3;
+      const tint = tints[r * cols + c];
+      const idx = (y * size + x) * 4;
+      if (isHJoint || isVJoint) {
+        rgba[idx] = clampByte(174 + grain * 0.5);
+        rgba[idx + 1] = clampByte(154 + grain * 0.5);
+        rgba[idx + 2] = clampByte(130 + grain * 0.5);
+      } else {
+        rgba[idx] = clampByte(228 + tint + vein * 0.8 + wave + grain + pit);
+        rgba[idx + 1] = clampByte(209 + tint * 0.9 + vein * 0.65 + wave + grain + pit);
+        rgba[idx + 2] = clampByte(178 + tint * 0.75 + vein * 0.45 + wave * 0.7 + grain + pit);
+      }
+      rgba[idx + 3] = 255;
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+function generateWarmOakTexture(size = 512) {
+  const rng = makeRng(224737);
+  const rgba = Buffer.alloc(size * size * 4);
+  const planks = 8;
+  const plankH = size / planks;
+  const plankTone = Array.from({ length: planks }, () => (rng() - 0.5) * 20);
+  const plankPhase = Array.from({ length: planks }, () => rng() * Math.PI * 2);
+
+  for (let y = 0; y < size; y++) {
+    const p = Math.floor(y / plankH);
+    const ly = y % plankH;
+    const isSeam = ly < 2 || ly === plankH - 1;
+    const tone = plankTone[p];
+    const phase = plankPhase[p];
+    for (let x = 0; x < size; x++) {
+      const endJoint = (x + p * 173) % 256 < 2;
+      const nx = x / size;
+      const ny = ly / plankH;
+      const ring = Math.sin((ny * 14 + Math.sin(nx * Math.PI * 4 + phase) * 0.9) * Math.PI) * 9;
+      const fine = Math.sin((ny * 64 + nx * 8) * Math.PI) * 3;
+      const noise = (rng() - 0.5) * 6;
+      const idx = (y * size + x) * 4;
+      if (isSeam || endJoint) {
+        rgba[idx] = clampByte(88 + noise);
+        rgba[idx + 1] = clampByte(58 + noise * 0.7);
+        rgba[idx + 2] = clampByte(38 + noise * 0.5);
+      } else {
+        rgba[idx] = clampByte(184 + tone + ring + fine + noise);
+        rgba[idx + 1] = clampByte(132 + tone * 0.75 + ring * 0.72 + fine * 0.7 + noise * 0.8);
+        rgba[idx + 2] = clampByte(88 + tone * 0.5 + ring * 0.45 + fine * 0.4 + noise * 0.6);
+      }
+      rgba[idx + 3] = 255;
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+function generateConcreteTexture(size = 256) {
+  const rng = makeRng(350377);
+  const rgba = Buffer.alloc(size * size * 4);
+  const bands = 4;
+  const bandH = size / bands;
+  const bandShift = Array.from({ length: bands }, () => (rng() - 0.5) * 10);
+
+  for (let y = 0; y < size; y++) {
+    const b = Math.floor(y / bandH);
+    const ly = y % bandH;
+    const hSeam = ly < 2;
+    for (let x = 0; x < size; x++) {
+      const vSeam = (x + b * 64) % 128 < 2;
+      const speck = (rng() - 0.5) * 12;
+      const mottle = Math.sin((x / size) * Math.PI * 6 + b) * 4 + Math.cos((y / size) * Math.PI * 8) * 3;
+      const idx = (y * size + x) * 4;
+      const lum = hSeam || vSeam ? 152 : 196 + bandShift[b] + mottle + speck;
+      rgba[idx] = clampByte(lum - 2);
+      rgba[idx + 1] = clampByte(lum + 1);
+      rgba[idx + 2] = clampByte(lum + 8);
+      rgba[idx + 3] = 255;
+    }
+  }
+
+  // Form-tie recesses
+  for (let b = 0; b < bands; b++) {
+    const cy = Math.floor(b * bandH + bandH * 0.5);
+    for (const cxRaw of [32, 160]) {
+      const cx = (cxRaw + b * 64) % size;
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          if (dx * dx + dy * dy <= 9) {
+            const wx = (cx + dx + size) % size;
+            const wy = (cy + dy + size) % size;
+            const idx = (wy * size + wx) * 4;
+            rgba[idx] = 102;
+            rgba[idx + 1] = 106;
+            rgba[idx + 2] = 118;
+          }
+        }
+      }
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+function generatePlazaTerrazzoTexture(size = 512) {
+  const rng = makeRng(479909);
+  const rgba = Buffer.alloc(size * size * 4);
+  const tiles = 4;
+  const tileSize = size / tiles;
+  const tileTone = Array.from({ length: tiles * tiles }, () => (rng() - 0.5) * 10);
+
+  for (let y = 0; y < size; y++) {
+    const ty = Math.floor(y / tileSize);
+    const ly = y % tileSize;
+    for (let x = 0; x < size; x++) {
+      const tx = Math.floor(x / tileSize);
+      const lx = x % tileSize;
+      const joint = lx < 2 || ly < 2 || lx === tileSize - 1 || ly === tileSize - 1;
+      const t = tileTone[ty * tiles + tx];
+      const speck = (rng() - 0.5) * 8;
+      const idx = (y * size + x) * 4;
+      if (joint) {
+        rgba[idx] = 136;
+        rgba[idx + 1] = 126;
+        rgba[idx + 2] = 116;
+      } else {
+        rgba[idx] = clampByte(226 + t + speck);
+        rgba[idx + 1] = clampByte(216 + t + speck);
+        rgba[idx + 2] = clampByte(200 + t + speck * 0.9);
+      }
+      rgba[idx + 3] = 255;
+    }
+  }
+
+  // Subtle terrazzo mineral flecks (wrap-safe)
+  const fleckPalette = [
+    [168, 152, 134],
+    [122, 136, 152],
+    [194, 158, 128],
+    [245, 240, 228],
+  ];
+  for (let i = 0; i < 640; i++) {
+    const fx = Math.floor(rng() * size);
+    const fy = Math.floor(rng() * size);
+    const r = rng() > 0.65 ? 2 : 1;
+    const col = fleckPalette[Math.floor(rng() * fleckPalette.length)];
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (dx * dx + dy * dy <= r * r + 0.5) {
+          const wx = (fx + dx + size) % size;
+          const wy = (fy + dy + size) % size;
+          const idx = (wy * size + wx) * 4;
+          rgba[idx] = col[0];
+          rgba[idx + 1] = col[1];
+          rgba[idx + 2] = col[2];
+        }
+      }
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+function generateStoneNormalMap(size = 256) {
+  const rng = makeRng(611953);
+  const height = new Float32Array(size * size);
+  const rows = 4;
+  const rowH = size / rows;
+  const cols = 2;
+  const colW = size / cols;
+
+  for (let y = 0; y < size; y++) {
+    const r = Math.floor(y / rowH);
+    const ly = y % rowH;
+    const isHJoint = ly < 3 || ly === rowH - 1;
+    for (let x = 0; x < size; x++) {
+      const stagger = r % 2 === 1 ? colW * 0.5 : 0;
+      const sx = (x + stagger) % size;
+      const lx = sx % colW;
+      const isVJoint = lx < 3;
+      const bevelH = Math.min(ly, rowH - 1 - ly);
+      const bevelV = Math.min(lx, colW - 1 - lx);
+      const bevel = Math.min(1, Math.min(bevelH, bevelV) / 6);
+      const micro = (rng() - 0.5) * 0.08 + Math.sin((x / size) * Math.PI * 10) * 0.03;
+      height[y * size + x] = isHJoint || isVJoint ? 0.1 : 0.45 + bevel * 0.45 + micro;
+    }
+  }
+
+  const sample = (x, y) => height[((y + size) % size) * size + ((x + size) % size)];
+  const rgba = Buffer.alloc(size * size * 4);
+  const strength = 2.4;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx =
+        (sample(x + 1, y - 1) + 2 * sample(x + 1, y) + sample(x + 1, y + 1) -
+          (sample(x - 1, y - 1) + 2 * sample(x - 1, y) + sample(x - 1, y + 1))) *
+        strength;
+      const dy =
+        (sample(x - 1, y + 1) + 2 * sample(x, y + 1) + sample(x + 1, y + 1) -
+          (sample(x - 1, y - 1) + 2 * sample(x, y - 1) + sample(x + 1, y - 1))) *
+        strength;
+      const dz = 1;
+      const invLen = 1 / Math.hypot(dx, dy, dz);
+      const idx = (y * size + x) * 4;
+      rgba[idx] = clampByte(((-dx * invLen) * 0.5 + 0.5) * 255);
+      rgba[idx + 1] = clampByte(((-dy * invLen) * 0.5 + 0.5) * 255);
+      rgba[idx + 2] = clampByte(((dz * invLen) * 0.5 + 0.5) * 255);
+      rgba[idx + 3] = 255;
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+// ---------------------------------------------------------------------------
+// Radiance RGBE (.hdr) equirectangular environment generator (uncompressed)
+// ---------------------------------------------------------------------------
+function floatToRgbe(r, g, b) {
+  const max = Math.max(r, g, b);
+  if (max < 1e-32) return [0, 0, 0, 0];
+  const e = Math.floor(Math.log2(max)) + 1;
+  const scale = (Math.pow(2, -e) * 256.0);
+  return [
+    clampByte(r * scale),
+    clampByte(g * scale),
+    clampByte(b * scale),
+    clampByte(e + 128),
+  ];
+}
+
+function generateTwilightHdr(width = 128, height = 64) {
+  const header = Buffer.from(
+    `#?RADIANCE\n# Draftwork World first-party architectural skylight environment\nFORMAT=32-bit_rle_rgbe\n\n-Y ${height} +X ${width}\n`,
+    'ascii',
+  );
+  // Key sun/skylight direction
+  const keyLen = Math.hypot(0.55, 0.62, 0.56);
+  const kx = 0.55 / keyLen;
+  const ky = 0.62 / keyLen;
+  const kz = 0.56 / keyLen;
+
+  const pixels = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    const theta = v * Math.PI; // 0 = zenith, pi = nadir
+    const sinT = Math.sin(theta);
+    const dy = Math.cos(theta);
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const phi = (u - 0.5) * Math.PI * 2;
+      const dx = sinT * Math.cos(phi);
+      const dz = sinT * Math.sin(phi);
+
+      const up = Math.max(0, dy);
+      const horizon = Math.pow(1 - Math.abs(dy), 3.2);
+      const ground = Math.max(0, -dy);
+
+      // Soft twilight skylight gradient + warm architectural bounce + soft key lobe
+      let r = 0.24 * up + 0.52 * horizon + 0.14 * ground + 0.08;
+      let g = 0.31 * up + 0.44 * horizon + 0.12 * ground + 0.08;
+      let b = 0.56 * up + 0.48 * horizon + 0.15 * ground + 0.12;
+
+      const keyDot = Math.max(0, dx * kx + dy * ky + dz * kz);
+      const keyLobe = Math.pow(keyDot, 12) * 2.8 + Math.pow(keyDot, 3) * 0.45;
+      r += keyLobe * 1.05;
+      g += keyLobe * 0.9;
+      b += keyLobe * 0.72;
+
+      // Subtle cool rim fill opposite key
+      const rimDot = Math.max(0, -dx * kx + Math.max(0, dy) * 0.45 - dz * kz);
+      const rimLobe = Math.pow(rimDot, 5) * 0.55;
+      r += rimLobe * 0.65;
+      g += rimLobe * 0.72;
+      b += rimLobe * 1.1;
+
+      const [rb, gb, bb, eb] = floatToRgbe(r, g, b);
+      const idx = (y * width + x) * 4;
+      pixels[idx] = rb;
+      pixels[idx + 1] = gb;
+      pixels[idx + 2] = bb;
+      pixels[idx + 3] = eb;
+    }
+  }
+  return Buffer.concat([header, pixels]);
+}
+
+// ---------------------------------------------------------------------------
+// Binary glTF 2.0 (.glb) Geometry Builder
+// ---------------------------------------------------------------------------
+class GlbBuilder {
+  constructor(name) {
+    this.name = name;
+    this.materials = [];
+    this.meshes = [];
+    this.nodes = [];
+    this.accessors = [];
+    this.bufferViews = [];
+    this.binChunks = [];
+    this.byteOffset = 0;
+  }
+
+  addMaterial({ name, color, metallic = 0.05, roughness = 0.75, emissive = null }) {
+    const idx = this.materials.length;
+    const mat = {
+      name,
+      pbrMetallicRoughness: {
+        baseColorFactor: [color[0], color[1], color[2], color[3] ?? 1],
+        metallicFactor: metallic,
+        roughnessFactor: roughness,
+      },
+    };
+    if (emissive) mat.emissiveFactor = emissive;
+    this.materials.push(mat);
+    return idx;
+  }
+
+  _appendBuffer(typedArray, target) {
+    const raw = Buffer.from(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength);
+    const pad = (4 - (raw.length % 4)) % 4;
+    const offset = this.byteOffset;
+    const viewIdx = this.bufferViews.length;
+    this.bufferViews.push({
+      buffer: 0,
+      byteOffset: offset,
+      byteLength: raw.length,
+      target,
+    });
+    this.binChunks.push(raw);
+    if (pad > 0) this.binChunks.push(Buffer.alloc(pad));
+    this.byteOffset += raw.length + pad;
+    return viewIdx;
+  }
+
+  addPart(name, part, materialIdx, translation = [0, 0, 0]) {
+    const { positions, normals, uvs, indices } = part;
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < positions.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        if (positions[i + k] < min[k]) min[k] = positions[i + k];
+        if (positions[i + k] > max[k]) max[k] = positions[i + k];
+      }
+    }
+
+    const posView = this._appendBuffer(new Float32Array(positions), 34962);
+    const normView = this._appendBuffer(new Float32Array(normals), 34962);
+    const uvView = this._appendBuffer(new Float32Array(uvs), 34962);
+    const idxView = this._appendBuffer(new Uint16Array(indices), 34963);
+
+    const posAcc = this.accessors.length;
+    this.accessors.push({ bufferView: posView, componentType: 5126, count: positions.length / 3, type: 'VEC3', min, max });
+    const normAcc = this.accessors.length;
+    this.accessors.push({ bufferView: normView, componentType: 5126, count: normals.length / 3, type: 'VEC3' });
+    const uvAcc = this.accessors.length;
+    this.accessors.push({ bufferView: uvView, componentType: 5126, count: uvs.length / 2, type: 'VEC2' });
+    const idxAcc = this.accessors.length;
+    this.accessors.push({ bufferView: idxView, componentType: 5123, count: indices.length, type: 'SCALAR' });
+
+    const meshIdx = this.meshes.length;
+    this.meshes.push({
+      name,
+      primitives: [
+        {
+          attributes: { POSITION: posAcc, NORMAL: normAcc, TEXCOORD_0: uvAcc },
+          indices: idxAcc,
+          material: materialIdx,
+        },
+      ],
+    });
+    const node = { name, mesh: meshIdx };
+    if (translation[0] !== 0 || translation[1] !== 0 || translation[2] !== 0) {
+      node.translation = translation;
+    }
+    this.nodes.push(node);
+  }
+
+  build() {
+    const bin = Buffer.concat(this.binChunks);
+    const gltf = {
+      asset: {
+        version: '2.0',
+        generator: 'Draftwork World Local Asset Generator (first-party)',
+        copyright: 'First-party project asset (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
+      },
+      scene: 0,
+      scenes: [{ name: this.name, nodes: this.nodes.map((_, i) => i) }],
+      nodes: this.nodes,
+      meshes: this.meshes,
+      materials: this.materials,
+      accessors: this.accessors,
+      bufferViews: this.bufferViews,
+      buffers: [{ byteLength: bin.length }],
+    };
+    const jsonRaw = Buffer.from(JSON.stringify(gltf), 'utf8');
+    const jsonPad = (4 - (jsonRaw.length % 4)) % 4;
+    const jsonBuf = jsonPad > 0 ? Buffer.concat([jsonRaw, Buffer.alloc(jsonPad, 0x20)]) : jsonRaw;
+
+    const totalLen = 12 + 8 + jsonBuf.length + 8 + bin.length;
+    const header = Buffer.alloc(12);
+    header.writeUInt32LE(0x46546c67, 0); // 'glTF'
+    header.writeUInt32LE(2, 4);
+    header.writeUInt32LE(totalLen, 8);
+
+    const jsonHeader = Buffer.alloc(8);
+    jsonHeader.writeUInt32LE(jsonBuf.length, 0);
+    jsonHeader.writeUInt32LE(0x4e4f534a, 4); // 'JSON'
+
+    const binHeader = Buffer.alloc(8);
+    binHeader.writeUInt32LE(bin.length, 0);
+    binHeader.writeUInt32LE(0x004e4942, 4); // 'BIN\0'
+
+    return Buffer.concat([header, jsonHeader, jsonBuf, binHeader, bin]);
+  }
+}
+
+function makeBox(w, h, d, cy = 0, cx = 0, cz = 0) {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const hd = d * 0.5;
+  const faces = [
+    { n: [0, 0, 1], v: [[-hw, -hh, hd], [hw, -hh, hd], [hw, hh, hd], [-hw, hh, hd]] },
+    { n: [0, 0, -1], v: [[hw, -hh, -hd], [-hw, -hh, -hd], [-hw, hh, -hd], [hw, hh, -hd]] },
+    { n: [1, 0, 0], v: [[hw, -hh, hd], [hw, -hh, -hd], [hw, hh, -hd], [hw, hh, hd]] },
+    { n: [-1, 0, 0], v: [[-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, hd], [-hw, hh, -hd]] },
+    { n: [0, 1, 0], v: [[-hw, hh, hd], [hw, hh, hd], [hw, hh, -hd], [-hw, hh, -hd]] },
+    { n: [0, -1, 0], v: [[-hw, -hh, -hd], [hw, -hh, -hd], [hw, -hh, hd], [-hw, -hh, hd]] },
+  ];
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const indices = [];
+  faces.forEach((f, fi) => {
+    const base = fi * 4;
+    for (const vert of f.v) {
+      positions.push(vert[0] + cx, vert[1] + cy, vert[2] + cz);
+      normals.push(f.n[0], f.n[1], f.n[2]);
+    }
+    uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  });
+  return { positions, normals, uvs, indices };
+}
+
+function makePrism(rBottom, rTop, h, segments, cy = 0, rotOffset = 0) {
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const indices = [];
+  const hh = h * 0.5;
+  const slope = (rBottom - rTop) / h;
+
+  // Side quads (flat/faceted crisp architectural look)
+  for (let i = 0; i < segments; i++) {
+    const a0 = (i / segments) * Math.PI * 2 + rotOffset;
+    const a1 = ((i + 1) / segments) * Math.PI * 2 + rotOffset;
+    const am = (a0 + a1) * 0.5;
+    const nx = Math.cos(am);
+    const nz = Math.sin(am);
+    const ny = slope;
+    const nl = Math.hypot(nx, ny, nz);
+    const base = positions.length / 3;
+    const x0b = Math.cos(a0) * rBottom;
+    const z0b = Math.sin(a0) * rBottom;
+    const x1b = Math.cos(a1) * rBottom;
+    const z1b = Math.sin(a1) * rBottom;
+    const x0t = Math.cos(a0) * rTop;
+    const z0t = Math.sin(a0) * rTop;
+    const x1t = Math.cos(a1) * rTop;
+    const z1t = Math.sin(a1) * rTop;
+
+    positions.push(x0b, -hh + cy, z0b, x1b, -hh + cy, z1b, x1t, hh + cy, z1t, x0t, hh + cy, z0t);
+    for (let k = 0; k < 4; k++) normals.push(nx / nl, ny / nl, nz / nl);
+    uvs.push(i / segments, 0, (i + 1) / segments, 0, (i + 1) / segments, 1, i / segments, 1);
+    indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  }
+
+  // Top cap
+  if (rTop > 1e-4) {
+    const tc = positions.length / 3;
+    positions.push(0, hh + cy, 0);
+    normals.push(0, 1, 0);
+    uvs.push(0.5, 0.5);
+    for (let i = 0; i < segments; i++) {
+      const a = (i / segments) * Math.PI * 2 + rotOffset;
+      positions.push(Math.cos(a) * rTop, hh + cy, Math.sin(a) * rTop);
+      normals.push(0, 1, 0);
+      uvs.push(Math.cos(a) * 0.5 + 0.5, Math.sin(a) * 0.5 + 0.5);
+    }
+    for (let i = 0; i < segments; i++) {
+      indices.push(tc, tc + 1 + ((i + 1) % segments), tc + 1 + i);
+    }
+  }
+
+  // Bottom cap
+  if (rBottom > 1e-4) {
+    const bc = positions.length / 3;
+    positions.push(0, -hh + cy, 0);
+    normals.push(0, -1, 0);
+    uvs.push(0.5, 0.5);
+    for (let i = 0; i < segments; i++) {
+      const a = (i / segments) * Math.PI * 2 + rotOffset;
+      positions.push(Math.cos(a) * rBottom, -hh + cy, Math.sin(a) * rBottom);
+      normals.push(0, -1, 0);
+      uvs.push(Math.cos(a) * 0.5 + 0.5, Math.sin(a) * 0.5 + 0.5);
+    }
+    for (let i = 0; i < segments; i++) {
+      indices.push(bc, bc + 1 + i, bc + 1 + ((i + 1) % segments));
+    }
+  }
+
+  return { positions, normals, uvs, indices };
+}
+
+function makeTorus(majorR, minorR, majorSegs = 20, minorSegs = 10, cy = 0, tiltX = 0, tiltZ = 0) {
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const indices = [];
+  const cxT = Math.cos(tiltX);
+  const sxT = Math.sin(tiltX);
+  const czT = Math.cos(tiltZ);
+  const szT = Math.sin(tiltZ);
+  const xform = (x, y, z) => {
+    const y1 = y * cxT - z * sxT;
+    const z1 = y * sxT + z * cxT;
+    const x2 = x * czT - y1 * szT;
+    const y2 = x * szT + y1 * czT;
+    return [x2, y2, z1];
+  };
+
+  for (let i = 0; i <= majorSegs; i++) {
+    const u = (i / majorSegs) * Math.PI * 2;
+    const cu = Math.cos(u);
+    const su = Math.sin(u);
+    for (let j = 0; j <= minorSegs; j++) {
+      const v = (j / minorSegs) * Math.PI * 2;
+      const cv = Math.cos(v);
+      const sv = Math.sin(v);
+      const px = (majorR + minorR * cv) * cu;
+      const py = minorR * sv;
+      const pz = (majorR + minorR * cv) * su;
+      const [tx, ty, tz] = xform(px, py, pz);
+      const [nx, ny, nz] = xform(cv * cu, sv, cv * su);
+      positions.push(tx, ty + cy, tz);
+      normals.push(nx, ny, nz);
+      uvs.push(i / majorSegs, j / minorSegs);
+    }
+  }
+
+  const row = minorSegs + 1;
+  for (let i = 0; i < majorSegs; i++) {
+    for (let j = 0; j < minorSegs; j++) {
+      const a = i * row + j;
+      const b = (i + 1) * row + j;
+      const c = (i + 1) * row + j + 1;
+      const d = i * row + j + 1;
+      indices.push(a, d, b, b, d, c);
+    }
+  }
+  return { positions, normals, uvs, indices };
+}
+
+// ---------------------------------------------------------------------------
+// 6 Sculpted Draftwork World GLB Models
+// ---------------------------------------------------------------------------
+function buildNexusWaystoneGlb() {
+  const b = new GlbBuilder('nexus-waystone');
+  const travertine = b.addMaterial({ name: 'Travertine', color: [0.91, 0.84, 0.72, 1], metallic: 0.04, roughness: 0.82 });
+  const slate = b.addMaterial({ name: 'Slate', color: [0.22, 0.26, 0.36, 1], metallic: 0.25, roughness: 0.56 });
+  const bronze = b.addMaterial({ name: 'Bronze', color: [0.78, 0.52, 0.29, 1], metallic: 0.85, roughness: 0.28 });
+  const beacon = b.addMaterial({ name: 'BeaconGlow', color: [0.98, 0.94, 0.82, 1], metallic: 0.1, roughness: 0.2, emissive: [0.58, 0.44, 0.22] });
+
+  b.addPart('plinth-tier-1', makePrism(3.4, 3.1, 0.42, 8, 0.21, Math.PI / 8), travertine);
+  b.addPart('plinth-tier-2', makePrism(2.5, 2.25, 0.46, 8, 0.65, Math.PI / 8), slate);
+  b.addPart('plinth-collar', makePrism(1.65, 1.45, 0.18, 8, 0.97, Math.PI / 8), bronze);
+  b.addPart('spire-shaft', makePrism(0.95, 0.42, 5.2, 6, 3.65, 0), travertine);
+  b.addPart('spire-cap', makePrism(0.42, 0.02, 1.15, 6, 6.82, 0), beacon);
+  b.addPart('ring-lower', makeTorus(1.82, 0.09, 24, 10, 2.85, 0.26, 0.18), bronze);
+  b.addPart('ring-upper', makeTorus(1.42, 0.075, 24, 10, 4.45, -0.32, 0.24), bronze);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    b.addPart(`buttress-${i}`, makeBox(0.32, 2.25, 0.72, 2.0, Math.cos(a) * 1.18, Math.sin(a) * 1.18), slate);
+  }
+  return b.build();
+}
+
+function buildArchiveMonolithGlb() {
+  const b = new GlbBuilder('archive-monolith');
+  const marble = b.addMaterial({ name: 'Limestone', color: [0.92, 0.89, 0.82, 1], metallic: 0.04, roughness: 0.78 });
+  const walnut = b.addMaterial({ name: 'Walnut', color: [0.36, 0.24, 0.17, 1], metallic: 0.05, roughness: 0.68 });
+  const brass = b.addMaterial({ name: 'Brass', color: [0.81, 0.63, 0.32, 1], metallic: 0.88, roughness: 0.26 });
+
+  b.addPart('base-plinth', makeBox(2.8, 0.34, 1.4, 0.17), marble);
+  b.addPart('base-trim', makeBox(2.55, 0.08, 1.18, 0.38), brass);
+  b.addPart('stele-body', makeBox(1.8, 3.6, 0.56, 2.22), walnut);
+  b.addPart('stele-inlay', makeBox(1.22, 2.9, 0.62, 2.26), marble);
+  b.addPart('stele-frame-l', makeBox(0.14, 3.7, 0.66, 2.27, -0.92, 0), brass);
+  b.addPart('stele-frame-r', makeBox(0.14, 3.7, 0.66, 2.27, 0.92, 0), brass);
+  b.addPart('crown-cap', makePrism(1.25, 0.92, 0.42, 4, 4.24, Math.PI / 4), marble);
+  return b.build();
+}
+
+function buildObservatoryOrreryGlb() {
+  const b = new GlbBuilder('observatory-orrery');
+  const slate = b.addMaterial({ name: 'DarkSlate', color: [0.21, 0.25, 0.34, 1], metallic: 0.35, roughness: 0.5 });
+  const brass = b.addMaterial({ name: 'Brass', color: [0.82, 0.62, 0.31, 1], metallic: 0.9, roughness: 0.24 });
+  const teal = b.addMaterial({ name: 'CelestialTeal', color: [0.24, 0.62, 0.72, 1], metallic: 0.15, roughness: 0.3, emissive: [0.09, 0.24, 0.29] });
+
+  b.addPart('pedestal-base', makePrism(1.15, 0.95, 0.36, 12, 0.18), slate);
+  b.addPart('pedestal-stem', makePrism(0.28, 0.22, 1.45, 10, 1.08), brass);
+  b.addPart('meridian-outer', makeTorus(1.1, 0.065, 24, 10, 2.95, 0.42, 0), brass);
+  b.addPart('meridian-inner', makeTorus(0.84, 0.05, 22, 10, 2.95, -0.35, 0.55), brass);
+  b.addPart('ecliptic', makeTorus(0.6, 0.04, 20, 8, 2.95, 0.18, -0.45), slate);
+  b.addPart('core-globe', makePrism(0.26, 0.26, 0.52, 12, 2.95), teal);
+  return b.build();
+}
+
+function buildWorkstationConsoleGlb() {
+  const b = new GlbBuilder('workstation-console');
+  const oak = b.addMaterial({ name: 'WarmOak', color: [0.72, 0.51, 0.34, 1], metallic: 0.03, roughness: 0.72 });
+  const slate = b.addMaterial({ name: 'ConsoleSlate', color: [0.16, 0.19, 0.26, 1], metallic: 0.45, roughness: 0.42 });
+  const screen = b.addMaterial({ name: 'ScreenGlass', color: [0.21, 0.38, 0.54, 1], metallic: 0.2, roughness: 0.16, emissive: [0.08, 0.16, 0.24] });
+  const bronze = b.addMaterial({ name: 'BronzeTrim', color: [0.74, 0.5, 0.28, 1], metallic: 0.82, roughness: 0.3 });
+
+  b.addPart('leg-l', makeBox(0.12, 0.74, 0.66, 0.37, -0.78, 0), slate);
+  b.addPart('leg-r', makeBox(0.12, 0.74, 0.66, 0.37, 0.78, 0), slate);
+  b.addPart('cross-rail', makeBox(1.5, 0.14, 0.08, 0.28, 0, -0.24), bronze);
+  b.addPart('desktop', makeBox(1.9, 0.08, 0.86, 0.78, 0, 0), oak);
+  b.addPart('stand', makeBox(0.16, 0.36, 0.08, 1.0, 0, -0.2), slate);
+  b.addPart('display-frame', makeBox(0.92, 0.54, 0.05, 1.24, 0, -0.18), slate);
+  b.addPart('display-panel', makeBox(0.84, 0.46, 0.02, 1.24, 0, -0.145), screen);
+  b.addPart('keyboard', makeBox(0.52, 0.03, 0.2, 0.835, 0, 0.18), slate);
+  return b.build();
+}
+
+function buildLoungePlanterGlb() {
+  const b = new GlbBuilder('lounge-planter');
+  const ceramic = b.addMaterial({ name: 'Ceramic', color: [0.85, 0.8, 0.72, 1], metallic: 0.05, roughness: 0.65 });
+  const bronze = b.addMaterial({ name: 'BronzeRim', color: [0.76, 0.51, 0.28, 1], metallic: 0.82, roughness: 0.28 });
+  const bark = b.addMaterial({ name: 'Bark', color: [0.42, 0.29, 0.2, 1], metallic: 0.0, roughness: 0.9 });
+  const leafDark = b.addMaterial({ name: 'LeafDeep', color: [0.24, 0.42, 0.28, 1], metallic: 0.02, roughness: 0.82 });
+  const leafBright = b.addMaterial({ name: 'LeafBright', color: [0.44, 0.63, 0.4, 1], metallic: 0.02, roughness: 0.78 });
+
+  b.addPart('pot', makePrism(0.42, 0.54, 0.62, 12, 0.31), ceramic);
+  b.addPart('rim', makePrism(0.56, 0.56, 0.07, 12, 0.62), bronze);
+  b.addPart('trunk', makePrism(0.06, 0.045, 0.88, 8, 1.04), bark);
+  b.addPart('canopy-core', makePrism(0.48, 0.28, 0.62, 10, 1.56), leafDark);
+  b.addPart('canopy-crown', makePrism(0.32, 0.08, 0.48, 8, 1.98), leafBright);
+  return b.build();
+}
+
+function buildTransitKioskGlb() {
+  const b = new GlbBuilder('transit-kiosk');
+  const slate = b.addMaterial({ name: 'KioskSlate', color: [0.2, 0.24, 0.32, 1], metallic: 0.48, roughness: 0.38 });
+  const brass = b.addMaterial({ name: 'BrassBand', color: [0.79, 0.56, 0.31, 1], metallic: 0.85, roughness: 0.26 });
+  const panel = b.addMaterial({ name: 'MapDisplay', color: [0.89, 0.86, 0.79, 1], metallic: 0.05, roughness: 0.35, emissive: [0.24, 0.22, 0.16] });
+  const beacon = b.addMaterial({ name: 'WayfindingBeacon', color: [0.25, 0.66, 0.75, 1], metallic: 0.1, roughness: 0.25, emissive: [0.1, 0.34, 0.42] });
+
+  b.addPart('base', makeBox(1.16, 0.16, 0.62, 0.08), slate);
+  b.addPart('plinth-band', makeBox(1.02, 0.06, 0.5, 0.19), brass);
+  b.addPart('pylon', makeBox(0.88, 2.38, 0.32, 1.41), slate);
+  b.addPart('screen-front', makeBox(0.68, 1.08, 0.04, 1.52, 0, 0.17), panel);
+  b.addPart('screen-back', makeBox(0.68, 1.08, 0.04, 1.52, 0, -0.17), panel);
+  b.addPart('beacon-strip', makeBox(0.76, 0.12, 0.38, 2.42), beacon);
+  b.addPart('cap', makeBox(0.98, 0.1, 0.44, 2.65), brass);
+  return b.build();
+}
+
+// ---------------------------------------------------------------------------
+// Execute generation & record exact SHA-256 + byte lengths
+// ---------------------------------------------------------------------------
+const checksums = {};
+
+function writeTracked(relPublicPath, buffer) {
+  const absPath = path.join(ROOT, 'public', relPublicPath.replace(/^\//, ''));
+  fs.mkdirSync(path.dirname(absPath), { recursive: true });
+  fs.writeFileSync(absPath, buffer);
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+  checksums[relPublicPath] = { bytes: buffer.length, sha256 };
+  console.log(`  generated ${relPublicPath} (${(buffer.length / 1024).toFixed(1)} KB, sha256:${sha256.slice(0, 12)}…)`);
+}
+
+console.log('Generating first-party Draftwork World models…');
+writeTracked('/assets/models/nexus-waystone.glb', buildNexusWaystoneGlb());
+writeTracked('/assets/models/archive-monolith.glb', buildArchiveMonolithGlb());
+writeTracked('/assets/models/observatory-orrery.glb', buildObservatoryOrreryGlb());
+writeTracked('/assets/models/workstation-console.glb', buildWorkstationConsoleGlb());
+writeTracked('/assets/models/lounge-planter.glb', buildLoungePlanterGlb());
+writeTracked('/assets/models/transit-kiosk.glb', buildTransitKioskGlb());
+
+console.log('Generating seamless power-of-2 architectural textures…');
+writeTracked('/assets/textures/travertine-albedo.png', generateTravertineTexture(512));
+writeTracked('/assets/textures/warm-oak-albedo.png', generateWarmOakTexture(512));
+writeTracked('/assets/textures/architectural-concrete-albedo.png', generateConcreteTexture(256));
+writeTracked('/assets/textures/plaza-terrazzo-albedo.png', generatePlazaTerrazzoTexture(512));
+writeTracked('/assets/textures/stone-normal.png', generateStoneNormalMap(256));
+
+console.log('Generating local Radiance RGBE HDR environment…');
+writeTracked('/assets/env/draftwork-twilight.hdr', generateTwilightHdr(128, 64));
+
+console.log('Syncing verified local Three.js decoders (Apache-2.0)…');
+const copyDecoder = (srcRel, destPublicRel) => {
+  const srcAbs = path.join(ROOT, srcRel);
+  const buf = fs.readFileSync(srcAbs);
+  writeTracked(destPublicRel, buf);
+};
+copyDecoder('node_modules/three/examples/jsm/libs/draco/draco_decoder.wasm', '/assets/decoders/draco/draco_decoder.wasm');
+copyDecoder('node_modules/three/examples/jsm/libs/draco/draco_wasm_wrapper.js', '/assets/decoders/draco/draco_wasm_wrapper.js');
+copyDecoder('node_modules/three/examples/jsm/libs/basis/basis_transcoder.wasm', '/assets/decoders/basis/basis_transcoder.wasm');
+copyDecoder('node_modules/three/examples/jsm/libs/basis/basis_transcoder.js', '/assets/decoders/basis/basis_transcoder.js');
+
+fs.mkdirSync(path.dirname(CHECKSUMS_PATH), { recursive: true });
+fs.writeFileSync(CHECKSUMS_PATH, `${JSON.stringify(checksums, null, 2)}\n`, 'utf8');
+console.log(`\nWrote ${Object.keys(checksums).length} checksums to src/lib/worldAssetChecksums.json`);

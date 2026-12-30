@@ -186,25 +186,25 @@ export interface ArchitectureKitResources {
     upholsterySlate: THREE.MeshToonMaterial;
     upholsteryMoss: THREE.MeshToonMaterial;
     upholsteryPlum: THREE.MeshToonMaterial;
-    serverBody: THREE.MeshStandardMaterial;
-    serverTrim: THREE.MeshStandardMaterial;
+    serverBody: THREE.MeshToonMaterial;
+    serverTrim: THREE.MeshToonMaterial;
     ledCyan: THREE.MeshBasicMaterial;
     ledAmber: THREE.MeshBasicMaterial;
     ledGreen: THREE.MeshBasicMaterial;
-    trophyGold: THREE.MeshStandardMaterial;
-    trophySilver: THREE.MeshStandardMaterial;
+    trophyGold: THREE.MeshToonMaterial;
+    trophySilver: THREE.MeshToonMaterial;
     pedestalMarble: THREE.MeshToonMaterial;
     displayScreen: THREE.MeshBasicMaterial;
     pinPaper: THREE.MeshToonMaterial;
     chalkBoard: THREE.MeshToonMaterial;
     rugNeutral: THREE.MeshToonMaterial;
     lampShade: THREE.MeshToonMaterial;
-    slateDark: THREE.MeshStandardMaterial;
+    slateDark: THREE.MeshToonMaterial;
     ceilingBaffle: THREE.MeshToonMaterial;
   };
   bookMats: THREE.MeshToonMaterial[];
   rugMatCache: Map<string, THREE.MeshToonMaterial>;
-  bezelMatCache: Map<string, THREE.MeshStandardMaterial>;
+  bezelMatCache: Map<string, THREE.MeshToonMaterial>;
   accentMatCache: Map<string, THREE.MeshBasicMaterial>;
   disposables: Array<THREE.BufferGeometry | THREE.Material>;
 }
@@ -253,20 +253,20 @@ export function createArchitectureKitResources(
       upholsterySlate: toon(0x4b5563),
       upholsteryMoss: toon(0x496152),
       upholsteryPlum: toon(0x5d4c68),
-      serverBody: trackMat(new THREE.MeshStandardMaterial({ color: 0x1a202c, roughness: 0.45, metalness: 0.58 })),
-      serverTrim: trackMat(new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.35, metalness: 0.7 })),
-      ledCyan: trackMat(new THREE.MeshBasicMaterial({ color: 0x22d3ee })),
-      ledAmber: trackMat(new THREE.MeshBasicMaterial({ color: 0xf59e0b })),
-      ledGreen: trackMat(new THREE.MeshBasicMaterial({ color: 0x10b981 })),
-      trophyGold: trackMat(new THREE.MeshStandardMaterial({ color: 0xd4a44a, roughness: 0.28, metalness: 0.85 })),
-      trophySilver: trackMat(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.88 })),
-      pedestalMarble: toon(0xe6dfd3),
-      displayScreen: trackMat(new THREE.MeshBasicMaterial({ color: 0x18202c })),
-      pinPaper: toon(0xf1e8d6),
+      serverBody: toon(0x283142),
+      serverTrim: toon(0x46546b),
+      ledCyan: trackMat(new THREE.MeshBasicMaterial({ color: 0x3b8f9e })),
+      ledAmber: trackMat(new THREE.MeshBasicMaterial({ color: 0xd9873b })),
+      ledGreen: trackMat(new THREE.MeshBasicMaterial({ color: 0x3d8a6d })),
+      trophyGold: toon(0xd4a44a, 0xc78d2c, 0.08),
+      trophySilver: toon(0xc4d0de),
+      pedestalMarble: toon(0xe8e0d2),
+      displayScreen: trackMat(new THREE.MeshBasicMaterial({ color: 0x1d2436 })),
+      pinPaper: toon(0xf5ede0),
       chalkBoard: toon(0x2f4b47),
-      rugNeutral: toon(0xe3d4b8),
-      lampShade: toon(0xfff1cf, 0xffd58a, 0.35),
-      slateDark: trackMat(new THREE.MeshStandardMaterial({ color: 0x232936, roughness: 0.42, metalness: 0.55 })),
+      rugNeutral: toon(0xe5d7bc),
+      lampShade: toon(0xfff1cf, 0xffd58a, 0.3),
+      slateDark: toon(0x2d3548),
       ceilingBaffle: toon(0xcabaa5),
     },
     bookMats,
@@ -295,25 +295,25 @@ function getCachedToon(
 
 function getCachedBezel(
   kit: ArchitectureKitResources,
+  lib: NocturneMaterialLibrary,
   style: DistrictArchitecturalIdentity['bezelStyle'],
-): THREE.MeshStandardMaterial {
+): THREE.MeshToonMaterial {
   const existing = kit.bezelMatCache.get(style);
   if (existing) return existing;
   const colorMap: Record<DistrictArchitecturalIdentity['bezelStyle'], number> = {
-    'civic-bronze': 0x5c4a32,
-    'studio-titanium': 0x202632,
-    'ops-slate': 0x25283a,
-    'archive-walnut': 0x3f2b1e,
-    'observatory-brass': 0x625031,
-    'commons-oak': 0x553d29,
-    'arena-graphite': 0x181c24,
-    'exchange-marble': 0x343a44,
-    'academy-ash': 0x3d3630,
+    'civic-bronze': 0x6e5436,
+    'studio-titanium': 0x364054,
+    'ops-slate': 0x373c57,
+    'archive-walnut': 0x523828,
+    'observatory-brass': 0x7a6038,
+    'commons-oak': 0x694c34,
+    'arena-graphite': 0x2b3142,
+    'exchange-marble': 0x464e5c,
+    'academy-ash': 0x4f463d,
   };
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshToonMaterial({
     color: colorMap[style],
-    roughness: 0.36,
-    metalness: 0.62,
+    gradientMap: lib.toonGradient,
   });
   kit.bezelMatCache.set(style, mat);
   kit.disposables.push(mat);
@@ -744,7 +744,7 @@ export function populateRoomComposition(
   const isNorthHud = comp.hudMount.wall === 'north';
   const hudWallZLocal = comp.hudMount.localCenter.z;
   const wallFaceOffset = isNorthHud ? 0.08 : -0.08;
-  const trimMat = getCachedBezel(kit, comp.hudMount.bezelStyle);
+  const trimMat = getCachedBezel(kit, lib, comp.hudMount.bezelStyle);
   const accentMat = getCachedAccent(kit, comp.hudMount.accentHex);
 
   if (comp.roomId !== 'cn-arrival-atrium' && comp.roomId !== 'ac-entrance' && rW >= 8) {
@@ -837,7 +837,7 @@ export function populateRoomComposition(
       },
       disposables: displayDisposables,
       getBezelMat: (tone) =>
-        getCachedBezel(kit, tone as DistrictArchitecturalIdentity['bezelStyle']),
+        getCachedBezel(kit, lib, tone as DistrictArchitecturalIdentity['bezelStyle']),
       getAccentMat: (hex) => getCachedAccent(kit, hex),
       addStaticPart: (geo, mat, w, h, d, x, y, z, opts) =>
         batcher.addBox(geo, mat, w, h, d, x, y, z, opts),

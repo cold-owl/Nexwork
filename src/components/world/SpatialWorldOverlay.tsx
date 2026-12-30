@@ -864,114 +864,76 @@ export function SpatialWorldOverlay() {
             />
           </div>
           <div
-            className="pointer-events-none fixed right-4 flex flex-col gap-2"
+            className="pointer-events-none fixed right-3 flex flex-col items-end gap-2"
             style={{
               zIndex: SPATIAL_OVERLAY_Z.hudRail,
-              bottom: `max(${Math.max(layout.joystick.bottomPx, ownership.showExitWalk ? layout.exitWalk.bottomPx + 46 : 8)}px, env(safe-area-inset-bottom))`,
+              bottom: `max(${Math.max(layout.joystick.bottomPx, ownership.showExitWalk ? layout.exitWalk.bottomPx + 48 : 12)}px, env(safe-area-inset-bottom))`,
             }}
           >
             {!playerTransforming && playerForm === 'character' ? (
-              <>
-                <button
-                  type="button"
-                  aria-label="Jump"
-                  onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_JUMP_EVENT))}
-                  className={`pointer-events-auto rounded-full border-2 border-[var(--sketch-outline)]/70 bg-canvas/90 text-ink font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                    layout.viewportClass === 'tablet' ? 'w-[64px] h-[56px]' : 'w-[58px] h-[52px]'
-                  }`}
-                >
-                  JUMP
-                </button>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   aria-label="Dash"
                   onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_DASH_EVENT))}
-                  className={`pointer-events-auto rounded-full border-2 border-accent/70 bg-accent-solid text-white font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                    layout.viewportClass === 'tablet' ? 'w-[64px] h-[56px]' : 'w-[58px] h-[52px]'
-                  }`}
+                  className="pointer-events-auto min-w-[48px] min-h-[48px] px-2 rounded-full border border-white/25 bg-white/15 backdrop-blur-md text-white font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
                 >
                   DASH
                 </button>
-              </>
+                <button
+                  type="button"
+                  aria-label="Jump"
+                  onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_JUMP_EVENT))}
+                  className="pointer-events-auto min-w-[52px] min-h-[52px] px-2 rounded-full border border-white/22 bg-[#0d1016]/85 backdrop-blur-md text-[#f2f5f9] font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
+                >
+                  JUMP
+                </button>
+              </div>
             ) : null}
             {!playerTransforming && playerForm === 'vehicle' ? (
-              <button
-                ref={boostBtnRef}
-                type="button"
-                aria-label="Hold boost"
-                onPointerDown={(event) => {
-                  if (boostPointerIdRef.current !== null && boostPointerIdRef.current !== event.pointerId) return;
-                  boostPointerIdRef.current = event.pointerId;
-                  boostActiveRef.current = true;
-                  try {
-                    event.currentTarget.setPointerCapture(event.pointerId);
-                  } catch {
-                    // Ignore capture errors on synthetic pointers
-                  }
-                  window.dispatchEvent(new CustomEvent(NOCTURNE_VEHICLE_BOOST_EVENT, { detail: true }));
-                }}
-                onPointerUp={(event) => {
-                  if (boostPointerIdRef.current !== null && event.pointerId !== boostPointerIdRef.current) return;
-                  resetBoost(false);
-                }}
-                onPointerCancel={(event) => {
-                  if (boostPointerIdRef.current !== null && event.pointerId !== boostPointerIdRef.current) return;
-                  resetBoost(false);
-                }}
-                onLostPointerCapture={(event) => {
-                  if (boostPointerIdRef.current !== null && event.pointerId !== boostPointerIdRef.current) return;
-                  resetBoost(false);
-                }}
-                className={`pointer-events-auto rounded-full border-2 border-accent/80 bg-accent-solid text-white font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                  layout.viewportClass === 'tablet' ? 'w-[64px] h-[56px]' : 'w-[58px] h-[52px]'
-                }`}
-                style={{ touchAction: 'none' }}
-              >
-                BOOST
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="Return to character"
+                  onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT))}
+                  className="pointer-events-auto min-w-[48px] min-h-[48px] px-2 rounded-full border border-white/20 bg-[#0d1016]/85 backdrop-blur-md text-[#c8d0dc] font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
+                >
+                  WALK
+                </button>
+                <button
+                  ref={boostBtnRef}
+                  type="button"
+                  aria-label="Hold boost"
+                  onPointerDown={(event) => {
+                    if (boostPointerIdRef.current !== null && boostPointerIdRef.current !== event.pointerId) return;
+                    boostPointerIdRef.current = event.pointerId;
+                    boostActiveRef.current = true;
+                    try {
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                    } catch {
+                      // Ignore capture errors on synthetic pointers
+                    }
+                    window.dispatchEvent(new CustomEvent(NOCTURNE_VEHICLE_BOOST_EVENT, { detail: true }));
+                  }}
+                  onPointerUp={(event) => {
+                    if (boostPointerIdRef.current !== null && event.pointerId !== boostPointerIdRef.current) return;
+                    resetBoost(false);
+                  }}
+                  onPointerCancel={(event) => {
+                    if (boostPointerIdRef.current !== null && event.pointerId !== boostPointerIdRef.current) return;
+                    resetBoost(false);
+                  }}
+                  onLostPointerCapture={(event) => {
+                    if (boostPointerIdRef.current !== null && event.pointerId !== boostPointerIdRef.current) return;
+                    resetBoost(false);
+                  }}
+                  className="pointer-events-auto min-w-[56px] min-h-[56px] px-2 rounded-full border border-accent/80 bg-accent-solid text-white font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
+                  style={{ touchAction: 'none' }}
+                >
+                  BOOST
+                </button>
+              </div>
             ) : null}
-            <button
-              type="button"
-              aria-label={
-                renderSettings.cameraMode === 'third-person'
-                  ? 'Switch to first-person camera'
-                  : 'Switch to third-person camera'
-              }
-              title={
-                renderSettings.cameraMode === 'third-person'
-                  ? 'First-person camera'
-                  : 'Third-person camera'
-              }
-              data-testid="touch-camera-toggle"
-              onClick={() =>
-                updateRenderSettings({
-                  cameraMode: renderSettings.cameraMode === 'third-person' ? 'first-person' : 'third-person',
-                })
-              }
-              className={`pointer-events-auto rounded-full border-2 border-[var(--sketch-outline)]/60 bg-canvas/90 text-ink font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                layout.viewportClass === 'tablet' ? 'w-[64px] h-[56px]' : 'w-[58px] h-[52px]'
-              }`}
-            >
-              {renderSettings.cameraMode === 'third-person' ? '1P' : '3P'}
-            </button>
-            <button
-              type="button"
-              aria-label={
-                playerTransforming
-                  ? 'Transformation in progress'
-                  : playerForm === 'vehicle'
-                    ? 'Return to character'
-                    : 'Transform into hover vehicle'
-              }
-              title={playerTransforming ? 'Transformation in progress' : playerForm === 'vehicle' ? 'Return to character' : 'Transform into hover vehicle'}
-              disabled={playerTransforming}
-              onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT))}
-              className={`pointer-events-auto rounded-full border-2 border-[#4e9eaa]/80 bg-[#142a35]/95 text-[#aeeaf2] font-mono text-[9px] font-bold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-55 ${
-                layout.viewportClass === 'tablet' ? 'w-[64px] h-[56px]' : 'w-[58px] h-[52px]'
-              }`}
-            >
-              {playerTransforming ? 'SHIFT' : playerForm === 'vehicle' ? 'WALK' : 'VEH'}
-            </button>
           </div>
         </>
       ) : null}

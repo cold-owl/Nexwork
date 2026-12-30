@@ -9,8 +9,10 @@ import {
   Compass,
   DoorOpen,
   Moon,
+  MoreHorizontal,
   Plus,
   Search,
+  Settings,
   SlidersHorizontal,
   Star,
   Sun,
@@ -46,10 +48,11 @@ import {
   type DynamicRouteContext,
 } from '../../lib/nocturneEndpointRegistry';
 import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
-import { getNextPinnedWorkstation, type WorkstationSwitchDirection } from '../../lib/workstationSwitcher';
 import {
-  NOCTURNE_HOME_ROAM_EVENT,
-} from '../../lib/nocturneEvents';
+  getNextPinnedWorkstation,
+  type WorkstationSwitchDirection,
+} from '../../lib/workstationSwitcher';
+import { NOCTURNE_HOME_ROAM_EVENT } from '../../lib/nocturneEvents';
 import {
   isPhysicalSearchResult,
   queryUnifiedWorld,
@@ -67,11 +70,14 @@ interface ExtensionSearchHit {
 }
 
 /**
- * MINIMAL GLOBAL TOP BAR — The single persistent global utility layer.
- * Contains strictly:
- *   1. One inline global search field (unified world + rooms + Academy + API search).
- *   2. Current location & location switcher (all 9 districts, rooms, recent stops, Archive docs).
- *   3. A few essential shortcuts (back, theme, display calibration, account).
+ * UNIFIED SINGLE-BAR GLOBAL NAVIGATION
+ *
+ * Simplified daily-work chrome strictly organized into:
+ *   1. Left: contextual Back + Brand + Current Location trigger (opens directory).
+ *   2. Center: ONE universal search/location entry point (`⌘K` / `/`) that drives
+ *      both the quick command dropdown and the full location directory filter.
+ *   3. Right: Work/World mode switch, one-click pinned workstation switch,
+ *      People, and progressive-disclosure Utilities menu (Pin, Theme, Display, Account).
  */
 export function UnifiedTopBar() {
   const navigate = useNavigate();
@@ -98,18 +104,23 @@ export function UnifiedTopBar() {
 
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [activeResultIdx, setActiveResultIdx] = useState(0);
   const [remote, setRemote] = useState<SearchResults | null>(null);
   const [extHits, setExtHits] = useState<ExtensionSearchHit[]>([]);
   const [loadingRemote, setLoadingRemote] = useState(false);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [switcherFilter, setSwitcherFilter] = useState('');
   const [expandedDistrictId, setExpandedDistrictId] = useState<MasterplanDistrictId | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  const moreWrapRef = useRef<HTMLDivElement | null>(null);
+  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const switcherButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!worldEligible && settingsOpen) {
@@ -127,7 +138,25 @@ export function UnifiedTopBar() {
       ? DISTRICT_INK_ACCENTS[currentPlace.id].dark
       : DISTRICT_INK_ACCENTS[currentPlace.id].light;
 
-  // Global keyboard shortcuts: Cmd/Ctrl+K or '/' focus the single top-bar search input
+  const focusPrimarySearch = useCallback(() => {
+    setSwitcherOpen(false);
+    setSettingsOpen(false);
+    setMoreOpen(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 640) {
+      setMobileSearchOpen(true);
+      setSearchOpen(true);
+      window.requestAnimationFrame(() => {
+        mobileSearchInputRef.current?.focus();
+        mobileSearchInputRef.current?.select();
+      });
+    } else {
+      setSearchOpen(true);
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    }
+  }, []);
+
+  // Global keyboard shortcuts + escape arbitration + outside click dismissal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -140,35 +169,29 @@ export function UnifiedTopBar() {
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setSwitcherOpen(false);
-        setSettingsOpen(false);
-        setSearchOpen(true);
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        focusPrimarySearch();
       } else if (!isEditable && e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
-        setSwitcherOpen(false);
-        setSettingsOpen(false);
-        setSearchOpen(true);
-        searchInputRef.current?.focus();
+        focusPrimarySearch();
       }
     };
 
     const onOpenPalette = () => {
-      setSwitcherOpen(false);
-      setSettingsOpen(false);
-      setSearchOpen(true);
-      searchInputRef.current?.focus();
+      focusPrimarySearch();
     };
 
     const onClickOutside = (e: MouseEvent) => {
-      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+      const node = e.target as Node;
+      if (searchWrapRef.current && !searchWrapRef.current.contains(node)) {
         setSearchOpen(false);
+      }
+      if (moreWrapRef.current && !moreWrapRef.current.contains(node)) {
+        setMoreOpen(false);
       }
     };
 
     const cleanups: Array<() => void> = [];
-    if (searchOpen) {
+    if (searchOpen || mobileSearchOpen) {
       cleanups.push(
         escapeArbiter.register({
           id: 'unified-topbar-search',
@@ -176,24 +199,32 @@ export function UnifiedTopBar() {
           allowInEditable: true,
           handle: () => {
             setSearchOpen(false);
+            setMobileSearchOpen(false);
             searchInputRef.current?.blur();
+            mobileSearchInputRef.current?.blur();
             return true;
           },
         }),
       );
     }
-    if (switcherOpen || settingsOpen) {
+    if (moreOpen || switcherOpen || settingsOpen) {
       cleanups.push(
         escapeArbiter.register({
           id: 'unified-topbar-popover',
           priority: 'hud-control',
           handle: () => {
-            if (switcherOpen) {
-              setSwitcherOpen(false);
+            if (moreOpen) {
+              setMoreOpen(false);
+              moreButtonRef.current?.focus();
               return true;
             }
             if (settingsOpen) {
               setSettingsOpen(false);
+              return true;
+            }
+            if (switcherOpen) {
+              setSwitcherOpen(false);
+              switcherButtonRef.current?.focus();
               return true;
             }
             return false;
@@ -211,12 +242,12 @@ export function UnifiedTopBar() {
       window.removeEventListener('draftwork:open-palette', onOpenPalette);
       document.removeEventListener('mousedown', onClickOutside);
     };
-  }, [searchOpen, switcherOpen, settingsOpen]);
+  }, [searchOpen, mobileSearchOpen, switcherOpen, settingsOpen, moreOpen, focusPrimarySearch]);
 
   // Query live backend search only when user types 2+ chars
   useEffect(() => {
     const trimmed = query.trim();
-    if (!searchOpen || trimmed.length < 2) {
+    if ((!searchOpen && !switcherOpen) || trimmed.length < 2) {
       setRemote(null);
       setExtHits([]);
       return;
@@ -242,7 +273,7 @@ export function UnifiedTopBar() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, searchOpen]);
+  }, [query, searchOpen, switcherOpen]);
 
   const searchResults = useMemo<UnifiedSearchResult[]>(() => {
     const localHits = queryUnifiedWorld(query, 14);
@@ -294,10 +325,13 @@ export function UnifiedTopBar() {
 
   const closeMenusAndClearSearch = useCallback(() => {
     setSearchOpen(false);
+    setMobileSearchOpen(false);
     setSwitcherOpen(false);
+    setMoreOpen(false);
     setSettingsOpen(false);
     setQuery('');
     searchInputRef.current?.blur();
+    mobileSearchInputRef.current?.blur();
   }, []);
 
   const openPhysicalDestination = useCallback(
@@ -348,7 +382,7 @@ export function UnifiedTopBar() {
         syncRoute: false,
       });
     },
-    [closeMenusAndClearSearch, pathname, travelToPhysicalDestination, updateRenderSettings],
+    [closeMenusAndClearSearch, pathname, travelToPhysicalDestination, updateRenderSettings, worldEligible],
   );
 
   const runSearchResult = (item: UnifiedSearchResult | undefined) => {
@@ -380,7 +414,9 @@ export function UnifiedTopBar() {
     const orgMatch = /^\/organizations\/([^/]+)\/?$/i.exec(pathname);
     const guildMatch = /^\/guilds\/([^/]+)\/?$/i.exec(pathname);
     const challengeMatch = /^\/challenges\/([^/]+)\/?$/i.exec(pathname);
-    const userMatch = /^\/u\/([^/]+)(?:\/portfolio)?\/?$/i.exec(pathname) ?? /^\/portfolio\/([^/]+)\/?$/i.exec(pathname);
+    const userMatch =
+      /^\/u\/([^/]+)(?:\/portfolio)?\/?$/i.exec(pathname) ??
+      /^\/portfolio\/([^/]+)\/?$/i.exec(pathname);
     const ctx: DynamicRouteContext = {};
     if (projectSlug) ctx.projectSlug = projectSlug;
     if (orgMatch) ctx.orgSlug = safeDecode(orgMatch[1]);
@@ -390,16 +426,15 @@ export function UnifiedTopBar() {
     return Object.keys(ctx).length > 0 ? ctx : undefined;
   }, [pathname, spatialLocation.projectSlug]);
 
+  // Unified query filters rooms inside the location drawer as well — zero duplicate search bar.
   const switcherRoomMatches = useMemo(() => {
-    const q = switcherFilter.trim();
+    const q = query.trim();
     if (!q) return [];
     return searchEndpointRooms(q)
       .map((rm) => ({ room: rm, route: resolveDynamicRouteWithContext(rm, dynamicRouteContext) }))
       .filter((entry): entry is { room: typeof entry.room; route: string } => entry.route !== null);
-  }, [switcherFilter, dynamicRouteContext]);
+  }, [query, dynamicRouteContext]);
 
-  // Pinned workstation targets are resolved against the current dynamic route context.
-  // Unresolvable parameterized rooms stay pinned but are skipped until their context is available.
   const favoriteWorkstations = useMemo(
     () =>
       prefs.favoriteRoomIds.flatMap((roomId) => {
@@ -432,7 +467,6 @@ export function UnifiedTopBar() {
   );
 
   // Ctrl/⌘ + Shift + Left/Right switches directly between pinned physical rooms.
-  // Do not steal the shortcut while the user is typing or editing content.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -469,40 +503,135 @@ export function UnifiedTopBar() {
   const switchWorkstationTitle = nextPinnedWorkstation
     ? `Next workstation: ${nextPinnedWorkstation.workstationLabel} · ${nextPinnedWorkstation.buildingName} (Ctrl/⌘+Shift+→)`
     : favoriteWorkstations.length > 0
-      ? 'Pin another workstation with the star to enable one-step switching'
-      : 'Pin workstations with the star to enable one-step switching';
+      ? 'Pin another workstation to enable one-click switching'
+      : 'Pin workstations from Locations to enable one-click switching';
+
+  const currentPinned = !isHomeRoute && isFavorite(currentRoom.roomId);
+
+  const renderSearchResultsList = () => (
+    <div
+      id="unified-search-listbox"
+      role="listbox"
+      aria-label="Search results"
+      className="max-h-[65vh] overflow-y-auto bg-canvas border border-[var(--sketch-outline)]/35 shadow-lg divide-y divide-line"
+    >
+      {!query.trim() && favoriteWorkstations.length > 0 ? (
+        <div className="px-3.5 py-2 bg-[var(--bg-secondary)]/55">
+          <p className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-ink-muted mb-1.5">
+            Pinned workstations
+          </p>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {favoriteWorkstations.map((ws) => (
+              <button
+                key={ws.roomId}
+                type="button"
+                onClick={() =>
+                  openPhysicalDestination({
+                    route: ws.route,
+                    districtId: ws.districtId,
+                    buildingId: ws.buildingId,
+                    roomId: ws.roomId,
+                    mode: 'room',
+                  })
+                }
+                className={`min-h-[30px] text-[11.5px] font-semibold cursor-pointer hover:text-accent ${
+                  ws.roomId === currentRoom.roomId ? 'text-accent' : 'text-ink'
+                }`}
+              >
+                {ws.workstationLabel}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {loadingRemote ? (
+        <p className="px-3.5 py-2 font-mono text-[10px] text-ink-muted">
+          Searching live records…
+        </p>
+      ) : null}
+
+      {searchResults.length === 0 ? (
+        <p className="px-3.5 py-5 text-xs text-ink-muted text-center">
+          No matching locations, rooms, or records.
+        </p>
+      ) : (
+        searchResults.map((item, idx) => (
+          <button
+            key={item.id}
+            type="button"
+            role="option"
+            aria-selected={idx === activeResultIdx}
+            onMouseEnter={() => setActiveResultIdx(idx)}
+            onClick={() => runSearchResult(item)}
+            data-testid={`search-result-${item.id}`}
+            data-room-id={item.roomId ?? undefined}
+            data-district-id={item.districtId ?? undefined}
+            className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+              idx === activeResultIdx ? 'bg-[var(--bg-secondary)]' : 'bg-canvas hover:bg-[var(--bg-secondary)]'
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="text-[12px] font-semibold text-ink truncate">{item.label}</p>
+              <p className="text-[10.5px] text-ink-muted truncate">{item.subtitle}</p>
+            </div>
+            <span className="font-mono text-[9.5px] uppercase text-accent shrink-0">
+              {item.group}
+            </span>
+          </button>
+        ))
+      )}
+
+      <div className="px-3.5 py-2 bg-[var(--bg-secondary)]/40 flex items-center justify-between gap-2">
+        <span className="font-mono text-[9.5px] text-ink-muted">
+          9 districts · {NOCTURNE_PLACES.length} hubs
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            setSearchOpen(false);
+            setMobileSearchOpen(false);
+            setMoreOpen(false);
+            setSettingsOpen(false);
+            setSwitcherOpen(true);
+          }}
+          className="font-mono text-[10px] font-semibold text-accent hover:underline cursor-pointer"
+        >
+          Browse all locations →
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <>
       <header
         data-testid="unified-top-bar"
-        className="fixed top-0 inset-x-0 h-[44px] px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 bg-canvas border-b-2 border-[var(--sketch-outline)]/28 select-none"
+        className="fixed top-0 inset-x-0 h-[44px] px-2.5 sm:px-4 flex items-center justify-between gap-2 sm:gap-3 bg-canvas border-b border-[var(--sketch-outline)]/25 select-none"
         style={{ zIndex: SPATIAL_DEPTH_LAYERS['hud-chrome'].zIndex }}
       >
-        {/* Left: Home anchor + Back shortcut + Current Location Switcher */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink">
+        {/* Left: Contextual Back + Brand + Current Location trigger */}
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 shrink">
           {previousContext && !isHomeRoute ? (
             <button
               type="button"
               onClick={returnToPreviousContext}
-              className="h-8 w-8 shrink-0 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+              className="h-9 w-9 sm:h-8 sm:w-8 shrink-0 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
               aria-label={`Return to ${previousContext.label}`}
               title={`Back to ${previousContext.label}`}
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           ) : null}
 
           <Link
             to="/"
             onClick={() => {
-              setSearchOpen(false);
-              setSwitcherOpen(false);
-              setSettingsOpen(false);
+              closeMenusAndClearSearch();
               window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
               beginWorldTravel('/');
             }}
-            className="min-h-[34px] pr-1.5 shrink-0 text-ink inline-flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            className="min-h-[36px] pr-1 shrink-0 text-ink inline-flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             aria-label="Draftwork — Arrival Courtyard"
           >
             <IllustratedSketchEmblem
@@ -519,16 +648,20 @@ export function UnifiedTopBar() {
           <span className="h-3.5 w-px bg-[var(--sketch-outline)]/25 shrink-0 hidden sm:inline-block" aria-hidden="true" />
 
           <button
+            ref={switcherButtonRef}
             type="button"
             onClick={() => {
               setSearchOpen(false);
+              setMobileSearchOpen(false);
+              setMoreOpen(false);
               setSettingsOpen(false);
               setSwitcherOpen((v) => !v);
             }}
             aria-expanded={switcherOpen}
-            aria-label={`Current location: ${isHomeRoute ? 'Central Nexus' : `${routeLabel}, ${currentRoom.roomName}`}. Switch location`}
+            aria-controls="location-switcher-drawer"
+            aria-label={`Current location: ${isHomeRoute ? 'Central Nexus' : `${routeLabel}, ${currentRoom.roomName}`}. Open locations directory`}
             data-testid="location-switcher-button"
-            className={`min-h-[34px] px-1.5 min-w-0 inline-flex items-center gap-1.5 cursor-pointer border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${
+            className={`min-h-[36px] sm:min-h-[34px] px-1.5 min-w-0 inline-flex items-center gap-1.5 cursor-pointer border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${
               switcherOpen
                 ? 'border-accent text-ink'
                 : 'border-transparent text-ink hover:border-[var(--sketch-outline)]/40'
@@ -539,11 +672,11 @@ export function UnifiedTopBar() {
               style={{ backgroundColor: accentColor }}
               aria-hidden="true"
             />
-            <span className="text-[12px] font-bold truncate max-w-[110px] sm:max-w-[160px]">
+            <span className="text-[12px] font-bold truncate max-w-[100px] sm:max-w-[150px]">
               {isHomeRoute ? 'Central Nexus' : routeLabel}
             </span>
             {!isHomeRoute ? (
-              <span className="hidden lg:inline font-mono text-[10px] text-ink-muted truncate max-w-[230px]">
+              <span className="hidden xl:inline font-mono text-[10px] text-ink-muted truncate max-w-[200px]">
                 · {currentRoom.roomName}
               </span>
             ) : null}
@@ -551,9 +684,9 @@ export function UnifiedTopBar() {
           </button>
         </div>
 
-        {/* Center: ONE Unified Inline Search Field */}
-        <div ref={searchWrapRef} className="relative flex-1 max-w-[440px] min-w-[120px]">
-          <div className="flex items-center gap-2 h-[30px] px-2.5 bg-[var(--bg-secondary)] border border-[var(--sketch-outline)]/32 focus-within:border-accent transition-colors">
+        {/* Center: ONE Universal Search & Location Entry (desktop/tablet inline; mobile expands full-width) */}
+        <div ref={searchWrapRef} className="relative hidden sm:block flex-1 max-w-[420px] min-w-[140px]">
+          <div className="flex items-center gap-2 h-[30px] px-2.5 bg-[var(--bg-secondary)] border border-[var(--sketch-outline)]/28 focus-within:border-accent transition-colors">
             <Search className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
             <input
               ref={searchInputRef}
@@ -568,6 +701,7 @@ export function UnifiedTopBar() {
               onFocus={() => {
                 setSwitcherOpen(false);
                 setSettingsOpen(false);
+                setMoreOpen(false);
                 setSearchOpen(true);
                 setActiveResultIdx(0);
               }}
@@ -593,7 +727,7 @@ export function UnifiedTopBar() {
                   runSearchResult(searchResults[activeResultIdx]);
                 }
               }}
-              placeholder="Search…"
+              placeholder="Search or jump to…"
               className="flex-1 min-w-0 bg-transparent text-[12px] text-ink placeholder:text-ink-muted focus:outline-none"
             />
             {query ? (
@@ -606,7 +740,7 @@ export function UnifiedTopBar() {
                 aria-label="Clear search"
                 className="text-ink-muted hover:text-ink cursor-pointer"
               >
-                <X className="w-3 h-3" />
+                <X className="w-3 h-3" aria-hidden="true" />
               </button>
             ) : (
               <kbd className="hidden md:inline font-mono text-[9.5px] text-ink-muted shrink-0">
@@ -617,58 +751,30 @@ export function UnifiedTopBar() {
 
           {searchOpen ? (
             <div
-              id="unified-search-listbox"
-              role="listbox"
-              aria-label="Search results"
-              className="absolute left-0 right-0 top-[36px] max-h-[65vh] overflow-y-auto bg-canvas border-2 border-[var(--sketch-outline)]/45 shadow-lg divide-y divide-line"
+              className="absolute left-0 right-0 top-[35px]"
               style={{ zIndex: SPATIAL_DEPTH_LAYERS['hud-modal'].zIndex }}
             >
-              {loadingRemote ? (
-                <p className="px-3.5 py-2 font-mono text-[10px] text-ink-muted">
-                  Searching live records…
-                </p>
-              ) : null}
-              {searchResults.length === 0 ? (
-                <p className="px-3.5 py-5 text-xs text-ink-muted text-center">
-                  No matching locations, rooms, or records.
-                </p>
-              ) : (
-                searchResults.map((item, idx) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="option"
-                    aria-selected={idx === activeResultIdx}
-                    onMouseEnter={() => setActiveResultIdx(idx)}
-                    onClick={() => runSearchResult(item)}
-                    data-testid={`search-result-${item.id}`}
-                    data-room-id={item.roomId ?? undefined}
-                    data-district-id={item.districtId ?? undefined}
-                    className={`w-full px-3.5 py-2 text-left flex items-center justify-between gap-3 cursor-pointer transition-colors ${
-                      idx === activeResultIdx ? 'bg-[var(--bg-secondary)]' : 'bg-canvas hover:bg-[var(--bg-secondary)]'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[12px] font-semibold text-ink truncate">{item.label}</p>
-                      <p className="text-[10.5px] text-ink-muted truncate">{item.subtitle}</p>
-                    </div>
-                    <span className="font-mono text-[9.5px] uppercase text-accent shrink-0">
-                      {item.group}
-                    </span>
-                  </button>
-                ))
-              )}
+              {renderSearchResultsList()}
             </div>
           ) : null}
         </div>
 
-        {/* Right: Few Essential Shortcuts */}
-        <nav aria-label="Essential shortcuts" className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+        {/* Right: Focused Daily Controls (Work/World, Pinned Switch, People, Utilities Menu) */}
+        <nav aria-label="Primary controls" className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={focusPrimarySearch}
+            aria-label="Search locations and records"
+            className="sm:hidden h-9 w-9 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+          >
+            <Search className="w-4 h-4" aria-hidden="true" />
+          </button>
+
           <div
             role="group"
             aria-label="Experience mode"
             data-testid="experience-mode-switch"
-            className="inline-flex items-center h-[28px] border border-[var(--sketch-outline)]/32 bg-[var(--bg-secondary)] shrink-0 mr-0.5 sm:mr-1"
+            className="inline-flex items-center h-[30px] sm:h-[28px] border border-[var(--sketch-outline)]/30 bg-[var(--bg-secondary)] shrink-0"
           >
             <button
               type="button"
@@ -685,7 +791,7 @@ export function UnifiedTopBar() {
                     ? `Open Work (${lastWorkRoute ?? '/discover'})`
                     : 'Return to Work'
               }
-              className={`h-full px-1.5 sm:px-2.5 text-[10px] sm:text-[10.5px] font-mono font-bold uppercase tracking-[0.06em] sm:tracking-[0.08em] inline-flex items-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
+              className={`h-full px-2 sm:px-2.5 text-[10px] sm:text-[10.5px] font-mono font-bold uppercase tracking-[0.07em] inline-flex items-center whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
                 experienceMode === 'work'
                   ? 'bg-ink text-canvas'
                   : 'text-ink-secondary hover:text-ink'
@@ -706,7 +812,7 @@ export function UnifiedTopBar() {
                   ? 'World mode active'
                   : 'Enter Draftwork World without losing your current route'
               }
-              className={`h-full px-1.5 sm:px-2.5 text-[10px] sm:text-[10.5px] font-mono font-bold uppercase tracking-[0.06em] sm:tracking-[0.08em] border-l border-[var(--sketch-outline)]/28 inline-flex items-center gap-1 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
+              className={`h-full px-2 sm:px-2.5 text-[10px] sm:text-[10.5px] font-mono font-bold uppercase tracking-[0.07em] border-l border-[var(--sketch-outline)]/25 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
                 experienceMode === 'world'
                   ? 'bg-ink text-canvas'
                   : 'text-ink-secondary hover:text-ink'
@@ -716,7 +822,7 @@ export function UnifiedTopBar() {
               <span>World</span>
             </button>
           </div>
-          <span className="h-3.5 w-px bg-[var(--sketch-outline)]/25 shrink-0 mr-0.5 hidden sm:inline-block" aria-hidden="true" />
+
           <button
             type="button"
             data-testid="quick-workstation-switch"
@@ -728,36 +834,24 @@ export function UnifiedTopBar() {
                 : switchWorkstationTitle
             }
             title={switchWorkstationTitle}
-            className="h-8 w-8 text-ink-secondary hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            className="h-9 sm:h-8 px-1.5 text-ink-secondary hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
           >
             <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
+            {favoriteWorkstations.length > 0 ? (
+              <span className="hidden md:inline font-mono text-[10px] font-bold tabular-nums text-ink-muted">
+                {favoriteWorkstations.length}
+              </span>
+            ) : null}
           </button>
-          {!isHomeRoute ? (
-            <button
-              type="button"
-              onClick={() => toggleFavorite(currentRoom.roomId)}
-              aria-pressed={isFavorite(currentRoom.roomId)}
-              aria-label={isFavorite(currentRoom.roomId) ? `Remove ${currentRoom.roomName} from favorites` : `Save ${currentRoom.roomName} to favorites`}
-              title={isFavorite(currentRoom.roomId) ? 'Favorited location' : 'Pin location'}
-              className="h-8 w-8 text-ink-secondary hover:text-ink hidden md:flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-            >
-              <Star
-                className={`w-3.5 h-3.5 ${isFavorite(currentRoom.roomId) ? 'fill-amber text-amber' : ''}`}
-                aria-hidden="true"
-              />
-            </button>
-          ) : null}
 
           <button
             type="button"
             onClick={() => {
-              setSearchOpen(false);
-              setSwitcherOpen(false);
-              setSettingsOpen(false);
+              closeMenusAndClearSearch();
               window.dispatchEvent(new CustomEvent('nocturne:open-people'));
             }}
             data-testid="open-people-button"
-            className="h-8 px-1.5 text-ink-secondary hover:text-ink inline-flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            className="h-9 sm:h-8 px-1.5 text-ink-secondary hover:text-ink inline-flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             aria-label={
               user && realtimeStatus === 'connected'
                 ? `People and live collaboration (${onlineCount} online)`
@@ -775,40 +869,119 @@ export function UnifiedTopBar() {
             ) : null}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              const nextTheme = theme === 'dark' ? 'light' : 'dark';
-              toggleTheme();
-              updateRenderSettings({ timeOfDay: nextTheme === 'dark' ? 'night' : 'day' });
-            }}
-            className="h-8 w-8 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-            aria-label={`Switch to ${theme === 'dark' ? 'daylight paper' : 'twilight ink'} theme`}
-            title={theme === 'dark' ? 'Daylight Paper' : 'Twilight Ink'}
-          >
-            {theme === 'dark' ? (
-              <Sun className="w-3.5 h-3.5 text-amber" />
-            ) : (
-              <Moon className="w-3.5 h-3.5 text-accent" />
-            )}
-          </button>
-
-          {worldEligible ? (
+          {/* Progressive Disclosure Utilities Menu (Pin, Theme, Display, Settings, Account) */}
+          <div ref={moreWrapRef} className="relative">
             <button
+              ref={moreButtonRef}
               type="button"
+              data-testid="topbar-more-button"
               onClick={() => {
                 setSearchOpen(false);
+                setMobileSearchOpen(false);
                 setSwitcherOpen(false);
-                setSettingsOpen((v) => !v);
+                setSettingsOpen(false);
+                setMoreOpen((v) => !v);
               }}
-              aria-expanded={settingsOpen}
-              className="h-8 w-8 text-ink-secondary hover:text-ink hidden sm:flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-              aria-label="Display & rendering settings"
-              title="Display & rendering"
+              aria-expanded={moreOpen}
+              aria-haspopup="menu"
+              aria-label="More navigation and display options"
+              title="More options"
+              className={`h-9 w-9 sm:h-8 sm:w-8 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${
+                moreOpen ? 'text-accent' : 'text-ink-secondary hover:text-ink'
+              }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
             </button>
-          ) : null}
+
+            {moreOpen ? (
+              <div
+                role="menu"
+                aria-label="Workspace utilities"
+                data-testid="topbar-more-menu"
+                className="fixed sm:absolute right-2 sm:right-0 top-[46px] sm:top-[36px] w-[min(240px,calc(100vw-16px))] bg-canvas border border-[var(--sketch-outline)]/35 shadow-lg py-1 text-ink"
+                style={{ zIndex: SPATIAL_DEPTH_LAYERS['hud-modal'].zIndex }}
+              >
+                {!isHomeRoute ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-pressed={currentPinned}
+                    onClick={() => {
+                      toggleFavorite(currentRoom.roomId);
+                      setMoreOpen(false);
+                    }}
+                    className="w-full min-h-[40px] px-3 flex items-center gap-2.5 text-[12px] font-medium hover:bg-[var(--bg-secondary)] cursor-pointer text-left"
+                  >
+                    <Star
+                      className={`w-3.5 h-3.5 shrink-0 ${currentPinned ? 'fill-amber text-amber' : 'text-ink-muted'}`}
+                      aria-hidden="true"
+                    />
+                    <span>{currentPinned ? 'Unpin workstation' : 'Pin workstation'}</span>
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+                    toggleTheme();
+                    updateRenderSettings({ timeOfDay: nextTheme === 'dark' ? 'night' : 'day' });
+                    setMoreOpen(false);
+                  }}
+                  className="w-full min-h-[40px] px-3 flex items-center gap-2.5 text-[12px] font-medium hover:bg-[var(--bg-secondary)] cursor-pointer text-left"
+                >
+                  {theme === 'dark' ? (
+                    <Sun className="w-3.5 h-3.5 text-amber shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{theme === 'dark' ? 'Daylight Paper' : 'Twilight Ink'}</span>
+                </button>
+
+                {worldEligible ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setSwitcherOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                    className="w-full min-h-[40px] px-3 flex items-center gap-2.5 text-[12px] font-medium hover:bg-[var(--bg-secondary)] cursor-pointer text-left"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
+                    <span>Display &amp; rendering</span>
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => openAppRoute('/settings')}
+                  className="w-full min-h-[40px] px-3 flex items-center gap-2.5 text-[12px] font-medium hover:bg-[var(--bg-secondary)] cursor-pointer text-left"
+                >
+                  <Settings className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
+                  <span>Settings</span>
+                </button>
+
+                <div className="my-1 border-t border-line" />
+
+                <Link
+                  to={user ? `/u/${encodeURIComponent(user.username)}` : '/login'}
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenusAndClearSearch();
+                    beginInAppNavigation(user ? `/u/${encodeURIComponent(user.username)}` : '/login');
+                  }}
+                  className="w-full min-h-[40px] px-3 flex items-center gap-2.5 text-[12px] font-semibold hover:bg-[var(--bg-secondary)]"
+                >
+                  <User className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
+                  <span className="truncate">{user ? user.username : 'Sign in'}</span>
+                </Link>
+              </div>
+            ) : null}
+          </div>
 
           <Link
             to={user ? `/u/${encodeURIComponent(user.username)}` : '/login'}
@@ -816,16 +989,61 @@ export function UnifiedTopBar() {
               closeMenusAndClearSearch();
               beginInAppNavigation(user ? `/u/${encodeURIComponent(user.username)}` : '/login');
             }}
-            className="h-8 px-2 text-ink hover:text-accent inline-flex items-center gap-1.5 text-[12px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            className="hidden xl:inline-flex h-8 px-2 text-ink hover:text-accent items-center gap-1.5 text-[12px] font-semibold whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             aria-label={user ? 'Open profile' : 'Sign in'}
           >
-            <User className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">{user ? user.username : 'Sign in'}</span>
+            <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{user ? user.username : 'Sign in'}</span>
           </Link>
         </nav>
       </header>
 
-      {/* Location Switcher — Single unified directory of all 9 districts, rooms, and Archive charters */}
+      {/* Mobile full-width expandable search bar sharing the same unified search state */}
+      {mobileSearchOpen ? (
+        <div
+          className="sm:hidden fixed inset-x-0 top-0 bg-canvas border-b border-[var(--sketch-outline)]/35 px-2.5 py-1.5"
+          style={{ zIndex: SPATIAL_DEPTH_LAYERS['hud-modal'].zIndex + 1 }}
+        >
+          <div className="flex items-center gap-2 h-[36px] px-2.5 bg-[var(--bg-secondary)] border border-accent">
+            <Search className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
+            <input
+              ref={mobileSearchInputRef}
+              type="text"
+              role="combobox"
+              aria-expanded={true}
+              aria-controls="unified-search-listbox"
+              aria-label="Search locations, rooms, projects, and lessons"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActiveResultIdx(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  runSearchResult(searchResults[activeResultIdx]);
+                }
+              }}
+              placeholder="Search or jump to…"
+              className="flex-1 min-w-0 bg-transparent text-[14px] text-ink placeholder:text-ink-muted focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setSearchOpen(false);
+                setMobileSearchOpen(false);
+              }}
+              aria-label="Close search"
+              className="w-8 h-8 flex items-center justify-center text-ink-secondary hover:text-ink cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="mt-1.5">{renderSearchResultsList()}</div>
+        </div>
+      ) : null}
+
+      {/* Unified Locations Directory — reuses the global search query instead of duplicating a filter box */}
       {switcherOpen ? (
         <>
           <div
@@ -835,61 +1053,56 @@ export function UnifiedTopBar() {
             style={{ zIndex: SPATIAL_DEPTH_LAYERS['hud-drawer'].zIndex - 1 }}
           />
           <aside
+            id="location-switcher-drawer"
             aria-label="Location switcher"
             data-testid="location-switcher-drawer"
-            className="fixed top-[44px] left-0 bottom-0 w-[min(390px,100vw)] bg-canvas border-r-2 border-[var(--sketch-outline)]/38 flex flex-col text-ink"
-            style={{ zIndex: SPATIAL_DEPTH_LAYERS['hud-drawer'].zIndex }}
+            className="fixed top-[44px] left-0 bottom-0 w-[min(390px,100vw)] bg-canvas border-r border-[var(--sketch-outline)]/35 flex flex-col text-ink"
+            style={{
+              zIndex: SPATIAL_DEPTH_LAYERS['hud-drawer'].zIndex,
+              paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+            }}
           >
             <div className="h-11 px-4 border-b border-line flex items-center justify-between gap-2 shrink-0">
               <span className="font-display text-sm font-bold tracking-tight">
-                World Locations
+                Locations
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => openAppRoute('/projects/create')}
-                  className="min-h-[30px] px-2.5 bg-accent-solid text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[32px] px-2.5 bg-accent-solid text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <Plus className="w-3 h-3" />
+                  <Plus className="w-3 h-3" aria-hidden="true" />
                   New build
                 </button>
                 <button
                   type="button"
                   onClick={() => setSwitcherOpen(false)}
-                  className="w-8 h-8 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer"
+                  className="w-9 h-9 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer"
                   aria-label="Close location switcher"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
 
-            <div className="px-4 py-2.5 border-b border-line shrink-0">
-              <div className="flex items-center gap-2 border-b border-[var(--sketch-outline)]/30 pb-1">
-                <Search className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
-                <input
-                  type="text"
-                  value={switcherFilter}
-                  onChange={(e) => setSwitcherFilter(e.target.value)}
-                  placeholder="Filter districts or rooms…"
-                  aria-label="Filter districts or rooms"
-                  className="flex-1 bg-transparent text-xs text-ink placeholder:text-ink-muted focus:outline-none"
-                />
-                {switcherFilter ? (
-                  <button
-                    type="button"
-                    onClick={() => setSwitcherFilter('')}
-                    className="text-ink-muted hover:text-ink cursor-pointer"
-                    aria-label="Clear filter"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                ) : null}
+            {query.trim() ? (
+              <div className="px-4 py-2 border-b border-line bg-[var(--bg-secondary)]/55 flex items-center justify-between gap-2 text-xs">
+                <span className="text-ink-secondary truncate">
+                  Filtered by <strong className="text-ink">“{query.trim()}”</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="font-mono text-[10px] font-bold text-accent hover:underline cursor-pointer shrink-0"
+                >
+                  Clear
+                </button>
               </div>
-            </div>
+            ) : null}
 
             <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-2">
-              {switcherFilter.trim() ? (
+              {query.trim() ? (
                 switcherRoomMatches.length === 0 ? (
                   <p className="py-8 text-xs text-ink-muted text-center">No matching rooms.</p>
                 ) : (
@@ -916,29 +1129,34 @@ export function UnifiedTopBar() {
                             {rm.buildingName} · {rm.floorLabel}
                           </div>
                         </button>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
                             onClick={() => toggleFavorite(rm.roomId)}
                             aria-pressed={isFavorite(rm.roomId)}
-                            aria-label={isFavorite(rm.roomId) ? `Unpin ${rm.roomName} workstation` : `Pin ${rm.roomName} workstation for quick switching`}
-                            title={isFavorite(rm.roomId) ? 'Remove pinned workstation' : 'Pin for one-step workstation switching'}
-                            className="h-7 w-7 text-ink-muted hover:text-amber flex items-center justify-center cursor-pointer"
+                            aria-label={
+                              isFavorite(rm.roomId)
+                                ? `Unpin ${rm.roomName} workstation`
+                                : `Pin ${rm.roomName} workstation for quick switching`
+                            }
+                            title={isFavorite(rm.roomId) ? 'Remove pinned workstation' : 'Pin workstation'}
+                            className="h-9 w-9 text-ink-muted hover:text-amber flex items-center justify-center cursor-pointer"
                           >
-                            <Star className={`w-3.5 h-3.5 ${isFavorite(rm.roomId) ? 'fill-amber text-amber' : ''}`} aria-hidden="true" />
+                            <Star
+                              className={`w-3.5 h-3.5 ${isFavorite(rm.roomId) ? 'fill-amber text-amber' : ''}`}
+                              aria-hidden="true"
+                            />
                           </button>
                           <button
                             type="button"
                             onClick={() => openAppRoute(targetRoute)}
                             aria-label={`Open ${rm.roomName} workspace`}
-                            title="Open workspace directly"
                             data-testid={`switcher-open-app-${rm.roomId}`}
-                            className="min-h-[30px] px-1.5 font-mono text-[10px] font-bold text-ink-muted hover:text-accent inline-flex items-center gap-0.5 cursor-pointer"
+                            className="min-h-[34px] px-1.5 font-mono text-[10px] font-bold text-ink-muted hover:text-accent inline-flex items-center gap-0.5 cursor-pointer"
                           >
-                            App
+                            Work
                             <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
                           </button>
-                          <DoorOpen className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
                         </div>
                       </div>
                     ))}
@@ -946,6 +1164,43 @@ export function UnifiedTopBar() {
                 )
               ) : (
                 <>
+                  {favoriteWorkstations.length > 0 ? (
+                    <div className="py-2.5 border-b border-line mb-1">
+                      <p className="font-mono text-[9.5px] uppercase font-bold text-ink-muted mb-1.5">
+                        Pinned workstations
+                      </p>
+                      <div className="space-y-1">
+                        {favoriteWorkstations.map((ws) => (
+                          <div key={ws.roomId} className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPhysicalDestination({
+                                  route: ws.route,
+                                  districtId: ws.districtId,
+                                  buildingId: ws.buildingId,
+                                  roomId: ws.roomId,
+                                  mode: 'room',
+                                })
+                              }
+                              className="flex-1 min-w-0 py-1.5 text-left text-xs font-semibold text-ink hover:text-accent truncate cursor-pointer"
+                            >
+                              {ws.workstationLabel}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleFavorite(ws.roomId)}
+                              aria-label={`Unpin ${ws.workstationLabel}`}
+                              className="h-7 w-7 flex items-center justify-center text-amber hover:text-ink-muted cursor-pointer shrink-0"
+                            >
+                              <Star className="w-3.5 h-3.5 fill-amber" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
                   {recentProjects.length > 0 ? (
                     <div className="py-2.5 border-b border-line mb-1">
                       <p className="font-mono text-[9.5px] uppercase font-bold text-ink-muted mb-1.5">
@@ -961,7 +1216,7 @@ export function UnifiedTopBar() {
                               closeMenusAndClearSearch();
                               beginInAppNavigation(target);
                             }}
-                            className="flex items-center justify-between py-1 text-xs font-semibold text-ink hover:text-accent"
+                            className="flex items-center justify-between py-1.5 text-xs font-semibold text-ink hover:text-accent"
                           >
                             <span className="truncate">{item.name}</span>
                             <ArrowUpRight className="w-3 h-3 text-ink-muted shrink-0" aria-hidden="true" />
@@ -975,140 +1230,140 @@ export function UnifiedTopBar() {
                     {[...NOCTURNE_PLACES]
                       .sort((a, b) => a.code.localeCompare(b.code))
                       .map((place) => {
-                      const isActive = currentPlace.id === place.id;
-                      const rooms = getEndpointRoomsByDistrict(place.id)
-                        .map((rm) => ({ room: rm, route: resolveDynamicRouteWithContext(rm, dynamicRouteContext) }))
-                        .filter((entry): entry is { room: typeof entry.room; route: string } => entry.route !== null);
-                      const isExpanded = expandedDistrictId === place.id;
-                      const inkHex =
-                        theme === 'dark'
-                          ? DISTRICT_INK_ACCENTS[place.id].dark
-                          : DISTRICT_INK_ACCENTS[place.id].light;
-                      return (
-                        <div key={place.id} className="py-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              data-district-id={place.id}
-                              onClick={() =>
-                                openPhysicalDestination({
-                                  route: place.route,
-                                  districtId: place.id,
-                                  mode: 'room',
-                                })
-                              }
-                              className="min-w-0 flex-1 text-left cursor-pointer group"
-                            >
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className="font-mono text-[10px] font-bold shrink-0"
-                                  style={{ color: inkHex }}
-                                >
-                                  {place.code}
-                                </span>
-                                <span
-                                  className={`text-[12.5px] font-bold truncate group-hover:text-accent transition-colors ${
-                                    isActive ? 'text-accent' : 'text-ink'
-                                  }`}
-                                >
-                                  {place.label}
-                                </span>
-                                <span className="font-mono text-[9.5px] text-ink-muted truncate hidden sm:inline">
-                                  {place.worldName}
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-ink-secondary truncate mt-0.5 pl-6">
-                                {place.purpose}
-                              </p>
-                            </button>
-
-                            <div className="flex items-center gap-2 shrink-0">
+                        const isActive = currentPlace.id === place.id;
+                        const rooms = getEndpointRoomsByDistrict(place.id)
+                          .map((rm) => ({ room: rm, route: resolveDynamicRouteWithContext(rm, dynamicRouteContext) }))
+                          .filter((entry): entry is { room: typeof entry.room; route: string } => entry.route !== null);
+                        const isExpanded = expandedDistrictId === place.id;
+                        const inkHex =
+                          theme === 'dark'
+                            ? DISTRICT_INK_ACCENTS[place.id].dark
+                            : DISTRICT_INK_ACCENTS[place.id].light;
+                        return (
+                          <div key={place.id} className="py-2.5">
+                            <div className="flex items-center justify-between gap-2">
                               <button
                                 type="button"
-                                onClick={() => setExpandedDistrictId(isExpanded ? null : place.id)}
-                                className="min-h-[30px] px-1 font-mono text-[10px] font-bold text-ink-muted hover:text-ink inline-flex items-center gap-0.5 cursor-pointer"
-                                aria-expanded={isExpanded}
-                                aria-label={`Toggle ${place.label} rooms`}
+                                data-district-id={place.id}
+                                onClick={() =>
+                                  openPhysicalDestination({
+                                    route: place.route,
+                                    districtId: place.id,
+                                    mode: 'room',
+                                  })
+                                }
+                                className="min-w-0 flex-1 text-left cursor-pointer group"
                               >
-                                {rooms.length}r
-                                <ChevronRight
-                                  className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-90' : ''}`}
-                                  aria-hidden="true"
-                                />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => walkDistrictPlaza(place.id)}
-                                className="min-h-[30px] font-mono text-[10px] font-bold text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
-                                title={`Explore ${place.worldName} plaza`}
-                              >
-                                <Compass className="w-3 h-3" aria-hidden="true" />
-                                {worldEligible ? 'Walk' : 'Explore'}
-                              </button>
-                            </div>
-                          </div>
-
-                          {isExpanded ? (
-                            <div className="mt-1.5 pl-6 divide-y divide-line/60">
-                              {rooms.map(({ room: rm, route: targetRoute }) => (
-                                <div key={rm.roomId} className="py-1.5 flex items-center justify-between gap-2">
-                                  <button
-                                    type="button"
-                                    data-room-id={rm.roomId}
-                                    data-district-id={rm.districtId}
-                                    onClick={() =>
-                                      openPhysicalDestination({
-                                        route: targetRoute,
-                                        districtId: rm.districtId,
-                                        buildingId: rm.buildingId,
-                                        roomId: rm.roomId,
-                                        mode: 'room',
-                                      })
-                                    }
-                                    className="min-w-0 flex-1 text-left cursor-pointer hover:text-accent flex items-center justify-between gap-2"
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className="font-mono text-[10px] font-bold shrink-0"
+                                    style={{ color: inkHex }}
                                   >
-                                    <span className="text-[11.5px] font-semibold text-ink truncate">
-                                      {rm.roomName}
-                                    </span>
-                                    <span className="font-mono text-[9.5px] text-ink-muted shrink-0">
-                                      {rm.floorLabel}
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleFavorite(rm.roomId)}
-                                    aria-pressed={isFavorite(rm.roomId)}
-                                    aria-label={isFavorite(rm.roomId) ? `Unpin ${rm.roomName} workstation` : `Pin ${rm.roomName} workstation for quick switching`}
-                                    title={isFavorite(rm.roomId) ? 'Remove pinned workstation' : 'Pin for one-step workstation switching'}
-                                    className="h-7 w-7 text-ink-muted hover:text-amber flex items-center justify-center cursor-pointer shrink-0"
+                                    {place.code}
+                                  </span>
+                                  <span
+                                    className={`text-[12.5px] font-bold truncate group-hover:text-accent transition-colors ${
+                                      isActive ? 'text-accent' : 'text-ink'
+                                    }`}
                                   >
-                                    <Star className={`w-3.5 h-3.5 ${isFavorite(rm.roomId) ? 'fill-amber text-amber' : ''}`} aria-hidden="true" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openAppRoute(targetRoute)}
-                                    aria-label={`Open ${rm.roomName} workspace`}
-                                    title="Open workspace directly"
-                                    data-testid={`switcher-open-app-${rm.roomId}`}
-                                    className="px-1 font-mono text-[9.5px] font-bold text-ink-muted hover:text-accent inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
-                                  >
-                                    App
-                                    <ArrowUpRight className="w-2.5 h-2.5" aria-hidden="true" />
-                                  </button>
+                                    {place.label}
+                                  </span>
                                 </div>
-                              ))}
+                                <p className="text-[11px] text-ink-secondary truncate mt-0.5 pl-6">
+                                  {place.purpose}
+                                </p>
+                              </button>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedDistrictId(isExpanded ? null : place.id)}
+                                  className="min-h-[34px] px-1 font-mono text-[10px] font-bold text-ink-muted hover:text-ink inline-flex items-center gap-0.5 cursor-pointer"
+                                  aria-expanded={isExpanded}
+                                  aria-label={`Toggle ${place.label} rooms`}
+                                >
+                                  {rooms.length}r
+                                  <ChevronRight
+                                    className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-90' : ''}`}
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => walkDistrictPlaza(place.id)}
+                                  className="min-h-[34px] font-mono text-[10px] font-bold text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                  title={`Explore ${place.worldName} plaza`}
+                                >
+                                  <Compass className="w-3 h-3" aria-hidden="true" />
+                                  {worldEligible ? 'Walk' : 'Explore'}
+                                </button>
+                              </div>
                             </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
+
+                            {isExpanded ? (
+                              <div className="mt-1.5 pl-6 divide-y divide-line/60">
+                                {rooms.map(({ room: rm, route: targetRoute }) => (
+                                  <div key={rm.roomId} className="py-1.5 flex items-center justify-between gap-2">
+                                    <button
+                                      type="button"
+                                      data-room-id={rm.roomId}
+                                      data-district-id={rm.districtId}
+                                      onClick={() =>
+                                        openPhysicalDestination({
+                                          route: targetRoute,
+                                          districtId: rm.districtId,
+                                          buildingId: rm.buildingId,
+                                          roomId: rm.roomId,
+                                          mode: 'room',
+                                        })
+                                      }
+                                      className="min-w-0 flex-1 text-left cursor-pointer hover:text-accent flex items-center justify-between gap-2"
+                                    >
+                                      <span className="text-[11.5px] font-semibold text-ink truncate">
+                                        {rm.roomName}
+                                      </span>
+                                      <span className="font-mono text-[9.5px] text-ink-muted shrink-0">
+                                        {rm.floorLabel}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleFavorite(rm.roomId)}
+                                      aria-pressed={isFavorite(rm.roomId)}
+                                      aria-label={
+                                        isFavorite(rm.roomId)
+                                          ? `Unpin ${rm.roomName} workstation`
+                                          : `Pin ${rm.roomName} workstation for quick switching`
+                                      }
+                                      className="h-8 w-8 text-ink-muted hover:text-amber flex items-center justify-center cursor-pointer shrink-0"
+                                    >
+                                      <Star
+                                        className={`w-3.5 h-3.5 ${isFavorite(rm.roomId) ? 'fill-amber text-amber' : ''}`}
+                                        aria-hidden="true"
+                                      />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openAppRoute(targetRoute)}
+                                      aria-label={`Open ${rm.roomName} workspace`}
+                                      data-testid={`switcher-open-app-${rm.roomId}`}
+                                      className="px-1 font-mono text-[9.5px] font-bold text-ink-muted hover:text-accent inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
+                                    >
+                                      <DoorOpen className="w-3 h-3" aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
                   </div>
                 </>
               )}
             </div>
 
-            {/* Archive Vault charters (replaces legacy 19-link SiteFooter inside rooms) */}
-            <div className="px-4 py-2.5 border-t border-line bg-[var(--bg-secondary)]/65 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-mono">
+            <div className="px-4 py-2.5 border-t border-line bg-[var(--bg-secondary)]/55 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-mono">
               {ARCHIVE_DOCUMENT_LINKS.map((doc) => (
                 <button
                   key={doc.route}
@@ -1142,18 +1397,21 @@ export function UnifiedTopBar() {
           />
           <aside
             aria-label="Display settings"
-            className="fixed top-[44px] right-0 bottom-0 w-[min(390px,100vw)] bg-canvas border-l-2 border-[var(--sketch-outline)]/38 flex flex-col text-ink overflow-y-auto"
-            style={{ zIndex: SPATIAL_DEPTH_LAYERS['hud-drawer'].zIndex }}
+            className="fixed top-[44px] right-0 bottom-0 w-[min(390px,100vw)] bg-canvas border-l border-[var(--sketch-outline)]/35 flex flex-col text-ink overflow-y-auto"
+            style={{
+              zIndex: SPATIAL_DEPTH_LAYERS['hud-drawer'].zIndex,
+              paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+            }}
           >
             <div className="h-11 px-4 border-b border-line flex items-center justify-between shrink-0">
               <span className="font-display text-sm font-bold tracking-tight">Display &amp; Rendering</span>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(false)}
-                className="w-8 h-8 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer"
                 aria-label="Close display settings"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
             <div className="px-4 py-4">

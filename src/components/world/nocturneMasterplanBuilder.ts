@@ -22,6 +22,7 @@ import {
 } from '../../lib/nocturneBuildingSpecs';
 import type { DoorState, ElevatorState } from '../../lib/nocturnePhysics';
 import type { NocturneMaterialLibrary } from './nocturneMaterials';
+import { DISTRICT_ART_DIRECTION } from '../../lib/nocturneArtDirection';
 import {
   buildEnclosedMegabuildingShell,
   buildMegabuildingInterior,
@@ -387,6 +388,9 @@ function buildUrbanSectorsLayerB(
 
   const dummy = new THREE.Object3D();
   const zeroScale = new THREE.Matrix4().makeScale(0, 0, 0);
+  const tmpTint = new THREE.Color();
+  const towerTints = [0xfcf6e8, 0xf2e7d5, 0xe4ebf2, 0xf5e5d8, 0xe8eee6, 0xebe6f2];
+  const podiumTints = [0xf8f2e4, 0xede3d2, 0xe6e8ed, 0xf0e4d8];
 
   blockSpecs.forEach((b, idx) => {
     const podiumH = 12 + (b.h * 0.08);
@@ -396,12 +400,14 @@ function buildUrbanSectorsLayerB(
     dummy.scale.set(b.w, podiumH, b.d);
     dummy.updateMatrix();
     podiums.setMatrixAt(idx, dummy.matrix);
+    podiums.setColorAt(idx, tmpTint.setHex(podiumTints[idx % podiumTints.length]));
 
     // Illuminated curtain-wall mid-shaft
     dummy.position.set(b.x, podiumH + (b.h - podiumH) * 0.48, b.z);
     dummy.scale.set(b.w, (b.h - podiumH) * 0.96, b.d);
     dummy.updateMatrix();
     shafts.setMatrixAt(idx, dummy.matrix);
+    shafts.setColorAt(idx, tmpTint.setHex(towerTints[(idx * 3 + b.accentType) % towerTints.length]));
 
     // Architectural mechanical setback crown
     const crownH = 10 + b.h * 0.12;
@@ -410,7 +416,7 @@ function buildUrbanSectorsLayerB(
     dummy.updateMatrix();
     crowns.setMatrixAt(idx, dummy.matrix);
 
-    // Selective roofline neon trim (split cleanly across 3 instanced accent bands)
+    // Selective roofline trim (split cleanly across 3 instanced mineral accent bands)
     dummy.position.set(b.x, b.h - 2, b.z);
     dummy.scale.set(b.w * 0.99, 1, b.d * 0.99);
     dummy.updateMatrix();
@@ -421,6 +427,9 @@ function buildUrbanSectorsLayerB(
     // Record footprint for shared baked contact-AO apron instancing
     aoFootprints.push({ x: b.x, z: b.z, w: b.w * 1.48, d: b.d * 1.48, yaw: b.yaw });
   });
+
+  if (podiums.instanceColor) podiums.instanceColor.needsUpdate = true;
+  if (shafts.instanceColor) shafts.instanceColor.needsUpdate = true;
 
   [podiums, shafts, crowns, stripsCyan, stripsViolet, stripsAmber].forEach((im) => {
     im.instanceMatrix.needsUpdate = true;
@@ -548,6 +557,8 @@ function buildHorizonLayerD(
   const monoGeo = trackGeo(geos, new THREE.BoxGeometry(1, 1, 1));
   const monoCount = 46;
   const monoliths = new THREE.InstancedMesh(monoGeo, mats.distantMonolith, monoCount);
+  const monoTint = new THREE.Color();
+  const monoPalette = [0xf5f8fc, 0xe8edf5, 0xf2eee8, 0xe2eaf2];
   for (let i = 0; i < monoCount; i++) {
     const a = (i / monoCount) * Math.PI * 2 + (rng() - 0.5) * 0.08;
     const dist = 2480 + rng() * 290;
@@ -559,8 +570,10 @@ function buildHorizonLayerD(
     dummy.scale.set(w, h, d);
     dummy.updateMatrix();
     monoliths.setMatrixAt(i, dummy.matrix);
+    monoliths.setColorAt(i, monoTint.setHex(monoPalette[i % monoPalette.length]));
   }
   monoliths.instanceMatrix.needsUpdate = true;
+  if (monoliths.instanceColor) monoliths.instanceColor.needsUpdate = true;
   monoliths.computeBoundingSphere();
   group.add(monoliths);
 
@@ -974,21 +987,14 @@ function buildCivicEntrancePlaza(
       breezeCrowns.push({ mesh: crown, baseX: p.plazaX, baseZ: p.plazaZ, phase: idx * 1.45 });
     });
 
-    // Six warm garden lantern bollards matching the world's 4-band cel-shaded toon pipeline
-    const parkLanternMat = new THREE.MeshToonMaterial({
-      gradientMap: mats.toonGradient,
-      color: 0xfff0cc,
-      emissive: 0xf0a642,
-      emissiveIntensity: 0.72,
-    });
-    disposables.push(parkLanternMat);
+    // Six warm garden lantern bollards reusing the shared time-of-day lantern material
     for (const l of DRAFTWORK_PARK_LANTERNS) {
       plazaBatcher.addBox(unitCyl, mats.bronze, 0.16, l.h - 0.24, 0.16, l.plazaX, l.baseY + (l.h - 0.24) * 0.5, l.plazaZ, {
         ...parentOpts,
         castShadow: false,
         receiveShadow: true,
       });
-      const cap = new THREE.Mesh(unitDodec, parkLanternMat);
+      const cap = new THREE.Mesh(unitDodec, mats.lightPrimaryWarm);
       cap.scale.set(0.24, 0.28, 0.24);
       cap.position.set(l.plazaX, l.baseY + l.h - 0.06, l.plazaZ);
       pg.add(cap);
@@ -1009,7 +1015,7 @@ function buildCivicEntrancePlaza(
     const parkSignTex = makeSignageTexture(
       'DRAFTWORK PARK',
       '← Cafeteria & Hall  ·  Pools  ·  City Atlas →',
-      '#2d7d76',
+      DISTRICT_ART_DIRECTION.commons.accentHexLight,
     );
     const parkSignMat = new THREE.MeshBasicMaterial({ map: parkSignTex });
     disposables.push(parkSignTex, parkSignMat);
@@ -1040,7 +1046,7 @@ function buildCivicEntrancePlaza(
       plazaInteractables.push(hit);
     }
 
-    parkAmbient = { rippleSouth, rippleNorth, breezeCrowns, lanternMat: parkLanternMat };
+    parkAmbient = { rippleSouth, rippleNorth, breezeCrowns, lanternMat: mats.lightPrimaryWarm };
   }
 
   g.add(pg);
@@ -1895,7 +1901,6 @@ export function buildNocturneMasterplan(
       const motion = computeParkAmbientMotion(timeSec, s);
       parkAmbientRuntime.rippleSouth.scale.set(motion.poolRippleSouthScale, motion.poolRippleSouthScale, 1);
       parkAmbientRuntime.rippleNorth.scale.set(motion.poolRippleNorthScale, motion.poolRippleNorthScale, 1);
-      parkAmbientRuntime.lanternMat.emissiveIntensity = motion.lanternPulse;
       for (const bc of parkAmbientRuntime.breezeCrowns) {
         const local = Math.sin(timeSec * 0.85 + bc.phase) * 0.14 * s;
         bc.mesh.position.x = bc.baseX + local;

@@ -173,6 +173,7 @@ test('3. InteriorAtriumBaysMenu and UniversalRoomHudView render bay selector cle
       interiorAtrium: snapshot,
       realtimeLabel: 'Local',
       portalLabel: 'Idle',
+      defaultMenuOpen: true,
       onCameraPreset: noop,
       onTravelRoom: noop,
       onSwitchFloor: noop,
@@ -183,7 +184,8 @@ test('3. InteriorAtriumBaysMenu and UniversalRoomHudView render bay selector cle
       onOpenAnchorRoute: noop,
     }),
   );
-  assert.ok(withBays.includes('data-testid="hud-atrium-bays-toggle"'));
+  assert.ok(withBays.includes('data-testid="hud-atrium-bays-menu"'));
+  assert.ok(withBays.includes('data-testid="hud-atrium-anchor-academy-labs"'));
 
   const withoutBays = renderToStaticMarkup(
     createElement(UniversalRoomHudView, {
@@ -192,6 +194,7 @@ test('3. InteriorAtriumBaysMenu and UniversalRoomHudView render bay selector cle
       interiorAtrium: null,
       realtimeLabel: 'Local',
       portalLabel: 'Idle',
+      defaultMenuOpen: true,
       onCameraPreset: noop,
       onTravelRoom: noop,
       onSwitchFloor: noop,
@@ -200,7 +203,7 @@ test('3. InteriorAtriumBaysMenu and UniversalRoomHudView render bay selector cle
       onExecuteContextualAction: noop,
     }),
   );
-  assert.equal(withoutBays.includes('data-testid="hud-atrium-bays-toggle"'), false);
+  assert.equal(withoutBays.includes('data-testid="hud-atrium-bays-menu"'), false);
 });
 
 test('4. Recovered legacy features keep clean architectural ownership with zero duplicate systems', () => {
