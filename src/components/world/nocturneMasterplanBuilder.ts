@@ -1746,15 +1746,17 @@ export function buildNocturneMasterplan(
 
     for (const batch of crowd) {
       const visibleAgents = Math.round(batch.agents.length * ratio);
+      const densityChanged = batch.lastVisibleAgents !== visibleAgents;
+      const firstPopulationUpdate = !Number.isFinite(batch.lastUpdateSec);
+      const motionUpdateDue = s > 0 && timeSec - batch.lastUpdateSec >= 1 / 15;
+      if (!densityChanged && !firstPopulationUpdate && !motionUpdateDue) continue;
+
       batch.mesh.count = visibleAgents;
       batch.headMesh.count = visibleAgents;
       batch.mesh.visible = visibleAgents > 0;
       batch.headMesh.visible = visibleAgents > 0;
 
-      const densityChanged = batch.lastVisibleAgents !== visibleAgents;
-      const firstPopulationUpdate = !Number.isFinite(batch.lastUpdateSec);
-      const motionUpdateDue = s > 0 && timeSec - batch.lastUpdateSec >= 1 / 15;
-      if (visibleAgents > 0 && (densityChanged || firstPopulationUpdate || motionUpdateDue)) {
+      if (visibleAgents > 0) {
         const elapsed = firstPopulationUpdate
           ? 0
           : Math.max(0, Math.min(0.25, timeSec - batch.lastUpdateSec));
@@ -1779,9 +1781,6 @@ export function buildNocturneMasterplan(
         batch.mesh.instanceMatrix.needsUpdate = true;
         batch.headMesh.instanceMatrix.needsUpdate = true;
         batch.lastUpdateSec = timeSec;
-      } else if (densityChanged && visibleAgents === 0) {
-        // No matrices need to be uploaded while hidden; remember density so a
-        // later re-enable triggers exactly one full visible-population update.
       }
       batch.lastVisibleAgents = visibleAgents;
     }
