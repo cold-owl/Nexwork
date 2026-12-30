@@ -57,6 +57,27 @@ const MAX_TRACKED_ROOMS = 200;
 const ROOM_INDEX_KEY = 'rooms:index';
 const ROOM_HISTORY_PREFIX = 'history:';
 const WS_OPEN_STATE = 1;
+const PRESENCE_VISIBILITY_CONCURRENCY = 8;
+
+/** Bound D1-backed authorization fan-out while avoiding serial visibility checks. */
+async function forEachConcurrent<T>(
+  items: readonly T[],
+  callback: (item: T) => Promise<void>,
+): Promise<void> {
+  const workerCount = Math.min(PRESENCE_VISIBILITY_CONCURRENCY, items.length);
+  if (workerCount === 0) return;
+
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const index = nextIndex++;
+        if (index >= items.length) return;
+        await callback(items[index]!);
+      }
+    }),
+  );
+}
 
 export interface RealtimeSocketAttachment {
   userId: string;
@@ -302,44 +323,65 @@ export class NocturneRealtimeHubDO {
   }
 
   private async buildSnapshotFor(viewer: RealtimeSocketAttachment, nowMs: number): Promise<RemoteParticipant[]> {
-    const byUserId = new Map<string, RemoteParticipant>();
-    const visibilityByViewer = new Map<string, boolean>();
+    // Resolve the newest fresh attachment first. Filtering for visibility only
+    // afterwards prevents an older visible socket from surviving a newer
+    // invisible/private snapshot for the same user.
+    const latestByUserId = new Map<string, RemoteParticipant>();
     for (const ws of this.ctx.getWebSockets()) {
       const att = this.readAttachment(ws);
-      if (!att) continue;
-      if (!isPresenceFresh(att.participant.updatedAt, nowMs)) continue;
-      const existing = byUserId.get(att.userId);
+      if (!att || !isPresenceFresh(att.participant.updatedAt, nowMs)) continue;
+      const existing = latestByUserId.get(att.userId);
       if (existing && existing.updatedAt >= att.participant.updatedAt) continue;
-
-      const target = att.participant;
-      const visibilityKey = `${target.userId}:${target.roomScope}:${target.visibility}:${target.inWorld === false ? 'out' : 'in'}`;
-      let canSee = visibilityByViewer.get(visibilityKey);
-      if (canSee === undefined) {
-        canSee = await this.canViewerSeeParticipant(viewer, target, nowMs);
-        visibilityByViewer.set(visibilityKey, canSee);
-      }
-      if (canSee) byUserId.set(att.userId, att.participant);
+      latestByUserId.set(att.userId, att.participant);
     }
-    return Array.from(byUserId.values());
+
+    const candidates = Array.from(latestByUserId.values());
+    const visibleUserIds = new Set<string>();
+    await forEachConcurrent(candidates, async (participant) => {
+      if (await this.canViewerSeeParticipant(viewer, participant, nowMs)) {
+        visibleUserIds.add(participant.userId);
+      }
+    });
+
+    return candidates.filter((participant) => visibleUserIds.has(participant.userId));
+  }
+
+  private collectPresenceViewerGroups(): Array<{
+    viewer: RealtimeSocketAttachment;
+    sockets: HibernatableWebSocketLike[];
+  }> {
+    const groups = new Map<string, {
+      viewer: RealtimeSocketAttachment;
+      sockets: HibernatableWebSocketLike[];
+    }>();
+
+    for (const socket of this.ctx.getWebSockets()) {
+      const viewer = this.readAttachment(socket);
+      if (!viewer) continue;
+      const key = `${viewer.userId}:${viewer.platformRole}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.sockets.push(socket);
+      } else {
+        groups.set(key, { viewer, sockets: [socket] });
+      }
+    }
+
+    return Array.from(groups.values());
   }
 
   private async broadcastPresenceUpdate(sender: RealtimeSocketAttachment, nowMs: number): Promise<void> {
-    const visibilityByViewer = new Map<string, boolean>();
-    for (const peerWs of this.ctx.getWebSockets()) {
-      const peer = this.readAttachment(peerWs);
-      if (!peer) continue;
-      const viewerKey = `${peer.userId}:${peer.platformRole}`;
-      let canSee = visibilityByViewer.get(viewerKey);
-      if (canSee === undefined) {
-        canSee = await this.canViewerSeeParticipant(peer, sender.participant, nowMs);
-        visibilityByViewer.set(viewerKey, canSee);
+    const viewers = this.collectPresenceViewerGroups();
+    await forEachConcurrent(viewers, async ({ viewer, sockets }) => {
+      const canSee = await this.canViewerSeeParticipant(viewer, sender.participant, nowMs);
+      for (const socket of sockets) {
+        if (canSee) {
+          safeSend(socket, { type: 'presence:update', participant: sender.participant });
+        } else if (viewer.userId !== sender.userId) {
+          safeSend(socket, { type: 'presence:leave', userId: sender.userId });
+        }
       }
-      if (canSee) {
-        safeSend(peerWs, { type: 'presence:update', participant: sender.participant });
-      } else if (peer.userId !== sender.userId) {
-        safeSend(peerWs, { type: 'presence:leave', userId: sender.userId });
-      }
-    }
+    });
   }
 
   /** Position-only path keeps high-frequency movement packets free of profile metadata. */
@@ -360,20 +402,13 @@ export class NocturneRealtimeHubDO {
       updatedAt: participant.updatedAt,
     };
 
-    const visibilityByViewer = new Map<string, boolean>();
-    for (const peerWs of this.ctx.getWebSockets()) {
-      const peer = this.readAttachment(peerWs);
-      if (!peer) continue;
-      const viewerKey = `${peer.userId}:${peer.platformRole}`;
-      let canSee = visibilityByViewer.get(viewerKey);
-      if (canSee === undefined) {
-        canSee = await this.canViewerSeeParticipant(peer, participant, nowMs);
-        visibilityByViewer.set(viewerKey, canSee);
+    const viewers = this.collectPresenceViewerGroups();
+    await forEachConcurrent(viewers, async ({ viewer, sockets }) => {
+      if (!(await this.canViewerSeeParticipant(viewer, participant, nowMs))) return;
+      for (const socket of sockets) {
+        safeSend(socket, update);
       }
-      if (canSee) {
-        safeSend(peerWs, update);
-      }
-    }
+    });
   }
 
   private hasOtherFreshSocket(userId: string, excluding: HibernatableWebSocketLike, nowMs: number): boolean {
