@@ -225,7 +225,7 @@ describe('draftworkCafeteria', () => {
     const espresso = getCafeteriaInteractableSpec('commons:cafeteria:int:espresso');
     assert.ok(espresso);
     assert.equal(espresso.actionLabel, 'Chat at espresso bar');
-    assert.doesNotMatch(espresso.actionLabel, /\\b(order|buy|purchase|checkout)\\b/i);
+    assert.doesNotMatch(espresso.actionLabel, /\b(order|buy|purchase|checkout)\b/i);
   });
 
   it('resolves world coordinates, location identity, and social registry membership canonically', () => {
