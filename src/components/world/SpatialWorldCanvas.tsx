@@ -186,6 +186,7 @@ import {
   NOCTURNE_TRANSFORM_EVENT,
   NOCTURNE_FORM_STATE_EVENT,
   NOCTURNE_VEHICLE_BOOST_EVENT,
+  NOCTURNE_AUDIO_PREFS_EVENT,
   NOCTURNE_INTERACTION_STATE_EVENT,
   NOCTURNE_INTERIOR_ANCHOR_EVENT,
   NOCTURNE_LOCAL_MOVE_EVENT,
@@ -250,6 +251,7 @@ import {
 } from '../../lib/localPlayerCharacter';
 import { createLocalPlayerCharacter } from './localPlayerCharacterMesh';
 import { createHoverVehicle } from './hoverVehicleMesh';
+import { NocturneAudioEngine, loadAudioPrefs, type NocturneAudioPrefs } from '../../lib/nocturneAudio';
 import {
   createInitialWorldTransformationState,
   getWorldTransformationTargetForm,
@@ -509,6 +511,29 @@ export default function SpatialWorldCanvas() {
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
+
+    // Audio remains opt-in. Saved preferences are loaded here, but the AudioContext
+    // is only resumed/created from a real user gesture or the explicit settings toggle.
+    const worldAudio = new NocturneAudioEngine();
+    let worldAudioPrefs: NocturneAudioPrefs = loadAudioPrefs();
+    let worldAudioStarted = false;
+    const activateWorldAudioFromGesture = () => {
+      if (!worldAudioPrefs.enabled) return;
+      if (!worldAudioStarted) {
+        worldAudioStarted = true;
+        worldAudio.setPrefs(worldAudioPrefs);
+      } else {
+        worldAudio.setWorldActive(true);
+      }
+    };
+    const onAudioPrefs = (event: Event) => {
+      const detail = (event as CustomEvent<NocturneAudioPrefs>).detail;
+      if (!detail) return;
+      worldAudioPrefs = { ...detail };
+      worldAudioStarted = detail.enabled;
+      worldAudio.setPrefs(worldAudioPrefs);
+    };
+    window.addEventListener(NOCTURNE_AUDIO_PREFS_EVENT, onAudioPrefs);
 
     const scene = new THREE.Scene();
     // Illustrated sketchbook sky & atmospheric perspective (matches cel-shaded world)
