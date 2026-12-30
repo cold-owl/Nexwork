@@ -29,7 +29,7 @@ import {
 
 const PREF_OPTIONS: Array<{ id: QualityPreference; label: string; hint: string }> = [
   { id: 'auto', label: 'Auto', hint: 'Matches device GPU capability' },
-  { id: 'full', label: 'Full', hint: 'Shadows, reflections & detail' },
+  { id: 'full', label: 'Full', hint: 'Maximum available rendering detail' },
   { id: 'balanced', label: 'Balanced', hint: 'Optimized for mobile GPUs' },
   { id: 'lite', label: 'Lite', hint: 'Zero-GPU CSS & SVG depth' },
 ];
@@ -113,7 +113,7 @@ export function SpatialSettingsPanel() {
               Rendering &amp; depth tier
             </h2>
             <p className="mt-2.5 text-sm text-ink-secondary leading-relaxed max-w-lg">
-              Draftwork tunes geometry, reflections, and frame pacing to your hardware automatically. Every workflow stays complete without WebGL.
+              Draftwork adapts rendering detail and frame pacing to your hardware automatically. Every workflow stays complete without WebGL.
             </p>
           </div>
 
@@ -399,11 +399,7 @@ export function SpatialSettingsPanel() {
           <div className="lg:col-span-5 border-y border-line divide-y divide-line">
             {(
               [
-                { key: 'shadows', label: 'Directional shadows', hint: 'Real-time architectural shadow maps' },
-                { key: 'reflections', label: 'Water & glass reflections', hint: 'Procedural IBL environment response' },
-                { key: 'bloom', label: 'Restrained bloom', hint: 'Selective glow on accent trim & beacons' },
-                { key: 'ambientMotion', label: 'Living city motion', hint: 'Transit pods, shuttles, elevators & fountains' },
-                { key: 'particles', label: 'Atmospheric accents', hint: 'Subtle sky particles & depth cues' },
+                { key: 'ambientMotion', label: 'Ambient movement', hint: 'Transit pods, shuttles, elevators & fountains' },
               ] as const
             ).map((item) => {
               const checked = renderSettings[item.key];
