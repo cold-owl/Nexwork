@@ -240,7 +240,8 @@ export const DRAFTWORK_PARK_INTERACTABLES: readonly ParkInteractableSpec[] = Obj
     plazaX: 34.0,
     plazaZ: 25.0,
     localY: 1.15,
-    gatherPoseLocal: { plazaX: 31.4, y: 0, plazaZ: 25.0, yaw: Math.PI },
+    // Local +X maps to world -Z, so this pose faces world +Z toward the table.
+    gatherPoseLocal: { plazaX: 31.4, y: 0, plazaZ: 25.0, yaw: 0 },
   },
   {
     id: 'commons:park:int:south-grove',
