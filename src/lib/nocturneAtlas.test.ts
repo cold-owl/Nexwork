@@ -195,8 +195,10 @@ test('all nine building room-entry and exit trajectories cross the real entrance
     const returnAtlas = buildReturnToAtlasPath(district.id, eyePosition, building.worldCenter);
     assert.ok(
       signedDoorDistance(returnAtlas.positions[0]) < 0 &&
-      signedDoorDistance(returnAtlas.positions[1]) > 0,
-      `${district.id} return-to-atlas must exit through the real doorway before ascending`,
+      signedDoorDistance(returnAtlas.positions[1]) < 0 &&
+      Math.abs(signedDoorDistance(returnAtlas.positions[2])) < 0.01 &&
+      signedDoorDistance(returnAtlas.positions[3]) > 0,
+      `${district.id} return-to-atlas must cross the real doorway before ascending`,
     );
     assert.ok(
       returnAtlas.doorOpenAtProgress !== undefined &&
