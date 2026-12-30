@@ -4226,6 +4226,26 @@ export default function SpatialWorldCanvas() {
       activateInteractable(currentNearbyInteractable);
     };
 
+    const canUseCharacterAbilities = () => {
+      const atlasInterior = atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory;
+      const walkingCameraActive =
+        isWalkingCameraMode(settingsRef.current.cameraMode) &&
+        (viewModeRef.current !== 'overview' || atlasInterior) &&
+        !(isSanctuaryRef.current && viewModeRef.current === 'district');
+      return (
+        walkingCameraActive &&
+        worldFormState.form === 'character' &&
+        !worldFormState.transition &&
+        !isWorldInputSuspended() &&
+        !portalTransitionController.isBlockingWorldInput() &&
+        !activeTransitJourney &&
+        !activeCinematicEntry &&
+        !activeAtlasTrajectory &&
+        !activePresetTransition &&
+        !activeChoreography
+      );
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const editable =
@@ -4252,8 +4272,14 @@ export default function SpatialWorldCanvas() {
         if ((e.code === 'Space' || e.code === 'KeyQ') && !canUseCharacterAbilities()) return;
         interruptChoreography();
         const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
-        if (newlyPressed && e.code === 'Space') inputState.jumpPressed = true;
-        if (newlyPressed && e.code === 'KeyQ') inputState.dashPressed = true;
+        if (newlyPressed && e.code === 'Space') {
+          if (playerState.grounded) worldAudio.playCue('jump');
+          inputState.jumpPressed = true;
+        }
+        if (newlyPressed && e.code === 'KeyQ') {
+          if (playerState.dashCooldownRemainingSec <= 0) worldAudio.playCue('dash');
+          inputState.dashPressed = true;
+        }
         scheduleTick();
       } else if (e.code === 'KeyE') {
         performInteract();
@@ -5097,26 +5123,6 @@ export default function SpatialWorldCanvas() {
 
     const onInteractEvent = () => {
       performInteract();
-    };
-
-    const canUseCharacterAbilities = () => {
-      const atlasInterior = atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory;
-      const walkingCameraActive =
-        isWalkingCameraMode(settingsRef.current.cameraMode) &&
-        (viewModeRef.current !== 'overview' || atlasInterior) &&
-        !(isSanctuaryRef.current && viewModeRef.current === 'district');
-      return (
-        walkingCameraActive &&
-        worldFormState.form === 'character' &&
-        !worldFormState.transition &&
-        !isWorldInputSuspended() &&
-        !portalTransitionController.isBlockingWorldInput() &&
-        !activeTransitJourney &&
-        !activeCinematicEntry &&
-        !activeAtlasTrajectory &&
-        !activePresetTransition &&
-        !activeChoreography
-      );
     };
 
     const onJumpAbility = () => {
