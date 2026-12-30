@@ -1756,13 +1756,17 @@ export function buildNocturneMasterplan(
             ? 0.7
             : 1.0;
     const s = opts.ambientMotion ? opts.motionScale : 0;
+    const highAerialView = (opts.cameraY ?? 0) > 260;
+    const crowdMotionActive = s > 0 && !highAerialView;
 
     for (const batch of crowd) {
-      const visibleAgents = Math.round(batch.agents.length * ratio);
+      // Crowd silhouettes are too small to matter from the high city atlas.
+      // Hide their instance counts there and restore them on the next street-level pass.
+      const visibleAgents = highAerialView ? 0 : Math.round(batch.agents.length * ratio);
       const densityChanged = batch.lastVisibleAgents !== visibleAgents;
       const firstPopulationUpdate = !Number.isFinite(batch.lastUpdateSec);
-      const motionUpdateDue = s > 0 && timeSec - batch.lastUpdateSec >= 1 / 15;
-      const motionStopped = s <= 0 && batch.lastMotionActive;
+      const motionUpdateDue = crowdMotionActive && timeSec - batch.lastUpdateSec >= 1 / 15;
+      const motionStopped = !crowdMotionActive && batch.lastMotionActive;
       if (!densityChanged && !firstPopulationUpdate && !motionUpdateDue && !motionStopped) continue;
 
       batch.mesh.count = visibleAgents;
@@ -1776,10 +1780,10 @@ export function buildNocturneMasterplan(
           : Math.max(0, Math.min(0.25, timeSec - batch.lastUpdateSec));
         for (let i = 0; i < visibleAgents; i++) {
           const ag = batch.agents[i];
-          if (s > 0) ag.angle += ag.speed * ag.dir * elapsed * s;
+          if (crowdMotionActive) ag.angle += ag.speed * ag.dir * elapsed * s;
           const px = ag.cx + Math.cos(ag.angle) * ag.radius;
           const pz = ag.cz + Math.sin(ag.angle) * ag.radius;
-          const bob = s > 0 ? Math.abs(Math.sin(timeSec * 4.2 + i)) * 0.06 : 0;
+          const bob = crowdMotionActive ? Math.abs(Math.sin(timeSec * 4.2 + i)) * 0.06 : 0;
           animDummy.position.set(px, 0.85 * ag.heightScale + bob, pz);
           animDummy.rotation.set(0, -ag.angle + (ag.dir > 0 ? 0 : Math.PI), 0);
           animDummy.scale.setScalar(ag.heightScale);
@@ -1797,7 +1801,7 @@ export function buildNocturneMasterplan(
         batch.lastUpdateSec = timeSec;
       }
       batch.lastVisibleAgents = visibleAgents;
-      batch.lastMotionActive = s > 0;
+      batch.lastMotionActive = crowdMotionActive;
     }
 
     // Transit props are initialized once, updated at 30 Hz while moving, and
@@ -1845,15 +1849,16 @@ export function buildNocturneMasterplan(
     }
     beaconMotionWasActive = s > 0 && layerC.group.visible;
 
-    // Tree reset must run before the static-motion early return below; otherwise
-    // turning ambient motion off leaves instanced crowns frozen in a bent pose.
+    // Tree motion is unnecessary from the high aerial atlas. Restore every crown
+    // once when leaving the animated street-level view or disabling ambient motion.
+    const treeMotionActive = s > 0 && !highAerialView;
     const treeMotionDue =
-      (s > 0 && Math.floor(timeSec * 6) !== Math.floor((timeSec - dt) * 6)) ||
-      (s <= 0 && treeMotionWasActive);
+      (treeMotionActive && Math.floor(timeSec * 6) !== Math.floor((timeSec - dt) * 6)) ||
+      (!treeMotionActive && treeMotionWasActive);
     if (treeHandles.length > 0 && treeMotionDue) {
-      const breeze = Math.sin(timeSec * 1.1) * 0.22 * s;
+      const breeze = treeMotionActive ? Math.sin(timeSec * 1.1) * 0.22 * s : 0;
       for (const batch of treeHandles) {
-        const updateCount = s > 0 ? batch.activeCount : batch.trees.length;
+        const updateCount = treeMotionActive ? batch.activeCount : batch.trees.length;
         for (let i = 0; i < updateCount; i++) {
           const tree = batch.trees[i];
           const globalIndex = batch.indexOffset + i;
@@ -1867,12 +1872,9 @@ export function buildNocturneMasterplan(
         batch.crownsTop.instanceMatrix.needsUpdate = true;
       }
     }
-    treeMotionWasActive = s > 0;
+    treeMotionWasActive = treeMotionActive;
 
-    if (s <= 0) return;
-    // Skip imperceptible ground-level ripples, lantern pulses, and foliage sway from high aerial overview
-    const highAerialView = (opts.cameraY ?? 0) > 260;
-    if (highAerialView) return;
+    if (s <= 0 || highAerialView) return;
     // Ambient water, lantern and foliage animation needs only 30 Hz updates.
     if (timeSec - lastAmbientDetailUpdateSec < 1 / 30) return;
     lastAmbientDetailUpdateSec = timeSec;
