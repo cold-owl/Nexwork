@@ -534,8 +534,21 @@ export default function SpatialWorldCanvas() {
       worldAudioPrefs = { ...detail };
       worldAudioStarted = detail.enabled;
       worldAudio.setPrefs(worldAudioPrefs);
+      worldAudio.setWorldActive(detail.enabled && !document.hidden);
     };
     window.addEventListener(NOCTURNE_AUDIO_PREFS_EVENT, onAudioPrefs);
+
+    const commonsAudioBuilding = MEGABUILDING_SPECS.find((building) => building.districtId === 'commons');
+    const audioFountainPositions = commonsAudioBuilding
+      ? ([-18, 18] as const).map((poolSide) =>
+          parkPlazaLocalToWorld(
+            commonsAudioBuilding.worldCenterX,
+            commonsAudioBuilding.worldCenterZ,
+            poolSide,
+            25,
+          ),
+        )
+      : [];
 
     const scene = new THREE.Scene();
     // Illustrated sketchbook sky & atmospheric perspective (matches cel-shaded world)
@@ -1062,20 +1075,11 @@ export default function SpatialWorldCanvas() {
         );
       }
       let nearestFountainDistM = Number.POSITIVE_INFINITY;
-      const commonsBuilding = MEGABUILDING_SPECS.find((building) => building.districtId === 'commons');
-      if (commonsBuilding) {
-        for (const poolSide of [-18, 18] as const) {
-          const poolWorld = parkPlazaLocalToWorld(
-            commonsBuilding.worldCenterX,
-            commonsBuilding.worldCenterZ,
-            poolSide,
-            25,
-          );
-          nearestFountainDistM = Math.min(
-            nearestFountainDistM,
-            Math.hypot(poolWorld.x - playerState.x, poolWorld.z - playerState.z),
-          );
-        }
+      for (const poolWorld of audioFountainPositions) {
+        nearestFountainDistM = Math.min(
+          nearestFountainDistM,
+          Math.hypot(poolWorld.x - playerState.x, poolWorld.z - playerState.z),
+        );
       }
       worldAudio.updateEnvironment(
         computeEnvironmentState({
