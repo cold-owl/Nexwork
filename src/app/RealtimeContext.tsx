@@ -303,6 +303,46 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     let disposed = false;
     let stopReconnect = false;
 
+    // Fold bursty remote presence packets into one React state update per frame.
+    // A Map retains only the newest state per user while preserving leave/update order.
+    let pendingPresenceUpdates = new Map<string, RemoteParticipant | null>();
+    let presenceFlushFrame: number | null = null;
+    const flushPendingPresenceUpdates = () => {
+      presenceFlushFrame = null;
+      if (pendingPresenceUpdates.size === 0) return;
+      const updates = pendingPresenceUpdates;
+      pendingPresenceUpdates = new Map();
+
+      setParticipantsMap((previous) => {
+        let next: Map<string, RemoteParticipant> | null = null;
+        for (const [userId, participant] of updates) {
+          const current = next ?? previous;
+          if (participant) {
+            if (current.get(userId) === participant) continue;
+            next ??= new Map(previous);
+            next.set(userId, participant);
+          } else if (current.has(userId)) {
+            next ??= new Map(previous);
+            next.delete(userId);
+          }
+        }
+        return next ?? previous;
+      });
+    };
+    const queuePresenceUpdate = (userId: string, participant: RemoteParticipant | null) => {
+      pendingPresenceUpdates.set(userId, participant);
+      if (presenceFlushFrame === null) {
+        presenceFlushFrame = window.requestAnimationFrame(flushPendingPresenceUpdates);
+      }
+    };
+    const clearPendingPresenceUpdates = () => {
+      pendingPresenceUpdates.clear();
+      if (presenceFlushFrame !== null) {
+        window.cancelAnimationFrame(presenceFlushFrame);
+        presenceFlushFrame = null;
+      }
+    };
+
     const clearHeartbeat = () => {
       if (heartbeatTimerRef.current) {
         window.clearInterval(heartbeatTimerRef.current);
@@ -430,6 +470,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           clearHeartbeat();
           setStatus('disconnected');
           setUnavailableReason(msg.reason);
+          clearPendingPresenceUpdates();
           setParticipantsMap(new Map());
           setRoomMessages([]);
           setRoomError(msg.reason);
@@ -439,6 +480,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (msg.type === 'presence:snapshot') {
+          clearPendingPresenceUpdates();
           setSelfUserId(msg.selfUserId);
           const next = new Map<string, RemoteParticipant>();
           for (const p of msg.participants) {
@@ -448,20 +490,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (msg.type === 'presence:update') {
-          setParticipantsMap((prev) => {
-            const next = new Map(prev);
-            next.set(msg.participant.userId, msg.participant);
-            return next;
-          });
+          queuePresenceUpdate(msg.participant.userId, msg.participant);
           return;
         }
         if (msg.type === 'presence:leave') {
-          setParticipantsMap((prev) => {
-            if (!prev.has(msg.userId)) return prev;
-            const next = new Map(prev);
-            next.delete(msg.userId);
-            return next;
-          });
+          queuePresenceUpdate(msg.userId, null);
           return;
         }
         if (msg.type === 'room:history') {
@@ -517,6 +550,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
       ws.onclose = (closeEvent) => {
         clearHeartbeat();
+        flushPendingPresenceUpdates();
         if (disposed) return;
         socketRef.current = null;
         if (closeEvent.code === 4001) {
@@ -540,6 +574,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     return () => {
       disposed = true;
       clearHeartbeat();
+      clearPendingPresenceUpdates();
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
