@@ -39,7 +39,7 @@ export const NOCTURNE_SETTINGS_STORAGE_KEY = 'draftwork.nocturne.render-settings
 
 export const DEFAULT_RENDER_SETTINGS: NocturneRenderSettings = {
   timeOfDay: 'day',
-  cameraMode: 'first-person',
+  cameraMode: 'third-person',
   thirdPersonDistanceM: DEFAULT_THIRD_PERSON_DISTANCE_M,
   resolutionScale: 1.0,
   crowdDensity: 'medium',

@@ -17,8 +17,6 @@ export const WORLD_MOVEMENT_KEYS = new Set<string>([
   'ArrowRight',
   'ShiftLeft',
   'ShiftRight',
-  'ControlLeft',
-  'ControlRight',
   'Space',
   'KeyQ',
   'KeyV',
@@ -323,8 +321,9 @@ export function getEffectiveMovementVector(
   if (state.keys.has('KeyD') || state.keys.has('ArrowRight')) moveX += 1;
   moveX = Math.max(-1, Math.min(1, moveX));
   moveZ = Math.max(-1, Math.min(1, moveZ));
-  const holdingRun = state.keys.has('ShiftLeft') || state.keys.has('ShiftRight');
-  const holdingSprint = state.keys.has('ControlLeft') || state.keys.has('ControlRight');
+  const holdingShift = state.keys.has('ShiftLeft') || state.keys.has('ShiftRight');
+  const holdingRun = holdingShift;
+  const holdingSprint = holdingShift;
   return {
     moveX,
     moveZ,

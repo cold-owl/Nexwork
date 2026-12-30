@@ -8,7 +8,7 @@
  * - Capsule height: 1.72 m
  * - Eye height above feet: 1.64 m
  * - Capsule radius: 0.30 m
- * - In-world paces: walk 2.2, run 3.8, sprint 6.0, burst 8.0 m/s
+ * - In-world paces: walk 3.0, run 5.5, sprint 8.0, burst 10.5 m/s
  * - Legacy callers retain 1.4 / 3.0 m/s when no pace is provided
  * - Gravity: 9.81 m/s²
  * - Max step height: 0.42 m
@@ -38,28 +38,53 @@ export const RUN_SPEED_MPS = 3.0;
 /** Explicit in-world movement paces; legacy callers may omit pace. */
 export type PlayerMovementPace = 'walk' | 'run' | 'sprint' | 'burst';
 export const PLAYER_PACE_SPEEDS_MPS: Readonly<Record<PlayerMovementPace, number>> = {
-  walk: 2.2,
-  run: 3.8,
-  sprint: 6.0,
-  burst: 8.0,
+  walk: 3.0,
+  run: 5.5,
+  sprint: 8.0,
+  burst: 10.5,
 };
 export const GRAVITY_MPS2 = 9.81;
 export const JUMP_IMPULSE_MPS = 5.8;
 /** Short collision-aware ground-skimming dash envelope. */
-export const DASH_SPEED_MPS = 9.5;
-export const DASH_DURATION_SEC = 0.22;
-export const DASH_COOLDOWN_SEC = 0.85;
-const DASH_STEER_LAMBDA = 5.0;
+export const DASH_SPEED_MPS = 14.0;
+export const DASH_DURATION_SEC = 0.32;
+export const DASH_COOLDOWN_SEC = 0.70;
+const DASH_STEER_LAMBDA = 5.5;
+/** Single authoritative character movement & dash tuning table. */
+export const PLAYER_MOVEMENT_CONFIG = {
+  paces: PLAYER_PACE_SPEEDS_MPS,
+  dash: {
+    speedMps: DASH_SPEED_MPS,
+    durationSec: DASH_DURATION_SEC,
+    cooldownSec: DASH_COOLDOWN_SEC,
+    steerLambda: DASH_STEER_LAMBDA,
+  },
+  accelerationMps2: 42.0,
+  decelerationMps2: 52.0,
+  turnLambda: 18.0,
+} as const;
 /** Ground-skimming hover-vehicle envelope, in world metres and seconds. */
-export const VEHICLE_MAX_SPEED_MPS = 22.0;
-export const VEHICLE_BOOST_SPEED_MPS = 28.0;
-export const VEHICLE_REVERSE_SPEED_MPS = 6.5;
-export const VEHICLE_ACCEL_MPS2 = 24.0;
-export const VEHICLE_BRAKE_MPS2 = 34.0;
-export const VEHICLE_COAST_DECEL_MPS2 = 2.4;
-export const VEHICLE_TURN_RATE_RAD_S = 2.35;
-export const VEHICLE_COLLISION_RADIUS_M = 0.68;
-export const VEHICLE_COLLISION_HEIGHT_M = 1.05;
+export const VEHICLE_MAX_SPEED_MPS = 30.0;
+export const VEHICLE_BOOST_SPEED_MPS = 40.0;
+export const VEHICLE_REVERSE_SPEED_MPS = 8.0;
+export const VEHICLE_ACCEL_MPS2 = 30.0;
+export const VEHICLE_BRAKE_MPS2 = 42.0;
+export const VEHICLE_COAST_DECEL_MPS2 = 4.2;
+export const VEHICLE_TURN_RATE_RAD_S = 2.55;
+export const VEHICLE_COLLISION_RADIUS_M = 0.72;
+export const VEHICLE_COLLISION_HEIGHT_M = 1.12;
+/** Single authoritative hover-vehicle tuning table. */
+export const VEHICLE_MOVEMENT_CONFIG = {
+  maxSpeedMps: VEHICLE_MAX_SPEED_MPS,
+  boostSpeedMps: VEHICLE_BOOST_SPEED_MPS,
+  reverseSpeedMps: VEHICLE_REVERSE_SPEED_MPS,
+  accelerationMps2: VEHICLE_ACCEL_MPS2,
+  brakingMps2: VEHICLE_BRAKE_MPS2,
+  coastDecelMps2: VEHICLE_COAST_DECEL_MPS2,
+  turnRateRadS: VEHICLE_TURN_RATE_RAD_S,
+  collisionRadiusM: VEHICLE_COLLISION_RADIUS_M,
+  collisionHeightM: VEHICLE_COLLISION_HEIGHT_M,
+} as const;
 export const MAX_STEP_HEIGHT_M = 0.42;
 export const MAX_SLOPE_RAD = Math.PI / 5; // 36 deg
 export const ELEVATOR_SPEED_MPS = 3.2;
@@ -478,14 +503,18 @@ function captureElevatorHeights(world: PhysicsWorld): Float64Array {
 }
 
 export function createInitialPlayerState(x: number, y: number, z: number, yaw = 0): PlayerPhysicsState {
+  const safeX = Number.isFinite(x) ? x : 0;
+  const safeY = Number.isFinite(y) ? y : 0;
+  const safeZ = Number.isFinite(z) ? z : -64;
+  const safeYaw = Number.isFinite(yaw) ? yaw : 0;
   return {
-    x,
-    y,
-    z,
+    x: safeX,
+    y: safeY,
+    z: safeZ,
     vx: 0,
     vy: 0,
     vz: 0,
-    yaw,
+    yaw: safeYaw,
     pitch: -0.02,
     grounded: true,
     ridingElevatorId: null,
@@ -794,7 +823,7 @@ function sampleCeilingY(
  * Guarantees:
  * - Swept capsule collision and wall sliding for the on-foot player
  * - Collision-aware ground-skimming vehicle movement through the same world solver
- * - Legacy pace-free inputs retain walk 1.4 / run 3.0 m/s; explicit paces are 2.2 / 3.8 / 6.0 / 8.0 m/s
+ * - Legacy pace-free inputs retain walk 1.4 / run 3.0 m/s; explicit paces are 3.0 / 5.5 / 8.0 / 10.5 m/s
  * - Grounded-only jump impulse, gravity, ceiling clamping, and clean landing
  * - Short directional dash using the same substepped collision path
  * - Smooth stairs & elevator rides
@@ -965,9 +994,17 @@ export function stepPlayerPhysics(
     if (vehicleMode) {
       const currentForward = computeHorizontalForward(vehicleYaw);
       const signedSpeed = simVx * currentForward.x + simVz * currentForward.z;
-      const speedRatio = Math.min(1, Math.abs(signedSpeed) / Math.max(1, VEHICLE_MAX_SPEED_MPS * 0.65));
+      const speedRatio = Math.min(1, Math.abs(signedSpeed) / Math.max(1, VEHICLE_MAX_SPEED_MPS * 0.7));
+      // Agile turn authority at low speed (0.42 base), slightly stabilized near 40 m/s boost.
+      const highSpeedStability = Math.abs(signedSpeed) > VEHICLE_MAX_SPEED_MPS ? 0.86 : 1.0;
       const reverseFactor = signedSpeed < -0.2 ? -1 : 1;
-      const yawDelta = vehicleSteering * reverseFactor * VEHICLE_TURN_RATE_RAD_S * (0.22 + speedRatio * 0.78) * subDt;
+      const yawDelta =
+        vehicleSteering *
+        reverseFactor *
+        VEHICLE_TURN_RATE_RAD_S *
+        (0.42 + speedRatio * 0.58) *
+        highSpeedStability *
+        subDt;
       const rawYaw = vehicleYaw + yawDelta;
       vehicleYaw = ((rawYaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
 

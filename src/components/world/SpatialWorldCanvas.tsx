@@ -276,10 +276,18 @@ import {
 import { resolvePhysicalWorldLocation } from '../../lib/worldLocationIdentity';
 import {
   createInitialCharacterAnimState,
-  shouldShowLocalCharacter,
+  resolveLocalPlayerPresentation,
+  sanitizePlayerSpawnPose,
   stepCharacterAnimation,
+  validatePlayerPosition,
+  type PlayerPresentationState,
 } from '../../lib/localPlayerCharacter';
-import { createLocalPlayerCharacter } from './localPlayerCharacterMesh';
+import {
+  createFallbackPlayerCharacter,
+  createLocalPlayerCharacter,
+  dedupeLocalPlayerMeshes,
+  type LocalPlayerCharacterRig,
+} from './localPlayerCharacterMesh';
 import { createHoverVehicle } from './hoverVehicleMesh';
 import { NocturneAudioEngine, loadAudioPrefs, type NocturneAudioPrefs } from '../../lib/nocturneAudio';
 import { computeEnvironmentState } from '../../lib/nocturneLivingCity';
@@ -870,11 +878,15 @@ export default function SpatialWorldCanvas() {
     const markStationDiscovered = (stationId: string) => {
       persistDiscoveredStation(discoveredStations, stationId);
     };
+    let transitReturnCameraMode: 'orbit' | 'first-person' | 'third-person' | null = null;
     const startTransitJourney = (req: TransitBoardRequest) => {
       const j = buildTransitJourney(req.mode, req.fromStationId, req.toStationId);
       if (!j) return;
       activeTransitJourney = j;
       markStationDiscovered(req.fromStationId);
+      if (transitReturnCameraMode === null) {
+        transitReturnCameraMode = settingsRef.current.cameraMode;
+      }
       settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
       updateRenderSettings({ cameraMode: 'first-person' });
       window.dispatchEvent(
@@ -900,10 +912,18 @@ export default function SpatialWorldCanvas() {
       worldAudio.playCue('station-chime');
       activeTransitJourney = null;
       markStationDiscovered(j.toStationId);
+      const restoreMode: 'orbit' | 'first-person' | 'third-person' =
+        transitReturnCameraMode === 'first-person' ? 'first-person' : 'third-person';
+      transitReturnCameraMode = null;
+      settingsRef.current = { ...settingsRef.current, cameraMode: restoreMode };
+      cameraOrch.mode = restoreMode;
+      updateRenderSettings({ cameraMode: restoreMode });
       const arrivalPose = resolveTransitArrivalPose(j);
       if (arrivalPose) {
+        const safeArrival = sanitizePlayerSpawnPose(arrivalPose, initPlazaSpawn);
         resetWorldFormForArrival();
-        playerState = createInitialPlayerState(arrivalPose.x, arrivalPose.y, arrivalPose.z, arrivalPose.yaw);
+        playerState = createInitialPlayerState(safeArrival.x, safeArrival.y, safeArrival.z, safeArrival.yaw);
+        syncCameraViewToPlayer();
         commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
       }
       window.dispatchEvent(
@@ -930,22 +950,33 @@ export default function SpatialWorldCanvas() {
       window.location.pathname,
       window.location.search,
     );
-    const initPlazaSpawn = getPlazaSpawnWorld(initRouteDistrict);
+    const initPlazaSpawn = sanitizePlayerSpawnPose(getPlazaSpawnWorld(initRouteDistrict));
     let playerState: PlayerPhysicsState = createInitialPlayerState(
       initPlazaSpawn.x,
       initPlazaSpawn.y,
       initPlazaSpawn.z,
       initPlazaSpawn.yaw,
     );
+    let playerInitialized = true;
+    let playerPresentationState: PlayerPresentationState = 'initializing';
+    let playerVisualFailed = false;
     let worldFormState = createInitialWorldTransformationState();
     let transformationProgress = 0;
-    const localCharacter = createLocalPlayerCharacter({
-      coatColorHex: avatarColorHexRef.current,
-      castShadow: renderer.shadowMap.enabled,
-    });
+    let localCharacter: LocalPlayerCharacterRig;
+    try {
+      localCharacter = createLocalPlayerCharacter({
+        coatColorHex: avatarColorHexRef.current,
+        castShadow: renderer.shadowMap.enabled,
+      });
+    } catch {
+      playerVisualFailed = true;
+      localCharacter = createFallbackPlayerCharacter({
+        coatColorHex: avatarColorHexRef.current,
+      });
+    }
     localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
     localCharacter.root.rotation.y = playerState.yaw;
-    scene.add(localCharacter.root);
+    dedupeLocalPlayerMeshes(scene, localCharacter.root);
     const hoverVehicle = createHoverVehicle();
     hoverVehicle.setVisible(false);
     scene.add(hoverVehicle.root);
@@ -954,6 +985,8 @@ export default function SpatialWorldCanvas() {
       // destinations. Restore the same player to character form before placing them.
       worldFormState = createInitialWorldTransformationState();
       transformationProgress = 0;
+      hoverVehicle.setTransition(null, null);
+      hoverVehicle.setFirstPersonMode(false);
       hoverVehicle.setVisible(false);
       inputState.vehicleBoostActive = false;
       window.dispatchEvent(
@@ -1047,12 +1080,29 @@ export default function SpatialWorldCanvas() {
     applyAvatarColorRef.current = (hex: number) => {
       localCharacter.setCoatColor(hex);
     };
+    const lastPlayerDiagAttrs = new Map<string, string>();
+    const setPlayerDiagAttr = (name: string, value: string) => {
+      if (lastPlayerDiagAttrs.get(name) === value) return;
+      lastPlayerDiagAttrs.set(name, value);
+      container.setAttribute(name, value);
+    };
     const updateLocalCharacterVisibility = () => {
-      const camDistM = Math.hypot(
+      const posValidation = validatePlayerPosition(playerState);
+      if (!posValidation.valid) {
+        const safe = sanitizePlayerSpawnPose(null, initPlazaSpawn);
+        playerState = createInitialPlayerState(safe.x, safe.y, safe.z, safe.yaw);
+        syncCameraViewToPlayer();
+      }
+      const visualAttached = localCharacter.root.parent === scene;
+      if (!visualAttached) {
+        dedupeLocalPlayerMeshes(scene, localCharacter.root);
+      }
+      const rawCamDistM = Math.hypot(
         camera.position.x - playerState.x,
         camera.position.y - (playerState.y + PLAYER_EYE_HEIGHT_M),
         camera.position.z - playerState.z,
       );
+      const camDistM = isThirdPersonActive ? thirdPersonState.currentDistanceM : rawCamDistM;
       const inSanctuaryOverview =
         isSanctuaryRef.current &&
         viewModeRef.current === 'district' &&
@@ -1062,25 +1112,38 @@ export default function SpatialWorldCanvas() {
         ? (worldFormState.transition.direction === 'to-vehicle' ? transformationProgress : 1 - transformationProgress)
         : targetForm === 'vehicle' ? 1 : 0;
       const characterMix = 1 - vehicleMix;
-      localCharacter.setVisible(
-        characterMix > 0.48 &&
-          shouldShowLocalCharacter({
-            isFirstPersonEyeCamera: isFirstPersonEyeCamActive,
-            cameraDistanceM: camDistM,
-            activeTransitJourney: Boolean(activeTransitJourney),
-            inSanctuaryOverview,
-          }),
-      );
+      const presentation = resolveLocalPlayerPresentation({
+        cameraMode: settingsRef.current.cameraMode,
+        initialized: playerInitialized,
+        visualAttached: localCharacter.root.parent === scene,
+        visualFailed: playerVisualFailed,
+        recovering: glLost,
+        positionValid: validatePlayerPosition(playerState).valid,
+        isFirstPersonEyeCamera: isFirstPersonEyeCamActive,
+        cameraDistanceM: camDistM,
+        activeTransitJourney: Boolean(activeTransitJourney),
+        inSanctuaryOverview,
+      });
+      playerPresentationState = presentation.presentationState;
+      const charVisible = characterMix >= 0.5 && presentation.visible;
+      localCharacter.setVisible(charVisible);
       hoverVehicle.setTransition(
         worldFormState.transition ? transformationProgress : null,
         worldFormState.transition?.direction ?? null,
       );
-      // The vehicle rig is not rendered during ordinary first-person driving.
-      // Keep its small transformation fragments visible while a form transition owns it.
-      hoverVehicle.setVisible(
-        Boolean(worldFormState.transition) || (vehicleMix > 0.48 && !isFirstPersonEyeCamActive),
-      );
+      // Never hide all visual evidence of the vehicle: first-person driving swaps to
+      // the cockpit/hood rig while third-person renders the full exterior hover coupe.
+      hoverVehicle.setVisible(Boolean(worldFormState.transition) || vehicleMix >= 0.5);
+      hoverVehicle.setFirstPersonMode(isFirstPersonEyeCamActive && (worldFormState.form === 'vehicle' || Boolean(worldFormState.transition)));
       hoverVehicle.setBodyVisible(!isFirstPersonEyeCamActive);
+
+      setPlayerDiagAttr('data-player-initialized', playerInitialized ? 'true' : 'false');
+      setPlayerDiagAttr('data-player-visual-attached', localCharacter.root.parent === scene ? 'true' : 'false');
+      setPlayerDiagAttr('data-player-visual-visible', charVisible ? 'true' : 'false');
+      setPlayerDiagAttr('data-player-position-valid', validatePlayerPosition(playerState).valid ? 'true' : 'false');
+      setPlayerDiagAttr('data-player-camera-mode', settingsRef.current.cameraMode);
+      setPlayerDiagAttr('data-player-form', worldFormState.form);
+      setPlayerDiagAttr('data-player-presentation-state', playerPresentationState);
     };
     let previousCharacterAnimYaw = playerState.yaw;
     const syncLocalCharacter = (dtSec: number) => {
@@ -1090,7 +1153,7 @@ export default function SpatialWorldCanvas() {
       const characterVisualActive = localCharacter.root.visible;
       const vehicleVisualActive =
         Boolean(worldFormState.transition) ||
-        (worldFormState.form === 'vehicle' && !isFirstPersonEyeCamActive);
+        worldFormState.form === 'vehicle';
 
       localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
       localCharacter.root.rotation.y = playerState.yaw;
@@ -1107,7 +1170,7 @@ export default function SpatialWorldCanvas() {
             grounded: playerState.grounded,
             verticalVelocityMps: playerState.vy,
             isDashing: playerState.dashRemainingSec > 0,
-            isSprinting: playerState.isRunning && playerState.speedMps >= 5.4,
+            isSprinting: playerState.isRunning && playerState.speedMps >= 7.0,
             turnRateRadS,
             reducedMotion: capsRef.current.reducedMotion,
           },
@@ -1202,6 +1265,13 @@ export default function SpatialWorldCanvas() {
       }
 
       if (vehicleVisualActive) {
+        const vehicleMoveVec = getEffectiveMovementVector(inputState, {
+          suspended: isWorldInputSuspended() || Boolean(worldFormState.transition),
+        });
+        const vehicleBoostLive =
+          vehicleAudioActive &&
+          (inputState.vehicleBoostActive || vehicleMoveVec.holdingSprint || playerState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5);
+        const signedForwardSpeed = playerState.vx * forward.x + playerState.vz * forward.z;
         hoverVehicle.update({
           x: playerState.x,
           y: playerState.y,
@@ -1210,7 +1280,9 @@ export default function SpatialWorldCanvas() {
           dtSec,
           speedMps: playerState.speedMps,
           lateralSpeedMps: lateralSpeed,
-          boost: playerState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
+          boost: vehicleBoostLive,
+          braking: vehicleAudioActive && vehicleMoveVec.moveZ < -0.05 && signedForwardSpeed > 0.5,
+          reversing: vehicleAudioActive && signedForwardSpeed < -0.25,
           reducedMotion: capsRef.current.reducedMotion,
         });
       }
@@ -1609,7 +1681,15 @@ export default function SpatialWorldCanvas() {
       assets: assetPipeline.getSnapshot(),
       streaming: lastStreamingSnapshot,
       localCharacter: {
+        initialized: playerInitialized,
+        attached: localCharacter.root.parent === scene,
         visible: localCharacter.isVisible(),
+        presentationState: playerPresentationState,
+        isFallback: Boolean(localCharacter.isFallback),
+        positionValid: validatePlayerPosition(playerState).valid,
+        form: worldFormState.form,
+        cameraMode: settingsRef.current.cameraMode,
+        duplicateMeshCount: scene.children.filter((c) => c.name === 'local-player-character').length - 1,
         mode: characterAnim.mode,
         position: {
           x: playerState.x,
@@ -1619,6 +1699,18 @@ export default function SpatialWorldCanvas() {
         yaw: playerState.yaw,
         coatColorHex: localCharacter.getCoatColor(),
         partCount: localCharacter.partCount,
+      },
+      vehicle: {
+        attached: hoverVehicle.root.parent === scene,
+        duplicateMeshCount: scene.children.filter((c) => c.name === 'local-player-hover-vehicle').length - 1,
+        form: worldFormState.form,
+        transitioning: Boolean(worldFormState.transition),
+        speedMps: Math.round(playerState.speedMps * 100) / 100,
+        boostActive:
+          worldFormState.form === 'vehicle' &&
+          !worldFormState.transition &&
+          (inputState.vehicleBoostActive || getEffectiveMovementVector(inputState, { suspended: false }).holdingSprint),
+        ...hoverVehicle.getDebugState(),
       },
       thirdPerson: {
         active: isThirdPersonActive,
@@ -2474,10 +2566,9 @@ export default function SpatialWorldCanvas() {
       const moveZ = effectiveMove.moveZ;
 
       if (isFP) {
-        const holdingRun = effectiveMove.holdingRun;
         const holdingSprint = effectiveMove.holdingSprint;
-        const pace = holdingSprint ? (holdingRun ? 'burst' : 'sprint') : holdingRun ? 'run' : 'walk';
-        const isRunning = pace !== 'walk';
+        const pace = holdingSprint ? 'sprint' : 'run';
+        const isRunning = true;
         const vehicleMode = worldFormState.form === 'vehicle' && !transformationWasActive;
         const vehicleBoosting = vehicleMode && (holdingSprint || inputState.vehicleBoostActive);
         const vehicleSpeedLimit = vehicleBoosting ? VEHICLE_BOOST_SPEED_MPS : VEHICLE_MAX_SPEED_MPS;
@@ -2485,11 +2576,20 @@ export default function SpatialWorldCanvas() {
           ? Math.max(0, Math.min(1, playerState.speedMps / vehicleSpeedLimit))
           : 0;
         const vehicleFov = vehicleMode ? Math.min(78, targetFov + vehicleSpeedRatio * 11) : targetFov;
+        const dashFovKick =
+          !vehicleMode && playerState.dashRemainingSec > 0 && !capsRef.current.reducedMotion
+            ? 4.5
+            : 0;
+        const activeFov = vehicleMode ? vehicleFov : Math.min(78, targetFov + dashFovKick);
         const previousPlayerYaw = playerState.yaw;
         // Fixed-timestep simulation (60 Hz) with bounded catch-up keeps jump arcs,
         // acceleration, and wall collision deterministic across 30/60/120/144 Hz monitors.
         const stepCount = fixedStep.steps;
         if (stepCount > 0) {
+          const requestedJump = inputState.jumpPressed;
+          const requestedDash = inputState.dashPressed;
+          const wasGroundedBeforeStep = playerState.grounded;
+          const prevDashRemainingSec = playerState.dashRemainingSec;
           for (let sub = 0; sub < stepCount; sub++) {
             playerState = stepPlayerPhysics(
               playerState,
@@ -2502,13 +2602,31 @@ export default function SpatialWorldCanvas() {
                 referenceYaw: cameraView.azimuthRad,
                 controlScheme: isThirdPerson ? 'camera-relative' : 'character-relative',
                 useAcceleration: true,
-                jumpPressed: sub === 0 ? inputState.jumpPressed : false,
-                dashPressed: sub === 0 ? inputState.dashPressed : false,
+                jumpPressed: sub === 0 ? requestedJump : false,
+                dashPressed: sub === 0 ? requestedDash : false,
                 vehicleMode,
                 vehicleBoost: vehicleBoosting,
               },
               physicsWorld,
               fixedStep.fixedDt,
+            );
+          }
+          if (requestedJump && wasGroundedBeforeStep && !playerState.grounded && playerState.vy > 0) {
+            worldAudio.playCue('jump');
+          }
+          if (requestedDash && prevDashRemainingSec <= 0 && playerState.dashRemainingSec > 0) {
+            worldAudio.playCue('dash');
+            window.dispatchEvent(
+              new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+                detail: { id: 'player:dash', state: 'activated', label: 'Dash!' },
+              }),
+            );
+          } else if (requestedDash && playerState.dashCooldownRemainingSec > 0) {
+            const remaining = playerState.dashCooldownRemainingSec.toFixed(1);
+            window.dispatchEvent(
+              new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+                detail: { id: 'player:dash', state: 'error', label: `Dash recharging (${remaining}s).` },
+              }),
             );
           }
           // Ability requests are one-shot edges: consume only after a real physics substep runs.
@@ -2609,7 +2727,9 @@ export default function SpatialWorldCanvas() {
               playerZ: playerState.z,
               playerYaw: cameraView.azimuthRad,
               playerPitch: cameraView.elevationRad,
-              configuredDistanceM: settingsRef.current.thirdPersonDistanceM,
+              configuredDistanceM: vehicleMode
+                ? Math.max(settingsRef.current.thirdPersonDistanceM, 6.4)
+                : settingsRef.current.thirdPersonDistanceM,
               reducedMotion: capsRef.current.reducedMotion,
               doorMap: cameraDoorMap,
               isColliderSolid: isCameraColliderSolid,
@@ -2621,7 +2741,7 @@ export default function SpatialWorldCanvas() {
             resolveThirdPersonRigPose({
               rig: thirdPersonState,
               splitDesktop,
-              hudFov: vehicleMode ? vehicleFov : null,
+              hudFov: vehicleMode || dashFovKick > 0 ? activeFov : null,
             }),
             { snap: true },
           );
@@ -2636,7 +2756,7 @@ export default function SpatialWorldCanvas() {
               eyeHeightM: vehicleMode ? 1.18 : PLAYER_EYE_HEIGHT_M,
               splitDesktop,
               insideDisplayRoom: Boolean(activeInteriorDistrictId),
-              baseFov: vehicleMode ? vehicleFov : targetFov,
+              baseFov: activeFov,
               bobOffsetM: bob,
             }),
             { snap: true },
@@ -3064,7 +3184,7 @@ export default function SpatialWorldCanvas() {
             activeMasterplanDistrictId = finished.districtId;
             activeInteriorDistrictId = finished.districtId;
             masterplanRoamActive = true;
-            const nextMode = settingsRef.current.cameraMode === 'third-person' ? 'third-person' : 'first-person';
+            const nextMode = settingsRef.current.cameraMode === 'first-person' ? 'first-person' : 'third-person';
             settingsRef.current = { ...settingsRef.current, cameraMode: nextMode };
             cameraOrch.mode = nextMode;
             updateRenderSettings({ cameraMode: nextMode });
@@ -3174,7 +3294,7 @@ export default function SpatialWorldCanvas() {
           atlasCameraState = 'FIRST_PERSON_INTERIOR';
           activeCameraPreset = done.targetPresetId;
           masterplanRoamActive = true;
-          const nextMode = settingsRef.current.cameraMode === 'third-person' ? 'third-person' : 'first-person';
+          const nextMode = settingsRef.current.cameraMode === 'first-person' ? 'first-person' : 'third-person';
           settingsRef.current = { ...settingsRef.current, cameraMode: nextMode };
           cameraOrch.mode = nextMode;
           updateRenderSettings({ cameraMode: nextMode });
@@ -3512,6 +3632,10 @@ export default function SpatialWorldCanvas() {
         inputState.virtualMoveX !== 0 ||
         inputState.virtualMoveZ !== 0 ||
         remotesNeedRender ||
+        Boolean(worldFormState.transition) ||
+        !playerState.grounded ||
+        playerState.dashRemainingSec > 0 ||
+        playerState.speedMps > 0.05 ||
         (isThirdPersonActive && !thirdPersonState.settled) ||
         activeTransitJourney !== null ||
         activeAtlasTrajectory !== null ||
@@ -3577,17 +3701,7 @@ export default function SpatialWorldCanvas() {
         atlasSelectedRoomId = initDisplay.roomId;
         atlasCameraState = 'FIRST_PERSON_INTERIOR';
         masterplanRoamActive = true;
-        if (settingsRef.current.cameraMode === 'third-person') {
-          commitPlayerModePose({
-            hudFov: initPose.fov,
-            snap: true,
-            commitNow: true,
-            forceThirdPersonSnap: true,
-          });
-        } else {
-          settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
-          cameraOrch.mode = 'first-person';
-          updateRenderSettings({ cameraMode: 'first-person' });
+        if (settingsRef.current.cameraMode === 'first-person') {
           commitPoseIntent(
             {
               position: initPose.position,
@@ -3597,6 +3711,16 @@ export default function SpatialWorldCanvas() {
             },
             { snap: true, commitNow: true, forceProjectionUpdate: true },
           );
+        } else {
+          settingsRef.current = { ...settingsRef.current, cameraMode: 'third-person' };
+          cameraOrch.mode = 'third-person';
+          updateRenderSettings({ cameraMode: 'third-person' });
+          commitPlayerModePose({
+            hudFov: initPose.fov,
+            snap: true,
+            commitNow: true,
+            forceThirdPersonSnap: true,
+          });
         }
         commitCameraToThree({ forceProjectionUpdate: true });
         activeCameraPreset = initDisplay.interaction.cameraPreset;
@@ -4523,23 +4647,44 @@ export default function SpatialWorldCanvas() {
       activateInteractable(currentNearbyInteractable);
     };
 
-    const canUseCharacterAbilities = () => {
+    const getCharacterAbilityBlockReason = (options?: { allowInterruptChoreography?: boolean }): string | null => {
       const atlasInterior = atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory;
-      const walkingCameraActive =
-        isWalkingCameraMode(settingsRef.current.cameraMode) &&
+      const inWalkableView =
         (viewModeRef.current !== 'overview' || atlasInterior) &&
         !(isSanctuaryRef.current && viewModeRef.current === 'district');
-      return (
-        walkingCameraActive &&
-        worldFormState.form === 'character' &&
-        !worldFormState.transition &&
-        !isWorldInputSuspended() &&
-        !portalTransitionController.isBlockingWorldInput() &&
-        !activeTransitJourney &&
-        !activeCinematicEntry &&
-        !activeAtlasTrajectory &&
-        !activePresetTransition &&
-        !activeChoreography
+      if (!isWalkingCameraMode(settingsRef.current.cameraMode) || !inWalkableView) {
+        return 'Switch to walking mode to dash or jump.';
+      }
+      if (worldFormState.transition) {
+        return 'Wait until the transformation finishes.';
+      }
+      if (worldFormState.form !== 'character') {
+        return 'Exit vehicle form (V) to dash or jump.';
+      }
+      if (isWorldInputSuspended() || portalTransitionController.isBlockingWorldInput()) {
+        return 'Close the active panel to move.';
+      }
+      if (activeTransitJourney) {
+        return 'Finish the current transit journey first.';
+      }
+      if (activeCinematicEntry || activeAtlasTrajectory || activePresetTransition) {
+        return 'Wait until the camera transition finishes.';
+      }
+      if (!options?.allowInterruptChoreography && activeChoreography) {
+        return 'Wait until the current camera move finishes.';
+      }
+      return null;
+    };
+
+    const emitAbilityNotice = (
+      id: 'player:dash' | 'player:jump',
+      state: 'activated' | 'error',
+      label: string,
+    ) => {
+      window.dispatchEvent(
+        new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+          detail: { id, state, label },
+        }),
       );
     };
 
@@ -4551,10 +4696,10 @@ export default function SpatialWorldCanvas() {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable);
-      if (editable || e.metaKey || e.altKey || e.defaultPrevented) return;
+      // Never intercept browser/OS modifier shortcuts (Ctrl+W, Ctrl+A, Ctrl+V, Ctrl+Q, Ctrl+E, Ctrl+Space, Alt+*, Meta+*).
+      if (editable || e.metaKey || e.altKey || e.ctrlKey || e.defaultPrevented) return;
       if (e.code === 'Escape' || e.key === 'Escape') return;
       if (portalTransitionController.isBlockingWorldInput() || isWorldInputSuspended()) return;
-      if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
       if (isWorldMovementKey(e.code)) {
         if (
           e.code === 'Space' ||
@@ -4570,6 +4715,7 @@ export default function SpatialWorldCanvas() {
         // Form switching has its own preflight. Do not cancel a choreography before
         // that preflight decides whether the requested transformation is allowed.
         if (e.code === 'KeyV') {
+          if (e.repeat) return;
           const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
           if (newlyPressed) {
             activateWorldAudioFromGesture();
@@ -4578,16 +4724,21 @@ export default function SpatialWorldCanvas() {
           scheduleTick();
           return;
         }
-        if ((e.code === 'Space' || e.code === 'KeyQ') && !canUseCharacterAbilities()) return;
+        if (e.code === 'Space' || e.code === 'KeyQ') {
+          if (e.repeat) return;
+          const blockReason = getCharacterAbilityBlockReason({ allowInterruptChoreography: true });
+          if (blockReason) {
+            emitAbilityNotice(e.code === 'KeyQ' ? 'player:dash' : 'player:jump', 'error', blockReason);
+            return;
+          }
+        }
         activateWorldAudioFromGesture();
         interruptChoreography();
         const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
         if (newlyPressed && e.code === 'Space') {
-          if (playerState.grounded) worldAudio.playCue('jump');
           inputState.jumpPressed = true;
         }
         if (newlyPressed && e.code === 'KeyQ') {
-          if (playerState.dashCooldownRemainingSec <= 0) worldAudio.playCue('dash');
           inputState.dashPressed = true;
         }
         scheduleTick();
@@ -4764,6 +4915,7 @@ export default function SpatialWorldCanvas() {
         scene.environment = envTarget.texture;
         masterplanMats.refreshTexturesAfterContextRestore();
         masterplan.refreshAfterContextRestore();
+        dedupeLocalPlayerMeshes(scene, localCharacter.root);
         applyQualityProfileLive(currentQualityProfile, false);
         applyLightingPreset(settingsRef.current.timeOfDay);
         runMasterplanStreaming(performance.now(), true);
@@ -4772,6 +4924,7 @@ export default function SpatialWorldCanvas() {
         setContextLost(false);
         setWorldFallback(false);
         onResize();
+        updateLocalCharacterVisibility();
         needsRender = true;
         scheduleTick();
       } catch {
@@ -5057,7 +5210,7 @@ export default function SpatialWorldCanvas() {
       atlasSelectedRoomId = roomId;
       atlasCameraState = 'FIRST_PERSON_INTERIOR';
       emitAtlasState('FIRST_PERSON_INTERIOR', districtId, targetFloorIndex, roomId);
-      const preservedMode = settingsRef.current.cameraMode === 'third-person' ? 'third-person' : 'first-person';
+      const preservedMode = settingsRef.current.cameraMode === 'first-person' ? 'first-person' : 'third-person';
       settingsRef.current = { ...settingsRef.current, cameraMode: preservedMode };
       cameraOrch.mode = preservedMode;
       updateRenderSettings({ cameraMode: preservedMode });
@@ -5241,7 +5394,7 @@ export default function SpatialWorldCanvas() {
         return;
       }
 
-      const preservedRoomMode = settingsRef.current.cameraMode === 'third-person' ? 'third-person' : 'first-person';
+      const preservedRoomMode = settingsRef.current.cameraMode === 'first-person' ? 'first-person' : 'third-person';
       if (cinematic) {
         const arr = cinematic.arrivalPose;
         const yaw = Math.atan2(arr.target.x - arr.position.x, arr.target.z - arr.position.z);
@@ -5445,18 +5598,26 @@ export default function SpatialWorldCanvas() {
     };
 
     const onJumpAbility = () => {
-      if (!canUseCharacterAbilities()) return;
+      const blockReason = getCharacterAbilityBlockReason({ allowInterruptChoreography: true });
+      if (blockReason) {
+        emitAbilityNotice('player:jump', 'error', blockReason);
+        return;
+      }
       activateWorldAudioFromGesture();
-      if (playerState.grounded) worldAudio.playCue('jump');
+      interruptChoreography();
       inputState.jumpPressed = true;
       needsRender = true;
       scheduleTick();
     };
 
     const onDashAbility = () => {
-      if (!canUseCharacterAbilities()) return;
+      const blockReason = getCharacterAbilityBlockReason({ allowInterruptChoreography: true });
+      if (blockReason) {
+        emitAbilityNotice('player:dash', 'error', blockReason);
+        return;
+      }
       activateWorldAudioFromGesture();
-      if (playerState.dashCooldownRemainingSec <= 0) worldAudio.playCue('dash');
+      interruptChoreography();
       inputState.dashPressed = true;
       needsRender = true;
       scheduleTick();

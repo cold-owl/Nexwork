@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DASH_DURATION_SEC,
   PLAYER_EYE_HEIGHT_M,
   PLAYER_HEIGHT_M,
   PLAYER_RADIUS_M,
@@ -288,7 +289,7 @@ test('dash is a short impulse and the swept collision solver still blocks walls'
     1 / 60,
   );
   assert.ok(p.speedMps > RUN_SPEED_MPS, `dash should exceed run speed, got ${p.speedMps}`);
-  assert.ok(p.dashRemainingSec > 0 && p.dashRemainingSec < 0.22);
+  assert.ok(p.dashRemainingSec > 0 && p.dashRemainingSec < DASH_DURATION_SEC);
 
   const blockedWorld = makeEmptyWorld();
   blockedWorld.colliders.push({

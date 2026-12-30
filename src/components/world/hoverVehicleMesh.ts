@@ -1,12 +1,12 @@
 /**
- * NOCTURNE — Lightweight stylized ground-skimming hover vehicle.
+ * NOCTURNE — Stylized futuristic ground-skimming hover coupe.
  *
  * One local-player visual rig. It has no independent physics body, renderer,
  * scene, identity, networking presence, or collision world.
  */
 
 import * as THREE from 'three';
-import { VEHICLE_MAX_SPEED_MPS } from '../../lib/nocturnePhysics';
+import { VEHICLE_BOOST_SPEED_MPS, VEHICLE_MAX_SPEED_MPS } from '../../lib/nocturnePhysics';
 
 export interface HoverVehicleUpdate {
   x: number;
@@ -17,14 +17,27 @@ export interface HoverVehicleUpdate {
   speedMps: number;
   lateralSpeedMps: number;
   boost: boolean;
+  braking?: boolean;
+  reversing?: boolean;
   reducedMotion: boolean;
+}
+
+export interface HoverVehicleDebugState {
+  visible: boolean;
+  bodyVisible: boolean;
+  cockpitVisible: boolean;
+  firstPersonMode: boolean;
+  transitionProgress: number | null;
+  transitionDirection: 'to-vehicle' | 'to-character' | null;
 }
 
 export interface HoverVehicleRig {
   readonly root: THREE.Group;
   setVisible(visible: boolean): void;
   setBodyVisible(visible: boolean): void;
+  setFirstPersonMode(enabled: boolean): void;
   setTransition(progress: number | null, direction: 'to-vehicle' | 'to-character' | null): void;
+  getDebugState(): HoverVehicleDebugState;
   update(input: HoverVehicleUpdate): void;
   dispose(): void;
 }
@@ -41,8 +54,14 @@ export function createHoverVehicle(): HoverVehicleRig {
   bodyPivot.name = 'hover-vehicle-body-pivot';
   root.add(bodyPivot);
 
+  const cockpitGroup = new THREE.Group();
+  cockpitGroup.name = 'vehicle-fp-cockpit';
+  cockpitGroup.visible = false;
+  root.add(cockpitGroup);
+
   const materials: THREE.Material[] = [];
   const geometries: THREE.BufferGeometry[] = [];
+  const textures: THREE.Texture[] = [];
   const material = <T extends THREE.Material>(value: T): T => {
     materials.push(value);
     return value;
@@ -52,35 +71,75 @@ export function createHoverVehicle(): HoverVehicleRig {
     return value;
   };
 
+  // Shared 4-band toon gradient ramp matching the local character rig.
+  const toonLevels = new Uint8Array([112, 162, 214, 255]);
+  const toonRamp = new THREE.DataTexture(toonLevels, toonLevels.length, 1, THREE.RedFormat);
+  toonRamp.minFilter = THREE.NearestFilter;
+  toonRamp.magFilter = THREE.NearestFilter;
+  toonRamp.generateMipmaps = false;
+  toonRamp.colorSpace = THREE.NoColorSpace;
+  toonRamp.needsUpdate = true;
+  textures.push(toonRamp);
+
   const hullMat = material(new THREE.MeshToonMaterial({
-    color: 0x30394b,
-    emissive: 0x07111d,
-    emissiveIntensity: 0.35,
+    color: 0x354459,
+    emissive: 0x091624,
+    emissiveIntensity: 0.34,
+    gradientMap: toonRamp,
   }));
-  const edgeMat = material(new THREE.MeshToonMaterial({ color: 0x9baec4 }));
+  const trimMat = material(new THREE.MeshToonMaterial({
+    color: 0xb7c7da,
+    emissive: 0x101c2a,
+    emissiveIntensity: 0.14,
+    gradientMap: toonRamp,
+  }));
+  const darkMat = material(new THREE.MeshToonMaterial({
+    color: 0x141d2b,
+    gradientMap: toonRamp,
+  }));
   const canopyMat = material(new THREE.MeshStandardMaterial({
-    color: 0x10283a,
-    emissive: 0x0a3348,
-    emissiveIntensity: 0.42,
-    roughness: 0.22,
-    metalness: 0.62,
+    color: 0x0e2a3f,
+    emissive: 0x0f4965,
+    emissiveIntensity: 0.44,
+    roughness: 0.18,
+    metalness: 0.72,
   }));
-  const accentMat = material(new THREE.MeshToonMaterial({ color: 0x39c8d8 }));
+  const accentMat = material(new THREE.MeshToonMaterial({
+    color: 0x38d2e2,
+    emissive: 0x197f96,
+    emissiveIntensity: 0.42,
+    gradientMap: toonRamp,
+  }));
   const glowMat = material(new THREE.MeshBasicMaterial({
-    color: 0x5be9ff,
+    color: 0x62eeff,
     transparent: true,
     opacity: 0.62,
     depthWrite: false,
   }));
-  const lampMat = material(new THREE.MeshBasicMaterial({ color: 0xc5f7ff }));
-  const darkMat = material(new THREE.MeshToonMaterial({ color: 0x131d2c }));
-  const thrusterMat = material(new THREE.MeshStandardMaterial({
-    color: 0x1b4053,
-    emissive: 0x19b8e4,
-    emissiveIntensity: 0.75,
-    roughness: 0.35,
-    metalness: 0.5,
+  const boostGlowMat = material(new THREE.MeshBasicMaterial({
+    color: 0x62eeff,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
   }));
+  const lampMat = material(new THREE.MeshBasicMaterial({ color: 0xe6fbff }));
+  const tailMat = material(new THREE.MeshBasicMaterial({ color: 0xff4966 }));
+  const thrusterMat = material(new THREE.MeshStandardMaterial({
+    color: 0x1b4256,
+    emissive: 0x20c8f0,
+    emissiveIntensity: 0.85,
+    roughness: 0.32,
+    metalness: 0.55,
+  }));
+  const beamMat = material(new THREE.MeshBasicMaterial({
+    color: 0xcff7ff,
+    transparent: true,
+    opacity: 0.14,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  }));
+  const speedBarMat = material(new THREE.MeshBasicMaterial({ color: 0x5be9ff }));
 
   const addMesh = (
     geo: THREE.BufferGeometry,
@@ -96,134 +155,257 @@ export function createHoverVehicle(): HoverVehicleRig {
     return mesh;
   };
 
-  // Rounded central hull; the pointed nose cap and side planes create a clear
-  // forward silhouette without a heavy imported model or texture dependency.
-  const hullGeo = geometry(new THREE.CapsuleGeometry(0.52, 1.55, 4, 10));
-  hullGeo.rotateX(Math.PI / 2);
+  // Sculpted futuristic side-profile fuselage extruded laterally (X), rotated so +Z is forward.
+  const chassisProfile = new THREE.Shape();
+  chassisProfile.moveTo(-1.32, 0.24); // rear diffuser bottom
+  chassisProfile.lineTo(1.42, 0.20);  // front splitter bottom
+  chassisProfile.lineTo(1.88, 0.30);  // sharp front nose tip (+Z)
+  chassisProfile.lineTo(1.68, 0.45);  // front hood bevel
+  chassisProfile.lineTo(0.72, 0.58);  // windshield base
+  chassisProfile.lineTo(-0.52, 0.60); // cabin beltline
+  chassisProfile.lineTo(-1.38, 0.52); // rear deck tail
+  chassisProfile.lineTo(-1.46, 0.34); // rear thruster transom
+  chassisProfile.closePath();
+
+  const hullGeo = geometry(new THREE.ExtrudeGeometry(chassisProfile, {
+    depth: 0.96,
+    bevelEnabled: true,
+    bevelThickness: 0.08,
+    bevelSize: 0.06,
+    bevelSegments: 2,
+    curveSegments: 4,
+  }));
+  hullGeo.center();
+  // Rotate profile X→+Z so nose faces +Z, width spans ±X.
+  hullGeo.rotateY(-Math.PI / 2);
   const hull = addMesh(hullGeo, hullMat, bodyPivot, 'vehicle-main-hull');
-  hull.scale.set(1.28, 0.45, 1.08);
-  hull.position.set(0, 0.50, -0.04);
+  hull.position.set(0, 0.38, 0.14);
 
-  const noseGeo = geometry(new THREE.ConeGeometry(0.48, 1.08, 8, 1));
-  noseGeo.rotateX(Math.PI / 2);
-  const nose = addMesh(noseGeo, edgeMat, bodyPivot, 'vehicle-nose');
-  nose.scale.set(1.0, 0.72, 1.0);
-  nose.position.set(0, 0.49, 1.18);
-
+  // Lower splitter / carbon-slate keel anchoring the chassis above the hover cushion.
   const lowerKeel = addMesh(
-    geometry(new THREE.BoxGeometry(0.76, 0.12, 2.2)),
+    geometry(new THREE.BoxGeometry(1.12, 0.10, 2.95)),
     darkMat,
     bodyPivot,
     'vehicle-lower-keel',
   );
-  lowerKeel.position.set(0, 0.25, -0.02);
+  lowerKeel.position.set(0, 0.19, 0.08);
 
-  const canopy = addMesh(
-    geometry(new THREE.SphereGeometry(1, 12, 8)),
-    canopyMat,
+  const frontSplitter = addMesh(
+    geometry(new THREE.BoxGeometry(1.36, 0.05, 0.42)),
+    darkMat,
     bodyPivot,
-    'vehicle-cockpit-canopy',
+    'vehicle-front-splitter',
   );
-  canopy.scale.set(0.52, 0.205, 0.70);
-  canopy.position.set(0, 0.86, 0.10);
+  frontSplitter.position.set(0, 0.18, 1.72);
 
-  const canopyRim = addMesh(
-    geometry(new THREE.TorusGeometry(0.47, 0.026, 6, 16)),
-    edgeMat,
+  // Sculpted fastback glass cockpit canopy with crisp brushed-metal arch frame.
+  const canopyProfile = new THREE.Shape();
+  canopyProfile.moveTo(-0.88, 0.0);
+  canopyProfile.lineTo(0.78, 0.0);
+  canopyProfile.lineTo(0.18, 0.34);
+  canopyProfile.lineTo(-0.54, 0.30);
+  canopyProfile.closePath();
+  const canopyGeo = geometry(new THREE.ExtrudeGeometry(canopyProfile, {
+    depth: 0.72,
+    bevelEnabled: true,
+    bevelThickness: 0.07,
+    bevelSize: 0.04,
+    bevelSegments: 2,
+  }));
+  canopyGeo.center();
+  canopyGeo.rotateY(-Math.PI / 2);
+  const canopy = addMesh(canopyGeo, canopyMat, bodyPivot, 'vehicle-cockpit-canopy');
+  canopy.position.set(0, 0.72, -0.02);
+
+  const canopySpine = addMesh(
+    geometry(new THREE.BoxGeometry(0.10, 0.045, 0.96)),
+    trimMat,
     bodyPivot,
-    'vehicle-canopy-rim',
+    'vehicle-canopy-spine',
   );
-  canopyRim.scale.set(1, 0.48, 1.34);
-  canopyRim.position.set(0, 0.86, 0.10);
+  canopySpine.position.set(0, 0.89, -0.18);
+  canopySpine.rotation.x = -0.08;
 
-  // Swept side blades / stabilizers give the vehicle a distinctive rear profile.
+  const frontHoodCrease = addMesh(
+    geometry(new THREE.BoxGeometry(0.32, 0.035, 0.94)),
+    trimMat,
+    bodyPivot,
+    'vehicle-hood-ridge',
+  );
+  frontHoodCrease.position.set(0, 0.56, 1.18);
+  frontHoodCrease.rotation.x = 0.16;
+
+  // Front full-width DRL lightbar + recessed headlamps (+Z nose).
+  const frontLightbar = addMesh(
+    geometry(new THREE.BoxGeometry(1.12, 0.04, 0.05)),
+    lampMat,
+    bodyPivot,
+    'vehicle-front-lightbar',
+  );
+  frontLightbar.position.set(0, 0.34, 1.94);
+
+  // Rear full-width brake/tail lightbar (-Z stern).
+  const rearTailBar = addMesh(
+    geometry(new THREE.BoxGeometry(1.22, 0.045, 0.04)),
+    tailMat,
+    bodyPivot,
+    'vehicle-rear-lightbar',
+  );
+  rearTailBar.position.set(0, 0.50, -1.32);
+
+  // Sleek low rear spoiler wing mounted on twin pylons for instant front/rear read.
+  const spoilerBlade = addMesh(
+    geometry(new THREE.BoxGeometry(1.66, 0.048, 0.30)),
+    trimMat,
+    bodyPivot,
+    'vehicle-rear-spoiler',
+  );
+  spoilerBlade.position.set(0, 0.78, -1.26);
+  spoilerBlade.rotation.x = -0.09;
+
+  // Flanking aerodynamic side pontoons, intake lights, stabilizers, thrusters, and 4 corner repulsors.
   for (const side of [-1, 1] as const) {
-    const blade = addMesh(
-      geometry(new THREE.BoxGeometry(0.12, 0.10, 1.10)),
-      edgeMat,
-      bodyPivot,
-      side < 0 ? 'vehicle-left-stabilizer' : 'vehicle-right-stabilizer',
-    );
-    blade.position.set(side * 0.78, 0.43, -0.42);
-    blade.rotation.y = side * -0.11;
+    const sideLabel = side < 0 ? 'left' : 'right';
 
-    const dorsalAccent = addMesh(
-      geometry(new THREE.BoxGeometry(0.055, 0.035, 0.86)),
+    // Wide sculpted pontoon pod framing the waist & rear haunches.
+    const pontoon = addMesh(
+      geometry(new THREE.BoxGeometry(0.34, 0.24, 2.38)),
+      trimMat,
+      bodyPivot,
+      `vehicle-${sideLabel}-pontoon`,
+    );
+    pontoon.position.set(side * 0.72, 0.33, -0.06);
+
+    const pontoonTop = addMesh(
+      geometry(new THREE.BoxGeometry(0.32, 0.07, 1.72)),
+      hullMat,
+      bodyPivot,
+      `vehicle-${sideLabel}-pontoon-cap`,
+    );
+    pontoonTop.position.set(side * 0.71, 0.47, -0.22);
+
+    const intakeLip = addMesh(
+      geometry(new THREE.BoxGeometry(0.24, 0.09, 0.06)),
       accentMat,
       bodyPivot,
-      side < 0 ? 'vehicle-left-side-light' : 'vehicle-right-side-light',
+      `vehicle-${sideLabel}-intake-light`,
     );
-    dorsalAccent.position.set(side * 0.72, 0.49, -0.38);
+    intakeLip.position.set(side * 0.72, 0.34, 1.14);
 
-    const nozzleGeo = geometry(new THREE.CylinderGeometry(0.16, 0.19, 0.42, 9, 1));
+    const winglet = addMesh(
+      geometry(new THREE.BoxGeometry(0.06, 0.26, 0.54)),
+      darkMat,
+      bodyPivot,
+      `vehicle-${sideLabel}-spoiler-pylon`,
+    );
+    winglet.position.set(side * 0.62, 0.64, -1.18);
+    winglet.rotation.x = 0.26;
+
+    const sideLight = addMesh(
+      geometry(new THREE.BoxGeometry(0.04, 0.032, 1.24)),
+      accentMat,
+      bodyPivot,
+      `vehicle-${sideLabel}-side-light`,
+    );
+    sideLight.position.set(side * 0.90, 0.34, -0.08);
+
+    // Swept horizontal stabilizer fin.
+    const blade = addMesh(
+      geometry(new THREE.BoxGeometry(0.18, 0.06, 0.96)),
+      darkMat,
+      bodyPivot,
+      `vehicle-${sideLabel}-stabilizer`,
+    );
+    blade.position.set(side * 0.92, 0.38, -0.78);
+    blade.rotation.y = side * -0.14;
+
+    // Rear vector-thrust nacelle + glowing plasma core (facing -Z rear).
+    const nozzleGeo = geometry(new THREE.CylinderGeometry(0.165, 0.195, 0.44, 12, 1));
     nozzleGeo.rotateX(Math.PI / 2);
     const nozzle = addMesh(
       nozzleGeo,
       darkMat,
       bodyPivot,
-      side < 0 ? 'vehicle-left-thruster' : 'vehicle-right-thruster',
+      `vehicle-${sideLabel}-thruster`,
     );
-    nozzle.position.set(side * 0.48, 0.43, -1.13);
+    nozzle.position.set(side * 0.48, 0.40, -1.14);
 
     const ring = addMesh(
-      geometry(new THREE.TorusGeometry(0.155, 0.032, 6, 12)),
+      geometry(new THREE.TorusGeometry(0.16, 0.032, 8, 16)),
       thrusterMat,
       bodyPivot,
-      side < 0 ? 'vehicle-left-thruster-ring' : 'vehicle-right-thruster-ring',
+      `vehicle-${sideLabel}-thruster-ring`,
     );
-    ring.position.set(side * 0.48, 0.43, -1.36);
+    ring.position.set(side * 0.48, 0.40, -1.36);
 
     const core = addMesh(
-      geometry(new THREE.CircleGeometry(0.105, 10)),
-      glowMat,
+      geometry(new THREE.CircleGeometry(0.11, 12)),
+      boostGlowMat,
       bodyPivot,
-      side < 0 ? 'vehicle-left-thruster-core' : 'vehicle-right-thruster-core',
+      `vehicle-${sideLabel}-thruster-core`,
     );
-    core.position.set(side * 0.48, 0.43, -1.382);
+    // Face rear (-Z) so the glowing core is visible from the chase camera instead of backface-culled.
+    core.rotation.y = Math.PI;
+    core.position.set(side * 0.48, 0.40, -1.382);
 
+    // Recessed forward headlamp lens (+Z).
     const headlamp = addMesh(
-      geometry(new THREE.BoxGeometry(0.16, 0.055, 0.035)),
+      geometry(new THREE.BoxGeometry(0.24, 0.065, 0.045)),
       lampMat,
       bodyPivot,
-      side < 0 ? 'vehicle-left-headlamp' : 'vehicle-right-headlamp',
+      `vehicle-${sideLabel}-headlamp`,
     );
-    headlamp.position.set(side * 0.31, 0.52, 1.78);
+    headlamp.position.set(side * 0.56, 0.35, 1.88);
 
-    // Compact repulsor pads remain above the ground; they are visual only.
-    const pad = addMesh(
-      geometry(new THREE.CylinderGeometry(0.19, 0.22, 0.10, 9)),
-      darkMat,
-      bodyPivot,
-      side < 0 ? 'vehicle-left-repulsor' : 'vehicle-right-repulsor',
-    );
-    pad.position.set(side * 0.50, 0.15, -0.63);
-    const padGlow = addMesh(
-      geometry(new THREE.TorusGeometry(0.18, 0.025, 5, 10)),
-      glowMat,
-      bodyPivot,
-      side < 0 ? 'vehicle-left-repulsor-glow' : 'vehicle-right-repulsor-glow',
-    );
-    padGlow.rotation.x = Math.PI / 2;
-    padGlow.position.set(side * 0.50, 0.12, -0.63);
+    // Four corner hover-repulsor pads (front + rear) visibly generating lift.
+    for (const zOff of [0.88, -0.82] as const) {
+      const tag = zOff > 0 ? 'front' : 'rear';
+      const pad = addMesh(
+        geometry(new THREE.CylinderGeometry(0.18, 0.21, 0.12, 12)),
+        darkMat,
+        bodyPivot,
+        `vehicle-${sideLabel}-${tag}-repulsor`,
+      );
+      pad.position.set(side * 0.72, 0.16, zOff);
+
+      const padGlow = addMesh(
+        geometry(new THREE.TorusGeometry(0.165, 0.024, 6, 12)),
+        glowMat,
+        bodyPivot,
+        `vehicle-${sideLabel}-${tag}-repulsor-glow`,
+      );
+      padGlow.rotation.x = Math.PI / 2;
+      padGlow.position.set(side * 0.72, 0.095, zOff);
+    }
   }
 
+  // Subtle tapered dorsal shark-fin stabilizer along rear spine.
   const dorsal = addMesh(
-    geometry(new THREE.BoxGeometry(0.22, 0.10, 0.72)),
+    geometry(new THREE.BoxGeometry(0.09, 0.18, 0.64)),
     darkMat,
     bodyPivot,
     'vehicle-dorsal-fin',
   );
-  dorsal.position.set(0, 0.83, -0.70);
-  dorsal.rotation.x = -0.12;
+  dorsal.position.set(0, 0.74, -0.82);
+  dorsal.rotation.x = -0.22;
 
   const dorsalLight = addMesh(
-    geometry(new THREE.BoxGeometry(0.045, 0.025, 0.56)),
+    geometry(new THREE.BoxGeometry(0.04, 0.03, 0.52)),
     accentMat,
     bodyPivot,
     'vehicle-dorsal-light',
   );
-  dorsalLight.position.set(0, 0.89, -0.69);
+  dorsalLight.position.set(0, 0.83, -0.80);
 
+  // Soft forward ground light wash cones (zero extra dynamic PointLights).
+  const beamGeo = geometry(new THREE.PlaneGeometry(1.15, 4.2));
+  beamGeo.rotateX(-Math.PI / 2);
+  const headlightWash = addMesh(beamGeo, beamMat, root, 'vehicle-headlight-wash');
+  headlightWash.position.set(0, 0.045, 3.85);
+  headlightWash.castShadow = false;
+  headlightWash.receiveShadow = false;
+
+  // Nozzle-anchored tapered energy trails pointing straight aft into -Z.
   const trailMat = material(new THREE.MeshBasicMaterial({
     color: 0x4bdcf4,
     transparent: true,
@@ -231,8 +413,9 @@ export function createHoverVehicle(): HoverVehicleRig {
     depthWrite: false,
     side: THREE.DoubleSide,
   }));
-  const trailGeo = geometry(new THREE.CylinderGeometry(0.12, 0.34, 1.25, 8, 1, true));
-  trailGeo.rotateX(-Math.PI / 2);
+  const trailGeo = geometry(new THREE.CylinderGeometry(0.135, 0.045, 1.25, 10, 1, true));
+  trailGeo.rotateX(Math.PI / 2);
+  trailGeo.translate(0, 0, -0.625);
   const trails: THREE.Mesh[] = [];
   for (const side of [-1, 1] as const) {
     const trail = addMesh(
@@ -241,22 +424,103 @@ export function createHoverVehicle(): HoverVehicleRig {
       bodyPivot,
       side < 0 ? 'vehicle-left-energy-trail' : 'vehicle-right-energy-trail',
     );
-    trail.position.set(side * 0.48, 0.43, -2.02);
+    trail.position.set(side * 0.48, 0.40, -1.36);
     trail.visible = false;
     trail.castShadow = false;
     trail.receiveShadow = false;
     trails.push(trail);
   }
 
-  // A small deterministic point cloud gives the transformation a visible energy
-  // gather/scatter moment without a post-processing dependency or unbounded particles.
+  // Dedicated first-person cockpit view rig (hood nose, A-pillars, dash cowl, live speed bar).
+  // Eye sits near (0, 1.18, 0) looking forward along +Z.
+  const fpHood = addMesh(
+    geometry(new THREE.BoxGeometry(1.16, 0.10, 1.28)),
+    hullMat,
+    cockpitGroup,
+    'vehicle-cockpit-hood',
+  );
+  fpHood.position.set(0, 0.68, 1.26);
+  fpHood.rotation.x = 0.12;
+  fpHood.castShadow = false;
+
+  const fpHoodCrease = addMesh(
+    geometry(new THREE.BoxGeometry(0.24, 0.03, 1.12)),
+    trimMat,
+    cockpitGroup,
+    'vehicle-cockpit-hood-ridge',
+  );
+  fpHoodCrease.position.set(0, 0.74, 1.24);
+  fpHoodCrease.rotation.x = 0.12;
+  fpHoodCrease.castShadow = false;
+
+  const fpDashCowl = addMesh(
+    geometry(new THREE.BoxGeometry(1.26, 0.14, 0.40)),
+    darkMat,
+    cockpitGroup,
+    'vehicle-cockpit-dash',
+  );
+  fpDashCowl.position.set(0, 0.80, 0.72);
+  fpDashCowl.castShadow = false;
+
+  const fpSpeedTrack = addMesh(
+    geometry(new THREE.BoxGeometry(0.68, 0.018, 0.03)),
+    darkMat,
+    cockpitGroup,
+    'vehicle-cockpit-speed-track',
+  );
+  fpSpeedTrack.position.set(0, 0.875, 0.60);
+  fpSpeedTrack.castShadow = false;
+
+  const fpSpeedBar = addMesh(
+    geometry(new THREE.BoxGeometry(0.64, 0.014, 0.024)),
+    speedBarMat,
+    cockpitGroup,
+    'vehicle-cockpit-speed-bar',
+  );
+  fpSpeedBar.position.set(0, 0.878, 0.592);
+  fpSpeedBar.scale.set(0.05, 1, 1);
+  fpSpeedBar.castShadow = false;
+
+  for (const side of [-1, 1] as const) {
+    const label = side < 0 ? 'left' : 'right';
+    const pillar = addMesh(
+      geometry(new THREE.BoxGeometry(0.045, 0.68, 0.06)),
+      darkMat,
+      cockpitGroup,
+      `vehicle-cockpit-${label}-pillar`,
+    );
+    pillar.position.set(side * 0.58, 1.14, 0.66);
+    pillar.rotation.z = side * 0.22;
+    pillar.rotation.x = -0.36;
+    pillar.castShadow = false;
+
+    const fender = addMesh(
+      geometry(new THREE.BoxGeometry(0.26, 0.08, 0.86)),
+      trimMat,
+      cockpitGroup,
+      `vehicle-cockpit-${label}-fender`,
+    );
+    fender.position.set(side * 0.68, 0.73, 1.18);
+    fender.rotation.x = 0.09;
+    fender.castShadow = false;
+
+    const fenderGlow = addMesh(
+      geometry(new THREE.BoxGeometry(0.04, 0.025, 0.56)),
+      accentMat,
+      cockpitGroup,
+      `vehicle-cockpit-${label}-fender-light`,
+    );
+    fenderGlow.position.set(side * 0.70, 0.775, 1.32);
+    fenderGlow.rotation.x = 0.09;
+    fenderGlow.castShadow = false;
+  }
+
+  // Deterministic transformation energy cloud (zero post-processing dependencies).
   const particleCount = 28;
   const particlePositions = new Float32Array(particleCount * 3);
   const particleGeo = geometry(new THREE.BufferGeometry());
   particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
-  // Frustum culling uses a conservative fixed bound; particles remain inside
-  // this sphere throughout the transform, so no per-frame sphere recomputation.
-  particleGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.78, 0), 2.0);
+  particleGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.78, 0), 2.2);
   const particleMat = material(new THREE.PointsMaterial({
     color: 0x74efff,
     size: 0.075,
@@ -270,16 +534,16 @@ export function createHoverVehicle(): HoverVehicleRig {
   energyFragments.name = 'vehicle-transformation-energy-fragments';
   root.add(energyFragments);
 
-  // Soft underside glow is a small translucent mesh, not a post-processing pass.
+  // Grounded soft hover underglow cushion on root (stays near ground, y = 0.05).
   const underglow = addMesh(
-    geometry(new THREE.CircleGeometry(0.95, 18)),
+    geometry(new THREE.CircleGeometry(1.02, 20)),
     glowMat,
-    bodyPivot,
+    root,
     'vehicle-underglow',
   );
   underglow.rotation.x = -Math.PI / 2;
-  underglow.scale.set(1, 1.7, 1);
-  underglow.position.set(0, 0.06, -0.05);
+  underglow.scale.set(1.05, 1.85, 1);
+  underglow.position.set(0, 0.05, 0.05);
   underglow.castShadow = false;
   underglow.receiveShadow = false;
 
@@ -288,15 +552,21 @@ export function createHoverVehicle(): HoverVehicleRig {
   let transitionProgress: number | null = null;
   let transitionDirection: 'to-vehicle' | 'to-character' | null = null;
   let cameraAllowsBody = true;
+  let firstPersonMode = false;
 
   const syncBodyVisibility = () => {
-    const transitionAllowsBody =
+    const transitionAllowsVehicle =
       transitionProgress === null || !transitionDirection
         ? true
         : transitionDirection === 'to-vehicle'
-          ? transitionProgress >= 0.54
-          : transitionProgress <= 0.46;
-    bodyPivot.visible = cameraAllowsBody && transitionAllowsBody;
+          ? transitionProgress >= 0.5
+          : transitionProgress <= 0.5;
+    const showExterior = cameraAllowsBody && !firstPersonMode && transitionAllowsVehicle;
+    const showCockpit = firstPersonMode && transitionAllowsVehicle;
+    bodyPivot.visible = showExterior;
+    underglow.visible = showExterior;
+    headlightWash.visible = showExterior || showCockpit;
+    cockpitGroup.visible = showCockpit;
   };
 
   return {
@@ -308,6 +578,10 @@ export function createHoverVehicle(): HoverVehicleRig {
       cameraAllowsBody = visible;
       syncBodyVisibility();
     },
+    setFirstPersonMode(enabled) {
+      firstPersonMode = enabled;
+      syncBodyVisibility();
+    },
     setTransition(progress, direction) {
       transitionProgress = progress === null ? null : clamp(progress, 0, 1);
       transitionDirection = direction;
@@ -317,42 +591,63 @@ export function createHoverVehicle(): HoverVehicleRig {
           ? 0
           : Math.sin(Math.PI * transitionProgress) * 0.92;
     },
+    getDebugState() {
+      return {
+        visible: root.visible,
+        bodyVisible: bodyPivot.visible,
+        cockpitVisible: cockpitGroup.visible,
+        firstPersonMode,
+        transitionProgress,
+        transitionDirection,
+      };
+    },
     update(input) {
       if (disposed) return;
       const dt = Number.isFinite(input.dtSec) ? Math.max(0, Math.min(0.1, input.dtSec)) : 0;
       elapsed += input.reducedMotion ? 0 : dt;
-      const speedRatio = clamp(Math.abs(input.speedMps) / VEHICLE_MAX_SPEED_MPS, 0, 1.25);
-      const driftRatio = clamp(input.lateralSpeedMps / 10, -1, 1);
+      const speedRatio = clamp(Math.abs(input.speedMps) / VEHICLE_MAX_SPEED_MPS, 0, 1.4);
+      const boostRatio = clamp(Math.abs(input.speedMps) / VEHICLE_BOOST_SPEED_MPS, 0, 1);
+      const driftRatio = clamp(input.lateralSpeedMps / 12, -1, 1);
 
       root.position.set(input.x, input.y, input.z);
       root.rotation.y = input.yaw;
-      bodyPivot.position.y = input.reducedMotion ? 0.44 : 0.44 + Math.sin(elapsed * 5.2) * 0.022;
-      bodyPivot.rotation.z = input.reducedMotion ? 0 : -driftRatio * 0.18;
-      bodyPivot.rotation.x = input.reducedMotion ? 0 : -speedRatio * 0.025;
+      bodyPivot.position.y = input.reducedMotion ? 0.06 : 0.06 + Math.sin(elapsed * 5.0) * 0.024;
+      bodyPivot.rotation.z = input.reducedMotion ? 0 : -driftRatio * 0.16;
+      bodyPivot.rotation.x = input.reducedMotion ? 0 : -speedRatio * 0.024;
+
+      // Cockpit subtly banks & tracks speed on the diegetic dash lightbar.
+      cockpitGroup.position.y = input.reducedMotion ? 0 : Math.sin(elapsed * 5.0) * 0.008;
+      cockpitGroup.rotation.z = input.reducedMotion ? 0 : -driftRatio * 0.05;
+      fpSpeedBar.scale.set(Math.max(0.05, boostRatio), 1, 1);
+      speedBarMat.color.setHex(input.boost ? 0xffcf6a : 0x5be9ff);
 
       if (transitionProgress !== null && transitionDirection) {
         for (let i = 0; i < particleCount; i++) {
           const t = i / particleCount;
           const angle = t * Math.PI * 2 + (input.reducedMotion ? 0 : elapsed * (transitionDirection === 'to-vehicle' ? 2.8 : -2.8));
           const gather = transitionDirection === 'to-vehicle' ? 1 - transitionProgress : transitionProgress;
-          const radius = 0.16 + gather * (0.78 + (i % 4) * 0.07);
+          const radius = 0.18 + gather * (0.86 + (i % 4) * 0.08);
           const offset = i * 3;
           particlePositions[offset] = Math.cos(angle) * radius;
           particlePositions[offset + 1] = 0.78 + Math.sin(angle * 1.7) * radius * 0.42;
-          particlePositions[offset + 2] = Math.sin(angle) * radius * 1.1;
+          particlePositions[offset + 2] = Math.sin(angle) * radius * 1.25;
         }
         particleGeo.attributes.position.needsUpdate = true;
       }
 
-      const trailActive = !input.reducedMotion && speedRatio > 0.10;
+      const trailActive = !input.reducedMotion && (speedRatio > 0.06 || input.boost);
       for (const trail of trails) {
         trail.visible = trailActive;
-        trail.scale.set(1, 1, 0.20 + speedRatio * 1.15 + (input.boost ? 0.45 : 0));
+        trail.scale.set(1, 1, 0.25 + speedRatio * 1.25 + (input.boost ? 0.65 : 0));
       }
-      trailMat.opacity = trailActive ? 0.08 + speedRatio * 0.22 + (input.boost ? 0.12 : 0) : 0;
-      thrusterMat.emissiveIntensity = 0.55 + speedRatio * 1.15 + (input.boost ? 0.65 : 0);
-      glowMat.opacity = 0.42 + speedRatio * 0.40 + (input.boost ? 0.18 : 0);
-      canopyMat.emissiveIntensity = 0.30 + speedRatio * 0.18;
+      trailMat.color.setHex(input.boost ? 0x9cf8ff : 0x4bdcf4);
+      trailMat.opacity = trailActive ? 0.10 + speedRatio * 0.24 + (input.boost ? 0.16 : 0) : 0;
+      thrusterMat.emissiveIntensity = 0.65 + speedRatio * 1.2 + (input.boost ? 0.85 : 0);
+      boostGlowMat.color.setHex(input.boost ? 0xc2fbff : 0x62eeff);
+      glowMat.opacity = 0.44 + speedRatio * 0.34 + (input.boost ? 0.18 : 0);
+      canopyMat.emissiveIntensity = 0.34 + speedRatio * 0.2;
+      tailMat.color.setHex(input.braking || input.reversing ? 0xff936e : 0xff3b5c);
+      beamMat.opacity = 0.11 + speedRatio * 0.07 + (input.boost ? 0.06 : 0);
     },
     dispose() {
       if (disposed) return;
@@ -360,6 +655,7 @@ export function createHoverVehicle(): HoverVehicleRig {
       root.removeFromParent();
       for (const geo of geometries) geo.dispose();
       for (const mat of materials) mat.dispose();
+      for (const tex of textures) tex.dispose();
       root.clear();
     },
   };

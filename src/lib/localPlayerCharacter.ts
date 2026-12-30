@@ -17,6 +17,60 @@ import {
 
 export type CharacterAnimMode = 'idle' | 'walk' | 'run' | 'sprint' | 'turn' | 'air' | 'land' | 'dash';
 export type CharacterAirPhase = 'jump' | 'fall' | null;
+export type PlayerPresentationState =
+  | 'initializing'
+  | 'ready'
+  | 'hidden-by-camera'
+  | 'recovering'
+  | 'fallback';
+
+export interface PlayerPositionValidation {
+  valid: boolean;
+  reason: string | null;
+}
+
+export interface PlayerSpawnPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface CharacterVisibilityInput {
+  /** True when the camera is locked directly inside the player's eye point. */
+  isFirstPersonEyeCamera: boolean;
+  /** Distance from camera to player eye/head center in meters. */
+  cameraDistanceM: number;
+  /** True while riding an enclosed maglev/pod transit camera view. */
+  activeTransitJourney: boolean;
+  /** True when viewing a project sanctuary overview diorama instead of the street avatar. */
+  inSanctuaryOverview: boolean;
+}
+
+export interface LocalPlayerPresentationInput extends CharacterVisibilityInput {
+  /** Authoritative active camera mode. Third-person never hides due to stale distance. */
+  cameraMode?: 'orbit' | 'first-person' | 'third-person';
+  /** True once playerState and world spawn pose have been initialized. */
+  initialized: boolean;
+  /** True when the active local player visual root is attached to the scene. */
+  visualAttached: boolean;
+  /** True when the primary rig failed and the lightweight fallback silhouette is active. */
+  visualFailed: boolean;
+  /** True during WebGL context loss/recovery or pose recovery. */
+  recovering: boolean;
+  /** True when player coordinates and orientation are finite and within world bounds. */
+  positionValid: boolean;
+}
+
+export interface LocalPlayerPresentationResult {
+  visible: boolean;
+  presentationState: PlayerPresentationState;
+  reason: string;
+}
+
+export const WORLD_PLAYER_MAX_COORD_M = 10_000;
+export const WORLD_PLAYER_MIN_Y_M = -50;
+export const WORLD_PLAYER_MAX_Y_M = 2_000;
 
 /** Shared human-scale structural dimensions (feet flush at y = 0, top ≈ 1.72 m). */
 export const CHARACTER_DIMENSIONS = {
@@ -86,17 +140,6 @@ export interface CharacterPose {
   shadowScale: number;
 }
 
-export interface CharacterVisibilityInput {
-  /** True when the camera is locked directly inside the player's eye point. */
-  isFirstPersonEyeCamera: boolean;
-  /** Distance from camera to player eye/head center in meters. */
-  cameraDistanceM: number;
-  /** True while riding an enclosed maglev/pod transit camera view. */
-  activeTransitJourney: boolean;
-  /** True when viewing a project sanctuary overview diorama instead of the street avatar. */
-  inSanctuaryOverview: boolean;
-}
-
 export function createInitialCharacterAnimState(): CharacterAnimState {
   return {
     phase: 0,
@@ -142,7 +185,7 @@ function resolveAnimMode(input: CharacterAnimInput): CharacterAnimMode {
   if (speed < 0.15 && turnRate > 0.65) return 'turn';
   if (speed < 0.15) return 'idle';
   if (input.isSprinting) return 'sprint';
-  if (input.isRunning || speed >= 2.6) return 'run';
+  if (input.isRunning || speed >= 3.2) return 'run';
   return 'walk';
 }
 
@@ -169,10 +212,12 @@ export function stepCharacterAnimation(
       landedThisStep || landingRemainingSec > 0 ? 'land' : baseMode;
 
   const locomotionMode = mode === 'walk' || mode === 'run' || mode === 'sprint';
-  const targetStride = locomotionMode ? Math.min(1, speed / (mode === 'sprint' ? 6.0 : 3.8)) : 0;
+  const targetStride = locomotionMode
+    ? Math.min(1, speed / (mode === 'sprint' ? 8.0 : mode === 'run' ? 5.5 : 3.2))
+    : 0;
   const targetRun =
     mode === 'sprint' ? 1 :
-      mode === 'run' ? Math.min(0.82, Math.max(0.45, (speed - 1.8) / 3.0)) : 0;
+      mode === 'run' ? Math.min(0.84, Math.max(0.45, (speed - 2.6) / 3.8)) : 0;
 
   const strideWeight = dt > 0 ? dampValue(prev.strideWeight, targetStride, 10, dt) : prev.strideWeight;
   const runBlend = dt > 0 ? dampValue(prev.runBlend, targetRun, 8, dt) : prev.runBlend;
@@ -180,11 +225,11 @@ export function stepCharacterAnimation(
   const reduced = Boolean(input.reducedMotion);
   const cadenceRadPerSec =
     mode === 'sprint'
-      ? 12.0 + Math.min(3.0, (speed - 5.5) * 0.55)
+      ? 12.6 + Math.min(3.2, Math.max(0, speed - 7.5) * 0.65)
       : mode === 'run'
-        ? 8.8 + Math.min(4.8, (speed - 2.6) * 0.9)
+        ? 9.2 + Math.min(4.2, Math.max(0, speed - 3.2) * 0.78)
         : mode === 'walk'
-          ? 4.8 + Math.min(2.6, speed * 0.9)
+          ? 5.4 + Math.min(2.8, speed * 0.9)
           : 0;
 
   const nextPhase = prev.phase + (reduced ? 0 : cadenceRadPerSec * dt);
@@ -329,6 +374,100 @@ export function stepCharacterAnimation(
       scarfTrailX,
       shadowScale,
     },
+  };
+}
+
+/** Validate that player world coordinates and yaw are finite and within safe bounds. */
+export function validatePlayerPosition(pose: {
+  x: number;
+  y: number;
+  z: number;
+  yaw?: number;
+}): PlayerPositionValidation {
+  if (!Number.isFinite(pose.x) || !Number.isFinite(pose.y) || !Number.isFinite(pose.z)) {
+    return { valid: false, reason: 'non-finite-position' };
+  }
+  if (pose.yaw !== undefined && !Number.isFinite(pose.yaw)) {
+    return { valid: false, reason: 'non-finite-yaw' };
+  }
+  if (
+    Math.abs(pose.x) > WORLD_PLAYER_MAX_COORD_M ||
+    Math.abs(pose.z) > WORLD_PLAYER_MAX_COORD_M ||
+    pose.y < WORLD_PLAYER_MIN_Y_M ||
+    pose.y > WORLD_PLAYER_MAX_Y_M
+  ) {
+    return { valid: false, reason: 'out-of-bounds' };
+  }
+  return { valid: true, reason: null };
+}
+
+/** Return a strictly finite, bounded spawn pose using fallback values for any bad component. */
+export function sanitizePlayerSpawnPose(
+  pose: Partial<PlayerSpawnPose> | null | undefined,
+  fallback: PlayerSpawnPose = { x: 0, y: 0, z: -64, yaw: 0 },
+): PlayerSpawnPose {
+  const safeFallback: PlayerSpawnPose = {
+    x: Number.isFinite(fallback.x) ? fallback.x : 0,
+    y: Number.isFinite(fallback.y) ? fallback.y : 0,
+    z: Number.isFinite(fallback.z) ? fallback.z : -64,
+    yaw: Number.isFinite(fallback.yaw) ? fallback.yaw : 0,
+  };
+  const x = typeof pose?.x === 'number' && Number.isFinite(pose.x) && Math.abs(pose.x) <= WORLD_PLAYER_MAX_COORD_M
+    ? pose.x
+    : safeFallback.x;
+  const y = typeof pose?.y === 'number' && Number.isFinite(pose.y) && pose.y >= WORLD_PLAYER_MIN_Y_M && pose.y <= WORLD_PLAYER_MAX_Y_M
+    ? pose.y
+    : safeFallback.y;
+  const z = typeof pose?.z === 'number' && Number.isFinite(pose.z) && Math.abs(pose.z) <= WORLD_PLAYER_MAX_COORD_M
+    ? pose.z
+    : safeFallback.z;
+  const yaw = typeof pose?.yaw === 'number' && Number.isFinite(pose.yaw)
+    ? pose.yaw
+    : safeFallback.yaw;
+  return { x, y, z, yaw };
+}
+
+/**
+ * Resolve explicit local player presentation state and visibility.
+ * Guarantee: third-person mode NEVER hides the player because of a stale camera
+ * distance, NaN distance, or transient camera initialization race.
+ */
+export function resolveLocalPlayerPresentation(
+  input: LocalPlayerPresentationInput,
+): LocalPlayerPresentationResult {
+  if (!input.initialized) {
+    return { visible: false, presentationState: 'initializing', reason: 'initializing' };
+  }
+  if (!input.visualAttached) {
+    return { visible: false, presentationState: 'recovering', reason: 'visual-detached' };
+  }
+  if (!input.positionValid) {
+    return { visible: false, presentationState: 'recovering', reason: 'invalid-position' };
+  }
+  if (input.recovering) {
+    return { visible: false, presentationState: 'recovering', reason: 'recovering' };
+  }
+  if (input.activeTransitJourney) {
+    return { visible: false, presentationState: 'hidden-by-camera', reason: 'transit-journey' };
+  }
+  if (input.inSanctuaryOverview) {
+    return { visible: false, presentationState: 'hidden-by-camera', reason: 'sanctuary-overview' };
+  }
+
+  const isThirdPerson = input.cameraMode === 'third-person';
+  if (!isThirdPerson) {
+    if (input.isFirstPersonEyeCamera) {
+      return { visible: false, presentationState: 'hidden-by-camera', reason: 'first-person-eye' };
+    }
+    if (Number.isFinite(input.cameraDistanceM) && input.cameraDistanceM < 0.9) {
+      return { visible: false, presentationState: 'hidden-by-camera', reason: 'camera-too-close' };
+    }
+  }
+
+  return {
+    visible: true,
+    presentationState: input.visualFailed ? 'fallback' : 'ready',
+    reason: input.visualFailed ? 'fallback-silhouette' : 'visible',
   };
 }
 

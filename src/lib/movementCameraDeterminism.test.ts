@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   createInitialPlayerState,
+  PLAYER_PACE_SPEEDS_MPS,
   stepPlayerPhysics,
   type PhysicsWorld,
   VEHICLE_MAX_SPEED_MPS,
@@ -222,7 +223,7 @@ describe('movement and camera determinism (30 / 60 / 120 / 165 Hz)', () => {
       assert.ok(Math.abs(r.peakSpeed - base.peakSpeed) < 0.05, `${r.hz}Hz peakSpeed drift: ${r.peakSpeed} vs ${base.peakSpeed}`);
       assert.ok(Math.abs(r.finalDist - base.finalDist) < 0.08, `${r.hz}Hz finalDist drift: ${r.finalDist} vs ${base.finalDist}`);
       assert.ok(r.finalSpeed < 0.05, `${r.hz}Hz should brake cleanly to rest, got ${r.finalSpeed}`);
-      assert.ok(r.peakSpeed <= 3.85, `${r.hz}Hz diagonal speed must stay normalized <= run pace`);
+      assert.ok(r.peakSpeed <= PLAYER_PACE_SPEEDS_MPS.run + 0.05, `${r.hz}Hz diagonal speed must stay normalized <= run pace`);
     }
   });
 

@@ -29,6 +29,7 @@ import {
 export interface LocalPlayerCharacterRig {
   readonly root: THREE.Group;
   readonly partCount: number;
+  readonly isFallback?: boolean;
   setCoatColor(hex: number): void;
   getCoatColor(): number;
   setVisible(visible: boolean): void;
@@ -474,6 +475,7 @@ export function createLocalPlayerCharacter(
   return {
     root,
     partCount,
+    isFallback: false,
     setCoatColor,
     getCoatColor: () => currentCoatHex,
     setVisible: (visible: boolean) => {
@@ -483,4 +485,90 @@ export function createLocalPlayerCharacter(
     applyPose,
     dispose,
   };
+}
+
+/**
+ * Ultra-lightweight visible fallback silhouette used only when the full modular
+ * rig fails to initialize. Uses zero textures and zero complex materials so the
+ * local player position is never left empty.
+ */
+export function createFallbackPlayerCharacter(
+  options: CreateLocalPlayerCharacterOptions = {},
+): LocalPlayerCharacterRig {
+  let currentCoatHex = resolveAvatarCoatColor(options.coatColorHex);
+  let disposed = false;
+
+  const root = new THREE.Group();
+  root.name = 'local-player-character';
+  root.userData.isFallback = true;
+
+  const bodyGeo = new THREE.CapsuleGeometry(0.24, 0.78, 4, 8);
+  const headGeo = new THREE.SphereGeometry(0.16, 8, 6);
+  const bodyMat = new THREE.MeshBasicMaterial({ color: currentCoatHex });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xeac8ae });
+
+  const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+  bodyMesh.name = 'player-fallback-body';
+  bodyMesh.position.y = 0.63;
+  root.add(bodyMesh);
+
+  const headMesh = new THREE.Mesh(headGeo, headMat);
+  headMesh.name = 'player-fallback-head';
+  headMesh.position.y = 1.44;
+  root.add(headMesh);
+
+  return {
+    root,
+    partCount: 2,
+    isFallback: true,
+    setCoatColor(hex: number) {
+      if (disposed) return;
+      const next = resolveAvatarCoatColor(hex);
+      currentCoatHex = next;
+      bodyMat.color.setHex(next);
+    },
+    getCoatColor: () => currentCoatHex,
+    setVisible(visible: boolean) {
+      root.visible = visible;
+    },
+    isVisible: () => root.visible,
+    applyPose(pose: CharacterPose) {
+      if (disposed) return;
+      bodyMesh.position.y = 0.63 + pose.bodyBobY;
+      headMesh.position.y = 1.44 + pose.bodyBobY;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      root.removeFromParent();
+      bodyGeo.dispose();
+      headGeo.dispose();
+      bodyMat.dispose();
+      headMat.dispose();
+      root.clear();
+    },
+  };
+}
+
+/**
+ * Remove any stale duplicate local-player-character roots from a scene while
+ * keeping the single authoritative activeRoot attached.
+ */
+export function dedupeLocalPlayerMeshes(
+  scene: THREE.Scene,
+  activeRoot: THREE.Object3D,
+): number {
+  const stale: THREE.Object3D[] = [];
+  for (const child of scene.children) {
+    if (child.name === 'local-player-character' && child !== activeRoot) {
+      stale.push(child);
+    }
+  }
+  for (const obj of stale) {
+    scene.remove(obj);
+  }
+  if (activeRoot.parent !== scene) {
+    scene.add(activeRoot);
+  }
+  return stale.length;
 }

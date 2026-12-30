@@ -16,7 +16,6 @@ import {
   getStationById,
 } from '../../lib/nocturneTransit';
 import { useWorld } from '../../app/WorldContext';
-import { useSpatial } from '../../app/SpatialContext';
 import { escapeArbiter } from '../../lib/inputArbitration';
 
 /**
@@ -29,7 +28,6 @@ import { escapeArbiter } from '../../lib/inputArbitration';
  */
 export default function NocturneTransitTerminal() {
   const { setViewMode } = useWorld();
-  const { updateRenderSettings } = useSpatial();
   const [terminalStationId, setTerminalStationId] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<TransitLiveStatusSnapshot | null>(null);
   const [journey, setJourney] = useState<TransitJourneySnapshot | null>(null);
@@ -78,7 +76,6 @@ export default function NocturneTransitTerminal() {
   const board = (req: TransitBoardRequest) => {
     setTerminalStationId(null);
     setViewMode('district');
-    updateRenderSettings({ cameraMode: 'first-person' });
     window.dispatchEvent(new CustomEvent<TransitBoardRequest>(NOCTURNE_BOARD_TRANSIT_EVENT, { detail: req }));
   };
 

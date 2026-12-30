@@ -449,7 +449,7 @@ const HudDetailsPanel = memo(function HudDetailsPanel({
       {!isFallback ? (
         <span>
           Keys:{' '}
-          <span className="text-[#d2d8e2]">WASD move · Shift run · Ctrl sprint/boost · Space jump · Q dash · V transform · E interact</span>
+          <span className="text-[#d2d8e2]">WASD move · Shift sprint/boost · Space jump · Q dash · V transform · E interact</span>
         </span>
       ) : null}
       {secondaryIndicators.map((indicator) => (
@@ -675,7 +675,7 @@ export function UniversalRoomHudView({
       data-display-distinct={String(displayState.isDistinctFromHud)}
       data-hud-activation-suppressed="true"
       data-camera-mode={hudState.camera.cameraMode}
-      className={`pointer-events-auto fixed bg-[#0d1016]/88 text-[#e6ecf4] border border-white/12 backdrop-blur-md shadow-[0_12px_36px_rgba(0,0,0,0.38)] select-none ${motionClass}`}
+      className={`pointer-events-auto fixed bg-[#0d1016]/94 text-[#e6ecf4] border border-white/14 shadow-[0_12px_36px_rgba(0,0,0,0.42)] select-none ${motionClass}`}
       style={{
         zIndex: SPATIAL_OVERLAY_Z.hudRail,
         left: `${layout.hud.leftPx}px`,

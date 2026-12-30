@@ -1,0 +1,280 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  VEHICLE_BOOST_SPEED_MPS,
+  VEHICLE_COLLISION_RADIUS_M,
+  VEHICLE_MAX_SPEED_MPS,
+  VEHICLE_MOVEMENT_CONFIG,
+  VEHICLE_REVERSE_SPEED_MPS,
+  createInitialPlayerState,
+  stepPlayerPhysics,
+  type PhysicsWorld,
+} from './nocturnePhysics';
+import {
+  createInitialWorldTransformationState,
+  requestWorldFormToggle,
+  stepWorldTransformation,
+} from './worldTransformation';
+import { createHoverVehicle } from '../components/world/hoverVehicleMesh';
+
+function makeOpenWorld(): PhysicsWorld {
+  return {
+    groundY: 0,
+    colliders: [],
+    stairs: [],
+    doors: [],
+    elevators: [],
+  };
+}
+
+describe('Phase 3: Complete and visible futuristic hover vehicle system', () => {
+  it('exposes authoritative 30 / 40 / 8 m/s vehicle targets in VEHICLE_MOVEMENT_CONFIG', () => {
+    assert.equal(VEHICLE_MAX_SPEED_MPS, 30.0);
+    assert.equal(VEHICLE_BOOST_SPEED_MPS, 40.0);
+    assert.equal(VEHICLE_REVERSE_SPEED_MPS, 8.0);
+    assert.equal(VEHICLE_MOVEMENT_CONFIG.maxSpeedMps, 30.0);
+    assert.equal(VEHICLE_MOVEMENT_CONFIG.boostSpeedMps, 40.0);
+    assert.equal(VEHICLE_MOVEMENT_CONFIG.reverseSpeedMps, 8.0);
+  });
+
+  it('reaches 30 m/s normal, 40 m/s boost, -8 m/s reverse, steers, brakes, collides, and blocks character abilities', () => {
+    const world = makeOpenWorld();
+    const dt = 1 / 60;
+
+    // Normal max speed ~30 m/s
+    let v = createInitialPlayerState(0, 0, 0, 0);
+    for (let i = 0; i < 120; i++) {
+      v = stepPlayerPhysics(
+        v,
+        {
+          moveX: 0,
+          moveZ: 1,
+          run: false,
+          vehicleMode: true,
+          vehicleBoost: false,
+          jumpPressed: i === 0, // must NOT jump in vehicle mode
+          dashPressed: i === 1, // must NOT dash in vehicle mode
+        },
+        world,
+        dt,
+      );
+      assert.equal(v.vy, 0, 'vehicle must ignore jump requests');
+      assert.equal(v.dashRemainingSec, 0, 'vehicle must ignore character dash requests');
+    }
+    assert.ok(Math.abs(v.speedMps - VEHICLE_MAX_SPEED_MPS) < 0.5, `expected ~30 m/s, got ${v.speedMps}`);
+
+    // Boost max speed ~40 m/s
+    for (let i = 0; i < 120; i++) {
+      v = stepPlayerPhysics(
+        v,
+        { moveX: 0, moveZ: 1, run: true, vehicleMode: true, vehicleBoost: true },
+        world,
+        dt,
+      );
+    }
+    assert.ok(Math.abs(v.speedMps - VEHICLE_BOOST_SPEED_MPS) < 0.5, `expected ~40 m/s, got ${v.speedMps}`);
+
+    // Steering responsiveness at low speed & high speed
+    let lowSteer = createInitialPlayerState(0, 0, 0, 0);
+    for (let i = 0; i < 30; i++) {
+      lowSteer = stepPlayerPhysics(
+        lowSteer,
+        { moveX: 1, moveZ: 0.4, run: false, vehicleMode: true },
+        world,
+        dt,
+      );
+    }
+    assert.ok(Math.abs(lowSteer.yaw) > 0.35, `expected agile low-speed steering, got yaw=${lowSteer.yaw}`);
+
+    let highSteer = createInitialPlayerState(0, 0, 0, 0);
+    highSteer = { ...highSteer, vz: 36, speedMps: 36 };
+    for (let i = 0; i < 30; i++) {
+      highSteer = stepPlayerPhysics(
+        highSteer,
+        { moveX: 1, moveZ: 1, run: true, vehicleMode: true, vehicleBoost: true },
+        world,
+        dt,
+      );
+    }
+    assert.ok(Math.abs(highSteer.yaw) > 0.4, `expected controlled high-speed steering, got yaw=${highSteer.yaw}`);
+
+    // Reverse max speed ~8 m/s
+    let rev = createInitialPlayerState(0, 0, 0, 0);
+    for (let i = 0; i < 90; i++) {
+      rev = stepPlayerPhysics(
+        rev,
+        { moveX: 0, moveZ: -1, run: false, vehicleMode: true },
+        world,
+        dt,
+      );
+    }
+    assert.ok(rev.z < -4, `expected reverse displacement, got z=${rev.z}`);
+    assert.ok(Math.abs(rev.speedMps - VEHICLE_REVERSE_SPEED_MPS) < 0.5, `expected ~8 m/s reverse, got ${rev.speedMps}`);
+
+    // Wall collision at 40 m/s boost must not tunnel through a thin wall
+    const wallWorld = makeOpenWorld();
+    wallWorld.colliders.push({
+      id: 'boost-wall',
+      category: 'wall',
+      minX: -6,
+      maxX: 6,
+      minY: 0,
+      maxY: 4,
+      minZ: 12,
+      maxZ: 12.2,
+    });
+    let hit = createInitialPlayerState(0, 0, 0, 0);
+    for (let i = 0; i < 120; i++) {
+      hit = stepPlayerPhysics(
+        hit,
+        { moveX: 0, moveZ: 1, run: true, vehicleMode: true, vehicleBoost: true },
+        wallWorld,
+        dt,
+      );
+    }
+    assert.ok(
+      hit.z <= 12 - VEHICLE_COLLISION_RADIUS_M + 0.03,
+      `40 m/s boosted vehicle tunneled past wall: z=${hit.z}`,
+    );
+  });
+
+  it('builds a sculpted futuristic hover coupe with 4 repulsors, spoiler, lights, and visible first-person cockpit', () => {
+    const rig = createHoverVehicle();
+    try {
+      const requiredParts = [
+        'vehicle-main-hull',
+        'vehicle-front-splitter',
+        'vehicle-cockpit-canopy',
+        'vehicle-canopy-spine',
+        'vehicle-hood-ridge',
+        'vehicle-front-lightbar',
+        'vehicle-rear-lightbar',
+        'vehicle-rear-spoiler',
+        'vehicle-left-pontoon',
+        'vehicle-right-pontoon',
+        'vehicle-left-front-repulsor',
+        'vehicle-right-front-repulsor',
+        'vehicle-left-rear-repulsor',
+        'vehicle-right-rear-repulsor',
+        'vehicle-left-thruster-core',
+        'vehicle-right-thruster-core',
+        'vehicle-headlight-wash',
+        'vehicle-underglow',
+        'vehicle-fp-cockpit',
+        'vehicle-cockpit-hood',
+        'vehicle-cockpit-dash',
+        'vehicle-cockpit-speed-bar',
+        'vehicle-cockpit-left-pillar',
+        'vehicle-cockpit-right-pillar',
+      ];
+      for (const name of requiredParts) {
+        assert.ok(rig.root.getObjectByName(name), `missing vehicle part: ${name}`);
+      }
+
+      // Third-person driving: exterior body + underglow visible, cockpit hidden.
+      rig.setVisible(true);
+      rig.setTransition(null, null);
+      rig.setFirstPersonMode(false);
+      rig.setBodyVisible(true);
+      const tp = rig.getDebugState();
+      assert.equal(tp.visible, true);
+      assert.equal(tp.bodyVisible, true);
+      assert.equal(tp.cockpitVisible, false);
+
+      // First-person driving: cockpit hood/pillars/speed bar visible, exterior hidden so camera doesn't clip.
+      rig.setFirstPersonMode(true);
+      rig.setBodyVisible(false);
+      const fp = rig.getDebugState();
+      assert.equal(fp.visible, true);
+      assert.equal(fp.bodyVisible, false);
+      assert.equal(fp.cockpitVisible, true);
+
+      // Speed bar scales with speed and flips to amber tint on boost.
+      const speedBar = rig.root.getObjectByName('vehicle-cockpit-speed-bar') as unknown as {
+        scale: { x: number };
+        material: { color: { getHex(): number } };
+      };
+      rig.update({
+        x: 0,
+        y: 0,
+        z: 0,
+        yaw: 0,
+        dtSec: 1 / 60,
+        speedMps: 0,
+        lateralSpeedMps: 0,
+        boost: false,
+        reducedMotion: false,
+      });
+      const idleScale = speedBar.scale.x;
+      rig.update({
+        x: 0,
+        y: 0,
+        z: 0,
+        yaw: 0,
+        dtSec: 1 / 60,
+        speedMps: 38,
+        lateralSpeedMps: 0,
+        boost: true,
+        reducedMotion: false,
+      });
+      assert.ok(speedBar.scale.x > idleScale + 0.5, 'cockpit speed bar must scale up with velocity');
+      assert.equal(speedBar.material.color.getHex(), 0xffcf6a, 'cockpit speed bar must illuminate amber on boost');
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('survives 20 repeated transformations without stuck transitions or overlapping full bodies', () => {
+    const rig = createHoverVehicle();
+    try {
+      let state = createInitialWorldTransformationState();
+      for (let cycle = 0; cycle < 20; cycle++) {
+        state = requestWorldFormToggle(state, false);
+        assert.ok(state.transition);
+        const dir = state.transition!.direction;
+        let completed = false;
+        for (let step = 0; step < 30; step++) {
+          const next = stepWorldTransformation(state, 0.05);
+          state = next.state;
+          rig.setTransition(next.completed ? null : next.progress, next.completed ? null : dir);
+          const dbg = rig.getDebugState();
+          if (!next.completed) {
+            const vehicleMix = dir === 'to-vehicle' ? next.progress : 1 - next.progress;
+            const charVisible = (1 - vehicleMix) >= 0.5;
+            if (next.progress !== 0.5) {
+              assert.notEqual(
+                charVisible,
+                dbg.bodyVisible,
+                `overlapping or missing bodies at cycle=${cycle} dir=${dir} p=${next.progress}`,
+              );
+            }
+          } else {
+            completed = true;
+            break;
+          }
+        }
+        assert.equal(completed, true, `cycle ${cycle} must complete cleanly`);
+        assert.equal(state.transition, null);
+        assert.equal(state.form, cycle % 2 === 0 ? 'vehicle' : 'character');
+      }
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('wires arrival reset, instant boost visuals, and vehicle diagnostics in SpatialWorldCanvas', () => {
+    const src = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/world/SpatialWorldCanvas.tsx'),
+      'utf8',
+    );
+    assert.ok(src.includes('hoverVehicle.setTransition(null, null);'));
+    assert.ok(src.includes('hoverVehicle.setFirstPersonMode(false);'));
+    assert.ok(src.includes('hoverVehicle.setFirstPersonMode('));
+    assert.ok(src.includes('vehicle: {'));
+    assert.ok(src.includes('...hoverVehicle.getDebugState()'));
+    assert.ok(src.includes('braking: vehicleAudioActive'));
+    assert.ok(src.includes('reversing: vehicleAudioActive'));
+  });
+});

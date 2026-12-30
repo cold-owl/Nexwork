@@ -31,9 +31,11 @@ describe('worldInputState', () => {
       moveX: 0,
       moveZ: 1,
       holdingRun: true,
-      holdingSprint: false,
+      holdingSprint: true,
       active: true,
     });
+    assert.equal(pressWorldKey(state, 'ControlLeft'), false);
+    assert.equal(pressWorldKey(state, 'ControlRight'), false);
 
     assert.equal(pressWorldKey(state, 'KeyA', { suspended: true }), false);
     assert.equal(state.keys.has('KeyA'), false);

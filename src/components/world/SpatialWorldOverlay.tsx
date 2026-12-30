@@ -45,7 +45,7 @@ import {
 import NocturneTransitTerminal from './NocturneTransitTerminal';
 
 const INITIAL_ORIENTATION: NocturneOrientationSnapshot = {
-  cameraMode: 'first-person',
+  cameraMode: 'third-person',
   districtId: 'central-nexus',
   districtName: 'Central Nexus',
   buildingName: null,
@@ -876,7 +876,7 @@ export function SpatialWorldOverlay() {
                   type="button"
                   aria-label="Dash"
                   onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_DASH_EVENT))}
-                  className="pointer-events-auto min-w-[48px] min-h-[48px] px-2 rounded-full border border-white/25 bg-white/15 backdrop-blur-md text-white font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
+                  className="pointer-events-auto min-w-[48px] min-h-[48px] px-2 rounded-full border border-white/25 bg-[#12202d]/90 text-white font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
                 >
                   DASH
                 </button>
@@ -884,7 +884,7 @@ export function SpatialWorldOverlay() {
                   type="button"
                   aria-label="Jump"
                   onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_JUMP_EVENT))}
-                  className="pointer-events-auto min-w-[52px] min-h-[52px] px-2 rounded-full border border-white/22 bg-[#0d1016]/85 backdrop-blur-md text-[#f2f5f9] font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
+                  className="pointer-events-auto min-w-[52px] min-h-[52px] px-2 rounded-full border border-white/22 bg-[#0d1016]/94 text-[#f2f5f9] font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
                 >
                   JUMP
                 </button>
@@ -896,7 +896,7 @@ export function SpatialWorldOverlay() {
                   type="button"
                   aria-label="Return to character"
                   onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT))}
-                  className="pointer-events-auto min-w-[48px] min-h-[48px] px-2 rounded-full border border-white/20 bg-[#0d1016]/85 backdrop-blur-md text-[#c8d0dc] font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
+                  className="pointer-events-auto min-w-[48px] min-h-[48px] px-2 rounded-full border border-white/20 bg-[#0d1016]/94 text-[#c8d0dc] font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
                 >
                   WALK
                 </button>
