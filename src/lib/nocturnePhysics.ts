@@ -366,8 +366,14 @@ function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
 
 function getDoorStateMap(world: PhysicsWorld): Map<string, DoorState> {
   const cached = doorStateMaps.get(world);
-  if (cached && cached.source === world.doors && cached.map.size === world.doors.length) {
-    return cached.map;
+  if (cached && cached.source === world.doors) {
+    // Door objects normally stay stable and only their openProgress changes.
+    // Refresh changed references in place so the cache also tolerates a replaced
+    // door with the same ID without allocating a new Map on the hot path.
+    for (const door of world.doors) {
+      if (cached.map.get(door.id) !== door) cached.map.set(door.id, door);
+    }
+    if (cached.map.size === world.doors.length) return cached.map;
   }
   const map = new Map<string, DoorState>();
   for (const door of world.doors) map.set(door.id, door);
