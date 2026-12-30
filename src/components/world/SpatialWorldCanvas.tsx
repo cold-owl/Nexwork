@@ -920,6 +920,7 @@ export default function SpatialWorldCanvas() {
     let characterAnim = createInitialCharacterAnimState();
     let audioFootstepAccumulatorSec = 0;
     let audioPreviousGrounded = playerState.grounded;
+    const elevatorsPreviouslyMoving = new Set<string>();
     let vehicleAudioAccumulatorSec = 0;
     let environmentAudioAccumulatorSec = 0;
     let previousVehicleAudioActive = false;
@@ -2595,6 +2596,14 @@ export default function SpatialWorldCanvas() {
         // Keep physical doors & elevators advancing smoothly even in aerial inspection mode
         stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, dt);
         stepElevators(physicsWorld.elevators, dt);
+      }
+
+      for (const elevator of physicsWorld.elevators) {
+        if (elevator.moving) {
+          elevatorsPreviouslyMoving.add(elevator.id);
+        } else if (elevatorsPreviouslyMoving.delete(elevator.id)) {
+          worldAudio.playCue('elevator-arrive');
+        }
       }
 
       syncLocalCharacter(dt);
