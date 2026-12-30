@@ -169,12 +169,10 @@ function buildInstancedStreetlights(
   const poleGeo = trackGeo(geos, new THREE.CylinderGeometry(0.11, 0.18, 9.6, 8));
   const armGeo = trackGeo(geos, new THREE.BoxGeometry(2.2, 0.14, 0.18));
   const lampGeo = trackGeo(geos, new THREE.BoxGeometry(1.1, 0.12, 0.34));
-  const buckets: Array<Array<{ position: (typeof positions)[number]; sourceIndex: number }>> = [
-    [], [], [], [],
-  ];
-  positions.forEach((position, sourceIndex) => {
+  const buckets: Array<Array<(typeof positions)[number]>> = [[], [], [], []];
+  positions.forEach((position) => {
     const quadrant = (position.x >= 0 ? 1 : 0) + (position.z >= 0 ? 2 : 0);
-    buckets[quadrant].push({ position, sourceIndex });
+    buckets[quadrant].push(position);
   });
 
   const dummy = new THREE.Object3D();
@@ -188,8 +186,7 @@ function buildInstancedStreetlights(
     arms.name = `boulevard-streetlight-arms-q${quadrant}`;
     lamps.name = `boulevard-streetlight-lamps-q${quadrant}`;
 
-    bucket.forEach(({ position, sourceIndex }, idx) => {
-      const p = position;
+    bucket.forEach((p, idx) => {
       dummy.position.set(p.x, 4.8, p.z);
       dummy.rotation.set(0, p.yaw, 0);
       dummy.updateMatrix();
@@ -202,7 +199,6 @@ function buildInstancedStreetlights(
       dummy.position.set(p.x + Math.cos(p.yaw) * 1.4, 9.48, p.z - Math.sin(p.yaw) * 1.4);
       dummy.updateMatrix();
       lamps.setMatrixAt(idx, dummy.matrix);
-      void sourceIndex;
     });
 
     poles.instanceMatrix.needsUpdate = true;
