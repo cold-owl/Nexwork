@@ -20,6 +20,7 @@ export const NOCTURNE_VIRTUAL_MOVE_EVENT = 'nocturne:virtual-move';
 export const NOCTURNE_INTERACT_EVENT = 'nocturne:interact';
 export const NOCTURNE_JUMP_EVENT = 'nocturne:jump';
 export const NOCTURNE_DASH_EVENT = 'nocturne:dash';
+export const NOCTURNE_TRANSFORM_EVENT = 'nocturne:transform-player-form';
 export const NOCTURNE_ELEVATOR_COMMAND_EVENT = 'nocturne:elevator-command';
 export const NOCTURNE_ORIENTATION_EVENT = 'nocturne:orientation-snapshot';
 export const NOCTURNE_OPEN_TERMINAL_EVENT = 'nocturne:open-transit-terminal';
