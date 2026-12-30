@@ -46,6 +46,7 @@ import {
   CIVIC_PLAZA_LAYOUT,
   NOCTURNE_BUILDING_STANDARD,
   computeBridgeRampTransform,
+  getCivicPlazaWaterSurfaceY,
 } from '../../lib/worldGeometryManifest';
 import {
   InteriorInstanceBatcher,
@@ -827,6 +828,10 @@ function buildCivicEntrancePlaza(
 
   // Grand stone paving apron extending from portal doors (derived from CIVIC_PLAZA_LAYOUT)
   const { apron, promenade, pavingJointZ, lawnStrips, pools, planters, benches } = CIVIC_PLAZA_LAYOUT;
+  const leftPool = pools.find((pool) => pool.plazaX < 0);
+  const rightPool = pools.find((pool) => pool.plazaX > 0);
+  const leftRippleY = leftPool ? getCivicPlazaWaterSurfaceY(leftPool) : 0.195;
+  const rightRippleY = rightPool ? getCivicPlazaWaterSurfaceY(rightPool) : leftRippleY;
   addBox(pg, unitBox, spec.widthM + apron.extraWidthM, apron.heightM, apron.depthM, mats.sidewalkStone, 0, apron.centerY, apron.centerZ, false, true);
   // Wide central ceremonial limestone promenade leading straight into doors
   addBox(pg, unitBox, promenade.w, promenade.h, promenade.d, mats.limestone, 0, promenade.centerY, promenade.centerZ, false, true);
@@ -888,7 +893,7 @@ function buildCivicEntrancePlaza(
   if (spec.districtId === 'central-nexus' || spec.districtId === 'the-academy' || spec.districtId === 'observatory') {
     ripple = new THREE.Mesh(trackGeo(geos, new THREE.RingGeometry(0.9, 1.15, 24)), mats.fountainRipple);
     ripple.rotation.x = -Math.PI / 2;
-    ripple.position.set(-18, 0.33, 25);
+    ripple.position.set(-18, leftRippleY, 25);
     pg.add(ripple);
   }
 
@@ -897,11 +902,11 @@ function buildCivicEntrancePlaza(
     const rippleGeo = trackGeo(geos, new THREE.RingGeometry(0.9, 1.15, 24));
     const rippleSouth = new THREE.Mesh(rippleGeo, mats.fountainRipple);
     rippleSouth.rotation.x = -Math.PI / 2;
-    rippleSouth.position.set(-18, 0.33, 25);
+    rippleSouth.position.set(-18, leftRippleY, 25);
     pg.add(rippleSouth);
     const rippleNorth = new THREE.Mesh(rippleGeo, mats.fountainRipple);
     rippleNorth.rotation.x = -Math.PI / 2;
-    rippleNorth.position.set(18, 0.33, 25);
+    rippleNorth.position.set(18, rightRippleY, 25);
     pg.add(rippleNorth);
 
     // Additional poolside overlook & lawn grove benches (warm timber + dark bronze legs)

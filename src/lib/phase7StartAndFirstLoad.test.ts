@@ -151,6 +151,11 @@ test('3. Arrival store preserves events fired before LandingPage mounts and rese
   assert.equal(getWorldArrivalSnapshot().awayFromArrival, true);
   assert.equal(isOrientationAwayFromArrival(makeOrientation({ floorLabel: 'Subway Platform' })), true);
   assert.equal(isOrientationAwayFromArrival(makeOrientation({ districtId: 'central-nexus', floorLabel: 'Ground' })), false);
+  assert.equal(
+    isOrientationAwayFromArrival(makeOrientation({ districtId: 'central-nexus', insideBuilding: true })),
+    true,
+    'entering the Central Nexus building must count as leaving the public arrival courtyard',
+  );
 
   publishArrivalTransit({ active: true, fromDistrictId: 'central-nexus', toDistrictId: 'archive', progress: 0.4 } as never);
   assert.equal(getWorldArrivalSnapshot().inTransit, true);

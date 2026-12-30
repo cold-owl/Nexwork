@@ -79,7 +79,9 @@ export function isOrientationAwayFromArrival(
   const onTransitDeck =
     orientation.floorLabel.includes('Platform') ||
     orientation.floorLabel.includes('Subway');
-  return orientation.districtId !== 'central-nexus' || onTransitDeck;
+  // The arrival screen is only correct while physically in the public courtyard.
+  // Being inside the Central Nexus building is a real departure from the arrival point.
+  return orientation.districtId !== 'central-nexus' || orientation.insideBuilding || onTransitDeck;
 }
 
 /**

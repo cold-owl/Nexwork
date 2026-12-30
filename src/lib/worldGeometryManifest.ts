@@ -179,6 +179,15 @@ export const CIVIC_PLAZA_LAYOUT = Object.freeze({
   ] as const),
 });
 
+/** Height for water-surface effects, offset slightly above the rendered pool slab. */
+export function getCivicPlazaWaterSurfaceY(
+  pool: Pick<(typeof CIVIC_PLAZA_LAYOUT.pools)[number], 'waterCenterY' | 'waterH'>,
+  clearanceM = 0.015,
+): number {
+  const clearance = Number.isFinite(clearanceM) ? Math.max(0, clearanceM) : 0.015;
+  return pool.waterCenterY + pool.waterH * 0.5 + clearance;
+}
+
 /** Compute the plaza group's world origin and Y rotation matching `buildCivicEntrancePlaza()`. */
 export function getCivicPlazaFrame(spec: PlazaHostSpec): {
   originX: number;

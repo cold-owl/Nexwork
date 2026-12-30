@@ -19,6 +19,7 @@ import {
 import { computeSafeThirdPersonDistance } from './thirdPersonCamera.ts';
 import {
   CIVIC_PLAZA_LAYOUT,
+  getCivicPlazaWaterSurfaceY,
   COMMUNITY_THEATRE_GEOMETRY,
   DRAFTWORK_CAFETERIA_ARCH,
   RENDER_PHYSICS_ASSET_MANIFEST,
@@ -127,6 +128,17 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
     assert.ok(Math.abs(a.x - b.x) < 1e-6);
     assert.ok(Math.abs(a.y - b.y) < 1e-6);
     assert.ok(Math.abs(a.z - b.z) < 1e-6);
+  });
+
+  it('anchors fountain ripple effects just above the actual pool water and below the basin rim', () => {
+    for (const pool of CIVIC_PLAZA_LAYOUT.pools) {
+      const waterTop = pool.waterCenterY + pool.waterH * 0.5;
+      const curbTop = pool.curbCenterY + pool.curbH * 0.5;
+      const rippleY = getCivicPlazaWaterSurfaceY(pool);
+      assert.ok(rippleY > waterTop, `${pool.id} ripple must clear the water surface`);
+      assert.ok(rippleY - waterTop <= 0.02, `${pool.id} ripple must stay close to the water surface`);
+      assert.ok(rippleY < curbTop, `${pool.id} ripple must remain below the stone rim`);
+    }
   });
 
   it('keeps reflecting water below its stone rim and Commons park bench backrests joined to their seats', () => {
