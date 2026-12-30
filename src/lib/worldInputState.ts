@@ -15,6 +15,8 @@ export const WORLD_MOVEMENT_KEYS = new Set<string>([
   'ShiftRight',
   'ControlLeft',
   'ControlRight',
+  'Space',
+  'KeyQ',
 ]);
 
 export type WorldInputInvalidationReason =
@@ -47,6 +49,9 @@ export interface WorldInputState {
   cursorTargetStrength: number;
   invalidationCount: number;
   lastInvalidationReason: WorldInputInvalidationReason | null;
+  /** One-shot ability requests, set only on fresh keydown edges and consumed by physics. */
+  jumpPressed: boolean;
+  dashPressed: boolean;
 }
 
 export interface EffectiveMovementVector {
@@ -78,6 +83,8 @@ export function createWorldInputState(): WorldInputState {
     cursorTargetStrength: 0,
     invalidationCount: 0,
     lastInvalidationReason: null,
+    jumpPressed: false,
+    dashPressed: false,
   };
 }
 
@@ -266,6 +273,8 @@ export function invalidateWorldInput(
   state.pinchDist = 0;
   state.multitouchActive = false;
   state.cursorTargetStrength = 0;
+  state.jumpPressed = false;
+  state.dashPressed = false;
   if (shouldExitPointerLock || reason === 'pointer-lock-exit' || reason === 'pointer-lock-error') {
     state.pointerLocked = false;
   }
