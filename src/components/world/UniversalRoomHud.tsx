@@ -190,6 +190,8 @@ export interface UniversalRoomHudViewProps {
   viewportHeight?: number;
   coarsePointer?: boolean;
   reducedMotion?: boolean;
+  playerForm?: 'character' | 'vehicle';
+  playerTransforming?: boolean;
   onCameraPreset: (preset: CameraPresetCommandAction) => void;
   onTravelRoom: (roomId: string) => void;
   onSwitchFloor: (floorIndex: number) => void;
@@ -220,6 +222,8 @@ export function UniversalRoomHudView({
   viewportHeight = 900,
   coarsePointer = false,
   reducedMotion = false,
+  playerForm = 'character',
+  playerTransforming = false,
   onCameraPreset,
   onTravelRoom,
   onSwitchFloor,
@@ -242,8 +246,6 @@ export function UniversalRoomHudView({
   const [baysMenuOpen, setBaysMenuOpen] = useState(false);
   const [pendingConfirmAction, setPendingConfirmAction] =
     useState<ResolvedContextualHudAction | null>(null);
-  const [playerForm, setPlayerForm] = useState<'character' | 'vehicle'>('character');
-  const [playerTransforming, setPlayerTransforming] = useState(false);
 
   const asideRef = useRef<HTMLElement | null>(null);
   const toolsToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -1032,6 +1034,8 @@ export function UniversalRoomHud({
   const [activeInteraction, setActiveInteraction] =
     useState<SpatialInteractionStateSnapshot | null>(null);
   const [displayVisualVersion, setDisplayVisualVersion] = useState(0);
+  const [playerForm, setPlayerForm] = useState<'character' | 'vehicle'>('character');
+  const [playerTransforming, setPlayerTransforming] = useState(false);
 
   const interactionTimerRef = useRef<number | null>(null);
 
@@ -1464,6 +1468,8 @@ export function UniversalRoomHud({
       viewportHeight={viewport.height}
       coarsePointer={capabilities.coarsePointer}
       reducedMotion={capabilities.reducedMotion}
+      playerForm={playerForm}
+      playerTransforming={playerTransforming}
       onCameraPreset={handleCameraPreset}
       onTravelRoom={handleTravelRoom}
       onSwitchFloor={handleSwitchFloor}
