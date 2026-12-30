@@ -135,7 +135,6 @@ export interface PhysicalNavigationRequest {
 
 interface WorldContextValue {
   location: SpatialLocation;
-  transitionState: SpatialTransitionState;
   navigationIntent: NavigationIntent;
   beginWorldTravel: (targetRoute?: string) => void;
   travelToPhysicalDestination: (request: PhysicalNavigationRequest) => void;
@@ -208,6 +207,7 @@ interface WorldContextValue {
 }
 
 const WorldContext = createContext<WorldContextValue | null>(null);
+const WorldTransitionContext = createContext<SpatialTransitionState | null>(null);
 
 function readHistoryFromStorage(): WorldHistoryState {
   if (typeof window === 'undefined') return { recentDistricts: [], recentProjects: [] };
@@ -1144,7 +1144,6 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const value = useMemo<WorldContextValue>(
     () => ({
       location,
-      transitionState,
       activeDistrict,
       viewMode,
       setViewMode,
@@ -1217,7 +1216,6 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     }),
     [
       location,
-      transitionState,
       activeDistrict,
       viewMode,
       setViewMode,
@@ -1279,7 +1277,11 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <WorldContext.Provider value={value}>{children}</WorldContext.Provider>;
+  return (
+    <WorldTransitionContext.Provider value={transitionState}>
+      <WorldContext.Provider value={value}>{children}</WorldContext.Provider>
+    </WorldTransitionContext.Provider>
+  );
 }
 
 export function useWorld(): WorldContextValue {
@@ -1288,6 +1290,14 @@ export function useWorld(): WorldContextValue {
     throw new Error('useWorld must be used within WorldProvider');
   }
   return ctx;
+}
+
+export function useWorldTransition(): SpatialTransitionState {
+  const state = useContext(WorldTransitionContext);
+  if (!state) {
+    throw new Error('useWorldTransition must be used within WorldProvider');
+  }
+  return state;
 }
 
 export function useOptionalWorld(): WorldContextValue | null {
