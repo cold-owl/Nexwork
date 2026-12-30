@@ -696,6 +696,7 @@ interface AmbientCrowdBatch {
   agents: PedestrianAgent[];
   lastUpdateSec: number;
   lastVisibleAgents: number;
+  lastMotionActive: boolean;
 }
 
 /** Subtle deterministic pedestrians grouped per district for independent frustum culling. */
@@ -738,7 +739,14 @@ function buildAmbientCrowd(
     const headMesh = new THREE.InstancedMesh(headGeo, mats.titanium, agents.length);
     mesh.boundingSphere = bounds.clone();
     headMesh.boundingSphere = bounds.clone();
-    return { mesh, headMesh, agents, lastUpdateSec: Number.NEGATIVE_INFINITY, lastVisibleAgents: -1 };
+    return {
+      mesh,
+      headMesh,
+      agents,
+      lastUpdateSec: Number.NEGATIVE_INFINITY,
+      lastVisibleAgents: -1,
+      lastMotionActive: false,
+    };
   });
 }
 
@@ -1639,6 +1647,10 @@ export function buildNocturneMasterplan(
   let tickCounter = 0;
   let lastAmbientDetailUpdateSec = Number.NEGATIVE_INFINITY;
   let treeMotionWasActive = false;
+  let transitTransformsInitialized = false;
+  let shuttleMotionWasActive = false;
+  let beaconMotionWasActive = false;
+  let lastBeaconUpdateSec = Number.NEGATIVE_INFINITY;
   const animDummy = new THREE.Object3D();
 
   const updateStreaming: NocturneMasterplanRuntime['updateStreaming'] = (params) => {
@@ -1749,7 +1761,8 @@ export function buildNocturneMasterplan(
       const densityChanged = batch.lastVisibleAgents !== visibleAgents;
       const firstPopulationUpdate = !Number.isFinite(batch.lastUpdateSec);
       const motionUpdateDue = s > 0 && timeSec - batch.lastUpdateSec >= 1 / 15;
-      if (!densityChanged && !firstPopulationUpdate && !motionUpdateDue) continue;
+      const motionStopped = s <= 0 && batch.lastMotionActive;
+      if (!densityChanged && !firstPopulationUpdate && !motionUpdateDue && !motionStopped) continue;
 
       batch.mesh.count = visibleAgents;
       batch.headMesh.count = visibleAgents;
@@ -1783,34 +1796,73 @@ export function buildNocturneMasterplan(
         batch.lastUpdateSec = timeSec;
       }
       batch.lastVisibleAgents = visibleAgents;
+      batch.lastMotionActive = s > 0;
     }
 
-    // Position elevated mag-lev transit pods
-    for (const p of transit.pods) {
-      if (s > 0) p.angle += p.speedRadPerSec * p.direction * dt * s;
-      const px = Math.cos(p.angle) * p.radiusM;
-      const pz = Math.sin(p.angle) * p.radiusM;
-      p.obj.position.set(px, p.elevationY, pz);
-      p.obj.rotation.y = -p.angle + (p.direction > 0 ? Math.PI : 0);
+    // Transit transforms are static when ambient motion is disabled. Initialize
+    // once, update while active, and otherwise leave object matrices untouched.
+    if (s > 0 || !transitTransformsInitialized) {
+      for (const p of transit.pods) {
+        if (s > 0) p.angle += p.speedRadPerSec * p.direction * dt * s;
+        const px = Math.cos(p.angle) * p.radiusM;
+        const pz = Math.sin(p.angle) * p.radiusM;
+        p.obj.position.set(px, p.elevationY, pz);
+        p.obj.rotation.y = -p.angle + (p.direction > 0 ? Math.PI : 0);
+      }
+      transitTransformsInitialized = true;
     }
 
-    // Position high-altitude aerial shuttles
-    for (const sh of transit.shuttles) {
-      if (s > 0) sh.angle += sh.speedRadPerSec * dt * s;
-      const px = Math.cos(sh.angle) * sh.radiusM;
-      const pz = Math.sin(sh.angle) * sh.radiusM;
-      const py = sh.elevationY + Math.sin(timeSec * 0.45 + sh.bobPhase) * 4.5 * s;
-      sh.obj.position.set(px, py, pz);
-      sh.obj.rotation.y = -sh.angle + (sh.speedRadPerSec > 0 ? Math.PI : 0);
-    }
-
-    // Subtle slow breathing pulse on distant arcology beacon needles
-    if (s > 0 && layerC.group.visible) {
-      for (let i = 0; i < layerC.beacons.length; i++) {
-        const b = layerC.beacons[i];
-        b.scale.y = 0.94 + Math.sin(timeSec * 0.9 + i * 1.1) * 0.08 * s;
+    // Shuttles have a slow vertical bob. When motion is switched off, restore
+    // their fixed cruise altitude once rather than writing transforms every frame.
+    if (s > 0 || !transitTransformsInitialized || shuttleMotionWasActive) {
+      for (const sh of transit.shuttles) {
+        if (s > 0) sh.angle += sh.speedRadPerSec * dt * s;
+        const px = Math.cos(sh.angle) * sh.radiusM;
+        const pz = Math.sin(sh.angle) * sh.radiusM;
+        const py = sh.elevationY + (s > 0 ? Math.sin(timeSec * 0.45 + sh.bobPhase) * 4.5 * s : 0);
+        sh.obj.position.set(px, py, pz);
+        sh.obj.rotation.y = -sh.angle + (sh.speedRadPerSec > 0 ? Math.PI : 0);
       }
     }
+    shuttleMotionWasActive = s > 0;
+
+    // Beacon pulses are intentionally low-frequency. Restore a neutral scale once
+    // when motion stops, including when the outer ring is hidden during that change.
+    const beaconUpdateDue =
+      (s > 0 && layerC.group.visible && timeSec - lastBeaconUpdateSec >= 1 / 15) ||
+      (s <= 0 && beaconMotionWasActive);
+    if (beaconUpdateDue) {
+      for (let i = 0; i < layerC.beacons.length; i++) {
+        const b = layerC.beacons[i];
+        b.scale.y = s > 0 ? 0.94 + Math.sin(timeSec * 0.9 + i * 1.1) * 0.08 * s : 1;
+      }
+      lastBeaconUpdateSec = timeSec;
+    }
+    beaconMotionWasActive = s > 0 && layerC.group.visible;
+
+    // Tree reset must run before the static-motion early return below; otherwise
+    // turning ambient motion off leaves instanced crowns frozen in a bent pose.
+    const treeMotionDue =
+      (s > 0 && Math.floor(timeSec * 6) !== Math.floor((timeSec - dt) * 6)) ||
+      (s <= 0 && treeMotionWasActive);
+    if (treeHandles.length > 0 && treeMotionDue) {
+      const breeze = Math.sin(timeSec * 1.1) * 0.22 * s;
+      for (const batch of treeHandles) {
+        const updateCount = s > 0 ? batch.activeCount : batch.trees.length;
+        for (let i = 0; i < updateCount; i++) {
+          const tree = batch.trees[i];
+          const globalIndex = batch.indexOffset + i;
+          const localSway = breeze * Math.sin(globalIndex * 0.7 + timeSec * 0.5);
+          animDummy.position.set(tree.x + localSway, 10.6 * tree.scale, tree.z);
+          animDummy.rotation.set(0, globalIndex * 1.1, localSway * 0.08);
+          animDummy.scale.setScalar(tree.scale * 0.9);
+          animDummy.updateMatrix();
+          batch.crownsTop.setMatrixAt(i, animDummy.matrix);
+        }
+        batch.crownsTop.instanceMatrix.needsUpdate = true;
+      }
+    }
+    treeMotionWasActive = s > 0;
 
     if (s <= 0) return;
     // Skip imperceptible ground-level ripples, lantern pulses, and foliage sway from high aerial overview
@@ -1841,31 +1893,7 @@ export function buildNocturneMasterplan(
       }
     }
 
-    // Gentle harmonic foliage breeze on boulevard trees (6 Hz while enabled).
-    // When motion is disabled, upload the static matrices once, then leave GPU buffers untouched.
-    const treeMotionDue =
-      (s > 0 && Math.floor(timeSec * 6) !== Math.floor((timeSec - dt) * 6)) ||
-      (s === 0 && treeMotionWasActive);
-    if (treeHandles.length > 0 && treeMotionDue) {
-      const breeze = Math.sin(timeSec * 1.1) * 0.22 * s;
-      for (const batch of treeHandles) {
-        // During active wind, update only rendered instances. On wind shutdown,
-        // reset the full buffer once so later quality increases reveal clean poses.
-        const updateCount = s > 0 ? batch.activeCount : batch.trees.length;
-        for (let i = 0; i < updateCount; i++) {
-          const tree = batch.trees[i];
-          const globalIndex = batch.indexOffset + i;
-          const localSway = breeze * Math.sin(globalIndex * 0.7 + timeSec * 0.5);
-          animDummy.position.set(tree.x + localSway, 10.6 * tree.scale, tree.z);
-          animDummy.rotation.set(0, globalIndex * 1.1, localSway * 0.08);
-          animDummy.scale.setScalar(tree.scale * 0.9);
-          animDummy.updateMatrix();
-          batch.crownsTop.setMatrixAt(i, animDummy.matrix);
-        }
-        batch.crownsTop.instanceMatrix.needsUpdate = true;
-      }
-    }
-    treeMotionWasActive = s > 0;
+
   };
 
   // Run initial streaming & animation positioning pass respecting the caller's actual quality profile
