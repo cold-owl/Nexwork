@@ -1648,7 +1648,8 @@ export function buildNocturneMasterplan(
   let lastAmbientDetailUpdateSec = Number.NEGATIVE_INFINITY;
   let treeMotionWasActive = false;
   let transitTransformsInitialized = false;
-  let shuttleMotionWasActive = false;
+  let transitMotionWasActive = false;
+  let lastTransitTransformUpdateSec = Number.NEGATIVE_INFINITY;
   let beaconMotionWasActive = false;
   let lastBeaconUpdateSec = Number.NEGATIVE_INFINITY;
   const animDummy = new THREE.Object3D();
@@ -1799,32 +1800,36 @@ export function buildNocturneMasterplan(
       batch.lastMotionActive = s > 0;
     }
 
-    // Transit transforms are static when ambient motion is disabled. Initialize
-    // once, update while active, and otherwise leave object matrices untouched.
-    if (s > 0 || !transitTransformsInitialized) {
+    // Transit props are initialized once, updated at 30 Hz while moving, and
+    // left untouched between updates. Turning motion off restores shuttle cruise
+    // altitude once; idle frames no longer upload unchanged Object3D transforms.
+    const transitTransformDue =
+      !transitTransformsInitialized ||
+      (s > 0 && timeSec - lastTransitTransformUpdateSec >= 1 / 30) ||
+      (s <= 0 && transitMotionWasActive);
+    if (transitTransformDue) {
+      const transitElapsedSec = Number.isFinite(lastTransitTransformUpdateSec)
+        ? Math.max(0, Math.min(0.1, timeSec - lastTransitTransformUpdateSec))
+        : 0;
       for (const p of transit.pods) {
-        if (s > 0) p.angle += p.speedRadPerSec * p.direction * dt * s;
+        if (s > 0) p.angle += p.speedRadPerSec * p.direction * transitElapsedSec * s;
         const px = Math.cos(p.angle) * p.radiusM;
         const pz = Math.sin(p.angle) * p.radiusM;
         p.obj.position.set(px, p.elevationY, pz);
         p.obj.rotation.y = -p.angle + (p.direction > 0 ? Math.PI : 0);
       }
-      transitTransformsInitialized = true;
-    }
-
-    // Shuttles have a slow vertical bob. When motion is switched off, restore
-    // their fixed cruise altitude once rather than writing transforms every frame.
-    if (s > 0 || !transitTransformsInitialized || shuttleMotionWasActive) {
       for (const sh of transit.shuttles) {
-        if (s > 0) sh.angle += sh.speedRadPerSec * dt * s;
+        if (s > 0) sh.angle += sh.speedRadPerSec * transitElapsedSec * s;
         const px = Math.cos(sh.angle) * sh.radiusM;
         const pz = Math.sin(sh.angle) * sh.radiusM;
         const py = sh.elevationY + (s > 0 ? Math.sin(timeSec * 0.45 + sh.bobPhase) * 4.5 * s : 0);
         sh.obj.position.set(px, py, pz);
         sh.obj.rotation.y = -sh.angle + (sh.speedRadPerSec > 0 ? Math.PI : 0);
       }
+      transitTransformsInitialized = true;
+      transitMotionWasActive = s > 0;
+      lastTransitTransformUpdateSec = timeSec;
     }
-    shuttleMotionWasActive = s > 0;
 
     // Beacon pulses are intentionally low-frequency. Restore a neutral scale once
     // when motion stops, including when the outer ring is hidden during that change.
