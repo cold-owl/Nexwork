@@ -222,17 +222,37 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     const onLocalMove = (ev: Event) => {
       const detail = (ev as CustomEvent<LocalMoveEventDetail>).detail;
       if (!detail) return;
-      physicalLocationRef.current = {
-        districtId: detail.districtId,
-        roomId: detail.roomId,
-        locationKind: detail.locationKind,
-        ...(detail.buildingId ? { buildingId: detail.buildingId } : {}),
-        ...(detail.stationId ? { stationId: detail.stationId } : {}),
-      };
+      const previousLocation = physicalLocationRef.current;
+      const nextBuildingId = detail.buildingId || undefined;
+      const nextStationId = detail.stationId || undefined;
+      const locationChanged =
+        !previousLocation ||
+        previousLocation.districtId !== detail.districtId ||
+        previousLocation.roomId !== detail.roomId ||
+        previousLocation.locationKind !== detail.locationKind ||
+        previousLocation.buildingId !== nextBuildingId ||
+        previousLocation.stationId !== nextStationId;
+      const wasPaused = worldPausedRef.current;
+
+      if (locationChanged) {
+        physicalLocationRef.current = {
+          districtId: detail.districtId,
+          roomId: detail.roomId,
+          locationKind: detail.locationKind,
+          ...(nextBuildingId ? { buildingId: nextBuildingId } : {}),
+          ...(nextStationId ? { stationId: nextStationId } : {}),
+        };
+      }
       // The first real movement frame after restoration makes the participant live again.
       worldPausedRef.current = false;
       movementQueue.enqueue(detail);
-      syncMembershipFromWorldAndProject();
+
+      // Room membership is derived from discrete physical-location changes, not
+      // every render frame. This keeps per-frame movement free of route parsing,
+      // membership comparison, and avoidable D1/WebSocket traffic.
+      if (locationChanged || wasPaused) {
+        syncMembershipFromWorldAndProject();
+      }
     };
     const onWorldLeave = () => {
       leaveWorldSession();
