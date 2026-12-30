@@ -1259,11 +1259,18 @@ export default function SpatialWorldCanvas() {
 
     const runMasterplanStreaming = (nowMs: number, forceEmit = false) => {
       const elapsedSec = lastStreamTime > 0 ? Math.max(0.016, (nowMs - lastStreamTime) / 1000) : 0.1;
-      const vx = (camera.position.x - lastStreamCamX) / elapsedSec;
-      const vz = (camera.position.z - lastStreamCamZ) / elapsedSec;
+      const cameraVx = (camera.position.x - lastStreamCamX) / elapsedSec;
+      const cameraVz = (camera.position.z - lastStreamCamZ) / elapsedSec;
       lastStreamCamX = camera.position.x;
       lastStreamCamZ = camera.position.z;
       lastStreamTime = nowMs;
+
+      // Third-person cameras trail the player. Blend in physical player velocity,
+      // especially at vehicle speeds, so the existing 4-second predictive streamer
+      // starts preparing the road ahead rather than only the camera's recent path.
+      const playerVelocityBlend = worldFormState.form === 'vehicle' ? 0.82 : isThirdPersonActive ? 0.28 : 0;
+      const vx = cameraVx * (1 - playerVelocityBlend) + playerState.vx * playerVelocityBlend;
+      const vz = cameraVz * (1 - playerVelocityBlend) + playerState.vz * playerVelocityBlend;
 
       const snapshot: StreamingSnapshot = masterplan.updateStreaming({
         cameraX: camera.position.x,
