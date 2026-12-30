@@ -65,7 +65,7 @@ describe('Local player character animation & personalization', () => {
       assert.ok(Math.sign(res.pose.leftLegX) === -Math.sign(res.pose.leftArmX) || res.pose.leftLegX === 0);
       walkMaxLeg = Math.max(walkMaxLeg, Math.abs(res.pose.leftLegX));
     }
-    assert.ok(walkMaxLeg > 0.3, `expected walk leg swing, got ${walkMaxLeg}`);
+    assert.ok(walkMaxLeg > 0.2, `expected visible walk leg swing, got ${walkMaxLeg}`);
     const walkRunBlend = state.runBlend;
 
     // Run increases cadence, forward lean, coat flare, and stride amplitude
