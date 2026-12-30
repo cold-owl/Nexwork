@@ -201,29 +201,43 @@ export function stepCharacterAnimation(
   };
 
   if (reduced) {
-    const subtleLean = mode === 'run' ? 0.14 : mode === 'walk' ? 0.06 : 0;
+    // Freeze animation cycles, not the meaning of the physical action. Keep a
+    // restrained static silhouette for sprint, jump/fall, landing and dash.
+    const airPhase: CharacterAirPhase = !input.grounded
+      ? (input.verticalVelocityMps !== undefined && input.verticalVelocityMps < -0.15 ? 'fall' : 'jump')
+      : null;
+    const subtleLean =
+      mode === 'sprint' ? 0.12 :
+        mode === 'run' ? 0.10 :
+          mode === 'walk' ? 0.04 :
+            mode === 'turn' ? 0.025 :
+              mode === 'land' ? 0.08 :
+                mode === 'air' ? (airPhase === 'jump' ? -0.025 : 0.065) :
+                  mode === 'dash' ? 0.16 : 0;
+    const dashPose = mode === 'dash';
+    const landPose = mode === 'land';
+    const jumpPose = mode === 'air' && airPhase === 'jump';
+    const fallPose = mode === 'air' && airPhase === 'fall';
     return {
       state,
       pose: {
         mode,
-        airPhase: !input.grounded
-          ? (input.verticalVelocityMps !== undefined && input.verticalVelocityMps < -0.15 ? 'fall' : 'jump')
-          : null,
+        airPhase,
         phase: state.phase,
         bodyBobY: 0,
         bodyLeanX: subtleLean,
         bodyTwistY: 0,
         hipSwayZ: 0,
         headPitchX: -subtleLean * 0.35,
-        leftLegX: 0,
-        rightLegX: 0,
-        leftArmX: 0,
-        rightArmX: 0,
+        leftLegX: dashPose ? -0.20 : landPose ? 0.16 : jumpPose ? -0.16 : fallPose ? -0.10 : 0,
+        rightLegX: dashPose ? 0.16 : landPose ? 0.16 : jumpPose ? 0.12 : fallPose ? 0.18 : 0,
+        leftArmX: dashPose ? -0.55 : jumpPose ? -0.48 : fallPose ? -0.12 : landPose ? -0.12 : 0,
+        rightArmX: dashPose ? -0.55 : jumpPose ? -0.48 : fallPose ? 0.10 : landPose ? -0.12 : 0,
         leftArmZ: 0.06,
         rightArmZ: -0.06,
-        coatFlareX: subtleLean * 1.4,
-        scarfTrailX: subtleLean * 2.0,
-        shadowScale: 1,
+        coatFlareX: dashPose ? 0.30 : landPose ? 0.08 : subtleLean * 1.1,
+        scarfTrailX: dashPose ? 0.35 : subtleLean * 1.4,
+        shadowScale: dashPose ? 0.90 : jumpPose || fallPose ? 0.78 : landPose ? 1.04 : 1,
       },
     };
   }
