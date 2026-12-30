@@ -53,6 +53,8 @@ export interface WorldInputState {
   /** One-shot ability requests, set only on fresh keydown edges and consumed by physics. */
   jumpPressed: boolean;
   dashPressed: boolean;
+  /** Held mobile boost input, cleared on pointer or window invalidation. */
+  vehicleBoostActive: boolean;
 }
 
 export interface EffectiveMovementVector {
@@ -86,6 +88,7 @@ export function createWorldInputState(): WorldInputState {
     lastInvalidationReason: null,
     jumpPressed: false,
     dashPressed: false,
+    vehicleBoostActive: false,
   };
 }
 
@@ -276,6 +279,7 @@ export function invalidateWorldInput(
   state.cursorTargetStrength = 0;
   state.jumpPressed = false;
   state.dashPressed = false;
+  state.vehicleBoostActive = false;
   if (shouldExitPointerLock || reason === 'pointer-lock-exit' || reason === 'pointer-lock-error') {
     state.pointerLocked = false;
   }
