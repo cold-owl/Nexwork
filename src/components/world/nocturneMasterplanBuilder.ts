@@ -200,55 +200,93 @@ function buildInstancedStreetlights(
 }
 
 /** Multi-part reusable instanced trees (12–18m tall) with ±15% scale & subtle hue tint */
+interface InstancedTreeBatch {
+  crownsTop: THREE.InstancedMesh;
+  trees: Array<{ x: number; z: number; scale: number; tint: number }>;
+  indexOffset: number;
+}
+
+/** Four broad city quadrants let tree batches be frustum-culled independently. */
 function buildInstancedTrees(
   parent: THREE.Object3D,
   geos: THREE.BufferGeometry[],
   mats: NocturneMaterialLibrary,
   trees: Array<{ x: number; z: number; scale: number; tint: number }>,
-): { crownsLow: THREE.InstancedMesh; crownsTop: THREE.InstancedMesh; trees: typeof trees } | null {
-  if (trees.length === 0) return null;
+): InstancedTreeBatch[] {
+  if (trees.length === 0) return [];
+  // Geometry is shared across all four spatial batches; only instance buffers split.
   const trunkGeo = trackGeo(geos, new THREE.CylinderGeometry(0.32, 0.56, 6.2, 8));
   const crownLowGeo = trackGeo(geos, new THREE.DodecahedronGeometry(3.8, 0));
   const crownTopGeo = trackGeo(geos, new THREE.DodecahedronGeometry(2.7, 0));
+  const quadrants: Array<typeof trees> = [[], [], [], []];
+  const offsets = [0, 0, 0, 0];
+  const quadrantCounts = [0, 0, 0, 0];
 
-  const trunks = new THREE.InstancedMesh(trunkGeo, mats.treeBark, trees.length);
-  const crownsLow = new THREE.InstancedMesh(crownLowGeo, mats.foliageCanopy, trees.length);
-  const crownsTop = new THREE.InstancedMesh(crownTopGeo, mats.foliageCanopy, trees.length);
+  // Stable bucketing preserves deterministic tree positions and limits the scene
+  // to at most 12 draws rather than one city-wide, rarely-culled batch.
+  const buckets = new Map<number, Array<{ tree: (typeof trees)[number]; index: number }>>([
+    [0, []], [1, []], [2, []], [3, []],
+  ]);
+  trees.forEach((tree, index) => {
+    const quadrant = (tree.x >= 0 ? 1 : 0) + (tree.z >= 0 ? 2 : 0);
+    buckets.get(quadrant)!.push({ tree, index });
+    quadrantCounts[quadrant] += 1;
+  });
+  let runningOffset = 0;
+  for (let quadrant = 0; quadrant < 4; quadrant++) {
+    offsets[quadrant] = runningOffset;
+    runningOffset += quadrantCounts[quadrant];
+    quadrants[quadrant] = buckets.get(quadrant)!.map((entry) => entry.tree);
+  }
+
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
+  const result: InstancedTreeBatch[] = [];
+  for (let quadrant = 0; quadrant < 4; quadrant++) {
+    const batchTrees = quadrants[quadrant];
+    if (batchTrees.length === 0) continue;
+    const trunks = new THREE.InstancedMesh(trunkGeo, mats.treeBark, batchTrees.length);
+    const crownsLow = new THREE.InstancedMesh(crownLowGeo, mats.foliageCanopy, batchTrees.length);
+    const crownsTop = new THREE.InstancedMesh(crownTopGeo, mats.foliageCanopy, batchTrees.length);
+    trunks.name = `boulevard-tree-trunks-q${quadrant}`;
+    crownsLow.name = `boulevard-tree-crowns-low-q${quadrant}`;
+    crownsTop.name = `boulevard-tree-crowns-top-q${quadrant}`;
 
-  trees.forEach((t, idx) => {
-    dummy.position.set(t.x, 3.1 * t.scale, t.z);
-    dummy.rotation.set(0, idx * 1.1, 0);
-    dummy.scale.setScalar(t.scale);
-    dummy.updateMatrix();
-    trunks.setMatrixAt(idx, dummy.matrix);
+    batchTrees.forEach((tree, idx) => {
+      const globalIndex = offsets[quadrant] + idx;
+      dummy.position.set(tree.x, 3.1 * tree.scale, tree.z);
+      dummy.rotation.set(0, globalIndex * 1.1, 0);
+      dummy.scale.setScalar(tree.scale);
+      dummy.updateMatrix();
+      trunks.setMatrixAt(idx, dummy.matrix);
 
-    dummy.position.set(t.x, 7.8 * t.scale, t.z);
-    dummy.scale.set(t.scale * 1.05, t.scale * 0.85, t.scale * 1.05);
-    dummy.updateMatrix();
-    crownsLow.setMatrixAt(idx, dummy.matrix);
+      dummy.position.set(tree.x, 7.8 * tree.scale, tree.z);
+      dummy.scale.set(tree.scale * 1.05, tree.scale * 0.85, tree.scale * 1.05);
+      dummy.updateMatrix();
+      crownsLow.setMatrixAt(idx, dummy.matrix);
 
-    dummy.position.set(t.x, 10.6 * t.scale, t.z);
-    dummy.scale.setScalar(t.scale * 0.9);
-    dummy.updateMatrix();
-    crownsTop.setMatrixAt(idx, dummy.matrix);
+      dummy.position.set(tree.x, 10.6 * tree.scale, tree.z);
+      dummy.scale.setScalar(tree.scale * 0.9);
+      dummy.updateMatrix();
+      crownsTop.setMatrixAt(idx, dummy.matrix);
 
-    color.setHex(t.tint);
-    crownsLow.setColorAt(idx, color);
-    crownsTop.setColorAt(idx, color);
-  });
+      color.setHex(tree.tint);
+      crownsLow.setColorAt(idx, color);
+      crownsTop.setColorAt(idx, color);
+    });
 
-  trunks.instanceMatrix.needsUpdate = true;
-  crownsLow.instanceMatrix.needsUpdate = true;
-  crownsTop.instanceMatrix.needsUpdate = true;
-  if (crownsLow.instanceColor) crownsLow.instanceColor.needsUpdate = true;
-  if (crownsTop.instanceColor) crownsTop.instanceColor.needsUpdate = true;
-  trunks.computeBoundingSphere();
-  crownsLow.computeBoundingSphere();
-  crownsTop.computeBoundingSphere();
-  parent.add(trunks, crownsLow, crownsTop);
-  return { crownsLow, crownsTop, trees };
+    trunks.instanceMatrix.needsUpdate = true;
+    crownsLow.instanceMatrix.needsUpdate = true;
+    crownsTop.instanceMatrix.needsUpdate = true;
+    if (crownsLow.instanceColor) crownsLow.instanceColor.needsUpdate = true;
+    if (crownsTop.instanceColor) crownsTop.instanceColor.needsUpdate = true;
+    trunks.computeBoundingSphere();
+    crownsLow.computeBoundingSphere();
+    crownsTop.computeBoundingSphere();
+    parent.add(trunks, crownsLow, crownsTop);
+    result.push({ crownsTop, trees: batchTrees, indexOffset: offsets[quadrant] });
+  }
+  return result;
 }
 
 /** Layer B — Extended Urban Sectors (r = 900m–1,720m) using sculpted tiered instanced towers */
@@ -1770,19 +1808,23 @@ export function buildNocturneMasterplan(
       }
     }
 
-    // Gentle harmonic foliage breeze on boulevard trees (6 Hz update avoids redundant matrix uploads)
-    if (treeHandles && treeHandles.trees.length > 0 && Math.floor(timeSec * 6) !== Math.floor((timeSec - dt) * 6)) {
+    // Gentle harmonic foliage breeze on boulevard trees (6 Hz update avoids redundant matrix uploads).
+    // Only four quadrant-local top-crown buffers animate; trunks and lower crowns stay static.
+    if (treeHandles.length > 0 && Math.floor(timeSec * 6) !== Math.floor((timeSec - dt) * 6)) {
       const breeze = Math.sin(timeSec * 1.1) * 0.22 * s;
-      for (let i = 0; i < treeHandles.trees.length; i++) {
-        const t = treeHandles.trees[i];
-        const localSway = breeze * Math.sin(i * 0.7 + timeSec * 0.5);
-        animDummy.position.set(t.x + localSway, 10.6 * t.scale, t.z);
-        animDummy.rotation.set(0, i * 1.1, localSway * 0.08);
-        animDummy.scale.setScalar(t.scale * 0.9);
-        animDummy.updateMatrix();
-        treeHandles.crownsTop.setMatrixAt(i, animDummy.matrix);
+      for (const batch of treeHandles) {
+        for (let i = 0; i < batch.trees.length; i++) {
+          const tree = batch.trees[i];
+          const globalIndex = batch.indexOffset + i;
+          const localSway = breeze * Math.sin(globalIndex * 0.7 + timeSec * 0.5);
+          animDummy.position.set(tree.x + localSway, 10.6 * tree.scale, tree.z);
+          animDummy.rotation.set(0, globalIndex * 1.1, localSway * 0.08);
+          animDummy.scale.setScalar(tree.scale * 0.9);
+          animDummy.updateMatrix();
+          batch.crownsTop.setMatrixAt(i, animDummy.matrix);
+        }
+        batch.crownsTop.instanceMatrix.needsUpdate = true;
       }
-      treeHandles.crownsTop.instanceMatrix.needsUpdate = true;
     }
   };
 
