@@ -3787,7 +3787,7 @@ export default function SpatialWorldCanvas() {
         } else if (cafeInt?.role === 'espresso') {
           window.dispatchEvent(
             new CustomEvent<OpenCollabEventDetail>(NOCTURNE_OPEN_COLLAB_EVENT, {
-              detail: { tab: 'room', notice: 'Picked up an espresso at the Draftwork Cafeteria bar.' },
+              detail: { tab: 'room', notice: 'Opened the Cafeteria conversation.' },
             }),
           );
         } else if (cafeInt?.role === 'table' && cafeInt.tableId) {
