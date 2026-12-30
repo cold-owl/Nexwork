@@ -135,6 +135,8 @@ import { createNocturneMaterialLibrary } from './nocturneMaterials';
 import { buildNocturneMasterplan } from './nocturneMasterplanBuilder';
 import {
   PLAYER_EYE_HEIGHT_M,
+  VEHICLE_MAX_SPEED_MPS,
+  VEHICLE_BOOST_SPEED_MPS,
   callElevatorToFloor,
   createInitialPlayerState,
   isColliderActive,
@@ -2162,6 +2164,11 @@ export default function SpatialWorldCanvas() {
         const pace = holdingSprint ? (holdingRun ? 'burst' : 'sprint') : holdingRun ? 'run' : 'walk';
         const isRunning = pace !== 'walk';
         const vehicleMode = worldFormState.form === 'vehicle' && !transformationWasActive;
+        const vehicleSpeedLimit = holdingSprint ? VEHICLE_BOOST_SPEED_MPS : VEHICLE_MAX_SPEED_MPS;
+        const vehicleSpeedRatio = vehicleMode
+          ? Math.max(0, Math.min(1, playerState.speedMps / vehicleSpeedLimit))
+          : 0;
+        const vehicleFov = vehicleMode ? Math.min(78, targetFov + vehicleSpeedRatio * 11) : targetFov;
         const previousPlayerYaw = playerState.yaw;
         playerState = stepPlayerPhysics(
           playerState,
@@ -2291,6 +2298,7 @@ export default function SpatialWorldCanvas() {
             resolveThirdPersonRigPose({
               rig: thirdPersonState,
               splitDesktop,
+              hudFov: vehicleMode ? vehicleFov : null,
             }),
             { snap: true },
           );
@@ -2305,7 +2313,7 @@ export default function SpatialWorldCanvas() {
               eyeHeightM: vehicleMode ? 1.18 : PLAYER_EYE_HEIGHT_M,
               splitDesktop,
               insideDisplayRoom: Boolean(activeInteriorDistrictId),
-              baseFov: targetFov,
+              baseFov: vehicleMode ? vehicleFov : targetFov,
               bobOffsetM: bob,
             }),
             { snap: true },
