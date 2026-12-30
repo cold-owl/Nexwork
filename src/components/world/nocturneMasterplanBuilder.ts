@@ -663,13 +663,18 @@ function buildAmbientCrowd(
       });
     }
 
-    // The two instanced meshes share geometry/materials, but have local bounds
-    // for only this district's plaza rather than the entire nine-district city.
-    return {
-      mesh: new THREE.InstancedMesh(bodyGeo, mats.ambientCitizen, agents.length),
-      headMesh: new THREE.InstancedMesh(headGeo, mats.titanium, agents.length),
-      agents,
-    };
+    // The two instanced meshes share geometry/materials. Their conservative
+    // district-local bounds are static because each pedestrian stays on a fixed
+    // circle around this district center; no 18 bounds recomputations per frame.
+    const bounds = new THREE.Sphere(
+      new THREE.Vector3(center.x, 0.95, center.z),
+      maxRadius + 3.0,
+    );
+    const mesh = new THREE.InstancedMesh(bodyGeo, mats.ambientCitizen, agents.length);
+    const headMesh = new THREE.InstancedMesh(headGeo, mats.titanium, agents.length);
+    mesh.boundingSphere = bounds.clone();
+    headMesh.boundingSphere = bounds.clone();
+    return { mesh, headMesh, agents };
   });
 }
 
@@ -1677,8 +1682,6 @@ export function buildNocturneMasterplan(
 
       batch.mesh.instanceMatrix.needsUpdate = true;
       batch.headMesh.instanceMatrix.needsUpdate = true;
-      batch.mesh.computeBoundingSphere();
-      batch.headMesh.computeBoundingSphere();
     }
 
     // Position elevated mag-lev transit pods
