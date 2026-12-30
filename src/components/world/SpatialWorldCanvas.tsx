@@ -3811,8 +3811,18 @@ export default function SpatialWorldCanvas() {
       } else if (target.kind === 'transit-terminal' && target.stationId) {
         window.dispatchEvent(new CustomEvent(NOCTURNE_OPEN_TERMINAL_EVENT, { detail: { stationId: target.stationId } }));
       } else if (target.kind === 'maglev-board' && target.stationId) {
-        // Direct platform boarding: open station terminal or ride immediately to next stop on line
-        const line = MAGLEV_LINES.find((l) => l.id === (target.lineId ?? 'core-loop')) ?? MAGLEV_LINES[0];
+        // Direct platform boarding: choose a line that actually serves this station.
+        const line =
+          MAGLEV_LINES.find((candidate) => candidate.id === target.lineId && candidate.stationIds.includes(target.stationId!)) ??
+          MAGLEV_LINES.find((candidate) => candidate.stationIds.includes(target.stationId!));
+        if (!line) {
+          window.dispatchEvent(
+            new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+              detail: { id: target.id, state: 'error', label: 'No Maglev service is available at this platform.' },
+            }),
+          );
+          return;
+        }
         const idx = line.stationIds.indexOf(target.stationId);
         const nextStId = line.stationIds[(idx + 1) % line.stationIds.length] ?? line.stationIds[0];
         startTransitJourney({ mode: 'maglev', fromStationId: target.stationId, toStationId: nextStId, lineId: line.id });
