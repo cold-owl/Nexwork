@@ -230,7 +230,7 @@ test('Worker account personalization is authenticated, D1-persistent, sanitized,
         presenceVisibility: 'invisible',
         availability: 'busy',
         statusMessage: 'Focused work',
-        cameraSensitivity: 99,
+        reducedMotionOverride: 'reduced',
         ignoredServerField: 'must-not-persist',
       },
     });
@@ -240,7 +240,7 @@ test('Worker account personalization is authenticated, D1-persistent, sanitized,
     assert.equal(stored.presenceVisibility, 'invisible');
     assert.equal(stored.availability, 'busy');
     assert.equal(stored.statusMessage, 'Focused work');
-    assert.equal(stored.cameraSensitivity, 2);
+    assert.equal(stored.reducedMotionOverride, 'reduced');
     assert.equal('ignoredServerField' in stored, false);
 
     // Partial updates merge with stored preferences; concurrent tabs must not
@@ -249,7 +249,7 @@ test('Worker account personalization is authenticated, D1-persistent, sanitized,
       call(env, '/api/users/me/personalization', {
         method: 'PATCH',
         token: firstToken,
-        body: { movementSpeed: 1.3 },
+        body: { interfaceDensity: 'compact' },
       }),
       call(env, '/api/users/me/personalization', {
         method: 'PATCH',
@@ -269,7 +269,7 @@ test('Worker account personalization is authenticated, D1-persistent, sanitized,
     assert.equal(firstRead.status, 200);
     const firstPrefs = firstRead.json.preferences as Record<string, unknown>;
     assert.deepEqual(firstPrefs.favoriteRoomIds, ['cn-arrival-atrium']);
-    assert.equal(firstPrefs.movementSpeed, 1.3);
+    assert.equal(firstPrefs.interfaceDensity, 'compact');
     assert.equal(firstPrefs.preferredLayout, 'focus');
     assert.equal(firstPrefs.statusMessage, 'Updated from another tab');
 

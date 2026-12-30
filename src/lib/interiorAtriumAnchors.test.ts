@@ -225,7 +225,7 @@ test('4. Recovered legacy features keep clean architectural ownership with zero 
   assert.equal(hudSrc.includes('NOCTURNE_TRANSITION_EVENT'), false);
   assert.equal(hudSrc.includes('NOCTURNE_INTERACT_EVENT'), false);
   assert.equal(hudSrc.includes('elevator-cabin-panel'), false);
-  assert.ok(hudSrc.includes('WASD walk · Shift run · Drag look · E interact'));
+  assert.ok(hudSrc.includes('WASD move · Shift run · Ctrl sprint/boost · Space jump · Q dash · V transform · E interact'));
 
   // SpatialWorldCanvas safely interrupts prior glides and saves Return history on anchor jumps.
   const anchorFnMatch = canvasSrc.match(/const onInteriorAnchor =[\s\S]*?scheduleTick\(\);\s*\};/);

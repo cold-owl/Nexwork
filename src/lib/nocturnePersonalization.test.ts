@@ -17,8 +17,6 @@ import type { NotificationItem, ProjectSummary } from '../types/domain.ts';
 describe('NOCTURNE Phase 5 — Personalization & Adaptive Experience', () => {
   it('sanitizes invalid numbers, unknown districts, control characters, and caps favorites', () => {
     const clean = sanitizePersonalizationPrefs({
-      cameraSensitivity: 99,
-      movementSpeed: 0.05,
       preferredStartDistrict: 'unknown-district',
       preferredLayout: 'invalid',
       interfaceDensity: 'compact',
@@ -31,8 +29,6 @@ describe('NOCTURNE Phase 5 — Personalization & Adaptive Experience', () => {
       dismissedRecommendationIds: ['a', 'a', '  b  ', ''],
     });
 
-    assert.equal(clean.cameraSensitivity, 2.0);
-    assert.equal(clean.movementSpeed, 0.7);
     assert.equal(clean.preferredStartDistrict, 'central-nexus');
     assert.equal(clean.preferredLayout, 'split');
     assert.equal(clean.interfaceDensity, 'compact');
@@ -48,12 +44,12 @@ describe('NOCTURNE Phase 5 — Personalization & Adaptive Experience', () => {
   it('sanitizes only supplied preference fields for atomic cross-tab updates', () => {
     const patch = sanitizePersonalizationPrefsPatch({
       availability: 'busy',
-      cameraSensitivity: 99,
+      presenceVisibility: 'team',
       unknownPreference: 'ignore-me',
     });
     assert.deepEqual(patch, {
       availability: 'busy',
-      cameraSensitivity: 2,
+      presenceVisibility: 'team',
     });
     assert.deepEqual(sanitizePersonalizationPrefsPatch({}), {});
     assert.deepEqual(sanitizePersonalizationPrefsPatch(['invalid']), {});

@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   COMMUNITY_THEATRE_ROOM_ID,
+  COMMUNITY_THEATRE_ROUTE,
   COMMUNITY_THEATRE_SPAWN_LOCAL,
   COMMUNITY_THEATRE_STAGE,
   buildTheatreAttendeeSummary,

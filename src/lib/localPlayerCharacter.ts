@@ -260,12 +260,15 @@ export function stepCharacterAnimation(
     ? (input.verticalVelocityMps !== undefined && input.verticalVelocityMps < -0.15 ? 'fall' : 'jump')
     : null;
 
-  const leftLegX = dashWeight ? -0.38 : landWeight ? 0.30 * landWeight : airWeight ? (airPhase === 'jump' ? -0.30 : -0.18) : turnWeight ? 0.08 : s * legAmp;
-  const rightLegX = dashWeight ? 0.32 : landWeight ? 0.30 * landWeight : airWeight ? (airPhase === 'jump' ? 0.24 : 0.32) : turnWeight ? -0.08 : -s * legAmp;
+  // Normalize exact zero so mirrored limbs never expose JavaScript's -0.
+  const positiveSwing = s === 0 ? 0 : s;
+  const negativeSwing = s === 0 ? 0 : -s;
+  const leftLegX = dashWeight ? -0.38 : landWeight ? 0.30 * landWeight : airWeight ? (airPhase === 'jump' ? -0.30 : -0.18) : turnWeight ? 0.08 : positiveSwing * legAmp;
+  const rightLegX = dashWeight ? 0.32 : landWeight ? 0.30 * landWeight : airWeight ? (airPhase === 'jump' ? 0.24 : 0.32) : turnWeight ? -0.08 : negativeSwing * legAmp;
 
   // Arms swing opposite to same-side legs; abilities use distinct readable silhouettes.
-  const leftArmX = dashWeight ? -0.92 : landWeight ? -0.18 : airWeight ? (airPhase === 'jump' ? -0.78 : -0.22) : turnWeight ? -0.12 : -s * armAmp;
-  const rightArmX = dashWeight ? -0.92 : landWeight ? -0.18 : airWeight ? (airPhase === 'jump' ? -0.78 : 0.18) : turnWeight ? 0.12 : s * armAmp;
+  const leftArmX = dashWeight ? -0.92 : landWeight ? -0.18 : airWeight ? (airPhase === 'jump' ? -0.78 : -0.22) : turnWeight ? -0.12 : negativeSwing * armAmp;
+  const rightArmX = dashWeight ? -0.92 : landWeight ? -0.18 : airWeight ? (airPhase === 'jump' ? -0.78 : 0.18) : turnWeight ? 0.12 : positiveSwing * armAmp;
 
   // Subtle idle breathing arm sway + natural outward clearance past coat skirt
   const armFlare = 0.06 + 0.05 * runBlend + 0.015 * breath * idleFactor;
