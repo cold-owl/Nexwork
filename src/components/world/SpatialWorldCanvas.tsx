@@ -877,10 +877,11 @@ export default function SpatialWorldCanvas() {
     const updateActiveDistrictAsset = (districtId: MasterplanDistrictId | null): void => {
       const mount = districtId ? districtAssetMounts[districtId] : undefined;
       const nextKey = mount && districtId ? `${districtId}:${mount.assetId}` : null;
+      const attemptKey = nextKey ? `${nextKey}:${currentQualityProfile}` : null;
       if (
         nextKey === activeDistrictAssetKey ||
         nextKey === pendingDistrictAssetKey ||
-        nextKey === attemptedDistrictAssetKey
+        attemptKey === attemptedDistrictAssetKey
       ) return;
 
       districtAssetRequestEpoch += 1;
@@ -900,6 +901,8 @@ export default function SpatialWorldCanvas() {
         return;
       }
       pendingDistrictAssetKey = nextKey;
+      const requestProfile = currentQualityProfile;
+      const requestAttemptKey = `${nextKey}:${requestProfile}`;
 
       void assetPipeline.loadAsset(mount.assetId, { retain: true }).then((result) => {
         // A faster navigation may supersede this load. Release its reference rather
@@ -914,7 +917,7 @@ export default function SpatialWorldCanvas() {
         }
 
         pendingDistrictAssetKey = null;
-        attemptedDistrictAssetKey = nextKey;
+        attemptedDistrictAssetKey = requestAttemptKey;
         if (!result.ok || !result.payload.object) return;
 
         const building = MEGABUILDING_SPECS.find((spec) => spec.districtId === districtId);
