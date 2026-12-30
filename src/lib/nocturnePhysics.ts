@@ -509,6 +509,7 @@ export function stepPlayerPhysics(
   let dashDirX = Number.isFinite(state.dashDirX) ? state.dashDirX : 0;
   let dashDirZ = Number.isFinite(state.dashDirZ) ? state.dashDirZ : 0;
   let usedDash = dashRemainingSec > 0;
+  let dashStartedThisStep = false;
 
   // Jump is edge-triggered by the input layer and only starts from a grounded state.
   if (input.jumpPressed && state.grounded) {
@@ -553,6 +554,7 @@ export function stepPlayerPhysics(
     dashRemainingSec = DASH_DURATION_SEC;
     dashCooldownRemainingSec = DASH_COOLDOWN_SEC;
     usedDash = true;
+    dashStartedThisStep = true;
   }
 
   if (dashRemainingSec > 0 && worldMove.speedMps > 0.05) {
@@ -590,6 +592,11 @@ export function stepPlayerPhysics(
   const useAccel = Boolean(input.useAcceleration);
   let simVx = useAccel ? state.vx : desiredVx;
   let simVz = useAccel ? state.vz : desiredVz;
+  // A dash is a real velocity impulse, then remains inside the same collision solver.
+  if (dashStartedThisStep) {
+    simVx = dashDirX * DASH_SPEED_MPS;
+    simVz = dashDirZ * DASH_SPEED_MPS;
+  }
 
   // Fixed-maximum substep duration ensures deterministic acceleration/deceleration
   // under variable frame rates while preventing high-speed collision tunneling.
