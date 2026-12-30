@@ -2260,10 +2260,16 @@ export default function SpatialWorldCanvas() {
     const gl = renderer.getContext();
     const isGl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
 
-    const afterDraw = (next: () => void) => {
+    const afterDraw = (next: () => void, idleDelayMs = 0) => {
       if (disposed) return;
       if (!isSw) {
-        rafId = requestAnimationFrame(next);
+        if (idleDelayMs > 0) {
+          timerId = window.setTimeout(() => {
+            if (!disposed) rafId = requestAnimationFrame(next);
+          }, idleDelayMs);
+        } else {
+          rafId = requestAnimationFrame(next);
+        }
         return;
       }
       if (!isGl2) {
@@ -3404,17 +3410,25 @@ export default function SpatialWorldCanvas() {
         !isSanctuaryRef.current &&
         !portalTransitionController.isActive() &&
         window.innerWidth <= ADAPTIVE_BREAKPOINTS.mobileMaxWidth;
-      if (
-        !mobileFocusedSuppress &&
-        (moving || tasksMoving || idleAnim || inputState.keys.size > 0 ||
-          inputState.virtualMoveX !== 0 || inputState.virtualMoveZ !== 0 || remotesNeedRender ||
-          (isThirdPersonActive && !thirdPersonState.settled) ||
-          activeTransitJourney !== null || activeAtlasTrajectory !== null ||
-          activePresetTransition !== null || activeCinematicEntry !== null ||
-          portalTransitionController.isActive() ||
-          doorsAnimating || elevatorsMoving)
-      ) {
-        afterDraw(tick);
+      const activeMotion =
+        moving ||
+        tasksMoving ||
+        inputState.keys.size > 0 ||
+        inputState.virtualMoveX !== 0 ||
+        inputState.virtualMoveZ !== 0 ||
+        remotesNeedRender ||
+        (isThirdPersonActive && !thirdPersonState.settled) ||
+        activeTransitJourney !== null ||
+        activeAtlasTrajectory !== null ||
+        activePresetTransition !== null ||
+        activeCinematicEntry !== null ||
+        portalTransitionController.isActive() ||
+        doorsAnimating ||
+        elevatorsMoving;
+      const idleOnly = idleAnim && !activeMotion;
+      const balancedIdleDelayMs = idleOnly && tierRef.current.tier === 'balanced' ? 1000 / 30 : 0;
+      if (!mobileFocusedSuppress && (activeMotion || idleAnim)) {
+        afterDraw(tick, balancedIdleDelayMs);
       }
     };
 
