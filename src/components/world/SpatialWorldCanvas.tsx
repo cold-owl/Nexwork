@@ -2317,7 +2317,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const scheduleTick = () => {
-      if (disposed || glLost) return;
+      if (disposed || glLost || document.hidden) return;
       if (rafId || timerId) return;
       rafId = requestAnimationFrame(tick);
     };
@@ -2325,6 +2325,7 @@ export default function SpatialWorldCanvas() {
     requestRenderRef.current = () => {
       if (glLost) return;
       needsRender = true;
+      if (document.hidden) return;
       scheduleTick();
     };
 
@@ -5868,6 +5869,17 @@ export default function SpatialWorldCanvas() {
     window.addEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
     const onVisibilityChange = () => {
       if (document.hidden) {
+        // Stop the entire frame/timer chain while the browser has suspended the tab.
+        // Keep needsRender set so the first visible frame catches up immediately.
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        if (timerId) {
+          window.clearTimeout(timerId);
+          timerId = 0;
+        }
+        for (const sync of pendingGpuFences) releaseGpuFence(sync);
         worldAudio.setWorldActive(false);
         invalidateInput('visibility-hidden');
         return;
