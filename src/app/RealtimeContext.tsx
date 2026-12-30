@@ -114,6 +114,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const heartbeatTimerRef = useRef<number | null>(null);
   const backoffMsRef = useRef(1000);
   const physicalLocationRef = useRef<PhysicalWorldRoomLocation | null>(null);
+  /** Hidden tabs are not live in-world participants; keep last position for resume. */
+  const worldPausedRef = useRef(false);
   const activeProjectSlugRef = useRef<string | null>(null);
   const activeRoomRef = useRef<RoomMembershipTarget>(createDefaultRoomMembership());
   const confirmedRoomRef = useRef<RoomMembershipTarget>(createDefaultRoomMembership());
@@ -165,6 +167,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
   const leaveWorldSession = useCallback(() => {
     physicalLocationRef.current = null;
+    worldPausedRef.current = false;
     sendRaw({ type: 'world:leave' });
     // If not inside an authorized project workspace, return active scope metadata to default
     if (!activeProjectSlugRef.current) {
@@ -200,6 +203,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         ...(detail.buildingId ? { buildingId: detail.buildingId } : {}),
         ...(detail.stationId ? { stationId: detail.stationId } : {}),
       };
+      // The first real movement frame after restoration makes the participant live again.
+      worldPausedRef.current = false;
       sendRaw({
         type: 'presence:move',
         x: detail.x,
@@ -217,11 +222,20 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     const onWorldLeave = () => {
       leaveWorldSession();
     };
+    const onVisibilityChange = () => {
+      if (!document.hidden || !physicalLocationRef.current || worldPausedRef.current) return;
+      // Retain the last physical location locally, but remove this tab from the
+      // live public room roster while its renderer/input loop is suspended.
+      worldPausedRef.current = true;
+      sendRaw({ type: 'world:leave' });
+    };
     window.addEventListener(NOCTURNE_LOCAL_MOVE_EVENT, onLocalMove);
     window.addEventListener(NOCTURNE_WORLD_LEAVE_EVENT, onWorldLeave);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener(NOCTURNE_LOCAL_MOVE_EVENT, onLocalMove);
       window.removeEventListener(NOCTURNE_WORLD_LEAVE_EVENT, onWorldLeave);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [leaveWorldSession, sendRaw, syncMembershipFromWorldAndProject]);
 
