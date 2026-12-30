@@ -3274,7 +3274,13 @@ export default function SpatialWorldCanvas() {
       const tgtDist = currentTarget.distanceTo(desiredTarget);
       const hasActivePath = transitionOwner !== 'none';
       const moving = posDist > 0.025 || tgtDist > 0.025 || hasActivePath;
-      const idleAnim = tierRef.current.idleAnimation && !isSw;
+      const activeProf = QUALITY_PROFILES[currentQualityProfile];
+      const idleAnim =
+        tierRef.current.idleAnimation &&
+        !isSw &&
+        settingsRef.current.ambientMotion &&
+        activeProf.enableAmbientAnimation &&
+        !capsRef.current.reducedMotion;
 
       const isFocusedMode =
         (workspaceModeRef.current === 'focused' &&
@@ -3350,20 +3356,18 @@ export default function SpatialWorldCanvas() {
         commitCameraToThree({ quaternionOverride: quaternionActive });
       }
 
-      if (idleAnim) {
-        // Animate the living 6 km megacity governed by active device quality profile
-        const activeProf = QUALITY_PROFILES[currentQualityProfile];
+      if (idleAnim || needsRender) {
+        // Animate continuously only when ambient motion is actually enabled.
+        // Otherwise still apply static crowd/draw-distance settings on the next
+        // requested frame, then let the demand-rendered loop go idle.
         masterplan.animate(shaderTime, dt, {
-          ambientMotion:
-            settingsRef.current.ambientMotion &&
-            activeProf.enableAmbientAnimation &&
-            !capsRef.current.reducedMotion,
+          ambientMotion: idleAnim,
           crowdDensity: clampCrowdDensity(settingsRef.current.crowdDensity, activeProf.crowdDensity),
           drawDistance: clampDrawDistance(settingsRef.current.drawDistance, activeProf.drawDistance),
           motionScale,
           cameraY: cameraOrch.rendered.position.y,
         });
-        needsRender = true;
+        if (idleAnim) needsRender = true;
       }
 
       // Advance damped spatial task artifact transitions (back-end confirmed status/completion moves)
