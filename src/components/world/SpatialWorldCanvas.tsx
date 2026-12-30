@@ -1389,7 +1389,7 @@ export default function SpatialWorldCanvas() {
         resolutionScale: s.resolutionScale * adaptiveResolutionScale,
       });
       renderer.setPixelRatio(nextDpr);
-      const wantShadows = !isSw && prof.enableShadows && initialTier.shadows && s.shadows;
+      const wantShadows = !isSw && prof.enableShadows && initialTier.shadows;
       renderer.shadowMap.enabled = wantShadows;
       keyLight.castShadow = wantShadows;
       if (wantShadows && prof.shadowMapSize > 0) {
