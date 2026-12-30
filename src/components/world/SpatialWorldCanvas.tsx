@@ -828,6 +828,119 @@ export default function SpatialWorldCanvas() {
     let usingHdrEnv = false;
     let lastPreloadedDistrictId: MasterplanDistrictId | null = null;
 
+    const districtAssetMounts: Partial<Record<MasterplanDistrictId, {
+      assetId: string;
+      plazaX: number;
+      plazaZ: number;
+      surfaceY: number;
+    }>> = {
+      'project-district': {
+        assetId: 'model:prop-workstation-console',
+        plazaX: 36,
+        plazaZ: 25,
+        surfaceY: 0.15,
+      },
+      archive: {
+        assetId: 'model:landmark-archive-monolith',
+        plazaX: 36,
+        plazaZ: 25,
+        surfaceY: 0.15,
+      },
+      observatory: {
+        assetId: 'model:landmark-observatory-orrery',
+        plazaX: 36,
+        plazaZ: 25,
+        surfaceY: 0.15,
+      },
+      commons: {
+        assetId: 'model:prop-lounge-planter',
+        plazaX: 36,
+        plazaZ: 25,
+        surfaceY: 0.15,
+      },
+      'the-academy': {
+        assetId: 'model:prop-lounge-planter',
+        plazaX: 36,
+        plazaZ: 25,
+        surfaceY: 0.15,
+      },
+    };
+    let activeDistrictAssetKey: string | null = null;
+    let activeDistrictAssetId: string | null = null;
+    let activeDistrictAssetRoot: THREE.Group | null = null;
+    let pendingDistrictAssetKey: string | null = null;
+    let districtAssetRequestEpoch = 0;
+
+    const updateActiveDistrictAsset = (districtId: MasterplanDistrictId | null): void => {
+      const mount = districtId ? districtAssetMounts[districtId] : undefined;
+      const nextKey = mount && districtId ? `${districtId}:${mount.assetId}` : null;
+      if (nextKey === activeDistrictAssetKey || nextKey === pendingDistrictAssetKey) return;
+
+      districtAssetRequestEpoch += 1;
+      const requestEpoch = districtAssetRequestEpoch;
+      pendingDistrictAssetKey = null;
+
+      if (activeDistrictAssetRoot) {
+        localAssetAnchorGroup.remove(activeDistrictAssetRoot);
+        if (activeDistrictAssetId) assetPipeline.releaseAsset(activeDistrictAssetId);
+        activeDistrictAssetRoot = null;
+        activeDistrictAssetId = null;
+        activeDistrictAssetKey = null;
+      }
+
+      if (!mount || !districtId) return;
+      pendingDistrictAssetKey = nextKey;
+
+      void assetPipeline.loadAsset(mount.assetId, { retain: true }).then((result) => {
+        // A faster navigation may supersede this load. Release its reference rather
+        // than attaching an old district's model to the new district.
+        if (
+          disposed ||
+          requestEpoch !== districtAssetRequestEpoch ||
+          pendingDistrictAssetKey !== nextKey
+        ) {
+          if (result.ok) assetPipeline.releaseAsset(mount.assetId);
+          return;
+        }
+
+        pendingDistrictAssetKey = null;
+        if (!result.ok || !result.payload.object) return;
+
+        const building = MEGABUILDING_SPECS.find((spec) => spec.districtId === districtId);
+        if (!building) {
+          assetPipeline.releaseAsset(mount.assetId);
+          return;
+        }
+
+        const position = civicPlazaLocalToWorld(
+          building,
+          mount.plazaX,
+          mount.plazaZ,
+          mount.surfaceY,
+        );
+        const root = result.payload.object;
+        root.name = `district-asset-${districtId}`;
+        root.position.set(position.x, position.y, position.z);
+        root.rotation.y =
+          building.entranceSide === 'north' ? Math.PI :
+          building.entranceSide === 'east' ? Math.PI * 0.5 :
+          building.entranceSide === 'west' ? -Math.PI * 0.5 : 0;
+        root.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+
+        localAssetAnchorGroup.add(root);
+        activeDistrictAssetKey = nextKey;
+        activeDistrictAssetId = mount.assetId;
+        activeDistrictAssetRoot = root;
+        needsRender = true;
+        scheduleTick();
+      });
+    };
+
     // Upgrade PMREM environment asynchronously from local Radiance RGBE HDR (falls back cleanly to RoomEnvironment)
     if (!isSw) {
       void assetPipeline.loadAsset('env:draftwork-twilight', { retain: true }).then((res) => {
@@ -1597,9 +1710,12 @@ export default function SpatialWorldCanvas() {
       lastStreamingSnapshot = snapshot;
 
       const preloadDistrictTarget = activeInteriorDistrictId ?? activeMasterplanDistrictId;
+      updateActiveDistrictAsset(preloadDistrictTarget);
       if (preloadDistrictTarget && preloadDistrictTarget !== lastPreloadedDistrictId) {
         lastPreloadedDistrictId = preloadDistrictTarget;
         void assetPipeline.preloadForDistrict(preloadDistrictTarget);
+      } else if (!preloadDistrictTarget) {
+        lastPreloadedDistrictId = null;
       }
 
       if (forceEmit || nowMs - lastSnapshotEmitTime >= 400) {

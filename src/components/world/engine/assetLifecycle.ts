@@ -23,6 +23,20 @@ export interface OwnedAsset {
   dispose: () => void;
 }
 
+/**
+ * Each concurrent caller requesting retain=true owns one cache reference, even
+ * when it joins a load first started by a non-retaining route/district preload.
+ */
+export function resolveConcurrentAssetRetainCount(
+  initialRetain: boolean,
+  concurrentRetains: number,
+): number {
+  const additional = Number.isFinite(concurrentRetains)
+    ? Math.max(0, Math.floor(concurrentRetains))
+    : 0;
+  return (initialRetain ? 1 : 0) + additional;
+}
+
 export interface AssetCacheBudget {
   /** Maximum number of detached cached interiors retained in memory */
   maxCached: number;

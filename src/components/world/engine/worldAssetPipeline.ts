@@ -38,6 +38,7 @@ import {
 } from '../../../lib/worldAssetManifest';
 import {
   AssetCacheManager,
+  resolveConcurrentAssetRetainCount,
   type AssetCacheStats,
   type OwnedAsset,
 } from './assetLifecycle';
@@ -258,6 +259,7 @@ export function createWorldAssetPipeline(
     | { ok: true; payload: LoadedAssetPayload; spec: WorldLocalAssetSpec }
     | { ok: false; fallbackKey: string; reason: string; spec: WorldLocalAssetSpec | null }
   >>();
+  const inFlightRetainCounts = new Map<string, number>();
 
   // Lazy local-only loaders
   let gltfLoader: GLTFLoader | null = null;
@@ -496,9 +498,16 @@ export function createWorldAssetPipeline(
       };
     }
 
-    // Deduplicate concurrent requests
+    // Deduplicate concurrent requests without losing ownership claims. A route
+    // preload often starts with retain:false; a scene mount joining that request
+    // with retain:true must still receive its own cache reference.
     const pending = inFlight.get(id);
-    if (pending) return pending;
+    if (pending) {
+      if (retain) {
+        inFlightRetainCounts.set(id, (inFlightRetainCounts.get(id) ?? 0) + 1);
+      }
+      return pending;
+    }
 
     const task = (async () => {
       const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -516,12 +525,20 @@ export function createWorldAssetPipeline(
             spec,
           };
         }
-        cache.acquire(id, () => owned);
-        if (!retain) {
-          cache.release(id);
+        const retainCount = resolveConcurrentAssetRetainCount(
+          retain,
+          inFlightRetainCounts.get(id) ?? 0,
+        );
+        // Acquire once for every caller that asked to retain. With no retainers,
+        // acquire+release once so the freshly loaded asset enters the warm LRU.
+        const acquireCount = Math.max(1, retainCount);
+        for (let i = 0; i < acquireCount; i++) {
+          cache.acquire(id, () => owned);
         }
+        if (retainCount === 0) cache.release(id);
+
         const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startMs;
-        meta.status = retain ? 'loaded' : 'cached';
+        meta.status = retainCount > 0 ? 'loaded' : 'cached';
         meta.measuredGpuBytes = owned.estimatedBytes;
         meta.loadTimeMs = Math.round(elapsed * 10) / 10;
         meta.fallbackReason = null;
@@ -542,6 +559,7 @@ export function createWorldAssetPipeline(
         };
       } finally {
         inFlight.delete(id);
+        inFlightRetainCounts.delete(id);
       }
     })();
 
@@ -663,6 +681,7 @@ export function createWorldAssetPipeline(
     if (disposed) return;
     disposed = true;
     inFlight.clear();
+    inFlightRetainCounts.clear();
     cache.disposeAll();
     dracoLoader?.dispose();
     ktx2Loader?.dispose();

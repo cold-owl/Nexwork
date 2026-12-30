@@ -16,7 +16,10 @@ import {
   isPowerOfTwo,
   resolveAnisotropyForTier,
 } from './worldAssetManifest';
-import { AssetCacheManager } from '../components/world/engine/assetLifecycle';
+import {
+  AssetCacheManager,
+  resolveConcurrentAssetRetainCount,
+} from '../components/world/engine/assetLifecycle';
 
 test('WORLD_LOCAL_ASSETS has unique IDs, ownership, local paths, verified licenses, and fallbacks', () => {
   assert.ok(WORLD_LOCAL_ASSETS.length >= 12);
@@ -110,6 +113,50 @@ test('route and district preload planners return strictly relevant non-decoder a
   const obsDistrict = getAssetsForDistrict('observatory');
   assert.ok(obsDistrict.some((a) => a.id === 'model:landmark-observatory-orrery'));
   assert.ok(obsDistrict.every((a) => a.category !== 'decoder'));
+});
+
+test('concurrent preload and scene-mount requests preserve every retain reference', () => {
+  assert.equal(resolveConcurrentAssetRetainCount(false, 0), 0);
+  assert.equal(resolveConcurrentAssetRetainCount(false, 1), 1);
+  assert.equal(resolveConcurrentAssetRetainCount(false, 2), 2);
+  assert.equal(resolveConcurrentAssetRetainCount(true, 1), 2);
+  assert.equal(resolveConcurrentAssetRetainCount(true, Number.NaN), 1);
+
+  const cache = new AssetCacheManager({ maxCached: 2, maxBudgetBytes: 512 });
+  const makeAsset = () => ({
+    id: 'district-model',
+    estimatedBytes: 128,
+    resourceCounts: { geometries: 1, materials: 1, textures: 0 },
+    dispose: () => {},
+  });
+  const retainCount = resolveConcurrentAssetRetainCount(false, 2);
+  for (let i = 0; i < Math.max(1, retainCount); i++) {
+    cache.acquire('district-model', makeAsset);
+  }
+  assert.equal(cache.getRefCount('district-model'), 2);
+  assert.equal(cache.release('district-model').detached, false);
+  assert.equal(cache.getRefCount('district-model'), 1);
+  assert.equal(cache.release('district-model').detached, true);
+  cache.disposeAll();
+});
+
+test('live World mounts district GLB assets only for the active plaza and keeps the procedural fallback', () => {
+  const worldCanvas = fs.readFileSync(
+    path.resolve('src/components/world/SpatialWorldCanvas.tsx'),
+    'utf8',
+  );
+  for (const id of [
+    'model:prop-workstation-console',
+    'model:landmark-archive-monolith',
+    'model:landmark-observatory-orrery',
+    'model:prop-lounge-planter',
+  ]) {
+    assert.ok(worldCanvas.includes(id), `World renderer does not mount ${id}`);
+  }
+  assert.ok(worldCanvas.includes('updateActiveDistrictAsset(preloadDistrictTarget)'));
+  assert.ok(worldCanvas.includes('surfaceY: 0.15'));
+  assert.ok(worldCanvas.includes('assetPipeline.loadAsset(mount.assetId, { retain: true })'));
+  assert.ok(worldCanvas.includes('districtAssetRequestEpoch'));
 });
 
 test('AssetCacheManager enforces GPU byte budget LRU eviction and single-dispose guarantee', () => {
