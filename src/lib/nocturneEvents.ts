@@ -204,6 +204,7 @@ export interface NearbyInteractableSnapshot {
   id: string;
   kind: InteractableKind;
   label: string;
+  roomId?: string;
   subtitle?: string;
   actionLabel: string;
   distanceM: number;
