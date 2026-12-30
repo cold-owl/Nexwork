@@ -824,6 +824,7 @@ export function stepPlayerPhysics(
     // Keep inside world perimeter
     x = Math.max(-halfExtent, Math.min(halfExtent, x));
     z = Math.max(-halfExtent, Math.min(halfExtent, z));
+    const movementRadius = vehicleMode ? VEHICLE_COLLISION_RADIUS_M : PLAYER_RADIUS_M;
 
     // Query only static obstacle cells intersecting the swept player footprint.
     // Scratch arrays/sets are reused for every substep, avoiding per-frame allocation.
@@ -857,7 +858,6 @@ export function stepPlayerPhysics(
         const insideZ = state.z >= el.minZ && state.z <= el.maxZ;
         if (insideX && insideZ && Math.abs(el.currentY - y) < 1.2) {
           // Keep player safely inside moving elevator cab
-          const movementRadius = vehicleMode ? VEHICLE_COLLISION_RADIUS_M : PLAYER_RADIUS_M;
           x = Math.max(el.minX + movementRadius, Math.min(el.maxX - movementRadius, x));
           z = Math.max(el.minZ + movementRadius, Math.min(el.maxZ - movementRadius, z));
         }
@@ -866,7 +866,6 @@ export function stepPlayerPhysics(
 
     // 3 relaxation iterations resolve corner contacts cleanly without jitter/tunneling
     const feetCheckY = y + MAX_STEP_HEIGHT_M * 0.55;
-    const movementRadius = vehicleMode ? VEHICLE_COLLISION_RADIUS_M : PLAYER_RADIUS_M;
     const movementHeight = vehicleMode ? VEHICLE_COLLISION_HEIGHT_M : PLAYER_HEIGHT_M;
     const headCheckY = y + movementHeight - 0.08;
 
