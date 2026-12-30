@@ -28,6 +28,7 @@ import {
   NOCTURNE_INTERACT_EVENT,
   NOCTURNE_JUMP_EVENT,
   NOCTURNE_DASH_EVENT,
+  NOCTURNE_TRANSFORM_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
@@ -826,6 +827,14 @@ export function SpatialWorldOverlay() {
               className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-accent/70 bg-accent-solid text-white font-mono text-[10px] font-bold tracking-[0.08em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               DASH
+            </button>
+            <button
+              type="button"
+              aria-label="Transform character or vehicle"
+              onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT))}
+              className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-[#4e9eaa]/80 bg-[#142a35]/95 text-[#aeeaf2] font-mono text-[9px] font-bold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              FORM
             </button>
           </div>
         </>
