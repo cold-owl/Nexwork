@@ -252,6 +252,17 @@ test('4. LandingPage, WorldContext, SpatialWorldCanvas, and AppLayout wire autho
   assert.ok(beginInAppSrc.includes("districtId: 'central-nexus'"));
   assert.ok(beginInAppSrc.includes('intentAlreadySet: true'));
 
+  // A POP or external link back to '/' must also reconcile player position and
+  // arrival flags; an explicit root navigation has already issued this physical action.
+  const routeSyncStart = worldCtxSrc.indexOf('const pending = pendingIntentRef.current;');
+  const homeRouteBranch = worldCtxSrc.slice(routeSyncStart, worldCtxSrc.indexOf('} else if ((isPop || isInitialLoad) && existingSlot)', routeSyncStart));
+  assert.ok(homeRouteBranch.includes('explicitHomeTravelAlreadyIssued'));
+  assert.ok(homeRouteBranch.includes('prevLoc && !prevLoc.isHome'));
+  assert.ok(homeRouteBranch.includes('resetArrivalForHomeReturn()'));
+  assert.ok(homeRouteBranch.includes('NOCTURNE_HOME_ROAM_EVENT'));
+  assert.ok(homeRouteBranch.includes('NOCTURNE_MASTERPLAN_TRAVEL_EVENT'));
+  assert.ok(homeRouteBranch.includes("districtId: 'central-nexus', intentAlreadySet: true"));
+
   // SpatialWorldCanvas shows interactive lite map while WebGL initializes (never blank!)
   assert.ok(canvasSrc.includes('draftwork-world-loading-map'));
   assert.ok(canvasSrc.includes('setWorldError('));

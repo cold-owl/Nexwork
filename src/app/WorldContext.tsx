@@ -755,6 +755,25 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     let nextWorkspaceMode: WorkspaceCompositionMode;
 
     if (location.isHome) {
+      // A route can return home through browser Back/Forward or an external route
+      // link without calling beginWorldTravel('/'). Reconcile the physical player
+      // and arrival store as well as the URL, unless an explicit home action already
+      // dispatched the same plaza travel before navigation.
+      const explicitHomeTravelAlreadyIssued = Boolean(
+        pending?.intent === 'world-travel' &&
+        matchesPendingIntentTarget(pending.targetPath, location.routeKey, location.pathname),
+      );
+      if (prevLoc && !prevLoc.isHome && !explicitHomeTravelAlreadyIssued) {
+        resetArrivalForHomeReturn();
+        window.dispatchEvent(
+          new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }),
+        );
+        window.dispatchEvent(
+          new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
+            detail: { districtId: 'central-nexus', intentAlreadySet: true },
+          }),
+        );
+      }
       pendingIntentRef.current = null;
       effectiveIntent = 'world-travel';
       nextViewMode = 'overview';
