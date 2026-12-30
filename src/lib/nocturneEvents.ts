@@ -23,6 +23,7 @@ export const NOCTURNE_DASH_EVENT = 'nocturne:dash';
 export const NOCTURNE_TRANSFORM_EVENT = 'nocturne:transform-player-form';
 export const NOCTURNE_FORM_STATE_EVENT = 'nocturne:player-form-state';
 export const NOCTURNE_VEHICLE_BOOST_EVENT = 'nocturne:vehicle-boost';
+export const NOCTURNE_AUDIO_PREFS_EVENT = 'nocturne:audio-prefs';
 
 export interface PlayerFormStateEventDetail {
   form: 'character' | 'vehicle';
