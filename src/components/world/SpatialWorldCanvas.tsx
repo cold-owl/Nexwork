@@ -3639,7 +3639,7 @@ export default function SpatialWorldCanvas() {
     const activateInteractable = (
       target: Pick<
         NearbyInteractableSnapshot,
-        'id' | 'kind' | 'label' | 'route' | 'doorId' | 'elevatorId' | 'targetFloor' | 'stationId' | 'destinationStationId' | 'lineId' | 'districtId'
+        'id' | 'kind' | 'label' | 'route' | 'doorId' | 'elevatorId' | 'targetFloor' | 'stationId' | 'podStopId' | 'destinationStationId' | 'lineId' | 'districtId'
       >,
     ) => {
       const regEntry = getRegistryEntryById(target.id);
@@ -3668,6 +3668,70 @@ export default function SpatialWorldCanvas() {
           return;
         }
       }
+      // Validate required targets before emitting a success state. These IDs are
+      // generated from the same world registries, but can be stale during transitions.
+      let unavailableReason: string | null = null;
+      if (target.kind === 'door' && (!target.doorId || !physicsWorld.doors.some((door) => door.id === target.doorId))) {
+        unavailableReason = 'This door is temporarily unavailable.';
+      } else if (
+        target.kind === 'elevator-call' &&
+        (!target.elevatorId ||
+          typeof target.targetFloor !== 'number' ||
+          !physicsWorld.elevators.some(
+            (elevator) => elevator.id === target.elevatorId && elevator.floors.some((floor) => floor.index === target.targetFloor),
+          ))
+      ) {
+        unavailableReason = 'This elevator stop is temporarily unavailable.';
+      } else if (
+        target.kind === 'transit-terminal' &&
+        (!target.stationId || !MAGLEV_LINES.some((line) => line.stationIds.includes(target.stationId!)))
+      ) {
+        unavailableReason = 'This transit terminal is temporarily unavailable.';
+      } else if (
+        target.kind === 'maglev-board' &&
+        (!target.stationId ||
+          !MAGLEV_LINES.some(
+            (line) =>
+              line.stationIds.includes(target.stationId!) &&
+              (!target.lineId || line.id === target.lineId),
+          ))
+      ) {
+        unavailableReason = 'This Maglev platform is temporarily unavailable.';
+      } else if (
+        target.kind === 'pod-board' &&
+        (!target.stationId ||
+          !target.podStopId ||
+          !target.destinationStationId ||
+          !PRT_POD_STOPS.some(
+            (stop) =>
+              stop.id === target.podStopId &&
+              stop.stationId === target.stationId &&
+              stop.connectedStopIds.some((destinationId) =>
+                PRT_POD_STOPS.some(
+                  (destination) =>
+                    destination.id === destinationId && destination.stationId === target.destinationStationId,
+                ),
+              ),
+          ))
+      ) {
+        unavailableReason = 'This pod route is temporarily unavailable.';
+      } else if (
+        (target.kind === 'workstation' || target.kind === 'display') &&
+        !target.route &&
+        !getWorldDisplayForRoom(atlasSelectedRoomId ?? '')
+      ) {
+        unavailableReason = 'This workspace destination is unavailable.';
+      }
+
+      if (unavailableReason) {
+        window.dispatchEvent(
+          new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+            detail: { id: target.id, state: 'error', label: unavailableReason },
+          }),
+        );
+        return;
+      }
+
       // Preflight custom social destinations before emitting an activation state.
       // A visible success toast must never outlive a missing pose, table, or building anchor.
       if (target.kind === 'social') {
