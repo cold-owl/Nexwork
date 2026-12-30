@@ -351,10 +351,10 @@ export class NocturneAudioEngine {
 
   /** Suspend all synthesis while the World is hidden or inactive. */
   setWorldActive(active: boolean): void {
-    if (!this.ctx || !this.prefs.enabled) return;
-    if (active && this.ctx.state === 'suspended') {
+    if (!this.ctx) return;
+    if (active && this.prefs.enabled && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
-    } else if (!active && this.ctx.state === 'running') {
+    } else if ((!active || !this.prefs.enabled) && this.ctx.state === 'running') {
       this.ctx.suspend().catch(() => {});
     }
   }
