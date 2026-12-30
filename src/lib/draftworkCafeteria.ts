@@ -210,7 +210,7 @@ export const DRAFTWORK_CAFETERIA_INTERACTABLES: readonly CafeteriaInteractableSp
     id: 'commons:cafeteria:int:espresso',
     label: 'Espresso Bar',
     subtitle: 'Draftwork Cafeteria · Refreshments',
-    actionLabel: 'Order espresso & chat',
+    actionLabel: 'Chat at espresso bar',
     localX: DRAFTWORK_CAFETERIA_COUNTER.x,
     localY: 1.35,
     localZ: DRAFTWORK_CAFETERIA_COUNTER.z - 0.85,
