@@ -4189,7 +4189,14 @@ export default function SpatialWorldCanvas() {
               );
               const gyaw = parkInt.gatherPoseLocal.yaw;
               resetWorldFormForArrival();
-      playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gyaw);
+              playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gyaw);
+              masterplanRoamActive = true;
+              activeMasterplanDistrictId = 'commons';
+              activeInteriorDistrictId = null;
+              atlasSelectedDistrictId = 'commons';
+              atlasSelectedFloorIndex = 0;
+              atlasSelectedRoomId = null;
+              atlasCameraState = 'FIRST_PERSON_INTERIOR';
               if (settingsRef.current.cameraMode === 'third-person') {
                 commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
               } else {
@@ -4243,7 +4250,14 @@ export default function SpatialWorldCanvas() {
             );
             const fwd = computeHorizontalForward(gpos.yaw);
             resetWorldFormForArrival();
-      playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gpos.yaw);
+            playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gpos.yaw);
+            masterplanRoamActive = true;
+            activeMasterplanDistrictId = 'commons';
+            activeInteriorDistrictId = 'commons';
+            atlasSelectedDistrictId = 'commons';
+            atlasSelectedFloorIndex = 0;
+            atlasSelectedRoomId = DRAFTWORK_CAFETERIA_ID;
+            atlasCameraState = 'FIRST_PERSON_INTERIOR';
             syncCameraViewToPlayer();
             if (settingsRef.current.cameraMode === 'third-person') {
               commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
