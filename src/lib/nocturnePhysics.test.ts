@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DASH_SPEED_MPS,
   PLAYER_EYE_HEIGHT_M,
   PLAYER_HEIGHT_M,
   PLAYER_RADIUS_M,
   RUN_SPEED_MPS,
+  VEHICLE_COLLISION_RADIUS_M,
+  VEHICLE_MAX_SPEED_MPS,
   WALK_SPEED_MPS,
   callElevatorToFloor,
   createInitialPlayerState,
@@ -243,6 +246,135 @@ test('Check 11: riding real elevator transitions floors physically without telep
   assert.ok(Math.abs(p.y - 5.4) < 0.05, `expected player on Level 2 at y=5.4, got ${p.y}`);
   assert.equal(world.elevators[0].moving, false);
   assert.equal(world.elevators[0].currentFloorIndex, 1);
+});
+
+test('grounded jump is one-shot, obeys gravity, and cannot be repeated in mid-air', () => {
+  const world = makeEmptyWorld();
+  const grounded = createInitialPlayerState(0, 0, 0, 0);
+  const jumped = stepPlayerPhysics(
+    grounded,
+    { moveX: 0, moveZ: 0, run: false, jumpPressed: true },
+    world,
+    1 / 60,
+  );
+  assert.ok(jumped.y > grounded.y, `jump should raise the player, got y=${jumped.y}`);
+  assert.ok(jumped.vy > 0, `jump should begin with upward velocity, got vy=${jumped.vy}`);
+  assert.equal(jumped.grounded, false);
+
+  const repeated = stepPlayerPhysics(
+    jumped,
+    { moveX: 0, moveZ: 0, run: false, jumpPressed: true },
+    world,
+    1 / 60,
+  );
+  const ordinary = stepPlayerPhysics(
+    jumped,
+    { moveX: 0, moveZ: 0, run: false, jumpPressed: false },
+    world,
+    1 / 60,
+  );
+  assert.ok(
+    Math.abs(repeated.vy - ordinary.vy) < 1e-8,
+    'a second jump request while airborne must not add another impulse',
+  );
+});
+
+test('dash is a short impulse and the swept collision solver still blocks walls', () => {
+  const world = makeEmptyWorld();
+  let p = createInitialPlayerState(0, 0, 0, 0);
+  p = stepPlayerPhysics(
+    p,
+    { moveX: 0, moveZ: 1, run: false, dashPressed: true, useAcceleration: true },
+    world,
+    1 / 60,
+  );
+  assert.ok(p.speedMps > RUN_SPEED_MPS, `dash should exceed run speed, got ${p.speedMps}`);
+  assert.ok(p.dashRemainingSec > 0 && p.dashRemainingSec < 0.22);
+
+  const blockedWorld = makeEmptyWorld();
+  blockedWorld.colliders.push({
+    id: 'dash-wall',
+    category: 'wall',
+    minX: -5,
+    maxX: 5,
+    minY: 0,
+    maxY: 4,
+    minZ: 1,
+    maxZ: 2,
+  });
+  let blocked = createInitialPlayerState(0, 0, 0, 0);
+  for (let i = 0; i < 24; i++) {
+    blocked = stepPlayerPhysics(
+      blocked,
+      { moveX: 0, moveZ: 1, run: false, dashPressed: i === 0, useAcceleration: true },
+      blockedWorld,
+      1 / 60,
+    );
+  }
+  assert.ok(
+    blocked.z <= 1 - PLAYER_RADIUS_M + 0.02,
+    `dash must not phase through the wall: z=${blocked.z}`,
+  );
+});
+
+test('hover vehicle has a distinct speed envelope, reverse, steering and wider collision footprint', () => {
+  const world = makeEmptyWorld();
+  let vehicle = createInitialPlayerState(0, 0, 0, 0);
+  for (let i = 0; i < 90; i++) {
+    vehicle = stepPlayerPhysics(
+      vehicle,
+      { moveX: 0, moveZ: 1, run: false, vehicleMode: true, useAcceleration: true },
+      world,
+      1 / 60,
+    );
+  }
+  assert.ok(vehicle.speedMps > VEHICLE_MAX_SPEED_MPS - 0.5);
+  assert.ok(vehicle.speedMps < VEHICLE_MAX_SPEED_MPS + 0.5);
+
+  let reverse = createInitialPlayerState(0, 0, 0, 0);
+  for (let i = 0; i < 60; i++) {
+    reverse = stepPlayerPhysics(
+      reverse,
+      { moveX: 0, moveZ: -1, run: false, vehicleMode: true, useAcceleration: true },
+      world,
+      1 / 60,
+    );
+  }
+  assert.ok(reverse.z < -1, `reverse throttle should move behind the player, z=${reverse.z}`);
+
+  const collisionWorld = makeEmptyWorld();
+  collisionWorld.colliders.push({
+    id: 'vehicle-wall',
+    category: 'wall',
+    minX: -5,
+    maxX: 5,
+    minY: 0,
+    maxY: 4,
+    minZ: 5,
+    maxZ: 6,
+  });
+  let blocked = createInitialPlayerState(0, 0, 0, 0);
+  for (let i = 0; i < 120; i++) {
+    blocked = stepPlayerPhysics(
+      blocked,
+      { moveX: 0, moveZ: 1, run: false, vehicleMode: true, useAcceleration: true },
+      collisionWorld,
+      1 / 60,
+    );
+  }
+  assert.ok(
+    blocked.z <= 5 - VEHICLE_COLLISION_RADIUS_M + 0.02,
+    `vehicle radius must be respected by wall collision, z=${blocked.z}`,
+  );
+
+  const abilitiesDisabled = stepPlayerPhysics(
+    createInitialPlayerState(0, 0, 0, 0),
+    { moveX: 0, moveZ: 0, run: false, vehicleMode: true, jumpPressed: true, dashPressed: true },
+    world,
+    1 / 60,
+  );
+  assert.equal(abilitiesDisabled.dashRemainingSec, 0);
+  assert.equal(abilitiesDisabled.y, 0);
 });
 
 test('all 9 real enclosed megabuildings let a human physically walk from plaza through auto-opening portal into atrium', () => {
