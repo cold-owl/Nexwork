@@ -263,15 +263,24 @@ interface CachedElevatorHeightBuffer {
 const doorStateMaps = new WeakMap<PhysicsWorld, CachedDoorStateMap>();
 const elevatorHeightBuffers = new WeakMap<PhysicsWorld, CachedElevatorHeightBuffer>();
 
+const SOLID_COLLIDER_GRID_CELL_M = 16;
+const MAX_COLLIDER_GRID_CELLS = 64;
+
 interface CachedColliderGroups {
   source: AABBCollider[];
   sourceLength: number;
   floors: AABBCollider[];
   ceilingsAndFloors: AABBCollider[];
   solids: AABBCollider[];
+  solidGrid: Map<string, AABBCollider[]>;
+  globalSolids: AABBCollider[];
 }
 
 const colliderGroups = new WeakMap<PhysicsWorld, CachedColliderGroups>();
+
+function getColliderCellKey(cellX: number, cellZ: number): string {
+  return `${cellX}:${cellZ}`;
+}
 
 function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
   const cached = colliderGroups.get(world);
@@ -282,17 +291,56 @@ function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
   const floors: AABBCollider[] = [];
   const ceilingsAndFloors: AABBCollider[] = [];
   const solids: AABBCollider[] = [];
+  const solidGrid = new Map<string, AABBCollider[]>();
+  const globalSolids: AABBCollider[] = [];
+
   for (const collider of world.colliders) {
     if (collider.category === 'floor') {
       floors.push(collider);
       ceilingsAndFloors.push(collider);
-    } else if (collider.category === 'ceiling') {
+      continue;
+    }
+    if (collider.category === 'ceiling') {
       ceilingsAndFloors.push(collider);
-    } else {
-      solids.push(collider);
+      continue;
+    }
+
+    solids.push(collider);
+    const minCellX = Math.floor(collider.minX / SOLID_COLLIDER_GRID_CELL_M);
+    const maxCellX = Math.floor(collider.maxX / SOLID_COLLIDER_GRID_CELL_M);
+    const minCellZ = Math.floor(collider.minZ / SOLID_COLLIDER_GRID_CELL_M);
+    const maxCellZ = Math.floor(collider.maxZ / SOLID_COLLIDER_GRID_CELL_M);
+    const cellCount = (maxCellX - minCellX + 1) * (maxCellZ - minCellZ + 1);
+
+    // Large architectural bounds are cheaper to check from a short global list
+    // than to duplicate into dozens or hundreds of spatial buckets.
+    if (cellCount > MAX_COLLIDER_GRID_CELLS) {
+      globalSolids.push(collider);
+      continue;
+    }
+
+    for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+      for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+        const key = getColliderCellKey(cellX, cellZ);
+        let bucket = solidGrid.get(key);
+        if (!bucket) {
+          bucket = [];
+          solidGrid.set(key, bucket);
+        }
+        bucket.push(collider);
+      }
     }
   }
-  const groups = { source: world.colliders, sourceLength: world.colliders.length, floors, ceilingsAndFloors, solids };
+
+  const groups = {
+    source: world.colliders,
+    sourceLength: world.colliders.length,
+    floors,
+    ceilingsAndFloors,
+    solids,
+    solidGrid,
+    globalSolids,
+  };
   colliderGroups.set(world, groups);
   return groups;
 }
@@ -745,7 +793,9 @@ export function stepPlayerPhysics(
   const startZ = z;
   const halfExtent = input.worldHalfExtentM ?? 2900;
 
-  const solidColliders = getColliderGroups(world).solids;
+  const colliderCache = getColliderGroups(world);
+  const nearbySolidColliders: AABBCollider[] = [];
+  const nearbySolidColliderSet = new Set<AABBCollider>();
 
   for (let s = 0; s < subSteps; s++) {
     const dashActive = dashRemainingSec > 0;
@@ -775,6 +825,31 @@ export function stepPlayerPhysics(
     x = Math.max(-halfExtent, Math.min(halfExtent, x));
     z = Math.max(-halfExtent, Math.min(halfExtent, z));
 
+    // Query only static obstacle cells intersecting the swept player footprint.
+    // Scratch arrays/sets are reused for every substep, avoiding per-frame allocation.
+    nearbySolidColliders.length = 0;
+    nearbySolidColliderSet.clear();
+    const queryMinX = Math.floor((Math.min(stepStartX, x) - movementRadius - 0.5) / SOLID_COLLIDER_GRID_CELL_M);
+    const queryMaxX = Math.floor((Math.max(stepStartX, x) + movementRadius + 0.5) / SOLID_COLLIDER_GRID_CELL_M);
+    const queryMinZ = Math.floor((Math.min(stepStartZ, z) - movementRadius - 0.5) / SOLID_COLLIDER_GRID_CELL_M);
+    const queryMaxZ = Math.floor((Math.max(stepStartZ, z) + movementRadius + 0.5) / SOLID_COLLIDER_GRID_CELL_M);
+    for (let cellX = queryMinX; cellX <= queryMaxX; cellX++) {
+      for (let cellZ = queryMinZ; cellZ <= queryMaxZ; cellZ++) {
+        const bucket = colliderCache.solidGrid.get(getColliderCellKey(cellX, cellZ));
+        if (!bucket) continue;
+        for (const collider of bucket) {
+          if (nearbySolidColliderSet.has(collider)) continue;
+          nearbySolidColliderSet.add(collider);
+          nearbySolidColliders.push(collider);
+        }
+      }
+    }
+    for (const collider of colliderCache.globalSolids) {
+      if (nearbySolidColliderSet.has(collider)) continue;
+      nearbySolidColliderSet.add(collider);
+      nearbySolidColliders.push(collider);
+    }
+
     // Resolve elevator door closure (keep player inside moving cab or outside closed shaft)
     for (const el of world.elevators) {
       if (el.doorProgress < 0.72) {
@@ -797,7 +872,7 @@ export function stepPlayerPhysics(
 
     for (let iter = 0; iter < 3; iter++) {
       let anyHit = false;
-      for (const c of solidColliders) {
+      for (const c of nearbySolidColliders) {
         if (!isColliderActive(c, doorMap)) continue;
         // Skip colliders completely above player head or below step threshold
         if (c.maxY <= feetCheckY || c.minY >= headCheckY) continue;
