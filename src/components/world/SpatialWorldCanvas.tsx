@@ -2100,7 +2100,43 @@ export default function SpatialWorldCanvas() {
         invalidateInput('world-suspended');
       }
       wasWorldInputSuspended = inputSuspendedNow;
-      const effectiveMove = getEffectiveMovementVector(inputState, { suspended: inputSuspendedNow });
+      const transformationWasActive = Boolean(worldFormState.transition);
+      if (transformationWasActive) {
+        const transitionStep = stepWorldTransformation(worldFormState, dt);
+        worldFormState = transitionStep.state;
+        transformationProgress = transitionStep.progress;
+        needsRender = true;
+        if (transitionStep.completed && transitionStep.completedForm) {
+          // Preserve the player's world position and heading. The same physical actor
+          // simply changes its handling envelope; no second entity is spawned.
+          playerState = {
+            ...playerState,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            speedMps: 0,
+            isRunning: false,
+            ridingElevatorId: null,
+            dashRemainingSec: 0,
+            dashCooldownRemainingSec: 0,
+            dashDirX: 0,
+            dashDirZ: 0,
+          };
+          transformationProgress = 0;
+          window.dispatchEvent(
+            new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+              detail: {
+                id: 'player:form',
+                state: 'completed',
+                label: transitionStep.completedForm === 'vehicle' ? 'Hover vehicle deployed.' : 'Character restored.',
+              },
+            }),
+          );
+        }
+      }
+      const effectiveMove = getEffectiveMovementVector(inputState, {
+        suspended: inputSuspendedNow || transformationWasActive,
+      });
       const moveX = effectiveMove.moveX;
       const moveZ = effectiveMove.moveZ;
 
@@ -2109,6 +2145,8 @@ export default function SpatialWorldCanvas() {
         const holdingSprint = effectiveMove.holdingSprint;
         const pace = holdingSprint ? (holdingRun ? 'burst' : 'sprint') : holdingRun ? 'run' : 'walk';
         const isRunning = pace !== 'walk';
+        const vehicleMode = worldFormState.form === 'vehicle' && !transformationWasActive;
+        const previousPlayerYaw = playerState.yaw;
         playerState = stepPlayerPhysics(
           playerState,
           {
@@ -2122,10 +2160,18 @@ export default function SpatialWorldCanvas() {
             useAcceleration: true,
             jumpPressed: inputState.jumpPressed,
             dashPressed: inputState.dashPressed,
+            vehicleMode,
+            vehicleBoost: vehicleMode && holdingSprint,
           },
           physicsWorld,
           dt,
         );
+        if (vehicleMode) {
+          // Keep the camera's orbit offset while the vehicle itself steers beneath it.
+          const rawYawDelta = playerState.yaw - previousPlayerYaw;
+          const yawDelta = ((rawYawDelta + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+          cameraView = createCameraViewAngles(cameraView.azimuthRad + yawDelta, cameraView.elevationRad);
+        }
         // Ability requests are one-shot edges: holding Space/Q must not auto-repeat.
         inputState.jumpPressed = false;
         inputState.dashPressed = false;
@@ -2240,7 +2286,7 @@ export default function SpatialWorldCanvas() {
           commitPoseIntent(
             resolveFirstPersonEyePose({
               player: playerState,
-              eyeHeightM: PLAYER_EYE_HEIGHT_M,
+              eyeHeightM: vehicleMode ? 1.18 : PLAYER_EYE_HEIGHT_M,
               splitDesktop,
               insideDisplayRoom: Boolean(activeInteriorDistrictId),
               baseFov: targetFov,
@@ -2249,7 +2295,7 @@ export default function SpatialWorldCanvas() {
             { snap: true },
           );
         }
-        if (Math.hypot(moveX, moveZ) > 0.01 || !playerState.grounded || physicsWorld.elevators.some((e) => e.moving)) {
+        if (Math.hypot(moveX, moveZ) > 0.01 || !playerState.grounded || physicsWorld.elevators.some((e) => e.moving) || vehicleMode || transformationWasActive) {
           interruptChoreography();
           needsRender = true;
         }
