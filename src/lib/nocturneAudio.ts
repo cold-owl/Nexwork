@@ -16,6 +16,17 @@ import type { EnvironmentIntelligenceState } from './nocturneLivingCity';
 
 export const AUDIO_PREFS_STORAGE_KEY = 'nocturne:audio:v1';
 
+export type NocturneAudioCue =
+  | 'door'
+  | 'elevator-arrive'
+  | 'station-chime'
+  | 'footstep'
+  | 'jump'
+  | 'land'
+  | 'dash'
+  | 'transform'
+  | 'vehicle-brake';
+
 export interface NocturneAudioPrefs {
   enabled: boolean;
   masterVolume: number; // 0..1
@@ -97,6 +108,9 @@ export class NocturneAudioEngine {
   private indoorGain: GainNode | null = null;
   private waterGain: GainNode | null = null;
   private transitGain: GainNode | null = null;
+  private vehicleOscillator: OscillatorNode | null = null;
+  private vehicleHarmonic: OscillatorNode | null = null;
+  private vehicleGain: GainNode | null = null;
   private initialized = false;
   private disposed = false;
   private prefs: NocturneAudioPrefs = { ...DEFAULT_AUDIO_PREFS };
@@ -188,6 +202,27 @@ export class NocturneAudioEngine {
         trSub.start();
         this.transitGain = trGain;
 
+        // Low, filtered propulsion tone; gain stays at zero until a vehicle is active.
+        const vehicleOsc = ctx.createOscillator();
+        vehicleOsc.type = 'sawtooth';
+        vehicleOsc.frequency.value = 38;
+        const vehicleHarmonic = ctx.createOscillator();
+        vehicleHarmonic.type = 'sine';
+        vehicleHarmonic.frequency.value = 76;
+        const vehicleFilter = ctx.createBiquadFilter();
+        vehicleFilter.type = 'lowpass';
+        vehicleFilter.frequency.value = 180;
+        const vehicleGain = ctx.createGain();
+        vehicleGain.gain.value = 0;
+        vehicleOsc.connect(vehicleFilter);
+        vehicleHarmonic.connect(vehicleFilter);
+        vehicleFilter.connect(vehicleGain).connect(master);
+        vehicleOsc.start();
+        vehicleHarmonic.start();
+        this.vehicleOscillator = vehicleOsc;
+        this.vehicleHarmonic = vehicleHarmonic;
+        this.vehicleGain = vehicleGain;
+
         this.initialized = true;
       } catch {
         return;
@@ -219,42 +254,101 @@ export class NocturneAudioEngine {
     this.transitGain?.gain.setTargetAtTime(env.transitAudioGain * 0.1 * transitOn, now, 0.35);
   }
 
-  playCue(kind: 'door' | 'elevator-arrive' | 'station-chime'): void {
+  playCue(kind: NocturneAudioCue): void {
     if (!this.ctx || !this.masterGain || !this.prefs.enabled) return;
     if (kind === 'station-chime' && !this.prefs.transitSounds) return;
     if (kind !== 'station-chime' && !this.prefs.mechanicalSounds) return;
-    if (this.ctx.state === 'suspended') return;
+    if (this.ctx.state !== 'running') return;
 
     const now = this.ctx.currentTime;
-    if (kind === 'door') {
+    const playSweep = (
+      wave: OscillatorType,
+      startHz: number,
+      endHz: number,
+      durationSec: number,
+      volume: number,
+      delaySec = 0,
+    ) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t0 = now + delaySec;
       const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(160, now);
-      osc.frequency.exponentialRampToValueAtTime(92, now + 0.16);
-      g.gain.setValueAtTime(0.06, now);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-      osc.connect(g).connect(this.masterGain);
-      osc.start(now);
-      osc.stop(now + 0.2);
+      const gain = this.ctx.createGain();
+      osc.type = wave;
+      osc.frequency.setValueAtTime(Math.max(1, startHz), t0);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(1, endHz), t0 + durationSec);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume), t0 + Math.min(0.025, durationSec * 0.25));
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + durationSec);
+      osc.connect(gain).connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + durationSec + 0.015);
+    };
+
+    switch (kind) {
+      case 'door':
+        playSweep('triangle', 160, 92, 0.18, 0.06);
+        return;
+      case 'elevator-arrive':
+        playSweep('sine', 440, 554.37, 0.42, 0.07);
+        playSweep('sine', 554.37, 659.25, 0.42, 0.07, 0.14);
+        return;
+      case 'station-chime':
+        playSweep('sine', 523.25, 523.25, 0.45, 0.065);
+        playSweep('sine', 659.25, 659.25, 0.45, 0.065, 0.14);
+        return;
+      case 'footstep':
+        playSweep('triangle', 76, 48, 0.085, 0.018);
+        return;
+      case 'jump':
+        playSweep('sine', 185, 410, 0.19, 0.045);
+        return;
+      case 'land':
+        playSweep('triangle', 105, 48, 0.13, 0.052);
+        return;
+      case 'dash':
+        playSweep('sawtooth', 330, 68, 0.19, 0.035);
+        return;
+      case 'transform':
+        playSweep('sine', 175, 680, 0.38, 0.048);
+        playSweep('triangle', 520, 115, 0.33, 0.023, 0.035);
+        return;
+      case 'vehicle-brake':
+        playSweep('sawtooth', 210, 58, 0.24, 0.028);
+        return;
+    }
+  }
+
+  /** Update the single local player's continuous propulsion tone. */
+  updateVehicleState(input: {
+    active: boolean;
+    speedMps: number;
+    boost?: boolean;
+    lateralSpeedMps?: number;
+  }): void {
+    if (!this.ctx || !this.prefs.enabled || !this.vehicleGain || !this.vehicleOscillator || !this.vehicleHarmonic) {
       return;
     }
+    const now = this.ctx.currentTime;
+    if (this.ctx.state !== 'running') return;
+    const speed = Number.isFinite(input.speedMps) ? Math.max(0, Math.min(32, input.speedMps)) : 0;
+    const lateral = Number.isFinite(input.lateralSpeedMps) ? Math.abs(input.lateralSpeedMps ?? 0) : 0;
+    const boost = Boolean(input.boost);
+    const targetGain = input.active
+      ? Math.min(0.055, 0.005 + speed * 0.00105 + (boost ? 0.014 : 0) + Math.min(0.006, lateral * 0.0007))
+      : 0;
+    this.vehicleOscillator.frequency.setTargetAtTime(38 + speed * 2.1 + (boost ? 14 : 0), now, 0.12);
+    this.vehicleHarmonic.frequency.setTargetAtTime(76 + speed * 3.6 + (boost ? 28 : 0), now, 0.15);
+    this.vehicleGain.gain.setTargetAtTime(targetGain, now, input.active ? 0.18 : 0.12);
+  }
 
-    const notes = kind === 'station-chime' ? [523.25, 659.25] : [440, 554.37];
-    notes.forEach((freq, idx) => {
-      if (!this.ctx || !this.masterGain) return;
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'sine';
-      const t0 = now + idx * 0.14;
-      osc.frequency.setValueAtTime(freq, t0);
-      g.gain.setValueAtTime(0.001, t0);
-      g.gain.exponentialRampToValueAtTime(0.09, t0 + 0.03);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
-      osc.connect(g).connect(this.masterGain);
-      osc.start(t0);
-      osc.stop(t0 + 0.48);
-    });
+  /** Suspend all synthesis while the World is hidden or inactive. */
+  setWorldActive(active: boolean): void {
+    if (!this.ctx || !this.prefs.enabled) return;
+    if (active && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    } else if (!active && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
   }
 
   dispose(): void {
@@ -264,5 +358,8 @@ export class NocturneAudioEngine {
       this.ctx = null;
     }
     this.initialized = false;
+    this.vehicleOscillator = null;
+    this.vehicleHarmonic = null;
+    this.vehicleGain = null;
   }
 }
