@@ -249,7 +249,10 @@ export function hasActiveWorldInput(state: WorldInputState): boolean {
     state.activePointers.size > 0 ||
     state.pointerDown ||
     state.pinchDist !== 0 ||
-    state.cursorTargetStrength !== 0
+    state.cursorTargetStrength !== 0 ||
+    state.jumpPressed ||
+    state.dashPressed ||
+    state.vehicleBoostActive
   );
 }
 
