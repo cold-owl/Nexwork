@@ -134,6 +134,27 @@ export interface RemoteParticipant {
   updatedAt: number;
 }
 
+/**
+ * Compact high-frequency update for an existing participant. Stable profile,
+ * privacy, and room metadata stays in the initial snapshot / presence:update.
+ * Nullable location metadata explicitly clears fields after leaving a building
+ * or transit platform.
+ */
+export interface PresencePositionUpdate {
+  type: 'presence:position';
+  userId: string;
+  districtId: MasterplanDistrictId;
+  roomId: string;
+  locationKind: PhysicalLocationKind | null;
+  buildingId: string | null;
+  stationId: string | null;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  updatedAt: number;
+}
+
 export interface RoomChatMessage {
   id: string;
   roomScope: string;
@@ -220,6 +241,7 @@ export type ServerRealtimeMessage =
       type: 'presence:update';
       participant: RemoteParticipant;
     }
+  | PresencePositionUpdate
   | {
       type: 'presence:leave';
       userId: string;
