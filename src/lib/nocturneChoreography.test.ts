@@ -71,7 +71,12 @@ test('all 9 districts define unique futuristic concepts, real walkable portals, 
       (point.x - expectedX) * expectedNX + (point.z - expectedZ) * expectedNZ < 0,
     );
     assert.ok(outsideStart && insideEnd, `${s.districtId} generated entry path must cross the real doorway`);
-    assert.ok(outsideStart.y < building.doorHeightM && insideEnd.y < building.doorHeightM);
+    // The high cinematic approach is intentionally above the facade; only the
+    // actual two points crossing the physical doorway must clear its lintel.
+    assert.ok(
+      outsidePass.y < building.doorHeightM && insidePass.y < building.doorHeightM,
+      `${s.districtId} portal crossing must remain below the doorway lintel`,
+    );
     assert.equal(exitPath.positions.length, enterPath.positions.length);
     assert.ok(
       Math.hypot(
