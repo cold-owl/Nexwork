@@ -334,7 +334,7 @@ export function createHoverVehicle(): HoverVehicleRig {
       const trailActive = !input.reducedMotion && speedRatio > 0.10;
       for (const trail of trails) {
         trail.visible = trailActive;
-        trail.scale.set(1, 0.20 + speedRatio * 1.15 + (input.boost ? 0.45 : 0), 1);
+        trail.scale.set(1, 1, 0.20 + speedRatio * 1.15 + (input.boost ? 0.45 : 0));
       }
       trailMat.opacity = trailActive ? 0.08 + speedRatio * 0.22 + (input.boost ? 0.12 : 0) : 0;
       thrusterMat.emissiveIntensity = 0.55 + speedRatio * 1.15 + (input.boost ? 0.65 : 0);
