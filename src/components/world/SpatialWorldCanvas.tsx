@@ -181,6 +181,7 @@ import {
   NOCTURNE_INTERACT_EVENT,
   NOCTURNE_JUMP_EVENT,
   NOCTURNE_DASH_EVENT,
+  NOCTURNE_TRANSFORM_EVENT,
   NOCTURNE_INTERACTION_STATE_EVENT,
   NOCTURNE_INTERIOR_ANCHOR_EVENT,
   NOCTURNE_LOCAL_MOVE_EVENT,
@@ -244,6 +245,13 @@ import {
   stepCharacterAnimation,
 } from '../../lib/localPlayerCharacter';
 import { createLocalPlayerCharacter } from './localPlayerCharacterMesh';
+import { createHoverVehicle } from './hoverVehicleMesh';
+import {
+  createInitialWorldTransformationState,
+  getWorldTransformationTargetForm,
+  requestWorldFormToggle,
+  stepWorldTransformation,
+} from '../../lib/worldTransformation';
 import { createRemoteAvatarsLayer } from './remoteAvatarsLayer';
 import {
   buildCinematicRoomEntryToHudPath,
@@ -806,6 +814,8 @@ export default function SpatialWorldCanvas() {
       initPlazaSpawn.z,
       initPlazaSpawn.yaw,
     );
+    let worldFormState = createInitialWorldTransformationState();
+    let transformationProgress = 0;
     const localCharacter = createLocalPlayerCharacter({
       coatColorHex: avatarColorHexRef.current,
       castShadow: renderer.shadowMap.enabled,
@@ -813,6 +823,9 @@ export default function SpatialWorldCanvas() {
     localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
     localCharacter.root.rotation.y = playerState.yaw;
     scene.add(localCharacter.root);
+    const hoverVehicle = createHoverVehicle();
+    hoverVehicle.setVisible(false);
+    scene.add(hoverVehicle.root);
     const remoteAvatars = createRemoteAvatarsLayer({
       getSelfUserId: () => (authRef.current?.id != null ? String(authRef.current.id) : null),
       onSync: () => {
@@ -897,14 +910,22 @@ export default function SpatialWorldCanvas() {
         isSanctuaryRef.current &&
         viewModeRef.current === 'district' &&
         cachedSanctuaryLayout !== null;
+      const targetForm = getWorldTransformationTargetForm(worldFormState);
+      const vehicleMix = worldFormState.transition
+        ? (worldFormState.transition.direction === 'to-vehicle' ? transformationProgress : 1 - transformationProgress)
+        : targetForm === 'vehicle' ? 1 : 0;
+      const characterMix = 1 - vehicleMix;
       localCharacter.setVisible(
-        shouldShowLocalCharacter({
-          isFirstPersonEyeCamera: isFirstPersonEyeCamActive,
-          cameraDistanceM: camDistM,
-          activeTransitJourney: Boolean(activeTransitJourney),
-          inSanctuaryOverview,
-        }),
+        characterMix > 0.48 &&
+          shouldShowLocalCharacter({
+            isFirstPersonEyeCamera: isFirstPersonEyeCamActive,
+            cameraDistanceM: camDistM,
+            activeTransitJourney: Boolean(activeTransitJourney),
+            inSanctuaryOverview,
+          }),
       );
+      // The vehicle body is hidden from the eye camera so it never blocks first-person sight.
+      hoverVehicle.setVisible(vehicleMix > 0.48 && !isFirstPersonEyeCamActive);
     };
     const syncLocalCharacter = (dtSec: number) => {
       localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
@@ -921,6 +942,28 @@ export default function SpatialWorldCanvas() {
       );
       characterAnim = next.state;
       localCharacter.applyPose(next.pose);
+
+      const targetForm = getWorldTransformationTargetForm(worldFormState);
+      const vehicleMix = worldFormState.transition
+        ? (worldFormState.transition.direction === 'to-vehicle' ? transformationProgress : 1 - transformationProgress)
+        : targetForm === 'vehicle' ? 1 : 0;
+      const forward = computeHorizontalForward(playerState.yaw);
+      const rightX = -forward.z;
+      const rightZ = forward.x;
+      const lateralSpeed = playerState.vx * rightX + playerState.vz * rightZ;
+      hoverVehicle.update({
+        x: playerState.x,
+        y: playerState.y,
+        z: playerState.z,
+        yaw: playerState.yaw,
+        dtSec,
+        speedMps: playerState.speedMps,
+        lateralSpeedMps: lateralSpeed,
+        boost: false,
+        reducedMotion: capsRef.current.reducedMotion,
+      });
+      hoverVehicle.setVisible(vehicleMix > 0.48 && !isFirstPersonEyeCamActive);
+      updateLocalCharacterVisibility();
     };
     if (isWalkingCameraMode(settingsRef.current.cameraMode) && viewModeRef.current !== 'overview' && !isSanctuaryRef.current) {
       commitPlayerModePose({
@@ -5267,6 +5310,7 @@ export default function SpatialWorldCanvas() {
       worldDisplayController.clearTransientState();
       window.dispatchEvent(new CustomEvent(NOCTURNE_WORLD_LEAVE_EVENT));
       applyAvatarColorRef.current = () => {};
+      hoverVehicle.dispose();
       disposeAll([taskCourt, masterplan, masterplanMats, skyDomeGeo, envTarget, remoteAvatars, localCharacter, ...palette.disposables]);
       renderer.dispose();
       delete (window as unknown as Record<string, unknown>).__draftworkRendererMetrics;
