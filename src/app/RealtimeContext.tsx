@@ -386,6 +386,12 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         activeRoomRef.current = target;
         setCurrentRoomScope(target.roomScope);
         ws.send(JSON.stringify(toRoomJoinMessage(target)));
+        if (worldPausedRef.current) {
+          // New socket attachments start with a fresh presence record. Reassert
+          // the paused state after room membership so the tab stays chat-connected
+          // but does not appear as a live public World participant.
+          ws.send(JSON.stringify({ type: 'world:leave' } satisfies ClientRealtimeMessage));
+        }
 
         clearHeartbeat();
         heartbeatTimerRef.current = window.setInterval(() => {
