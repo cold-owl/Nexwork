@@ -20,6 +20,103 @@
 
 import type { AABBCollider, DoorState } from './nocturnePhysics';
 
+const CAMERA_COLLIDER_GRID_CELL_M = 16;
+const CAMERA_COLLIDER_MAX_GRID_CELLS = 64;
+
+interface CameraColliderIndex {
+  source: readonly AABBCollider[];
+  sourceLength: number;
+  grid: Map<string, AABBCollider[]>;
+  global: AABBCollider[];
+  candidates: AABBCollider[];
+  candidateSet: Set<AABBCollider>;
+}
+
+const cameraColliderIndices = new WeakMap<object, CameraColliderIndex>();
+
+function cameraColliderCellKey(cellX: number, cellZ: number): string {
+  return `${cellX}:${cellZ}`;
+}
+
+function getCameraColliderIndex(colliders: readonly AABBCollider[]): CameraColliderIndex {
+  const key = colliders as object;
+  const cached = cameraColliderIndices.get(key);
+  if (cached && cached.source === colliders && cached.sourceLength === colliders.length) return cached;
+
+  const grid = new Map<string, AABBCollider[]>();
+  const global: AABBCollider[] = [];
+  for (const collider of colliders) {
+    const minCellX = Math.floor(collider.minX / CAMERA_COLLIDER_GRID_CELL_M);
+    const maxCellX = Math.floor(collider.maxX / CAMERA_COLLIDER_GRID_CELL_M);
+    const minCellZ = Math.floor(collider.minZ / CAMERA_COLLIDER_GRID_CELL_M);
+    const maxCellZ = Math.floor(collider.maxZ / CAMERA_COLLIDER_GRID_CELL_M);
+    const cellCount = (maxCellX - minCellX + 1) * (maxCellZ - minCellZ + 1);
+    if (cellCount > CAMERA_COLLIDER_MAX_GRID_CELLS) {
+      global.push(collider);
+      continue;
+    }
+    for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+      for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+        const cellKey = cameraColliderCellKey(cellX, cellZ);
+        let bucket = grid.get(cellKey);
+        if (!bucket) {
+          bucket = [];
+          grid.set(cellKey, bucket);
+        }
+        bucket.push(collider);
+      }
+    }
+  }
+
+  const next: CameraColliderIndex = {
+    source: colliders,
+    sourceLength: colliders.length,
+    grid,
+    global,
+    candidates: [],
+    candidateSet: new Set<AABBCollider>(),
+  };
+  cameraColliderIndices.set(key, next);
+  return next;
+}
+
+/** Reuses a small candidate buffer for repeated third-person camera collision checks. */
+function getCameraColliderCandidates(
+  colliders: readonly AABBCollider[],
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): readonly AABBCollider[] {
+  const index = getCameraColliderIndex(colliders);
+  index.candidates.length = 0;
+  index.candidateSet.clear();
+
+  const minCellX = Math.floor(minX / CAMERA_COLLIDER_GRID_CELL_M);
+  const maxCellX = Math.floor(maxX / CAMERA_COLLIDER_GRID_CELL_M);
+  const minCellZ = Math.floor(minZ / CAMERA_COLLIDER_GRID_CELL_M);
+  const maxCellZ = Math.floor(maxZ / CAMERA_COLLIDER_GRID_CELL_M);
+  for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+    for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+      const bucket = index.grid.get(cameraColliderCellKey(cellX, cellZ));
+      if (!bucket) continue;
+      for (const collider of bucket) {
+        if (index.candidateSet.has(collider)) continue;
+        index.candidateSet.add(collider);
+        index.candidates.push(collider);
+      }
+    }
+  }
+
+  for (const collider of index.global) {
+    if (collider.maxX < minX || collider.minX > maxX || collider.maxZ < minZ || collider.minZ > maxZ) continue;
+    if (index.candidateSet.has(collider)) continue;
+    index.candidateSet.add(collider);
+    index.candidates.push(collider);
+  }
+  return index.candidates;
+}
+
 export const DEFAULT_THIRD_PERSON_DISTANCE_M = 4.8;
 export const MIN_THIRD_PERSON_DISTANCE_M = 2.2;
 export const MAX_THIRD_PERSON_DISTANCE_M = 10.0;
@@ -356,9 +453,16 @@ export function checkCameraVolumeClearance(
   const radius = resolveCameraRadius(options);
   let minSurfaceDist = Infinity;
   let closestId: string | null = null;
+  const candidates = getCameraColliderCandidates(
+    colliders,
+    position.x - radius,
+    position.x + radius,
+    position.z - radius,
+    position.z + radius,
+  );
 
-  for (let i = 0; i < colliders.length; i++) {
-    const c = colliders[i];
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
     if (!isColliderSolidForCamera(c, options)) continue;
     const dist = distancePointToAABB(position, c);
     if (
@@ -460,9 +564,10 @@ export function computeSafeThirdPersonDistance(
 
   let bestT = 1;
   let hitColliderId: string | null = null;
+  const candidates = getCameraColliderCandidates(colliders, segMinX, segMaxX, segMinZ, segMaxZ);
 
-  for (let i = 0; i < colliders.length; i++) {
-    const c = colliders[i];
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
     if (c.maxX < segMinX || c.minX > segMaxX) continue;
     if (c.maxZ < segMinZ || c.minZ > segMaxZ) continue;
     if (c.maxY < segMinY || c.minY > segMaxY) continue;
