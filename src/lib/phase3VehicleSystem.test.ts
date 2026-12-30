@@ -64,6 +64,7 @@ describe('Phase 3: Complete and visible futuristic hover vehicle system', () => 
       assert.equal(v.dashRemainingSec, 0, 'vehicle must ignore character dash requests');
     }
     assert.ok(Math.abs(v.speedMps - VEHICLE_MAX_SPEED_MPS) < 0.5, `expected ~30 m/s, got ${v.speedMps}`);
+    assert.ok(v.z > 0, 'positive throttle (W / joystick up) must move toward the vehicle nose (+Z)');
 
     // Boost max speed ~40 m/s
     for (let i = 0; i < 120; i++) {
@@ -99,6 +100,24 @@ describe('Phase 3: Complete and visible futuristic hover vehicle system', () => 
       );
     }
     assert.ok(Math.abs(highSteer.yaw) > 0.4, `expected controlled high-speed steering, got yaw=${highSteer.yaw}`);
+
+    // Left/right steering stays intuitive in both gears: D/right increases yaw, A/left decreases yaw.
+    const steeringYaw = (moveX: number, moveZ: number) => {
+      let state = createInitialPlayerState(0, 0, 0, 0);
+      for (let i = 0; i < 24; i++) {
+        state = stepPlayerPhysics(
+          state,
+          { moveX, moveZ, run: false, vehicleMode: true },
+          world,
+          dt,
+        );
+      }
+      return state.yaw;
+    };
+    assert.ok(steeringYaw(1, 1) > 0, 'D must steer right while driving forward');
+    assert.ok(steeringYaw(-1, 1) < 0, 'A must steer left while driving forward');
+    assert.ok(steeringYaw(1, -1) > 0, 'D must still steer right while reversing');
+    assert.ok(steeringYaw(-1, -1) < 0, 'A must still steer left while reversing');
 
     // Reverse max speed ~8 m/s
     let rev = createInitialPlayerState(0, 0, 0, 0);

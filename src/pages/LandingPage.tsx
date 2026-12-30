@@ -59,12 +59,16 @@ export default function LandingPage() {
     return subscribeWorldArrival(setArrival);
   }, []);
 
-  // Visiting the Arrival Courtyard directly or via Back/Forward clears stale away flags
-  // unless the user is genuinely roaming or riding transit right now.
+  // LandingPage mounts when the user returns to the root route. Clear stale roaming
+  // and away flags together, and synchronize the World runtime as well as this store.
+  // An active transit journey is the only state that must preserve the hidden arrival strip.
   useEffect(() => {
     const snap = getWorldArrivalSnapshot();
-    if (!snap.homeRoam && !snap.inTransit && snap.awayFromArrival) {
+    if (!snap.inTransit && (snap.homeRoam || snap.awayFromArrival)) {
       resetArrivalForHomeReturn();
+      window.dispatchEvent(
+        new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }),
+      );
     }
   }, []);
 

@@ -185,6 +185,10 @@ test('4. LandingPage, WorldContext, SpatialWorldCanvas, and AppLayout wire autho
   assert.ok(landingSrc.includes('landing-resume-link'));
   assert.ok(landingSrc.includes('landing-workstations-button'));
   assert.ok(landingSrc.includes('world-retry-3d-button'));
+  assert.ok(landingSrc.includes('snap.homeRoam || snap.awayFromArrival'));
+  assert.ok(landingSrc.includes('resetArrivalForHomeReturn()'));
+  assert.ok(landingSrc.includes('NOCTURNE_HOME_ROAM_EVENT'));
+  assert.ok(landingSrc.includes('detail: { active: false }'));
   assert.equal(landingSrc.includes('NOCTURNE_ORIENTATION_EVENT'), false);
 
   // WorldContext bridges events into authoritative arrival store before LandingPage mounts

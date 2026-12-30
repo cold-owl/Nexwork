@@ -997,10 +997,10 @@ export function stepPlayerPhysics(
       const speedRatio = Math.min(1, Math.abs(signedSpeed) / Math.max(1, VEHICLE_MAX_SPEED_MPS * 0.7));
       // Agile turn authority at low speed (0.42 base), slightly stabilized near 40 m/s boost.
       const highSpeedStability = Math.abs(signedSpeed) > VEHICLE_MAX_SPEED_MPS ? 0.86 : 1.0;
-      const reverseFactor = signedSpeed < -0.2 ? -1 : 1;
+      // Arcade steering is direction-invariant: A always steers left and D always steers right,
+      // even while reversing. Do not silently invert steering when signedSpeed becomes negative.
       const yawDelta =
         vehicleSteering *
-        reverseFactor *
         VEHICLE_TURN_RATE_RAD_S *
         (0.42 + speedRatio * 0.58) *
         highSpeedStability *
