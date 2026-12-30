@@ -796,6 +796,7 @@ export default function SpatialWorldCanvas() {
     const completeTransitJourney = () => {
       if (!activeTransitJourney) return;
       const j = activeTransitJourney;
+      worldAudio.playCue('station-chime');
       activeTransitJourney = null;
       markStationDiscovered(j.toStationId);
       const destSt = getStationById(j.toStationId);
@@ -4033,11 +4034,15 @@ export default function SpatialWorldCanvas() {
       );
       if (target.kind === 'door' && target.doorId) {
         const door = physicsWorld.doors.find((d) => d.id === target.doorId);
-        if (door) door.manualOpen = !door.manualOpen;
+        if (door) {
+          door.manualOpen = !door.manualOpen;
+          worldAudio.playCue('door');
+        }
       } else if (target.kind === 'elevator-call' && target.elevatorId) {
         const el = physicsWorld.elevators.find((e) => e.id === target.elevatorId);
         if (el && typeof target.targetFloor === 'number') {
           callElevatorToFloor(el, target.targetFloor);
+          worldAudio.playCue('elevator-call');
         }
       } else if (target.kind === 'workstation' || target.kind === 'display') {
         const displayDef = atlasSelectedRoomId ? getWorldDisplayForRoom(atlasSelectedRoomId) : null;
@@ -4089,8 +4094,10 @@ export default function SpatialWorldCanvas() {
         }
         const idx = line.stationIds.indexOf(target.stationId);
         const nextStId = line.stationIds[(idx + 1) % line.stationIds.length] ?? line.stationIds[0];
+        worldAudio.playCue('station-chime');
         startTransitJourney({ mode: 'maglev', fromStationId: target.stationId, toStationId: nextStId, lineId: line.id });
       } else if (target.kind === 'pod-board' && target.stationId && target.destinationStationId) {
+        worldAudio.playCue('station-chime');
         startTransitJourney({ mode: 'pod', fromStationId: target.stationId, toStationId: target.destinationStationId });
       } else if (target.kind === 'social') {
         const parkInt = getParkInteractableSpec(target.id);
@@ -5069,6 +5076,7 @@ export default function SpatialWorldCanvas() {
       if (!elId || typeof targetFloor !== 'number') return;
       const el = physicsWorld.elevators.find((ev) => ev.id === elId);
       if (el) {
+        worldAudio.playCue('elevator-call');
         callElevatorToFloor(el, targetFloor);
         needsRender = true;
         scheduleTick();
