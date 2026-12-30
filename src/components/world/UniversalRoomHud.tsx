@@ -719,7 +719,7 @@ export function UniversalRoomHudView({
           {!isFallback ? (
             <span>
               Controls:{' '}
-              <span className="text-[#c5ccd6]">WASD move · Shift run · Ctrl sprint · Space jump · Q dash · V transform · E interact</span>
+              <span className="text-[#c5ccd6]">WASD move · Shift run · Ctrl sprint/boost · Space jump · Q dash · V transform · E interact</span>
             </span>
           ) : null}
           {secondaryIndicators.map((indicator) => (
