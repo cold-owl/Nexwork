@@ -18,6 +18,7 @@ export const AUDIO_PREFS_STORAGE_KEY = 'nocturne:audio:v1';
 
 export type NocturneAudioCue =
   | 'door'
+  | 'elevator-call'
   | 'elevator-arrive'
   | 'station-chime'
   | 'footstep'
@@ -288,6 +289,9 @@ export class NocturneAudioEngine {
     switch (kind) {
       case 'door':
         playSweep('triangle', 160, 92, 0.18, 0.06);
+        return;
+      case 'elevator-call':
+        playSweep('triangle', 130, 180, 0.16, 0.035);
         return;
       case 'elevator-arrive':
         playSweep('sine', 440, 554.37, 0.42, 0.07);
