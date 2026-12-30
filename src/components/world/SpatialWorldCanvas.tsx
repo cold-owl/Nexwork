@@ -1420,6 +1420,7 @@ export default function SpatialWorldCanvas() {
 
     const gpuClass = initialGpuClass;
     let currentQualityProfile: QualityProfileId = initialWorldQualityProfileId;
+    let currentHardwareQualityProfileId = initialQualityProfileId;
     let appliedQualityPreference = preferenceRef.current;
     let appliedEffectiveTier = tierRef.current.tier;
     let appliedDetectedTier = detectedTierRef.current;
@@ -1704,9 +1705,10 @@ export default function SpatialWorldCanvas() {
         appliedEffectiveTier = nextEffectiveTier;
         appliedDetectedTier = detectedTierRef.current;
         appliedCapabilities = capsRef.current;
-        const autoHardwareProfile = hardwareSelectionChanged
-          ? selectCurrentHardwareWorldProfile()
-          : initialQualityProfileId;
+        if (hardwareSelectionChanged) {
+          currentHardwareQualityProfileId = selectCurrentHardwareWorldProfile();
+        }
+        const autoHardwareProfile = currentHardwareQualityProfileId;
         const preferredProfile =
           nextPreference === 'auto' && !preferenceChanged && effectiveTierChanged && !hardwareSelectionChanged
             ? nextEffectiveTier === 'balanced'
