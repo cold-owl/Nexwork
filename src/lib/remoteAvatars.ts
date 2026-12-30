@@ -68,8 +68,10 @@ export interface RemoteAvatarRuntimeState {
   isMoving: boolean;
   /** Local wall-clock timestamp (ms) when we last received a network update. */
   lastReceivedAtMs: number;
-  /** Server-reported updatedAt timestamp (ms). */
+  /** Server-reported updatedAt timestamp (ms) for the latest authoritative pose. */
   sourceUpdatedAtMs: number;
+  /** Last full participant snapshot accepted for identity/privacy metadata. */
+  metadataUpdatedAtMs: number;
   /** Distance from the viewer camera (m) computed on the last step. */
   distanceToViewerM: number;
   lod: RemoteAvatarLod;
@@ -240,6 +242,7 @@ export function syncRemoteParticipants(
         isMoving: false,
         lastReceivedAtMs: options.nowMs,
         sourceUpdatedAtMs: item.updatedAt,
+        metadataUpdatedAtMs: item.updatedAt,
         distanceToViewerM: Infinity,
         lod: 'culled',
         anim: createInitialCharacterAnimState(),
@@ -251,12 +254,16 @@ export function syncRemoteParticipants(
       // Older full snapshots can still carry newer-arriving profile/privacy
       // metadata, but their position must not rewind a newer compact delta.
       const positionIsStale = item.updatedAt < existing.sourceUpdatedAtMs;
-      existing.username = typeof item.username === 'string' && item.username ? item.username : existing.username;
-      existing.displayName =
-        typeof item.displayName === 'string' && item.displayName ? item.displayName : existing.displayName;
-      existing.coatColorHex = coatColorHex;
-      existing.availability = item.availability;
-      existing.visibility = item.visibility;
+      const metadataIsStale = item.updatedAt < existing.metadataUpdatedAtMs;
+      if (!metadataIsStale) {
+        existing.username = typeof item.username === 'string' && item.username ? item.username : existing.username;
+        existing.displayName =
+          typeof item.displayName === 'string' && item.displayName ? item.displayName : existing.displayName;
+        existing.coatColorHex = coatColorHex;
+        existing.availability = item.availability;
+        existing.visibility = item.visibility;
+        existing.metadataUpdatedAtMs = item.updatedAt;
+      }
 
       if (!positionIsStale) {
         const dx = item.x - existing.targetX;

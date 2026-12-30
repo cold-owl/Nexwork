@@ -348,7 +348,7 @@ test('applies compact position deltas without allowing stale full snapshots to r
       username: 'renamed-peer',
       displayName: 'Renamed Peer',
       availability: 'busy',
-      visibility: 'invisible',
+      visibility: 'team',
       roomScope: 'project:older-scope',
       districtId: 'archive',
       roomId: 'plaza:archive',
@@ -364,12 +364,34 @@ test('applies compact position deltas without allowing stale full snapshots to r
   assert.equal(state.username, 'renamed-peer');
   assert.equal(state.displayName, 'Renamed Peer');
   assert.equal(state.availability, 'busy');
-  assert.equal(state.visibility, 'invisible');
+  assert.equal(state.visibility, 'team');
   assert.equal(state.roomScope, initial.roomScope);
 
   assert.equal(state.targetX, 1.5);
   assert.equal(state.targetZ, -2);
   assert.equal(state.districtId, 'observatory');
   assert.equal(state.roomId, 'plaza:observatory');
+  assert.equal(state.sourceUpdatedAtMs, initialAt + 75);
+  assert.equal(state.metadataUpdatedAtMs, initialAt + 30);
+
+  // An even older full snapshot must not overwrite metadata from the latest
+  // full snapshot merely because it arrived later over the network.
+  syncRemoteParticipants(
+    reg,
+    [{
+      ...initial,
+      username: 'out-of-order-peer',
+      displayName: 'Out of Order',
+      availability: 'available',
+      visibility: 'everyone',
+      updatedAt: initialAt + 20,
+    }],
+    { selfUserId: 'self', nowMs: initialAt + 110 },
+  );
+  assert.equal(state.username, 'renamed-peer');
+  assert.equal(state.displayName, 'Renamed Peer');
+  assert.equal(state.availability, 'busy');
+  assert.equal(state.visibility, 'team');
+  assert.equal(state.targetX, 1.5);
   assert.equal(state.sourceUpdatedAtMs, initialAt + 75);
 });

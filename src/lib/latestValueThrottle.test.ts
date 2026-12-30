@@ -78,8 +78,10 @@ test('clear cancels a trailing value and dispose prevents future sends', () => {
   clock.advance(100);
   assert.deepEqual(sent, [1]);
 
-  queue.enqueue(3);
+  // clear() only cancels the queued trailing value; dispose() is what closes
+  // the throttle and rejects every subsequent enqueue.
   queue.dispose();
+  queue.enqueue(3);
   queue.enqueue(4);
   clock.advance(100);
   assert.deepEqual(sent, [1]);
