@@ -15,7 +15,8 @@ import {
   PLAYER_RADIUS_M,
 } from './nocturnePhysics.ts';
 
-export type CharacterAnimMode = 'idle' | 'walk' | 'run' | 'air';
+export type CharacterAnimMode = 'idle' | 'walk' | 'run' | 'sprint' | 'turn' | 'air' | 'land' | 'dash';
+export type CharacterAirPhase = 'jump' | 'fall' | null;
 
 /** Shared human-scale structural dimensions (feet flush at y = 0, top ≈ 1.72 m). */
 export const CHARACTER_DIMENSIONS = {
@@ -44,6 +45,10 @@ export interface CharacterAnimState {
   strideWeight: number;
   /** 0 = walk, 1 = run/sprint */
   runBlend: number;
+  /** Short landing compression timer (seconds). */
+  landingRemainingSec: number;
+  /** Grounded state from the previous animation step. */
+  wasGrounded: boolean;
 }
 
 export interface CharacterAnimInput {
@@ -51,10 +56,19 @@ export interface CharacterAnimInput {
   isRunning: boolean;
   grounded: boolean;
   reducedMotion?: boolean;
+  /** Positive while jumping, negative while falling. */
+  verticalVelocityMps?: number;
+  /** True during the short collision-aware dash impulse. */
+  isDashing?: boolean;
+  /** Distinguishes a sprint stride from an ordinary run. */
+  isSprinting?: boolean;
+  /** Character yaw rate in radians/second for a small turn-in-place pose. */
+  turnRateRadS?: number;
 }
 
 export interface CharacterPose {
   mode: CharacterAnimMode;
+  airPhase: CharacterAirPhase;
   phase: number;
   bodyBobY: number;
   bodyLeanX: number;
@@ -90,6 +104,8 @@ export function createInitialCharacterAnimState(): CharacterAnimState {
     mode: 'idle',
     strideWeight: 0,
     runBlend: 0,
+    landingRemainingSec: 0,
+    wasGrounded: true,
   };
 }
 
@@ -116,8 +132,12 @@ function dampValue(current: number, target: number, lambda: number, dt: number):
 
 function resolveAnimMode(input: CharacterAnimInput): CharacterAnimMode {
   if (!input.grounded) return 'air';
+  if (input.isDashing) return 'dash';
   const speed = Number.isFinite(input.speedMps) ? Math.max(0, input.speedMps) : 0;
+  const turnRate = Number.isFinite(input.turnRateRadS) ? Math.abs(input.turnRateRadS ?? 0) : 0;
+  if (speed < 0.15 && turnRate > 0.65) return 'turn';
   if (speed < 0.15) return 'idle';
+  if (input.isSprinting || speed >= 5.5) return 'sprint';
   if (input.isRunning || speed >= 2.6) return 'run';
   return 'walk';
 }
@@ -133,21 +153,35 @@ export function stepCharacterAnimation(
 ): { state: CharacterAnimState; pose: CharacterPose } {
   const dt = Number.isFinite(rawDtSec) ? Math.max(0, Math.min(0.1, rawDtSec)) : 0;
   const speed = Number.isFinite(input.speedMps) ? Math.max(0, input.speedMps) : 0;
-  const mode = resolveAnimMode(input);
+  const baseMode = resolveAnimMode(input);
+  const landedThisStep = input.grounded && !prev.wasGrounded;
+  const landingRemainingSec = landedThisStep
+    ? 0.22
+    : input.grounded
+      ? Math.max(0, prev.landingRemainingSec - dt)
+      : 0;
+  const mode: CharacterAnimMode =
+    baseMode === 'dash' ? 'dash' :
+      landedThisStep || landingRemainingSec > 0 ? 'land' : baseMode;
 
-  const targetStride = mode === 'walk' || mode === 'run' ? Math.min(1, speed / 1.4) : 0;
-  const targetRun = mode === 'run' ? Math.min(1, Math.max(0.45, (speed - 1.8) / 2.6)) : 0;
+  const locomotionMode = mode === 'walk' || mode === 'run' || mode === 'sprint';
+  const targetStride = locomotionMode ? Math.min(1, speed / (mode === 'sprint' ? 6.0 : 3.8)) : 0;
+  const targetRun =
+    mode === 'sprint' ? 1 :
+      mode === 'run' ? Math.min(0.82, Math.max(0.45, (speed - 1.8) / 3.0)) : 0;
 
   const strideWeight = dt > 0 ? dampValue(prev.strideWeight, targetStride, 10, dt) : prev.strideWeight;
   const runBlend = dt > 0 ? dampValue(prev.runBlend, targetRun, 8, dt) : prev.runBlend;
 
   const reduced = Boolean(input.reducedMotion);
   const cadenceRadPerSec =
-    mode === 'run'
-      ? 8.8 + Math.min(4.8, (speed - 2.6) * 0.9)
-      : mode === 'walk'
-        ? 4.8 + Math.min(2.6, speed * 0.9)
-        : 0;
+    mode === 'sprint'
+      ? 12.0 + Math.min(3.0, (speed - 5.5) * 0.55)
+      : mode === 'run'
+        ? 8.8 + Math.min(4.8, (speed - 2.6) * 0.9)
+        : mode === 'walk'
+          ? 4.8 + Math.min(2.6, speed * 0.9)
+          : 0;
 
   const nextPhase = prev.phase + (reduced ? 0 : cadenceRadPerSec * dt);
   const nextIdlePhase = prev.idlePhase + (reduced ? 0 : 1.75 * dt);
@@ -158,6 +192,8 @@ export function stepCharacterAnimation(
     mode,
     strideWeight,
     runBlend,
+    landingRemainingSec,
+    wasGrounded: input.grounded,
   };
 
   if (reduced) {
@@ -166,6 +202,9 @@ export function stepCharacterAnimation(
       state,
       pose: {
         mode,
+        airPhase: !input.grounded
+          ? (input.verticalVelocityMps !== undefined && input.verticalVelocityMps < -0.15 ? 'fall' : 'jump')
+          : null,
         phase: state.phase,
         bodyBobY: 0,
         bodyLeanX: subtleLean,
@@ -196,13 +235,19 @@ export function stepCharacterAnimation(
 
   // Air pose holds a crisp slight stride tuck
   const airWeight = mode === 'air' ? 1 : 0;
+  const dashWeight = mode === 'dash' ? 1 : 0;
+  const landWeight = mode === 'land' ? clamp01(landingRemainingSec / 0.22) : 0;
+  const turnWeight = mode === 'turn' ? 1 : 0;
+  const airPhase: CharacterAirPhase = airWeight
+    ? (input.verticalVelocityMps !== undefined && input.verticalVelocityMps < -0.15 ? 'fall' : 'jump')
+    : null;
 
-  const leftLegX = (airWeight ? -0.26 : s * legAmp) || 0;
-  const rightLegX = (airWeight ? 0.22 : -s * legAmp) || 0;
+  const leftLegX = dashWeight ? -0.38 : landWeight ? 0.30 * landWeight : airWeight ? (airPhase === 'jump' ? -0.30 : -0.18) : turnWeight ? 0.08 : s * legAmp;
+  const rightLegX = dashWeight ? 0.32 : landWeight ? 0.30 * landWeight : airWeight ? (airPhase === 'jump' ? 0.24 : 0.32) : turnWeight ? -0.08 : -s * legAmp;
 
-  // Arms swing opposite to same-side legs for natural balance
-  const leftArmX = (airWeight ? -0.45 : -s * armAmp) || 0;
-  const rightArmX = (airWeight ? -0.35 : s * armAmp) || 0;
+  // Arms swing opposite to same-side legs; abilities use distinct readable silhouettes.
+  const leftArmX = dashWeight ? -0.92 : landWeight ? -0.18 : airWeight ? (airPhase === 'jump' ? -0.78 : -0.22) : turnWeight ? -0.12 : -s * armAmp;
+  const rightArmX = dashWeight ? -0.92 : landWeight ? -0.18 : airWeight ? (airPhase === 'jump' ? -0.78 : 0.18) : turnWeight ? 0.12 : s * armAmp;
 
   // Subtle idle breathing arm sway + natural outward clearance past coat skirt
   const armFlare = 0.06 + 0.05 * runBlend + 0.015 * breath * idleFactor;
@@ -212,29 +257,41 @@ export function stepCharacterAnimation(
   // Vertical bounce peaks twice per full stride cycle (walk ≈ 2.6cm, run ≈ 6.4cm)
   const strideBob = ((1 - c2) * 0.5) * (0.026 + 0.038 * runBlend) * strideWeight;
   const idleBreathY = breath * 0.012 * idleFactor;
-  const bodyBobY = airWeight ? 0.03 : strideBob + idleBreathY;
+  const bodyBobY = dashWeight
+    ? 0.006
+    : landWeight
+      ? -0.035 * landWeight
+      : airWeight ? (airPhase === 'jump' ? 0.018 : -0.008) : strideBob + idleBreathY;
 
-  // Slight forward lean while walking, stronger while running
-  const bodyLeanX = (0.05 + 0.16 * runBlend) * strideWeight + (airWeight ? 0.08 : 0);
+  // Distinct ability silhouettes: tuck on ascent, open on descent, compress on landing.
+  const bodyLeanX = dashWeight
+    ? 0.30
+    : landWeight
+      ? 0.20 * landWeight
+      : airWeight
+        ? (airPhase === 'jump' ? -0.03 : 0.10)
+        : mode === 'sprint' ? 0.23 : (0.05 + 0.16 * runBlend) * strideWeight + turnWeight * 0.04;
   const bodyTwistY = -s * (0.07 + 0.08 * runBlend) * strideWeight;
   const hipSwayZ = s * (0.022 + 0.02 * runBlend) * strideWeight;
   const headPitchX = -bodyLeanX * 0.45 + breath * 0.018 * idleFactor;
 
   // Rear coat tail & scarf react dynamically to locomotion speed
-  const coatFlareX = 0.06 + (0.18 + 0.26 * runBlend) * strideWeight + Math.abs(s) * 0.08 * strideWeight + airWeight * 0.24;
-  const scarfTrailX =
-    0.10 +
-    (0.28 + 0.36 * runBlend) * strideWeight +
-    Math.sin(state.phase * 2 - 0.6) * 0.06 * strideWeight +
-    breath * 0.03 * idleFactor;
+  const coatFlareX = dashWeight ? 0.78 : landWeight ? 0.12 : 0.06 + (0.18 + 0.26 * runBlend) * strideWeight + Math.abs(s) * 0.08 * strideWeight + airWeight * 0.24;
+  const scarfTrailX = dashWeight
+    ? 0.92
+    : 0.10 +
+      (0.28 + 0.36 * runBlend) * strideWeight +
+      Math.sin(state.phase * 2 - 0.6) * 0.06 * strideWeight +
+      breath * 0.03 * idleFactor;
 
   // Contact shadow subtly compresses when bobbing higher or airborne
-  const shadowScale = airWeight ? 0.78 : Math.max(0.84, 1 - bodyBobY * 1.4);
+  const shadowScale = airWeight ? 0.72 : dashWeight ? 0.86 : landWeight ? 1.06 : Math.max(0.84, 1 - bodyBobY * 1.4);
 
   return {
     state,
     pose: {
       mode,
+      airPhase,
       phase: state.phase,
       bodyBobY,
       bodyLeanX,
