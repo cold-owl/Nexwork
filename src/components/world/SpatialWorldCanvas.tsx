@@ -1617,13 +1617,14 @@ export default function SpatialWorldCanvas() {
     const applyQualityProfileLive = (profileId: QualityProfileId, syncStreaming = false) => {
       const prof = QUALITY_PROFILES[profileId];
       const s = settingsRef.current;
+      const activeTier = tierRef.current;
       const nextDpr = computeAdaptivePixelRatio({
-        isSoftwareGl: isSw,
-        maxPixelRatio: Math.min(initialTier.maxPixelRatio, prof.pixelRatioCap),
+        isSoftwareGl: capsRef.current.isSoftwareGl,
+        maxPixelRatio: Math.min(activeTier.maxPixelRatio, prof.pixelRatioCap),
         resolutionScale: s.resolutionScale * adaptiveResolutionScale,
       });
       renderer.setPixelRatio(nextDpr);
-      const wantShadows = !isSw && prof.enableShadows && initialTier.shadows;
+      const wantShadows = !capsRef.current.isSoftwareGl && prof.enableShadows && activeTier.shadows;
       renderer.shadowMap.enabled = wantShadows;
       keyLight.castShadow = wantShadows;
       if (!wantShadows && keyLight.shadow.map) {
