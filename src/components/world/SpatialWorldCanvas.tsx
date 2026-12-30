@@ -898,6 +898,9 @@ export default function SpatialWorldCanvas() {
     let characterAnim = createInitialCharacterAnimState();
     let audioFootstepAccumulatorSec = 0;
     let audioPreviousGrounded = playerState.grounded;
+    let vehicleAudioAccumulatorSec = 0;
+    let environmentAudioAccumulatorSec = 0;
+    let previousVehicleAudioActive = false;
     let isFirstPersonEyeCamActive = false;
     let isThirdPersonActive = false;
     const cameraDoorMap = new Map<string, DoorState>();
@@ -1000,44 +1003,62 @@ export default function SpatialWorldCanvas() {
     };
     let previousCharacterAnimYaw = playerState.yaw;
     const syncLocalCharacter = (dtSec: number) => {
-      localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
-      localCharacter.root.rotation.y = playerState.yaw;
+      // Resolve visibility first. Hidden character/vehicle rigs should not perform
+      // procedural animation, material updates, or transform uploads every frame.
+      updateLocalCharacterVisibility();
+      const characterVisualActive = localCharacter.root.visible;
+      const vehicleVisualActive =
+        worldFormState.form === 'vehicle' || Boolean(worldFormState.transition);
+
+      if (characterVisualActive) {
+        localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
+        localCharacter.root.rotation.y = playerState.yaw;
+      }
       const yawDeltaRaw = playerState.yaw - previousCharacterAnimYaw;
       const yawDelta = ((yawDeltaRaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
       const turnRateRadS = dtSec > 1e-4 && Math.abs(yawDelta) < 0.45 ? yawDelta / dtSec : 0;
       previousCharacterAnimYaw = playerState.yaw;
-      const next = stepCharacterAnimation(
-        characterAnim,
-        {
-          speedMps: playerState.speedMps,
-          isRunning: playerState.isRunning,
-          grounded: playerState.grounded,
-          verticalVelocityMps: playerState.vy,
-          isDashing: playerState.dashRemainingSec > 0,
-          isSprinting: playerState.isRunning && playerState.speedMps >= 5.4,
-          turnRateRadS,
-          reducedMotion: capsRef.current.reducedMotion,
-        },
-        dtSec,
-      );
-      characterAnim = next.state;
-      localCharacter.applyPose(next.pose);
+      if (characterVisualActive) {
+        const next = stepCharacterAnimation(
+          characterAnim,
+          {
+            speedMps: playerState.speedMps,
+            isRunning: playerState.isRunning,
+            grounded: playerState.grounded,
+            verticalVelocityMps: playerState.vy,
+            isDashing: playerState.dashRemainingSec > 0,
+            isSprinting: playerState.isRunning && playerState.speedMps >= 5.4,
+            turnRateRadS,
+            reducedMotion: capsRef.current.reducedMotion,
+          },
+          dtSec,
+        );
+        characterAnim = next.state;
+        localCharacter.applyPose(next.pose);
+      }
 
-      const targetForm = getWorldTransformationTargetForm(worldFormState);
-      const vehicleMix = worldFormState.transition
-        ? (worldFormState.transition.direction === 'to-vehicle' ? transformationProgress : 1 - transformationProgress)
-        : targetForm === 'vehicle' ? 1 : 0;
       const forward = computeHorizontalForward(playerState.yaw);
       const rightX = -forward.z;
       const rightZ = forward.x;
       const lateralSpeed = playerState.vx * rightX + playerState.vz * rightZ;
       const vehicleAudioActive = worldFormState.form === 'vehicle' && !worldFormState.transition;
-      worldAudio.updateVehicleState({
-        active: vehicleAudioActive,
-        speedMps: playerState.speedMps,
-        boost: playerState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
-        lateralSpeedMps: lateralSpeed,
-      });
+
+      // Keep the synthesized propulsion tone smooth at 10 Hz, and update
+      // immediately when changing between character and vehicle forms.
+      vehicleAudioAccumulatorSec += dtSec;
+      if (
+        worldAudioPrefs.enabled &&
+        (vehicleAudioActive !== previousVehicleAudioActive || vehicleAudioAccumulatorSec >= 0.1)
+      ) {
+        vehicleAudioAccumulatorSec %= 0.1;
+        worldAudio.updateVehicleState({
+          active: vehicleAudioActive,
+          speedMps: playerState.speedMps,
+          boost: playerState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
+          lateralSpeedMps: lateralSpeed,
+        });
+      }
+      previousVehicleAudioActive = vehicleAudioActive;
 
       if (!vehicleAudioActive && playerState.grounded && !audioPreviousGrounded) {
         worldAudio.playCue('land');
@@ -1059,52 +1080,60 @@ export default function SpatialWorldCanvas() {
         audioFootstepAccumulatorSec = 0;
       }
 
-      const environmentDistrict = activeMasterplanDistrictId ?? 'central-nexus';
-      const insideBuilding = Boolean(activeInteriorDistrictId);
-      let nearestTransitDistM = Number.POSITIVE_INFINITY;
-      for (const station of MAGLEV_STATIONS) {
-        nearestTransitDistM = Math.min(
-          nearestTransitDistM,
-          Math.hypot(station.x - playerState.x, station.z - playerState.z),
+      // Spatial ambience changes slowly relative to physics. Four updates per
+      // second are sufficient for distance attenuation and avoid scanning all
+      // stations/fountains on every animation frame.
+      environmentAudioAccumulatorSec += dtSec;
+      if (worldAudioPrefs.enabled && environmentAudioAccumulatorSec >= 0.25) {
+        environmentAudioAccumulatorSec %= 0.25;
+        const environmentDistrict = activeMasterplanDistrictId ?? 'central-nexus';
+        const insideBuilding = Boolean(activeInteriorDistrictId);
+        let nearestTransitDistM = Number.POSITIVE_INFINITY;
+        for (const station of MAGLEV_STATIONS) {
+          nearestTransitDistM = Math.min(
+            nearestTransitDistM,
+            Math.hypot(station.x - playerState.x, station.z - playerState.z),
+          );
+        }
+        for (const stop of PRT_POD_STOPS) {
+          nearestTransitDistM = Math.min(
+            nearestTransitDistM,
+            Math.hypot(stop.x - playerState.x, stop.z - playerState.z),
+          );
+        }
+        let nearestFountainDistM = Number.POSITIVE_INFINITY;
+        for (const poolWorld of audioFountainPositions) {
+          nearestFountainDistM = Math.min(
+            nearestFountainDistM,
+            Math.hypot(poolWorld.x - playerState.x, poolWorld.z - playerState.z),
+          );
+        }
+        worldAudio.updateEnvironment(
+          computeEnvironmentState({
+            timeOfDay: settingsRef.current.timeOfDay,
+            playerDistrictId: environmentDistrict,
+            insideBuilding,
+            crowdDensity: settingsRef.current.crowdDensity,
+            nearestTransitDistM,
+            nearestFountainDistM,
+            ambientMotion: settingsRef.current.ambientMotion,
+          }),
         );
       }
-      for (const stop of PRT_POD_STOPS) {
-        nearestTransitDistM = Math.min(
-          nearestTransitDistM,
-          Math.hypot(stop.x - playerState.x, stop.z - playerState.z),
-        );
-      }
-      let nearestFountainDistM = Number.POSITIVE_INFINITY;
-      for (const poolWorld of audioFountainPositions) {
-        nearestFountainDistM = Math.min(
-          nearestFountainDistM,
-          Math.hypot(poolWorld.x - playerState.x, poolWorld.z - playerState.z),
-        );
-      }
-      worldAudio.updateEnvironment(
-        computeEnvironmentState({
-          timeOfDay: settingsRef.current.timeOfDay,
-          playerDistrictId: environmentDistrict,
-          insideBuilding,
-          crowdDensity: settingsRef.current.crowdDensity,
-          nearestTransitDistM,
-          nearestFountainDistM,
-          ambientMotion: settingsRef.current.ambientMotion,
-        }),
-      );
 
-      hoverVehicle.update({
-        x: playerState.x,
-        y: playerState.y,
-        z: playerState.z,
-        yaw: playerState.yaw,
-        dtSec,
-        speedMps: playerState.speedMps,
-        lateralSpeedMps: lateralSpeed,
-        boost: playerState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
-        reducedMotion: capsRef.current.reducedMotion,
-      });
-      updateLocalCharacterVisibility();
+      if (vehicleVisualActive) {
+        hoverVehicle.update({
+          x: playerState.x,
+          y: playerState.y,
+          z: playerState.z,
+          yaw: playerState.yaw,
+          dtSec,
+          speedMps: playerState.speedMps,
+          lateralSpeedMps: lateralSpeed,
+          boost: playerState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
+          reducedMotion: capsRef.current.reducedMotion,
+        });
+      }
     };
     if (isWalkingCameraMode(settingsRef.current.cameraMode) && viewModeRef.current !== 'overview' && !isSanctuaryRef.current) {
       commitPlayerModePose({
