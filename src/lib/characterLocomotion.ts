@@ -33,10 +33,10 @@ export const MIN_CAMERA_ELEVATION_RAD = -0.85;
 export const MAX_CAMERA_ELEVATION_RAD = 0.85;
 
 /** Default grounded linear acceleration/deceleration (m/s²). */
-export const DEFAULT_LOCOMOTION_ACCEL_MPS2 = 22.0;
-export const DEFAULT_LOCOMOTION_DECEL_MPS2 = 26.0;
+export const DEFAULT_LOCOMOTION_ACCEL_MPS2 = 24.0;
+export const DEFAULT_LOCOMOTION_DECEL_MPS2 = 30.0;
 /** Shortest-arc heading alignment rate (1/s) when walking in camera-relative mode. */
-export const DEFAULT_CHARACTER_TURN_LAMBDA = 12.0;
+export const DEFAULT_CHARACTER_TURN_LAMBDA = 14.0;
 /** Fixed maximum physics substep duration (s) for frame-rate deterministic integration. */
 export const MAX_LOCOMOTION_SUBSTEP_SEC = 1 / 120;
 /** Maximum horizontal distance (m) allowed per collision substep to prevent tunneling. */
