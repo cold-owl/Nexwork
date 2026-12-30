@@ -156,7 +156,7 @@ describe('Express Preview Realtime Hub Parity & Security (Phase 4)', () => {
   it('evicts removed members from private project rooms and enforces chat rate limits', async () => {
     const store = new PreviewStore();
     const server = http.createServer();
-    const nowMs = Date.now();
+    let nowMs = Date.now();
     const hub = attachNocturneRealtimeHub(server, store, 'draftwork_session', { now: () => nowMs });
     const port = await listen(server);
     const origin = `http://127.0.0.1:${port}`;
@@ -254,8 +254,9 @@ describe('Express Preview Realtime Hub Parity & Security (Phase 4)', () => {
       );
 
       ws.send(JSON.stringify({ type: 'world:leave' }));
-      // Let the movement rate-limit window expire before the re-entry sample.
-      await new Promise((r) => setTimeout(r, 100));
+      await new Promise((r) => setTimeout(r, 30));
+      // Advance the injected clock (real time does not affect this test clock).
+      nowMs += 100;
       ws.send(JSON.stringify({
         type: 'presence:move',
         x: 43,
