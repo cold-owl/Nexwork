@@ -306,7 +306,7 @@ export default function SpatialWorldCanvas() {
   const { theme } = useTheme();
   const { user } = useAuth();
   const { prefs } = usePersonalization();
-  const { preference, tierConfig, capabilities, reportFrameTime, renderSettings, updateRenderSettings } = useSpatial();
+  const { preference, detectedTier, tierConfig, capabilities, reportFrameTime, renderSettings, updateRenderSettings } = useSpatial();
   const {
     activeDistrict,
     viewMode,
@@ -339,6 +339,7 @@ export default function SpatialWorldCanvas() {
   const themeRef = useRef(theme);
   const authRef = useRef(user);
   const tierRef = useRef(tierConfig);
+  const detectedTierRef = useRef(detectedTier);
   const preferenceRef = useRef(preference);
   const capsRef = useRef(capabilities);
   const settingsRef = useRef(renderSettings);
@@ -379,6 +380,7 @@ export default function SpatialWorldCanvas() {
   themeRef.current = theme;
   authRef.current = user;
   tierRef.current = tierConfig;
+  detectedTierRef.current = detectedTier;
   preferenceRef.current = preference;
   capsRef.current = capabilities;
   settingsRef.current = renderSettings;
@@ -421,7 +423,7 @@ export default function SpatialWorldCanvas() {
   useEffect(() => {
     applySettingsRef.current();
     requestRenderRef.current();
-  }, [renderSettings, preference, tierConfig]);
+  }, [renderSettings, preference, detectedTier, tierConfig, capabilities]);
 
   useEffect(() => {
     applyAvatarColorRef.current(prefs.avatarColorHex);
@@ -740,6 +742,17 @@ export default function SpatialWorldCanvas() {
       saveData: capsRef.current.saveData,
       reducedMotion: capsRef.current.reducedMotion,
     });
+    const selectCurrentHardwareWorldProfile = (): QualityProfileId =>
+      selectInitialQualityProfile({
+        rendererName: capsRef.current.rendererName,
+        isSoftwareGl: capsRef.current.isSoftwareGl,
+        webgl2Supported: capsRef.current.webgl2Supported,
+        deviceMemoryGb: capsRef.current.deviceMemoryGb,
+        hardwareConcurrency: capsRef.current.hardwareConcurrency,
+        maxTextureSize: capsRef.current.maxTextureSize,
+        saveData: capsRef.current.saveData,
+        reducedMotion: capsRef.current.reducedMotion,
+      });
     const resolvePreferredWorldProfile = (autoProfile: QualityProfileId): QualityProfileId => {
       if (preferenceRef.current === 'auto') return autoProfile;
       if (tierRef.current.tier === 'full') return 'high';
@@ -1409,6 +1422,8 @@ export default function SpatialWorldCanvas() {
     let currentQualityProfile: QualityProfileId = initialWorldQualityProfileId;
     let appliedQualityPreference = preferenceRef.current;
     let appliedEffectiveTier = tierRef.current.tier;
+    let appliedDetectedTier = detectedTierRef.current;
+    let appliedCapabilities = capsRef.current;
     let adaptiveResolutionScale = 1.0;
     let contextRestoreCount = 0;
     let restoreFailureCount = 0;
@@ -1679,18 +1694,27 @@ export default function SpatialWorldCanvas() {
       const nextEffectiveTier = tierRef.current.tier;
       const preferenceChanged = nextPreference !== appliedQualityPreference;
       const effectiveTierChanged = nextEffectiveTier !== appliedEffectiveTier;
-      const qualitySelectionChanged = preferenceChanged || effectiveTierChanged;
+      const detectedTierChanged = detectedTierRef.current !== appliedDetectedTier;
+      const capabilitiesChanged = capsRef.current !== appliedCapabilities;
+      const hardwareSelectionChanged = detectedTierChanged || capabilitiesChanged;
+      const qualitySelectionChanged =
+        preferenceChanged || effectiveTierChanged || hardwareSelectionChanged;
       if (qualitySelectionChanged) {
         appliedQualityPreference = nextPreference;
         appliedEffectiveTier = nextEffectiveTier;
+        appliedDetectedTier = detectedTierRef.current;
+        appliedCapabilities = capsRef.current;
+        const autoHardwareProfile = hardwareSelectionChanged
+          ? selectCurrentHardwareWorldProfile()
+          : initialQualityProfileId;
         const preferredProfile =
-          nextPreference === 'auto' && !preferenceChanged && effectiveTierChanged
+          nextPreference === 'auto' && !preferenceChanged && effectiveTierChanged && !hardwareSelectionChanged
             ? nextEffectiveTier === 'balanced'
               ? 'balanced'
               : nextEffectiveTier === 'lite'
                 ? 'mobile'
-                : initialQualityProfileId
-            : resolvePreferredWorldProfile(initialQualityProfileId);
+                : autoHardwareProfile
+            : resolvePreferredWorldProfile(autoHardwareProfile);
         if (preferredProfile !== currentQualityProfile) {
           currentQualityProfile = preferredProfile;
           adaptiveResolutionScale = 1.0;
