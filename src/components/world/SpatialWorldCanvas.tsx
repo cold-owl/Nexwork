@@ -2594,6 +2594,7 @@ export default function SpatialWorldCanvas() {
               distanceM: Number(bestDist.toFixed(1)),
               districtId: hitInteractable.districtId,
               route: hitInteractable.route,
+              roomId: hitInteractable.roomId,
               doorId: hitInteractable.doorId,
               elevatorId: hitInteractable.elevatorId,
               targetFloor: hitInteractable.targetFloor,
@@ -3908,7 +3909,7 @@ export default function SpatialWorldCanvas() {
     const activateInteractable = (
       target: Pick<
         NearbyInteractableSnapshot,
-        'id' | 'kind' | 'label' | 'route' | 'doorId' | 'elevatorId' | 'targetFloor' | 'stationId' | 'podStopId' | 'destinationStationId' | 'lineId' | 'districtId'
+        'id' | 'kind' | 'label' | 'route' | 'roomId' | 'doorId' | 'elevatorId' | 'targetFloor' | 'stationId' | 'podStopId' | 'destinationStationId' | 'lineId' | 'districtId'
       >,
     ) => {
       const regEntry = getRegistryEntryById(target.id);
@@ -3952,6 +3953,13 @@ export default function SpatialWorldCanvas() {
                 maglevLineForTarget.stationIds.length
             ] ?? null
           : null;
+      const routePortalRoom =
+        target.kind === 'route-portal' && target.roomId
+          ? getEndpointRoomByRoomId(target.roomId)
+          : undefined;
+      const routePortalRoute = routePortalRoom
+        ? getConcreteNavigationRoute(routePortalRoom)
+        : target.route;
       let unavailableReason: string | null = null;
       if (target.kind === 'door' && (!target.doorId || !physicsWorld.doors.some((door) => door.id === target.doorId))) {
         unavailableReason = 'This door is temporarily unavailable.';
@@ -3964,6 +3972,20 @@ export default function SpatialWorldCanvas() {
           ))
       ) {
         unavailableReason = 'This elevator stop is temporarily unavailable.';
+      } else if (
+        target.kind === 'elevator-panel' &&
+        (!target.elevatorId ||
+          !physicsWorld.elevators.some((elevator) =>
+            elevator.id === target.elevatorId &&
+              (target.targetFloor === undefined || elevator.floors.some((floor) => floor.index === target.targetFloor)),
+          ))
+      ) {
+        unavailableReason = 'This elevator panel is temporarily unavailable.';
+      } else if (
+        target.kind === 'route-portal' &&
+        (!routePortalRoute || !routePortalRoute.startsWith('/') || routePortalRoute.startsWith('//'))
+      ) {
+        unavailableReason = 'This destination is temporarily unavailable.';
       } else if (
         target.kind === 'transit-terminal' &&
         (!target.stationId ||
@@ -4067,6 +4089,34 @@ export default function SpatialWorldCanvas() {
         if (el && typeof target.targetFloor === 'number') {
           callElevatorToFloor(el, target.targetFloor);
           worldAudio.playCue('elevator-call');
+        }
+      } else if (target.kind === 'elevator-panel' && target.elevatorId) {
+        const elevator = physicsWorld.elevators.find((item) => item.id === target.elevatorId);
+        if (elevator) {
+          if (elevator.moving && target.targetFloor === undefined) {
+            window.dispatchEvent(
+              new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
+                detail: { id: target.id, state: 'error', label: 'Wait until the lift stops before choosing a floor.' },
+              }),
+            );
+            return;
+          }
+          callElevatorToFloor(elevator, target.targetFloor ?? elevator.currentFloorIndex);
+          worldAudio.playCue('elevator-call');
+        }
+      } else if (target.kind === 'route-portal') {
+        if (target.roomId) {
+          window.dispatchEvent(
+            new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, {
+              detail: { roomId: target.roomId },
+            }),
+          );
+        } else if (routePortalRoute) {
+          window.dispatchEvent(
+            new CustomEvent<{ route: string; intent: 'in-app' }>('nocturne:navigate', {
+              detail: { route: routePortalRoute, intent: 'in-app' },
+            }),
+          );
         }
       } else if (target.kind === 'workstation' || target.kind === 'display') {
         const displayDef = atlasSelectedRoomId ? getWorldDisplayForRoom(atlasSelectedRoomId) : null;
