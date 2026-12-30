@@ -2074,10 +2074,15 @@ export default function SpatialWorldCanvas() {
             referenceYaw: cameraView.azimuthRad,
             controlScheme: isThirdPerson ? 'camera-relative' : 'character-relative',
             useAcceleration: true,
+            jumpPressed: inputState.jumpPressed,
+            dashPressed: inputState.dashPressed,
           },
           physicsWorld,
           dt,
         );
+        // Ability requests are one-shot edges: holding Space/Q must not auto-repeat.
+        inputState.jumpPressed = false;
+        inputState.dashPressed = false;
         const bob =
           !isThirdPerson &&
           playerState.grounded &&
@@ -2204,6 +2209,9 @@ export default function SpatialWorldCanvas() {
         }
       } else {
         isFirstPersonEyeCamActive = false;
+        // Do not carry queued movement abilities into an aerial/transition camera mode.
+        inputState.jumpPressed = false;
+        inputState.dashPressed = false;
         // Keep physical doors & elevators advancing smoothly even in aerial inspection mode
         stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, dt);
         stepElevators(physicsWorld.elevators, dt);
@@ -3962,8 +3970,11 @@ export default function SpatialWorldCanvas() {
       if (portalTransitionController.isBlockingWorldInput() || isWorldInputSuspended()) return;
       if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
       if (isWorldMovementKey(e.code)) {
+        if (e.code === 'Space' || e.code === 'KeyQ') e.preventDefault();
         interruptChoreography();
-        pressWorldKey(inputState, e.code, { suspended: false });
+        const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
+        if (newlyPressed && e.code === 'Space') inputState.jumpPressed = true;
+        if (newlyPressed && e.code === 'KeyQ') inputState.dashPressed = true;
         scheduleTick();
       } else if (e.code === 'KeyE') {
         performInteract();
