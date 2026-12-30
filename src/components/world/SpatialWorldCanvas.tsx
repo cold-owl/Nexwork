@@ -926,9 +926,14 @@ export default function SpatialWorldCanvas() {
     let isFirstPersonEyeCamActive = false;
     let isThirdPersonActive = false;
     const cameraDoorMap = new Map<string, DoorState>();
+    let cameraDoorSource: DoorState[] | null = null;
     const syncCameraDoorMap = () => {
+      // Door state mutates in place. Only rebuild the camera lookup when the
+      // source registry changes, not on each third-person follow step.
+      if (cameraDoorSource === physicsWorld.doors && cameraDoorMap.size === physicsWorld.doors.length) return;
+      cameraDoorSource = physicsWorld.doors;
       cameraDoorMap.clear();
-      for (const d of physicsWorld.doors) cameraDoorMap.set(d.id, d);
+      for (const door of physicsWorld.doors) cameraDoorMap.set(door.id, door);
     };
     const isCameraColliderSolid = (c: (typeof physicsWorld.colliders)[number]) => {
       if (c.category === 'curb' || c.category === 'railing' || c.category === 'water') return false;
