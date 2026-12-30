@@ -3758,7 +3758,7 @@ export default function SpatialWorldCanvas() {
               new CustomEvent<OpenCollabEventDetail>(NOCTURNE_OPEN_COLLAB_EVENT, {
                 detail: {
                   tab: 'people',
-                  notice: 'Travel to Draftwork Cafeteria, return to City Atlas, or meet nearby participants.',
+                  notice: 'Viewing nearby participants in Draftwork Park.',
                 },
               }),
             );
