@@ -20,6 +20,7 @@ import {
 } from '../lib/nocturneEvents';
 import {
   CLIENT_HEARTBEAT_INTERVAL_MS,
+  MOVE_RATE_LIMIT_MS,
   REALTIME_STATUS_ENDPOINT,
   REALTIME_TICKET_ENDPOINT,
   type ClientRealtimeMessage,
@@ -112,6 +113,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const socketRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const heartbeatTimerRef = useRef<number | null>(null);
+  const movementQueueRef = useRef<LatestValueThrottle<LocalMoveEventDetail> | null>(null);
   const backoffMsRef = useRef(1000);
   const physicalLocationRef = useRef<PhysicalWorldRoomLocation | null>(null);
   /** Hidden tabs are not live in-world participants; keep last position for resume. */
@@ -166,6 +168,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   );
 
   const leaveWorldSession = useCallback(() => {
+    movementQueueRef.current?.clear();
     physicalLocationRef.current = null;
     worldPausedRef.current = false;
     sendRaw({ type: 'world:leave' });
@@ -193,6 +196,27 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   // Physical movement updates presence coordinates AND switches public social room membership
   // automatically while preserving active project-workspace membership.
   useEffect(() => {
+    // The server accepts at most one presence frame every MOVE_RATE_LIMIT_MS.
+    // Coalesce intermediate render frames so the network always receives the
+    // newest pose instead of sending packets the server will silently discard.
+    const movementQueue = createLatestValueThrottle<LocalMoveEventDetail>(
+      MOVE_RATE_LIMIT_MS,
+      (detail) =>
+        sendRaw({
+          type: 'presence:move',
+          x: detail.x,
+          y: detail.y,
+          z: detail.z,
+          yaw: detail.yaw,
+          districtId: detail.districtId,
+          roomId: detail.roomId,
+          ...(detail.locationKind ? { locationKind: detail.locationKind } : {}),
+          ...(detail.buildingId ? { buildingId: detail.buildingId } : {}),
+          ...(detail.stationId ? { stationId: detail.stationId } : {}),
+        }),
+    );
+    movementQueueRef.current = movementQueue;
+
     const onLocalMove = (ev: Event) => {
       const detail = (ev as CustomEvent<LocalMoveEventDetail>).detail;
       if (!detail) return;
@@ -205,18 +229,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       };
       // The first real movement frame after restoration makes the participant live again.
       worldPausedRef.current = false;
-      sendRaw({
-        type: 'presence:move',
-        x: detail.x,
-        y: detail.y,
-        z: detail.z,
-        yaw: detail.yaw,
-        districtId: detail.districtId,
-        roomId: detail.roomId,
-        ...(detail.locationKind ? { locationKind: detail.locationKind } : {}),
-        ...(detail.buildingId ? { buildingId: detail.buildingId } : {}),
-        ...(detail.stationId ? { stationId: detail.stationId } : {}),
-      });
+      movementQueue.enqueue(detail);
       syncMembershipFromWorldAndProject();
     };
     const onWorldLeave = () => {
@@ -224,6 +237,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
     const onVisibilityChange = () => {
       if (!document.hidden || !physicalLocationRef.current || worldPausedRef.current) return;
+      movementQueue.clear();
       // Retain the last physical location locally, but remove this tab from the
       // live public room roster while its renderer/input loop is suspended.
       worldPausedRef.current = true;
@@ -236,6 +250,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       window.removeEventListener(NOCTURNE_LOCAL_MOVE_EVENT, onLocalMove);
       window.removeEventListener(NOCTURNE_WORLD_LEAVE_EVENT, onWorldLeave);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      movementQueue.dispose();
+      if (movementQueueRef.current === movementQueue) movementQueueRef.current = null;
     };
   }, [leaveWorldSession, sendRaw, syncMembershipFromWorldAndProject]);
 
