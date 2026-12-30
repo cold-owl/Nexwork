@@ -1,0 +1,715 @@
+/**
+ * NOCTURNE — Render-to-Physics World Geometry Manifest.
+ *
+ * Pure TypeScript single source of truth (zero React / Three.js / DOM imports)
+ * shared by:
+ * - `src/components/world/nocturneMasterplanBuilder.ts` (civic arrival plazas)
+ * - `src/components/world/nocturneArchitectureBuilder.ts` (atrium props, cafeteria arch, theatre stage)
+ * - `src/lib/nocturneBuildingSpecs.ts` (`buildMasterPhysicsWorld()`)
+ *
+ * Every collision-relevant custom architectural asset is classified explicitly as:
+ * - `'solid'`               — blocks walking & (unless low/transparent) camera boom
+ * - `'walkable-support'`    — floor / raised stage / access step surface supporting feet
+ * - `'non-walkable-volume'` — environmental barrier (e.g. reflecting pools) that blocks walking
+ *                             without acting as a walkable floor or snapping the camera boom
+ * - `'decorative'`          — visual-only dressing with zero collision volume
+ */
+
+import { COMMUNITY_THEATRE_ENTRANCE_LOCAL, COMMUNITY_THEATRE_STAGE } from './communityTheatre.ts';
+import type { AABBCollider, ColliderCategory } from './nocturnePhysics.ts';
+
+export type GeometrySurfaceRole =
+  | 'solid'
+  | 'walkable-support'
+  | 'non-walkable-volume'
+  | 'decorative';
+
+export type FacadeOrientation = 'north' | 'south' | 'east' | 'west';
+
+export interface PlazaHostSpec {
+  districtId: string;
+  worldCenterX: number;
+  worldCenterZ: number;
+  widthM: number;
+  depthM: number;
+  entranceSide: FacadeOrientation;
+}
+
+export interface PlazaLocalBox {
+  id: string;
+  plazaX: number;
+  plazaZ: number;
+  w: number;
+  d: number;
+  minY: number;
+  maxY: number;
+  category: ColliderCategory;
+  role: Exclude<GeometrySurfaceRole, 'decorative'>;
+}
+
+export interface LocalGeometryBox {
+  id: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  minY: number;
+  maxY: number;
+  category: ColliderCategory;
+  role: Exclude<GeometrySurfaceRole, 'decorative'>;
+}
+
+/** Map a runtime `ColliderCategory` to its canonical geometric role. */
+export function classifyColliderRole(category: ColliderCategory): GeometrySurfaceRole {
+  switch (category) {
+    case 'floor':
+      return 'walkable-support';
+    case 'water':
+      return 'non-walkable-volume';
+    case 'wall':
+    case 'ceiling':
+    case 'pillar':
+    case 'railing':
+    case 'furniture':
+    case 'door':
+    case 'curb':
+      return 'solid';
+  }
+}
+
+/**
+ * Shared layout dimensions for ALL 9 megabuilding civic arrival plazas.
+ * Central promenade (`|plazaX| < 7.25`) stays strictly unobstructed so every
+ * building spawn walks cleanly straight into its automatic portal doors.
+ */
+export const CIVIC_PLAZA_LAYOUT = Object.freeze({
+  apron: Object.freeze({
+    extraWidthM: 30,
+    depthM: 52,
+    heightM: 0.96,
+    centerY: -0.38,
+    centerZ: 25,
+  }),
+  promenade: Object.freeze({
+    w: 14.5,
+    h: 0.16,
+    d: 50,
+    centerY: 0.14,
+    centerZ: 24,
+  }),
+  pavingJointZ: Object.freeze([8, 14, 20, 26, 32, 38, 44] as const),
+  lawnStrips: Object.freeze([
+    { id: 'lawn-l', plazaX: -36, plazaZ: 25, w: 16, d: 34, h: 0.14, centerY: 0.08 },
+    { id: 'lawn-r', plazaX: 36, plazaZ: 25, w: 16, d: 34, h: 0.14, centerY: 0.08 },
+  ] as const),
+  pools: Object.freeze([
+    {
+      id: 'pool-l',
+      plazaX: -18,
+      plazaZ: 25,
+      curbW: 14,
+      curbH: 0.34,
+      curbD: 24,
+      curbCenterY: 0.1,
+      waterW: 12.6,
+      waterH: 0.28,
+      waterD: 22.6,
+      waterCenterY: 0.16,
+      /** Raised above `groundY + MAX_STEP_HEIGHT_M * 0.55` and promenade edge so walking into water is blocked. */
+      barrierMaxY: 0.55,
+    },
+    {
+      id: 'pool-r',
+      plazaX: 18,
+      plazaZ: 25,
+      curbW: 14,
+      curbH: 0.34,
+      curbD: 24,
+      curbCenterY: 0.1,
+      waterW: 12.6,
+      waterH: 0.28,
+      waterD: 22.6,
+      waterCenterY: 0.16,
+      barrierMaxY: 0.55,
+    },
+  ] as const),
+  planters: Object.freeze([
+    { id: 'planter-l-14', plazaX: -33, plazaZ: 14, w: 3.8, d: 3.8, h: 0.68 },
+    { id: 'planter-l-36', plazaX: -33, plazaZ: 36, w: 3.8, d: 3.8, h: 0.68 },
+    { id: 'planter-r-14', plazaX: 33, plazaZ: 14, w: 3.8, d: 3.8, h: 0.68 },
+    { id: 'planter-r-36', plazaX: 33, plazaZ: 36, w: 3.8, d: 3.8, h: 0.68 },
+  ] as const),
+  benches: Object.freeze([
+    { id: 'bench-l-22', plazaX: -9.5, plazaZ: 22, w: 0.9, d: 3.8, h: 0.52 },
+    { id: 'bench-l-32', plazaX: -9.5, plazaZ: 32, w: 0.9, d: 3.8, h: 0.52 },
+    { id: 'bench-r-22', plazaX: 9.5, plazaZ: 22, w: 0.9, d: 3.8, h: 0.52 },
+    { id: 'bench-r-32', plazaX: 9.5, plazaZ: 32, w: 0.9, d: 3.8, h: 0.52 },
+  ] as const),
+});
+
+/** Compute the plaza group's world origin and Y rotation matching `buildCivicEntrancePlaza()`. */
+export function getCivicPlazaFrame(spec: PlazaHostSpec): {
+  originX: number;
+  originZ: number;
+  rotY: number;
+  swapsXZ: boolean;
+} {
+  const hw = spec.widthM * 0.5;
+  const hd = spec.depthM * 0.5;
+  let offX = 0;
+  let offZ = 0;
+  let rotY = 0;
+  if (spec.entranceSide === 'north') {
+    offZ = -hd;
+    rotY = Math.PI;
+  } else if (spec.entranceSide === 'south') {
+    offZ = hd;
+    rotY = 0;
+  } else if (spec.entranceSide === 'east') {
+    offX = hw;
+    rotY = Math.PI * 0.5;
+  } else {
+    offX = -hw;
+    rotY = -Math.PI * 0.5;
+  }
+  return {
+    originX: spec.worldCenterX + offX,
+    originZ: spec.worldCenterZ + offZ,
+    rotY,
+    swapsXZ: spec.entranceSide === 'east' || spec.entranceSide === 'west',
+  };
+}
+
+/**
+ * Transform plaza-local coordinates `(plazaX, plazaZ, y)` to world space using the
+ * exact Three.js right-handed Y-up rotation convention (`applyAxisAngle(+Y, rotY)`).
+ */
+export function civicPlazaLocalToWorld(
+  spec: PlazaHostSpec,
+  plazaX: number,
+  plazaZ: number,
+  y = 0,
+): { x: number; y: number; z: number } {
+  const { originX, originZ, rotY } = getCivicPlazaFrame(spec);
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  // Three.js Y-up rotation: x' = x*cos + z*sin, z' = -x*sin + z*cos
+  return {
+    x: originX + plazaX * cos + plazaZ * sin,
+    y,
+    z: originZ - plazaX * sin + plazaZ * cos,
+  };
+}
+
+/** Inverse transform from world `(worldX, worldZ)` back to plaza-local `(plazaX, plazaZ)`. */
+export function civicPlazaWorldToLocal(
+  spec: PlazaHostSpec,
+  worldX: number,
+  worldZ: number,
+): { plazaX: number; plazaZ: number } {
+  const { originX, originZ, rotY } = getCivicPlazaFrame(spec);
+  const dx = worldX - originX;
+  const dz = worldZ - originZ;
+  const cos = Math.cos(-rotY);
+  const sin = Math.sin(-rotY);
+  return {
+    plazaX: dx * cos + dz * sin,
+    plazaZ: -dx * sin + dz * cos,
+  };
+}
+
+/** Transform an axis-aligned plaza-local box into an exact world-space `AABBCollider`. */
+export function civicPlazaLocalToWorldAABB(
+  spec: PlazaHostSpec,
+  box: PlazaLocalBox,
+): AABBCollider {
+  const frame = getCivicPlazaFrame(spec);
+  const center = civicPlazaLocalToWorld(spec, box.plazaX, box.plazaZ, 0);
+  const halfWorldX = (frame.swapsXZ ? box.d : box.w) * 0.5;
+  const halfWorldZ = (frame.swapsXZ ? box.w : box.d) * 0.5;
+  return {
+    id: `${spec.districtId}:plaza:${box.id}`,
+    category: box.category,
+    minX: center.x - halfWorldX,
+    maxX: center.x + halfWorldX,
+    minY: box.minY,
+    maxY: box.maxY,
+    minZ: center.z - halfWorldZ,
+    maxZ: center.z + halfWorldZ,
+  };
+}
+
+/** Enumerate all collision-relevant civic entrance plaza features (pools, planters, benches). */
+export function getCivicPlazaLocalBoxes(): PlazaLocalBox[] {
+  const out: PlazaLocalBox[] = [];
+  for (const pool of CIVIC_PLAZA_LAYOUT.pools) {
+    out.push({
+      id: pool.id,
+      plazaX: pool.plazaX,
+      plazaZ: pool.plazaZ,
+      w: pool.curbW,
+      d: pool.curbD,
+      minY: 0,
+      maxY: pool.barrierMaxY,
+      category: 'water',
+      role: 'non-walkable-volume',
+    });
+  }
+  for (const planter of CIVIC_PLAZA_LAYOUT.planters) {
+    out.push({
+      id: planter.id,
+      plazaX: planter.plazaX,
+      plazaZ: planter.plazaZ,
+      w: planter.w,
+      d: planter.d,
+      minY: 0,
+      maxY: planter.h,
+      category: 'furniture',
+      role: 'solid',
+    });
+  }
+  for (const bench of CIVIC_PLAZA_LAYOUT.benches) {
+    out.push({
+      id: bench.id,
+      plazaX: bench.plazaX,
+      plazaZ: bench.plazaZ,
+      w: bench.w,
+      d: bench.d,
+      minY: 0,
+      maxY: bench.h,
+      category: 'furniture',
+      role: 'solid',
+    });
+  }
+  return out;
+}
+
+export interface AtriumFixtureGeometrySpec {
+  wayfindingColumn: {
+    id: string;
+    x: number;
+    z: number;
+    baseW: number;
+    baseH: number;
+    baseD: number;
+    shaftW: number;
+    shaftH: number;
+    shaftD: number;
+    capW: number;
+    capH: number;
+    capD: number;
+    totalH: number;
+  };
+  planters: readonly {
+    id: string;
+    x: number;
+    z: number;
+    scale: number;
+    /** Bronze rim footprint used for both visual top lip and solid collision clearance. */
+    rimW: number;
+    rimD: number;
+    baseH: number;
+  }[];
+}
+
+/** Shared geometry & collider dimensions for custom ground-atrium architectural fixtures. */
+export function getAtriumFixtureSpecs(
+  districtId: string,
+  atriumWidthM: number,
+  atriumDepthM: number,
+): AtriumFixtureGeometrySpec {
+  const aHalfW = atriumWidthM * 0.5;
+  const aHalfD = atriumDepthM * 0.5;
+  const rawPlanters = [
+    { suffix: 'sw', x: -aHalfW + 2.0, z: aHalfD - 2.0, scale: 1.0 },
+    { suffix: 'se', x: aHalfW - 2.0, z: aHalfD - 2.0, scale: 1.0 },
+    { suffix: 'ne', x: aHalfW - 2.0, z: -aHalfD + 2.0, scale: 0.92 },
+  ];
+  return {
+    wayfindingColumn: {
+      id: `${districtId}:atrium:wayfinder-col`,
+      x: -aHalfW + 2.1,
+      z: -aHalfD + 2.1,
+      baseW: 1.2,
+      baseH: 0.35,
+      baseD: 1.2,
+      shaftW: 0.72,
+      shaftH: 3.6,
+      shaftD: 0.72,
+      capW: 0.88,
+      capH: 0.18,
+      capD: 0.88,
+      totalH: 4.11,
+    },
+    planters: rawPlanters.map((p) => ({
+      id: `${districtId}:atrium:planter-${p.suffix}`,
+      x: p.x,
+      z: p.z,
+      scale: p.scale,
+      rimW: 1.58 * p.scale,
+      rimD: 1.58 * p.scale,
+      baseH: 0.7 * p.scale,
+    })),
+  };
+}
+
+/** Convert atrium custom fixture specs into building-local collider definitions. */
+export function getAtriumFixtureLocalBoxes(
+  districtId: string,
+  atriumWidthM: number,
+  atriumDepthM: number,
+): LocalGeometryBox[] {
+  const fx = getAtriumFixtureSpecs(districtId, atriumWidthM, atriumDepthM);
+  const col = fx.wayfindingColumn;
+  return [
+    {
+      id: col.id,
+      x: col.x,
+      z: col.z,
+      w: col.baseW,
+      d: col.baseD,
+      minY: 0,
+      maxY: col.totalH,
+      category: 'pillar',
+      role: 'solid',
+    },
+    ...fx.planters.map((p): LocalGeometryBox => ({
+      id: p.id,
+      x: p.x,
+      z: p.z,
+      w: p.rimW,
+      d: p.rimD,
+      minY: 0,
+      maxY: p.baseH,
+      category: 'furniture',
+      role: 'solid',
+    })),
+  ];
+}
+
+export const DRAFTWORK_CAFETERIA_ARCH = Object.freeze({
+  x: 12.6,
+  postZ: Object.freeze([5.95, 8.85] as const),
+  baseW: 0.52,
+  baseH: 0.34,
+  baseD: 0.52,
+  postW: 0.34,
+  postH: 3.2,
+  postD: 0.34,
+  lintelW: 0.38,
+  lintelH: 0.34,
+  lintelD: 3.45,
+  lintelCenterY: 3.58,
+  totalH: 3.81,
+  centerZ: 7.4,
+});
+
+export function getCafeteriaArchwayLocalBoxes(): LocalGeometryBox[] {
+  return DRAFTWORK_CAFETERIA_ARCH.postZ.map((az, idx): LocalGeometryBox => ({
+    id: `commons:cafeteria:arch-post-${idx === 0 ? 'n' : 's'}`,
+    x: DRAFTWORK_CAFETERIA_ARCH.x,
+    z: az,
+    w: DRAFTWORK_CAFETERIA_ARCH.baseW,
+    d: DRAFTWORK_CAFETERIA_ARCH.baseD,
+    minY: 0,
+    maxY: DRAFTWORK_CAFETERIA_ARCH.totalH,
+    category: 'pillar',
+    role: 'solid',
+  }));
+}
+
+export const COMMUNITY_THEATRE_GEOMETRY = Object.freeze({
+  entrance: Object.freeze({
+    x: COMMUNITY_THEATRE_ENTRANCE_LOCAL.x,
+    z: COMMUNITY_THEATRE_ENTRANCE_LOCAL.z,
+    widthM: COMMUNITY_THEATRE_ENTRANCE_LOCAL.widthM,
+    heightM: COMMUNITY_THEATRE_ENTRANCE_LOCAL.heightM,
+    postBaseW: 0.58,
+    postBaseH: 0.4,
+    postBaseD: 0.58,
+    postW: 0.42,
+    bollardOffsetX: 0.85,
+    bollardOffsetZ: 0.55,
+    bollardDia: 0.16,
+    bollardH: 0.92,
+    bollardCapH: 0.16,
+  }),
+  stage: Object.freeze({
+    x: COMMUNITY_THEATRE_STAGE.x,
+    z: COMMUNITY_THEATRE_STAGE.z,
+    w: COMMUNITY_THEATRE_STAGE.w,
+    d: COMMUNITY_THEATRE_STAGE.d,
+    h: COMMUNITY_THEATRE_STAGE.h,
+    stepW: 2.1,
+    stepD: 0.55,
+    stepH: COMMUNITY_THEATRE_STAGE.h * 0.5,
+    stepInsetX: 1.35,
+    stepCenterZ: COMMUNITY_THEATRE_STAGE.z - COMMUNITY_THEATRE_STAGE.d * 0.5 - 0.28,
+    prosceniumHalfSpan: COMMUNITY_THEATRE_STAGE.prosceniumHalfSpan,
+    prosceniumZ: COMMUNITY_THEATRE_STAGE.z - 2.05,
+    prosceniumColW: 0.44,
+    prosceniumBaseW: 0.52,
+    prosceniumBeamY: 4.66,
+    bannerY: 4.14,
+  }),
+});
+
+/** Building-local colliders & walkable surfaces for the Commons Community Theatre. */
+export function getCommunityTheatreLocalBoxes(): LocalGeometryBox[] {
+  const ent = COMMUNITY_THEATRE_GEOMETRY.entrance;
+  const st = COMMUNITY_THEATRE_GEOMETRY.stage;
+  const halfEnt = ent.widthM * 0.5;
+  const boxes: LocalGeometryBox[] = [
+    // Raised presentation stage deck (walkable elevated floor surface)
+    {
+      id: 'commons:theatre:stage-deck',
+      x: st.x,
+      z: st.z,
+      w: st.w,
+      d: st.d,
+      minY: 0,
+      maxY: st.h,
+      category: 'floor',
+      role: 'walkable-support',
+    },
+  ];
+
+  for (const side of [-1, 1] as const) {
+    const label = side < 0 ? 'w' : 'e';
+    const entPostX = ent.x + side * halfEnt;
+    // Entrance archway piers
+    boxes.push({
+      id: `commons:theatre:arch-post-${label}`,
+      x: entPostX,
+      z: ent.z,
+      w: ent.postBaseW,
+      d: ent.postBaseD,
+      minY: 0,
+      maxY: ent.heightM + 0.46,
+      category: 'pillar',
+      role: 'solid',
+    });
+    // Entrance stanchion bollards
+    boxes.push({
+      id: `commons:theatre:bollard-${label}`,
+      x: entPostX + side * ent.bollardOffsetX,
+      z: ent.z + ent.bollardOffsetZ,
+      w: ent.bollardDia + 0.08,
+      d: ent.bollardDia + 0.08,
+      minY: 0,
+      maxY: ent.bollardH + ent.bollardCapH * 0.5,
+      category: 'pillar',
+      role: 'solid',
+    });
+    // Side stage access steps (half stage height = 0.28 m <= MAX_STEP_HEIGHT_M = 0.42 m)
+    boxes.push({
+      id: `commons:theatre:stage-step-${label}`,
+      x: st.x + side * (st.w * 0.5 - st.stepInsetX),
+      z: st.stepCenterZ,
+      w: st.stepW,
+      d: st.stepD,
+      minY: 0,
+      maxY: st.stepH,
+      category: 'floor',
+      role: 'walkable-support',
+    });
+    // Proscenium support columns seated on top of stage deck
+    boxes.push({
+      id: `commons:theatre:proscenium-col-${label}`,
+      x: st.x + side * st.prosceniumHalfSpan,
+      z: st.prosceniumZ,
+      w: st.prosceniumBaseW,
+      d: st.prosceniumBaseW,
+      minY: st.h,
+      maxY: st.prosceniumBeamY,
+      category: 'pillar',
+      role: 'solid',
+    });
+  }
+
+  return boxes;
+}
+
+export interface RenderPhysicsAssetMapping {
+  assetKey: string;
+  sourceBuilder: 'nocturneMasterplanBuilder.ts' | 'nocturneArchitectureBuilder.ts' | 'nocturneArchitectureKit.ts';
+  role: GeometrySurfaceRole;
+  colliderCategory: ColliderCategory | null;
+  colliderIdPattern: string;
+  notes: string;
+}
+
+/**
+ * Explicit reconciliation matrix tying every custom rendered architectural asset
+ * to its physics representation (or marking it intentionally decorative).
+ */
+export const RENDER_PHYSICS_ASSET_MANIFEST: readonly RenderPhysicsAssetMapping[] = Object.freeze([
+  {
+    assetKey: 'plaza-reflecting-pools',
+    sourceBuilder: 'nocturneMasterplanBuilder.ts',
+    role: 'non-walkable-volume',
+    colliderCategory: 'water',
+    colliderIdPattern: '{districtId}:plaza:pool-{l|r}',
+    notes: 'Twin reflecting pools on all 9 civic plazas block walking without snapping camera boom.',
+  },
+  {
+    assetKey: 'plaza-granite-planters',
+    sourceBuilder: 'nocturneMasterplanBuilder.ts',
+    role: 'solid',
+    colliderCategory: 'furniture',
+    colliderIdPattern: '{districtId}:plaza:planter-{l|r}-{14|36}',
+    notes: 'Four granite tree planters per civic plaza.',
+  },
+  {
+    assetKey: 'plaza-timber-benches',
+    sourceBuilder: 'nocturneMasterplanBuilder.ts',
+    role: 'solid',
+    colliderCategory: 'furniture',
+    colliderIdPattern: '{districtId}:plaza:bench-{l|r}-{22|32}',
+    notes: 'Four timber promenade benches per civic plaza.',
+  },
+  {
+    assetKey: 'draftwork-park-furniture',
+    sourceBuilder: 'nocturneMasterplanBuilder.ts',
+    role: 'solid',
+    colliderCategory: 'furniture',
+    colliderIdPattern: 'commons:park:*',
+    notes: 'Poolside benches, lawn tables, garden planters, lanterns, and wayfinder.',
+  },
+  {
+    assetKey: 'plaza-apron-promenade-lawn-ripples-canopies',
+    sourceBuilder: 'nocturneMasterplanBuilder.ts',
+    role: 'decorative',
+    colliderCategory: null,
+    colliderIdPattern: 'none',
+    notes: 'Flush ground paving, joint inlays, lawn strips, water ripple rings, and elevated tree crowns.',
+  },
+  {
+    assetKey: 'atrium-wayfinding-column',
+    sourceBuilder: 'nocturneArchitectureBuilder.ts',
+    role: 'solid',
+    colliderCategory: 'pillar',
+    colliderIdPattern: '{districtId}:atrium:wayfinder-col',
+    notes: 'NW ground-atrium timber/travertine wayfinding column.',
+  },
+  {
+    assetKey: 'atrium-indoor-planters',
+    sourceBuilder: 'nocturneArchitectureBuilder.ts',
+    role: 'solid',
+    colliderCategory: 'furniture',
+    colliderIdPattern: '{districtId}:atrium:planter-{sw|se|ne}',
+    notes: 'Three corner indoor planters in every megabuilding ground atrium.',
+  },
+  {
+    assetKey: 'cafeteria-archway-posts',
+    sourceBuilder: 'nocturneArchitectureBuilder.ts',
+    role: 'solid',
+    colliderCategory: 'pillar',
+    colliderIdPattern: 'commons:cafeteria:arch-post-{n|s}',
+    notes: 'Twin East arrival posts framing Draftwork Cafeteria entrance.',
+  },
+  {
+    assetKey: 'cafeteria-furniture',
+    sourceBuilder: 'nocturneArchitectureBuilder.ts',
+    role: 'solid',
+    colliderCategory: 'furniture',
+    colliderIdPattern: 'commons:cafeteria:*',
+    notes: 'Espresso counter, welcome kiosk, 4 gathering tables, benches, and chairs.',
+  },
+  {
+    assetKey: 'theatre-entrance-arch-and-bollards',
+    sourceBuilder: 'nocturneArchitectureBuilder.ts',
+    role: 'solid',
+    colliderCategory: 'pillar',
+    colliderIdPattern: 'commons:theatre:{arch-post|bollard}-{w|e}',
+    notes: 'Entrance piers and stanchion bollards flanking auditorium doorway.',
+  },
+  {
+    assetKey: 'theatre-stage-deck',
+    sourceBuilder: 'nocturneArchitectureBuilder.ts',
+    role: 'walkable-support',
+    colliderCategory: 'floor',
+    colliderIdPattern: 'commons:theatre:stage-deck',
+    notes: 'Elevated 0.56 m presentation stage floor.',
+  },
+  {
+    assetKey: 'theatre-stage-access-steps',
+    sourceBuilder: 'nocturneArchitectureBuilder.ts',
+    role: 'walkable-support',
+    colliderCategory: 'floor',
+    colliderIdPattern: 'commons:theatre:stage-step-{w|e}',
+    notes: 'Two 0.28 m side access steps connecting auditorium floor (0 m) to stage (0.56 m).',
+  },
+  {
+    assetKey: 'theatre-proscenium-columns',
+    sourceBuilder: 'nocturneArchitectureBuilder.ts',
+    role: 'solid',
+    colliderCategory: 'pillar',
+    colliderIdPattern: 'commons:theatre:proscenium-col-{w|e}',
+    notes: 'Twin vertical proscenium piers resting on top of the 0.56 m stage.',
+  },
+  {
+    assetKey: 'theatre-podium',
+    sourceBuilder: 'nocturneArchitectureKit.ts',
+    role: 'solid',
+    colliderCategory: 'furniture',
+    colliderIdPattern: 'cm-events-pavilion:ws',
+    notes: 'Speaker podium seated flush at baseY = stage height (0.56 m).',
+  },
+  {
+    assetKey: 'theatre-beam-banner-runner-pendants',
+    sourceBuilder: 'nocturneArchitectureBuilder.ts',
+    role: 'decorative',
+    colliderCategory: null,
+    colliderIdPattern: 'none',
+    notes: 'Overhead proscenium header/banner, floor runner carpet, woven rugs, pinboards, and pendant lights.',
+  },
+  {
+    assetKey: 'building-structural-shell-slabs-railings',
+    sourceBuilder: 'nocturneArchitectureBuilder.ts',
+    role: 'solid',
+    colliderCategory: 'wall',
+    colliderIdPattern: '{districtId}:{ext|slab|rail|col|el}:*',
+    notes: 'Structural walls/partitions/columns/railings (solid), floor slabs (walkable-support), main portal door.',
+  },
+]);
+
+export interface ColliderValidationResult {
+  valid: boolean;
+  duplicateIds: string[];
+  invalidBoundIds: string[];
+  totalColliders: number;
+}
+
+/** Validate collider registry integrity: unique IDs and finite positive bounds. */
+export function validatePhysicsWorldColliders(
+  colliders: readonly AABBCollider[],
+): ColliderValidationResult {
+  const seen = new Set<string>();
+  const duplicateIds: string[] = [];
+  const invalidBoundIds: string[] = [];
+
+  for (const c of colliders) {
+    if (!c.id || seen.has(c.id)) {
+      duplicateIds.push(c.id || '<empty>');
+    } else {
+      seen.add(c.id);
+    }
+    const vals = [c.minX, c.maxX, c.minY, c.maxY, c.minZ, c.maxZ];
+    const ok =
+      vals.every(Number.isFinite) &&
+      c.minX < c.maxX &&
+      c.minY < c.maxY &&
+      c.minZ < c.maxZ;
+    if (!ok) {
+      invalidBoundIds.push(c.id);
+    }
+  }
+
+  return {
+    valid: duplicateIds.length === 0 && invalidBoundIds.length === 0,
+    duplicateIds,
+    invalidBoundIds,
+    totalColliders: colliders.length,
+  };
+}

@@ -19,6 +19,7 @@ import {
 import { useAuth } from '../../app/AuthContext';
 import { useWorld } from '../../app/WorldContext';
 import { apiRequest } from '../../services/api';
+import { escapeArbiter } from '../../lib/inputArbitration';
 import {
   COMPENSATION_LABELS,
   ORG_TYPE_LABELS,
@@ -120,11 +121,16 @@ export default function HiringHallPanel({
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return escapeArbiter.register({
+      id: 'hiring-hall-panel',
+      priority: 'modal-dialog',
+      isModalDialog: true,
+      allowInEditable: true,
+      handle: () => {
+        onClose();
+        return true;
+      },
+    });
   }, [open, onClose]);
 
   const loadData = useCallback(async () => {

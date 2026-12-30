@@ -55,6 +55,13 @@ import {
   DRAFTWORK_PARK_INTERACTABLES,
   parkPlazaLocalToWorld,
 } from './draftworkPark';
+import {
+  civicPlazaLocalToWorldAABB,
+  getAtriumFixtureLocalBoxes,
+  getCafeteriaArchwayLocalBoxes,
+  getCivicPlazaLocalBoxes,
+  getCommunityTheatreLocalBoxes,
+} from './worldGeometryManifest';
 
 export type BuildingFacadeSide = 'north' | 'south' | 'east' | 'west';
 
@@ -93,6 +100,8 @@ export interface FurnitureSpec {
   w: number;
   d: number;
   h: number;
+  /** Optional local elevation above floorY (e.g. stage-mounted podium). */
+  baseY?: number;
 }
 
 export interface StairFlightSpec {
@@ -747,6 +756,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
             w: f.w,
             d: f.d,
             h: f.h,
+            ...(f.baseY !== undefined ? { baseY: f.baseY } : {}),
           });
         }
         interactables.push({
@@ -885,6 +895,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
             w: f.w,
             d: f.d,
             h: f.h,
+            ...(f.baseY !== undefined ? { baseY: f.baseY } : {}),
           });
         }
 
@@ -1103,10 +1114,19 @@ export function buildMasterPhysicsWorld(): {
   interactables: WorldBuildingInteractable[];
 } {
   const colliders: AABBCollider[] = [];
+  const registeredColliderIds = new Set<string>();
+  const registerCollider = (col: AABBCollider): void => {
+    if (!col.id || registeredColliderIds.has(col.id)) {
+      throw new Error(`Duplicate or empty physics collider id: "${col.id}"`);
+    }
+    registeredColliderIds.add(col.id);
+    colliders.push(col);
+  };
   const stairs: StairVolume[] = [];
   const doors: DoorState[] = [];
   const elevators: ElevatorState[] = [];
   const interactables: WorldBuildingInteractable[] = [];
+  const sharedPlazaBoxes = getCivicPlazaLocalBoxes();
 
   for (const b of MEGABUILDING_SPECS) {
     const ox = b.worldCenterX;
@@ -1122,7 +1142,7 @@ export function buildMasterPhysicsWorld(): {
             : w.kind === 'pillar'
               ? 'pillar'
               : 'wall';
-      colliders.push({
+      registerCollider({
         id: w.id,
         category: cat,
         minX: ox + w.x - w.w * 0.5,
@@ -1134,10 +1154,10 @@ export function buildMasterPhysicsWorld(): {
       });
     }
 
-    // 2. Furniture colliders
+    // 2. Furniture colliders (respecting optional elevated baseY e.g. stage podium)
     for (const f of b.furniture) {
-      const flY = b.floors[f.floorIndex]?.elevationY ?? 0;
-      colliders.push({
+      const flY = (b.floors[f.floorIndex]?.elevationY ?? 0) + (f.baseY ?? 0);
+      registerCollider({
         id: f.id,
         category: 'furniture',
         minX: ox + f.x - f.w * 0.5,
@@ -1166,7 +1186,7 @@ export function buildMasterPhysicsWorld(): {
       minZ: oz + dLocalZ - (isHorizontal ? doorThick * 0.5 : b.doorWidthM * 0.5),
       maxZ: oz + dLocalZ + (isHorizontal ? doorThick * 0.5 : b.doorWidthM * 0.5),
     };
-    colliders.push(doorCollider);
+    registerCollider(doorCollider);
     doors.push({
       id: doorId,
       centerX: ox + dLocalX,
@@ -1243,14 +1263,45 @@ export function buildMasterPhysicsWorld(): {
       });
     }
 
-    // 7. Draftwork Park outdoor plaza furniture colliders & social/travel interactables
+    // 7. Civic entrance plaza colliders for ALL 9 megabuildings (pools, granite planters, plaza benches)
+    for (const box of sharedPlazaBoxes) {
+      registerCollider(civicPlazaLocalToWorldAABB(b, box));
+    }
+
+    // 8. Ground-atrium custom fixtures (wayfinding column + 3 corner planters)
+    for (const fx of getAtriumFixtureLocalBoxes(b.districtId, b.atriumWidthM, b.atriumDepthM)) {
+      registerCollider({
+        id: fx.id,
+        category: fx.category,
+        minX: ox + fx.x - fx.w * 0.5,
+        maxX: ox + fx.x + fx.w * 0.5,
+        minY: fx.minY,
+        maxY: fx.maxY,
+        minZ: oz + fx.z - fx.d * 0.5,
+        maxZ: oz + fx.z + fx.d * 0.5,
+      });
+    }
+
+    // 9. Commons custom architecture: Draftwork Cafeteria arch, Community Theatre stage/steps/arch/proscenium, & Draftwork Park
     if (b.districtId === 'commons') {
+      for (const box of [...getCafeteriaArchwayLocalBoxes(), ...getCommunityTheatreLocalBoxes()]) {
+        registerCollider({
+          id: box.id,
+          category: box.category,
+          minX: ox + box.x - box.w * 0.5,
+          maxX: ox + box.x + box.w * 0.5,
+          minY: box.minY,
+          maxY: box.maxY,
+          minZ: oz + box.z - box.d * 0.5,
+          maxZ: oz + box.z + box.d * 0.5,
+        });
+      }
       for (const f of DRAFTWORK_PARK_FURNITURE) {
         // Plaza uses rotY = +PI/2: plazaZ maps to world X, plazaX maps to world -Z
         const wpos = parkPlazaLocalToWorld(ox, oz, f.plazaX, f.plazaZ, f.baseY);
         const halfWorldX = f.d * 0.5;
         const halfWorldZ = f.w * 0.5;
-        colliders.push({
+        registerCollider({
           id: f.id,
           category: 'furniture',
           minX: wpos.x - halfWorldX,

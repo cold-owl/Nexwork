@@ -3,12 +3,12 @@ import { Compass, Maximize2, Minimize2, X } from 'lucide-react';
 import {
   TOP_BAR_HEIGHT_PX,
   computeWorkspaceContainerHeightPx,
-  isEditableEventTarget,
   resolveWorkspaceEscapeAction,
   type AdaptiveViewportMetrics,
   type AdaptiveWorkspaceLayoutSpec,
   type WorkspaceControlIdentity,
 } from '../../lib/adaptiveWorkspace';
+import { escapeArbiter } from '../../lib/inputArbitration';
 
 interface AdaptiveWorkspaceHostProps {
   layout: AdaptiveWorkspaceLayoutSpec;
@@ -119,30 +119,61 @@ export function AdaptiveWorkspaceHost({
     };
   }, []);
 
-  // Scoped Escape key handling: active only while visible or while a portal animation is running
+  // Scoped Escape key handling via authoritative arbiter: portal cancellation outranks workspace close
   useEffect(() => {
     if (!isVisible && !portalActive) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const action = resolveWorkspaceEscapeAction({
-        key: e.key,
-        code: e.code,
-        workspaceOpen: isVisible,
-        portalActive,
-        isEditable: isEditableEventTarget(target),
-        hasOpenDialog: Boolean(document.querySelector('[role="dialog"]')),
-        defaultPrevented: e.defaultPrevented,
-      });
-      if (action === 'cancel-portal') {
-        e.preventDefault();
-        onCancelPortal();
-      } else if (action === 'close-workspace') {
-        e.preventDefault();
-        onReturnToWorld();
-      }
+    const cleanups: Array<() => void> = [];
+    if (portalActive) {
+      cleanups.push(
+        escapeArbiter.register({
+          id: 'adaptive-workspace-portal',
+          priority: 'portal-transition',
+          handle: (ctx) => {
+            const action = resolveWorkspaceEscapeAction({
+              key: ctx.key,
+              code: ctx.code,
+              workspaceOpen: false,
+              portalActive: true,
+              isEditable: Boolean(ctx.isEditable),
+              hasOpenDialog: Boolean(ctx.hasExternalDialog),
+              defaultPrevented: ctx.defaultPrevented,
+            });
+            if (action === 'cancel-portal') {
+              onCancelPortal();
+              return true;
+            }
+            return false;
+          },
+        }),
+      );
+    }
+    if (isVisible) {
+      cleanups.push(
+        escapeArbiter.register({
+          id: 'adaptive-workspace-panel',
+          priority: 'workspace-panel',
+          handle: (ctx) => {
+            const action = resolveWorkspaceEscapeAction({
+              key: ctx.key,
+              code: ctx.code,
+              workspaceOpen: true,
+              portalActive: false,
+              isEditable: Boolean(ctx.isEditable),
+              hasOpenDialog: Boolean(ctx.hasExternalDialog),
+              defaultPrevented: ctx.defaultPrevented,
+            });
+            if (action === 'close-workspace') {
+              onReturnToWorld();
+              return true;
+            }
+            return false;
+          },
+        }),
+      );
+    }
+    return () => {
+      for (const cleanup of cleanups) cleanup();
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
   }, [isVisible, portalActive, onCancelPortal, onReturnToWorld]);
 
   // Stop wheel / pointer / touch events on the open workspace frame from leaking to the world canvas

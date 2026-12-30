@@ -7,6 +7,33 @@ import { usePersonalization } from '../../app/PersonalizationContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useWorld } from '../../app/WorldContext';
 import {
+  canTriggerWorldClick,
+  classifyWorldPointerDown,
+  escapeArbiter,
+  isPrimaryMouseButton,
+} from '../../lib/inputArbitration';
+import {
+  applyRenderedCameraPose,
+  commitDesiredPose,
+  composeRenderedPose,
+  createCameraOrchestratorState,
+  resolveActiveCameraTransitionOwner,
+  resolveCameraPoseForMode,
+  resolveEffectiveFov,
+  resolveFirstPersonEyePose,
+  resolveResizeCameraPolicy,
+  resolveThirdPersonRigPose,
+  stepCameraOrchestrator,
+  type CameraPose,
+  type CameraTransitionOwner,
+} from '../../lib/cameraOrchestrator';
+import {
+  computeHorizontalForward,
+  createCameraViewAngles,
+  stepCameraViewAngles,
+  type CameraViewAngles,
+} from '../../lib/characterLocomotion';
+import {
   canActivateRegistryEntry,
   getRegistryEntryById,
   resolveInteractionVisualState,
@@ -196,6 +223,7 @@ import {
   getCafeteriaInteractableSpec,
   getCafeteriaTableById,
   getDraftworkCafeteriaSpawnWorld,
+  getDraftworkCafeteriaTableGatherPoseWorld,
 } from '../../lib/draftworkCafeteria';
 import {
   getDraftworkParkSpawnWorld,
@@ -490,19 +518,90 @@ export default function SpatialWorldCanvas() {
       panelOpen: panelOpenRef.current,
       activeTab: telemetryRef.current?.activeTab,
     });
-    camera.position.set(initPose.position.x, initPose.position.y, initPose.position.z);
-    const baseCameraPos = camera.position.clone();
+    const baseCameraPos = new THREE.Vector3(initPose.position.x, initPose.position.y, initPose.position.z);
     const currentTarget = new THREE.Vector3(initPose.target.x, initPose.target.y, initPose.target.z);
     const desiredPos = new THREE.Vector3(initPose.position.x, initPose.position.y, initPose.position.z);
     const desiredTarget = new THREE.Vector3(initPose.target.x, initPose.target.y, initPose.target.z);
-    const flightStartPos = desiredPos.clone();
     let flightTotalDist = 0;
     let targetFov = initialAtlasPose?.fov ?? WORLD_DEFAULT_FOV;
     let lastViewMode: typeof viewModeRef.current = viewModeRef.current;
     let preOverviewDistrict: WorldDistrictId | null = null;
     let preOverviewPos: THREE.Vector3 | null = null;
     let preOverviewTarget: THREE.Vector3 | null = null;
-    camera.lookAt(currentTarget);
+
+    // Single authoritative camera orchestrator separating desired, interpolated, and rendered pose
+    const cameraOrch = createCameraOrchestratorState(
+      settingsRef.current.cameraMode,
+      {
+        position: { x: initPose.position.x, y: initPose.position.y, z: initPose.position.z },
+        target: { x: initPose.target.x, y: initPose.target.y, z: initPose.target.z },
+        fov: targetFov,
+        source: initialAtlasPose ? 'atlas-overview' : 'orbit-state',
+      },
+      camera.aspect,
+    );
+    const syncOrchToVectors = () => {
+      desiredPos.set(cameraOrch.desired.position.x, cameraOrch.desired.position.y, cameraOrch.desired.position.z);
+      desiredTarget.set(cameraOrch.desired.target.x, cameraOrch.desired.target.y, cameraOrch.desired.target.z);
+      baseCameraPos.set(
+        cameraOrch.interpolated.position.x,
+        cameraOrch.interpolated.position.y,
+        cameraOrch.interpolated.position.z,
+      );
+      currentTarget.set(
+        cameraOrch.interpolated.target.x,
+        cameraOrch.interpolated.target.y,
+        cameraOrch.interpolated.target.z,
+      );
+      flightTotalDist = cameraOrch.flightTotalDist;
+    };
+    const commitCameraToThree = (options?: {
+      quaternionOverride?: boolean;
+      forceProjectionUpdate?: boolean;
+    }) => {
+      const useQuat = Boolean(options?.quaternionOverride ?? cameraOrch.quaternionOverride);
+      if (useQuat) {
+        cameraOrch.rendered.quaternion = {
+          x: camera.quaternion.x,
+          y: camera.quaternion.y,
+          z: camera.quaternion.z,
+          w: camera.quaternion.w,
+        };
+      }
+      applyRenderedCameraPose(camera, cameraOrch.rendered, {
+        quaternionOverride: useQuat,
+        forceProjectionUpdate: options?.forceProjectionUpdate,
+      });
+    };
+    const commitPoseIntent = (
+      pose: CameraPose,
+      options?: {
+        snap?: boolean;
+        quaternionOverride?: boolean;
+        trackFlight?: boolean;
+        commitNow?: boolean;
+        forceProjectionUpdate?: boolean;
+      },
+    ) => {
+      cameraOrch.mode = settingsRef.current.cameraMode;
+      commitDesiredPose(cameraOrch, pose, options);
+      targetFov = pose.fov;
+      syncOrchToVectors();
+      if (options?.snap || options?.commitNow) {
+        composeRenderedPose(cameraOrch, {
+          aspect: camera.aspect,
+          idleParallaxEnabled: false,
+          quaternionOverride: options?.quaternionOverride,
+        });
+        if (options?.commitNow) {
+          commitCameraToThree({
+            quaternionOverride: options?.quaternionOverride,
+            forceProjectionUpdate: options?.forceProjectionUpdate,
+          });
+        }
+      }
+    };
+    commitCameraToThree({ forceProjectionUpdate: true });
 
     const isDarkInit = themeRef.current === 'dark';
     const buildEnvTarget = (): THREE.WebGLRenderTarget => {
@@ -672,6 +771,7 @@ export default function SpatialWorldCanvas() {
           const ps = destSt.platformSpawn;
           playerState = createInitialPlayerState(ps.x, ps.y, ps.z, ps.yaw);
         }
+        commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
       }
       window.dispatchEvent(
         new CustomEvent<TransitJourneySnapshot>(NOCTURNE_TRANSIT_JOURNEY_EVENT, {
@@ -728,28 +828,59 @@ export default function SpatialWorldCanvas() {
       for (const d of physicsWorld.doors) cameraDoorMap.set(d.id, d);
     };
     const isCameraColliderSolid = (c: (typeof physicsWorld.colliders)[number]) => {
-      if (c.category === 'curb' || c.category === 'railing') return false;
+      if (c.category === 'curb' || c.category === 'railing' || c.category === 'water') return false;
       return isColliderActive(c, cameraDoorMap);
     };
     syncCameraDoorMap();
+    let cameraView: CameraViewAngles = createCameraViewAngles(playerState.yaw, playerState.pitch);
+    const syncCameraViewToPlayer = () => {
+      cameraView = createCameraViewAngles(playerState.yaw, playerState.pitch);
+    };
     let thirdPersonState = createInitialThirdPersonCameraState(
-      playerState,
+      { ...playerState, yaw: cameraView.azimuthRad, pitch: cameraView.elevationRad },
       settingsRef.current.thirdPersonDistanceM,
       physicsWorld.colliders,
       { doorMap: cameraDoorMap, isColliderSolid: isCameraColliderSolid },
     );
-    const snapThirdPersonToPlayer = () => {
-      syncCameraDoorMap();
-      thirdPersonState = createInitialThirdPersonCameraState(
-        playerState,
-        settingsRef.current.thirdPersonDistanceM,
-        physicsWorld.colliders,
-        { doorMap: cameraDoorMap, isColliderSolid: isCameraColliderSolid },
-      );
-      baseCameraPos.set(thirdPersonState.camX, thirdPersonState.camY, thirdPersonState.camZ);
-      desiredPos.copy(baseCameraPos);
-      desiredTarget.set(thirdPersonState.focusX, thirdPersonState.focusY, thirdPersonState.focusZ);
-      currentTarget.copy(desiredTarget);
+    const commitPlayerModePose = (opts?: {
+      splitDesktop?: boolean;
+      insideDisplayRoom?: boolean;
+      hudFov?: number | null;
+      firstPersonFov?: number;
+      snap?: boolean;
+      commitNow?: boolean;
+      forceThirdPersonSnap?: boolean;
+      trackFlight?: boolean;
+      syncView?: boolean;
+    }) => {
+      if (opts?.syncView || opts?.forceThirdPersonSnap) {
+        syncCameraViewToPlayer();
+      }
+      if (settingsRef.current.cameraMode === 'third-person' && opts?.forceThirdPersonSnap !== false) {
+        syncCameraDoorMap();
+        thirdPersonState = createInitialThirdPersonCameraState(
+          { ...playerState, yaw: cameraView.azimuthRad, pitch: cameraView.elevationRad },
+          settingsRef.current.thirdPersonDistanceM,
+          physicsWorld.colliders,
+          { doorMap: cameraDoorMap, isColliderSolid: isCameraColliderSolid },
+        );
+      }
+      const modePose = resolveCameraPoseForMode({
+        mode: settingsRef.current.cameraMode,
+        player: playerState,
+        thirdPersonRig: thirdPersonState,
+        eyeHeightM: PLAYER_EYE_HEIGHT_M,
+        defaultOrbitFov: WORLD_DEFAULT_FOV,
+        splitDesktop: opts?.splitDesktop,
+        insideDisplayRoom: opts?.insideDisplayRoom,
+        hudFov: opts?.hudFov,
+        firstPersonFov: opts?.firstPersonFov,
+      });
+      commitPoseIntent(modePose, {
+        snap: opts?.snap,
+        commitNow: opts?.commitNow,
+        trackFlight: opts?.trackFlight,
+      });
     };
     applyAvatarColorRef.current = (hex: number) => {
       localCharacter.setCoatColor(hex);
@@ -790,24 +921,14 @@ export default function SpatialWorldCanvas() {
       localCharacter.applyPose(next.pose);
     };
     if (isWalkingCameraMode(settingsRef.current.cameraMode) && viewModeRef.current !== 'overview' && !isSanctuaryRef.current) {
-      if (settingsRef.current.cameraMode === 'third-person') {
-        snapThirdPersonToPlayer();
-        camera.position.copy(baseCameraPos);
-      } else {
-        camera.position.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
-        baseCameraPos.copy(camera.position);
-        desiredPos.copy(camera.position);
-        desiredTarget.set(
-          playerState.x + Math.sin(playerState.yaw) * 24,
-          playerState.y + PLAYER_EYE_HEIGHT_M,
-          playerState.z + Math.cos(playerState.yaw) * 24,
-        );
-        currentTarget.copy(desiredTarget);
-      }
-      const initAspectBoost = camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0;
-      camera.fov = 62 + initAspectBoost;
-      camera.updateProjectionMatrix();
-      camera.lookAt(currentTarget);
+      commitPlayerModePose({
+        firstPersonFov: 62,
+        hudFov: 62,
+        snap: true,
+        commitNow: true,
+        forceThirdPersonSnap: true,
+      });
+      commitCameraToThree({ forceProjectionUpdate: true });
     }
 
     let lastOrientationEmit = 0;
@@ -1206,6 +1327,10 @@ export default function SpatialWorldCanvas() {
           y: Math.round(camera.position.y * 100) / 100,
           z: Math.round(camera.position.z * 100) / 100,
         },
+        cameraView: {
+          azimuthRad: Math.round(cameraView.azimuthRad * 1000) / 1000,
+          elevationRad: Math.round(cameraView.elevationRad * 1000) / 1000,
+        },
       },
       remoteAvatars: remoteAvatars.getDebugSnapshot(),
     });
@@ -1297,36 +1422,37 @@ export default function SpatialWorldCanvas() {
       const s = settingsRef.current;
       applyQualityProfileLive(currentQualityProfile, false);
 
-      // Clean separation between Human Walk mode (capsule physics) & Aerial Inspection mode (orbit)
+      // Clean separation between Human Walk modes (first-person / third-person) & Aerial Orbit mode
       if (s.cameraMode !== prevCameraMode) {
         prevCameraMode = s.cameraMode;
         invalidateInput('camera-mode-change');
+        cameraOrch.mode = s.cameraMode;
         if (s.cameraMode === 'first-person') {
           masterplanRoamActive = true;
           activeChoreography = null;
           // ALWAYS restore last valid grounded physical capsule state — never teleport inside walls
-          baseCameraPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
-          desiredPos.copy(baseCameraPos);
-          const cosP = Math.cos(playerState.pitch);
-          desiredTarget.set(
-            playerState.x + Math.sin(playerState.yaw) * cosP * 24,
-            playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24,
-            playerState.z + Math.cos(playerState.yaw) * cosP * 24,
-          );
-          currentTarget.copy(desiredTarget);
-          targetFov = 62;
+          commitPlayerModePose({
+            firstPersonFov: 62,
+            snap: true,
+            commitNow: true,
+            syncView: true,
+          });
         } else if (s.cameraMode === 'third-person') {
           masterplanRoamActive = true;
           activeChoreography = null;
-          snapThirdPersonToPlayer();
-          targetFov = 62;
+          commitPlayerModePose({
+            hudFov: 62,
+            snap: true,
+            commitNow: true,
+            forceThirdPersonSnap: true,
+            syncView: true,
+          });
         } else {
           // Orbit/Inspection mode elevates above the player's current physical district
-          targetFov = WORLD_DEFAULT_FOV;
-          desiredTarget.set(playerState.x, Math.max(4, playerState.y + 6), playerState.z);
-          desiredPos.set(playerState.x - 42, Math.max(38, playerState.y + 44), playerState.z - 68);
-          flightStartPos.copy(baseCameraPos);
-          flightTotalDist = flightStartPos.distanceTo(desiredPos);
+          commitPlayerModePose({
+            snap: false,
+            trackFlight: true,
+          });
         }
       }
       needsRender = true;
@@ -1447,43 +1573,54 @@ export default function SpatialWorldCanvas() {
       if (viewModeRef.current === 'overview') {
         if (atlasCameraState === 'CITY_ATLAS' || atlasCameraState === 'BUILDING_HOVER') {
           const atlasPose = getCityAtlasDefaultPose({ isMobile: mobile });
-          desiredPos.set(atlasPose.position.x, atlasPose.position.y, atlasPose.position.z);
-          desiredTarget.set(atlasPose.target.x, atlasPose.target.y, atlasPose.target.z);
-          flightStartPos.copy(baseCameraPos);
-          flightTotalDist = flightStartPos.distanceTo(desiredPos);
-          targetFov = atlasPose.fov;
-        } else if (atlasCameraState === 'FIRST_PERSON_INTERIOR') {
-          desiredPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
-          desiredTarget.set(
-            playerState.x + Math.sin(playerState.yaw) * 24,
-            playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24,
-            playerState.z + Math.cos(playerState.yaw) * 24,
+          commitPoseIntent(
+            {
+              position: atlasPose.position,
+              target: atlasPose.target,
+              fov: atlasPose.fov,
+              source: 'atlas-overview',
+            },
+            { trackFlight: true },
           );
-          targetFov = 58;
+        } else if (atlasCameraState === 'FIRST_PERSON_INTERIOR') {
+          commitPlayerModePose({
+            firstPersonFov: 58,
+            snap: false,
+            forceThirdPersonSnap: false,
+          });
         } else {
-          desiredPos.copy(baseCameraPos);
-          desiredTarget.copy(currentTarget);
-          flightTotalDist = 0;
+          commitPoseIntent(
+            {
+              position: { x: baseCameraPos.x, y: baseCameraPos.y, z: baseCameraPos.z },
+              target: { x: currentTarget.x, y: currentTarget.y, z: currentTarget.z },
+              fov: targetFov,
+              source: cameraOrch.activeWriter,
+            },
+            { snap: false },
+          );
         }
       } else if (useSanctuaryPose) {
-        flightStartPos.copy(baseCameraPos);
-        desiredPos.set(pose.position.x, Math.max(2.0, pose.position.y), pose.position.z);
-        desiredTarget.set(pose.target.x, pose.target.y, pose.target.z);
-        const entryDist = flightStartPos.distanceTo(desiredPos);
-        flightTotalDist = entryDist;
-        targetFov = focusedTaskNode ? 36 : WORLD_DEFAULT_FOV;
-        if (entryDist > 35 || isSw || capsRef.current.reducedMotion) {
-          baseCameraPos.copy(desiredPos);
-          currentTarget.copy(desiredTarget);
-          camera.position.copy(desiredPos);
-          camera.lookAt(currentTarget);
-          camera.fov = targetFov + (camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0);
-          camera.updateProjectionMatrix();
-          flightTotalDist = 0;
+        const nextFov = focusedTaskNode ? 36 : WORLD_DEFAULT_FOV;
+        const entryDist = Math.hypot(
+          baseCameraPos.x - pose.position.x,
+          baseCameraPos.y - Math.max(2.0, pose.position.y),
+          baseCameraPos.z - pose.position.z,
+        );
+        const shouldSnap = entryDist > 35 || isSw || capsRef.current.reducedMotion;
+        commitPoseIntent(
+          {
+            position: { x: pose.position.x, y: Math.max(2.0, pose.position.y), z: pose.position.z },
+            target: pose.target,
+            fov: nextFov,
+            source: 'sanctuary',
+          },
+          { snap: shouldSnap, trackFlight: !shouldSnap, commitNow: shouldSnap, forceProjectionUpdate: shouldSnap },
+        );
+        if (shouldSnap) {
           runMasterplanStreaming(performance.now(), true);
         }
       } else if (isWalkingCameraMode(settingsRef.current.cameraMode)) {
-        // In Walk mode, changing routes NEVER teleports through walls; preserve valid physical capsule!
+        // In Walk modes (both first-person & third-person), route changes NEVER teleport or collapse camera mode
         masterplanRoamActive = true;
         activeChoreography = null;
         const activeDisplay = getWorldDisplayForUrl(window.location.pathname, window.location.search);
@@ -1491,29 +1628,22 @@ export default function SpatialWorldCanvas() {
           activeDisplay !== null && activeInteriorDistrictId === activeDisplay.districtId;
         const splitDesktop =
           !insideDisplayRoom && !mobile && wMode === 'destination' && panelOpenRef.current;
-        const fx = Math.sin(playerState.yaw);
-        const fz = Math.cos(playerState.yaw);
-        // Screen-right vector (forward × up) shifts the building left into the open Split viewport
-        const rx = -fz;
-        const rz = fx;
-        const splitShift = splitDesktop ? 13.2 : 0;
-        desiredPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
-        const cosP = Math.cos(playerState.pitch);
-        desiredTarget.set(
-          playerState.x + fx * cosP * 24 + rx * splitShift,
-          playerState.y + PLAYER_EYE_HEIGHT_M + Math.sin(playerState.pitch) * 24 + (insideDisplayRoom ? 0 : 2.4),
-          playerState.z + fz * cosP * 24 + rz * splitShift,
-        );
         const hudPose = insideDisplayRoom && activeDisplay
           ? resolveWorldCameraPreset(activeDisplay.districtId, activeDisplay.roomId, activeDisplay.interaction.cameraPreset)
           : null;
-        targetFov = hudPose ? hudPose.fov : 58;
+        commitPlayerModePose({
+          splitDesktop,
+          insideDisplayRoom,
+          hudFov: hudPose ? hudPose.fov : null,
+          firstPersonFov: 58,
+          snap: false,
+          forceThirdPersonSnap: false,
+        });
       } else {
-        flightStartPos.copy(baseCameraPos);
-        desiredPos.set(playerState.x - 42, Math.max(38, playerState.y + 44), playerState.z - 68);
-        desiredTarget.set(playerState.x, Math.max(4, playerState.y + 6), playerState.z);
-        flightTotalDist = flightStartPos.distanceTo(desiredPos);
-        targetFov = WORLD_DEFAULT_FOV;
+        commitPlayerModePose({
+          snap: false,
+          trackFlight: true,
+        });
       }
       applyHighlightDistrict(districtRef.current, true);
 
@@ -1899,10 +2029,23 @@ export default function SpatialWorldCanvas() {
         viewModeRef.current === 'district' &&
         cachedSanctuaryLayout !== null;
       const isAtlasInterior = atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory;
+      const preTransitionOwner = resolveActiveCameraTransitionOwner({
+        hasTransitJourney: Boolean(activeTransitJourney),
+        hasCinematicEntry: Boolean(activeCinematicEntry),
+        hasAtlasTrajectory: Boolean(activeAtlasTrajectory),
+        hasPresetTransition: Boolean(activePresetTransition),
+        hasChoreography: Boolean(activeChoreography),
+      });
+      const transitionBlocksPlayerCamera =
+        preTransitionOwner === 'transit' ||
+        preTransitionOwner === 'cinematic-entry' ||
+        preTransitionOwner === 'atlas-trajectory' ||
+        preTransitionOwner === 'preset-transition';
       const isFP =
         isWalkingCameraMode(settingsRef.current.cameraMode) &&
         (viewModeRef.current !== 'overview' || isAtlasInterior) &&
-        !inSanctuaryCamera;
+        !inSanctuaryCamera &&
+        !transitionBlocksPlayerCamera;
       const isThirdPerson = isFP && settingsRef.current.cameraMode === 'third-person';
       let thirdPersonOwnsCamera = false;
       isThirdPersonActive = false;
@@ -1922,7 +2065,16 @@ export default function SpatialWorldCanvas() {
         const isRunning = pace !== 'walk';
         playerState = stepPlayerPhysics(
           playerState,
-          { moveX, moveZ, run: isRunning, pace, worldHalfExtentM: WORLD_ENVELOPE.lengthM * 0.5 - 80 },
+          {
+            moveX,
+            moveZ,
+            run: isRunning,
+            pace,
+            worldHalfExtentM: WORLD_ENVELOPE.lengthM * 0.5 - 80,
+            referenceYaw: cameraView.azimuthRad,
+            controlScheme: isThirdPerson ? 'camera-relative' : 'character-relative',
+            useAcceleration: true,
+          },
           physicsWorld,
           dt,
         );
@@ -1934,7 +2086,6 @@ export default function SpatialWorldCanvas() {
           !capsRef.current.reducedMotion
             ? Math.sin(shaderTime * (playerState.isRunning ? 10.5 : 7.0)) * 0.026
             : 0;
-        const eyeY = playerState.y + PLAYER_EYE_HEIGHT_M + bob;
         const viewW = container.clientWidth || window.innerWidth;
         const splitDesktop =
           viewW >= 960 &&
@@ -1946,7 +2097,7 @@ export default function SpatialWorldCanvas() {
           playerState.grounded &&
           playerState.y < 1.2;
 
-        if (splitDesktop && isStationaryAtPlaza) {
+        if (!isThirdPerson && splitDesktop && isStationaryAtPlaza) {
           isFirstPersonEyeCamActive = false;
           const targetDistrictId =
             activeMasterplanDistrictId ??
@@ -1954,15 +2105,12 @@ export default function SpatialWorldCanvas() {
           const activeSpec =
             MEGABUILDING_SPECS.find((b) => b.districtId === targetDistrictId) ?? MEGABUILDING_SPECS[0];
           const sp = activeSpec.plazaSpawnLocal;
-          // Outward normal from entrance door toward plaza
           const ox = -Math.sin(sp.yaw);
           const oz = -Math.cos(sp.yaw);
-          // Screen-right when facing INTO the building (forward = -outward)
           const fx = -ox;
           const fz = -oz;
           const rx = -fz;
           const rz = fx;
-          // Subtle lateral sweep per Academy chamber so switching wings frames distinct architecture
           const chSweep =
             districtRef.current === 'academy'
               ? (() => {
@@ -1977,26 +2125,34 @@ export default function SpatialWorldCanvas() {
           const camX = activeSpec.worldCenterX + ox * camDist + rx * sideOffset;
           const camZ = activeSpec.worldCenterZ + oz * camDist + rz * sideOffset;
           const camY = 36.0;
-          desiredPos.set(camX, camY, camZ);
-          desiredTarget.set(
-            activeSpec.worldCenterX + ox * (halfSpan * 0.2) + rx * 42,
-            12.0,
-            activeSpec.worldCenterZ + oz * (halfSpan * 0.2) + rz * 42,
+          const tgtX = activeSpec.worldCenterX + ox * (halfSpan * 0.2) + rx * 42;
+          const tgtY = 12.0;
+          const tgtZ = activeSpec.worldCenterZ + oz * (halfSpan * 0.2) + rz * 42;
+          const snapSplit = Math.hypot(baseCameraPos.x - camX, baseCameraPos.y - camY, baseCameraPos.z - camZ) > 15;
+          commitPoseIntent(
+            {
+              position: { x: camX, y: camY, z: camZ },
+              target: { x: tgtX, y: tgtY, z: tgtZ },
+              fov: 50,
+              source: 'split-plaza',
+            },
+            { snap: snapSplit },
           );
-          if (baseCameraPos.distanceTo(desiredPos) > 15) {
-            baseCameraPos.copy(desiredPos);
-            currentTarget.copy(desiredTarget);
-            camera.position.copy(baseCameraPos);
-            camera.lookAt(currentTarget);
-          } else {
+          if (!snapSplit) {
             baseCameraPos.lerp(desiredPos, Math.min(1, dt * 6));
             currentTarget.lerp(desiredTarget, Math.min(1, dt * 6));
+            cameraOrch.interpolated.position.x = baseCameraPos.x;
+            cameraOrch.interpolated.position.y = baseCameraPos.y;
+            cameraOrch.interpolated.position.z = baseCameraPos.z;
+            cameraOrch.interpolated.target.x = currentTarget.x;
+            cameraOrch.interpolated.target.y = currentTarget.y;
+            cameraOrch.interpolated.target.z = currentTarget.z;
             if (baseCameraPos.distanceTo(desiredPos) > 0.35 || currentTarget.distanceTo(desiredTarget) > 0.35) {
               needsRender = true;
             }
           }
           flightTotalDist = 0;
-          targetFov = 50;
+          cameraOrch.flightTotalDist = 0;
         } else if (isThirdPerson) {
           isFirstPersonEyeCamActive = false;
           isThirdPersonActive = true;
@@ -2008,8 +2164,8 @@ export default function SpatialWorldCanvas() {
               playerX: playerState.x,
               playerY: playerState.y,
               playerZ: playerState.z,
-              playerYaw: playerState.yaw,
-              playerPitch: playerState.pitch,
+              playerYaw: cameraView.azimuthRad,
+              playerPitch: cameraView.elevationRad,
               configuredDistanceM: settingsRef.current.thirdPersonDistanceM,
               reducedMotion: capsRef.current.reducedMotion,
               doorMap: cameraDoorMap,
@@ -2018,33 +2174,29 @@ export default function SpatialWorldCanvas() {
             physicsWorld.colliders,
             dt,
           );
-          desiredPos.set(thirdPersonState.camX, thirdPersonState.camY, thirdPersonState.camZ);
-          baseCameraPos.copy(desiredPos);
-          desiredTarget.set(thirdPersonState.focusX, thirdPersonState.focusY, thirdPersonState.focusZ);
-          currentTarget.copy(desiredTarget);
-          flightTotalDist = 0;
-          targetFov = splitDesktop ? 58 : 62;
+          commitPoseIntent(
+            resolveThirdPersonRigPose({
+              rig: thirdPersonState,
+              splitDesktop,
+            }),
+            { snap: true },
+          );
           if (!thirdPersonState.settled) {
             needsRender = true;
           }
         } else {
           isFirstPersonEyeCamActive = true;
-          desiredPos.set(playerState.x, eyeY, playerState.z);
-          baseCameraPos.set(playerState.x, eyeY, playerState.z);
-          const cosP = Math.cos(playerState.pitch);
-          const fx = Math.sin(playerState.yaw);
-          const fz = Math.cos(playerState.yaw);
-          const splitShift = splitDesktop ? 13.2 : 0;
-          const tiltY = splitDesktop ? 1.9 : 0;
-          const rx = -fz;
-          const rz = fx;
-          desiredTarget.set(
-            playerState.x + fx * cosP * 24 + rx * splitShift,
-            eyeY + Math.sin(playerState.pitch) * 24 + tiltY,
-            playerState.z + fz * cosP * 24 + rz * splitShift,
+          commitPoseIntent(
+            resolveFirstPersonEyePose({
+              player: playerState,
+              eyeHeightM: PLAYER_EYE_HEIGHT_M,
+              splitDesktop,
+              insideDisplayRoom: Boolean(activeInteriorDistrictId),
+              baseFov: targetFov,
+              bobOffsetM: bob,
+            }),
+            { snap: true },
           );
-          currentTarget.copy(desiredTarget);
-          flightTotalDist = 0;
         }
         if (Math.hypot(moveX, moveZ) > 0.01 || !playerState.grounded || physicsWorld.elevators.some((e) => e.moving)) {
           interruptChoreography();
@@ -2094,15 +2246,19 @@ export default function SpatialWorldCanvas() {
         const camX = camSample.x + Math.sin(camSample.yaw) * forwardClearM * (1 - jp.progress * 0.65);
         const camZ = camSample.z + Math.cos(camSample.yaw) * forwardClearM * (1 - jp.progress * 0.65);
         const camY = camSample.y + (activeTransitJourney.mode === 'maglev' ? 1.85 : 0);
-        desiredPos.set(camX, camY, camZ);
-        baseCameraPos.set(camX, camY, camZ);
-        desiredTarget.set(
-          lookAhead.x + Math.sin(lookAhead.yaw) * 42,
-          camY - 0.55,
-          lookAhead.z + Math.cos(lookAhead.yaw) * 42,
+        commitPoseIntent(
+          {
+            position: { x: camX, y: camY, z: camZ },
+            target: {
+              x: lookAhead.x + Math.sin(lookAhead.yaw) * 42,
+              y: camY - 0.55,
+              z: lookAhead.z + Math.cos(lookAhead.yaw) * 42,
+            },
+            fov: targetFov,
+            source: 'transit',
+          },
+          { snap: true },
         );
-        currentTarget.copy(desiredTarget);
-        flightTotalDist = 0;
         needsRender = true;
 
         if (now - lastOrientationEmit >= 120) {
@@ -2297,7 +2453,7 @@ export default function SpatialWorldCanvas() {
         );
       }
 
-      if (!isFP && (moveX !== 0 || moveZ !== 0)) {
+      if (!isFP && !transitionBlocksPlayerCamera && (moveX !== 0 || moveZ !== 0)) {
         orbitUserActive = true;
         camera.getWorldDirection(forwardVec);
         forwardVec.y = 0;
@@ -2347,19 +2503,32 @@ export default function SpatialWorldCanvas() {
         needsRender = true;
       }
 
+      // Single authoritative transition owner per frame — eliminates competing writers
+      const transitionOwner: CameraTransitionOwner = resolveActiveCameraTransitionOwner({
+        hasTransitJourney: Boolean(activeTransitJourney),
+        hasCinematicEntry: Boolean(activeCinematicEntry),
+        hasAtlasTrajectory: Boolean(activeAtlasTrajectory),
+        hasPresetTransition: Boolean(activePresetTransition),
+        hasChoreography: Boolean(activeChoreography),
+      });
+
       // Advance continuous portal-aware spline camera choreography (interruptible anytime)
-      if (activeChoreography) {
+      if (transitionOwner === 'choreography' && activeChoreography) {
         const stepDt = capsRef.current.reducedMotion ? activeChoreography.path.durationSec : dt;
         activeChoreography.elapsedSec += stepDt;
         const rawT = Math.min(1, activeChoreography.elapsedSec / activeChoreography.path.durationSec);
         const easedT = easeArchitectural(rawT);
         const pos = sampleSplinePolyline(activeChoreography.path.positions, easedT);
         const tgt = sampleSplinePolyline(activeChoreography.path.lookTargets, easedT);
-        desiredPos.set(pos.x, Math.max(2.6, pos.y), pos.z);
-        desiredTarget.set(tgt.x, Math.max(1.5, tgt.y), tgt.z);
-        baseCameraPos.copy(desiredPos);
-        currentTarget.copy(desiredTarget);
-        flightTotalDist = 0;
+        commitPoseIntent(
+          {
+            position: { x: pos.x, y: Math.max(2.6, pos.y), z: pos.z },
+            target: { x: tgt.x, y: Math.max(1.5, tgt.y), z: tgt.z },
+            fov: targetFov,
+            source: 'choreography',
+          },
+          { snap: true },
+        );
         const phase = getChoreographyPhase(activeChoreography.path.kind, rawT);
         if (phase !== choreographyState) {
           emitChoreographyState(phase, activeChoreography.path.districtId, activeAnchorId);
@@ -2380,18 +2549,22 @@ export default function SpatialWorldCanvas() {
         needsRender = true;
       }
 
-      if (activeAtlasTrajectory) {
+      if (transitionOwner === 'atlas-trajectory' && activeAtlasTrajectory) {
         const trajectory = activeAtlasTrajectory;
         trajectory.elapsedSec += capsRef.current.reducedMotion ? trajectory.path.durationSec : dt;
         const rawT = Math.min(1, trajectory.elapsedSec / trajectory.path.durationSec);
         const easedT = easeArchitectural(rawT);
         const pos = sampleSplinePolyline(trajectory.path.positions, easedT);
         const tgt = sampleSplinePolyline(trajectory.path.lookTargets, easedT);
-        desiredPos.set(pos.x, pos.y, pos.z);
-        desiredTarget.set(tgt.x, tgt.y, tgt.z);
-        baseCameraPos.copy(desiredPos);
-        currentTarget.copy(desiredTarget);
-        flightTotalDist = 0;
+        commitPoseIntent(
+          {
+            position: { x: pos.x, y: pos.y, z: pos.z },
+            target: { x: tgt.x, y: tgt.y, z: tgt.z },
+            fov: targetFov,
+            source: 'atlas-trajectory',
+          },
+          { snap: true },
+        );
         if (!trajectory.doorOpened && trajectory.path.doorOpenAtProgress !== undefined && rawT >= trajectory.path.doorOpenAtProgress) {
           const door = physicsWorld.doors.find((item) => item.id === trajectory.path.districtId + ':door:main');
           if (door) door.manualOpen = true;
@@ -2407,6 +2580,7 @@ export default function SpatialWorldCanvas() {
             activeInteriorDistrictId = null;
             masterplanRoamActive = true;
             settingsRef.current = { ...settingsRef.current, cameraMode: 'orbit' };
+            cameraOrch.mode = 'orbit';
             updateRenderSettings({ cameraMode: 'orbit' });
             targetFov = getBuildingExteriorPose(finished.districtId, { isMobile: (container.clientWidth || window.innerWidth) < 960 }).fov;
             emitChoreographyState('explore', finished.districtId, null);
@@ -2415,19 +2589,20 @@ export default function SpatialWorldCanvas() {
             const arrival = finished.arrivalPlayerState;
             if (arrival) {
               playerState = createInitialPlayerState(arrival.x, arrival.y, arrival.z, arrival.yaw);
-              baseCameraPos.set(playerState.x, playerState.y + PLAYER_EYE_HEIGHT_M, playerState.z);
-              desiredPos.copy(baseCameraPos);
-              const fx = Math.sin(playerState.yaw);
-              const fz = Math.cos(playerState.yaw);
-              desiredTarget.set(playerState.x + fx * 14, playerState.y + PLAYER_EYE_HEIGHT_M + 0.15, playerState.z + fz * 14);
-              currentTarget.copy(desiredTarget);
             }
             activeMasterplanDistrictId = finished.districtId;
             activeInteriorDistrictId = finished.districtId;
             masterplanRoamActive = true;
-            settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
-          updateRenderSettings({ cameraMode: 'first-person' });
-            targetFov = 58;
+            const nextMode = settingsRef.current.cameraMode === 'third-person' ? 'third-person' : 'first-person';
+            settingsRef.current = { ...settingsRef.current, cameraMode: nextMode };
+            cameraOrch.mode = nextMode;
+            updateRenderSettings({ cameraMode: nextMode });
+            commitPlayerModePose({
+              hudFov: nextMode === 'third-person' ? 62 : 58,
+              firstPersonFov: 58,
+              snap: true,
+              forceThirdPersonSnap: true,
+            });
             activeCameraPreset = 'hud';
             emitChoreographyState('engage', finished.districtId, null);
             emitAtlasState('FIRST_PERSON_INTERIOR', finished.districtId, atlasSelectedFloorIndex, finished.roomId);
@@ -2439,6 +2614,7 @@ export default function SpatialWorldCanvas() {
             cameraHistoryStack.length = 0;
             masterplanRoamActive = true;
             settingsRef.current = { ...settingsRef.current, cameraMode: 'orbit' };
+            cameraOrch.mode = 'orbit';
             updateRenderSettings({ cameraMode: 'orbit' });
             targetFov = getBuildingExteriorPose(finished.districtId, { isMobile: (container.clientWidth || window.innerWidth) < 960 }).fov;
             emitChoreographyState('explore', finished.districtId, null);
@@ -2451,6 +2627,7 @@ export default function SpatialWorldCanvas() {
             cameraHistoryStack.length = 0;
             masterplanRoamActive = false;
             settingsRef.current = { ...settingsRef.current, cameraMode: 'orbit' };
+            cameraOrch.mode = 'orbit';
             updateRenderSettings({ cameraMode: 'orbit' });
             masterplan.setBuildingHighlight(null, 'none');
             atlasSelectedDistrictId = null;
@@ -2475,19 +2652,23 @@ export default function SpatialWorldCanvas() {
 
       // Phase 3: Smooth spline + quaternion-slerp cinematic room entry → HUD framing
       let quaternionActive = false;
-      if (activeCinematicEntry) {
+      if (transitionOwner === 'cinematic-entry' && activeCinematicEntry) {
         const entry = activeCinematicEntry;
         entry.elapsedSec += capsRef.current.reducedMotion ? Math.max(1, entry.path.durationSec) : dt;
         const rawT = entry.path.durationSec <= 0 ? 1 : Math.min(1, entry.elapsedSec / entry.path.durationSec);
         const easedT = easeArchitectural(rawT);
         const pos = sampleSplinePolyline(entry.path.positions, easedT);
         const tgt = sampleSplinePolyline(entry.path.lookTargets, easedT);
-        desiredPos.set(pos.x, pos.y, pos.z);
-        desiredTarget.set(tgt.x, tgt.y, tgt.z);
-        baseCameraPos.copy(desiredPos);
-        currentTarget.copy(desiredTarget);
-        targetFov = sampleFovCurve(entry.path.fovStops, easedT);
-        flightTotalDist = 0;
+        const sampledFov = sampleFovCurve(entry.path.fovStops, easedT);
+        commitPoseIntent(
+          {
+            position: { x: pos.x, y: pos.y, z: pos.z },
+            target: { x: tgt.x, y: tgt.y, z: tgt.z },
+            fov: sampledFov,
+            source: 'cinematic-entry',
+          },
+          { snap: true, quaternionOverride: true },
+        );
 
         _quatMat.lookAt(baseCameraPos, currentTarget, _quatUp);
         _quatNext.setFromRotationMatrix(_quatMat);
@@ -2513,11 +2694,7 @@ export default function SpatialWorldCanvas() {
           const hDist = Math.max(0.01, Math.hypot(arr.target.x - arr.position.x, arr.target.z - arr.position.z));
           playerState = createInitialPlayerState(arr.position.x, arr.floorY, arr.position.z, yaw);
           playerState.pitch = Math.atan2(arr.target.y - arr.position.y, hDist);
-          baseCameraPos.set(arr.position.x, arr.position.y, arr.position.z);
-          desiredPos.copy(baseCameraPos);
-          desiredTarget.set(arr.target.x, arr.target.y, arr.target.z);
-          currentTarget.copy(desiredTarget);
-          targetFov = arr.fov;
+          syncCameraViewToPlayer();
           activeMasterplanDistrictId = done.districtId;
           activeInteriorDistrictId = done.districtId;
           atlasSelectedDistrictId = done.districtId;
@@ -2525,8 +2702,23 @@ export default function SpatialWorldCanvas() {
           atlasCameraState = 'FIRST_PERSON_INTERIOR';
           activeCameraPreset = done.targetPresetId;
           masterplanRoamActive = true;
-          settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
-          updateRenderSettings({ cameraMode: 'first-person' });
+          const nextMode = settingsRef.current.cameraMode === 'third-person' ? 'third-person' : 'first-person';
+          settingsRef.current = { ...settingsRef.current, cameraMode: nextMode };
+          cameraOrch.mode = nextMode;
+          updateRenderSettings({ cameraMode: nextMode });
+          if (nextMode === 'third-person') {
+            commitPlayerModePose({ hudFov: arr.fov, snap: true, forceThirdPersonSnap: true });
+          } else {
+            commitPoseIntent(
+              {
+                position: arr.position,
+                target: arr.target,
+                fov: arr.fov,
+                source: 'cinematic-entry',
+              },
+              { snap: true },
+            );
+          }
           emitChoreographyState('engage', done.districtId, null);
           emitAtlasState('FIRST_PERSON_INTERIOR', done.districtId, atlasSelectedFloorIndex, done.roomId);
           emitCameraState(false);
@@ -2536,7 +2728,7 @@ export default function SpatialWorldCanvas() {
       }
 
       // Phase 3: Smooth interruptible quaternion-slerped preset / interaction / return transition
-      if (activePresetTransition) {
+      if (transitionOwner === 'preset-transition' && activePresetTransition) {
         const tr = activePresetTransition;
         const stepDt = portalTransitionController.isActive() ? rawDtSec : dt;
         tr.elapsedSec += capsRef.current.reducedMotion ? Math.max(1, tr.spec.durationSec) : stepDt;
@@ -2544,15 +2736,19 @@ export default function SpatialWorldCanvas() {
         const easedT = easeArchitectural(rawT);
         const pos = sampleSplinePolyline(tr.spec.controlPositions, easedT);
         const tgt = sampleSplinePolyline(tr.spec.controlTargets, easedT);
-        baseCameraPos.set(pos.x, pos.y, pos.z);
-        desiredPos.copy(baseCameraPos);
-        currentTarget.set(tgt.x, tgt.y, tgt.z);
-        desiredTarget.copy(currentTarget);
-        targetFov = tr.spec.from.fov + (tr.spec.to.fov - tr.spec.from.fov) * easedT;
+        const nextFov = tr.spec.from.fov + (tr.spec.to.fov - tr.spec.from.fov) * easedT;
+        commitPoseIntent(
+          {
+            position: { x: pos.x, y: pos.y, z: pos.z },
+            target: { x: tgt.x, y: tgt.y, z: tgt.z },
+            fov: nextFov,
+            source: 'preset-transition',
+          },
+          { snap: true, quaternionOverride: true },
+        );
         _quatCur.slerpQuaternions(tr.startQuat, tr.endQuat, easedT);
         camera.quaternion.copy(_quatCur);
         quaternionActive = true;
-        flightTotalDist = 0;
 
         if (rawT >= 1) {
           const done = tr.spec;
@@ -2561,11 +2757,16 @@ export default function SpatialWorldCanvas() {
           const hDist = Math.max(0.01, Math.hypot(done.to.target.x - done.to.position.x, done.to.target.z - done.to.position.z));
           playerState = createInitialPlayerState(done.to.position.x, done.floorY, done.to.position.z, yaw);
           playerState.pitch = Math.atan2(done.to.target.y - done.to.position.y, hDist);
-          baseCameraPos.set(done.to.position.x, done.to.position.y, done.to.position.z);
-          desiredPos.copy(baseCameraPos);
-          desiredTarget.set(done.to.target.x, done.to.target.y, done.to.target.z);
-          currentTarget.copy(desiredTarget);
-          targetFov = done.to.fov;
+          syncCameraViewToPlayer();
+          commitPoseIntent(
+            {
+              position: done.to.position,
+              target: done.to.target,
+              fov: done.to.fov,
+              source: 'preset-transition',
+            },
+            { snap: true },
+          );
           emitCameraState(false);
         }
         needsRender = true;
@@ -2629,48 +2830,30 @@ export default function SpatialWorldCanvas() {
         needsRender = true;
       }
 
-      // Exponential frame-rate-independent damping on baseCameraPos (never accumulates offsets)
+      // Sync vector edits (from orbit pointer drag / wheel / pinch / WASD pan) into orchestrator desired pose
+      cameraOrch.mode = settingsRef.current.cameraMode;
+      cameraOrch.desired.position.x = desiredPos.x;
+      cameraOrch.desired.position.y = desiredPos.y;
+      cameraOrch.desired.position.z = desiredPos.z;
+      cameraOrch.desired.target.x = desiredTarget.x;
+      cameraOrch.desired.target.y = desiredTarget.y;
+      cameraOrch.desired.target.z = desiredTarget.z;
+      cameraOrch.desired.fov = targetFov;
+      cameraOrch.interpolated.position.x = baseCameraPos.x;
+      cameraOrch.interpolated.position.y = baseCameraPos.y;
+      cameraOrch.interpolated.position.z = baseCameraPos.z;
+      cameraOrch.interpolated.target.x = currentTarget.x;
+      cameraOrch.interpolated.target.y = currentTarget.y;
+      cameraOrch.interpolated.target.z = currentTarget.z;
+      cameraOrch.flightTotalDist = flightTotalDist;
+
+      // Single canonical damping + floor-clamp + FOV step via cameraOrchestrator
       const posDist = baseCameraPos.distanceTo(desiredPos);
       const tgtDist = currentTarget.distanceTo(desiredTarget);
-      const moving = posDist > 0.025 || tgtDist > 0.025 || Boolean(activeChoreography) || Boolean(activePresetTransition) || Boolean(activeCinematicEntry);
-      let arcOffsetY = 0;
+      const hasActivePath = transitionOwner !== 'none';
+      const moving = posDist > 0.025 || tgtDist > 0.025 || hasActivePath;
+      const idleAnim = tierRef.current.idleAnimation && !isSw;
 
-      if (!thirdPersonOwnsCamera && moving) {
-        const k = capsRef.current.reducedMotion ? 1 : 1 - Math.exp(-5.4 * dt);
-        baseCameraPos.lerp(desiredPos, k);
-        currentTarget.lerp(desiredTarget, k);
-
-        // Subtle arched ascent during cross-world transitions (> 14m) applied as a pure offset
-        if (!capsRef.current.reducedMotion && flightTotalDist > 14) {
-          const progress = Math.max(0, Math.min(1, 1 - baseCameraPos.distanceTo(desiredPos) / flightTotalDist));
-          arcOffsetY = Math.sin(progress * Math.PI) * Math.min(5.5, flightTotalDist * 0.09);
-        }
-        needsRender = true;
-      } else if (!thirdPersonOwnsCamera) {
-        baseCameraPos.copy(desiredPos);
-        currentTarget.copy(desiredTarget);
-        if (orbitUserActive && !inputState.pointerDown && moveX === 0 && moveZ === 0) {
-          orbitUserActive = false;
-        }
-      }
-
-      // Enforce floor height clamp in aerial inspection mode (Walk modes are strictly physics/solver-driven)
-      if (!isWalkingCameraMode(settingsRef.current.cameraMode) && baseCameraPos.y < 2.2) {
-        baseCameraPos.y = 2.2;
-      }
-
-      // Subtle damped FOV shift across Atlas / Focused / Explore compositions + portrait mobile fit
-      const aspectBoost = camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0;
-      const effectiveTargetFov = targetFov + aspectBoost;
-      const fovDiff = effectiveTargetFov - camera.fov;
-      if (Math.abs(fovDiff) > 0.02) {
-        const fovLerp = capsRef.current.reducedMotion ? 1 : Math.min(1, dt * 4.2);
-        camera.fov += fovDiff * fovLerp;
-        camera.updateProjectionMatrix();
-        needsRender = true;
-      }
-
-      // Calm decorative intensity when working inside Focused workspace or Task Court
       const isFocusedMode =
         (workspaceModeRef.current === 'focused' &&
           viewModeRef.current === 'district' &&
@@ -2689,8 +2872,6 @@ export default function SpatialWorldCanvas() {
         needsRender = true;
       }
 
-      // Continuous shader time accumulation (never jumps when toggling Focus)
-      const idleAnim = tierRef.current.idleAnimation && !isSw;
       if (idleAnim) {
         shaderTime += dt * (isFocusedMode ? 0.35 : 0.72);
         palette.setTime(shaderTime);
@@ -2718,22 +2899,36 @@ export default function SpatialWorldCanvas() {
         palette.setScrollInfluence(scrollCurrent * (isFocusedMode ? 0.4 : 1.0));
         palette.setTransitionPulse(transitionVel);
         palette.setHoverPulse(hoverPulse);
+      }
 
-        // Compose final camera pose: quaternion-slerp during cinematic/preset transitions, exact eye pos in Walk, gentle parallax in Orbit
-        if (quaternionActive) {
-          camera.position.copy(baseCameraPos);
-        } else if (isFP) {
-          camera.position.copy(baseCameraPos);
-          camera.lookAt(currentTarget);
-        } else {
-          camera.position.set(
-            baseCameraPos.x + smoothPX * 0.65 * motionScale,
-            baseCameraPos.y + arcOffsetY + smoothPY * 0.35 * motionScale + scrollCurrent * 1.15 * motionScale,
-            baseCameraPos.z,
-          );
-          camera.lookAt(currentTarget);
-        }
+      const orchStep = stepCameraOrchestrator(cameraOrch, {
+        dt,
+        reducedMotion: capsRef.current.reducedMotion,
+        aspect: camera.aspect,
+        dampingOwnsPosition: !thirdPersonOwnsCamera && !hasActivePath,
+        idleParallaxEnabled: idleAnim,
+        offsets: {
+          parallaxX: smoothPX,
+          parallaxY: smoothPY,
+          scrollOffset: scrollCurrent,
+          motionScale,
+        },
+        quaternionOverride: quaternionActive,
+      });
+      syncOrchToVectors();
+      if (!thirdPersonOwnsCamera && !hasActivePath && !orchStep.moving && orbitUserActive && !inputState.pointerDown && moveX === 0 && moveZ === 0) {
+        orbitUserActive = false;
+      }
+      if (orchStep.moving || orchStep.fovChanged) {
+        needsRender = true;
+      }
 
+      // Single authoritative commit to Three.js camera transform & projection matrix
+      if (idleAnim || moving || isFP || needsRender) {
+        commitCameraToThree({ quaternionOverride: quaternionActive });
+      }
+
+      if (idleAnim) {
         // Animate the living 6 km megacity governed by active device quality profile
         const activeProf = QUALITY_PROFILES[currentQualityProfile];
         masterplan.animate(shaderTime, dt, {
@@ -2744,12 +2939,9 @@ export default function SpatialWorldCanvas() {
           crowdDensity: clampCrowdDensity(settingsRef.current.crowdDensity, activeProf.crowdDensity),
           drawDistance: clampDrawDistance(settingsRef.current.drawDistance, activeProf.drawDistance),
           motionScale,
-          cameraY: camera.position.y,
+          cameraY: cameraOrch.rendered.position.y,
         });
         needsRender = true;
-      } else if (moving || isFP || needsRender) {
-        camera.position.set(baseCameraPos.x, baseCameraPos.y + arcOffsetY, baseCameraPos.z);
-        if (!quaternionActive) camera.lookAt(currentTarget);
       }
 
       // Advance damped spatial task artifact transitions (back-end confirmed status/completion moves)
@@ -2886,20 +3078,27 @@ export default function SpatialWorldCanvas() {
         atlasCameraState = 'FIRST_PERSON_INTERIOR';
         masterplanRoamActive = true;
         if (settingsRef.current.cameraMode === 'third-person') {
-          snapThirdPersonToPlayer();
+          commitPlayerModePose({
+            hudFov: initPose.fov,
+            snap: true,
+            commitNow: true,
+            forceThirdPersonSnap: true,
+          });
         } else {
           settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+          cameraOrch.mode = 'first-person';
           updateRenderSettings({ cameraMode: 'first-person' });
-          baseCameraPos.set(initPose.position.x, initPose.position.y, initPose.position.z);
-          desiredPos.copy(baseCameraPos);
-          desiredTarget.set(initPose.target.x, initPose.target.y, initPose.target.z);
-          currentTarget.copy(desiredTarget);
+          commitPoseIntent(
+            {
+              position: initPose.position,
+              target: initPose.target,
+              fov: initPose.fov,
+              source: 'first-person-eye',
+            },
+            { snap: true, commitNow: true, forceProjectionUpdate: true },
+          );
         }
-        camera.position.copy(baseCameraPos);
-        camera.lookAt(currentTarget);
-        targetFov = initPose.fov;
-        camera.fov = targetFov + (camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0);
-        camera.updateProjectionMatrix();
+        commitCameraToThree({ forceProjectionUpdate: true });
         activeCameraPreset = initDisplay.interaction.cameraPreset;
         emitCameraState(false);
         runMasterplanStreaming(performance.now(), true);
@@ -2985,6 +3184,15 @@ export default function SpatialWorldCanvas() {
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      const classification = classifyWorldPointerDown({
+        pointerType: e.pointerType,
+        button: e.button,
+        buttons: e.buttons,
+        pointerLocked: inputState.pointerLocked,
+        activePointerCount: inputState.activePointers.size,
+        suspended: isWorldInputSuspended(),
+      });
+      if (classification === 'ignore' || classification === 'pointer-lock-look') return;
       const ptr = beginWorldPointer(inputState, e.pointerId, { suspended: isWorldInputSuspended() });
       if (!ptr.accepted) return;
       try {
@@ -2992,7 +3200,7 @@ export default function SpatialWorldCanvas() {
       } catch {
         // Capture may fail on synthetic or unsupported pointers
       }
-      if (!ptr.isPrimary) return;
+      if (!ptr.isPrimary || classification === 'multitouch-gesture') return;
       lastPX = e.clientX;
       lastPY = e.clientY;
       interruptChoreography();
@@ -3004,8 +3212,15 @@ export default function SpatialWorldCanvas() {
         (viewModeRef.current !== 'overview' || (atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory));
       if (inputState.pointerLocked) {
         if (isFP) {
-          playerState.yaw -= e.movementX * 0.0028;
-          playerState.pitch = Math.max(-0.85, Math.min(0.85, playerState.pitch - e.movementY * 0.0024));
+          cameraView = stepCameraViewAngles(
+            cameraView,
+            -e.movementX * 0.0028,
+            -e.movementY * 0.0024,
+          );
+          if (settingsRef.current.cameraMode === 'first-person') {
+            playerState.yaw = cameraView.azimuthRad;
+            playerState.pitch = cameraView.elevationRad;
+          }
         } else {
           offsetVec.copy(desiredPos).sub(desiredTarget);
           spherical.setFromVector3(offsetVec);
@@ -3020,7 +3235,12 @@ export default function SpatialWorldCanvas() {
         return;
       }
 
-      if (inputState.pointerDown && inputState.activePointers.size === 1 && inputState.primaryPointerId === e.pointerId) {
+      if (
+        inputState.pointerDown &&
+        !inputState.multitouchActive &&
+        inputState.activePointers.size === 1 &&
+        inputState.primaryPointerId === e.pointerId
+      ) {
         const dx = e.clientX - lastPX;
         const dy = e.clientY - lastPY;
         lastPX = e.clientX;
@@ -3028,8 +3248,15 @@ export default function SpatialWorldCanvas() {
         inputState.pointerMoved += Math.hypot(dx, dy);
 
         if (isFP) {
-          playerState.yaw -= dx * 0.0042;
-          playerState.pitch = Math.max(-0.85, Math.min(0.85, playerState.pitch - dy * 0.0036));
+          cameraView = stepCameraViewAngles(
+            cameraView,
+            -dx * 0.0042,
+            -dy * 0.0036,
+          );
+          if (settingsRef.current.cameraMode === 'first-person') {
+            playerState.yaw = cameraView.azimuthRad;
+            playerState.pitch = cameraView.elevationRad;
+          }
         } else {
           offsetVec.copy(desiredPos).sub(desiredTarget);
           spherical.setFromVector3(offsetVec);
@@ -3196,16 +3423,27 @@ export default function SpatialWorldCanvas() {
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      const hadMultitouch = Boolean(inputState.multitouchActive);
       const { wasSingleClick } = endWorldPointer(inputState, e.pointerId, 6);
       releaseCanvasPointerCapture(e.pointerId);
-      if (wasSingleClick && viewModeRef.current === 'overview') {
+      if (!isPrimaryMouseButton(e.pointerType, e.button)) {
+        return;
+      }
+      const allowClick = canTriggerWorldClick({
+        wasSingleClick,
+        pointerType: e.pointerType,
+        button: e.button,
+        pointerLocked: inputState.pointerLocked,
+        multitouchOccurred: hadMultitouch,
+      });
+      if (allowClick && viewModeRef.current === 'overview') {
         const buildingId = getAtlasBuildingAtClientPoint(e.clientX, e.clientY);
         if (buildingId && (atlasCameraState === 'CITY_ATLAS' || atlasCameraState === 'BUILDING_HOVER')) {
           window.dispatchEvent(new CustomEvent<AtlasCommandDetail>(NOCTURNE_ATLAS_COMMAND_EVENT, {
             detail: { type: 'select-building', districtId: buildingId },
           }));
         }
-      } else if (wasSingleClick) {
+      } else if (allowClick) {
         // Trigger a luminous concentric shockwave ripple on the obsidian basin at click origin
         updateCursorWorldPoint(e.clientX, e.clientY);
         palette.triggerRipple(cursorTargetX, cursorTargetZ, shaderTime - 1.2);
@@ -3334,6 +3572,11 @@ export default function SpatialWorldCanvas() {
       if (isWorldInputSuspended()) {
         inputState.pinchDist = 0;
         return;
+      }
+      if (e.touches.length >= 2) {
+        inputState.multitouchActive = true;
+        inputState.pointerDown = false;
+        inputState.primaryPointerId = null;
       }
       if (e.touches.length === 2) {
         const t0 = e.touches[0];
@@ -3505,16 +3748,23 @@ export default function SpatialWorldCanvas() {
               );
               const gyaw = parkInt.gatherPoseLocal.yaw;
               playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gyaw);
-              baseCameraPos.set(gpos.x, gpos.y + PLAYER_EYE_HEIGHT_M, gpos.z);
-              desiredPos.copy(baseCameraPos);
-              desiredTarget.set(
-                gpos.x + Math.sin(gyaw) * 8,
-                gpos.y + 1.35,
-                gpos.z + Math.cos(gyaw) * 8,
-              );
-              currentTarget.copy(desiredTarget);
-              camera.position.copy(baseCameraPos);
-              camera.lookAt(currentTarget);
+              if (settingsRef.current.cameraMode === 'third-person') {
+                commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
+              } else {
+                commitPoseIntent(
+                  {
+                    position: { x: gpos.x, y: gpos.y + PLAYER_EYE_HEIGHT_M, z: gpos.z },
+                    target: {
+                      x: gpos.x + Math.sin(gyaw) * 8,
+                      y: gpos.y + 1.35,
+                      z: gpos.z + Math.cos(gyaw) * 8,
+                    },
+                    fov: targetFov,
+                    source: 'teleport',
+                  },
+                  { snap: true, commitNow: true },
+                );
+              }
               lastOrientationEmit = 0;
             }
             window.dispatchEvent(
@@ -3544,20 +3794,31 @@ export default function SpatialWorldCanvas() {
           const tableSpec = getCafeteriaTableById(cafeInt.tableId);
           const commonsSpec = MEGABUILDING_SPECS.find((b) => b.districtId === 'commons');
           if (tableSpec && commonsSpec) {
-            const gx = commonsSpec.worldCenterX + tableSpec.gatherPoseLocal.x;
-            const gz = commonsSpec.worldCenterZ + tableSpec.gatherPoseLocal.z;
-            const gyaw = tableSpec.gatherPoseLocal.yaw;
-            playerState = createInitialPlayerState(gx, 0, gz, gyaw);
-            baseCameraPos.set(gx, PLAYER_EYE_HEIGHT_M, gz);
-            desiredPos.copy(baseCameraPos);
-            desiredTarget.set(
-              gx + Math.sin(gyaw) * 4,
-              1.15,
-              gz + Math.cos(gyaw) * 4,
+            const gpos = getDraftworkCafeteriaTableGatherPoseWorld(
+              tableSpec,
+              commonsSpec.worldCenterX,
+              commonsSpec.worldCenterZ,
             );
-            currentTarget.copy(desiredTarget);
-            camera.position.copy(baseCameraPos);
-            camera.lookAt(currentTarget);
+            const fwd = computeHorizontalForward(gpos.yaw);
+            playerState = createInitialPlayerState(gpos.x, gpos.y, gpos.z, gpos.yaw);
+            syncCameraViewToPlayer();
+            if (settingsRef.current.cameraMode === 'third-person') {
+              commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
+            } else {
+              commitPoseIntent(
+                {
+                  position: { x: gpos.x, y: gpos.y + PLAYER_EYE_HEIGHT_M, z: gpos.z },
+                  target: {
+                    x: gpos.x + fwd.x * 4,
+                    y: gpos.y + 1.15,
+                    z: gpos.z + fwd.z * 4,
+                  },
+                  fov: targetFov,
+                  source: 'teleport',
+                },
+                { snap: true, commitNow: true },
+              );
+            }
             lastOrientationEmit = 0;
           }
           window.dispatchEvent(
@@ -3591,14 +3852,8 @@ export default function SpatialWorldCanvas() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
       if (editable || e.metaKey || e.altKey || e.defaultPrevented) return;
-      if (portalTransitionController.isBlockingWorldInput()) {
-        if (e.code === 'Escape' || e.key === 'Escape') {
-          e.preventDefault();
-          portalTransitionController.cancel('escape');
-        }
-        return;
-      }
-      if (isWorldInputSuspended()) return;
+      if (e.code === 'Escape' || e.key === 'Escape') return;
+      if (portalTransitionController.isBlockingWorldInput() || isWorldInputSuspended()) return;
       if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
       if (isWorldMovementKey(e.code)) {
         interruptChoreography();
@@ -3606,13 +3861,37 @@ export default function SpatialWorldCanvas() {
         scheduleTick();
       } else if (e.code === 'KeyE') {
         performInteract();
-      } else if (e.code === 'Escape') {
-        // Respect open modal dialogs / command palettes before handling spatial camera return
-        if (document.querySelector('[role="dialog"]')) return;
+      }
+    };
+
+    const unregisterCanvasPortalEscape = escapeArbiter.register({
+      id: 'spatial-canvas-portal',
+      priority: 'portal-transition',
+      handle: () => {
+        if (!portalTransitionController.isBlockingWorldInput()) return false;
+        portalTransitionController.cancel('escape');
+        return true;
+      },
+    });
+
+    const unregisterCanvasCameraEscape = escapeArbiter.register({
+      id: 'spatial-canvas-camera-transition',
+      priority: 'camera-transition',
+      handle: () => {
+        if (isWorldInputSuspended()) return false;
         if (activeCinematicEntry || activePresetTransition) {
           interruptChoreography();
-          return;
+          return true;
         }
+        return false;
+      },
+    });
+
+    const unregisterCanvasInteriorEscape = escapeArbiter.register({
+      id: 'spatial-canvas-interior-nav',
+      priority: 'interior-navigation',
+      handle: () => {
+        if (isWorldInputSuspended()) return false;
         if (cameraHistoryStack.length > 0) {
           const prev = cameraHistoryStack.pop()!;
           activeCameraPreset = prev.preset;
@@ -3624,7 +3903,7 @@ export default function SpatialWorldCanvas() {
             prev.floorY,
             false,
           );
-          return;
+          return true;
         }
         if (activeInteriorDistrictId && atlasSelectedRoomId && activeCameraPreset !== 'hud') {
           const hudPose = resolveWorldCameraPreset(activeInteriorDistrictId, atlasSelectedRoomId, 'hud');
@@ -3637,20 +3916,33 @@ export default function SpatialWorldCanvas() {
               hudPose.floorY,
               false,
             );
-            return;
+            return true;
           }
         }
         if (activeInteriorDistrictId && canTransitionAtlasState(atlasCameraState, 'RETURN_TO_BUILDING')) {
           window.dispatchEvent(new CustomEvent<AtlasCommandDetail>(NOCTURNE_ATLAS_COMMAND_EVENT, {
             detail: { type: 'return-building', districtId: activeInteriorDistrictId },
           }));
-        } else if (atlasSelectedDistrictId && canTransitionAtlasState(atlasCameraState, 'RETURN_TO_ATLAS')) {
+          return true;
+        }
+        return false;
+      },
+    });
+
+    const unregisterCanvasBuildingEscape = escapeArbiter.register({
+      id: 'spatial-canvas-building-nav',
+      priority: 'building-navigation',
+      handle: () => {
+        if (isWorldInputSuspended()) return false;
+        if (atlasSelectedDistrictId && canTransitionAtlasState(atlasCameraState, 'RETURN_TO_ATLAS')) {
           window.dispatchEvent(new CustomEvent<AtlasCommandDetail>(NOCTURNE_ATLAS_COMMAND_EVENT, {
             detail: { type: 'return-atlas', districtId: atlasSelectedDistrictId },
           }));
+          return true;
         }
-      }
-    };
+        return false;
+      },
+    });
 
     const onKeyUp = (e: KeyboardEvent) => {
       releaseWorldKey(inputState, e.code);
@@ -3920,12 +4212,17 @@ export default function SpatialWorldCanvas() {
       }
 
       if (isWalkingCameraMode(settingsRef.current.cameraMode)) {
-        if (settingsRef.current.cameraMode === 'third-person') {
-          snapThirdPersonToPlayer();
-        }
         const mobile = (container.clientWidth || window.innerWidth) < 960;
         const splitDesktop = !mobile && workspaceModeRef.current === 'destination' && panelOpenRef.current;
-        if (splitDesktop) {
+        if (settingsRef.current.cameraMode === 'third-person') {
+          commitPlayerModePose({
+            splitDesktop,
+            hudFov: splitDesktop ? 58 : 62,
+            snap: true,
+            commitNow: true,
+            forceThirdPersonSnap: true,
+          });
+        } else if (splitDesktop) {
           const activeSpec =
             MEGABUILDING_SPECS.find((b) => b.districtId === d.id) ?? MEGABUILDING_SPECS[0];
           const sp = activeSpec.plazaSpawnLocal;
@@ -3946,51 +4243,63 @@ export default function SpatialWorldCanvas() {
           const halfSpan = Math.abs(ox) > 0.5 ? activeSpec.widthM * 0.5 : activeSpec.depthM * 0.5;
           const camDist = halfSpan + 92;
           const sideOffset = -32 + chSweep;
-          baseCameraPos.set(
-            activeSpec.worldCenterX + ox * camDist + rx * sideOffset,
-            36.0,
-            activeSpec.worldCenterZ + oz * camDist + rz * sideOffset,
+          commitPoseIntent(
+            {
+              position: {
+                x: activeSpec.worldCenterX + ox * camDist + rx * sideOffset,
+                y: 36.0,
+                z: activeSpec.worldCenterZ + oz * camDist + rz * sideOffset,
+              },
+              target: {
+                x: activeSpec.worldCenterX + ox * (halfSpan * 0.2) + rx * 42,
+                y: 12.0,
+                z: activeSpec.worldCenterZ + oz * (halfSpan * 0.2) + rz * 42,
+              },
+              fov: 50,
+              source: 'split-plaza',
+            },
+            { snap: true, commitNow: true },
           );
-          desiredPos.copy(baseCameraPos);
-          desiredTarget.set(
-            activeSpec.worldCenterX + ox * (halfSpan * 0.2) + rx * 42,
-            12.0,
-            activeSpec.worldCenterZ + oz * (halfSpan * 0.2) + rz * 42,
-          );
-          currentTarget.copy(desiredTarget);
-          camera.position.copy(baseCameraPos);
-          camera.lookAt(currentTarget);
-          targetFov = 50;
         } else {
           const fx = Math.sin(playerState.yaw);
           const fz = Math.cos(playerState.yaw);
-          baseCameraPos.set(playerState.x - fx * 6.5, playerState.y + PLAYER_EYE_HEIGHT_M + 1.1, playerState.z - fz * 6.5);
-          desiredPos.copy(baseCameraPos);
-          desiredTarget.set(
-            playerState.x + fx * 22,
-            playerState.y + PLAYER_EYE_HEIGHT_M + 2.8,
-            playerState.z + fz * 22,
+          commitPoseIntent(
+            {
+              position: {
+                x: playerState.x - fx * 6.5,
+                y: playerState.y + PLAYER_EYE_HEIGHT_M + 1.1,
+                z: playerState.z - fz * 6.5,
+              },
+              target: {
+                x: playerState.x + fx * 22,
+                y: playerState.y + PLAYER_EYE_HEIGHT_M + 2.8,
+                z: playerState.z + fz * 22,
+              },
+              fov: 58,
+              source: 'first-person-eye',
+            },
+            { snap: true, commitNow: true },
           );
-          currentTarget.copy(desiredTarget);
-          camera.position.copy(baseCameraPos);
-          camera.lookAt(currentTarget);
-          targetFov = 58;
         }
       } else {
         const center = getMasterplanCenterWorld(d);
-        desiredPos.set(
-          center.x + d.cameraApproachOffset.x,
-          Math.max(12.0, d.cameraApproachOffset.y),
-          center.z + d.cameraApproachOffset.z,
+        commitPoseIntent(
+          {
+            position: {
+              x: center.x + d.cameraApproachOffset.x,
+              y: Math.max(12.0, d.cameraApproachOffset.y),
+              z: center.z + d.cameraApproachOffset.z,
+            },
+            target: {
+              x: center.x + d.cameraLookOffset.x,
+              y: Math.max(4.0, d.cameraLookOffset.y),
+              z: center.z + d.cameraLookOffset.z,
+            },
+            fov: WORLD_DEFAULT_FOV,
+            source: 'orbit-state',
+          },
+          { trackFlight: true },
         );
-        desiredTarget.set(
-          center.x + d.cameraLookOffset.x,
-          Math.max(4.0, d.cameraLookOffset.y),
-          center.z + d.cameraLookOffset.z,
-        );
-        flightStartPos.copy(baseCameraPos);
-        flightTotalDist = flightStartPos.distanceTo(desiredPos);
-        targetFov = WORLD_DEFAULT_FOV;
       }
       runMasterplanStreaming(performance.now(), true);
       lastOrientationEmit = 0;
@@ -4012,8 +4321,10 @@ export default function SpatialWorldCanvas() {
       atlasSelectedRoomId = roomId;
       atlasCameraState = 'FIRST_PERSON_INTERIOR';
       emitAtlasState('FIRST_PERSON_INTERIOR', districtId, targetFloorIndex, roomId);
-      settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
-      updateRenderSettings({ cameraMode: 'first-person' });
+      const preservedMode = settingsRef.current.cameraMode === 'third-person' ? 'third-person' : 'first-person';
+      settingsRef.current = { ...settingsRef.current, cameraMode: preservedMode };
+      cameraOrch.mode = preservedMode;
+      updateRenderSettings({ cameraMode: preservedMode });
       masterplanRoamActive = true;
       activeMasterplanDistrictId = districtId;
       activeInteriorDistrictId = districtId;
@@ -4024,7 +4335,7 @@ export default function SpatialWorldCanvas() {
         baseCameraPos.y - pose.position.y,
         baseCameraPos.z - pose.position.z,
       );
-      if (dist > 0.35 && !capsRef.current.reducedMotion && activeInteriorDistrictId === districtId) {
+      if (preservedMode === 'first-person' && dist > 0.35 && !capsRef.current.reducedMotion && activeInteriorDistrictId === districtId) {
         startPresetTransition(
           { position: pose.position, target: pose.target, fov: pose.fov },
           presetId,
@@ -4046,15 +4357,24 @@ export default function SpatialWorldCanvas() {
         activeCinematicEntry = null;
         activePresetTransition = null;
         activeChoreography = null;
-        baseCameraPos.set(pose.position.x, pose.position.y, pose.position.z);
-        desiredPos.copy(baseCameraPos);
-        desiredTarget.set(pose.target.x, pose.target.y, pose.target.z);
-        currentTarget.copy(desiredTarget);
-        camera.position.copy(baseCameraPos);
-        camera.lookAt(currentTarget);
-        targetFov = pose.fov;
-        camera.fov = targetFov + (camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0);
-        camera.updateProjectionMatrix();
+        if (preservedMode === 'third-person') {
+          commitPlayerModePose({
+            hudFov: pose.fov,
+            snap: true,
+            commitNow: true,
+            forceThirdPersonSnap: true,
+          });
+        } else {
+          commitPoseIntent(
+            {
+              position: pose.position,
+              target: pose.target,
+              fov: pose.fov,
+              source: 'first-person-eye',
+            },
+            { snap: true, commitNow: true, forceProjectionUpdate: true },
+          );
+        }
         activeCameraPreset = presetId;
         emitCameraState(false);
       }
@@ -4183,19 +4503,26 @@ export default function SpatialWorldCanvas() {
         return;
       }
 
+      const preservedRoomMode = settingsRef.current.cameraMode === 'third-person' ? 'third-person' : 'first-person';
       if (cinematic) {
         const arr = cinematic.arrivalPose;
         const yaw = Math.atan2(arr.target.x - arr.position.x, arr.target.z - arr.position.z);
         const horizDist = Math.max(0.01, Math.hypot(arr.target.x - arr.position.x, arr.target.z - arr.position.z));
         playerState = createInitialPlayerState(arr.position.x, arr.floorY, arr.position.z, yaw);
         playerState.pitch = Math.atan2(arr.target.y - arr.position.y, horizDist);
-        baseCameraPos.set(arr.position.x, arr.position.y, arr.position.z);
-        desiredPos.copy(baseCameraPos);
-        desiredTarget.set(arr.target.x, arr.target.y, arr.target.z);
-        currentTarget.copy(desiredTarget);
-        camera.position.copy(baseCameraPos);
-        camera.lookAt(currentTarget);
-        targetFov = arr.fov;
+        if (preservedRoomMode === 'third-person') {
+          commitPlayerModePose({ hudFov: arr.fov, snap: true, commitNow: true, forceThirdPersonSnap: true });
+        } else {
+          commitPoseIntent(
+            {
+              position: arr.position,
+              target: arr.target,
+              fov: arr.fov,
+              source: 'cinematic-entry',
+            },
+            { snap: true, commitNow: true },
+          );
+        }
         activeCameraPreset = cinematic.targetPresetId;
       } else {
         const floorStep = spec.floors[1]?.elevationY ?? 5.4;
@@ -4211,20 +4538,27 @@ export default function SpatialWorldCanvas() {
         const lookZ = spec.worldCenterZ + pose.localLookOffset.z;
         const yaw = Math.atan2(lookX - worldX, lookZ - worldZ);
         playerState = createInitialPlayerState(worldX, floorY, worldZ, yaw);
-        baseCameraPos.set(worldX, camY, worldZ);
-        desiredPos.copy(baseCameraPos);
-        desiredTarget.set(lookX, lookY, lookZ);
-        currentTarget.copy(desiredTarget);
-        camera.position.copy(baseCameraPos);
-        camera.lookAt(currentTarget);
-        targetFov = pose.fov ?? 58;
+        if (preservedRoomMode === 'third-person') {
+          commitPlayerModePose({ hudFov: pose.fov ?? 58, snap: true, commitNow: true, forceThirdPersonSnap: true });
+        } else {
+          commitPoseIntent(
+            {
+              position: { x: worldX, y: camY, z: worldZ },
+              target: { x: lookX, y: lookY, z: lookZ },
+              fov: pose.fov ?? 58,
+              source: 'first-person-eye',
+            },
+            { snap: true, commitNow: true },
+          );
+        }
         activeCameraPreset = 'free';
       }
 
       atlasCameraState = 'FIRST_PERSON_INTERIOR';
       emitAtlasState('FIRST_PERSON_INTERIOR', spec.districtId, room.floorIndex, room.roomId);
-      settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
-      updateRenderSettings({ cameraMode: 'first-person' });
+      settingsRef.current = { ...settingsRef.current, cameraMode: preservedRoomMode };
+      cameraOrch.mode = preservedRoomMode;
+      updateRenderSettings({ cameraMode: preservedRoomMode });
       emitChoreographyState('engage', spec.districtId, null);
       emitCameraState(false);
       runMasterplanStreaming(performance.now(), true);
@@ -4278,14 +4612,19 @@ export default function SpatialWorldCanvas() {
       activeCameraPreset = 'free';
       activeInteriorDistrictId = targetId;
       activeMasterplanDistrictId = targetId;
-      flightStartPos.copy(baseCameraPos);
-      desiredPos.set(safeCam.x, safeCam.y, safeCam.z);
-      desiredTarget.set(
-        center.x + anchor.localLookAt.x,
-        anchor.localLookAt.y,
-        center.z + anchor.localLookAt.z,
+      commitPoseIntent(
+        {
+          position: safeCam,
+          target: {
+            x: center.x + anchor.localLookAt.x,
+            y: anchor.localLookAt.y,
+            z: center.z + anchor.localLookAt.z,
+          },
+          fov: targetFov,
+          source: 'teleport',
+        },
+        { trackFlight: true },
       );
-      flightTotalDist = flightStartPos.distanceTo(desiredPos);
       emitChoreographyState('engage', targetId, anchor.id);
       emitCameraState(false);
       runMasterplanStreaming(performance.now(), true);
@@ -4297,10 +4636,25 @@ export default function SpatialWorldCanvas() {
       const nw = Math.max(1, container.clientWidth || window.innerWidth);
       const nh = Math.max(1, container.clientHeight || window.innerHeight);
       camera.aspect = nw / nh;
-      setCameraTargetFromState();
-      const aspectBoost = camera.aspect < 0.85 ? Math.min(20, (0.85 - camera.aspect) * 42) : 0;
-      camera.fov = targetFov + aspectBoost;
-      camera.updateProjectionMatrix();
+      const transitionOwner = resolveActiveCameraTransitionOwner({
+        hasTransitJourney: Boolean(activeTransitJourney),
+        hasCinematicEntry: Boolean(activeCinematicEntry),
+        hasAtlasTrajectory: Boolean(activeAtlasTrajectory),
+        hasPresetTransition: Boolean(activePresetTransition),
+        hasChoreography: Boolean(activeChoreography),
+      });
+      const policy = resolveResizeCameraPolicy({
+        mode: settingsRef.current.cameraMode,
+        transitionOwner,
+        inSanctuary: isSanctuaryRef.current && viewModeRef.current === 'district',
+        inAtlasOverview: viewModeRef.current === 'overview',
+      });
+      // Viewport resize NEVER resets user orbit, collapses third-person into first-person,
+      // or interrupts active camera transitions. Only aspect/FOV projection updates run.
+      if (policy === 'fov-only') {
+        cameraOrch.rendered.fov = resolveEffectiveFov(cameraOrch.interpolated.fov, camera.aspect);
+        commitCameraToThree({ forceProjectionUpdate: true });
+      }
       renderer.setSize(nw, nh, false);
       const pSnapResize = portalTransitionController.getSnapshot();
       if (portalTransitionController.isActive() && pSnapResize.displayId) {
@@ -4356,7 +4710,9 @@ export default function SpatialWorldCanvas() {
       orbitUserActive = false;
 
       const spawn = getDraftworkCafeteriaSpawnWorld(spec.worldCenterX, spec.worldCenterZ);
+      const spawnFwd = computeHorizontalForward(spawn.yaw);
       playerState = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
+      syncCameraViewToPlayer();
       masterplanRoamActive = true;
       activeMasterplanDistrictId = 'commons';
       activeInteriorDistrictId = 'commons';
@@ -4365,16 +4721,20 @@ export default function SpatialWorldCanvas() {
       atlasSelectedRoomId = DRAFTWORK_CAFETERIA_ID;
       atlasCameraState = 'FIRST_PERSON_INTERIOR';
 
-      const lookX = spawn.x + Math.sin(spawn.yaw) * 10;
-      const lookZ = spawn.z + Math.cos(spawn.yaw) * 10 + 1.4;
-      baseCameraPos.set(spawn.x, spawn.y + PLAYER_EYE_HEIGHT_M, spawn.z);
-      desiredPos.copy(baseCameraPos);
-      desiredTarget.set(lookX, spawn.y + 1.25, lookZ);
-      currentTarget.copy(desiredTarget);
-      camera.position.copy(baseCameraPos);
-      camera.lookAt(currentTarget);
+      const lookX = spawn.x + spawnFwd.x * 10;
+      const lookZ = spawn.z + spawnFwd.z * 10 + 1.4;
       if (settingsRef.current.cameraMode === 'third-person') {
-        snapThirdPersonToPlayer();
+        commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
+      } else {
+        commitPoseIntent(
+          {
+            position: { x: spawn.x, y: spawn.y + PLAYER_EYE_HEIGHT_M, z: spawn.z },
+            target: { x: lookX, y: spawn.y + 1.25, z: lookZ },
+            fov: targetFov,
+            source: 'teleport',
+          },
+          { snap: true, commitNow: true },
+        );
       }
       runMasterplanStreaming(performance.now(), true);
       emitAtlasState('FIRST_PERSON_INTERIOR', 'commons', 0, DRAFTWORK_CAFETERIA_ID, 0, null);
@@ -4408,15 +4768,18 @@ export default function SpatialWorldCanvas() {
 
       const lookX = spawn.x + Math.sin(spawn.yaw) * 28;
       const lookZ = spawn.z + Math.cos(spawn.yaw) * 28;
-      baseCameraPos.set(spawn.x, spawn.y + PLAYER_EYE_HEIGHT_M, spawn.z);
-      desiredPos.copy(baseCameraPos);
-      desiredTarget.set(lookX, spawn.y + 2.2, lookZ);
-      currentTarget.copy(desiredTarget);
-      camera.position.copy(baseCameraPos);
-      camera.lookAt(currentTarget);
-      targetFov = 68;
       if (settingsRef.current.cameraMode === 'third-person') {
-        snapThirdPersonToPlayer();
+        commitPlayerModePose({ hudFov: 68, snap: true, commitNow: true, forceThirdPersonSnap: true });
+      } else {
+        commitPoseIntent(
+          {
+            position: { x: spawn.x, y: spawn.y + PLAYER_EYE_HEIGHT_M, z: spawn.z },
+            target: { x: lookX, y: spawn.y + 2.2, z: lookZ },
+            fov: 68,
+            source: 'teleport',
+          },
+          { snap: true, commitNow: true },
+        );
       }
       runMasterplanStreaming(performance.now(), true);
       emitAtlasState('FIRST_PERSON_INTERIOR', 'commons', 0, null, 1, null);
@@ -4450,15 +4813,18 @@ export default function SpatialWorldCanvas() {
 
       const lookX = spec.worldCenterX + COMMUNITY_THEATRE_STAGE.x;
       const lookZ = spec.worldCenterZ + COMMUNITY_THEATRE_STAGE.z;
-      baseCameraPos.set(spawn.x, spawn.y + PLAYER_EYE_HEIGHT_M, spawn.z);
-      desiredPos.copy(baseCameraPos);
-      desiredTarget.set(lookX, spawn.y + 2.4, lookZ);
-      currentTarget.copy(desiredTarget);
-      camera.position.copy(baseCameraPos);
-      camera.lookAt(currentTarget);
-      targetFov = 66;
       if (settingsRef.current.cameraMode === 'third-person') {
-        snapThirdPersonToPlayer();
+        commitPlayerModePose({ hudFov: 66, snap: true, commitNow: true, forceThirdPersonSnap: true });
+      } else {
+        commitPoseIntent(
+          {
+            position: { x: spawn.x, y: spawn.y + PLAYER_EYE_HEIGHT_M, z: spawn.z },
+            target: { x: lookX, y: spawn.y + 2.4, z: lookZ },
+            fov: 66,
+            source: 'teleport',
+          },
+          { snap: true, commitNow: true },
+        );
       }
       runMasterplanStreaming(performance.now(), true);
       emitAtlasState('FIRST_PERSON_INTERIOR', 'commons', 0, COMMUNITY_THEATRE_ROOM_ID, 0, null);
@@ -4493,14 +4859,18 @@ export default function SpatialWorldCanvas() {
       masterplanRoamActive = true;
       activeMasterplanDistrictId = detail.districtId;
       activeInteriorDistrictId = detail.roomId?.includes(':r:') ? detail.districtId : activeInteriorDistrictId;
-      baseCameraPos.set(px, targetY + PLAYER_EYE_HEIGHT_M, pz);
-      desiredPos.copy(baseCameraPos);
-      desiredTarget.set(detail.x, targetY + 1.35, detail.z);
-      currentTarget.copy(desiredTarget);
-      camera.position.copy(baseCameraPos);
-      camera.lookAt(currentTarget);
       if (settingsRef.current.cameraMode === 'third-person') {
-        snapThirdPersonToPlayer();
+        commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
+      } else {
+        commitPoseIntent(
+          {
+            position: { x: px, y: targetY + PLAYER_EYE_HEIGHT_M, z: pz },
+            target: { x: detail.x, y: targetY + 1.35, z: detail.z },
+            fov: targetFov,
+            source: 'teleport',
+          },
+          { snap: true, commitNow: true },
+        );
       }
       runMasterplanStreaming(performance.now(), true);
       lastOrientationEmit = 0;
@@ -4747,6 +5117,10 @@ export default function SpatialWorldCanvas() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('pointerlockerror', onPointerLockError);
+      unregisterCanvasPortalEscape();
+      unregisterCanvasCameraEscape();
+      unregisterCanvasInteriorEscape();
+      unregisterCanvasBuildingEscape();
       unsubDisplayVisual();
       unsubDisplayCamera();
       unsubDisplayOpen();

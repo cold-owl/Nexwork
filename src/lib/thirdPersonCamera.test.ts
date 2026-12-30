@@ -5,16 +5,22 @@ import {
   MAX_THIRD_PERSON_DISTANCE_M,
   MIN_THIRD_PERSON_DISTANCE_M,
   THIRD_PERSON_CAMERA_PADDING_M,
+  THIRD_PERSON_CAMERA_RADIUS_M,
   THIRD_PERSON_LOOK_HEIGHT_M,
+  THIRD_PERSON_MIN_COLLISION_DISTANCE_M,
   THIRD_PERSON_MIN_HEIGHT_ABOVE_GROUND_M,
+  THIRD_PERSON_SHOULDER_OFFSET_M,
   clampThirdPersonBoomPitch,
   clampThirdPersonDistance,
   computeSafeThirdPersonDistance,
   createInitialThirdPersonCameraState,
   dampAngleRad,
+  distancePointToAABB,
   intersectSegmentAABB,
+  isPointInsideRawAABB,
   isWalkingCameraMode,
   playerPitchToBoomPitch,
+  resolveThirdPersonCameraPose,
   stepThirdPersonCamera,
 } from './thirdPersonCamera';
 import type { AABBCollider, DoorState } from './nocturnePhysics';
@@ -244,4 +250,249 @@ test('low curbs and railings do not cause jerky boom snaps', () => {
   const curb: AABBCollider = { id: 'c1', category: 'curb', minX: -5, maxX: 5, minY: 0, maxY: 2.0, minZ: -2.0, maxZ: -1.6 };
   const rail: AABBCollider = { id: 'r1', category: 'railing', minX: -5, maxX: 5, minY: 0, maxY: 2.0, minZ: -2.0, maxZ: -1.6 };
   assert.equal(computeSafeThirdPersonDistance(origin, target, [curb, rail]).hit, false);
+});
+
+// Helper asserting final camera pose never penetrates ANY solid raw AABB (and keeps required radius when clearable)
+function assertOutsideAllRawSolids(
+  pos: { x: number; y: number; z: number },
+  colliders: readonly AABBCollider[],
+  label: string,
+  minSurfaceClearanceM = 0,
+) {
+  for (const c of colliders) {
+    if (c.category === 'curb' || c.category === 'railing') continue;
+    assert.equal(
+      isPointInsideRawAABB(pos, c),
+      false,
+      `${label}: final camera (${pos.x.toFixed(3)}, ${pos.y.toFixed(3)}, ${pos.z.toFixed(3)}) penetrated solid ${c.id}`,
+    );
+    const d = distancePointToAABB(pos, c);
+    assert.ok(
+      d >= minSurfaceClearanceM - 0.005,
+      `${label}: final camera clearance ${d.toFixed(4)}m from ${c.id} < required ${minSurfaceClearanceM}m`,
+    );
+  }
+}
+
+test('minimum distance never overrides physical obstruction clearance', () => {
+  // Wall face at z = -0.45m (only 0.10m of camera-radius-safe clearance behind z = 0!)
+  const closeWall = makeWall('close', -4, 4, 0, 5, -0.7, -0.45);
+  const origin = { x: 0, y: THIRD_PERSON_LOOK_HEIGHT_M, z: 0 };
+  const ideal = { x: 0, y: THIRD_PERSON_LOOK_HEIGHT_M, z: -5 };
+
+  // Even when caller asks for minDistanceM = 2.0, obstruction clearance wins unconditionally
+  const col = computeSafeThirdPersonDistance(origin, ideal, [closeWall], { minDistanceM: 2.0 });
+  assert.equal(col.hit, true);
+  assert.equal(col.contracted, true);
+  assert.ok(col.safeDistanceM <= col.hitDistanceM + 1e-6);
+  assert.ok(col.safeDistanceM < 0.15, `expected contracted safe distance < 0.15m, got ${col.safeDistanceM}`);
+  assert.ok(col.safeDistanceM < THIRD_PERSON_MIN_COLLISION_DISTANCE_M);
+
+  // Verify final camera pose from both initial creation and stepped update
+  const initState = createInitialThirdPersonCameraState(
+    { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 },
+    5.5,
+    [closeWall],
+  );
+  assert.equal(initState.obstructed, true);
+  assert.equal(initState.contracted, true);
+  assertOutsideAllRawSolids(
+    { x: initState.camX, y: initState.camY, z: initState.camZ },
+    [closeWall],
+    'close-wall init',
+    THIRD_PERSON_CAMERA_RADIUS_M,
+  );
+
+  const stepped = stepThirdPersonCamera(
+    initState,
+    { playerX: 0, playerY: 0, playerZ: 0, playerYaw: 0, playerPitch: 0, configuredDistanceM: 5.5, reducedMotion: false },
+    [closeWall],
+    0.016,
+  );
+  assertOutsideAllRawSolids(
+    { x: stepped.camX, y: stepped.camY, z: stepped.camZ },
+    [closeWall],
+    'close-wall step',
+    THIRD_PERSON_CAMERA_RADIUS_M,
+  );
+});
+
+test('thin walls never allow swept-volume tunneling regardless of thickness or follow distance', () => {
+  const thinWall = makeWall('thin-paper', -4, 4, 0, 5, -1.22, -1.20); // 2 cm thick!
+  const start = createInitialThirdPersonCameraState({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0 }, 8.0, []);
+  for (const reducedMotion of [false, true]) {
+    const next = stepThirdPersonCamera(
+      start,
+      { playerX: 0, playerY: 0, playerZ: 0, playerYaw: 0, playerPitch: 0, configuredDistanceM: 8.0, reducedMotion },
+      [thinWall],
+      0.016,
+    );
+    assert.equal(next.obstructed, true);
+    assert.ok(next.camZ >= -1.20 + THIRD_PERSON_CAMERA_RADIUS_M - 0.005, `tunneled past thin wall: z=${next.camZ}`);
+    assertOutsideAllRawSolids(
+      { x: next.camX, y: next.camY, z: next.camZ },
+      [thinWall],
+      `thin-wall rm=${reducedMotion}`,
+      THIRD_PERSON_CAMERA_RADIUS_M,
+    );
+  }
+});
+
+test('tight corners and narrow corridors contract shoulder offset and boom safely', () => {
+  // Tight corner: back wall at z = -0.9, right wall at x = -0.55 (remember yaw=0 -> right is -X)
+  const cornerWalls = [
+    makeWall('corner-back', -4, 4, 0, 5, -1.3, -0.9),
+    makeWall('corner-right', -0.95, -0.55, 0, 5, -3, 3),
+  ];
+  const cornerState = createInitialThirdPersonCameraState(
+    { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 },
+    5.0,
+    cornerWalls,
+  );
+  assert.equal(cornerState.obstructed, true);
+  assertOutsideAllRawSolids(
+    { x: cornerState.camX, y: cornerState.camY, z: cornerState.camZ },
+    cornerWalls,
+    'tight corner',
+    THIRD_PERSON_CAMERA_RADIUS_M,
+  );
+  assert.ok(
+    Math.abs(cornerState.currentShoulderOffsetM ?? 0) <= THIRD_PERSON_SHOULDER_OFFSET_M,
+    'shoulder offset contracts safely inside corner',
+  );
+
+  // Narrow corridor (1.0m total width: x in [-0.5, +0.5], player centered at x=0)
+  const corridor = [
+    makeWall('cor-l', -1.2, -0.5, 0, 4, -8, 8),
+    makeWall('cor-r', 0.5, 1.2, 0, 4, -8, 8),
+  ];
+  let corState = createInitialThirdPersonCameraState({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0 }, 5.0, corridor);
+  // Sweep full 360° yaw rotation inside narrow corridor — final camera must stay outside walls!
+  for (let i = 0; i < 36; i++) {
+    const yaw = (i / 36) * Math.PI * 2 - Math.PI;
+    corState = stepThirdPersonCamera(
+      corState,
+      { playerX: 0, playerY: 0, playerZ: 0, playerYaw: yaw, playerPitch: 0, configuredDistanceM: 5.0, reducedMotion: false },
+      corridor,
+      0.033,
+    );
+    assertOutsideAllRawSolids(
+      { x: corState.camX, y: corState.camY, z: corState.camZ },
+      corridor,
+      `narrow corridor yaw=${yaw.toFixed(2)}`,
+      THIRD_PERSON_CAMERA_RADIUS_M,
+    );
+  }
+});
+
+test('door frames and closed doors never clip jambs, header, or closed leaf', () => {
+  const doorCollider = makeWall('door-leaf', -0.6, 0.6, 0, 2.2, -1.65, -1.55, 'door:hall');
+  const frame: AABBCollider[] = [
+    makeWall('jamb-l', -1.4, -0.6, 0, 3.2, -1.8, -1.4),
+    makeWall('jamb-r', 0.6, 1.4, 0, 3.2, -1.8, -1.4),
+    makeWall('header', -1.4, 1.4, 2.2, 3.2, -1.8, -1.4),
+    doorCollider,
+  ];
+  const closedDoors = new Map<string, DoorState>([
+    ['door:hall', { id: 'door:hall', centerX: 0, centerY: 0, centerZ: -1.6, slideAxis: 'x', widthM: 1.2, heightM: 2.2, autoOpenRadiusM: 3, openProgress: 0.0, manualOpen: false, collider: doorCollider }],
+  ]);
+  const openDoors = new Map<string, DoorState>([
+    ['door:hall', { id: 'door:hall', centerX: 0, centerY: 0, centerZ: -1.6, slideAxis: 'x', widthM: 1.2, heightM: 2.2, autoOpenRadiusM: 3, openProgress: 1.0, manualOpen: true, collider: doorCollider }],
+  ]);
+
+  const closedPose = createInitialThirdPersonCameraState(
+    { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 },
+    4.8,
+    frame,
+    { doorMap: closedDoors },
+  );
+  assert.equal(closedPose.obstructed, true);
+  assert.ok(closedPose.camZ > -1.55 + THIRD_PERSON_CAMERA_RADIUS_M - 0.01);
+  assertOutsideAllRawSolids({ x: closedPose.camX, y: closedPose.camY, z: closedPose.camZ }, frame, 'closed door', THIRD_PERSON_CAMERA_RADIUS_M);
+
+  // Even when door opens, player slightly off-center must not clip jamb or header
+  const openSolid = frame.filter((c) => c.id !== 'door-leaf');
+  const openPose = createInitialThirdPersonCameraState(
+    { x: -0.35, y: 0, z: 0, yaw: 0, pitch: -0.45 }, // looking down raises boom toward header
+    4.8,
+    frame,
+    { doorMap: openDoors },
+  );
+  assertOutsideAllRawSolids({ x: openPose.camX, y: openPose.camY, z: openPose.camZ }, openSolid, 'open door frame', THIRD_PERSON_CAMERA_RADIUS_M);
+});
+
+test('low ceilings and vertical floor clamping never penetrate overhead geometry', () => {
+  // Floor at y <= 0, ceiling at y = 2.15m (usable camera Y <= 1.80m)
+  const room: AABBCollider[] = [
+    { id: 'floor', category: 'floor', minX: -6, maxX: 6, minY: -0.4, maxY: 0, minZ: -6, maxZ: 6 },
+    { id: 'ceiling', category: 'ceiling', minX: -6, maxX: 6, minY: 2.15, maxY: 2.55, minZ: -6, maxZ: 6 },
+  ];
+
+  // Looking strongly down pushes boom upward into the low ceiling
+  const lookDown = createInitialThirdPersonCameraState(
+    { x: 0, y: 0, z: 0, yaw: 0, pitch: -0.8 },
+    5.0,
+    room,
+  );
+  assert.equal(lookDown.obstructed, true);
+  assertOutsideAllRawSolids({ x: lookDown.camX, y: lookDown.camY, z: lookDown.camZ }, room, 'low ceiling look down', THIRD_PERSON_CAMERA_RADIUS_M);
+
+  // Looking strongly up drops boom below minY — vertical floor clamp revalidates against overhead overhang
+  const overhang: AABBCollider[] = [
+    { id: 'floor', category: 'floor', minX: -6, maxX: 6, minY: -0.4, maxY: 0, minZ: -6, maxZ: 6 },
+    { id: 'overhang', category: 'ceiling', minX: -6, maxX: 6, minY: 1.75, maxY: 2.2, minZ: -6, maxZ: 6 },
+  ];
+  const crawlspace = createInitialThirdPersonCameraState(
+    { x: 0, y: 0, z: 0, yaw: 0, pitch: 0.6 },
+    5.0,
+    overhang,
+  );
+  assertOutsideAllRawSolids({ x: crawlspace.camX, y: crawlspace.camY, z: crawlspace.camZ }, overhang, 'crawlspace fallback', THIRD_PERSON_CAMERA_RADIUS_M);
+});
+
+test('overlapping colliders produce deterministic collision results regardless of array order', () => {
+  const overlapA = makeWall('box-a', -3, 3, 0, 5, -2.0, -1.5);
+  const overlapB = makeWall('box-b', -3, 3, 0, 5, -2.0, -1.5); // exact tie
+  const overlapC = makeWall('box-c', -3, 3, 0, 5, -2.4, -1.2); // closer outer layer
+
+  const r1 = resolveThirdPersonCameraPose({ x: 0, y: THIRD_PERSON_LOOK_HEIGHT_M, z: 0 }, 0, 0.15, 5.0, THIRD_PERSON_SHOULDER_OFFSET_M, 0, [overlapA, overlapB, overlapC]);
+  const r2 = resolveThirdPersonCameraPose({ x: 0, y: THIRD_PERSON_LOOK_HEIGHT_M, z: 0 }, 0, 0.15, 5.0, THIRD_PERSON_SHOULDER_OFFSET_M, 0, [overlapC, overlapB, overlapA]);
+  assert.equal(r1.hitColliderId, r2.hitColliderId);
+  assert.equal(r1.safeDistanceM, r2.safeDistanceM);
+  assert.equal(r1.camX, r2.camX);
+  assert.equal(r1.camY, r2.camY);
+  assert.equal(r1.camZ, r2.camZ);
+
+  // Tie-break between exact coincident boxes picks lexicographically smaller ID
+  const tie1 = computeSafeThirdPersonDistance({ x: 0, y: 1.5, z: 0 }, { x: 0, y: 1.5, z: -4 }, [overlapB, overlapA]);
+  const tie2 = computeSafeThirdPersonDistance({ x: 0, y: 1.5, z: 0 }, { x: 0, y: 1.5, z: -4 }, [overlapA, overlapB]);
+  assert.equal(tie1.hitColliderId, 'box-a');
+  assert.equal(tie2.hitColliderId, 'box-a');
+});
+
+test('hysteresis prevents repeated camera popping around obstruction boundaries', () => {
+  const pillar = makeWall('pillar', -0.9, -0.1, 0, 4, -2.1, -1.6);
+  let state = createInitialThirdPersonCameraState({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0 }, 5.0, []);
+  const deltas: number[] = [];
+
+  // Alternate 12 frames grazing the pillar edge and stepping slightly clear
+  for (let i = 0; i < 12; i++) {
+    const blocked = i % 2 === 0;
+    const prevDist = state.currentDistanceM;
+    state = stepThirdPersonCamera(
+      state,
+      { playerX: 0, playerY: 0, playerZ: 0, playerYaw: 0, playerPitch: 0, configuredDistanceM: 5.0, reducedMotion: false },
+      blocked ? [pillar] : [],
+      0.016,
+    );
+    if (blocked) {
+      assertOutsideAllRawSolids({ x: state.camX, y: state.camY, z: state.camZ }, [pillar], `osc frame ${i}`, THIRD_PERSON_CAMERA_RADIUS_M);
+    } else {
+      // Expansion step during recovery hold must be small and damped — never popping wildly outward
+      deltas.push(state.currentDistanceM - prevDist);
+    }
+  }
+  const maxExpansionPop = Math.max(...deltas);
+  assert.ok(maxExpansionPop < 0.12, `expected gentle damped recovery (< 0.12m/frame), got ${maxExpansionPop.toFixed(4)}m`);
+  assert.ok(Math.max(...deltas) > 0, 'still smoothly begins recovering when clear');
 });

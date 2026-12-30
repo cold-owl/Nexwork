@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { escapeArbiter } from '../../lib/inputArbitration';
 import {
   ArrowLeft,
   Briefcase,
@@ -382,23 +383,24 @@ export function NocturneCollaborationPanel({
     }
   }, [open, user, tab, allUnfilteredDiscovery.items, profilesByUsername, fetchParticipantProfile]);
 
-  // Keyboard Escape handling: back out of detail view first, otherwise close panel
+  // Keyboard Escape handling via authoritative arbiter: back out of detail view first, otherwise close panel
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (ev: globalThis.KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        ev.stopPropagation();
+    return escapeArbiter.register({
+      id: 'nocturne-collaboration-panel',
+      priority: 'modal-dialog',
+      isModalDialog: true,
+      allowInEditable: true,
+      handle: () => {
         if (tab === 'people' && (selectedUserId || selectedUsername)) {
           setSelectedUserId(null);
           setSelectedUsername(null);
-          return;
+          return true;
         }
         onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+        return true;
+      },
+    });
   }, [open, tab, selectedUserId, selectedUsername, onClose]);
 
   if (!open) return null;

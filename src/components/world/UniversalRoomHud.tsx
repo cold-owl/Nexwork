@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { escapeArbiter } from '../../lib/inputArbitration';
 import {
   Activity,
   ArrowLeft,
@@ -298,39 +299,40 @@ export function UniversalRoomHudView({
     };
   }, [layout.hud.bottomPx, layout.hud.estimatedHeightPx, detailsOpen]);
 
-  // Scoped Escape handling: close open HUD confirmation/menus before Escape exits the 3D room.
+  // Scoped Escape handling via authoritative arbiter: close open HUD confirmation/menus before Escape exits the 3D room.
   useEffect(() => {
     if (!pendingConfirmAction && !toolsMenuOpen && !baysMenuOpen && !floorMenuOpen && !detailsOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (pendingConfirmAction) {
-        e.preventDefault();
-        e.stopPropagation();
-        setPendingConfirmAction(null);
-      } else if (toolsMenuOpen) {
-        e.preventDefault();
-        e.stopPropagation();
-        setToolsMenuOpen(false);
-        toolsToggleRef.current?.focus();
-      } else if (baysMenuOpen) {
-        e.preventDefault();
-        e.stopPropagation();
-        setBaysMenuOpen(false);
-        baysToggleRef.current?.focus();
-      } else if (floorMenuOpen) {
-        e.preventDefault();
-        e.stopPropagation();
-        setFloorMenuOpen(false);
-        floorToggleRef.current?.focus();
-      } else if (detailsOpen) {
-        e.preventDefault();
-        e.stopPropagation();
-        setDetailsOpen(false);
-        detailsToggleRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    return escapeArbiter.register({
+      id: 'universal-room-hud',
+      priority: 'hud-control',
+      handle: () => {
+        if (pendingConfirmAction) {
+          setPendingConfirmAction(null);
+          return true;
+        }
+        if (toolsMenuOpen) {
+          setToolsMenuOpen(false);
+          toolsToggleRef.current?.focus();
+          return true;
+        }
+        if (baysMenuOpen) {
+          setBaysMenuOpen(false);
+          baysToggleRef.current?.focus();
+          return true;
+        }
+        if (floorMenuOpen) {
+          setFloorMenuOpen(false);
+          floorToggleRef.current?.focus();
+          return true;
+        }
+        if (detailsOpen) {
+          setDetailsOpen(false);
+          detailsToggleRef.current?.focus();
+          return true;
+        }
+        return false;
+      },
+    });
   }, [pendingConfirmAction, toolsMenuOpen, baysMenuOpen, floorMenuOpen, detailsOpen]);
 
   const motionClass = isStaticMotion ? 'transition-none' : 'transition-colors duration-150';

@@ -4,6 +4,7 @@ import { apiRequest } from '../services/api';
 import { useAuth } from '../app/AuthContext';
 import { useOptionalWorld } from '../app/WorldContext';
 import { useWorldAvailability } from '../hooks/useWorldAvailability';
+import { escapeArbiter } from '../lib/inputArbitration';
 import type {
   DifficultyLevel,
   DiscussionKind,
@@ -339,34 +340,56 @@ export default function ProjectDetailPage() {
     };
   }, [setActiveProjectTelemetry, setProjectSanctuaryData]);
 
-  // Sanctuary keyboard navigation (1-5 sectors, F precision editor, Esc step back)
+  // Sanctuary Escape navigation via authoritative arbiter (yields to modals, palettes, and HUD menus)
+  useEffect(() => {
+    const unregisterEditEscape = escapeArbiter.register({
+      id: 'project-sanctuary-edit-exit',
+      priority: 'workspace-panel',
+      allowInEditable: true,
+      handle: () => {
+        if (!editingRef.current) return false;
+        applyEditing(false);
+        return true;
+      },
+    });
+    const unregisterNavEscape = escapeArbiter.register({
+      id: 'project-sanctuary-step-back',
+      priority: 'interior-navigation',
+      handle: () => {
+        if (selectionRef.current.entityId) {
+          applySelection({ zone: selectionRef.current.zone, entityType: 'none', entityId: null });
+          return true;
+        }
+        if (selectionRef.current.zone === 'tasks' && focusedTaskRegionRef.current) {
+          applyFocusedTaskRegion(null);
+          return true;
+        }
+        if (selectionRef.current.zone !== 'core') {
+          applySelection(EMPTY_SANCTUARY_SELECTION);
+          return true;
+        }
+        if (previousContext && returnToPreviousContext) {
+          returnToPreviousContext();
+          return true;
+        }
+        navigate('/discover');
+        return true;
+      },
+    });
+    return () => {
+      unregisterEditEscape();
+      unregisterNavEscape();
+    };
+  }, [applyEditing, applyFocusedTaskRegion, applySelection, navigate, previousContext, returnToPreviousContext]);
+
+  // Sanctuary keyboard navigation (1-5 sectors, F precision editor)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       const isInput = tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable;
-
-      if (event.key === 'Escape') {
-        if (isInput && !editingRef.current) return;
-        event.preventDefault();
-        if (editingRef.current) {
-          applyEditing(false);
-        } else if (selectionRef.current.entityId) {
-          applySelection({ zone: selectionRef.current.zone, entityType: 'none', entityId: null });
-        } else if (selectionRef.current.zone === 'tasks' && focusedTaskRegionRef.current) {
-          applyFocusedTaskRegion(null);
-        } else if (selectionRef.current.zone !== 'core') {
-          applySelection(EMPTY_SANCTUARY_SELECTION);
-        } else if (previousContext && returnToPreviousContext) {
-          returnToPreviousContext();
-        } else {
-          navigate('/discover');
-        }
-        return;
-      }
-
-      if (isInput) return;
+      if (event.key === 'Escape' || isInput) return;
 
       const zoneKeyMap: Record<string, SanctuaryZoneId> = {
         '1': 'core',

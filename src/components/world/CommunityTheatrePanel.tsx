@@ -18,6 +18,7 @@ import { useAuth } from '../../app/AuthContext';
 import { useRealtime } from '../../app/RealtimeContext';
 import { useWorld } from '../../app/WorldContext';
 import { apiRequest } from '../../services/api';
+import { escapeArbiter } from '../../lib/inputArbitration';
 import { COMMUNITY_CATEGORIES, type CommunityPost, type ProjectSummary } from '../../types/domain';
 import {
   NOCTURNE_APPROACH_PARTICIPANT_EVENT,
@@ -86,11 +87,16 @@ export default function CommunityTheatrePanel({
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return escapeArbiter.register({
+      id: 'community-theatre-panel',
+      priority: 'modal-dialog',
+      isModalDialog: true,
+      allowInEditable: true,
+      handle: () => {
+        onClose();
+        return true;
+      },
+    });
   }, [open, onClose]);
 
   const loadData = useCallback(async () => {

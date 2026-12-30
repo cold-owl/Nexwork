@@ -18,9 +18,10 @@ import {
   DRAFTWORK_CAFETERIA_TABLES,
 } from '../../lib/draftworkCafeteria';
 import {
-  COMMUNITY_THEATRE_ENTRANCE_LOCAL,
-  COMMUNITY_THEATRE_STAGE,
-} from '../../lib/communityTheatre';
+  COMMUNITY_THEATRE_GEOMETRY,
+  DRAFTWORK_CAFETERIA_ARCH,
+  getAtriumFixtureSpecs,
+} from '../../lib/worldGeometryManifest';
 
 /**
  * NOCTURNE — 5-Stage Architectural Builder for Real Enclosed Multi-Floor Megabuildings.
@@ -928,16 +929,16 @@ export function buildMegabuildingInterior(
   batcher.addBox(unitBox, rugBorderMat, Math.min(spec.atriumWidthM - 2.4, 14), 0.03, Math.min(spec.atriumDepthM - 2.4, 12), 0, 0.025, 0, { receiveShadow: true });
   batcher.addBox(unitBox, rugMat, Math.min(spec.atriumWidthM - 3.6, 12.6), 0.035, Math.min(spec.atriumDepthM - 3.6, 10.6), 0, 0.038, 0, { receiveShadow: true });
 
-  const colX = -aHalfW + 2.1;
-  const colZ = -aHalfD + 2.1;
-  batcher.addBox(unitBox, mats.travertine, 1.2, 0.35, 1.2, colX, 0.175, colZ, { castShadow: true, receiveShadow: true });
-  batcher.addBox(unitBox, mats.warmTimber, 0.72, 3.6, 0.72, colX, 2.15, colZ, { castShadow: true, receiveShadow: true });
-  batcher.addBox(unitBox, mats.bronze, 0.88, 0.18, 0.88, colX, 4.02, colZ, { receiveShadow: true });
-  batcher.addBox(unitBox, rugBorderMat, 0.16, 2.8, 0.78, colX, 2.15, colZ, { receiveShadow: false });
+  const atriumFx = getAtriumFixtureSpecs(spec.districtId, spec.atriumWidthM, spec.atriumDepthM);
+  const wcol = atriumFx.wayfindingColumn;
+  batcher.addBox(unitBox, mats.travertine, wcol.baseW, wcol.baseH, wcol.baseD, wcol.x, wcol.baseH * 0.5, wcol.z, { castShadow: true, receiveShadow: true });
+  batcher.addBox(unitBox, mats.warmTimber, wcol.shaftW, wcol.shaftH, wcol.shaftD, wcol.x, wcol.baseH + wcol.shaftH * 0.5, wcol.z, { castShadow: true, receiveShadow: true });
+  batcher.addBox(unitBox, mats.bronze, wcol.capW, wcol.capH, wcol.capD, wcol.x, wcol.totalH - wcol.capH * 0.5, wcol.z, { receiveShadow: true });
+  batcher.addBox(unitBox, rugBorderMat, 0.16, 2.8, 0.78, wcol.x, wcol.baseH + wcol.shaftH * 0.5, wcol.z, { receiveShadow: false });
 
-  addIndoorPlanter(-aHalfW + 2.0, 0, aHalfD - 2.0, 1.0);
-  addIndoorPlanter(aHalfW - 2.0, 0, aHalfD - 2.0, 1.0);
-  addIndoorPlanter(aHalfW - 2.0, 0, -aHalfD + 2.0, 0.92);
+  for (const p of atriumFx.planters) {
+    addIndoorPlanter(p.x, 0, p.z, p.scale);
+  }
 
   addWallPinboard(-aHalfW + 0.32, 2.25, 0, Math.PI * 0.5, 4.6, 2.0);
   addWallPinboard(aHalfW - 0.32, 2.25, 0, -Math.PI * 0.5, 4.6, 2.0);
@@ -1054,14 +1055,14 @@ export function buildMegabuildingInterior(
     batcher.addBox(unitBox, mats.bronze, rug.w + 0.5, 0.024, rug.d + 0.5, rug.x, 0.018, rug.z, { receiveShadow: true });
     batcher.addBox(unitBox, rugMat, rug.w, 0.032, rug.d, rug.x, 0.028, rug.z, { receiveShadow: true });
 
-    // Timber & brass entrance archway on the East arrival edge
-    const archX = 12.6;
-    for (const az of [5.95, 8.85]) {
-      batcher.addBox(unitBox, mats.travertine, 0.52, 0.34, 0.52, archX, 0.17, az, { receiveShadow: true });
-      batcher.addBox(unitBox, mats.warmTimber, 0.34, 3.2, 0.34, archX, 1.94, az, { castShadow: true, receiveShadow: true });
+    // Timber & brass entrance archway on the East arrival edge (derived from DRAFTWORK_CAFETERIA_ARCH)
+    const arch = DRAFTWORK_CAFETERIA_ARCH;
+    for (const az of arch.postZ) {
+      batcher.addBox(unitBox, mats.travertine, arch.baseW, arch.baseH, arch.baseD, arch.x, arch.baseH * 0.5, az, { receiveShadow: true });
+      batcher.addBox(unitBox, mats.warmTimber, arch.postW, arch.postH, arch.postD, arch.x, arch.baseH + arch.postH * 0.5, az, { castShadow: true, receiveShadow: true });
     }
-    batcher.addBox(unitBox, mats.warmTimber, 0.38, 0.34, 3.45, archX, 3.58, 7.4, { castShadow: true, receiveShadow: true });
-    batcher.addBox(unitBox, mats.bronze, 0.44, 0.1, 3.55, archX, 3.76, 7.4, { receiveShadow: false });
+    batcher.addBox(unitBox, mats.warmTimber, arch.lintelW, arch.lintelH, arch.lintelD, arch.x, arch.lintelCenterY, arch.centerZ, { castShadow: true, receiveShadow: true });
+    batcher.addBox(unitBox, mats.bronze, 0.44, 0.1, arch.lintelD + 0.1, arch.x, arch.totalH - 0.05, arch.centerZ, { receiveShadow: false });
 
     const cafeSignTex = trackOwnedTex(
       makeSignageTexture('DRAFTWORK CAFETERIA', 'Commons Gathering Hall · Espresso & Open Seating', '#f59e0b'),
@@ -1069,7 +1070,7 @@ export function buildMegabuildingInterior(
     const cafeSignMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: cafeSignTex }));
     const cafeSign = new THREE.Mesh(sharedKit.geos.plane, cafeSignMat);
     cafeSign.scale.set(3.1, 0.58, 1);
-    cafeSign.position.set(archX + 0.24, 3.58, 7.4);
+    cafeSign.position.set(arch.x + 0.24, arch.lintelCenterY, arch.centerZ);
     cafeSign.rotation.y = Math.PI * 0.5;
     interiorGroup.add(cafeSign);
 
@@ -1150,15 +1151,15 @@ export function buildMegabuildingInterior(
     }
 
     // Commons Community Theatre — Auditorium Entrance & Presentation Stage inside cm-events-pavilion
-    const ent = COMMUNITY_THEATRE_ENTRANCE_LOCAL;
+    const ent = COMMUNITY_THEATRE_GEOMETRY.entrance;
     const halfEnt = ent.widthM * 0.5;
     for (const side of [-1, 1]) {
       const px = ent.x + side * halfEnt;
-      batcher.addBox(unitBox, mats.travertine, 0.58, 0.4, 0.58, px, 0.2, ent.z, { receiveShadow: true });
-      batcher.addBox(unitBox, mats.warmTimber, 0.42, ent.heightM, 0.42, px, 0.4 + ent.heightM * 0.5 - 0.4, ent.z, { castShadow: true, receiveShadow: true });
+      batcher.addBox(unitBox, mats.travertine, ent.postBaseW, ent.postBaseH, ent.postBaseD, px, ent.postBaseH * 0.5, ent.z, { receiveShadow: true });
+      batcher.addBox(unitBox, mats.warmTimber, ent.postW, ent.heightM, ent.postW, px, ent.postBaseH + ent.heightM * 0.5 - ent.postBaseH, ent.z, { castShadow: true, receiveShadow: true });
       batcher.addBox(unitBox, mats.bronze, 0.48, 0.08, 0.48, px, ent.heightM - 0.04, ent.z, { receiveShadow: false });
-      batcher.addBox(unitCyl, pal.fin, 0.16, 0.92, 0.16, px + side * 0.85, 0.46, ent.z + 0.55, { receiveShadow: true });
-      batcher.addBox(unitSphere, occMat, 0.18, 0.16, 0.18, px + side * 0.85, 0.96, ent.z + 0.55, { receiveShadow: false });
+      batcher.addBox(unitCyl, pal.fin, ent.bollardDia, ent.bollardH, ent.bollardDia, px + side * ent.bollardOffsetX, ent.bollardH * 0.5, ent.z + ent.bollardOffsetZ, { receiveShadow: true });
+      batcher.addBox(unitSphere, occMat, ent.bollardDia + 0.02, ent.bollardCapH, ent.bollardDia + 0.02, px + side * ent.bollardOffsetX, ent.bollardH + 0.04, ent.z + ent.bollardOffsetZ, { receiveShadow: false });
     }
     batcher.addBox(unitBox, mats.warmTimber, ent.widthM + 0.9, 0.46, 0.5, ent.x, ent.heightM + 0.16, ent.z, { castShadow: true, receiveShadow: true });
     batcher.addBox(unitBox, mats.bronze, ent.widthM + 1.0, 0.09, 0.56, ent.x, ent.heightM + 0.42, ent.z, { receiveShadow: false });
@@ -1176,22 +1177,22 @@ export function buildMegabuildingInterior(
     theatreSignBack.position.set(ent.x, ent.heightM + 0.16, ent.z + 0.28);
     interiorGroup.add(theatreSignBack);
 
-    const st = COMMUNITY_THEATRE_STAGE;
+    const st = COMMUNITY_THEATRE_GEOMETRY.stage;
     batcher.addBox(unitBox, mats.warmTimber, st.w, st.h, st.d, st.x, st.h * 0.5, st.z, { castShadow: true, receiveShadow: true });
     batcher.addBox(unitBox, mats.bronze, st.w + 0.12, 0.07, 0.09, st.x, st.h - 0.035, st.z - st.d * 0.5 - 0.02, { receiveShadow: false });
     batcher.addBox(unitBox, rugMat, 2.0, 0.025, 13.0, st.x, 0.015, 22.8, { receiveShadow: true });
     for (const side of [-1, 1]) {
       batcher.addBox(unitBox, mats.bronze, 0.08, 0.03, 13.0, st.x + side * 1.04, 0.018, 22.8, { receiveShadow: false });
-      const sx = st.x + side * (st.w * 0.5 - 1.35);
-      batcher.addBox(unitBox, mats.warmTimber, 2.1, st.h * 0.5, 0.55, sx, st.h * 0.25, st.z - st.d * 0.5 - 0.28, { receiveShadow: true });
+      const sx = st.x + side * (st.w * 0.5 - st.stepInsetX);
+      batcher.addBox(unitBox, mats.warmTimber, st.stepW, st.stepH, st.stepD, sx, st.stepH * 0.5, st.stepCenterZ, { receiveShadow: true });
     }
-    const prosceniumZ = st.z - 2.05;
-    const beamY = 4.66;
-    const bannerY = 4.14;
+    const prosceniumZ = st.prosceniumZ;
+    const beamY = st.prosceniumBeamY;
+    const bannerY = st.bannerY;
     for (const side of [-1, 1]) {
       const cx = st.x + side * st.prosceniumHalfSpan;
-      batcher.addBox(unitBox, pal.fin, 0.44, beamY - st.h, 0.44, cx, st.h + (beamY - st.h) * 0.5, prosceniumZ, { castShadow: true, receiveShadow: true });
-      batcher.addBox(unitBox, mats.bronze, 0.52, 0.12, 0.52, cx, st.h + 0.06, prosceniumZ, { receiveShadow: false });
+      batcher.addBox(unitBox, pal.fin, st.prosceniumColW, beamY - st.h, st.prosceniumColW, cx, st.h + (beamY - st.h) * 0.5, prosceniumZ, { castShadow: true, receiveShadow: true });
+      batcher.addBox(unitBox, mats.bronze, st.prosceniumBaseW, 0.12, st.prosceniumBaseW, cx, st.h + 0.06, prosceniumZ, { receiveShadow: false });
     }
     batcher.addBox(unitBox, pal.fin, st.prosceniumHalfSpan * 2 + 0.8, 0.22, 0.34, st.x, beamY, prosceniumZ, { receiveShadow: false });
     batcher.addBox(unitBox, occMat, st.prosceniumHalfSpan * 1.55, 0.07, 0.16, st.x, beamY - 0.14, prosceniumZ - 0.04, { receiveShadow: false });

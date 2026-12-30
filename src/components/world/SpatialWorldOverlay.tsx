@@ -8,6 +8,7 @@ import { shouldShowWorldExplorationChrome } from '../../lib/nocturneNavigation';
 import { getAtlasBuildings, type AtlasCameraState } from '../../lib/nocturneAtlas';
 import { shouldSuspendWorldInput } from '../../lib/adaptiveWorkspace';
 import { computeVirtualJoystickVector } from '../../lib/worldInputState';
+import { escapeArbiter } from '../../lib/inputArbitration';
 import {
   portalTransitionController,
   type PortalTransitionState,
@@ -187,41 +188,78 @@ export function SpatialWorldOverlay() {
       }
     };
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+    const isOverlayEscapeEligible = () => {
       const isWorkspaceCovering =
         !spatialLocation.isHome &&
         !isProjectSanctuary &&
         viewMode === 'district' &&
         workspaceMode !== 'explore' &&
         !hudHidden;
-      if (
-        shouldSuspendWorldInput({
-          workspaceOpen: isWorkspaceCovering,
-          portalActive: portalTransitionController.isBlockingWorldInput(),
-          isFull3DScene: spatialLocation.isHome || isProjectSanctuary,
-        })
-      ) {
-        return;
-      }
-      if (homeRoam && pathname === '/') {
-        setHomeRoam(false);
-        window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
-        setViewMode('overview');
-        updateRenderSettings({ cameraMode: 'orbit' });
-      } else if (viewMode === 'overview' && atlasSnapshot.state === 'FIRST_PERSON_INTERIOR') {
-        sendAtlasCommand({ type: 'return-building' });
-      } else if (
-        viewMode === 'overview' &&
-        atlasSnapshot.state !== 'CITY_ATLAS' &&
-        atlasSnapshot.state !== 'BUILDING_HOVER'
-      ) {
-        sendAtlasCommand({ type: 'cancel' });
-      } else if (orientation.insideBuilding) {
-        window.dispatchEvent(new CustomEvent(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT));
-      } else if (renderSettings.cameraMode === 'first-person' || renderSettings.cameraMode === 'third-person') {
-        updateRenderSettings({ cameraMode: 'orbit' });
-      }
+      return !shouldSuspendWorldInput({
+        workspaceOpen: isWorkspaceCovering,
+        portalActive: portalTransitionController.isBlockingWorldInput(),
+        isFull3DScene: spatialLocation.isHome || isProjectSanctuary,
+      });
+    };
+
+    const unregisterInterior = escapeArbiter.register({
+      id: 'spatial-overlay-interior',
+      priority: 'interior-navigation',
+      handle: () => {
+        if (!isOverlayEscapeEligible()) return false;
+        if (viewMode === 'overview' && atlasSnapshot.state === 'FIRST_PERSON_INTERIOR') {
+          sendAtlasCommand({ type: 'return-building' });
+          return true;
+        }
+        if (orientation.insideBuilding) {
+          window.dispatchEvent(new CustomEvent(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT));
+          return true;
+        }
+        return false;
+      },
+    });
+
+    const unregisterBuilding = escapeArbiter.register({
+      id: 'spatial-overlay-building',
+      priority: 'building-navigation',
+      handle: () => {
+        if (!isOverlayEscapeEligible()) return false;
+        if (
+          viewMode === 'overview' &&
+          atlasSnapshot.state !== 'CITY_ATLAS' &&
+          atlasSnapshot.state !== 'BUILDING_HOVER' &&
+          atlasSnapshot.state !== 'FIRST_PERSON_INTERIOR'
+        ) {
+          sendAtlasCommand({ type: 'cancel' });
+          return true;
+        }
+        return false;
+      },
+    });
+
+    const unregisterWorldExit = escapeArbiter.register({
+      id: 'spatial-overlay-world-exit',
+      priority: 'world-exit',
+      handle: () => {
+        if (!isOverlayEscapeEligible()) return false;
+        if (homeRoam && pathname === '/') {
+          setHomeRoam(false);
+          window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
+          setViewMode('overview');
+          updateRenderSettings({ cameraMode: 'orbit' });
+          return true;
+        }
+        if (renderSettings.cameraMode === 'first-person' || renderSettings.cameraMode === 'third-person') {
+          updateRenderSettings({ cameraMode: 'orbit' });
+          return true;
+        }
+        return false;
+      },
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      escapeArbiter.dispatchKeyboardEvent(e);
     };
 
     window.addEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
@@ -233,6 +271,9 @@ export function SpatialWorldOverlay() {
     window.addEventListener('keydown', onKeyDown);
     return () => {
       if (interactionTimer !== null) window.clearTimeout(interactionTimer);
+      unregisterInterior();
+      unregisterBuilding();
+      unregisterWorldExit();
       unsubPortal();
       window.removeEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
       window.removeEventListener(NOCTURNE_ATLAS_STATE_EVENT, onAtlasState);

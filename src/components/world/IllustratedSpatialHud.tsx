@@ -18,6 +18,7 @@ import {
 import { useAuth } from '../../app/AuthContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
+import { escapeArbiter } from '../../lib/inputArbitration';
 import { useWorld } from '../../app/WorldContext';
 import {
   DISTRICT_INK_ACCENTS,
@@ -236,30 +237,6 @@ export function IllustratedSpatialHud() {
       }
     };
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (directoryOpen) setDirectoryOpen(false);
-      else if (settingsOpen) setSettingsOpen(false);
-      else if (homeRoam && pathname === '/') {
-        setHomeRoam(false);
-        window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
-        setViewMode('overview');
-        updateRenderSettings({ cameraMode: 'orbit' });
-      } else if (viewMode === 'overview' && atlasSnapshot.state === 'FIRST_PERSON_INTERIOR') {
-        sendAtlasCommand({ type: 'return-building' });
-      } else if (
-        viewMode === 'overview' &&
-        atlasSnapshot.state !== 'CITY_ATLAS' &&
-        atlasSnapshot.state !== 'BUILDING_HOVER'
-      ) {
-        sendAtlasCommand({ type: 'cancel' });
-      } else if (orientation.insideBuilding) {
-        window.dispatchEvent(new CustomEvent(NOCTURNE_CHOREOGRAPHY_EXIT_EVENT));
-      } else if (renderSettings.cameraMode === 'first-person' || renderSettings.cameraMode === 'third-person') {
-        updateRenderSettings({ cameraMode: 'orbit' });
-      }
-    };
-
     window.addEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
     window.addEventListener(NOCTURNE_ATLAS_STATE_EVENT, onAtlasState);
     window.addEventListener(NOCTURNE_CHOREOGRAPHY_STATE_EVENT, onChoreography);
@@ -267,9 +244,28 @@ export function IllustratedSpatialHud() {
     window.addEventListener('nocturne:navigate', onNavigate);
     window.addEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
     window.addEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
-    window.addEventListener('keydown', onKeyDown);
+    const unregisterEscape =
+      directoryOpen || settingsOpen
+        ? escapeArbiter.register({
+            id: 'illustrated-spatial-hud-popover',
+            priority: 'command-palette',
+            allowInEditable: directoryOpen,
+            handle: () => {
+              if (directoryOpen) {
+                setDirectoryOpen(false);
+                return true;
+              }
+              if (settingsOpen) {
+                setSettingsOpen(false);
+                return true;
+              }
+              return false;
+            },
+          })
+        : null;
     return () => {
       if (interactionTimer !== null) window.clearTimeout(interactionTimer);
+      unregisterEscape?.();
       window.removeEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
       window.removeEventListener(NOCTURNE_ATLAS_STATE_EVENT, onAtlasState);
       window.removeEventListener(NOCTURNE_CHOREOGRAPHY_STATE_EVENT, onChoreography);
@@ -277,7 +273,6 @@ export function IllustratedSpatialHud() {
       window.removeEventListener('nocturne:navigate', onNavigate);
       window.removeEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
       window.removeEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
-      window.removeEventListener('keydown', onKeyDown);
     };
   }, [
     atlasSnapshot.state,

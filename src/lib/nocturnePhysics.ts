@@ -12,7 +12,22 @@
  * - Legacy callers retain 1.4 / 3.0 m/s when no pace is provided
  * - Gravity: 9.81 m/s²
  * - Max step height: 0.42 m
+ *
+ * Coordinate Conventions (Right-Handed Y-Up, shared with `characterLocomotion.ts`):
+ * - World Up: +Y (gravity acts along -Y)
+ * - Yaw = 0 faces +Z; +yaw rotates counter-clockwise viewed from +Y
+ * - Forward = ( sin(yaw), 0,  cos(yaw) )
+ * - Right   = (-cos(yaw), 0,  sin(yaw) )  [= forward × up]
  */
+
+import {
+  MAX_LOCOMOTION_SUBSTEP_DIST_M,
+  MAX_LOCOMOTION_SUBSTEP_SEC,
+  resolveWorldMovementVector,
+  stepVelocityWithAcceleration,
+  updateCharacterHeading,
+  type LocomotionControlScheme,
+} from './characterLocomotion';
 
 export const PLAYER_HEIGHT_M = 1.72;
 export const PLAYER_EYE_HEIGHT_M = 1.64;
@@ -41,7 +56,8 @@ export type ColliderCategory =
   | 'railing'
   | 'furniture'
   | 'door'
-  | 'curb';
+  | 'curb'
+  | 'water';
 
 export interface AABBCollider {
   id: string;
@@ -142,6 +158,26 @@ export interface PlayerInput {
   pace?: PlayerMovementPace;
   /** Optional horizontal world boundary clamp */
   worldHalfExtentM?: number;
+  /**
+   * Optional independent camera azimuth (rad) used as the movement basis when
+   * decoupled from character heading (`state.yaw`). Falls back to `state.yaw`.
+   */
+  referenceYaw?: number;
+  /**
+   * Optional control scheme:
+   * - `'camera-relative'`: translates along `referenceYaw` and rotates `state.yaw`
+   *   smoothly toward the world movement vector only while translating.
+   * - `'character-relative'`: keeps `state.yaw` untouched (head-locked eye camera).
+   */
+  controlScheme?: LocomotionControlScheme;
+  /** Enable controlled per-substep linear acceleration/deceleration. */
+  useAcceleration?: boolean;
+  /** Linear acceleration rate (m/s²) when `useAcceleration` is true. */
+  accelerationMps2?: number;
+  /** Linear deceleration rate (m/s²) when `useAcceleration` is true. */
+  decelerationMps2?: number;
+  /** Heading alignment damping rate (1/s) in `'camera-relative'` mode. */
+  turnLambda?: number;
 }
 
 export interface MovingWalkwayVolume {
@@ -458,24 +494,27 @@ export function stepPlayerPhysics(
     }
   }
 
-  // Normalize movement vector (diagonal movement never exceeds speed cap)
-  const rawMag = Math.hypot(input.moveX, input.moveZ);
-  const normX = rawMag > 1 ? input.moveX / rawMag : input.moveX;
-  const normZ = rawMag > 1 ? input.moveZ / rawMag : input.moveZ;
-  const isRunning = (input.pace ? input.pace !== 'walk' : input.run) && rawMag > 0.05;
+  // Explicit decoupled movement basis (camera azimuth or character heading).
+  // Diagonal inputs are normalized so they never exceed the configured speed cap.
   const maxSpeed = input.pace
     ? PLAYER_PACE_SPEEDS_MPS[input.pace]
     : input.run
       ? RUN_SPEED_MPS
       : WALK_SPEED_MPS;
-
-  const sinY = Math.sin(state.yaw);
-  const cosY = Math.cos(state.yaw);
-  // Right-handed Y-up convention: yaw = 0 faces +Z, right is -X
-  let desiredVx = (sinY * normZ - cosY * normX) * maxSpeed;
-  let desiredVz = (cosY * normZ + sinY * normX) * maxSpeed;
+  const basisYaw =
+    input.referenceYaw !== undefined && Number.isFinite(input.referenceYaw)
+      ? input.referenceYaw
+      : state.yaw;
+  const worldMove = resolveWorldMovementVector(
+    { moveX: input.moveX, moveZ: input.moveZ },
+    basisYaw,
+    maxSpeed,
+  );
+  const isRunning = (input.pace ? input.pace !== 'walk' : input.run) && worldMove.speedMps > 0.05;
 
   // Assisted propulsion from physical moving walkways / travelators
+  let walkwayVx = 0;
+  let walkwayVz = 0;
   if (world.movingWalkways) {
     for (const mw of world.movingWalkways) {
       if (
@@ -485,16 +524,26 @@ export function stepPlayerPhysics(
         state.z <= mw.maxZ &&
         Math.abs(state.y - mw.elevationY) <= 0.65
       ) {
-        desiredVx += mw.vx;
-        desiredVz += mw.vz;
+        walkwayVx = mw.vx;
+        walkwayVz = mw.vz;
         break;
       }
     }
   }
+  const desiredVx = worldMove.x + walkwayVx;
+  const desiredVz = worldMove.z + walkwayVz;
 
-  const moveDist = Math.hypot(desiredVx * dt, desiredVz * dt);
-  // Sub-step so player never moves more than 0.12 m (< radius * 0.4) per sweep
-  const subSteps = Math.max(1, Math.ceil(moveDist / 0.12));
+  const useAccel = Boolean(input.useAcceleration);
+  let simVx = useAccel ? state.vx : desiredVx;
+  let simVz = useAccel ? state.vz : desiredVz;
+
+  // Fixed-maximum substep duration ensures deterministic acceleration/deceleration
+  // under variable frame rates while preventing high-speed collision tunneling.
+  const peakSpeed = Math.max(Math.hypot(desiredVx, desiredVz), Math.hypot(simVx, simVz));
+  const moveDist = peakSpeed * dt;
+  const distSubSteps = Math.ceil(moveDist / MAX_LOCOMOTION_SUBSTEP_DIST_M);
+  const timeSubSteps = useAccel ? Math.ceil(dt / MAX_LOCOMOTION_SUBSTEP_SEC) : 1;
+  const subSteps = Math.max(1, distSubSteps, timeSubSteps);
   const subDt = dt / subSteps;
 
   const startX = x;
@@ -502,8 +551,22 @@ export function stepPlayerPhysics(
   const halfExtent = input.worldHalfExtentM ?? 2900;
 
   for (let s = 0; s < subSteps; s++) {
-    x += desiredVx * subDt;
-    z += desiredVz * subDt;
+    if (useAccel) {
+      const nextVel = stepVelocityWithAcceleration(simVx, simVz, desiredVx, desiredVz, subDt, {
+        accelerationMps2: input.accelerationMps2,
+        decelerationMps2: input.decelerationMps2,
+      });
+      simVx = nextVel.vx;
+      simVz = nextVel.vz;
+    } else {
+      simVx = desiredVx;
+      simVz = desiredVz;
+    }
+
+    const stepStartX = x;
+    const stepStartZ = z;
+    x += simVx * subDt;
+    z += simVz * subDt;
 
     // Keep inside world perimeter
     x = Math.max(-halfExtent, Math.min(halfExtent, x));
@@ -541,6 +604,19 @@ export function stepPlayerPhysics(
         }
       }
       if (!anyHit) break;
+    }
+
+    // Re-sync velocity when a solid obstruction clipped horizontal displacement
+    // so momentum never accumulates invisibly into walls or closed doors.
+    if (useAccel && subDt > 1e-6) {
+      const displacedX = x - stepStartX;
+      const displacedZ = z - stepStartZ;
+      const expectedStepDist = Math.hypot(simVx * subDt, simVz * subDt);
+      const actualStepDist = Math.hypot(displacedX, displacedZ);
+      if (expectedStepDist > 1e-5 && actualStepDist < expectedStepDist - 1e-4) {
+        simVx = displacedX / subDt;
+        simVz = displacedZ / subDt;
+      }
     }
 
     // Ground & stair/elevator vertical support snapping + gravity
@@ -585,15 +661,19 @@ export function stepPlayerPhysics(
 
   const actualVx = (x - startX) / dt;
   const actualVz = (z - startZ) / dt;
+  const nextYaw =
+    input.controlScheme === 'camera-relative'
+      ? updateCharacterHeading(state.yaw, worldMove, 'camera-relative', basisYaw, dt, input.turnLambda)
+      : state.yaw;
 
   return {
     x,
     y,
     z,
-    vx: actualVx,
+    vx: useAccel ? simVx : actualVx,
     vy,
-    vz: actualVz,
-    yaw: state.yaw,
+    vz: useAccel ? simVz : actualVz,
+    yaw: nextYaw,
     pitch: state.pitch,
     grounded,
     ridingElevatorId,

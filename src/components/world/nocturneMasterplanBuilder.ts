@@ -40,6 +40,7 @@ import {
   DRAFTWORK_PARK_WAYFINDER,
   computeParkAmbientMotion,
 } from '../../lib/draftworkPark';
+import { CIVIC_PLAZA_LAYOUT } from '../../lib/worldGeometryManifest';
 import {
   InteriorInstanceBatcher,
   createArchitectureKitResources,
@@ -718,13 +719,14 @@ function buildCivicEntrancePlaza(
     parentRotY: rotY,
   };
 
-  // Grand stone paving apron extending 50m from portal doors (solid grounded plinth, zero z-fighting)
-  addBox(pg, unitBox, spec.widthM + 30, 0.96, 52, mats.sidewalkStone, 0, -0.38, 25, false, true);
+  // Grand stone paving apron extending from portal doors (derived from CIVIC_PLAZA_LAYOUT)
+  const { apron, promenade, pavingJointZ, lawnStrips, pools, planters, benches } = CIVIC_PLAZA_LAYOUT;
+  addBox(pg, unitBox, spec.widthM + apron.extraWidthM, apron.heightM, apron.depthM, mats.sidewalkStone, 0, apron.centerY, apron.centerZ, false, true);
   // Wide central ceremonial limestone promenade leading straight into doors
-  addBox(pg, unitBox, 14.5, 0.16, 50, mats.limestone, 0, 0.14, 24, false, true);
+  addBox(pg, unitBox, promenade.w, promenade.h, promenade.d, mats.limestone, 0, promenade.centerY, promenade.centerZ, false, true);
   // Subtle recessed architectural paving joints along central promenade (instanced globally)
-  for (let pz = 8; pz <= 44; pz += 6) {
-    plazaBatcher.addBox(unitBox, mats.basalt, 14.5, 0.06, 0.24, 0, 0.22, pz, {
+  for (const pz of pavingJointZ) {
+    plazaBatcher.addBox(unitBox, mats.basalt, promenade.w, 0.06, 0.24, 0, 0.22, pz, {
       ...parentOpts,
       castShadow: false,
       receiveShadow: true,
@@ -732,46 +734,46 @@ function buildCivicEntrancePlaza(
   }
 
   // Twin flanking architectural reflecting pools + granite curbing + landscaped lawn strips
-  for (const sgn of [-1, 1]) {
-    const px = sgn * 18;
-    addBox(pg, unitBox, 14, 0.34, 24, mats.basalt, px, 0.1, 25, true, true);
-    addBox(pg, unitBox, 12.6, 0.28, 22.6, mats.waterSurface, px, 0.16, 25, false, true);
+  for (const pool of pools) {
+    addBox(pg, unitBox, pool.curbW, pool.curbH, pool.curbD, mats.basalt, pool.plazaX, pool.curbCenterY, pool.plazaZ, true, true);
+    addBox(pg, unitBox, pool.waterW, pool.waterH, pool.waterD, mats.waterSurface, pool.plazaX, pool.waterCenterY, pool.plazaZ, false, true);
+  }
+  for (const lawn of lawnStrips) {
+    addBox(pg, unitBox, lawn.w, lawn.h, lawn.d, mats.foliageCanopy, lawn.plazaX, lawn.centerY, lawn.plazaZ, false, true);
+  }
 
-    // Subtle landscaped green lawn bed behind benches
-    addBox(pg, unitBox, 16, 0.14, 34, mats.foliageCanopy, sgn * 36, 0.08, 25, false, true);
+  // Granite planter boxes with multi-tiered broadleaf trees along plaza edges (instanced globally)
+  for (const planter of planters) {
+    const sgn = planter.plazaX < 0 ? -1 : 1;
+    plazaBatcher.addBox(unitBox, mats.travertine, planter.w, planter.h, planter.d, planter.plazaX, planter.h * 0.5, planter.plazaZ, {
+      ...parentOpts,
+      castShadow: true,
+      receiveShadow: true,
+    });
+    plazaBatcher.addBox(unitCyl, mats.treeBark, 0.56, 4.6, 0.56, planter.plazaX, 2.7, planter.plazaZ, {
+      ...parentOpts,
+      castShadow: true,
+      receiveShadow: true,
+    });
+    plazaBatcher.addBox(unitDodec, mats.foliageCanopy, 6.44, 4.03, 6.44, planter.plazaX, 5.4, planter.plazaZ, {
+      ...parentOpts,
+      castShadow: false,
+      receiveShadow: true,
+    });
+    plazaBatcher.addBox(unitDodec, mats.foliageCanopy, 4.0, 3.2, 4.0, planter.plazaX + sgn * 0.4, 7.1, planter.plazaZ - 0.3, {
+      ...parentOpts,
+      castShadow: false,
+      receiveShadow: true,
+    });
+  }
 
-    // Granite planter boxes with multi-tiered broadleaf trees along plaza edges (instanced globally)
-    for (const pz of [14, 36]) {
-      plazaBatcher.addBox(unitBox, mats.travertine, 3.8, 0.68, 3.8, sgn * 33, 0.34, pz, {
-        ...parentOpts,
-        castShadow: true,
-        receiveShadow: true,
-      });
-      plazaBatcher.addBox(unitCyl, mats.treeBark, 0.56, 4.6, 0.56, sgn * 33, 2.7, pz, {
-        ...parentOpts,
-        castShadow: true,
-        receiveShadow: true,
-      });
-      plazaBatcher.addBox(unitDodec, mats.foliageCanopy, 6.44, 4.03, 6.44, sgn * 33, 5.4, pz, {
-        ...parentOpts,
-        castShadow: false,
-        receiveShadow: true,
-      });
-      plazaBatcher.addBox(unitDodec, mats.foliageCanopy, 4.0, 3.2, 4.0, sgn * 33 + sgn * 0.4, 7.1, pz - 0.3, {
-        ...parentOpts,
-        castShadow: false,
-        receiveShadow: true,
-      });
-    }
-
-    // Timber exterior plaza benches flanking the promenade (instanced globally)
-    for (const bz of [22, 32]) {
-      plazaBatcher.addBox(unitBox, mats.warmTimber, 0.9, 0.52, 3.8, sgn * 9.5, 0.26, bz, {
-        ...parentOpts,
-        castShadow: true,
-        receiveShadow: true,
-      });
-    }
+  // Timber exterior plaza benches flanking the promenade (instanced globally)
+  for (const bench of benches) {
+    plazaBatcher.addBox(unitBox, mats.warmTimber, bench.w, bench.h, bench.d, bench.plazaX, bench.h * 0.5, bench.plazaZ, {
+      ...parentOpts,
+      castShadow: true,
+      receiveShadow: true,
+    });
   }
 
   // Subtle concentric water ripple ring on the left reflecting pool

@@ -221,6 +221,7 @@ export function GithubRepoPicker({
     if (!open) return;
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       setOpen(false);
       return;
     }

@@ -1,14 +1,19 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MASTERPLAN_DISTRICTS } from './nocturneMasterplan.ts';
+import {
+  MASTERPLAN_DISTRICTS,
+} from './nocturneMasterplan.ts';
 import {
   MEGABUILDING_SPECS,
+  buildMasterPhysicsWorld,
   getMegabuildingSpec,
   locatePlayerInWorld,
 } from './nocturneBuildingSpecs.ts';
+import { PLAYER_RADIUS_M } from './nocturnePhysics.ts';
 import {
   DRAFTWORK_CAFETERIA_BOUNDS,
+  DRAFTWORK_CAFETERIA_CENTER_LOCAL,
   DRAFTWORK_CAFETERIA_DISPLAY_NAME,
   DRAFTWORK_CAFETERIA_DISTRICT_ID,
   DRAFTWORK_CAFETERIA_ENTRANCE_LOCAL,
@@ -18,12 +23,16 @@ import {
   DRAFTWORK_CAFETERIA_ROOM_SCOPE,
   DRAFTWORK_CAFETERIA_SPAWN_LOCAL,
   DRAFTWORK_CAFETERIA_TABLES,
+  cafeteriaLocalToWorld,
+  computeYawTowardTarget,
   getCafeteriaInteractableSpec,
   getCafeteriaTableById,
   getDraftworkCafeteriaSpawnWorld,
+  getDraftworkCafeteriaTableGatherPoseWorld,
   getDraftworkCafeteriaWorldCoords,
   isInsideDraftworkCafeteriaLocal,
   sortParticipantsByProximity,
+  yawToForwardXZ,
 } from './draftworkCafeteria.ts';
 import {
   WORLD_SOCIAL_LOCATIONS,
@@ -322,5 +331,125 @@ describe('draftworkCafeteria', () => {
     assert.equal(sorted[4].isNearby, false);
     assert.equal(sorted[4].distanceM, null);
     assert.equal(sorted[5].isNearby, false);
+  });
+
+  it('uses canonical Y-up yaw-to-forward semantics and faces every gathering, entrance, and spawn pose toward its target', () => {
+    // Canonical right-handed Y-up convention: 0 = +Z (South), +PI/2 = +X (East), PI = -Z (North), -PI/2 = -X (West)
+    const south = yawToForwardXZ(0);
+    assert.ok(Math.abs(south.x) < 1e-6 && Math.abs(south.z - 1) < 1e-6);
+    const east = yawToForwardXZ(Math.PI * 0.5);
+    assert.ok(Math.abs(east.x - 1) < 1e-6 && Math.abs(east.z) < 1e-6);
+    const north = yawToForwardXZ(Math.PI);
+    assert.ok(Math.abs(north.x) < 1e-6 && Math.abs(north.z + 1) < 1e-6);
+    const west = yawToForwardXZ(-Math.PI * 0.5);
+    assert.ok(Math.abs(west.x + 1) < 1e-6 && Math.abs(west.z) < 1e-6);
+
+    // Every table gathering pose faces its own table center directly (dot > 0.999)
+    for (const tableSpec of DRAFTWORK_CAFETERIA_TABLES) {
+      const gp = tableSpec.gatherPoseLocal;
+      const toTableX = tableSpec.table.x - gp.x;
+      const toTableZ = tableSpec.table.z - gp.z;
+      const dist = Math.hypot(toTableX, toTableZ);
+      assert.ok(dist > 0.5, `${tableSpec.id} gather pose is too close to table center`);
+
+      const fwd = yawToForwardXZ(gp.yaw);
+      const dot = (fwd.x * toTableX + fwd.z * toTableZ) / dist;
+      assert.ok(
+        dot > 0.999,
+        `${tableSpec.id} gather pose yaw=${gp.yaw} does not face table center (dot=${dot.toFixed(4)})`,
+      );
+      assert.ok(
+        Math.abs(gp.yaw - computeYawTowardTarget(gp.x, gp.z, tableSpec.table.x, tableSpec.table.z)) < 1e-6,
+      );
+    }
+
+    // Entrance and spawn both face West (-X) toward the cafeteria interior center
+    for (const [label, pose] of [
+      ['entrance', DRAFTWORK_CAFETERIA_ENTRANCE_LOCAL],
+      ['spawn', DRAFTWORK_CAFETERIA_SPAWN_LOCAL],
+    ] as const) {
+      const fwd = yawToForwardXZ(pose.yaw);
+      const dx = DRAFTWORK_CAFETERIA_CENTER_LOCAL.x - pose.x;
+      const dz = DRAFTWORK_CAFETERIA_CENTER_LOCAL.z - pose.z;
+      const dot = (fwd.x * dx + fwd.z * dz) / Math.hypot(dx, dz);
+      assert.ok(dot > 0.95, `${label} pose does not face cafeteria interior (dot=${dot.toFixed(4)})`);
+    }
+  });
+
+  it('guarantees zero furniture overlap, clean seat separation, capsule clearance, and consistent world transforms', () => {
+    const commons = getMegabuildingSpec('commons');
+    const { physicsWorld } = buildMasterPhysicsWorld();
+
+    // No two cafeteria fixtures overlap each other
+    for (let i = 0; i < DRAFTWORK_CAFETERIA_FURNITURE.length; i++) {
+      for (let j = i + 1; j < DRAFTWORK_CAFETERIA_FURNITURE.length; j++) {
+        assert.equal(
+          rectsOverlap(DRAFTWORK_CAFETERIA_FURNITURE[i], DRAFTWORK_CAFETERIA_FURNITURE[j], 0.05),
+          false,
+          `fixtures ${DRAFTWORK_CAFETERIA_FURNITURE[i].id} and ${DRAFTWORK_CAFETERIA_FURNITURE[j].id} overlap`,
+        );
+      }
+    }
+
+    // Every table's seats are separated from the table and from each other
+    for (const tableSpec of DRAFTWORK_CAFETERIA_TABLES) {
+      for (const seat of tableSpec.seats) {
+        assert.equal(
+          rectsOverlap(tableSpec.table, seat, 0.05),
+          false,
+          `seat ${seat.id} overlaps table ${tableSpec.id}`,
+        );
+      }
+      for (let i = 0; i < tableSpec.seats.length; i++) {
+        for (let j = i + 1; j < tableSpec.seats.length; j++) {
+          assert.equal(
+            rectsOverlap(tableSpec.seats[i], tableSpec.seats[j], 0.2),
+            false,
+            `seats ${tableSpec.seats[i].id} and ${tableSpec.seats[j].id} lack separation`,
+          );
+        }
+      }
+
+      // Gathering pose never intersects any furniture collider at PLAYER_RADIUS_M
+      const gp = tableSpec.gatherPoseLocal;
+      assert.ok(gp.x - PLAYER_RADIUS_M >= DRAFTWORK_CAFETERIA_BOUNDS.minX - 1e-6);
+      assert.ok(gp.x + PLAYER_RADIUS_M <= DRAFTWORK_CAFETERIA_BOUNDS.maxX + 1e-6);
+      assert.ok(gp.z - PLAYER_RADIUS_M >= DRAFTWORK_CAFETERIA_BOUNDS.minZ - 1e-6);
+      assert.ok(gp.z + PLAYER_RADIUS_M <= DRAFTWORK_CAFETERIA_BOUNDS.maxZ + 1e-6);
+
+      const gWorld = getDraftworkCafeteriaTableGatherPoseWorld(
+        tableSpec,
+        commons.worldCenterX,
+        commons.worldCenterZ,
+      );
+      const viaHelper = cafeteriaLocalToWorld(commons.worldCenterX, commons.worldCenterZ, gp);
+      assert.equal(gWorld.x, viaHelper.x);
+      assert.equal(gWorld.y, viaHelper.y);
+      assert.equal(gWorld.z, viaHelper.z);
+      assert.equal(gWorld.yaw, gp.yaw);
+
+      // Verify transformed world gather pose stays clear of every physics collider
+      for (const col of physicsWorld.colliders) {
+        if (col.category === 'floor' || col.category === 'ceiling') continue;
+        if (col.maxY <= 0.2 || col.minY >= 1.65) continue;
+        const cx = Math.max(col.minX, Math.min(gWorld.x, col.maxX));
+        const cz = Math.max(col.minZ, Math.min(gWorld.z, col.maxZ));
+        assert.ok(
+          Math.hypot(gWorld.x - cx, gWorld.z - cz) >= PLAYER_RADIUS_M,
+          `gather pose for ${tableSpec.id} intersects collider ${col.id}`,
+        );
+      }
+
+      // Verify table physics collider matches transformed local coordinates
+      const tCol = physicsWorld.colliders.find((c) => c.id === tableSpec.table.id);
+      assert.ok(tCol, `missing physics collider for ${tableSpec.table.id}`);
+      const tWorld = cafeteriaLocalToWorld(commons.worldCenterX, commons.worldCenterZ, {
+        x: tableSpec.table.x,
+        y: 0,
+        z: tableSpec.table.z,
+      });
+      assert.ok(Math.abs((tCol.minX + tCol.maxX) * 0.5 - tWorld.x) < 1e-6);
+      assert.ok(Math.abs((tCol.minZ + tCol.maxZ) * 0.5 - tWorld.z) < 1e-6);
+    }
   });
 });

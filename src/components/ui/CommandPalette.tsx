@@ -18,6 +18,7 @@ import { useTheme } from '../../app/ThemeContext';
 import { useOptionalWorld } from '../../app/WorldContext';
 import { useWorldAvailability } from '../../hooks/useWorldAvailability';
 import { useSpatial } from '../../app/SpatialContext';
+import { escapeArbiter } from '../../lib/inputArbitration';
 import { readSavedExperiencePreference, type CapabilityId } from '../../lib/ecosystem';
 import { NOCTURNE_PLACES } from '../../lib/nocturneNavigation';
 import {
@@ -118,9 +119,6 @@ export function CommandPalette() {
           previousFocusRef.current = document.activeElement;
         }
         setOpen(true);
-      } else if (e.key === 'Escape' && open) {
-        e.preventDefault();
-        setOpen(false);
       }
     };
     const onOpenEvent = () => {
@@ -131,7 +129,19 @@ export function CommandPalette() {
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('draftwork:open-palette', onOpenEvent);
+    const unregisterEscape = open
+      ? escapeArbiter.register({
+          id: 'command-palette',
+          priority: 'command-palette',
+          allowInEditable: true,
+          handle: () => {
+            setOpen(false);
+            return true;
+          },
+        })
+      : null;
     return () => {
+      unregisterEscape?.();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('draftwork:open-palette', onOpenEvent);
     };

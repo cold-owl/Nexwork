@@ -42,6 +42,7 @@ export interface WorldInputState {
   pointerDown: boolean;
   pointerMoved: number;
   pinchDist: number;
+  multitouchActive?: boolean;
   pointerLocked: boolean;
   cursorTargetStrength: number;
   invalidationCount: number;
@@ -72,6 +73,7 @@ export function createWorldInputState(): WorldInputState {
     pointerDown: false,
     pointerMoved: 0,
     pinchDist: 0,
+    multitouchActive: false,
     pointerLocked: false,
     cursorTargetStrength: 0,
     invalidationCount: 0,
@@ -135,6 +137,7 @@ export function beginWorldPointer(
     const cancelledPrimary = state.pointerDown;
     state.pointerDown = false;
     state.primaryPointerId = null;
+    state.multitouchActive = true;
     return { accepted: true, isPrimary: false, cancelledPrimary };
   }
   state.primaryPointerId = pointerId;
@@ -152,6 +155,7 @@ export function endWorldPointer(
   const wasSingleClick =
     isTracked &&
     state.pointerDown &&
+    !state.multitouchActive &&
     state.activePointers.size === 1 &&
     state.primaryPointerId === pointerId &&
     state.pointerMoved < clickThresholdPx;
@@ -164,6 +168,9 @@ export function endWorldPointer(
   }
   if (state.activePointers.size < 2) {
     state.pinchDist = 0;
+  }
+  if (state.activePointers.size === 0) {
+    state.multitouchActive = false;
   }
   return { wasSingleClick, remainingPointers: state.activePointers.size };
 }
@@ -190,6 +197,7 @@ export function cancelWorldPointer(
     state.primaryPointerId = null;
     state.pointerMoved = 0;
     state.pinchDist = 0;
+    state.multitouchActive = false;
     state.cursorTargetStrength = 0;
     return { clearedAll: true, remainingPointers: 0 };
   }
@@ -256,6 +264,7 @@ export function invalidateWorldInput(
   state.pointerDown = false;
   state.pointerMoved = 0;
   state.pinchDist = 0;
+  state.multitouchActive = false;
   state.cursorTargetStrength = 0;
   if (shouldExitPointerLock || reason === 'pointer-lock-exit' || reason === 'pointer-lock-error') {
     state.pointerLocked = false;

@@ -23,6 +23,7 @@ import { usePersonalization } from '../../app/PersonalizationContext';
 import { useRealtime } from '../../app/RealtimeContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
+import { escapeArbiter } from '../../lib/inputArbitration';
 import { useWorld } from '../../app/WorldContext';
 import { useWorldAvailability } from '../../hooks/useWorldAvailability';
 import { apiRequest } from '../../services/api';
@@ -150,15 +151,6 @@ export function UnifiedTopBar() {
         setSettingsOpen(false);
         setSearchOpen(true);
         searchInputRef.current?.focus();
-      } else if (e.key === 'Escape') {
-        if (searchOpen) {
-          setSearchOpen(false);
-          searchInputRef.current?.blur();
-        } else if (switcherOpen) {
-          setSwitcherOpen(false);
-        } else if (settingsOpen) {
-          setSettingsOpen(false);
-        }
       }
     };
 
@@ -175,10 +167,46 @@ export function UnifiedTopBar() {
       }
     };
 
+    const cleanups: Array<() => void> = [];
+    if (searchOpen) {
+      cleanups.push(
+        escapeArbiter.register({
+          id: 'unified-topbar-search',
+          priority: 'command-palette',
+          allowInEditable: true,
+          handle: () => {
+            setSearchOpen(false);
+            searchInputRef.current?.blur();
+            return true;
+          },
+        }),
+      );
+    }
+    if (switcherOpen || settingsOpen) {
+      cleanups.push(
+        escapeArbiter.register({
+          id: 'unified-topbar-popover',
+          priority: 'hud-control',
+          handle: () => {
+            if (switcherOpen) {
+              setSwitcherOpen(false);
+              return true;
+            }
+            if (settingsOpen) {
+              setSettingsOpen(false);
+              return true;
+            }
+            return false;
+          },
+        }),
+      );
+    }
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('draftwork:open-palette', onOpenPalette);
     document.addEventListener('mousedown', onClickOutside);
     return () => {
+      for (const cleanup of cleanups) cleanup();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('draftwork:open-palette', onOpenPalette);
       document.removeEventListener('mousedown', onClickOutside);

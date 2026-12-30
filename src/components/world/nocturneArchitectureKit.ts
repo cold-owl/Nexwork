@@ -657,7 +657,7 @@ function buildPodium(
   interactableMeshes: THREE.Mesh[],
 ) {
   const g = new THREE.Group();
-  g.position.set(f.x, 0, f.z);
+  g.position.set(f.x, f.baseY ?? 0, f.z);
   g.rotation.y = f.rotationY;
   addBoxPart(g, kit, 0.88, 0.12, 0.62, lib.bronze, 0, 0.06, 0);
   const body = addBoxPart(g, kit, 0.66, 0.96, 0.48, lib.warmTimber, 0, 0.58, 0);
@@ -713,10 +713,11 @@ export function populateRoomComposition(
       batcher.addBox(kit.geos.box, baseMat, prop.w, 0.022, prop.d, prop.x, 0.012, prop.z);
     } else if (prop.kind === 'standing-lamp') {
       const lx = prop.x;
+      const ly = prop.y - flY;
       const lz = prop.z;
-      batcher.addBox(kit.geos.cyl, lib.bronze, 0.36, 0.06, 0.36, lx, 0.03, lz, { receiveShadow: false });
-      batcher.addBox(kit.geos.cyl, lib.bronze, 0.056, prop.h - 0.3, 0.056, lx, prop.h * 0.5, lz, { receiveShadow: false });
-      batcher.addBox(kit.geos.cyl, kit.mats.lampShade, 0.44, 0.28, 0.44, lx, prop.h - 0.12, lz, { receiveShadow: false });
+      batcher.addBox(kit.geos.cyl, lib.bronze, 0.36, 0.06, 0.36, lx, ly + 0.03, lz, { receiveShadow: false });
+      batcher.addBox(kit.geos.cyl, lib.bronze, 0.056, prop.h - 0.3, 0.056, lx, ly + prop.h * 0.5, lz, { receiveShadow: false });
+      batcher.addBox(kit.geos.cyl, kit.mats.lampShade, 0.44, 0.28, 0.44, lx, ly + prop.h - 0.12, lz, { receiveShadow: false });
     } else if (prop.kind === 'wall-pinboard') {
       const p = { parentX: prop.x, parentY: prop.y - flY, parentZ: prop.z, parentRotY: prop.rotationY, receiveShadow: false };
       batcher.addBox(kit.geos.box, lib.warmTimber, prop.w + 0.16, prop.h + 0.16, 0.08, 0, 0, 0, p);

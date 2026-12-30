@@ -16,6 +16,7 @@
 
 import type { MasterplanDistrictId } from './nocturneMasterplan.ts';
 import type { RemoteParticipant } from './nocturneRealtime.ts';
+import { computeHorizontalForward, type Vec2XZ } from './characterLocomotion.ts';
 
 export const DRAFTWORK_CAFETERIA_ID = 'commons:r:cafeteria';
 export const DRAFTWORK_CAFETERIA_DISPLAY_NAME = 'Draftwork Cafeteria';
@@ -44,8 +45,30 @@ export interface CafeteriaPoseLocal {
   x: number;
   y: number;
   z: number;
-  /** Heading in radians (0 = +N/-Z, -PI/2 = West/-X). */
+  /**
+   * Canonical right-handed Y-up heading in radians (shared with `characterLocomotion.ts`
+   * & `nocturnePhysics.ts`): 0 = +Z (South), +PI/2 = +X (East), PI = -Z (North),
+   * -PI/2 = -X (West). Forward unit vector = `(sin(yaw), 0, cos(yaw))`.
+   */
   yaw: number;
+}
+
+/** Reuse the canonical yaw-to-forward horizontal unit vector `(sin(yaw), cos(yaw))`. */
+export function yawToForwardXZ(yawRad: number): Vec2XZ {
+  return computeHorizontalForward(yawRad);
+}
+
+/** Compute canonical Y-up yaw in radians facing from `(fromX, fromZ)` toward `(targetX, targetZ)`. */
+export function computeYawTowardTarget(
+  fromX: number,
+  fromZ: number,
+  targetX: number,
+  targetZ: number,
+): number {
+  const dx = targetX - fromX;
+  const dz = targetZ - fromZ;
+  if (Math.hypot(dx, dz) <= 1e-8) return 0;
+  return Math.atan2(dx, dz);
 }
 
 /** Clear East-side threshold entering directly into the Cafeteria seating area facing West. */
@@ -126,7 +149,7 @@ export const DRAFTWORK_CAFETERIA_TABLES: readonly CafeteriaTableSpec[] = Object.
       { id: 'commons:cafeteria:t1:s1', kind: 'bench', x: -2.8, z: 7.95, w: 2.0, d: 0.48, h: 0.48 },
       { id: 'commons:cafeteria:t1:s2', kind: 'bench', x: -2.8, z: 10.45, w: 2.0, d: 0.48, h: 0.48 },
     ],
-    gatherPoseLocal: { x: -2.8, y: 0, z: 7.0, yaw: Math.PI },
+    gatherPoseLocal: { x: -2.8, y: 0, z: 7.0, yaw: computeYawTowardTarget(-2.8, 7.0, -2.8, 9.2) },
   },
   {
     id: 'commons:cafeteria:table-2',
@@ -137,7 +160,7 @@ export const DRAFTWORK_CAFETERIA_TABLES: readonly CafeteriaTableSpec[] = Object.
       { id: 'commons:cafeteria:t2:s1', kind: 'bench', x: 2.8, z: 7.95, w: 2.0, d: 0.48, h: 0.48 },
       { id: 'commons:cafeteria:t2:s2', kind: 'bench', x: 2.8, z: 10.45, w: 2.0, d: 0.48, h: 0.48 },
     ],
-    gatherPoseLocal: { x: 2.8, y: 0, z: 7.0, yaw: Math.PI },
+    gatherPoseLocal: { x: 2.8, y: 0, z: 7.0, yaw: computeYawTowardTarget(2.8, 7.0, 2.8, 9.2) },
   },
   {
     id: 'commons:cafeteria:table-3',
@@ -148,7 +171,7 @@ export const DRAFTWORK_CAFETERIA_TABLES: readonly CafeteriaTableSpec[] = Object.
       { id: 'commons:cafeteria:t3:s1', kind: 'chair', x: -10.0, z: 7.35, w: 0.52, d: 0.52, h: 0.5 },
       { id: 'commons:cafeteria:t3:s2', kind: 'chair', x: -7.6, z: 7.35, w: 0.52, d: 0.52, h: 0.5 },
     ],
-    gatherPoseLocal: { x: -8.8, y: 0, z: 6.1, yaw: Math.PI },
+    gatherPoseLocal: { x: -8.8, y: 0, z: 6.1, yaw: computeYawTowardTarget(-8.8, 6.1, -8.8, 7.35) },
   },
   {
     id: 'commons:cafeteria:table-4',
@@ -159,7 +182,7 @@ export const DRAFTWORK_CAFETERIA_TABLES: readonly CafeteriaTableSpec[] = Object.
       { id: 'commons:cafeteria:t4:s1', kind: 'chair', x: 6.55, z: 10.45, w: 0.52, d: 0.52, h: 0.5 },
       { id: 'commons:cafeteria:t4:s2', kind: 'chair', x: 9.05, z: 10.45, w: 0.52, d: 0.52, h: 0.5 },
     ],
-    gatherPoseLocal: { x: 7.8, y: 0, z: 9.05, yaw: Math.PI },
+    gatherPoseLocal: { x: 7.8, y: 0, z: 9.05, yaw: computeYawTowardTarget(7.8, 9.05, 7.8, 10.45) },
   },
 ]);
 
@@ -235,20 +258,39 @@ export function isInsideDraftworkCafeteriaLocal(x: number, y: number, z: number)
   );
 }
 
-export function getDraftworkCafeteriaWorldCoords(buildingCenterX: number, buildingCenterZ: number) {
+/** Convert building-local Cafeteria coordinates into world-space coordinates (single transform). */
+export function cafeteriaLocalToWorld(
+  buildingCenterX: number,
+  buildingCenterZ: number,
+  local: { x: number; y: number; z: number },
+): { x: number; y: number; z: number } {
   return {
-    x: Number((buildingCenterX + DRAFTWORK_CAFETERIA_CENTER_LOCAL.x).toFixed(3)),
-    y: 0,
-    z: Number((buildingCenterZ + DRAFTWORK_CAFETERIA_CENTER_LOCAL.z).toFixed(3)),
+    x: Number((buildingCenterX + local.x).toFixed(3)),
+    y: Number(local.y.toFixed(3)),
+    z: Number((buildingCenterZ + local.z).toFixed(3)),
   };
+}
+
+export function getDraftworkCafeteriaWorldCoords(buildingCenterX: number, buildingCenterZ: number) {
+  return cafeteriaLocalToWorld(buildingCenterX, buildingCenterZ, DRAFTWORK_CAFETERIA_CENTER_LOCAL);
 }
 
 export function getDraftworkCafeteriaSpawnWorld(buildingCenterX: number, buildingCenterZ: number) {
   return {
-    x: Number((buildingCenterX + DRAFTWORK_CAFETERIA_SPAWN_LOCAL.x).toFixed(3)),
-    y: DRAFTWORK_CAFETERIA_SPAWN_LOCAL.y,
-    z: Number((buildingCenterZ + DRAFTWORK_CAFETERIA_SPAWN_LOCAL.z).toFixed(3)),
+    ...cafeteriaLocalToWorld(buildingCenterX, buildingCenterZ, DRAFTWORK_CAFETERIA_SPAWN_LOCAL),
     yaw: Number(DRAFTWORK_CAFETERIA_SPAWN_LOCAL.yaw.toFixed(3)),
+  };
+}
+
+/** Resolve a table's gathering pose in world space without duplicating coordinate math in the renderer. */
+export function getDraftworkCafeteriaTableGatherPoseWorld(
+  table: CafeteriaTableSpec,
+  buildingCenterX: number,
+  buildingCenterZ: number,
+): CafeteriaPoseLocal {
+  return {
+    ...cafeteriaLocalToWorld(buildingCenterX, buildingCenterZ, table.gatherPoseLocal),
+    yaw: Number(table.gatherPoseLocal.yaw.toFixed(6)),
   };
 }
 

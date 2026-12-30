@@ -17,6 +17,7 @@ import {
 } from '../../lib/nocturneTransit';
 import { useWorld } from '../../app/WorldContext';
 import { useSpatial } from '../../app/SpatialContext';
+import { escapeArbiter } from '../../lib/inputArbitration';
 
 /**
  * Diegetic Architectural Station Wall Terminal & Active Journey Indicator.
@@ -51,21 +52,26 @@ export default function NocturneTransitTerminal() {
         setJourney(null);
       }
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && terminalStationId) {
-        setTerminalStationId(null);
-      }
-    };
-
     window.addEventListener(NOCTURNE_OPEN_TERMINAL_EVENT, onOpenTerminal);
     window.addEventListener(NOCTURNE_TRANSIT_STATUS_EVENT, onStatus);
     window.addEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
-    window.addEventListener('keydown', onKeyDown);
+    const unregisterEscape = terminalStationId
+      ? escapeArbiter.register({
+          id: 'nocturne-transit-terminal',
+          priority: 'modal-dialog',
+          isModalDialog: true,
+          allowInEditable: true,
+          handle: () => {
+            setTerminalStationId(null);
+            return true;
+          },
+        })
+      : null;
     return () => {
+      unregisterEscape?.();
       window.removeEventListener(NOCTURNE_OPEN_TERMINAL_EVENT, onOpenTerminal);
       window.removeEventListener(NOCTURNE_TRANSIT_STATUS_EVENT, onStatus);
       window.removeEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onJourney);
-      window.removeEventListener('keydown', onKeyDown);
     };
   }, [terminalStationId]);
 

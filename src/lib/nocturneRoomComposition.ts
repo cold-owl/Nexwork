@@ -15,6 +15,10 @@ import {
   type RoomLightingMood,
   type SpatialEndpointRoom,
 } from './nocturneEndpointRegistry';
+import {
+  COMMUNITY_THEATRE_ROOM_ID,
+  COMMUNITY_THEATRE_STAGE,
+} from './communityTheatre.ts';
 
 export type CompositionFurnitureKind =
   | 'desk'
@@ -59,6 +63,8 @@ export interface CompositionFurniturePlacement {
   rotationY: number;
   role: 'primary' | 'secondary' | 'seating' | 'storage' | 'display' | 'foliage';
   collides: boolean;
+  /** Optional local elevation above floorY (e.g. speaker podium resting on a raised stage). */
+  baseY?: number;
 }
 
 export interface CompositionPropPlacement {
@@ -474,6 +480,13 @@ export function buildRoomComposition(
   const wsZ = isAtrium ? rawWsZ : clampZ(rawWsZ, wsD * 0.5, rMinZ, rMaxZ, 2.2);
   const wsRotY = isNorthBand ? 0 : Math.PI;
 
+  const isOnTheatreStage =
+    room.roomId === COMMUNITY_THEATRE_ROOM_ID &&
+    wsZ >= COMMUNITY_THEATRE_STAGE.z - COMMUNITY_THEATRE_STAGE.d * 0.5 &&
+    wsZ <= COMMUNITY_THEATRE_STAGE.z + COMMUNITY_THEATRE_STAGE.d * 0.5 &&
+    Math.abs(wsX - COMMUNITY_THEATRE_STAGE.x) <= COMMUNITY_THEATRE_STAGE.w * 0.5;
+  const wsBaseY = isOnTheatreStage ? COMMUNITY_THEATRE_STAGE.h : undefined;
+
   const primaryWorkstation: CompositionFurniturePlacement & { label: string } = {
     id: `${room.roomId}:ws`,
     kind: wsKind,
@@ -485,6 +498,7 @@ export function buildRoomComposition(
     rotationY: wsRotY,
     role: 'primary',
     collides: true,
+    ...(wsBaseY !== undefined ? { baseY: wsBaseY } : {}),
     label: room.workstationLabel,
   };
 
@@ -504,8 +518,8 @@ export function buildRoomComposition(
     secondaryProps.push({ ...prop, id: `${room.roomId}:prop:${suffix}` });
   };
 
-  // Floor area rug anchoring the focal zone (zero collision, visual storytelling)
-  if (!isAtrium && rW >= 7 && rD >= 8) {
+  // Floor area rug anchoring the focal zone (zero collision; skipped inside Community Theatre stage zone so rug never clips stage lip)
+  if (!isAtrium && room.roomId !== COMMUNITY_THEATRE_ROOM_ID && rW >= 7 && rD >= 8) {
     addProp(
       {
         kind: 'area-rug',
@@ -571,7 +585,7 @@ export function buildRoomComposition(
       {
         kind: 'standing-lamp',
         x: clampX(wsX + wsW * 0.5 + 0.9, 0.3, rMinX, rMaxX, 0.6),
-        y: floorY,
+        y: floorY + (wsBaseY ?? 0),
         z: wsZ,
         w: 0.42,
         d: 0.42,
