@@ -965,7 +965,9 @@ export function selectNextQualityProfile(params: {
   consecutiveFastFrames: number;
 }): { next: QualityProfileId; resetCounters: boolean } {
   const idx = QUALITY_ORDER.indexOf(params.current);
-  if (params.avgFrameMs > 28 && params.consecutiveSlowFrames >= 12 && idx > 0) {
+  // Adaptive resolution is deliberately tried first; only step down a quality tier
+  // after a longer sustained slowdown, once pixel-ratio headroom has been used.
+  if (params.avgFrameMs > 28 && params.consecutiveSlowFrames >= 36 && idx > 0) {
     return { next: QUALITY_ORDER[idx - 1], resetCounters: true };
   }
   if (params.avgFrameMs < 13 && params.consecutiveFastFrames >= 45 && idx < QUALITY_ORDER.length - 1) {
