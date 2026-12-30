@@ -3734,7 +3734,9 @@ export default function SpatialWorldCanvas() {
               );
             }
           }
-          if (target.route && target.kind === 'display') {
+          // A workstation's label describes opening its real endpoint, not only
+          // moving the camera toward a console. Keep the camera focus, then navigate.
+          if (target.route && (target.kind === 'display' || target.kind === 'workstation')) {
             window.dispatchEvent(
               new CustomEvent<{ route: string; intent: 'in-app' }>('nocturne:navigate', {
                 detail: { route: target.route, intent: 'in-app' },
