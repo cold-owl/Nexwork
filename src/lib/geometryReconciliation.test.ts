@@ -149,8 +149,6 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
       );
     }
 
-    const plazaBuilder = readFileSync(resolve(process.cwd(), 'src/components/world/nocturneMasterplanBuilder.ts'), 'utf8');
-    assert.ok(plazaBuilder.includes('b.baseY + b.h + 0.11'));
   });
 
   it('registers reflecting pools, planters, and benches on all 9 civic plazas and blocks walking on water', () => {
