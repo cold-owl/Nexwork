@@ -118,11 +118,18 @@ export class NocturneAudioEngine {
   private prefs: NocturneAudioPrefs = { ...DEFAULT_AUDIO_PREFS };
 
   setPrefs(next: NocturneAudioPrefs): void {
+    const wasEnabled = this.prefs.enabled;
     this.prefs = { ...next };
     if (this.prefs.enabled) {
       this.ensureStarted();
+    } else {
+      this.applyMaster();
+      // Muting alone leaves looping noise and oscillators consuming CPU. Suspend
+      // the context entirely when the user disables World audio.
+      if (wasEnabled && this.ctx?.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
     }
-    this.applyMaster();
   }
 
   private ensureStarted(): void {
