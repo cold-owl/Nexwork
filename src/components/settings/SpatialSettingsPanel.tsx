@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   useSpatial,
   type NocturneCameraMode,
@@ -20,6 +21,8 @@ import { TIER_CONFIGS, type QualityPreference } from '../../lib/spatialEngine';
 import { SpatialStage } from '../spatial/SpatialStage';
 import { PWAInstallRow } from '../pwa/PWAInstallRow';
 import { Button } from '../ui/Button';
+import { loadAudioPrefs, saveAudioPrefs, type NocturneAudioPrefs } from '../../lib/nocturneAudio';
+import { NOCTURNE_AUDIO_PREFS_EVENT } from '../../lib/nocturneEvents';
 import {
   MAX_THIRD_PERSON_DISTANCE_M,
   MIN_THIRD_PERSON_DISTANCE_M,
@@ -90,6 +93,13 @@ export function SpatialSettingsPanel() {
     updateRenderSettings,
     resetRenderSettings,
   } = useSpatial();
+  const [audioPrefs, setAudioPrefs] = useState<NocturneAudioPrefs>(() => loadAudioPrefs());
+  const updateAudioPrefs = (patch: Partial<NocturneAudioPrefs>) => {
+    const next = { ...audioPrefs, ...patch };
+    setAudioPrefs(next);
+    saveAudioPrefs(next);
+    window.dispatchEvent(new CustomEvent<NocturneAudioPrefs>(NOCTURNE_AUDIO_PREFS_EVENT, { detail: next }));
+  };
   const {
     prefs,
     updatePrefs,
@@ -416,6 +426,42 @@ export function SpatialSettingsPanel() {
               );
             })}
           </div>
+        </div>
+        <div className="mt-5 border-y border-line py-3.5">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-ink">World audio</div>
+              <div className="text-[11px] text-ink-muted">
+                Original movement, transformation and hover propulsion sounds
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={audioPrefs.enabled}
+              onClick={() => updateAudioPrefs({ enabled: !audioPrefs.enabled })}
+              className={`font-mono text-[10.5px] uppercase tracking-[0.12em] shrink-0 cursor-pointer ${audioPrefs.enabled ? 'text-accent' : 'text-ink-muted'}`}
+            >
+              {audioPrefs.enabled ? 'On' : 'Off'}
+            </button>
+          </div>
+          {audioPrefs.enabled ? (
+            <div className="mt-3 flex items-center justify-between gap-4">
+              <label htmlFor="world-audio-volume" className="text-[11px] text-ink-muted">
+                Volume ({Math.round(audioPrefs.masterVolume * 100)}%)
+              </label>
+              <input
+                id="world-audio-volume"
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={audioPrefs.masterVolume}
+                onChange={(e) => updateAudioPrefs({ masterVolume: Number(e.target.value) })}
+                className="w-36 accent-[var(--color-accent)] cursor-pointer"
+              />
+            </div>
+          ) : null}
         </div>
         <div className="mt-8">
           <PWAInstallRow />
