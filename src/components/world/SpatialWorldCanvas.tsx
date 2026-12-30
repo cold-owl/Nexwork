@@ -184,6 +184,8 @@ import {
   NOCTURNE_JUMP_EVENT,
   NOCTURNE_DASH_EVENT,
   NOCTURNE_TRANSFORM_EVENT,
+  NOCTURNE_FORM_STATE_EVENT,
+  NOCTURNE_VEHICLE_BOOST_EVENT,
   NOCTURNE_INTERACTION_STATE_EVENT,
   NOCTURNE_INTERIOR_ANCHOR_EVENT,
   NOCTURNE_LOCAL_MOVE_EVENT,
@@ -837,6 +839,12 @@ export default function SpatialWorldCanvas() {
       worldFormState = createInitialWorldTransformationState();
       transformationProgress = 0;
       hoverVehicle.setVisible(false);
+      inputState.vehicleBoostActive = false;
+      window.dispatchEvent(
+        new CustomEvent(NOCTURNE_FORM_STATE_EVENT, {
+          detail: { form: 'character', transitioning: false },
+        }),
+      );
     };
     const remoteAvatars = createRemoteAvatarsLayer({
       getSelfUserId: () => (authRef.current?.id != null ? String(authRef.current.id) : null),
@@ -2158,6 +2166,11 @@ export default function SpatialWorldCanvas() {
           };
           transformationProgress = 0;
           window.dispatchEvent(
+            new CustomEvent(NOCTURNE_FORM_STATE_EVENT, {
+              detail: { form: transitionStep.completedForm, transitioning: false },
+            }),
+          );
+          window.dispatchEvent(
             new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
               detail: {
                 id: 'player:form',
@@ -2200,7 +2213,7 @@ export default function SpatialWorldCanvas() {
             jumpPressed: inputState.jumpPressed,
             dashPressed: inputState.dashPressed,
             vehicleMode,
-            vehicleBoost: vehicleMode && holdingSprint,
+            vehicleBoost: vehicleMode && (holdingSprint || inputState.vehicleBoostActive),
           },
           physicsWorld,
           dt,
@@ -4972,6 +4985,15 @@ export default function SpatialWorldCanvas() {
       scheduleTick();
     };
 
+    const onVehicleBoost = (e: Event) => {
+      const active = (e as CustomEvent<boolean>).detail === true;
+      inputState.vehicleBoostActive = active && worldFormState.form === 'vehicle' && !worldFormState.transition;
+      if (inputState.vehicleBoostActive) {
+        needsRender = true;
+        scheduleTick();
+      }
+    };
+
     const onTransformForm = () => {
       if (worldFormState.transition) return;
       let unavailableReason: string | null = null;
@@ -5013,6 +5035,12 @@ export default function SpatialWorldCanvas() {
       inputState.virtualMoveZ = 0;
       inputState.jumpPressed = false;
       inputState.dashPressed = false;
+      inputState.vehicleBoostActive = false;
+      window.dispatchEvent(
+        new CustomEvent(NOCTURNE_FORM_STATE_EVENT, {
+          detail: { form: getWorldTransformationTargetForm(next), transitioning: true },
+        }),
+      );
       playerState = {
         ...playerState,
         vx: 0,
@@ -5393,6 +5421,7 @@ export default function SpatialWorldCanvas() {
     window.addEventListener(NOCTURNE_JUMP_EVENT, onJumpAbility);
     window.addEventListener(NOCTURNE_DASH_EVENT, onDashAbility);
     window.addEventListener(NOCTURNE_TRANSFORM_EVENT, onTransformForm);
+    window.addEventListener(NOCTURNE_VEHICLE_BOOST_EVENT, onVehicleBoost);
     window.addEventListener(NOCTURNE_ENTER_CAFETERIA_EVENT, onEnterCafeteria);
     window.addEventListener(NOCTURNE_ENTER_PARK_EVENT, onEnterPark);
     window.addEventListener(NOCTURNE_ENTER_THEATRE_EVENT, onEnterTheatre);
@@ -5453,6 +5482,7 @@ export default function SpatialWorldCanvas() {
       window.removeEventListener(NOCTURNE_JUMP_EVENT, onJumpAbility);
       window.removeEventListener(NOCTURNE_DASH_EVENT, onDashAbility);
       window.removeEventListener(NOCTURNE_TRANSFORM_EVENT, onTransformForm);
+      window.removeEventListener(NOCTURNE_VEHICLE_BOOST_EVENT, onVehicleBoost);
       window.removeEventListener(NOCTURNE_ENTER_CAFETERIA_EVENT, onEnterCafeteria);
       window.removeEventListener(NOCTURNE_ENTER_PARK_EVENT, onEnterPark);
       window.removeEventListener(NOCTURNE_ENTER_THEATRE_EVENT, onEnterTheatre);
