@@ -1676,12 +1676,20 @@ export default function SpatialWorldCanvas() {
       const s = settingsRef.current;
       const nextPreference = preferenceRef.current;
       const nextEffectiveTier = tierRef.current.tier;
-      const qualitySelectionChanged =
-        nextPreference !== appliedQualityPreference || nextEffectiveTier !== appliedEffectiveTier;
+      const preferenceChanged = nextPreference !== appliedQualityPreference;
+      const effectiveTierChanged = nextEffectiveTier !== appliedEffectiveTier;
+      const qualitySelectionChanged = preferenceChanged || effectiveTierChanged;
       if (qualitySelectionChanged) {
         appliedQualityPreference = nextPreference;
         appliedEffectiveTier = nextEffectiveTier;
-        const preferredProfile = resolvePreferredWorldProfile(initialQualityProfileId);
+        const preferredProfile =
+          nextPreference === 'auto' && !preferenceChanged && effectiveTierChanged
+            ? nextEffectiveTier === 'balanced'
+              ? 'balanced'
+              : nextEffectiveTier === 'lite'
+                ? 'mobile'
+                : initialQualityProfileId
+            : resolvePreferredWorldProfile(initialQualityProfileId);
         if (preferredProfile !== currentQualityProfile) {
           currentQualityProfile = preferredProfile;
           adaptiveResolutionScale = 1.0;
