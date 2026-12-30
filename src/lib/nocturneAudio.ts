@@ -25,6 +25,7 @@ export type NocturneAudioCue =
   | 'land'
   | 'dash'
   | 'transform'
+  | 'vehicle-boost'
   | 'vehicle-brake';
 
 export interface NocturneAudioPrefs {
@@ -311,6 +312,9 @@ export class NocturneAudioEngine {
       case 'transform':
         playSweep('sine', 175, 680, 0.38, 0.048);
         playSweep('triangle', 520, 115, 0.33, 0.023, 0.035);
+        return;
+      case 'vehicle-boost':
+        playSweep('sine', 240, 820, 0.17, 0.032);
         return;
       case 'vehicle-brake':
         playSweep('sawtooth', 210, 58, 0.24, 0.028);
