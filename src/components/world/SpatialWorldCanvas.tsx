@@ -60,6 +60,20 @@ import {
 } from '../../lib/portalTransitionController';
 import { ADAPTIVE_BREAKPOINTS, shouldSuspendWorldInput } from '../../lib/adaptiveWorkspace';
 import {
+  beginWorldPointer,
+  cancelWorldPointer,
+  createWorldInputState,
+  endWorldPointer,
+  getEffectiveMovementVector,
+  invalidateWorldInput,
+  isEditableElementTarget,
+  isWorldMovementKey,
+  pressWorldKey,
+  releaseWorldKey,
+  setVirtualMoveAxes,
+  type WorldInputInvalidationReason,
+} from '../../lib/worldInputState';
+import {
   computeFallbackPortalRect,
   createEmptyProjectedRect,
   fillUnitFaceCorners,
@@ -312,6 +326,7 @@ export default function SpatialWorldCanvas() {
   const applyThemeRef = useRef<(t: 'dark' | 'light') => void>(() => {});
   const applySettingsRef = useRef<() => void>(() => {});
   const applyAvatarColorRef = useRef<(hex: number) => void>(() => {});
+  const invalidateInputRef = useRef<(reason: WorldInputInvalidationReason) => void>(() => {});
   const avatarColorHexRef = useRef(prefs.avatarColorHex);
 
   themeRef.current = theme;
@@ -1277,8 +1292,6 @@ export default function SpatialWorldCanvas() {
     applyThemeRef.current = applyThemeToWorld;
 
     let prevCameraMode = settingsRef.current.cameraMode;
-    let virtualMoveX = 0;
-    let virtualMoveZ = 0;
 
     const applyRenderSettingsLive = () => {
       const s = settingsRef.current;
@@ -1287,6 +1300,7 @@ export default function SpatialWorldCanvas() {
       // Clean separation between Human Walk mode (capsule physics) & Aerial Inspection mode (orbit)
       if (s.cameraMode !== prevCameraMode) {
         prevCameraMode = s.cameraMode;
+        invalidateInput('camera-mode-change');
         if (s.cameraMode === 'first-person') {
           masterplanRoamActive = true;
           activeChoreography = null;
@@ -1517,8 +1531,6 @@ export default function SpatialWorldCanvas() {
 
     // Orbit / Pan / Zoom + cursor light + pointer parallax state
     let orbitUserActive = false;
-    let pointerDown = false;
-    let pointerMoved = 0;
     let lastPX = 0;
     let lastPY = 0;
     let parallaxX = 0;
@@ -1529,18 +1541,15 @@ export default function SpatialWorldCanvas() {
     let cursorTargetZ = 0;
     let cursorCurrentX = 0;
     let cursorCurrentZ = 0;
-    let cursorTargetStrength = 0;
     let cursorCurrentStrength = 0;
     let scrollTarget = 0;
     let scrollCurrent = 0;
     let transitionVel = 0;
     let hoverPulse = 0;
-    let pinchDist = 0;
     let lastHoverCheck = 0;
     let hoveredDistrictId: WorldDistrictId | null = null;
-    const activePointers = new Set<number>();
-    const keys = new Set<string>();
-    let pointerLocked = false;
+    const inputState = createWorldInputState();
+    let wasWorldInputSuspended = false;
     let lastProximityId: WorldDistrictId | null = null;
 
     // Scratch math objects (zero allocations in animation loop)
@@ -1589,6 +1598,56 @@ export default function SpatialWorldCanvas() {
         portalActive: portalTransitionController.isBlockingWorldInput(),
         isFull3DScene: districtRef.current === 'home' || isSanctuaryRef.current,
       });
+
+    const releasePointerLockSafely = () => {
+      try {
+        if (document.pointerLockElement === canvas) {
+          document.exitPointerLock?.();
+        }
+      } catch {
+        // Ignore browser pointer-lock teardown errors (e.g., sandboxed iframe)
+      }
+      if (inputState.pointerLocked) {
+        inputState.pointerLocked = false;
+        window.dispatchEvent(new CustomEvent<boolean>(NOCTURNE_POINTER_LOCK_STATE_EVENT, { detail: false }));
+      }
+      canvas.style.cursor = 'grab';
+    };
+
+    const releaseCanvasPointerCapture = (pointerId: number) => {
+      try {
+        if (canvas.hasPointerCapture?.(pointerId)) {
+          canvas.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Pointer may already be released or detached
+      }
+    };
+
+    const invalidateInput = (
+      reason: WorldInputInvalidationReason,
+      options?: { preservePointerLock?: boolean },
+    ) => {
+      const wasLocked = inputState.pointerLocked || document.pointerLockElement === canvas;
+      const result = invalidateWorldInput(inputState, reason, options);
+      for (const pointerId of result.releasedPointerIds) {
+        releaseCanvasPointerCapture(pointerId);
+      }
+      if (result.shouldExitPointerLock && wasLocked) {
+        releasePointerLockSafely();
+      } else if (wasLocked && (reason === 'pointer-lock-exit' || reason === 'pointer-lock-error')) {
+        inputState.pointerLocked = false;
+        window.dispatchEvent(new CustomEvent<boolean>(NOCTURNE_POINTER_LOCK_STATE_EVENT, { detail: false }));
+        canvas.style.cursor = 'grab';
+      } else if (result.hadActiveInput) {
+        canvas.style.cursor = inputState.pointerLocked ? 'none' : 'grab';
+      }
+      if (result.hadActiveInput && !disposed && !glLost) {
+        needsRender = true;
+        scheduleTick();
+      }
+    };
+    invalidateInputRef.current = (reason) => invalidateInput(reason);
 
     const captureCurrentCameraPose = (): PortalCameraPose => ({
       position: { x: baseCameraPos.x, y: baseCameraPos.y, z: baseCameraPos.z },
@@ -1847,16 +1906,18 @@ export default function SpatialWorldCanvas() {
       const isThirdPerson = isFP && settingsRef.current.cameraMode === 'third-person';
       let thirdPersonOwnsCamera = false;
       isThirdPersonActive = false;
-      let moveX = virtualMoveX;
-      let moveZ = virtualMoveZ;
-      if (keys.has('KeyW')) moveZ += 1;
-      if (keys.has('KeyS')) moveZ -= 1;
-      if (keys.has('KeyA')) moveX -= 1;
-      if (keys.has('KeyD')) moveX += 1;
+      const inputSuspendedNow = isWorldInputSuspended();
+      if (inputSuspendedNow && !wasWorldInputSuspended) {
+        invalidateInput('world-suspended');
+      }
+      wasWorldInputSuspended = inputSuspendedNow;
+      const effectiveMove = getEffectiveMovementVector(inputState, { suspended: inputSuspendedNow });
+      const moveX = effectiveMove.moveX;
+      const moveZ = effectiveMove.moveZ;
 
       if (isFP) {
-        const holdingRun = keys.has('ShiftLeft') || keys.has('ShiftRight');
-        const holdingSprint = keys.has('ControlLeft') || keys.has('ControlRight');
+        const holdingRun = effectiveMove.holdingRun;
+        const holdingSprint = effectiveMove.holdingSprint;
         const pace = holdingSprint ? (holdingRun ? 'burst' : 'sprint') : holdingRun ? 'run' : 'walk';
         const isRunning = pace !== 'walk';
         playerState = stepPlayerPhysics(
@@ -2216,7 +2277,7 @@ export default function SpatialWorldCanvas() {
           activeElevator,
           speedMps: playerState.speedMps,
           isRunning: playerState.isRunning,
-          pointerLocked,
+          pointerLocked: inputState.pointerLocked,
         };
         window.dispatchEvent(new CustomEvent<NocturneOrientationSnapshot>(NOCTURNE_ORIENTATION_EVENT, { detail: snap }));
         window.dispatchEvent(
@@ -2242,7 +2303,7 @@ export default function SpatialWorldCanvas() {
         forwardVec.y = 0;
         if (forwardVec.lengthSq() > 0.0001) forwardVec.normalize();
         rightVec.crossVectors(forwardVec, upVec).normalize();
-        const isSprinting = keys.has('ShiftLeft') || keys.has('ShiftRight');
+        const isSprinting = effectiveMove.holdingRun;
         const speed = (masterplanRoamActive ? (isSprinting ? 140 : 62) : (isSprinting ? 40 : 22)) * dt;
         const deltaX = (forwardVec.x * moveZ + rightVec.x * moveX) * speed;
         const deltaZ = (forwardVec.z * moveZ + rightVec.z * moveX) * speed;
@@ -2588,7 +2649,7 @@ export default function SpatialWorldCanvas() {
       } else if (!thirdPersonOwnsCamera) {
         baseCameraPos.copy(desiredPos);
         currentTarget.copy(desiredTarget);
-        if (orbitUserActive && !pointerDown && moveX === 0 && moveZ === 0) {
+        if (orbitUserActive && !inputState.pointerDown && moveX === 0 && moveZ === 0) {
           orbitUserActive = false;
         }
       }
@@ -2636,14 +2697,14 @@ export default function SpatialWorldCanvas() {
         const curMeta = getDistrictById(highlightedDistrict);
         palette.setMood(curMeta.moodSkyHex, curMeta.moodHorizonHex, curMeta.moodGlowHex, Math.min(1, dt * 1.4));
 
-        const targetPX = pointerDown || orbitUserActive ? 0 : parallaxX;
-        const targetPY = pointerDown || orbitUserActive ? 0 : parallaxY;
+        const targetPX = inputState.pointerDown || orbitUserActive ? 0 : parallaxX;
+        const targetPY = inputState.pointerDown || orbitUserActive ? 0 : parallaxY;
         smoothPX += (targetPX - smoothPX) * Math.min(1, dt * 2.8);
         smoothPY += (targetPY - smoothPY) * Math.min(1, dt * 2.8);
 
         cursorCurrentX += (cursorTargetX - cursorCurrentX) * Math.min(1, dt * 6.0);
         cursorCurrentZ += (cursorTargetZ - cursorCurrentZ) * Math.min(1, dt * 6.0);
-        cursorCurrentStrength += (cursorTargetStrength - cursorCurrentStrength) * Math.min(1, dt * 4.0);
+        cursorCurrentStrength += (inputState.cursorTargetStrength - cursorCurrentStrength) * Math.min(1, dt * 4.0);
         palette.setCursorWorld(cursorCurrentX, cursorCurrentZ, cursorCurrentStrength * motionScale);
         cursorLight.position.set(cursorCurrentX, 2.2, cursorCurrentZ);
         cursorLight.intensity = themeRef.current === 'dark' ? 9 * cursorCurrentStrength * motionScale : 0;
@@ -2767,7 +2828,8 @@ export default function SpatialWorldCanvas() {
         window.innerWidth <= ADAPTIVE_BREAKPOINTS.mobileMaxWidth;
       if (
         !mobileFocusedSuppress &&
-        (moving || tasksMoving || idleAnim || keys.size > 0 || remotesNeedRender ||
+        (moving || tasksMoving || idleAnim || inputState.keys.size > 0 ||
+          inputState.virtualMoveX !== 0 || inputState.virtualMoveZ !== 0 || remotesNeedRender ||
           (isThirdPersonActive && !thirdPersonState.settled) ||
           activeTransitJourney !== null || activeAtlasTrajectory !== null ||
           activePresetTransition !== null || activeCinematicEntry !== null ||
@@ -2918,19 +2980,19 @@ export default function SpatialWorldCanvas() {
       if (floorRaycaster.ray.intersectPlane(groundPlane, groundHit)) {
         cursorTargetX = Math.max(-54, Math.min(54, groundHit.x));
         cursorTargetZ = Math.max(-54, Math.min(54, groundHit.z));
-        cursorTargetStrength = 1.0;
+        inputState.cursorTargetStrength = 1.0;
       }
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      if (isWorldInputSuspended()) return;
-      activePointers.add(e.pointerId);
-      if (activePointers.size > 1) {
-        pointerDown = false;
-        return;
+      const ptr = beginWorldPointer(inputState, e.pointerId, { suspended: isWorldInputSuspended() });
+      if (!ptr.accepted) return;
+      try {
+        canvas.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Capture may fail on synthetic or unsupported pointers
       }
-      pointerDown = true;
-      pointerMoved = 0;
+      if (!ptr.isPrimary) return;
       lastPX = e.clientX;
       lastPY = e.clientY;
       interruptChoreography();
@@ -2940,7 +3002,7 @@ export default function SpatialWorldCanvas() {
       if (isWorldInputSuspended()) return;
       const isFP = isWalkingCameraMode(settingsRef.current.cameraMode) &&
         (viewModeRef.current !== 'overview' || (atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory));
-      if (pointerLocked) {
+      if (inputState.pointerLocked) {
         if (isFP) {
           playerState.yaw -= e.movementX * 0.0028;
           playerState.pitch = Math.max(-0.85, Math.min(0.85, playerState.pitch - e.movementY * 0.0024));
@@ -2958,12 +3020,12 @@ export default function SpatialWorldCanvas() {
         return;
       }
 
-      if (pointerDown && activePointers.size === 1) {
+      if (inputState.pointerDown && inputState.activePointers.size === 1 && inputState.primaryPointerId === e.pointerId) {
         const dx = e.clientX - lastPX;
         const dy = e.clientY - lastPY;
         lastPX = e.clientX;
         lastPY = e.clientY;
-        pointerMoved += Math.hypot(dx, dy);
+        inputState.pointerMoved += Math.hypot(dx, dy);
 
         if (isFP) {
           playerState.yaw -= dx * 0.0042;
@@ -2982,7 +3044,7 @@ export default function SpatialWorldCanvas() {
         return;
       }
 
-      if (e.pointerType === 'mouse' && activePointers.size === 0) {
+      if (e.pointerType === 'mouse' && inputState.activePointers.size === 0) {
         const vw = Math.max(1, window.innerWidth);
         const vh = Math.max(1, window.innerHeight);
         parallaxX = (e.clientX / vw - 0.5) * 2.0;
@@ -3134,8 +3196,8 @@ export default function SpatialWorldCanvas() {
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      const wasSingleClick = pointerDown && activePointers.size === 1 && pointerMoved < 6;
-      activePointers.delete(e.pointerId);
+      const { wasSingleClick } = endWorldPointer(inputState, e.pointerId, 6);
+      releaseCanvasPointerCapture(e.pointerId);
       if (wasSingleClick && viewModeRef.current === 'overview') {
         const buildingId = getAtlasBuildingAtClientPoint(e.clientX, e.clientY);
         if (buildingId && (atlasCameraState === 'CITY_ATLAS' || atlasCameraState === 'BUILDING_HOVER')) {
@@ -3219,22 +3281,21 @@ export default function SpatialWorldCanvas() {
         }
       }
       if (e.pointerType !== 'mouse') {
-        cursorTargetStrength = 0;
-      }
-      if (activePointers.size === 0) {
-        pointerDown = false;
+        inputState.cursorTargetStrength = 0;
       }
     };
 
     const onPointerCancel = (e: PointerEvent) => {
-      activePointers.delete(e.pointerId);
-      if (activePointers.size === 0) {
-        pointerDown = false;
-      }
+      releaseCanvasPointerCapture(e.pointerId);
+      cancelWorldPointer(inputState, e.pointerId);
+    };
+
+    const onLostPointerCapture = (e: PointerEvent) => {
+      cancelWorldPointer(inputState, e.pointerId);
     };
 
     const onPointerLeave = () => {
-      cursorTargetStrength = 0;
+      inputState.cursorTargetStrength = 0;
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -3270,15 +3331,22 @@ export default function SpatialWorldCanvas() {
     };
 
     const onTouchStart = (e: TouchEvent) => {
-      if (isWorldInputSuspended()) return;
+      if (isWorldInputSuspended()) {
+        inputState.pinchDist = 0;
+        return;
+      }
       if (e.touches.length === 2) {
         const t0 = e.touches[0];
         const t1 = e.touches[1];
-        pinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+        inputState.pinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
       }
     };
 
     const onTouchMove = (e: TouchEvent) => {
+      if (isWorldInputSuspended()) {
+        inputState.pinchDist = 0;
+        return;
+      }
       if (e.touches.length === 2) {
         e.preventDefault();
         const inWalkingView = viewModeRef.current !== 'overview' || atlasCameraState === 'FIRST_PERSON_INTERIOR';
@@ -3287,8 +3355,8 @@ export default function SpatialWorldCanvas() {
         const t1 = e.touches[1];
         const d = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
         if (settingsRef.current.cameraMode === 'third-person' && inWalkingView) {
-          if (pinchDist > 0 && d > 0) {
-            const factor = pinchDist / d;
+          if (inputState.pinchDist > 0 && d > 0) {
+            const factor = inputState.pinchDist / d;
             const nextDist = clampThirdPersonDistance(settingsRef.current.thirdPersonDistanceM * factor);
             if (Math.abs(nextDist - settingsRef.current.thirdPersonDistanceM) > 0.005) {
               settingsRef.current = { ...settingsRef.current, thirdPersonDistanceM: nextDist };
@@ -3297,11 +3365,11 @@ export default function SpatialWorldCanvas() {
               scheduleTick();
             }
           }
-          pinchDist = d;
+          inputState.pinchDist = d;
           return;
         }
-        if (pinchDist > 0 && d > 0) {
-          const factor = pinchDist / d;
+        if (inputState.pinchDist > 0 && d > 0) {
+          const factor = inputState.pinchDist / d;
           offsetVec.copy(desiredPos).sub(desiredTarget);
           spherical.setFromVector3(offsetVec);
           const inCityAtlas = viewModeRef.current === 'overview' &&
@@ -3315,7 +3383,13 @@ export default function SpatialWorldCanvas() {
           needsRender = true;
           scheduleTick();
         }
-        pinchDist = d;
+        inputState.pinchDist = d;
+      }
+    };
+
+    const onTouchEndOrCancel = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        inputState.pinchDist = 0;
       }
     };
 
@@ -3526,9 +3600,9 @@ export default function SpatialWorldCanvas() {
       }
       if (isWorldInputSuspended()) return;
       if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
-      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].includes(e.code)) {
+      if (isWorldMovementKey(e.code)) {
         interruptChoreography();
-        keys.add(e.code);
+        pressWorldKey(inputState, e.code, { suspended: false });
         scheduleTick();
       } else if (e.code === 'KeyE') {
         performInteract();
@@ -3579,24 +3653,51 @@ export default function SpatialWorldCanvas() {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      keys.delete(e.code);
+      releaseWorldKey(inputState, e.code);
+    };
+
+    const onWindowBlur = () => {
+      invalidateInput('window-blur');
+    };
+
+    const onFocusIn = (e: FocusEvent) => {
+      if (isEditableElementTarget(e.target as HTMLElement | null)) {
+        invalidateInput('editable-focus');
+      }
     };
 
     const onPointerLockChange = () => {
-      pointerLocked = document.pointerLockElement === canvas;
-      window.dispatchEvent(new CustomEvent<boolean>(NOCTURNE_POINTER_LOCK_STATE_EVENT, { detail: pointerLocked }));
-      canvas.style.cursor = pointerLocked ? 'none' : 'grab';
+      const nextLocked = document.pointerLockElement === canvas;
+      if (!nextLocked) {
+        invalidateInput('pointer-lock-exit', { preservePointerLock: true });
+      }
+      inputState.pointerLocked = nextLocked;
+      window.dispatchEvent(new CustomEvent<boolean>(NOCTURNE_POINTER_LOCK_STATE_EVENT, { detail: nextLocked }));
+      canvas.style.cursor = nextLocked ? 'none' : 'grab';
+    };
+
+    const onPointerLockError = () => {
+      invalidateInput('pointer-lock-error');
+      window.dispatchEvent(new CustomEvent<boolean>(NOCTURNE_POINTER_LOCK_STATE_EVENT, { detail: false }));
+      canvas.style.cursor = 'grab';
     };
 
     const onTogglePointerLock = () => {
       if (document.pointerLockElement === canvas) {
-        document.exitPointerLock?.();
-      } else {
-        try {
-          canvas.requestPointerLock?.();
-        } catch {
-          // Pointer lock may be blocked in sandboxed iframes; drag-orbit remains available.
+        releasePointerLockSafely();
+        return;
+      }
+      if (isWorldInputSuspended()) return;
+      try {
+        const result = canvas.requestPointerLock?.() as unknown as Promise<void> | void;
+        if (result && typeof (result as Promise<void>).catch === 'function') {
+          (result as Promise<void>).catch(() => {
+            onPointerLockError();
+          });
         }
+      } catch {
+        // Pointer lock may be blocked in sandboxed iframes; drag-orbit remains available.
+        onPointerLockError();
       }
     };
 
@@ -3613,9 +3714,7 @@ export default function SpatialWorldCanvas() {
       }
       // Cancel any active portal transition, camera choreography, and held input cleanly so overlays never stick on WebGL loss.
       interruptChoreography();
-      keys.clear();
-      pointerDown = false;
-      activePointers.clear();
+      invalidateInput('context-lost');
       clearHighlight();
       portalTransitionController.fail(0, 'WebGL context lost');
       worldDisplayController.clearTransientState();
@@ -4216,9 +4315,13 @@ export default function SpatialWorldCanvas() {
 
     const onVirtualMove = (e: Event) => {
       const custom = e as CustomEvent<{ x?: number; z?: number }>;
-      virtualMoveX = Math.max(-1, Math.min(1, custom.detail?.x ?? 0));
-      virtualMoveZ = Math.max(-1, Math.min(1, custom.detail?.z ?? 0));
-      if (virtualMoveX !== 0 || virtualMoveZ !== 0) {
+      const changed = setVirtualMoveAxes(
+        inputState,
+        custom.detail?.x,
+        custom.detail?.z,
+        { suspended: isWorldInputSuspended() },
+      );
+      if (changed && (inputState.virtualMoveX !== 0 || inputState.virtualMoveZ !== 0)) {
         needsRender = true;
         scheduleTick();
       }
@@ -4407,6 +4510,7 @@ export default function SpatialWorldCanvas() {
 
     canvas.style.cursor = 'grab';
     canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('lostpointercapture', onLostPointerCapture);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerCancel);
@@ -4414,10 +4518,14 @@ export default function SpatialWorldCanvas() {
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('touchstart', onTouchStart, { passive: true });
     canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+    canvas.addEventListener('touchend', onTouchEndOrCancel, { passive: true });
+    canvas.addEventListener('touchcancel', onTouchEndOrCancel, { passive: true });
     canvas.addEventListener('webglcontextlost', onContextLost);
     canvas.addEventListener('webglcontextrestored', onContextRestored);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    document.addEventListener('focusin', onFocusIn);
     window.addEventListener('resize', onResize);
     window.addEventListener(NOCTURNE_SCROLL_EVENT, onWorkspaceScroll);
     window.addEventListener('academy:chamber-change', onAcademyChamberChange);
@@ -4492,9 +4600,7 @@ export default function SpatialWorldCanvas() {
         );
         return;
       }
-      keys.clear();
-      pointerDown = false;
-      activePointers.clear();
+      invalidateInput('portal-open');
       const startedTxId = portalTransitionController.beginOpen({
         displayId: req.display.id,
         originRoute: `${window.location.pathname}${window.location.search}`,
@@ -4513,9 +4619,7 @@ export default function SpatialWorldCanvas() {
     const unsubPortalCamera = portalTransitionController.onCameraAction((act) => {
       if (act.action === 'cancel') {
         interruptChoreography();
-        keys.clear();
-        pointerDown = false;
-        activePointers.clear();
+        invalidateInput('portal-cancel');
         clearHighlight();
         if (act.targetPose) {
           startPresetTransition(
@@ -4584,23 +4688,28 @@ export default function SpatialWorldCanvas() {
     window.addEventListener(NOCTURNE_BOARD_TRANSIT_EVENT, onBoardTransit);
     window.addEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
     const onVisibilityChange = () => {
-      if (!document.hidden && !disposed && !glLost) {
+      if (document.hidden) {
+        invalidateInput('visibility-hidden');
+        return;
+      }
+      if (!disposed && !glLost) {
         lastTime = performance.now();
         requestRenderRef.current();
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     document.addEventListener('pointerlockchange', onPointerLockChange);
+    document.addEventListener('pointerlockerror', onPointerLockError);
 
     return () => {
       disposed = true;
       clearHighlight();
       if (rafId) cancelAnimationFrame(rafId);
       if (timerId) window.clearTimeout(timerId);
-      if (document.pointerLockElement === canvas) {
-        document.exitPointerLock?.();
-      }
+      invalidateInput('unmount');
+      invalidateInputRef.current = () => {};
       canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('lostpointercapture', onLostPointerCapture);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerCancel);
@@ -4608,10 +4717,14 @@ export default function SpatialWorldCanvas() {
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('touchstart', onTouchStart);
       canvas.removeEventListener('touchmove', onTouchMove);
+      canvas.removeEventListener('touchend', onTouchEndOrCancel);
+      canvas.removeEventListener('touchcancel', onTouchEndOrCancel);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('focusin', onFocusIn);
       window.removeEventListener('resize', onResize);
       window.removeEventListener(NOCTURNE_SCROLL_EVENT, onWorkspaceScroll);
       window.removeEventListener('academy:chamber-change', onAcademyChamberChange);
@@ -4633,6 +4746,7 @@ export default function SpatialWorldCanvas() {
       window.removeEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
+      document.removeEventListener('pointerlockerror', onPointerLockError);
       unsubDisplayVisual();
       unsubDisplayCamera();
       unsubDisplayOpen();
@@ -4655,6 +4769,14 @@ export default function SpatialWorldCanvas() {
     portalActive: portalTransitionController.isBlockingWorldInput(),
     isFull3DScene: activeDistrict === 'home' || isProjectSanctuary,
   });
+
+  useEffect(() => {
+    if (worldSuspended) {
+      invalidateInputRef.current('world-suspended');
+    } else if (workspaceMode !== 'explore' && panelOpen && !hudHidden && activeDistrict !== 'home' && !isProjectSanctuary) {
+      invalidateInputRef.current('workspace-focus');
+    }
+  }, [worldSuspended, workspaceMode, panelOpen, hudHidden, activeDistrict, isProjectSanctuary]);
 
   if (!shouldUseWebGL) {
     return (

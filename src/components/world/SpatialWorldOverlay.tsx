@@ -7,6 +7,7 @@ import { useAdaptiveViewport } from '../../hooks/useAdaptiveViewport';
 import { shouldShowWorldExplorationChrome } from '../../lib/nocturneNavigation';
 import { getAtlasBuildings, type AtlasCameraState } from '../../lib/nocturneAtlas';
 import { shouldSuspendWorldInput } from '../../lib/adaptiveWorkspace';
+import { computeVirtualJoystickVector } from '../../lib/worldInputState';
 import {
   portalTransitionController,
   type PortalTransitionState,
@@ -110,8 +111,10 @@ export function SpatialWorldOverlay() {
   const [inTransit, setInTransit] = useState(false);
 
   const knobRef = useRef<HTMLDivElement | null>(null);
+  const stickHostRef = useRef<HTMLDivElement | null>(null);
   const stickCenterRef = useRef<{ x: number; y: number } | null>(null);
   const stickActiveRef = useRef(false);
+  const stickPointerIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (pathname !== '/') setHomeRoam(false);
@@ -344,38 +347,90 @@ export function SpatialWorldOverlay() {
 
   const currentPlace = spatialLocation.place;
 
+  const resetStick = (forceEmit = false) => {
+    const wasActive = stickActiveRef.current || stickPointerIdRef.current !== null;
+    const activePointerId = stickPointerIdRef.current;
+    stickActiveRef.current = false;
+    stickCenterRef.current = null;
+    stickPointerIdRef.current = null;
+    if (activePointerId !== null && stickHostRef.current) {
+      try {
+        if (stickHostRef.current.hasPointerCapture?.(activePointerId)) {
+          stickHostRef.current.releasePointerCapture(activePointerId);
+        }
+      } catch {
+        // Ignore capture release errors on detached elements
+      }
+    }
+    if (knobRef.current) knobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+    if (wasActive || forceEmit) {
+      window.dispatchEvent(new CustomEvent(NOCTURNE_VIRTUAL_MOVE_EVENT, { detail: { x: 0, z: 0 } }));
+    }
+  };
+
+  useEffect(() => {
+    if (!ownership.showJoystick || workspaceVisible || worldFallback) {
+      resetStick(false);
+    }
+  }, [ownership.showJoystick, workspaceVisible, worldFallback]);
+
+  useEffect(() => {
+    resetStick(false);
+  }, [renderSettings.cameraMode]);
+
+  useEffect(() => {
+    const onBlur = () => resetStick(false);
+    const onVisibilityChange = () => {
+      if (document.hidden) resetStick(false);
+    };
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      resetStick(false);
+    };
+  }, []);
+
   const handleStickStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (stickActiveRef.current && stickPointerIdRef.current !== null && stickPointerIdRef.current !== e.pointerId) {
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     stickCenterRef.current = { x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.5 };
     stickActiveRef.current = true;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    stickPointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Capture may fail on synthetic or unsupported pointers
+    }
     handleStickMove(e);
   };
 
   const handleStickMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!stickActiveRef.current || !stickCenterRef.current) return;
-    const maxR = 34;
-    const rawX = e.clientX - stickCenterRef.current.x;
-    const rawY = e.clientY - stickCenterRef.current.y;
-    const mag = Math.hypot(rawX, rawY);
-    const clamped = Math.min(maxR, mag);
-    const nx = mag > 0.001 ? rawX / mag : 0;
-    const ny = mag > 0.001 ? rawY / mag : 0;
+    if (stickPointerIdRef.current !== null && e.pointerId !== stickPointerIdRef.current) return;
+    const vec = computeVirtualJoystickVector(
+      e.clientX,
+      e.clientY,
+      stickCenterRef.current.x,
+      stickCenterRef.current.y,
+      34,
+    );
     if (knobRef.current) {
-      knobRef.current.style.transform = `translate3d(${(nx * clamped).toFixed(1)}px, ${(ny * clamped).toFixed(1)}px, 0)`;
+      knobRef.current.style.transform = `translate3d(${vec.px.toFixed(1)}px, ${vec.py.toFixed(1)}px, 0)`;
     }
     window.dispatchEvent(
       new CustomEvent(NOCTURNE_VIRTUAL_MOVE_EVENT, {
-        detail: { x: (nx * clamped) / maxR, z: -(ny * clamped) / maxR },
+        detail: { x: vec.x, z: vec.z },
       }),
     );
   };
 
-  const handleStickEnd = () => {
-    stickActiveRef.current = false;
-    stickCenterRef.current = null;
-    if (knobRef.current) knobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
-    window.dispatchEvent(new CustomEvent(NOCTURNE_VIRTUAL_MOVE_EVENT, { detail: { x: 0, z: 0 } }));
+  const handleStickEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (stickPointerIdRef.current !== null && e.pointerId !== stickPointerIdRef.current) return;
+    resetStick(false);
   };
 
   return (
@@ -684,10 +739,12 @@ export function SpatialWorldOverlay() {
 
       {ownership.showJoystick ? (
         <div
+          ref={stickHostRef}
           onPointerDown={handleStickStart}
           onPointerMove={handleStickMove}
           onPointerUp={handleStickEnd}
           onPointerCancel={handleStickEnd}
+          onLostPointerCapture={handleStickEnd}
           aria-label="Movement joystick"
           className="pointer-events-auto fixed rounded-full border-2 border-[var(--sketch-outline)]/65 bg-canvas/80 flex items-center justify-center touch-none"
           style={{
