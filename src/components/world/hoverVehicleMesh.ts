@@ -254,6 +254,9 @@ export function createHoverVehicle(): HoverVehicleRig {
   const particlePositions = new Float32Array(particleCount * 3);
   const particleGeo = geometry(new THREE.BufferGeometry());
   particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
+  // Frustum culling uses a conservative fixed bound; particles remain inside
+  // this sphere throughout the transform, so no per-frame sphere recomputation.
+  particleGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.78, 0), 2.0);
   const particleMat = material(new THREE.PointsMaterial({
     color: 0x74efff,
     size: 0.075,
@@ -265,7 +268,6 @@ export function createHoverVehicle(): HoverVehicleRig {
   }));
   const energyFragments = new THREE.Points(particleGeo, particleMat);
   energyFragments.name = 'vehicle-transformation-energy-fragments';
-  energyFragments.frustumCulled = false;
   root.add(energyFragments);
 
   // Soft underside glow is a small translucent mesh, not a post-processing pass.
@@ -340,7 +342,6 @@ export function createHoverVehicle(): HoverVehicleRig {
           particlePositions[offset + 2] = Math.sin(angle) * radius * 1.1;
         }
         particleGeo.attributes.position.needsUpdate = true;
-        particleGeo.computeBoundingSphere();
       }
 
       const trailActive = !input.reducedMotion && speedRatio > 0.10;
