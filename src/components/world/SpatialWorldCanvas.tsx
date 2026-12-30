@@ -894,7 +894,7 @@ export default function SpatialWorldCanvas() {
         mode: settingsRef.current.cameraMode,
         player: playerState,
         thirdPersonRig: thirdPersonState,
-        eyeHeightM: PLAYER_EYE_HEIGHT_M,
+        eyeHeightM: worldFormState.form === 'vehicle' ? 1.18 : PLAYER_EYE_HEIGHT_M,
         defaultOrbitFov: WORLD_DEFAULT_FOV,
         splitDesktop: opts?.splitDesktop,
         insideDisplayRoom: opts?.insideDisplayRoom,
@@ -2305,7 +2305,7 @@ export default function SpatialWorldCanvas() {
             { snap: true },
           );
         }
-        if (Math.hypot(moveX, moveZ) > 0.01 || !playerState.grounded || physicsWorld.elevators.some((e) => e.moving) || vehicleMode || transformationWasActive) {
+        if (Math.hypot(moveX, moveZ) > 0.01 || !playerState.grounded || physicsWorld.elevators.some((e) => e.moving) || (vehicleMode && playerState.speedMps > 0.05) || transformationWasActive) {
           interruptChoreography();
           needsRender = true;
         }
