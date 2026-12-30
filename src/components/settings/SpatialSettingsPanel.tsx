@@ -29,9 +29,9 @@ import {
 
 const PREF_OPTIONS: Array<{ id: QualityPreference; label: string; hint: string }> = [
   { id: 'auto', label: 'Auto', hint: 'Matches device GPU capability' },
-  { id: 'full', label: 'Full', hint: 'Maximum available rendering detail' },
-  { id: 'balanced', label: 'Balanced', hint: 'Optimized for mobile GPUs' },
-  { id: 'lite', label: 'Lite', hint: 'Zero-GPU CSS & SVG depth' },
+  { id: 'full', label: 'High', hint: 'More detail when your device can handle it' },
+  { id: 'balanced', label: 'Balanced', hint: 'A good mix of detail and smoothness' },
+  { id: 'lite', label: 'Lite', hint: 'A lightweight view for less powerful devices' },
 ];
 
 const TIME_OPTIONS: Array<{ id: NocturneTimeOfDay; label: string }> = [
@@ -46,7 +46,12 @@ const CAMERA_OPTIONS: Array<{ id: NocturneCameraMode; label: string }> = [
   { id: 'third-person', label: 'Third-person' },
 ];
 
-const RES_OPTIONS: Array<0.65 | 0.85 | 1.0 | 1.25> = [0.65, 0.85, 1.0, 1.25];
+const RES_OPTIONS: Array<{ value: 0.65 | 0.85 | 1.0 | 1.25; label: string }> = [
+  { value: 0.65, label: 'Low' },
+  { value: 0.85, label: 'Balanced' },
+  { value: 1.0, label: 'Standard' },
+  { value: 1.25, label: 'Sharp' },
+];
 
 const CROWD_OPTIONS: Array<{ id: NocturneCrowdDensity; label: string }> = [
   { id: 'off', label: 'Off' },
@@ -77,7 +82,6 @@ export function SpatialSettingsPanel() {
   const {
     preference,
     setPreference,
-    detectedTier,
     effectiveTier,
     capabilities,
     thermalStepDown,
@@ -104,23 +108,23 @@ export function SpatialSettingsPanel() {
         <div className="lg:col-span-6 space-y-6">
           <div>
             <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-accent">
-              Display calibration
+              World experience
             </p>
             <h2
               id="spatial-settings-heading"
               className="mt-2 font-display text-3xl font-semibold tracking-[-0.025em] text-ink"
             >
-              Rendering &amp; depth tier
+              World quality
             </h2>
             <p className="mt-2.5 text-sm text-ink-secondary leading-relaxed max-w-lg">
-              Draftwork adapts rendering detail and frame pacing to your hardware automatically. Every workflow stays complete without WebGL.
+              Choose how detailed the World looks. Automatic mode adjusts quality to help keep movement smooth.
             </p>
           </div>
 
           {/* Machined hairline datum rows */}
           <div
             role="radiogroup"
-            aria-label="3D rendering quality tier"
+            aria-label="World quality"
             className="border-y border-line divide-y divide-line"
           >
             {PREF_OPTIONS.map((opt, idx) => {
@@ -163,24 +167,16 @@ export function SpatialSettingsPanel() {
           {/* Capability readout ledger */}
           <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4 text-xs">
             <div>
-              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">Active tier</dt>
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">Current quality</dt>
               <dd className="mt-1 font-mono text-ink">
                 {TIER_CONFIGS[effectiveTier].label}
-                {preference === 'auto' ? ` (${detectedTier})` : ''}
+                {preference === 'auto' ? ' · Automatic' : ''}
               </dd>
             </div>
             <div>
-              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">Backend</dt>
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">World view</dt>
               <dd className="mt-1 font-mono text-ink">
-                {effectiveTier === 'lite'
-                  ? 'CSS / SVG'
-                  : capabilities.webgpuSupported
-                    ? 'WebGL2 (WebGPU)'
-                    : capabilities.webgl2Supported
-                      ? 'WebGL2'
-                      : capabilities.webglSupported
-                        ? 'WebGL1'
-                        : 'Unavailable'}
+                {effectiveTier === 'lite' ? 'Lightweight' : '3D'}
               </dd>
             </div>
             <div>
@@ -189,13 +185,7 @@ export function SpatialSettingsPanel() {
                 {capabilities.reducedMotion ? 'Reduced' : 'Standard'}
               </dd>
             </div>
-            <div className="col-span-2 sm:col-span-3 pt-3 border-t border-line">
-              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted">Detected GPU / renderer</dt>
-              <dd className="mt-1 font-mono text-ink-secondary truncate" title={capabilities.rendererName}>
-                {capabilities.rendererName}
-                {capabilities.isSoftwareGl ? ' · Software rendering' : ''}
-              </dd>
-            </div>
+
           </dl>
 
           {thermalStepDown > 0 ? (
@@ -323,22 +313,22 @@ export function SpatialSettingsPanel() {
             </div>
 
             <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
-              <span className="text-xs font-medium text-ink">Resolution scale</span>
+              <span className="text-xs font-medium text-ink">Image detail</span>
               <div className="flex items-center gap-4" role="radiogroup" aria-label="Resolution scale">
                 {RES_OPTIONS.map((val) => {
-                  const active = renderSettings.resolutionScale === val;
+                  const active = renderSettings.resolutionScale === val.value;
                   return (
                     <button
-                      key={val}
+                      key={val.value}
                       type="button"
                       role="radio"
                       aria-checked={active}
-                      onClick={() => updateRenderSettings({ resolutionScale: val })}
+                      onClick={() => updateRenderSettings({ resolutionScale: val.value })}
                       className={`relative py-1 font-mono text-[11px] transition-colors cursor-pointer ${
                         active ? 'text-accent font-medium' : 'text-ink-muted hover:text-ink'
                       }`}
                     >
-                      {val.toFixed(2).replace(/\.00$/, '.0')}×
+                      {val.label}
                       {active ? <span className="absolute bottom-0 inset-x-0 h-[1.5px] bg-accent" aria-hidden="true" /> : null}
                     </button>
                   );
@@ -518,37 +508,9 @@ export function SpatialSettingsPanel() {
               </div>
             </div>
 
-            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
-              <label htmlFor="pref-cam-sens" className="text-xs font-medium text-ink">
-                Camera sensitivity ({prefs.cameraSensitivity.toFixed(1)}×)
-              </label>
-              <input
-                id="pref-cam-sens"
-                type="range"
-                min={0.5}
-                max={2.0}
-                step={0.1}
-                value={prefs.cameraSensitivity}
-                onChange={(e) => updatePrefs({ cameraSensitivity: Number(e.target.value) })}
-                className="w-40 accent-accent"
-              />
-            </div>
+            
 
-            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
-              <label htmlFor="pref-move-speed" className="text-xs font-medium text-ink">
-                Movement speed ({prefs.movementSpeed.toFixed(1)}×)
-              </label>
-              <input
-                id="pref-move-speed"
-                type="range"
-                min={0.7}
-                max={1.4}
-                step={0.1}
-                value={prefs.movementSpeed}
-                onChange={(e) => updatePrefs({ movementSpeed: Number(e.target.value) })}
-                className="w-40 accent-accent"
-              />
-            </div>
+            
 
             <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs font-medium text-ink">Motion override</span>
