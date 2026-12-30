@@ -213,9 +213,12 @@ function buildInstancedStreetlights(
 
 /** Multi-part reusable instanced trees (12–18m tall) with ±15% scale & subtle hue tint */
 interface InstancedTreeBatch {
+  trunks: THREE.InstancedMesh;
+  crownsLow: THREE.InstancedMesh;
   crownsTop: THREE.InstancedMesh;
   trees: Array<{ x: number; z: number; scale: number; tint: number }>;
   indexOffset: number;
+  activeCount: number;
 }
 
 /** Four broad city quadrants let tree batches be frustum-culled independently. */
@@ -234,21 +237,23 @@ function buildInstancedTrees(
   const offsets = [0, 0, 0, 0];
   const quadrantCounts = [0, 0, 0, 0];
 
-  // Stable bucketing preserves deterministic tree positions and limits the scene
-  // to at most 12 draws rather than one city-wide, rarely-culled batch.
-  const buckets = new Map<number, Array<{ tree: (typeof trees)[number]; index: number }>>([
-    [0, []], [1, []], [2, []], [3, []],
-  ]);
-  trees.forEach((tree, index) => {
+  // Deterministic spatial hashing interleaves locations in each quadrant. Prefix
+  // instance counts then remain broadly distributed when a live quality tier changes.
+  const buckets = new Map<number, typeof trees>([[0, []], [1, []], [2, []], [3, []]]);
+  trees.forEach((tree) => {
     const quadrant = (tree.x >= 0 ? 1 : 0) + (tree.z >= 0 ? 2 : 0);
-    buckets.get(quadrant)!.push({ tree, index });
+    buckets.get(quadrant)!.push(tree);
     quadrantCounts[quadrant] += 1;
   });
+  const spatialHash = (tree: (typeof trees)[number]) => {
+    const raw = Math.sin(tree.x * 12.9898 + tree.z * 78.233) * 43758.5453;
+    return raw - Math.floor(raw);
+  };
   let runningOffset = 0;
   for (let quadrant = 0; quadrant < 4; quadrant++) {
     offsets[quadrant] = runningOffset;
     runningOffset += quadrantCounts[quadrant];
-    quadrants[quadrant] = buckets.get(quadrant)!.map((entry) => entry.tree);
+    quadrants[quadrant] = buckets.get(quadrant)!.sort((a, b) => spatialHash(a) - spatialHash(b));
   }
 
   const dummy = new THREE.Object3D();
@@ -296,7 +301,14 @@ function buildInstancedTrees(
     crownsLow.computeBoundingSphere();
     crownsTop.computeBoundingSphere();
     parent.add(trunks, crownsLow, crownsTop);
-    result.push({ crownsTop, trees: batchTrees, indexOffset: offsets[quadrant] });
+    result.push({
+      trunks,
+      crownsLow,
+      crownsTop,
+      trees: batchTrees,
+      indexOffset: offsets[quadrant],
+      activeCount: batchTrees.length,
+    });
   }
   return result;
 }
@@ -1284,20 +1296,9 @@ export function buildNocturneMasterplan(
   }
 
   buildInstancedStreetlights(root, geos, mats, streetLights);
-  const treeTargetCount = Math.min(
-    treeSpecs.length,
-    Math.max(0, Math.round(treeSpecs.length * initialProfile.treeDensityRatio)),
-  );
-  const selectedTreeSpecs =
-    treeTargetCount === treeSpecs.length
-      ? treeSpecs
-      : Array.from({ length: treeTargetCount }, (_, index) =>
-          treeSpecs[Math.min(
-            treeSpecs.length - 1,
-            Math.floor((index + 0.5) * treeSpecs.length / Math.max(1, treeTargetCount)),
-          )],
-        );
-  const treeHandles = buildInstancedTrees(root, geos, mats, selectedTreeSpecs);
+  // Keep one compact full-capacity instance buffer; profile changes alter draw
+  // counts in-place, so the governor can raise/lower density without rebuilding.
+  const treeHandles = buildInstancedTrees(root, geos, mats, treeSpecs);
 
   // Build all 9 megabuilding exterior shells + instanced civic plazas (interiors stream lazily on demand)
   const districts = {} as Record<MasterplanDistrictId, MasterplanDistrictHandle>;
@@ -1643,6 +1644,20 @@ export function buildNocturneMasterplan(
         maxCached: prof.maxResidentInteriors,
         maxBudgetBytes: prof.interiorCacheBudgetMb * 1024 * 1024,
       });
+    }
+
+    const treeDensityRatio = QUALITY_PROFILES[params.profileId].treeDensityRatio;
+    for (const batch of treeHandles) {
+      const nextCount = Math.max(0, Math.min(
+        batch.trees.length,
+        Math.round(batch.trees.length * treeDensityRatio),
+      ));
+      if (nextCount !== batch.activeCount) {
+        batch.trunks.count = nextCount;
+        batch.crownsLow.count = nextCount;
+        batch.crownsTop.count = nextCount;
+        batch.activeCount = nextCount;
+      }
     }
 
     const snap = streamer.update({
