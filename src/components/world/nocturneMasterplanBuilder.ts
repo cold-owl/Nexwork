@@ -632,6 +632,8 @@ interface AmbientCrowdBatch {
   mesh: THREE.InstancedMesh;
   headMesh: THREE.InstancedMesh;
   agents: PedestrianAgent[];
+  lastUpdateSec: number;
+  lastVisibleAgents: number;
 }
 
 /** Subtle deterministic pedestrians grouped per district for independent frustum culling. */
@@ -674,7 +676,7 @@ function buildAmbientCrowd(
     const headMesh = new THREE.InstancedMesh(headGeo, mats.titanium, agents.length);
     mesh.boundingSphere = bounds.clone();
     headMesh.boundingSphere = bounds.clone();
-    return { mesh, headMesh, agents };
+    return { mesh, headMesh, agents, lastUpdateSec: Number.NEGATIVE_INFINITY, lastVisibleAgents: -1 };
   });
 }
 
@@ -1565,6 +1567,7 @@ export function buildNocturneMasterplan(
   };
 
   let tickCounter = 0;
+  let lastAmbientDetailUpdateSec = Number.NEGATIVE_INFINITY;
   const animDummy = new THREE.Object3D();
 
   const updateStreaming: NocturneMasterplanRuntime['updateStreaming'] = (params) => {
@@ -1662,28 +1665,40 @@ export function buildNocturneMasterplan(
       batch.headMesh.count = visibleAgents;
       batch.mesh.visible = visibleAgents > 0;
       batch.headMesh.visible = visibleAgents > 0;
-      if (visibleAgents === 0) continue;
 
-      for (let i = 0; i < visibleAgents; i++) {
-        const ag = batch.agents[i];
-        if (s > 0) ag.angle += ag.speed * ag.dir * dt * s;
-        const px = ag.cx + Math.cos(ag.angle) * ag.radius;
-        const pz = ag.cz + Math.sin(ag.angle) * ag.radius;
-        const bob = s > 0 ? Math.abs(Math.sin(timeSec * 4.2 + i)) * 0.06 : 0;
-        animDummy.position.set(px, 0.85 * ag.heightScale + bob, pz);
-        animDummy.rotation.set(0, -ag.angle + (ag.dir > 0 ? 0 : Math.PI), 0);
-        animDummy.scale.setScalar(ag.heightScale);
-        animDummy.updateMatrix();
-        batch.mesh.setMatrixAt(i, animDummy.matrix);
+      const densityChanged = batch.lastVisibleAgents !== visibleAgents;
+      const firstPopulationUpdate = !Number.isFinite(batch.lastUpdateSec);
+      const motionUpdateDue = s > 0 && timeSec - batch.lastUpdateSec >= 1 / 15;
+      if (visibleAgents > 0 && (densityChanged || firstPopulationUpdate || motionUpdateDue)) {
+        const elapsed = firstPopulationUpdate
+          ? 0
+          : Math.max(0, Math.min(0.25, timeSec - batch.lastUpdateSec));
+        for (let i = 0; i < visibleAgents; i++) {
+          const ag = batch.agents[i];
+          if (s > 0) ag.angle += ag.speed * ag.dir * elapsed * s;
+          const px = ag.cx + Math.cos(ag.angle) * ag.radius;
+          const pz = ag.cz + Math.sin(ag.angle) * ag.radius;
+          const bob = s > 0 ? Math.abs(Math.sin(timeSec * 4.2 + i)) * 0.06 : 0;
+          animDummy.position.set(px, 0.85 * ag.heightScale + bob, pz);
+          animDummy.rotation.set(0, -ag.angle + (ag.dir > 0 ? 0 : Math.PI), 0);
+          animDummy.scale.setScalar(ag.heightScale);
+          animDummy.updateMatrix();
+          batch.mesh.setMatrixAt(i, animDummy.matrix);
 
-        animDummy.position.set(px, 1.72 * ag.heightScale + bob, pz);
-        animDummy.scale.setScalar(ag.heightScale);
-        animDummy.updateMatrix();
-        batch.headMesh.setMatrixAt(i, animDummy.matrix);
+          animDummy.position.set(px, 1.72 * ag.heightScale + bob, pz);
+          animDummy.scale.setScalar(ag.heightScale);
+          animDummy.updateMatrix();
+          batch.headMesh.setMatrixAt(i, animDummy.matrix);
+        }
+
+        batch.mesh.instanceMatrix.needsUpdate = true;
+        batch.headMesh.instanceMatrix.needsUpdate = true;
+        batch.lastUpdateSec = timeSec;
+      } else if (densityChanged && visibleAgents === 0) {
+        // No matrices need to be uploaded while hidden; remember density so a
+        // later re-enable triggers exactly one full visible-population update.
       }
-
-      batch.mesh.instanceMatrix.needsUpdate = true;
-      batch.headMesh.instanceMatrix.needsUpdate = true;
+      batch.lastVisibleAgents = visibleAgents;
     }
 
     // Position elevated mag-lev transit pods
@@ -1717,6 +1732,9 @@ export function buildNocturneMasterplan(
     // Skip imperceptible ground-level ripples, lantern pulses, and foliage sway from high aerial overview
     const highAerialView = (opts.cameraY ?? 0) > 260;
     if (highAerialView) return;
+    // Ambient water, lantern and foliage animation needs only 30 Hz updates.
+    if (timeSec - lastAmbientDetailUpdateSec < 1 / 30) return;
+    lastAmbientDetailUpdateSec = timeSec;
 
     // Animated plaza reflecting pool ripple rings
     for (const fn of fountains) {
