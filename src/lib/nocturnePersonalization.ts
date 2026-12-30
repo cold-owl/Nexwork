@@ -48,8 +48,6 @@ export interface NocturnePersonalizationPrefs {
   preferredStartDistrict: MasterplanDistrictId;
   preferredLayout: PreferredWorkspaceLayout;
   interfaceDensity: InterfaceDensity;
-  cameraSensitivity: number; // 0.5 .. 2.0
-  movementSpeed: number; // 0.7 .. 1.4
   reducedMotionOverride: ReducedMotionPreference;
   adaptiveRecommendations: boolean;
   dismissedRecommendationIds: string[];
@@ -64,8 +62,6 @@ export const DEFAULT_PERSONALIZATION_PREFS: NocturnePersonalizationPrefs = {
   preferredStartDistrict: 'central-nexus',
   preferredLayout: 'split',
   interfaceDensity: 'comfortable',
-  cameraSensitivity: 1.0,
-  movementSpeed: 1.0,
   reducedMotionOverride: 'system',
   adaptiveRecommendations: true,
   dismissedRecommendationIds: [],
@@ -172,8 +168,6 @@ export function sanitizePersonalizationPrefs(raw: unknown): NocturnePersonalizat
     preferredStartDistrict,
     preferredLayout,
     interfaceDensity,
-    cameraSensitivity: clampNum(p.cameraSensitivity, 0.5, 2.0, DEFAULT_PERSONALIZATION_PREFS.cameraSensitivity),
-    movementSpeed: clampNum(p.movementSpeed, 0.7, 1.4, DEFAULT_PERSONALIZATION_PREFS.movementSpeed),
     reducedMotionOverride,
     adaptiveRecommendations:
       typeof p.adaptiveRecommendations === 'boolean'
