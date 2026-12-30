@@ -742,15 +742,11 @@ export interface QualityProfileConfig {
   shadowMapSize: number;
   enableShadows: boolean;
   pixelRatioCap: number;
-  enableBloom: boolean;
-  enablePostProcessing: boolean;
   enableAmbientAnimation: boolean;
   enableInteriorLighting: boolean;
   lightingComplexity: 'full' | 'standard' | 'minimal';
   drawDistance: 'far' | 'medium' | 'near';
   crowdDensity: 'high' | 'medium' | 'low' | 'off';
-  geometryDensity: 'high' | 'medium' | 'low';
-  treeDensityRatio: number;
   cacheBudgetMb: number;
 }
 
@@ -768,15 +764,11 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     shadowMapSize: 2048,
     enableShadows: true,
     pixelRatioCap: 2.0,
-    enableBloom: true,
-    enablePostProcessing: true,
     enableAmbientAnimation: true,
     enableInteriorLighting: true,
     lightingComplexity: 'full',
     drawDistance: 'far',
     crowdDensity: 'high',
-    geometryDensity: 'high',
-    treeDensityRatio: 1.0,
     cacheBudgetMb: 512,
   },
   high: {
@@ -800,7 +792,6 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     drawDistance: 'far',
     crowdDensity: 'medium',
     geometryDensity: 'high',
-    treeDensityRatio: 0.85,
     cacheBudgetMb: 384,
   },
   balanced: {
@@ -816,15 +807,11 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     shadowMapSize: 1024,
     enableShadows: false,
     pixelRatioCap: 1.5,
-    enableBloom: false,
-    enablePostProcessing: false,
     enableAmbientAnimation: true,
     enableInteriorLighting: true,
     lightingComplexity: 'standard',
     drawDistance: 'medium',
     crowdDensity: 'medium',
-    geometryDensity: 'medium',
-    treeDensityRatio: 0.65,
     cacheBudgetMb: 256,
   },
   performance: {
@@ -847,8 +834,6 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     lightingComplexity: 'minimal',
     drawDistance: 'medium',
     crowdDensity: 'low',
-    geometryDensity: 'low',
-    treeDensityRatio: 0.45,
     cacheBudgetMb: 192,
   },
   mobile: {
@@ -872,7 +857,6 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     drawDistance: 'near',
     crowdDensity: 'low',
     geometryDensity: 'low',
-    treeDensityRatio: 0.35,
     cacheBudgetMb: 128,
   },
 };
