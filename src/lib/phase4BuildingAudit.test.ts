@@ -91,6 +91,19 @@ test('all nine physical building exits place the player outside the real entranc
       outwardDistance > halfExtent + 2.0,
       `${building.districtId} exit spawn must clear the facade and player collision radius`,
     );
+
+    const forwardX = Math.sin(spawn.yaw);
+    const forwardZ = Math.cos(spawn.yaw);
+    const inwardX =
+      building.entranceSide === 'west' ? 1 :
+      building.entranceSide === 'east' ? -1 : 0;
+    const inwardZ =
+      building.entranceSide === 'north' ? 1 :
+      building.entranceSide === 'south' ? -1 : 0;
+    assert.ok(
+      forwardX * inwardX + forwardZ * inwardZ > 0.999,
+      `${building.districtId} exit spawn must face back toward its entrance`,
+    );
   }
 });
 

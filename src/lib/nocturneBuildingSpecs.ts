@@ -1209,19 +1209,19 @@ export function getBuildingExteriorExitSpawnWorld(
   switch (building.entranceSide) {
     case 'north':
       z -= building.depthM * 0.5 + clearance;
-      yaw = Math.PI;
+      yaw = 0; // Face +Z, back toward the north entrance.
       break;
     case 'south':
       z += building.depthM * 0.5 + clearance;
-      yaw = 0;
+      yaw = Math.PI; // Face -Z, back toward the south entrance.
       break;
     case 'west':
       x -= building.widthM * 0.5 + clearance;
-      yaw = -Math.PI * 0.5;
+      yaw = Math.PI * 0.5; // Face +X, back toward the west entrance.
       break;
     case 'east':
       x += building.widthM * 0.5 + clearance;
-      yaw = Math.PI * 0.5;
+      yaw = -Math.PI * 0.5; // Face -X, back toward the east entrance.
       break;
   }
 
