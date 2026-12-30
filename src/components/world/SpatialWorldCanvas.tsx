@@ -782,6 +782,7 @@ export default function SpatialWorldCanvas() {
     const maglevTrains = createInitialMaglevTrains();
     const prtPods = createInitialPrtPods();
     masterplan.syncTransit(maglevTrains, prtPods, 0);
+    let transitVisualSyncAccumulatorSec = 0;
     let activeTransitJourney: ActiveTransitJourney | null = null;
     const DISCOVERED_STATIONS_KEY = 'nocturne_discovered_stations_v1';
     const discoveredStations = new Set<string>(['st-central-nexus']);
@@ -2621,10 +2622,19 @@ export default function SpatialWorldCanvas() {
       });
       if (remotesNeedRender) needsRender = true;
 
-      // Advance live maglev trains, PRT pods & active in-cabin transit journey
+      // Keep train/pod simulation at frame precision, but copy background transit
+      // transforms to Three.js at 30 Hz on modest profiles. Camera/player motion and
+      // active transit journeys remain on the normal frame loop.
       stepMaglevTrains(maglevTrains, dt);
       stepPrtPods(prtPods, dt);
-      masterplan.syncTransit(maglevTrains, prtPods, shaderTime);
+      transitVisualSyncAccumulatorSec += dt;
+      const transitVisualIntervalSec =
+        currentQualityProfile === 'ultra' || currentQualityProfile === 'high' ? 0 : 1 / 30;
+      if (transitVisualIntervalSec === 0 || transitVisualSyncAccumulatorSec >= transitVisualIntervalSec) {
+        masterplan.syncTransit(maglevTrains, prtPods, shaderTime);
+        transitVisualSyncAccumulatorSec =
+          transitVisualIntervalSec === 0 ? 0 : transitVisualSyncAccumulatorSec % transitVisualIntervalSec;
+      }
 
       if (activeTransitJourney) {
         activeTransitJourney.elapsedSec += dt;
