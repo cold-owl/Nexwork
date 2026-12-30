@@ -247,6 +247,38 @@ export function attachNocturneRealtimeHub(
     }
   }
 
+  /** Position-only path keeps high-frequency movement packets free of profile metadata. */
+  function broadcastPresencePosition(sender: ConnectedClient, nowMs: number): void {
+    const participant = sender.participant;
+    const update: ServerRealtimeMessage = {
+      type: 'presence:position',
+      userId: participant.userId,
+      districtId: participant.districtId,
+      roomId: participant.roomId,
+      locationKind: participant.locationKind ?? null,
+      buildingId: participant.buildingId ?? null,
+      stationId: participant.stationId ?? null,
+      x: participant.x,
+      y: participant.y,
+      z: participant.z,
+      yaw: participant.yaw,
+      updatedAt: participant.updatedAt,
+    };
+
+    for (const peer of clients) {
+      const peerUser = resolveActiveClientUser(peer);
+      if (!peerUser) {
+        revokeClient(peer, 'Session expired or revoked.');
+        continue;
+      }
+      if (canViewerSeeParticipant(peerUser, participant, nowMs)) {
+        sendJson(peer.socket, update);
+      } else if (peer.userId !== sender.userId) {
+        sendJson(peer.socket, { type: 'presence:leave', userId: sender.userId });
+      }
+    }
+  }
+
   function hasOtherFreshSocket(userId: string, excluding: ConnectedClient, nowMs: number): boolean {
     for (const c of clients) {
       if (c !== excluding && c.userId === userId && isPresenceFresh(c.participant.updatedAt, nowMs)) {
@@ -447,7 +479,7 @@ export function attachNocturneRealtimeHub(
         }
         client.participant.inWorld = true;
         client.participant.updatedAt = currentMs;
-        broadcastPresenceUpdate(client, currentMs);
+        broadcastPresencePosition(client, currentMs);
         return;
       }
 
