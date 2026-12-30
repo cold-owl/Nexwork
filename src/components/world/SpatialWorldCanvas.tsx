@@ -306,7 +306,7 @@ export default function SpatialWorldCanvas() {
   const { theme } = useTheme();
   const { user } = useAuth();
   const { prefs } = usePersonalization();
-  const { tierConfig, capabilities, reportFrameTime, renderSettings, updateRenderSettings } = useSpatial();
+  const { preference, tierConfig, capabilities, reportFrameTime, renderSettings, updateRenderSettings } = useSpatial();
   const {
     activeDistrict,
     viewMode,
@@ -339,6 +339,7 @@ export default function SpatialWorldCanvas() {
   const themeRef = useRef(theme);
   const authRef = useRef(user);
   const tierRef = useRef(tierConfig);
+  const preferenceRef = useRef(preference);
   const capsRef = useRef(capabilities);
   const settingsRef = useRef(renderSettings);
   const districtRef = useRef(activeDistrict);
@@ -378,6 +379,7 @@ export default function SpatialWorldCanvas() {
   themeRef.current = theme;
   authRef.current = user;
   tierRef.current = tierConfig;
+  preferenceRef.current = preference;
   capsRef.current = capabilities;
   settingsRef.current = renderSettings;
   avatarColorHexRef.current = prefs.avatarColorHex;
@@ -419,7 +421,7 @@ export default function SpatialWorldCanvas() {
   useEffect(() => {
     applySettingsRef.current();
     requestRenderRef.current();
-  }, [renderSettings]);
+  }, [renderSettings, preference, tierConfig]);
 
   useEffect(() => {
     applyAvatarColorRef.current(prefs.avatarColorHex);
@@ -738,12 +740,19 @@ export default function SpatialWorldCanvas() {
       saveData: capsRef.current.saveData,
       reducedMotion: capsRef.current.reducedMotion,
     });
+    const resolvePreferredWorldProfile = (autoProfile: QualityProfileId): QualityProfileId => {
+      if (preferenceRef.current === 'auto') return autoProfile;
+      if (tierRef.current.tier === 'full') return 'high';
+      if (tierRef.current.tier === 'balanced') return 'balanced';
+      return 'mobile';
+    };
+    const initialWorldQualityProfileId = resolvePreferredWorldProfile(initialQualityProfileId);
 
     // Mount the continuous 6,000 × 6,000 m NOCTURNE megacity with 9 REAL enclosed megabuildings
     const masterplanMats = createNocturneMaterialLibrary(maxAniso);
     masterplanMats.applyTimeOfDay(initTod);
     const masterplan = buildNocturneMasterplan(masterplanMats, {
-      initialProfileId: initialQualityProfileId,
+      initialProfileId: initialWorldQualityProfileId,
       skipInitialInterior: viewModeRef.current === 'overview',
     });
     scene.add(masterplan.root);
@@ -1397,7 +1406,9 @@ export default function SpatialWorldCanvas() {
     };
 
     const gpuClass = initialGpuClass;
-    let currentQualityProfile: QualityProfileId = initialQualityProfileId;
+    let currentQualityProfile: QualityProfileId = initialWorldQualityProfileId;
+    let appliedQualityPreference = preferenceRef.current;
+    let appliedEffectiveTier = tierRef.current.tier;
     let adaptiveResolutionScale = 1.0;
     let contextRestoreCount = 0;
     let restoreFailureCount = 0;
@@ -1663,6 +1674,22 @@ export default function SpatialWorldCanvas() {
 
     const applyRenderSettingsLive = () => {
       const s = settingsRef.current;
+      const nextPreference = preferenceRef.current;
+      const nextEffectiveTier = tierRef.current.tier;
+      const qualitySelectionChanged =
+        nextPreference !== appliedQualityPreference || nextEffectiveTier !== appliedEffectiveTier;
+      if (qualitySelectionChanged) {
+        appliedQualityPreference = nextPreference;
+        appliedEffectiveTier = nextEffectiveTier;
+        const preferredProfile = resolvePreferredWorldProfile(initialQualityProfileId);
+        if (preferredProfile !== currentQualityProfile) {
+          currentQualityProfile = preferredProfile;
+          adaptiveResolutionScale = 1.0;
+          slowFrameStreak = 0;
+          fastFrameStreak = 0;
+          applyQualityProfileLive(currentQualityProfile, true);
+        }
+      }
       applyQualityProfileLive(currentQualityProfile, false);
 
       // Clean separation between Human Walk modes (first-person / third-person) & Aerial Orbit mode
