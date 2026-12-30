@@ -419,13 +419,20 @@ export function isColliderActive(c: AABBCollider, doorMap: Map<string, DoorState
   return d.openProgress < 0.72;
 }
 
-/** Check horizontal overlap between circle (x,z,r) and AABB XZ footprint */
+interface CirclePushResult {
+  x: number;
+  z: number;
+  hit: boolean;
+}
+
+/** Check horizontal overlap between circle (x,z,r) and AABB XZ footprint. */
 function pushCircleOutOfAABBXZ(
   x: number,
   z: number,
   r: number,
   b: AABBCollider,
-): { x: number; z: number; hit: boolean } {
+  out: CirclePushResult,
+): CirclePushResult {
   const closestX = Math.max(b.minX, Math.min(x, b.maxX));
   const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));
   const dx = x - closestX;
@@ -433,31 +440,33 @@ function pushCircleOutOfAABBXZ(
   const distSq = dx * dx + dz * dz;
 
   if (distSq >= r * r) {
-    return { x, z, hit: false };
+    out.x = x;
+    out.z = z;
+    out.hit = false;
+    return out;
   }
 
-  // Circle center is outside the box
+  // Circle center is outside the box.
   if (distSq > 1e-8) {
     const dist = Math.sqrt(distSq);
     const overlap = r - dist;
-    return {
-      x: x + (dx / dist) * overlap,
-      z: z + (dz / dist) * overlap,
-      hit: true,
-    };
+    out.x = x + (dx / dist) * overlap;
+    out.z = z + (dz / dist) * overlap;
+    out.hit = true;
+    return out;
   }
 
-  // Circle center is inside the box: eject along shallowest axis
+  // Circle center is inside the box: eject along shallowest axis.
   const penLeft = x - b.minX;
   const penRight = b.maxX - x;
   const penFront = z - b.minZ;
   const penBack = b.maxZ - z;
   const minPen = Math.min(penLeft, penRight, penFront, penBack);
 
-  if (minPen === penLeft) return { x: b.minX - r, z, hit: true };
-  if (minPen === penRight) return { x: b.maxX + r, z, hit: true };
-  if (minPen === penFront) return { x, z: b.minZ - r, hit: true };
-  return { x, z: b.maxZ + r, hit: true };
+  out.x = minPen === penLeft ? b.minX - r : minPen === penRight ? b.maxX + r : x;
+  out.z = minPen === penFront ? b.minZ - r : minPen === penBack ? b.maxZ + r : z;
+  out.hit = true;
+  return out;
 }
 
 /** Advance all automatic/manual doors based on player proximity */
@@ -542,6 +551,11 @@ export function stepElevators(elevators: ElevatorState[], dt: number): void {
 }
 
 /** Sample highest walkable floor/stair/elevator elevation beneath (x, z) reachable from currentY */
+interface SupportSample {
+  supportY: number;
+  elevatorId: string | null;
+}
+
 function sampleSupportY(
   x: number,
   currentY: number,
@@ -549,7 +563,8 @@ function sampleSupportY(
   world: PhysicsWorld,
   baseGroundY: number,
   footprintRadiusM = PLAYER_RADIUS_M,
-): { supportY: number; elevatorId: string | null } {
+  out?: SupportSample,
+): SupportSample {
   let supportY = baseGroundY;
   // Underground portals/tunnels lower the effective floor datum beneath street level
   if (world.undergroundZones) {
@@ -600,7 +615,10 @@ function sampleSupportY(
     }
   }
 
-  return { supportY, elevatorId };
+  const result = out ?? { supportY: baseGroundY, elevatorId: null };
+  result.supportY = supportY;
+  result.elevatorId = elevatorId;
+  return result;
 }
 
 /** Check minimum ceiling Y directly overhead inside player's footprint */
@@ -814,6 +832,8 @@ export function stepPlayerPhysics(
 
   const colliderCache = getColliderGroups(world);
   const stepScratch = getPhysicsStepScratch(world);
+  const collisionResultScratch: CirclePushResult = { x: 0, z: 0, hit: false };
+  const supportSampleScratch: SupportSample = { supportY: baseGroundY, elevatorId: null };
   const nearbySolidColliders = stepScratch.nearbySolidColliders;
   const nearbySolidColliderSet = stepScratch.nearbySolidColliderSet;
 
@@ -895,7 +915,7 @@ export function stepPlayerPhysics(
         if (!isColliderActive(c, doorMap)) continue;
         // Skip colliders completely above player head or below step threshold
         if (c.maxY <= feetCheckY || c.minY >= headCheckY) continue;
-        const res = pushCircleOutOfAABBXZ(x, z, movementRadius, c);
+        const res = pushCircleOutOfAABBXZ(x, z, movementRadius, c, collisionResultScratch);
         if (res.hit) {
           x = res.x;
           z = res.z;
@@ -919,7 +939,7 @@ export function stepPlayerPhysics(
     }
 
     // Ground & stair/elevator vertical support snapping + gravity
-    const support = sampleSupportY(x, y, z, world, baseGroundY, movementRadius);
+    const support = sampleSupportY(x, y, z, world, baseGroundY, movementRadius, supportSampleScratch);
     if (y <= support.supportY + 0.08 && vy <= 0) {
       y = support.supportY;
       vy = 0;
@@ -959,6 +979,7 @@ export function stepPlayerPhysics(
     world,
     baseGroundY,
     vehicleMode ? VEHICLE_COLLISION_RADIUS_M : PLAYER_RADIUS_M,
+    supportSampleScratch,
   );
   const grounded = Math.abs(y - finalSupport.supportY) < 0.05;
   if (grounded) {
