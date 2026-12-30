@@ -273,8 +273,6 @@ export function attachNocturneRealtimeHub(
       }
       if (canViewerSeeParticipant(peerUser, participant, nowMs)) {
         sendJson(peer.socket, update);
-      } else if (peer.userId !== sender.userId) {
-        sendJson(peer.socket, { type: 'presence:leave', userId: sender.userId });
       }
     }
   }
@@ -477,9 +475,12 @@ export function attachNocturneRealtimeHub(
           if (msg.buildingId) client.participant.buildingId = msg.buildingId;
           if (msg.stationId) client.participant.stationId = msg.stationId;
         }
+        const wasInWorld = client.participant.inWorld !== false;
         client.participant.inWorld = true;
         client.participant.updatedAt = currentMs;
-        broadcastPresencePosition(client, currentMs);
+        // Re-entry must re-establish full avatar identity after world:leave.
+        if (wasInWorld) broadcastPresencePosition(client, currentMs);
+        else broadcastPresenceUpdate(client, currentMs);
         return;
       }
 
