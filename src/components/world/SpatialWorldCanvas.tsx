@@ -252,6 +252,7 @@ import {
 import { createLocalPlayerCharacter } from './localPlayerCharacterMesh';
 import { createHoverVehicle } from './hoverVehicleMesh';
 import { NocturneAudioEngine, loadAudioPrefs, type NocturneAudioPrefs } from '../../lib/nocturneAudio';
+import { computeEnvironmentState } from '../../lib/nocturneLivingCity';
 import {
   createInitialWorldTransformationState,
   getWorldTransformationTargetForm,
@@ -271,6 +272,7 @@ import {
 } from '../../lib/nocturneCameraPresets';
 import {
   MAGLEV_LINES,
+  MAGLEV_STATIONS,
   PRT_POD_STOPS,
   appendTransitPhysics,
   buildTransitJourney,
@@ -880,6 +882,8 @@ export default function SpatialWorldCanvas() {
     });
     scene.add(remoteAvatars.root);
     let characterAnim = createInitialCharacterAnimState();
+    let audioFootstepAccumulatorSec = 0;
+    let audioPreviousGrounded = playerState.grounded;
     let isFirstPersonEyeCamActive = false;
     let isThirdPersonActive = false;
     const cameraDoorMap = new Map<string, DoorState>();
@@ -1013,6 +1017,77 @@ export default function SpatialWorldCanvas() {
       const rightX = -forward.z;
       const rightZ = forward.x;
       const lateralSpeed = playerState.vx * rightX + playerState.vz * rightZ;
+      const vehicleAudioActive = worldFormState.form === 'vehicle' && !worldFormState.transition;
+      worldAudio.updateVehicleState({
+        active: vehicleAudioActive,
+        speedMps: playerState.speedMps,
+        boost: playerState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
+        lateralSpeedMps: lateralSpeed,
+      });
+
+      if (!vehicleAudioActive && playerState.grounded && !audioPreviousGrounded) {
+        worldAudio.playCue('land');
+      }
+      audioPreviousGrounded = playerState.grounded;
+      if (
+        !vehicleAudioActive &&
+        playerState.grounded &&
+        playerState.speedMps > 0.8 &&
+        playerState.dashRemainingSec <= 0
+      ) {
+        audioFootstepAccumulatorSec += dtSec;
+        const footstepInterval = Math.max(0.28, 0.62 - playerState.speedMps * 0.035);
+        if (audioFootstepAccumulatorSec >= footstepInterval) {
+          audioFootstepAccumulatorSec %= footstepInterval;
+          worldAudio.playCue('footstep');
+        }
+      } else {
+        audioFootstepAccumulatorSec = 0;
+      }
+
+      const environmentDistrict = activeMasterplanDistrictId ?? 'central-nexus';
+      const insideBuilding = Boolean(activeInteriorDistrictId);
+      let nearestTransitDistM = Number.POSITIVE_INFINITY;
+      for (const station of MAGLEV_STATIONS) {
+        nearestTransitDistM = Math.min(
+          nearestTransitDistM,
+          Math.hypot(station.x - playerState.x, station.z - playerState.z),
+        );
+      }
+      for (const stop of PRT_POD_STOPS) {
+        nearestTransitDistM = Math.min(
+          nearestTransitDistM,
+          Math.hypot(stop.x - playerState.x, stop.z - playerState.z),
+        );
+      }
+      let nearestFountainDistM = Number.POSITIVE_INFINITY;
+      const commonsBuilding = MEGABUILDING_SPECS.find((building) => building.districtId === 'commons');
+      if (commonsBuilding) {
+        for (const poolSide of [-18, 18] as const) {
+          const poolWorld = parkPlazaLocalToWorld(
+            commonsBuilding.worldCenterX,
+            commonsBuilding.worldCenterZ,
+            poolSide,
+            25,
+          );
+          nearestFountainDistM = Math.min(
+            nearestFountainDistM,
+            Math.hypot(poolWorld.x - playerState.x, poolWorld.z - playerState.z),
+          );
+        }
+      }
+      worldAudio.updateEnvironment(
+        computeEnvironmentState({
+          timeOfDay: settingsRef.current.timeOfDay,
+          playerDistrictId: environmentDistrict,
+          insideBuilding,
+          crowdDensity: settingsRef.current.crowdDensity,
+          nearestTransitDistM,
+          nearestFountainDistM,
+          ambientMotion: settingsRef.current.ambientMotion,
+        }),
+      );
+
       hoverVehicle.update({
         x: playerState.x,
         y: playerState.y,
