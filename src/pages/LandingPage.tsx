@@ -16,7 +16,6 @@ import {
   deriveWorldLifecycle,
   getWorldArrivalSnapshot,
   publishArrivalHomeRoam,
-  resetArrivalForHomeReturn,
   shouldHideLandingSignposts,
   subscribeWorldArrival,
   type WorldArrivalSnapshot,
@@ -59,18 +58,9 @@ export default function LandingPage() {
     return subscribeWorldArrival(setArrival);
   }, []);
 
-  // LandingPage mounts when the user returns to the root route. Clear stale roaming
-  // and away flags together, and synchronize the World runtime as well as this store.
-  // An active transit journey is the only state that must preserve the hidden arrival strip.
-  useEffect(() => {
-    const snap = getWorldArrivalSnapshot();
-    if (!snap.inTransit && (snap.homeRoam || snap.awayFromArrival)) {
-      resetArrivalForHomeReturn();
-      window.dispatchEvent(
-        new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }),
-      );
-    }
-  }, []);
+  // Preserve authoritative roaming/transit/location state across LandingPage remounts.
+  // Explicit home-return actions in WorldContext reset this store before navigation.
+  // Mounting this view must never cancel a live exploration session.
 
   const lifecycle = deriveWorldLifecycle({
     full3DEligible,

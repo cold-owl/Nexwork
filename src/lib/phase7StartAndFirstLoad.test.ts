@@ -169,6 +169,36 @@ test('3. Arrival store preserves events fired before LandingPage mounts and rese
   unsub();
 });
 
+test('LandingPage rehydration preserves active roaming until an explicit home return', () => {
+  resetWorldArrivalStoreForTests();
+  publishArrivalLifecycle('ready', null);
+  publishArrivalHomeRoam(true);
+  publishArrivalOrientation(makeOrientation({ districtId: 'archive', floorLabel: 'Ground' }));
+
+  const beforeRemount = getWorldArrivalSnapshot();
+  assert.equal(beforeRemount.homeRoam, true);
+  assert.equal(beforeRemount.awayFromArrival, true);
+
+  // LandingPage remount rehydrates from this same store without clearing it.
+  const afterRemount = getWorldArrivalSnapshot();
+  assert.equal(afterRemount.homeRoam, true);
+  assert.equal(afterRemount.awayFromArrival, true);
+  assert.equal(
+    shouldHideLandingSignposts({
+      lifecycle: afterRemount.lifecycle,
+      inTransit: afterRemount.inTransit,
+      awayFromArrival: afterRemount.awayFromArrival,
+      homeRoam: afterRemount.homeRoam,
+      full3DEligible: true,
+    }),
+    true,
+  );
+
+  resetArrivalForHomeReturn();
+  assert.equal(getWorldArrivalSnapshot().homeRoam, false);
+  assert.equal(getWorldArrivalSnapshot().awayFromArrival, false);
+});
+
 test('4. LandingPage, WorldContext, SpatialWorldCanvas, and AppLayout wire authoritative first-load flow', () => {
   const landingSrc = readFileSync(resolve(process.cwd(), 'src/pages/LandingPage.tsx'), 'utf8');
   const worldCtxSrc = readFileSync(resolve(process.cwd(), 'src/app/WorldContext.tsx'), 'utf8');
@@ -185,10 +215,10 @@ test('4. LandingPage, WorldContext, SpatialWorldCanvas, and AppLayout wire autho
   assert.ok(landingSrc.includes('landing-resume-link'));
   assert.ok(landingSrc.includes('landing-workstations-button'));
   assert.ok(landingSrc.includes('world-retry-3d-button'));
-  assert.ok(landingSrc.includes('snap.homeRoam || snap.awayFromArrival'));
-  assert.ok(landingSrc.includes('resetArrivalForHomeReturn()'));
+  // LandingPage remounts preserve active roaming. Explicit home-return actions own resets.
+  assert.equal(landingSrc.includes('snap.homeRoam || snap.awayFromArrival'), false);
+  assert.equal(landingSrc.includes('resetArrivalForHomeReturn()'), false);
   assert.ok(landingSrc.includes('NOCTURNE_HOME_ROAM_EVENT'));
-  assert.ok(landingSrc.includes('detail: { active: false }'));
   assert.equal(landingSrc.includes('NOCTURNE_ORIENTATION_EVENT'), false);
 
   // WorldContext bridges events into authoritative arrival store before LandingPage mounts
