@@ -3442,6 +3442,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      activateWorldAudioFromGesture();
       const classification = classifyWorldPointerDown({
         pointerType: e.pointerType,
         button: e.button,
@@ -4219,6 +4220,7 @@ export default function SpatialWorldCanvas() {
           target.isContentEditable);
       if (editable || e.metaKey || e.altKey || e.defaultPrevented) return;
       if (e.code === 'Escape' || e.key === 'Escape') return;
+      activateWorldAudioFromGesture();
       if (portalTransitionController.isBlockingWorldInput() || isWorldInputSuspended()) return;
       if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
       if (isWorldMovementKey(e.code)) {
@@ -5073,7 +5075,9 @@ export default function SpatialWorldCanvas() {
     };
 
     const onJumpAbility = () => {
-      if (isWorldInputSuspended() || portalTransitionController.isBlockingWorldInput()) return;
+      if (isWorldInputSuspended() || portalTransitionController.isBlockingWorldInput() || worldFormState.form === 'vehicle') return;
+      activateWorldAudioFromGesture();
+      if (playerState.grounded) worldAudio.playCue('jump');
       inputState.jumpPressed = true;
       needsRender = true;
       scheduleTick();
@@ -5081,6 +5085,8 @@ export default function SpatialWorldCanvas() {
 
     const onDashAbility = () => {
       if (isWorldInputSuspended() || portalTransitionController.isBlockingWorldInput() || worldFormState.form === 'vehicle') return;
+      activateWorldAudioFromGesture();
+      if (playerState.dashCooldownRemainingSec <= 0) worldAudio.playCue('dash');
       inputState.dashPressed = true;
       needsRender = true;
       scheduleTick();
@@ -5088,7 +5094,12 @@ export default function SpatialWorldCanvas() {
 
     const onVehicleBoost = (e: Event) => {
       const active = (e as CustomEvent<boolean>).detail === true;
+      const wasBoosting = inputState.vehicleBoostActive;
       inputState.vehicleBoostActive = active && worldFormState.form === 'vehicle' && !worldFormState.transition;
+      if (inputState.vehicleBoostActive && !wasBoosting) {
+        activateWorldAudioFromGesture();
+        worldAudio.playCue('vehicle-boost');
+      }
       if (inputState.vehicleBoostActive) {
         needsRender = true;
         scheduleTick();
@@ -5127,6 +5138,8 @@ export default function SpatialWorldCanvas() {
 
       const next = requestWorldFormToggle(worldFormState, capsRef.current.reducedMotion);
       if (next === worldFormState) return;
+      activateWorldAudioFromGesture();
+      worldAudio.playCue('transform');
       worldFormState = next;
       transformationProgress = 0;
       // Freeze the same player in place during the short transformation sequence.
@@ -5532,9 +5545,11 @@ export default function SpatialWorldCanvas() {
     window.addEventListener(NOCTURNE_TRANSIT_SKIP_EVENT, onSkipTransit);
     const onVisibilityChange = () => {
       if (document.hidden) {
+        worldAudio.setWorldActive(false);
         invalidateInput('visibility-hidden');
         return;
       }
+      activateWorldAudioFromGesture();
       if (!disposed && !glLost) {
         lastTime = performance.now();
         requestRenderRef.current();
@@ -5584,6 +5599,7 @@ export default function SpatialWorldCanvas() {
       window.removeEventListener(NOCTURNE_DASH_EVENT, onDashAbility);
       window.removeEventListener(NOCTURNE_TRANSFORM_EVENT, onTransformForm);
       window.removeEventListener(NOCTURNE_VEHICLE_BOOST_EVENT, onVehicleBoost);
+      window.removeEventListener(NOCTURNE_AUDIO_PREFS_EVENT, onAudioPrefs);
       window.removeEventListener(NOCTURNE_ENTER_CAFETERIA_EVENT, onEnterCafeteria);
       window.removeEventListener(NOCTURNE_ENTER_PARK_EVENT, onEnterPark);
       window.removeEventListener(NOCTURNE_ENTER_THEATRE_EVENT, onEnterTheatre);
@@ -5606,6 +5622,8 @@ export default function SpatialWorldCanvas() {
       worldDisplayController.clearTransientState();
       window.dispatchEvent(new CustomEvent(NOCTURNE_WORLD_LEAVE_EVENT));
       applyAvatarColorRef.current = () => {};
+      worldAudio.updateVehicleState({ active: false, speedMps: 0 });
+      worldAudio.dispose();
       hoverVehicle.dispose();
       disposeAll([taskCourt, masterplan, masterplanMats, skyDomeGeo, envTarget, remoteAvatars, localCharacter, ...palette.disposables]);
       renderer.dispose();
