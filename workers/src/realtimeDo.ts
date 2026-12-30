@@ -311,11 +311,12 @@ export class NocturneRealtimeHubDO {
       const existing = byUserId.get(att.userId);
       if (existing && existing.updatedAt >= att.participant.updatedAt) continue;
 
-      const viewerKey = `${viewer.userId}:${att.platformRole}`;
-      let canSee = visibilityByViewer.get(viewerKey);
+      const target = att.participant;
+      const visibilityKey = `${target.userId}:${target.roomScope}:${target.visibility}:${target.inWorld === false ? 'out' : 'in'}`;
+      let canSee = visibilityByViewer.get(visibilityKey);
       if (canSee === undefined) {
-        canSee = await this.canViewerSeeParticipant(viewer, att.participant, nowMs);
-        visibilityByViewer.set(viewerKey, canSee);
+        canSee = await this.canViewerSeeParticipant(viewer, target, nowMs);
+        visibilityByViewer.set(visibilityKey, canSee);
       }
       if (canSee) byUserId.set(att.userId, att.participant);
     }
