@@ -1432,22 +1432,23 @@ export default function SpatialWorldCanvas() {
         if (s.cameraMode === 'first-person') {
           masterplanRoamActive = true;
           activeChoreography = null;
-          // ALWAYS restore last valid grounded physical capsule state — never teleport inside walls
+          // Preserve the live third-person look direction when entering the eye camera.
+          // Keep the grounded capsule exactly where it is; only blend the camera pose.
+          playerState.yaw = cameraView.azimuthRad;
+          playerState.pitch = cameraView.elevationRad;
           commitPlayerModePose({
             firstPersonFov: 62,
-            snap: true,
-            commitNow: true,
-            syncView: true,
+            snap: false,
           });
         } else if (s.cameraMode === 'third-person') {
           masterplanRoamActive = true;
           activeChoreography = null;
+          // Rebuild the collision-aware follow rig from the current eye orientation,
+          // then let the shared camera orchestrator blend into the shoulder view.
           commitPlayerModePose({
             hudFov: 62,
-            snap: true,
-            commitNow: true,
+            snap: false,
             forceThirdPersonSnap: true,
-            syncView: true,
           });
         } else {
           // Orbit/Inspection mode elevates above the player's current physical district
