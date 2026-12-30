@@ -83,11 +83,6 @@ const VALID_DISTRICTS = new Set<MasterplanDistrictId>([
   'the-academy',
 ]);
 
-function clampNum(val: unknown, min: number, max: number, fallback: number): number {
-  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
-  return Math.max(min, Math.min(max, Number(val.toFixed(2))));
-}
-
 function sanitizeShortText(val: unknown, maxLen: number): string {
   if (typeof val !== 'string') return '';
   return val
