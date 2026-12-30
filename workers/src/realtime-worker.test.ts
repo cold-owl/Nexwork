@@ -657,8 +657,24 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
       JSON.stringify({ type: 'presence:move', x: 120, y: 0, z: -40, yaw: 1.1, districtId: 'observatory', roomId: 'plaza:observatory', locationKind: 'plaza' }),
     );
     aliceWs.drain();
-    bobWs.drain();
-    carolWs.drain();
+    const bobMovementMessages = bobWs.drain();
+    const carolMovementMessages = carolWs.drain();
+    assert.ok(
+      bobMovementMessages.some(
+        (message) =>
+          message.type === 'presence:position' &&
+          message.userId === 'alice' &&
+          message.x === 120 &&
+          message.z === -40 &&
+          message.districtId === 'observatory',
+      ),
+      'movement should be delivered as a compact position-only delta to authorized project peers',
+    );
+    assert.equal(
+      carolMovementMessages.some((message) => message.type === 'presence:position' && message.userId === 'alice'),
+      false,
+      'unauthorized peers must not receive project-scoped position deltas',
+    );
 
     h.advanceClock(CHAT_RATE_LIMIT_MS + 10);
     await h.getHub().webSocketMessage(
