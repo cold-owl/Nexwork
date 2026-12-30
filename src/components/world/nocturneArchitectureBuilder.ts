@@ -46,6 +46,9 @@ export interface SlidingDoorRig {
   doorId: string;
   leftLeaf: THREE.Object3D;
   rightLeaf: THREE.Object3D;
+  /** Simplified moving door panels used while the building is in LOD2/LOD3. */
+  lowDetailLeftLeaf: THREE.Object3D;
+  lowDetailRightLeaf: THREE.Object3D;
   baseLeftX: number;
   baseLeftZ: number;
   baseRightX: number;
@@ -629,6 +632,46 @@ export function buildEnclosedMegabuildingShell(
   rightLeaf.position.set(baseRightX, leafH * 0.5, baseRightZ);
   lod0Group.add(leftLeaf, rightLeaf);
 
+  // Distant LODs still need a visible entrance, not a bare hole in the shell.
+  // These two light panels animate on the same rig as the close-up glass/handle doors.
+  const lowDoorGeo = trackGeo(
+    geos,
+    new THREE.BoxGeometry(isEntH ? leafW : 0.12, leafH, isEntH ? 0.12 : leafW),
+  );
+  const lowDoorFrame = (panel: THREE.Group) => {
+    const addRail = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+      const rail = new THREE.Mesh(unitBox, pal.fin);
+      rail.scale.set(w, h, d);
+      rail.position.set(x, y, z);
+      panel.add(rail);
+    };
+    if (isEntH) {
+      addRail(leafW, 0.12, 0.16, 0, leafH * 0.5 - 0.06, 0);
+      addRail(leafW, 0.12, 0.16, 0, -leafH * 0.5 + 0.06, 0);
+      addRail(0.12, leafH, 0.16, -leafW * 0.5 + 0.06, 0, 0);
+      addRail(0.12, leafH, 0.16, leafW * 0.5 - 0.06, 0, 0);
+    } else {
+      addRail(0.16, 0.12, leafW, 0, leafH * 0.5 - 0.06, 0);
+      addRail(0.16, 0.12, leafW, 0, -leafH * 0.5 + 0.06, 0);
+      addRail(0.16, leafH, 0.12, 0, 0, -leafW * 0.5 + 0.06);
+      addRail(0.16, leafH, 0.12, 0, 0, leafW * 0.5 - 0.06);
+    }
+  };
+  const makeLowDetailDoorLeaf = () => {
+    const panel = new THREE.Group();
+    panel.add(new THREE.Mesh(lowDoorGeo, mats.structuralGlass));
+    lowDoorFrame(panel);
+    return panel;
+  };
+  const lowDetailLeftLeaf = makeLowDetailDoorLeaf();
+  const lowDetailRightLeaf = makeLowDetailDoorLeaf();
+  lowDetailLeftLeaf.position.set(baseLeftX, leafH * 0.5, baseLeftZ);
+  lowDetailRightLeaf.position.set(baseRightX, leafH * 0.5, baseRightZ);
+  // Detailed leaves live in LOD0; low-detail leaves are toggled on when that group is culled.
+  lowDetailLeftLeaf.visible = false;
+  lowDetailRightLeaf.visible = false;
+  lod3Group.add(lowDetailLeftLeaf, lowDetailRightLeaf);
+
   const doorHitProxy = new THREE.Mesh(
     trackGeo(geos, new THREE.BoxGeometry(isEntH ? spec.doorWidthM : 0.6, leafH, isEntH ? 0.6 : spec.doorWidthM)),
     mats.clearGlass,
@@ -651,6 +694,8 @@ export function buildEnclosedMegabuildingShell(
       doorId: `${spec.districtId}:door:main`,
       leftLeaf,
       rightLeaf,
+      lowDetailLeftLeaf,
+      lowDetailRightLeaf,
       baseLeftX,
       baseLeftZ,
       baseRightX,

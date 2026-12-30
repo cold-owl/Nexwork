@@ -1623,10 +1623,18 @@ export function buildNocturneMasterplan(
       if (rig.slideAxis === 'x') {
         rig.leftLeaf.position.x = rig.baseLeftX - slide;
         rig.rightLeaf.position.x = rig.baseRightX + slide;
+        rig.lowDetailLeftLeaf.position.x = rig.baseLeftX - slide;
+        rig.lowDetailRightLeaf.position.x = rig.baseRightX + slide;
       } else {
         rig.leftLeaf.position.z = rig.baseLeftZ - slide;
         rig.rightLeaf.position.z = rig.baseRightZ + slide;
+        rig.lowDetailLeftLeaf.position.z = rig.baseLeftZ - slide;
+        rig.lowDetailRightLeaf.position.z = rig.baseRightZ + slide;
       }
+      // The detailed pair is parented to LOD0; use it only while that group is live.
+      const detailedDoorVisible = rig.leftLeaf.parent?.visible ?? false;
+      rig.lowDetailLeftLeaf.visible = !detailedDoorVisible;
+      rig.lowDetailRightLeaf.visible = !detailedDoorVisible;
     }
     for (const el of elevators) {
       const rig = elevatorRigs.get(el.id);

@@ -133,6 +133,18 @@ test('ground-floor facade spandrels leave a clear opening matching the real door
   assert.ok(architecture.includes('splitFacadeSpanAroundOpening(span, spec.doorWidthM, 0.9)'));
 });
 
+test('all nine buildings keep an animated entrance door visible in lower LODs', () => {
+  const architecture = readProjectFile('src/components/world/nocturneArchitectureBuilder.ts');
+  const masterplan = readProjectFile('src/components/world/nocturneMasterplanBuilder.ts');
+  assert.ok(architecture.includes('lowDetailLeftLeaf'));
+  assert.ok(architecture.includes('lowDetailRightLeaf'));
+  assert.ok(architecture.includes('lod3Group.add(lowDetailLeftLeaf, lowDetailRightLeaf)'));
+  assert.ok(masterplan.includes('rig.lowDetailLeftLeaf.position.x'));
+  assert.ok(masterplan.includes('rig.lowDetailLeftLeaf.position.z'));
+  assert.ok(masterplan.includes('const detailedDoorVisible = rig.leftLeaf.parent?.visible ?? false'));
+  assert.ok(masterplan.includes('rig.lowDetailLeftLeaf.visible = !detailedDoorVisible'));
+});
+
 test('every megabuilding has a real three-piece entrance cutout and a full shell on its other facades', () => {
   for (const building of MEGABUILDING_SPECS) {
     const prefix = `${building.districtId}:ext:${building.entranceSide}`;
