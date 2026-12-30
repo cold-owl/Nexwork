@@ -453,25 +453,37 @@ export function checkCameraVolumeClearance(
   const radius = resolveCameraRadius(options);
   let minSurfaceDist = Infinity;
   let closestId: string | null = null;
-  const candidates = getCameraColliderCandidates(
-    colliders,
-    position.x - radius,
-    position.x + radius,
-    position.z - radius,
-    position.z + radius,
-  );
+  let searchRadius = Math.max(CAMERA_COLLIDER_GRID_CELL_M, radius);
 
-  for (let i = 0; i < candidates.length; i++) {
-    const c = candidates[i];
-    if (!isColliderSolidForCamera(c, options)) continue;
-    const dist = distancePointToAABB(position, c);
-    if (
-      dist < minSurfaceDist - 1e-9 ||
-      (Math.abs(dist - minSurfaceDist) <= 1e-9 && (closestId === null || c.id < closestId))
-    ) {
-      minSurfaceDist = dist;
-      closestId = c.id;
+  // Expand only when the nearest surface lies outside the current search box.
+  // Once the best distance is <= searchRadius, every collider outside that XZ
+  // region is necessarily farther away, so the returned nearest distance is exact.
+  for (let expansion = 0; expansion < 12; expansion++) {
+    minSurfaceDist = Infinity;
+    closestId = null;
+    const candidates = getCameraColliderCandidates(
+      colliders,
+      position.x - searchRadius,
+      position.x + searchRadius,
+      position.z - searchRadius,
+      position.z + searchRadius,
+    );
+
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (!isColliderSolidForCamera(c, options)) continue;
+      const dist = distancePointToAABB(position, c);
+      if (
+        dist < minSurfaceDist - 1e-9 ||
+        (Math.abs(dist - minSurfaceDist) <= 1e-9 && (closestId === null || c.id < closestId))
+      ) {
+        minSurfaceDist = dist;
+        closestId = c.id;
+      }
     }
+
+    if (closestId === null || minSurfaceDist <= searchRadius) break;
+    searchRadius *= 2;
   }
 
   if (closestId === null) {
