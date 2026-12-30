@@ -62,14 +62,16 @@ test('all 9 districts define unique futuristic concepts, real walkable portals, 
     const insideDot = (insidePass.x - expectedX) * expectedNX + (insidePass.z - expectedZ) * expectedNZ;
     assert.ok(outsideDot > 0 && insideDot < 0, `${s.districtId} cinematic path must cross the true doorway`);
     assert.ok(outsidePass.y < building.doorHeightM && insidePass.y < building.doorHeightM, `${s.districtId} camera must clear the doorway lintel`);
+    const districtMeta = MASTERPLAN_DISTRICTS.find((district) => district.id === s.districtId)!;
+    const worldCenter = getMasterplanCenterWorld(districtMeta);
+    const expectedWorldX = worldCenter.x + expectedX;
+    const expectedWorldZ = worldCenter.z + expectedZ;
     const enterPath = buildDistrictChoreographyPath(s.districtId, 'enter');
     const exitPath = buildDistrictChoreographyPath(s.districtId, 'exit');
-    const outsideStart = enterPath.positions.find((point) =>
-      (point.x - expectedX) * expectedNX + (point.z - expectedZ) * expectedNZ > 0,
-    );
-    const insideEnd = enterPath.positions.find((point) =>
-      (point.x - expectedX) * expectedNX + (point.z - expectedZ) * expectedNZ < 0,
-    );
+    const signedDoorDistance = (point: { x: number; z: number }) =>
+      (point.x - expectedWorldX) * expectedNX + (point.z - expectedWorldZ) * expectedNZ;
+    const outsideStart = enterPath.positions.find((point) => signedDoorDistance(point) > 0);
+    const insideEnd = enterPath.positions.find((point) => signedDoorDistance(point) < 0);
     assert.ok(outsideStart && insideEnd, `${s.districtId} generated entry path must cross the real doorway`);
     // The high cinematic approach is intentionally above the facade; only the
     // actual two points crossing the physical doorway must clear its lintel.
