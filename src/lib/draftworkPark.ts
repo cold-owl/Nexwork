@@ -257,7 +257,7 @@ export const DRAFTWORK_PARK_INTERACTABLES: readonly ParkInteractableSpec[] = Obj
     role: 'wayfinder',
     label: 'Park Wayfinding Signpost',
     subtitle: 'Cafeteria · Commons Hall · City Atlas',
-    actionLabel: 'Travel destinations',
+    actionLabel: 'See nearby people',
     plazaX: DRAFTWORK_PARK_WAYFINDER.plazaX,
     plazaZ: DRAFTWORK_PARK_WAYFINDER.plazaZ,
     localY: 1.5,
