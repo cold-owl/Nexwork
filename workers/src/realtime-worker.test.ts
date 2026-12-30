@@ -704,7 +704,13 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
       aliceWs,
       JSON.stringify({ type: 'presence:move', x: 5, y: 0, z: 10, yaw: 0, districtId: 'commons', roomId: 'plaza:commons', locationKind: 'plaza' }),
     );
-    carolWs.drain();
+    const carolAfterReentry = carolWs.drain();
+    assert.ok(
+      carolAfterReentry.some(
+        (m) => m.type === 'presence:update' && m.participant.userId === 'alice' && m.participant.inWorld === true,
+      ),
+      'the first movement after world:leave must restore the full avatar snapshot',
+    );
     await h.getHub().webSocketMessage(aliceWs, JSON.stringify({ type: 'world:leave' }));
     assert.ok(carolWs.drain().some((m) => m.type === 'presence:leave' && m.userId === 'alice'));
   });
