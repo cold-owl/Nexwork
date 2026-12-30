@@ -1847,7 +1847,9 @@ export function buildNocturneMasterplan(
       }
       lastBeaconUpdateSec = timeSec;
     }
-    beaconMotionWasActive = s > 0 && layerC.group.visible;
+    // Remember motion state even while the outer ring is culled, so a later
+    // motion-off transition can still restore the hidden beacon transforms.
+    beaconMotionWasActive = s > 0;
 
     // Tree motion is unnecessary from the high aerial atlas. Restore every crown
     // once when leaving the animated street-level view or disabling ambient motion.
