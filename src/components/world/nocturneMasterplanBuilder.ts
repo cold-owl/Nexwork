@@ -1556,6 +1556,7 @@ export function buildNocturneMasterplan(
 
   let activeHoveredId: MasterplanDistrictId | null = null;
   let activeSelectedId: MasterplanDistrictId | null = null;
+  let lastOccupancyLightingUpdateMs = Number.NEGATIVE_INFINITY;
 
   const refreshHighlightFrames = () => {
     for (const [id, frame] of buildingHighlightFrames.entries()) {
@@ -1617,15 +1618,20 @@ export function buildNocturneMasterplan(
       rig.doorLeft.position.z = -0.95 - slide;
       rig.doorRight.position.z = 0.95 + slide;
     }
-    // Profile-gated occupancy lighting. Constrained profiles retain a small
-    // static emissive floor instead of paying for approach-responsive updates.
-    const interiorLightingEnabled = QUALITY_PROFILES[activeStreamingProfileId].enableInteriorLighting;
-    for (const [districtId, interior] of activeInteriors.entries()) {
-      const spec = districts[districtId].spec;
-      const dist = Math.hypot(playerX - spec.worldCenterX, playerZ - spec.worldCenterZ);
-      const targetIntensity = interiorLightingEnabled ? (dist < 82 ? 1.1 : 0.48) : 0.18;
-      for (const m of interior.occupancyMats) {
-        m.emissiveIntensity += (targetIntensity - m.emissiveIntensity) * 0.12;
+    // Profile-gated occupancy lighting updates at 5 Hz, not on every physics
+    // frame. Tiny residual differences are ignored to avoid perpetual material writes.
+    const lightingNow = performance.now();
+    if (lightingNow - lastOccupancyLightingUpdateMs >= 200) {
+      lastOccupancyLightingUpdateMs = lightingNow;
+      const interiorLightingEnabled = QUALITY_PROFILES[activeStreamingProfileId].enableInteriorLighting;
+      for (const [districtId, interior] of activeInteriors.entries()) {
+        const spec = districts[districtId].spec;
+        const dist = Math.hypot(playerX - spec.worldCenterX, playerZ - spec.worldCenterZ);
+        const targetIntensity = interiorLightingEnabled ? (dist < 82 ? 1.1 : 0.48) : 0.18;
+        for (const m of interior.occupancyMats) {
+          const delta = targetIntensity - m.emissiveIntensity;
+          if (Math.abs(delta) > 0.003) m.emissiveIntensity += delta * 0.42;
+        }
       }
     }
   };
