@@ -263,6 +263,25 @@ interface CachedElevatorHeightBuffer {
 const doorStateMaps = new WeakMap<PhysicsWorld, CachedDoorStateMap>();
 const elevatorHeightBuffers = new WeakMap<PhysicsWorld, CachedElevatorHeightBuffer>();
 
+interface PhysicsStepScratch {
+  nearbySolidColliders: AABBCollider[];
+  nearbySolidColliderSet: Set<AABBCollider>;
+}
+
+const physicsStepScratch = new WeakMap<PhysicsWorld, PhysicsStepScratch>();
+
+function getPhysicsStepScratch(world: PhysicsWorld): PhysicsStepScratch {
+  let scratch = physicsStepScratch.get(world);
+  if (!scratch) {
+    scratch = {
+      nearbySolidColliders: [],
+      nearbySolidColliderSet: new Set<AABBCollider>(),
+    };
+    physicsStepScratch.set(world, scratch);
+  }
+  return scratch;
+}
+
 const SOLID_COLLIDER_GRID_CELL_M = 16;
 const MAX_COLLIDER_GRID_CELLS = 64;
 
@@ -794,8 +813,9 @@ export function stepPlayerPhysics(
   const halfExtent = input.worldHalfExtentM ?? 2900;
 
   const colliderCache = getColliderGroups(world);
-  const nearbySolidColliders: AABBCollider[] = [];
-  const nearbySolidColliderSet = new Set<AABBCollider>();
+  const stepScratch = getPhysicsStepScratch(world);
+  const nearbySolidColliders = stepScratch.nearbySolidColliders;
+  const nearbySolidColliderSet = stepScratch.nearbySolidColliderSet;
 
   for (let s = 0; s < subSteps; s++) {
     const dashActive = dashRemainingSec > 0;
