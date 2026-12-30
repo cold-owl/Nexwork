@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { createLatestValueThrottle, type LatestValueThrottle } from '../lib/latestValueThrottle';
 import { useAuth } from './AuthContext';
 import { usePersonalization } from './PersonalizationContext';
 import { ApiError, apiRequest } from '../services/api';
