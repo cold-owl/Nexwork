@@ -1551,11 +1551,13 @@ export function buildNocturneMasterplan(
       rig.doorLeft.position.z = -0.95 - slide;
       rig.doorRight.position.z = 0.95 + slide;
     }
-    // Occupancy-responsive interior lighting gently brightens when player approaches/enters live interiors
+    // Profile-gated occupancy lighting. Constrained profiles retain a small
+    // static emissive floor instead of paying for approach-responsive updates.
+    const interiorLightingEnabled = QUALITY_PROFILES[activeStreamingProfileId].enableInteriorLighting;
     for (const [districtId, interior] of activeInteriors.entries()) {
       const spec = districts[districtId].spec;
       const dist = Math.hypot(playerX - spec.worldCenterX, playerZ - spec.worldCenterZ);
-      const targetIntensity = dist < 82 ? 1.1 : 0.48;
+      const targetIntensity = interiorLightingEnabled ? (dist < 82 ? 1.1 : 0.48) : 0.18;
       for (const m of interior.occupancyMats) {
         m.emissiveIntensity += (targetIntensity - m.emissiveIntensity) * 0.12;
       }
