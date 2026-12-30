@@ -864,12 +864,19 @@ export function SpatialWorldOverlay() {
             ) : null}
             <button
               type="button"
-              aria-label="Transform character or vehicle"
+              aria-label={
+                playerTransforming
+                  ? 'Transformation in progress'
+                  : playerForm === 'vehicle'
+                    ? 'Return to character'
+                    : 'Transform into hover vehicle'
+              }
+              title={playerTransforming ? 'Transformation in progress' : playerForm === 'vehicle' ? 'Return to character' : 'Transform into hover vehicle'}
               disabled={playerTransforming}
               onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT))}
               className="pointer-events-auto w-[58px] h-[52px] rounded-full border-2 border-[#4e9eaa]/80 bg-[#142a35]/95 text-[#aeeaf2] font-mono text-[9px] font-bold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-55"
             >
-              {playerTransforming ? 'SHIFT' : 'FORM'}
+              {playerTransforming ? 'SHIFT' : playerForm === 'vehicle' ? 'WALK' : 'VEH'}
             </button>
           </div>
         </>
