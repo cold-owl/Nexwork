@@ -378,7 +378,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           } satisfies ClientRealtimeMessage),
         );
         const target = resolveWorldRoomMembershipTarget({
-          physicalLocation: physicalLocationRef.current,
+          // A reconnect while the tab remains hidden must not rejoin a public
+          // physical World room. Keep authorised project membership active.
+          physicalLocation: worldPausedRef.current ? null : physicalLocationRef.current,
           projectSlug: activeProjectSlugRef.current,
         });
         activeRoomRef.current = target;
