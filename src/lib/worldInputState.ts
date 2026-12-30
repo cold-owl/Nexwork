@@ -6,21 +6,9 @@
  * transitions, and invalidation semantics are deterministically unit-testable.
  */
 
-export const WORLD_MOVEMENT_KEYS = new Set<string>([
-  'KeyW',
-  'KeyA',
-  'KeyS',
-  'KeyD',
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-  'ShiftLeft',
-  'ShiftRight',
-  'Space',
-  'KeyQ',
-  'KeyV',
-]);
+import { WORLD_MOVEMENT_KEY_CODES, isShortcutTargetBlocked } from './worldShortcutRegistry';
+
+export const WORLD_MOVEMENT_KEYS: ReadonlySet<string> = WORLD_MOVEMENT_KEY_CODES;
 
 export type WorldInputInvalidationReason =
   | 'window-blur'
@@ -334,12 +322,17 @@ export function getEffectiveMovementVector(
 }
 
 export function isEditableElementTarget(
-  target: { tagName?: string; isContentEditable?: boolean } | null | undefined,
+  target:
+    | {
+        tagName?: string;
+        isContentEditable?: boolean;
+        getAttribute?: (name: string) => string | null;
+        closest?: (selector: string) => unknown;
+      }
+    | null
+    | undefined,
 ): boolean {
-  if (!target) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName?.toUpperCase();
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  return isShortcutTargetBlocked(target, { allowInEditable: false, allowInDialog: false });
 }
 
 export function isCameraModeTransitionInvalidating(

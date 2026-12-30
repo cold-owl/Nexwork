@@ -202,11 +202,16 @@ describe('Phase 2: Responsive character movement, dash envelope, and Shift/Ctrl 
       path.resolve(process.cwd(), 'src/components/world/SpatialWorldCanvas.tsx'),
       'utf8',
     );
-    assert.ok(canvasSrc.includes('if (editable || e.metaKey || e.altKey || e.ctrlKey || e.defaultPrevented) return;'));
+    assert.ok(canvasSrc.includes('isShortcutTargetBlocked(e.target'));
+    assert.ok(canvasSrc.includes('e.metaKey'));
+    assert.ok(canvasSrc.includes('e.altKey'));
+    assert.ok(canvasSrc.includes('e.ctrlKey'));
+    assert.ok(canvasSrc.includes('e.defaultPrevented'));
     assert.ok(canvasSrc.includes("const pace = holdingSprint ? 'sprint' : 'run';"));
     assert.ok(canvasSrc.includes('Dash recharging ('));
     assert.ok(canvasSrc.includes('Exit vehicle form (V) to dash or jump.'));
     assert.ok(canvasSrc.includes('Switch to walking mode to dash or jump.'));
-    assert.ok(canvasSrc.includes("if (e.code === 'KeyV') {\n          if (e.repeat) return;"));
+    assert.ok(canvasSrc.includes("getShortcutById('world.action.transform')"));
+    assert.ok(canvasSrc.includes("if (transformShortcut?.codes?.includes(e.code)) {\n          if (e.repeat) return;"));
   });
 });

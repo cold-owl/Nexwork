@@ -453,7 +453,11 @@ export function buildRouteSyncAction(
     };
   }
 
-  if (previous && previous.routeKey === next.routeKey) {
+  if (
+    previous &&
+    previous.pathname.toLowerCase() === next.pathname.toLowerCase() &&
+    previous.search === next.search
+  ) {
     return {
       kind: 'none',
       shouldTravelCamera: false,
@@ -465,7 +469,11 @@ export function buildRouteSyncAction(
     };
   }
 
-  if (previous && previous.pathname === next.pathname && previous.roomId === next.roomId) {
+  if (
+    previous &&
+    previous.pathname.toLowerCase() === next.pathname.toLowerCase() &&
+    previous.roomId === next.roomId
+  ) {
     return {
       kind: 'query-only',
       shouldTravelCamera: false,
@@ -536,7 +544,12 @@ export function isSameCanonicalRoomDestination(
   const partsB = parseRouteParts(routeB);
   const a = resolveCanonicalDestination(partsA.pathname, partsA.search);
   const b = resolveCanonicalDestination(partsB.pathname, partsB.search);
-  return a.isMapped && b.isMapped && a.roomId === b.roomId && a.pathname === b.pathname;
+  return (
+    a.isMapped &&
+    b.isMapped &&
+    a.roomId === b.roomId &&
+    a.pathname.toLowerCase() === b.pathname.toLowerCase()
+  );
 }
 
 export interface RouteCoverageReport {

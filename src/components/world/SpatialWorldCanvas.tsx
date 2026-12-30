@@ -12,6 +12,11 @@ import {
   isPrimaryMouseButton,
 } from '../../lib/inputArbitration';
 import {
+  getShortcutById,
+  isShortcutTargetBlocked,
+  matchShortcutEvent,
+} from '../../lib/worldShortcutRegistry';
+import {
   applyRenderedCameraPose,
   commitDesiredPose,
   composeRenderedPose,
@@ -352,8 +357,11 @@ export default function SpatialWorldCanvas() {
     panelOpen,
     hudHidden,
     flyToDistrict,
+    worldReady,
     setWorldReady,
     setWorldFallback,
+    setWorldError,
+    worldRetrySeq,
     setHoveredEntity,
     projects,
     posts,
@@ -450,9 +458,16 @@ export default function SpatialWorldCanvas() {
   useEffect(() => {
     setWorldFallback(!shouldUseWebGL || contextLost);
     if (!shouldUseWebGL) {
+      setWorldError(null);
       setWorldReady(true);
     }
-  }, [shouldUseWebGL, contextLost, setWorldFallback, setWorldReady]);
+  }, [shouldUseWebGL, contextLost, setWorldFallback, setWorldReady, setWorldError]);
+
+  useEffect(() => {
+    if (worldRetrySeq > 0) {
+      setContextLost(false);
+    }
+  }, [worldRetrySeq]);
 
   useEffect(() => {
     applyThemeRef.current(theme);
@@ -549,6 +564,7 @@ export default function SpatialWorldCanvas() {
     } catch {
       setContextLost(true);
       setWorldFallback(true);
+      setWorldError('WebGL could not start on this device. Interactive 2D map is active.');
       return;
     }
 
@@ -4689,16 +4705,17 @@ export default function SpatialWorldCanvas() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const editable =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
-      // Never intercept browser/OS modifier shortcuts (Ctrl+W, Ctrl+A, Ctrl+V, Ctrl+Q, Ctrl+E, Ctrl+Space, Alt+*, Meta+*).
-      if (editable || e.metaKey || e.altKey || e.ctrlKey || e.defaultPrevented) return;
-      if (e.code === 'Escape' || e.key === 'Escape') return;
+      // Never intercept typing inside text controls, open modal dialogs, or browser/OS modifier shortcuts.
+      if (
+        isShortcutTargetBlocked(e.target, { allowInEditable: false, allowInDialog: false }) ||
+        e.metaKey ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.defaultPrevented
+      ) {
+        return;
+      }
+      if (matchShortcutEvent('system.escape', e, { allowRepeat: true })) return;
       if (portalTransitionController.isBlockingWorldInput() || isWorldInputSuspended()) return;
       if (isWorldMovementKey(e.code)) {
         if (
@@ -4714,7 +4731,8 @@ export default function SpatialWorldCanvas() {
         }
         // Form switching has its own preflight. Do not cancel a choreography before
         // that preflight decides whether the requested transformation is allowed.
-        if (e.code === 'KeyV') {
+        const transformShortcut = getShortcutById('world.action.transform');
+        if (transformShortcut?.codes?.includes(e.code)) {
           if (e.repeat) return;
           const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
           if (newlyPressed) {
@@ -4724,26 +4742,29 @@ export default function SpatialWorldCanvas() {
           scheduleTick();
           return;
         }
-        if (e.code === 'Space' || e.code === 'KeyQ') {
+        const jumpShortcut = getShortcutById('world.action.jump');
+        const dashShortcut = getShortcutById('world.action.dash');
+        const isJump = Boolean(jumpShortcut?.codes?.includes(e.code));
+        const isDash = Boolean(dashShortcut?.codes?.includes(e.code));
+        if (isJump || isDash) {
           if (e.repeat) return;
           const blockReason = getCharacterAbilityBlockReason({ allowInterruptChoreography: true });
           if (blockReason) {
-            emitAbilityNotice(e.code === 'KeyQ' ? 'player:dash' : 'player:jump', 'error', blockReason);
+            emitAbilityNotice(isDash ? 'player:dash' : 'player:jump', 'error', blockReason);
             return;
           }
         }
         activateWorldAudioFromGesture();
         interruptChoreography();
         const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
-        if (newlyPressed && e.code === 'Space') {
+        if (newlyPressed && isJump) {
           inputState.jumpPressed = true;
         }
-        if (newlyPressed && e.code === 'KeyQ') {
+        if (newlyPressed && isDash) {
           inputState.dashPressed = true;
         }
         scheduleTick();
-      } else if (e.code === 'KeyE') {
-        if (e.repeat) return;
+      } else if (matchShortcutEvent('world.action.interact', e)) {
         if (currentNearbyInteractable) activateWorldAudioFromGesture();
         performInteract();
       }
@@ -4906,6 +4927,7 @@ export default function SpatialWorldCanvas() {
         glLost = true;
         setContextLost(true);
         setWorldFallback(true);
+        setWorldError('WebGL context could not be restored. Interactive 2D map is active.');
         return;
       }
       try {
@@ -4923,6 +4945,7 @@ export default function SpatialWorldCanvas() {
         glLost = false;
         setContextLost(false);
         setWorldFallback(false);
+        setWorldError(null);
         onResize();
         updateLocalCharacterVisibility();
         needsRender = true;
@@ -4932,6 +4955,9 @@ export default function SpatialWorldCanvas() {
         glLost = true;
         setContextLost(true);
         setWorldFallback(true);
+        if (restoreFailureCount >= 3) {
+          setWorldError('WebGL context could not be restored. Interactive 2D map is active.');
+        }
       }
     };
 
@@ -6189,7 +6215,7 @@ export default function SpatialWorldCanvas() {
       hoverCbRef.current(null);
       window.dispatchEvent(new CustomEvent<ProximityPromptTarget | null>(NOCTURNE_PROXIMITY_EVENT, { detail: null }));
     };
-  }, [shouldUseWebGL, setWorldFallback, setWorldReady]);
+  }, [shouldUseWebGL, worldRetrySeq, setWorldFallback, setWorldReady, setWorldError]);
 
   const worldSuspended = shouldSuspendWorldInput({
     workspaceOpen: panelOpen && !hudHidden,
@@ -6209,7 +6235,7 @@ export default function SpatialWorldCanvas() {
   if (!shouldUseWebGL) {
     return (
       <div
-        className="fixed inset-0 z-0"
+        className="fixed inset-x-0 bottom-0 top-[44px] z-0"
         data-testid="draftwork-world-fallback"
         data-district={activeDistrict}
         data-mode={viewMode}
@@ -6224,16 +6250,27 @@ export default function SpatialWorldCanvas() {
 
   return (
     <>
+      {!worldReady && !contextLost ? (
+        <div
+          className="fixed inset-x-0 bottom-0 top-[44px] z-0"
+          data-testid="draftwork-world-loading-map"
+          data-district={activeDistrict}
+          aria-hidden="false"
+        >
+          <SpatialLiteWorldMap interactive />
+        </div>
+      ) : null}
       <div
         ref={mountRef}
         tabIndex={-1}
-        className={`fixed inset-0 z-0 touch-none select-none focus:outline-none ${
+        className={`fixed inset-0 z-0 touch-none select-none focus:outline-none transition-opacity duration-300 ${
           worldSuspended || contextLost ? 'pointer-events-none' : ''
-        } ${contextLost ? 'opacity-0' : ''}`}
+        } ${contextLost || !worldReady ? 'opacity-0' : 'opacity-100'}`}
         data-testid="draftwork-world-root"
         data-district={activeDistrict}
         data-mode={viewMode}
         data-workspace-mode={workspaceMode}
+        data-world-ready={worldReady ? 'true' : 'false'}
         data-world-suspended={worldSuspended ? 'true' : 'false'}
         data-context-lost={contextLost ? 'true' : 'false'}
         data-project={activeProjectTelemetry?.slug ?? ''}
@@ -6241,7 +6278,7 @@ export default function SpatialWorldCanvas() {
       />
       {contextLost && (
         <div
-          className="fixed inset-0 z-0"
+          className="fixed inset-x-0 bottom-0 top-[44px] z-0"
           data-testid="draftwork-world-fallback"
           data-district={activeDistrict}
           data-mode={viewMode}
@@ -6249,7 +6286,7 @@ export default function SpatialWorldCanvas() {
           data-world-suspended={worldSuspended ? 'true' : 'false'}
           data-project={activeProjectTelemetry?.slug ?? ''}
         >
-          <SpatialLiteWorldMap />
+          <SpatialLiteWorldMap interactive />
         </div>
       )}
     </>

@@ -9,6 +9,7 @@ import { getAtlasBuildings, type AtlasCameraState } from '../../lib/nocturneAtla
 import { shouldSuspendWorldInput } from '../../lib/adaptiveWorkspace';
 import { computeVirtualJoystickVector } from '../../lib/worldInputState';
 import { escapeArbiter } from '../../lib/inputArbitration';
+import { getShortcutHint } from '../../lib/worldShortcutRegistry';
 import {
   portalTransitionController,
   type PortalTransitionState,
@@ -704,7 +705,9 @@ export function SpatialWorldOverlay() {
           }}
           data-testid="contextual-interact-prompt"
         >
-          <span className="font-mono text-xs font-bold text-accent">[E]</span>
+          <span className="font-mono text-xs font-bold text-accent">
+            [{getShortcutHint('world.action.interact')}]
+          </span>
           <div className="min-w-0">
             <div className="text-xs font-bold leading-tight">
               {orientation.nearbyInteractable.actionLabel}
@@ -828,7 +831,7 @@ export function SpatialWorldOverlay() {
             setViewMode('overview');
             updateRenderSettings({ cameraMode: 'orbit' });
           }}
-          className="pointer-events-auto fixed min-h-[36px] px-3 bg-canvas border-b-2 border-[var(--sketch-outline)]/45 text-ink text-xs font-bold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+          className="pointer-events-auto fixed min-h-[40px] sm:min-h-[38px] px-3.5 bg-canvas/94 border border-[var(--sketch-outline)]/35 shadow-[0_6px_18px_rgba(24,20,30,0.12)] text-ink text-xs font-semibold hover:bg-accent-soft transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           style={{
             zIndex: SPATIAL_OVERLAY_Z.exitWalk,
             right: `${layout.exitWalk.rightPx}px`,

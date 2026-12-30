@@ -131,13 +131,13 @@
   /* Canonical 9-district mineral pigment accents (Twilight Ink high-contrast variants) */
   --district-nexus: #98a4ff;
   --district-projects: #5ad0de;
-  --district-tasks: #b49cff;
+  --district-tasks: #b49bff;
   --district-archive: #f2b368;
   --district-observatory: #7ab2f5;
-  --district-commons: #f0a46b;
-  --district-frontier: #a699ff;
-  --district-exchange: #e6c36c;
-  --district-academy: #8fa2ff;
+  --district-commons: #f2a866;
+  --district-frontier: #a99cff;
+  --district-exchange: #ebd07a;
+  --district-academy: #91a4ff;
 }
 
 html {

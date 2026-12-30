@@ -408,7 +408,7 @@ export class PortalTransitionController {
     if (transitionId !== undefined && exp.transitionId !== transitionId) return false;
     if (exp.transitionId !== this.transitionSeq) return false;
     const actual = normalizeRouteParts(pathname, search);
-    if (actual.pathname !== exp.pathname) return false;
+    if (actual.pathname.toLowerCase() !== exp.pathname.toLowerCase()) return false;
     if (actual.search === exp.search) return true;
     return actual.roomId === exp.roomId;
   }
@@ -673,7 +673,12 @@ export class PortalTransitionController {
         if (this.matchesExpectedNavigation(actual.pathname, actual.search, exp.transitionId)) {
           // If the user explicitly pressed browser back/forward to return to the origin route
           // after navigation already matched, treat it as external cancellation.
-          if (options.fromPopState && this.originRoute && actual.route === this.originRoute && exp.matched) {
+          if (
+            options.fromPopState &&
+            this.originRoute &&
+            actual.route.toLowerCase() === this.originRoute.toLowerCase() &&
+            exp.matched
+          ) {
             this.cancel('external-navigation');
             return;
           }
@@ -682,7 +687,12 @@ export class PortalTransitionController {
         }
         // Before React Router commits the newly requested route, ignore a non-popstate
         // effect that reports the untouched origin route.
-        if (!options.fromPopState && !exp.matched && this.originRoute && actual.route === this.originRoute) {
+        if (
+          !options.fromPopState &&
+          !exp.matched &&
+          this.originRoute &&
+          actual.route.toLowerCase() === this.originRoute.toLowerCase()
+        ) {
           return;
         }
       }
@@ -692,7 +702,9 @@ export class PortalTransitionController {
 
     if (this.state === 'open' && this.destinationRoute) {
       const dest = splitRouteString(this.destinationRoute);
-      const sameRoom = actual.pathname === dest.pathname && actual.roomId === dest.roomId;
+      const sameRoom =
+        actual.pathname.toLowerCase() === dest.pathname.toLowerCase() &&
+        actual.roomId === dest.roomId;
       if (!sameRoom) {
         this.clearOpenOrigin(options.fromPopState ? 'popstate' : 'external-navigation');
       }

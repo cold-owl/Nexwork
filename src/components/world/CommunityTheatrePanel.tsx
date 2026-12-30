@@ -201,7 +201,7 @@ export default function CommunityTheatrePanel({
   return (
     <>
       <div
-        className="fixed inset-0 z-40 bg-black/20 backdrop-blur-[1px]"
+        className="fixed inset-0 z-40 bg-black/30"
         onClick={onClose}
         aria-hidden="true"
       />

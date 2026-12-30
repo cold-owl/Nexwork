@@ -476,7 +476,7 @@ export function buildEnclosedMegabuildingShell(
     gradientMap: mats.toonGradient,
     emissive: new THREE.Color('#fff7e6'),
     emissiveMap: signTex,
-    emissiveIntensity: 0.22,
+    emissiveIntensity: 0.14,
   });
   disposables.push(signMat);
   const signMesh = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(signW, signH)), signMat);
@@ -706,8 +706,13 @@ export function buildMegabuildingInterior(
     } else if (ws.kind === 'partition') {
       batcher.addBox(unitBox, pal.interiorWall, ws.w, ws.h, ws.d, ws.x, ws.y, ws.z, { castShadow: true, receiveShadow: true });
     } else if (ws.kind === 'railing') {
-      batcher.addBox(unitBox, mats.clearGlass, ws.w, ws.h - 0.12, ws.d * 0.45, ws.x, ws.y - 0.06, ws.z, { receiveShadow: false });
-      batcher.addBox(unitBox, pal.trim, ws.w, 0.1, Math.max(0.14, ws.d * 0.8), ws.x, ws.y + ws.h * 0.5 - 0.05, ws.z, { receiveShadow: true });
+      const isAlongX = ws.w >= ws.d;
+      const glassW = isAlongX ? ws.w : ws.w * 0.45;
+      const glassD = isAlongX ? ws.d * 0.45 : ws.d;
+      const railW = isAlongX ? ws.w : Math.max(0.14, ws.w * 0.8);
+      const railD = isAlongX ? Math.max(0.14, ws.d * 0.8) : ws.d;
+      batcher.addBox(unitBox, mats.clearGlass, glassW, ws.h - 0.12, glassD, ws.x, ws.y - 0.06, ws.z, { receiveShadow: false });
+      batcher.addBox(unitBox, pal.trim, railW, 0.1, railD, ws.x, ws.y + ws.h * 0.5 - 0.05, ws.z, { receiveShadow: true });
     }
   }
 
@@ -790,7 +795,7 @@ export function buildMegabuildingInterior(
     new THREE.MeshToonMaterial({
       color: 0xfff3d8,
       emissive: 0xffd585,
-      emissiveIntensity: 0.58,
+      emissiveIntensity: 0.2,
       gradientMap: mats.toonGradient,
     }),
   );

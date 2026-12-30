@@ -470,7 +470,7 @@ export function IllustratedSpatialHud() {
   );
 
   const openCommandPalette = useCallback(() => {
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }));
+    window.dispatchEvent(new CustomEvent('draftwork:open-palette'));
   }, []);
 
   const handleStickStart = (e: React.PointerEvent<HTMLDivElement>) => {

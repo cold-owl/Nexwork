@@ -6,6 +6,7 @@
  */
 
 import * as THREE from 'three';
+import { NOCTURNE_LIGHTING_PRESETS } from '../../lib/nocturneArtDirection';
 import { VEHICLE_BOOST_SPEED_MPS, VEHICLE_MAX_SPEED_MPS } from '../../lib/nocturnePhysics';
 
 export interface HoverVehicleUpdate {
@@ -71,8 +72,8 @@ export function createHoverVehicle(): HoverVehicleRig {
     return value;
   };
 
-  // Shared 4-band toon gradient ramp matching the local character rig.
-  const toonLevels = new Uint8Array([112, 162, 214, 255]);
+  // Shared 4-band toon gradient ramp synchronized to NOCTURNE_LIGHTING_PRESETS.
+  const toonLevels = new Uint8Array(NOCTURNE_LIGHTING_PRESETS.day.toonRampStops);
   const toonRamp = new THREE.DataTexture(toonLevels, toonLevels.length, 1, THREE.RedFormat);
   toonRamp.minFilter = THREE.NearestFilter;
   toonRamp.magFilter = THREE.NearestFilter;
@@ -97,49 +98,47 @@ export function createHoverVehicle(): HoverVehicleRig {
     color: 0x141d2b,
     gradientMap: toonRamp,
   }));
-  const canopyMat = material(new THREE.MeshStandardMaterial({
-    color: 0x0e2a3f,
-    emissive: 0x0f4965,
-    emissiveIntensity: 0.44,
-    roughness: 0.18,
-    metalness: 0.72,
+  const canopyMat = material(new THREE.MeshToonMaterial({
+    color: 0x1b4254,
+    emissive: 0x0f3b4d,
+    emissiveIntensity: 0.22,
+    gradientMap: toonRamp,
   }));
   const accentMat = material(new THREE.MeshToonMaterial({
-    color: 0x38d2e2,
-    emissive: 0x197f96,
-    emissiveIntensity: 0.42,
+    color: 0x1d7887,
+    emissive: 0x1d7887,
+    emissiveIntensity: 0.24,
     gradientMap: toonRamp,
   }));
   const glowMat = material(new THREE.MeshBasicMaterial({
-    color: 0x62eeff,
+    color: 0x5ad0de,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.56,
     depthWrite: false,
   }));
   const boostGlowMat = material(new THREE.MeshBasicMaterial({
-    color: 0x62eeff,
+    color: 0x7ec8d4,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.72,
     depthWrite: false,
   }));
-  const lampMat = material(new THREE.MeshBasicMaterial({ color: 0xe6fbff }));
-  const tailMat = material(new THREE.MeshBasicMaterial({ color: 0xff4966 }));
-  const thrusterMat = material(new THREE.MeshStandardMaterial({
-    color: 0x1b4256,
-    emissive: 0x20c8f0,
-    emissiveIntensity: 0.85,
-    roughness: 0.32,
-    metalness: 0.55,
+  const lampMat = material(new THREE.MeshBasicMaterial({ color: 0xf4eee0 }));
+  const tailMat = material(new THREE.MeshBasicMaterial({ color: 0xb0485c }));
+  const thrusterMat = material(new THREE.MeshToonMaterial({
+    color: 0x1d7887,
+    emissive: 0x2f9eb0,
+    emissiveIntensity: 0.52,
+    gradientMap: toonRamp,
   }));
   const beamMat = material(new THREE.MeshBasicMaterial({
-    color: 0xcff7ff,
+    color: 0xdff2f5,
     transparent: true,
     opacity: 0.14,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   }));
-  const speedBarMat = material(new THREE.MeshBasicMaterial({ color: 0x5be9ff }));
+  const speedBarMat = material(new THREE.MeshBasicMaterial({ color: 0x5ad0de }));
 
   const addMesh = (
     geo: THREE.BufferGeometry,
@@ -157,14 +156,14 @@ export function createHoverVehicle(): HoverVehicleRig {
 
   // Sculpted futuristic side-profile fuselage extruded laterally (X), rotated so +Z is forward.
   const chassisProfile = new THREE.Shape();
-  chassisProfile.moveTo(-1.32, 0.24); // rear diffuser bottom
+  chassisProfile.moveTo(-1.08, 0.24); // rear diffuser bottom
   chassisProfile.lineTo(1.42, 0.20);  // front splitter bottom
   chassisProfile.lineTo(1.88, 0.30);  // sharp front nose tip (+Z)
   chassisProfile.lineTo(1.68, 0.45);  // front hood bevel
   chassisProfile.lineTo(0.72, 0.58);  // windshield base
   chassisProfile.lineTo(-0.52, 0.60); // cabin beltline
-  chassisProfile.lineTo(-1.38, 0.52); // rear deck tail
-  chassisProfile.lineTo(-1.46, 0.34); // rear thruster transom
+  chassisProfile.lineTo(-1.14, 0.52); // rear deck tail (seats rear tail lightbar flush)
+  chassisProfile.lineTo(-1.18, 0.34); // rear thruster transom (exposes twin nozzles)
   chassisProfile.closePath();
 
   const hullGeo = geometry(new THREE.ExtrudeGeometry(chassisProfile, {
@@ -179,16 +178,16 @@ export function createHoverVehicle(): HoverVehicleRig {
   // Rotate profile X→+Z so nose faces +Z, width spans ±X.
   hullGeo.rotateY(-Math.PI / 2);
   const hull = addMesh(hullGeo, hullMat, bodyPivot, 'vehicle-main-hull');
-  hull.position.set(0, 0.38, 0.14);
+  hull.position.set(0, 0.38, 0.30);
 
   // Lower splitter / carbon-slate keel anchoring the chassis above the hover cushion.
   const lowerKeel = addMesh(
-    geometry(new THREE.BoxGeometry(1.12, 0.10, 2.95)),
+    geometry(new THREE.BoxGeometry(1.12, 0.10, 2.75)),
     darkMat,
     bodyPivot,
     'vehicle-lower-keel',
   );
-  lowerKeel.position.set(0, 0.19, 0.08);
+  lowerKeel.position.set(0, 0.19, 0.24);
 
   const frontSplitter = addMesh(
     geometry(new THREE.BoxGeometry(1.36, 0.05, 0.42)),
@@ -407,7 +406,7 @@ export function createHoverVehicle(): HoverVehicleRig {
 
   // Nozzle-anchored tapered energy trails pointing straight aft into -Z.
   const trailMat = material(new THREE.MeshBasicMaterial({
-    color: 0x4bdcf4,
+    color: 0x5ad0de,
     transparent: true,
     opacity: 0,
     depthWrite: false,

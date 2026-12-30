@@ -17,8 +17,11 @@ import {
   Code2,
   Compass,
   DoorOpen,
+  Eye,
   FileText,
   Folder,
+  Footprints,
+  Keyboard,
   Layers,
   LogOut,
   Map as MapIcon,
@@ -37,6 +40,7 @@ import {
   Trophy,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../app/AuthContext';
 import { useRealtime } from '../../app/RealtimeContext';
@@ -49,14 +53,15 @@ import {
   NOCTURNE_CAMERA_PRESET_EVENT,
   NOCTURNE_CAMERA_STATE_EVENT,
   NOCTURNE_CHOREOGRAPHY_STATE_EVENT,
+  NOCTURNE_FORM_STATE_EVENT,
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_INTERACTION_STATE_EVENT,
-  NOCTURNE_FORM_STATE_EVENT,
-  NOCTURNE_TRANSFORM_EVENT,
   NOCTURNE_INTERIOR_ANCHOR_EVENT,
+  NOCTURNE_OPEN_COLLAB_EVENT,
   NOCTURNE_OPEN_TERMINAL_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
+  NOCTURNE_TRANSFORM_EVENT,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
   type AtlasCommandDetail,
   type AtlasStateSnapshot,
@@ -64,8 +69,8 @@ import {
   type CameraPresetCommandDetail,
   type CameraStateSnapshot,
   type NocturneOrientationSnapshot,
-  type SpatialInteractionStateSnapshot,
   type PlayerFormStateEventDetail,
+  type SpatialInteractionStateSnapshot,
   type TransitJourneySnapshot,
 } from '../../lib/nocturneEvents';
 import {
@@ -84,7 +89,6 @@ import {
 } from '../../lib/spatialOverlayLayout';
 import {
   buildRoomHudStateSnapshot,
-  type RoomHudPresentationMode,
   type RoomHudState,
 } from '../../lib/spatialRoomHud';
 import {
@@ -108,19 +112,21 @@ import {
   worldDisplayController,
   type WorldDisplayInteractionState,
 } from '../../lib/worldDisplayController';
+import {
+  getShortcutHint,
+  getShortcutLegend,
+  isMacPlatform,
+  readDisabledShortcutIds,
+  toggleDisabledShortcutId,
+} from '../../lib/worldShortcutRegistry';
 import type { PortalTransitionState } from '../../lib/portalTransitionController';
 import type { WorldViewMode } from '../../lib/spatialWorld';
 
-const PRESENTATION_LABELS: Record<RoomHudPresentationMode, string> = {
-  'concourse-hud': 'Concourse',
-  'sanctuary-hud': 'Sanctuary',
-  'academy-hud': 'Academy',
-  'ops-hud': 'Operations',
-  'enclosed-room-hud': 'Room',
-};
+/** Maximum primary contextual action buttons visible at once on Row 2 (Phase 6 rule). */
+export const MAX_INLINE_PRIMARY_ACTIONS = 2;
 
 function renderActionIcon(icon: ContextualActionIcon) {
-  const cls = 'w-3 h-3 shrink-0';
+  const cls = 'w-3.5 h-3.5 shrink-0';
   switch (icon) {
     case 'folder':
       return <Folder className={cls} aria-hidden="true" />;
@@ -201,6 +207,7 @@ export interface UniversalRoomHudViewProps {
   cameraMode?: 'orbit' | 'first-person' | 'third-person';
   defaultMenuOpen?: boolean;
   onToggleCameraMode?: () => void;
+  onOpenPeople?: () => void;
   onCameraPreset: (preset: CameraPresetCommandAction) => void;
   onTravelRoom: (roomId: string) => void;
   onSwitchFloor: (floorIndex: number) => void;
@@ -215,70 +222,81 @@ const HudIdentityHeader = memo(function HudIdentityHeader({
   hudState,
   entityLabel,
   realtimeLabel,
-  displaySummary,
   isMobile,
   isFallback,
-  isConcourse,
   menuOpen,
-  detailsOpen,
+  playerForm,
+  playerTransforming,
+  cameraMode,
   motionClass,
   focusClass,
   menuToggleRef,
-  detailsToggleRef,
   onToggleMenu,
-  onToggleDetails,
+  onToggleCameraMode,
+  onToggleForm,
+  onOpenPeople,
 }: {
   hudState: RoomHudState;
   entityLabel: string | null;
   realtimeLabel: string;
-  displaySummary: string;
   isMobile: boolean;
   isFallback: boolean;
-  isConcourse: boolean;
   menuOpen: boolean;
-  detailsOpen: boolean;
+  playerForm: 'character' | 'vehicle';
+  playerTransforming: boolean;
+  cameraMode: 'orbit' | 'first-person' | 'third-person';
   motionClass: string;
   focusClass: string;
   menuToggleRef: React.RefObject<HTMLButtonElement | null>;
-  detailsToggleRef: React.RefObject<HTMLButtonElement | null>;
   onToggleMenu: () => void;
-  onToggleDetails: () => void;
+  onToggleCameraMode?: () => void;
+  onToggleForm: () => void;
+  onOpenPeople?: () => void;
 }) {
   const elevator = hudState.activeElevator;
   const interactable = hudState.nearbyInteractable;
+  const showAlertStatus = isFallback || realtimeLabel === 'Offline';
+  const transformHint = getShortcutHint('world.action.transform');
 
   return (
-    <div className="px-3 pt-2 pb-1.5 flex items-center justify-between gap-4">
+    <div className="px-3.5 pt-2.5 pb-2 flex items-center justify-between gap-3">
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 min-w-0 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#9ea8b6]">
-          <span className="truncate">
-            {hudState.identity.districtCode} · {hudState.identity.districtName}
-          </span>
-          <span aria-hidden="true" className="text-[#626b7a]">·</span>
-          <span data-testid="hud-presentation-badge" className="shrink-0 text-[#c8d0dc]">
-            {PRESENTATION_LABELS[hudState.presentationMode]}
-          </span>
+        <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-medium text-ink-muted">
+          <span
+            className="inline-block w-1.5 h-3 shrink-0"
+            style={{ backgroundColor: hudState.identity.accentHex }}
+            aria-hidden="true"
+          />
+          <span className="truncate">{hudState.identity.districtName}</span>
           {!isMobile && entityLabel ? (
             <>
-              <span aria-hidden="true" className="text-[#626b7a]">·</span>
+              <span aria-hidden="true" className="text-ink-muted/50">/</span>
               <span
                 data-testid="hud-entity-context"
-                className="truncate max-w-[140px] text-[#e6ecf4]"
+                className="truncate max-w-[140px] text-ink font-semibold"
               >
                 {entityLabel}
               </span>
             </>
           ) : null}
+          {showAlertStatus ? (
+            <span
+              data-testid="hud-realtime-status"
+              className="shrink-0 ml-1 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-amber-800 bg-amber-100/90 border border-amber-400/50 dark:text-amber-200 dark:bg-amber-950/60"
+            >
+              {isFallback ? '2D Fallback' : 'Offline'}
+            </span>
+          ) : null}
         </div>
         <div className="mt-0.5 flex items-baseline gap-2 min-w-0">
           <h2
-            className="font-display text-[13px] font-semibold tracking-[0.005em] text-[#f2f5f9] truncate"
+            className="font-display text-[14px] font-semibold tracking-[-0.01em] text-ink truncate leading-tight"
             data-testid="hud-room-name"
           >
             {hudState.identity.roomName}
           </h2>
           <span
-            className="font-mono text-[10px] text-[#a7b0be] shrink-0"
+            className="font-mono text-[11px] text-ink-muted shrink-0"
             data-testid="hud-floor-label"
           >
             {hudState.navigation.floorLabel}
@@ -286,7 +304,7 @@ const HudIdentityHeader = memo(function HudIdentityHeader({
           {!isMobile && elevator ? (
             <span
               data-testid="hud-elevator-status"
-              className="font-mono text-[9.5px] text-[#dce4f0] shrink-0"
+              className="font-mono text-[10.5px] text-accent font-medium shrink-0"
             >
               · Lift L{elevator.currentFloor + 1}
               {elevator.moving ? `→L${elevator.targetFloor + 1}` : ''}
@@ -294,24 +312,79 @@ const HudIdentityHeader = memo(function HudIdentityHeader({
           ) : !isMobile && interactable ? (
             <span
               data-testid="hud-interactable-status"
-              className="font-mono text-[9.5px] text-[#dce4f0] truncate inline-flex items-center gap-1"
+              className="text-[11px] text-accent font-medium truncate inline-flex items-center gap-1"
             >
-              · <DoorOpen className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-              <span className="truncate max-w-[120px]">{interactable.label}</span>
+              · <DoorOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-[130px]">{interactable.label}</span>
             </span>
           ) : null}
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
-        {!isMobile && !interactable && !elevator ? (
-          <span
-            data-testid="hud-realtime-status"
-            className="hidden sm:inline font-mono text-[9.5px] text-[#9aa4b3] pr-1 whitespace-nowrap"
-            title={isFallback ? '2D fallback view active' : `Display: ${displaySummary}`}
+      {/* Compact, consistent inline utilities */}
+      <div className="flex items-center gap-1 shrink-0">
+        {!isFallback && !isMobile ? (
+          <button
+            type="button"
+            disabled={playerTransforming}
+            onClick={onToggleForm}
+            data-testid="hud-inline-form-toggle"
+            aria-label={
+              playerForm === 'vehicle'
+                ? `Switch to walking form (${transformHint})`
+                : `Switch to hover vehicle (${transformHint})`
+            }
+            aria-pressed={playerForm === 'vehicle'}
+            title={
+              playerForm === 'vehicle'
+                ? `Walk (${transformHint})`
+                : `Drive (${transformHint})`
+            }
+            className={`min-h-[36px] min-w-[36px] px-2 inline-flex items-center gap-1.5 border text-[12px] font-medium whitespace-nowrap cursor-pointer disabled:opacity-50 ${motionClass} ${focusClass} ${
+              playerForm === 'vehicle'
+                ? 'border-accent/45 bg-accent/12 text-accent'
+                : 'border-[var(--sketch-outline)]/22 bg-transparent hover:bg-accent-soft text-ink'
+            }`}
           >
-            {isFallback ? '2D Fallback' : realtimeLabel !== 'Local' ? realtimeLabel : isConcourse ? 'Open' : displaySummary}
-          </span>
+            {playerForm === 'vehicle' ? (
+              <Footprints className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <CarFront className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>{playerTransforming ? '…' : playerForm === 'vehicle' ? 'Walk' : 'Drive'}</span>
+          </button>
+        ) : null}
+
+        {!isFallback && !isMobile && onToggleCameraMode ? (
+          <button
+            type="button"
+            onClick={onToggleCameraMode}
+            data-testid="hud-inline-camera-toggle"
+            aria-label={
+              cameraMode === 'third-person'
+                ? 'Switch to first-person camera'
+                : 'Switch to third-person camera'
+            }
+            aria-pressed={cameraMode === 'first-person'}
+            title={cameraMode === 'third-person' ? 'First-person view' : 'Third-person view'}
+            className={`min-h-[36px] min-w-[36px] px-2 inline-flex items-center gap-1 border border-[var(--sketch-outline)]/22 hover:bg-accent-soft text-[11.5px] font-mono font-medium text-ink whitespace-nowrap cursor-pointer ${motionClass} ${focusClass}`}
+          >
+            <Eye className="w-3.5 h-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
+            <span>{cameraMode === 'third-person' ? '3P' : '1P'}</span>
+          </button>
+        ) : null}
+
+        {onOpenPeople ? (
+          <button
+            type="button"
+            onClick={onOpenPeople}
+            data-testid="hud-people-button"
+            aria-label="Open people and nearby participants"
+            title="People"
+            className={`min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] inline-flex items-center justify-center border border-[var(--sketch-outline)]/22 hover:bg-accent-soft text-ink cursor-pointer ${motionClass} ${focusClass}`}
+          >
+            <Users className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
+          </button>
         ) : null}
 
         <button
@@ -319,37 +392,22 @@ const HudIdentityHeader = memo(function HudIdentityHeader({
           type="button"
           onClick={onToggleMenu}
           aria-expanded={menuOpen}
-          aria-haspopup="menu"
+          aria-haspopup="dialog"
+          aria-controls="hud-context-menu"
           data-testid="hud-context-menu-toggle"
-          aria-label={menuOpen ? 'Close room controls' : 'Open room controls and camera views'}
-          className={`min-h-[36px] sm:min-h-[30px] px-2.5 inline-flex items-center gap-1 border font-mono text-[10px] font-semibold uppercase tracking-[0.07em] whitespace-nowrap cursor-pointer ${motionClass} ${focusClass} ${
+          aria-label={menuOpen ? 'Close room controls' : 'Open room controls and shortcuts'}
+          className={`min-h-[40px] sm:min-h-[36px] px-2.5 inline-flex items-center gap-1.5 border text-[12px] font-semibold whitespace-nowrap cursor-pointer ${motionClass} ${focusClass} ${
             menuOpen
-              ? 'border-white/30 bg-white/14 text-white'
-              : 'border-white/14 bg-white/6 hover:bg-white/12 text-[#dde3ec]'
+              ? 'border-ink bg-ink text-canvas'
+              : 'border-[var(--sketch-outline)]/30 bg-canvas hover:bg-accent-soft text-ink'
           }`}
         >
-          <SlidersHorizontal className="w-3 h-3 shrink-0" aria-hidden="true" />
-          <span>Controls</span>
+          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span className="hidden sm:inline">Controls</span>
           {menuOpen ? (
-            <ChevronDown className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           ) : (
-            <ChevronUp className="w-3 h-3 shrink-0" aria-hidden="true" />
-          )}
-        </button>
-
-        <button
-          ref={detailsToggleRef}
-          type="button"
-          onClick={onToggleDetails}
-          aria-expanded={detailsOpen}
-          aria-label={detailsOpen ? 'Hide room details' : 'Show room details'}
-          data-testid="hud-details-toggle"
-          className={`min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] inline-flex items-center justify-center border border-transparent hover:border-white/14 text-[#b3bcc9] hover:text-white cursor-pointer ${motionClass} ${focusClass}`}
-        >
-          {detailsOpen ? (
-            <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-          ) : (
-            <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+            <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           )}
         </button>
       </div>
@@ -375,19 +433,19 @@ const HudConfirmStrip = memo(function HudConfirmStrip({
       role="alertdialog"
       aria-label={`Confirm ${action.label}`}
       data-testid="hud-action-confirm"
-      className="px-3 py-2 border-t border-white/10 bg-[#1a1610]/95 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]"
+      className="px-3.5 py-2.5 border-t border-amber-400/45 bg-amber-50/95 dark:bg-amber-950/60 flex flex-wrap items-center justify-between gap-2 text-[12px]"
     >
-      <span className="text-[#e8cfa1]">
-        Confirm: <strong className="font-semibold text-[#f5ebd6]">{action.label}</strong>
+      <span className="text-ink">
+        Confirm <strong className="font-semibold">{action.label}</strong>
         {' — '}
-        <span className="text-[#cbb58b]">{action.description}</span>
+        <span className="text-ink-muted">{action.description}</span>
       </span>
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
           data-testid="hud-action-confirm-proceed"
           onClick={onProceed}
-          className={`min-h-[32px] px-2.5 border border-[#8a7046] bg-[#362b1a] hover:bg-[#463822] text-[#f5ebd6] uppercase tracking-[0.07em] text-[9.5px] cursor-pointer ${motionClass} ${focusClass}`}
+          className={`min-h-[36px] px-3 border border-amber-600/60 bg-amber-600 hover:bg-amber-700 text-white font-semibold text-[11.5px] cursor-pointer ${motionClass} ${focusClass}`}
         >
           Proceed
         </button>
@@ -395,7 +453,7 @@ const HudConfirmStrip = memo(function HudConfirmStrip({
           type="button"
           data-testid="hud-action-confirm-cancel"
           onClick={onCancel}
-          className={`min-h-[32px] px-2.5 border border-white/15 bg-white/6 hover:bg-white/12 text-[#c8d0dc] uppercase tracking-[0.07em] text-[9.5px] cursor-pointer ${motionClass} ${focusClass}`}
+          className={`min-h-[36px] px-3 border border-[var(--sketch-outline)]/30 bg-canvas hover:bg-accent-soft text-ink font-medium text-[11.5px] cursor-pointer ${motionClass} ${focusClass}`}
         >
           Cancel
         </button>
@@ -404,82 +462,15 @@ const HudConfirmStrip = memo(function HudConfirmStrip({
   );
 });
 
-const HudDetailsPanel = memo(function HudDetailsPanel({
-  hudState,
-  portalLabel,
-  realtimeLabel,
-  displaySummary,
-  isFallback,
-  secondaryIndicators,
-}: {
-  hudState: RoomHudState;
-  portalLabel: string;
-  realtimeLabel: string;
-  displaySummary: string;
-  isFallback: boolean;
-  secondaryIndicators: RoomHudState['indicators'];
-}) {
-  return (
-    <div
-      data-testid="hud-details-panel"
-      className="px-3 py-2 border-t border-white/10 bg-[#090c11]/92 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[9.5px] text-[#a6b0bf]"
-    >
-      <span className="text-[#d6dce6]">{hudState.identity.roomPurpose}</span>
-      <span>
-        Route: <span className="text-[#d2d8e2]">{hudState.config.route}</span>
-      </span>
-      <span>
-        Camera:{' '}
-        <span className="text-[#d2d8e2] uppercase">
-          {hudState.camera.cameraMode}
-          {hudState.camera.transitioning ? ' · Moving' : ''}
-        </span>
-      </span>
-      <span>
-        Display: <span className="text-[#d2d8e2]">{displaySummary}</span>
-      </span>
-      <span>
-        Sync: <span className="text-[#d2d8e2]">{realtimeLabel}</span>
-      </span>
-      {portalLabel !== 'Idle' ? (
-        <span>
-          Portal: <span className="text-[#d2d8e2]">{portalLabel}</span>
-        </span>
-      ) : null}
-      {!isFallback ? (
-        <span>
-          Keys:{' '}
-          <span className="text-[#d2d8e2]">WASD move · Shift sprint/boost · Space jump · Q dash · V transform · E interact</span>
-        </span>
-      ) : null}
-      {secondaryIndicators.map((indicator) => (
-        <span key={indicator.id} className="uppercase tracking-[0.06em]">
-          {indicator.label}:{' '}
-          <span
-            className={
-              indicator.tone === 'caution'
-                ? 'text-[#e2c28b]'
-                : indicator.tone === 'secure'
-                  ? 'text-[#a8d1be]'
-                  : 'text-[#d2d8e2]'
-            }
-          >
-            {indicator.value}
-          </span>
-        </span>
-      ))}
-    </div>
-  );
-});
-
 /**
  * Pure presentational contextual HUD for all 79 registered rooms.
  *
- * Simplified interaction model:
- *   - Row 1: unboxed typographic room identity, live quiet status, single `Controls` trigger, `Info` toggle.
- *   - Row 2: 2–3 highest-priority contextual actions ONLY (NO horizontal scrolling toolbar).
- *   - Progressive disclosure `Controls` drawer: camera views, room/floor navigation, Atlas,
- *     form transform, atrium bays, and secondary room tools organized in clean sections.
+ * Phase 6 design contract:
+ *   - Theme-harmonized architectural surface (opaque matte in light & dark modes).
+ *   - Row 1: compact location identity + inline Form / Camera / People / Controls triggers.
+ *   - Row 2: AT MOST TWO primary contextual actions at once (overflow moves to Controls).
+ *   - Single organized `Controls` panel: camera presets, room/floor navigation, room actions,
+ *     live registry-backed keyboard shortcuts (with optional toggles), and clean room summary.
  *
  * Ownership guarantee: NEVER renders a competing proximity [E] prompt, elevator panel, or toast.
  */
@@ -502,6 +493,7 @@ export function UniversalRoomHudView({
   cameraMode = 'third-person',
   defaultMenuOpen = false,
   onToggleCameraMode,
+  onOpenPeople,
   onCameraPreset,
   onTravelRoom,
   onSwitchFloor,
@@ -519,13 +511,23 @@ export function UniversalRoomHudView({
 
   const [menuOpen, setMenuOpen] = useState(defaultMenuOpen);
   const [floorExpanded, setFloorExpanded] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [shortcutsExpanded, setShortcutsExpanded] = useState(false);
+  const [disabledShortcuts, setDisabledShortcuts] = useState<Set<string>>(() =>
+    readDisabledShortcutIds(),
+  );
   const [pendingConfirmAction, setPendingConfirmAction] =
     useState<ResolvedContextualHudAction | null>(null);
 
   const asideRef = useRef<HTMLElement | null>(null);
   const menuToggleRef = useRef<HTMLButtonElement | null>(null);
-  const detailsToggleRef = useRef<HTMLButtonElement | null>(null);
+  const closeMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const isMac = useMemo(() => isMacPlatform(), []);
+
+  useEffect(() => {
+    const onShortcutsChanged = () => setDisabledShortcuts(readDisabledShortcutIds());
+    window.addEventListener('draftwork:shortcuts-changed', onShortcutsChanged);
+    return () => window.removeEventListener('draftwork:shortcuts-changed', onShortcutsChanged);
+  }, []);
 
   // Close transient menus/confirmations whenever active room changes.
   useEffect(() => {
@@ -533,6 +535,26 @@ export function UniversalRoomHudView({
     setFloorExpanded(false);
     setPendingConfirmAction(null);
   }, [hudState.identity.roomId]);
+
+  const closeControls = useCallback((restoreFocus = true) => {
+    setMenuOpen(false);
+    setFloorExpanded(false);
+    if (restoreFocus) {
+      menuToggleRef.current?.focus();
+    }
+  }, []);
+
+  // Click-outside dismissal for the Controls panel with focus restoration.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (asideRef.current && !asideRef.current.contains(e.target as Node)) {
+        closeControls(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [menuOpen, closeControls]);
 
   const layout = useMemo(
     () =>
@@ -545,7 +567,7 @@ export function UniversalRoomHudView({
         workspaceReopenVisible,
         exitWalkVisible,
         joystickVisible,
-        hudExpanded: detailsOpen,
+        hudExpanded: menuOpen,
       }),
     [
       viewportWidth,
@@ -555,7 +577,7 @@ export function UniversalRoomHudView({
       workspaceReopenVisible,
       exitWalkVisible,
       joystickVisible,
-      detailsOpen,
+      menuOpen,
     ],
   );
 
@@ -577,11 +599,11 @@ export function UniversalRoomHudView({
       ro?.disconnect();
       root.style.removeProperty('--spatial-hud-clearance');
     };
-  }, [layout.hud.bottomPx, layout.hud.estimatedHeightPx, detailsOpen, pendingConfirmAction]);
+  }, [layout.hud.bottomPx, layout.hud.estimatedHeightPx, menuOpen, pendingConfirmAction]);
 
-  // Scoped Escape via authoritative arbiter: close open HUD confirmation/drawer/details before leaving the room.
+  // Scoped Escape via authoritative arbiter: close confirmation or Controls drawer before leaving the room.
   useEffect(() => {
-    if (!pendingConfirmAction && !menuOpen && !detailsOpen) return;
+    if (!pendingConfirmAction && !menuOpen) return;
     return escapeArbiter.register({
       id: 'universal-room-hud',
       priority: 'hud-control',
@@ -591,24 +613,17 @@ export function UniversalRoomHudView({
           return true;
         }
         if (menuOpen) {
-          setMenuOpen(false);
-          setFloorExpanded(false);
-          menuToggleRef.current?.focus();
-          return true;
-        }
-        if (detailsOpen) {
-          setDetailsOpen(false);
-          detailsToggleRef.current?.focus();
+          closeControls(true);
           return true;
         }
         return false;
       },
     });
-  }, [pendingConfirmAction, menuOpen, detailsOpen]);
+  }, [pendingConfirmAction, menuOpen, closeControls]);
 
   const motionClass = isStaticMotion ? 'transition-none' : 'transition-colors duration-150';
   const focusClass =
-    'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white/80';
+    'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent';
 
   const displayState = hudState.display;
   const displayIndicator = hudState.indicators.find((item) => item.id === 'display-state');
@@ -617,47 +632,51 @@ export function UniversalRoomHudView({
     : 'No wall display';
 
   const visiblePresets = hudState.camera.availablePresets.filter((p) => p.id !== 'exit');
-  const secondaryIndicators = hudState.indicators.filter(
-    (item) =>
-      item.id === 'auth-boundary' ||
-      item.id === 'economy-boundary' ||
-      item.id === 'parameterized-context' ||
-      item.id === 'lighting-mood',
-  );
 
-  // Keep Row 2 strictly single-line: cap at 2 on mobile (1 when a featured room launcher is present) and 3 on desktop.
-  // Overflow primary actions move cleanly into the Controls drawer alongside secondary tools.
-  const primaryCap = isMobile ? (featuredActivity ? 1 : 2) : 3;
+  // Strict Phase 6 rule: NEVER show more than two primary contextual actions at once.
+  const primaryCap = Math.max(0, MAX_INLINE_PRIMARY_ACTIONS - (featuredActivity ? 1 : 0));
   const inlinePrimaryActions = contextualActions.primaryActions.slice(0, primaryCap);
   const overflowPrimaryActions = contextualActions.primaryActions.slice(primaryCap);
   const menuActions = [...overflowPrimaryActions, ...contextualActions.secondaryActions];
+
+  const shortcutLegend = useMemo(
+    () =>
+      getShortcutLegend(isFallback ? ['global', 'system'] : ['world', 'global', 'system'], {
+        disabledIds: disabledShortcuts,
+        platformIsMac: isMac,
+      }),
+    [isFallback, disabledShortcuts, isMac],
+  );
 
   const triggerAction = useCallback(
     (action: ResolvedContextualHudAction) => {
       if (!action.available || !action.dispatch) return;
       if (action.requiresConfirmation) {
-        setMenuOpen(false);
-        setFloorExpanded(false);
+        closeControls(false);
         setPendingConfirmAction(action);
         return;
       }
-      setMenuOpen(false);
-      setFloorExpanded(false);
+      closeControls(false);
       setPendingConfirmAction(null);
       onExecuteContextualAction(action);
     },
-    [onExecuteContextualAction],
+    [onExecuteContextualAction, closeControls],
   );
 
   const handleToggleMenu = useCallback(() => {
-    setMenuOpen((prev) => !prev);
-    setFloorExpanded(false);
+    setMenuOpen((prev) => {
+      const next = !prev;
+      if (!next) setFloorExpanded(false);
+      return next;
+    });
   }, []);
 
-  const handleToggleDetails = useCallback(() => {
-    setDetailsOpen((prev) => !prev);
-    setMenuOpen(false);
-    setFloorExpanded(false);
+  const handleToggleForm = useCallback(() => {
+    window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT));
+  }, []);
+
+  const handleToggleShortcut = useCallback((id: string) => {
+    setDisabledShortcuts(toggleDisabledShortcutId(id));
   }, []);
 
   return (
@@ -675,7 +694,7 @@ export function UniversalRoomHudView({
       data-display-distinct={String(displayState.isDistinctFromHud)}
       data-hud-activation-suppressed="true"
       data-camera-mode={hudState.camera.cameraMode}
-      className={`pointer-events-auto fixed bg-[#0d1016]/94 text-[#e6ecf4] border border-white/14 shadow-[0_12px_36px_rgba(0,0,0,0.42)] select-none ${motionClass}`}
+      className={`pointer-events-auto fixed bg-canvas/95 text-ink border border-[var(--sketch-outline)]/30 shadow-[0_8px_24px_rgba(24,20,30,0.12)] select-none ${motionClass}`}
       style={{
         zIndex: SPATIAL_OVERLAY_Z.hudRail,
         left: `${layout.hud.leftPx}px`,
@@ -684,33 +703,50 @@ export function UniversalRoomHudView({
         maxWidth: `${layout.hud.maxWidthPx}px`,
       }}
     >
-      {/* Thin 2px top structural accent datum tied to district identity */}
-      <div
-        aria-hidden="true"
-        className="h-[2px] w-full"
-        style={{ backgroundColor: hudState.identity.accentHex }}
-      />
-
-      {/* Single Progressive-Disclosure Controls Drawer (anchored left to clear centered proximity prompt) */}
+      {/* Single Organized Controls Panel */}
       {menuOpen ? (
         <div
-          role="menu"
-          aria-label="Room controls and camera views"
+          id="hud-context-menu"
+          role="dialog"
+          aria-modal="false"
+          aria-label="Room controls"
           data-testid="hud-context-menu"
-          className="absolute left-0 bottom-full mb-2 w-[min(340px,calc(100vw-24px))] max-h-[min(68vh,460px)] overflow-y-auto bg-[#0d1016] border border-white/18 shadow-[0_16px_42px_rgba(0,0,0,0.58)] divide-y divide-white/10"
+          className="absolute left-0 bottom-full mb-2 w-[min(352px,calc(100vw-24px))] max-h-[min(70vh,500px)] overflow-y-auto bg-canvas text-ink border border-[var(--sketch-outline)]/35 shadow-[0_14px_36px_rgba(24,20,30,0.18)] divide-y divide-line"
           style={{ zIndex: SPATIAL_OVERLAY_Z.buildingDirectory + 1 }}
         >
+          {/* Panel Header */}
+          <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[var(--bg-secondary)]/50">
+            <div className="min-w-0">
+              <p className="text-[12.5px] font-semibold text-ink truncate">
+                Controls
+              </p>
+              <p className="text-[11px] text-ink-muted truncate">
+                {hudState.identity.roomPurpose}
+              </p>
+            </div>
+            <button
+              ref={closeMenuButtonRef}
+              type="button"
+              onClick={() => closeControls(true)}
+              aria-label="Close controls"
+              data-testid="hud-context-menu-close"
+              className={`min-h-[36px] min-w-[36px] sm:min-h-[32px] sm:min-w-[32px] inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-accent-soft cursor-pointer ${motionClass} ${focusClass}`}
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
           {/* Section 1: Camera Views */}
-          <div className="p-3">
-            <p className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#9aa4b3] mb-2 inline-flex items-center gap-1.5">
-              <Camera className="w-3 h-3" aria-hidden="true" />
+          <div className="p-3.5">
+            <p className="text-[11px] font-semibold text-ink-muted mb-2 inline-flex items-center gap-1.5">
+              <Camera className="w-3.5 h-3.5" aria-hidden="true" />
               Camera views
             </p>
             <div
               role="toolbar"
               aria-label="Room camera views"
               data-testid="spatial-camera-preset-bar"
-              className="grid grid-cols-3 sm:grid-cols-4 gap-1"
+              className="grid grid-cols-3 sm:grid-cols-4 gap-1.5"
             >
               {visiblePresets.map((preset) => {
                 const active = hudState.camera.activePreset === preset.id;
@@ -720,7 +756,7 @@ export function UniversalRoomHudView({
                     type="button"
                     onClick={() => {
                       onCameraPreset(preset.id);
-                      setMenuOpen(false);
+                      closeControls(true);
                     }}
                     aria-pressed={active}
                     data-testid={`camera-preset-${preset.id}`}
@@ -729,10 +765,10 @@ export function UniversalRoomHudView({
                         ? hudState.camera.inspectionLabel
                         : undefined
                     }
-                    className={`min-h-[38px] sm:min-h-[32px] px-2 font-mono text-[10px] uppercase tracking-[0.06em] border cursor-pointer whitespace-nowrap ${motionClass} ${focusClass} ${
+                    className={`min-h-[40px] sm:min-h-[34px] px-2 text-[11.5px] font-medium border cursor-pointer whitespace-nowrap ${motionClass} ${focusClass} ${
                       active
-                        ? 'border-white/35 bg-white/18 text-white font-semibold'
-                        : 'border-white/10 bg-white/4 text-[#b8c2d0] hover:text-white hover:bg-white/10'
+                        ? 'border-ink bg-ink text-canvas font-semibold'
+                        : 'border-[var(--sketch-outline)]/22 bg-canvas text-ink hover:bg-accent-soft'
                     }`}
                   >
                     {preset.label}
@@ -744,12 +780,12 @@ export function UniversalRoomHudView({
                   type="button"
                   onClick={() => {
                     onCameraPreset('return');
-                    setMenuOpen(false);
+                    closeControls(true);
                   }}
                   data-testid="camera-preset-return"
-                  className={`min-h-[38px] sm:min-h-[32px] px-2 inline-flex items-center justify-center gap-1 border border-white/10 bg-white/4 text-[#d8e0eb] hover:bg-white/10 font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer ${motionClass} ${focusClass}`}
+                  className={`min-h-[40px] sm:min-h-[34px] px-2 inline-flex items-center justify-center gap-1 border border-[var(--sketch-outline)]/22 bg-canvas text-ink hover:bg-accent-soft text-[11.5px] font-medium cursor-pointer ${motionClass} ${focusClass}`}
                 >
-                  <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                  <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Return</span>
                 </button>
               ) : null}
@@ -758,20 +794,20 @@ export function UniversalRoomHudView({
                 onClick={() => {
                   if (isConcourse && !hudState.camera.inBuilding) onReturnBuilding();
                   else onCameraPreset('exit-building');
-                  setMenuOpen(false);
+                  closeControls(true);
                 }}
                 data-testid="camera-preset-exit-building"
-                className={`min-h-[38px] sm:min-h-[32px] px-2 inline-flex items-center justify-center gap-1 border border-white/10 bg-white/4 text-[#b8c2d0] hover:text-white hover:bg-white/10 font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer ${motionClass} ${focusClass}`}
+                className={`min-h-[40px] sm:min-h-[34px] px-2 inline-flex items-center justify-center gap-1 border border-[var(--sketch-outline)]/22 bg-canvas text-ink-muted hover:text-ink hover:bg-accent-soft text-[11.5px] font-medium cursor-pointer ${motionClass} ${focusClass}`}
               >
-                <LogOut className="w-3 h-3" aria-hidden="true" />
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Exit</span>
               </button>
             </div>
           </div>
 
-          {/* Section 2: Building & Room Navigation */}
-          <div className="p-3">
-            <p className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#9aa4b3] mb-2">
+          {/* Section 2: Move Around */}
+          <div className="p-3.5">
+            <p className="text-[11px] font-semibold text-ink-muted mb-2">
               Move around
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -781,12 +817,12 @@ export function UniversalRoomHudView({
                 onClick={() => {
                   if (hudState.navigation.previousRoomId) {
                     onTravelRoom(hudState.navigation.previousRoomId);
-                    setMenuOpen(false);
+                    closeControls(true);
                   }
                 }}
-                aria-label="Previous sibling room"
+                aria-label="Previous room"
                 data-testid="hud-prev-room"
-                className={`min-h-[38px] sm:min-h-[32px] px-2.5 inline-flex items-center gap-1 border border-white/12 bg-white/4 hover:bg-white/10 text-[#dce3ed] disabled:opacity-35 font-mono text-[10px] uppercase cursor-pointer ${motionClass} ${focusClass}`}
+                className={`min-h-[40px] sm:min-h-[34px] px-2.5 inline-flex items-center gap-1 border border-[var(--sketch-outline)]/22 bg-canvas hover:bg-accent-soft text-ink disabled:opacity-35 text-[11.5px] font-medium cursor-pointer ${motionClass} ${focusClass}`}
               >
                 <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Prev</span>
@@ -797,12 +833,12 @@ export function UniversalRoomHudView({
                 onClick={() => {
                   if (hudState.navigation.nextRoomId) {
                     onTravelRoom(hudState.navigation.nextRoomId);
-                    setMenuOpen(false);
+                    closeControls(true);
                   }
                 }}
-                aria-label="Next sibling room"
+                aria-label="Next room"
                 data-testid="hud-next-room"
-                className={`min-h-[38px] sm:min-h-[32px] px-2.5 inline-flex items-center gap-1 border border-white/12 bg-white/4 hover:bg-white/10 text-[#dce3ed] disabled:opacity-35 font-mono text-[10px] uppercase cursor-pointer ${motionClass} ${focusClass}`}
+                className={`min-h-[40px] sm:min-h-[34px] px-2.5 inline-flex items-center gap-1 border border-[var(--sketch-outline)]/22 bg-canvas hover:bg-accent-soft text-ink disabled:opacity-35 text-[11.5px] font-medium cursor-pointer ${motionClass} ${focusClass}`}
               >
                 <span>Next</span>
                 <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -814,12 +850,12 @@ export function UniversalRoomHudView({
                   onClick={() => setFloorExpanded((v) => !v)}
                   aria-expanded={floorExpanded}
                   data-testid="hud-floor-switcher"
-                  className={`min-h-[38px] sm:min-h-[32px] px-2.5 inline-flex items-center gap-1 border border-white/12 bg-white/4 hover:bg-white/10 text-[#dce3ed] font-mono text-[10px] uppercase cursor-pointer ${motionClass} ${focusClass}`}
+                  className={`min-h-[40px] sm:min-h-[34px] px-2.5 inline-flex items-center gap-1 border border-[var(--sketch-outline)]/22 bg-canvas hover:bg-accent-soft text-ink text-[11.5px] font-medium cursor-pointer ${motionClass} ${focusClass}`}
                 >
-                  <Layers className="w-3 h-3 text-[#9aa4b3]" aria-hidden="true" />
-                  <span>L{hudState.navigation.floorIndex + 1}</span>
+                  <Layers className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+                  <span>Level {hudState.navigation.floorIndex + 1}</span>
                   <ChevronDown
-                    className={`w-3 h-3 transition-transform ${floorExpanded ? 'rotate-180' : ''}`}
+                    className={`w-3.5 h-3.5 transition-transform ${floorExpanded ? 'rotate-180' : ''}`}
                     aria-hidden="true"
                   />
                 </button>
@@ -829,13 +865,13 @@ export function UniversalRoomHudView({
                 type="button"
                 onClick={() => {
                   onReturnAtlas();
-                  setMenuOpen(false);
+                  closeControls(true);
                 }}
                 aria-label="Return to City Atlas"
                 data-testid="hud-return-atlas"
-                className={`min-h-[38px] sm:min-h-[32px] px-2.5 inline-flex items-center gap-1 border border-white/12 bg-white/4 hover:bg-white/10 text-[#c4cdd9] hover:text-white font-mono text-[10px] uppercase cursor-pointer ${motionClass} ${focusClass}`}
+                className={`min-h-[40px] sm:min-h-[34px] px-2.5 inline-flex items-center gap-1 border border-[var(--sketch-outline)]/22 bg-canvas hover:bg-accent-soft text-ink text-[11.5px] font-medium cursor-pointer ${motionClass} ${focusClass}`}
               >
-                <MapIcon className="w-3 h-3" aria-hidden="true" />
+                <MapIcon className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
                 <span>Atlas</span>
               </button>
             </div>
@@ -845,7 +881,7 @@ export function UniversalRoomHudView({
                 role="menu"
                 aria-label="Building floors"
                 data-testid="hud-floor-menu"
-                className="mt-2 border border-white/12 bg-black/35 divide-y divide-white/8"
+                className="mt-2 border border-[var(--sketch-outline)]/22 bg-[var(--bg-secondary)]/35 divide-y divide-line"
               >
                 {hudState.navigation.availableFloors.map((floor) => (
                   <button
@@ -854,72 +890,84 @@ export function UniversalRoomHudView({
                     role="menuitem"
                     onClick={() => {
                       setFloorExpanded(false);
-                      setMenuOpen(false);
+                      closeControls(true);
                       onSwitchFloor(floor.index);
                     }}
-                    className={`w-full min-h-[38px] sm:min-h-[32px] px-2.5 flex items-center justify-between gap-2 text-left font-mono text-[10px] cursor-pointer ${motionClass} ${focusClass} ${
+                    className={`w-full min-h-[40px] sm:min-h-[34px] px-3 flex items-center justify-between gap-2 text-left text-[12px] cursor-pointer ${motionClass} ${focusClass} ${
                       floor.isCurrent
-                        ? 'bg-white/14 text-white font-semibold'
-                        : 'text-[#b8c2d0] hover:bg-white/8 hover:text-white'
+                        ? 'bg-accent/12 text-accent font-semibold'
+                        : 'text-ink hover:bg-accent-soft'
                     }`}
                   >
                     <span>{floor.label}</span>
-                    <span className="text-[#8e98a8]">{floor.roomCount} rm</span>
+                    <span className="font-mono text-[10.5px] text-ink-muted">{floor.roomCount} rooms</span>
                   </button>
                 ))}
               </div>
             ) : null}
           </div>
 
-          {/* Section 3: Movement Form & Camera Mode */}
+          {/* Section 3: Mode & Form (always present inside Controls for mobile & full keyboard access) */}
           {!isFallback ? (
-            <div className="p-3 flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                role="menuitem"
-                disabled={playerTransforming}
-                onClick={() => {
-                  window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT));
-                  setMenuOpen(false);
-                }}
-                aria-busy={playerTransforming}
-                data-testid="hud-transform-player"
-                className={`min-h-[38px] sm:min-h-[32px] px-2.5 inline-flex items-center gap-1.5 border border-[#3d7c88]/70 bg-[#12262e] hover:bg-[#19343e] text-[#c3eef3] font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer disabled:opacity-55 ${motionClass} ${focusClass}`}
-              >
-                <CarFront className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>
-                  {playerTransforming
-                    ? 'Shifting…'
-                    : playerForm === 'vehicle'
-                      ? 'Character mode'
-                      : 'Hover vehicle'}
-                </span>
-              </button>
-
-              {onToggleCameraMode ? (
+            <div className="p-3.5">
+              <p className="text-[11px] font-semibold text-ink-muted mb-2">
+                Movement &amp; view
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  role="menuitem"
+                  disabled={playerTransforming}
                   onClick={() => {
-                    onToggleCameraMode();
-                    setMenuOpen(false);
+                    handleToggleForm();
+                    closeControls(true);
                   }}
-                  data-testid="hud-camera-mode-toggle"
-                  className={`min-h-[38px] sm:min-h-[32px] px-2.5 inline-flex items-center gap-1.5 border border-white/12 bg-white/4 hover:bg-white/10 text-[#dce3ed] font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer ${motionClass} ${focusClass}`}
+                  aria-busy={playerTransforming}
+                  data-testid="hud-transform-player"
+                  className={`min-h-[40px] sm:min-h-[34px] px-3 inline-flex items-center gap-1.5 border text-[11.5px] font-medium cursor-pointer disabled:opacity-55 ${motionClass} ${focusClass} ${
+                    playerForm === 'vehicle'
+                      ? 'border-accent/45 bg-accent/12 text-accent'
+                      : 'border-[var(--sketch-outline)]/22 bg-canvas hover:bg-accent-soft text-ink'
+                  }`}
                 >
-                  <span>{cameraMode === 'third-person' ? 'First-person' : 'Third-person'}</span>
+                  {playerForm === 'vehicle' ? (
+                    <Footprints className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <CarFront className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {playerTransforming
+                      ? 'Switching…'
+                      : playerForm === 'vehicle'
+                        ? 'Walk on foot'
+                        : 'Hover vehicle'}
+                  </span>
                 </button>
-              ) : null}
+
+                {onToggleCameraMode ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleCameraMode();
+                      closeControls(true);
+                    }}
+                    data-testid="hud-camera-mode-toggle"
+                    className={`min-h-[40px] sm:min-h-[34px] px-3 inline-flex items-center gap-1.5 border border-[var(--sketch-outline)]/22 bg-canvas hover:bg-accent-soft text-ink text-[11.5px] font-medium cursor-pointer ${motionClass} ${focusClass}`}
+                  >
+                    <Eye className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+                    <span>{cameraMode === 'third-person' ? 'First-person' : 'Third-person'}</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
           ) : null}
 
           {/* Section 4: Interior Atrium Bays */}
           {interiorAtrium && onSelectInteriorAnchor ? (
-            <div className="p-3" data-testid="hud-atrium-bays-menu">
-              <p className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#9aa4b3] mb-1.5">
-                Atrium bays · {interiorAtrium.anchors.length}
+            <div className="p-3.5" data-testid="hud-atrium-bays-menu">
+              <p className="text-[11px] font-semibold text-ink-muted mb-1.5">
+                Atrium bays ({interiorAtrium.anchors.length})
               </p>
-              <div className="divide-y divide-white/8">
+              <div className="divide-y divide-line">
                 {interiorAtrium.anchors.map((anchor) => {
                   const isActive = interiorAtrium.activeAnchorId === anchor.id;
                   const focusRoute = isValidAnchorFocusRoute(anchor.focusRoute)
@@ -928,24 +976,23 @@ export function UniversalRoomHudView({
                   return (
                     <div
                       key={anchor.id}
-                      className={`flex items-stretch ${isActive ? 'bg-white/10' : ''}`}
+                      className={`flex items-stretch ${isActive ? 'bg-accent/10' : ''}`}
                     >
                       <button
                         type="button"
-                        role="menuitem"
                         aria-current={isActive ? 'location' : undefined}
                         data-testid={`hud-atrium-anchor-${anchor.id}`}
                         onClick={() => {
-                          setMenuOpen(false);
+                          closeControls(true);
                           onSelectInteriorAnchor(anchor);
                         }}
                         className={`min-w-0 flex-1 py-2 pr-2 text-left cursor-pointer ${motionClass} ${focusClass} ${
-                          isActive ? 'text-white' : 'text-[#d2d9e4] hover:text-white'
+                          isActive ? 'text-accent' : 'text-ink hover:text-accent'
                         }`}
                       >
                         <span className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold truncate">{anchor.label}</span>
-                          <span className="font-mono text-[9px] uppercase text-[#8f99a8] shrink-0">
+                          <span className="text-[12px] font-medium truncate">{anchor.label}</span>
+                          <span className="font-mono text-[10px] text-ink-muted shrink-0">
                             {formatArchitecturalKindLabel(anchor.kind)}
                           </span>
                         </span>
@@ -954,12 +1001,12 @@ export function UniversalRoomHudView({
                         <button
                           type="button"
                           onClick={() => {
-                            setMenuOpen(false);
+                            closeControls(true);
                             onOpenAnchorRoute(focusRoute);
                           }}
                           aria-label={`Open ${anchor.label} workspace`}
                           data-testid={`hud-atrium-anchor-open-${anchor.id}`}
-                          className={`px-2 text-[#9aa4b3] hover:text-white flex items-center justify-center cursor-pointer shrink-0 ${motionClass} ${focusClass}`}
+                          className={`px-2 text-ink-muted hover:text-ink flex items-center justify-center cursor-pointer shrink-0 ${motionClass} ${focusClass}`}
                         >
                           <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -971,34 +1018,33 @@ export function UniversalRoomHudView({
             </div>
           ) : null}
 
-          {/* Section 5: Secondary Room Actions */}
+          {/* Section 5: Room Actions (includes overflow from Row 2 + secondary tools) */}
           {menuActions.length > 0 ? (
-            <div className="p-3">
-              <p className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#9aa4b3] mb-1.5">
+            <div className="p-3.5">
+              <p className="text-[11px] font-semibold text-ink-muted mb-1.5">
                 Room actions
               </p>
-              <div className="divide-y divide-white/8">
+              <div className="divide-y divide-line">
                 {menuActions.map((action) => (
                   <button
                     key={action.id}
                     type="button"
-                    role="menuitem"
                     disabled={!action.available}
                     onClick={() => triggerAction(action)}
                     data-testid={`hud-menu-action-${action.id}`}
-                    className={`w-full py-2 text-left flex items-start gap-2 ${motionClass} ${focusClass} ${
+                    className={`w-full py-2.5 text-left flex items-start gap-2.5 ${motionClass} ${focusClass} ${
                       action.available
-                        ? 'text-[#dce3ed] hover:text-white cursor-pointer'
-                        : 'text-[#6c7584] cursor-not-allowed'
+                        ? 'text-ink hover:text-accent cursor-pointer'
+                        : 'text-ink-muted/60 cursor-not-allowed'
                     }`}
                   >
-                    <span className="mt-0.5">{renderActionIcon(action.icon)}</span>
+                    <span className="mt-0.5 text-ink-muted">{renderActionIcon(action.icon)}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[11px] font-semibold leading-tight">
+                      <span className="block text-[12px] font-medium leading-tight">
                         {action.label}
                         {action.requiresConfirmation ? ' · Confirm' : ''}
                       </span>
-                      <span className="block text-[10px] text-[#939dad] leading-snug mt-0.5">
+                      <span className="block text-[11px] text-ink-muted leading-snug mt-0.5">
                         {action.available ? action.description : action.disabledReason ?? 'Unavailable'}
                       </span>
                     </span>
@@ -1007,26 +1053,106 @@ export function UniversalRoomHudView({
               </div>
             </div>
           ) : null}
+
+          {/* Section 6: Authoritative Keyboard Shortcuts Legend (with optional binding toggles) */}
+          <div className="p-3.5" data-testid="hud-shortcuts-section">
+            <button
+              type="button"
+              onClick={() => setShortcutsExpanded((v) => !v)}
+              aria-expanded={shortcutsExpanded}
+              data-testid="hud-shortcuts-toggle"
+              className={`w-full min-h-[32px] flex items-center justify-between gap-2 text-left text-[11px] font-semibold text-ink-muted hover:text-ink cursor-pointer ${motionClass} ${focusClass}`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+                Keyboard shortcuts
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${shortcutsExpanded ? 'rotate-180' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+            {shortcutsExpanded ? (
+              <div className="mt-2 space-y-1.5" data-testid="hud-shortcut-legend">
+                {shortcutLegend.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-3 py-1 text-[11.5px]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className={`font-medium ${item.enabled ? 'text-ink' : 'text-ink-muted line-through'}`}>
+                        {item.label}
+                      </span>
+                      <span className="block text-[10.5px] text-ink-muted leading-tight">
+                        {item.purpose}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <kbd className="px-1.5 py-0.5 font-mono text-[10px] border border-[var(--sketch-outline)]/25 bg-[var(--bg-secondary)]/60 text-ink">
+                        {item.hint}
+                      </kbd>
+                      {item.configurable ? (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleShortcut(item.id)}
+                          aria-pressed={item.enabled}
+                          aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.label} shortcut`}
+                          data-testid={`shortcut-toggle-${item.id}`}
+                          className={`min-h-[26px] px-1.5 text-[10px] font-medium border cursor-pointer ${focusClass} ${
+                            item.enabled
+                              ? 'border-accent/40 text-accent bg-accent/10'
+                              : 'border-[var(--sketch-outline)]/25 text-ink-muted bg-transparent'
+                          }`}
+                        >
+                          {item.enabled ? 'On' : 'Off'}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          {/* Section 7: Clean Room Summary (no raw debug fields) */}
+          <div className="px-3.5 py-2.5 bg-[var(--bg-secondary)]/35 text-[11px] text-ink-muted flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>{hudState.identity.buildingName}</span>
+            <span>·</span>
+            <span>{displaySummary}</span>
+            {realtimeLabel !== 'Local' ? (
+              <>
+                <span>·</span>
+                <span>{realtimeLabel}</span>
+              </>
+            ) : null}
+            {portalLabel !== 'Idle' ? (
+              <>
+                <span>·</span>
+                <span>Portal {portalLabel.toLowerCase()}</span>
+              </>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
-      {/* Row 1: Calm Typographic Identity + Controls Trigger */}
+      {/* Row 1: Compact Location Identity + Quick Controls */}
       <HudIdentityHeader
         hudState={hudState}
         entityLabel={contextualActions.entityLabel}
         realtimeLabel={realtimeLabel}
-        displaySummary={displaySummary}
         isMobile={isMobile}
         isFallback={isFallback}
-        isConcourse={isConcourse}
         menuOpen={menuOpen}
-        detailsOpen={detailsOpen}
+        playerForm={playerForm}
+        playerTransforming={playerTransforming}
+        cameraMode={cameraMode}
         motionClass={motionClass}
         focusClass={focusClass}
         menuToggleRef={menuToggleRef}
-        detailsToggleRef={detailsToggleRef}
         onToggleMenu={handleToggleMenu}
-        onToggleDetails={handleToggleDetails}
+        onToggleCameraMode={onToggleCameraMode}
+        onToggleForm={handleToggleForm}
+        onOpenPeople={onOpenPeople}
       />
 
       {/* Inline Confirmation Strip */}
@@ -1044,25 +1170,13 @@ export function UniversalRoomHudView({
         />
       ) : null}
 
-      {/* Expandable Secondary Details */}
-      {detailsOpen ? (
-        <HudDetailsPanel
-          hudState={hudState}
-          portalLabel={portalLabel}
-          realtimeLabel={realtimeLabel}
-          displaySummary={displaySummary}
-          isFallback={isFallback}
-          secondaryIndicators={secondaryIndicators}
-        />
-      ) : null}
-
-      {/* Row 2: Focused Contextual Primary Actions (single crisp row, NO horizontal scrolling toolbar) */}
+      {/* Row 2: At most TWO primary contextual actions */}
       {(inlinePrimaryActions.length > 0 || featuredActivity) ? (
         <div
           role="group"
           aria-label={`${hudState.identity.archetypeLabel} actions`}
           data-testid="hud-primary-actions"
-          className="px-3 pb-2 flex items-center gap-1.5"
+          className="px-3.5 pb-2.5 flex items-center gap-1.5"
         >
           {featuredActivity ? (
             <button
@@ -1070,7 +1184,7 @@ export function UniversalRoomHudView({
               data-testid={featuredActivity.testId}
               onClick={featuredActivity.onClick}
               title={featuredActivity.label}
-              className={`min-h-[38px] sm:min-h-[30px] px-2.5 min-w-0 truncate inline-flex items-center gap-1 border border-amber-400/55 bg-amber-500/15 hover:bg-amber-500/24 text-[#f8e4b8] font-mono text-[10px] font-semibold uppercase tracking-[0.06em] whitespace-nowrap cursor-pointer ${motionClass} ${focusClass}`}
+              className={`min-h-[40px] sm:min-h-[34px] px-3 min-w-0 truncate inline-flex items-center gap-1.5 border border-amber-500/50 bg-amber-500/12 hover:bg-amber-500/20 text-ink text-[12px] font-semibold whitespace-nowrap cursor-pointer ${motionClass} ${focusClass}`}
             >
               <span className="truncate">{featuredActivity.label}</span>
             </button>
@@ -1083,12 +1197,12 @@ export function UniversalRoomHudView({
               onClick={() => triggerAction(action)}
               title={action.available ? action.description : action.disabledReason ?? action.description}
               data-testid={`hud-action-${action.id}`}
-              className={`min-h-[38px] sm:min-h-[30px] px-2.5 shrink-0 inline-flex items-center gap-1 border font-mono text-[10px] uppercase tracking-[0.06em] whitespace-nowrap ${motionClass} ${focusClass} ${
+              className={`min-h-[40px] sm:min-h-[34px] px-3 shrink-0 inline-flex items-center gap-1.5 border text-[12px] font-medium whitespace-nowrap ${motionClass} ${focusClass} ${
                 action.available
                   ? action.requiresConfirmation
-                    ? 'border-[#7a6441] bg-[#1f1a12] hover:bg-[#2b2317] text-[#eed7aa] cursor-pointer'
-                    : 'border-white/14 bg-white/6 hover:bg-white/14 text-[#e4eaf3] cursor-pointer'
-                  : 'border-white/8 bg-white/2 text-[#6e7787] cursor-not-allowed'
+                    ? 'border-amber-500/45 bg-amber-50 hover:bg-amber-100 text-amber-900 dark:bg-amber-950/50 dark:text-amber-100 cursor-pointer'
+                    : 'border-[var(--sketch-outline)]/25 bg-[var(--bg-secondary)]/55 hover:bg-accent-soft text-ink cursor-pointer'
+                  : 'border-line bg-transparent text-ink-muted/60 cursor-not-allowed'
               }`}
             >
               {renderActionIcon(action.icon)}
@@ -1448,6 +1562,10 @@ export function UniversalRoomHud({
     });
   }, [renderSettings.cameraMode, updateRenderSettings]);
 
+  const handleOpenPeople = useCallback(() => {
+    window.dispatchEvent(new CustomEvent(NOCTURNE_OPEN_COLLAB_EVENT));
+  }, []);
+
   const handleTravelRoom = useCallback((nextRoomId: string) => {
     window.dispatchEvent(
       new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, {
@@ -1621,6 +1739,7 @@ export function UniversalRoomHud({
       featuredActivity={featuredActivity}
       cameraMode={renderSettings.cameraMode}
       onToggleCameraMode={handleToggleCameraMode}
+      onOpenPeople={handleOpenPeople}
       onCameraPreset={handleCameraPreset}
       onTravelRoom={handleTravelRoom}
       onSwitchFloor={handleSwitchFloor}

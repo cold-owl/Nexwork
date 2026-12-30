@@ -82,6 +82,7 @@ import {
   resolveCanonicalDestination,
   type CanonicalDestination,
 } from '../../lib/destinationResolver';
+import { normalizeRouteKey } from '../../lib/spatialHistory';
 import { mapTransitionKindToLegacyEventType } from '../../lib/spatialLocation';
 import { formatEconomyBoundaryLabel } from '../../lib/spatialInteractionRegistry';
 import {
@@ -223,6 +224,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     isProjectSanctuary,
     worldReady,
     worldFallback,
+    worldLifecycle,
   } = useWorld();
   const { user } = useAuth();
   const { capabilities } = useSpatial();
@@ -409,7 +411,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         // Keep AdaptiveWorkspaceHost hidden until PortalTransitionController reaches 'open'
         beginPortalNavigation(req.route);
         const currentUrl = `${window.location.pathname}${window.location.search}`;
-        if (currentUrl !== req.route) {
+        if (normalizeRouteKey(currentUrl) !== normalizeRouteKey(req.route)) {
           navigate(req.route);
         }
       } catch (err) {
@@ -426,7 +428,10 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       }
     });
     const unsubPortalCancel = portalTransitionController.onCancel((_snap, reason) => {
-      if (reason !== 'external-navigation' && navigationIntentRef.current === 'portal') {
+      if (
+        reason === 'escape' ||
+        (reason !== 'external-navigation' && navigationIntentRef.current === 'portal')
+      ) {
         cancelPortalToWorld();
       }
     });
@@ -626,7 +631,8 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       activePhysicalRoom &&
       (activePhysicalRoom.roomId === action.targetRoomId ||
         (navigationIntentRef.current === 'world-travel' &&
-          getConcreteNavigationRoute(activePhysicalRoom) === `${pathname}${search}`))
+          normalizeRouteKey(getConcreteNavigationRoute(activePhysicalRoom)) ===
+            normalizeRouteKey(`${pathname}${search}`)))
     ) {
       return;
     }
@@ -809,6 +815,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         data-canonical-room={destination.roomId}
         data-destination-mapped={destination.isMapped ? 'true' : 'false'}
         data-world-eligible={full3DEligible ? 'true' : 'false'}
+        data-world-lifecycle={worldLifecycle}
         data-full-3d-eligible={full3DEligible ? 'true' : 'false'}
         data-lite-world-eligible={worldAvailability.liteWorldEligible ? 'true' : 'false'}
         data-world-mode={worldAvailability.worldMode}

@@ -19,6 +19,7 @@
  */
 
 import * as THREE from 'three';
+import { NOCTURNE_LIGHTING_PRESETS } from '../../lib/nocturneArtDirection';
 import {
   CHARACTER_DIMENSIONS as DIM,
   resolveAvatarCoatColor,
@@ -44,7 +45,7 @@ export interface CreateLocalPlayerCharacterOptions {
 }
 
 function createToonRampTexture(): THREE.DataTexture {
-  const levels = new Uint8Array([112, 162, 214, 255]);
+  const levels = new Uint8Array(NOCTURNE_LIGHTING_PRESETS.day.toonRampStops);
   const tex = new THREE.DataTexture(levels, levels.length, 1, THREE.RedFormat);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
@@ -89,7 +90,7 @@ interface SharedAvatarAssetPool {
   skinMat: THREE.MeshToonMaterial;
   inkMat: THREE.MeshToonMaterial;
   satchelMat: THREE.MeshToonMaterial;
-  visorMat: THREE.MeshStandardMaterial;
+  visorMat: THREE.MeshToonMaterial;
   shadowMat: THREE.MeshBasicMaterial;
   geos: {
     shadow: THREE.BufferGeometry;
@@ -159,12 +160,11 @@ function acquireSharedAvatarPool(): SharedAvatarAssetPool {
   const inkMat = track(new THREE.MeshToonMaterial({ color: 0x1f1930, gradientMap: toonRamp }));
   const satchelMat = track(new THREE.MeshToonMaterial({ color: 0x946d4f, gradientMap: toonRamp }));
   const visorMat = track(
-    new THREE.MeshStandardMaterial({
-      color: 0xaad0f5,
-      emissive: 0x4f74b8,
-      emissiveIntensity: 0.42,
-      roughness: 0.18,
-      metalness: 0.5,
+    new THREE.MeshToonMaterial({
+      color: 0x9ac0e6,
+      emissive: 0x3f5e9c,
+      emissiveIntensity: 0.24,
+      gradientMap: toonRamp,
     }),
   );
   const shadowMat = track(

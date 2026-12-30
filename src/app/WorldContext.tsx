@@ -15,8 +15,22 @@ import { useSpatial } from './SpatialContext';
 import {
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
+  NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
+  NOCTURNE_TRANSIT_JOURNEY_EVENT,
+  type NocturneOrientationSnapshot,
+  type TransitJourneySnapshot,
 } from '../lib/nocturneEvents';
+import {
+  deriveWorldLifecycle,
+  publishArrivalHomeRoam,
+  publishArrivalLifecycle,
+  publishArrivalOrientation,
+  publishArrivalTransit,
+  resetArrivalForHomeReturn,
+  type WorldLifecycleState,
+} from '../lib/worldArrivalState';
+import { getCurrentWorldAvailability } from '../hooks/useWorldAvailability';
 import {
   LAST_WORK_ROUTE_STORAGE_KEY,
   resolveEnterWorldAction,
@@ -177,6 +191,11 @@ interface WorldContextValue {
   setWorldReady: (ready: boolean) => void;
   worldFallback: boolean;
   setWorldFallback: (fallback: boolean) => void;
+  worldError: string | null;
+  setWorldError: (error: string | null) => void;
+  worldLifecycle: WorldLifecycleState;
+  worldRetrySeq: number;
+  retryWorld3D: () => void;
   isWorldActive: boolean;
   hoveredEntity: WorldHoveredEntity | null;
   setHoveredEntity: (entity: WorldHoveredEntity | null) => void;
@@ -292,6 +311,8 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [worldReady, setWorldReady] = useState(false);
   const [worldFallback, setWorldFallback] = useState(false);
+  const [worldError, setWorldError] = useState<string | null>(null);
+  const [worldRetrySeq, setWorldRetrySeq] = useState(0);
   const [hoveredEntity, setHoveredEntity] = useState<WorldHoveredEntity | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [posts, setPosts] = useState<CommunityPost[]>([]);
@@ -518,7 +539,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
 
       if (shouldSyncRoute) {
         const currentUrl = `${window.location.pathname}${window.location.search}`;
-        if (currentUrl !== target.route) {
+        if (normalizeRouteKey(currentUrl) !== normalizeRouteKey(target.route)) {
           navigate(target.route);
         }
       }
@@ -609,6 +630,31 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     },
     [cancelPortalIfCompeting, location.isHome, location.pathname, location.routeKey, normalizeTargetRoute, patchCurrentHistoryEntry, setIntentImmediate],
   );
+
+  // Authoritative global bridge for arrival/orientation/transit/home-roam events so
+  // LandingPage rehydrates synchronously even if events fired before it mounted.
+  useEffect(() => {
+    const onOrientation = (e: Event) => {
+      const detail = (e as CustomEvent<NocturneOrientationSnapshot>).detail;
+      if (detail) publishArrivalOrientation(detail);
+    };
+    const onTransit = (e: Event) => {
+      const detail = (e as CustomEvent<TransitJourneySnapshot>).detail;
+      publishArrivalTransit(detail ?? null);
+    };
+    const onHomeRoam = (e: Event) => {
+      const active = Boolean((e as CustomEvent<{ active?: boolean }>).detail?.active);
+      publishArrivalHomeRoam(active);
+    };
+    window.addEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
+    window.addEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onTransit);
+    window.addEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
+    return () => {
+      window.removeEventListener(NOCTURNE_ORIENTATION_EVENT, onOrientation);
+      window.removeEventListener(NOCTURNE_TRANSIT_JOURNEY_EVENT, onTransit);
+      window.removeEventListener(NOCTURNE_HOME_ROAM_EVENT, onHomeRoam);
+    };
+  }, []);
 
   // Track physical world travel events deterministically (no timers; POP/PUSH/REPLACE comes from React Router)
   useEffect(() => {
@@ -1029,6 +1075,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       if (portalTransitionController.isActive() || portalTransitionController.isOpen()) {
         portalTransitionController.cancel('external-navigation');
       }
+      resetArrivalForHomeReturn();
       window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
       pendingIntentRef.current = { intent: 'in-app', targetPath: action.targetRoute };
       setIntentImmediate('in-app');
@@ -1144,8 +1191,10 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const returnToHub = useCallback(() => {
     setHudHidden(false);
     setShortcutsOpen(false);
+    resetArrivalForHomeReturn();
+    window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
     beginWorldTravel('/');
-    if (pathname === '/') {
+    if (normalizeRouteKey(pathname) === '/') {
       setCameraResetSeq((n) => n + 1);
     } else {
       navigate('/');
@@ -1173,7 +1222,29 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     setCameraResetSeq((n) => n + 1);
   }, []);
 
-  const isWorldActive = worldReady && !worldFallback;
+  const retryWorld3D = useCallback(() => {
+    setWorldError(null);
+    setWorldFallback(false);
+    setWorldReady(false);
+    setWorldRetrySeq((n) => n + 1);
+  }, []);
+
+  const worldLifecycle = useMemo<WorldLifecycleState>(
+    () =>
+      deriveWorldLifecycle({
+        full3DEligible: getCurrentWorldAvailability().full3DEligible,
+        worldReady,
+        worldFallback,
+        worldError,
+      }),
+    [worldReady, worldFallback, worldError],
+  );
+
+  useEffect(() => {
+    publishArrivalLifecycle(worldLifecycle, worldError);
+  }, [worldLifecycle, worldError]);
+
+  const isWorldActive = worldReady && !worldFallback && !worldError;
   const experienceMode = useMemo(
     () =>
       resolveExperienceMode({
@@ -1228,6 +1299,11 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       setWorldReady,
       worldFallback,
       setWorldFallback,
+      worldError,
+      setWorldError,
+      worldLifecycle,
+      worldRetrySeq,
+      retryWorld3D,
       isWorldActive,
       hoveredEntity,
       setHoveredEntity,
@@ -1296,6 +1372,10 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       returnToPreviousContext,
       worldReady,
       worldFallback,
+      worldError,
+      worldLifecycle,
+      worldRetrySeq,
+      retryWorld3D,
       isWorldActive,
       hoveredEntity,
       projects,

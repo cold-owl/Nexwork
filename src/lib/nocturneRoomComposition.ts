@@ -421,8 +421,10 @@ export function buildRoomComposition(
   const rCz = bounds.centerZ;
   const isAtrium = room.roomId === 'cn-arrival-atrium' || room.roomId === 'ac-entrance';
   const isNorthBand = bounds.doorFacing === 'south';
-  const hudWall: 'north' | 'south' = isNorthBand ? 'north' : 'south';
-  const hudDirZ = isNorthBand ? 1 : -1; // points inward from HUD wall into room
+  // Freestanding atrium kiosks sit opposite the camera side: cn-arrival-atrium (-12 → faces +Z), ac-entrance (+12 → faces -Z).
+  const isHudFacingPosZ = isAtrium ? room.roomId === 'cn-arrival-atrium' : isNorthBand;
+  const hudWall: 'north' | 'south' = isHudFacingPosZ ? 'north' : 'south';
+  const hudDirZ = isHudFacingPosZ ? 1 : -1; // points inward from HUD display toward viewer
   const backWallZ = isNorthBand
     ? -(bldg.depthM * 0.5 - bldg.wallThicknessM * 0.5)
     : bldg.depthM * 0.5 - bldg.wallThicknessM * 0.5;
@@ -916,7 +918,7 @@ export function buildRoomComposition(
         z: hudWallZ,
       },
       normal: { x: 0, y: 0, z: hudDirZ },
-      rotationY: isNorthBand ? 0 : Math.PI,
+      rotationY: isHudFacingPosZ ? 0 : Math.PI,
       widthM: Number(hudW.toFixed(2)),
       heightM: Number(hudH.toFixed(2)),
       accentHex: room.accentHex || identity.primaryTrimHex,

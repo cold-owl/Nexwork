@@ -112,6 +112,7 @@ function createToonGradient(stops: readonly [number, number, number, number]): T
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
   tex.generateMipmaps = false;
+  tex.colorSpace = THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -339,7 +340,10 @@ function createIllustratedCityFacade(
 }
 
 /** Stylized hand-drawn water ripple texture */
-function createIllustratedWaterTexture(disposables: Array<{ dispose: () => void }>): THREE.CanvasTexture {
+function createIllustratedWaterTexture(
+  anisotropy: number,
+  disposables: Array<{ dispose: () => void }>,
+): THREE.CanvasTexture {
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -379,6 +383,7 @@ function createIllustratedWaterTexture(disposables: Array<{ dispose: () => void 
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(3, 3);
+  tex.anisotropy = Math.min(8, Math.max(1, anisotropy));
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   disposables.push(tex);
@@ -545,7 +550,7 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
     anisotropy: maxAnisotropy,
     disposables,
   });
-  const waterTex = createIllustratedWaterTexture(disposables);
+  const waterTex = createIllustratedWaterTexture(maxAnisotropy, disposables);
   const cityFacadeTex = createIllustratedCityFacade(7741, maxAnisotropy, disposables, 'warm');
   const arcologyFacadeTex = createIllustratedCityFacade(8821, maxAnisotropy, disposables, 'cool');
 
@@ -726,9 +731,23 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
   });
   const ambientCitizen = makeToon({ color: 0xd96f55 });
 
+  const eveningRoofTint = new THREE.Color(0xe6bfa0);
+
   const applyTimeOfDay = (mode: NocturneTimeOfDay) => {
     const p = NOCTURNE_LIGHTING_PRESETS[mode];
     const isDark = mode === 'night';
+
+    // Sync the shared 4-band toon ramp stops in-place so every bound MeshToonMaterial updates immediately.
+    const rampData = toonGradient.image.data as Uint8Array;
+    for (let i = 0; i < 4; i++) {
+      const v = p.toonRampStops[i];
+      const o = i * 4;
+      rampData[o] = v;
+      rampData[o + 1] = v;
+      rampData[o + 2] = v;
+      rampData[o + 3] = 255;
+    }
+    toonGradient.needsUpdate = true;
 
     inkOutlineMat.color.setHex(p.inkOutlineHex);
     inkLineMat.color.setHex(p.inkLineHex);
@@ -774,10 +793,13 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
       if (isDark) {
         districtRoofs[id].color.multiplyScalar(0.72);
       } else if (mode === 'evening') {
-        districtRoofs[id].color.lerp(new THREE.Color(0xe6bfa0), 0.16);
+        districtRoofs[id].color.lerp(eveningRoofTint, 0.16);
       }
     }
   };
+
+  // Start materials synchronized to the authoritative 'day' lighting preset
+  applyTimeOfDay('day');
 
   return {
     toonGradient,

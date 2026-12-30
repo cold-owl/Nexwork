@@ -348,10 +348,12 @@ export function createWorldAssetPipeline(
           for (const m of mats) {
             for (const val of Object.values(m)) {
               if (val instanceof THREE.Texture) {
+                const stdMat = m as THREE.MeshStandardMaterial;
+                const isColorTex = val === stdMat.map || val === stdMat.emissiveMap;
                 applyTextureBudget(val, {
                   profileId,
                   rendererMaxAnisotropy: maxAnisotropy,
-                  colorSpace: val === (m as THREE.MeshStandardMaterial).map ? 'srgb' : 'linear',
+                  colorSpace: isColorTex ? 'srgb' : 'linear',
                 });
               }
             }

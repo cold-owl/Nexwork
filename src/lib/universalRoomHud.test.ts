@@ -101,8 +101,8 @@ test('1. UniversalRoomHudView renders cleanly for every presentation mode', () =
     assert.ok(html.includes(`data-presentation-mode="${sample.mode}"`));
     assert.ok(html.includes(`data-room-id="${sample.roomId}"`));
     assert.ok(html.includes('data-display-distinct="true"'));
-    assert.ok(html.includes(`>${sample.badge}</span>`));
     assert.ok(html.includes('data-testid="hud-context-menu-toggle"'));
+    assert.equal(html.includes('data-testid="hud-details-toggle"'), false);
     assert.equal(html.includes('data-testid="spatial-camera-preset-bar"'), false);
 
     const open = renderRoomHud(sample.roomId, {
@@ -137,12 +137,16 @@ test('3. Arrival concourse (cn-arrival-atrium) renders active concourse-hud with
   assert.equal(hudState.display.hasDisplay, false);
   assert.equal(hudState.display.displayId, null);
   assert.ok(html.includes('data-has-display="false"'));
-  assert.ok(html.includes('No wall display'));
   assert.ok(html.includes('data-testid="hud-action-open-directory"'));
   assert.ok(html.includes('data-testid="hud-action-open-transit"'));
-  assert.ok(html.includes('data-testid="hud-action-open-search"'));
+  // Strictly at most TWO primary actions inline; Search lives in UnifiedTopBar and Controls drawer.
+  assert.equal(html.includes('data-testid="hud-action-open-search"'), false);
   assert.ok(html.includes('data-testid="hud-context-menu-toggle"'));
   assert.equal(html.includes('data-testid="camera-preset-hud"'), false);
+
+  const openConcourse = renderRoomHud('cn-arrival-atrium', { defaultMenuOpen: true });
+  assert.ok(openConcourse.html.includes('No wall display'));
+  assert.ok(openConcourse.html.includes('data-testid="hud-menu-action-open-search"'));
 
   const activeRoomId = resolveActiveHudRoomId({
     cameraState: null,

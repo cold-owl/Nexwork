@@ -23,13 +23,12 @@ import {
 import {
   getEndpointRoomByRoomId,
   getEndpointRoomsByDistrict,
-  resolveEndpointRoomForUrl,
 } from '../../lib/nocturneEndpointRegistry';
 import {
   getPlaceByMasterplanId,
   getUniqueNavigableDistrictRooms,
-  resolveMasterplanDistrictForRoute,
 } from '../../lib/nocturneNavigation';
+import { resolveSpatialLocation } from '../../lib/spatialLocation';
 import {
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
@@ -56,11 +55,12 @@ export function SpatialLiteWorldMap({ interactive = true }: SpatialLiteWorldMapP
   const { capabilities } = useSpatial();
   const { workspaceMode, travelToPhysicalDestination, openWork } = useWorld();
 
-  const activeMasterplanId = resolveMasterplanDistrictForRoute(pathname, search);
-  const activeRouteRoom = useMemo(
-    () => resolveEndpointRoomForUrl(pathname, search),
+  const spatialLocation = useMemo(
+    () => resolveSpatialLocation(pathname, search),
     [pathname, search],
   );
+  const activeMasterplanId = spatialLocation.districtId;
+  const activeRouteRoom = spatialLocation.room;
 
   const [focusedId, setFocusedId] = useState<MasterplanDistrictId>(activeMasterplanId);
   const [selectedRoomId, setSelectedRoomId] = useState<string>(activeRouteRoom.roomId);
@@ -72,7 +72,7 @@ export function SpatialLiteWorldMap({ interactive = true }: SpatialLiteWorldMapP
 
   const isDark = theme === 'dark';
   const reducedMotion = capabilities.reducedMotion;
-  const isHomeRoute = pathname === '/';
+  const isHomeRoute = spatialLocation.isHome;
   const isWorkspaceCovering = interactive && workspaceMode !== 'explore';
 
   // Keep focused district and selected room aligned with route changes (direct URL, Back/Forward, etc.)
@@ -97,6 +97,9 @@ export function SpatialLiteWorldMap({ interactive = true }: SpatialLiteWorldMapP
       const detail = (ev as CustomEvent<{ districtId?: MasterplanDistrictId }>).detail;
       if (!detail?.districtId) return;
       setFocusedId(detail.districtId);
+      const dist = getMasterplanDistrictById(detail.districtId);
+      const primaryRoom = resolveSpatialLocation(dist.route).room;
+      setSelectedRoomId(primaryRoom.roomId);
       setFloorFilter('all');
     };
     window.addEventListener(NOCTURNE_ROOM_TRAVEL_EVENT, onRoomTravel);
@@ -319,9 +322,9 @@ export function SpatialLiteWorldMap({ interactive = true }: SpatialLiteWorldMapP
                 <span className="block text-[12px] font-bold text-ink truncate leading-tight">
                   {previewDistrict.name}
                 </span>
-                <span className="block font-mono text-[9.5px] text-ink-muted truncate leading-tight">
-                  {previewPlace.code} · {allDistrictRooms.length} rooms
-                  {focusedId === activeMasterplanId ? ' · You are here' : ''}
+                <span className="block font-mono text-[10px] text-ink-muted truncate leading-tight">
+                  {allDistrictRooms.length} rooms
+                  {focusedId === activeMasterplanId ? ' · Current' : ''}
                 </span>
               </span>
               {drawerOpen ? (
@@ -366,14 +369,26 @@ export function SpatialLiteWorldMap({ interactive = true }: SpatialLiteWorldMapP
                 {previewPlace.purpose}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => enterDistrict(focusedId)}
-              className="shrink-0 min-h-[36px] px-2.5 border border-[var(--sketch-outline)]/38 hover:border-accent text-[11px] font-bold text-ink inline-flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-            >
-              <Compass className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Visit</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {focusedId !== 'central-nexus' ? (
+                <button
+                  type="button"
+                  data-testid="lite-map-return-nexus"
+                  onClick={() => enterDistrict('central-nexus')}
+                  className="min-h-[36px] px-2 border border-line hover:border-accent text-[11px] font-semibold text-ink-secondary hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                >
+                  Nexus
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => enterDistrict(focusedId)}
+                className="shrink-0 min-h-[36px] px-2.5 border border-[var(--sketch-outline)]/38 hover:border-accent text-[11px] font-bold text-ink inline-flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+              >
+                <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Visit</span>
+              </button>
+            </div>
           </header>
 
           {/* District quick-jump strip for comfortable thumb navigation */}
@@ -560,7 +575,7 @@ export function SpatialLiteWorldMap({ interactive = true }: SpatialLiteWorldMapP
             const center = getMasterplanCenterWorld(d);
             const cx = tx(center.x);
             const cy = ty(center.z);
-            const rw = Math.max(36, d.principalBuilding.widthM * 0.25);
+            const rw = Math.max(44, d.principalBuilding.widthM * 0.25);
             const rd = Math.max(28, d.principalBuilding.depthM * 0.25);
             const active = d.id === activeMasterplanId;
             const isFocused = d.id === focusedId;
@@ -618,7 +633,7 @@ export function SpatialLiteWorldMap({ interactive = true }: SpatialLiteWorldMapP
                   y={cy + 2.8}
                   textAnchor="middle"
                   fill={accent}
-                  fontSize="7.4"
+                  fontSize="6.8"
                   fontFamily="ui-monospace, monospace"
                   fontWeight="700"
                 >

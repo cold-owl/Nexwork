@@ -361,14 +361,31 @@ export function buildWorldDisplayAnchor(
   addStatic(ctx.unitBox, trimMat, bt, bh, depth, -(bw * 0.5 + bt * 0.5), 0, -0.02);
   addStatic(ctx.unitBox, trimMat, bt, bh, depth, bw * 0.5 + bt * 0.5, 0, -0.02);
 
-  // Structural rear cleats anchoring frame flush into wall
-  for (const [cx, cy] of [
-    [-bw * 0.38, bh * 0.34],
-    [bw * 0.38, bh * 0.34],
-    [-bw * 0.38, -bh * 0.34],
-    [bw * 0.38, -bh * 0.34],
-  ] as const) {
-    addStatic(ctx.unitBox, trimMat, 0.14, 0.22, 0.18, cx, cy, -0.14);
+  const isFreestandingAtrium =
+    display.roomId === 'cn-arrival-atrium' || display.roomId === 'ac-entrance';
+  if (isFreestandingAtrium) {
+    // Grounded architectural pedestal legs & clean finished rear backing panel (no floating screen or bare cleats)
+    const displayBottomY = comp.hudMount.localCenter.y - flY - (bh * 0.5 + bt);
+    const legH = Math.max(0.2, displayBottomY);
+    const legSpanX = Math.max(0.8, bw * 0.36);
+    for (const side of [-1, 1]) {
+      addStatic(ctx.unitBox, trimMat, 0.22, legH, 0.28, side * legSpanX, -(bh * 0.5 + bt) - legH * 0.5, -0.04);
+      addStatic(ctx.unitBox, lib.bronze, 0.42, 0.08, 0.48, side * legSpanX, -(comp.hudMount.localCenter.y - flY) + 0.04, -0.04);
+    }
+    // Clean rear architectural enclosure panel so the back side reads intentionally from the entrance doorway
+    addStatic(ctx.unitBox, trimMat, bw + bt * 1.4, bh + bt * 1.4, 0.08, 0, 0, -depth * 0.5 - 0.04);
+    addStatic(ctx.unitBox, lib.bronze, bw * 0.82, 0.08, 0.04, 0, bh * 0.22, -depth * 0.5 - 0.09);
+    addStatic(ctx.unitBox, lib.bronze, bw * 0.82, 0.08, 0.04, 0, -bh * 0.22, -depth * 0.5 - 0.09);
+  } else {
+    // Structural rear cleats anchoring wall-mounted frame flush into wall
+    for (const [cx, cy] of [
+      [-bw * 0.38, bh * 0.34],
+      [bw * 0.38, bh * 0.34],
+      [-bw * 0.38, -bh * 0.34],
+      [bw * 0.38, -bh * 0.34],
+    ] as const) {
+      addStatic(ctx.unitBox, trimMat, 0.14, 0.22, 0.18, cx, cy, -0.14);
+    }
   }
 
   // Display-type architectural accents
@@ -395,8 +412,8 @@ export function buildWorldDisplayAnchor(
   addDynamic(ctx.unitBox, accentMat, bw + bt * 2, 0.045, 0.055, 0, bh * 0.5 + bt + 0.025, 0.028);
   addDynamic(ctx.unitCyl, indicatorMat, 0.09, 0.03, 0.09, bw * 0.5 - 0.18, -(bh * 0.5 + bt * 0.5), 0.065);
 
-  // Subtle top-left architectural sector nameplate backing strip
-  addStatic(ctx.unitBox, lib.bronze, Math.min(1.8, bw * 0.3), 0.14, 0.035, -bw * 0.34, bh * 0.5 + bt + 0.14, 0.01);
+  // Subtle top-left architectural sector nameplate backing strip seated flush onto the upper rail
+  addStatic(ctx.unitBox, lib.bronze, Math.min(1.8, bw * 0.3), 0.12, 0.04, -bw * 0.34, bh * 0.5 + bt + 0.095, 0.015);
 
   // Recessed interactive display hit plane — ONLY this mesh triggers world-display selection
   const hitMesh = addPart(hg, ctx.unitBox, screenBgMat, bw, bh, 0.04, 0, 0, -0.025, false);

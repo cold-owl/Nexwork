@@ -713,3 +713,116 @@ export function validatePhysicsWorldColliders(
     totalColliders: colliders.length,
   };
 }
+
+/**
+ * Shared architectural & structural construction standard for all 9 Nocturne
+ * megabuildings and elevated civic bridges.
+ *
+ * Pure data specification reconciling rendered Three.js geometry, material
+ * roles, lighting preset defaults, LOD tiers, and physics colliders.
+ */
+export const NOCTURNE_BUILDING_STANDARD = Object.freeze({
+  coordinateConvention: Object.freeze({
+    handedness: 'right-handed' as const,
+    upAxis: 'Y' as const,
+    metersPerUnit: 1,
+    groundDatumY: 0,
+    originStrategy: 'building-footprint-center-at-ground-y0' as const,
+  }),
+  envelope: Object.freeze({
+    wallThicknessM: 1.6,
+    slabThicknessM: 0.48,
+    floorHeightMinM: 5.0,
+    floorHeightStandardM: 5.2,
+    floorHeightMaxM: 5.6,
+    partitionThicknessMinM: 0.34,
+    partitionThicknessMaxM: 0.38,
+  }),
+  openings: Object.freeze({
+    portalDoorWidthM: 8.4,
+    portalDoorHeightM: 4.6,
+    windowBandClearRatioMin: 0.42,
+    windowBandClearRatioMax: 0.68,
+    windowSillHeightM: 0.95,
+  }),
+  railings: Object.freeze({
+    heightM: 1.1,
+    colliderThicknessM: 0.24,
+    glassThicknessRatio: 0.45,
+    handrailHeightM: 0.1,
+    handrailThicknessRatio: 0.8,
+    handrailMinThicknessM: 0.14,
+  }),
+  materialsAndLighting: Object.freeze({
+    colorTextureSpace: 'srgb' as const,
+    dataTextureSpace: 'linear' as const,
+    emissiveTextureSpace: 'srgb' as const,
+    defaultTimeOfDayPreset: 'day' as const,
+    maxAnisotropyCap: 8,
+    perDistrictInkEdgeBudget: 46,
+    transitInkEdgeBudget: 96,
+  }),
+  collision: Object.freeze({
+    surfaceRoles: ['solid', 'walkable-support', 'non-walkable-volume', 'decorative'] as const,
+    requirePositiveFiniteBounds: true,
+    requireUniqueColliderIds: true,
+  }),
+  lod: Object.freeze({
+    levels: ['lod0', 'lod1', 'lod2', 'lod3'] as const,
+    // Distance thresholds match NocturneWorldStreamer profiles (desktop balanced/high reference)
+    interiorLoadRequiresProximityOrEnter: true,
+    mobileUsesLightweightTier: true,
+  }),
+});
+
+/** Single source of truth for elevated road bridge deck and sloped ramp alignment. */
+export const BRIDGE_DECK_STANDARD = Object.freeze({
+  deckGroupY: 6.0,
+  deckThicknessM: 1.8,
+  deckTopY: 6.9,
+  medianStripeHeightM: 0.08,
+  medianStripeLocalY: 0.94,
+  rampLengthM: 28,
+  rampThicknessM: 0.9,
+  rampOverlapM: 1.5,
+});
+
+/**
+ * Compute bridge approach ramp local transform inside a roadGroup centered at
+ * `y = BRIDGE_DECK_STANDARD.deckGroupY`.
+ *
+ * Guarantees the ramp TOP surface runs from exactly `worldY = 0.00m` at the
+ * ground end to `worldY = BRIDGE_DECK_STANDARD.deckTopY` (6.90m) at the deck end.
+ */
+export function computeBridgeRampTransform(
+  bridgeLengthM: number,
+  endDir: -1 | 1,
+): {
+  lengthHypM: number;
+  thicknessM: number;
+  localY: number;
+  localZ: number;
+  rotationX: number;
+  topStartWorldY: number;
+  topEndWorldY: number;
+} {
+  const { deckGroupY, deckTopY, rampLengthM, rampThicknessM, rampOverlapM } = BRIDGE_DECK_STANDARD;
+  const rampRiseM = deckTopY;
+  const halfThick = rampThicknessM * 0.5;
+  const lengthHypM = Math.hypot(rampLengthM, rampRiseM);
+  const pitch = Math.atan2(rampRiseM, rampLengthM);
+  const localY = -deckGroupY + rampRiseM * 0.5 - halfThick * Math.cos(pitch);
+  const localZ = endDir * (bridgeLengthM * 0.5 + rampLengthM * 0.5 - rampOverlapM);
+  const centerWorldY = deckGroupY + localY;
+  const normalYOffset = halfThick * Math.cos(pitch);
+  return {
+    lengthHypM,
+    thicknessM: rampThicknessM,
+    localY,
+    localZ,
+    rotationX: endDir * pitch,
+    topStartWorldY: centerWorldY - rampRiseM * 0.5 + normalYOffset,
+    topEndWorldY: centerWorldY + rampRiseM * 0.5 + normalYOffset,
+  };
+}
+

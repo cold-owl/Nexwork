@@ -325,7 +325,7 @@ function buildMaglevStation(
     if (st.axis === 'z') {
       roof.rotation.y = Math.PI * 0.5;
     }
-    roof.scale.set(1, 1, 0.42);
+    roof.scale.set(0.42, 1, 1);
     roof.position.y = roofY - 0.8;
     g.add(roof);
   } else if (st.roofStyle === 'timber-canopy' || st.roofStyle === 'stepped-pergola') {

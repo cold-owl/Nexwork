@@ -70,7 +70,7 @@ export function normalizeRouteKey(route: string): string {
   const rawPath = qIdx >= 0 ? noHash.slice(0, qIdx) : noHash;
   const rawSearch = qIdx >= 0 ? noHash.slice(qIdx + 1) : '';
   const prefixed = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-  const pathname = prefixed.length > 1 ? prefixed.replace(/\/+$/, '') : '/';
+  const pathname = prefixed.replace(/\/+$/, '') || '/';
   if (!rawSearch) return pathname;
   const params = new URLSearchParams(rawSearch);
   const sorted = new URLSearchParams();

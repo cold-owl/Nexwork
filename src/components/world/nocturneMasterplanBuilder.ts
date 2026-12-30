@@ -41,7 +41,12 @@ import {
   DRAFTWORK_PARK_WAYFINDER,
   computeParkAmbientMotion,
 } from '../../lib/draftworkPark';
-import { CIVIC_PLAZA_LAYOUT } from '../../lib/worldGeometryManifest';
+import {
+  BRIDGE_DECK_STANDARD,
+  CIVIC_PLAZA_LAYOUT,
+  NOCTURNE_BUILDING_STANDARD,
+  computeBridgeRampTransform,
+} from '../../lib/worldGeometryManifest';
 import {
   InteriorInstanceBatcher,
   createArchitectureKitResources,
@@ -840,7 +845,7 @@ function buildCivicEntrancePlaza(
     addBox(pg, unitBox, pool.waterW, pool.waterH, pool.waterD, mats.waterSurface, pool.plazaX, pool.waterCenterY, pool.plazaZ, false, true);
   }
   for (const lawn of lawnStrips) {
-    addBox(pg, unitBox, lawn.w, lawn.h, lawn.d, mats.foliageCanopy, lawn.plazaX, lawn.centerY, lawn.plazaZ, false, true);
+    addBox(pg, unitBox, lawn.w, lawn.h, lawn.d, mats.parkTurf, lawn.plazaX, lawn.centerY, lawn.plazaZ, false, true);
   }
 
   // Granite planter boxes with multi-tiered broadleaf trees along plaza edges (instanced globally)
@@ -1247,7 +1252,7 @@ export function buildNocturneMasterplan(
       Math.max(10, length - 12),
       mats.lightFunctionalPath,
       0,
-      isBridge ? 0.95 : 0.08,
+      isBridge ? BRIDGE_DECK_STANDARD.medianStripeLocalY : 0.08,
       0,
       false,
       false,
@@ -1260,26 +1265,23 @@ export function buildNocturneMasterplan(
         addBox(roadGroup, unitBox, 3.2, 6.2, 3.2, mats.texturedConcrete, -seg.widthM * 0.4, -3.1, zOff, false, true);
         addBox(roadGroup, unitBox, 3.2, 6.2, 3.2, mats.texturedConcrete, seg.widthM * 0.4, -3.1, zOff, false, true);
       }
-      // Sloped concrete approach ramps so bridge ends ground cleanly to road datum
-      const rampLen = 28;
-      const rampRise = 6.0;
-      const rampHyp = Math.hypot(rampLen, rampRise);
-      const rampPitch = Math.atan2(rampRise, rampLen);
-      for (const endDir of [-1, 1]) {
+      // Sloped concrete approach ramps aligned exactly to physics deckTopY (0.00m → 6.90m)
+      for (const endDir of [-1, 1] as const) {
+        const rampSpec = computeBridgeRampTransform(length, endDir);
         const ramp = addBox(
           roadGroup,
           unitBox,
           seg.widthM + 4.2,
-          0.9,
-          rampHyp,
+          rampSpec.thicknessM,
+          rampSpec.lengthHypM,
           mats.roadAsphalt,
           0,
-          -rampRise * 0.5,
-          endDir * (length * 0.5 + rampLen * 0.5 - 1.5),
+          rampSpec.localY,
+          rampSpec.localZ,
           false,
           true,
         );
-        ramp.rotation.x = endDir * rampPitch;
+        ramp.rotation.x = rampSpec.rotationX;
       }
     }
 
@@ -1355,14 +1357,7 @@ export function buildNocturneMasterplan(
     buildingSelectionMeshes.push(proxyMesh);
 
     // Crisp inked sketchbook ground perimeter frame & crown rim for Atlas hover/selection
-    const accentHexMap: Record<MegabuildingSpec['accentKey'], number> = {
-      violet: 0x4f46b8,
-      cyan: 0x2d7d76,
-      blue: 0x3b6cb5,
-      amber: 0xc76f2d,
-      white: 0x221c33,
-    };
-    const hlColor = accentHexMap[spec.accentKey] ?? 0x4f46b8;
+    const hlColor = DISTRICT_ART_DIRECTION[d.id].accentHexLight;
     const hlMat = new THREE.MeshBasicMaterial({
       color: hlColor,
       transparent: true,
@@ -1532,39 +1527,48 @@ export function buildNocturneMasterplan(
     },
   );
 
-  // Unified hand-inked architectural line pass across hero buildings & transit network
-  const inkEdgeTargets: THREE.Object3D[] = [
-    ...Object.values(districts).flatMap((h) => [h.lod3Group, h.lod1Group, h.lod0Group]),
-    physicalTransit.root,
+  // Unified hand-inked architectural line pass with fair per-district & transit budgets
+  const inkEdgeGroups: Array<{ targets: THREE.Object3D[]; maxCount: number }> = [
+    ...Object.values(districts).map((h) => ({
+      targets: [h.lod3Group, h.lod1Group, h.lod0Group],
+      maxCount: NOCTURNE_BUILDING_STANDARD.materialsAndLighting.perDistrictInkEdgeBudget,
+    })),
+    {
+      targets: [physicalTransit.root],
+      maxCount: NOCTURNE_BUILDING_STANDARD.materialsAndLighting.transitInkEdgeBudget,
+    },
   ];
   const inkEdgeCache = new WeakMap<THREE.BufferGeometry, THREE.EdgesGeometry>();
-  let inkEdgeCount = 0;
-  for (const target of inkEdgeTargets) {
-    const meshesToInk: THREE.Mesh[] = [];
-    target.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && !(obj instanceof THREE.InstancedMesh) && obj.visible) {
-        const mat = obj.material;
-        if (mat instanceof THREE.MeshToonMaterial && !mat.transparent) {
-          meshesToInk.push(obj);
+  for (const group of inkEdgeGroups) {
+    let groupInkCount = 0;
+    for (const target of group.targets) {
+      if (groupInkCount >= group.maxCount) break;
+      const meshesToInk: THREE.Mesh[] = [];
+      target.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && !(obj instanceof THREE.InstancedMesh) && obj.visible) {
+          const mat = obj.material;
+          if (mat instanceof THREE.MeshToonMaterial && !mat.transparent) {
+            meshesToInk.push(obj);
+          }
         }
+      });
+      for (const mesh of meshesToInk) {
+        if (groupInkCount >= group.maxCount) break;
+        const geo = mesh.geometry;
+        const posAttr = geo.getAttribute('position');
+        if (!posAttr || posAttr.count > 260) continue;
+        let edges = inkEdgeCache.get(geo);
+        if (!edges) {
+          edges = new THREE.EdgesGeometry(geo, 32);
+          inkEdgeCache.set(geo, edges);
+          extraDisposables.push(edges);
+        }
+        const line = new THREE.LineSegments(edges, mats.inkLineMat);
+        line.renderOrder = 1;
+        line.raycast = () => {};
+        mesh.add(line);
+        groupInkCount += 1;
       }
-    });
-    for (const mesh of meshesToInk) {
-      if (inkEdgeCount >= 420) break;
-      const geo = mesh.geometry;
-      const posAttr = geo.getAttribute('position');
-      if (!posAttr || posAttr.count > 260) continue;
-      let edges = inkEdgeCache.get(geo);
-      if (!edges) {
-        edges = new THREE.EdgesGeometry(geo, 32);
-        inkEdgeCache.set(geo, edges);
-        extraDisposables.push(edges);
-      }
-      const line = new THREE.LineSegments(edges, mats.inkLineMat);
-      line.renderOrder = 1;
-      line.raycast = () => {};
-      mesh.add(line);
-      inkEdgeCount += 1;
     }
   }
 
@@ -1638,10 +1642,13 @@ export function buildNocturneMasterplan(
     if (lightingNow - lastOccupancyLightingUpdateMs >= 200) {
       lastOccupancyLightingUpdateMs = lightingNow;
       const interiorLightingEnabled = QUALITY_PROFILES[activeStreamingProfileId].enableInteriorLighting;
+      const baseLantern = mats.lightPrimaryWarm.emissiveIntensity;
       for (const [districtId, interior] of activeInteriors.entries()) {
         const spec = districts[districtId].spec;
         const dist = Math.hypot(playerX - spec.worldCenterX, playerZ - spec.worldCenterZ);
-        const targetIntensity = interiorLightingEnabled ? (dist < 82 ? 1.1 : 0.48) : 0.18;
+        const targetIntensity = interiorLightingEnabled
+          ? (dist < 82 ? Math.min(0.95, baseLantern * 1.05) : baseLantern * 0.55)
+          : Math.min(0.12, baseLantern * 0.45);
         for (const m of interior.occupancyMats) {
           const delta = targetIntensity - m.emissiveIntensity;
           if (Math.abs(delta) > 0.003) m.emissiveIntensity += delta * 0.42;

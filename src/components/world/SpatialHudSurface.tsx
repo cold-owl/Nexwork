@@ -242,20 +242,15 @@ export function SpatialHudSurfaceBar({
       className="fixed bottom-4 right-4 z-30 flex items-center bg-canvas/92 border border-[var(--sketch-outline)]/35 text-ink divide-x divide-[var(--sketch-outline)]/22"
     >
       {!readMode ? (
-        <>
-          <span className="hidden sm:inline px-2.5 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.09em] text-ink-muted">
-            WASD move · Drag outside to look
-          </span>
-          <button
-            type="button"
-            onClick={handleResetView}
-            data-testid="spatial-hud-reset-view"
-            className="h-8 px-2.5 inline-flex items-center gap-1.5 text-[11px] font-medium hover:bg-accent-soft transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" aria-hidden="true" />
-            <span>Reset view</span>
-          </button>
-        </>
+        <button
+          type="button"
+          onClick={handleResetView}
+          data-testid="spatial-hud-reset-view"
+          className="min-h-[36px] px-3 inline-flex items-center gap-1.5 text-[11.5px] font-medium hover:bg-accent-soft transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
+        >
+          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Reset view</span>
+        </button>
       ) : null}
       <button
         type="button"

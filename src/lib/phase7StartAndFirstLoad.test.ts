@@ -1,0 +1,202 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  deriveWorldLifecycle,
+  getWorldArrivalSnapshot,
+  isOrientationAwayFromArrival,
+  publishArrivalHomeRoam,
+  publishArrivalLifecycle,
+  publishArrivalOrientation,
+  publishArrivalTransit,
+  resetArrivalForHomeReturn,
+  resetWorldArrivalStoreForTests,
+  shouldHideLandingSignposts,
+  subscribeWorldArrival,
+} from './worldArrivalState';
+import type { NocturneOrientationSnapshot } from './nocturneEvents';
+
+function makeOrientation(overrides: Partial<NocturneOrientationSnapshot> = {}): NocturneOrientationSnapshot {
+  return {
+    cameraMode: 'third-person',
+    districtId: 'central-nexus',
+    districtName: 'Central Nexus',
+    buildingName: 'Arrival Courtyard',
+    floorIndex: 0,
+    floorLabel: 'Ground',
+    roomName: 'Grand Arrival Atrium',
+    insideBuilding: false,
+    grounded: true,
+    playerX: 0,
+    playerY: 0,
+    playerZ: 0,
+    headingDeg: 0,
+    nearbyInteractable: null,
+    activeElevator: null,
+    speedMps: 0,
+    isRunning: false,
+    pointerLocked: false,
+    ...overrides,
+  };
+}
+
+test('1. deriveWorldLifecycle returns explicit loading, ready, fallback, and error states', () => {
+  assert.equal(
+    deriveWorldLifecycle({ full3DEligible: true, worldReady: false, worldFallback: false, worldError: null }),
+    'loading',
+  );
+  assert.equal(
+    deriveWorldLifecycle({ full3DEligible: true, worldReady: true, worldFallback: false, worldError: null }),
+    'ready',
+  );
+  assert.equal(
+    deriveWorldLifecycle({ full3DEligible: false, worldReady: true, worldFallback: true, worldError: null }),
+    'fallback',
+  );
+  assert.equal(
+    deriveWorldLifecycle({ full3DEligible: true, worldReady: false, worldFallback: true, worldError: null }),
+    'fallback',
+  );
+  assert.equal(
+    deriveWorldLifecycle({
+      full3DEligible: true,
+      worldReady: false,
+      worldFallback: true,
+      worldError: 'WebGL could not start',
+    }),
+    'error',
+  );
+});
+
+test('2. Arrival screen NEVER hides into an empty state during loading, fallback, error, or mobile mode', () => {
+  // Even if stale flags say away/roaming/transit, non-ready states keep arrival UI visible.
+  for (const lifecycle of ['loading', 'fallback', 'error'] as const) {
+    assert.equal(
+      shouldHideLandingSignposts({
+        lifecycle,
+        inTransit: true,
+        awayFromArrival: true,
+        homeRoam: true,
+        full3DEligible: true,
+      }),
+      false,
+      `Must never hide landing signposts while lifecycle=${lifecycle}`,
+    );
+  }
+  // Mobile lite map always keeps arrival signposts visible.
+  assert.equal(
+    shouldHideLandingSignposts({
+      lifecycle: 'ready',
+      inTransit: true,
+      awayFromArrival: true,
+      homeRoam: true,
+      full3DEligible: false,
+    }),
+    false,
+  );
+  // Desktop 3D ready hides cleanly ONLY while actively roaming, in transit, or away.
+  assert.equal(
+    shouldHideLandingSignposts({
+      lifecycle: 'ready',
+      inTransit: false,
+      awayFromArrival: false,
+      homeRoam: false,
+      full3DEligible: true,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldHideLandingSignposts({
+      lifecycle: 'ready',
+      inTransit: false,
+      awayFromArrival: false,
+      homeRoam: true,
+      full3DEligible: true,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldHideLandingSignposts({
+      lifecycle: 'ready',
+      inTransit: true,
+      awayFromArrival: false,
+      homeRoam: false,
+      full3DEligible: true,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldHideLandingSignposts({
+      lifecycle: 'ready',
+      inTransit: false,
+      awayFromArrival: true,
+      homeRoam: false,
+      full3DEligible: true,
+    }),
+    true,
+  );
+});
+
+test('3. Arrival store preserves events fired before LandingPage mounts and resets cleanly on home return', () => {
+  resetWorldArrivalStoreForTests();
+  const seen: string[] = [];
+  const unsub = subscribeWorldArrival((snap) => {
+    seen.push(`${snap.lifecycle}:${snap.homeRoam}:${snap.inTransit}:${snap.awayFromArrival}`);
+  });
+
+  // Simulate events arriving before LandingPage subscribes
+  publishArrivalLifecycle('ready', null);
+  publishArrivalOrientation(makeOrientation({ districtId: 'task-court', floorLabel: 'Level 1' }));
+  assert.equal(getWorldArrivalSnapshot().awayFromArrival, true);
+  assert.equal(isOrientationAwayFromArrival(makeOrientation({ floorLabel: 'Subway Platform' })), true);
+  assert.equal(isOrientationAwayFromArrival(makeOrientation({ districtId: 'central-nexus', floorLabel: 'Ground' })), false);
+
+  publishArrivalTransit({ active: true, fromDistrictId: 'central-nexus', toDistrictId: 'archive', progress: 0.4 } as never);
+  assert.equal(getWorldArrivalSnapshot().inTransit, true);
+
+  publishArrivalHomeRoam(true);
+  assert.equal(getWorldArrivalSnapshot().homeRoam, true);
+  assert.equal(getWorldArrivalSnapshot().awayFromArrival, false);
+
+  // Returning home clears transient flags cleanly
+  resetArrivalForHomeReturn();
+  const after = getWorldArrivalSnapshot();
+  assert.equal(after.homeRoam, false);
+  assert.equal(after.inTransit, false);
+  assert.equal(after.awayFromArrival, false);
+  assert.ok(seen.length >= 4);
+  unsub();
+});
+
+test('4. LandingPage, WorldContext, SpatialWorldCanvas, and AppLayout wire authoritative first-load flow', () => {
+  const landingSrc = readFileSync(resolve(process.cwd(), 'src/pages/LandingPage.tsx'), 'utf8');
+  const worldCtxSrc = readFileSync(resolve(process.cwd(), 'src/app/WorldContext.tsx'), 'utf8');
+  const canvasSrc = readFileSync(resolve(process.cwd(), 'src/components/world/SpatialWorldCanvas.tsx'), 'utf8');
+  const layoutSrc = readFileSync(resolve(process.cwd(), 'src/components/layout/AppLayout.tsx'), 'utf8');
+  const liteMapSrc = readFileSync(resolve(process.cwd(), 'src/components/world/SpatialLiteWorldMap.tsx'), 'utf8');
+  const topBarSrc = readFileSync(resolve(process.cwd(), 'src/components/world/UnifiedTopBar.tsx'), 'utf8');
+
+  // LandingPage rehydrates synchronously & offers all 4 first actions
+  assert.ok(landingSrc.includes('getWorldArrivalSnapshot()'));
+  assert.ok(landingSrc.includes('shouldHideLandingSignposts('));
+  assert.ok(landingSrc.includes('Walk streets'));
+  assert.ok(landingSrc.includes('district-signpost-'));
+  assert.ok(landingSrc.includes('landing-resume-link'));
+  assert.ok(landingSrc.includes('landing-workstations-button'));
+  assert.ok(landingSrc.includes('world-retry-3d-button'));
+  assert.equal(landingSrc.includes('NOCTURNE_ORIENTATION_EVENT'), false);
+
+  // WorldContext bridges events into authoritative arrival store before LandingPage mounts
+  assert.ok(worldCtxSrc.includes('publishArrivalOrientation'));
+  assert.ok(worldCtxSrc.includes('publishArrivalTransit'));
+  assert.ok(worldCtxSrc.includes('publishArrivalHomeRoam'));
+  assert.ok(worldCtxSrc.includes('resetArrivalForHomeReturn'));
+
+  // SpatialWorldCanvas shows interactive lite map while WebGL initializes (never blank!)
+  assert.ok(canvasSrc.includes('draftwork-world-loading-map'));
+  assert.ok(canvasSrc.includes('setWorldError('));
+  assert.ok(layoutSrc.includes('data-world-lifecycle={worldLifecycle}'));
+  assert.ok(liteMapSrc.includes('lite-map-return-nexus'));
+  assert.ok(topBarSrc.includes('draftwork:open-locations'));
+});

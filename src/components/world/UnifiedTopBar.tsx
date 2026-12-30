@@ -58,6 +58,14 @@ import {
   queryUnifiedWorld,
   type UnifiedSearchResult,
 } from '../../lib/unifiedSearch';
+import {
+  getShortcutHint,
+  isMacPlatform,
+  matchShortcutEvent,
+  readDisabledShortcutIds,
+  readRecentLocationIds,
+  recordRecentLocationId,
+} from '../../lib/worldShortcutRegistry';
 import { SpatialSettingsPanel } from '../settings/SpatialSettingsPanel';
 import { IllustratedSketchEmblem } from './IllustratedSketchEmblem';
 
@@ -114,6 +122,11 @@ export function UnifiedTopBar() {
   const [expandedDistrictId, setExpandedDistrictId] = useState<MasterplanDistrictId | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [disabledShortcuts, setDisabledShortcuts] = useState<Set<string>>(() =>
+    readDisabledShortcutIds(),
+  );
+  const [recentRoomIds, setRecentRoomIds] = useState<string[]>(() => readRecentLocationIds());
+  const isMac = useMemo(() => isMacPlatform(), []);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -121,6 +134,12 @@ export function UnifiedTopBar() {
   const moreWrapRef = useRef<HTMLDivElement | null>(null);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const switcherButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const onShortcutsChanged = () => setDisabledShortcuts(readDisabledShortcutIds());
+    window.addEventListener('draftwork:shortcuts-changed', onShortcutsChanged);
+    return () => window.removeEventListener('draftwork:shortcuts-changed', onShortcutsChanged);
+  }, []);
 
   useEffect(() => {
     if (!worldEligible && settingsOpen) {
@@ -156,21 +175,13 @@ export function UnifiedTopBar() {
     }
   }, []);
 
-  // Global keyboard shortcuts + escape arbitration + outside click dismissal
+  // Global keyboard shortcuts (authoritative registry) + escape arbitration + outside click dismissal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isEditable =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (matchShortcutEvent('global.search.palette', e, { disabledIds: disabledShortcuts })) {
         e.preventDefault();
         focusPrimarySearch();
-      } else if (!isEditable && e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      } else if (matchShortcutEvent('global.search.slash', e, { disabledIds: disabledShortcuts })) {
         e.preventDefault();
         focusPrimarySearch();
       }
@@ -178,6 +189,14 @@ export function UnifiedTopBar() {
 
     const onOpenPalette = () => {
       focusPrimarySearch();
+    };
+
+    const onOpenLocations = () => {
+      setSearchOpen(false);
+      setMobileSearchOpen(false);
+      setMoreOpen(false);
+      setSettingsOpen(false);
+      setSwitcherOpen(true);
     };
 
     const onClickOutside = (e: MouseEvent) => {
@@ -220,6 +239,7 @@ export function UnifiedTopBar() {
             }
             if (settingsOpen) {
               setSettingsOpen(false);
+              moreButtonRef.current?.focus();
               return true;
             }
             if (switcherOpen) {
@@ -235,14 +255,16 @@ export function UnifiedTopBar() {
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('draftwork:open-palette', onOpenPalette);
+    window.addEventListener('draftwork:open-locations', onOpenLocations);
     document.addEventListener('mousedown', onClickOutside);
     return () => {
       for (const cleanup of cleanups) cleanup();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('draftwork:open-palette', onOpenPalette);
+      window.removeEventListener('draftwork:open-locations', onOpenLocations);
       document.removeEventListener('mousedown', onClickOutside);
     };
-  }, [searchOpen, mobileSearchOpen, switcherOpen, settingsOpen, moreOpen, focusPrimarySearch]);
+  }, [searchOpen, mobileSearchOpen, switcherOpen, settingsOpen, moreOpen, disabledShortcuts, focusPrimarySearch]);
 
   // Query live backend search only when user types 2+ chars
   useEffect(() => {
@@ -466,42 +488,50 @@ export function UnifiedTopBar() {
     [favoriteWorkstations, currentRoom.roomId, openPhysicalDestination],
   );
 
-  // Ctrl/⌘ + Shift + Left/Right switches directly between pinned physical rooms.
+  // Track recently visited physical rooms for fast 1-click return inside universal search.
+  useEffect(() => {
+    if (!currentRoom.roomId || isHomeRoute) return;
+    setRecentRoomIds((prev) => {
+      if (prev[0] === currentRoom.roomId) return prev;
+      return recordRecentLocationId(currentRoom.roomId, prev);
+    });
+  }, [currentRoom.roomId, isHomeRoute]);
+
+  const recentLocations = useMemo(
+    () =>
+      recentRoomIds.flatMap((roomId) => {
+        if (roomId === currentRoom.roomId) return [];
+        const room = getEndpointRoomByRoomId(roomId);
+        if (!room) return [];
+        const route = resolveDynamicRouteWithContext(room, dynamicRouteContext);
+        return route ? [{ ...room, route }] : [];
+      }),
+    [recentRoomIds, currentRoom.roomId, dynamicRouteContext],
+  );
+
+  // Authoritative shortcut-registry binding for switching between pinned physical rooms.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        !(e.ctrlKey || e.metaKey) ||
-        !e.shiftKey ||
-        e.altKey ||
-        e.repeat ||
-        (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')
-      ) {
-        return;
+      if (matchShortcutEvent('global.workstation.next', e, { disabledIds: disabledShortcuts })) {
+        if (switchPinnedWorkstation('next')) e.preventDefault();
+      } else if (matchShortcutEvent('global.workstation.prev', e, { disabledIds: disabledShortcuts })) {
+        if (switchPinnedWorkstation('previous')) e.preventDefault();
       }
-      const target = e.target as HTMLElement | null;
-      const isEditable =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
-      if (isEditable) return;
-
-      const direction = e.key === 'ArrowRight' ? 'next' : 'previous';
-      if (switchPinnedWorkstation(direction)) e.preventDefault();
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [switchPinnedWorkstation]);
+  }, [switchPinnedWorkstation, disabledShortcuts]);
 
   const nextPinnedWorkstation = getNextPinnedWorkstation(
     favoriteWorkstations,
     currentRoom.roomId,
     'next',
   );
+  const nextPinHint = getShortcutHint('global.workstation.next', isMac);
+  const searchShortcutHint = getShortcutHint('global.search.palette', isMac);
   const switchWorkstationTitle = nextPinnedWorkstation
-    ? `Next workstation: ${nextPinnedWorkstation.workstationLabel} · ${nextPinnedWorkstation.buildingName} (Ctrl/⌘+Shift+→)`
+    ? `Next workstation: ${nextPinnedWorkstation.workstationLabel} · ${nextPinnedWorkstation.buildingName} (${nextPinHint})`
     : favoriteWorkstations.length > 0
       ? 'Pin another workstation to enable one-click switching'
       : 'Pin workstations from Locations to enable one-click switching';
@@ -516,8 +546,8 @@ export function UnifiedTopBar() {
       className="max-h-[65vh] overflow-y-auto bg-canvas border border-[var(--sketch-outline)]/35 shadow-lg divide-y divide-line"
     >
       {!query.trim() && favoriteWorkstations.length > 0 ? (
-        <div className="px-3.5 py-2 bg-[var(--bg-secondary)]/55">
-          <p className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-ink-muted mb-1.5">
+        <div className="px-3.5 py-2.5 bg-[var(--bg-secondary)]/55" data-testid="search-pinned-workstations">
+          <p className="text-[11px] font-semibold text-ink-muted mb-1.5">
             Pinned workstations
           </p>
           <div className="flex flex-wrap gap-x-3 gap-y-1">
@@ -534,11 +564,39 @@ export function UnifiedTopBar() {
                     mode: 'room',
                   })
                 }
-                className={`min-h-[30px] text-[11.5px] font-semibold cursor-pointer hover:text-accent ${
+                className={`min-h-[32px] text-[12px] font-semibold cursor-pointer hover:text-accent ${
                   ws.roomId === currentRoom.roomId ? 'text-accent' : 'text-ink'
                 }`}
               >
                 {ws.workstationLabel}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {!query.trim() && recentLocations.length > 0 ? (
+        <div className="px-3.5 py-2.5" data-testid="search-recent-locations">
+          <p className="text-[11px] font-semibold text-ink-muted mb-1.5">
+            Recent locations
+          </p>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {recentLocations.slice(0, 4).map((loc) => (
+              <button
+                key={loc.roomId}
+                type="button"
+                onClick={() =>
+                  openPhysicalDestination({
+                    route: loc.route,
+                    districtId: loc.districtId,
+                    buildingId: loc.buildingId,
+                    roomId: loc.roomId,
+                    mode: 'room',
+                  })
+                }
+                className="min-h-[32px] text-[12px] font-medium text-ink hover:text-accent cursor-pointer"
+              >
+                {loc.roomName}
               </button>
             ))}
           </div>
@@ -672,7 +730,7 @@ export function UnifiedTopBar() {
               style={{ backgroundColor: accentColor }}
               aria-hidden="true"
             />
-            <span className="text-[12px] font-bold truncate max-w-[100px] sm:max-w-[150px]">
+            <span className="text-[12px] font-bold truncate max-w-[132px] sm:max-w-[165px]">
               {isHomeRoute ? 'Central Nexus' : routeLabel}
             </span>
             {!isHomeRoute ? (
@@ -743,13 +801,13 @@ export function UnifiedTopBar() {
                 <X className="w-3 h-3" aria-hidden="true" />
               </button>
             ) : (
-              <kbd className="hidden md:inline font-mono text-[9.5px] text-ink-muted shrink-0">
-                ⌘K
+              <kbd className="hidden md:inline font-mono text-[10px] text-ink-muted shrink-0">
+                {searchShortcutHint}
               </kbd>
             )}
           </div>
 
-          {searchOpen ? (
+          {searchOpen && !mobileSearchOpen ? (
             <div
               className="absolute left-0 right-0 top-[35px]"
               style={{ zIndex: SPATIAL_DEPTH_LAYERS['hud-modal'].zIndex }}
@@ -834,7 +892,9 @@ export function UnifiedTopBar() {
                 : switchWorkstationTitle
             }
             title={switchWorkstationTitle}
-            className="h-9 sm:h-8 px-1.5 text-ink-secondary hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            className={`h-9 sm:h-8 px-1.5 text-ink-secondary hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${
+              favoriteWorkstations.length > 0 ? 'inline-flex' : 'hidden sm:inline-flex'
+            }`}
           >
             <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
             {favoriteWorkstations.length > 0 ? (
@@ -1013,6 +1073,7 @@ export function UnifiedTopBar() {
               aria-expanded={true}
               aria-controls="unified-search-listbox"
               aria-label="Search locations, rooms, projects, and lessons"
+              data-testid="mobile-search-input"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -1077,8 +1138,11 @@ export function UnifiedTopBar() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSwitcherOpen(false)}
-                  className="w-9 h-9 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer"
+                  onClick={() => {
+                    setSwitcherOpen(false);
+                    switcherButtonRef.current?.focus();
+                  }}
+                  className="w-9 h-9 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
                   aria-label="Close location switcher"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
@@ -1407,8 +1471,11 @@ export function UnifiedTopBar() {
               <span className="font-display text-sm font-bold tracking-tight">Display &amp; Rendering</span>
               <button
                 type="button"
-                onClick={() => setSettingsOpen(false)}
-                className="w-9 h-9 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  moreButtonRef.current?.focus();
+                }}
+                className="w-9 h-9 text-ink-secondary hover:text-ink flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
                 aria-label="Close display settings"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
