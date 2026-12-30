@@ -372,8 +372,6 @@ export class NocturneRealtimeHubDO {
       }
       if (canSee) {
         safeSend(peerWs, update);
-      } else if (peer.userId !== sender.userId) {
-        safeSend(peerWs, { type: 'presence:leave', userId: sender.userId });
       }
     }
   }
@@ -688,10 +686,13 @@ export class NocturneRealtimeHubDO {
         if (msg.buildingId) att.participant.buildingId = msg.buildingId;
         if (msg.stationId) att.participant.stationId = msg.stationId;
       }
+      const wasInWorld = att.participant.inWorld !== false;
       att.participant.inWorld = true;
       att.participant.updatedAt = nowMs;
       this.writeAttachment(ws, att);
-      await this.broadcastPresencePosition(att, nowMs);
+      // Re-entry must re-establish full avatar identity after world:leave.
+      if (wasInWorld) await this.broadcastPresencePosition(att, nowMs);
+      else await this.broadcastPresenceUpdate(att, nowMs);
       return;
     }
 
