@@ -950,9 +950,10 @@ export default function SpatialWorldCanvas() {
       );
       // Keep the energy fragments visible throughout the sequence, but never
       // place the vehicle body in front of the first-person eye camera.
-      hoverVehicle.setVisible(
-        (Boolean(worldFormState.transition) || vehicleMix > 0.48) && !isFirstPersonEyeCamActive,
-      );
+      hoverVehicle.setVisible(Boolean(worldFormState.transition) || vehicleMix > 0.48);
+      // Keep transformation energy visible in first person, but never put the hull
+      // between the eye camera and the world.
+      hoverVehicle.setBodyVisible(!isFirstPersonEyeCamActive);
     };
     let previousCharacterAnimYaw = playerState.yaw;
     const syncLocalCharacter = (dtSec: number) => {
