@@ -221,11 +221,25 @@ test('4. LandingPage, WorldContext, SpatialWorldCanvas, and AppLayout wire autho
   assert.ok(landingSrc.includes('NOCTURNE_HOME_ROAM_EVENT'));
   assert.equal(landingSrc.includes('NOCTURNE_ORIENTATION_EVENT'), false);
 
-  // WorldContext bridges events into authoritative arrival store before LandingPage mounts
+  // WorldContext bridges events into authoritative arrival store before LandingPage mounts.
+  // Every explicit root-navigation entry point clears stale away/roaming state.
   assert.ok(worldCtxSrc.includes('publishArrivalOrientation'));
   assert.ok(worldCtxSrc.includes('publishArrivalTransit'));
   assert.ok(worldCtxSrc.includes('publishArrivalHomeRoam'));
   assert.ok(worldCtxSrc.includes('resetArrivalForHomeReturn'));
+  const beginWorldTravelStart = worldCtxSrc.indexOf('const beginWorldTravel');
+  const beginWorldTravelEnd = worldCtxSrc.indexOf('const travelToPhysicalDestination', beginWorldTravelStart);
+  const beginWorldTravelSrc = worldCtxSrc.slice(beginWorldTravelStart, beginWorldTravelEnd);
+  assert.ok(beginWorldTravelSrc.includes("if (targetKey === '/')"));
+  assert.ok(beginWorldTravelSrc.includes('resetArrivalForHomeReturn()'));
+  assert.ok(beginWorldTravelSrc.includes('NOCTURNE_HOME_ROAM_EVENT'));
+
+  const beginInAppStart = worldCtxSrc.indexOf('const beginInAppNavigation');
+  const beginInAppEnd = worldCtxSrc.indexOf('Authoritative global bridge', beginInAppStart);
+  const beginInAppSrc = worldCtxSrc.slice(beginInAppStart, beginInAppEnd);
+  assert.ok(beginInAppSrc.includes("if (targetKey === '/')"));
+  assert.ok(beginInAppSrc.includes('resetArrivalForHomeReturn()'));
+  assert.ok(beginInAppSrc.includes('NOCTURNE_HOME_ROAM_EVENT'));
 
   // SpatialWorldCanvas shows interactive lite map while WebGL initializes (never blank!)
   assert.ok(canvasSrc.includes('draftwork-world-loading-map'));

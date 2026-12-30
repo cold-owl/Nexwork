@@ -479,6 +479,10 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const beginWorldTravel = useCallback(
     (targetRoute?: string) => {
       const targetKey = normalizeTargetRoute(targetRoute);
+      if (targetKey === '/') {
+        resetArrivalForHomeReturn();
+        window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
+      }
       cancelPortalIfCompeting(targetKey);
       const isSameRoute =
         !targetKey || matchesPendingIntentTarget(targetKey, location.routeKey, location.pathname);
@@ -596,6 +600,8 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       const targetKey = normalizeTargetRoute(targetRoute);
       cancelPortalIfCompeting(targetKey);
       if (targetKey === '/') {
+        resetArrivalForHomeReturn();
+        window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: false } }));
         const isSameRoute = location.isHome;
         pendingIntentRef.current = isSameRoute ? null : { intent: 'world-travel', targetPath: '/' };
         setIntentImmediate('world-travel');
