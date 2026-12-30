@@ -130,9 +130,11 @@ export function useFocusMode(): FocusModeContextValue {
 }
 
 function TransitionProgressChrome({
+  visible,
   reducedMotion,
   panelAccent,
 }: {
+  visible: boolean;
   reducedMotion: boolean;
   panelAccent: string;
 }) {
@@ -153,7 +155,7 @@ function TransitionProgressChrome({
     );
   }, [transitionState, reducedMotion]);
 
-  if (!transitionState.active || reducedMotion) return null;
+  if (!visible || !transitionState.active || reducedMotion) return null;
   return (
     <div
       aria-hidden="true"
@@ -843,12 +845,11 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
         {/* Minimal Global Top Bar — The ONLY persistent global utility layer */}
         <UnifiedTopBar />
-        {worldEligible ? (
-          <TransitionProgressChrome
-            reducedMotion={capabilities.reducedMotion}
-            panelAccent={panelAccent}
-          />
-        ) : null}
+        <TransitionProgressChrome
+          visible={worldEligible}
+          reducedMotion={capabilities.reducedMotion}
+          panelAccent={panelAccent}
+        />
         <OfflineIndicator />
 
         {pendingInvite ? (
