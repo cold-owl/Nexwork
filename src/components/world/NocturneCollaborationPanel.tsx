@@ -41,10 +41,11 @@ import {
   type PresenceAvailability,
   type PresenceVisibility,
 } from '../../lib/nocturnePersonalization';
-import { isPublicRoomScope, type RemoteParticipant } from '../../lib/nocturneRealtime';
+import { isPublicRoomScope, type PresencePositionUpdate, type RemoteParticipant } from '../../lib/nocturneRealtime';
 import { resolveParticipantLocationTarget } from '../../lib/worldLocationIdentity';
 import {
   NOCTURNE_APPROACH_PARTICIPANT_EVENT,
+  NOCTURNE_REMOTE_POSITION_EVENT,
   NOCTURNE_ATLAS_COMMAND_EVENT,
   NOCTURNE_ENTER_CAFETERIA_EVENT,
   NOCTURNE_ENTER_PARK_EVENT,
@@ -97,6 +98,7 @@ const AVAILABILITY_DOT: Record<PresenceAvailability, string> = {
 };
 
 const PROFILE_CACHE_TTL_MS = 5 * 60 * 1000;
+const PARTICIPANT_POSITION_UI_INTERVAL_MS = 250;
 const MAIN_TABS: readonly ('room' | 'people' | 'me')[] = ['room', 'people', 'me'];
 
 const FOCUS_RING =
@@ -143,6 +145,9 @@ export function NocturneCollaborationPanel({
   const [profilesByUsername, setProfilesByUsername] = useState<
     Record<string, ParticipantProfileEntry>
   >({});
+  const [positionOverrides, setPositionOverrides] = useState<Map<string, PresencePositionUpdate>>(
+    () => new Map(),
+  );
 
   const panelRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -155,6 +160,8 @@ export function NocturneCollaborationPanel({
   const backButtonRef = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
   const inflightProfilesRef = useRef<Set<string>>(new Set());
+  const pendingPositionsRef = useRef<Map<string, PresencePositionUpdate>>(new Map());
+  const positionFlushTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -162,6 +169,78 @@ export function NocturneCollaborationPanel({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const flushPendingPositions = () => {
+      positionFlushTimerRef.current = null;
+      if (pendingPositionsRef.current.size === 0) return;
+      const updates = pendingPositionsRef.current;
+      pendingPositionsRef.current = new Map();
+      setPositionOverrides((previous) => {
+        let next: Map<string, PresencePositionUpdate> | null = null;
+        for (const [userId, update] of updates) {
+          const existing = (next ?? previous).get(userId);
+          if (existing && existing.updatedAt >= update.updatedAt) continue;
+          next ??= new Map(previous);
+          next.set(userId, update);
+        }
+        return next ?? previous;
+      });
+    };
+
+    const onRemotePosition = (event: Event) => {
+      const update = (event as CustomEvent<PresencePositionUpdate>).detail;
+      if (
+        !update ||
+        update.type !== 'presence:position' ||
+        typeof update.userId !== 'string' ||
+        !Number.isFinite(update.x) ||
+        !Number.isFinite(update.y) ||
+        !Number.isFinite(update.z) ||
+        !Number.isFinite(update.yaw) ||
+        !Number.isFinite(update.updatedAt)
+      ) {
+        return;
+      }
+
+      const pending = pendingPositionsRef.current.get(update.userId);
+      if (!pending || update.updatedAt > pending.updatedAt) {
+        pendingPositionsRef.current.set(update.userId, update);
+      }
+      if (positionFlushTimerRef.current === null) {
+        positionFlushTimerRef.current = window.setTimeout(
+          flushPendingPositions,
+          PARTICIPANT_POSITION_UI_INTERVAL_MS,
+        );
+      }
+    };
+
+    window.addEventListener(NOCTURNE_REMOTE_POSITION_EVENT, onRemotePosition);
+    return () => {
+      window.removeEventListener(NOCTURNE_REMOTE_POSITION_EVENT, onRemotePosition);
+      if (positionFlushTimerRef.current !== null) {
+        window.clearTimeout(positionFlushTimerRef.current);
+        positionFlushTimerRef.current = null;
+      }
+      pendingPositionsRef.current.clear();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (positionOverrides.size === 0) return;
+    const activeIds = new Set(participants.map((participant) => participant.userId));
+    setPositionOverrides((previous) => {
+      let next: Map<string, PresencePositionUpdate> | null = null;
+      for (const userId of previous.keys()) {
+        if (activeIds.has(userId)) continue;
+        next ??= new Map(previous);
+        next.delete(userId);
+      }
+      return next ?? previous;
+    });
+  }, [participants, positionOverrides.size]);
 
   // Capture & restore focus cleanly when the panel opens/closes
   useEffect(() => {
@@ -294,10 +373,35 @@ export function NocturneCollaborationPanel({
     [profilesByUsername],
   );
 
+  // Apply the panel's low-frequency movement snapshot so proximity and
+  // "approach" actions use current positions without rerendering the whole app
+  // at the network's 13 Hz movement cadence.
+  const participantsWithCurrentPositions = useMemo(
+    () =>
+      participants.map((participant) => {
+        const position = positionOverrides.get(participant.userId);
+        if (!position || position.updatedAt <= participant.updatedAt) return participant;
+        return {
+          ...participant,
+          districtId: position.districtId,
+          roomId: position.roomId,
+          locationKind: position.locationKind ?? undefined,
+          buildingId: position.buildingId ?? undefined,
+          stationId: position.stationId ?? undefined,
+          x: position.x,
+          y: position.y,
+          z: position.z,
+          yaw: position.yaw,
+          updatedAt: position.updatedAt,
+        };
+      }),
+    [participants, positionOverrides],
+  );
+
   // Sort & filter visible participants with privacy rules applied
   const sortedParticipants = useMemo(
-    () => sortParticipantsByProximity(participants, selfUserId, playerPos, currentRoomScope),
-    [participants, selfUserId, playerPos, currentRoomScope],
+    () => sortParticipantsByProximity(participantsWithCurrentPositions, selfUserId, playerPos, currentRoomScope),
+    [participantsWithCurrentPositions, selfUserId, playerPos, currentRoomScope],
   );
 
   const discovery = useMemo(
