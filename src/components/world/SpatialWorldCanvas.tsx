@@ -4008,7 +4008,18 @@ export default function SpatialWorldCanvas() {
           : null
         : target.route;
       let unavailableReason: string | null = null;
-      if (target.kind === 'door' && (!target.doorId || !physicsWorld.doors.some((door) => door.id === target.doorId))) {
+      const characterScaleInteraction =
+        target.kind === 'elevator-call' ||
+        target.kind === 'elevator-panel' ||
+        target.kind === 'route-portal' ||
+        target.kind === 'workstation' ||
+        target.kind === 'display' ||
+        target.kind === 'transit-terminal' ||
+        target.kind === 'maglev-board' ||
+        target.kind === 'pod-board';
+      if (worldFormState.form === 'vehicle' && characterScaleInteraction) {
+        unavailableReason = 'Switch back to character form before entering rooms or public transit.';
+      } else if (target.kind === 'door' && (!target.doorId || !physicsWorld.doors.some((door) => door.id === target.doorId))) {
         unavailableReason = 'This door is temporarily unavailable.';
       } else if (
         target.kind === 'elevator-call' &&
