@@ -316,6 +316,87 @@ export function pruneStaleRemoteAvatars(
   return removed;
 }
 
+function compareRemoteAvatarDistance(
+  a: RemoteAvatarRuntimeState,
+  b: RemoteAvatarRuntimeState,
+): number {
+  const distanceDelta = a.distanceToViewerM - b.distanceToViewerM;
+  if (distanceDelta !== 0) return distanceDelta;
+  return a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0;
+}
+
+/**
+ * Partition by distance and sort only the visible prefix. The common case keeps
+ * at most 24 avatars, so this avoids sorting every tracked peer on every frame.
+ * Median-of-three pivoting avoids the pathological behavior of sorted inputs.
+ */
+function selectNearestRemoteAvatarPrefix(
+  entries: RemoteAvatarRuntimeState[],
+  count: number,
+): void {
+  if (count <= 0 || count >= entries.length) return;
+
+  const target = count - 1;
+  let left = 0;
+  let right = entries.length - 1;
+
+  while (left < right) {
+    const middle = left + Math.floor((right - left) / 2);
+    const leftEntry = entries[left]!;
+    const middleEntry = entries[middle]!;
+    const rightEntry = entries[right]!;
+    let pivotIndex: number;
+
+    if (compareRemoteAvatarDistance(leftEntry, middleEntry) <= 0) {
+      if (compareRemoteAvatarDistance(middleEntry, rightEntry) <= 0) {
+        pivotIndex = middle;
+      } else if (compareRemoteAvatarDistance(leftEntry, rightEntry) <= 0) {
+        pivotIndex = right;
+      } else {
+        pivotIndex = left;
+      }
+    } else if (compareRemoteAvatarDistance(leftEntry, rightEntry) <= 0) {
+      pivotIndex = left;
+    } else if (compareRemoteAvatarDistance(middleEntry, rightEntry) <= 0) {
+      pivotIndex = right;
+    } else {
+      pivotIndex = middle;
+    }
+
+    const pivot = entries[pivotIndex]!;
+    entries[pivotIndex] = entries[right]!;
+    entries[right] = pivot;
+
+    let storeIndex = left;
+    for (let i = left; i < right; i++) {
+      if (compareRemoteAvatarDistance(entries[i]!, pivot) < 0) {
+        const current = entries[storeIndex]!;
+        entries[storeIndex] = entries[i]!;
+        entries[i] = current;
+        storeIndex += 1;
+      }
+    }
+
+    entries[right] = entries[storeIndex]!;
+    entries[storeIndex] = pivot;
+
+    if (storeIndex === target) break;
+    if (storeIndex < target) left = storeIndex + 1;
+    else right = storeIndex - 1;
+  }
+
+  // The selected set is small; insertion sort keeps the hot path allocation-free.
+  for (let i = 1; i < count; i++) {
+    const current = entries[i]!;
+    let j = i - 1;
+    while (j >= 0 && compareRemoteAvatarDistance(current, entries[j]!) < 0) {
+      entries[j + 1] = entries[j]!;
+      j -= 1;
+    }
+    entries[j + 1] = current;
+  }
+}
+
 /**
  * Step interpolation, LOD assignment, and procedural animation for all remote avatars.
  * Zero allocations for poses outside `'full'` LOD.
@@ -406,8 +487,15 @@ export function stepRemoteAvatars(
     e.distanceToViewerM = Math.hypot(e.x - viewerPos.x, e.y - viewerPos.y, e.z - viewerPos.z);
   }
 
-  // 2. Sort closest-first to allocate the performance budget fairly
-  entries.sort((a, b) => a.distanceToViewerM - b.distanceToViewerM);
+  // 2. Rank only the visible budget when tracking a large crowd. For small
+  // rooms, native sort is faster; for large rooms, quickselect + prefix sort
+  // avoids paying O(n log n) to order avatars that will be culled anyway.
+  const visibleLimit = Math.min(entries.length, maxVisible);
+  if (entries.length > 64 && visibleLimit > 0 && visibleLimit < entries.length) {
+    selectNearestRemoteAvatarPrefix(entries, visibleLimit);
+  } else if (visibleLimit > 0) {
+    entries.sort(compareRemoteAvatarDistance);
+  }
 
   let visibleCount = 0;
   let fullDetailCount = 0;
