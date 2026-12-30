@@ -4339,7 +4339,6 @@ export default function SpatialWorldCanvas() {
           target.isContentEditable);
       if (editable || e.metaKey || e.altKey || e.defaultPrevented) return;
       if (e.code === 'Escape' || e.key === 'Escape') return;
-      activateWorldAudioFromGesture();
       if (portalTransitionController.isBlockingWorldInput() || isWorldInputSuspended()) return;
       if (e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
       if (isWorldMovementKey(e.code)) {
@@ -4348,11 +4347,15 @@ export default function SpatialWorldCanvas() {
         // that preflight decides whether the requested transformation is allowed.
         if (e.code === 'KeyV') {
           const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
-          if (newlyPressed) window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT));
+          if (newlyPressed) {
+            activateWorldAudioFromGesture();
+            window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT));
+          }
           scheduleTick();
           return;
         }
         if ((e.code === 'Space' || e.code === 'KeyQ') && !canUseCharacterAbilities()) return;
+        activateWorldAudioFromGesture();
         interruptChoreography();
         const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
         if (newlyPressed && e.code === 'Space') {
@@ -4365,6 +4368,7 @@ export default function SpatialWorldCanvas() {
         }
         scheduleTick();
       } else if (e.code === 'KeyE') {
+        if (currentNearbyInteractable) activateWorldAudioFromGesture();
         performInteract();
       }
     };
@@ -4454,6 +4458,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const onWindowBlur = () => {
+      worldAudio.setWorldActive(false);
       invalidateInput('window-blur');
     };
 
@@ -5197,6 +5202,7 @@ export default function SpatialWorldCanvas() {
       if (!elId || typeof targetFloor !== 'number') return;
       const el = physicsWorld.elevators.find((ev) => ev.id === elId);
       if (el) {
+        activateWorldAudioFromGesture();
         worldAudio.playCue('elevator-call');
         callElevatorToFloor(el, targetFloor);
         needsRender = true;
@@ -5205,6 +5211,7 @@ export default function SpatialWorldCanvas() {
     };
 
     const onInteractEvent = () => {
+      if (currentNearbyInteractable) activateWorldAudioFromGesture();
       performInteract();
     };
 
@@ -5659,7 +5666,10 @@ export default function SpatialWorldCanvas() {
     window.addEventListener(NOCTURNE_VIRTUAL_MOVE_EVENT, onVirtualMove);
     const onBoardTransit = (e: Event) => {
       const req = (e as CustomEvent<TransitBoardRequest>).detail;
-      if (req) startTransitJourney(req);
+      if (req) {
+        activateWorldAudioFromGesture();
+        startTransitJourney(req);
+      }
     };
     const onSkipTransit = () => {
       completeTransitJourney();
