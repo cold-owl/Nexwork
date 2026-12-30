@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { RemoteParticipant } from './nocturneRealtime';
+import type { PresencePositionUpdate, RemoteParticipant } from './nocturneRealtime';
 import {
   REMOTE_AVATAR_STALE_TTL_MS,
+  applyRemoteAvatarPosition,
   clearRemoteAvatarRegistry,
   createRemoteAvatarRegistry,
   isRenderableRemoteParticipant,
@@ -295,4 +296,58 @@ test('large crowds select the nearest visible budget without requiring a full so
   assert.equal(stats.fullDetailCount, 12);
   assert.equal(stats.simplifiedCount, 12);
   assert.equal(stats.culledCount, 104);
+});
+
+
+test('applies compact position deltas without allowing stale full snapshots to rewind avatars', () => {
+  const reg = createRemoteAvatarRegistry();
+  const initialAt = 500_000;
+  const initial = makeParticipant({
+    userId: 'delta-peer',
+    x: 0,
+    y: 0,
+    z: 0,
+    updatedAt: initialAt,
+  });
+
+  syncRemoteParticipants(reg, [initial], { selfUserId: 'self', nowMs: initialAt });
+  const update: PresencePositionUpdate = {
+    type: 'presence:position',
+    userId: 'delta-peer',
+    districtId: 'observatory',
+    roomId: 'plaza:observatory',
+    locationKind: 'plaza',
+    buildingId: null,
+    stationId: null,
+    x: 1.5,
+    y: 0,
+    z: -2,
+    yaw: 0.8,
+    updatedAt: initialAt + 75,
+  };
+
+  assert.equal(
+    applyRemoteAvatarPosition(reg, update, { nowMs: initialAt + 75 }),
+    true,
+  );
+  const state = reg.entries.get('delta-peer')!;
+  assert.equal(state.targetX, 1.5);
+  assert.equal(state.targetZ, -2);
+  assert.equal(state.targetYaw, 0.8);
+  assert.equal(state.districtId, 'observatory');
+  assert.equal(state.roomId, 'plaza:observatory');
+  assert.equal(state.isMoving, true);
+  assert.equal(state.sourceUpdatedAtMs, initialAt + 75);
+
+  // A delayed profile/snapshot packet may still carry the old pose; it must not
+  // roll the target back after a newer compact movement packet was applied.
+  syncRemoteParticipants(
+    reg,
+    [{ ...initial, x: -12, z: 9, updatedAt: initialAt + 30 }],
+    { selfUserId: 'self', nowMs: initialAt + 100 },
+  );
+
+  assert.equal(state.targetX, 1.5);
+  assert.equal(state.targetZ, -2);
+  assert.equal(state.sourceUpdatedAtMs, initialAt + 75);
 });
