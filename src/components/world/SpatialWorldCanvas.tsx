@@ -2304,7 +2304,8 @@ export default function SpatialWorldCanvas() {
         const pace = holdingSprint ? (holdingRun ? 'burst' : 'sprint') : holdingRun ? 'run' : 'walk';
         const isRunning = pace !== 'walk';
         const vehicleMode = worldFormState.form === 'vehicle' && !transformationWasActive;
-        const vehicleSpeedLimit = holdingSprint ? VEHICLE_BOOST_SPEED_MPS : VEHICLE_MAX_SPEED_MPS;
+        const vehicleBoosting = vehicleMode && (holdingSprint || inputState.vehicleBoostActive);
+        const vehicleSpeedLimit = vehicleBoosting ? VEHICLE_BOOST_SPEED_MPS : VEHICLE_MAX_SPEED_MPS;
         const vehicleSpeedRatio = vehicleMode
           ? Math.max(0, Math.min(1, playerState.speedMps / vehicleSpeedLimit))
           : 0;
@@ -2324,7 +2325,7 @@ export default function SpatialWorldCanvas() {
             jumpPressed: inputState.jumpPressed,
             dashPressed: inputState.dashPressed,
             vehicleMode,
-            vehicleBoost: vehicleMode && (holdingSprint || inputState.vehicleBoostActive),
+            vehicleBoost: vehicleBoosting,
           },
           physicsWorld,
           dt,
@@ -3957,8 +3958,10 @@ export default function SpatialWorldCanvas() {
         target.kind === 'route-portal' && target.roomId
           ? getEndpointRoomByRoomId(target.roomId)
           : undefined;
-      const routePortalRoute = routePortalRoom
-        ? getConcreteNavigationRoute(routePortalRoom)
+      const routePortalRoute = target.roomId
+        ? routePortalRoom
+          ? getConcreteNavigationRoute(routePortalRoom)
+          : null
         : target.route;
       let unavailableReason: string | null = null;
       if (target.kind === 'door' && (!target.doorId || !physicsWorld.doors.some((door) => door.id === target.doorId))) {
@@ -3977,10 +3980,12 @@ export default function SpatialWorldCanvas() {
         (!target.elevatorId ||
           !physicsWorld.elevators.some((elevator) =>
             elevator.id === target.elevatorId &&
-              (target.targetFloor === undefined || elevator.floors.some((floor) => floor.index === target.targetFloor)),
+              (target.targetFloor === undefined
+                ? !elevator.moving
+                : elevator.floors.some((floor) => floor.index === target.targetFloor)),
           ))
       ) {
-        unavailableReason = 'This elevator panel is temporarily unavailable.';
+        unavailableReason = 'This elevator panel is temporarily unavailable or still moving.';
       } else if (
         target.kind === 'route-portal' &&
         (!routePortalRoute || !routePortalRoute.startsWith('/') || routePortalRoute.startsWith('//'))
@@ -4093,14 +4098,6 @@ export default function SpatialWorldCanvas() {
       } else if (target.kind === 'elevator-panel' && target.elevatorId) {
         const elevator = physicsWorld.elevators.find((item) => item.id === target.elevatorId);
         if (elevator) {
-          if (elevator.moving && target.targetFloor === undefined) {
-            window.dispatchEvent(
-              new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
-                detail: { id: target.id, state: 'error', label: 'Wait until the lift stops before choosing a floor.' },
-              }),
-            );
-            return;
-          }
           callElevatorToFloor(elevator, target.targetFloor ?? elevator.currentFloorIndex);
           worldAudio.playCue('elevator-call');
         }
