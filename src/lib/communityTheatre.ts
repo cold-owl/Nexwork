@@ -292,6 +292,13 @@ export function validateCommunityTheatreConfig(): { valid: boolean; errors: stri
     errors.push(`Room ${COMMUNITY_THEATRE_ROOM_ID} missing from NOCTURNE_ENDPOINT_ROOMS`);
   } else if (room.districtId !== COMMUNITY_THEATRE_DISTRICT_ID) {
     errors.push(`Expected district ${COMMUNITY_THEATRE_DISTRICT_ID}, found ${room.districtId}`);
+  } else {
+    if (room.route !== COMMUNITY_THEATRE_ROUTE) {
+      errors.push(`Expected theatre podium route ${COMMUNITY_THEATRE_ROUTE}, found ${room.route}`);
+    }
+    if (!room.workstationLabel.trim() || !room.workstationActionLabel.trim()) {
+      errors.push('Theatre podium must expose a visible workstation action');
+    }
   }
   const b = COMMUNITY_THEATRE_BOUNDS;
   const st = COMMUNITY_THEATRE_STAGE;
