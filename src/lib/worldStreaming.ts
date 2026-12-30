@@ -128,6 +128,9 @@ export class NocturneWorldStreamer {
   private readonly assetRefCounts = new Map<string, number>();
   private readonly assetStates = new Map<string, AssetLifecycleState>();
   private readonly assetRetries = new Map<string, number>();
+  // Reuse the eviction candidate buffer across streaming updates to avoid
+  // allocating a filtered array whenever a profile's cache budget is exceeded.
+  private readonly cachedEvictionScratch: StreamingCell[] = [];
 
   constructor() {
     for (let gz = 0; gz < STREAMING_GRID_ROWS; gz++) {
@@ -281,16 +284,20 @@ export class NocturneWorldStreamer {
     // LRU eviction when cached cells exceed adaptive memory budget
     const evictedThisTick: string[] = [];
     if (residentMb > profile.cacheBudgetMb) {
-      const candidates = this.cells
-        .filter((c) => c.state === 'cached')
-        .sort((a, b) => a.lastTouchedTick - b.lastTouchedTick);
-      for (const c of candidates) {
-        if (residentMb <= profile.cacheBudgetMb * 0.88) break;
-        c.state = 'disposed';
-        evictedThisTick.push(c.id);
-        cachedCells = Math.max(0, cachedCells - 1);
-        residentMb -= c.estimatedMemoryMb * 0.4;
+      const candidates = this.cachedEvictionScratch;
+      candidates.length = 0;
+      for (const cell of this.cells) {
+        if (cell.state === 'cached') candidates.push(cell);
       }
+      candidates.sort((a, b) => a.lastTouchedTick - b.lastTouchedTick);
+      for (const cell of candidates) {
+        if (residentMb <= profile.cacheBudgetMb * 0.88) break;
+        cell.state = 'disposed';
+        evictedThisTick.push(cell.id);
+        cachedCells = Math.max(0, cachedCells - 1);
+        residentMb -= cell.estimatedMemoryMb * 0.4;
+      }
+      candidates.length = 0;
     }
 
     // Hierarchical district + room sub-cell bands (every distant landmark stays visible in skyline!)
