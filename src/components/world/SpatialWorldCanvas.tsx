@@ -946,15 +946,24 @@ export default function SpatialWorldCanvas() {
         (Boolean(worldFormState.transition) || vehicleMix > 0.48) && !isFirstPersonEyeCamActive,
       );
     };
+    let previousCharacterAnimYaw = playerState.yaw;
     const syncLocalCharacter = (dtSec: number) => {
       localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
       localCharacter.root.rotation.y = playerState.yaw;
+      const yawDeltaRaw = playerState.yaw - previousCharacterAnimYaw;
+      const yawDelta = ((yawDeltaRaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+      const turnRateRadS = dtSec > 1e-4 && Math.abs(yawDelta) < 0.45 ? yawDelta / dtSec : 0;
+      previousCharacterAnimYaw = playerState.yaw;
       const next = stepCharacterAnimation(
         characterAnim,
         {
           speedMps: playerState.speedMps,
           isRunning: playerState.isRunning,
           grounded: playerState.grounded,
+          verticalVelocityMps: playerState.vy,
+          isDashing: playerState.dashRemainingSec > 0,
+          isSprinting: playerState.isRunning && playerState.speedMps >= 5.4,
+          turnRateRadS,
           reducedMotion: capsRef.current.reducedMotion,
         },
         dtSec,
