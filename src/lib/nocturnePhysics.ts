@@ -263,6 +263,39 @@ interface CachedElevatorHeightBuffer {
 const doorStateMaps = new WeakMap<PhysicsWorld, CachedDoorStateMap>();
 const elevatorHeightBuffers = new WeakMap<PhysicsWorld, CachedElevatorHeightBuffer>();
 
+interface CachedColliderGroups {
+  source: AABBCollider[];
+  floors: AABBCollider[];
+  ceilingsAndFloors: AABBCollider[];
+  solids: AABBCollider[];
+}
+
+const colliderGroups = new WeakMap<PhysicsWorld, CachedColliderGroups>();
+
+function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
+  const cached = colliderGroups.get(world);
+  if (cached && cached.source === world.colliders && cached.floors.length + cached.solids.length + cached.ceilingsAndFloors.filter((item) => item.category === 'ceiling').length === world.colliders.length) {
+    return cached;
+  }
+
+  const floors: AABBCollider[] = [];
+  const ceilingsAndFloors: AABBCollider[] = [];
+  const solids: AABBCollider[] = [];
+  for (const collider of world.colliders) {
+    if (collider.category === 'floor') {
+      floors.push(collider);
+      ceilingsAndFloors.push(collider);
+    } else if (collider.category === 'ceiling') {
+      ceilingsAndFloors.push(collider);
+    } else {
+      solids.push(collider);
+    }
+  }
+  const groups = { source: world.colliders, floors, ceilingsAndFloors, solids };
+  colliderGroups.set(world, groups);
+  return groups;
+}
+
 function getDoorStateMap(world: PhysicsWorld): Map<string, DoorState> {
   const cached = doorStateMaps.get(world);
   if (cached && cached.source === world.doors && cached.map.size === world.doors.length) {
@@ -464,9 +497,8 @@ function sampleSupportY(
   let elevatorId: string | null = null;
   const maxReachY = currentY + MAX_STEP_HEIGHT_M;
 
-  // Check static floor slabs (only those with walkable top inside reach)
-  for (const c of world.colliders) {
-    if (c.category !== 'floor') continue;
+  // Check only cached floor slabs; the full collider list is filtered once per world.
+  for (const c of getColliderGroups(world).floors) {
     if (x + footprintRadiusM * 0.5 < c.minX || x - footprintRadiusM * 0.5 > c.maxX) continue;
     if (z + footprintRadiusM * 0.5 < c.minZ || z - footprintRadiusM * 0.5 > c.maxZ) continue;
     if (c.maxY <= maxReachY && c.maxY > supportY) {
@@ -512,8 +544,7 @@ function sampleCeilingY(
   footprintRadiusM = PLAYER_RADIUS_M,
 ): number {
   let ceilingY = Infinity;
-  for (const c of world.colliders) {
-    if (c.category !== 'ceiling' && c.category !== 'floor') continue;
+  for (const c of getColliderGroups(world).ceilingsAndFloors) {
     if (x + footprintRadiusM * 0.65 < c.minX || x - footprintRadiusM * 0.65 > c.maxX) continue;
     if (z + footprintRadiusM * 0.65 < c.minZ || z - footprintRadiusM * 0.65 > c.maxZ) continue;
     // Ignore slabs below the player's waist
@@ -713,6 +744,8 @@ export function stepPlayerPhysics(
   const startZ = z;
   const halfExtent = input.worldHalfExtentM ?? 2900;
 
+  const solidColliders = getColliderGroups(world).solids;
+
   for (let s = 0; s < subSteps; s++) {
     const dashActive = dashRemainingSec > 0;
     const targetVx = dashActive ? dashDirX * DASH_SPEED_MPS : desiredVx;
@@ -763,8 +796,7 @@ export function stepPlayerPhysics(
 
     for (let iter = 0; iter < 3; iter++) {
       let anyHit = false;
-      for (const c of world.colliders) {
-        if (c.category === 'floor' || c.category === 'ceiling') continue;
+      for (const c of solidColliders) {
         if (!isColliderActive(c, doorMap)) continue;
         // Skip colliders completely above player head or below step threshold
         if (c.maxY <= feetCheckY || c.minY >= headCheckY) continue;
