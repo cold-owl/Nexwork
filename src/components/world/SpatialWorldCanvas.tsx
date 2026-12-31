@@ -3111,6 +3111,55 @@ export default function SpatialWorldCanvas() {
         lastOrientationEmit = now;
         const loc = locatePlayerInWorld(playerState.x, playerState.y, playerState.z);
 
+        // Physical occupancy is authoritative during on-foot World exploration.
+        // Keep camera/building identity synchronized even when a player enters or
+        // leaves through a real door without using the scripted room-entry/exit UI.
+        if (viewModeRef.current !== 'overview' && !inSanctuaryCamera) {
+          const occupiedDistrictId = loc.insideBuilding ? loc.districtId : null;
+          if (occupiedDistrictId !== activeInteriorDistrictId) {
+            if (occupiedDistrictId) {
+              const building = getAtlasBuilding(occupiedDistrictId);
+              const matchingRoom = getAtlasRoom(occupiedDistrictId, loc.roomId);
+              activeMasterplanDistrictId = occupiedDistrictId;
+              activeInteriorDistrictId = occupiedDistrictId;
+              activeAnchorId = DISTRICT_ARCHITECTURE_SPECS[occupiedDistrictId].anchors[0]?.id ?? null;
+              atlasSelectedDistrictId = occupiedDistrictId;
+              atlasHoveredDistrictId = null;
+              atlasSelectedFloorIndex = matchingRoom?.floor.index ?? loc.floorIndex;
+              atlasSelectedRoomId = matchingRoom?.room.roomId ?? building.mainEntranceRoomId;
+              atlasCameraState = 'FIRST_PERSON_INTERIOR';
+              activeCameraPreset = 'free';
+              cameraHistoryStack.length = 0;
+              masterplanRoamActive = true;
+              emitAtlasState('FIRST_PERSON_INTERIOR', occupiedDistrictId, atlasSelectedFloorIndex, atlasSelectedRoomId);
+            } else {
+              // Crossing back outside the shell clears physical room ownership immediately.
+              const previousInteriorDistrictId = activeInteriorDistrictId;
+              activeInteriorDistrictId = null;
+              activeAnchorId = null;
+              activeCameraPreset = 'free';
+              cameraHistoryStack.length = 0;
+              atlasSelectedFloorIndex = 0;
+              atlasSelectedRoomId = null;
+              if (loc.nearPlaza) {
+                activeMasterplanDistrictId = loc.districtId;
+                atlasSelectedDistrictId = loc.districtId;
+                atlasCameraState = 'BUILDING_OVERVIEW';
+                emitAtlasState('BUILDING_OVERVIEW', loc.districtId, 0, null);
+              } else {
+                activeMasterplanDistrictId = null;
+                atlasSelectedDistrictId = null;
+                atlasHoveredDistrictId = null;
+                atlasCameraState = 'CITY_ATLAS';
+                masterplan.setBuildingHighlight(null, 'none');
+                emitAtlasState('CITY_ATLAS', null, 0, null, 1, null);
+              }
+              void previousInteriorDistrictId;
+            }
+            emitCameraState(false);
+          }
+        }
+
         // First try compact center-screen raycast against building interactables
         let hitInteractable: WorldBuildingInteractable | null = null;
         if (isFP && masterplan.interactableMeshes.length > 0) {
