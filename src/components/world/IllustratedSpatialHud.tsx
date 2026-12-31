@@ -504,7 +504,7 @@ export function IllustratedSpatialHud() {
         atlasSnapshot.state !== 'FIRST_PERSON_INTERIOR' &&
         binding.mode !== 'orbit'
       ) {
-        walkCity(atlasSnapshot.selectedDistrictId ?? activeDistrict, binding.mode);
+        walkCity(atlasSnapshot.selectedDistrictId ?? currentPlace.id, binding.mode);
         return;
       }
       updateRenderSettings({ cameraMode: binding.mode });
@@ -513,7 +513,7 @@ export function IllustratedSpatialHud() {
     window.addEventListener('keydown', onPerspectiveShortcut);
     return () => window.removeEventListener('keydown', onPerspectiveShortcut);
   }, [
-    activeDistrict,
+    currentPlace.id,
     atlasSnapshot.selectedDistrictId,
     atlasSnapshot.state,
     directoryOpen,
