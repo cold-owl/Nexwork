@@ -38,6 +38,10 @@ A normal Worker deployment is a separate operation from D1 migration. Never add 
 
 Never commit secrets or expose them through frontend `VITE_*` variables. Configure only after the integration is selected and its callback/origin settings have been verified.
 
+Required cross-runtime application-origin configuration:
+- Set `APP_PUBLIC_URL` to the exact canonical frontend origin (scheme + hostname, no path or trailing slash) in both the Cloudflare Worker variables and Cloudflare Pages Functions variables. The Worker includes this origin in its exact CORS/CSRF allowlist; the Pages proxy uses it only after confirming the browser `Origin` exactly matches the Pages request origin. This lets Pages preview deployments make authenticated Academy writes without adding wildcard `*.pages.dev` origins.
+- Keep `ALLOWED_ORIGINS` as an explicit comma-separated exact-origin allowlist for any additional permitted browser/API clients. Never use `*` or a broad Pages-domain wildcard.
+
 Required cross-runtime security secret:
 - `PROXY_IP_HMAC_SECRET`: generate a unique random value of at least 32 characters and configure the **same secret value** as a Worker secret and a Cloudflare Pages Function secret. The Pages proxy signs the Cloudflare edge-observed client IP with HMAC-SHA256; the Worker verifies the signature, timestamp, method, and path before using that IP for distributed rate limiting. The proxy strips browser-supplied copies of these headers. Configure this secret in both runtimes before relying on per-client rate limits.
 
