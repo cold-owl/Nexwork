@@ -28,6 +28,9 @@ export interface NocturneMaterialLibrary {
   limestone: THREE.MeshToonMaterial;
   travertine: THREE.MeshToonMaterial;
   basalt: THREE.MeshToonMaterial;
+  /** Detail-only PBR materials; the main architecture remains cel shaded. */
+  architecturalStoneDetail: THREE.MeshStandardMaterial;
+  architecturalMetalDetail: THREE.MeshStandardMaterial;
   polishedConcrete: THREE.MeshToonMaterial;
   texturedConcrete: THREE.MeshToonMaterial;
   sculptedStone: THREE.MeshToonMaterial;
@@ -434,6 +437,133 @@ function createBuildingAoTexture(disposables: Array<{ dispose: () => void }>): T
   return tex;
 }
 
+
+interface ArchitecturalPbrMapSet {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.DataTexture;
+  roughnessMap: THREE.CanvasTexture;
+  metalnessMap: THREE.CanvasTexture;
+  aoMap: THREE.CanvasTexture;
+}
+
+/** Compact tileable surface maps shared across the city's close-up architectural details. */
+function createArchitecturalPbrMaps(options: {
+  seed: number;
+  metal: boolean;
+  anisotropy: number;
+  disposables: Array<{ dispose: () => void }>;
+}): ArchitecturalPbrMapSet {
+  const size = 256;
+  const rng = makeRng(options.seed);
+  const canvases = Array.from({ length: 4 }, () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    return canvas;
+  });
+  const [albedoCanvas, roughnessCanvas, metalnessCanvas, aoCanvas] = canvases;
+  const contexts = canvases.map((canvas) => canvas.getContext('2d'));
+  if (contexts.some((context) => !context)) {
+    throw new Error('Unable to create architectural PBR texture canvases');
+  }
+  const [albedoCtx, roughnessCtx, metalnessCtx, aoCtx] = contexts as CanvasRenderingContext2D[];
+  const albedo = albedoCtx.createImageData(size, size);
+  const roughness = roughnessCtx.createImageData(size, size);
+  const metalness = metalnessCtx.createImageData(size, size);
+  const ao = aoCtx.createImageData(size, size);
+  const height = new Float32Array(size * size);
+  const base = options.metal ? [144, 158, 178] : [202, 192, 174];
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      const brushedGrain = options.metal
+        ? Math.sin((x / size) * Math.PI * 2 * 44) * 0.035
+        : Math.sin((y / size) * Math.PI * 2 * 8) * 0.018;
+      const micro = (rng() - 0.5) * (options.metal ? 12 : 18);
+      const joint = (x % 64 < 2 || y % 64 < 2) && !options.metal;
+      const tone = joint ? -24 : micro + brushedGrain * 255;
+      for (let channel = 0; channel < 3; channel++) {
+        albedo.data[i + channel] = Math.max(0, Math.min(255, base[channel] + tone));
+      }
+      albedo.data[i + 3] = 255;
+
+      const roughValue = options.metal ? 112 + Math.round(rng() * 44) : 218 + Math.round(rng() * 30);
+      for (let channel = 0; channel < 3; channel++) {
+        roughness.data[i + channel] = roughValue;
+        metalness.data[i + channel] = options.metal ? 178 + Math.round(rng() * 50) : 0;
+        ao.data[i + channel] = joint ? 172 : 238 + Math.round(rng() * 17);
+      }
+      roughness.data[i + 3] = metalness.data[i + 3] = ao.data[i + 3] = 255;
+      const grainHeight = (rng() - 0.5) * (options.metal ? 0.022 : 0.05);
+      height[y * size + x] = 0.5 + grainHeight + (options.metal ? brushedGrain * 0.35 : 0) + (joint ? -0.16 : 0);
+    }
+  }
+
+  albedoCtx.putImageData(albedo, 0, 0);
+  roughnessCtx.putImageData(roughness, 0, 0);
+  metalnessCtx.putImageData(metalness, 0, 0);
+  aoCtx.putImageData(ao, 0, 0);
+
+  const makeCanvasMap = (canvas: HTMLCanvasElement, isColor: boolean): THREE.CanvasTexture => {
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(2, 2);
+    texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    texture.anisotropy = Math.min(8, Math.max(1, options.anisotropy));
+    texture.generateMipmaps = true;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    options.disposables.push(texture);
+    return texture;
+  };
+
+  // Finite-difference height gradients become a tangent-space normal map.
+  const normalData = new Uint8Array(size * size * 4);
+  const strength = options.metal ? 5.2 : 3.8;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const left = height[y * size + ((x - 1 + size) % size)];
+      const right = height[y * size + ((x + 1) % size)];
+      const down = height[((y - 1 + size) % size) * size + x];
+      const up = height[((y + 1) % size) * size + x];
+      let nx = -(right - left) * strength;
+      let ny = -(up - down) * strength;
+      let nz = 1;
+      const invLength = 1 / Math.hypot(nx, ny, nz);
+      nx *= invLength;
+      ny *= invLength;
+      nz *= invLength;
+      const i = (y * size + x) * 4;
+      normalData[i] = Math.round((nx * 0.5 + 0.5) * 255);
+      normalData[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      normalData[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      normalData[i + 3] = 255;
+    }
+  }
+  const normalMap = new THREE.DataTexture(normalData, size, size, THREE.RGBAFormat);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(2, 2);
+  normalMap.colorSpace = THREE.NoColorSpace;
+  normalMap.anisotropy = Math.min(8, Math.max(1, options.anisotropy));
+  normalMap.generateMipmaps = true;
+  normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+  normalMap.magFilter = THREE.LinearFilter;
+  normalMap.needsUpdate = true;
+  options.disposables.push(normalMap);
+
+  return {
+    map: makeCanvasMap(albedoCanvas, true),
+    normalMap,
+    roughnessMap: makeCanvasMap(roughnessCanvas, false),
+    metalnessMap: makeCanvasMap(metalnessCanvas, false),
+    aoMap: makeCanvasMap(aoCanvas, false),
+  };
+}
+
 export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMaterialLibrary {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends THREE.Material>(m: T): T => {
@@ -474,6 +604,39 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
         ...params,
       }),
     );
+
+  const architecturalStoneMaps = createArchitecturalPbrMaps({
+    seed: 17831, metal: false, anisotropy: maxAnisotropy, disposables,
+  });
+  const architecturalMetalMaps = createArchitecturalPbrMaps({
+    seed: 28963, metal: true, anisotropy: maxAnisotropy, disposables,
+  });
+  const architecturalStoneDetail = track(new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: architecturalStoneMaps.map,
+    normalMap: architecturalStoneMaps.normalMap,
+    normalScale: new THREE.Vector2(0.24, 0.24),
+    roughness: 0.92,
+    roughnessMap: architecturalStoneMaps.roughnessMap,
+    metalness: 0,
+    metalnessMap: architecturalStoneMaps.metalnessMap,
+    aoMap: architecturalStoneMaps.aoMap,
+    aoMapIntensity: 0.28,
+    envMapIntensity: 0.16,
+  }));
+  const architecturalMetalDetail = track(new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: architecturalMetalMaps.map,
+    normalMap: architecturalMetalMaps.normalMap,
+    normalScale: new THREE.Vector2(0.2, 0.2),
+    roughness: 0.42,
+    roughnessMap: architecturalMetalMaps.roughnessMap,
+    metalness: 0.68,
+    metalnessMap: architecturalMetalMaps.metalnessMap,
+    aoMap: architecturalMetalMaps.aoMap,
+    aoMapIntensity: 0.22,
+    envMapIntensity: 0.22,
+  }));
 
   // Hand-illustrated procedural Canvas2D textures
   const limeTex = createIllustratedBlockTexture({
@@ -809,6 +972,8 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
     limestone,
     travertine,
     basalt,
+    architecturalStoneDetail,
+    architecturalMetalDetail,
     polishedConcrete,
     texturedConcrete,
     sculptedStone,
