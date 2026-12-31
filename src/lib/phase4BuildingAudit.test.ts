@@ -109,6 +109,50 @@ test('all nine physical building exits place the player outside the real entranc
   }
 });
 
+
+test('Academy has a visible two-way south portal with a reachable exterior exit and a real atrium destination', () => {
+  const academy = MEGABUILDING_SPECS.find((building) => building.districtId === 'the-academy');
+  assert.ok(academy, 'Academy building specification must exist');
+  assert.equal(academy.entranceSide, 'south');
+  assert.ok(academy.rooms.some((room) =>
+    room.id === 'ac-entrance' && room.floorIndex === 0 && room.route === '/academy'),
+  'Academy south portal must lead into the L1 Grand Academy Entrance room');
+
+  const { physicsWorld, interactables } = buildMasterPhysicsWorld();
+  const door = physicsWorld.doors.find((candidate) => candidate.id === 'the-academy:door:main');
+  assert.ok(door, 'Academy must have a physical sliding entry/exit door');
+  assert.equal(door.slideAxis, 'x', 'South-facing double doors must slide laterally');
+  assert.ok(door.autoOpenRadiusM >= 12, 'Academy door must open before the player reaches the threshold');
+
+  const exit = getBuildingExteriorExitSpawnWorld('the-academy');
+  const distanceToDoor = Math.hypot(exit.x - door.centerX, exit.z - door.centerZ);
+  assert.ok(distanceToDoor < door.autoOpenRadiusM, 'Exterior exit spawn must be inside the automatic door approach radius');
+  assert.equal(locatePlayerInWorld(exit.x, exit.y, exit.z).insideBuilding, false);
+
+  const entrance = interactables.find((item) => item.id === 'the-academy:int:door');
+  assert.ok(entrance, 'Academy portal must be discoverable as a world interactable');
+  assert.match(entrance.subtitle ?? '', /two-way/i);
+  assert.match(entrance.actionLabel, /open \/ close/i);
+
+  const architecture = readProjectFile('src/components/world/nocturneArchitectureBuilder.ts');
+  assert.match(architecture, /PUBLIC ENTRY · EXIT/);
+  assert.ok(architecture.includes('portal-sign-' + ''));
+  assert.match(architecture, /portalJambX/);
+  assert.match(architecture, /architecturalStoneDetail/);
+  assert.match(architecture, /architecturalMetalDetail/);
+});
+
+test('live NOCTURNE architecture exposes shared albedo, normal, roughness, metalness and AO maps', () => {
+  const src = readProjectFile('src/components/world/nocturneMaterials.ts');
+  for (const mapName of ['map:', 'normalMap:', 'roughnessMap:', 'metalnessMap:', 'aoMap:']) {
+    assert.ok(src.includes(mapName), 'Missing generated PBR map binding ' + mapName);
+  }
+  assert.match(src, /createArchitecturalPbrMaps/);
+  assert.match(src, /normalMap\.colorSpace = THREE\.NoColorSpace/);
+  assert.match(src, /normalMap\.needsUpdate = true/);
+  assert.match(src, /refreshTexturesAfterContextRestore: \(\) =>/);
+});
+
 test('building exit choreography opens the physical door and clears the manual override on completion or interruption', () => {
   const canvas = readProjectFile('src/components/world/SpatialWorldCanvas.tsx');
   assert.ok(canvas.includes('if (exitDoor) exitDoor.manualOpen = true;'), 'exit must open the physical door before the camera crosses it');
