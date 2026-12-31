@@ -65,7 +65,9 @@ import {
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_ROOM_TRAVEL_EVENT,
+  NOCTURNE_START_ROAM_EVENT,
   NOCTURNE_TRANSITION_EVENT,
+  type StartWorldRoamEventDetail,
   NOCTURNE_TRANSIT_JOURNEY_EVENT,
   NOCTURNE_VIRTUAL_MOVE_EVENT,
   type AtlasCommandDetail,
@@ -443,17 +445,29 @@ export function IllustratedSpatialHud() {
     [navigate, setViewMode, setWorkspaceMode],
   );
 
-  const walkCity = useCallback(() => {
+  const walkCity = useCallback((districtId: MasterplanDistrictId = 'central-nexus') => {
+    setDirectoryOpen(false);
+    setSettingsOpen(false);
     setWorkspaceMode('explore');
     setViewMode('district');
     updateRenderSettings({ cameraMode: 'first-person' });
+    setHomeRoam(true);
     window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }));
     window.dispatchEvent(
       new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
-        detail: { districtId: 'central-nexus', intentAlreadySet: true },
+        detail: { districtId, intentAlreadySet: true },
       }),
     );
   }, [setViewMode, setWorkspaceMode, updateRenderSettings]);
+
+  useEffect(() => {
+    const onStartRoam = (event: Event) => {
+      const districtId = (event as CustomEvent<StartWorldRoamEventDetail>).detail?.districtId;
+      walkCity(districtId ?? 'central-nexus');
+    };
+    window.addEventListener(NOCTURNE_START_ROAM_EVENT, onStartRoam);
+    return () => window.removeEventListener(NOCTURNE_START_ROAM_EVENT, onStartRoam);
+  }, [walkCity]);
 
   const handleSelectAnchor = useCallback(
     (anchor: InteriorAnchorSpec) => {
@@ -836,7 +850,7 @@ export function IllustratedSpatialHud() {
       </header>
 
       {/* ── UNBOXED WORLD-SPACE CITY ATLAS COMPOSITION WITH LIVE 3D WAYSTONE ── */}
-      {viewMode === 'overview' && (atlasState === 'CITY_ATLAS' || atlasState === 'BUILDING_HOVER') ? (() => {
+      {viewMode === 'overview' && !homeRoam && (atlasState === 'CITY_ATLAS' || atlasState === 'BUILDING_HOVER') ? (() => {
         const isNightScene = renderSettings.timeOfDay === 'night';
         const heroPal = isNightScene ? ILLUSTRATED_PALETTES.dark : ILLUSTRATED_PALETTES.light;
         const [wr, wg, wb] = hexToRgb(heroPal.paper);
@@ -918,7 +932,7 @@ export function IllustratedSpatialHud() {
                   </Link>
                   <button
                     type="button"
-                    onClick={walkCity}
+                    onClick={() => walkCity()}
                     className="min-h-[40px] border-b-2 hover:border-accent hover:text-accent text-xs font-bold cursor-pointer transition-colors"
                     style={{
                       color: heroPal.ink,
