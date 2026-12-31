@@ -5467,7 +5467,10 @@ export default function SpatialWorldCanvas() {
       if (custom.detail?.forceWalk) {
         // The first movement key can arrive before React commits updated context
         // refs. Set the authoritative camera mode synchronously with the spawn.
+        // Also advance the settings synchronizer's mode cursor so its next React
+        // commit does not invalidate the W key that initiated this transition.
         settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+        prevCameraMode = 'first-person';
         cameraOrch.mode = 'first-person';
         updateRenderSettings({ cameraMode: 'first-person' });
       }
