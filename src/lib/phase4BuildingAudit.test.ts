@@ -151,6 +151,10 @@ test('live NOCTURNE architecture exposes shared albedo, normal, roughness, metal
   assert.match(src, /createArchitecturalPbrMaps/);
   assert.match(src, /normalMap\.colorSpace = THREE\.NoColorSpace/);
   assert.match(src, /normalMap\.needsUpdate = true/);
+  assert.match(src, /withToonNormal/);
+  assert.match(src, /limestone = withToonNormal/);
+  assert.match(src, /travertine = withToonNormal/);
+  assert.match(src, /brushedSteel = withToonNormal/);
   assert.match(src, /refreshTexturesAfterContextRestore: \(\) =>/);
 });
 
