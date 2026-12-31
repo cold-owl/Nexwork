@@ -58,6 +58,89 @@ export function splitFacadeSpanAroundOpening(
   ];
 }
 
+export interface LocalXZBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface BuildingEntranceCorridorInput {
+  widthM: number;
+  depthM: number;
+  atriumWidthM: number;
+  atriumDepthM: number;
+  doorWidthM: number;
+  entranceSide: FacadeOrientation;
+  /** Extra shoulder width beyond each side of the clear door opening. */
+  lateralClearanceM?: number;
+  /** Small reach beyond the atrium edge so a front partition cannot cap the route. */
+  atriumReachM?: number;
+}
+
+/**
+ * Ground-floor approach volume from the public facade to the open atrium.
+ * This is intentionally facade-oriented: north/south doors travel on Z;
+ * east/west doors travel on X. Geometry generators use it to reject blocking
+ * partitions, signs and furniture before they become visible assets.
+ */
+export function getBuildingEntranceCorridorBounds(
+  input: BuildingEntranceCorridorInput,
+): LocalXZBounds {
+  const lateral = Number.isFinite(input.lateralClearanceM)
+    ? Math.max(0, input.lateralClearanceM ?? 0.55)
+    : 0.55;
+  const reach = Number.isFinite(input.atriumReachM)
+    ? Math.max(0, input.atriumReachM ?? 0.65)
+    : 0.65;
+  const halfDoor = Math.max(0.5, input.doorWidthM * 0.5 + lateral);
+  const atriumHalfX = input.atriumWidthM * 0.5 + 2.4;
+  const atriumHalfZ = input.atriumDepthM * 0.5 + 2.4;
+  const halfW = input.widthM * 0.5;
+  const halfD = input.depthM * 0.5;
+
+  switch (input.entranceSide) {
+    case 'north':
+      return {
+        minX: -halfDoor,
+        maxX: halfDoor,
+        minZ: -halfD - 0.5,
+        maxZ: -atriumHalfZ + reach,
+      };
+    case 'south':
+      return {
+        minX: -halfDoor,
+        maxX: halfDoor,
+        minZ: atriumHalfZ - reach,
+        maxZ: halfD + 0.5,
+      };
+    case 'west':
+      return {
+        minX: -halfW - 0.5,
+        maxX: -atriumHalfX + reach,
+        minZ: -halfDoor,
+        maxZ: halfDoor,
+      };
+    case 'east':
+      return {
+        minX: atriumHalfX - reach,
+        maxX: halfW + 0.5,
+        minZ: -halfDoor,
+        maxZ: halfDoor,
+      };
+  }
+}
+
+/** True only when two horizontal footprints overlap by positive area. */
+export function intersectsLocalXZBounds(a: LocalXZBounds, b: LocalXZBounds): boolean {
+  return (
+    a.minX < b.maxX - 1e-6 &&
+    a.maxX > b.minX + 1e-6 &&
+    a.minZ < b.maxZ - 1e-6 &&
+    a.maxZ > b.minZ + 1e-6
+  );
+}
+
 export interface PlazaHostSpec {
   districtId: string;
   worldCenterX: number;

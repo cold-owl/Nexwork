@@ -19,6 +19,10 @@ import {
   COMMUNITY_THEATRE_ROOM_ID,
   COMMUNITY_THEATRE_STAGE,
 } from './communityTheatre.ts';
+import {
+  getBuildingEntranceCorridorBounds,
+  intersectsLocalXZBounds,
+} from './worldGeometryManifest.ts';
 
 export type CompositionFurnitureKind =
   | 'desk'
@@ -311,6 +315,7 @@ export interface BuildingGeometryInput {
   wallThicknessM: number;
   floorHeightM: number;
   entranceSide: 'north' | 'south' | 'east' | 'west';
+  doorWidthM?: number;
 }
 
 function getLightingIntensity(mood: RoomLightingMood): number {
@@ -409,6 +414,16 @@ export function buildRoomComposition(
     bldg.atriumDepthM,
     bldg.wallThicknessM,
   );
+  const entranceCorridor = room.floorIndex === 0
+    ? getBuildingEntranceCorridorBounds({
+        widthM: bldg.widthM,
+        depthM: bldg.depthM,
+        atriumWidthM: bldg.atriumWidthM,
+        atriumDepthM: bldg.atriumDepthM,
+        doorWidthM: bldg.doorWidthM ?? 8.4,
+        entranceSide: bldg.entranceSide,
+      })
+    : null;
   const floorY = room.floorIndex * bldg.floorHeightM;
   const clearHeightM = Math.max(3.6, bldg.floorHeightM - 0.52);
   const rMinX = bounds.minX;
@@ -442,11 +457,14 @@ export function buildRoomComposition(
     : Math.min(3.2, Math.max(2.15, clearHeightM * 0.62));
   const hudCenterY = isLivePortalRoom ? 2.05 : floorY + Math.min(2.2, 0.55 + hudH * 0.5);
 
-  const overlapsEntranceAxis =
-    room.floorIndex === 0 &&
+  const overlapsEntranceAxis = Boolean(
+    entranceCorridor &&
     !isAtrium &&
-    ((bldg.entranceSide === 'north' && isNorthBand && rMinX < 6 && rMaxX > -6) ||
-      (bldg.entranceSide === 'south' && !isNorthBand && rMinX < 6 && rMaxX > -6));
+    intersectsLocalXZBounds(
+      { minX: rMinX, maxX: rMaxX, minZ: rMinZ, maxZ: rMaxZ },
+      entranceCorridor,
+    ),
+  );
 
   // Primary workstation offset cleanly off entrance axis when needed
   const wsKind: CompositionFurnitureKind =
@@ -467,10 +485,19 @@ export function buildRoomComposition(
   const wsD = wsKind === 'table' ? 1.85 : wsKind === 'counter' ? 1.25 : wsKind === 'podium' ? 0.95 : 1.25;
   const wsH = wsKind === 'kiosk' ? 1.45 : wsKind === 'table' ? 0.86 : wsKind === 'podium' ? 1.18 : 1.12;
 
+  const entryHalfWidthX = entranceCorridor
+    ? (entranceCorridor.maxX - entranceCorridor.minX) * 0.5
+    : 0;
+  const entrySideSign = rCx >= 0 ? 1 : -1;
+  const workstationEntryClearanceX =
+    entryHalfWidthX + wsW * 0.5 + 0.3;
   const rawWsX = isAtrium
     ? -11.5
     : overlapsEntranceAxis
-      ? rCx + Math.min(5.2, rW * 0.26)
+      ? rCx + entrySideSign * Math.max(
+          Math.min(5.8, rW * 0.34),
+          Math.min(workstationEntryClearanceX, Math.max(4.8, rW * 0.42)),
+        )
       : rCx;
   const rawWsZ = isAtrium
     ? (room.roomId === 'cn-arrival-atrium' ? 4.5 : -4.5)
@@ -508,15 +535,31 @@ export function buildRoomComposition(
   const secondaryProps: CompositionPropPlacement[] = [];
 
   const addFurn = (item: Omit<CompositionFurniturePlacement, 'id'>, suffix: string) => {
-    // Keep strictly inside non-atrium room bounds
+    // Keep strictly inside non-atrium room bounds.
     const fx = isAtrium ? item.x : clampX(item.x, item.w * 0.5, rMinX, rMaxX, 0.72);
     const fz = isAtrium ? item.z : clampZ(item.z, item.d * 0.5, rMinZ, rMaxZ, 0.85);
-    // Avoid blocking ground-floor main entrance corridor axis
-    if (overlapsEntranceAxis && Math.abs(fx) < 3.6) return;
+    const footprint = {
+      minX: fx - item.w * 0.5,
+      maxX: fx + item.w * 0.5,
+      minZ: fz - item.d * 0.5,
+      maxZ: fz + item.d * 0.5,
+    };
+    if (entranceCorridor && intersectsLocalXZBounds(footprint, entranceCorridor)) return;
     furniture.push({ ...item, id: `${room.roomId}:${suffix}`, x: fx, z: fz });
   };
 
   const addProp = (prop: Omit<CompositionPropPlacement, 'id'>, suffix: string) => {
+    // Props are checked using their rotated footprint, not only their local width/depth.
+    const rotated = Math.abs(Math.sin(prop.rotationY)) > 0.5;
+    const halfX = (rotated ? prop.d : prop.w) * 0.5;
+    const halfZ = (rotated ? prop.w : prop.d) * 0.5;
+    const footprint = {
+      minX: prop.x - halfX,
+      maxX: prop.x + halfX,
+      minZ: prop.z - halfZ,
+      maxZ: prop.z + halfZ,
+    };
+    if (entranceCorridor && intersectsLocalXZBounds(footprint, entranceCorridor)) return;
     secondaryProps.push({ ...prop, id: `${room.roomId}:prop:${suffix}` });
   };
 
@@ -821,22 +864,48 @@ export function buildRoomComposition(
     }
   }
 
-  // Side wall pinboards / architectural frames giving every room interior storytelling depth
-  if (!isAtrium && rD >= 11) {
-    addProp(
-      {
-        kind: 'wall-pinboard',
-        x: rMinX + 0.25,
-        y: floorY + 2.15,
-        z: rCz,
-        w: Math.min(4.2, rD * 0.35),
-        d: 0.14,
-        h: 1.7,
-        rotationY: Math.PI * 0.5,
-        accentHex: room.accentHex,
-      },
-      'pin-l',
-    );
+  // Side-wall boards are anchored to the actual generated wall face.
+  // The room clear bounds are inset from the west partition/exterior shell and must
+  // never be used as a physical mount coordinate.
+  const westWall = bounds.westWall;
+  if (!isAtrium && westWall && rD >= 11) {
+    let segmentMinZ = westWall.segmentMinZ + 0.45;
+    let segmentMaxZ = westWall.segmentMaxZ - 0.45;
+    const doorHalfWidth = (bldg.doorWidthM ?? 8.4) * 0.5 + 0.5;
+
+    // The west facade itself is split around its public door. Keep the board on
+    // the same side of that cutout as its room rather than spanning the doorway.
+    if (
+      westWall.kind === 'exterior' &&
+      room.floorIndex === 0 &&
+      bldg.entranceSide === 'west' &&
+      segmentMinZ < doorHalfWidth &&
+      segmentMaxZ > -doorHalfWidth
+    ) {
+      if (rCz < 0) segmentMaxZ = Math.min(segmentMaxZ, -doorHalfWidth);
+      else segmentMinZ = Math.max(segmentMinZ, doorHalfWidth);
+    }
+
+    const boardW = Math.min(4.2, segmentMaxZ - segmentMinZ - 0.8);
+    const boardH = Math.min(1.7, clearHeightM - 1.25);
+    if (boardW >= 1.8 && boardH >= 1.2) {
+      const boardDepth = 0.08;
+      const wallRevealM = 0.012;
+      addProp(
+        {
+          kind: 'wall-pinboard',
+          x: westWall.innerFaceX + boardDepth * 0.5 + wallRevealM,
+          y: floorY + Math.min(2.15, clearHeightM - boardH * 0.5 - 0.35),
+          z: (segmentMinZ + segmentMaxZ) * 0.5,
+          w: boardW,
+          d: 0.14,
+          h: boardH,
+          rotationY: Math.PI * 0.5,
+          accentHex: room.accentHex,
+        },
+        'pin-l',
+      );
+    }
   }
 
   // Wide gallery / hall bay filler so 25–50m rooms never feel empty beside the central focal zone

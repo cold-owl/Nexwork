@@ -58,6 +58,10 @@ import {
   parkPlazaLocalToWorld,
 } from './draftworkPark';
 import {
+  getBuildingEntranceCorridorBounds,
+  intersectsLocalXZBounds,
+} from './worldGeometryManifest';
+import {
   civicPlazaLocalToWorldAABB,
   getAtriumFixtureLocalBoxes,
   getCafeteriaArchwayLocalBoxes,
@@ -428,7 +432,16 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
     wallThicknessM: wt,
     floorHeightM: t.floorHeightM,
     entranceSide: t.entranceSide,
+    doorWidthM: doorW,
   };
+  const mainEntranceCorridor = getBuildingEntranceCorridorBounds({
+    widthM: w,
+    depthM: d,
+    atriumWidthM: atriumW,
+    atriumDepthM: atriumD,
+    doorWidthM: doorW,
+    entranceSide: t.entranceSide,
+  });
 
   // 1. Ground floor slab (solid full footprint, top at Y = 0)
   walls.push({
@@ -923,14 +936,18 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
         // omitting any divider that would bisect the ground-floor North/South entrance corridor.
         if (bandIdx > 0) {
           const divX = rMinX - 0.6;
-          const blocksEntranceAxis =
-            fi === 0 &&
-            ((t.entranceSide === 'north' && isNorthBand) ||
-              (t.entranceSide === 'south' && !isNorthBand)) &&
-            Math.abs(divX) < doorW * 0.5 + 0.8;
-          if (!blocksEntranceAxis) {
-            const divDepth = Math.max(4, rD - 1.4);
-            const divCz = isNorthBand ? rMinZ + divDepth * 0.5 : rMaxZ - divDepth * 0.5;
+          const divDepth = Math.max(4, rD - 1.4);
+          const divCz = isNorthBand ? rMinZ + divDepth * 0.5 : rMaxZ - divDepth * 0.5;
+          const dividerIntersectsEntry = fi === 0 && intersectsLocalXZBounds(
+            {
+              minX: divX - 0.18,
+              maxX: divX + 0.18,
+              minZ: divCz - divDepth * 0.5,
+              maxZ: divCz + divDepth * 0.5,
+            },
+            mainEntranceCorridor,
+          );
+          if (!dividerIntersectsEntry) {
             walls.push({
               id: `${r.roomId}:div:w`,
               x: divX,
@@ -947,8 +964,10 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
         // Skip placing a front wall across the North/South entrance corridor axis so walking straight in works cleanly!
         const overlapsEntranceAxis =
           fi === 0 &&
-          ((t.entranceSide === 'north' && isNorthBand && rMinX < 6 && rMaxX > -6) ||
-            (t.entranceSide === 'south' && !isNorthBand && rMinX < 6 && rMaxX > -6));
+          intersectsLocalXZBounds(
+            { minX: rMinX, maxX: rMaxX, minZ: rMinZ, maxZ: rMaxZ },
+            mainEntranceCorridor,
+          );
 
         // Enclosed room front walls flanking a framed doorway portal + overhead header lintel
         if (!overlapsEntranceAxis && rW >= 7.5) {

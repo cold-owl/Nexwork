@@ -2145,6 +2145,15 @@ export function getConcreteNavigationRoute(room: SpatialEndpointRoom): string {
  * Places every room along the interior perimeter wings of its assigned floor without
  * overlapping the central open atrium void, elevator shaft, or main staircase.
  */
+export interface ComputedRoomWallAnchor {
+  kind: 'exterior' | 'partition';
+  centerX: number;
+  thicknessM: number;
+  innerFaceX: number;
+  segmentMinZ: number;
+  segmentMaxZ: number;
+}
+
 export interface ComputedRoomBounds {
   roomId: string;
   floorIndex: number;
@@ -2157,6 +2166,8 @@ export interface ComputedRoomBounds {
   workstationX: number;
   workstationZ: number;
   doorFacing: 'north' | 'south' | 'east' | 'west';
+  /** Physical inner face of the room's west wall, used by wall-mounted assets. */
+  westWall?: ComputedRoomWallAnchor;
 }
 
 export function computeRoomBoundsInBuilding(
@@ -2194,6 +2205,7 @@ export function computeRoomBoundsInBuilding(
       workstationX: -9.5,
       workstationZ: room.roomId === 'cn-arrival-atrium' ? -10 : 10,
       doorFacing: room.roomId === 'cn-arrival-atrium' ? 'north' : 'south',
+      westWall: undefined,
     };
   }
 
@@ -2259,6 +2271,20 @@ export function computeRoomBoundsInBuilding(
     ? minZ + Math.min(4.2, (maxZ - minZ) * 0.35)
     : maxZ - Math.min(4.2, (maxZ - minZ) * 0.35);
 
+  const westWallKind = bandIdx === 0 ? 'exterior' : 'partition';
+  const westWallCenterX = westWallKind === 'exterior'
+    ? -buildingWidthM * 0.5
+    : minX - 0.6;
+  const westWallThicknessM = westWallKind === 'exterior' ? wallThicknessM : 0.36;
+  const westWallDepthM = westWallKind === 'exterior'
+    ? maxZ - minZ
+    : Math.max(4, (maxZ - minZ) - 1.4);
+  const westWallCenterZ = westWallKind === 'exterior'
+    ? centerZ
+    : isNorthBand
+      ? minZ + westWallDepthM * 0.5
+      : maxZ - westWallDepthM * 0.5;
+
   return {
     roomId: room.roomId,
     floorIndex: room.floorIndex,
@@ -2271,6 +2297,14 @@ export function computeRoomBoundsInBuilding(
     workstationX,
     workstationZ,
     doorFacing: isNorthBand ? 'south' : 'north',
+    westWall: {
+      kind: westWallKind,
+      centerX: westWallCenterX,
+      thicknessM: westWallThicknessM,
+      innerFaceX: westWallCenterX + westWallThicknessM * 0.5,
+      segmentMinZ: westWallCenterZ - westWallDepthM * 0.5,
+      segmentMaxZ: westWallCenterZ + westWallDepthM * 0.5,
+    },
   };
 }
 
