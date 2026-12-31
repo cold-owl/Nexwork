@@ -231,6 +231,7 @@ import {
   NOCTURNE_INTERIOR_ANCHOR_EVENT,
   NOCTURNE_LOCAL_MOVE_EVENT,
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
+  NOCTURNE_START_ROAM_EVENT,
   NOCTURNE_OPEN_TERMINAL_EVENT,
   NOCTURNE_ORIENTATION_EVENT,
   NOCTURNE_POINTER_LOCK_EVENT,
@@ -1462,6 +1463,9 @@ export default function SpatialWorldCanvas() {
     let activeInteriorDistrictId: MasterplanDistrictId | null = null;
     let activeAnchorId: string | null = null;
     let masterplanRoamActive = false;
+    // A W-key start from Atlas requests physical control before React's view-mode
+    // refs commit; this bridges that single handoff frame without orbit-panning.
+    let atlasRoamRequested = false;
     let choreographyState: ChoreographyState = 'explore';
     let activeChoreography: { path: WorldChoreographyPath; elapsedSec: number } | null = null;
     let atlasCameraState: AtlasCameraState = 'CITY_ATLAS';
@@ -2199,6 +2203,7 @@ export default function SpatialWorldCanvas() {
       // Save exploration pose when entering Atlas overview so exiting returns cleanly
       const nextViewMode = viewModeRef.current;
       if (nextViewMode === 'overview' && lastViewMode !== 'overview') {
+        atlasRoamRequested = false;
         preOverviewDistrict = districtRef.current;
         preOverviewPos = baseCameraPos.clone();
         preOverviewTarget = currentTarget.clone();
@@ -2723,6 +2728,7 @@ export default function SpatialWorldCanvas() {
         isSanctuaryRef.current &&
         viewModeRef.current === 'district' &&
         cachedSanctuaryLayout !== null;
+      if (viewModeRef.current !== 'overview') atlasRoamRequested = false;
       const isAtlasInterior = atlasCameraState === 'FIRST_PERSON_INTERIOR' && !activeAtlasTrajectory;
       const preTransitionOwner = resolveActiveCameraTransitionOwner({
         hasTransitJourney: Boolean(activeTransitJourney),
@@ -2738,7 +2744,7 @@ export default function SpatialWorldCanvas() {
         preTransitionOwner === 'preset-transition';
       const isFP =
         isWalkingCameraMode(settingsRef.current.cameraMode) &&
-        (viewModeRef.current !== 'overview' || isAtlasInterior) &&
+        (viewModeRef.current !== 'overview' || isAtlasInterior || atlasRoamRequested) &&
         !inSanctuaryCamera &&
         !transitionBlocksPlayerCamera;
       const isThirdPerson = isFP && settingsRef.current.cameraMode === 'third-person';
@@ -5049,6 +5055,26 @@ export default function SpatialWorldCanvas() {
         (activeChoreography && activeChoreography.path.kind !== 'exit')
       );
       if (cameraTransitionOwnsInput) return;
+      if (
+        e.code === 'KeyW' &&
+        viewModeRef.current === 'overview' &&
+        !isSanctuaryRef.current &&
+        ['CITY_ATLAS', 'BUILDING_HOVER', 'BUILDING_OVERVIEW', 'FLOOR_SELECTION', 'ROOM_SELECTION'].includes(atlasCameraState)
+      ) {
+        e.preventDefault();
+        if (e.repeat) return;
+        // Enter the real plaza walk mode instead of moving the Atlas camera.
+        // Preserve W as held input so forward motion begins as soon as the view
+        // mode handoff commits on the next React render.
+        activateWorldAudioFromGesture();
+        pressWorldKey(inputState, e.code, { suspended: false });
+        atlasRoamRequested = true;
+        window.dispatchEvent(new CustomEvent(NOCTURNE_START_ROAM_EVENT, {
+          detail: { districtId: atlasSelectedDistrictId ?? 'central-nexus' },
+        }));
+        scheduleTick();
+        return;
+      }
       if (isWorldMovementKey(e.code)) {
         if (
           e.code === 'Space' ||
@@ -5433,6 +5459,9 @@ export default function SpatialWorldCanvas() {
       const districtId = custom.detail?.districtId ?? 'central-nexus';
       const d = getMasterplanDistrictById(districtId);
       if (!d) return;
+      if (viewModeRef.current === 'overview' && !isSanctuaryRef.current) {
+        atlasRoamRequested = true;
+      }
       activeAtlasTrajectory = null;
       activeChoreography = null;
       atlasSelectedDistrictId = null;
