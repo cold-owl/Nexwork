@@ -11,29 +11,69 @@ import {
   PlayCircle,
 } from 'lucide-react';
 import { useAuth } from '../app/AuthContext';
-import { ApiError, apiRequest } from '../services/api';
-import { sanitizeExternalUrl, sanitizeMediaEmbedUrl } from '../lib/security/safeExternalUrl';
+import { apiRequest } from '../services/api';
+import { sanitizeExternalUrl } from '../lib/security/safeExternalUrl';
+import {
+  classifyAcademyApiError,
+  getOnboardingFormKey,
+  isAbortError,
+  reconcilePlanSelection,
+} from '../lib/academyAccountState';
 import {
   ACADEMY_ARCHITECTURE_TOPICS,
   ACADEMY_CHAMBERS,
   LEARNING_STAGE_LABEL,
+  computeCurriculumProgressSummary,
   getChamberById,
   getGoalById,
+  getUnmetPrerequisites,
+  isLessonUnlockedByPrerequisites,
+  resolveLessonCompletionCapability,
   type AcademyChamberId,
+  type AcademyCheckpointGradeResult,
+  type AcademyCheckpointRetryState,
   type AcademyForumPostRecord,
   type AcademyGeneratedPlan,
   type AcademyLanguageTrack,
   type AcademyLesson,
+  type AssessmentFeedbackState,
   type ConceptMasteryRecord,
-  type ExperienceLevel,
-  type ExplanationStyle,
   type LearnerProfile,
   type LessonProgressRecord,
   type MentorMessageRecord,
-  type StudyPace,
 } from '../lib/academy';
 import type { AcademyLabSubmitOutcome, AcademySubmissionFeedback } from '../components/academy/AcademyLab';
 import type { AcademyMentorAskResult } from '../components/academy/AcademyMentor';
+import type {
+  OnboardingGenerationState,
+  OnboardingProfilePayload,
+  OnboardingSaveState,
+} from '../components/academy/AcademyOnboarding';
+import { AcademyVideoPlayer } from '../components/academy/AcademyVideoPlayer';
+import {
+  AcademyPlanHistory,
+  type PlanHistoryViewState,
+} from '../components/academy/AcademyPlanHistory';
+import type {
+  AcademyInspectedPlan,
+  AcademyPlanHistoryItem,
+  AcademyPlanRestoreResponse,
+} from '../lib/academyPlanHistory';
+import {
+  AcademyVideoPlaybackTracker,
+  formatDurationSeconds,
+  type ParsedYoutubeMessage,
+  type VideoTrackerSnapshot,
+} from '../lib/academyVideoTracker';
+import {
+  AcademyStudySessionController,
+  type ServerVideoEvidenceSnapshot,
+  type SessionCloseResponse,
+  type SessionHeartbeatResponse,
+  type SessionStartResponse,
+  type SessionTrackingSnapshot,
+  type StudySessionContext,
+} from '../lib/academySessionController';
 const AcademyDiagram = lazy(() =>
   import('../components/academy/AcademyDiagram').then((m) => ({ default: m.AcademyDiagram })),
 );
@@ -133,6 +173,8 @@ interface YoutubeVideoItem {
   publishedAt: string;
   url: string;
   embedUrl: string;
+  durationSeconds?: number | null;
+  durationVerified?: boolean;
 }
 
 interface AcademyOverviewResponse {
@@ -141,6 +183,7 @@ interface AcademyOverviewResponse {
   profile: LearnerProfile | null;
   progress: Record<string, LessonProgressRecord>;
   mastery: Record<string, ConceptMasteryRecord>;
+  checkpointRetries?: Record<string, AcademyCheckpointRetryState>;
   recentMentor: MentorMessageRecord[];
   recommendations: {
     nextLessonId: string | null;
@@ -149,6 +192,8 @@ interface AcademyOverviewResponse {
     overallCompletionPct: number;
     totalPlanLessons: number;
     completedLessons: number;
+    completableLessons?: number;
+    uncompletableLegacyLessons?: number;
   };
 }
 
@@ -207,9 +252,23 @@ export default function AcademyPage() {
   const [profile, setProfile] = useState<LearnerProfile | null>(null);
   const [generatedPlan, setGeneratedPlan] = useState<AcademyGeneratedPlan | null>(null);
   const [planTracks, setPlanTracks] = useState<AcademyLanguageTrack[]>([]);
-  const [, setGeneratingPlan] = useState(false);
+  const [profileSaveState, setProfileSaveState] = useState<OnboardingSaveState>('idle');
+  const [profileSaveMessage, setProfileSaveMessage] = useState<string | null>(null);
+  const [profileSaveError, setProfileSaveError] = useState<string | null>(null);
+  const [generationState, setGenerationState] = useState<OnboardingGenerationState>('idle');
+  const [generationError, setGenerationError] = useState<string | null>(null);
+  const [planHistory, setPlanHistory] = useState<AcademyPlanHistoryItem[]>([]);
+  const [historyState, setHistoryState] = useState<PlanHistoryViewState>('idle');
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [inspectingPlanId, setInspectingPlanId] = useState<string | null>(null);
+  const [inspectedPlan, setInspectedPlan] = useState<AcademyInspectedPlan | null>(null);
+  const [inspectError, setInspectError] = useState<string | null>(null);
+  const [restoringPlanId, setRestoringPlanId] = useState<string | null>(null);
+  const [restoreMessage, setRestoreMessage] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
   const [progress, setProgress] = useState<Record<string, LessonProgressRecord>>({});
   const [mastery, setMastery] = useState<Record<string, ConceptMasteryRecord>>({});
+  const [checkpointRetries, setCheckpointRetries] = useState<Record<string, AcademyCheckpointRetryState>>({});
   const [recs, setRecs] = useState<AcademyOverviewResponse['recommendations']>({
     nextLessonId: null,
     nextLessonReason: null,
@@ -217,6 +276,8 @@ export default function AcademyPage() {
     overallCompletionPct: 0,
     totalPlanLessons: 0,
     completedLessons: 0,
+    completableLessons: 0,
+    uncompletableLegacyLessons: 0,
   });
   const [mentorMessages, setMentorMessages] = useState<MentorMessageRecord[]>([]);
   const [forumPosts, setForumPosts] = useState<AcademyForumPostRecord[]>([]);
@@ -267,30 +328,66 @@ export default function AcademyPage() {
   const forumAbortRef = useRef<AbortController | null>(null);
   const videoReqIdRef = useRef(0);
   const videoAbortRef = useRef<AbortController | null>(null);
-  const activeSessionRef = useRef<{ sessionId: string; lessonId: string; userId: string } | null>(null);
-  const sessionSeqRef = useRef(0);
+  const historyReqIdRef = useRef(0);
+  const historyAbortRef = useRef<AbortController | null>(null);
+  const inspectReqIdRef = useRef(0);
+  const inspectAbortRef = useRef<AbortController | null>(null);
+  const mutationAbortControllersRef = useRef<Set<AbortController>>(new Set());
+  const sessionControllerRef = useRef<AcademyStudySessionController | null>(null);
+  const currentUserId = signedIn && user?.id ? user.id : null;
+  const signedInUserIdRef = useRef<string | null>(currentUserId);
+  const accountEpochRef = useRef(0);
+  const prevUserIdRef = useRef<string | null>(currentUserId);
+  const selectedTrackIdRef = useRef(selectedTrackId);
+  const selectedLessonIdRef = useRef(selectedLessonId);
+  const videoTrackerRef = useRef<AcademyVideoPlaybackTracker>(new AcademyVideoPlaybackTracker());
+  const activeChamberRef = useRef<AcademyChamberId>(activeChamber);
+  const [selectedVideo, setSelectedVideo] = useState<YoutubeVideoItem | null>(null);
+  const selectedVideoRef = useRef<YoutubeVideoItem | null>(null);
+  const [videoTrackerSnapshot, setVideoTrackerSnapshot] = useState<VideoTrackerSnapshot>(() =>
+    videoTrackerRef.current.getSnapshot(),
+  );
+  const [serverVideoSnapshot, setServerVideoSnapshot] = useState<ServerVideoEvidenceSnapshot | null>(null);
+  const [trackingSnapshot, setTrackingSnapshot] = useState<SessionTrackingSnapshot>({
+    state: 'idle',
+    sessionId: null,
+    context: null,
+    errorCode: null,
+    message: null,
+    retryable: false,
+  });
 
-  const classifyApiError = (error: unknown): { viewState: AcademyViewState; message: string } => {
-    if (error instanceof ApiError) {
-      if (error.status === 401 || error.status === 403) {
-        return { viewState: 'unauthorized', message: error.message || 'Sign in to access your Academy progress.' };
-      }
-      if (error.status === 400 || error.status === 409 || error.status === 422) {
-        return { viewState: 'validation_error', message: error.message };
-      }
-      if (error.status === 502 || error.status === 503) {
-        return { viewState: 'provider_error', message: error.message };
-      }
-      if (error.status === 429) {
-        return { viewState: 'unavailable', message: error.message || 'Rate limit reached. Please try again later.' };
-      }
-      return { viewState: 'unavailable', message: error.message || 'Could not reach the Academy service.' };
-    }
-    return {
-      viewState: 'unavailable',
-      message: error instanceof Error && error.message ? error.message : 'Could not refresh Academy progress right now.',
+  activeChamberRef.current = activeChamber;
+  selectedVideoRef.current = selectedVideo;
+  selectedTrackIdRef.current = selectedTrackId;
+  selectedLessonIdRef.current = selectedLessonId;
+  signedInUserIdRef.current = currentUserId;
+
+  const trackMutationAbort = useCallback(() => {
+    const controller = new AbortController();
+    mutationAbortControllersRef.current.add(controller);
+    const done = () => {
+      mutationAbortControllersRef.current.delete(controller);
     };
-  };
+    return { controller, done };
+  }, []);
+
+  const abortAllRequests = useCallback(() => {
+    overviewAbortRef.current?.abort();
+    overviewAbortRef.current = null;
+    forumAbortRef.current?.abort();
+    forumAbortRef.current = null;
+    videoAbortRef.current?.abort();
+    videoAbortRef.current = null;
+    historyAbortRef.current?.abort();
+    historyAbortRef.current = null;
+    inspectAbortRef.current?.abort();
+    inspectAbortRef.current = null;
+    for (const ctrl of mutationAbortControllersRef.current) {
+      ctrl.abort();
+    }
+    mutationAbortControllersRef.current.clear();
+  }, []);
 
   const syncSelectionParams = useCallback((trackId: string, lessonId: string) => {
     setSearchParams((prev) => {
@@ -303,43 +400,79 @@ export default function AcademyPage() {
     }, { replace: true });
   }, [setSearchParams]);
 
-  const loadOverview = useCallback(async () => {
+  const loadOverview = useCallback(async (opts: { background?: boolean } = {}) => {
     overviewAbortRef.current?.abort();
     const controller = new AbortController();
     overviewAbortRef.current = controller;
     const reqId = ++overviewReqIdRef.current;
-    setOverviewViewState((prev) => (prev === 'success' || prev === 'empty' ? prev : 'loading'));
+    const reqEpoch = accountEpochRef.current;
+    const reqUserId = signedInUserIdRef.current;
+    if (!opts.background) {
+      setOverviewViewState((prev) => (prev === 'success' || prev === 'empty' ? prev : 'loading'));
+    }
     try {
       const [data, planData] = await Promise.all([
         apiRequest<AcademyOverviewResponse>('/api/academy/overview', { signal: controller.signal }),
         apiRequest<{ plan: AcademyGeneratedPlan | null }>('/api/academy/plan', { signal: controller.signal }),
       ]);
-      if (reqId !== overviewReqIdRef.current || controller.signal.aborted) return;
+      if (
+        reqId !== overviewReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      // Defense-in-depth: refuse any overview payload whose profile belongs to another user.
+      if (data.profile && reqUserId && data.profile.userId && data.profile.userId !== reqUserId) {
+        return;
+      }
       setStatus(data.status);
-      setProfile(data.profile);
-      setProgress(data.progress);
-      setMastery(data.mastery);
+      setProfile(reqUserId ? data.profile : null);
+      setProgress(reqUserId ? data.progress : {});
+      setMastery(reqUserId ? data.mastery : {});
+      setCheckpointRetries(reqUserId ? data.checkpointRetries ?? {} : {});
       setRecs(data.recommendations);
-      setMentorMessages(data.recentMentor);
-      setGeneratedPlan(planData.plan);
-      const tracks = planData.plan?.tracks ?? [];
+      setMentorMessages(reqUserId ? data.recentMentor : []);
+      const nextPlan = reqUserId ? planData.plan : null;
+      const tracks = nextPlan?.tracks ?? [];
+      setGeneratedPlan(nextPlan);
       setPlanTracks(tracks);
+      const reconciled = reconcilePlanSelection(tracks, selectedTrackIdRef.current, selectedLessonIdRef.current);
+      if (reconciled.changed) {
+        setSelectedTrackId(reconciled.trackId);
+        setSelectedLessonId(reconciled.lessonId);
+        syncSelectionParams(reconciled.trackId, reconciled.lessonId);
+      }
       setOverviewViewState(tracks.length > 0 ? 'success' : 'empty');
-      setErrorBanner(null);
+      if (!opts.background) {
+        setErrorBanner(null);
+      }
     } catch (error) {
-      if (reqId !== overviewReqIdRef.current || controller.signal.aborted) return;
-      if ((error as { name?: string })?.name === 'AbortError') return;
-      const classified = classifyApiError(error);
-      setOverviewViewState(classified.viewState);
-      setErrorBanner(classified.message);
+      if (
+        reqId !== overviewReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted ||
+        isAbortError(error)
+      ) {
+        return;
+      }
+      const classified = classifyAcademyApiError(error);
+      if (!opts.background) {
+        setOverviewViewState(classified.viewState);
+        setErrorBanner(classified.message);
+      }
     }
-  }, []);
+  }, [syncSelectionParams]);
 
   const loadForum = useCallback(async (q = '') => {
     forumAbortRef.current?.abort();
     const controller = new AbortController();
     forumAbortRef.current = controller;
     const reqId = ++forumReqIdRef.current;
+    const reqEpoch = accountEpochRef.current;
+    const reqUserId = signedInUserIdRef.current;
     setForumLoading(true);
     setForumError(null);
     try {
@@ -347,15 +480,136 @@ export default function AcademyPage() {
       const data = await apiRequest<{ posts: AcademyForumPostRecord[] }>(`/api/academy/forum${qs}`, {
         signal: controller.signal,
       });
-      if (reqId !== forumReqIdRef.current || controller.signal.aborted) return;
+      if (
+        reqId !== forumReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
       setForumPosts(data.posts);
       setForumLoading(false);
     } catch (error) {
-      if (reqId !== forumReqIdRef.current || controller.signal.aborted) return;
-      if ((error as { name?: string })?.name === 'AbortError') return;
+      if (
+        reqId !== forumReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted ||
+        isAbortError(error)
+      ) {
+        return;
+      }
       setForumLoading(false);
-      setForumError(classifyApiError(error).message);
+      setForumError(classifyAcademyApiError(error).message);
     }
+  }, []);
+
+  const loadPlanHistory = useCallback(async () => {
+    const reqUserId = signedInUserIdRef.current;
+    if (!reqUserId) {
+      historyAbortRef.current?.abort();
+      historyAbortRef.current = null;
+      setPlanHistory([]);
+      setHistoryState('unauthorized');
+      setHistoryError(null);
+      return;
+    }
+    historyAbortRef.current?.abort();
+    const controller = new AbortController();
+    historyAbortRef.current = controller;
+    const reqId = ++historyReqIdRef.current;
+    const reqEpoch = accountEpochRef.current;
+    setHistoryState('loading');
+    setHistoryError(null);
+    try {
+      const data = await apiRequest<{ plans: AcademyPlanHistoryItem[] }>('/api/academy/plan/history', {
+        signal: controller.signal,
+      });
+      if (
+        reqId !== historyReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      setPlanHistory(Array.isArray(data.plans) ? data.plans : []);
+      setHistoryState('loaded');
+    } catch (error) {
+      if (
+        reqId !== historyReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted ||
+        isAbortError(error)
+      ) {
+        return;
+      }
+      const classified = classifyAcademyApiError(error);
+      if (classified.viewState === 'unauthorized') {
+        setPlanHistory([]);
+        setHistoryState('unauthorized');
+        setHistoryError(null);
+        return;
+      }
+      setHistoryState('error');
+      setHistoryError(classified.message);
+    }
+  }, []);
+
+  const handleInspectPlan = useCallback(async (planId: string) => {
+    const reqUserId = signedInUserIdRef.current;
+    if (!reqUserId) return;
+    inspectAbortRef.current?.abort();
+    const controller = new AbortController();
+    inspectAbortRef.current = controller;
+    const reqId = ++inspectReqIdRef.current;
+    const reqEpoch = accountEpochRef.current;
+    setInspectingPlanId(planId);
+    setInspectError(null);
+    try {
+      const data = await apiRequest<AcademyInspectedPlan>(
+        `/api/academy/plan/${encodeURIComponent(planId)}`,
+        { signal: controller.signal },
+      );
+      if (
+        reqId !== inspectReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      setInspectedPlan(data);
+    } catch (error) {
+      if (
+        reqId !== inspectReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted ||
+        isAbortError(error)
+      ) {
+        return;
+      }
+      setInspectError(classifyAcademyApiError(error).message);
+    } finally {
+      if (
+        reqId === inspectReqIdRef.current &&
+        reqEpoch === accountEpochRef.current &&
+        signedInUserIdRef.current === reqUserId
+      ) {
+        setInspectingPlanId(null);
+      }
+    }
+  }, []);
+
+  const handleCloseInspectPlan = useCallback(() => {
+    inspectAbortRef.current?.abort();
+    inspectAbortRef.current = null;
+    setInspectingPlanId(null);
+    setInspectedPlan(null);
+    setInspectError(null);
   }, []);
 
   const loadVideos = useCallback(async (query: string) => {
@@ -363,6 +617,7 @@ export default function AcademyPage() {
     const controller = new AbortController();
     videoAbortRef.current = controller;
     const reqId = ++videoReqIdRef.current;
+    const reqEpoch = accountEpochRef.current;
     setVideoState((prev) => ({ ...prev, loading: true, error: null }));
     try {
       const data = await apiRequest<{
@@ -372,14 +627,26 @@ export default function AcademyPage() {
         searchUrl: string;
         note: string | null;
       }>(`/api/academy/videos?q=${encodeURIComponent(query)}`, { signal: controller.signal });
-      if (reqId !== videoReqIdRef.current || controller.signal.aborted) return;
+      if (
+        reqId !== videoReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
       setVideoState({ loading: false, error: null, ...data });
     } catch (error) {
-      if (reqId !== videoReqIdRef.current || controller.signal.aborted) return;
-      if ((error as { name?: string })?.name === 'AbortError') return;
+      if (
+        reqId !== videoReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        controller.signal.aborted ||
+        isAbortError(error)
+      ) {
+        return;
+      }
       setVideoState({
         loading: false,
-        error: classifyApiError(error).message,
+        error: classifyAcademyApiError(error).message,
         configured: false,
         query,
         videos: [],
@@ -389,197 +656,277 @@ export default function AcademyPage() {
     }
   }, []);
 
+  // Account-switch & reload lifecycle keyed strictly on authenticated user ID (not merely signedIn boolean).
   useEffect(() => {
-    activeSessionRef.current = null;
+    const userChanged = prevUserIdRef.current !== currentUserId;
+    if (userChanged) {
+      prevUserIdRef.current = currentUserId;
+      accountEpochRef.current += 1;
+      abortAllRequests();
+      void sessionControllerRef.current?.setContext(null, { keepalive: true });
+      // Synchronously wipe every previous-account record before fetching the next account.
+      setOverviewViewState('loading');
+      setProfile(null);
+      setGeneratedPlan(null);
+      setPlanTracks([]);
+      setProgress({});
+      setMastery({});
+      setCheckpointRetries({});
+      setRecs({
+        nextLessonId: null,
+        nextLessonReason: null,
+        revisionConcepts: [],
+        overallCompletionPct: 0,
+        totalPlanLessons: 0,
+        completedLessons: 0,
+        completableLessons: 0,
+        uncompletableLegacyLessons: 0,
+      });
+      setMentorMessages([]);
+      setForumPosts([]);
+      setForumError(null);
+      setForumLoading(false);
+      setSelectedTrackId('');
+      setSelectedLessonId('');
+      selectedTrackIdRef.current = '';
+      selectedLessonIdRef.current = '';
+      syncSelectionParams('', '');
+      setErrorBanner(null);
+      setLibraryFilter('');
+      setProfileSaveState('idle');
+      setProfileSaveMessage(null);
+      setProfileSaveError(null);
+      setGenerationState('idle');
+      setGenerationError(null);
+      setPlanHistory([]);
+      setHistoryState(currentUserId ? 'loading' : 'unauthorized');
+      setHistoryError(null);
+      setInspectingPlanId(null);
+      setInspectedPlan(null);
+      setInspectError(null);
+      setRestoringPlanId(null);
+      setRestoreMessage(null);
+      setRestoreError(null);
+      videoTrackerRef.current.selectVideo(null);
+      selectedVideoRef.current = null;
+      setSelectedVideo(null);
+      setVideoTrackerSnapshot(videoTrackerRef.current.getSnapshot());
+      setServerVideoSnapshot(null);
+    }
+
     void loadOverview();
     void loadForum();
+    void loadPlanHistory();
     return () => {
-      overviewAbortRef.current?.abort();
-      forumAbortRef.current?.abort();
-      videoAbortRef.current?.abort();
+      abortAllRequests();
     };
-  }, [loadForum, loadOverview, signedIn]);
+  }, [abortAllRequests, currentUserId, loadForum, loadOverview, loadPlanHistory, syncSelectionParams]);
 
   const unmetPrerequisiteIds = useCallback(
-    (lesson: AcademyLesson) =>
-      lesson.prerequisites.filter((prerequisiteId) => progress[prerequisiteId]?.status !== 'completed'),
+    (lesson: AcademyLesson) => getUnmetPrerequisites(lesson, progress),
     [progress],
   );
   const lessonIsUnlocked = useCallback(
-    (lesson: AcademyLesson) => unmetPrerequisiteIds(lesson).length === 0,
-    [unmetPrerequisiteIds],
+    (lesson: AcademyLesson) => isLessonUnlockedByPrerequisites(lesson, progress),
+    [progress],
   );
+  const curriculumSummary = useMemo(
+    () => (planTracks.length > 0 ? computeCurriculumProgressSummary(planTracks, progress) : null),
+    [planTracks, progress],
+  );
+  const displayedCompletion = {
+    completedLessons: curriculumSummary?.completedLessons ?? recs.completedLessons,
+    totalPlanLessons: curriculumSummary?.totalPlanLessons ?? recs.totalPlanLessons,
+    overallCompletionPct: curriculumSummary?.overallCompletionPct ?? recs.overallCompletionPct,
+    nextLessonId: curriculumSummary?.nextLesson?.id ?? recs.nextLessonId,
+    nextLessonReason: curriculumSummary?.nextLessonReason ?? recs.nextLessonReason,
+    completableLessons: curriculumSummary?.completableLessons ?? recs.completableLessons ?? 0,
+    uncompletableLegacyLessons: curriculumSummary?.uncompletableLegacyLessons ?? recs.uncompletableLegacyLessons ?? 0,
+  };
   const prerequisiteTitles = useCallback(
     (ids: string[]) =>
       ids.map((id) => planTracks.flatMap((track) => track.lessons).find((lesson) => lesson.id === id)?.title ?? id),
     [planTracks],
   );
 
-  // Start and heartbeat server-validated study sessions only while studying an unlocked lesson in an active tab.
+  // Server-validated study-session lifecycle owned by a single deterministic controller.
+  // Theatre counts toward lesson study ONLY when a video is explicitly selected for playback.
   const isStudyChamber = activeChamber === 'languages' || activeChamber === 'labs' || activeChamber === 'assignments';
+  const isTheatreStudying = activeChamber === 'theatre' && Boolean(selectedVideo);
+  const isStudyContext = isStudyChamber || isTheatreStudying;
   const activeLessonUnlocked = planTracks.length > 0 && unmetPrerequisiteIds(activeLesson).length === 0;
+  const activePlanId = generatedPlan?.id ?? '';
+
+  const resetVideoTracking = useCallback(() => {
+    videoTrackerRef.current.selectVideo(null);
+    selectedVideoRef.current = null;
+    setSelectedVideo(null);
+    setVideoTrackerSnapshot(videoTrackerRef.current.getSnapshot());
+    setServerVideoSnapshot(null);
+  }, []);
+
+  // Reset selected video whenever the signed-in user or active lesson changes so progress never leaks across lessons/accounts.
   useEffect(() => {
-    const closeActiveSession = (
-      session: { sessionId: string; lessonId: string; userId: string } | null,
-      keepalive = false,
-    ) => {
-      if (!session) return;
-      if (activeSessionRef.current?.sessionId === session.sessionId) {
-        activeSessionRef.current = null;
-      }
-      void apiRequest<{ closed: boolean; status: string; progress?: LessonProgressRecord | null }>(
-        `/api/academy/lessons/${encodeURIComponent(session.lessonId)}/session/close`,
-        {
-          method: 'POST',
-          keepalive,
-          body: JSON.stringify({ sessionId: session.sessionId }),
+    resetVideoTracking();
+  }, [activeLesson.id, resetVideoTracking, user?.id]);
+
+  useEffect(() => {
+    const controller = new AcademyStudySessionController(
+      {
+        start: (ctx, options) =>
+          apiRequest<SessionStartResponse>(
+            `/api/academy/lessons/${encodeURIComponent(ctx.lessonId)}/session/start`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                ...(ctx.planId ? { planId: ctx.planId } : {}),
+                ...(options?.videoId ? { videoId: options.videoId } : {}),
+              }),
+            },
+          ),
+        heartbeat: (ctx, req) =>
+          apiRequest<SessionHeartbeatResponse>(
+            `/api/academy/lessons/${encodeURIComponent(ctx.lessonId)}/session/heartbeat`,
+            {
+              method: 'POST',
+              keepalive: Boolean(req.keepalive),
+              body: JSON.stringify({
+                sessionId: req.sessionId,
+                active: req.active,
+                ...(req.pauseAfterFlush ? { pauseAfterFlush: true } : {}),
+                ...(req.videoId
+                  ? {
+                      videoId: req.videoId,
+                      videoWatchedSeconds: req.videoWatchedSeconds ?? 0,
+                    }
+                  : {}),
+                idempotencyKey: req.idempotencyKey,
+              }),
+            },
+          ),
+        close: (ctx, req) =>
+          apiRequest<SessionCloseResponse>(
+            `/api/academy/lessons/${encodeURIComponent(ctx.lessonId)}/session/close`,
+            {
+              method: 'POST',
+              keepalive: Boolean(req.keepalive),
+              body: JSON.stringify({
+                sessionId: req.sessionId,
+                ...(req.flushActive ? { flushActive: true } : {}),
+                ...(req.videoId
+                  ? {
+                      videoId: req.videoId,
+                      videoWatchedSeconds: req.videoWatchedSeconds ?? 0,
+                    }
+                  : {}),
+                ...(req.idempotencyKey ? { idempotencyKey: req.idempotencyKey } : {}),
+              }),
+            },
+          ),
+      },
+      {
+        isDocumentVisible: () => document.visibilityState === 'visible',
+        getVideoEvidence: () => {
+          if (activeChamberRef.current !== 'theatre' || !selectedVideoRef.current) return null;
+          return videoTrackerRef.current.getEvidence();
         },
-      ).catch(() => {
-        // Best-effort close; server-side inactivity timeout also expires abandoned sessions.
-      });
-    };
-
-    if (!signedIn || !user?.id || !isStudyChamber || !activeLessonUnlocked || activeLesson.id === EMPTY_ACADEMY_LESSON.id) {
-      if (activeSessionRef.current) {
-        closeActiveSession(activeSessionRef.current, false);
-      }
-      return;
-    }
-    const lessonId = activeLesson.id;
-    const userId = user.id;
-    let cancelled = false;
-
-    const sendHeartbeat = (activeFlag: boolean, keepalive = false) => {
-      const current = activeSessionRef.current;
-      if (!current || current.lessonId !== lessonId || current.userId !== userId) return;
-      const seq = ++sessionSeqRef.current;
-      void apiRequest<{ progress?: LessonProgressRecord | null; status?: string }>(
-        `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/heartbeat`,
-        {
-          method: 'POST',
-          keepalive,
-          body: JSON.stringify({
-            sessionId: current.sessionId,
-            active: activeFlag,
-            idempotencyKey: `${current.sessionId}:${seq}`,
-          }),
+        onProgress: (progressUserId, progressLessonId, updatedProgress) => {
+          if (signedInUserIdRef.current !== progressUserId) return;
+          setProgress((prev) => ({ ...prev, [progressLessonId]: updatedProgress }));
         },
-      )
-        .then((res) => {
-          if (!cancelled && res.progress) {
-            setProgress((prev) => ({ ...prev, [lessonId]: res.progress! }));
-          }
-        })
-        .catch((err) => {
-          if (err instanceof ApiError && (err.status === 404 || err.status === 409)) {
-            if (activeSessionRef.current?.sessionId === current.sessionId) {
-              activeSessionRef.current = null;
-            }
-          }
-        });
-    };
-
-    const startSession = async () => {
-      if (
-        activeSessionRef.current &&
-        activeSessionRef.current.lessonId === lessonId &&
-        activeSessionRef.current.userId === userId
-      ) {
-        return;
-      }
-      if (activeSessionRef.current) {
-        closeActiveSession(activeSessionRef.current, false);
-      }
-      try {
-        const res = await apiRequest<{ sessionId: string; progress?: LessonProgressRecord | null }>(
-          `/api/academy/lessons/${encodeURIComponent(lessonId)}/session/start`,
-          { method: 'POST', body: JSON.stringify({}) },
-        );
-        if (cancelled) {
-          closeActiveSession({ sessionId: res.sessionId, lessonId, userId }, true);
-          return;
-        }
-        activeSessionRef.current = { sessionId: res.sessionId, lessonId, userId };
-        if (res.progress) {
-          setProgress((prev) => ({ ...prev, [lessonId]: res.progress! }));
-        }
-      } catch (err) {
-        if (cancelled) return;
-        if (err instanceof ApiError && err.status === 409) {
-          setErrorBanner(err.message);
-        }
-      }
-    };
-
-    void startSession();
+        onVideoSnapshot: (snapshotUserId, _snapshotLessonId, snapshot) => {
+          if (signedInUserIdRef.current !== snapshotUserId) return;
+          if (!selectedVideoRef.current || snapshot.videoId !== selectedVideoRef.current.videoId) return;
+          setServerVideoSnapshot(snapshot);
+        },
+        onTrackingChange: (snapshot) => {
+          setTrackingSnapshot(snapshot);
+        },
+      },
+    );
+    sessionControllerRef.current = controller;
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        sendHeartbeat(false, true);
-      } else if (document.visibilityState === 'visible') {
-        if (activeSessionRef.current?.lessonId === lessonId && activeSessionRef.current?.userId === userId) {
-          sendHeartbeat(true, false);
-        } else {
-          void startSession();
-        }
-      }
+      const visible = document.visibilityState === 'visible';
+      videoTrackerRef.current.setDocumentVisible(visible, Date.now());
+      setVideoTrackerSnapshot(videoTrackerRef.current.getSnapshot());
+      void controller.handleVisibilityChange(visible);
     };
-
     const handlePageHide = () => {
-      if (activeSessionRef.current) {
-        closeActiveSession(activeSessionRef.current, true);
-      }
+      void controller.flushAndClose({ keepalive: true });
     };
-
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', handlePageHide);
 
     const interval = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      if (!activeSessionRef.current || activeSessionRef.current.lessonId !== lessonId || activeSessionRef.current.userId !== userId) {
-        void startSession();
-        return;
-      }
-      sendHeartbeat(true, false);
+      void controller.tick();
     }, 45_000);
 
     return () => {
-      cancelled = true;
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
-      if (
-        activeSessionRef.current &&
-        activeSessionRef.current.lessonId === lessonId &&
-        activeSessionRef.current.userId === userId
-      ) {
-        closeActiveSession(activeSessionRef.current, true);
+      void controller.flushAndClose({ keepalive: true });
+      if (sessionControllerRef.current === controller) {
+        sessionControllerRef.current = null;
       }
     };
-  }, [activeLesson.id, activeLessonUnlocked, isStudyChamber, signedIn, user?.id]);
+  }, []);
+
+  useEffect(() => {
+    const controller = sessionControllerRef.current;
+    if (!controller) return;
+    const nextContext: StudySessionContext | null =
+      signedIn && user?.id && isStudyContext && activeLessonUnlocked && activeLesson.id !== EMPTY_ACADEMY_LESSON.id
+        ? { userId: user.id, planId: activePlanId, lessonId: activeLesson.id }
+        : null;
+    void controller.setContext(nextContext);
+  }, [activeLesson.id, activeLessonUnlocked, activePlanId, isStudyContext, signedIn, user?.id]);
+
+  const handleSelectVideo = useCallback((video: YoutubeVideoItem) => {
+    if (selectedVideoRef.current?.videoId === video.videoId) return;
+    videoTrackerRef.current.selectVideo(video.videoId);
+    selectedVideoRef.current = video;
+    setSelectedVideo(video);
+    setServerVideoSnapshot(null);
+    setVideoTrackerSnapshot(videoTrackerRef.current.getSnapshot());
+    // Reset server-side video progress immediately when switching videos within an existing session.
+    void sessionControllerRef.current?.flushVideoEvidence({ videoId: video.videoId, videoWatchedSeconds: 0 });
+  }, []);
+
+  const handleCloseVideo = useCallback(() => {
+    // Flush earned active time for the closing video before clearing selectedVideoRef.
+    if (activeChamberRef.current === 'theatre' && selectedVideoRef.current) {
+      void sessionControllerRef.current?.flushAndClose({ keepalive: true });
+    }
+    resetVideoTracking();
+  }, [resetVideoTracking]);
+
+  const handlePlayerMessage = useCallback((msg: ParsedYoutubeMessage) => {
+    const tracker = videoTrackerRef.current;
+    const prevSnap = tracker.getSnapshot();
+    const { shouldFlush, stateChanged } = tracker.applyMessage(msg, Date.now());
+    const nextSnap = tracker.getSnapshot();
+    if (
+      stateChanged ||
+      nextSnap.uniqueWatchedSeconds !== prevSnap.uniqueWatchedSeconds ||
+      nextSnap.seekDetected !== prevSnap.seekDetected ||
+      nextSnap.errorCode !== prevSnap.errorCode
+    ) {
+      setVideoTrackerSnapshot(nextSnap);
+    }
+    if (shouldFlush) {
+      void sessionControllerRef.current?.flushVideoEvidence();
+    }
+  }, []);
 
   // Reconcile selectedTrackId and selectedLessonId strictly against the active plan.
   useEffect(() => {
-    if (!planTracks.length) {
-      if (selectedTrackId || selectedLessonId) {
-        setSelectedTrackId('');
-        setSelectedLessonId('');
-      }
-      return;
-    }
-    const selectedTrack = planTracks.find((track) => track.id === selectedTrackId);
-    if (!selectedTrack) {
-      const nextTrack = planTracks[0];
-      const nextLesson = nextTrack.lessons[0];
-      setSelectedTrackId(nextTrack.id);
-      setSelectedLessonId(nextLesson.id);
-      syncSelectionParams(nextTrack.id, nextLesson.id);
-      return;
-    }
-    if (!selectedTrack.lessons.some((lesson) => lesson.id === selectedLessonId)) {
-      const nextLesson = selectedTrack.lessons[0];
-      setSelectedLessonId(nextLesson.id);
-      syncSelectionParams(selectedTrack.id, nextLesson.id);
+    const reconciled = reconcilePlanSelection(planTracks, selectedTrackId, selectedLessonId);
+    if (reconciled.changed) {
+      setSelectedTrackId(reconciled.trackId);
+      setSelectedLessonId(reconciled.lessonId);
+      syncSelectionParams(reconciled.trackId, reconciled.lessonId);
     }
   }, [planTracks, selectedLessonId, selectedTrackId, syncSelectionParams]);
 
@@ -603,9 +950,7 @@ export default function AcademyPage() {
         const nextIdx = e.key === 'ArrowRight' ? idx + 1 : idx - 1;
         if (nextIdx >= 0 && nextIdx < activeTrack.lessons.length) {
           const nextLesson = activeTrack.lessons[nextIdx];
-          const blockedBy = nextLesson.prerequisites.filter(
-            (prerequisiteId) => progress[prerequisiteId]?.status !== 'completed',
-          );
+          const blockedBy = getUnmetPrerequisites(nextLesson, progress);
           if (blockedBy.length === 0) {
             setSelectedLessonId(nextLesson.id);
             setErrorBanner(null);
@@ -648,85 +993,300 @@ export default function AcademyPage() {
     goChamber(chamberTarget, generatedTrack.id, lesson.id);
   };
 
-  const handleSaveProfile = async (payload: {
-    experienceLevel: ExperienceLevel;
-    knownLanguages: string[];
-    targetLanguages: string[];
-    goalId: string;
-    customGoal: string;
-    pace: StudyPace;
-    dailyMinutes: number;
-    explanationStyle: ExplanationStyle;
-  }) => {
-    setGeneratingPlan(true);
+  const handleSavePreferences = async (payload: OnboardingProfilePayload): Promise<boolean> => {
+    const reqEpoch = accountEpochRef.current;
+    const reqUserId = signedInUserIdRef.current;
+    if (!reqUserId) return false;
+    const { controller, done } = trackMutationAbort();
+    setProfileSaveState('saving');
+    setProfileSaveMessage(null);
+    setProfileSaveError(null);
+    setGenerationError(null);
     setErrorBanner(null);
     try {
-      await apiRequest('/api/academy/profile', {
+      const res = await apiRequest<{ profile: LearnerProfile }>('/api/academy/profile', {
         method: 'PUT',
+        signal: controller.signal,
         body: JSON.stringify(payload),
       });
+      if (
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted
+      ) {
+        return false;
+      }
+      if (res.profile && (!res.profile.userId || res.profile.userId === reqUserId)) {
+        setProfile(res.profile);
+      }
+      setProfileSaveState('saved');
+      setProfileSaveMessage(
+        generatedPlan
+          ? `Preferences saved. Active plan v${generatedPlan.version} was kept unchanged; generate a new plan when you want to apply these settings.`
+          : 'Preferences saved. Generate your AI learning plan when you are ready.',
+      );
+      return true;
+    } catch (error) {
+      if (
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted ||
+        isAbortError(error)
+      ) {
+        return false;
+      }
+      const classified = classifyAcademyApiError(error);
+      setProfileSaveState('error');
+      setProfileSaveError(classified.message);
+      setErrorBanner(classified.message);
+      return false;
+    } finally {
+      done();
+    }
+  };
+
+  const handleGeneratePlan = async (options: {
+    saveFirst: boolean;
+    profilePayload: OnboardingProfilePayload;
+    focus: string;
+  }): Promise<void> => {
+    const reqEpoch = accountEpochRef.current;
+    const reqUserId = signedInUserIdRef.current;
+    if (!reqUserId) return;
+    const { controller, done } = trackMutationAbort();
+    setProfileSaveError(null);
+    setGenerationError(null);
+    setErrorBanner(null);
+    try {
+      if (options.saveFirst) {
+        setGenerationState('saving_profile');
+        const profileRes = await apiRequest<{ profile: LearnerProfile }>('/api/academy/profile', {
+          method: 'PUT',
+          signal: controller.signal,
+          body: JSON.stringify(options.profilePayload),
+        });
+        if (
+          reqEpoch !== accountEpochRef.current ||
+          signedInUserIdRef.current !== reqUserId ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
+        if (profileRes.profile && (!profileRes.profile.userId || profileRes.profile.userId === reqUserId)) {
+          setProfile(profileRes.profile);
+        }
+        setProfileSaveState('saved');
+        setProfileSaveMessage('Preferences saved.');
+      }
+
+      setGenerationState('generating_plan');
       const result = await apiRequest<{ plan: AcademyGeneratedPlan; statusNote: string | null }>('/api/academy/plan/generate', {
         method: 'POST',
-        body: JSON.stringify({ focus: payload.customGoal }),
+        signal: controller.signal,
+        body: JSON.stringify({ focus: options.focus }),
       });
-      activeSessionRef.current = null;
+      if (
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+
+      void sessionControllerRef.current?.flushAndClose();
       setGeneratedPlan(result.plan);
       setPlanTracks(result.plan.tracks);
       setOverviewViewState(result.plan.tracks.length > 0 ? 'success' : 'empty');
+      setGenerationState('succeeded');
+      setProfileSaveMessage(null);
       const firstTrack = result.plan.tracks[0];
-      if (firstTrack) {
+      if (firstTrack && firstTrack.lessons[0]) {
         setSelectedTrackId(firstTrack.id);
         setSelectedLessonId(firstTrack.lessons[0].id);
-        await loadOverview();
+        selectedTrackIdRef.current = firstTrack.id;
+        selectedLessonIdRef.current = firstTrack.lessons[0].id;
+        // Navigate immediately without blocking on secondary overview refresh.
         goChamber('languages', firstTrack.id, firstTrack.lessons[0].id);
       } else {
-        await loadOverview();
+        setSelectedTrackId('');
+        setSelectedLessonId('');
+        selectedTrackIdRef.current = '';
+        selectedLessonIdRef.current = '';
         goChamber('languages');
       }
+      // Refresh secondary overview stats/recommendations and version history in the background.
+      void loadOverview({ background: true });
+      void loadPlanHistory();
     } catch (error) {
-      const classified = classifyApiError(error);
+      if (
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted ||
+        isAbortError(error)
+      ) {
+        return;
+      }
+      const classified = classifyAcademyApiError(error);
+      setGenerationState('failed');
+      setGenerationError(classified.message);
       setErrorBanner(classified.message);
-      throw error;
     } finally {
-      setGeneratingPlan(false);
+      done();
+    }
+  };
+
+  const handleRestorePlan = async (planId: string): Promise<void> => {
+    const reqEpoch = accountEpochRef.current;
+    const reqUserId = signedInUserIdRef.current;
+    if (!reqUserId) return;
+    const { controller, done } = trackMutationAbort();
+    setRestoringPlanId(planId);
+    setRestoreError(null);
+    setRestoreMessage(null);
+    setErrorBanner(null);
+    try {
+      const result = await apiRequest<AcademyPlanRestoreResponse>(
+        `/api/academy/plan/${encodeURIComponent(planId)}/restore`,
+        {
+          method: 'POST',
+          signal: controller.signal,
+        },
+      );
+      if (
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      void sessionControllerRef.current?.flushAndClose();
+      resetVideoTracking();
+      setGeneratedPlan(result.plan);
+      setPlanTracks(result.plan.tracks);
+      setOverviewViewState(result.plan.tracks.length > 0 ? 'success' : 'empty');
+      handleCloseInspectPlan();
+      const reconciled = reconcilePlanSelection(result.plan.tracks, '', '');
+      setSelectedTrackId(reconciled.trackId);
+      setSelectedLessonId(reconciled.lessonId);
+      selectedTrackIdRef.current = reconciled.trackId;
+      selectedLessonIdRef.current = reconciled.lessonId;
+      syncSelectionParams(reconciled.trackId, reconciled.lessonId);
+      setRestoreMessage(result.message);
+      void loadOverview({ background: true });
+      void loadPlanHistory();
+    } catch (error) {
+      if (
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted ||
+        isAbortError(error)
+      ) {
+        return;
+      }
+      const classified = classifyAcademyApiError(error);
+      setRestoreError(classified.message);
+      setErrorBanner(classified.message);
+    } finally {
+      done();
+      if (reqEpoch === accountEpochRef.current && signedInUserIdRef.current === reqUserId) {
+        setRestoringPlanId(null);
+      }
     }
   };
 
   const handleSubmitSolution = async (payload: {
     lessonId: string;
+    submissionKind?: 'exercise' | 'checkpoint';
     codeOrAnswer: string;
     mcqSelectedIndex?: number;
+    checkpointAnswers?: Array<{ questionId: string; selectedIndex: number }>;
     hintsUsed: number;
   }): Promise<AcademyLabSubmitOutcome> => {
+    const reqEpoch = accountEpochRef.current;
+    const reqUserId = signedInUserIdRef.current;
+    if (!reqUserId) {
+      return { error: 'Authentication is required. Sign in to submit your work.' };
+    }
+    const { controller, done } = trackMutationAbort();
     try {
-      const sanitizedPayload = activeLesson.exercise.kind === 'mcq'
-        ? payload
-        : {
+      const isCheckpoint = payload.submissionKind === 'checkpoint';
+      const sanitizedPayload = isCheckpoint
+        ? {
             lessonId: payload.lessonId,
-            codeOrAnswer: payload.codeOrAnswer,
+            submissionKind: 'checkpoint' as const,
+            codeOrAnswer: '',
+            checkpointAnswers: payload.checkpointAnswers ?? [],
             hintsUsed: payload.hintsUsed,
-          };
+          }
+        : activeLesson.exercise.kind === 'mcq'
+          ? {
+              lessonId: payload.lessonId,
+              submissionKind: 'exercise' as const,
+              codeOrAnswer: payload.codeOrAnswer,
+              mcqSelectedIndex: payload.mcqSelectedIndex,
+              hintsUsed: payload.hintsUsed,
+            }
+          : {
+              lessonId: payload.lessonId,
+              submissionKind: 'exercise' as const,
+              codeOrAnswer: payload.codeOrAnswer,
+              hintsUsed: payload.hintsUsed,
+            };
       const res = await apiRequest<{
         submission: AcademySubmissionFeedback;
-        verificationStatus?: 'verified_completion' | 'advisory_feedback';
+        submissionKind?: 'exercise' | 'checkpoint';
+        verificationStatus?: AssessmentFeedbackState;
+        checkpointResult?: AcademyCheckpointGradeResult;
+        checkpointRetry?: AcademyCheckpointRetryState | null;
         progress: LessonProgressRecord;
         mastery: Record<string, ConceptMasteryRecord>;
       }>('/api/academy/submissions', {
         method: 'POST',
+        signal: controller.signal,
         body: JSON.stringify(sanitizedPayload),
       });
+      if (
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted
+      ) {
+        return { ignored: true };
+      }
       setProgress((prev) => ({ ...prev, [payload.lessonId]: res.progress }));
       setMastery(res.mastery);
-      void loadOverview();
+      if (res.checkpointRetry) {
+        setCheckpointRetries((prev) => ({ ...prev, [payload.lessonId]: res.checkpointRetry! }));
+      }
+      void loadOverview({ background: true });
       return {
         submission: {
           ...res.submission,
+          submissionKind: res.submissionKind ?? res.submission.submissionKind,
           verificationStatus: res.verificationStatus ?? res.submission.verificationStatus,
+          checkpointResult: res.checkpointResult ?? res.submission.checkpointResult,
+          checkpointRetry: res.checkpointRetry ?? res.submission.checkpointRetry,
         },
+        submissionKind: res.submissionKind,
         verificationStatus: res.verificationStatus,
+        checkpointResult: res.checkpointResult,
+        checkpointRetry: res.checkpointRetry,
       };
     } catch (error) {
-      return { error: classifyApiError(error).message };
+      if (
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted ||
+        isAbortError(error)
+      ) {
+        return { ignored: true };
+      }
+      const classified = classifyAcademyApiError(error);
+      if (classified.kind === 'rate_limited') {
+        void loadOverview({ background: true });
+      }
+      return { error: classified.message };
+    } finally {
+      done();
     }
   };
 
@@ -736,6 +1296,12 @@ export default function AcademyPage() {
     code?: string;
     lessonId?: string | null;
   }): Promise<AcademyMentorAskResult> => {
+    const reqEpoch = accountEpochRef.current;
+    const reqUserId = signedInUserIdRef.current;
+    if (!reqUserId) {
+      return { ok: false, error: 'Authentication is required. Sign in to ask the AI Mentor.' };
+    }
+    const { controller, done } = trackMutationAbort();
     try {
       const res = await apiRequest<{
         userMessage: MentorMessageRecord;
@@ -743,12 +1309,30 @@ export default function AcademyPage() {
         statusNote: string | null;
       }>('/api/academy/mentor/ask', {
         method: 'POST',
+        signal: controller.signal,
         body: JSON.stringify(payload),
       });
+      if (
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted
+      ) {
+        return { ok: false, ignored: true };
+      }
       setMentorMessages((prev) => [...prev, res.userMessage, res.assistantMessage]);
       return { ok: true, statusNote: res.statusNote };
     } catch (error) {
-      return { ok: false, error: classifyApiError(error).message };
+      if (
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted ||
+        isAbortError(error)
+      ) {
+        return { ok: false, ignored: true };
+      }
+      return { ok: false, error: classifyAcademyApiError(error).message };
+    } finally {
+      done();
     }
   };
 
@@ -891,6 +1475,28 @@ export default function AcademyPage() {
         </p>
       )}
 
+      {isStudyContext &&
+        activeLessonUnlocked &&
+        (trackingSnapshot.state === 'error' || trackingSnapshot.state === 'expired') &&
+        trackingSnapshot.message && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-line py-2 text-xs text-ink-secondary"
+          >
+            <span>{trackingSnapshot.message}</span>
+            {trackingSnapshot.retryable && (
+              <button
+                type="button"
+                onClick={() => void sessionControllerRef.current?.retry()}
+                className="min-h-[30px] shrink-0 border-b border-accent text-xs font-bold text-accent hover:text-ink cursor-pointer"
+              >
+                Retry tracking
+              </button>
+            )}
+          </div>
+        )}
+
       {/* 01 — Grand Entrance */}
       {activeChamber === 'entrance' && (
         <div className="space-y-6">
@@ -902,13 +1508,19 @@ export default function AcademyPage() {
                   Curriculum Shelf · {activeGoal.title}
                 </p>
                 <p className="font-display text-base font-bold text-ink tabular-nums">
-                  {recs.completedLessons} of {recs.totalPlanLessons} volumes shelved ({recs.overallCompletionPct}%)
+                  {displayedCompletion.completedLessons} of {displayedCompletion.totalPlanLessons} volumes shelved ({displayedCompletion.overallCompletionPct}%)
                 </p>
               </div>
               <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-accent font-semibold">
                 AI: {status.aiConfigured ? `${status.aiProviderLabel}${status.aiModel ? ` · ${status.aiModel}` : ''}` : 'Not configured'}
               </span>
             </div>
+
+            {displayedCompletion.uncompletableLegacyLessons > 0 && (
+              <p className="border-y border-amber/50 bg-amber/10 px-3 py-2 text-xs text-ink-secondary">
+                {displayedCompletion.uncompletableLegacyLessons} lesson{displayedCompletion.uncompletableLegacyLessons === 1 ? '' : 's'} in your saved plan come from a legacy format without a server-verifiable checkpoint. Regenerate your plan below to add completion checkpoints to every lesson.
+              </p>
+            )}
 
             {/* Physical wooden shelf holding upright book volumes representing lessons */}
             <div className="pt-2">
@@ -942,7 +1554,7 @@ export default function AcademyPage() {
               <div className="relative h-[10px] bg-[#b88d63]/75 dark:bg-[#6e523a] border-y-2 border-[var(--sketch-outline)]/40 overflow-hidden">
                 <div
                   className="h-full bg-accent transition-all duration-500"
-                  style={{ width: `${Math.max(0, Math.min(100, recs.overallCompletionPct))}%` }}
+                  style={{ width: `${Math.max(0, Math.min(100, displayedCompletion.overallCompletionPct))}%` }}
                 />
               </div>
               <div className="mt-1 flex justify-between font-mono text-[9px] text-ink-muted tabular-nums">
@@ -968,20 +1580,20 @@ export default function AcademyPage() {
             </div>
           )}
 
-          {generatedPlan && recs.nextLessonId && (
+          {generatedPlan && displayedCompletion.nextLessonId && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-line pb-5">
               <div>
                 <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-accent">
                   Recommended Next Step
                 </p>
                 <p className="mt-0.5 font-display text-base font-bold text-ink">
-                  {planTracks.flatMap((track) => track.lessons).find((lesson) => lesson.id === recs.nextLessonId)?.title ?? recs.nextLessonId}
+                  {planTracks.flatMap((track) => track.lessons).find((lesson) => lesson.id === displayedCompletion.nextLessonId)?.title ?? displayedCompletion.nextLessonId}
                 </p>
-                <p className="text-xs text-ink-secondary mt-0.5">{recs.nextLessonReason}</p>
+                <p className="text-xs text-ink-secondary mt-0.5">{displayedCompletion.nextLessonReason}</p>
               </div>
               <button
                 type="button"
-                onClick={() => openLesson(recs.nextLessonId!, 'languages')}
+                onClick={() => openLesson(displayedCompletion.nextLessonId!, 'languages')}
                 className="min-h-[40px] rounded shrink-0 bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white cursor-pointer"
               >
                 Open Lesson
@@ -991,22 +1603,38 @@ export default function AcademyPage() {
 
           <Suspense fallback={<p className="py-3 text-xs font-mono text-ink-muted">Loading onboarding…</p>}>
             <AcademyOnboarding
+              key={getOnboardingFormKey(currentUserId, profile)}
+              userId={currentUserId}
               profile={profile}
+              activePlan={generatedPlan}
               signedIn={signedIn}
-              onSave={handleSaveProfile}
+              saveState={profileSaveState}
+              saveMessage={profileSaveMessage}
+              saveError={profileSaveError}
+              generationState={generationState}
+              generationError={generationError}
+              onSavePreferences={handleSavePreferences}
+              onGeneratePlan={handleGeneratePlan}
             />
           </Suspense>
 
-          <div className="border-t border-line pt-4 space-y-1">
-            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ink-muted">
-              AI-authored Learning Plan
-            </p>
-            <p className="text-xs text-ink-secondary leading-relaxed max-w-[65ch]">
-              {generatedPlan
-                ? `The current plan was written by ${generatedPlan.provider}. Generate a new version after changing your goal or profile; earlier versions remain archived in D1.`
-                : 'Set your goal, experience, time budget and teaching style. The configured AI teacher will create the sequence, lessons, questions, answer keys and feedback.'}
-            </p>
-          </div>
+          <AcademyPlanHistory
+            key={currentUserId ?? 'anon'}
+            signedIn={signedIn}
+            historyState={historyState}
+            historyError={historyError}
+            plans={planHistory}
+            inspectingPlanId={inspectingPlanId}
+            inspectedPlan={inspectedPlan}
+            inspectError={inspectError}
+            restoringPlanId={restoringPlanId}
+            restoreMessage={restoreMessage}
+            restoreError={restoreError}
+            onRefresh={() => void loadPlanHistory()}
+            onInspect={(planId) => void handleInspectPlan(planId)}
+            onCloseInspect={handleCloseInspectPlan}
+            onRestore={handleRestorePlan}
+          />
         </div>
       )}
 
@@ -1064,6 +1692,8 @@ export default function AcademyPage() {
                     const active = l.id === activeLesson.id;
                     const blockedBy = unmetPrerequisiteIds(l);
                     const locked = blockedBy.length > 0;
+                    const capability = resolveLessonCompletionCapability(l);
+                    const isLegacyUncompletable = capability === 'uncompletable_legacy';
                     return (
                       <button
                         key={l.id}
@@ -1074,7 +1704,13 @@ export default function AcademyPage() {
                           syncSelectionParams(activeTrack.id, l.id);
                           setErrorBanner(null);
                         }}
-                        title={locked ? 'Complete first: ' + prerequisiteTitles(blockedBy).join(', ') : l.title}
+                        title={
+                          locked
+                            ? 'Complete first: ' + prerequisiteTitles(blockedBy).join(', ')
+                            : isLegacyUncompletable
+                              ? `${l.title} (legacy format without completion checkpoint)`
+                              : l.title
+                        }
                         className={`flex w-full items-center justify-between gap-2 py-2.5 px-1 text-left text-xs disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer transition-colors ${
                           active
                             ? 'text-accent font-bold'
@@ -1084,8 +1720,16 @@ export default function AcademyPage() {
                         <span className="truncate">
                           {String(l.order).padStart(2, '0')} · {l.title}
                         </span>
-                        <span className="shrink-0 font-mono text-[10px] font-semibold text-ink-muted">
-                          {locked ? 'Locked' : st === 'completed' ? 'Done' : st === 'in_progress' ? 'Active' : LEARNING_STAGE_LABEL[l.stage]}
+                        <span className={`shrink-0 font-mono text-[10px] font-semibold ${isLegacyUncompletable && !locked && st !== 'completed' ? 'text-amber' : 'text-ink-muted'}`}>
+                          {locked
+                            ? 'Locked'
+                            : st === 'completed'
+                              ? 'Done'
+                              : isLegacyUncompletable
+                                ? 'Legacy'
+                                : st === 'in_progress'
+                                  ? 'Active'
+                                  : LEARNING_STAGE_LABEL[l.stage]}
                         </span>
                       </button>
                     );
@@ -1316,9 +1960,15 @@ export default function AcademyPage() {
           ) : displayTracks.length > 0 ? (
             <Suspense fallback={<p className="py-4 text-xs font-mono text-ink-muted">Loading lab workbench…</p>}>
               <AcademyLab
+                key={`${currentUserId ?? 'anon'}::${activeLesson.id}`}
+                userId={currentUserId}
                 track={activeTrack}
                 lesson={activeLesson}
                 signedIn={signedIn}
+                lessonProgress={progress[activeLesson.id] ?? null}
+                checkpointRetry={checkpointRetries[activeLesson.id] ?? null}
+                prerequisitesLocked={!activeLessonUnlocked}
+                unmetPrerequisiteTitles={prerequisiteTitles(unmetPrerequisiteIds(activeLesson))}
                 onSubmitSolution={handleSubmitSolution}
               />
             </Suspense>
@@ -1366,9 +2016,18 @@ export default function AcademyPage() {
       {/* 06 — Lecture Theatre (Real YouTube API when configured; zero fabricated videos) */}
       {activeChamber === 'theatre' && (
         <section className="space-y-4 border-t border-line pt-5">
-          <div className="flex items-center gap-2">
-            <PlayCircle className="h-4 w-4 text-accent" />
-            <h3 className="font-display text-lg font-bold text-ink">Lecture Theatre</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <PlayCircle className="h-4 w-4 text-accent" />
+              <h3 className="font-display text-lg font-bold text-ink">Lecture Theatre</h3>
+            </div>
+            <p className="text-[11px] text-ink-muted">
+              {selectedVideo
+                ? signedIn && activeLessonUnlocked && activeLesson.id !== EMPTY_ACADEMY_LESSON.id
+                  ? `Linked to lesson: ${activeLesson.title}`
+                  : 'Sign in with an unlocked lesson selected to record server-verified video progress.'
+                : 'Browsing and searching videos does not count as lesson study.'}
+            </p>
           </div>
 
           <form
@@ -1393,6 +2052,19 @@ export default function AcademyPage() {
             </button>
           </form>
 
+          {selectedVideo && (
+            <AcademyVideoPlayer
+              video={selectedVideo}
+              trackerSnapshot={videoTrackerSnapshot}
+              serverSnapshot={serverVideoSnapshot}
+              lessonVideoCompleted={Boolean(progress[activeLesson.id]?.videoCompleted)}
+              signedIn={signedIn}
+              lessonSelected={activeLessonUnlocked && activeLesson.id !== EMPTY_ACADEMY_LESSON.id}
+              onPlayerMessage={handlePlayerMessage}
+              onClose={handleCloseVideo}
+            />
+          )}
+
           {videoState.loading && <p className="text-xs font-medium text-ink-muted">Querying YouTube Data API…</p>}
 
           {!videoState.loading && videoState.error && (
@@ -1404,6 +2076,11 @@ export default function AcademyPage() {
           {!videoState.loading && videoState.note && (
             <div className="space-y-2.5 border-t border-b border-line py-4 text-xs text-ink-secondary">
               <p>{videoState.note}</p>
+              {!videoState.configured && (
+                <p className="text-[11px] text-ink-muted">
+                  Verified video progress requires server-side YouTube metadata. No sample videos or completion evidence are fabricated while unconfigured.
+                </p>
+              )}
               {(() => {
                 const safeSearchUrl = sanitizeExternalUrl(videoState.searchUrl);
                 return safeSearchUrl ? (
@@ -1424,36 +2101,43 @@ export default function AcademyPage() {
           {videoState.videos.length > 0 && (
             <div className="divide-y divide-line">
               {videoState.videos.map((v) => {
-                const safeEmbedUrl = sanitizeMediaEmbedUrl(v.embedUrl);
                 const safeVideoUrl = sanitizeExternalUrl(v.url);
+                const isSelected = selectedVideo?.videoId === v.videoId;
+                const hasVerifiedDuration = Boolean(v.durationVerified && v.durationSeconds && v.durationSeconds > 0);
                 return (
-                  <div key={v.videoId} className="space-y-2.5 py-4">
-                    {/* Recessed Proscenium Screening Aperture */}
-                    {safeEmbedUrl && (
-                      <div className="p-2 bg-[#2a2335] border-y-4 border-x-8 border-[#8c6745]/75">
-                        <div className="aspect-video w-full overflow-hidden bg-black">
-                          <iframe
-                            title={v.title}
-                            src={safeEmbedUrl}
-                            allow="accelerometer; encrypted-media; gyroscope; picture-in-picture"
-                            allowFullScreen
-                            className="h-full w-full"
-                          />
-                        </div>
+                  <div key={v.videoId} className="flex flex-wrap items-start justify-between gap-3 py-3.5 text-xs">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="font-semibold text-ink">{v.title}</p>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink-muted">
+                        <span>{v.channelTitle}</span>
+                        <span className={hasVerifiedDuration ? 'font-mono text-ok' : 'font-mono text-amber'}>
+                          {hasVerifiedDuration
+                            ? `${formatDurationSeconds(v.durationSeconds!)} · verified duration`
+                            : 'Unverified duration'}
+                        </span>
                       </div>
-                    )}
-                    <div className="flex items-start justify-between gap-2 text-xs">
-                      <div>
-                        <p className="font-semibold text-ink">{v.title}</p>
-                        <p className="text-[11px] text-ink-muted">{v.channelTitle}</p>
-                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <button
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => handleSelectVideo(v)}
+                        className={`min-h-[32px] border-b text-xs font-bold cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'border-ok text-ok'
+                            : 'border-accent text-accent hover:text-ink hover:border-ink'
+                        }`}
+                      >
+                        {isSelected ? 'Now tracking' : 'Watch & Track'}
+                      </button>
                       {safeVideoUrl && (
                         <a
                           href={safeVideoUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="shrink-0 font-semibold text-accent hover:underline"
+                          className="min-h-[32px] inline-flex items-center gap-1 font-semibold text-ink-secondary hover:text-accent hover:underline"
                         >
+                          <ExternalLink className="h-3 w-3" />
                           Open
                         </a>
                       )}
@@ -1470,12 +2154,13 @@ export default function AcademyPage() {
       {activeChamber === 'forum' && (
         <Suspense fallback={<p className="py-4 text-xs font-mono text-ink-muted">Loading forum…</p>}>
           <AcademyForum
+            key={currentUserId ?? 'anon'}
             posts={forumPosts}
             loading={forumLoading}
             loadError={forumError}
             onRetryLoad={() => void loadForum()}
             signedIn={signedIn}
-            currentUserId={user?.id ?? null}
+            currentUserId={currentUserId}
             onSearch={(q) => void loadForum(q)}
             onCreatePost={async (payload) => {
               await apiRequest('/api/academy/forum', {
@@ -1520,6 +2205,7 @@ export default function AcademyPage() {
       {activeChamber === 'mentor' && (
         <Suspense fallback={<p className="py-4 text-xs font-mono text-ink-muted">Loading mentor chamber…</p>}>
           <AcademyMentor
+            key={currentUserId ?? 'anon'}
             messages={mentorMessages}
             aiConfigured={status.aiConfigured}
             aiProviderLabel={status.aiProviderLabel}
@@ -1540,9 +2226,11 @@ export default function AcademyPage() {
           <AcademySkillMap
             mastery={mastery}
             progress={progress}
-            completedCount={recs.completedLessons}
-            totalPlanLessons={recs.totalPlanLessons}
-            overallCompletionPct={recs.overallCompletionPct}
+            completedCount={displayedCompletion.completedLessons}
+            totalPlanLessons={displayedCompletion.totalPlanLessons}
+            overallCompletionPct={displayedCompletion.overallCompletionPct}
+            completableLessons={displayedCompletion.completableLessons}
+            uncompletableLegacyLessons={displayedCompletion.uncompletableLegacyLessons}
           />
         </Suspense>
       )}

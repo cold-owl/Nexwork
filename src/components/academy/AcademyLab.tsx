@@ -1,19 +1,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   CheckSquare,
   Lightbulb,
+  Lock,
   Play,
   Save,
   Send,
+  ShieldCheck,
   Square,
+  XCircle,
 } from 'lucide-react';
-import type { AcademyLanguageTrack, AcademyLesson } from '../../lib/academy';
+import type {
+  AcademyCheckpointGradeResult,
+  AcademyCheckpointRetryState,
+  AcademyLanguageTrack,
+  AcademyLesson,
+  AssessmentFeedbackState,
+  LessonProgressRecord,
+} from '../../lib/academy';
+import {
+  getCheckpointRequiredCorrectCount,
+  resolveLessonCompletionCapability,
+} from '../../lib/academy';
 import { isAdvisoryCodingSandboxSupported } from '../../lib/academyEvaluation';
 import {
   MAX_SANDBOX_CODE_BYTES,
   validateCodeSubmissionSize,
 } from '../../lib/academyExecution';
+import {
+  buildAcademyDraftKeys,
+  getLabContextKey,
+} from '../../lib/academyAccountState';
 import {
   runJavascriptInIsolatedWorker,
   type SandboxTestResult,
@@ -24,23 +43,37 @@ export interface AcademySubmissionFeedback {
   passed: boolean;
   score: number;
   evaluatedBy: string;
-  verificationStatus?: 'verified_completion' | 'advisory_feedback';
+  submissionKind?: 'exercise' | 'checkpoint';
+  verificationStatus?: AssessmentFeedbackState;
+  checkpointResult?: AcademyCheckpointGradeResult;
+  checkpointRetry?: AcademyCheckpointRetryState | null;
 }
 
 export interface AcademyLabSubmitOutcome {
   submission?: AcademySubmissionFeedback | null;
-  verificationStatus?: 'verified_completion' | 'advisory_feedback';
+  submissionKind?: 'exercise' | 'checkpoint';
+  verificationStatus?: AssessmentFeedbackState;
+  checkpointResult?: AcademyCheckpointGradeResult;
+  checkpointRetry?: AcademyCheckpointRetryState | null;
   error?: string | null;
+  ignored?: boolean;
 }
 
 interface AcademyLabProps {
+  userId: string | null;
   track: AcademyLanguageTrack;
   lesson: AcademyLesson;
   signedIn: boolean;
+  lessonProgress?: LessonProgressRecord | null;
+  checkpointRetry?: AcademyCheckpointRetryState | null;
+  prerequisitesLocked?: boolean;
+  unmetPrerequisiteTitles?: string[];
   onSubmitSolution: (payload: {
     lessonId: string;
+    submissionKind?: 'exercise' | 'checkpoint';
     codeOrAnswer: string;
     mcqSelectedIndex?: number;
+    checkpointAnswers?: Array<{ questionId: string; selectedIndex: number }>;
     hintsUsed: number;
   }) => Promise<AcademyLabSubmitOutcome>;
 }
@@ -118,8 +151,20 @@ function countWords(text: string): number {
   return trimmed.split(/\s+/).length;
 }
 
-export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: AcademyLabProps) {
+export function AcademyLab({
+  userId,
+  track,
+  lesson,
+  signedIn,
+  lessonProgress = null,
+  checkpointRetry: initialCheckpointRetry = null,
+  prerequisitesLocked = false,
+  unmetPrerequisiteTitles = [],
+  onSubmitSolution,
+}: AcademyLabProps) {
   const ex = lesson.exercise;
+  const checkpoint = lesson.checkpoint ?? null;
+  const completionCapability = resolveLessonCompletionCapability(lesson);
   // CRITICAL INVARIANT: Route strictly on the exercise kind discriminant,
   // NEVER on the presence of mcqOptions.
   const exerciseKind = ex.kind;
@@ -135,9 +180,11 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
   );
   const canRunSandbox = sandboxMode === 'js' || sandboxMode === 'html';
 
-  const textStorageKey = `academy_draft:${lesson.id}`;
-  const archStorageKey = `academy_draft:${lesson.id}:arch`;
-  const projectStorageKey = `academy_draft:${lesson.id}:project`;
+  const draftKeys = useMemo(() => buildAcademyDraftKeys(userId, lesson.id), [userId, lesson.id]);
+  const textStorageKey = draftKeys.text;
+  const archStorageKey = draftKeys.arch;
+  const projectStorageKey = draftKeys.project;
+  const labContextKey = useMemo(() => getLabContextKey(userId, lesson.id), [userId, lesson.id]);
 
   const [textAnswer, setTextAnswer] = useState<string>(() => readTextDraft(textStorageKey, ex.starterCode));
   const [archDraft, setArchDraft] = useState<ArchitectureDraft>(() =>
@@ -157,7 +204,22 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<AcademySubmissionFeedback | null>(null);
 
+  const [checkpointSelections, setCheckpointSelections] = useState<Record<string, number>>({});
+  const [checkpointSubmitting, setCheckpointSubmitting] = useState(false);
+  const [checkpointError, setCheckpointError] = useState<string | null>(null);
+  const [checkpointFeedback, setCheckpointFeedback] = useState<AcademySubmissionFeedback | null>(null);
+  const [checkpointResult, setCheckpointResult] = useState<AcademyCheckpointGradeResult | null>(null);
+  const [localCheckpointRetry, setLocalCheckpointRetry] = useState<AcademyCheckpointRetryState | null>(
+    initialCheckpointRetry,
+  );
+
+  useEffect(() => {
+    setLocalCheckpointRetry(initialCheckpointRetry);
+  }, [initialCheckpointRetry, lesson.id]);
+
   const activeCleanupRef = useRef<(() => void) | null>(null);
+  const contextEpochRef = useRef(0);
+  const savedTimerRef = useRef<number | null>(null);
   const cancelActiveRun = useCallback(() => {
     if (activeCleanupRef.current) {
       const fn = activeCleanupRef.current;
@@ -166,13 +228,26 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
     }
   }, []);
 
-  useEffect(() => () => cancelActiveRun(), [cancelActiveRun]);
+  useEffect(
+    () => () => {
+      cancelActiveRun();
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+      }
+    },
+    [cancelActiveRun],
+  );
 
-  const prevLessonRef = useRef(lesson.id);
+  const prevContextRef = useRef(labContextKey);
   useEffect(() => {
-    if (prevLessonRef.current === lesson.id) return;
-    prevLessonRef.current = lesson.id;
+    if (prevContextRef.current === labContextKey) return;
+    prevContextRef.current = labContextKey;
+    contextEpochRef.current += 1;
     cancelActiveRun();
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
     setTextAnswer(readTextDraft(textStorageKey, ex.starterCode));
     setArchDraft(readJsonDraft<ArchitectureDraft>(archStorageKey, EMPTY_ARCH_DRAFT));
     setProjectDraft(readJsonDraft<MiniProjectDraft>(projectStorageKey, EMPTY_PROJECT_DRAFT));
@@ -185,7 +260,14 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
     setSubmitError(null);
     setSavedNote(null);
     setRunning(false);
-  }, [archStorageKey, cancelActiveRun, ex.starterCode, lesson.id, projectStorageKey, textStorageKey]);
+    setSubmitting(false);
+    setCheckpointSelections({});
+    setCheckpointSubmitting(false);
+    setCheckpointError(null);
+    setCheckpointFeedback(null);
+    setCheckpointResult(null);
+    setLocalCheckpointRetry(initialCheckpointRetry);
+  }, [archStorageKey, cancelActiveRun, ex.starterCode, initialCheckpointRetry, labContextKey, projectStorageKey, textStorageKey]);
 
   const handleSave = useCallback(() => {
     if (isMcq) return;
@@ -197,12 +279,18 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
       } else {
         window.localStorage.setItem(textStorageKey, textAnswer);
       }
-      setSavedNote('Draft saved locally');
-      window.setTimeout(() => setSavedNote(null), 1800);
+      setSavedNote(userId ? 'Draft saved locally for your account' : 'Draft saved locally');
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+      }
+      savedTimerRef.current = window.setTimeout(() => {
+        setSavedNote(null);
+        savedTimerRef.current = null;
+      }, 1800);
     } catch {
       setSavedNote('Local storage unavailable');
     }
-  }, [archDraft, archStorageKey, isArchitecture, isMcq, isMiniProject, projectDraft, projectStorageKey, textAnswer, textStorageKey]);
+  }, [archDraft, archStorageKey, isArchitecture, isMcq, isMiniProject, projectDraft, projectStorageKey, textAnswer, textStorageKey, userId]);
 
   const handleRun = useCallback(async () => {
     if (!canRunSandbox) return;
@@ -210,10 +298,12 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
       cancelActiveRun();
       setRunning(true);
       setRunError(null);
+      const runEpoch = contextEpochRef.current;
       const publicTests = ex.testCases.filter((t) => t.visibility !== 'private');
       const res = await runJavascriptInIsolatedWorker(textAnswer, publicTests, (fn) => {
         activeCleanupRef.current = fn;
       });
+      if (contextEpochRef.current !== runEpoch) return;
       activeCleanupRef.current = null;
       setOutput(res.output);
       setRunError(res.error);
@@ -250,25 +340,28 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
   );
 
   const canSubmit = useMemo(() => {
-    if (submitting || !signedIn || !submissionSizeCheck.ok) return false;
+    if (prerequisitesLocked || submitting || !signedIn || !submissionSizeCheck.ok) return false;
     if (isMcq) return mcqIdx !== null && Boolean(ex.mcqOptions?.length);
     if (isMiniProject) return projectDraft.summary.trim().length >= 2 || projectDraft.artifactUrl.trim().length >= 8;
     return composedResponse.trim().length >= 2;
-  }, [composedResponse, ex.mcqOptions?.length, isMcq, isMiniProject, mcqIdx, projectDraft.artifactUrl, projectDraft.summary, signedIn, submissionSizeCheck.ok, submitting]);
+  }, [composedResponse, ex.mcqOptions?.length, isMcq, isMiniProject, mcqIdx, prerequisitesLocked, projectDraft.artifactUrl, projectDraft.summary, signedIn, submissionSizeCheck.ok, submitting]);
 
   const handleSubmit = useCallback(async () => {
-    if (!signedIn) return;
+    if (!signedIn || prerequisitesLocked) return;
     setSubmitting(true);
     setSubmitError(null);
     setFeedback(null);
+    const submitEpoch = contextEpochRef.current;
     try {
       const outcome = await onSubmitSolution({
         lessonId: lesson.id,
+        submissionKind: 'exercise',
         codeOrAnswer: composedResponse,
         // Never send mcqSelectedIndex on any non-MCQ exercise.
         mcqSelectedIndex: isMcq ? mcqIdx ?? undefined : undefined,
         hintsUsed: revealedHints,
       });
+      if (contextEpochRef.current !== submitEpoch || outcome.ignored) return;
       if (outcome.error) {
         setSubmitError(outcome.error);
       } else if (outcome.submission) {
@@ -280,11 +373,88 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
         setSubmitError('No evaluation response was returned by the server.');
       }
     } catch (err) {
+      if (contextEpochRef.current !== submitEpoch) return;
       setSubmitError(err instanceof Error ? err.message : 'Submission failed.');
     } finally {
-      setSubmitting(false);
+      if (contextEpochRef.current === submitEpoch) {
+        setSubmitting(false);
+      }
     }
-  }, [composedResponse, isMcq, lesson.id, mcqIdx, onSubmitSolution, revealedHints, signedIn]);
+  }, [composedResponse, isMcq, lesson.id, mcqIdx, onSubmitSolution, prerequisitesLocked, revealedHints, signedIn]);
+
+  const checkpointAllAnswered = Boolean(
+    checkpoint &&
+      checkpoint.questions.length > 0 &&
+      checkpoint.questions.every((q) => typeof checkpointSelections[q.id] === 'number'),
+  );
+  const checkpointLocked = Boolean(localCheckpointRetry?.locked);
+  const canSubmitCheckpoint = Boolean(
+    checkpoint &&
+      signedIn &&
+      !prerequisitesLocked &&
+      !checkpointSubmitting &&
+      !checkpointLocked &&
+      checkpointAllAnswered,
+  );
+  const checkpointRequiredCorrect = checkpoint
+    ? getCheckpointRequiredCorrectCount(checkpoint.questions.length, checkpoint.passingThresholdPct)
+    : 0;
+  const lessonCompleted = lessonProgress?.status === 'completed';
+
+  const handleSubmitCheckpoint = useCallback(async () => {
+    if (!checkpoint || !signedIn || prerequisitesLocked || checkpointLocked) return;
+    if (!checkpointAllAnswered) return;
+    setCheckpointSubmitting(true);
+    setCheckpointError(null);
+    setCheckpointFeedback(null);
+    setCheckpointResult(null);
+    const submitEpoch = contextEpochRef.current;
+    try {
+      const checkpointAnswers = checkpoint.questions.map((q) => ({
+        questionId: q.id,
+        selectedIndex: checkpointSelections[q.id],
+      }));
+      const outcome = await onSubmitSolution({
+        lessonId: lesson.id,
+        submissionKind: 'checkpoint',
+        codeOrAnswer: '',
+        checkpointAnswers,
+        hintsUsed: 0,
+      });
+      if (contextEpochRef.current !== submitEpoch || outcome.ignored) return;
+      if (outcome.checkpointRetry !== undefined) {
+        setLocalCheckpointRetry(outcome.checkpointRetry);
+      }
+      if (outcome.error) {
+        setCheckpointError(outcome.error);
+      } else if (outcome.submission) {
+        setCheckpointFeedback({
+          ...outcome.submission,
+          submissionKind: 'checkpoint',
+          verificationStatus: outcome.verificationStatus ?? outcome.submission.verificationStatus,
+        });
+        setCheckpointResult(outcome.checkpointResult ?? outcome.submission.checkpointResult ?? null);
+      } else {
+        setCheckpointError('No checkpoint evaluation response was returned by the server.');
+      }
+    } catch (err) {
+      if (contextEpochRef.current !== submitEpoch) return;
+      setCheckpointError(err instanceof Error ? err.message : 'Checkpoint submission failed.');
+    } finally {
+      if (contextEpochRef.current === submitEpoch) {
+        setCheckpointSubmitting(false);
+      }
+    }
+  }, [
+    checkpoint,
+    checkpointAllAnswered,
+    checkpointLocked,
+    checkpointSelections,
+    lesson.id,
+    onSubmitSolution,
+    prerequisitesLocked,
+    signedIn,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -313,23 +483,51 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
   const modeBadge = (() => {
     switch (exerciseKind) {
       case 'mcq':
-        return 'Server-verified MCQ';
+        return checkpoint ? 'Practice MCQ · Advisory' : 'Server-verified MCQ';
       case 'coding':
         if (sandboxMode === 'js') return 'Coding Lab · Isolated Web Worker (Advisory)';
-        if (sandboxMode === 'html') return 'Coding Lab · Sandboxed HTML';
+        if (sandboxMode === 'html') return 'Coding Lab · Sandboxed HTML (Advisory)';
         return 'Coding Lab · Advisory Review';
       case 'conceptual':
-        return 'Conceptual · Rubric Review';
+        return 'Conceptual · Advisory Rubric Review';
       case 'architecture_design':
-        return 'Architecture Design · Rubric Review';
+        return 'Architecture Design · Advisory Rubric Review';
       case 'mini_project':
-        return 'Mini-Project · Deliverables Review';
+        return 'Mini-Project · Advisory Deliverables Review';
       default:
         return 'Advisory Review';
     }
   })();
 
-  const isAdvisoryResult = feedback?.verificationStatus === 'advisory_feedback';
+  const feedbackStatus: AssessmentFeedbackState | undefined = feedback?.verificationStatus;
+  const feedbackTone = (() => {
+    if (feedbackStatus === 'verified_completion' && feedback?.passed) {
+      return {
+        border: 'border-ok/60',
+        text: 'text-ok',
+        label: `Verified completion · Score ${feedback.score}% · ${(feedback?.evaluatedBy ?? '').replace(/_/g, ' ')}`,
+      };
+    }
+    if (feedbackStatus === 'failed_checkpoint') {
+      return {
+        border: 'border-warn/60',
+        text: 'text-warn',
+        label: `Failed checkpoint · Score ${feedback?.score ?? 0}% · ${(feedback?.evaluatedBy ?? '').replace(/_/g, ' ')}`,
+      };
+    }
+    if (feedbackStatus === 'prerequisite_locked') {
+      return {
+        border: 'border-danger/60',
+        text: 'text-danger',
+        label: 'Prerequisite locked',
+      };
+    }
+    return {
+      border: 'border-amber/60',
+      text: 'text-amber',
+      label: `Advisory feedback — not verified completion · ${(feedback?.evaluatedBy ?? '').replace(/_/g, ' ')}`,
+    };
+  })();
 
   return (
     <section
@@ -342,6 +540,36 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
       <span className="pointer-events-none absolute top-2 right-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
       <span className="pointer-events-none absolute bottom-2 left-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
       <span className="pointer-events-none absolute bottom-2 right-2 h-1.5 w-1.5 rounded-full bg-[#b88b4a] border border-[#221c33]/40" />
+
+      {prerequisitesLocked && (
+        <div role="alert" className="flex items-start gap-2.5 border-y-2 border-danger/55 bg-danger/10 px-3.5 py-2.5 text-xs text-ink">
+          <Lock className="h-4 w-4 shrink-0 text-danger mt-0.5" />
+          <div>
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-danger">
+              Prerequisite locked
+            </p>
+            <p className="mt-0.5 text-ink-secondary">
+              {unmetPrerequisiteTitles.length > 0
+                ? `Pass the prerequisite checkpoint(s) first: ${unmetPrerequisiteTitles.join(', ')}.`
+                : 'Complete the required prerequisite lessons before submitting this lesson.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {completionCapability === 'uncompletable_legacy' && (
+        <div role="note" className="flex items-start gap-2.5 border-y-2 border-amber/60 bg-amber/10 px-3.5 py-2.5 text-xs text-ink">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber mt-0.5" />
+          <div>
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-amber">
+              Legacy plan — no server-verifiable checkpoint
+            </p>
+            <p className="mt-0.5 text-ink-secondary">
+              This lesson comes from an earlier saved plan format without a completion checkpoint. Practice submissions receive advisory feedback only; regenerate your plan in the Grand Entrance to unlock verified completion.
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2.5 border-b-2 border-[#7d5b3e]/45">
         <div>
@@ -765,21 +993,197 @@ export function AcademyLab({ track, lesson, signedIn, onSubmitSolution }: Academ
 
       {feedback && (
         <div
-          className={`border-y-2 bg-[var(--canvas)]/70 px-3.5 py-3 text-xs leading-relaxed ${
-            isAdvisoryResult ? 'border-amber/60' : feedback.passed ? 'border-ok/60' : 'border-warn/60'
-          }`}
+          className={`border-y-2 bg-[var(--canvas)]/70 px-3.5 py-3 text-xs leading-relaxed ${feedbackTone.border}`}
         >
-          <p
-            className={`font-mono text-[10px] font-bold uppercase tracking-[0.12em] ${
-              isAdvisoryResult ? 'text-amber' : feedback.passed ? 'text-ok' : 'text-warn'
-            }`}
-          >
-            {isAdvisoryResult
-              ? `Advisory feedback — not verified completion · ${feedback.evaluatedBy.replace(/_/g, ' ')}`
-              : `${feedback.passed ? 'Verified pass' : 'Needs revision'} · Score ${feedback.score}% · ${feedback.evaluatedBy.replace(/_/g, ' ')}`}
+          <p className={`font-mono text-[10px] font-bold uppercase tracking-[0.12em] ${feedbackTone.text}`}>
+            {feedbackTone.label}
           </p>
           <p className="mt-1 whitespace-pre-wrap text-ink-secondary">{feedback.feedback}</p>
         </div>
+      )}
+
+      {/* --- VERIFIED COMPLETION CHECKPOINT --- */}
+      {checkpoint && (
+        <section
+          aria-label="Verified Completion Checkpoint"
+          data-testid="academy-checkpoint-section"
+          className="mt-6 space-y-4 border-t-2 border-[#7d5b3e]/55 pt-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <p className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-accent">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Verified Completion Checkpoint
+              </p>
+              <h4 className="font-display text-base font-bold text-ink">{checkpoint.title}</h4>
+              <p className="text-[12px] leading-relaxed text-ink-secondary max-w-[66ch]">
+                {checkpoint.instructions}
+              </p>
+            </div>
+            <div className="text-right font-mono text-[10px] text-ink-muted space-y-0.5 shrink-0">
+              <p className="font-bold text-ink tabular-nums">
+                Pass: &ge;{checkpoint.passingThresholdPct}% ({checkpointRequiredCorrect}/{checkpoint.questions.length} correct)
+              </p>
+              {localCheckpointRetry ? (
+                <p className={localCheckpointRetry.locked ? 'text-danger font-bold' : 'text-ink-muted'}>
+                  {localCheckpointRetry.locked
+                    ? `Cooldown active (${Math.ceil(localCheckpointRetry.retryAfterSeconds / 60)}m)`
+                    : `${localCheckpointRetry.attemptsRemaining}/${localCheckpointRetry.maxAttemptsPerWindow} attempts before cooldown`}
+                </p>
+              ) : (
+                <p>{checkpoint.maxAttemptsPerWindow} attempts per {checkpoint.retryCooldownMinutes}m window</p>
+              )}
+              {lessonCompleted && (
+                <p className="inline-flex items-center gap-1 font-bold text-ok">
+                  <CheckCircle2 className="h-3 w-3" /> Lesson completed
+                </p>
+              )}
+            </div>
+          </div>
+
+          {!isMcq && (
+            <p className="font-mono text-[10.5px] text-ink-muted">
+              Note: Your main {exerciseKind.replace(/_/g, ' ')} exercise receives advisory feedback only. Passing this server-graded checkpoint earns verified completion and updates concept mastery.
+            </p>
+          )}
+
+          {checkpointLocked && localCheckpointRetry && (
+            <div role="alert" className="flex items-start gap-2 border-y-2 border-danger/55 bg-danger/10 px-3.5 py-2.5 text-xs text-ink">
+              <Lock className="h-4 w-4 shrink-0 text-danger mt-0.5" />
+              <p className="leading-relaxed">
+                Checkpoint retries are temporarily paused after {localCheckpointRetry.maxAttemptsPerWindow} consecutive failed attempts.
+                {localCheckpointRetry.nextRetryAt
+                  ? ` Try again after ${new Date(localCheckpointRetry.nextRetryAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} (about ${Math.max(1, Math.ceil(localCheckpointRetry.retryAfterSeconds / 60))} minute(s)).`
+                  : ` Try again in about ${Math.max(1, Math.ceil(localCheckpointRetry.retryAfterSeconds / 60))} minute(s).`}
+              </p>
+            </div>
+          )}
+
+          <div className="space-y-4">
+            {checkpoint.questions.map((question, qIndex) => {
+              const selected = checkpointSelections[question.id] ?? null;
+              const qResult = checkpointResult?.questionResults.find((r) => r.questionId === question.id) ?? null;
+              return (
+                <fieldset
+                  key={question.id}
+                  className="space-y-2 border-b border-[#7d5b3e]/30 pb-3.5"
+                >
+                  <legend className="text-[12.5px] font-semibold text-ink">
+                    <span className="font-mono text-[11px] font-bold text-accent mr-1.5">
+                      Q{qIndex + 1}.
+                    </span>
+                    {question.prompt}
+                  </legend>
+                  <div
+                    role="radiogroup"
+                    aria-label={`Checkpoint question ${qIndex + 1}`}
+                    className="divide-y divide-[#7d5b3e]/20 border border-[#7d5b3e]/35 bg-[var(--canvas)]/55"
+                  >
+                    {question.options.map((option, optIdx) => {
+                      const active = selected === optIdx;
+                      return (
+                        <button
+                          key={`${question.id}-${optIdx}`}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={checkpointLocked || prerequisitesLocked || checkpointSubmitting}
+                          onClick={() =>
+                            setCheckpointSelections((prev) => ({
+                              ...prev,
+                              [question.id]: optIdx,
+                            }))
+                          }
+                          className={`w-full py-2.5 px-3 text-left text-xs transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-55 flex items-baseline gap-2.5 ${
+                            active
+                              ? 'bg-accent-soft/80 text-ink font-semibold'
+                              : 'text-ink-secondary hover:text-ink hover:bg-canvas-subtle/40'
+                          }`}
+                        >
+                          <span className={`font-mono font-bold shrink-0 ${active ? 'text-accent' : 'text-[#7d5b3e] dark:text-[#d4ad73]'}`}>
+                            {String.fromCharCode(65 + optIdx)}.
+                          </span>
+                          <span>{option}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {qResult && (
+                    <div className={`flex items-start gap-2 text-[11.5px] pt-1 ${qResult.correct ? 'text-ok' : 'text-warn'}`}>
+                      {qResult.correct
+                        ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        : <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />}
+                      <p className="leading-relaxed">
+                        <span className="font-mono font-bold uppercase text-[10px] mr-1.5">
+                          {qResult.correct ? 'Correct' : 'Incorrect'}
+                        </span>
+                        <span className="text-ink-secondary">{qResult.explanation}</span>
+                      </p>
+                    </div>
+                  )}
+                </fieldset>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <p className="font-mono text-[10.5px] text-ink-muted tabular-nums">
+              {Object.keys(checkpointSelections).filter((id) =>
+                checkpoint.questions.some((q) => q.id === id),
+              ).length}{' '}
+              of {checkpoint.questions.length} answered
+            </p>
+            <button
+              type="button"
+              data-testid="academy-checkpoint-submit"
+              onClick={() => void handleSubmitCheckpoint()}
+              disabled={!canSubmitCheckpoint}
+              className="min-h-[38px] rounded-[2px] border-2 border-[var(--sketch-outline)]/40 inline-flex items-center gap-1.5 bg-accent-solid hover:bg-accent-solid-hover px-4 text-xs font-bold text-white shadow-[0_2px_0_rgba(34,28,51,0.28)] active:translate-y-[1px] active:shadow-none transition-[background-color,transform] disabled:opacity-45 cursor-pointer"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {checkpointSubmitting
+                ? 'Grading checkpoint…'
+                : checkpointLocked
+                  ? 'Cooldown active'
+                  : !signedIn
+                    ? 'Sign in to verify'
+                    : 'Submit Checkpoint'}
+            </button>
+          </div>
+
+          {checkpointError && (
+            <div role="alert" className="flex items-start gap-2 border-y-2 border-danger/55 bg-danger/10 px-3.5 py-2.5 text-xs text-ink">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-danger mt-0.5" />
+              <p className="leading-relaxed">{checkpointError}</p>
+            </div>
+          )}
+
+          {checkpointFeedback && (
+            <div
+              role="status"
+              data-testid="academy-checkpoint-feedback"
+              data-verification-status={checkpointFeedback.verificationStatus}
+              className={`border-y-2 bg-[var(--canvas)]/75 px-3.5 py-3 text-xs leading-relaxed ${
+                checkpointFeedback.verificationStatus === 'verified_completion' && checkpointFeedback.passed
+                  ? 'border-ok/60'
+                  : 'border-warn/60'
+              }`}
+            >
+              <p
+                className={`font-mono text-[10px] font-bold uppercase tracking-[0.12em] ${
+                  checkpointFeedback.verificationStatus === 'verified_completion' && checkpointFeedback.passed
+                    ? 'text-ok'
+                    : 'text-warn'
+                }`}
+              >
+                {checkpointFeedback.verificationStatus === 'verified_completion' && checkpointFeedback.passed
+                  ? `Verified completion · Score ${checkpointFeedback.score}%`
+                  : `Failed checkpoint · Score ${checkpointFeedback.score}%`}
+              </p>
+              <p className="mt-1 whitespace-pre-wrap text-ink-secondary">{checkpointFeedback.feedback}</p>
+            </div>
+          )}
+        </section>
       )}
     </section>
   );

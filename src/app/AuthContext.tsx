@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { apiRequest, getAuthToken, getSessionTransport, setAuthToken } from '../services/api';
+import { apiRequest, clearInflightApiRequests, getAuthToken, getSessionTransport, setAuthToken } from '../services/api';
 import type { PublicUser } from '../types/domain';
 
 interface AuthContextValue {
@@ -60,6 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
+    clearInflightApiRequests();
     if (res.token) {
       setAuthToken(res.token);
     }
@@ -79,6 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      clearInflightApiRequests();
       if (res.token) {
         setAuthToken(res.token);
       }
@@ -94,12 +96,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Clear local session regardless of network error
     }
+    clearInflightApiRequests();
     setAuthToken(null);
     setUser(null);
   }, []);
 
   const refreshUser = useCallback((nextUser: PublicUser) => {
-    setUser(nextUser);
+    setUser((prev) => {
+      if (prev?.id !== nextUser.id) {
+        clearInflightApiRequests();
+      }
+      return nextUser;
+    });
   }, []);
 
   return (

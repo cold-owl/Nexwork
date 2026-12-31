@@ -1,16 +1,23 @@
 import { z } from 'zod';
-import type {
-  AcademyExercise,
-  AcademyExerciseKind,
-  AcademyExerciseTestCase,
-  AcademyLanguageTrack,
-  AcademyLesson,
+import {
+  DEFAULT_CHECKPOINT_COOLDOWN_MINUTES,
+  DEFAULT_CHECKPOINT_MAX_ATTEMPTS,
+  DEFAULT_CHECKPOINT_PASSING_PCT,
+  getCheckpointRequiredCorrectCount,
+  lessonHasServerVerifiableCompletion,
+  resolveLessonCompletionCapability,
+  type AcademyCompletionCheckpoint,
+  type AcademyExercise,
+  type AcademyExerciseKind,
+  type AcademyExerciseTestCase,
+  type AcademyLanguageTrack,
+  type AcademyLesson,
 } from './academy.ts';
 
 z.config({ jitless: true });
 
-export const GENERATED_PLAN_SCHEMA_VERSION = 2 as const;
-export const SUPPORTED_PLAN_SCHEMA_VERSIONS = [1, 2] as const;
+export const GENERATED_PLAN_SCHEMA_VERSION = 3 as const;
+export const SUPPORTED_PLAN_SCHEMA_VERSIONS = [1, 2, 3] as const;
 export const MAX_GENERATED_PLAN_JSON_BYTES = 180_000;
 export const MAX_GENERATED_TOTAL_LESSONS = 16;
 export const MIN_GENERATED_TOTAL_LESSONS = 4;
@@ -155,9 +162,67 @@ const lessonBaseFields = {
   videoSearchQuery: z.string().trim().min(3).max(140),
 };
 
+// ---------------------------------------------------------------------------
+// Server-verifiable multi-question completion checkpoint (required in Schema v3)
+// ---------------------------------------------------------------------------
+
+export const checkpointQuestionSchema = z.object({
+  id: z.string().trim().min(1).max(48).regex(
+    /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/,
+    'Checkpoint question id must be a slug.',
+  ),
+  prompt: z.string().trim().min(10).max(1200),
+  options: distinctOptionsSchema,
+  /** Strictly private answer key index. */
+  answerIndex: z.number().int().min(0).max(3),
+  /** Strictly private post-attempt explanation. */
+  explanation: z.string().trim().min(15).max(1200),
+});
+
+export const completionCheckpointSchema = z.object({
+  title: z.string().trim().min(3).max(140).optional(),
+  instructions: z.string().trim().min(5).max(500).optional(),
+  passingThresholdPct: z.number().int().min(66).max(100).default(DEFAULT_CHECKPOINT_PASSING_PCT),
+  maxAttemptsPerWindow: z.number().int().min(1).max(10).default(DEFAULT_CHECKPOINT_MAX_ATTEMPTS),
+  retryCooldownMinutes: z.number().int().min(1).max(120).default(DEFAULT_CHECKPOINT_COOLDOWN_MINUTES),
+  questions: z.array(checkpointQuestionSchema).min(2).max(5).refine(
+    (questions) => new Set(questions.map((q) => q.id)).size === questions.length,
+    'Checkpoint question ids must be unique within a lesson.',
+  ),
+});
+
+export type CompletionCheckpointInput = z.infer<typeof completionCheckpointSchema>;
+
+const generatedLessonV3Schema = z.object({
+  ...lessonBaseFields,
+  exercise: discriminatedExerciseSchema,
+  checkpoint: completionCheckpointSchema,
+});
+
+export const generatedAcademyPlanV3Schema = z.object({
+  schemaVersion: z.literal(3),
+  title: z.string().trim().min(4).max(140),
+  summary: z.string().trim().min(20).max(900),
+  targetOutcome: z.string().trim().min(10).max(500),
+  estimatedWeeks: z.number().int().min(1).max(104),
+  tracks: z.array(z.object({
+    name: z.string().trim().min(2).max(80),
+    paradigm: z.string().trim().min(2).max(100),
+    difficulty: difficultySchema,
+    summary: z.string().trim().min(10).max(500),
+    ecosystem: z.string().trim().min(2).max(100),
+    lessons: z.array(generatedLessonV3Schema).min(4).max(8),
+  })).min(1).max(2),
+});
+
+// ---------------------------------------------------------------------------
+// Schema v2 — Read compatibility for previously persisted plans (optional checkpoint)
+// ---------------------------------------------------------------------------
+
 const generatedLessonV2Schema = z.object({
   ...lessonBaseFields,
   exercise: discriminatedExerciseSchema,
+  checkpoint: completionCheckpointSchema.optional(),
 });
 
 export const generatedAcademyPlanV2Schema = z.object({
@@ -209,10 +274,17 @@ export const generatedAcademyPlanV1Schema = z.object({
   })).min(1).max(2),
 });
 
-/** Backward-compatible alias pointing to the latest v2 schema. */
-export const generatedAcademyPlanSchema = generatedAcademyPlanV2Schema;
+/** Alias pointing to the latest v3 schema. */
+export const generatedAcademyPlanSchema = generatedAcademyPlanV3Schema;
 
-export type GeneratedAcademyPlanInput = z.infer<typeof generatedAcademyPlanV2Schema>;
+export type GeneratedAcademyPlanInput = z.infer<typeof generatedAcademyPlanV3Schema>;
+
+export interface MapGeneratedPlanOptions {
+  /** Reject any prerequisite lesson that lacks a valid server-verifiable completion checkpoint. */
+  enforceCompletablePrerequisites?: boolean;
+  /** Require schemaVersion === GENERATED_PLAN_SCHEMA_VERSION (used for new plan generation). */
+  requireLatestSchema?: boolean;
+}
 
 export interface GeneratedAcademyPlanData {
   schemaVersion: number;
@@ -593,7 +665,63 @@ function buildLegacyV1Exercise(
   };
 }
 
-function finalizeCurriculumGraph<TLesson extends z.infer<typeof generatedLessonV2Schema> | z.infer<typeof legacyGeneratedLessonV1Schema>>(params: {
+function validateAndBuildCheckpoint(
+  lessonId: string,
+  lessonTitle: string,
+  lessonKey: string,
+  rawCheckpoint: CompletionCheckpointInput | undefined,
+): AcademyCompletionCheckpoint | undefined {
+  if (!rawCheckpoint) return undefined;
+  const required = getCheckpointRequiredCorrectCount(
+    rawCheckpoint.questions.length,
+    rawCheckpoint.passingThresholdPct,
+  );
+  if (rawCheckpoint.questions.length < 2 || required < 2) {
+    throw new Error(
+      `Lesson "${lessonKey}" checkpoint must have at least 2 questions and require at least 2 correct answers to pass.`,
+    );
+  }
+  const seenIds = new Set<string>();
+  const questions = rawCheckpoint.questions.map((q) => {
+    const cleanId = slugPart(q.id);
+    if (seenIds.has(cleanId)) {
+      throw new Error(`Checkpoint question IDs collide after normalization in lesson "${lessonKey}".`);
+    }
+    seenIds.add(cleanId);
+    if (q.answerIndex < 0 || q.answerIndex >= q.options.length) {
+      throw new Error(`Checkpoint answerIndex is out of range for lesson "${lessonKey}" question "${q.id}".`);
+    }
+    if (normalizeForLeakCheck(q.explanation).length < 10) {
+      throw new Error(`Checkpoint explanation is too short for lesson "${lessonKey}" question "${q.id}".`);
+    }
+    return {
+      id: cleanId,
+      prompt: q.prompt,
+      options: q.options,
+      answerIndex: q.answerIndex,
+      explanation: q.explanation,
+    };
+  });
+
+  return {
+    id: lessonId + '-checkpoint',
+    title: rawCheckpoint.title ?? `${lessonTitle} verification checkpoint`,
+    instructions:
+      rawCheckpoint.instructions ??
+      `Answer all ${questions.length} checkpoint questions. Score at least ${rawCheckpoint.passingThresholdPct}% (${required}/${questions.length}) to verify completion and unlock dependent lessons.`,
+    questions,
+    passingThresholdPct: rawCheckpoint.passingThresholdPct,
+    maxAttemptsPerWindow: rawCheckpoint.maxAttemptsPerWindow,
+    retryCooldownMinutes: rawCheckpoint.retryCooldownMinutes,
+  };
+}
+
+function finalizeCurriculumGraph<
+  TLesson extends
+    | z.infer<typeof generatedLessonV3Schema>
+    | z.infer<typeof generatedLessonV2Schema>
+    | z.infer<typeof legacyGeneratedLessonV1Schema>,
+>(params: {
   schemaVersion: number;
   title: string;
   summary: string;
@@ -609,10 +737,21 @@ function finalizeCurriculumGraph<TLesson extends z.infer<typeof generatedLessonV
   }>;
   planId: string;
   buildExercise: (id: string, lesson: TLesson) => AcademyExercise;
+  buildCheckpoint?: (id: string, lesson: TLesson) => AcademyCompletionCheckpoint | undefined;
+  enforceCompletablePrerequisites?: boolean;
 }): GeneratedAcademyPlanData {
   const trackIdsSeen = new Set<string>();
   const trackNamesSeen = new Set<string>();
-  const allLessons = new Map<string, { id: string; order: number; prerequisiteKeys: string[] }>();
+  const allLessons = new Map<
+    string,
+    {
+      id: string;
+      order: number;
+      prerequisiteKeys: string[];
+      completable: boolean;
+      exerciseKind: string;
+    }
+  >();
   const generatedIds = new Set<string>();
   let curriculumOrder = 0;
   let totalMinutes = 0;
@@ -646,14 +785,47 @@ function finalizeCurriculumGraph<TLesson extends z.infer<typeof generatedLessonV
       }
 
       const exercise = params.buildExercise(id, lesson);
+      const checkpoint = params.buildCheckpoint ? params.buildCheckpoint(id, lesson) : undefined;
+      const probeLesson = {
+        id,
+        slug: slugPart(lesson.key),
+        order: lessonIndex + 1,
+        title: lesson.title,
+        stage: lesson.stage,
+        difficulty: lesson.difficulty,
+        estimatedMinutes: lesson.estimatedMinutes,
+        prerequisites: [],
+        objectives: lesson.objectives,
+        explanation: lesson.explanation,
+        codeExample: {
+          language: lesson.codeLanguage,
+          title: lesson.codeTitle,
+          code: lesson.code,
+          walkthrough: lesson.walkthrough,
+        },
+        concepts: [],
+        videoSearchQuery: lesson.videoSearchQuery,
+        exercise,
+        checkpoint,
+      } satisfies AcademyLesson;
+      const completionCapability = resolveLessonCompletionCapability(probeLesson);
+      const completable = lessonHasServerVerifiableCompletion(probeLesson);
+
+      // Schema v3 guarantees every lesson (not only prerequisites) has a valid checkpoint.
+      if (params.schemaVersion >= 3 && !checkpoint) {
+        throw new Error(`Lesson "${lesson.key}" must include a server-verifiable completion checkpoint.`);
+      }
+
       generatedIds.add(id);
       totalMinutes += lesson.estimatedMinutes;
       allLessons.set(lesson.key, {
         id,
         order: curriculumOrder++,
         prerequisiteKeys: lesson.prerequisiteKeys,
+        completable,
+        exerciseKind: exercise.kind,
       });
-      return { id, lesson, lessonIndex, exercise };
+      return { id, lesson, lessonIndex, exercise, checkpoint, completionCapability };
     });
     return { track, trackId, lessons };
   });
@@ -668,7 +840,7 @@ function finalizeCurriculumGraph<TLesson extends z.infer<typeof generatedLessonV
     throw new Error('Generated plan total estimated workload exceeds maximum bounds.');
   }
 
-  // Validate all prerequisite references exist before cycle & order checks
+  // Validate all prerequisite references exist before cycle, order, and completability checks
   const adjacency = new Map<string, string[]>();
   for (const [key, meta] of allLessons.entries()) {
     for (const dep of meta.prerequisiteKeys) {
@@ -693,6 +865,11 @@ function finalizeCurriculumGraph<TLesson extends z.infer<typeof generatedLessonV
       if (depMeta.order >= meta.order) {
         throw new Error('Every prerequisite must appear before the lesson that depends on it: ' + dep + ' -> ' + key);
       }
+      if (params.enforceCompletablePrerequisites && !depMeta.completable) {
+        throw new Error(
+          `Prerequisite lesson "${dep}" (kind: ${depMeta.exerciseKind}) cannot block "${key}" because it lacks a server-verifiable completion checkpoint.`,
+        );
+      }
     }
   }
 
@@ -706,7 +883,7 @@ function finalizeCurriculumGraph<TLesson extends z.infer<typeof generatedLessonV
     executionSupport: 'guidance_only',
     executionNote:
       'This AI-authored lesson is evaluated by the Academy server. Client-side code output is advisory only until an isolated server-side execution sandbox is attached.',
-    lessons: lessons.map(({ id, lesson, lessonIndex, exercise }) => ({
+    lessons: lessons.map(({ id, lesson, lessonIndex, exercise, checkpoint, completionCapability }) => ({
       id,
       slug: slugPart(lesson.key),
       order: lessonIndex + 1,
@@ -726,6 +903,8 @@ function finalizeCurriculumGraph<TLesson extends z.infer<typeof generatedLessonV
       concepts: [...new Set(lesson.concepts.map(slugPart))],
       videoSearchQuery: lesson.videoSearchQuery,
       exercise,
+      ...(checkpoint ? { checkpoint } : {}),
+      completionCapability,
     })),
   }));
 
@@ -739,7 +918,7 @@ function finalizeCurriculumGraph<TLesson extends z.infer<typeof generatedLessonV
   };
 }
 
-function detectSchemaVersion(raw: unknown): 1 | 2 {
+function detectSchemaVersion(raw: unknown): 1 | 2 | 3 {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return GENERATED_PLAN_SCHEMA_VERSION;
   }
@@ -751,23 +930,30 @@ function detectSchemaVersion(raw: unknown): 1 | 2 {
     if (!Number.isInteger(obj.schemaVersion)) {
       throw new Error(`Invalid generated plan schemaVersion: ${obj.schemaVersion}.`);
     }
-    return obj.schemaVersion as 1 | 2;
+    return obj.schemaVersion as 1 | 2 | 3;
   }
   // Legacy plans omitted schemaVersion and used flat lesson fields without `exercise`
   if (Array.isArray(obj.tracks) && obj.tracks.length > 0) {
     const firstTrack = obj.tracks[0] as { lessons?: unknown };
     if (Array.isArray(firstTrack?.lessons) && firstTrack.lessons.length > 0) {
       const firstLesson = firstTrack.lessons[0] as Record<string, unknown>;
+      if (firstLesson && typeof firstLesson === 'object' && 'checkpoint' in firstLesson) {
+        return 3;
+      }
       if (firstLesson && typeof firstLesson === 'object' && 'exercise' in firstLesson) {
         return 2;
       }
       return 1;
     }
   }
-  return 2;
+  return 3;
 }
 
-export function mapGeneratedAcademyPlan(raw: unknown, planId: string): GeneratedAcademyPlanData {
+export function mapGeneratedAcademyPlan(
+  raw: unknown,
+  planId: string,
+  options: MapGeneratedPlanOptions = {},
+): GeneratedAcademyPlanData {
   const serializedSize = (() => {
     try {
       return new TextEncoder().encode(JSON.stringify(raw)).byteLength;
@@ -780,6 +966,12 @@ export function mapGeneratedAcademyPlan(raw: unknown, planId: string): Generated
   }
 
   const version = detectSchemaVersion(raw);
+  if (options.requireLatestSchema && version !== GENERATED_PLAN_SCHEMA_VERSION) {
+    throw new Error(
+      `New generated plans must use schemaVersion ${GENERATED_PLAN_SCHEMA_VERSION} with server-verifiable checkpoints.`,
+    );
+  }
+  const enforceCompletablePrerequisites = Boolean(options.enforceCompletablePrerequisites || version >= 3);
 
   if (version === 1) {
     const parsed = generatedAcademyPlanV1Schema.parse(raw);
@@ -792,16 +984,39 @@ export function mapGeneratedAcademyPlan(raw: unknown, planId: string): Generated
       tracks: parsed.tracks,
       planId,
       buildExercise: (id, lesson) => buildLegacyV1Exercise(id, lesson),
+      enforceCompletablePrerequisites,
     });
   }
 
-  const normalizedRaw =
+  if (version === 2) {
+    const normalizedV2 =
+      raw && typeof raw === 'object' && !Array.isArray(raw) && !('schemaVersion' in raw)
+        ? { ...(raw as Record<string, unknown>), schemaVersion: 2 }
+        : raw;
+    const parsed = generatedAcademyPlanV2Schema.parse(normalizedV2);
+    return finalizeCurriculumGraph({
+      schemaVersion: 2,
+      title: parsed.title,
+      summary: parsed.summary,
+      targetOutcome: parsed.targetOutcome,
+      estimatedWeeks: parsed.estimatedWeeks,
+      tracks: parsed.tracks,
+      planId,
+      buildExercise: (id, lesson) =>
+        validateAndBuildV2Exercise(id, lesson.title, lesson.key, lesson.difficulty, lesson.exercise),
+      buildCheckpoint: (id, lesson) =>
+        validateAndBuildCheckpoint(id, lesson.title, lesson.key, lesson.checkpoint),
+      enforceCompletablePrerequisites,
+    });
+  }
+
+  const normalizedV3 =
     raw && typeof raw === 'object' && !Array.isArray(raw) && !('schemaVersion' in raw)
-      ? { ...(raw as Record<string, unknown>), schemaVersion: 2 }
+      ? { ...(raw as Record<string, unknown>), schemaVersion: 3 }
       : raw;
-  const parsed = generatedAcademyPlanV2Schema.parse(normalizedRaw);
+  const parsed = generatedAcademyPlanV3Schema.parse(normalizedV3);
   return finalizeCurriculumGraph({
-    schemaVersion: 2,
+    schemaVersion: 3,
     title: parsed.title,
     summary: parsed.summary,
     targetOutcome: parsed.targetOutcome,
@@ -810,6 +1025,9 @@ export function mapGeneratedAcademyPlan(raw: unknown, planId: string): Generated
     planId,
     buildExercise: (id, lesson) =>
       validateAndBuildV2Exercise(id, lesson.title, lesson.key, lesson.difficulty, lesson.exercise),
+    buildCheckpoint: (id, lesson) =>
+      validateAndBuildCheckpoint(id, lesson.title, lesson.key, lesson.checkpoint),
+    enforceCompletablePrerequisites: true,
   });
 }
 
@@ -903,14 +1121,38 @@ function projectPublicExercise(exercise: AcademyExercise): AcademyExercise {
   }
 }
 
-/** Browser-safe projection: strictly omits private answer keys and grading rationale across all exercise kinds. */
+function projectPublicCheckpoint(
+  checkpoint: AcademyCompletionCheckpoint | undefined,
+): AcademyCompletionCheckpoint | undefined {
+  if (!checkpoint) return undefined;
+  return {
+    id: checkpoint.id,
+    title: checkpoint.title,
+    instructions: checkpoint.instructions,
+    passingThresholdPct: checkpoint.passingThresholdPct,
+    maxAttemptsPerWindow: checkpoint.maxAttemptsPerWindow,
+    retryCooldownMinutes: checkpoint.retryCooldownMinutes,
+    questions: checkpoint.questions.map((q) => ({
+      id: q.id,
+      prompt: q.prompt,
+      options: [...q.options],
+    })),
+  };
+}
+
+/** Browser-safe projection: strictly omits private answer keys, checkpoint answers, and grading rationale. */
 export function projectPublicAcademyTracks(tracks: AcademyLanguageTrack[]): AcademyLanguageTrack[] {
   return tracks.map((track) => ({
     ...track,
-    lessons: track.lessons.map((lesson) => ({
-      ...lesson,
-      exercise: projectPublicExercise(lesson.exercise),
-    })),
+    lessons: track.lessons.map((lesson) => {
+      const publicCheckpoint = projectPublicCheckpoint(lesson.checkpoint);
+      return {
+        ...lesson,
+        exercise: projectPublicExercise(lesson.exercise),
+        ...(publicCheckpoint ? { checkpoint: publicCheckpoint } : {}),
+        completionCapability: resolveLessonCompletionCapability(lesson),
+      };
+    }),
   }));
 }
 
@@ -997,7 +1239,8 @@ export function buildPublicExportPlanSummary(row: {
 }
 
 /**
- * Shared curriculum-authoring prompt requesting Schema v2 discriminated exercises.
+ * Shared curriculum-authoring prompt requesting Schema v3 discriminated exercises
+ * plus a separate server-verifiable multi-question completion checkpoint on every lesson.
  * Used identically by Express preview and Cloudflare Worker production runtimes.
  */
 export function buildCurriculumAuthoringPrompt(params: {
@@ -1010,15 +1253,18 @@ export function buildCurriculumAuthoringPrompt(params: {
     'Generate a complete, personalized learning curriculum. You are the curriculum author, not merely a tutor.',
     'Design the sequence from the learner profile and prior assessment evidence; do not simply expand a fixed catalogue.',
     'Return ONLY one valid JSON object. No Markdown fences, commentary, or trailing commas.',
-    'Top-level shape: {schemaVersion:2, title, summary, targetOutcome, estimatedWeeks, tracks:[{name, paradigm, difficulty, summary, ecosystem, lessons:[{key,title,stage,difficulty,estimatedMinutes,prerequisiteKeys,objectives,explanation,codeLanguage,codeTitle,code,walkthrough,concepts,videoSearchQuery,exercise}]}]}.',
+    'Top-level shape: {schemaVersion:3, title, summary, targetOutcome, estimatedWeeks, tracks:[{name, paradigm, difficulty, summary, ecosystem, lessons:[{key,title,stage,difficulty,estimatedMinutes,prerequisiteKeys,objectives,explanation,codeLanguage,codeTitle,code,walkthrough,concepts,videoSearchQuery,exercise,checkpoint}]}]}.',
     'Every lesson MUST include a discriminated `exercise` object with a `kind` field using ONLY one of these 5 exact shapes (never include MCQ options on non-MCQ exercises):',
     '1. {"kind":"mcq","question":"...","options":["A","B","C","D"],"answerIndex":0,"explanation":"...","hints":["..."],"rubric":["..."]}',
     '2. {"kind":"coding","prompt":"...","language":"...","starterCode":"...","tests":[{"name":"...","expression":"...","expected":"...","visibility":"public|private"}],"expectedBehavior":"...","solution":"...","hints":["..."],"rubric":["..."]}',
     '3. {"kind":"conceptual","question":"...","expectedReasoning":"...","modelAnswer":"...","rubric":["..."],"hints":["..."]}',
     '4. {"kind":"architecture_design","prompt":"...","requirements":["..."],"constraints":["..."],"expectedDesignElements":["..."],"solutionReference":"...","rubric":["..."],"hints":["..."]}',
     '5. {"kind":"mini_project","prompt":"...","deliverables":["..."],"milestones":["..."],"acceptanceCriteria":["..."],"referenceSolution":"...","rubric":["..."],"hints":["..."]}',
+    'Every lesson MUST ALSO include a separate server-verifiable `checkpoint` object with 2 to 5 distinct conceptual/applied mastery questions (never rely on a single guessable question):',
+    '{"title":"...","instructions":"...","passingThresholdPct":75,"maxAttemptsPerWindow":3,"retryCooldownMinutes":10,"questions":[{"id":"q1","prompt":"...","options":["A","B","C","D"],"answerIndex":0,"explanation":"..."},{"id":"q2","prompt":"...","options":["A","B","C","D"],"answerIndex":1,"explanation":"..."}]}',
+    'No lesson may appear in prerequisiteKeys unless it has a valid server-verifiable checkpoint. Keep coding, conceptual, architecture_design, and mini_project exercises rich and authentic — their advisory review stays separate from checkpoint verification.',
     'Create 1–2 tracks, each with 4–8 lessons (total 4–16). Match each lesson stage with an appropriate exercise kind (include a thoughtful mix such as mcq for fundamentals/checks, coding for practice, conceptual for understanding, architecture_design for system decisions, and mini_project for applied outcomes).',
-    'Ensure MCQ hints do NOT disclose the correct option text or letter, and non-MCQ hints do NOT paste the full solution/modelAnswer/referenceSolution.',
+    'Ensure MCQ and checkpoint options are distinct, answerIndex agrees with explanation, MCQ hints do NOT disclose the correct option text or letter, and non-MCQ hints do NOT paste the full solution/modelAnswer/referenceSolution.',
     'Lesson keys must be unique slug strings. prerequisiteKeys must form an acyclic DAG referencing only earlier lesson keys. Use stages: foundation, understanding, guided_practice, independent_practice, assessment, applied_project, mastery.',
     'Teach with depth: concrete explanations, examples, walkthroughs, increasing difficulty, retrieval practice, and a coherent applied outcome. Do not claim code was executed or invent citations, URLs, or video IDs.',
     'Learner profile: ' + params.profileJson,

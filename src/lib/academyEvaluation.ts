@@ -1,16 +1,26 @@
 import {
+  gradeCheckpointSubmission,
   gradeMcqSubmission,
+  type AcademyCheckpointGradeResult,
   type AcademyExercise,
   type AcademyLanguageTrack,
   type AcademyLesson,
+  type AssessmentFeedbackState,
   type AssignmentKind,
 } from './academy.ts';
 
-export type VerificationStatus = 'verified_completion' | 'advisory_feedback';
+export type VerificationStatus = AssessmentFeedbackState;
+
+export interface AcademyCheckpointAnswerInput {
+  questionId: string;
+  selectedIndex: number;
+}
 
 export interface AcademySubmissionInput {
+  submissionKind?: 'exercise' | 'checkpoint';
   codeOrAnswer: string;
   mcqSelectedIndex?: number;
+  checkpointAnswers?: AcademyCheckpointAnswerInput[];
   hintsUsed: number;
   /** Explicitly accepted for request shape compatibility, NEVER trusted for grading. */
   workerTestResults?: Array<{ name: string; passed: boolean }>;
@@ -23,12 +33,23 @@ export type AcademyEvaluationPlan =
       error: string;
     }
   | {
+      mode: 'checkpoint_deterministic';
+      exerciseKind: AssignmentKind;
+      exerciseId: string;
+      passed: boolean;
+      score: number;
+      evaluatedBy: 'test_runner';
+      verificationStatus: 'verified_completion' | 'failed_checkpoint';
+      feedback: string;
+      checkpointResult: AcademyCheckpointGradeResult;
+    }
+  | {
       mode: 'mcq_deterministic';
       exerciseKind: 'mcq';
       passed: boolean;
       score: number;
       evaluatedBy: 'test_runner';
-      verificationStatus: 'verified_completion';
+      verificationStatus: 'verified_completion' | 'failed_checkpoint';
       feedback: string;
     }
   | {
@@ -52,15 +73,15 @@ export type AcademyEvaluationPlan =
 export function buildAdvisoryDisclaimer(kind: AssignmentKind): string {
   switch (kind) {
     case 'coding':
-      return 'Advisory review only: code was not executed in an isolated server sandbox, client-side test output is not trusted as server grading evidence, and this submission does not mark the lesson complete.';
+      return 'Advisory review only: code was not executed in an isolated server sandbox, client-side test output is not trusted as server grading evidence, and this submission does not mark the lesson complete. Pass the lesson verification checkpoint to unlock dependent lessons.';
     case 'conceptual':
-      return 'Advisory rubric review only: conceptual responses receive structured feedback rather than automated binary pass/fail, and this submission does not mark the lesson complete.';
+      return 'Advisory rubric review only: your written explanation receives structured guidance rather than automated binary verification, and this submission does not mark the lesson complete. Pass the lesson verification checkpoint to complete the lesson.';
     case 'architecture_design':
-      return 'Advisory architecture review only: design feedback evaluates trade-offs and coverage against requirements and constraints without claiming verified runtime performance, and does not mark the lesson complete.';
+      return 'Advisory architecture review only: design feedback evaluates trade-offs and coverage against requirements and constraints without claiming verified runtime performance, and does not mark the lesson complete. Pass the lesson verification checkpoint to unlock dependent lessons.';
     case 'mini_project':
-      return 'Advisory project review only: deliverables and milestones are reviewed against the rubric as guidance and do not automatically award verified lesson completion.';
+      return 'Advisory project review only: deliverables and milestones are reviewed against the rubric as guidance and do not automatically award verified lesson completion. Pass the lesson verification checkpoint to unlock dependent lessons.';
     default:
-      return 'Advisory review only: client-side results are not trusted as server grading evidence, and this submission does not mark the lesson complete.';
+      return 'Advisory review only: client-side results are not trusted as server grading evidence, and this submission does not mark the lesson complete. Pass the lesson verification checkpoint to unlock dependent lessons.';
   }
 }
 
@@ -154,7 +175,61 @@ export function evaluateAcademySubmissionPlan(params: {
   submission: AcademySubmissionInput;
 }): AcademyEvaluationPlan {
   const ex = params.lesson.exercise;
+  const submissionKind = params.submission.submissionKind ?? 'exercise';
 
+  // Separate deterministic server-verifiable checkpoint submission path
+  if (submissionKind === 'checkpoint') {
+    const checkpoint = params.lesson.checkpoint;
+    if (!checkpoint || !checkpoint.questions.length) {
+      return {
+        mode: 'error',
+        status: 400,
+        error: 'This lesson does not have a verification checkpoint attached.',
+      };
+    }
+    const answers = params.submission.checkpointAnswers;
+    if (!Array.isArray(answers) || answers.length !== checkpoint.questions.length) {
+      return {
+        mode: 'error',
+        status: 400,
+        error: `Answer all ${checkpoint.questions.length} checkpoint questions before submitting.`,
+      };
+    }
+    const graded = gradeCheckpointSubmission({
+      checkpoint,
+      answers,
+      hintsUsed: params.submission.hintsUsed,
+    });
+    if (!graded) {
+      return {
+        mode: 'error',
+        status: 400,
+        error: 'Checkpoint submission contains invalid, duplicate, or out-of-range answers.',
+      };
+    }
+    const summaryLine = graded.passed
+      ? `Checkpoint passed (${graded.correctCount}/${graded.totalQuestions} correct, threshold ${graded.passingThresholdPct}%). Lesson completion is verified and eligible downstream lessons are unlocked.`
+      : `Checkpoint not passed (${graded.correctCount}/${graded.totalQuestions} correct; need at least ${graded.requiredCorrectCount}/${graded.totalQuestions} / ${graded.passingThresholdPct}%). Review the explanations below and retry.`;
+    const noteOnExercise = ex.kind !== 'mcq'
+      ? `\n\nNote: This verifies the structured checkpoint questions only. Any ${ex.kind.replace(/_/g, ' ')} submission remains advisory feedback rather than automatically verified code/essay execution.`
+      : '';
+    return {
+      mode: 'checkpoint_deterministic',
+      exerciseKind: ex.kind,
+      exerciseId: checkpoint.id,
+      passed: graded.passed,
+      score: graded.score,
+      evaluatedBy: 'test_runner',
+      verificationStatus: graded.passed ? 'verified_completion' : 'failed_checkpoint',
+      feedback: summaryLine + noteOnExercise,
+      checkpointResult: graded,
+    };
+  }
+
+  // Exercise submission path: for legacy MCQ-only lessons without a separate checkpoint,
+  // MCQ grades deterministically; for lessons WITH a multi-question checkpoint, main MCQ
+  // exercise still gives immediate deterministic feedback but lesson completion requires
+  // passing the checkpoint.
   if (ex.kind === 'mcq') {
     if (!ex.mcqOptions?.length || typeof ex.mcqAnswerIndex !== 'number') {
       return {
@@ -184,13 +259,28 @@ export function evaluateAcademySubmissionPlan(params: {
       };
     }
     const explanation = ex.answerExplanation || ex.expectedOutputHint;
+    const hasSeparateCheckpoint = Boolean(params.lesson.checkpoint && params.lesson.checkpoint.questions.length >= 2);
+    if (hasSeparateCheckpoint) {
+      return {
+        mode: 'advisory_local',
+        exerciseKind: 'mcq',
+        passed: false,
+        score: 0,
+        evaluatedBy: 'local_rubric',
+        verificationStatus: 'advisory_feedback',
+        feedback:
+          (graded.passed ? 'Practice check correct. ' : 'Practice check needs another look. ') +
+          explanation +
+          '\n\nComplete and pass the multi-question Verification Checkpoint below to record verified lesson completion.',
+      };
+    }
     return {
       mode: 'mcq_deterministic',
       exerciseKind: 'mcq',
       passed: graded.passed,
       score: graded.score,
       evaluatedBy: 'test_runner',
-      verificationStatus: 'verified_completion',
+      verificationStatus: graded.passed ? 'verified_completion' : 'failed_checkpoint',
       feedback: (graded.passed ? 'Correct. ' : 'Not quite. Review this explanation: ') + explanation,
     };
   }

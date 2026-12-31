@@ -49,10 +49,12 @@ export function buildApiUrl(path: string): string {
 export class ApiError extends Error {
   status: number;
   requestId?: string;
-  constructor(message: string, status: number, requestId?: string) {
+  code?: string;
+  constructor(message: string, status: number, requestId?: string, code?: string) {
     super(message);
     this.status = status;
     this.requestId = requestId;
+    this.code = code;
   }
 }
 
@@ -64,9 +66,13 @@ const inflightGets = new Map<string, Promise<unknown>>();
  * In same-origin mode, the browser relies strictly on HttpOnly; Secure; SameSite=Lax cookies
  * and requests X-Draftwork-Cookie-Only: 1 so login/register omit raw tokens from JSON.
  */
+export function clearInflightApiRequests(): void {
+  inflightGets.clear();
+}
+
 export function setAuthToken(token: string | null): void {
   activeToken = token;
-  inflightGets.clear();
+  clearInflightApiRequests();
 }
 
 export function getAuthToken(): string | null {
@@ -156,7 +162,11 @@ export async function apiRequest<T>(
         payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
           ? payload.error
           : `Request failed (${response.status})`;
-      throw new ApiError(message, response.status, requestId);
+      const code =
+        payload && typeof payload === 'object' && 'code' in payload && typeof payload.code === 'string'
+          ? payload.code
+          : undefined;
+      throw new ApiError(message, response.status, requestId, code);
     }
 
     if (payload === null || typeof payload !== 'object') {

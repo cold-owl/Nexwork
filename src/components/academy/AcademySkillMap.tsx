@@ -6,6 +6,8 @@ interface AcademySkillMapProps {
   completedCount: number;
   totalPlanLessons: number;
   overallCompletionPct: number;
+  completableLessons?: number;
+  uncompletableLegacyLessons?: number;
 }
 
 export function AcademySkillMap({
@@ -14,6 +16,8 @@ export function AcademySkillMap({
   completedCount,
   totalPlanLessons,
   overallCompletionPct,
+  completableLessons,
+  uncompletableLegacyLessons = 0,
 }: AcademySkillMapProps) {
   const concepts = Object.values(mastery).sort((a, b) => b.masteryScore - a.masteryScore);
   const totalMinutes = Math.round(
@@ -49,6 +53,11 @@ export function AcademySkillMap({
           <p className="text-[11px] text-ink-secondary">
             {completedCount}/{totalPlanLessons} volumes shelved
           </p>
+          {typeof completableLessons === 'number' && uncompletableLegacyLessons > 0 && (
+            <p className="mt-1 font-mono text-[9.5px] text-amber">
+              {completableLessons} verifiable · {uncompletableLegacyLessons} legacy
+            </p>
+          )}
         </div>
         <div className="rounded-t-[20px] border border-[var(--sketch-outline)]/30 bg-[var(--canvas)]/70 px-4 py-3 text-center shadow-[inset_0_2px_6px_rgba(34,28,51,0.06)]">
           <p className="font-mono text-[9.5px] font-bold uppercase tracking-[0.14em] text-ink-muted">Concepts Verified</p>
@@ -64,10 +73,16 @@ export function AcademySkillMap({
         </div>
       </div>
 
+      {uncompletableLegacyLessons > 0 && (
+        <p className="mt-3 border-y border-amber/50 bg-amber/10 px-3 py-2 text-[11.5px] text-ink-secondary">
+          {uncompletableLegacyLessons} lesson{uncompletableLegacyLessons === 1 ? '' : 's'} in your saved plan come from a legacy format without a server-verifiable checkpoint. Regenerate your plan in the Grand Entrance to unlock full verified progression.
+        </p>
+      )}
+
       {concepts.length === 0 ? (
         <div className="pt-5 text-center sm:text-left">
           <p className="text-xs leading-relaxed text-ink-secondary max-w-[60ch]">
-            Brass medallions and mastery gauges appear strictly after you submit real exercises or assessments. No scores are fabricated.
+            Brass medallions and mastery gauges update strictly from server-verified checkpoints and assessments — never from advisory exercise feedback or page opens.
           </p>
         </div>
       ) : (

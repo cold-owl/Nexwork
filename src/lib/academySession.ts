@@ -32,6 +32,13 @@ export interface SessionLifecycleState {
   videoMetadataSource: VideoMetadataSource;
 }
 
+export type AcademySessionErrorCode =
+  | 'SESSION_CLOSED'
+  | 'SESSION_EXPIRED'
+  | 'SESSION_CONFLICT'
+  | 'PLAN_REQUIRED'
+  | 'PREREQUISITES_REQUIRED';
+
 export type HeartbeatTransitionResult =
   | {
       ok: false;
@@ -47,6 +54,7 @@ export type HeartbeatTransitionResult =
       nextStatus: 'active' | 'inactive';
       deltaSeconds: number;
       nextAccumulatedSeconds: number;
+      effectiveLastHeartbeatAt: string;
       nextVideoId: string | null;
       nextVideoWatchedSeconds: number;
       nextVideoDurationSeconds: number | null;
@@ -87,6 +95,8 @@ export function parseIso8601DurationSeconds(iso: unknown): number | null {
  * - Sessions idle past LESSON_SESSION_INACTIVITY_TIMEOUT_SECONDS transition to 'expired'.
  * - Inactive heartbeats pause accumulation (deltaSeconds = 0) and mark status = 'inactive'.
  * - Resuming from 'inactive' back to 'active' records deltaSeconds = 0 for the idle gap.
+ * - Backward clock skew produces deltaSeconds = 0 and never regresses lastHeartbeatAt.
+ * - Applied deltaSeconds never pushes accumulatedSeconds past MAX_SESSION_ACCUMULATED_SECONDS.
  * - Client-supplied videoDurationSeconds is NEVER trusted; video completion requires
  *   authoritative server-verified metadata (`videoDurationVerified === true`).
  * - Reported watched-time advance is strictly bounded by server-observed `deltaSeconds`.
@@ -95,10 +105,20 @@ export function evaluateSessionHeartbeatTransition(params: {
   session: SessionLifecycleState;
   nowIso: string;
   active: boolean;
+  pauseAfterFlush?: boolean;
+  requestedVideoId?: string;
   requestedVideoWatchedSeconds?: number;
   authoritativeVideo?: AuthoritativeVideoMetadata | null;
 }): HeartbeatTransitionResult {
-  const { session, nowIso, active, requestedVideoWatchedSeconds, authoritativeVideo } = params;
+  const {
+    session,
+    nowIso,
+    active,
+    pauseAfterFlush,
+    requestedVideoId,
+    requestedVideoWatchedSeconds,
+    authoritativeVideo,
+  } = params;
 
   if (session.status === 'closed') {
     return {
@@ -128,6 +148,11 @@ export function evaluateSessionHeartbeatTransition(params: {
     Number.isFinite(lastMs) && Number.isFinite(nowMs) && nowMs > lastMs
       ? Math.floor((nowMs - lastMs) / 1000)
       : 0;
+  // Never regress the stored watermark backward on clock skew.
+  const effectiveLastHeartbeatAt =
+    Number.isFinite(lastMs) && Number.isFinite(nowMs) && nowMs < lastMs
+      ? session.lastHeartbeatAt
+      : nowIso;
 
   if (elapsedSeconds > LESSON_SESSION_INACTIVITY_TIMEOUT_SECONDS) {
     return {
@@ -136,24 +161,23 @@ export function evaluateSessionHeartbeatTransition(params: {
       code: 'SESSION_EXPIRED',
       status: 'expired',
       inactiveExpired: true,
-      expiredAt: nowIso,
+      expiredAt: effectiveLastHeartbeatAt,
       error: 'This study session expired after inactivity timeout. Start a new session to resume tracking.',
     };
   }
 
-  const resumedFromInactive = session.status === 'inactive' && active;
-  const nextStatus: 'active' | 'inactive' = active ? 'active' : 'inactive';
+  const resumedFromInactive = session.status === 'inactive' && active && !pauseAfterFlush;
+  const nextStatus: 'active' | 'inactive' = active && !pauseAfterFlush ? 'active' : 'inactive';
 
   // Only credit elapsed time when the session was already active and this heartbeat confirms active presence.
-  const deltaSeconds =
+  const rawDeltaSeconds =
     session.status === 'active' && active && elapsedSeconds > 0
       ? Math.min(elapsedSeconds, LESSON_SESSION_MAX_HEARTBEAT_DELTA_SECONDS)
       : 0;
 
-  const nextAccumulatedSeconds = Math.min(
-    MAX_SESSION_ACCUMULATED_SECONDS,
-    Math.max(0, session.accumulatedSeconds) + deltaSeconds,
-  );
+  const baseAccumulated = Math.min(MAX_SESSION_ACCUMULATED_SECONDS, Math.max(0, session.accumulatedSeconds));
+  const nextAccumulatedSeconds = Math.min(MAX_SESSION_ACCUMULATED_SECONDS, baseAccumulated + rawDeltaSeconds);
+  const deltaSeconds = nextAccumulatedSeconds - baseAccumulated;
 
   // Resolve trusted video metadata — NEVER from browser-supplied duration.
   let nextVideoId = session.videoId;
@@ -179,6 +203,17 @@ export function evaluateSessionHeartbeatTransition(params: {
     nextVideoDurationSeconds = authoritativeVideo.durationSeconds;
     nextVideoDurationVerified = true;
     nextVideoMetadataSource = authoritativeVideo.source;
+  } else if (
+    requestedVideoId &&
+    SAFE_VIDEO_ID_RE.test(requestedVideoId) &&
+    requestedVideoId !== nextVideoId
+  ) {
+    // Switching to an unverified video MUST reset prior verified video progress so it cannot carry over.
+    nextVideoId = requestedVideoId;
+    prevWatched = 0;
+    nextVideoDurationSeconds = null;
+    nextVideoDurationVerified = false;
+    nextVideoMetadataSource = 'unverified';
   }
 
   // Only advance watched seconds using server-observed elapsed delta when active and verified.
@@ -207,6 +242,7 @@ export function evaluateSessionHeartbeatTransition(params: {
     nextStatus,
     deltaSeconds,
     nextAccumulatedSeconds,
+    effectiveLastHeartbeatAt,
     nextVideoId,
     nextVideoWatchedSeconds,
     nextVideoDurationSeconds,

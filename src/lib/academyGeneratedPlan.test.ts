@@ -94,9 +94,35 @@ function makeValidV1RawPlan() {
   };
 }
 
+function makeCheckpoint(key: string, secretToken: string) {
+  return {
+    title: `Verify ${key}`,
+    instructions: `Answer both questions to complete ${key}.`,
+    passingThresholdPct: 75,
+    maxAttemptsPerWindow: 3,
+    retryCooldownMinutes: 10,
+    questions: [
+      {
+        id: `${key}-q1`,
+        prompt: `What core invariant governs ${key}?`,
+        options: ['Deterministic contract', 'Random global mutation', 'Skipping validation', 'Silent fallback'],
+        answerIndex: 0,
+        explanation: `SECRET_CP_EXP_1_${secretToken}`,
+      },
+      {
+        id: `${key}-q2`,
+        prompt: `Which verification rule applies to ${key}?`,
+        options: ['Trust client booleans', 'Verify evidence server-side', 'Ignore error handling', 'Bypass schemas'],
+        answerIndex: 1,
+        explanation: `SECRET_CP_EXP_2_${secretToken}`,
+      },
+    ],
+  };
+}
+
 function makeValidV2RawPlan() {
   return {
-    schemaVersion: GENERATED_PLAN_SCHEMA_VERSION,
+    schemaVersion: 2,
     title: 'Full-Stack Systems Engineering Track',
     summary: 'Progress through fundamentals, coding, conceptual trade-offs, system design, and a capstone mini-project.',
     targetOutcome: 'Design, implement, and reason about resilient full-stack systems.',
@@ -250,8 +276,23 @@ function makeValidV2RawPlan() {
   };
 }
 
+function makeValidV3RawPlan() {
+  const base = makeValidV2RawPlan();
+  return {
+    ...base,
+    schemaVersion: GENERATED_PLAN_SCHEMA_VERSION,
+    tracks: base.tracks.map((track) => ({
+      ...track,
+      lessons: track.lessons.map((lesson) => ({
+        ...lesson,
+        checkpoint: makeCheckpoint(lesson.key, lesson.key.toUpperCase().replace(/-/g, '_')),
+      })),
+    })),
+  };
+}
+
 test('parseStrictPlanJson rejects surrounding prose, malformed fences, and accepts clean JSON', () => {
-  const valid = parseStrictPlanJson(JSON.stringify(makeValidV2RawPlan()));
+  const valid = parseStrictPlanJson(JSON.stringify(makeValidV3RawPlan()));
   assert.equal(valid.ok, true);
 
   assert.equal(parseStrictPlanJson('Here is your plan: {"title":"x"}').ok, false);
@@ -269,15 +310,24 @@ test('detectPrerequisiteCycle finds cycles and accepts DAGs', () => {
   assert.ok(Array.isArray(cycle) && cycle.length >= 2);
 });
 
-test('schema v2 validates all 5 discriminated exercise types and strips every private field from public outputs', () => {
-  assert.equal(GENERATED_PLAN_SCHEMA_VERSION, 2);
-  const raw = makeValidV2RawPlan();
-  const mapped = mapGeneratedAcademyPlan(raw, 'plan_v2_test');
-  assert.equal(mapped.schemaVersion, 2);
+test('schema v3 validates all 5 exercise types with checkpoints and strips every private field from public outputs', () => {
+  assert.equal(GENERATED_PLAN_SCHEMA_VERSION, 3);
+  const raw = makeValidV3RawPlan();
+  const mapped = mapGeneratedAcademyPlan(raw, 'plan_v3_test', {
+    enforceCompletablePrerequisites: true,
+    requireLatestSchema: true,
+  });
+  assert.equal(mapped.schemaVersion, 3);
   assert.equal(mapped.tracks[0].lessons.length, 5);
 
   const kinds = mapped.tracks[0].lessons.map((l) => l.exercise.kind);
   assert.deepEqual(kinds, ['mcq', 'coding', 'conceptual', 'architecture_design', 'mini_project']);
+
+  // Every v3 lesson has checkpoint completionCapability
+  for (const lesson of mapped.tracks[0].lessons) {
+    assert.equal(lesson.completionCapability, 'checkpoint');
+    assert.ok(lesson.checkpoint && lesson.checkpoint.questions.length === 2);
+  }
 
   // Non-MCQ exercises never carry mcqOptions or mcqAnswerIndex
   for (const lesson of mapped.tracks[0].lessons.slice(1)) {
@@ -290,6 +340,7 @@ test('schema v2 validates all 5 discriminated exercise types and strips every pr
   const forbiddenSecrets = [
     'mcqAnswerIndex',
     'answerExplanation',
+    'answerIndex',
     'SECRET_V2_MCQ_EXPLANATION',
     'SECRET_PRIVATE_TEST_EXPECTED_500',
     'SECRET_V2_CODING_SOLUTION_FUNCTION_SOLVE',
@@ -298,6 +349,11 @@ test('schema v2 validates all 5 discriminated exercise types and strips every pr
     'SECRET_V2_EXPECTED_DESIGN_ELEMENT',
     'SECRET_V2_ARCH_SOLUTION_REFERENCE_TEXT',
     'SECRET_V2_MINI_PROJECT_REFERENCE_SOLUTION',
+    'SECRET_CP_EXP_1_IDEMPOTENCY_MCQ',
+    'SECRET_CP_EXP_2_RETRY_CODING',
+    'SECRET_CP_EXP_1_CONSISTENCY_CONCEPTUAL',
+    'SECRET_CP_EXP_2_QUEUE_ARCH',
+    'SECRET_CP_EXP_1_SCHEDULER_PROJECT',
   ];
   for (const secret of forbiddenSecrets) {
     assert.equal(publicJson.includes(secret), false, `Public projection leaked ${secret}`);
@@ -320,8 +376,8 @@ test('schema v2 validates all 5 discriminated exercise types and strips every pr
 
   // Export summary leaks zero private keys
   const exportSummary = buildPublicExportPlanSummary({
-    id: 'p_v2',
-    version: 2,
+    id: 'p_v3',
+    version: 3,
     status: 'active',
     title: raw.title,
     summary: raw.summary,
@@ -333,7 +389,7 @@ test('schema v2 validates all 5 discriminated exercise types and strips every pr
     created_at: '2026-12-27T00:00:00Z',
     updated_at: '2026-12-27T00:00:00Z',
   });
-  assert.equal(exportSummary.schemaVersion, 2);
+  assert.equal(exportSummary.schemaVersion, 3);
   assert.equal(Object.hasOwn(exportSummary, 'plan_json'), false);
   const exportJson = JSON.stringify(exportSummary);
   for (const secret of forbiddenSecrets) {
@@ -341,38 +397,77 @@ test('schema v2 validates all 5 discriminated exercise types and strips every pr
   }
 });
 
-test('schema v2 rejects invalid per-type exercise shapes and leaking hints', () => {
+test('schema v3 rejects invalid checkpoints, uncompletable prerequisites, cycles, and leaking hints', () => {
+  // Missing checkpoint on v3 rejected
+  const noCheckpoint = makeValidV3RawPlan();
+  delete (noCheckpoint.tracks[0].lessons[1] as { checkpoint?: unknown }).checkpoint;
+  assert.throws(() => mapGeneratedAcademyPlan(noCheckpoint, 'plan_no_cp', { requireLatestSchema: true }));
+
+  // Single-question checkpoint rejected
+  const oneQuestion = makeValidV3RawPlan();
+  oneQuestion.tracks[0].lessons[0].checkpoint.questions = [oneQuestion.tracks[0].lessons[0].checkpoint.questions[0]];
+  assert.throws(() => mapGeneratedAcademyPlan(oneQuestion, 'plan_one_q'));
+
+  // Duplicate options in checkpoint question rejected
+  const dupCpOpts = makeValidV3RawPlan();
+  dupCpOpts.tracks[0].lessons[0].checkpoint.questions[0].options = ['Same', 'same', 'Third'];
+  assert.throws(() => mapGeneratedAcademyPlan(dupCpOpts, 'plan_dup_cp'));
+
+  // Out-of-range answerIndex in checkpoint question rejected
+  const badCpIdx = makeValidV3RawPlan();
+  badCpIdx.tracks[0].lessons[0].checkpoint.questions[0].answerIndex = 9;
+  assert.throws(() => mapGeneratedAcademyPlan(badCpIdx, 'plan_bad_cp_idx'));
+
+  // Uncompletable non-MCQ prerequisite rejected when enforceCompletablePrerequisites is true
+  assert.throws(
+    () => mapGeneratedAcademyPlan(makeValidV2RawPlan(), 'plan_v2_gen', { enforceCompletablePrerequisites: true }),
+    /server-verifiable completion checkpoint/i,
+  );
+  assert.throws(
+    () => mapGeneratedAcademyPlan(makeValidV1RawPlan(), 'plan_v1_gen', { enforceCompletablePrerequisites: true }),
+    /server-verifiable completion checkpoint/i,
+  );
+
+  // Cycles and missing prerequisites remain rejected
+  const cyclePlan = makeValidV3RawPlan();
+  cyclePlan.tracks[0].lessons[0].prerequisiteKeys = ['retry-coding'];
+  assert.throws(() => mapGeneratedAcademyPlan(cyclePlan, 'plan_cycle'), /cycle/i);
+
+  const missingPrereq = makeValidV3RawPlan();
+  missingPrereq.tracks[0].lessons[1].prerequisiteKeys = ['does-not-exist'];
+  assert.throws(() => mapGeneratedAcademyPlan(missingPrereq, 'plan_missing_prereq'), /unknown prerequisite/i);
+
   // Coding missing solution
-  const noSol = makeValidV2RawPlan();
+  const noSol = makeValidV3RawPlan();
   delete (noSol.tracks[0].lessons[1].exercise as { solution?: string }).solution;
   assert.throws(() => mapGeneratedAcademyPlan(noSol, 'plan_no_sol'));
 
   // Conceptual missing modelAnswer
-  const noModel = makeValidV2RawPlan();
+  const noModel = makeValidV3RawPlan();
   delete (noModel.tracks[0].lessons[2].exercise as { modelAnswer?: string }).modelAnswer;
   assert.throws(() => mapGeneratedAcademyPlan(noModel, 'plan_no_model'));
 
   // Architecture missing requirements
-  const noReq = makeValidV2RawPlan();
+  const noReq = makeValidV3RawPlan();
   delete (noReq.tracks[0].lessons[3].exercise as { requirements?: string[] }).requirements;
   assert.throws(() => mapGeneratedAcademyPlan(noReq, 'plan_no_req'));
 
   // Mini-project missing deliverables
-  const noDeliv = makeValidV2RawPlan();
+  const noDeliv = makeValidV3RawPlan();
   delete (noDeliv.tracks[0].lessons[4].exercise as { deliverables?: string[] }).deliverables;
   assert.throws(() => mapGeneratedAcademyPlan(noDeliv, 'plan_no_deliv'));
 
   // Leaking hint on coding exercise
-  const leakCodeHint = makeValidV2RawPlan();
+  const leakCodeHint = makeValidV3RawPlan();
   leakCodeHint.tracks[0].lessons[1].exercise.hints = ['Paste SECRET_V2_CODING_SOLUTION_FUNCTION_SOLVE directly'];
   assert.throws(() => mapGeneratedAcademyPlan(leakCodeHint, 'plan_leak_code'));
 
   // Unsupported future schemaVersion rejected
-  const futureVer = { ...makeValidV2RawPlan(), schemaVersion: 99 };
+  const futureVer = { ...makeValidV3RawPlan(), schemaVersion: 99 };
   assert.throws(() => mapGeneratedAcademyPlan(futureVer, 'plan_future'));
 
   // Duplicate MCQ options rejected
-  const dupOpts = makeValidV2RawPlan();
+  const dupOpts = makeValidV3RawPlan();
   (dupOpts.tracks[0].lessons[0].exercise as { options: string[] }).options = ['Same', 'same', 'Other', 'Third'];
   assert.throws(() => mapGeneratedAcademyPlan(dupOpts, 'plan_dup_opts'));
 
@@ -386,32 +481,40 @@ test('schema v2 rejects invalid per-type exercise shapes and leaking hints', () 
   );
 });
 
-test('legacy schema v1 plans stay readable while stripping stray MCQ options from non-MCQ lessons', () => {
-  const mapped = mapGeneratedAcademyPlan(makeValidV1RawPlan(), 'plan_v1_compat');
-  assert.equal(mapped.schemaVersion, 1);
+test('legacy schema v1 and v2 plans stay readable with honest completionCapability while prompt targets v3', () => {
+  const mappedV1 = mapGeneratedAcademyPlan(makeValidV1RawPlan(), 'plan_v1_compat');
+  assert.equal(mappedV1.schemaVersion, 1);
 
-  const mcqLesson = mapped.tracks[0].lessons[0];
+  const mcqLesson = mappedV1.tracks[0].lessons[0];
   assert.equal(mcqLesson.exercise.kind, 'mcq');
+  assert.equal(mcqLesson.completionCapability, 'legacy_mcq');
   assert.equal(mcqLesson.exercise.mcqOptions?.length, 4);
   assert.equal(mcqLesson.exercise.mcqAnswerIndex, 0);
 
   // CRITICAL INVARIANT: Legacy coding lesson MUST NOT inherit mcqOptions or mcqAnswerIndex
-  const codingLesson = mapped.tracks[0].lessons[1];
+  const codingLesson = mappedV1.tracks[0].lessons[1];
   assert.equal(codingLesson.exercise.kind, 'coding');
+  assert.equal(codingLesson.completionCapability, 'uncompletable_legacy');
   assert.equal(codingLesson.exercise.mcqOptions, undefined);
   assert.equal(codingLesson.exercise.mcqAnswerIndex, undefined);
 
-  const publicTracks = projectPublicAcademyTracks(mapped.tracks);
+  const mappedV2 = mapGeneratedAcademyPlan(makeValidV2RawPlan(), 'plan_v2_compat');
+  assert.equal(mappedV2.schemaVersion, 2);
+  assert.equal(mappedV2.tracks[0].lessons[0].completionCapability, 'legacy_mcq');
+  assert.equal(mappedV2.tracks[0].lessons[1].completionCapability, 'uncompletable_legacy');
+
+  const publicTracks = projectPublicAcademyTracks(mappedV1.tracks);
   const publicJson = JSON.stringify(publicTracks);
   assert.doesNotMatch(publicJson, /mcqAnswerIndex|SECRET_EXPLANATION_ALPHA|SECRET_OUTPUT_BETA|SECRET_LEGACY_CODING_EXPLANATION/);
 
-  // Curriculum authoring prompt requests schemaVersion: 2 and all 5 kinds
+  // Curriculum authoring prompt requests schemaVersion: 3, checkpoint, and all 5 kinds
   const prompt = buildCurriculumAuthoringPrompt({
     profileJson: '{}',
     focus: 'Build resilient APIs',
     targetWeeks: 4,
   });
-  assert.match(prompt, /schemaVersion:2/);
+  assert.match(prompt, /schemaVersion:3/);
+  assert.match(prompt, /`checkpoint`/);
   for (const kind of ['mcq', 'coding', 'conceptual', 'architecture_design', 'mini_project']) {
     assert.ok(prompt.includes(`"kind":"${kind}"`), `Prompt missing ${kind}`);
   }
@@ -423,3 +526,4 @@ test('AcademyLab branches strictly on exercise.kind and never on mcqOptions pres
   assert.match(source, /const isMcq = exerciseKind === 'mcq';/);
   assert.match(source, /data-exercise-kind=\{exerciseKind\}/);
 });
+

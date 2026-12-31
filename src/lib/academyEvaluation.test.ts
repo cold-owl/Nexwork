@@ -167,3 +167,191 @@ test('isAdvisoryCodingSandboxSupported only enables sandbox for coding exercises
   assert.equal(isAdvisoryCodingSandboxSupported('browser_worker', { ...baseEx, kind: 'architecture_design' }), 'none');
   assert.equal(isAdvisoryCodingSandboxSupported('browser_worker', { ...baseEx, kind: 'mini_project' }), 'none');
 });
+
+test('checkpoint grading evaluates multi-question answers deterministically and rejects malformed payloads', () => {
+  const track = makeTrack('browser_worker');
+  const lesson: AcademyLesson = {
+    ...makeLesson({
+      id: 'coding-cp-ex',
+      title: 'Coding with checkpoint',
+      kind: 'coding',
+      difficulty: 'intermediate',
+      prompt: 'Implement add(a, b).',
+      language: 'javascript',
+      starterCode: 'function add(a, b) { return 0; }',
+      expectedOutputHint: '',
+      hints: ['Sum the two inputs.'],
+      evaluationCriteria: ['Returns sum'],
+      rubric: ['Returns sum'],
+      testCases: [],
+    }),
+    checkpoint: {
+      id: 'lesson-1-checkpoint',
+      title: 'Addition Checkpoint',
+      instructions: 'Answer all questions to verify completion.',
+      passingThresholdPct: 75,
+      maxAttemptsPerWindow: 3,
+      retryCooldownMinutes: 10,
+      questions: [
+        {
+          id: 'q1',
+          prompt: 'Which function is pure?',
+          options: ['One that depends only on its inputs', 'One that mutates window state', 'One that reads Date.now()'],
+          answerIndex: 0,
+          explanation: 'Pure functions depend solely on inputs.',
+        },
+        {
+          id: 'q2',
+          prompt: 'What should add(2, 3) return?',
+          options: ['4', '5', '6'],
+          answerIndex: 1,
+          explanation: '2 + 3 equals 5.',
+        },
+      ],
+    },
+  };
+
+  // Incomplete answers rejected with 400
+  const missing = evaluateAcademySubmissionPlan({
+    track,
+    lesson,
+    submission: {
+      submissionKind: 'checkpoint',
+      codeOrAnswer: '',
+      checkpointAnswers: [{ questionId: 'q1', selectedIndex: 0 }],
+      hintsUsed: 0,
+    },
+  });
+  assert.equal(missing.mode, 'error');
+  if (missing.mode === 'error') assert.equal(missing.status, 400);
+
+  // Duplicate questionId rejected with 400
+  const duplicate = evaluateAcademySubmissionPlan({
+    track,
+    lesson,
+    submission: {
+      submissionKind: 'checkpoint',
+      codeOrAnswer: '',
+      checkpointAnswers: [
+        { questionId: 'q1', selectedIndex: 0 },
+        { questionId: 'q1', selectedIndex: 0 },
+      ],
+      hintsUsed: 0,
+    },
+  });
+  assert.equal(duplicate.mode, 'error');
+
+  // Out-of-range selectedIndex rejected with 400
+  const badIdx = evaluateAcademySubmissionPlan({
+    track,
+    lesson,
+    submission: {
+      submissionKind: 'checkpoint',
+      codeOrAnswer: '',
+      checkpointAnswers: [
+        { questionId: 'q1', selectedIndex: 0 },
+        { questionId: 'q2', selectedIndex: 9 },
+      ],
+      hintsUsed: 0,
+    },
+  });
+  assert.equal(badIdx.mode, 'error');
+
+  // 1/2 fails checkpoint and returns failed_checkpoint
+  const failed = evaluateAcademySubmissionPlan({
+    track,
+    lesson,
+    submission: {
+      submissionKind: 'checkpoint',
+      codeOrAnswer: '',
+      checkpointAnswers: [
+        { questionId: 'q1', selectedIndex: 0 },
+        { questionId: 'q2', selectedIndex: 0 },
+      ],
+      workerTestResults: [{ name: 'spoofed', passed: true }],
+      hintsUsed: 0,
+    },
+  });
+  assert.equal(failed.mode, 'checkpoint_deterministic');
+  if (failed.mode === 'checkpoint_deterministic') {
+    assert.equal(failed.passed, false);
+    assert.equal(failed.verificationStatus, 'failed_checkpoint');
+    assert.equal(failed.score, 50);
+    assert.equal(failed.checkpointResult.correctCount, 1);
+    assert.equal(failed.checkpointResult.requiredCorrectCount, 2);
+    assert.match(failed.feedback, /remains advisory feedback rather than automatically verified/i);
+  }
+
+  // 2/2 passes checkpoint and returns verified_completion
+  const passed = evaluateAcademySubmissionPlan({
+    track,
+    lesson,
+    submission: {
+      submissionKind: 'checkpoint',
+      codeOrAnswer: '',
+      checkpointAnswers: [
+        { questionId: 'q1', selectedIndex: 0 },
+        { questionId: 'q2', selectedIndex: 1 },
+      ],
+      hintsUsed: 0,
+    },
+  });
+  assert.equal(passed.mode, 'checkpoint_deterministic');
+  if (passed.mode === 'checkpoint_deterministic') {
+    assert.equal(passed.passed, true);
+    assert.equal(passed.verificationStatus, 'verified_completion');
+    assert.equal(passed.score, 100);
+    assert.equal(passed.checkpointResult.questionResults.length, 2);
+    assert.match(passed.feedback, /remains advisory feedback rather than automatically verified/i);
+  }
+});
+
+test('MCQ exercise on a lesson with a separate checkpoint stays advisory feedback', () => {
+  const track = makeTrack();
+  const lesson: AcademyLesson = {
+    ...makeLesson({
+      id: 'mcq-practice',
+      title: 'Practice MCQ',
+      kind: 'mcq',
+      difficulty: 'beginner',
+      prompt: 'Which status means created?',
+      starterCode: '',
+      expectedOutputHint: 'HTTP 201',
+      answerExplanation: '201 Created',
+      hints: ['In 2xx range'],
+      evaluationCriteria: ['Picks 201'],
+      testCases: [],
+      mcqOptions: ['200', '201', '400', '404'],
+      mcqAnswerIndex: 1,
+    }),
+    checkpoint: {
+      id: 'lesson-1-checkpoint',
+      title: 'HTTP Status Checkpoint',
+      instructions: 'Pass this checkpoint to complete the lesson.',
+      passingThresholdPct: 75,
+      maxAttemptsPerWindow: 3,
+      retryCooldownMinutes: 10,
+      questions: [
+        { id: 'q1', prompt: 'Created status?', options: ['200', '201'], answerIndex: 1, explanation: '201 Created' },
+        { id: 'q2', prompt: 'Not found status?', options: ['404', '500'], answerIndex: 0, explanation: '404 Not Found' },
+      ],
+    },
+  };
+
+  const plan = evaluateAcademySubmissionPlan({
+    track,
+    lesson,
+    submission: {
+      submissionKind: 'exercise',
+      codeOrAnswer: '201',
+      mcqSelectedIndex: 1,
+      hintsUsed: 0,
+    },
+  });
+  assert.equal(plan.mode, 'advisory_local');
+  if (plan.mode === 'advisory_local') {
+    assert.equal(plan.verificationStatus, 'advisory_feedback');
+    assert.match(plan.feedback, /checkpoint/i);
+  }
+});
+

@@ -15,6 +15,7 @@ type MentorMode = (typeof MODES)[number]['id'];
 
 export interface AcademyMentorAskResult {
   ok: boolean;
+  ignored?: boolean;
   statusNote?: string | null;
   error?: string | null;
 }
@@ -69,6 +70,9 @@ export function AcademyMentor({
         code: codeSnippet.trim() || undefined,
         lessonId: activeLessonId,
       });
+      if (outcome.ignored) {
+        return;
+      }
       if (outcome.ok) {
         setPrompt('');
         if (outcome.statusNote) setNote(outcome.statusNote);

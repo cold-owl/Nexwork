@@ -327,6 +327,65 @@ export interface AcademyExercise extends AcademyExerciseBase {
   referenceSolution?: string;
 }
 
+export interface AcademyCheckpointQuestion {
+  id: string;
+  prompt: string;
+  options: string[];
+  /** Strictly server-side; stripped before sending to browser or AI prompts. */
+  answerIndex?: number;
+  /** Strictly server-side post-attempt explanation; stripped from public lesson projections. */
+  explanation?: string;
+}
+
+export interface AcademyCompletionCheckpoint {
+  id: string;
+  title: string;
+  instructions: string;
+  questions: AcademyCheckpointQuestion[];
+  /** Percentage threshold (e.g. 75 means at least 75% correct AND at least 2 questions when >=2 exist). */
+  passingThresholdPct: number;
+  /** Max consecutive failed attempts before cooldown applies. */
+  maxAttemptsPerWindow: number;
+  /** Cooldown duration in minutes after hitting maxAttemptsPerWindow consecutive failures. */
+  retryCooldownMinutes: number;
+}
+
+export type LessonCompletionCapability = 'checkpoint' | 'legacy_mcq' | 'uncompletable_legacy';
+
+export type AssessmentFeedbackState =
+  | 'verified_completion'
+  | 'advisory_feedback'
+  | 'failed_checkpoint'
+  | 'prerequisite_locked';
+
+export interface AcademyCheckpointRetryState {
+  locked: boolean;
+  attemptsUsedInWindow: number;
+  maxAttemptsPerWindow: number;
+  attemptsRemaining: number;
+  retryCooldownMinutes: number;
+  retryAfterSeconds: number;
+  nextRetryAt: string | null;
+}
+
+export interface AcademyCheckpointQuestionResult {
+  questionId: string;
+  selectedIndex: number;
+  correct: boolean;
+  explanation: string;
+}
+
+export interface AcademyCheckpointGradeResult {
+  passed: boolean;
+  score: number;
+  rawScorePct: number;
+  correctCount: number;
+  totalQuestions: number;
+  requiredCorrectCount: number;
+  passingThresholdPct: number;
+  questionResults: AcademyCheckpointQuestionResult[];
+}
+
 export interface AcademyLesson {
   id: string;
   slug: string;
@@ -347,6 +406,10 @@ export interface AcademyLesson {
   concepts: string[];
   videoSearchQuery: string;
   exercise: AcademyExercise;
+  /** Separate server-verifiable completion checkpoint (required for all new v3 plans). */
+  checkpoint?: AcademyCompletionCheckpoint;
+  /** Publicly derived indicator of how this lesson can earn verified completion. */
+  completionCapability?: LessonCompletionCapability;
 }
 
 export interface AcademyLanguageTrack {
@@ -1772,5 +1835,283 @@ export function updateConceptMastery(
     };
   }
   return next;
+}
+
+// ---------------------------------------------------------------------------
+// Shared Academy Completion & Progression Contract
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_CHECKPOINT_PASSING_PCT = 75;
+export const DEFAULT_CHECKPOINT_MAX_ATTEMPTS = 3;
+export const DEFAULT_CHECKPOINT_COOLDOWN_MINUTES = 10;
+
+export function getCheckpointRequiredCorrectCount(
+  questionCount: number,
+  passingThresholdPct: number,
+): number {
+  if (questionCount <= 0) return 0;
+  const pct = Math.max(1, Math.min(100, passingThresholdPct));
+  const rawRequired = Math.ceil((pct / 100) * questionCount);
+  // Prevent a single guessable question from ever passing a multi-question checkpoint.
+  if (questionCount >= 2) {
+    return Math.max(2, Math.min(questionCount, rawRequired));
+  }
+  return Math.max(1, Math.min(questionCount, rawRequired));
+}
+
+export function resolveLessonCompletionCapability(lesson: AcademyLesson): LessonCompletionCapability {
+  if (lesson.checkpoint && Array.isArray(lesson.checkpoint.questions) && lesson.checkpoint.questions.length >= 2) {
+    return 'checkpoint';
+  }
+  if (lesson.exercise.kind === 'mcq') {
+    return 'legacy_mcq';
+  }
+  return 'uncompletable_legacy';
+}
+
+export function lessonHasServerVerifiableCompletion(lesson: AcademyLesson): boolean {
+  return resolveLessonCompletionCapability(lesson) !== 'uncompletable_legacy';
+}
+
+export function getUnmetPrerequisites(
+  lesson: Pick<AcademyLesson, 'prerequisites'>,
+  progress: Record<string, LessonProgressRecord>,
+): string[] {
+  return lesson.prerequisites.filter((prerequisiteId) => progress[prerequisiteId]?.status !== 'completed');
+}
+
+export function isLessonUnlockedByPrerequisites(
+  lesson: Pick<AcademyLesson, 'prerequisites'>,
+  progress: Record<string, LessonProgressRecord>,
+): boolean {
+  return getUnmetPrerequisites(lesson, progress).length === 0;
+}
+
+export interface CurriculumProgressSummary {
+  totalPlanLessons: number;
+  completedLessons: number;
+  completableLessons: number;
+  uncompletableLegacyLessons: number;
+  overallCompletionPct: number;
+  nextLesson: AcademyLesson | null;
+  nextLessonReason: string | null;
+}
+
+/**
+ * Single authoritative completion, progress-bar, and next-lesson recommendation calculation
+ * shared by the Cloudflare Worker, Express preview adapter, AcademyPage, and Achievement Gallery.
+ */
+export function computeCurriculumProgressSummary(
+  tracks: readonly AcademyLanguageTrack[],
+  progress: Record<string, LessonProgressRecord>,
+): CurriculumProgressSummary {
+  const plannedLessons = tracks.flatMap((track) => track.lessons);
+  const completedLessons = plannedLessons.filter((lesson) => progress[lesson.id]?.status === 'completed').length;
+  const completableLessons = plannedLessons.filter(lessonHasServerVerifiableCompletion).length;
+  const uncompletableLegacyLessons = plannedLessons.length - completableLessons;
+  const overallCompletionPct = plannedLessons.length
+    ? Math.round((completedLessons / plannedLessons.length) * 100)
+    : 0;
+
+  let nextLesson: AcademyLesson | null = null;
+  let nextLessonReason: string | null = null;
+
+  for (const lesson of plannedLessons) {
+    const status = progress[lesson.id]?.status;
+    if (status === 'completed') continue;
+    if (!isLessonUnlockedByPrerequisites(lesson, progress)) continue;
+    if (!lessonHasServerVerifiableCompletion(lesson)) continue;
+    nextLesson = lesson;
+    nextLessonReason =
+      status === 'in_progress'
+        ? 'Continue your active lesson and pass its verification checkpoint'
+        : 'Next prerequisite-ready lesson in your plan';
+    break;
+  }
+
+  if (!nextLesson) {
+    const fallbackUnlocked = plannedLessons.find(
+      (lesson) => progress[lesson.id]?.status !== 'completed' && isLessonUnlockedByPrerequisites(lesson, progress),
+    );
+    if (fallbackUnlocked) {
+      nextLesson = fallbackUnlocked;
+      nextLessonReason = 'Legacy lesson without a verification checkpoint — regenerate your plan to unlock verified completion';
+    }
+  }
+
+  return {
+    totalPlanLessons: plannedLessons.length,
+    completedLessons,
+    completableLessons,
+    uncompletableLegacyLessons,
+    overallCompletionPct,
+    nextLesson,
+    nextLessonReason,
+  };
+}
+
+/**
+ * Deterministic multi-question server-side checkpoint grader.
+ * Rejects missing, duplicate-length mismatches, or out-of-range answer indices by returning null.
+ * Does NOT execute arbitrary learner code.
+ */
+export function gradeCheckpointSubmission(params: {
+  checkpoint: AcademyCompletionCheckpoint;
+  answers: Array<{ questionId: string; selectedIndex: number }>;
+  hintsUsed: number;
+}): AcademyCheckpointGradeResult | null {
+  const { checkpoint, answers, hintsUsed } = params;
+  if (!checkpoint.questions.length) return null;
+  const answerMap = new Map<string, number>();
+  for (const item of answers) {
+    if (!item || typeof item.questionId !== 'string' || !Number.isInteger(item.selectedIndex)) {
+      return null;
+    }
+    if (answerMap.has(item.questionId)) return null;
+    answerMap.set(item.questionId, item.selectedIndex);
+  }
+  if (answerMap.size !== checkpoint.questions.length) {
+    return null;
+  }
+
+  let correctCount = 0;
+  const questionResults: AcademyCheckpointQuestionResult[] = [];
+
+  for (const q of checkpoint.questions) {
+    if (typeof q.answerIndex !== 'number' || !Number.isInteger(q.answerIndex)) {
+      return null;
+    }
+    const selectedIndex = answerMap.get(q.id);
+    if (typeof selectedIndex !== 'number' || !Number.isInteger(selectedIndex)) {
+      return null;
+    }
+    if (selectedIndex < 0 || selectedIndex >= q.options.length) {
+      return null;
+    }
+    const correct = selectedIndex === q.answerIndex;
+    if (correct) correctCount += 1;
+    questionResults.push({
+      questionId: q.id,
+      selectedIndex,
+      correct,
+      explanation: q.explanation ?? '',
+    });
+  }
+
+  const totalQuestions = checkpoint.questions.length;
+  const requiredCorrectCount = getCheckpointRequiredCorrectCount(totalQuestions, checkpoint.passingThresholdPct);
+  const passed = correctCount >= requiredCorrectCount;
+  const rawScorePct = Math.round((correctCount / totalQuestions) * 100);
+  const safeHints = Math.max(0, Math.min(20, Math.floor(Number.isFinite(hintsUsed) ? hintsUsed : 0)));
+  // Apply a modest hint deduction only on passing attempts so learners are rewarded for independent mastery,
+  // while never reducing a passing attempt below the passing threshold floor.
+  const score = passed
+    ? Math.max(checkpoint.passingThresholdPct, rawScorePct - Math.min(15, safeHints * 5))
+    : rawScorePct;
+
+  return {
+    passed,
+    score: Math.max(0, Math.min(100, score)),
+    rawScorePct,
+    correctCount,
+    totalQuestions,
+    requiredCorrectCount,
+    passingThresholdPct: checkpoint.passingThresholdPct,
+    questionResults,
+  };
+}
+
+/**
+ * Compute controlled retry cooldown state strictly from persisted server-side checkpoint attempts.
+ * Expects attempts ordered newest-first (or sorts internally by createdAt descending).
+ */
+export function evaluateCheckpointRetryState(params: {
+  attempts: ReadonlyArray<{ passed: boolean; createdAt: string }>;
+  maxAttemptsPerWindow?: number;
+  retryCooldownMinutes?: number;
+  nowIso: string;
+}): AcademyCheckpointRetryState {
+  const maxAttemptsPerWindow = Math.max(1, Math.min(10, Math.floor(params.maxAttemptsPerWindow ?? DEFAULT_CHECKPOINT_MAX_ATTEMPTS)));
+  const retryCooldownMinutes = Math.max(1, Math.min(120, Math.floor(params.retryCooldownMinutes ?? DEFAULT_CHECKPOINT_COOLDOWN_MINUTES)));
+  const cooldownMs = retryCooldownMinutes * 60 * 1000;
+  const nowMs = Date.parse(params.nowIso);
+
+  const sorted = [...params.attempts].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+  // Count consecutive failed attempts since the most recent pass (if any).
+  const consecutiveFailures: Array<{ createdAt: string; ms: number }> = [];
+  for (const item of sorted) {
+    if (item.passed) break;
+    const ms = Date.parse(item.createdAt);
+    if (Number.isFinite(ms)) consecutiveFailures.push({ createdAt: item.createdAt, ms });
+  }
+
+  if (consecutiveFailures.length === 0) {
+    return {
+      locked: false,
+      attemptsUsedInWindow: 0,
+      maxAttemptsPerWindow,
+      attemptsRemaining: maxAttemptsPerWindow,
+      retryCooldownMinutes,
+      retryAfterSeconds: 0,
+      nextRetryAt: null,
+    };
+  }
+
+  // Group failures into retry windows separated by at least cooldownMs.
+  // Walk newest -> oldest while gaps between consecutive failures stay within cooldownMs.
+  const currentBurst: Array<{ createdAt: string; ms: number }> = [consecutiveFailures[0]];
+  for (let i = 1; i < consecutiveFailures.length; i++) {
+    const newer = currentBurst[currentBurst.length - 1];
+    const older = consecutiveFailures[i];
+    if (newer.ms - older.ms < cooldownMs) {
+      currentBurst.push(older);
+    } else {
+      break;
+    }
+  }
+
+  const latestFailureMs = currentBurst[0].ms;
+  const elapsedSinceLatest = Number.isFinite(nowMs) ? Math.max(0, nowMs - latestFailureMs) : 0;
+
+  // If the learner already waited out the cooldown after hitting the cap, open a fresh retry window.
+  if (elapsedSinceLatest >= cooldownMs) {
+    return {
+      locked: false,
+      attemptsUsedInWindow: 0,
+      maxAttemptsPerWindow,
+      attemptsRemaining: maxAttemptsPerWindow,
+      retryCooldownMinutes,
+      retryAfterSeconds: 0,
+      nextRetryAt: null,
+    };
+  }
+
+  const modUsed = currentBurst.length % maxAttemptsPerWindow;
+  const hitCap = currentBurst.length >= maxAttemptsPerWindow && modUsed === 0;
+  if (hitCap) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((cooldownMs - elapsedSinceLatest) / 1000));
+    const nextRetryAt = new Date(latestFailureMs + cooldownMs).toISOString();
+    return {
+      locked: true,
+      attemptsUsedInWindow: maxAttemptsPerWindow,
+      maxAttemptsPerWindow,
+      attemptsRemaining: 0,
+      retryCooldownMinutes,
+      retryAfterSeconds,
+      nextRetryAt,
+    };
+  }
+
+  const attemptsUsedInWindow = modUsed === 0 ? maxAttemptsPerWindow : modUsed;
+  return {
+    locked: false,
+    attemptsUsedInWindow,
+    maxAttemptsPerWindow,
+    attemptsRemaining: Math.max(0, maxAttemptsPerWindow - attemptsUsedInWindow),
+    retryCooldownMinutes,
+    retryAfterSeconds: 0,
+    nextRetryAt: null,
+  };
 }
 
