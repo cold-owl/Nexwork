@@ -40,7 +40,7 @@ test('active World builders retain toon shading with only two shared PBR archite
   for (const rel of toonOnlyFiles) {
     const code = stripComments(read(rel));
     assert.equal(
-      /new\\s+THREE\\.MeshStandardMaterial\\b/.test(code),
+      /new\s+THREE\.MeshStandardMaterial\b/.test(code),
       false,
       `${rel} must retain the NOCTURNE toon shading path without local PBR allocations`,
     );
@@ -49,10 +49,10 @@ test('active World builders retain toon shading with only two shared PBR archite
   // PBR is a deliberate, tightly scoped exception: exactly two shared materials
   // for doorway stone/metal details. No broad facade or per-building PBR allocation.
   const materialSource = stripComments(read('src/components/world/nocturneMaterials.ts'));
-  const pbrAllocations = materialSource.match(/new\\s+THREE\\.MeshStandardMaterial\\b/g) ?? [];
+  const pbrAllocations = materialSource.match(/new\s+THREE\.MeshStandardMaterial\b/g) ?? [];
   assert.equal(pbrAllocations.length, 2, 'only one shared stone and one shared metal PBR material may exist');
-  assert.match(materialSource, /const architecturalStoneDetail = track\\(new THREE\\.MeshStandardMaterial/);
-  assert.match(materialSource, /const architecturalMetalDetail = track\\(new THREE\\.MeshStandardMaterial/);
+  assert.match(materialSource, /const architecturalStoneDetail = track\(new THREE\.MeshStandardMaterial/);
+  assert.match(materialSource, /const architecturalMetalDetail = track\(new THREE\.MeshStandardMaterial/);
   assert.match(materialSource, /normalMap:/);
   assert.match(materialSource, /roughnessMap:/);
   assert.match(materialSource, /metalnessMap:/);
