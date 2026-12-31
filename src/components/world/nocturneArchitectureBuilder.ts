@@ -631,6 +631,11 @@ export function buildEnclosedMegabuildingShell(
   const frameGeo = trackGeo(geos, new THREE.BoxGeometry(isEntH ? leafW : 0.24, 0.22, isEntH ? 0.24 : leafW));
   const handleGeo = trackGeo(geos, new THREE.CylinderGeometry(0.032, 0.032, 1.48, 12));
   const mountGeo = trackGeo(geos, new THREE.CylinderGeometry(0.02, 0.02, 0.34, 8));
+  // PBR AO maps sample UV2; mirror the existing UV set on the small cylindrical hardware too.
+  for (const detailGeo of [handleGeo, mountGeo]) {
+    const uv = detailGeo.getAttribute('uv');
+    if (uv && !detailGeo.getAttribute('uv2')) detailGeo.setAttribute('uv2', uv.clone());
+  }
 
   const makeDoorLeaf = () => {
     const g = new THREE.Group();
