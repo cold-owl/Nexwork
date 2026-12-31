@@ -155,7 +155,7 @@ test('Pages Function proxy: path validation & SSRF upstream allowlist', () => {
   );
 });
 
-test('Pages proxy: canonicalizes trusted preview writes, rejects cross-site writes, and never invents Origin', async () => {
+test('Pages proxy: validates preview write origins, rejects cross-site writes, and never invents Origin', async () => {
   const previewOrigin = 'https://preview-abc123.draftwork-ewr.pages.dev';
   let forwardedOrigin: string | null = null;
   let upstreamCalls = 0;
