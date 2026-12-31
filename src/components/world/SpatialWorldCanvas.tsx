@@ -4015,6 +4015,16 @@ export default function SpatialWorldCanvas() {
         suspended: isWorldInputSuspended(),
       });
       if (classification === 'ignore' || classification === 'pointer-lock-look') return;
+      // Camera-owned transitions are short and atomic. Do not let a pointer drag
+      // cancel an Atlas/interior trajectory halfway through and strand the view.
+      const cameraTransitionOwnsInput = Boolean(
+        activeTransitJourney ||
+        activeAtlasTrajectory ||
+        activeCinematicEntry ||
+        activePresetTransition ||
+        (activeChoreography && activeChoreography.path.kind !== 'exit')
+      );
+      if (cameraTransitionOwnsInput) return;
       const ptr = beginWorldPointer(inputState, e.pointerId, { suspended: isWorldInputSuspended() });
       if (!ptr.accepted) return;
       try {
@@ -4973,6 +4983,17 @@ export default function SpatialWorldCanvas() {
       }
       if (matchShortcutEvent('system.escape', e, { allowRepeat: true })) return;
       if (portalTransitionController.isBlockingWorldInput() || isWorldInputSuspended()) return;
+      // Keep the physical player/camera pair stable during camera-owned travel.
+      // Exits are the one exception: interruptChoreography completes them atomically
+      // before accepting the movement key.
+      const cameraTransitionOwnsInput = Boolean(
+        activeTransitJourney ||
+        activeAtlasTrajectory ||
+        activeCinematicEntry ||
+        activePresetTransition ||
+        (activeChoreography && activeChoreography.path.kind !== 'exit')
+      );
+      if (cameraTransitionOwnsInput) return;
       if (isWorldMovementKey(e.code)) {
         if (
           e.code === 'Space' ||
