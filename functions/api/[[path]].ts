@@ -19,7 +19,7 @@
  * - Forces `Cache-Control: no-store` on private/authenticated API responses.
  * - Never exposes session tokens in browser JSON responses when `X-Draftwork-Cookie-Only: 1` is sent.
  */
-import { resolveConfiguredUpstreamOrigin } from '../../src/lib/runtimeConfig.ts';
+import { parseExactOrigin, resolveConfiguredUpstreamOrigin } from '../../src/lib/runtimeConfig.ts';
 import {
   createTrustedProxyIpHeaders,
   TRUSTED_PROXY_IP_HEADERS,
@@ -73,6 +73,7 @@ export interface ProxyEnv {
   DRAFTWORK_API_ORIGIN?: string;
   ALLOWED_UPSTREAM_ORIGINS?: string;
   ENVIRONMENT?: string;
+  APP_PUBLIC_URL?: string;
   PROXY_IP_HMAC_SECRET?: string;
 }
 
@@ -184,11 +185,15 @@ async function buildUpstreamHeaders(request: Request, incomingUrl: URL, env: Pro
   );
   signedIpHeaders?.forEach((value, key) => out.set(key, value));
 
-  // Ensure mutating same-origin requests carry an exact Origin for Worker CSRF enforcement
+  // Preserve the browser's same-origin proof, but normalize Pages preview hosts to the
+  // canonical app origin understood by the Worker. Never synthesize Origin when the
+  // browser omitted it: cookie-authenticated writes must still fail closed without it.
   const method = request.method.toUpperCase();
   const isMutating = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
-  if (isMutating && !out.has('origin')) {
-    out.set('origin', incomingUrl.origin);
+  const browserOrigin = request.headers.get('origin');
+  const canonicalAppOrigin = parseExactOrigin(env.APP_PUBLIC_URL);
+  if (isMutating && browserOrigin && parseExactOrigin(browserOrigin) === incomingUrl.origin && canonicalAppOrigin) {
+    out.set('origin', canonicalAppOrigin);
   }
 
   return out;
@@ -231,6 +236,15 @@ export async function proxyApiRequest(
   }
 
   const method = request.method.toUpperCase();
+  const isMutating = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+  const browserOrigin = request.headers.get('origin');
+  if (isMutating && browserOrigin !== null && parseExactOrigin(browserOrigin) !== incomingUrl.origin) {
+    return errorResponse(403, {
+      error: 'Cross-origin request blocked.',
+      code: 'CROSS_ORIGIN_REQUEST_BLOCKED',
+    });
+  }
+
   const hasBody = method !== 'GET' && method !== 'HEAD';
   const requestBody = hasBody ? await request.arrayBuffer() : undefined;
   const cookieOnlyRequested =
