@@ -36,9 +36,10 @@ const GUIDE_STEPS = [
 ] as const;
 
 const FEATURE_GROUPS = [
-  { icon: Layers, title: 'Plan & build', detail: 'Projects, tasks, roadmaps, repositories, docs and code.' },
+  { icon: Layers, title: 'Plan & build', detail: 'Projects, tasks, roadmaps and project progress.' },
+  { icon: BookOpen, title: 'Docs & Code', detail: 'Repositories, documents, notes and the knowledge library.' },
   { icon: Users, title: 'Work together', detail: 'People, shared workstations, community, conversations and events.' },
-  { icon: BookOpen, title: 'Learn', detail: 'Academy tracks, coding labs, assignments, reference and AI Mentor.' },
+  { icon: Compass, title: 'Learn', detail: 'Academy tracks, coding labs, assignments, reference and AI Mentor.' },
   { icon: Sparkles, title: 'Track progress', detail: 'Dashboard, Gaming & Nysor progression, achievements and Wallet.' },
 ] as const;
 

@@ -150,16 +150,15 @@ test('Phase 2: navigation surfaces dispatch one authoritative command with no co
   const fs = await import('node:fs');
 
   const overlaySrc = fs.readFileSync('src/components/world/SpatialWorldOverlay.tsx', 'utf8');
-  const atlasHudSrc = fs.readFileSync('src/components/world/IllustratedSpatialHud.tsx', 'utf8');
-  // Only the unified Atlas HUD owns building selection, room entry and app launch.
-  assert.equal(overlaySrc.includes("type: 'enter-room'"), false);
+  const appLayoutSrc = fs.readFileSync('src/components/layout/AppLayout.tsx', 'utf8');
+  // The mounted overlay is the single live owner of Atlas selection and room entry.
+  assert.equal(overlaySrc.includes("type: 'set-floor'"), true);
+  assert.equal(overlaySrc.includes("type: 'set-room'"), true);
+  assert.equal(overlaySrc.includes("type: 'enter-room'"), true);
   assert.equal(overlaySrc.includes("type: 'open-workspace'"), false);
-  assert.equal(overlaySrc.includes('Focused building floor/room entry picker'), false);
-  assert.equal(atlasHudSrc.includes("type: 'set-floor'"), true);
-  assert.equal(atlasHudSrc.includes("type: 'set-room'"), true);
-  assert.equal(atlasHudSrc.includes("type: 'enter-room'"), true);
-  assert.equal(atlasHudSrc.includes("type: 'open-workspace'"), true);
-  assert.equal(atlasHudSrc.includes('data-testid="atlas-spawn-outside"'), true);
+  assert.equal(overlaySrc.includes('data-testid="atlas-spawn-outside"'), true);
+  assert.equal(appLayoutSrc.includes('<SpatialWorldOverlay />'), true);
+  assert.equal(appLayoutSrc.includes('<IllustratedSpatialHud />'), false);
 
   const topBarSrc = fs.readFileSync('src/components/world/UnifiedTopBar.tsx', 'utf8');
   assert.equal(topBarSrc.includes('_districtId'), false);
