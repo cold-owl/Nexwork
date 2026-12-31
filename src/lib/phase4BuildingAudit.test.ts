@@ -385,19 +385,35 @@ test('all nine entrance corridors are clear across walls, pillars, furniture, bo
   }
 });
 
-test('automatic doors and lifts advance during first-person and third-person walking', () => {
+test('doors and elevators advance exactly once in walking physics and once in orbit physics', () => {
+  const physics = readProjectFile('src/lib/nocturnePhysics.ts');
   const canvas = readProjectFile('src/components/world/SpatialWorldCanvas.tsx');
-  const fixedStepAt = canvas.indexOf('const fixedStep = physicsAccumulator.advance(rawDtSec);');
-  const playerModeBranchAt = canvas.indexOf('if (isFP) {', fixedStepAt);
-  const doorStepAt = canvas.indexOf('stepDoors(physicsWorld.doors', fixedStepAt);
-  const elevatorStepAt = canvas.indexOf('stepElevators(physicsWorld.elevators', fixedStepAt);
-  assert.ok(fixedStepAt >= 0 && playerModeBranchAt > fixedStepAt);
-  assert.ok(doorStepAt > fixedStepAt && doorStepAt < playerModeBranchAt,
-    'automatic door proximity must be stepped before the player-mode branch');
-  assert.ok(elevatorStepAt > fixedStepAt && elevatorStepAt < playerModeBranchAt,
-    'elevator simulation must not depend on orbit camera mode');
-  assert.equal(canvas.indexOf('stepDoors(physicsWorld.doors', doorStepAt + 1), -1,
-    'the old aerial-only mechanism update must be removed');
+  assert.ok(physics.includes('stepDoors(world.doors, state.x, state.y, state.z, dt)'),
+    'player capsule physics must update automatic door proximity while walking');
+  assert.ok(physics.includes('stepElevators(world.elevators, dt)'),
+    'player capsule physics must update lift movement while walking');
+
+  const aerialBranch = canvas.slice(
+    canvas.indexOf('// First-/third-person calls stepPlayerPhysics'),
+    canvas.indexOf('for (const elevator of physicsWorld.elevators)', canvas.indexOf('// First-/third-person calls stepPlayerPhysics')),
+  );
+  assert.ok(aerialBranch.includes('stepDoors(physicsWorld.doors'),
+    'orbit mode must continue to advance automatic doors');
+  assert.ok(aerialBranch.includes('stepElevators(physicsWorld.elevators'),
+    'orbit mode must continue to advance lifts');
+  assert.equal(canvas.indexOf('stepDoors(physicsWorld.doors', canvas.indexOf('const fixedStep = physicsAccumulator.advance(rawDtSec);')), -1,
+    'do not double-step door proximity outside player physics');
+});
+
+test('camera-owned travel cannot be interrupted by movement or pointer drag', () => {
+  const canvas = readProjectFile('src/components/world/SpatialWorldCanvas.tsx');
+  assert.match(canvas, /activeAtlasTrajectory\s*\|\|/);
+  assert.match(canvas, /activeCinematicEntry\s*\|\|/);
+  assert.match(canvas, /activePresetTransition\s*\|\|/);
+  assert.ok(canvas.includes('if (cameraTransitionOwnsInput) return;'),
+    'both pointer and keyboard input must respect camera-owned transition locks');
+  assert.ok(canvas.includes('(activeChoreography && activeChoreography.path.kind !== \'exit\')'),
+    'non-exit choreography must not be left mid-spline');
 });
 
 test('interrupting a camera-owned building exit atomically places the physical player outside', () => {
