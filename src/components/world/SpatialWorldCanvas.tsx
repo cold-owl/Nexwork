@@ -5455,10 +5455,22 @@ export default function SpatialWorldCanvas() {
     };
 
     const onMasterplanTravel = (e: Event) => {
-      const custom = e as CustomEvent<{ districtId?: MasterplanDistrictId | null; enter?: boolean }>;
+      const custom = e as CustomEvent<{
+        districtId?: MasterplanDistrictId | null;
+        enter?: boolean;
+        intentAlreadySet?: boolean;
+        forceWalk?: boolean;
+      }>;
       const districtId = custom.detail?.districtId ?? 'central-nexus';
       const d = getMasterplanDistrictById(districtId);
       if (!d) return;
+      if (custom.detail?.forceWalk) {
+        // The first movement key can arrive before React commits updated context
+        // refs. Set the authoritative camera mode synchronously with the spawn.
+        settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
+        cameraOrch.mode = 'first-person';
+        updateRenderSettings({ cameraMode: 'first-person' });
+      }
       if (viewModeRef.current === 'overview' && !isSanctuaryRef.current) {
         atlasRoamRequested = true;
       }
