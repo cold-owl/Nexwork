@@ -8,6 +8,9 @@ import {
   computeBridgeRampTransform,
   splitFacadeSpanAroundOpening,
   getBuildingEntranceCorridorBounds,
+  getCivicPlazaLocalBoxes,
+  civicPlazaLocalToWorldAABB,
+  getAtriumFixtureLocalBoxes,
   intersectsLocalXZBounds,
   validatePhysicsWorldColliders,
 } from './worldGeometryManifest.ts';
@@ -16,6 +19,25 @@ import { ALL_MASTERPLAN_DISTRICT_IDS, DISTRICT_ART_DIRECTION } from './nocturneA
 
 function readProjectFile(relPath: string): string {
   return fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+}
+
+function rotatedPlacementBounds(placement: {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  rotationY: number;
+}) {
+  const c = Math.abs(Math.cos(placement.rotationY));
+  const sin = Math.abs(Math.sin(placement.rotationY));
+  const halfX = (placement.w * c + placement.d * sin) * 0.5;
+  const halfZ = (placement.w * sin + placement.d * c) * 0.5;
+  return {
+    minX: placement.x - halfX,
+    maxX: placement.x + halfX,
+    minZ: placement.z - halfZ,
+    maxZ: placement.z + halfZ,
+  };
 }
 
 test('NOCTURNE_BUILDING_STANDARD reconciles with all 9 megabuilding specifications', () => {
@@ -254,19 +276,29 @@ test('all four facades have continuous wall coverage outside a true full-height 
   }
 });
 
-test('no ground-floor interior partition wall intersects any of the nine facade-specific entrance corridors', () => {
+test('all nine entrance corridors are clear across walls, pillars, furniture, boards, atrium fixtures, and plaza props', () => {
+  const plazaBoxes = getCivicPlazaLocalBoxes();
+
   for (const building of MEGABUILDING_SPECS) {
-    const corridor = getBuildingEntranceCorridorBounds({
+    const localCorridor = getBuildingEntranceCorridorBounds({
       widthM: building.widthM,
       depthM: building.depthM,
       atriumWidthM: building.atriumWidthM,
       atriumDepthM: building.atriumDepthM,
       doorWidthM: building.doorWidthM,
       entranceSide: building.entranceSide,
+      lateralClearanceM: 1.15,
+      exteriorApproachM: 42,
     });
+    const worldCorridor = {
+      minX: building.worldCenterX + localCorridor.minX,
+      maxX: building.worldCenterX + localCorridor.maxX,
+      minZ: building.worldCenterZ + localCorridor.minZ,
+      maxZ: building.worldCenterZ + localCorridor.maxZ,
+    };
+
     for (const wall of building.walls) {
-      if (wall.kind !== 'partition') continue;
-      // Only partitions whose volume reaches the standing player height can block entry.
+      if (wall.kind === 'slab') continue;
       if (wall.y - wall.h * 0.5 > 1.8 || wall.y + wall.h * 0.5 < 0) continue;
       assert.equal(
         intersectsLocalXZBounds({
@@ -274,12 +306,107 @@ test('no ground-floor interior partition wall intersects any of the nine facade-
           maxX: wall.x + wall.w * 0.5,
           minZ: wall.z - wall.d * 0.5,
           maxZ: wall.z + wall.d * 0.5,
-        }, corridor),
+        }, localCorridor),
         false,
-        `${building.districtId} ground-floor partition ${wall.id} obstructs its ${building.entranceSide} entrance corridor`,
+        `${building.districtId} ground-level ${wall.kind} ${wall.id} blocks the ${building.entranceSide} portal`,
       );
     }
+
+    for (const item of building.furniture) {
+      if (item.floorIndex !== 0 || (item.baseY ?? 0) > 1.8 || (item.baseY ?? 0) + item.h < 0) continue;
+      assert.equal(
+        intersectsLocalXZBounds({
+          minX: item.x - item.w * 0.5,
+          maxX: item.x + item.w * 0.5,
+          minZ: item.z - item.d * 0.5,
+          maxZ: item.z + item.d * 0.5,
+        }, localCorridor),
+        false,
+        `${building.districtId} ground-floor furniture ${item.id} blocks the portal`,
+      );
+    }
+
+    for (const composition of building.compositions.filter((item) => item.floorIndex === 0)) {
+      assert.equal(
+        composition.walkingClearance.entranceAxisClear,
+        true,
+        `${building.districtId} room ${composition.roomId} has an obstructed entrance axis`,
+      );
+      for (const placement of composition.furniture) {
+        assert.equal(
+          intersectsLocalXZBounds(rotatedPlacementBounds(placement), localCorridor),
+          false,
+          `${building.districtId} furniture ${placement.id} overlaps the entry lane`,
+        );
+      }
+      for (const prop of composition.secondaryProps) {
+        assert.equal(
+          intersectsLocalXZBounds(rotatedPlacementBounds(prop), localCorridor),
+          false,
+          `${building.districtId} visible prop/board ${prop.id} overlaps the entry lane`,
+        );
+      }
+    }
+
+    for (const fixture of getAtriumFixtureLocalBoxes(building.districtId, building.atriumWidthM, building.atriumDepthM)) {
+      if (fixture.minY > 1.8 || fixture.maxY < 0) continue;
+      assert.equal(
+        intersectsLocalXZBounds({
+          minX: fixture.x - fixture.w * 0.5,
+          maxX: fixture.x + fixture.w * 0.5,
+          minZ: fixture.z - fixture.d * 0.5,
+          maxZ: fixture.z + fixture.d * 0.5,
+        }, localCorridor),
+        false,
+        `${building.districtId} atrium fixture ${fixture.id} blocks the portal`,
+      );
+    }
+
+    for (const box of plazaBoxes) {
+      const worldBox = civicPlazaLocalToWorldAABB(building, box);
+      assert.equal(
+        intersectsLocalXZBounds(worldBox, worldCorridor),
+        false,
+        `${building.districtId} civic plaza item ${box.id} blocks the outdoor approach`,
+      );
+    }
+
+    // Portico supports and bollards are visual architecture, so assert their real
+    // footprints stay outside the player's wider approach lane as well.
+    const laneHalfWidth = building.doorWidthM * 0.5 + 1.15;
+    const porticoWidth = building.doorWidthM + 10.5;
+    const pierCenter = porticoWidth * 0.5 - 1.1;
+    assert.ok(pierCenter - 2.24 * 0.5 > laneHalfWidth,
+      `${building.districtId} portico support pier narrows the entrance approach`);
+    const bollardCenter = building.doorWidthM * 0.5 + 2.05;
+    assert.ok(bollardCenter - 0.23 > laneHalfWidth,
+      `${building.districtId} entrance bollard narrows the clear door approach`);
   }
+});
+
+test('automatic doors and lifts advance during first-person and third-person walking', () => {
+  const canvas = readProjectFile('src/components/world/SpatialWorldCanvas.tsx');
+  const fixedStepAt = canvas.indexOf('const fixedStep = physicsAccumulator.advance(rawDtSec);');
+  const playerModeBranchAt = canvas.indexOf('if (isFP) {', fixedStepAt);
+  const doorStepAt = canvas.indexOf('stepDoors(physicsWorld.doors', fixedStepAt);
+  const elevatorStepAt = canvas.indexOf('stepElevators(physicsWorld.elevators', fixedStepAt);
+  assert.ok(fixedStepAt >= 0 && playerModeBranchAt > fixedStepAt);
+  assert.ok(doorStepAt > fixedStepAt && doorStepAt < playerModeBranchAt,
+    'automatic door proximity must be stepped before the player-mode branch');
+  assert.ok(elevatorStepAt > fixedStepAt && elevatorStepAt < playerModeBranchAt,
+    'elevator simulation must not depend on orbit camera mode');
+  assert.equal(canvas.indexOf('stepDoors(physicsWorld.doors', doorStepAt + 1), -1,
+    'the old aerial-only mechanism update must be removed');
+});
+
+test('interrupting a camera-owned building exit atomically places the physical player outside', () => {
+  const canvas = readProjectFile('src/components/world/SpatialWorldCanvas.tsx');
+  assert.match(canvas, /function finishChoreographyExit\(districtId: MasterplanDistrictId\)/);
+  assert.match(canvas, /finishChoreographyExit\(interruptedPath\.districtId\)/);
+  assert.match(canvas, /finishChoreographyExit\(finished\.districtId\)/);
+  assert.match(canvas, /activeInteriorDistrictId = null/);
+  assert.match(canvas, /emitAtlasState\('BUILDING_OVERVIEW', districtId\)/);
+  assert.match(canvas, /placePlayerAtBuildingExterior\(districtId\)/);
 });
 
 test('bridge ramp visual top surface aligns exactly with ground (0m) and physics deckTopY (6.9m)', () => {
