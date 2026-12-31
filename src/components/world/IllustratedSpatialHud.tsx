@@ -980,14 +980,6 @@ export function IllustratedSpatialHud() {
                   >
                     Dashboard
                   </Link>
-                  <button
-                    type="button"
-                    onClick={() => setDirectoryOpen(true)}
-                    className="min-h-[40px] border-b border-transparent hover:border-accent hover:text-accent text-xs font-semibold cursor-pointer transition-colors"
-                    style={{ color: heroPal.inkSecondary }}
-                  >
-                    Places
-                  </button>
                 </div>
               </div>
             </div>
