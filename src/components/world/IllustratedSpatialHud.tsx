@@ -461,7 +461,7 @@ export function IllustratedSpatialHud() {
     window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: homeRoamActive } }));
     window.dispatchEvent(
       new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
-        detail: { districtId, intentAlreadySet: true, forceWalk: cameraMode === 'first-person' },
+        detail: { districtId, intentAlreadySet: true, forceWalk: true, cameraMode },
       }),
     );
   }, [pathname, setViewMode, setWorkspaceMode, updateRenderSettings]);

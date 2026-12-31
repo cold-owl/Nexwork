@@ -5498,19 +5498,23 @@ export default function SpatialWorldCanvas() {
         enter?: boolean;
         intentAlreadySet?: boolean;
         forceWalk?: boolean;
+        cameraMode?: 'first-person' | 'third-person';
       }>;
       const districtId = custom.detail?.districtId ?? 'central-nexus';
       const d = getMasterplanDistrictById(districtId);
       if (!d) return;
       if (custom.detail?.forceWalk) {
         // The first movement key can arrive before React commits updated context
-        // refs. Set the authoritative camera mode synchronously with the spawn.
+        // refs. Set the requested walking camera synchronously with the spawn.
         // Also advance the settings synchronizer's mode cursor so its next React
         // commit does not invalidate the W key that initiated this transition.
-        settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };
-        prevCameraMode = 'first-person';
-        cameraOrch.mode = 'first-person';
-        updateRenderSettings({ cameraMode: 'first-person' });
+        const spawnCameraMode = custom.detail.cameraMode === 'third-person'
+          ? 'third-person'
+          : 'first-person';
+        settingsRef.current = { ...settingsRef.current, cameraMode: spawnCameraMode };
+        prevCameraMode = spawnCameraMode;
+        cameraOrch.mode = spawnCameraMode;
+        updateRenderSettings({ cameraMode: spawnCameraMode });
       }
       if (viewModeRef.current === 'overview' && !isSanctuaryRef.current) {
         atlasRoamRequested = true;
