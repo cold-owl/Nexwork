@@ -78,6 +78,13 @@ export default function LandingPage() {
     full3DEligible,
   });
 
+  // Once the 3D World is ready, the City Atlas HUD is the single source of
+  // arrival navigation. Keeping this legacy signpost strip underneath it caused
+  // overlapping CTAs and two competing ways to select the same destinations.
+  if (full3DEligible && lifecycle === 'ready') {
+    return null;
+  }
+
   if (hideSignposts) {
     return null;
   }
