@@ -669,6 +669,22 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
     envMapIntensity: 0.22,
   }));
 
+  // MeshToonMaterial uses the same tangent-space normal-map shader chunks.
+  // Keep the cel ramp; add only low-strength normals for perceptible stone grain
+  // and brushed metal highlights on the hero-building surfaces.
+  const withToonNormal = (
+    material: THREE.MeshToonMaterial,
+    normalMap: THREE.DataTexture,
+    strength: number,
+  ): THREE.MeshToonMaterial => {
+    Object.assign(material, {
+      normalMap,
+      normalScale: new THREE.Vector2(strength, strength),
+    });
+    material.needsUpdate = true;
+    return material;
+  };
+
   // Hand-illustrated procedural Canvas2D textures
   const limeTex = createIllustratedBlockTexture({
     seed: 1011,
@@ -749,23 +765,23 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
   const arcologyFacadeTex = createIllustratedCityFacade(8821, maxAnisotropy, disposables, 'cool');
 
   // Core architectural surfaces
-  const limestone = makeToon({ color: 0xffffff, map: limeTex });
-  const travertine = makeToon({ color: 0xffffff, map: travTex });
-  const basalt = makeToon({ color: 0x5c647d, map: concTex });
-  const polishedConcrete = makeToon({ color: 0xdbe0e5, map: concTex });
-  const texturedConcrete = makeToon({ color: 0xc8ced6, map: concTex });
-  const sculptedStone = makeToon({ color: 0xd9cdb8, map: limeTex });
+  const limestone = withToonNormal(makeToon({ color: 0xffffff, map: limeTex }), architecturalStoneMaps.normalMap, 0.11);
+  const travertine = withToonNormal(makeToon({ color: 0xffffff, map: travTex }), architecturalStoneMaps.normalMap, 0.095);
+  const basalt = withToonNormal(makeToon({ color: 0x5c647d, map: concTex }), architecturalStoneMaps.normalMap, 0.1);
+  const polishedConcrete = withToonNormal(makeToon({ color: 0xdbe0e5, map: concTex }), architecturalStoneMaps.normalMap, 0.045);
+  const texturedConcrete = withToonNormal(makeToon({ color: 0xc8ced6, map: concTex }), architecturalStoneMaps.normalMap, 0.085);
+  const sculptedStone = withToonNormal(makeToon({ color: 0xd9cdb8, map: limeTex }), architecturalStoneMaps.normalMap, 0.12);
 
   // Painted structural metals & warm terracotta/bronze trims
-  const brushedSteel = makeToon({ color: 0xaab8c9 });
-  const titanium = makeToon({ color: 0xc2cfe0 });
-  const gunmetal = makeToon({ color: 0x526078 });
+  const brushedSteel = withToonNormal(makeToon({ color: 0xaab8c9 }), architecturalMetalMaps.normalMap, 0.07);
+  const titanium = withToonNormal(makeToon({ color: 0xc2cfe0 }), architecturalMetalMaps.normalMap, 0.055);
+  const gunmetal = withToonNormal(makeToon({ color: 0x526078 }), architecturalMetalMaps.normalMap, 0.06);
   const anodizedAluminium = makeToon({ color: 0x45536b });
   const bronze = makeToon({ color: 0xc9834b });
   const darkBronzeFin = makeToon({ color: 0x9c6238 });
-  const satinAluminium = makeToon({ color: 0xd8dfe8 });
-  const compositePanel = makeToon({ color: 0xc9d3e0, map: ribbedTex });
-  const ribbedPanel = makeToon({ color: 0xffffff, map: ribbedTex });
+  const satinAluminium = withToonNormal(makeToon({ color: 0xd8dfe8 }), architecturalMetalMaps.normalMap, 0.06);
+  const compositePanel = withToonNormal(makeToon({ color: 0xc9d3e0, map: ribbedTex }), architecturalMetalMaps.normalMap, 0.055);
+  const ribbedPanel = withToonNormal(makeToon({ color: 0xffffff, map: ribbedTex }), architecturalMetalMaps.normalMap, 0.045);
   const perforatedMetal = makeToon({ color: 0x7a89a1 });
 
   // Stylized cartoon glass
