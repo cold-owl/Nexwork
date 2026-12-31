@@ -3132,7 +3132,7 @@ export default function SpatialWorldCanvas() {
           if (occupiedDistrictId !== activeInteriorDistrictId) {
             if (occupiedDistrictId) {
               const building = getAtlasBuilding(occupiedDistrictId);
-              const matchingRoom = getAtlasRoom(occupiedDistrictId, loc.roomId);
+              const matchingRoom = loc.roomId ? getAtlasRoom(occupiedDistrictId, loc.roomId) : null;
               activeMasterplanDistrictId = occupiedDistrictId;
               activeInteriorDistrictId = occupiedDistrictId;
               activeAnchorId = DISTRICT_ARCHITECTURE_SPECS[occupiedDistrictId].anchors[0]?.id ?? null;
