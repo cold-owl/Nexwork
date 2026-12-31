@@ -24,11 +24,10 @@ function stripComments(source: string): string {
     .replace(/\/\/.*$/gm, '');
 }
 
-test('active World builders and rigs contain zero MeshStandardMaterial instantiations', () => {
-  const activeFiles = [
+test('active World builders retain toon shading with only two shared PBR architectural detail materials', () => {
+  const toonOnlyFiles = [
     'src/components/world/hoverVehicleMesh.ts',
     'src/components/world/localPlayerCharacterMesh.ts',
-    'src/components/world/nocturneMaterials.ts',
     'src/components/world/nocturneArchitectureBuilder.ts',
     'src/components/world/nocturneArchitectureKit.ts',
     'src/components/world/nocturneTransitBuilder.ts',
@@ -38,14 +37,26 @@ test('active World builders and rigs contain zero MeshStandardMaterial instantia
     'src/components/world/remoteAvatarsLayer.ts',
   ];
 
-  for (const rel of activeFiles) {
+  for (const rel of toonOnlyFiles) {
     const code = stripComments(read(rel));
     assert.equal(
-      /new\s+THREE\.MeshStandardMaterial\b/.test(code),
+      /new\\s+THREE\\.MeshStandardMaterial\\b/.test(code),
       false,
-      `${rel} must not allocate THREE.MeshStandardMaterial in active NOCTURNE toon rendering`,
+      `${rel} must retain the NOCTURNE toon shading path without local PBR allocations`,
     );
   }
+
+  // PBR is a deliberate, tightly scoped exception: exactly two shared materials
+  // for doorway stone/metal details. No broad facade or per-building PBR allocation.
+  const materialSource = stripComments(read('src/components/world/nocturneMaterials.ts'));
+  const pbrAllocations = materialSource.match(/new\\s+THREE\\.MeshStandardMaterial\\b/g) ?? [];
+  assert.equal(pbrAllocations.length, 2, 'only one shared stone and one shared metal PBR material may exist');
+  assert.match(materialSource, /const architecturalStoneDetail = track\\(new THREE\\.MeshStandardMaterial/);
+  assert.match(materialSource, /const architecturalMetalDetail = track\\(new THREE\\.MeshStandardMaterial/);
+  assert.match(materialSource, /normalMap:/);
+  assert.match(materialSource, /roughnessMap:/);
+  assert.match(materialSource, /metalnessMap:/);
+  assert.match(materialSource, /aoMap:/);
 });
 
 test('hover vehicle and local character runtime rigs use 4-band toon ramps synced to NOCTURNE_LIGHTING_PRESETS.day', () => {
