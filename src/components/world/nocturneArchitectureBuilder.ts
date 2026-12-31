@@ -123,7 +123,12 @@ function addBox(
   castShadow = true,
   receiveShadow = true,
 ): THREE.Mesh {
-  const m = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(w, h, d)), mat);
+  const geometry = trackGeo(geos, new THREE.BoxGeometry(w, h, d));
+  if (mat instanceof THREE.MeshStandardMaterial && mat.aoMap) {
+    const uv = geometry.getAttribute('uv');
+    if (uv && !geometry.getAttribute('uv2')) geometry.setAttribute('uv2', uv.clone());
+  }
+  const m = new THREE.Mesh(geometry, mat);
   m.position.set(x, y, z);
   m.castShadow = castShadow;
   m.receiveShadow = receiveShadow;
@@ -144,6 +149,10 @@ function addScaledBox(
   castShadow = true,
   receiveShadow = true,
 ): THREE.Mesh {
+  if (mat instanceof THREE.MeshStandardMaterial && mat.aoMap) {
+    const uv = unitBox.getAttribute('uv');
+    if (uv && !unitBox.getAttribute('uv2')) unitBox.setAttribute('uv2', uv.clone());
+  }
   const m = new THREE.Mesh(unitBox, mat);
   m.scale.set(w, h, d);
   m.position.set(x, y, z);
@@ -424,17 +433,35 @@ export function buildEnclosedMegabuildingShell(
     porticoGroup.rotation.y = -Math.PI * 0.5;
   }
   addScaledBox(porticoGroup, unitBox, porticoWidth, 1.38, porticoDepth, pal.secondary, 0, porticoH + 0.54, porticoDepth * 0.5, true, true);
-  addScaledBox(porticoGroup, unitBox, porticoWidth + 0.28, 0.16, porticoDepth + 0.24, pal.trim, 0, porticoH + 1.28, porticoDepth * 0.5, true, true);
+  addScaledBox(porticoGroup, unitBox, porticoWidth + 0.28, 0.16, porticoDepth + 0.24, mats.architecturalMetalDetail, 0, porticoH + 1.28, porticoDepth * 0.5, true, true);
   addScaledBox(porticoGroup, unitBox, porticoWidth + 0.16, 0.12, porticoDepth + 0.12, pal.fin, 0, porticoH - 0.16, porticoDepth * 0.5, false, true);
   addScaledBox(porticoGroup, unitBox, porticoWidth - 1.2, 0.08, porticoDepth - 1.0, pal.fin, 0, porticoH - 0.21, porticoDepth * 0.5, false, true);
 
   const ribCount = 5;
   for (let ri = 0; ri < ribCount; ri++) {
     const rx = -porticoWidth * 0.36 + (ri / (ribCount - 1)) * (porticoWidth * 0.72);
-    addScaledBox(porticoGroup, unitBox, 0.22, 0.16, porticoDepth - 1.3, pal.trim, rx, porticoH - 0.26, porticoDepth * 0.5, false, false);
+    addScaledBox(porticoGroup, unitBox, 0.22, 0.16, porticoDepth - 1.3, mats.architecturalMetalDetail, rx, porticoH - 0.26, porticoDepth * 0.5, false, false);
   }
   for (const lz of [porticoDepth * 0.34, porticoDepth * 0.68]) {
     addScaledBox(porticoGroup, unitBox, porticoWidth - 3.0, 0.07, 0.24, mats.lightPrimaryWarm, 0, porticoH - 0.25, lz, false, false);
+  }
+
+  // Recessed metal jambs and an almost flush mapped-stone sill make the entrance
+  // readable as a real door opening without creating a step or a collision lip.
+  const portalJambX = spec.doorWidthM * 0.5 + 0.16;
+  for (const side of [-1, 1]) {
+    addScaledBox(porticoGroup, unitBox, 0.2, spec.doorHeightM, 0.22,
+      mats.architecturalMetalDetail, side * portalJambX, spec.doorHeightM * 0.5, 0.12, false, true);
+  }
+  addScaledBox(porticoGroup, unitBox, spec.doorWidthM + 0.4, 0.2, 0.24,
+    mats.architecturalMetalDetail, 0, spec.doorHeightM + 0.08, 0.12, false, true);
+  addScaledBox(porticoGroup, unitBox, spec.doorWidthM + 1.0, 0.08, 1.6,
+    mats.architecturalStoneDetail, 0, 0.015, 0.35, false, true);
+  // Thin emissive inlays guide both arrival and departure; no extra point lights.
+  for (const side of [-1, 1]) {
+    addScaledBox(porticoGroup, unitBox, 0.075, 0.035, porticoDepth + 4.0,
+      mats.lightFunctionalPath, side * (spec.doorWidthM * 0.5 + 0.9), 0.038,
+      (porticoDepth + 4.0) * 0.5, false, false);
   }
 
   // Share bollard geometries across both piers of this portico
@@ -482,7 +509,7 @@ export function buildEnclosedMegabuildingShell(
   addScaledBox(porticoGroup, unitBox, 0.1, signH + 0.24, 0.24, pal.fin, -signW * 0.5 - 0.17, signY, signZ - 0.01, false, false);
   addScaledBox(porticoGroup, unitBox, 0.1, signH + 0.24, 0.24, pal.fin, signW * 0.5 + 0.17, signY, signZ - 0.01, false, false);
 
-  const signTex = makeSignageTexture(spec.name, `L1–L${spec.floors.length} · PUBLIC ENTRY`, accentHex);
+  const signTex = makeSignageTexture(spec.name, `PUBLIC ENTRY · EXIT · L1–L${spec.floors.length}`, accentHex);
   disposables.push(signTex);
   const signMat = new THREE.MeshToonMaterial({
     map: signTex,
@@ -494,7 +521,12 @@ export function buildEnclosedMegabuildingShell(
   disposables.push(signMat);
   const signMesh = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(signW, signH)), signMat);
   signMesh.position.set(0, signY, signZ + 0.045);
+  signMesh.name = 'portal-sign-' + spec.districtId + '-outside';
   porticoGroup.add(signMesh);
+  const insideSignMesh = signMesh.clone();
+  insideSignMesh.name = 'portal-sign-' + spec.districtId + '-inside';
+  insideSignMesh.rotation.y = Math.PI;
+  porticoGroup.add(insideSignMesh);
 
   addScaledBox(porticoGroup, unitBox, porticoWidth + 0.22, 0.08, 0.12, pal.accent, 0, porticoH + 1.38, porticoDepth + 0.08, false, false);
   lod1Group.add(porticoGroup);
@@ -607,15 +639,15 @@ export function buildEnclosedMegabuildingShell(
     frameTop.position.y = leafH * 0.5 - 0.11;
     const frameBot = new THREE.Mesh(frameGeo, pal.fin);
     frameBot.position.y = -leafH * 0.5 + 0.11;
-    const handleBar = new THREE.Mesh(handleGeo, pal.trim);
+    const handleBar = new THREE.Mesh(handleGeo, mats.architecturalMetalDetail);
     handleBar.position.set(isEntH ? 0 : 0.16, -0.45, isEntH ? 0.16 : 0);
-    const handleBarBack = new THREE.Mesh(handleGeo, pal.trim);
+    const handleBarBack = new THREE.Mesh(handleGeo, mats.architecturalMetalDetail);
     handleBarBack.position.set(isEntH ? 0 : -0.16, -0.45, isEntH ? -0.16 : 0);
-    const mountTop = new THREE.Mesh(mountGeo, pal.fin);
+    const mountTop = new THREE.Mesh(mountGeo, mats.architecturalMetalDetail);
     mountTop.rotation.z = isEntH ? 0 : Math.PI * 0.5;
     mountTop.rotation.x = isEntH ? Math.PI * 0.5 : 0;
     mountTop.position.y = 0.08;
-    const mountBot = new THREE.Mesh(mountGeo, pal.fin);
+    const mountBot = new THREE.Mesh(mountGeo, mats.architecturalMetalDetail);
     mountBot.rotation.z = isEntH ? 0 : Math.PI * 0.5;
     mountBot.rotation.x = isEntH ? Math.PI * 0.5 : 0;
     mountBot.position.y = -0.98;
