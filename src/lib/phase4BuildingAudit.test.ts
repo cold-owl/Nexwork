@@ -16,7 +16,7 @@ import {
   subtractSpanOpeningsFromSpan,
   validatePhysicsWorldColliders,
 } from './worldGeometryManifest.ts';
-import { getBuildingExteriorExitSpawnWorld, locatePlayerInWorld, MEGABUILDING_SPECS, buildMasterPhysicsWorld } from './nocturneBuildingSpecs.ts';
+import { getBuildingExteriorExitSpawnWorld, getPlazaSpawnWorld, locatePlayerInWorld, MEGABUILDING_SPECS, buildMasterPhysicsWorld } from './nocturneBuildingSpecs.ts';
 import { ALL_MASTERPLAN_DISTRICT_IDS, DISTRICT_ART_DIRECTION } from './nocturneArtDirection.ts';
 
 function readProjectFile(relPath: string): string {
@@ -135,6 +135,61 @@ test('all nine physical building exits place the player outside the real entranc
   }
 });
 
+
+test('all nine plaza arrival spawns sit outside the facade and face the real public door', () => {
+  for (const building of MEGABUILDING_SPECS) {
+    const spawn = getPlazaSpawnWorld(building.districtId);
+    assert.equal(
+      locatePlayerInWorld(spawn.x, spawn.y, spawn.z).insideBuilding,
+      false,
+      `${building.districtId} arrival spawn must be outside its building shell`,
+    );
+
+    const dx = spawn.x - building.worldCenterX;
+    const dz = spawn.z - building.worldCenterZ;
+    const outwardDistance =
+      building.entranceSide === 'east' ? dx :
+      building.entranceSide === 'west' ? -dx :
+      building.entranceSide === 'south' ? dz : -dz;
+    const halfExtent =
+      building.entranceSide === 'east' || building.entranceSide === 'west'
+        ? building.widthM * 0.5
+        : building.depthM * 0.5;
+    assert.ok(
+      outwardDistance >= halfExtent + 39.9,
+      `${building.districtId} plaza spawn must leave a generous public approach to the facade`,
+    );
+
+    const forwardX = Math.sin(spawn.yaw);
+    const forwardZ = Math.cos(spawn.yaw);
+    const inwardX =
+      building.entranceSide === 'west' ? 1 :
+      building.entranceSide === 'east' ? -1 : 0;
+    const inwardZ =
+      building.entranceSide === 'north' ? 1 :
+      building.entranceSide === 'south' ? -1 : 0;
+    assert.ok(
+      forwardX * inwardX + forwardZ * inwardZ > 0.999,
+      `${building.districtId} W-forward heading must point directly toward the public portal`,
+    );
+  }
+});
+
+test('W from Atlas hands control to physical free-roam without consuming the forward input', () => {
+  const canvas = readProjectFile('src/components/world/SpatialWorldCanvas.tsx');
+  const hud = readProjectFile('src/components/world/IllustratedSpatialHud.tsx');
+  assert.ok(canvas.includes("e.code === 'KeyW'"), 'W is the explicit Atlas-to-roam entry key');
+  assert.ok(canvas.includes("viewModeRef.current === 'overview'"), 'the entry key is handled only from Atlas overview');
+  assert.ok(canvas.includes('atlasSelectedDistrictId ?? \'central-nexus\''), 'W enters the focused building or Central Nexus');
+  assert.ok(canvas.includes('pressWorldKey(inputState, e.code'), 'the original W press remains held through the view handoff');
+  assert.ok(canvas.includes('atlasRoamRequested'), 'the camera switches to physical control before React refs commit');
+  assert.ok(canvas.includes('isAtlasInterior || atlasRoamRequested'), 'the first-person player simulation owns the handoff frame');
+  assert.ok(hud.includes('NOCTURNE_START_ROAM_EVENT'), 'the HUD owns the view-mode and camera-mode transition');
+  assert.ok(hud.includes("setViewMode('district')"), 'the City Atlas must leave overview mode');
+  assert.ok(hud.includes("setWorkspaceMode('explore')"), 'the destination workspace must not block movement');
+  assert.ok(hud.includes('detail: { districtId, intentAlreadySet: true }'), 'the player must arrive at the selected physical plaza');
+  assert.ok(hud.includes("viewMode === 'overview' && !homeRoam"), 'the Atlas hero must disappear while roaming');
+});
 
 test('Academy has a visible two-way south portal with a reachable exterior exit and a real atrium destination', () => {
   const academy = MEGABUILDING_SPECS.find((building) => building.districtId === 'the-academy');
