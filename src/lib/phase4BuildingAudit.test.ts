@@ -102,6 +102,8 @@ test('all nine physical building exits place the player outside the real entranc
     const spawn = getBuildingExteriorExitSpawnWorld(building.districtId);
     const location = locatePlayerInWorld(spawn.x, spawn.y, spawn.z);
     assert.equal(location.insideBuilding, false, `${building.districtId} exit spawn must not remain inside its building`);
+    const interior = locatePlayerInWorld(building.worldCenterX, 0, building.worldCenterZ);
+    assert.equal(interior.insideBuilding, true, `${building.districtId} central public hall must be recognized as interior`);
 
     const dx = spawn.x - building.worldCenterX;
     const dz = spawn.z - building.worldCenterZ;
@@ -436,6 +438,22 @@ test('camera-owned travel cannot be interrupted by movement or pointer drag', ()
     'both pointer and keyboard input must respect camera-owned transition locks');
   assert.ok(canvas.includes('(activeChoreography && activeChoreography.path.kind !== \'exit\')'),
     'non-exit choreography must not be left mid-spline');
+});
+
+test('live on-foot occupancy enters and leaves building identity from physical coordinates', () => {
+  const canvas = readProjectFile('src/components/world/SpatialWorldCanvas.tsx');
+  assert.ok(canvas.includes('const occupiedDistrictId = loc.insideBuilding ? loc.districtId : null;'));
+  assert.ok(canvas.includes('if (occupiedDistrictId !== activeInteriorDistrictId)'));
+  assert.ok(canvas.includes("atlasCameraState = 'FIRST_PERSON_INTERIOR';"));
+  assert.ok(canvas.includes("atlasCameraState = 'BUILDING_OVERVIEW';"));
+  assert.ok(canvas.includes("atlasCameraState = 'CITY_ATLAS';"));
+  assert.ok(canvas.includes('activeInteriorDistrictId = null;'));
+  assert.ok(canvas.includes("!activeAtlasTrajectory &&"));
+  assert.ok(canvas.includes('!activeCinematicEntry &&'));
+  assert.ok(canvas.includes('!activePresetTransition &&'));
+  assert.ok(canvas.includes('!activeChoreography'));
+  assert.ok(canvas.includes('emitCameraState(false);'),
+    'physical entry/exit must publish the reconciled camera/building identity');
 });
 
 test('interrupting a camera-owned building exit atomically places the physical player outside', () => {
