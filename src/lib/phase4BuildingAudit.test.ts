@@ -482,7 +482,13 @@ test('room front walls retain side panels and upper headers around room and publ
     const roomPartH = floorHeightM - 0.6;
 
     for (const room of building.rooms) {
-      if (room.id === 'cn-arrival-atrium' || room.id === 'ac-entrance') continue;
+      // Fallback atrium labels are location metadata only; they are not
+      // generated perimeter rooms and therefore have no front-door wall.
+      if (
+        room.id === 'cn-arrival-atrium' ||
+        room.id === 'ac-entrance' ||
+        room.id.endsWith(':r:atrium')
+      ) continue;
       const minX = room.minX, maxX = room.maxX;
       const minZ = room.minZ, maxZ = room.maxZ;
       const width = maxX - minX;
