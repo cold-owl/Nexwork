@@ -393,19 +393,6 @@ export function SpatialWorldOverlay() {
     () => atlasBuildings.find((item) => item.districtId === atlasSnapshot.hoveredDistrictId) ?? null,
     [atlasBuildings, atlasSnapshot.hoveredDistrictId],
   );
-  const selectedBuilding = useMemo(
-    () => atlasBuildings.find((item) => item.districtId === atlasSnapshot.selectedDistrictId) ?? null,
-    [atlasBuildings, atlasSnapshot.selectedDistrictId],
-  );
-  const selectedFloor =
-    selectedBuilding?.floors.find((f) => f.index === atlasSnapshot.selectedFloorIndex) ??
-    selectedBuilding?.floors[0] ??
-    null;
-  const selectedRoom =
-    selectedFloor?.rooms.find((r) => r.roomId === atlasSnapshot.selectedRoomId) ??
-    selectedFloor?.rooms[0] ??
-    null;
-
   const currentPlace = spatialLocation.place;
 
   const resetStick = (forceEmit = false) => {
@@ -555,119 +542,8 @@ export function SpatialWorldOverlay() {
         </div>
       ) : null}
 
-      {/* Focused building floor/room entry picker strictly after selecting a 3D building */}
-      {viewMode === 'overview' &&
-      selectedBuilding &&
-      selectedFloor &&
-      ['BUILDING_OVERVIEW', 'FLOOR_SELECTION', 'ROOM_SELECTION'].includes(atlasState) ? (
-        <aside
-          aria-label={`${selectedBuilding.name} directory`}
-          data-district-id={selectedBuilding.districtId}
-          data-room-id={selectedRoom?.roomId ?? undefined}
-          className="pointer-events-auto fixed right-0 top-[44px] bottom-0 w-[min(340px,100vw)] flex flex-col bg-canvas border-l-2 border-[var(--sketch-outline)]/35 text-ink overflow-hidden"
-          style={{ zIndex: SPATIAL_OVERLAY_Z.buildingDirectory }}
-        >
-          <div className="px-4 py-3.5 border-b border-line">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-accent">
-                {selectedBuilding.code} · {selectedBuilding.districtName}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  sendAtlasCommand({ type: 'return-atlas', districtId: selectedBuilding.districtId })
-                }
-                className="font-mono text-[10px] font-bold text-ink-secondary hover:text-accent cursor-pointer"
-              >
-                All buildings ↗
-              </button>
-            </div>
-            <h2 className="mt-1 font-display text-lg font-bold leading-tight">
-              {selectedBuilding.name}
-            </h2>
-            <p className="mt-1 text-xs text-ink-secondary leading-snug">
-              {selectedBuilding.primaryFunction}
-            </p>
-          </div>
-
-          <div className="px-4 py-2.5 border-b border-line flex flex-wrap gap-x-4 gap-y-1">
-            {selectedBuilding.floors.map((fl) => (
-              <button
-                key={fl.index}
-                type="button"
-                onClick={() =>
-                  sendAtlasCommand({
-                    type: 'set-floor',
-                    districtId: selectedBuilding.districtId,
-                    floorIndex: fl.index,
-                  })
-                }
-                aria-pressed={fl.index === selectedFloor.index}
-                className={`min-h-[32px] font-mono text-[11px] font-bold cursor-pointer border-b-2 transition-colors ${
-                  fl.index === selectedFloor.index
-                    ? 'border-accent text-accent'
-                    : 'border-transparent text-ink-secondary hover:text-ink'
-                }`}
-              >
-                {fl.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 overflow-y-auto px-4 py-2 divide-y divide-line">
-            {selectedFloor.rooms.map((rm) => (
-              <button
-                key={rm.roomId}
-                type="button"
-                onClick={() =>
-                  sendAtlasCommand({
-                    type: 'set-room',
-                    districtId: selectedBuilding.districtId,
-                    roomId: rm.roomId,
-                  })
-                }
-                aria-pressed={rm.roomId === selectedRoom?.roomId}
-                className={`w-full text-left py-2.5 cursor-pointer transition-colors ${
-                  rm.roomId === selectedRoom?.roomId ? 'text-accent' : 'text-ink hover:text-accent'
-                }`}
-              >
-                <span className="block text-[12px] font-bold">{rm.name}</span>
-                <span className="block text-[11px] text-ink-secondary line-clamp-1 mt-0.5">
-                  {rm.purpose}
-                </span>
-              </button>
-            ))}
-          </div>
-
-          <div className="px-4 py-3 border-t border-line flex items-center gap-2.5">
-            <button
-              type="button"
-              disabled={!selectedRoom}
-              data-testid="atlas-enter-room-button"
-              onClick={() =>
-                selectedRoom &&
-                sendAtlasCommand({
-                  type: 'enter-room',
-                  districtId: selectedBuilding.districtId,
-                  roomId: selectedRoom.roomId,
-                })
-              }
-              className="flex-1 min-h-[38px] bg-accent-solid hover:bg-accent-solid-hover text-white text-xs font-bold cursor-pointer disabled:opacity-45"
-            >
-              Enter room
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                sendAtlasCommand({ type: 'return-atlas', districtId: selectedBuilding.districtId })
-              }
-              className="min-h-[38px] px-2.5 border-b-2 border-[var(--sketch-outline)]/45 hover:border-accent text-ink hover:text-accent text-xs font-bold cursor-pointer"
-            >
-              Atlas
-            </button>
-          </div>
-        </aside>
-      ) : null}
+      {/* Building floor/room controls are owned by IllustratedSpatialHud. Keep this
+          overlay to hover feedback, proximity actions, camera guidance and touch controls. */}
 
       {viewMode === 'overview' && atlasState === 'FIRST_PERSON_INTERIOR' ? (
         <button

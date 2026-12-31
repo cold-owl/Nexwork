@@ -241,6 +241,8 @@ test('Atlas can spawn directly at the selected public plaza and touch users can 
   assert.ok(atlasHud.includes('data-testid="atlas-spawn-outside"'));
   assert.ok(atlasHud.includes('travelToPlaza(atlasBuilding.districtId)'));
   assert.ok(atlasHud.includes('forceWalk: true, cameraMode'));
+  assert.equal(overlay.includes('atlas-enter-room-button'), false, 'only the unified Atlas drawer may own building selection controls');
+  assert.ok(atlasHud.includes('OPEN BUILDING ARCHITECTURAL LEDGE'), 'the single unified Atlas drawer remains available');
   assert.ok(overlay.includes('aria-label="Switch to hover vehicle"'));
   assert.ok(overlay.includes('NOCTURNE_TRANSFORM_EVENT'));
 });
