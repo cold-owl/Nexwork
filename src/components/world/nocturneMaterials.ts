@@ -726,8 +726,8 @@ export function createNocturneMaterialLibrary(
       textureSize: pbrTextureSize,
       disposables,
     });
-    architecturalStoneNormalMap = architecturalStoneNormalMap;
-    architecturalMetalNormalMap = architecturalMetalNormalMap;
+    architecturalStoneNormalMap = architecturalStoneMaps.normalMap;
+    architecturalMetalNormalMap = architecturalMetalMaps.normalMap;
     architecturalStoneDetail = track(new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: architecturalStoneMaps.map,
