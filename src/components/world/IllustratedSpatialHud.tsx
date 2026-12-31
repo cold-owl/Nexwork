@@ -995,13 +995,35 @@ export function IllustratedSpatialHud() {
               <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-accent">
                 {atlasBuilding.code} · {atlasBuilding.districtName}
               </span>
-              <button
-                type="button"
-                onClick={() => sendAtlasCommand({ type: 'return-atlas', districtId: atlasBuilding.districtId })}
-                className="font-mono text-[10px] font-bold text-ink-secondary hover:text-accent cursor-pointer"
-              >
-                All buildings ↗
-              </button>
+              <div className="flex items-center gap-2">
+                <label className="sr-only" htmlFor="atlas-building-picker-drawer">Switch building focus</label>
+                <select
+                  id="atlas-building-picker-drawer"
+                  data-testid="atlas-building-picker-drawer"
+                  aria-label="Switch building focus"
+                  value={atlasBuilding.districtId}
+                  onChange={(event) => {
+                    const districtId = event.target.value as MasterplanDistrictId;
+                    if (districtId && districtId !== atlasBuilding.districtId) {
+                      sendAtlasCommand({ type: 'select-building', districtId });
+                    }
+                  }}
+                  className="max-w-[142px] min-h-[32px] px-1.5 border border-[var(--sketch-outline)]/30 bg-canvas text-ink text-[10px] font-semibold cursor-pointer"
+                >
+                  {atlasBuildings.map((building) => (
+                    <option key={building.districtId} value={building.districtId}>
+                      {building.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => sendAtlasCommand({ type: 'return-atlas', districtId: atlasBuilding.districtId })}
+                  className="font-mono text-[10px] font-bold text-ink-secondary hover:text-accent cursor-pointer whitespace-nowrap"
+                >
+                  All buildings ↗
+                </button>
+              </div>
             </div>
             <h2 className="mt-1.5 font-display text-xl font-bold leading-tight tracking-[-0.02em]">
               {atlasBuilding.name}
