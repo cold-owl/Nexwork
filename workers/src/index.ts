@@ -147,7 +147,7 @@ import {
 export { NocturneRealtimeHubDO } from './realtimeDo.ts';
 import { NOCTURNE_WS_PATH } from '../../src/lib/nocturneRealtime.ts';
 import type { RuntimeCapabilitiesResponse } from '../../src/lib/apiEndpointRegistry.ts';
-import { normalizeEnvironment } from '../../src/lib/runtimeConfig.ts';
+import { normalizeEnvironment, parseExactOrigin } from '../../src/lib/runtimeConfig.ts';
 import type { Env } from './types.ts';
 
 function getIntegrationStatus(env: Env): IntegrationStatus {
@@ -220,6 +220,23 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     );
   }
   const allowMemoryRateLimitFallback = !isStrictEnvironment;
+
+  // Pages preview deployments have unique hostnames. The Pages Function rejects any
+  // mutation whose browser Origin differs from its own request origin, then signs the
+  // Pages hop. Only after verifying that signature may the Worker translate that
+  // validated preview Origin to the canonical APP_PUBLIC_URL used by the CSRF allowlist.
+  const canonicalAppOrigin = parseExactOrigin(env.APP_PUBLIC_URL);
+  if (
+    isPagesProxyHop &&
+    verifiedProxyIp &&
+    isMutatingMethod(method) &&
+    request.headers.has('origin') &&
+    canonicalAppOrigin
+  ) {
+    const normalizedHeaders = new Headers(request.headers);
+    normalizedHeaders.set('origin', canonicalAppOrigin);
+    request = new Request(request, { headers: normalizedHeaders });
+  }
 
   // CSRF / Origin validation on all state-changing routes
   const csrf = verifyCsrf(request, env, authSource);
