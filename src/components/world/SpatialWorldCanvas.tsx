@@ -4122,16 +4122,32 @@ export default function SpatialWorldCanvas() {
           return;
         }
         if (viewModeRef.current === 'overview') {
-          const buildingId = atlasCameraState === 'CITY_ATLAS' || atlasCameraState === 'BUILDING_HOVER'
-            ? getAtlasBuildingAtClientPoint(e.clientX, e.clientY) : null;
+          const buildingSelectionStates: AtlasCameraState[] = [
+            'CITY_ATLAS', 'BUILDING_HOVER', 'BUILDING_OVERVIEW', 'FLOOR_SELECTION', 'ROOM_SELECTION',
+          ];
+          const canHoverBuilding = buildingSelectionStates.includes(atlasCameraState);
+          const buildingId = canHoverBuilding
+            ? getAtlasBuildingAtClientPoint(e.clientX, e.clientY)
+            : null;
           if (buildingId !== atlasHoveredDistrictId) {
-            if (atlasHoveredDistrictId) masterplan.setBuildingHighlight(atlasHoveredDistrictId, 'none');
+            if (atlasHoveredDistrictId && atlasHoveredDistrictId !== atlasSelectedDistrictId) {
+              masterplan.setBuildingHighlight(atlasHoveredDistrictId, 'none');
+            }
             atlasHoveredDistrictId = buildingId;
-            if (buildingId) masterplan.setBuildingHighlight(buildingId, 'hover');
+            if (buildingId) {
+              masterplan.setBuildingHighlight(
+                buildingId,
+                buildingId === atlasSelectedDistrictId ? 'selected' : 'hover',
+              );
+            }
             window.dispatchEvent(new CustomEvent<AtlasHoverPayload>(NOCTURNE_ATLAS_HOVER_EVENT, {
               detail: { districtId: buildingId, x: e.clientX, y: e.clientY },
             }));
-            emitAtlasState(buildingId ? 'BUILDING_HOVER' : 'CITY_ATLAS', atlasSelectedDistrictId, atlasSelectedFloorIndex, atlasSelectedRoomId, 1, buildingId);
+            const preserveBuildingDrawer = ['BUILDING_OVERVIEW', 'FLOOR_SELECTION', 'ROOM_SELECTION'].includes(atlasCameraState);
+            const nextState = preserveBuildingDrawer
+              ? atlasCameraState
+              : buildingId ? 'BUILDING_HOVER' : 'CITY_ATLAS';
+            emitAtlasState(nextState, atlasSelectedDistrictId, atlasSelectedFloorIndex, atlasSelectedRoomId, 1, buildingId);
           }
           canvas.style.cursor = buildingId ? 'pointer' : 'grab';
           hoverCbRef.current(null);
@@ -4271,7 +4287,16 @@ export default function SpatialWorldCanvas() {
       });
       if (allowClick && viewModeRef.current === 'overview') {
         const buildingId = getAtlasBuildingAtClientPoint(e.clientX, e.clientY);
-        if (buildingId && (atlasCameraState === 'CITY_ATLAS' || atlasCameraState === 'BUILDING_HOVER')) {
+        const canFocusAnotherBuilding = [
+          'CITY_ATLAS', 'BUILDING_HOVER', 'BUILDING_SELECTED',
+          'BUILDING_OVERVIEW', 'FLOOR_SELECTION', 'ROOM_SELECTION',
+        ].includes(atlasCameraState);
+        if (
+          buildingId &&
+          buildingId !== atlasSelectedDistrictId &&
+          canFocusAnotherBuilding &&
+          canTransitionAtlasState(atlasCameraState, 'BUILDING_APPROACH')
+        ) {
           window.dispatchEvent(new CustomEvent<AtlasCommandDetail>(NOCTURNE_ATLAS_COMMAND_EVENT, {
             detail: { type: 'select-building', districtId: buildingId },
           }));
@@ -5236,6 +5261,8 @@ export default function SpatialWorldCanvas() {
         atlasSelectedDistrictId = building.districtId;
         atlasSelectedFloorIndex = 0;
         atlasSelectedRoomId = building.mainEntranceRoomId;
+        activeInteriorDistrictId = null;
+        activeAnchorId = null;
         masterplan.setBuildingHighlight(null, 'none');
         masterplan.setBuildingHighlight(building.districtId, 'selected');
         const path = buildAtlasToBuildingPath(building.districtId, startPos, startTarget, { isMobile: mobile });
