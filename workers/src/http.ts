@@ -6,19 +6,28 @@ export const CSRF_HEADER_NAME = 'x-requested-with';
 export const CSRF_HEADER_VALUE = 'Draftwork';
 export const MAX_JSON_BODY_BYTES = 1024 * 1024; // 1 MB
 
-export function parseAllowedOrigins(env: Pick<Env, 'ALLOWED_ORIGINS'>): string[] {
-  if (!env.ALLOWED_ORIGINS) return [];
-  return env.ALLOWED_ORIGINS.split(',')
-    .map((origin) => origin.trim())
-    .filter((origin) => {
-      if (!origin || origin === '*') return false;
-      try {
-        const parsed = new URL(origin);
-        return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === origin;
-      } catch {
-        return false;
+type OriginConfig = Pick<Env, 'ALLOWED_ORIGINS'> & Partial<Pick<Env, 'APP_PUBLIC_URL'>>;
+type CorsConfig = OriginConfig & Pick<Env, 'SESSION_TRANSPORT'>;
+
+export function parseAllowedOrigins(env: OriginConfig): string[] {
+  const configured = [
+    ...(env.ALLOWED_ORIGINS ?? '').split(','),
+    env.APP_PUBLIC_URL ?? '',
+  ];
+  const allowed = new Set<string>();
+  for (const rawOrigin of configured) {
+    const origin = rawOrigin.trim();
+    if (!origin || origin === '*') continue;
+    try {
+      const parsed = new URL(origin);
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === origin) {
+        allowed.add(origin);
       }
-    });
+    } catch {
+      // Ignore malformed origin entries; never broaden the allowlist.
+    }
+  }
+  return [...allowed];
 }
 
 export function resolveSessionTransport(env: Pick<Env, 'SESSION_TRANSPORT'>): SessionTransportMode {
@@ -32,7 +41,7 @@ export function resolveCookieSameSite(env: Pick<Env, 'COOKIE_SAME_SITE'>): Cooki
   return env.COOKIE_SAME_SITE === 'lax' ? 'lax' : 'none';
 }
 
-export function getAllowedOrigin(request: Request, env: Pick<Env, 'ALLOWED_ORIGINS'>): string | null {
+export function getAllowedOrigin(request: Request, env: OriginConfig): string | null {
   const origin = request.headers.get('origin');
   if (!origin) return null;
   const allowlist = parseAllowedOrigins(env);
@@ -50,7 +59,7 @@ function resolveRequestId(request: Request): string {
 export function applySecurityAndCorsHeaders(
   headers: Headers,
   request: Request,
-  env: Pick<Env, 'ALLOWED_ORIGINS' | 'SESSION_TRANSPORT'>,
+  env: CorsConfig,
   noStore = false,
 ): void {
   headers.set('x-content-type-options', 'nosniff');
@@ -85,7 +94,7 @@ export function jsonResponse(
   data: unknown,
   status: number,
   request: Request,
-  env: Pick<Env, 'ALLOWED_ORIGINS' | 'SESSION_TRANSPORT'>,
+  env: CorsConfig,
   options?: { noStore?: boolean; extraHeaders?: Record<string, string>; setCookie?: string },
 ): Response {
   const headers = new Headers(options?.extraHeaders);
@@ -99,7 +108,7 @@ export function jsonResponse(
 
 export function preflightResponse(
   request: Request,
-  env: Pick<Env, 'ALLOWED_ORIGINS' | 'SESSION_TRANSPORT'>,
+  env: CorsConfig,
 ): Response {
   const origin = request.headers.get('origin');
   if (origin && !getAllowedOrigin(request, env)) {
@@ -210,7 +219,7 @@ export function isMutatingMethod(method: string): boolean {
  */
 export function verifyCsrf(
   request: Request,
-  env: Pick<Env, 'ALLOWED_ORIGINS' | 'SESSION_TRANSPORT'>,
+  env: CorsConfig,
   authSource: 'cookie' | 'bearer' | 'none',
 ): { ok: true } | { ok: false; error: string } {
   if (!isMutatingMethod(request.method)) {
