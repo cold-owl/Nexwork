@@ -12,6 +12,7 @@ export const NOCTURNE_POINTER_LOCK_EVENT = 'draftwork:toggle-pointer-lock';
 export const NOCTURNE_POINTER_LOCK_STATE_EVENT = 'draftwork:pointer-lock-state';
 export const NOCTURNE_PROXIMITY_EVENT = 'draftwork:proximity-prompt';
 export const NOCTURNE_MASTERPLAN_TRAVEL_EVENT = 'nocturne:masterplan-travel';
+export const NOCTURNE_START_ROAM_EVENT = 'nocturne:start-roam';
 export const NOCTURNE_STREAMING_SNAPSHOT_EVENT = 'nocturne:streaming-snapshot';
 export const NOCTURNE_CHOREOGRAPHY_EXIT_EVENT = 'nocturne:choreography-exit';
 export const NOCTURNE_INTERIOR_ANCHOR_EVENT = 'nocturne:interior-anchor';
@@ -28,6 +29,10 @@ export const NOCTURNE_AUDIO_PREFS_EVENT = 'nocturne:audio-prefs';
 export interface PlayerFormStateEventDetail {
   form: 'character' | 'vehicle';
   transitioning: boolean;
+}
+
+export interface StartWorldRoamEventDetail {
+  districtId?: MasterplanDistrictId;
 }
 export const NOCTURNE_ELEVATOR_COMMAND_EVENT = 'nocturne:elevator-command';
 export const NOCTURNE_ORIENTATION_EVENT = 'nocturne:orientation-snapshot';
