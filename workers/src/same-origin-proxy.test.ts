@@ -14,6 +14,7 @@ const TEST_UPSTREAM_ORIGIN = 'https://draftwork-api.saikiadhrishit.workers.dev';
 const TEST_PROXY_ENV = {
   DRAFTWORK_API_ORIGIN: TEST_UPSTREAM_ORIGIN,
   ALLOWED_UPSTREAM_ORIGINS: TEST_UPSTREAM_ORIGIN,
+  APP_PUBLIC_URL: 'https://draftwork-ewr.pages.dev',
   PROXY_IP_HMAC_SECRET: 'test-proxy-secret-that-is-at-least-32-bytes-long',
 };
 import worker from './index.ts';
@@ -104,6 +105,7 @@ function makeDualEnv(db: D1Database): Env {
     APP_NAME: 'Draftwork',
     ENVIRONMENT: 'production',
     ALLOWED_ORIGINS: 'https://draftwork-ewr.pages.dev,http://localhost:3000',
+    APP_PUBLIC_URL: 'https://draftwork-ewr.pages.dev',
     PROXY_IP_HMAC_SECRET: 'test-proxy-secret-that-is-at-least-32-bytes-long',
     SESSION_TRANSPORT: 'dual',
     COOKIE_SAME_SITE: 'none',
@@ -152,6 +154,84 @@ test('Pages Function proxy: path validation & SSRF upstream allowlist', () => {
     }),
     'https://draftwork-api.saikiadhrishit.workers.dev'
   );
+});
+
+test('Pages proxy: canonicalizes trusted preview writes, rejects cross-site writes, and never invents Origin', async () => {
+  const previewOrigin = 'https://preview-abc123.draftwork-ewr.pages.dev';
+  let forwardedOrigin: string | null = null;
+  let upstreamCalls = 0;
+
+  const previewResponse = await proxyApiRequest(
+    {
+      request: new Request(`${previewOrigin}/api/academy/profile`, {
+        method: 'PUT',
+        headers: {
+          origin: previewOrigin,
+          'content-type': 'application/json',
+          'x-requested-with': 'Draftwork',
+        },
+        body: JSON.stringify({ experienceLevel: 'beginner' }),
+      }),
+      env: TEST_PROXY_ENV,
+    },
+    async (_input, init) => {
+      upstreamCalls += 1;
+      forwardedOrigin = new Headers(init?.headers).get('origin');
+      return new Response(JSON.stringify({ profile: null }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  );
+
+  assert.equal(previewResponse.status, 200);
+  assert.equal(forwardedOrigin, 'https://draftwork-ewr.pages.dev');
+  assert.equal(upstreamCalls, 1);
+
+  const crossSiteResponse = await proxyApiRequest(
+    {
+      request: new Request('https://draftwork-ewr.pages.dev/api/academy/profile', {
+        method: 'PUT',
+        headers: {
+          origin: 'https://evil.example',
+          'content-type': 'application/json',
+          'x-requested-with': 'Draftwork',
+        },
+        body: JSON.stringify({ experienceLevel: 'beginner' }),
+      }),
+      env: TEST_PROXY_ENV,
+    },
+    async () => {
+      upstreamCalls += 1;
+      return new Response('{}', { headers: { 'content-type': 'application/json' } });
+    },
+  );
+
+  assert.equal(crossSiteResponse.status, 403);
+  assert.equal((await crossSiteResponse.json() as { code: string }).code, 'CROSS_ORIGIN_REQUEST_BLOCKED');
+  assert.equal(upstreamCalls, 1, 'Cross-site mutations must be rejected before reaching the Worker');
+
+  let missingOrigin: string | null = 'unexpected';
+  const missingOriginResponse = await proxyApiRequest(
+    {
+      request: new Request('https://draftwork-ewr.pages.dev/api/academy/profile', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ experienceLevel: 'beginner' }),
+      }),
+      env: TEST_PROXY_ENV,
+    },
+    async (_input, init) => {
+      missingOrigin = new Headers(init?.headers).get('origin');
+      return new Response(JSON.stringify({ error: 'Missing Origin header for cookie-authenticated mutation.' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  );
+
+  assert.equal(missingOriginResponse.status, 403);
+  assert.equal(missingOrigin, null, 'The Pages proxy must not synthesize a browser Origin header');
 });
 
 test('Pages Function proxy: normalizes draftwork_session cookie to first-party HttpOnly Secure SameSite=Lax', () => {
@@ -262,6 +342,53 @@ test('Pages Function proxy: forwards /api/notices/active, query params, method, 
     stubFetch
   );
   assert.equal(delRes.status, 204);
+});
+
+test('Worker accepts APP_PUBLIC_URL as an exact CORS/CSRF origin when ALLOWED_ORIGINS is empty', async () => {
+  const db = new FullSqliteD1();
+  const env = makeDualEnv(db);
+  env.ALLOWED_ORIGINS = '';
+  const appOrigin = 'https://draftwork-ewr.pages.dev';
+
+  try {
+    const preflight = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/academy/profile', {
+        method: 'OPTIONS',
+        headers: {
+          origin: appOrigin,
+          'access-control-request-method': 'PUT',
+          'access-control-request-headers': 'content-type,x-requested-with',
+        },
+      }),
+      env,
+    );
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), appOrigin);
+
+    const acceptedWrite = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { origin: appOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'missing@example.invalid', password: 'NotThePassword123!' }),
+      }),
+      env,
+    );
+    assert.equal(acceptedWrite.status, 401);
+    assert.notEqual((await acceptedWrite.clone().json() as { error?: string }).error, 'Cross-origin request blocked.');
+
+    const rejectedWrite = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { origin: 'https://evil.example', 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'missing@example.invalid', password: 'NotThePassword123!' }),
+      }),
+      env,
+    );
+    assert.equal(rejectedWrite.status, 403);
+    assert.equal((await rejectedWrite.json() as { error: string }).error, 'Cross-origin request blocked.');
+  } finally {
+    db.close();
+  }
 });
 
 test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry, and CORS', async () => {
