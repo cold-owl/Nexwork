@@ -7,10 +7,12 @@ import {
   PLAYER_RADIUS_M,
   RUN_SPEED_MPS,
   VEHICLE_COLLISION_RADIUS_M,
+  VEHICLE_COAST_DECEL_MPS2,
   VEHICLE_MAX_SPEED_MPS,
   WALK_SPEED_MPS,
   callElevatorToFloor,
   createInitialPlayerState,
+  interpolatePlayerPhysicsState,
   stepPlayerPhysics,
   type PhysicsWorld,
 } from './nocturnePhysics';
@@ -315,6 +317,39 @@ test('dash is a short impulse and the swept collision solver still blocks walls'
     blocked.z <= 1 - PLAYER_RADIUS_M + 0.02,
     `dash must not phase through the wall: z=${blocked.z}`,
   );
+});
+
+test('vehicle coasts down to a full stop when throttle is released', () => {
+  const world = makeEmptyWorld();
+  assert.equal(VEHICLE_COAST_DECEL_MPS2, 8.0);
+  let vehicle = createInitialPlayerState(0, 0, 0, 0);
+  for (let i = 0; i < 120; i++) {
+    vehicle = stepPlayerPhysics(vehicle, { moveX: 0, moveZ: 1, run: false, vehicleMode: true, useAcceleration: true }, world, 1 / 60);
+  }
+  assert.ok(vehicle.speedMps > VEHICLE_MAX_SPEED_MPS - 0.5);
+  for (let i = 0; i < 60; i++) {
+    vehicle = stepPlayerPhysics(vehicle, { moveX: 0, moveZ: 0, run: false, vehicleMode: true, useAcceleration: true }, world, 1 / 60);
+  }
+  assert.ok(vehicle.speedMps < 23, "releasing W must noticeably reduce speed after one second");
+  assert.ok(vehicle.speedMps > 20, "coasting should remain gradual, not instantly stop");
+  for (let i = 0; i < 180; i++) {
+    vehicle = stepPlayerPhysics(vehicle, { moveX: 0, moveZ: 0, run: false, vehicleMode: true, useAcceleration: true }, world, 1 / 60);
+  }
+  assert.ok(vehicle.speedMps < 0.15, "vehicle must stop without holding S");
+});
+
+test('vehicle render interpolation smooths fixed-step states and snaps teleports', () => {
+  const previous = createInitialPlayerState(0, 0, 0, Math.PI - 0.1);
+  const current = {
+    ...previous, x: 1, z: 2, vx: 6, vz: 12, yaw: -Math.PI + 0.1, speedMps: Math.hypot(6, 12),
+  };
+  const halfway = interpolatePlayerPhysicsState(previous, current, 0.5);
+  assert.ok(Math.abs(halfway.x - 0.5) < 1e-9);
+  assert.ok(Math.abs(halfway.z - 1) < 1e-9);
+  assert.ok(Math.abs(Math.abs(halfway.yaw) - Math.PI) < 1e-6, "yaw must interpolate across PI by the shortest arc");
+  assert.ok(Math.abs(halfway.speedMps - Math.hypot(3, 6)) < 1e-9);
+  const teleported = { ...current, x: 80, z: -120 };
+  assert.equal(interpolatePlayerPhysicsState(current, teleported, 0.25), teleported);
 });
 
 test('hover vehicle has a distinct speed envelope, reverse, steering and wider collision footprint', () => {

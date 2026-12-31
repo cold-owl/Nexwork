@@ -66,6 +66,16 @@ describe('Phase 3: Complete and visible futuristic hover vehicle system', () => 
     assert.ok(Math.abs(v.speedMps - VEHICLE_MAX_SPEED_MPS) < 0.5, `expected ~30 m/s, got ${v.speedMps}`);
     assert.ok(v.z > 0, 'positive throttle (W / joystick up) must move toward the vehicle nose (+Z)');
 
+    let coast = { ...v };
+    for (let i = 0; i < 60; i++) {
+      coast = stepPlayerPhysics(coast, { moveX: 0, moveZ: 0, run: false, vehicleMode: true }, world, dt);
+    }
+    assert.ok(coast.speedMps < 23, "releasing W should drop speed below 23 m/s after one second");
+    for (let i = 0; i < 180; i++) {
+      coast = stepPlayerPhysics(coast, { moveX: 0, moveZ: 0, run: false, vehicleMode: true }, world, dt);
+    }
+    assert.ok(coast.speedMps < 0.15, "vehicle should coast to a stop without reverse throttle");
+
     // Boost max speed ~40 m/s
     for (let i = 0; i < 120; i++) {
       v = stepPlayerPhysics(
@@ -326,5 +336,7 @@ describe('Phase 3: Complete and visible futuristic hover vehicle system', () => 
     assert.ok(src.includes('...hoverVehicle.getDebugState()'));
     assert.ok(src.includes('braking: vehicleAudioActive'));
     assert.ok(src.includes('reversing: vehicleAudioActive'));
+    assert.ok(src.includes('interpolatePlayerPhysicsState(previousPlayerPhysicsState, playerState, fixedStep.alpha)'));
+    assert.ok(src.includes('playerYaw: renderCameraYaw'));
   });
 });

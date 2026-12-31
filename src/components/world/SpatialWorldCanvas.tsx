@@ -178,6 +178,7 @@ import {
   VEHICLE_BOOST_SPEED_MPS,
   callElevatorToFloor,
   createInitialPlayerState,
+  interpolatePlayerPhysicsState,
   isColliderActive,
   stepDoors,
   stepElevators,
@@ -1120,6 +1121,8 @@ export default function SpatialWorldCanvas() {
       initPlazaSpawn.z,
       initPlazaSpawn.yaw,
     );
+    // Previous fixed-step state is used for presentation interpolation only.
+    let previousPlayerPhysicsState: PlayerPhysicsState = playerState;
     let playerInitialized = true;
     let playerPresentationState: PlayerPresentationState = 'initializing';
     let playerVisualFailed = false;
@@ -1309,7 +1312,10 @@ export default function SpatialWorldCanvas() {
       setPlayerDiagAttr('data-player-presentation-state', playerPresentationState);
     };
     let previousCharacterAnimYaw = playerState.yaw;
-    const syncLocalCharacter = (dtSec: number) => {
+    const syncLocalCharacter = (
+      dtSec: number,
+      renderState: PlayerPhysicsState = playerState,
+    ) => {
       // Resolve visibility first. Hidden character/vehicle rigs should not perform
       // procedural animation, material updates, or transform uploads every frame.
       updateLocalCharacterVisibility();
@@ -1318,22 +1324,22 @@ export default function SpatialWorldCanvas() {
         Boolean(worldFormState.transition) ||
         worldFormState.form === 'vehicle';
 
-      localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
-      localCharacter.root.rotation.y = playerState.yaw;
-      const yawDeltaRaw = playerState.yaw - previousCharacterAnimYaw;
+      localCharacter.root.position.set(renderState.x, renderState.y, renderState.z);
+      localCharacter.root.rotation.y = renderState.yaw;
+      const yawDeltaRaw = renderState.yaw - previousCharacterAnimYaw;
       const yawDelta = ((yawDeltaRaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
       const turnRateRadS = dtSec > 1e-4 && Math.abs(yawDelta) < 0.45 ? yawDelta / dtSec : 0;
-      previousCharacterAnimYaw = playerState.yaw;
+      previousCharacterAnimYaw = renderState.yaw;
       if (characterVisualActive) {
         const next = stepCharacterAnimation(
           characterAnim,
           {
-            speedMps: playerState.speedMps,
-            isRunning: playerState.isRunning,
-            grounded: playerState.grounded,
-            verticalVelocityMps: playerState.vy,
-            isDashing: playerState.dashRemainingSec > 0,
-            isSprinting: playerState.isRunning && playerState.speedMps >= 7.0,
+            speedMps: renderState.speedMps,
+            isRunning: renderState.isRunning,
+            grounded: renderState.grounded,
+            verticalVelocityMps: renderState.vy,
+            isDashing: renderState.dashRemainingSec > 0,
+            isSprinting: renderState.isRunning && renderState.speedMps >= 7.0,
             turnRateRadS,
             reducedMotion: capsRef.current.reducedMotion,
           },
@@ -1343,10 +1349,10 @@ export default function SpatialWorldCanvas() {
         localCharacter.applyPose(next.pose);
       }
 
-      const forward = computeHorizontalForward(playerState.yaw);
+      const forward = computeHorizontalForward(renderState.yaw);
       const rightX = -forward.z;
       const rightZ = forward.x;
-      const lateralSpeed = playerState.vx * rightX + playerState.vz * rightZ;
+      const lateralSpeed = renderState.vx * rightX + renderState.vz * rightZ;
       const vehicleAudioActive = worldFormState.form === 'vehicle' && !worldFormState.transition;
 
       // Keep the synthesized propulsion tone smooth at 10 Hz, and update
@@ -1359,8 +1365,8 @@ export default function SpatialWorldCanvas() {
         vehicleAudioAccumulatorSec %= 0.1;
         worldAudio.updateVehicleState({
           active: vehicleAudioActive,
-          speedMps: playerState.speedMps,
-          boost: playerState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
+          speedMps: renderState.speedMps,
+          boost: renderState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
           lateralSpeedMps: lateralSpeed,
         });
       }
@@ -1433,15 +1439,15 @@ export default function SpatialWorldCanvas() {
         });
         const vehicleBoostLive =
           vehicleAudioActive &&
-          (inputState.vehicleBoostActive || vehicleMoveVec.holdingSprint || playerState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5);
-        const signedForwardSpeed = playerState.vx * forward.x + playerState.vz * forward.z;
+          (inputState.vehicleBoostActive || vehicleMoveVec.holdingSprint || renderState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5);
+        const signedForwardSpeed = renderState.vx * forward.x + renderState.vz * forward.z;
         hoverVehicle.update({
-          x: playerState.x,
-          y: playerState.y,
-          z: playerState.z,
-          yaw: playerState.yaw,
+          x: renderState.x,
+          y: renderState.y,
+          z: renderState.z,
+          yaw: renderState.yaw,
           dtSec,
-          speedMps: playerState.speedMps,
+          speedMps: renderState.speedMps,
           lateralSpeedMps: lateralSpeed,
           boost: vehicleBoostLive,
           braking: vehicleAudioActive && vehicleMoveVec.moveZ < -0.05 && signedForwardSpeed > 0.5,
@@ -2683,6 +2689,7 @@ export default function SpatialWorldCanvas() {
           gpuPacer.clearScheduled();
           gpuPacer.flushAllFences();
           physicsAccumulator.reset();
+          previousPlayerPhysicsState = playerState;
           lastContinuousRenderTs = 0;
           worldAudio.setWorldActive(false);
         }
@@ -2693,6 +2700,7 @@ export default function SpatialWorldCanvas() {
         lastTime = performance.now();
         lastContinuousRenderTs = 0;
         physicsAccumulator.reset();
+        previousPlayerPhysicsState = playerState;
         if (worldAudioStarted) worldAudio.setWorldActive(true);
         if (!glLost) {
           needsRender = true;
@@ -2836,6 +2844,7 @@ export default function SpatialWorldCanvas() {
           const wasGroundedBeforeStep = playerState.grounded;
           const prevDashRemainingSec = playerState.dashRemainingSec;
           for (let sub = 0; sub < stepCount; sub++) {
+            previousPlayerPhysicsState = playerState;
             playerState = stepPlayerPhysics(
               playerState,
               {
@@ -2884,13 +2893,34 @@ export default function SpatialWorldCanvas() {
           const yawDelta = ((rawYawDelta + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
           cameraView = createCameraViewAngles(cameraView.azimuthRad + yawDelta, cameraView.elevationRad);
         }
+        const renderPlayerState = interpolatePlayerPhysicsState(
+          previousPlayerPhysicsState,
+          playerState,
+          fixedStep.alpha,
+        );
+        const cameraYawOffset = Math.atan2(
+          Math.sin(cameraView.azimuthRad - playerState.yaw),
+          Math.cos(cameraView.azimuthRad - playerState.yaw),
+        );
+        const renderCameraYaw = renderPlayerState.yaw + cameraYawOffset;
+        const renderCameraPlayerState: PlayerPhysicsState = {
+          ...renderPlayerState,
+          yaw: renderCameraYaw,
+          pitch: cameraView.elevationRad,
+        };
+        const renderedVehicleSpeedRatio = vehicleMode
+          ? Math.max(0, Math.min(1, renderPlayerState.speedMps / vehicleSpeedLimit))
+          : 0;
+        const renderedFov = vehicleMode
+          ? Math.min(78, targetFov + renderedVehicleSpeedRatio * 11)
+          : Math.min(78, targetFov + dashFovKick);
         const bob =
           !isThirdPerson &&
-          playerState.grounded &&
-          playerState.speedMps > 0.25 &&
+          renderPlayerState.grounded &&
+          renderPlayerState.speedMps > 0.25 &&
           settingsRef.current.ambientMotion &&
           !capsRef.current.reducedMotion
-            ? Math.sin(shaderTime * (playerState.isRunning ? 10.5 : 7.0)) * 0.026
+            ? Math.sin(shaderTime * (renderPlayerState.isRunning ? 10.5 : 7.0)) * 0.026
             : 0;
         const viewW = container.clientWidth || window.innerWidth;
         const splitDesktop =
@@ -2967,10 +2997,10 @@ export default function SpatialWorldCanvas() {
           thirdPersonState = stepThirdPersonCamera(
             thirdPersonState,
             {
-              playerX: playerState.x,
-              playerY: playerState.y,
-              playerZ: playerState.z,
-              playerYaw: cameraView.azimuthRad,
+              playerX: renderPlayerState.x,
+              playerY: renderPlayerState.y,
+              playerZ: renderPlayerState.z,
+              playerYaw: renderCameraYaw,
               playerPitch: cameraView.elevationRad,
               configuredDistanceM: vehicleMode
                 ? Math.max(settingsRef.current.thirdPersonDistanceM, 6.4)
@@ -2986,7 +3016,7 @@ export default function SpatialWorldCanvas() {
             resolveThirdPersonRigPose({
               rig: thirdPersonState,
               splitDesktop,
-              hudFov: vehicleMode || dashFovKick > 0 ? activeFov : null,
+              hudFov: vehicleMode || dashFovKick > 0 ? renderedFov : null,
             }),
             { snap: true },
           );
@@ -2997,11 +3027,11 @@ export default function SpatialWorldCanvas() {
           isFirstPersonEyeCamActive = true;
           commitPoseIntent(
             resolveFirstPersonEyePose({
-              player: playerState,
+              player: renderCameraPlayerState,
               eyeHeightM: vehicleMode ? 1.18 : PLAYER_EYE_HEIGHT_M,
               splitDesktop,
               insideDisplayRoom: Boolean(activeInteriorDistrictId),
-              baseFov: activeFov,
+              baseFov: renderedFov,
               bobOffsetM: bob,
             }),
             { snap: true },
@@ -3033,7 +3063,10 @@ export default function SpatialWorldCanvas() {
         }
       }
 
-      syncLocalCharacter(dt);
+      syncLocalCharacter(
+        dt,
+        interpolatePlayerPhysicsState(previousPlayerPhysicsState, playerState, fixedStep.alpha),
+      );
 
       const remoteBudget =
         currentQualityProfile === 'ultra' || currentQualityProfile === 'high'

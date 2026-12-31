@@ -69,7 +69,7 @@ export const VEHICLE_BOOST_SPEED_MPS = 40.0;
 export const VEHICLE_REVERSE_SPEED_MPS = 8.0;
 export const VEHICLE_ACCEL_MPS2 = 30.0;
 export const VEHICLE_BRAKE_MPS2 = 42.0;
-export const VEHICLE_COAST_DECEL_MPS2 = 4.2;
+export const VEHICLE_COAST_DECEL_MPS2 = 8.0;
 export const VEHICLE_TURN_RATE_RAD_S = 2.55;
 export const VEHICLE_COLLISION_RADIUS_M = 0.72;
 export const VEHICLE_COLLISION_HEIGHT_M = 1.12;
@@ -195,6 +195,47 @@ export interface PlayerPhysicsState {
   /** Current horizontal dash direction, normalized when active. */
   dashDirX: number;
   dashDirZ: number;
+}
+
+/**
+ * Interpolate only the presentation pose between the two most recent fixed
+ * physics states. Gameplay and collision continue using the current state.
+ * Large discontinuities (teleports/respawns) snap rather than sweeping across
+ * the world.
+ */
+export function interpolatePlayerPhysicsState(
+  previous: PlayerPhysicsState,
+  current: PlayerPhysicsState,
+  alphaRaw: number,
+): PlayerPhysicsState {
+  const alpha = Number.isFinite(alphaRaw) ? Math.max(0, Math.min(1, alphaRaw)) : 1;
+  const dx = current.x - previous.x;
+  const dy = current.y - previous.y;
+  const dz = current.z - previous.z;
+  const distance = Math.hypot(dx, dy, dz);
+  const maxExpectedDistance = Math.max(previous.speedMps, current.speedMps, 0) * (4 / 60) + 0.25;
+  const yawDelta = Math.atan2(Math.sin(current.yaw - previous.yaw), Math.cos(current.yaw - previous.yaw));
+  if (distance > Math.max(0.75, maxExpectedDistance) || Math.abs(yawDelta) > 1.0) return current;
+
+  const lerp = (from: number, to: number) => from + (to - from) * alpha;
+  const vx = lerp(previous.vx, current.vx);
+  const vz = lerp(previous.vz, current.vz);
+  return {
+    ...current,
+    x: lerp(previous.x, current.x),
+    y: lerp(previous.y, current.y),
+    z: lerp(previous.z, current.z),
+    vx,
+    vy: lerp(previous.vy, current.vy),
+    vz,
+    yaw: previous.yaw + yawDelta * alpha,
+    pitch: lerp(previous.pitch, current.pitch),
+    speedMps: Math.hypot(vx, vz),
+    dashRemainingSec: lerp(previous.dashRemainingSec, current.dashRemainingSec),
+    dashCooldownRemainingSec: lerp(previous.dashCooldownRemainingSec, current.dashCooldownRemainingSec),
+    dashDirX: lerp(previous.dashDirX, current.dashDirX),
+    dashDirZ: lerp(previous.dashDirZ, current.dashDirZ),
+  };
 }
 
 export interface PlayerInput {
