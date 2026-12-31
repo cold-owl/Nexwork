@@ -456,14 +456,15 @@ describe('movement and camera determinism (30 / 60 / 120 / 165 Hz)', () => {
     );
     const hudWalkIdx = hudSrc.indexOf('const walkCity =');
     assert.ok(hudWalkIdx > -1);
-    const hudWalkBlock = hudSrc.slice(hudWalkIdx, hudWalkIdx + 450);
+    const hudWalkEnd = hudSrc.indexOf('const handleSelectAnchor', hudWalkIdx);
+    const hudWalkBlock = hudSrc.slice(hudWalkIdx, hudWalkEnd > hudWalkIdx ? hudWalkEnd : undefined);
     assert.ok(
       hudWalkBlock.indexOf("setWorkspaceMode('explore')") < hudWalkBlock.indexOf("setViewMode('district')"),
       "walkCity must call setWorkspaceMode('explore') before setViewMode('district')",
     );
     assert.ok(
-      hudWalkBlock.includes('intentAlreadySet: true'),
-      'walkCity must pass intentAlreadySet: true so WorldContext does not revert viewMode to overview',
+      hudWalkBlock.includes('intentAlreadySet: true') && hudWalkBlock.includes('forceWalk: true'),
+      'walkCity must preserve WorldContext travel intent and force a synchronous first-person transition',
     );
 
     const overlaySrc = fs.readFileSync(
