@@ -3114,7 +3114,14 @@ export default function SpatialWorldCanvas() {
         // Physical occupancy is authoritative during on-foot World exploration.
         // Keep camera/building identity synchronized even when a player enters or
         // leaves through a real door without using the scripted room-entry/exit UI.
-        if (viewModeRef.current !== 'overview' && !inSanctuaryCamera) {
+        if (
+          viewModeRef.current !== 'overview' &&
+          !inSanctuaryCamera &&
+          !activeAtlasTrajectory &&
+          !activeCinematicEntry &&
+          !activePresetTransition &&
+          !activeChoreography
+        ) {
           const occupiedDistrictId = loc.insideBuilding ? loc.districtId : null;
           if (occupiedDistrictId !== activeInteriorDistrictId) {
             if (occupiedDistrictId) {
@@ -3134,7 +3141,6 @@ export default function SpatialWorldCanvas() {
               emitAtlasState('FIRST_PERSON_INTERIOR', occupiedDistrictId, atlasSelectedFloorIndex, atlasSelectedRoomId);
             } else {
               // Crossing back outside the shell clears physical room ownership immediately.
-              const previousInteriorDistrictId = activeInteriorDistrictId;
               activeInteriorDistrictId = null;
               activeAnchorId = null;
               activeCameraPreset = 'free';
@@ -3154,7 +3160,7 @@ export default function SpatialWorldCanvas() {
                 masterplan.setBuildingHighlight(null, 'none');
                 emitAtlasState('CITY_ATLAS', null, 0, null, 1, null);
               }
-              void previousInteriorDistrictId;
+              masterplanRoamActive = true;
             }
             emitCameraState(false);
           }
