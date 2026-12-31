@@ -78,6 +78,7 @@ import {
   collectRendererMetrics,
   computeAdaptivePixelRatio,
   computeGovernorResolutionScale,
+  resolveArchitecturalPbrTextureSize,
   resolveWorldGraphicsPreset,
 } from './engine/renderProfile';
 import { applyWorldLightingPreset } from './engine/worldLighting';
@@ -810,7 +811,13 @@ export default function SpatialWorldCanvas() {
     const initialWorldQualityProfileId = resolvePreferredWorldProfileLocal(initialQualityProfileId);
 
     // Mount the continuous 6,000 × 6,000 m NOCTURNE megacity with 9 REAL enclosed megabuildings
-    const masterplanMats = createNocturneMaterialLibrary(maxAniso);
+    const architecturalPbrTextureSize = resolveArchitecturalPbrTextureSize({
+      qualityProfileId: initialWorldQualityProfileId,
+      isSoftwareGl: isSw,
+    });
+    const masterplanMats = createNocturneMaterialLibrary(maxAniso, {
+      pbrTextureSize: architecturalPbrTextureSize,
+    });
     masterplanMats.applyTimeOfDay(initTod);
     const masterplan = buildNocturneMasterplan(masterplanMats, {
       initialProfileId: initialWorldQualityProfileId,

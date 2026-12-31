@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   FrameTimeSampler,
   computeAdaptivePixelRatio,
+  resolveArchitecturalPbrTextureSize,
   resolveWorldGraphicsPreset,
 } from './renderProfile.ts';
 import {
@@ -49,6 +50,16 @@ test('computeAdaptivePixelRatio forces 1.0 on software WebGL and clamps hardware
     }),
     2,
   );
+});
+
+test('resolveArchitecturalPbrTextureSize respects software GL and quality-tier memory budgets', () => {
+  assert.equal(resolveArchitecturalPbrTextureSize({ qualityProfileId: 'ultra', isSoftwareGl: true }), 0);
+  assert.equal(resolveArchitecturalPbrTextureSize({ qualityProfileId: 'high', isSoftwareGl: true }), 0);
+  assert.equal(resolveArchitecturalPbrTextureSize({ qualityProfileId: 'mobile', isSoftwareGl: false }), 0);
+  assert.equal(resolveArchitecturalPbrTextureSize({ qualityProfileId: 'performance', isSoftwareGl: false }), 128);
+  assert.equal(resolveArchitecturalPbrTextureSize({ qualityProfileId: 'balanced', isSoftwareGl: false }), 128);
+  assert.equal(resolveArchitecturalPbrTextureSize({ qualityProfileId: 'high', isSoftwareGl: false }), 256);
+  assert.equal(resolveArchitecturalPbrTextureSize({ qualityProfileId: 'ultra', isSoftwareGl: false }), 256);
 });
 
 test('resolveWorldGraphicsPreset adds filmic highlights and soft shadows only on capable tiers', () => {

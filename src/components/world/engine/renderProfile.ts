@@ -34,6 +34,20 @@ export type WorldGraphicsQualityProfile =
   | 'performance'
   | 'mobile';
 
+/**
+ * Detail-map memory budget for optional architectural PBR trims.
+ * Software GL/mobile allocate no PBR textures; mid tiers use compact 128px maps;
+ * High/Ultra use 256px maps. Core architecture remains illustrated/toon.
+ */
+export function resolveArchitecturalPbrTextureSize(input: {
+  qualityProfileId: WorldGraphicsQualityProfile;
+  isSoftwareGl: boolean;
+}): 0 | 128 | 256 {
+  if (input.isSoftwareGl || input.qualityProfileId === 'mobile') return 0;
+  if (input.qualityProfileId === 'high' || input.qualityProfileId === 'ultra') return 256;
+  return 128;
+}
+
 export interface WorldGraphicsPreset {
   toneMapping: 'aces-filmic' | 'none';
   toneMappingExposure: number;

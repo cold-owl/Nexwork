@@ -28,9 +28,9 @@ export interface NocturneMaterialLibrary {
   limestone: THREE.MeshToonMaterial;
   travertine: THREE.MeshToonMaterial;
   basalt: THREE.MeshToonMaterial;
-  /** Detail-only PBR materials; the main architecture remains cel shaded. */
-  architecturalStoneDetail: THREE.MeshStandardMaterial;
-  architecturalMetalDetail: THREE.MeshStandardMaterial;
+  /** PBR on supported tiers; toon fallback on software GL. */
+  architecturalStoneDetail: THREE.MeshStandardMaterial | THREE.MeshToonMaterial;
+  architecturalMetalDetail: THREE.MeshStandardMaterial | THREE.MeshToonMaterial;
   polishedConcrete: THREE.MeshToonMaterial;
   texturedConcrete: THREE.MeshToonMaterial;
   sculptedStone: THREE.MeshToonMaterial;
@@ -451,9 +451,10 @@ function createArchitecturalPbrMaps(options: {
   seed: number;
   metal: boolean;
   anisotropy: number;
+  textureSize: number;
   disposables: Array<{ dispose: () => void }>;
 }): ArchitecturalPbrMapSet {
-  const size = 256;
+  const size = Math.max(64, Math.min(512, Math.floor(options.textureSize)));
   const rng = makeRng(options.seed);
   const canvases = Array.from({ length: 4 }, () => {
     const canvas = document.createElement('canvas');
@@ -595,7 +596,10 @@ function createArchitecturalPbrMaps(options: {
   };
 }
 
-export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMaterialLibrary {
+export function createNocturneMaterialLibrary(
+  maxAnisotropy = 4,
+  options: { pbrTextureSize?: number } = {},
+): NocturneMaterialLibrary {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends THREE.Material>(m: T): T => {
     disposables.push(m);
@@ -636,38 +640,59 @@ export function createNocturneMaterialLibrary(maxAnisotropy = 4): NocturneMateri
       }),
     );
 
-  const architecturalStoneMaps = createArchitecturalPbrMaps({
-    seed: 17831, metal: false, anisotropy: maxAnisotropy, disposables,
-  });
-  const architecturalMetalMaps = createArchitecturalPbrMaps({
-    seed: 28963, metal: true, anisotropy: maxAnisotropy, disposables,
-  });
-  const architecturalStoneDetail = track(new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: architecturalStoneMaps.map,
-    normalMap: architecturalStoneMaps.normalMap,
-    normalScale: new THREE.Vector2(0.24, 0.24),
-    roughness: 0.92,
-    roughnessMap: architecturalStoneMaps.roughnessMap,
-    metalness: 0,
-    metalnessMap: architecturalStoneMaps.metalnessMap,
-    aoMap: architecturalStoneMaps.aoMap,
-    aoMapIntensity: 0.28,
-    envMapIntensity: 0.16,
-  }));
-  const architecturalMetalDetail = track(new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: architecturalMetalMaps.map,
-    normalMap: architecturalMetalMaps.normalMap,
-    normalScale: new THREE.Vector2(0.2, 0.2),
-    roughness: 0.42,
-    roughnessMap: architecturalMetalMaps.roughnessMap,
-    metalness: 0.68,
-    metalnessMap: architecturalMetalMaps.metalnessMap,
-    aoMap: architecturalMetalMaps.aoMap,
-    aoMapIntensity: 0.22,
-    envMapIntensity: 0.22,
-  }));
+  const pbrTextureSize = Math.max(
+    0,
+    Math.min(512, Math.floor(options.pbrTextureSize ?? 256)),
+  );
+  let architecturalStoneDetail: THREE.MeshStandardMaterial | THREE.MeshToonMaterial;
+  let architecturalMetalDetail: THREE.MeshStandardMaterial | THREE.MeshToonMaterial;
+
+  if (pbrTextureSize >= 64) {
+    const architecturalStoneMaps = createArchitecturalPbrMaps({
+      seed: 17831,
+      metal: false,
+      anisotropy: maxAnisotropy,
+      textureSize: pbrTextureSize,
+      disposables,
+    });
+    const architecturalMetalMaps = createArchitecturalPbrMaps({
+      seed: 28963,
+      metal: true,
+      anisotropy: maxAnisotropy,
+      textureSize: pbrTextureSize,
+      disposables,
+    });
+    architecturalStoneDetail = track(new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: architecturalStoneMaps.map,
+      normalMap: architecturalStoneMaps.normalMap,
+      normalScale: new THREE.Vector2(0.24, 0.24),
+      roughness: 0.92,
+      roughnessMap: architecturalStoneMaps.roughnessMap,
+      metalness: 0,
+      metalnessMap: architecturalStoneMaps.metalnessMap,
+      aoMap: architecturalStoneMaps.aoMap,
+      aoMapIntensity: 0.28,
+      envMapIntensity: 0.16,
+    }));
+    architecturalMetalDetail = track(new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: architecturalMetalMaps.map,
+      normalMap: architecturalMetalMaps.normalMap,
+      normalScale: new THREE.Vector2(0.2, 0.2),
+      roughness: 0.42,
+      roughnessMap: architecturalMetalMaps.roughnessMap,
+      metalness: 0.68,
+      metalnessMap: architecturalMetalMaps.metalnessMap,
+      aoMap: architecturalMetalMaps.aoMap,
+      aoMapIntensity: 0.22,
+      envMapIntensity: 0.22,
+    }));
+  } else {
+    // Software/mobile fallback stays entirely inside the existing toon material family.
+    architecturalStoneDetail = makeToon({ color: 0xd7cbb7 });
+    architecturalMetalDetail = makeToon({ color: 0x8998af });
+  }
 
   // MeshToonMaterial uses the same tangent-space normal-map shader chunks.
   // Keep the cel ramp; add only low-strength normals for perceptible stone grain
