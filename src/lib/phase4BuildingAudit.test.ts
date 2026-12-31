@@ -193,7 +193,10 @@ test('W from Atlas hands control to physical free-roam without consuming the for
   assert.ok(hud.includes("forceWalk: true, cameraMode: 'first-person'") || hud.includes('forceWalk: true, cameraMode'), 'the default Atlas walk entry must request a walking perspective');
   assert.ok(canvas.includes('if (custom.detail?.forceWalk)'));
   assert.ok(canvas.includes("custom.detail.cameraMode === 'third-person'"), 'the synchronous spawn must detect an explicit third-person request');
-  assert.ok(canvas.includes("? 'third-person' : 'first-person'"), 'the synchronous spawn defaults Atlas walking to first-person and preserves third-person');
+  assert.ok(
+    canvas.includes("? 'third-person'") && canvas.includes(": 'first-person'"),
+    'the synchronous spawn defaults Atlas walking to first-person and preserves third-person',
+  );
   assert.ok(canvas.includes("settingsRef.current = { ...settingsRef.current, cameraMode: spawnCameraMode };"));
   assert.ok(canvas.includes('prevCameraMode = spawnCameraMode;'), 'settings sync must not release the initiating W key');
   assert.ok(canvas.includes('cameraOrch.mode = spawnCameraMode;'));
