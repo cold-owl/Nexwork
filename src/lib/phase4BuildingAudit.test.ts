@@ -136,7 +136,8 @@ test('Academy has a visible two-way south portal with a reachable exterior exit 
 
   const architecture = readProjectFile('src/components/world/nocturneArchitectureBuilder.ts');
   assert.match(architecture, /PUBLIC ENTRY · EXIT/);
-  assert.ok(architecture.includes('portal-sign-' + ''));
+  assert.ok(architecture.includes("insideSignMesh.name = 'portal-sign-' + spec.districtId + '-inside'"));
+  assert.ok(architecture.includes("signMesh.name = 'portal-sign-' + spec.districtId + '-outside'"));
   assert.match(architecture, /portalJambX/);
   assert.match(architecture, /architecturalStoneDetail/);
   assert.match(architecture, /architecturalMetalDetail/);
