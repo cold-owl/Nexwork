@@ -115,7 +115,7 @@ test('all generated room pinboards are mounted flush to real walls and stay clea
       const roomWidth = bounds.maxX - bounds.minX;
       const roomDepth = bounds.maxZ - bounds.minZ;
       const roomCenterX = (bounds.minX + bounds.maxX) * 0.5;
-      const northBand = room.doorFacing === 'south';
+      const northBand = bounds.doorFacing === 'south';
       const roomDoorWidth = Math.min(5.2, Math.max(3.4, roomWidth * 0.44));
       const roomDoorFrontZ = northBand ? bounds.maxZ - 0.25 : bounds.minZ + 0.25;
       const approachDepth = Math.min(5.0, Math.max(3.0, roomDepth * 0.38));
