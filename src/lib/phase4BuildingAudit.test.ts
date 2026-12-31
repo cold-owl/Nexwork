@@ -180,12 +180,13 @@ test('live NOCTURNE architecture exposes shared albedo, normal, roughness, metal
   assert.match(src, /refreshTexturesAfterContextRestore: \(\) =>/);
 });
 
-test('building exit choreography opens the physical door and clears the manual override on completion or interruption', () => {
+test('building exit choreography opens the physical door and completes the real exit when interrupted', () => {
   const canvas = readProjectFile('src/components/world/SpatialWorldCanvas.tsx');
   assert.ok(canvas.includes('if (exitDoor) exitDoor.manualOpen = true;'), 'exit must open the physical door before the camera crosses it');
   assert.ok(canvas.includes('if (exitDoor) exitDoor.manualOpen = false;'), 'completed exit must release the manual door override');
-  assert.ok(canvas.includes('if (activeChoreography.path.kind === \'exit\')'), 'interrupt handling must identify exit choreography');
-  assert.ok(canvas.includes('if (exitDoor) exitDoor.manualOpen = false;'), 'interrupted exit must not leave the door forced open');
+  assert.ok(canvas.includes('const interruptedPath = activeChoreography.path;'), 'interrupt handling must capture the active exit path');
+  assert.ok(canvas.includes("if (interruptedPath.kind === 'exit')"), 'interrupt handling must identify exit choreography');
+  assert.ok(canvas.includes('finishChoreographyExit(interruptedPath.districtId)'), 'interrupted exit must reconcile the actual player position and building identity');
 });
 
 test('ground-floor facade spandrels leave a clear opening matching the real doorway', () => {
