@@ -210,6 +210,38 @@ test('6. UniversalRoomHud removes debug labels, backdrop-blur, duplicate chevron
   assert.equal(html.includes('backdrop-blur'), false);
 });
 
+test('camera perspective shortcuts are owned by the mounted overlay and accept top-row and numpad digits', () => {
+  const overlay = readFileSync(resolve(process.cwd(), 'src/components/world/SpatialWorldOverlay.tsx'), 'utf8');
+  const retiredHud = readFileSync(resolve(process.cwd(), 'src/components/world/IllustratedSpatialHud.tsx'), 'utf8');
+  const cases = [
+    ['world.camera.first-person', 'Digit1', 'Numpad1', '1'],
+    ['world.camera.third-person', 'Digit2', 'Numpad2', '2'],
+    ['world.camera.orbit', 'Digit3', 'Numpad3', '3'],
+  ] as const;
+
+  for (const [id, topRowCode, numpadCode, hint] of cases) {
+    const def = WORLD_SHORTCUT_DEFINITIONS.find((item) => item.id === id);
+    assert.ok(def);
+    assert.equal(def.owner, 'SpatialWorldOverlay');
+    assert.ok(def.codes?.includes(topRowCode));
+    assert.ok(def.codes?.includes(numpadCode));
+    assert.equal(matchShortcutEvent(id, { code: topRowCode }), true);
+    assert.equal(matchShortcutEvent(id, { code: numpadCode }), true);
+    assert.equal(matchShortcutEvent(id, { code: topRowCode, shiftKey: true }), false);
+    assert.equal(matchShortcutEvent(id, { code: topRowCode }, { disabledIds: new Set([id]) }), false);
+    assert.equal(getShortcutHint(id, false), hint);
+    assert.ok(getShortcutLegend(['world']).some((item) => item.id === id && item.hint === hint));
+  }
+
+  assert.ok(overlay.includes('onPerspectiveShortcut'));
+  assert.ok(overlay.includes("window.addEventListener('keydown', onPerspectiveShortcut, true)"));
+  assert.ok(overlay.includes('NOCTURNE_MASTERPLAN_TRAVEL_EVENT'));
+  assert.equal(retiredHud.includes('onPerspectiveShortcut'), false);
+  assert.equal(WORLD_MOVEMENT_KEY_CODES.has('Digit1'), false);
+  assert.equal(WORLD_MOVEMENT_KEY_CODES.has('Digit2'), false);
+  assert.equal(WORLD_MOVEMENT_KEY_CODES.has('Digit3'), false);
+});
+
 test('camera perspective shortcuts map 1/2/3 directly and appear in the World shortcut legend', () => {
   const cases = [
     ['world.camera.first-person', 'Digit1', '1'],
@@ -235,14 +267,12 @@ test('camera perspective shortcuts map 1/2/3 directly and appear in the World sh
 });
 
 test('Atlas can spawn directly at the selected public plaza and touch users can deploy the vehicle', () => {
-  const atlasHud = readFileSync(resolve(process.cwd(), 'src/components/world/IllustratedSpatialHud.tsx'), 'utf8');
   const overlay = readFileSync(resolve(process.cwd(), 'src/components/world/SpatialWorldOverlay.tsx'), 'utf8');
 
-  assert.ok(atlasHud.includes('data-testid="atlas-spawn-outside"'));
-  assert.ok(atlasHud.includes('travelToPlaza(atlasBuilding.districtId)'));
-  assert.ok(atlasHud.includes('forceWalk: true, cameraMode'));
-  assert.equal(overlay.includes('atlas-enter-room-button'), false, 'only the unified Atlas drawer may own building selection controls');
-  assert.ok(atlasHud.includes('OPEN BUILDING ARCHITECTURAL LEDGE'), 'the single unified Atlas drawer remains available');
+  assert.ok(overlay.includes('data-testid="atlas-spawn-outside"'));
+  assert.ok(overlay.includes('spawnAtSelectedPlaza(selectedBuilding.districtId)'));
+  assert.ok(overlay.includes('data-testid="atlas-enter-room-button"'));
+  assert.ok(overlay.includes('data-testid="atlas-building-directory"'));
   assert.ok(overlay.includes('aria-label="Switch to hover vehicle"'));
   assert.ok(overlay.includes('NOCTURNE_TRANSFORM_EVENT'));
 });

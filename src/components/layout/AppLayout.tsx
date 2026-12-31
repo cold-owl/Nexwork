@@ -24,6 +24,7 @@ import SquadStationPanel from '../world/SquadStationPanel';
 import HiringHallPanel from '../world/HiringHallPanel';
 import CommunityTheatrePanel from '../world/CommunityTheatrePanel';
 import { UniversalRoomHud } from '../world/UniversalRoomHud';
+import { HomeFirstVisitGuide } from '../world/HomeFirstVisitGuide';
 import { SPATIAL_OVERLAY_Z } from '../../lib/spatialOverlayLayout';
 import { PortalTransitionLayer } from '../world/PortalTransitionLayer';
 import {
@@ -855,6 +856,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
         {/* Minimal Global Top Bar — The ONLY persistent global utility layer */}
         <UnifiedTopBar />
+        <HomeFirstVisitGuide enabled={pathname === '/'} />
         <TransitionProgressChrome
           visible={physicalWorldEligible}
           reducedMotion={capabilities.reducedMotion}

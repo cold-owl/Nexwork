@@ -174,6 +174,25 @@ test('3. Arrival store preserves events fired before LandingPage mounts and rese
   unsub();
 });
 
+test('first-visit guide covers Draftwork features, search and World controls and is mounted on Home', () => {
+  const guideSrc = readFileSync(resolve(process.cwd(), 'src/components/world/HomeFirstVisitGuide.tsx'), 'utf8');
+  const layoutSrc = readFileSync(resolve(process.cwd(), 'src/components/layout/AppLayout.tsx'), 'utf8');
+
+  assert.ok(guideSrc.includes('draftwork.home-introduction.v1'));
+  assert.ok(guideSrc.includes('Your work, learning and community'));
+  assert.ok(guideSrc.includes('Projects'));
+  assert.ok(guideSrc.includes('Docs & Code'));
+  assert.ok(guideSrc.includes('Academy'));
+  assert.ok(guideSrc.includes('Ctrl/⌘+K'));
+  assert.ok(guideSrc.includes('WASD'));
+  assert.ok(guideSrc.includes('First-person'));
+  assert.ok(guideSrc.includes('Third-person'));
+  assert.ok(guideSrc.includes('Orbit'));
+  assert.ok(guideSrc.includes('Getting started'));
+  assert.ok(guideSrc.includes('Start exploring'));
+  assert.ok(layoutSrc.includes("HomeFirstVisitGuide enabled={pathname === '/'}"));
+});
+
 test('LandingPage rehydration preserves active roaming until an explicit home return', () => {
   resetWorldArrivalStoreForTests();
   publishArrivalLifecycle('ready', null);

@@ -9,7 +9,7 @@ import { getAtlasBuildings, type AtlasCameraState } from '../../lib/nocturneAtla
 import { shouldSuspendWorldInput } from '../../lib/adaptiveWorkspace';
 import { computeVirtualJoystickVector } from '../../lib/worldInputState';
 import { escapeArbiter } from '../../lib/inputArbitration';
-import { getShortcutHint } from '../../lib/worldShortcutRegistry';
+import { getShortcutHint, matchShortcutEvent, readDisabledShortcutIds } from '../../lib/worldShortcutRegistry';
 import {
   portalTransitionController,
   type PortalTransitionState,
@@ -22,6 +22,7 @@ import {
 import {
   NOCTURNE_ATLAS_COMMAND_EVENT,
   NOCTURNE_ATLAS_STATE_EVENT,
+  NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_CHOREOGRAPHY_EXIT_EVENT,
   NOCTURNE_ELEVATOR_COMMAND_EVENT,
   NOCTURNE_HOME_ROAM_EVENT,
@@ -102,6 +103,7 @@ export function SpatialWorldOverlay() {
     viewMode,
     setViewMode,
     workspaceMode,
+    setWorkspaceMode,
     isProjectSanctuary,
     hudHidden,
     worldFallback,
@@ -364,6 +366,77 @@ export function SpatialWorldOverlay() {
     worldFallback,
   });
 
+  useEffect(() => {
+    const bindings = [
+      { id: 'world.camera.first-person', mode: 'first-person' as const },
+      { id: 'world.camera.third-person', mode: 'third-person' as const },
+      { id: 'world.camera.orbit', mode: 'orbit' as const },
+    ];
+
+    const onPerspectiveShortcut = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        hudHidden ||
+        isProjectSanctuary ||
+        worldFallback ||
+        workspaceVisible ||
+        inTransit ||
+        portalTransitionController.isBlockingWorldInput()
+      ) return;
+
+      const disabledIds = readDisabledShortcutIds();
+      const binding = bindings.find(({ id }) => matchShortcutEvent(id, event, { disabledIds }));
+      if (!binding) return;
+
+      event.preventDefault();
+      const isAtlasOverview = viewMode === 'overview' && atlasState !== 'FIRST_PERSON_INTERIOR';
+
+      if (isAtlasOverview && binding.mode !== 'orbit') {
+        const districtId = atlasSnapshot.selectedDistrictId ?? currentPlace.id;
+        const roamingFromHome = pathname === '/';
+
+        setWorkspaceMode('explore');
+        setViewMode('district');
+        setHomeRoam(roamingFromHome);
+        window.dispatchEvent(
+          new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: roamingFromHome } }),
+        );
+        updateRenderSettings({ cameraMode: binding.mode });
+        window.dispatchEvent(
+          new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
+            detail: {
+              districtId,
+              intentAlreadySet: true,
+              forceWalk: true,
+              cameraMode: binding.mode,
+            },
+          }),
+        );
+        return;
+      }
+
+      updateRenderSettings({ cameraMode: binding.mode });
+    };
+
+    // Capture before Canvas movement handling; the handled digit never reaches gameplay input.
+    window.addEventListener('keydown', onPerspectiveShortcut, true);
+    return () => window.removeEventListener('keydown', onPerspectiveShortcut, true);
+  }, [
+    atlasState,
+    atlasSnapshot.selectedDistrictId,
+    currentPlace.id,
+    hudHidden,
+    inTransit,
+    isProjectSanctuary,
+    pathname,
+    setViewMode,
+    setWorkspaceMode,
+    updateRenderSettings,
+    viewMode,
+    worldFallback,
+    workspaceVisible,
+  ]);
+
   const layout = useMemo(
     () =>
       computeSpatialOverlayLayout({
@@ -393,7 +466,40 @@ export function SpatialWorldOverlay() {
     () => atlasBuildings.find((item) => item.districtId === atlasSnapshot.hoveredDistrictId) ?? null,
     [atlasBuildings, atlasSnapshot.hoveredDistrictId],
   );
+  const selectedBuilding = useMemo(
+    () => atlasBuildings.find((item) => item.districtId === atlasSnapshot.selectedDistrictId) ?? null,
+    [atlasBuildings, atlasSnapshot.selectedDistrictId],
+  );
+  const selectedFloor =
+    selectedBuilding?.floors.find((floor) => floor.index === atlasSnapshot.selectedFloorIndex) ??
+    selectedBuilding?.floors[0] ??
+    null;
+  const selectedRoom =
+    selectedFloor?.rooms.find((room) => room.roomId === atlasSnapshot.selectedRoomId) ??
+    selectedFloor?.rooms[0] ??
+    null;
   const currentPlace = spatialLocation.place;
+
+  const spawnAtSelectedPlaza = (districtId: NonNullable<typeof atlasSnapshot.selectedDistrictId>) => {
+    const roamingFromHome = pathname === '/';
+    setWorkspaceMode('explore');
+    setViewMode('district');
+    setHomeRoam(roamingFromHome);
+    window.dispatchEvent(
+      new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: roamingFromHome } }),
+    );
+    updateRenderSettings({ cameraMode: 'first-person' });
+    window.dispatchEvent(
+      new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
+        detail: {
+          districtId,
+          intentAlreadySet: true,
+          forceWalk: true,
+          cameraMode: 'first-person',
+        },
+      }),
+    );
+  };
 
   const resetStick = (forceEmit = false) => {
     const wasActive = stickActiveRef.current || stickPointerIdRef.current !== null;
@@ -544,6 +650,114 @@ export function SpatialWorldOverlay() {
 
       {/* Building floor/room controls are owned by IllustratedSpatialHud. Keep this
           overlay to hover feedback, proximity actions, camera guidance and touch controls. */}
+
+      {/* Single Atlas building directory owned by the mounted world overlay. */}
+      {viewMode === 'overview' &&
+      selectedBuilding &&
+      selectedFloor &&
+      ['BUILDING_OVERVIEW', 'FLOOR_SELECTION', 'ROOM_SELECTION'].includes(atlasState) ? (
+        <aside
+          aria-label={`${selectedBuilding.name} directory`}
+          data-testid="atlas-building-directory"
+          data-district-id={selectedBuilding.districtId}
+          data-room-id={selectedRoom?.roomId ?? undefined}
+          className="pointer-events-auto fixed right-0 top-[44px] bottom-0 w-[min(360px,100vw)] flex flex-col bg-canvas border-l-2 border-[var(--sketch-outline)]/35 text-ink overflow-hidden"
+          style={{ zIndex: SPATIAL_OVERLAY_Z.buildingDirectory }}
+        >
+          <div className="px-4 py-3.5 border-b border-line">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-accent">
+                  {selectedBuilding.code} · {selectedBuilding.districtName}
+                </p>
+                <h2 className="mt-1 font-display text-lg font-bold leading-tight">
+                  {selectedBuilding.name}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => sendAtlasCommand({ type: 'return-atlas', districtId: selectedBuilding.districtId })}
+                aria-label="Back to all buildings"
+                className="min-h-[36px] px-2 border-b border-[var(--sketch-outline)]/35 text-ink-muted hover:text-accent text-[11px] font-semibold cursor-pointer"
+              >
+                All buildings
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-ink-secondary leading-snug">
+              {selectedBuilding.primaryFunction}
+            </p>
+          </div>
+
+          <div className="px-4 py-2.5 border-b border-line flex flex-wrap gap-x-4 gap-y-1">
+            {selectedBuilding.floors.map((floor) => (
+              <button
+                key={floor.index}
+                type="button"
+                onClick={() => sendAtlasCommand({
+                  type: 'set-floor',
+                  districtId: selectedBuilding.districtId,
+                  floorIndex: floor.index,
+                })}
+                aria-pressed={floor.index === selectedFloor.index}
+                className={`min-h-[34px] font-mono text-[11px] font-bold cursor-pointer border-b-2 transition-colors ${
+                  floor.index === selectedFloor.index
+                    ? 'border-accent text-accent'
+                    : 'border-transparent text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {floor.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-2 divide-y divide-line">
+            {selectedFloor.rooms.map((room) => (
+              <button
+                key={room.roomId}
+                type="button"
+                onClick={() => sendAtlasCommand({
+                  type: 'set-room',
+                  districtId: selectedBuilding.districtId,
+                  roomId: room.roomId,
+                })}
+                aria-pressed={room.roomId === selectedRoom?.roomId}
+                className={`w-full text-left py-2.5 cursor-pointer transition-colors ${
+                  room.roomId === selectedRoom?.roomId ? 'text-accent' : 'text-ink hover:text-accent'
+                }`}
+              >
+                <span className="block text-[12px] font-bold">{room.name}</span>
+                <span className="block text-[11px] text-ink-secondary line-clamp-1 mt-0.5">
+                  {room.purpose}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <div className="px-4 py-3 border-t border-line grid gap-2">
+            <button
+              type="button"
+              data-testid="atlas-spawn-outside"
+              onClick={() => spawnAtSelectedPlaza(selectedBuilding.districtId)}
+              className="w-full min-h-[40px] bg-accent-solid hover:bg-accent-solid-hover text-white text-xs font-bold cursor-pointer"
+            >
+              Spawn outside · Walk
+            </button>
+            <button
+              type="button"
+              data-testid="atlas-enter-room-button"
+              disabled={!selectedRoom}
+              onClick={() => selectedRoom && sendAtlasCommand({
+                type: 'enter-room',
+                districtId: selectedBuilding.districtId,
+                roomId: selectedRoom.roomId,
+              })}
+              className="w-full min-h-[38px] border border-[var(--sketch-outline)]/35 hover:border-accent text-ink text-xs font-bold cursor-pointer disabled:opacity-45"
+            >
+              Enter selected room
+            </button>
+          </div>
+        </aside>
+      ) : null}
 
       {viewMode === 'overview' && atlasState === 'FIRST_PERSON_INTERIOR' ? (
         <button

@@ -20,7 +20,6 @@ import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
 import { escapeArbiter } from '../../lib/inputArbitration';
 import { useWorld } from '../../app/WorldContext';
-import { matchShortcutEvent, readDisabledShortcutIds } from '../../lib/worldShortcutRegistry';
 import {
   DISTRICT_INK_ACCENTS,
   ILLUSTRATED_PALETTES,
@@ -474,57 +473,6 @@ export function IllustratedSpatialHud() {
     window.addEventListener(NOCTURNE_START_ROAM_EVENT, onStartRoam);
     return () => window.removeEventListener(NOCTURNE_START_ROAM_EVENT, onStartRoam);
   }, [walkCity]);
-
-  useEffect(() => {
-    const bindings = [
-      { id: 'world.camera.first-person', mode: 'first-person' as const },
-      { id: 'world.camera.third-person', mode: 'third-person' as const },
-      { id: 'world.camera.orbit', mode: 'orbit' as const },
-    ];
-    const onPerspectiveShortcut = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        directoryOpen ||
-        settingsOpen ||
-        hudHidden ||
-        isProjectSanctuary ||
-        (viewMode === 'district' && workspaceMode !== 'explore')
-      ) {
-        return;
-      }
-      const disabledIds = readDisabledShortcutIds();
-      const binding = bindings.find(({ id }) =>
-        matchShortcutEvent(id, event, { disabledIds }),
-      );
-      if (!binding) return;
-
-      event.preventDefault();
-      if (
-        viewMode === 'overview' &&
-        atlasSnapshot.state !== 'FIRST_PERSON_INTERIOR' &&
-        binding.mode !== 'orbit'
-      ) {
-        walkCity(atlasSnapshot.selectedDistrictId ?? currentPlace.id, binding.mode);
-        return;
-      }
-      updateRenderSettings({ cameraMode: binding.mode });
-    };
-
-    window.addEventListener('keydown', onPerspectiveShortcut);
-    return () => window.removeEventListener('keydown', onPerspectiveShortcut);
-  }, [
-    currentPlace.id,
-    atlasSnapshot.selectedDistrictId,
-    atlasSnapshot.state,
-    directoryOpen,
-    hudHidden,
-    isProjectSanctuary,
-    settingsOpen,
-    updateRenderSettings,
-    viewMode,
-    walkCity,
-    workspaceMode,
-  ]);
 
   const handleSelectAnchor = useCallback(
     (anchor: InteriorAnchorSpec) => {
