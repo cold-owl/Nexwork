@@ -2825,15 +2825,10 @@ export default function SpatialWorldCanvas() {
         const vehicleMode = worldFormState.form === 'vehicle' && !transformationWasActive;
         const vehicleBoosting = vehicleMode && (holdingSprint || inputState.vehicleBoostActive);
         const vehicleSpeedLimit = vehicleBoosting ? VEHICLE_BOOST_SPEED_MPS : VEHICLE_MAX_SPEED_MPS;
-        const vehicleSpeedRatio = vehicleMode
-          ? Math.max(0, Math.min(1, playerState.speedMps / vehicleSpeedLimit))
-          : 0;
-        const vehicleFov = vehicleMode ? Math.min(78, targetFov + vehicleSpeedRatio * 11) : targetFov;
         const dashFovKick =
           !vehicleMode && playerState.dashRemainingSec > 0 && !capsRef.current.reducedMotion
             ? 4.5
             : 0;
-        const activeFov = vehicleMode ? vehicleFov : Math.min(78, targetFov + dashFovKick);
         const previousPlayerYaw = playerState.yaw;
         // Fixed-timestep simulation (60 Hz) with bounded catch-up keeps jump arcs,
         // acceleration, and wall collision deterministic across 30/60/120/144 Hz monitors.

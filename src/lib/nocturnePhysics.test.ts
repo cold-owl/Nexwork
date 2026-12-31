@@ -341,11 +341,11 @@ test('vehicle coasts down to a full stop when throttle is released', () => {
 test('vehicle render interpolation smooths fixed-step states and snaps teleports', () => {
   const previous = createInitialPlayerState(0, 0, 0, Math.PI - 0.1);
   const current = {
-    ...previous, x: 1, z: 2, vx: 6, vz: 12, yaw: -Math.PI + 0.1, speedMps: Math.hypot(6, 12),
+    ...previous, x: 0.1, z: 0.2, vx: 6, vz: 12, yaw: -Math.PI + 0.1, speedMps: Math.hypot(6, 12),
   };
   const halfway = interpolatePlayerPhysicsState(previous, current, 0.5);
-  assert.ok(Math.abs(halfway.x - 0.5) < 1e-9);
-  assert.ok(Math.abs(halfway.z - 1) < 1e-9);
+  assert.ok(Math.abs(halfway.x - 0.05) < 1e-9);
+  assert.ok(Math.abs(halfway.z - 0.1) < 1e-9);
   assert.ok(Math.abs(Math.abs(halfway.yaw) - Math.PI) < 1e-6, "yaw must interpolate across PI by the shortest arc");
   assert.ok(Math.abs(halfway.speedMps - Math.hypot(3, 6)) < 1e-9);
   const teleported = { ...current, x: 80, z: -120 };
