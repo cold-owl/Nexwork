@@ -103,11 +103,15 @@ test('all generated room pinboards are mounted flush to real walls and stay clea
         minZ: board.z - board.w * 0.5,
         maxZ: board.z + board.w * 0.5,
       };
-      assert.equal(
-        intersectsLocalXZBounds(boardFootprint, corridor),
-        false,
-        `${comp.roomId} board overlaps the main entrance approach`,
-      );
+      // The facade corridor is a ground-floor route; upper-floor boards can
+      // occupy the same X/Z projection without obstructing the public door.
+      if (room.floorIndex === 0) {
+        assert.equal(
+          intersectsLocalXZBounds(boardFootprint, corridor),
+          false,
+          `${comp.roomId} board overlaps the main entrance approach`,
+        );
+      }
       assert.ok(board.y - board.h * 0.5 > comp.dimensions.floorY + 0.4);
       assert.ok(board.y + board.h * 0.5 < comp.ceilingDetails.elevationY - 0.3);
     }
