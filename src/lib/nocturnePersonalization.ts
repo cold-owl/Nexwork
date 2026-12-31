@@ -49,6 +49,8 @@ export interface NocturnePersonalizationPrefs {
   preferredLayout: PreferredWorkspaceLayout;
   interfaceDensity: InterfaceDensity;
   reducedMotionOverride: ReducedMotionPreference;
+  /** Subtle hull stretch and trailing afterimage while driving at speed. */
+  vehicleSpeedEffects: boolean;
   adaptiveRecommendations: boolean;
   dismissedRecommendationIds: string[];
   presenceVisibility: PresenceVisibility;
@@ -63,6 +65,7 @@ export const DEFAULT_PERSONALIZATION_PREFS: NocturnePersonalizationPrefs = {
   preferredLayout: 'split',
   interfaceDensity: 'comfortable',
   reducedMotionOverride: 'system',
+  vehicleSpeedEffects: true,
   adaptiveRecommendations: true,
   dismissedRecommendationIds: [],
   presenceVisibility: 'everyone',
@@ -143,6 +146,11 @@ export function sanitizePersonalizationPrefs(raw: unknown): NocturnePersonalizat
       ? p.reducedMotionOverride
       : DEFAULT_PERSONALIZATION_PREFS.reducedMotionOverride;
 
+  const vehicleSpeedEffects =
+    typeof p.vehicleSpeedEffects === 'boolean'
+      ? p.vehicleSpeedEffects
+      : DEFAULT_PERSONALIZATION_PREFS.vehicleSpeedEffects;
+
   const presenceVisibility: PresenceVisibility =
     p.presenceVisibility === 'team' || p.presenceVisibility === 'invisible' || p.presenceVisibility === 'everyone'
       ? p.presenceVisibility
@@ -164,6 +172,7 @@ export function sanitizePersonalizationPrefs(raw: unknown): NocturnePersonalizat
     preferredLayout,
     interfaceDensity,
     reducedMotionOverride,
+    vehicleSpeedEffects,
     adaptiveRecommendations:
       typeof p.adaptiveRecommendations === 'boolean'
         ? p.adaptiveRecommendations

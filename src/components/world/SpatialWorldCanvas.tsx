@@ -429,6 +429,7 @@ export default function SpatialWorldCanvas() {
   const invalidateInputRef = useRef<(reason: WorldInputInvalidationReason) => void>(() => {});
   const syncLoopSuspensionRef = useRef<() => void>(() => {});
   const avatarColorHexRef = useRef(prefs.avatarColorHex);
+  const vehicleSpeedEffectsRef = useRef(prefs.vehicleSpeedEffects);
 
   themeRef.current = theme;
   authRef.current = user;
@@ -438,6 +439,7 @@ export default function SpatialWorldCanvas() {
   capsRef.current = capabilities;
   settingsRef.current = renderSettings;
   avatarColorHexRef.current = prefs.avatarColorHex;
+  vehicleSpeedEffectsRef.current = prefs.vehicleSpeedEffects;
   districtRef.current = activeDistrict;
   viewModeRef.current = viewMode;
   workspaceModeRef.current = workspaceMode;
@@ -1438,6 +1440,7 @@ export default function SpatialWorldCanvas() {
           braking: vehicleAudioActive && vehicleMoveVec.moveZ < -0.05 && signedForwardSpeed > 0.5,
           reversing: vehicleAudioActive && signedForwardSpeed < -0.25,
           reducedMotion: capsRef.current.reducedMotion,
+          speedEffectsEnabled: vehicleSpeedEffectsRef.current,
         });
       }
     };

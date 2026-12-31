@@ -999,8 +999,10 @@ export function stepPlayerPhysics(
       const highSpeedStability = Math.abs(signedSpeed) > VEHICLE_MAX_SPEED_MPS ? 0.86 : 1.0;
       // Arcade steering is direction-invariant: A always steers left and D always steers right,
       // even while reversing. Do not silently invert steering when signedSpeed becomes negative.
+      // From a +Z-facing camera, screen-right is world -X. Positive yaw points
+      // toward +X (screen-left), so invert steering for intuitive rendered controls.
       const yawDelta =
-        vehicleSteering *
+        -vehicleSteering *
         VEHICLE_TURN_RATE_RAD_S *
         (0.42 + speedRatio * 0.58) *
         highSpeedStability *

@@ -101,7 +101,8 @@ describe('Phase 3: Complete and visible futuristic hover vehicle system', () => 
     }
     assert.ok(Math.abs(highSteer.yaw) > 0.4, `expected controlled high-speed steering, got yaw=${highSteer.yaw}`);
 
-    // Left/right steering stays intuitive in both gears: D/right increases yaw, A/left decreases yaw.
+    // Screen-right is -X when facing +Z, so D/right produces negative yaw
+    // (toward -X), while A/left produces positive yaw (toward +X).
     const steeringYaw = (moveX: number, moveZ: number) => {
       let state = createInitialPlayerState(0, 0, 0, 0);
       for (let i = 0; i < 24; i++) {
@@ -114,10 +115,10 @@ describe('Phase 3: Complete and visible futuristic hover vehicle system', () => 
       }
       return state.yaw;
     };
-    assert.ok(steeringYaw(1, 1) > 0, 'D must steer right while driving forward');
-    assert.ok(steeringYaw(-1, 1) < 0, 'A must steer left while driving forward');
-    assert.ok(steeringYaw(1, -1) > 0, 'D must still steer right while reversing');
-    assert.ok(steeringYaw(-1, -1) < 0, 'A must still steer left while reversing');
+    assert.ok(steeringYaw(1, 1) < 0, 'D must steer toward screen-right while driving forward');
+    assert.ok(steeringYaw(-1, 1) > 0, 'A must steer toward screen-left while driving forward');
+    assert.ok(steeringYaw(1, -1) < 0, 'D must still steer right while reversing');
+    assert.ok(steeringYaw(-1, -1) > 0, 'A must still steer left while reversing');
 
     // Reverse max speed ~8 m/s
     let rev = createInitialPlayerState(0, 0, 0, 0);
@@ -240,6 +241,36 @@ describe('Phase 3: Complete and visible futuristic hover vehicle system', () => 
       });
       assert.ok(speedBar.scale.x > idleScale + 0.5, 'cockpit speed bar must scale up with velocity');
       assert.equal(speedBar.material.color.getHex(), 0xffcf6a, 'cockpit speed bar must illuminate amber on boost');
+
+      // Third-person speed treatment gently stretches the hull and adds a faint afterimage.
+      rig.setFirstPersonMode(false);
+      rig.setBodyVisible(true);
+      const bodyPivot = rig.root.getObjectByName("hover-vehicle-body-pivot") as { scale: { z: number } };
+      const nearAfterimage = rig.root.getObjectByName("vehicle-speed-afterimage-near") as { visible: boolean };
+      const farAfterimage = rig.root.getObjectByName("vehicle-speed-afterimage-far") as { visible: boolean };
+      rig.update({
+        x: 0, y: 0, z: 0, yaw: 0, dtSec: 1 / 60,
+        speedMps: 38, lateralSpeedMps: 0, boost: true, reducedMotion: false,
+        speedEffectsEnabled: true,
+      });
+      assert.ok(bodyPivot.scale.z > 1.03, "high speed should apply a subtle longitudinal stretch");
+      assert.equal(nearAfterimage.visible, true, "near afterimage should appear at speed");
+      assert.equal(farAfterimage.visible, true, "far afterimage should appear at high speed");
+      rig.update({
+        x: 0, y: 0, z: 0, yaw: 0, dtSec: 1 / 60,
+        speedMps: 38, lateralSpeedMps: 0, boost: true, reducedMotion: false,
+        speedEffectsEnabled: false,
+      });
+      assert.equal(bodyPivot.scale.z, 1, "disabled speed effects must remove the hull stretch");
+      assert.equal(nearAfterimage.visible, false, "disabled speed effects must hide the near afterimage");
+      assert.equal(farAfterimage.visible, false, "disabled speed effects must hide the far afterimage");
+      rig.update({
+        x: 0, y: 0, z: 0, yaw: 0, dtSec: 1 / 60,
+        speedMps: 38, lateralSpeedMps: 0, boost: true, reducedMotion: true,
+        speedEffectsEnabled: true,
+      });
+      assert.equal(bodyPivot.scale.z, 1, "Reduced Motion must suppress the hull stretch");
+      assert.equal(nearAfterimage.visible, false, "Reduced Motion must suppress speed afterimages");
     } finally {
       rig.dispose();
     }

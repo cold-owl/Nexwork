@@ -21,6 +21,8 @@ export interface HoverVehicleUpdate {
   braking?: boolean;
   reversing?: boolean;
   reducedMotion: boolean;
+  /** Opt-in visual speed treatment; defaults on when omitted. */
+  speedEffectsEnabled?: boolean;
 }
 
 export interface HoverVehicleDebugState {
@@ -546,6 +548,45 @@ export function createHoverVehicle(): HoverVehicleRig {
   underglow.castShadow = false;
   underglow.receiveShadow = false;
 
+  // Two low-cost translucent hull/canopy echoes create a restrained directional
+  // speed smear without full-screen post-processing or extra render targets.
+  const speedGhostNearMat = material(new THREE.MeshBasicMaterial({
+    color: 0x83eaff,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  }));
+  const speedGhostFarMat = material(new THREE.MeshBasicMaterial({
+    color: 0x83eaff,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  }));
+  const createSpeedAfterimage = (name: string, ghostMaterial: THREE.Material) => {
+    const group = new THREE.Group();
+    group.name = name;
+    for (const sourceMesh of [hull, canopy]) {
+      const ghostMesh = sourceMesh.clone();
+      ghostMesh.name = name + "-" + sourceMesh.name;
+      ghostMesh.material = ghostMaterial;
+      ghostMesh.castShadow = false;
+      ghostMesh.receiveShadow = false;
+      ghostMesh.renderOrder = 3;
+      group.add(ghostMesh);
+    }
+    group.visible = false;
+    bodyPivot.add(group);
+    return group;
+  };
+  const speedGhostNear = createSpeedAfterimage("vehicle-speed-afterimage-near", speedGhostNearMat);
+  const speedGhostFar = createSpeedAfterimage("vehicle-speed-afterimage-far", speedGhostFarMat);
+
   let elapsed = 0;
   let disposed = false;
   let transitionProgress: number | null = null;
@@ -607,6 +648,21 @@ export function createHoverVehicle(): HoverVehicleRig {
       const speedRatio = clamp(Math.abs(input.speedMps) / VEHICLE_MAX_SPEED_MPS, 0, 1.4);
       const boostRatio = clamp(Math.abs(input.speedMps) / VEHICLE_BOOST_SPEED_MPS, 0, 1);
       const driftRatio = clamp(input.lateralSpeedMps / 12, -1, 1);
+      const speedEffectsEnabled = input.speedEffectsEnabled !== false && !input.reducedMotion;
+      const speedEffectRatio = speedEffectsEnabled
+        ? clamp((Math.abs(input.speedMps) - 4) / (VEHICLE_BOOST_SPEED_MPS - 4), 0, 1)
+        : 0;
+      bodyPivot.scale.set(1, 1, 1 + speedEffectRatio * 0.045);
+      const trailDirection = input.reversing ? 1 : -1;
+      const trailDistance = 0.18 + speedEffectRatio * 0.10;
+      speedGhostNear.position.z = trailDirection * trailDistance;
+      speedGhostFar.position.z = trailDirection * (trailDistance + 0.24 + speedEffectRatio * 0.10);
+      speedGhostNear.scale.z = 1 + speedEffectRatio * 0.08;
+      speedGhostFar.scale.z = 1 + speedEffectRatio * 0.12;
+      speedGhostNear.visible = speedEffectRatio > 0.05;
+      speedGhostFar.visible = speedEffectRatio > 0.18;
+      speedGhostNearMat.opacity = speedEffectRatio * 0.085;
+      speedGhostFarMat.opacity = speedEffectRatio * 0.045;
 
       root.position.set(input.x, input.y, input.z);
       root.rotation.y = input.yaw;

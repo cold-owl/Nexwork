@@ -426,6 +426,25 @@ export function SpatialSettingsPanel() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={prefs.vehicleSpeedEffects}
+              onClick={() => updatePrefs({ vehicleSpeedEffects: !prefs.vehicleSpeedEffects })}
+              className="w-full py-3 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-surface/35 transition-colors px-1"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-ink">Vehicle speed effects</div>
+                <div className="text-[11px] text-ink-muted">Subtle hull stretch and trailing afterimage at high speed</div>
+              </div>
+              <span
+                className={`font-mono text-[10.5px] uppercase tracking-[0.12em] shrink-0 ${
+                  prefs.vehicleSpeedEffects ? 'text-accent' : 'text-ink-muted'
+                }`}
+              >
+                {prefs.vehicleSpeedEffects ? 'On' : 'Off'}
+              </span>
+            </button>
           </div>
         </div>
         <div className="mt-5 border-y border-line py-3.5">

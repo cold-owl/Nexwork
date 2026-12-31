@@ -21,6 +21,7 @@ describe('NOCTURNE Phase 5 — Personalization & Adaptive Experience', () => {
       preferredLayout: 'invalid',
       interfaceDensity: 'compact',
       reducedMotionOverride: 'reduced',
+      vehicleSpeedEffects: false,
       presenceVisibility: 'team',
       availability: 'focusing',
       statusMessage: '  <script>alert(1)</script> Working\u0000\nnow  ',
@@ -33,6 +34,7 @@ describe('NOCTURNE Phase 5 — Personalization & Adaptive Experience', () => {
     assert.equal(clean.preferredLayout, 'split');
     assert.equal(clean.interfaceDensity, 'compact');
     assert.equal(clean.reducedMotionOverride, 'reduced');
+    assert.equal(clean.vehicleSpeedEffects, false);
     assert.equal(clean.presenceVisibility, 'team');
     assert.equal(clean.availability, 'focusing');
     assert.equal(clean.avatarColorHex, DEFAULT_PERSONALIZATION_PREFS.avatarColorHex);
@@ -45,11 +47,13 @@ describe('NOCTURNE Phase 5 — Personalization & Adaptive Experience', () => {
     const patch = sanitizePersonalizationPrefsPatch({
       availability: 'busy',
       presenceVisibility: 'team',
+      vehicleSpeedEffects: false,
       unknownPreference: 'ignore-me',
     });
     assert.deepEqual(patch, {
       availability: 'busy',
       presenceVisibility: 'team',
+      vehicleSpeedEffects: false,
     });
     assert.deepEqual(sanitizePersonalizationPrefsPatch({}), {});
     assert.deepEqual(sanitizePersonalizationPrefsPatch(['invalid']), {});
@@ -59,6 +63,7 @@ describe('NOCTURNE Phase 5 — Personalization & Adaptive Experience', () => {
     const parsed = parsePersonalizationPrefs('{not-json');
     assert.equal(parsed.preferredStartDistrict, 'central-nexus');
     assert.equal(parsed.avatarColorHex, AVATAR_COAT_PALETTE[2]);
+    assert.equal(parsed.vehicleSpeedEffects, true, 'legacy preferences default to the new effect enabled');
   });
 
   it('toggles valid favorite rooms and ignores unknown room ids', () => {
