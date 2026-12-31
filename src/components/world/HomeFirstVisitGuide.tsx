@@ -204,7 +204,7 @@ export function HomeFirstVisitGuide({ enabled }: { enabled: boolean }) {
                   <p className="text-[12px] font-bold">World controls</p>
                   <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {[
-                      ['W A S D', 'Move'],
+                      ['WASD', 'Move'],
                       ['E', 'Interact'],
                       ['V', 'Drive / walk'],
                       ['1', 'First-person'],
