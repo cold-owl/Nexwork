@@ -7,6 +7,8 @@ import {
   NOCTURNE_BUILDING_STANDARD,
   computeBridgeRampTransform,
   splitFacadeSpanAroundOpening,
+  getBuildingEntranceCorridorBounds,
+  intersectsLocalXZBounds,
   validatePhysicsWorldColliders,
 } from './worldGeometryManifest.ts';
 import { getBuildingExteriorExitSpawnWorld, locatePlayerInWorld, MEGABUILDING_SPECS, buildMasterPhysicsWorld } from './nocturneBuildingSpecs.ts';
@@ -154,6 +156,79 @@ test('every megabuilding has a real three-piece entrance cutout and a full shell
     for (const side of ['north', 'south', 'east', 'west'] as const) {
       if (side === building.entranceSide) continue;
       assert.ok(building.walls.some((w) => w.id === `${building.districtId}:ext:${side}`), `${building.districtId} missing ${side} exterior wall`);
+    }
+  }
+});
+
+test('all four facades have continuous wall coverage outside a true full-height entrance opening', () => {
+  for (const building of MEGABUILDING_SPECS) {
+    const facadeSides = ['north', 'south', 'east', 'west'] as const;
+    for (const side of facadeSides) {
+      const isHorizontal = side === 'north' || side === 'south';
+      const span = isHorizontal ? building.widthM : building.depthM;
+      const facadePosition =
+        side === 'north' ? -building.depthM * 0.5 :
+        side === 'south' ? building.depthM * 0.5 :
+        side === 'west' ? -building.widthM * 0.5 :
+        building.widthM * 0.5;
+      const isEntrance = side === building.entranceSide;
+      const wallSegments = building.walls.filter((wall) =>
+        wall.kind === 'exterior' &&
+        wall.id.startsWith(`${building.districtId}:ext:${side}`) &&
+        (isHorizontal
+          ? Math.abs(wall.z - facadePosition) <= building.wallThicknessM
+          : Math.abs(wall.x - facadePosition) <= building.wallThicknessM),
+      );
+      assert.ok(wallSegments.length > 0, `${building.districtId} ${side} facade has no wall segments`);
+
+      for (let along = -span * 0.5 + 0.5; along <= span * 0.5 - 0.5; along += 1) {
+        const coveredAtStandingHeight = wallSegments.some((wall) => {
+          const center = isHorizontal ? wall.x : wall.z;
+          const extent = isHorizontal ? wall.w : wall.d;
+          const minY = wall.y - wall.h * 0.5;
+          const maxY = wall.y + wall.h * 0.5;
+          return (
+            along >= center - extent * 0.5 - 1e-6 &&
+            along <= center + extent * 0.5 + 1e-6 &&
+            minY <= 1.0 &&
+            maxY >= 1.0
+          );
+        });
+        const insideDoorOpening = isEntrance && Math.abs(along) < building.doorWidthM * 0.5;
+        assert.equal(
+          coveredAtStandingHeight,
+          !insideDoorOpening,
+          `${building.districtId} ${side} facade at ${along.toFixed(1)}m has ${coveredAtStandingHeight ? 'a wall in the door opening' : 'a missing wall section'}`,
+        );
+      }
+    }
+  }
+});
+
+test('no ground-floor interior partition wall intersects any of the nine facade-specific entrance corridors', () => {
+  for (const building of MEGABUILDING_SPECS) {
+    const corridor = getBuildingEntranceCorridorBounds({
+      widthM: building.widthM,
+      depthM: building.depthM,
+      atriumWidthM: building.atriumWidthM,
+      atriumDepthM: building.atriumDepthM,
+      doorWidthM: building.doorWidthM,
+      entranceSide: building.entranceSide,
+    });
+    for (const wall of building.walls) {
+      if (wall.kind !== 'partition') continue;
+      // Only partitions whose volume reaches the standing player height can block entry.
+      if (wall.y - wall.h * 0.5 > 1.8 || wall.y + wall.h * 0.5 < 0) continue;
+      assert.equal(
+        intersectsLocalXZBounds({
+          minX: wall.x - wall.w * 0.5,
+          maxX: wall.x + wall.w * 0.5,
+          minZ: wall.z - wall.d * 0.5,
+          maxZ: wall.z + wall.d * 0.5,
+        }, corridor),
+        false,
+        `${building.districtId} ground-floor partition ${wall.id} obstructs its ${building.entranceSide} entrance corridor`,
+      );
     }
   }
 });
