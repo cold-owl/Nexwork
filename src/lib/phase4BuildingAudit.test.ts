@@ -190,11 +190,12 @@ test('W from Atlas hands control to physical free-roam without consuming the for
   assert.ok(hud.includes('NOCTURNE_START_ROAM_EVENT'), 'the HUD owns the view-mode and camera-mode transition');
   assert.ok(hud.includes("setViewMode('district')"), 'the City Atlas must leave overview mode');
   assert.ok(hud.includes("setWorkspaceMode('explore')"), 'the destination workspace must not block movement');
-  assert.ok(hud.includes('detail: { districtId, intentAlreadySet: true, forceWalk: true }'), 'the player must arrive at the selected physical plaza in first-person mode');
+  assert.ok(hud.includes("forceWalk: true, cameraMode: 'first-person'") || hud.includes('forceWalk: true, cameraMode'), 'the default Atlas walk entry must request a walking perspective');
   assert.ok(canvas.includes('if (custom.detail?.forceWalk)'));
-  assert.ok(canvas.includes("settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };"));
-  assert.ok(canvas.includes("prevCameraMode = 'first-person';"), 'settings sync must not release the initiating W key');
-  assert.ok(canvas.includes("cameraOrch.mode = 'first-person';"));
+  assert.ok(canvas.includes("custom.detail.cameraMode === 'third-person' ? 'third-person' : 'first-person'"), 'the synchronous spawn must preserve the requested first- or third-person perspective');
+  assert.ok(canvas.includes("settingsRef.current = { ...settingsRef.current, cameraMode: spawnCameraMode };"));
+  assert.ok(canvas.includes('prevCameraMode = spawnCameraMode;'), 'settings sync must not release the initiating W key');
+  assert.ok(canvas.includes('cameraOrch.mode = spawnCameraMode;'));
   assert.ok(hud.includes("viewMode === 'overview' && !homeRoam"), 'the Atlas hero must disappear while roaming');
 });
 
