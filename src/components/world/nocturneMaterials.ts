@@ -477,10 +477,11 @@ function createArchitecturalPbrMaps(options: {
   const base = options.metal ? [144, 158, 178] : [202, 192, 174];
   // Periodic value noise avoids visible seams when the maps repeat across large surfaces.
   const noiseSize = 32;
-  const makeNoiseGrid = () => Float32Array.from(
-    { length: noiseSize * noiseSize },
-    () => rng() - 0.5,
-  );
+  const makeNoiseGrid = () => {
+    const grid = new Float32Array(noiseSize * noiseSize);
+    for (let i = 0; i < grid.length; i++) grid[i] = rng() - 0.5;
+    return grid;
+  };
   const colorNoise = makeNoiseGrid();
   const roughNoise = makeNoiseGrid();
   const metalNoise = makeNoiseGrid();
