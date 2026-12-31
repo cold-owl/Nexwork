@@ -12,6 +12,8 @@ import {
   civicPlazaLocalToWorldAABB,
   getAtriumFixtureLocalBoxes,
   intersectsLocalXZBounds,
+  normalizeSpanOpenings,
+  subtractSpanOpeningsFromSpan,
   validatePhysicsWorldColliders,
 } from './worldGeometryManifest.ts';
 import { getBuildingExteriorExitSpawnWorld, locatePlayerInWorld, MEGABUILDING_SPECS, buildMasterPhysicsWorld } from './nocturneBuildingSpecs.ts';
@@ -232,6 +234,20 @@ test('every megabuilding has a real three-piece entrance cutout and a full shell
   }
 });
 
+test('span opening subtraction preserves wall wings beside merged doorway/corridor gaps', () => {
+  const openings = normalizeSpanOpenings(-10, 10, [
+    { min: -3.5, max: 2 },
+    { min: 1.5, max: 5 },
+    { min: 20, max: 22 },
+  ]);
+  assert.deepEqual(openings, [{ min: -3.5, max: 5 }]);
+  assert.deepEqual(
+    subtractSpanOpeningsFromSpan(-10, 10, openings),
+    [{ min: -10, max: -3.5 }, { min: 5, max: 10 }],
+  );
+  assert.deepEqual(subtractSpanOpeningsFromSpan(-2, 2, [{ min: -4, max: 4 }]), []);
+});
+
 test('all four facades have continuous wall coverage outside a true full-height entrance opening', () => {
   for (const building of MEGABUILDING_SPECS) {
     const facadeSides = ['north', 'south', 'east', 'west'] as const;
@@ -430,6 +446,65 @@ test('interrupting a camera-owned building exit atomically places the physical p
   assert.match(canvas, /activeInteriorDistrictId = null/);
   assert.match(canvas, /emitAtlasState\('BUILDING_OVERVIEW', districtId\)/);
   assert.match(canvas, /placePlayerAtBuildingExterior\(districtId\)/);
+});
+
+test('room front walls retain side panels and upper headers around room and public approach openings', () => {
+  for (const building of MEGABUILDING_SPECS) {
+    const corridor = getBuildingEntranceCorridorBounds({
+      widthM: building.widthM,
+      depthM: building.depthM,
+      atriumWidthM: building.atriumWidthM,
+      atriumDepthM: building.atriumDepthM,
+      doorWidthM: building.doorWidthM,
+      entranceSide: building.entranceSide,
+    });
+    const floorHeightM = building.floors.length > 1
+      ? building.floors[1].elevationY - building.floors[0].elevationY
+      : NOCTURNE_BUILDING_STANDARD.envelope.floorHeightStandardM;
+    const roomPartH = floorHeightM - 0.6;
+
+    for (const room of building.rooms) {
+      if (room.id === 'cn-arrival-atrium' || room.id === 'ac-entrance') continue;
+      const minX = room.minX, maxX = room.maxX;
+      const minZ = room.minZ, maxZ = room.maxZ;
+      const width = maxX - minX;
+      if (width < 7.5) continue;
+
+      const centerX = (minX + maxX) * 0.5;
+      const frontZ = room.doorFacing === 'south' ? maxZ - 0.25 : minZ + 0.25;
+      const portalW = Math.min(5.2, Math.max(3.4, width * 0.44));
+      const openings = [{ min: centerX - portalW * 0.5, max: centerX + portalW * 0.5 }];
+      if (
+        room.floorIndex === 0 &&
+        corridor.minZ <= frontZ + 0.19 &&
+        corridor.maxZ >= frontZ - 0.19
+      ) {
+        const publicOpening = { min: Math.max(minX, corridor.minX), max: Math.min(maxX, corridor.maxX) };
+        if (publicOpening.max - publicOpening.min > 0.2) openings.push(publicOpening);
+      }
+      const merged = normalizeSpanOpenings(minX, maxX, openings);
+      const expected = subtractSpanOpeningsFromSpan(minX, maxX, merged, 0.2);
+      const sideWalls = building.walls.filter((wall) => wall.id.startsWith(`${room.id}:front:side:`));
+      const lintels = building.walls.filter((wall) => wall.id.startsWith(`${room.id}:front:lintel`));
+      const floor = building.floors.find((entry) => entry.index === room.floorIndex)!;
+
+      assert.equal(sideWalls.length, expected.length, `${room.id} lost a front-wall side panel`);
+      for (let i = 0; i < expected.length; i++) {
+        assert.ok(Math.abs(sideWalls[i].x - (expected[i].min + expected[i].max) * 0.5) < 1e-6);
+        assert.ok(Math.abs(sideWalls[i].w - (expected[i].max - expected[i].min)) < 1e-6);
+        assert.equal(sideWalls[i].z, frontZ);
+        assert.ok(sideWalls[i].y - sideWalls[i].h * 0.5 <= floor.elevationY + 1e-6);
+        assert.ok(sideWalls[i].y + sideWalls[i].h * 0.5 >= floor.elevationY + roomPartH - 1e-6);
+      }
+      assert.equal(lintels.length, merged.length, `${room.id} is missing a wall header`);
+      for (const opening of merged) {
+        const lintel = lintels.find((wall) => Math.abs(wall.x - (opening.min + opening.max) * 0.5) < 1e-6);
+        assert.ok(lintel, `${room.id} has an unheaded opening`);
+        assert.ok(lintel.y - lintel.h * 0.5 >= floor.elevationY + 3.25 - 1e-6);
+        assert.ok(lintel.y + lintel.h * 0.5 <= floor.elevationY + roomPartH + 1e-6);
+      }
+    }
+  }
 });
 
 test('bridge ramp visual top surface aligns exactly with ground (0m) and physics deckTopY (6.9m)', () => {

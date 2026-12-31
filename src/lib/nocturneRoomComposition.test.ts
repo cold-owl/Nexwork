@@ -112,6 +112,24 @@ test('all generated room pinboards are mounted flush to real walls and stay clea
           `${comp.roomId} board overlaps the main entrance approach`,
         );
       }
+      const roomWidth = bounds.maxX - bounds.minX;
+      const roomDepth = bounds.maxZ - bounds.minZ;
+      const roomCenterX = (bounds.minX + bounds.maxX) * 0.5;
+      const northBand = room.doorFacing === 'south';
+      const roomDoorWidth = Math.min(5.2, Math.max(3.4, roomWidth * 0.44));
+      const roomDoorFrontZ = northBand ? bounds.maxZ - 0.25 : bounds.minZ + 0.25;
+      const approachDepth = Math.min(5.0, Math.max(3.0, roomDepth * 0.38));
+      const roomDoorApproach = {
+        minX: roomCenterX - roomDoorWidth * 0.5 - 0.45,
+        maxX: roomCenterX + roomDoorWidth * 0.5 + 0.45,
+        minZ: northBand ? roomDoorFrontZ - approachDepth : roomDoorFrontZ - 0.3,
+        maxZ: northBand ? roomDoorFrontZ + 0.3 : roomDoorFrontZ + approachDepth,
+      };
+      assert.equal(
+        intersectsLocalXZBounds(boardFootprint, roomDoorApproach),
+        false,
+        `${comp.roomId} board blocks its own room doorway approach`,
+      );
       assert.ok(board.y - board.h * 0.5 > comp.dimensions.floorY + 0.4);
       assert.ok(board.y + board.h * 0.5 < comp.ceilingDetails.elevationY - 0.3);
     }

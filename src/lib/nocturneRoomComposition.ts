@@ -476,6 +476,19 @@ export function buildRoomComposition(
     ? 3.2
     : Math.min(3.2, Math.max(2.15, clearHeightM * 0.62));
   const hudCenterY = isLivePortalRoom ? 2.05 : floorY + Math.min(2.2, 0.55 + hudH * 0.5);
+  const roomPortalWidthM = rW >= 7.5
+    ? Math.min(5.2, Math.max(3.4, rW * 0.44))
+    : 0;
+  const roomFrontZ = isNorthBand ? rMaxZ - 0.25 : rMinZ + 0.25;
+  const roomDoorApproachDepthM = Math.min(5.0, Math.max(3.0, rD * 0.38));
+  const roomDoorApproach = !isAtrium && roomPortalWidthM > 0
+    ? {
+        minX: rCx - roomPortalWidthM * 0.5 - 0.45,
+        maxX: rCx + roomPortalWidthM * 0.5 + 0.45,
+        minZ: isNorthBand ? roomFrontZ - roomDoorApproachDepthM : roomFrontZ - 0.3,
+        maxZ: isNorthBand ? roomFrontZ + 0.3 : roomFrontZ + roomDoorApproachDepthM,
+      }
+    : null;
 
   const overlapsEntranceAxis = Boolean(
     entranceCorridor &&
@@ -559,13 +572,20 @@ export function buildRoomComposition(
     const fx = isAtrium ? item.x : clampX(item.x, item.w * 0.5, rMinX, rMaxX, 0.72);
     const fz = isAtrium ? item.z : clampZ(item.z, item.d * 0.5, rMinZ, rMaxZ, 0.85);
     const footprint = getRotatedPlacementBounds({ ...item, x: fx, z: fz });
-    if (entranceCorridor && intersectsLocalXZBounds(footprint, entranceCorridor)) return;
+    if (
+      (entranceCorridor && intersectsLocalXZBounds(footprint, entranceCorridor)) ||
+      (roomDoorApproach && intersectsLocalXZBounds(footprint, roomDoorApproach))
+    ) return;
     furniture.push({ ...item, id: `${room.roomId}:${suffix}`, x: fx, z: fz });
   };
 
   const addProp = (prop: Omit<CompositionPropPlacement, 'id'>, suffix: string) => {
     // Both furniture and visual props use the same exact rotated-footprint test.
-    if (entranceCorridor && intersectsLocalXZBounds(getRotatedPlacementBounds(prop), entranceCorridor)) return;
+    const footprint = getRotatedPlacementBounds(prop);
+    if (
+      (entranceCorridor && intersectsLocalXZBounds(footprint, entranceCorridor)) ||
+      (roomDoorApproach && intersectsLocalXZBounds(footprint, roomDoorApproach))
+    ) return;
     secondaryProps.push({ ...prop, id: `${room.roomId}:prop:${suffix}` });
   };
 

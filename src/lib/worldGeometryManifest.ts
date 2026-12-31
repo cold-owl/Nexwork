@@ -276,6 +276,66 @@ export function getCivicPlazaWaterSurfaceY(
   return pool.waterCenterY + pool.waterH * 0.5 + clearance;
 }
 
+export interface SpanInterval {
+  min: number;
+  max: number;
+}
+
+/** Clip, sort, and merge overlapping door/approach openings along a wall span. */
+export function normalizeSpanOpenings(
+  spanMin: number,
+  spanMax: number,
+  openings: readonly SpanInterval[],
+): SpanInterval[] {
+  if (!Number.isFinite(spanMin) || !Number.isFinite(spanMax) || spanMax <= spanMin) return [];
+  const clipped = openings
+    .filter((opening) =>
+      Number.isFinite(opening.min) &&
+      Number.isFinite(opening.max) &&
+      opening.max > opening.min,
+    )
+    .map((opening) => ({
+      min: Math.max(spanMin, Math.min(spanMax, opening.min)),
+      max: Math.max(spanMin, Math.min(spanMax, opening.max)),
+    }))
+    .filter((opening) => opening.max - opening.min > 1e-6)
+    .sort((a, b) => a.min - b.min || a.max - b.max);
+
+  const merged: SpanInterval[] = [];
+  for (const opening of clipped) {
+    const previous = merged[merged.length - 1];
+    if (previous && opening.min <= previous.max + 1e-6) {
+      previous.max = Math.max(previous.max, opening.max);
+    } else {
+      merged.push({ ...opening });
+    }
+  }
+  return merged;
+}
+
+/** Return the wall sections remaining after one or more doorway/corridor openings. */
+export function subtractSpanOpeningsFromSpan(
+  spanMin: number,
+  spanMax: number,
+  openings: readonly SpanInterval[],
+  minimumSegmentM = 0.2,
+): SpanInterval[] {
+  if (!Number.isFinite(minimumSegmentM) || minimumSegmentM < 0) return [];
+  const merged = normalizeSpanOpenings(spanMin, spanMax, openings);
+  const segments: SpanInterval[] = [];
+  let cursor = spanMin;
+  for (const opening of merged) {
+    if (opening.min - cursor >= minimumSegmentM) {
+      segments.push({ min: cursor, max: opening.min });
+    }
+    cursor = Math.max(cursor, opening.max);
+  }
+  if (spanMax - cursor >= minimumSegmentM) {
+    segments.push({ min: cursor, max: spanMax });
+  }
+  return segments;
+}
+
 /** Compute the plaza group's world origin and Y rotation matching `buildCivicEntrancePlaza()`. */
 export function getCivicPlazaFrame(spec: PlazaHostSpec): {
   originX: number;

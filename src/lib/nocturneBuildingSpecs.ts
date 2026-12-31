@@ -60,6 +60,8 @@ import {
 import {
   getBuildingEntranceCorridorBounds,
   intersectsLocalXZBounds,
+  normalizeSpanOpenings,
+  subtractSpanOpeningsFromSpan,
 } from './worldGeometryManifest';
 import {
   civicPlazaLocalToWorldAABB,
@@ -938,75 +940,103 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
           const divX = rMinX - 0.6;
           const divDepth = Math.max(4, rD - 1.4);
           const divCz = isNorthBand ? rMinZ + divDepth * 0.5 : rMaxZ - divDepth * 0.5;
-          const dividerIntersectsEntry = fi === 0 && intersectsLocalXZBounds(
-            {
-              minX: divX - 0.18,
-              maxX: divX + 0.18,
-              minZ: divCz - divDepth * 0.5,
-              maxZ: divCz + divDepth * 0.5,
-            },
-            mainEntranceCorridor,
+          const dividerMinZ = divCz - divDepth * 0.5;
+          const dividerMaxZ = divCz + divDepth * 0.5;
+          const dividerFootprint = {
+            minX: divX - 0.18,
+            maxX: divX + 0.18,
+            minZ: dividerMinZ,
+            maxZ: dividerMaxZ,
+          };
+          const dividerIntersectsEntry =
+            fi === 0 && intersectsLocalXZBounds(dividerFootprint, mainEntranceCorridor);
+          const dividerOpenings = dividerIntersectsEntry
+            ? normalizeSpanOpenings(dividerMinZ, dividerMaxZ, [{
+                min: mainEntranceCorridor.minZ,
+                max: mainEntranceCorridor.maxZ,
+              }])
+            : [];
+          const dividerSegments = subtractSpanOpeningsFromSpan(
+            dividerMinZ,
+            dividerMaxZ,
+            dividerOpenings,
+            0.45,
           );
-          if (!dividerIntersectsEntry) {
+          dividerSegments.forEach((segment, segmentIndex) => {
             walls.push({
-              id: `${r.roomId}:div:w`,
+              id: segmentIndex === 0
+                ? `${r.roomId}:div:w`
+                : `${r.roomId}:div:w:${segmentIndex}`,
               x: divX,
               y: flY + roomPartH * 0.5,
-              z: divCz,
+              z: (segment.min + segment.max) * 0.5,
               w: 0.36,
               h: roomPartH,
-              d: divDepth,
+              d: segment.max - segment.min,
               kind: 'partition',
             });
-          }
+          });
         }
 
-        // Skip placing a front wall across the North/South entrance corridor axis so walking straight in works cleanly!
-        const overlapsEntranceAxis =
-          fi === 0 &&
-          intersectsLocalXZBounds(
-            { minX: rMinX, maxX: rMaxX, minZ: rMinZ, maxZ: rMaxZ },
-            mainEntranceCorridor,
-          );
-
-        // Enclosed room front walls flanking a framed doorway portal + overhead header lintel
-        if (!overlapsEntranceAxis && rW >= 7.5) {
+        // Preserve every room front wall. Cut only the room door and the exact
+        // public-approach overlap from the wall span.
+        if (rW >= 7.5) {
           const portalW = Math.min(5.2, Math.max(3.4, rW * 0.44));
-          const sideW = Math.max(0.8, (rW - portalW) * 0.5);
           const frontZ = isNorthBand ? rMaxZ - 0.25 : rMinZ + 0.25;
-          const lintelH = Math.max(0.6, roomPartH - portalClearH);
-          walls.push(
-            {
-              id: `${r.roomId}:front:l`,
-              x: rMinX + sideW * 0.5,
-              y: flY + roomPartH * 0.5,
-              z: frontZ,
-              w: sideW,
-              h: roomPartH,
-              d: 0.34,
-              kind: 'partition',
-            },
-            {
-              id: `${r.roomId}:front:r`,
-              x: rMaxX - sideW * 0.5,
-              y: flY + roomPartH * 0.5,
-              z: frontZ,
-              w: sideW,
-              h: roomPartH,
-              d: 0.34,
-              kind: 'partition',
-            },
-            {
-              id: `${r.roomId}:front:lintel`,
-              x: rCx,
-              y: flY + portalClearH + lintelH * 0.5,
-              z: frontZ,
-              w: portalW + 0.12,
-              h: lintelH,
-              d: 0.38,
-              kind: 'partition',
-            },
+          const wallHalfDepth = 0.19;
+          const openings = [{
+            min: rCx - portalW * 0.5,
+            max: rCx + portalW * 0.5,
+          }];
+          const publicApproachTouchesFront =
+            fi === 0 &&
+            mainEntranceCorridor.minZ <= frontZ + wallHalfDepth &&
+            mainEntranceCorridor.maxZ >= frontZ - wallHalfDepth;
+          if (publicApproachTouchesFront) {
+            const publicOpening = {
+              min: Math.max(rMinX, mainEntranceCorridor.minX),
+              max: Math.min(rMaxX, mainEntranceCorridor.maxX),
+            };
+            if (publicOpening.max - publicOpening.min > 0.2) openings.push(publicOpening);
+          }
+
+          const mergedOpenings = normalizeSpanOpenings(rMinX, rMaxX, openings);
+          const frontWallSegments = subtractSpanOpeningsFromSpan(
+            rMinX,
+            rMaxX,
+            mergedOpenings,
+            0.2,
           );
+          frontWallSegments.forEach((segment, segmentIndex) => {
+            walls.push({
+              id: `${r.roomId}:front:side:${segmentIndex}`,
+              x: (segment.min + segment.max) * 0.5,
+              y: flY + roomPartH * 0.5,
+              z: frontZ,
+              w: segment.max - segment.min,
+              h: roomPartH,
+              d: 0.34,
+              kind: 'partition',
+            });
+          });
+
+          const lintelH = roomPartH - portalClearH;
+          if (lintelH > 0.2) {
+            mergedOpenings.forEach((opening, openingIndex) => {
+              walls.push({
+                id: openingIndex === 0
+                  ? `${r.roomId}:front:lintel`
+                  : `${r.roomId}:front:lintel:${openingIndex}`,
+                x: (opening.min + opening.max) * 0.5,
+                y: flY + portalClearH + lintelH * 0.5,
+                z: frontZ,
+                w: opening.max - opening.min + 0.12,
+                h: lintelH,
+                d: 0.38,
+                kind: 'partition',
+              });
+            });
+          }
         }
 
         // Sync colliders directly from the room's composition furniture list
