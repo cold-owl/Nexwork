@@ -51,8 +51,11 @@ test('active World builders retain toon shading with only two shared PBR archite
   const materialSource = stripComments(read('src/components/world/nocturneMaterials.ts'));
   const pbrAllocations = materialSource.match(/new\s+THREE\.MeshStandardMaterial\b/g) ?? [];
   assert.equal(pbrAllocations.length, 2, 'only one shared stone and one shared metal PBR material may exist');
-  assert.match(materialSource, /const architecturalStoneDetail = track\(new THREE\.MeshStandardMaterial/);
-  assert.match(materialSource, /const architecturalMetalDetail = track\(new THREE\.MeshStandardMaterial/);
+  assert.match(materialSource, /architecturalStoneDetail = track\(new THREE\.MeshStandardMaterial/);
+  assert.match(materialSource, /architecturalMetalDetail = track\(new THREE\.MeshStandardMaterial/);
+  assert.match(materialSource, /if \(pbrTextureSize >= 64\)/);
+  assert.match(materialSource, /architecturalStoneDetail = makeToon/);
+  assert.match(materialSource, /architecturalMetalDetail = makeToon/);
   assert.match(materialSource, /normalMap:/);
   assert.match(materialSource, /roughnessMap:/);
   assert.match(materialSource, /metalnessMap:/);
