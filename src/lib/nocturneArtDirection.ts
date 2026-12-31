@@ -10,9 +10,11 @@
  * - Daytime: Warm vellum paper, fountain-ink outlines, limestone/travertine/sage/mineral pigments.
  * - Evening: Golden-hour gouache, apricot horizon wash, warm lantern pools, violet-slate shadows.
  * - Night: Twilight ink, slate-indigo skies (never pure black), crisp chalk highlights, amber beacons.
- * - Strictly ONE shading model across all 3D architecture & interiors: stepped 4-band
+ * - Primary shading model for architectural massing and interiors: stepped 4-band
  *   cel shading (`MeshToonMaterial`) with subtle gouache Canvas2D grain & ink linework.
- *   Metallic PBR (`MeshStandardMaterial`) is retired from the live masterplan world.
+ * - Restrained `MeshStandardMaterial` detail accents are allowed on close-up stone/metal
+ *   thresholds, portal frames, and hardware with shared procedural maps. Never apply
+ *   full-strength PBR to major silhouettes or broad facade masses.
  */
 
 import {
