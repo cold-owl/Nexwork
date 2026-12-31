@@ -481,9 +481,12 @@ test('room front walls retain side panels and upper headers around room and publ
       : NOCTURNE_BUILDING_STANDARD.envelope.floorHeightStandardM;
     const roomPartH = floorHeightM - 0.6;
 
+    const generatedRoomIds = new Set(building.compositions.map((composition) => composition.roomId));
     for (const room of building.rooms) {
-      // Fallback atrium labels are location metadata only; they are not
-      // generated perimeter rooms and therefore have no front-door wall.
+      // Validate only physical generated room compositions. Fallback atrium labels,
+      // the Commons cafeteria zone, and other location aliases are metadata rather
+      // than perimeter rooms with a generated front wall.
+      if (!generatedRoomIds.has(room.id)) continue;
       if (
         room.id === 'cn-arrival-atrium' ||
         room.id === 'ac-entrance' ||
