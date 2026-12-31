@@ -11,6 +11,7 @@ import {
   getCivicPlazaLocalBoxes,
   civicPlazaLocalToWorldAABB,
   getAtriumFixtureLocalBoxes,
+  getAtriumSideWallPinboardCenterZ,
   intersectsLocalXZBounds,
   normalizeSpanOpenings,
   subtractSpanOpeningsFromSpan,
@@ -18,6 +19,8 @@ import {
 } from './worldGeometryManifest.ts';
 import { getBuildingExteriorExitSpawnWorld, getPlazaSpawnWorld, locatePlayerInWorld, MEGABUILDING_SPECS, buildMasterPhysicsWorld } from './nocturneBuildingSpecs.ts';
 import { ALL_MASTERPLAN_DISTRICT_IDS, DISTRICT_ART_DIRECTION } from './nocturneArtDirection.ts';
+import { buildDistrictChoreographyPath } from './nocturneChoreography.ts';
+import { getMasterplanCenterWorld, getMasterplanDistrictById } from './nocturneMasterplan.ts';
 
 function readProjectFile(relPath: string): string {
   return fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
@@ -226,6 +229,63 @@ test('Academy has a visible two-way south portal with a reachable exterior exit 
   assert.match(architecture, /portalJambX/);
   assert.match(architecture, /architecturalStoneDetail/);
   assert.match(architecture, /architecturalMetalDetail/);
+});
+
+test('atrium pinboards stay outside every public entrance lane and the Academy exit starts deep inside', () => {
+  for (const spec of MEGABUILDING_SPECS) {
+    const boardZ = getAtriumSideWallPinboardCenterZ({
+      entranceSide: spec.entranceSide,
+      atriumDepthM: spec.atriumDepthM,
+      doorWidthM: spec.doorWidthM,
+      pinboardWidthM: 4.84,
+    });
+    const corridor = getBuildingEntranceCorridorBounds({
+      widthM: spec.widthM,
+      depthM: spec.depthM,
+      atriumWidthM: spec.atriumWidthM,
+      atriumDepthM: spec.atriumDepthM,
+      doorWidthM: spec.doorWidthM,
+      entranceSide: spec.entranceSide,
+    });
+
+    for (const side of [-1, 1]) {
+      const boardX = side * (spec.atriumWidthM * 0.5 - 0.32);
+      const footprint = {
+        minX: boardX - 0.07,
+        maxX: boardX + 0.07,
+        minZ: boardZ - 2.42,
+        maxZ: boardZ + 2.42,
+      };
+      assert.equal(
+        intersectsLocalXZBounds(footprint, corridor),
+        false,
+        `${spec.districtId} atrium pinboard intersects its ${spec.entranceSide} entrance corridor`,
+      );
+    }
+  }
+
+  const academy = MEGABUILDING_SPECS.find((spec) => spec.districtId === 'the-academy');
+  assert.ok(academy);
+  const academyBoardZ = getAtriumSideWallPinboardCenterZ({
+    entranceSide: academy.entranceSide,
+    atriumDepthM: academy.atriumDepthM,
+    doorWidthM: academy.doorWidthM,
+    pinboardWidthM: 4.84,
+  });
+  assert.ok(academyBoardZ < -7, 'south-facing Academy boards must move to the far/north side of the atrium');
+
+  const district = getMasterplanDistrictById('the-academy');
+  const center = getMasterplanCenterWorld(district);
+  const exitPath = buildDistrictChoreographyPath('the-academy', 'exit');
+  const firstInteriorWaypointZ = exitPath.positions[0].z - center.z;
+  assert.ok(firstInteriorWaypointZ < 12, 'Academy exit staging must begin deeper inside the atrium');
+  assert.ok(
+    academy.depthM * 0.5 - firstInteriorWaypointZ > 25,
+    'The exit choreography must clear the south doorway before staging its interior reveal',
+  );
+
+  const architecture = readProjectFile('src/components/world/nocturneArchitectureBuilder.ts');
+  assert.ok(architecture.includes('getAtriumSideWallPinboardCenterZ'));
 });
 
 test('live NOCTURNE architecture exposes shared albedo, normal, roughness, metalness and AO maps', () => {

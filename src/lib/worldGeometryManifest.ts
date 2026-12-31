@@ -136,6 +136,42 @@ export function getBuildingEntranceCorridorBounds(
   }
 }
 
+/**
+ * Choose the far-side wall position for atrium pinboards.
+ *
+ * North/south entrances move boards to the opposite end of the atrium.
+ * East/west entrances keep the board footprint outside the central door
+ * approach lane. The returned center accounts for the full timber frame.
+ */
+export function getAtriumSideWallPinboardCenterZ(input: {
+  entranceSide: FacadeOrientation;
+  atriumDepthM: number;
+  doorWidthM: number;
+  pinboardWidthM?: number;
+  clearanceM?: number;
+}): number {
+  const halfDepth = Number.isFinite(input.atriumDepthM)
+    ? Math.max(0, input.atriumDepthM * 0.5)
+    : 0;
+  const boardWidth = Number.isFinite(input.pinboardWidthM)
+    ? Math.max(0.5, input.pinboardWidthM ?? 4.84)
+    : 4.84;
+  const clearance = Number.isFinite(input.clearanceM)
+    ? Math.max(0.35, input.clearanceM ?? 0.8)
+    : 0.8;
+  const halfDoorCorridor = Math.max(
+    0.5,
+    (Number.isFinite(input.doorWidthM) ? input.doorWidthM : 8.4) * 0.5 + 0.55,
+  );
+  const maximumCenterOffset = Math.max(0, halfDepth - boardWidth * 0.5 - clearance);
+  const doorLaneClearance = input.entranceSide === 'east' || input.entranceSide === 'west'
+    ? halfDoorCorridor + boardWidth * 0.5 + clearance
+    : 0;
+  const desiredOffset = Math.max(halfDepth * 0.72, doorLaneClearance);
+  const centerOffset = Math.min(maximumCenterOffset, desiredOffset);
+  return input.entranceSide === 'north' ? centerOffset : -centerOffset;
+}
+
 /** True only when two horizontal footprints overlap by positive area. */
 export function intersectsLocalXZBounds(a: LocalXZBounds, b: LocalXZBounds): boolean {
   return (

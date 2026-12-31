@@ -541,7 +541,9 @@ export const DISTRICT_ARCHITECTURE_SPECS: Record<MasterplanDistrictId, DistrictA
 
   'the-academy': (() => {
     const portal = makeBuildingPortalEntrance('the-academy');
-    const wp = buildCoherentWaypoints(portal, { x: 0, y: 0, z: 8 }, 54, 14);
+    // Keep the reveal/exit staging deep inside the atrium. The public south
+    // doorway stays clear until the final, straight portal pass.
+    const wp = buildCoherentWaypoints(portal, { x: 0, y: 0, z: -10 }, 54, 14);
     return {
       districtId: 'the-academy',
       architecturalConcept: 'Monumental educational megastructure uniting a double-ring oculus atrium, sweeping arched 120 m Library & Mentor spire, curved Lecture Theatre shell, and elevated Lab bridges.',

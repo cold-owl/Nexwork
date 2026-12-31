@@ -20,6 +20,7 @@ import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
 import { escapeArbiter } from '../../lib/inputArbitration';
 import { useWorld } from '../../app/WorldContext';
+import { matchShortcutEvent, readDisabledShortcutIds } from '../../lib/worldShortcutRegistry';
 import {
   DISTRICT_INK_ACCENTS,
   ILLUSTRATED_PALETTES,
@@ -399,11 +400,12 @@ export function IllustratedSpatialHud() {
       setWorkspaceMode('explore');
       setViewMode('district');
       updateRenderSettings({ cameraMode: 'first-person' });
-      if (pathname === '/') {
-        setHomeRoam(true);
-        window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }));
-      }
-      window.dispatchEvent(new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, { detail: { districtId } }));
+      const homeRoamActive = pathname === '/';
+      setHomeRoam(homeRoamActive);
+      window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: homeRoamActive } }));
+      window.dispatchEvent(new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
+        detail: { districtId, intentAlreadySet: true, forceWalk: true },
+      }));
       setDirectoryOpen(false);
       setSettingsOpen(false);
     },
@@ -445,20 +447,24 @@ export function IllustratedSpatialHud() {
     [navigate, setViewMode, setWorkspaceMode],
   );
 
-  const walkCity = useCallback((districtId: MasterplanDistrictId = 'central-nexus') => {
+  const walkCity = useCallback((
+    districtId: MasterplanDistrictId = 'central-nexus',
+    cameraMode: 'first-person' | 'third-person' = 'first-person',
+  ) => {
     setDirectoryOpen(false);
     setSettingsOpen(false);
     setWorkspaceMode('explore');
     setViewMode('district');
-    updateRenderSettings({ cameraMode: 'first-person' });
-    setHomeRoam(true);
-    window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }));
+    updateRenderSettings({ cameraMode });
+    const homeRoamActive = pathname === '/';
+    setHomeRoam(homeRoamActive);
+    window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: homeRoamActive } }));
     window.dispatchEvent(
       new CustomEvent(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, {
-        detail: { districtId, intentAlreadySet: true, forceWalk: true },
+        detail: { districtId, intentAlreadySet: true, forceWalk: cameraMode === 'first-person' },
       }),
     );
-  }, [setViewMode, setWorkspaceMode, updateRenderSettings]);
+  }, [pathname, setViewMode, setWorkspaceMode, updateRenderSettings]);
 
   useEffect(() => {
     const onStartRoam = (event: Event) => {
@@ -468,6 +474,57 @@ export function IllustratedSpatialHud() {
     window.addEventListener(NOCTURNE_START_ROAM_EVENT, onStartRoam);
     return () => window.removeEventListener(NOCTURNE_START_ROAM_EVENT, onStartRoam);
   }, [walkCity]);
+
+  useEffect(() => {
+    const bindings = [
+      { id: 'world.camera.first-person', mode: 'first-person' as const },
+      { id: 'world.camera.third-person', mode: 'third-person' as const },
+      { id: 'world.camera.orbit', mode: 'orbit' as const },
+    ];
+    const onPerspectiveShortcut = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        directoryOpen ||
+        settingsOpen ||
+        hudHidden ||
+        isProjectSanctuary ||
+        (viewMode === 'district' && workspaceMode !== 'explore')
+      ) {
+        return;
+      }
+      const disabledIds = readDisabledShortcutIds();
+      const binding = bindings.find(({ id }) =>
+        matchShortcutEvent(id, event, { disabledIds }),
+      );
+      if (!binding) return;
+
+      event.preventDefault();
+      if (
+        viewMode === 'overview' &&
+        atlasSnapshot.state !== 'FIRST_PERSON_INTERIOR' &&
+        binding.mode !== 'orbit'
+      ) {
+        walkCity(atlasSnapshot.selectedDistrictId ?? activeDistrict, binding.mode);
+        return;
+      }
+      updateRenderSettings({ cameraMode: binding.mode });
+    };
+
+    window.addEventListener('keydown', onPerspectiveShortcut);
+    return () => window.removeEventListener('keydown', onPerspectiveShortcut);
+  }, [
+    activeDistrict,
+    atlasSnapshot.selectedDistrictId,
+    atlasSnapshot.state,
+    directoryOpen,
+    hudHidden,
+    isProjectSanctuary,
+    settingsOpen,
+    updateRenderSettings,
+    viewMode,
+    walkCity,
+    workspaceMode,
+  ]);
 
   const handleSelectAnchor = useCallback(
     (anchor: InteriorAnchorSpec) => {
@@ -1081,34 +1138,46 @@ export function IllustratedSpatialHud() {
             </div>
           </div>
 
-          <div className="px-5 py-3.5 border-t border-line flex items-center gap-3">
+          <div className="px-5 py-3.5 border-t border-line grid gap-2">
             <button
               type="button"
-              disabled={!atlasSelectedRoom}
-              onClick={() =>
-                atlasSelectedRoom &&
-                sendAtlasCommand({ type: 'enter-room', districtId: atlasBuilding.districtId, roomId: atlasSelectedRoom.roomId })
-              }
-              className="flex-1 min-h-[40px] rounded bg-accent-solid hover:bg-accent-solid-hover text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+              data-testid="atlas-spawn-outside"
+              onClick={() => travelToPlaza(atlasBuilding.districtId)}
+              className="w-full min-h-[40px] rounded bg-accent-solid hover:bg-accent-solid-hover text-white text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
+              title={`Spawn outside ${atlasBuilding.name} in the public plaza`}
             >
-              Enter room
+              <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+              Spawn outside · Walk
             </button>
-            <button
-              type="button"
-              disabled={!atlasSelectedRoom}
-              onClick={() =>
-                atlasSelectedRoom &&
-                sendAtlasCommand({
-                  type: 'open-workspace',
-                  districtId: atlasBuilding.districtId,
-                  roomId: atlasSelectedRoom.roomId,
-                  route: atlasSelectedRoom.route,
-                })
-              }
-              className="min-h-[40px] px-2 border-b-2 border-[var(--sketch-outline)]/45 hover:border-accent text-ink hover:text-accent text-xs font-bold cursor-pointer disabled:opacity-45"
-            >
-              Open app
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                disabled={!atlasSelectedRoom}
+                onClick={() =>
+                  atlasSelectedRoom &&
+                  sendAtlasCommand({ type: 'enter-room', districtId: atlasBuilding.districtId, roomId: atlasSelectedRoom.roomId })
+                }
+                className="flex-1 min-h-[40px] rounded border border-[var(--sketch-outline)]/35 hover:border-accent text-ink text-xs font-bold cursor-pointer disabled:opacity-45"
+              >
+                Enter room
+              </button>
+              <button
+                type="button"
+                disabled={!atlasSelectedRoom}
+                onClick={() =>
+                  atlasSelectedRoom &&
+                  sendAtlasCommand({
+                    type: 'open-workspace',
+                    districtId: atlasBuilding.districtId,
+                    roomId: atlasSelectedRoom.roomId,
+                    route: atlasSelectedRoom.route,
+                  })
+                }
+                className="min-h-[40px] px-2 border-b-2 border-[var(--sketch-outline)]/45 hover:border-accent text-ink hover:text-accent text-xs font-bold cursor-pointer disabled:opacity-45"
+              >
+                Open app
+              </button>
+            </div>
           </div>
         </aside>
       ) : null}

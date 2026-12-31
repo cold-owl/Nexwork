@@ -877,6 +877,15 @@ export function SpatialWorldOverlay() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  aria-label="Switch to hover vehicle"
+                  title={`Drive (${getShortcutHint('world.action.transform')})`}
+                  onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_TRANSFORM_EVENT))}
+                  className="pointer-events-auto min-w-[56px] min-h-[52px] px-2 rounded-full border border-accent/80 bg-accent-solid text-white font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
+                >
+                  DRIVE
+                </button>
+                <button
+                  type="button"
                   aria-label="Dash"
                   onClick={() => window.dispatchEvent(new CustomEvent(NOCTURNE_DASH_EVENT))}
                   className="pointer-events-auto min-w-[48px] min-h-[48px] px-2 rounded-full border border-white/25 bg-[#12202d]/90 text-white font-mono text-[10px] font-semibold tracking-[0.06em] shadow-md touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"

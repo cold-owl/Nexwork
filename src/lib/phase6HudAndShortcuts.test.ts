@@ -210,6 +210,40 @@ test('6. UniversalRoomHud removes debug labels, backdrop-blur, duplicate chevron
   assert.equal(html.includes('backdrop-blur'), false);
 });
 
+test('camera perspective shortcuts map 1/2/3 directly and appear in the World shortcut legend', () => {
+  const cases = [
+    ['world.camera.first-person', 'Digit1', '1'],
+    ['world.camera.third-person', 'Digit2', '2'],
+    ['world.camera.orbit', 'Digit3', '3'],
+  ] as const;
+
+  for (const [id, code, hint] of cases) {
+    assert.equal(matchShortcutEvent(id, { code }), true, `${id} must match ${code}`);
+    assert.equal(matchShortcutEvent(id, { code, shiftKey: true }), false, `${id} must reject modifiers`);
+    assert.equal(
+      matchShortcutEvent(id, { code }, { disabledIds: new Set([id]) }),
+      false,
+      `${id} must respect the user's disabled-shortcut preference`,
+    );
+    assert.equal(getShortcutHint(id, false), hint);
+    assert.ok(getShortcutLegend(['world']).some((item) => item.id === id && item.hint === hint));
+  }
+
+  assert.equal(WORLD_MOVEMENT_KEY_CODES.has('Digit1'), false);
+  assert.equal(WORLD_MOVEMENT_KEY_CODES.has('Digit2'), false);
+  assert.equal(WORLD_MOVEMENT_KEY_CODES.has('Digit3'), false);
+});
+
+test('Atlas can spawn directly at the selected public plaza and touch users can deploy the vehicle', () => {
+  const atlasHud = readFileSync(resolve(process.cwd(), 'src/components/world/IllustratedSpatialHud.tsx'), 'utf8');
+  const overlay = readFileSync(resolve(process.cwd(), 'src/components/world/SpatialWorldOverlay.tsx'), 'utf8');
+
+  assert.ok(atlasHud.includes('data-testid="atlas-spawn-outside"'));
+  assert.ok(atlasHud.includes('travelToPlaza(atlasBuilding.districtId)'));
+  assert.ok(overlay.includes('aria-label="Switch to hover vehicle"'));
+  assert.ok(overlay.includes('NOCTURNE_TRANSFORM_EVENT'));
+});
+
 test('7. Phase 6 modified HUD & top-bar source files avoid backdrop-blur and hardcoded key walls', () => {
   const hudSrc = readFileSync(resolve(process.cwd(), 'src/components/world/UniversalRoomHud.tsx'), 'utf8');
   const topBarSrc = readFileSync(resolve(process.cwd(), 'src/components/world/UnifiedTopBar.tsx'), 'utf8');

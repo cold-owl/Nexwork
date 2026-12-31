@@ -21,6 +21,7 @@ import {
   COMMUNITY_THEATRE_GEOMETRY,
   DRAFTWORK_CAFETERIA_ARCH,
   getAtriumFixtureSpecs,
+  getAtriumSideWallPinboardCenterZ,
   splitFacadeSpanAroundOpening,
 } from '../../lib/worldGeometryManifest';
 import {
@@ -932,6 +933,12 @@ export function buildMegabuildingInterior(
 
   const aHalfW = spec.atriumWidthM * 0.5;
   const aHalfD = spec.atriumDepthM * 0.5;
+  const atriumSideBoardZ = getAtriumSideWallPinboardCenterZ({
+    entranceSide: spec.entranceSide,
+    atriumDepthM: spec.atriumDepthM,
+    doorWidthM: spec.doorWidthM,
+    pinboardWidthM: 4.84,
+  });
 
   // Ground atrium central woven rug & wayfinding lectern
   batcher.addBox(unitBox, rugBorderMat, Math.min(spec.atriumWidthM - 2.4, 14), 0.03, Math.min(spec.atriumDepthM - 2.4, 12), 0, 0.025, 0, { receiveShadow: true });
@@ -948,8 +955,8 @@ export function buildMegabuildingInterior(
     addIndoorPlanter(p.x, 0, p.z, p.scale);
   }
 
-  addWallPinboard(-aHalfW + 0.32, 2.25, 0, Math.PI * 0.5, 4.6, 2.0);
-  addWallPinboard(aHalfW - 0.32, 2.25, 0, -Math.PI * 0.5, 4.6, 2.0);
+  addWallPinboard(-aHalfW + 0.32, 2.25, atriumSideBoardZ, Math.PI * 0.5, 4.6, 2.0);
+  addWallPinboard(aHalfW - 0.32, 2.25, atriumSideBoardZ, -Math.PI * 0.5, 4.6, 2.0);
 
   for (const fl of spec.floors) {
     const floorStep = spec.floors[1]?.elevationY ?? 5.2;
