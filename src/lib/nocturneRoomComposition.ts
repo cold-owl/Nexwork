@@ -22,6 +22,7 @@ import {
 import {
   getBuildingEntranceCorridorBounds,
   intersectsLocalXZBounds,
+  type LocalXZBounds,
 } from './worldGeometryManifest.ts';
 
 export type CompositionFurnitureKind =
@@ -318,6 +319,25 @@ export interface BuildingGeometryInput {
   doorWidthM?: number;
 }
 
+function getRotatedPlacementBounds(placement: {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  rotationY: number;
+}): LocalXZBounds {
+  const cos = Math.abs(Math.cos(placement.rotationY));
+  const sin = Math.abs(Math.sin(placement.rotationY));
+  const halfX = (placement.w * cos + placement.d * sin) * 0.5;
+  const halfZ = (placement.w * sin + placement.d * cos) * 0.5;
+  return {
+    minX: placement.x - halfX,
+    maxX: placement.x + halfX,
+    minZ: placement.z - halfZ,
+    maxZ: placement.z + halfZ,
+  };
+}
+
 function getLightingIntensity(mood: RoomLightingMood): number {
   switch (mood) {
     case 'studio-crisp':
@@ -535,31 +555,17 @@ export function buildRoomComposition(
   const secondaryProps: CompositionPropPlacement[] = [];
 
   const addFurn = (item: Omit<CompositionFurniturePlacement, 'id'>, suffix: string) => {
-    // Keep strictly inside non-atrium room bounds.
+    // Keep strictly inside non-atrium room bounds, then test the true rotated AABB.
     const fx = isAtrium ? item.x : clampX(item.x, item.w * 0.5, rMinX, rMaxX, 0.72);
     const fz = isAtrium ? item.z : clampZ(item.z, item.d * 0.5, rMinZ, rMaxZ, 0.85);
-    const footprint = {
-      minX: fx - item.w * 0.5,
-      maxX: fx + item.w * 0.5,
-      minZ: fz - item.d * 0.5,
-      maxZ: fz + item.d * 0.5,
-    };
+    const footprint = getRotatedPlacementBounds({ ...item, x: fx, z: fz });
     if (entranceCorridor && intersectsLocalXZBounds(footprint, entranceCorridor)) return;
     furniture.push({ ...item, id: `${room.roomId}:${suffix}`, x: fx, z: fz });
   };
 
   const addProp = (prop: Omit<CompositionPropPlacement, 'id'>, suffix: string) => {
-    // Props are checked using their rotated footprint, not only their local width/depth.
-    const rotated = Math.abs(Math.sin(prop.rotationY)) > 0.5;
-    const halfX = (rotated ? prop.d : prop.w) * 0.5;
-    const halfZ = (rotated ? prop.w : prop.d) * 0.5;
-    const footprint = {
-      minX: prop.x - halfX,
-      maxX: prop.x + halfX,
-      minZ: prop.z - halfZ,
-      maxZ: prop.z + halfZ,
-    };
-    if (entranceCorridor && intersectsLocalXZBounds(footprint, entranceCorridor)) return;
+    // Both furniture and visual props use the same exact rotated-footprint test.
+    if (entranceCorridor && intersectsLocalXZBounds(getRotatedPlacementBounds(prop), entranceCorridor)) return;
     secondaryProps.push({ ...prop, id: `${room.roomId}:prop:${suffix}` });
   };
 
@@ -959,6 +965,13 @@ export function buildRoomComposition(
     ? { x: -25.6, y: 1.98, z: hudWallZ }
     : { x: isAtrium ? 0 : rCx, y: Math.max(floorY + 1.55, hudCenterY - 0.12), z: hudWallZ };
 
+  // This is a computed guarantee, not a hard-coded promise. Include the primary
+  // workstation, every furniture footprint and every visible board/prop.
+  const entranceAxisClear = !entranceCorridor || (
+    !furniture.some((item) => intersectsLocalXZBounds(getRotatedPlacementBounds(item), entranceCorridor)) &&
+    !secondaryProps.some((item) => intersectsLocalXZBounds(getRotatedPlacementBounds(item), entranceCorridor))
+  );
+
   return {
     roomId: room.roomId,
     endpointId: room.endpointId,
@@ -1024,7 +1037,7 @@ export function buildRoomComposition(
     },
     focalPoint: getFocalDescription(room),
     walkingClearance: {
-      entranceAxisClear: true,
+      entranceAxisClear,
       minAisleWidthM: rW >= 12 ? 2.2 : 1.6,
       circulationPath: isAtrium
         ? 'Central plaza portal → Grand atrium floor → Perimeter wing doorways'
