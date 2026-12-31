@@ -438,6 +438,94 @@ function createBuildingAoTexture(disposables: Array<{ dispose: () => void }>): T
 }
 
 
+/**
+ * Small, tileable tangent-space relief normal. This remains available on the toon
+ * fallback path without allocating the larger PBR albedo/roughness/metalness/AO set.
+ */
+function createArchitecturalReliefNormalMap(options: {
+  seed: number;
+  metal: boolean;
+  textureSize: number;
+  anisotropy: number;
+  disposables: Array<{ dispose: () => void }>;
+}): THREE.DataTexture {
+  const size = Math.max(64, Math.min(512, Math.floor(options.textureSize)));
+  const noiseSize = 32;
+  const rng = makeRng(options.seed);
+  const grid = new Float32Array(noiseSize * noiseSize);
+  for (let i = 0; i < grid.length; i++) grid[i] = rng() - 0.5;
+
+  const sampleNoise = (x: number, y: number): number => {
+    const gx = (x / size) * noiseSize;
+    const gy = (y / size) * noiseSize;
+    const x0 = Math.floor(gx) % noiseSize;
+    const y0 = Math.floor(gy) % noiseSize;
+    const x1 = (x0 + 1) % noiseSize;
+    const y1 = (y0 + 1) % noiseSize;
+    const fx = gx - Math.floor(gx);
+    const fy = gy - Math.floor(gy);
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const a = grid[y0 * noiseSize + x0] * (1 - sx) + grid[y0 * noiseSize + x1] * sx;
+    const b = grid[y1 * noiseSize + x0] * (1 - sx) + grid[y1 * noiseSize + x1] * sx;
+    return a * (1 - sy) + b * sy;
+  };
+
+  const height = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const grain = options.metal
+        ? Math.sin((x / size) * Math.PI * 2 * 44) * 0.018
+        : Math.sin((y / size) * Math.PI * 2 * 8) * 0.012;
+      const tileX = x % 64;
+      const tileY = y % 64;
+      const joint = !options.metal &&
+        (tileX < 2 || tileX >= 62 || tileY < 2 || tileY >= 62);
+      height[y * size + x] =
+        0.5 +
+        sampleNoise(x, y) * (options.metal ? 0.05 : 0.085) +
+        grain +
+        (joint ? -0.12 : 0);
+    }
+  }
+
+  const normalData = new Uint8Array(size * size * 4);
+  const strength = options.metal ? 4.2 : 3.4;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const left = height[y * size + ((x - 1 + size) % size)];
+      const right = height[y * size + ((x + 1) % size)];
+      const down = height[((y - 1 + size) % size) * size + x];
+      const up = height[((y + 1) % size) * size + x];
+      let nx = -(right - left) * strength;
+      let ny = -(up - down) * strength;
+      let nz = 1;
+      const invLength = 1 / Math.hypot(nx, ny, nz);
+      nx *= invLength;
+      ny *= invLength;
+      nz *= invLength;
+      const i = (y * size + x) * 4;
+      normalData[i] = Math.round((nx * 0.5 + 0.5) * 255);
+      normalData[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      normalData[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      normalData[i + 3] = 255;
+    }
+  }
+
+  const normalMap = new THREE.DataTexture(normalData, size, size, THREE.RGBAFormat);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(2, 2);
+  normalMap.colorSpace = THREE.NoColorSpace;
+  normalMap.anisotropy = Math.min(8, Math.max(1, options.anisotropy));
+  normalMap.generateMipmaps = true;
+  normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+  normalMap.magFilter = THREE.LinearFilter;
+  normalMap.needsUpdate = true;
+  options.disposables.push(normalMap);
+  return normalMap;
+}
+
 interface ArchitecturalPbrMapSet {
   map: THREE.CanvasTexture;
   normalMap: THREE.DataTexture;
@@ -474,7 +562,6 @@ function createArchitecturalPbrMaps(options: {
   const roughness = roughnessCtx.createImageData(size, size);
   const metalness = metalnessCtx.createImageData(size, size);
   const ao = aoCtx.createImageData(size, size);
-  const height = new Float32Array(size * size);
   const base = options.metal ? [144, 158, 178] : [202, 192, 174];
   // Periodic value noise avoids visible seams when the maps repeat across large surfaces.
   const noiseSize = 32;
@@ -508,7 +595,10 @@ function createArchitecturalPbrMaps(options: {
         ? Math.sin((x / size) * Math.PI * 2 * 44) * 0.035
         : Math.sin((y / size) * Math.PI * 2 * 8) * 0.018;
       const micro = sampleNoise(colorNoise, x, y) * (options.metal ? 24 : 36);
-      const joint = (x % 64 < 2 || y % 64 < 2) && !options.metal;
+      const tileX = x % 64;
+      const tileY = y % 64;
+      const joint = !options.metal &&
+        (tileX < 2 || tileX >= 62 || tileY < 2 || tileY >= 62);
       const tone = joint ? -24 : micro + brushedGrain * 255;
       for (let channel = 0; channel < 3; channel++) {
         albedo.data[i + channel] = Math.max(0, Math.min(255, base[channel] + tone));
@@ -527,8 +617,7 @@ function createArchitecturalPbrMaps(options: {
         ao.data[i + channel] = joint ? 172 : 246 + Math.round(aoSample * 18);
       }
       roughness.data[i + 3] = metalness.data[i + 3] = ao.data[i + 3] = 255;
-      const grainHeight = sampleNoise(colorNoise, x, y) * (options.metal ? 0.05 : 0.1);
-      height[y * size + x] = 0.5 + grainHeight + (options.metal ? brushedGrain * 0.35 : 0) + (joint ? -0.16 : 0);
+      // Relief is generated by createArchitecturalReliefNormalMap below.
     }
   }
 
@@ -552,40 +641,13 @@ function createArchitecturalPbrMaps(options: {
     return texture;
   };
 
-  // Finite-difference height gradients become a tangent-space normal map.
-  const normalData = new Uint8Array(size * size * 4);
-  const strength = options.metal ? 5.2 : 3.8;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const left = height[y * size + ((x - 1 + size) % size)];
-      const right = height[y * size + ((x + 1) % size)];
-      const down = height[((y - 1 + size) % size) * size + x];
-      const up = height[((y + 1) % size) * size + x];
-      let nx = -(right - left) * strength;
-      let ny = -(up - down) * strength;
-      let nz = 1;
-      const invLength = 1 / Math.hypot(nx, ny, nz);
-      nx *= invLength;
-      ny *= invLength;
-      nz *= invLength;
-      const i = (y * size + x) * 4;
-      normalData[i] = Math.round((nx * 0.5 + 0.5) * 255);
-      normalData[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      normalData[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-      normalData[i + 3] = 255;
-    }
-  }
-  const normalMap = new THREE.DataTexture(normalData, size, size, THREE.RGBAFormat);
-  normalMap.wrapS = THREE.RepeatWrapping;
-  normalMap.wrapT = THREE.RepeatWrapping;
-  normalMap.repeat.set(2, 2);
-  normalMap.colorSpace = THREE.NoColorSpace;
-  normalMap.anisotropy = Math.min(8, Math.max(1, options.anisotropy));
-  normalMap.generateMipmaps = true;
-  normalMap.minFilter = THREE.LinearMipmapLinearFilter;
-  normalMap.magFilter = THREE.LinearFilter;
-  normalMap.needsUpdate = true;
-  options.disposables.push(normalMap);
+  const normalMap = createArchitecturalReliefNormalMap({
+    seed: options.seed,
+    metal: options.metal,
+    textureSize: size,
+    anisotropy: options.anisotropy,
+    disposables: options.disposables,
+  });
 
   return {
     map: makeCanvasMap(albedoCanvas, true),
