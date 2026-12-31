@@ -76,6 +76,8 @@ export interface BuildingEntranceCorridorInput {
   lateralClearanceM?: number;
   /** Small reach beyond the atrium edge so a front partition cannot cap the route. */
   atriumReachM?: number;
+  /** How far the public approach corridor continues beyond the outer facade. */
+  exteriorApproachM?: number;
 }
 
 /**
@@ -93,6 +95,9 @@ export function getBuildingEntranceCorridorBounds(
   const reach = Number.isFinite(input.atriumReachM)
     ? Math.max(0, input.atriumReachM ?? 0.65)
     : 0.65;
+  const exteriorApproach = Number.isFinite(input.exteriorApproachM)
+    ? Math.max(0.5, input.exteriorApproachM ?? 0.5)
+    : 0.5;
   const halfDoor = Math.max(0.5, input.doorWidthM * 0.5 + lateral);
   const atriumHalfX = input.atriumWidthM * 0.5 + 2.4;
   const atriumHalfZ = input.atriumDepthM * 0.5 + 2.4;
@@ -104,7 +109,7 @@ export function getBuildingEntranceCorridorBounds(
       return {
         minX: -halfDoor,
         maxX: halfDoor,
-        minZ: -halfD - 0.5,
+        minZ: -halfD - exteriorApproach,
         maxZ: -atriumHalfZ + reach,
       };
     case 'south':
@@ -112,11 +117,11 @@ export function getBuildingEntranceCorridorBounds(
         minX: -halfDoor,
         maxX: halfDoor,
         minZ: atriumHalfZ - reach,
-        maxZ: halfD + 0.5,
+        maxZ: halfD + exteriorApproach,
       };
     case 'west':
       return {
-        minX: -halfW - 0.5,
+        minX: -halfW - exteriorApproach,
         maxX: -atriumHalfX + reach,
         minZ: -halfDoor,
         maxZ: halfDoor,
@@ -124,7 +129,7 @@ export function getBuildingEntranceCorridorBounds(
     case 'east':
       return {
         minX: atriumHalfX - reach,
-        maxX: halfW + 0.5,
+        maxX: halfW + exteriorApproach,
         minZ: -halfDoor,
         maxZ: halfDoor,
       };
