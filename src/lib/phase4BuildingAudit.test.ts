@@ -187,7 +187,10 @@ test('W from Atlas hands control to physical free-roam without consuming the for
   assert.ok(hud.includes('NOCTURNE_START_ROAM_EVENT'), 'the HUD owns the view-mode and camera-mode transition');
   assert.ok(hud.includes("setViewMode('district')"), 'the City Atlas must leave overview mode');
   assert.ok(hud.includes("setWorkspaceMode('explore')"), 'the destination workspace must not block movement');
-  assert.ok(hud.includes('detail: { districtId, intentAlreadySet: true }'), 'the player must arrive at the selected physical plaza');
+  assert.ok(hud.includes('detail: { districtId, intentAlreadySet: true, forceWalk: true }'), 'the player must arrive at the selected physical plaza in first-person mode');
+  assert.ok(canvas.includes('if (custom.detail?.forceWalk)'));
+  assert.ok(canvas.includes("settingsRef.current = { ...settingsRef.current, cameraMode: 'first-person' };"));
+  assert.ok(canvas.includes("cameraOrch.mode = 'first-person';"));
   assert.ok(hud.includes("viewMode === 'overview' && !homeRoam"), 'the Atlas hero must disappear while roaming');
 });
 
