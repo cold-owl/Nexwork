@@ -462,17 +462,42 @@ function createArchitecturalPbrMaps(options: {
     return canvas;
   });
   const [albedoCanvas, roughnessCanvas, metalnessCanvas, aoCanvas] = canvases;
-  const contexts = canvases.map((canvas) => canvas.getContext('2d'));
-  if (contexts.some((context) => !context)) {
+  const albedoCtx = albedoCanvas.getContext('2d');
+  const roughnessCtx = roughnessCanvas.getContext('2d');
+  const metalnessCtx = metalnessCanvas.getContext('2d');
+  const aoCtx = aoCanvas.getContext('2d');
+  if (!albedoCtx || !roughnessCtx || !metalnessCtx || !aoCtx) {
     throw new Error('Unable to create architectural PBR texture canvases');
   }
-  const [albedoCtx, roughnessCtx, metalnessCtx, aoCtx] = contexts as CanvasRenderingContext2D[];
   const albedo = albedoCtx.createImageData(size, size);
   const roughness = roughnessCtx.createImageData(size, size);
   const metalness = metalnessCtx.createImageData(size, size);
   const ao = aoCtx.createImageData(size, size);
   const height = new Float32Array(size * size);
   const base = options.metal ? [144, 158, 178] : [202, 192, 174];
+  // Periodic value noise avoids visible seams when the maps repeat across large surfaces.
+  const noiseSize = 32;
+  const makeNoiseGrid = () => Float32Array.from(
+    { length: noiseSize * noiseSize },
+    () => rng() - 0.5,
+  );
+  const colorNoise = makeNoiseGrid();
+  const roughNoise = makeNoiseGrid();
+  const metalNoise = makeNoiseGrid();
+  const aoNoise = makeNoiseGrid();
+  const sampleNoise = (grid: Float32Array, x: number, y: number): number => {
+    const gx = (x / size) * noiseSize;
+    const gy = (y / size) * noiseSize;
+    const x0 = Math.floor(gx) % noiseSize;
+    const y0 = Math.floor(gy) % noiseSize;
+    const x1 = (x0 + 1) % noiseSize;
+    const y1 = (y0 + 1) % noiseSize;
+    const sx = (gx - Math.floor(gx)) ** 2 * (3 - 2 * (gx - Math.floor(gx)));
+    const sy = (gy - Math.floor(gy)) ** 2 * (3 - 2 * (gy - Math.floor(gy)));
+    const a = grid[y0 * noiseSize + x0] * (1 - sx) + grid[y0 * noiseSize + x1] * sx;
+    const b = grid[y1 * noiseSize + x0] * (1 - sx) + grid[y1 * noiseSize + x1] * sx;
+    return a * (1 - sy) + b * sy;
+  };
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -480,7 +505,7 @@ function createArchitecturalPbrMaps(options: {
       const brushedGrain = options.metal
         ? Math.sin((x / size) * Math.PI * 2 * 44) * 0.035
         : Math.sin((y / size) * Math.PI * 2 * 8) * 0.018;
-      const micro = (rng() - 0.5) * (options.metal ? 12 : 18);
+      const micro = sampleNoise(colorNoise, x, y) * (options.metal ? 24 : 36);
       const joint = (x % 64 < 2 || y % 64 < 2) && !options.metal;
       const tone = joint ? -24 : micro + brushedGrain * 255;
       for (let channel = 0; channel < 3; channel++) {
@@ -488,14 +513,19 @@ function createArchitecturalPbrMaps(options: {
       }
       albedo.data[i + 3] = 255;
 
-      const roughValue = options.metal ? 112 + Math.round(rng() * 44) : 218 + Math.round(rng() * 30);
+      const roughSample = sampleNoise(roughNoise, x, y);
+      const metalSample = sampleNoise(metalNoise, x, y);
+      const aoSample = sampleNoise(aoNoise, x, y);
+      const roughValue = options.metal
+        ? 134 + Math.round(roughSample * 48)
+        : 232 + Math.round(roughSample * 24);
       for (let channel = 0; channel < 3; channel++) {
         roughness.data[i + channel] = roughValue;
-        metalness.data[i + channel] = options.metal ? 178 + Math.round(rng() * 50) : 0;
-        ao.data[i + channel] = joint ? 172 : 238 + Math.round(rng() * 17);
+        metalness.data[i + channel] = options.metal ? 220 + Math.round(metalSample * 40) : 0;
+        ao.data[i + channel] = joint ? 172 : 246 + Math.round(aoSample * 18);
       }
       roughness.data[i + 3] = metalness.data[i + 3] = ao.data[i + 3] = 255;
-      const grainHeight = (rng() - 0.5) * (options.metal ? 0.022 : 0.05);
+      const grainHeight = sampleNoise(colorNoise, x, y) * (options.metal ? 0.05 : 0.1);
       height[y * size + x] = 0.5 + grainHeight + (options.metal ? brushedGrain * 0.35 : 0) + (joint ? -0.16 : 0);
     }
   }
