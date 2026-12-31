@@ -2717,14 +2717,6 @@ export default function SpatialWorldCanvas() {
       lastTime = now;
       const fixedStep = physicsAccumulator.advance(rawDtSec);
 
-      // Physical mechanisms are part of the shared World simulation, not a camera mode.
-      // Advance automatic portals and lifts on every fixed substep so walking players
-      // can trigger doors exactly like orbit/inspection users.
-      for (let sub = 0; sub < fixedStep.steps; sub++) {
-        stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, fixedStep.fixedDt);
-        stepElevators(physicsWorld.elevators, fixedStep.fixedDt);
-      }
-
       // Movement: true First-Person (1.72 m eye height, mouse-look, walk/sprint, virtual joystick) OR Orbit free-roam
       // Never override Project Sanctuary / Task Court camera when inside a project workspace
       const inSanctuaryCamera =
@@ -3005,6 +2997,13 @@ export default function SpatialWorldCanvas() {
         }
       } else {
         isFirstPersonEyeCamActive = false;
+        // First-/third-person calls stepPlayerPhysics, which advances these mechanisms
+        // alongside capsule movement. Orbit mode has no player physics step, so it
+        // advances the same mechanisms here instead (exactly once per fixed substep).
+        for (let sub = 0; sub < fixedStep.steps; sub++) {
+          stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, fixedStep.fixedDt);
+          stepElevators(physicsWorld.elevators, fixedStep.fixedDt);
+        }
         // Do not carry queued movement abilities into an aerial/transition camera mode.
         inputState.jumpPressed = false;
         inputState.dashPressed = false;
