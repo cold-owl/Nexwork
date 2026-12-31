@@ -1644,14 +1644,16 @@ export default function SpatialWorldCanvas() {
     const interruptChoreography = () => {
       let interrupted = false;
       if (activeChoreography) {
-        if (activeChoreography.path.kind === 'exit') {
-          const exitDoor = physicsWorld.doors.find(
-            (door) => door.id === `${activeChoreography!.path.districtId}:door:main`,
-          );
-          if (exitDoor) exitDoor.manualOpen = false;
-        }
+        const interruptedPath = activeChoreography.path;
         activeChoreography = null;
-        emitChoreographyState(activeInteriorDistrictId ? 'reveal' : 'explore', activeMasterplanDistrictId, activeAnchorId);
+        if (interruptedPath.kind === 'exit') {
+          // An exit is an atomic location transition. Never leave the camera outside
+          // while the physical player and World presence still belong to the interior.
+          finishChoreographyExit(interruptedPath.districtId);
+          runMasterplanStreaming(performance.now(), true);
+        } else {
+          emitChoreographyState(activeInteriorDistrictId ? 'reveal' : 'explore', activeMasterplanDistrictId, activeAnchorId);
+        }
         interrupted = true;
       }
       if (activePresetTransition) {
@@ -1847,6 +1849,24 @@ export default function SpatialWorldCanvas() {
       atlasSelectedRoomId = null;
       masterplanRoamActive = true;
       lastOrientationEmit = 0;
+    }
+
+    function finishChoreographyExit(districtId: MasterplanDistrictId): void {
+      placePlayerAtBuildingExterior(districtId);
+      const nextMode = settingsRef.current.cameraMode === 'first-person' ? 'first-person' : 'third-person';
+      settingsRef.current = { ...settingsRef.current, cameraMode: nextMode };
+      cameraOrch.mode = nextMode;
+      updateRenderSettings({ cameraMode: nextMode });
+      commitPlayerModePose({
+        hudFov: nextMode === 'third-person' ? 62 : 58,
+        firstPersonFov: 58,
+        snap: true,
+        commitNow: true,
+        forceThirdPersonSnap: true,
+      });
+      emitChoreographyState('explore', districtId, null);
+      emitAtlasState('BUILDING_OVERVIEW', districtId);
+      emitCameraState(false);
     }
 
     const renderFrame = () => {
@@ -2697,6 +2717,14 @@ export default function SpatialWorldCanvas() {
       lastTime = now;
       const fixedStep = physicsAccumulator.advance(rawDtSec);
 
+      // Physical mechanisms are part of the shared World simulation, not a camera mode.
+      // Advance automatic portals and lifts on every fixed substep so walking players
+      // can trigger doors exactly like orbit/inspection users.
+      for (let sub = 0; sub < fixedStep.steps; sub++) {
+        stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, fixedStep.fixedDt);
+        stepElevators(physicsWorld.elevators, fixedStep.fixedDt);
+      }
+
       // Movement: true First-Person (1.72 m eye height, mouse-look, walk/sprint, virtual joystick) OR Orbit free-roam
       // Never override Project Sanctuary / Task Court camera when inside a project workspace
       const inSanctuaryCamera =
@@ -2980,11 +3008,6 @@ export default function SpatialWorldCanvas() {
         // Do not carry queued movement abilities into an aerial/transition camera mode.
         inputState.jumpPressed = false;
         inputState.dashPressed = false;
-        // Keep physical doors & elevators advancing deterministically on fixed substeps in aerial mode
-        for (let sub = 0; sub < fixedStep.steps; sub++) {
-          stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, fixedStep.fixedDt);
-          stepElevators(physicsWorld.elevators, fixedStep.fixedDt);
-        }
       }
 
       for (const elevator of physicsWorld.elevators) {
@@ -3335,21 +3358,7 @@ export default function SpatialWorldCanvas() {
           const finished = activeChoreography.path;
           activeChoreography = null;
           if (finished.kind === 'exit') {
-            placePlayerAtBuildingExterior(finished.districtId);
-            const nextMode = settingsRef.current.cameraMode === 'first-person' ? 'first-person' : 'third-person';
-            settingsRef.current = { ...settingsRef.current, cameraMode: nextMode };
-            cameraOrch.mode = nextMode;
-            updateRenderSettings({ cameraMode: nextMode });
-            commitPlayerModePose({
-              hudFov: nextMode === 'third-person' ? 62 : 58,
-              firstPersonFov: 58,
-              snap: true,
-              commitNow: true,
-              forceThirdPersonSnap: true,
-            });
-            emitChoreographyState('explore', finished.districtId, null);
-            emitAtlasState('BUILDING_OVERVIEW', finished.districtId);
-            emitCameraState(false);
+            finishChoreographyExit(finished.districtId);
           } else {
             activeInteriorDistrictId = finished.districtId;
             const firstAnchor = DISTRICT_ARCHITECTURE_SPECS[finished.districtId].anchors[0]?.id ?? null;
