@@ -73,7 +73,6 @@ export interface ProxyEnv {
   DRAFTWORK_API_ORIGIN?: string;
   ALLOWED_UPSTREAM_ORIGINS?: string;
   ENVIRONMENT?: string;
-  APP_PUBLIC_URL?: string;
   PROXY_IP_HMAC_SECRET?: string;
 }
 
@@ -185,15 +184,13 @@ async function buildUpstreamHeaders(request: Request, incomingUrl: URL, env: Pro
   );
   signedIpHeaders?.forEach((value, key) => out.set(key, value));
 
-  // Preserve the browser's same-origin proof, but normalize Pages preview hosts to the
-  // canonical app origin understood by the Worker. Never synthesize Origin when the
-  // browser omitted it: cookie-authenticated writes must still fail closed without it.
+  // The browser Origin is validated against the Pages request URL before proxying.
+  // Preserve it for the Worker, which canonicalizes it only after verifying this
+  // Pages hop's HMAC signature. Never synthesize Origin when the browser omitted it.
   const method = request.method.toUpperCase();
   const isMutating = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
-  const browserOrigin = request.headers.get('origin');
-  const canonicalAppOrigin = parseExactOrigin(env.APP_PUBLIC_URL);
-  if (isMutating && browserOrigin && parseExactOrigin(browserOrigin) === incomingUrl.origin && canonicalAppOrigin) {
-    out.set('origin', canonicalAppOrigin);
+  if (isMutating && !request.headers.has('origin')) {
+    out.delete('origin');
   }
 
   return out;
