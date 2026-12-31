@@ -14,7 +14,6 @@ const TEST_UPSTREAM_ORIGIN = 'https://draftwork-api.saikiadhrishit.workers.dev';
 const TEST_PROXY_ENV = {
   DRAFTWORK_API_ORIGIN: TEST_UPSTREAM_ORIGIN,
   ALLOWED_UPSTREAM_ORIGINS: TEST_UPSTREAM_ORIGIN,
-  APP_PUBLIC_URL: 'https://draftwork-ewr.pages.dev',
   PROXY_IP_HMAC_SECRET: 'test-proxy-secret-that-is-at-least-32-bytes-long',
 };
 import worker from './index.ts';
@@ -185,7 +184,7 @@ test('Pages proxy: canonicalizes trusted preview writes, rejects cross-site writ
   );
 
   assert.equal(previewResponse.status, 200);
-  assert.equal(forwardedOrigin, 'https://draftwork-ewr.pages.dev');
+  assert.equal(forwardedOrigin, previewOrigin, 'Pages must preserve the browser Origin for signed Worker validation');
   assert.equal(upstreamCalls, 1);
 
   const crossSiteResponse = await proxyApiRequest(
@@ -386,6 +385,37 @@ test('Worker accepts APP_PUBLIC_URL as an exact CORS/CSRF origin when ALLOWED_OR
     );
     assert.equal(rejectedWrite.status, 403);
     assert.equal((await rejectedWrite.json() as { error: string }).error, 'Cross-origin request blocked.');
+
+    const previewOrigin = 'https://preview-abc123.draftwork-ewr.pages.dev';
+    const directPreviewWrite = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { origin: previewOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'missing@example.invalid', password: 'NotThePassword123!' }),
+      }),
+      env,
+    );
+    assert.equal(directPreviewWrite.status, 403, 'Unsigned preview origins must not be trusted directly');
+
+    const proxiedPreviewWrite = await proxyApiRequestWithEdgeIp(
+      {
+        request: new Request(`${previewOrigin}/api/auth/login`, {
+          method: 'POST',
+          headers: {
+            origin: previewOrigin,
+            'content-type': 'application/json',
+            'x-requested-with': 'Draftwork',
+          },
+          body: JSON.stringify({ email: 'missing@example.invalid', password: 'NotThePassword123!' }),
+        }),
+        env: TEST_PROXY_ENV,
+      },
+      async (input, init) => worker.fetch(
+        new Request(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, init),
+        env,
+      ),
+    );
+    assert.equal(proxiedPreviewWrite.status, 401, 'Verified Pages preview writes should reach the route after canonical Origin normalization');
   } finally {
     db.close();
   }
