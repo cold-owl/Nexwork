@@ -27,6 +27,64 @@ export function computeAdaptivePixelRatio(input: {
   return Math.max(0.5, Math.min(2.0, raw));
 }
 
+export type WorldGraphicsQualityProfile =
+  | 'ultra'
+  | 'high'
+  | 'balanced'
+  | 'performance'
+  | 'mobile';
+
+export interface WorldGraphicsPreset {
+  toneMapping: 'aces-filmic' | 'none';
+  toneMappingExposure: number;
+  shadowFilter: 'pcf-soft' | 'pcf';
+  environmentIntensity: number;
+}
+
+/**
+ * Tier-aware finishing pass for the illustrated World.
+ * Filmic highlight compression and softer PCF shadows are reserved for capable
+ * hardware; software GL and low tiers keep the inexpensive untone-mapped path.
+ */
+export function resolveWorldGraphicsPreset(input: {
+  qualityProfileId: WorldGraphicsQualityProfile;
+  isSoftwareGl: boolean;
+}): WorldGraphicsPreset {
+  if (input.isSoftwareGl || input.qualityProfileId === 'performance' || input.qualityProfileId === 'mobile') {
+    return {
+      toneMapping: 'none',
+      toneMappingExposure: 1,
+      shadowFilter: 'pcf',
+      environmentIntensity: 0.24,
+    };
+  }
+
+  if (input.qualityProfileId === 'ultra') {
+    return {
+      toneMapping: 'aces-filmic',
+      toneMappingExposure: 1.04,
+      shadowFilter: 'pcf-soft',
+      environmentIntensity: 0.38,
+    };
+  }
+
+  if (input.qualityProfileId === 'high') {
+    return {
+      toneMapping: 'aces-filmic',
+      toneMappingExposure: 1,
+      shadowFilter: 'pcf-soft',
+      environmentIntensity: 0.34,
+    };
+  }
+
+  return {
+    toneMapping: 'none',
+    toneMappingExposure: 1,
+    shadowFilter: 'pcf',
+    environmentIntensity: 0.3,
+  };
+}
+
 /**
  * Reads lightweight GPU/scene telemetry directly from Three.js WebGLRenderer.info
  * without triggering any allocations or readbacks.

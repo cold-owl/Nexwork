@@ -78,6 +78,7 @@ import {
   collectRendererMetrics,
   computeAdaptivePixelRatio,
   computeGovernorResolutionScale,
+  resolveWorldGraphicsPreset,
 } from './engine/renderProfile';
 import { applyWorldLightingPreset } from './engine/worldLighting';
 import {
@@ -580,6 +581,7 @@ export default function SpatialWorldCanvas() {
     renderer.domElement.setAttribute('data-testid', 'draftwork-world-canvas');
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NoToneMapping;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.enabled = false;
 
     container.innerHTML = '';
@@ -1968,6 +1970,27 @@ export default function SpatialWorldCanvas() {
     const applyQualityProfileLive = (profileId: QualityProfileId, syncStreaming = false) => {
       const prof = QUALITY_PROFILES[profileId];
       assetPipeline.setProfile(profileId);
+      const graphics = resolveWorldGraphicsPreset({
+        qualityProfileId: profileId,
+        isSoftwareGl: capsRef.current.isSoftwareGl,
+      });
+      renderer.toneMapping = graphics.toneMapping === 'aces-filmic'
+        ? THREE.ACESFilmicToneMapping
+        : THREE.NoToneMapping;
+      renderer.toneMappingExposure = graphics.toneMappingExposure;
+      scene.environmentIntensity = graphics.environmentIntensity;
+      const nextShadowType = graphics.shadowFilter === 'pcf-soft'
+        ? THREE.PCFSoftShadowMap
+        : THREE.PCFShadowMap;
+      if (renderer.shadowMap.type !== nextShadowType) {
+        // A live filter change must rebuild the cached depth target with the
+        // new sampling mode rather than retaining stale shadow-map state.
+        if (keyLight.shadow.map) {
+          safeDisposeResource(keyLight.shadow.map);
+          keyLight.shadow.map = null;
+        }
+        renderer.shadowMap.type = nextShadowType;
+      }
       const s = settingsRef.current;
       const activeTier = tierRef.current;
       const nextDpr = computeAdaptivePixelRatio({

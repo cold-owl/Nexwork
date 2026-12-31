@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FrameTimeSampler, computeAdaptivePixelRatio } from './renderProfile.ts';
+import {
+  FrameTimeSampler,
+  computeAdaptivePixelRatio,
+  resolveWorldGraphicsPreset,
+} from './renderProfile.ts';
 import {
   QUALITY_PROFILES,
   classifyGpuClass,
@@ -44,6 +48,34 @@ test('computeAdaptivePixelRatio forces 1.0 on software WebGL and clamps hardware
       devicePixelRatio: 2,
     }),
     2,
+  );
+});
+
+test('resolveWorldGraphicsPreset adds filmic highlights and soft shadows only on capable tiers', () => {
+  assert.deepEqual(
+    resolveWorldGraphicsPreset({ qualityProfileId: 'ultra', isSoftwareGl: false }),
+    {
+      toneMapping: 'aces-filmic',
+      toneMappingExposure: 1.04,
+      shadowFilter: 'pcf-soft',
+      environmentIntensity: 0.38,
+    },
+  );
+  assert.deepEqual(
+    resolveWorldGraphicsPreset({ qualityProfileId: 'high', isSoftwareGl: false }),
+    {
+      toneMapping: 'aces-filmic',
+      toneMappingExposure: 1,
+      shadowFilter: 'pcf-soft',
+      environmentIntensity: 0.34,
+    },
+  );
+  assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'balanced', isSoftwareGl: false }).toneMapping, 'none');
+  assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'performance', isSoftwareGl: false }).shadowFilter, 'pcf');
+  assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'mobile', isSoftwareGl: false }).environmentIntensity, 0.24);
+  assert.deepEqual(
+    resolveWorldGraphicsPreset({ qualityProfileId: 'ultra', isSoftwareGl: true }),
+    resolveWorldGraphicsPreset({ qualityProfileId: 'performance', isSoftwareGl: false }),
   );
 });
 
