@@ -430,6 +430,10 @@ export default function SpatialWorldCanvas() {
   const syncLoopSuspensionRef = useRef<() => void>(() => {});
   const avatarColorHexRef = useRef(prefs.avatarColorHex);
   const vehicleSpeedEffectsRef = useRef(prefs.vehicleSpeedEffects);
+  const vehicleReducedMotionRef = useRef(
+    prefs.reducedMotionOverride === 'reduced' ||
+    (prefs.reducedMotionOverride === 'system' && capabilities.reducedMotion),
+  );
 
   themeRef.current = theme;
   authRef.current = user;
@@ -440,6 +444,9 @@ export default function SpatialWorldCanvas() {
   settingsRef.current = renderSettings;
   avatarColorHexRef.current = prefs.avatarColorHex;
   vehicleSpeedEffectsRef.current = prefs.vehicleSpeedEffects;
+  vehicleReducedMotionRef.current =
+    prefs.reducedMotionOverride === 'reduced' ||
+    (prefs.reducedMotionOverride === 'system' && capabilities.reducedMotion);
   districtRef.current = activeDistrict;
   viewModeRef.current = viewMode;
   workspaceModeRef.current = workspaceMode;
@@ -1439,7 +1446,7 @@ export default function SpatialWorldCanvas() {
           boost: vehicleBoostLive,
           braking: vehicleAudioActive && vehicleMoveVec.moveZ < -0.05 && signedForwardSpeed > 0.5,
           reversing: vehicleAudioActive && signedForwardSpeed < -0.25,
-          reducedMotion: capsRef.current.reducedMotion,
+          reducedMotion: vehicleReducedMotionRef.current,
           speedEffectsEnabled: vehicleSpeedEffectsRef.current,
         });
       }
