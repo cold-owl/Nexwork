@@ -342,6 +342,8 @@ export function SpatialWorldOverlay() {
     inTransit,
   });
 
+  const currentPlace = spatialLocation.place;
+
   const ownership = resolveOverlayOwnership({
     activeRoomId:
       orientation.insideBuilding ||
@@ -478,7 +480,6 @@ export function SpatialWorldOverlay() {
     selectedFloor?.rooms.find((room) => room.roomId === atlasSnapshot.selectedRoomId) ??
     selectedFloor?.rooms[0] ??
     null;
-  const currentPlace = spatialLocation.place;
 
   const spawnAtSelectedPlaza = (districtId: NonNullable<typeof atlasSnapshot.selectedDistrictId>) => {
     const roamingFromHome = pathname === '/';
@@ -648,8 +649,7 @@ export function SpatialWorldOverlay() {
         </div>
       ) : null}
 
-      {/* Building floor/room controls are owned by IllustratedSpatialHud. Keep this
-          overlay to hover feedback, proximity actions, camera guidance and touch controls. */}
+      {/* The mounted overlay owns the Atlas directory, camera shortcuts and world interactions. */}
 
       {/* Single Atlas building directory owned by the mounted world overlay. */}
       {viewMode === 'overview' &&
