@@ -156,6 +156,8 @@ export function IllustratedSpatialHud() {
     isProjectSanctuary,
     recentProjects,
     recentDistricts,
+    lastWorkRoute,
+    beginInAppNavigation,
     projects,
     posts,
     flyToDistrict,
@@ -359,6 +361,13 @@ export function IllustratedSpatialHud() {
     atlasFloor?.rooms.find((r) => r.roomId === atlasSnapshot.selectedRoomId) ??
     atlasFloor?.rooms[0] ??
     null;
+  const latestProject = recentProjects[0] ?? null;
+  const resumeRoute = latestProject
+    ? `/projects/${encodeURIComponent(latestProject.slug)}`
+    : lastWorkRoute && lastWorkRoute !== '/'
+      ? lastWorkRoute
+      : null;
+  const resumeLabel = latestProject ? `Resume: ${latestProject.name}` : 'Resume work';
 
   const uniqueAuthors = useMemo(() => {
     const map = new Map<string, { username: string; count: number }>();
@@ -899,7 +908,7 @@ export function IllustratedSpatialHud() {
                   </div>
                 )}
 
-                <div className="pt-1.5 flex flex-wrap items-center gap-x-5 gap-y-2">
+                <div className="pt-1.5 flex flex-wrap items-center gap-x-4 gap-y-2">
                   <Link
                     to="/academy"
                     className="min-h-[40px] px-4 rounded bg-accent-solid hover:bg-accent-solid-hover text-white text-xs font-bold inline-flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
@@ -918,6 +927,38 @@ export function IllustratedSpatialHud() {
                   >
                     Walk city
                   </button>
+                  <label className="sr-only" htmlFor="atlas-building-picker">Focus a building</label>
+                  <select
+                    id="atlas-building-picker"
+                    data-testid="atlas-building-picker"
+                    aria-label="Focus a building"
+                    value={atlasSnapshot.selectedDistrictId ?? ''}
+                    onChange={(event) => {
+                      const districtId = event.target.value as MasterplanDistrictId;
+                      if (districtId) sendAtlasCommand({ type: 'select-building', districtId });
+                    }}
+                    className="min-h-[38px] max-w-[220px] px-2 border border-[var(--sketch-outline)]/35 bg-canvas/85 text-ink text-xs font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  >
+                    <option value="">Focus a building…</option>
+                    {atlasBuildings.map((building) => (
+                      <option key={building.districtId} value={building.districtId}>
+                        {building.name}
+                      </option>
+                    ))}
+                  </select>
+                  {resumeRoute ? (
+                    <Link
+                      to={resumeRoute}
+                      onClick={() => {
+                        beginInAppNavigation(resumeRoute);
+                        navigate(resumeRoute);
+                      }}
+                      className="min-h-[40px] inline-flex items-center border-b border-transparent hover:border-accent hover:text-accent text-xs font-semibold transition-colors"
+                      style={{ color: heroPal.inkSecondary }}
+                    >
+                      {resumeLabel}
+                    </Link>
+                  ) : null}
                   <Link
                     to="/dashboard"
                     className="min-h-[40px] inline-flex items-center border-b border-transparent hover:border-accent hover:text-accent text-xs font-semibold transition-colors"
