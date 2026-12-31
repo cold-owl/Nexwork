@@ -518,6 +518,42 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     const sessionCookieHeader = extractSessionCookie(cookieLoginRes.headers)?.split(';')[0] ?? '';
     assert.ok(sessionCookieHeader.startsWith('draftwork_session='));
 
+    // Academy learner-profile writes from a Pages preview must pass through the same
+    // signed-origin normalization path as every other cookie-authenticated mutation.
+    const previewOrigin = 'https://preview-abc123.draftwork-ewr.pages.dev';
+    const academyProfileRes = await proxyApiRequestWithEdgeIp(
+      {
+        request: new Request(`${previewOrigin}/api/academy/profile`, {
+          method: 'PUT',
+          headers: {
+            'content-type': 'application/json',
+            cookie: sessionCookieHeader,
+            'x-requested-with': 'Draftwork',
+            origin: previewOrigin,
+          },
+          body: JSON.stringify({
+            experienceLevel: 'beginner',
+            knownLanguages: [],
+            targetLanguages: ['python'],
+            goalId: 'python-zero',
+            customGoal: '',
+            pace: 'steady',
+            dailyMinutes: 45,
+            explanationStyle: 'step_by_step',
+          }),
+        }),
+        env: TEST_PROXY_ENV,
+      },
+      proxyFetch,
+    );
+    assert.equal(academyProfileRes.status, 200);
+    const academyProfileJson = await academyProfileRes.json() as {
+      profile: { experienceLevel: string; targetLanguages: string[]; goalId: string };
+    };
+    assert.equal(academyProfileJson.profile.experienceLevel, 'beginner');
+    assert.deepEqual(academyProfileJson.profile.targetLanguages, ['python']);
+    assert.equal(academyProfileJson.profile.goalId, 'python-zero');
+
     // /api/auth/me with cookie only (no Authorization header)
     const meRes = await proxyApiRequestWithEdgeIp(
       {
