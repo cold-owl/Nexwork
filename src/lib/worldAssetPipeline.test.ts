@@ -470,6 +470,21 @@ test('incremental asset queue insertion preserves priority order and FIFO ties a
   assert.deepEqual(queue.map((entry) => entry.id), ['crit', 'bg', 'high-1', 'high-2', 'norm']);
 });
 
+test('incremental queue insertion never moves tasks ahead of an already-consumed head', () => {
+  const queue: Array<{ id: string; priority: 'critical' | 'high' | 'normal' | 'background'; seq: number }> = [
+    { id: 'already-started', priority: 'background', seq: 0 },
+    { id: 'pending-normal', priority: 'normal', seq: 1 },
+  ];
+
+  insertAssetQueueEntry(queue, { id: 'pending-critical', priority: 'critical', seq: 2 }, 1);
+
+  assert.deepEqual(queue.map((entry) => entry.id), [
+    'already-started',
+    'pending-critical',
+    'pending-normal',
+  ]);
+});
+
 test('priority queue sorting and manifest priority planner put target landmarks before distant textures', () => {
   const sorted = sortAssetQueueEntries([
     { id: 'bg', priority: 'background', seq: 1 },
