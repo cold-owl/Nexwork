@@ -273,10 +273,10 @@ export class NocturneAudioEngine {
         };
 
         // Outdoor city air: low, restrained, and intentionally free of harsh hiss.
-        this.outdoorGain = startNoiseLayer(brownBuffer, 'lowpass', 280, 0.7, this.ambienceBus);
+        this.outdoorGain = startNoiseLayer(brownBuffer, 'lowpass', 280, 0.7, this.ambienceBus!);
 
         // Indoor room tone: a narrower, quieter acoustic bed.
-        this.indoorGain = startNoiseLayer(brownBuffer, 'bandpass', 115, 1.6, this.ambienceBus);
+        this.indoorGain = startNoiseLayer(brownBuffer, 'bandpass', 115, 1.6, this.ambienceBus!);
 
         // Water feature: soft filtered movement, spatialized from its actual world position.
         const waterPanner = ctx.createPanner();
@@ -285,7 +285,7 @@ export class NocturneAudioEngine {
         waterPanner.refDistance = 1;
         waterPanner.maxDistance = 1200;
         waterPanner.rolloffFactor = 0;
-        waterPanner.connect(this.waterBus);
+        waterPanner.connect(this.waterBus!);
         this.waterPanner = waterPanner;
         this.waterGain = startNoiseLayer(softBuffer, 'bandpass', 1480, 0.7, waterPanner);
 
@@ -295,11 +295,11 @@ export class NocturneAudioEngine {
           'lowpass',
           360,
           0.65,
-          this.mechanicalBus,
+          this.mechanicalBus!,
         );
 
         // Muffled crowd presence is a distant texture, not intelligible speech.
-        this.crowdGain = startNoiseLayer(softBuffer, 'bandpass', 690, 0.42, this.crowdBus);
+        this.crowdGain = startNoiseLayer(softBuffer, 'bandpass', 690, 0.42, this.crowdBus!);
 
         // Distant maglev electrical hum.
         const transitOscillator = ctx.createOscillator();
@@ -321,7 +321,7 @@ export class NocturneAudioEngine {
         transitPanner.refDistance = 1;
         transitPanner.maxDistance = 1200;
         transitPanner.rolloffFactor = 0;
-        transitGain.connect(transitPanner).connect(this.transitBus);
+        transitGain.connect(transitPanner).connect(this.transitBus!);
         this.transitPanner = transitPanner;
         transitOscillator.start();
         transitHarmonic.start();
@@ -345,7 +345,7 @@ export class NocturneAudioEngine {
         vehicleOscillator.connect(vehicleFilter);
         vehicleHarmonic.connect(vehicleFilter);
         vehicleWhine.connect(vehicleFilter);
-        vehicleFilter.connect(vehicleGain).connect(this.vehicleBus);
+        vehicleFilter.connect(vehicleGain).connect(this.vehicleBus!);
         vehicleOscillator.start();
         vehicleHarmonic.start();
         vehicleWhine.start();
