@@ -116,12 +116,18 @@ test('building materials enforce matte PBR language across day, evening, and nig
           ['bronze', lib.bronze],
           ['darkBronzeFin', lib.darkBronzeFin],
           ['satinAluminium', lib.satinAluminium],
-          ['polishedMetalTrim', lib.polishedMetalTrim],
+          ['perforatedMetal', lib.perforatedMetal],
         ] as const) {
           assert.ok(mat.roughness >= 0.56, `${tod} ${name} metal too mirror-like: ${mat.roughness}`);
-          assert.ok(mat.metalness <= 0.65, `${tod} ${name} metal too chrome-like: ${mat.metalness}`);
+          assert.ok(mat.metalness >= 0.80, `${tod} ${name} alloy metalness too low: ${mat.metalness}`);
           assert.ok(mat.envMapIntensity <= 0.40, `${tod} ${name} envMapIntensity too shiny: ${mat.envMapIntensity}`);
         }
+
+        // Polished metal trim is a deliberate hero highlight, distinct from
+        // the brushed matte structural alloys checked above.
+        assert.ok(lib.polishedMetalTrim.metalness >= 0.95, 'Polished trim must remain metallic');
+        assert.ok(lib.polishedMetalTrim.roughness <= 0.14, 'Polished trim must retain a polished finish');
+        assert.ok(lib.polishedMetalTrim.envMapIntensity <= 0.40, 'Polished trim environment response must remain controlled');
 
         // Architectural glass: subdued anti-glare smoked finish
         for (const [name, mat] of [
