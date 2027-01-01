@@ -738,7 +738,10 @@ test('masterplan builder allocates fair per-district & transit ink-edge budgets 
   assert.match(src, /transitInkEdgeBudget/);
   assert.doesNotMatch(src, /if \(inkEdgeCount >= 420\) break;/);
   assert.match(src, /const hlColor = DISTRICT_ART_DIRECTION\[d\.id\]\.accentHexLight;/);
-  assert.match(src, /mats\.parkTurf, lawn\.plazaX, lawn\.centerY, lawn\.plazaZ/);
+  // Inner parks are instanced as a single shared turf mesh to reduce draw calls.
+  assert.match(src, /new THREE\.InstancedMesh\(ovalGeo, mats\.parkTurf, innerParks\.length\)/);
+  assert.match(src, /parkDummy\.position\.set\(pk\.x, -0\.64, pk\.z\)/);
+  assert.match(src, /parkMeshes\.setMatrixAt\(idx, parkDummy\.matrix\)/);
 
   for (const id of ALL_MASTERPLAN_DISTRICT_IDS) {
     assert.ok(DISTRICT_ART_DIRECTION[id], `Missing art direction profile for ${id}`);
