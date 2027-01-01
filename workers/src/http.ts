@@ -250,24 +250,26 @@ export function verifyCsrf(
   return { ok: true };
 }
 
-export async function readJsonBody<T = Record<string, unknown>>(
+export async function readBoundedTextBody(
   request: Request,
-): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
+  maxBytes = MAX_JSON_BODY_BYTES,
+): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
+  const byteLimit = Number.isSafeInteger(maxBytes) && maxBytes >= 0 ? maxBytes : MAX_JSON_BODY_BYTES;
   const contentLengthHeader = request.headers.get('content-length');
   if (contentLengthHeader !== null) {
     const length = Number(contentLengthHeader);
     if (!Number.isSafeInteger(length) || length < 0) {
       return { ok: false, status: 400, error: 'Invalid Content-Length header.' };
     }
-    if (length > MAX_JSON_BODY_BYTES) {
+    if (length > byteLimit) {
       return { ok: false, status: 413, error: 'Request payload is too large.' };
     }
   }
 
-  // Enforce the byte cap while consuming the stream. Checking after request.text()
-  // allowed chunked/no-Content-Length bodies to be fully buffered before rejection.
+  // Enforce the byte cap while consuming the stream. Never buffer an unbounded
+  // chunked/no-Content-Length request before deciding whether to reject it.
   const body = request.body;
-  if (!body) return { ok: true, data: {} as T };
+  if (!body) return { ok: true, text: '' };
 
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
@@ -278,7 +280,7 @@ export async function readJsonBody<T = Record<string, unknown>>(
       if (done) break;
       if (!value) continue;
       totalBytes += value.byteLength;
-      if (totalBytes > MAX_JSON_BODY_BYTES) {
+      if (totalBytes > byteLimit) {
         await reader.cancel().catch(() => {});
         return { ok: false, status: 413, error: 'Request payload is too large.' };
       }
@@ -295,18 +297,24 @@ export async function readJsonBody<T = Record<string, unknown>>(
     }
   }
 
-  if (totalBytes === 0) return { ok: true, data: {} as T };
-
+  if (totalBytes === 0) return { ok: true, text: '' };
   const bytes = new Uint8Array(totalBytes);
   let offset = 0;
   for (const chunk of chunks) {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return { ok: true, text: new TextDecoder().decode(bytes) };
+}
 
-  const raw = new TextDecoder().decode(bytes);
+export async function readJsonBody<T = Record<string, unknown>>(
+  request: Request,
+): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
+  const bounded = await readBoundedTextBody(request);
+  if (!bounded.ok) return bounded;
+  if (!bounded.text.trim()) return { ok: true, data: {} as T };
   try {
-    return { ok: true, data: JSON.parse(raw) as T };
+    return { ok: true, data: JSON.parse(bounded.text) as T };
   } catch {
     return { ok: false, status: 400, error: 'Invalid JSON request body.' };
   }
