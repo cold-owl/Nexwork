@@ -47,6 +47,11 @@ type PersonalizationTopBarContextValue = Pick<
   'prefs' | 'isFavorite' | 'toggleFavorite'
 >;
 const PersonalizationTopBarContext = createContext<PersonalizationTopBarContextValue | null>(null);
+type WorldCanvasPersonalization = Pick<
+  NocturnePersonalizationPrefs,
+  'avatarColorHex' | 'avatarAppearance' | 'vehicleAppearance' | 'vehicleSpeedEffects' | 'reducedMotionOverride'
+>;
+const WorldCanvasPersonalizationContext = createContext<WorldCanvasPersonalization | null>(null);
 
 function readLocalPrefs(userId?: string | null): NocturnePersonalizationPrefs {
   try {
@@ -395,15 +400,42 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
     [activePrefs, isFavorite, toggleFavorite],
   );
 
+  const worldCanvasPrefs = useMemo<WorldCanvasPersonalization>(
+    () => ({
+      avatarColorHex: activePrefs.avatarColorHex,
+      avatarAppearance: activePrefs.avatarAppearance,
+      vehicleAppearance: activePrefs.vehicleAppearance,
+      vehicleSpeedEffects: activePrefs.vehicleSpeedEffects,
+      reducedMotionOverride: activePrefs.reducedMotionOverride,
+    }),
+    [
+      activePrefs.avatarColorHex,
+      activePrefs.avatarAppearance,
+      activePrefs.vehicleAppearance,
+      activePrefs.vehicleSpeedEffects,
+      activePrefs.reducedMotionOverride,
+    ],
+  );
+
   return (
     <PersonalizationContext.Provider value={value}>
       <PersonalizationShellContext.Provider value={shellValue}>
         <PersonalizationTopBarContext.Provider value={topBarValue}>
-          {children}
+          <WorldCanvasPersonalizationContext.Provider value={worldCanvasPrefs}>
+            {children}
+          </WorldCanvasPersonalizationContext.Provider>
         </PersonalizationTopBarContext.Provider>
       </PersonalizationShellContext.Provider>
     </PersonalizationContext.Provider>
   );
+}
+
+export function useWorldCanvasPersonalization(): WorldCanvasPersonalization {
+  const ctx = useContext(WorldCanvasPersonalizationContext);
+  if (!ctx) {
+    throw new Error('useWorldCanvasPersonalization must be used within PersonalizationProvider');
+  }
+  return ctx;
 }
 
 export function usePersonalizationTopBar(): PersonalizationTopBarContextValue {
