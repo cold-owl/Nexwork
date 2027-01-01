@@ -3746,9 +3746,6 @@ function SpatialWorldCanvas() {
         return;
       }
       worldLoopSuspended = false;
-      // This only resumes an AudioContext already created by a prior user gesture;
-      // it never creates or autoplays a new context when the World becomes visible.
-      if (worldAudioStarted) worldAudio.setWorldActive(true);
 
       const now = performance.now();
       const tickStartMs = now;
