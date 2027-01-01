@@ -42,6 +42,11 @@ interface PersonalizationContextValue {
 const PersonalizationContext = createContext<PersonalizationContextValue | null>(null);
 type PersonalizationShellContextValue = Pick<PersonalizationContextValue, 'recordWorkspaceRoute'>;
 const PersonalizationShellContext = createContext<PersonalizationShellContextValue | null>(null);
+type PersonalizationTopBarContextValue = Pick<
+  PersonalizationContextValue,
+  'prefs' | 'isFavorite' | 'toggleFavorite'
+>;
+const PersonalizationTopBarContext = createContext<PersonalizationTopBarContextValue | null>(null);
 
 function readLocalPrefs(userId?: string | null): NocturnePersonalizationPrefs {
   try {
@@ -385,14 +390,28 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
     () => ({ recordWorkspaceRoute }),
     [recordWorkspaceRoute],
   );
+  const topBarValue = useMemo<PersonalizationTopBarContextValue>(
+    () => ({ prefs: activePrefs, isFavorite, toggleFavorite }),
+    [activePrefs, isFavorite, toggleFavorite],
+  );
 
   return (
     <PersonalizationContext.Provider value={value}>
       <PersonalizationShellContext.Provider value={shellValue}>
-        {children}
+        <PersonalizationTopBarContext.Provider value={topBarValue}>
+          {children}
+        </PersonalizationTopBarContext.Provider>
       </PersonalizationShellContext.Provider>
     </PersonalizationContext.Provider>
   );
+}
+
+export function usePersonalizationTopBar(): PersonalizationTopBarContextValue {
+  const ctx = useContext(PersonalizationTopBarContext);
+  if (!ctx) {
+    throw new Error('usePersonalizationTopBar must be used within PersonalizationProvider');
+  }
+  return ctx;
 }
 
 export function usePersonalizationShell(): PersonalizationShellContextValue {
