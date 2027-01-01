@@ -35,7 +35,7 @@ import {
 import { useAdaptiveViewport } from '../../hooks/useAdaptiveViewport';
 import { useWorldAvailability } from '../../hooks/useWorldAvailability';
 import { useAuth } from '../../app/AuthContext';
-import { WorldProvider, useWorld, useWorldTransition } from '../../app/WorldContext';
+import { WorldProvider, useWorldShell, useWorldTransition } from '../../app/WorldContext';
 import { useSpatialCapabilities } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
 import { usePersonalizationShell } from '../../app/PersonalizationContext';
@@ -247,7 +247,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     worldReady,
     worldFallback,
     worldLifecycle,
-  } = useWorld();
+  } = useWorldShell();
   const { user } = useAuth();
   const capabilities = useSpatialCapabilities();
   const { readiness } = useRouteReadiness();
