@@ -34,7 +34,7 @@ import {
 } from '../../lib/adaptiveWorkspace';
 import { useAdaptiveViewport } from '../../hooks/useAdaptiveViewport';
 import { useWorldAvailability } from '../../hooks/useWorldAvailability';
-import { useAuth } from '../../app/AuthContext';
+import { useAuthUser } from '../../app/AuthContext';
 import { WorldProvider, useWorldShell, useWorldTransition } from '../../app/WorldContext';
 import { useSpatialCapabilities } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
@@ -248,7 +248,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
     worldFallback,
     worldLifecycle,
   } = useWorldShell();
-  const { user } = useAuth();
+  const user = useAuthUser();
   const capabilities = useSpatialCapabilities();
   const { readiness } = useRouteReadiness();
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
