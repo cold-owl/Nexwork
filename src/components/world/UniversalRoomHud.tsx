@@ -42,9 +42,9 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useAuth } from '../../app/AuthContext';
-import { useRealtime } from '../../app/RealtimeContext';
-import { useSpatial } from '../../app/SpatialContext';
+import { useAuthUser } from '../../app/AuthContext';
+import { useRealtimeHud } from '../../app/RealtimeContext';
+import { useSpatialCapabilities, useSpatialPresentation } from '../../app/SpatialContext';
 import { useAdaptiveViewport } from '../../hooks/useAdaptiveViewport';
 import { createLatestValueThrottle } from '../../lib/latestValueThrottle';
 import {
@@ -1252,9 +1252,10 @@ export function UniversalRoomHud({
   featuredActivity = null,
   onOpenWorkspaceFallback,
 }: UniversalRoomHudProps) {
-  const { user } = useAuth();
-  const { status: realtimeStatus, onlineCount, currentRoomScope } = useRealtime();
-  const { renderSettings, updateRenderSettings, capabilities } = useSpatial();
+  const user = useAuthUser();
+  const { status: realtimeStatus, onlineCount, currentRoomScope } = useRealtimeHud();
+  const { renderSettings, updateRenderSettings } = useSpatialPresentation();
+  const capabilities = useSpatialCapabilities();
   const viewport = useAdaptiveViewport();
 
   const [cameraState, setCameraState] = useState<CameraStateSnapshot | null>(null);
