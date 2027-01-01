@@ -15,19 +15,10 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Eye, Info, UserPlus, X } from 'lucide-react';
 import { UnifiedTopBar } from '../world/UnifiedTopBar';
 import { OfflineIndicator } from '../pwa/OfflineIndicator';
-import { SpatialWorldOverlay } from '../world/SpatialWorldOverlay';
-import { ArchitecturalRoomStage } from '../world/ArchitecturalRoomStage';
-import { AdaptiveWorkspaceHost } from '../world/AdaptiveWorkspaceHost';
 import { SpatialLiteWorldMap } from '../world/SpatialLiteWorldMap';
-import { NocturneCollaborationPanel } from '../world/NocturneCollaborationPanel';
 import { CustomizationPanel } from '../world/CustomizationPanel';
-import SquadStationPanel from '../world/SquadStationPanel';
-import HiringHallPanel from '../world/HiringHallPanel';
-import CommunityTheatrePanel from '../world/CommunityTheatrePanel';
-import { UniversalRoomHud } from '../world/UniversalRoomHud';
-import { HomeFirstVisitGuide } from '../world/HomeFirstVisitGuide';
+
 import { SPATIAL_OVERLAY_Z } from '../../lib/spatialOverlayLayout';
-import { PortalTransitionLayer } from '../world/PortalTransitionLayer';
 import {
   portalTransitionController,
   type PortalTransitionSnapshot,
@@ -95,6 +86,30 @@ import {
 import { useNocturneScrollChoreography } from '../motion/NocturneScrollChoreography';
 
 const SpatialWorldCanvas = lazy(() => import('../world/SpatialWorldCanvas'));
+const SpatialWorldOverlay = lazy(() =>
+  import('../world/SpatialWorldOverlay').then((module) => ({ default: module.SpatialWorldOverlay })),
+);
+const ArchitecturalRoomStage = lazy(() =>
+  import('../world/ArchitecturalRoomStage').then((module) => ({ default: module.ArchitecturalRoomStage })),
+);
+const AdaptiveWorkspaceHost = lazy(() =>
+  import('../world/AdaptiveWorkspaceHost').then((module) => ({ default: module.AdaptiveWorkspaceHost })),
+);
+const NocturneCollaborationPanel = lazy(() =>
+  import('../world/NocturneCollaborationPanel').then((module) => ({ default: module.NocturneCollaborationPanel })),
+);
+const SquadStationPanel = lazy(() => import('../world/SquadStationPanel'));
+const HiringHallPanel = lazy(() => import('../world/HiringHallPanel'));
+const CommunityTheatrePanel = lazy(() => import('../world/CommunityTheatrePanel'));
+const UniversalRoomHud = lazy(() =>
+  import('../world/UniversalRoomHud').then((module) => ({ default: module.UniversalRoomHud })),
+);
+const HomeFirstVisitGuide = lazy(() =>
+  import('../world/HomeFirstVisitGuide').then((module) => ({ default: module.HomeFirstVisitGuide })),
+);
+const PortalTransitionLayer = lazy(() =>
+  import('../world/PortalTransitionLayer').then((module) => ({ default: module.PortalTransitionLayer })),
+);
 
 class WorldErrorBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
@@ -271,6 +286,32 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const [portalSnap, setPortalSnap] = useState<PortalTransitionSnapshot>(() =>
     portalTransitionController.getSnapshot(),
   );
+  // Defer large interaction panels until their first use, then keep them mounted
+  // so their local form/search state survives normal close/reopen cycles.
+  const [loadedPanels, setLoadedPanels] = useState({
+    collaboration: false,
+    squadStation: false,
+    hiringHall: false,
+    theatre: false,
+  });
+
+  useEffect(() => {
+    if (!peopleOpen && !squadStationOpen && !hiringHallOpen && !theatreOpen) return;
+    setLoadedPanels((current) => {
+      const next = {
+        collaboration: current.collaboration || peopleOpen,
+        squadStation: current.squadStation || squadStationOpen,
+        hiringHall: current.hiringHall || hiringHallOpen,
+        theatre: current.theatre || theatreOpen,
+      };
+      return next.collaboration === current.collaboration &&
+        next.squadStation === current.squadStation &&
+        next.hiringHall === current.hiringHall &&
+        next.theatre === current.theatre
+        ? current
+        : next;
+    });
+  }, [peopleOpen, squadStationOpen, hiringHallOpen, theatreOpen]);
 
   const focusMode =
     workspaceMode === 'focused' && activeDistrict !== 'home' && viewMode === 'district';
@@ -857,7 +898,11 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
         {/* Minimal Global Top Bar — The ONLY persistent global utility layer */}
         <UnifiedTopBar />
-        <HomeFirstVisitGuide enabled={pathname === '/'} />
+        {pathname === '/' ? (
+          <Suspense fallback={null}>
+            <HomeFirstVisitGuide enabled />
+          </Suspense>
+        ) : null}
         <TransitionProgressChrome
           visible={physicalWorldEligible}
           reducedMotion={capabilities.reducedMotion}
@@ -906,64 +951,84 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         ) : null}
 
         {/* Diegetic 3D world interactions (building picker, proximity interact, elevator, transit) */}
-        {worldEligible ? <SpatialWorldOverlay /> : null}
+        {worldEligible ? (
+          <Suspense fallback={null}>
+            <SpatialWorldOverlay />
+          </Suspense>
+        ) : null}
 
-        <NocturneCollaborationPanel
-          open={peopleOpen}
-          onClose={() => {
-            setPeopleOpen(false);
-            setCollabNotice(null);
-            setCollabPrefill(null);
-            setCollabTab(undefined);
-            setCollabSelectedUserId(null);
-            setCollabSelectedUsername(null);
-          }}
-          roomLabel={spatialLocation.roomName}
-          currentRoute={spatialLocation.routeKey}
-          initialTab={collabTab}
-          initialPrefill={collabPrefill}
-          initialSelectedUserId={collabSelectedUserId}
-          initialSelectedUsername={collabSelectedUsername}
-          notice={collabNotice}
-          playerPos={playerPos}
-        />
+        {loadedPanels.collaboration ? (
+          <Suspense fallback={null}>
+            <NocturneCollaborationPanel
+              open={peopleOpen}
+              onClose={() => {
+                setPeopleOpen(false);
+                setCollabNotice(null);
+                setCollabPrefill(null);
+                setCollabTab(undefined);
+                setCollabSelectedUserId(null);
+                setCollabSelectedUsername(null);
+              }}
+              roomLabel={spatialLocation.roomName}
+              currentRoute={spatialLocation.routeKey}
+              initialTab={collabTab}
+              initialPrefill={collabPrefill}
+              initialSelectedUserId={collabSelectedUserId}
+              initialSelectedUsername={collabSelectedUsername}
+              notice={collabNotice}
+              playerPos={playerPos}
+            />
+          </Suspense>
+        ) : null}
 
         <CustomizationPanel />
 
-        <SquadStationPanel
-          open={squadStationOpen}
-          onClose={() => {
-            setSquadStationOpen(false);
-            setSquadStationTab(undefined);
-            setSquadStationNotice(null);
-          }}
-          initialTab={squadStationTab}
-          initialNotice={squadStationNotice}
-        />
+        {loadedPanels.squadStation ? (
+          <Suspense fallback={null}>
+            <SquadStationPanel
+              open={squadStationOpen}
+              onClose={() => {
+                setSquadStationOpen(false);
+                setSquadStationTab(undefined);
+                setSquadStationNotice(null);
+              }}
+              initialTab={squadStationTab}
+              initialNotice={squadStationNotice}
+            />
+          </Suspense>
+        ) : null}
 
-        <HiringHallPanel
-          open={hiringHallOpen}
-          onClose={() => {
-            setHiringHallOpen(false);
-            setHiringHallTab(undefined);
-            setHiringHallNotice(null);
-          }}
-          initialTab={hiringHallTab}
-          initialNotice={hiringHallNotice}
-        />
+        {loadedPanels.hiringHall ? (
+          <Suspense fallback={null}>
+            <HiringHallPanel
+              open={hiringHallOpen}
+              onClose={() => {
+                setHiringHallOpen(false);
+                setHiringHallTab(undefined);
+                setHiringHallNotice(null);
+              }}
+              initialTab={hiringHallTab}
+              initialNotice={hiringHallNotice}
+            />
+          </Suspense>
+        ) : null}
 
-        <CommunityTheatrePanel
-          open={theatreOpen}
-          onClose={() => {
-            setTheatreOpen(false);
-            setTheatreTab(undefined);
-            setTheatreEventId(null);
-            setTheatreNotice(null);
-          }}
-          initialTab={theatreTab}
-          initialEventId={theatreEventId}
-          initialNotice={theatreNotice}
-        />
+        {loadedPanels.theatre ? (
+          <Suspense fallback={null}>
+            <CommunityTheatrePanel
+              open={theatreOpen}
+              onClose={() => {
+                setTheatreOpen(false);
+                setTheatreTab(undefined);
+                setTheatreEventId(null);
+                setTheatreNotice(null);
+              }}
+              initialTab={theatreTab}
+              initialEventId={theatreEventId}
+              initialNotice={theatreNotice}
+            />
+          </Suspense>
+        ) : null}
 
         {/* Central Nexus Arrival Courtyard (/) — pointer-events-none overlay keeping both 3D and lite map interactive */}
         {presentationSlot === 'courtyard-overlay' ? (
@@ -989,8 +1054,9 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
 
         {/* Universal Spatial Room HUD (active across desktop 3D, adaptive tablet 3D, and mobile lite World) */}
         {physicalWorldEligible ? (
-          <UniversalRoomHud
-            hudHidden={hudHidden}
+          <Suspense fallback={null}>
+            <UniversalRoomHud
+              hudHidden={hudHidden}
             showRoomStage={showRoomStage}
             portalState={portalSnap.state}
             workspaceReopenVisible={
@@ -1046,8 +1112,9 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
               }
               return null;
             })()}
-            onOpenWorkspaceFallback={openWork}
-          />
+              onOpenWorkspaceFallback={openWork}
+            />
+          </Suspense>
         ) : null}
 
         {/* Recovery control when spatial HUD is hidden so users are never trapped */}
@@ -1082,40 +1149,46 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
         ) : null}
 
         {/* Screen-space Portal Transition Layer (visual portal mask, zero duplicate route tree) */}
-        {physicalWorldEligible ? <PortalTransitionLayer /> : null}
+        {physicalWorldEligible ? (
+          <Suspense fallback={null}>
+            <PortalTransitionLayer />
+          </Suspense>
+        ) : null}
 
         {/* Phase 3 Adaptive Workspace Host (kept mounted on room-stage routes while exploring so form values, editor state, and scrollTop survive) */}
         {!isHomeHub && !isProjectSanctuary ? (
-          <AdaptiveWorkspaceHost
-            isVisible={showRoomStage}
-            layout={workspaceLayout}
-            viewport={adaptiveViewport}
-            identity={workspaceIdentity}
-            districtLabel={currentDistrict.label}
-            masterplanDistrict={currentMasterplanDistrict}
-            spatialPresentation={presentation}
-            portalState={physicalWorldEligible ? portalSnap.state : 'idle'}
-            explicitFocus={focusMode}
-            onToggleExplicitFocus={toggleFocusMode}
-            onReturnToWorld={handleReturnToWorld}
-            onCancelPortal={handleCancelPortal}
-            portalActive={portalActive}
-            shouldFocusOnOpen={physicalWorldEligible && workspaceIdentity.source === 'portal' && portalSnap.state === 'open'}
-          >
-            <ArchitecturalRoomStage
-              districtId={currentMasterplanDistrict}
-              bayLabel={spatialTheme.bayLabel}
-              currentRoom={currentRoom}
-              panelAccent={workspaceIdentity.accentHex}
-              economyLabel={economyLabel}
-              noticeBanner={noticeBanner}
-              scrollRef={panelScrollRef}
-              hideTopRule
-              compactHeader
+          <Suspense fallback={null}>
+            <AdaptiveWorkspaceHost
+              isVisible={showRoomStage}
+              layout={workspaceLayout}
+              viewport={adaptiveViewport}
+              identity={workspaceIdentity}
+              districtLabel={currentDistrict.label}
+              masterplanDistrict={currentMasterplanDistrict}
+              spatialPresentation={presentation}
+              portalState={physicalWorldEligible ? portalSnap.state : 'idle'}
+              explicitFocus={focusMode}
+              onToggleExplicitFocus={toggleFocusMode}
+              onReturnToWorld={handleReturnToWorld}
+              onCancelPortal={handleCancelPortal}
+              portalActive={portalActive}
+              shouldFocusOnOpen={physicalWorldEligible && workspaceIdentity.source === 'portal' && portalSnap.state === 'open'}
             >
-              {children}
-            </ArchitecturalRoomStage>
-          </AdaptiveWorkspaceHost>
+              <ArchitecturalRoomStage
+                districtId={currentMasterplanDistrict}
+                bayLabel={spatialTheme.bayLabel}
+                currentRoom={currentRoom}
+                panelAccent={workspaceIdentity.accentHex}
+                economyLabel={economyLabel}
+                noticeBanner={noticeBanner}
+                scrollRef={panelScrollRef}
+                hideTopRule
+                compactHeader
+              >
+                {children}
+              </ArchitecturalRoomStage>
+            </AdaptiveWorkspaceHost>
+          </Suspense>
         ) : null}
       </div>
     </FocusModeContext.Provider>
