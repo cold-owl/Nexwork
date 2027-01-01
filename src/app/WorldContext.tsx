@@ -255,6 +255,21 @@ type WorldShellContextValue = Pick<
   | 'worldLifecycle'
 >;
 const WorldShellContext = createContext<WorldShellContextValue | null>(null);
+type WorldTopBarContextValue = Pick<
+  WorldContextValue,
+  | 'location'
+  | 'previousContext'
+  | 'returnToPreviousContext'
+  | 'recentProjects'
+  | 'beginInAppNavigation'
+  | 'beginWorldTravel'
+  | 'travelToPhysicalDestination'
+  | 'experienceMode'
+  | 'lastWorkRoute'
+  | 'enterWorld'
+  | 'openWork'
+>;
+const WorldTopBarContext = createContext<WorldTopBarContextValue | null>(null);
 const WorldTransitionContext = createContext<SpatialTransitionState | null>(null);
 
 function readHistoryFromStorage(): WorldHistoryState {
@@ -1517,13 +1532,52 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const topBarValue = useMemo<WorldTopBarContextValue>(
+    () => ({
+      location,
+      previousContext,
+      returnToPreviousContext,
+      recentProjects: history.recentProjects,
+      beginInAppNavigation,
+      beginWorldTravel,
+      travelToPhysicalDestination,
+      experienceMode,
+      lastWorkRoute,
+      enterWorld,
+      openWork,
+    }),
+    [
+      location,
+      previousContext,
+      returnToPreviousContext,
+      history.recentProjects,
+      beginInAppNavigation,
+      beginWorldTravel,
+      travelToPhysicalDestination,
+      experienceMode,
+      lastWorkRoute,
+      enterWorld,
+      openWork,
+    ],
+  );
+
   return (
     <WorldTransitionContext.Provider value={transitionState}>
       <WorldContext.Provider value={value}>
-        <WorldShellContext.Provider value={shellValue}>{children}</WorldShellContext.Provider>
+        <WorldShellContext.Provider value={shellValue}>
+          <WorldTopBarContext.Provider value={topBarValue}>{children}</WorldTopBarContext.Provider>
+        </WorldShellContext.Provider>
       </WorldContext.Provider>
     </WorldTransitionContext.Provider>
   );
+}
+
+export function useWorldTopBar(): WorldTopBarContextValue {
+  const ctx = useContext(WorldTopBarContext);
+  if (!ctx) {
+    throw new Error('useWorldTopBar must be used within WorldProvider');
+  }
+  return ctx;
 }
 
 export function useWorldShell(): WorldShellContextValue {
