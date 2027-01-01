@@ -10,8 +10,8 @@ import {
 } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { apiRequest } from '../services/api';
-import { useAuth } from './AuthContext';
-import { useSpatial } from './SpatialContext';
+import { useAuthUser } from './AuthContext';
+import { useSpatialCapabilities, useSpatialSettingsActions } from './SpatialContext';
 import {
   NOCTURNE_HOME_ROAM_EVENT,
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
@@ -372,8 +372,9 @@ export function WorldProvider({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const navigationType = useNavigationType();
-  const { user } = useAuth();
-  const { capabilities, updateRenderSettings } = useSpatial();
+  const user = useAuthUser();
+  const capabilities = useSpatialCapabilities();
+  const { updateRenderSettings } = useSpatialSettingsActions();
 
   const location = useMemo(() => resolveSpatialLocation(pathname, search), [pathname, search]);
   const activeDistrict = location.appDistrictId;
