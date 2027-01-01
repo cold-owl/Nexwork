@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Tests, migration rehearsal, typecheck, and build
+    name: Tests and migration rehearsal
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -32,6 +32,14 @@ jobs:
         with:
           bun-version: "1.4.5"
 
+      - name: Cache Bun package downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
 
@@ -40,6 +48,35 @@ jobs:
 
       - name: Rehearse all D1 migrations in memory
         run: bun run db:rehearse
+
+  build:
+    name: Type-check, frontend build, and Worker bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Cache Bun package downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
 
       - name: Type-check
         run: bun run lint
@@ -61,7 +98,7 @@ jobs:
 
   e2e:
     name: Playwright Chromium E2E (desktop + mobile)
-    needs: validate
+    needs: [validate, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
