@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useTheme } from '../../app/ThemeContext';
 import { useAuthUser } from '../../app/AuthContext';
@@ -391,7 +391,7 @@ export {
   NOCTURNE_VIRTUAL_MOVE_EVENT,
 };
 
-export default function SpatialWorldCanvas() {
+function SpatialWorldCanvas() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const { theme } = useTheme();
   const user = useAuthUser();
@@ -8127,3 +8127,4 @@ export default function SpatialWorldCanvas() {
     </>
   );
 }
+export default memo(SpatialWorldCanvas);
