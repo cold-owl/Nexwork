@@ -792,7 +792,12 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
       locationKind: 'atrium',
     });
     await h.getHub().webSocketMessage(aliceTab1, movePayload);
-    assert.equal(aliceTab1.drain().length, 0, 'sender must not receive own movement echo');
+    const aliceSenderMessages = aliceTab1.drain();
+    assert.equal(
+      aliceSenderMessages.length,
+      0,
+      `sender must not receive own movement echo: ${JSON.stringify(aliceSenderMessages)}`,
+    );
     assert.equal(aliceTab2.drain().length, 0, 'sender secondary tab must not receive movement echo');
     const nearMsgs = nearWs.drain();
     const posMsg = nearMsgs.find((m) => m.type === 'presence:position' && m.userId === 'alice');
