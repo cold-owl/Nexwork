@@ -23,8 +23,7 @@ import { PWAInstallRow } from '../pwa/PWAInstallRow';
 import { AssetPipelineInspector } from './AssetPipelineInspector';
 import { Button } from '../ui/Button';
 import { loadAudioPrefs, saveAudioPrefs, type NocturneAudioPrefs } from '../../lib/nocturneAudio';
-import { NOCTURNE_OPEN_CUSTOMIZATION_EVENT } from '../../lib/nocturneEvents';
-import { NOCTURNE_AUDIO_PREFS_EVENT } from '../../lib/nocturneEvents';
+import { NOCTURNE_AUDIO_PREFS_EVENT, NOCTURNE_OPEN_CUSTOMIZATION_EVENT } from '../../lib/nocturneEvents';
 import {
   MAX_THIRD_PERSON_DISTANCE_M,
   MIN_THIRD_PERSON_DISTANCE_M,
@@ -57,6 +56,17 @@ const RES_OPTIONS: Array<{ value: 0.65 | 0.85 | 1.0 | 1.25; label: string }> = [
   { value: 1.0, label: 'Standard' },
   { value: 1.25, label: 'Sharp' },
 ];
+
+const AUDIO_CATEGORY_OPTIONS = [
+  { key: 'cityAmbience', label: 'City' },
+  { key: 'movementSounds', label: 'Movement' },
+  { key: 'vehicleSounds', label: 'Vehicle' },
+  { key: 'transitSounds', label: 'Transit' },
+  { key: 'mechanicalSounds', label: 'Mechanics' },
+  { key: 'waterSounds', label: 'Water' },
+  { key: 'crowdSounds', label: 'Crowd' },
+] as const;
+
 
 const CROWD_OPTIONS: Array<{ id: NocturneCrowdDensity; label: string }> = [
   { id: 'off', label: 'Off' },
@@ -453,36 +463,62 @@ export function SpatialSettingsPanel() {
             <div className="min-w-0">
               <div className="text-xs font-medium text-ink">World audio</div>
               <div className="text-[11px] text-ink-muted">
-                Original movement, transformation and hover propulsion sounds
+                Procedural city ambience, movement, transit, machinery and electric hover propulsion
               </div>
             </div>
             <button
               type="button"
               role="switch"
+              aria-label="World audio"
               aria-checked={audioPrefs.enabled}
               onClick={() => updateAudioPrefs({ enabled: !audioPrefs.enabled })}
-              className={`font-mono text-[10.5px] uppercase tracking-[0.12em] shrink-0 cursor-pointer ${audioPrefs.enabled ? 'text-accent' : 'text-ink-muted'}`}
+              className={\`font-mono text-[10.5px] uppercase tracking-[0.12em] shrink-0 cursor-pointer \${audioPrefs.enabled ? 'text-accent' : 'text-ink-muted'}\`}
             >
               {audioPrefs.enabled ? 'On' : 'Off'}
             </button>
           </div>
           {audioPrefs.enabled ? (
-            <div className="mt-3 flex items-center justify-between gap-4">
-              <label htmlFor="world-audio-volume" className="text-[11px] text-ink-muted">
-                Volume ({Math.round(audioPrefs.masterVolume * 100)}%)
-              </label>
-              <input
-                id="world-audio-volume"
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={audioPrefs.masterVolume}
-                onChange={(e) => updateAudioPrefs({ masterVolume: Number(e.target.value) })}
-                className="w-36 accent-[var(--color-accent)] cursor-pointer"
-              />
+            <div className="mt-3 space-y-3">
+              <div className="flex items-center justify-between gap-4">
+                <label htmlFor="world-audio-volume" className="text-[11px] text-ink-muted">
+                  Master volume ({Math.round(audioPrefs.masterVolume * 100)}%)
+                </label>
+                <input
+                  id="world-audio-volume"
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={audioPrefs.masterVolume}
+                  onChange={(e) => updateAudioPrefs({ masterVolume: Number(e.target.value) })}
+                  className="w-36 accent-[var(--color-accent)] cursor-pointer"
+                />
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {AUDIO_CATEGORY_OPTIONS.map(({ key, label }) => {
+                  const active = audioPrefs[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="switch"
+                      aria-label={\`\${label} sounds\`}
+                      aria-checked={active}
+                      onClick={() => updateAudioPrefs({ [key]: !active })}
+                      className={\`flex items-center justify-between gap-2 border px-2.5 py-2 text-[10.5px] transition-colors cursor-pointer \${active ? 'border-accent/50 text-ink bg-accent/5' : 'border-line text-ink-muted bg-surface hover:text-ink'}\`}
+                    >
+                      <span>{label}</span>
+                      <span className="font-mono uppercase tracking-[0.08em]">{active ? 'On' : 'Off'}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          ) : null}
+          ) : (
+            <p className="mt-2 text-[10.5px] text-ink-muted">
+              Audio is off. It will only start after you enable it.
+            </p>
+          )}
         </div>
         <div className="mt-8">
           <PWAInstallRow />
