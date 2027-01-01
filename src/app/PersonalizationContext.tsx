@@ -40,6 +40,8 @@ interface PersonalizationContextValue {
 }
 
 const PersonalizationContext = createContext<PersonalizationContextValue | null>(null);
+type PersonalizationShellContextValue = Pick<PersonalizationContextValue, 'recordWorkspaceRoute'>;
+const PersonalizationShellContext = createContext<PersonalizationShellContextValue | null>(null);
 
 function readLocalPrefs(userId?: string | null): NocturnePersonalizationPrefs {
   try {
@@ -379,9 +381,26 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return (
-    <PersonalizationContext.Provider value={value}>{children}</PersonalizationContext.Provider>
+  const shellValue = useMemo<PersonalizationShellContextValue>(
+    () => ({ recordWorkspaceRoute }),
+    [recordWorkspaceRoute],
   );
+
+  return (
+    <PersonalizationContext.Provider value={value}>
+      <PersonalizationShellContext.Provider value={shellValue}>
+        {children}
+      </PersonalizationShellContext.Provider>
+    </PersonalizationContext.Provider>
+  );
+}
+
+export function usePersonalizationShell(): PersonalizationShellContextValue {
+  const ctx = useContext(PersonalizationShellContext);
+  if (!ctx) {
+    throw new Error('usePersonalizationShell must be used within PersonalizationProvider');
+  }
+  return ctx;
 }
 
 export function usePersonalization(): PersonalizationContextValue {
