@@ -7,9 +7,9 @@ import {
   parseAudioPrefs,
 } from './nocturneAudio.ts';
 
-test('world audio stays opt-in by default', () => {
+test('world audio is enabled by default and remains gesture-gated by the engine', () => {
   const prefs = parseAudioPrefs(null);
-  assert.equal(prefs.enabled, false);
+  assert.equal(prefs.enabled, true);
   assert.equal(prefs.masterVolume, DEFAULT_AUDIO_PREFS.masterVolume);
   assert.equal(prefs.cityAmbience, true);
   assert.equal(prefs.movementSounds, true);
