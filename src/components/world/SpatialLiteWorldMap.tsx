@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -49,7 +49,7 @@ const DISTRICT_ORDER = MASTERPLAN_DISTRICTS.map((d) => d.id);
  * directly from `nocturneMasterplan.ts` and `nocturneEndpointRegistry.ts` with zero
  * Three.js / WebGL overhead.
  */
-export function SpatialLiteWorldMap({ interactive = true }: SpatialLiteWorldMapProps) {
+function SpatialLiteWorldMapComponent({ interactive = true }: SpatialLiteWorldMapProps) {
   const { theme } = useTheme();
   const { pathname, search } = useLocation();
   const capabilities = useSpatialCapabilities();
@@ -681,3 +681,4 @@ export function SpatialLiteWorldMap({ interactive = true }: SpatialLiteWorldMapP
     </div>
   );
 }
+export const SpatialLiteWorldMap = memo(SpatialLiteWorldMapComponent);
