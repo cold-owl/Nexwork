@@ -127,7 +127,9 @@ jobs:
 
   e2e:
     name: Playwright Chromium E2E (desktop + mobile)
-    needs: [validate, migrations, build]
+    # Browser validation is independent of unit-test pass/fail; require a
+    # valid production artifact and successful schema rehearsal only.
+    needs: [migrations, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
