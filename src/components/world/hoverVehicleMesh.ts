@@ -1525,7 +1525,9 @@ export function createHoverVehicle(): HoverVehicleRig {
       cockpitGroup.position.y = input.reducedMotion ? 0 : Math.sin(elapsed * 5.0) * 0.008;
       cockpitGroup.rotation.z = input.reducedMotion ? 0 : -driftRatio * 0.05;
       fpSpeedBar.scale.set(Math.max(0.05, boostRatio), 1, 1);
-      speedBarMat.color.copy(cPrimary).lerp(cAmber, smoothBoost * 0.92);
+      // The boost state is a discrete control cue: illuminate amber on the
+      // activation frame while retaining the damped fade-out after boost releases.
+      speedBarMat.color.copy(cPrimary).lerp(cAmber, input.boost ? 1 : smoothBoost * 0.92);
       cockpitGaugeMat.opacity = 0.52 + smoothSpeed * 0.24 + smoothBoost * 0.18 + breath * 0.4;
       cockpitAmbientMat.opacity = 0.20 + smoothSpeed * 0.18 + smoothBoost * 0.16 + breath * 0.35;
 
