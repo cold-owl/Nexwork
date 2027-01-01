@@ -425,7 +425,7 @@ export function CustomizationPanel({ openRequest = null }: CustomizationPanelPro
       aria-modal="true"
       aria-label="Avatar and Vehicle Customization"
       data-testid="customization-panel"
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-[#060912]/70 backdrop-blur-md p-4"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-[#060912]/88 p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) setOpen(false);
       }}
