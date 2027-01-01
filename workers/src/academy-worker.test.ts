@@ -2735,9 +2735,10 @@ const PHASE5_AI_ENV = {
   ACADEMY_AI_API_KEY: 'test-key',
 };
 
-test('Phase 5: version history remains readable while optional migration 0034 profile snapshots are pending', async () => {
+test('Phase 5: Academy history and plan generation remain usable while optional migration 0034 profile snapshots are pending', async () => {
   const migrationsBefore0034 = MIGRATIONS.filter((f) => f !== '0034_academy_plan_profile_snapshot.sql');
   const { db, d1 } = createSqliteD1(migrationsBefore0034);
+  const originalFetch = globalThis.fetch;
   try {
     const user = makeUser('p5-mig-pending');
     db.prepare('INSERT INTO users (id,username,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?,?)')
@@ -2766,7 +2767,37 @@ test('Phase 5: version history remains readable while optional migration 0034 pr
     assert.equal(body.plans.length, 1);
     assert.equal(body.plans[0].id, 'plan_without_profile_snapshot');
     assert.equal(body.plans[0].profileSnapshot, null);
+
+    const profileRes = await invoke(d1, user, '/api/academy/profile', 'PUT', {
+      experienceLevel: 'beginner',
+      knownLanguages: [],
+      targetLanguages: ['python'],
+      goalId: 'python-zero',
+      customGoal: 'Build a complete Python project',
+      pace: 'steady',
+      dailyMinutes: 45,
+      explanationStyle: 'step_by_step',
+    });
+    assert.equal(profileRes.status, 200, await profileRes.clone().text());
+
+    // Generation must retry without the optional column instead of turning the
+    // whole feature off while production D1 is awaiting migration 0034.
+    globalThis.fetch = mockGeminiPlanFetch(
+      makePhase5RawV3Plan('Generated without optional snapshot', 'Legacy-compatible lesson', 'NO_SNAPSHOT'),
+    );
+    const generated = await invoke(d1, user, '/api/academy/plan/generate', 'POST', {}, PHASE5_AI_ENV);
+    assert.equal(generated.status, 201, await generated.clone().text());
+    const generatedBody = await readJson<{ plan: { id: string; version: number } }>(generated);
+    assert.equal(generatedBody.plan.version, 2);
+
+    const reloaded = await invoke(d1, user, '/api/academy/plan/history');
+    assert.equal(reloaded.status, 200, await reloaded.clone().text());
+    const reloadedBody = await readJson<{ plans: Array<{ id: string; profileSnapshot: unknown }> }>(reloaded);
+    const generatedVersion = reloadedBody.plans.find((plan) => plan.id === generatedBody.plan.id);
+    assert.ok(generatedVersion, 'Generated version must remain in history without migration 0034');
+    assert.equal(generatedVersion.profileSnapshot, null);
   } finally {
+    globalThis.fetch = originalFetch;
     db.close();
   }
 });
