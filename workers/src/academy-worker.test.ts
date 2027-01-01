@@ -2735,18 +2735,37 @@ const PHASE5_AI_ENV = {
   ACADEMY_AI_API_KEY: 'test-key',
 };
 
-test('Phase 5: migration 0034 pending returns honest 501 referencing 0034_academy_plan_profile_snapshot.sql', async () => {
+test('Phase 5: version history remains readable while optional migration 0034 profile snapshots are pending', async () => {
   const migrationsBefore0034 = MIGRATIONS.filter((f) => f !== '0034_academy_plan_profile_snapshot.sql');
   const { db, d1 } = createSqliteD1(migrationsBefore0034);
   try {
     const user = makeUser('p5-mig-pending');
     db.prepare('INSERT INTO users (id,username,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?,?)')
       .run(user.id, user.username, user.email, user.display_name, user.created_at, user.updated_at);
+    db.prepare(
+      'INSERT INTO academy_generated_plans (id,user_id,version,status,title,summary,target_outcome,estimated_weeks,plan_json,provider,model,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    ).run(
+      'plan_without_profile_snapshot',
+      user.id,
+      1,
+      'active',
+      'Legacy curriculum',
+      'Saved before profile snapshot migration.',
+      'Keep learning history accessible.',
+      4,
+      '{}',
+      'test',
+      null,
+      '2026-12-26T00:00:00.000Z',
+      '2026-12-26T00:00:00.000Z',
+    );
+
     const res = await invoke(d1, user, '/api/academy/plan/history');
-    assert.equal(res.status, 501, await res.clone().text());
-    const body = await readJson<{ status: string; requiredMigration: string }>(res);
-    assert.equal(body.status, 'migration_pending');
-    assert.equal(body.requiredMigration, '0034_academy_plan_profile_snapshot.sql');
+    assert.equal(res.status, 200, await res.clone().text());
+    const body = await readJson<{ plans: Array<{ id: string; profileSnapshot: unknown }> }>(res);
+    assert.equal(body.plans.length, 1);
+    assert.equal(body.plans[0].id, 'plan_without_profile_snapshot');
+    assert.equal(body.plans[0].profileSnapshot, null);
   } finally {
     db.close();
   }
