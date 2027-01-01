@@ -1,15 +1,9 @@
 /**
- * NOCTURNE Phase 4 — Procedural Spatial Environmental Audio Engine.
+ * NOCTURNE — Procedural spatial environmental audio engine.
  *
- * 100% Web Audio API synthesis (zero external audio files, zero 404s):
- *  - Calm outdoor city ambience (filtered pink/brown air bed)
- *  - Quiet indoor room tone & soft ventilation acoustic shift
- *  - Distance-attenuated maglev hum & harmonic station arrival chime
- *  - Soft water-feature shimmer near reflecting pools
- *  - Subtle mechanical door pneumatic cue & elevator floor chime
- *
- * Respects user controls (master toggle, master volume, per-category gains),
- * persists cleanly in `localStorage`, and never autoplays before user gesture.
+ * Audio is synthesized locally with the Web Audio API. No remote media,
+ * external audio requests, or autoplay are used. The engine owns one context,
+ * routes sounds through category buses, and suspends its context when inactive.
  */
 
 import type { EnvironmentIntelligenceState } from './nocturneLivingCity';
@@ -29,39 +23,69 @@ export type NocturneAudioCue =
   | 'vehicle-boost'
   | 'vehicle-brake';
 
+export type NocturneAudioCategory =
+  | 'city'
+  | 'movement'
+  | 'vehicle'
+  | 'transit'
+  | 'mechanical'
+  | 'water'
+  | 'crowd';
+
 export interface NocturneAudioPrefs {
   enabled: boolean;
-  masterVolume: number; // 0..1
+  masterVolume: number;
   cityAmbience: boolean;
+  movementSounds: boolean;
+  vehicleSounds: boolean;
   transitSounds: boolean;
   mechanicalSounds: boolean;
   waterSounds: boolean;
+  crowdSounds: boolean;
 }
 
 export const DEFAULT_AUDIO_PREFS: NocturneAudioPrefs = {
   enabled: false,
   masterVolume: 0.45,
   cityAmbience: true,
+  movementSounds: true,
+  vehicleSounds: true,
   transitSounds: true,
   mechanicalSounds: true,
   waterSounds: true,
+  crowdSounds: true,
 };
+
+type AudioPrefsInput = Partial<NocturneAudioPrefs> | null | undefined;
+
+export function normalizeAudioPrefs(input: AudioPrefsInput): NocturneAudioPrefs {
+  const prefs = input && typeof input === 'object' ? input : {};
+  const volume =
+    typeof prefs.masterVolume === 'number' && Number.isFinite(prefs.masterVolume)
+      ? Math.max(0, Math.min(1, prefs.masterVolume))
+      : DEFAULT_AUDIO_PREFS.masterVolume;
+
+  return {
+    enabled: prefs.enabled === true,
+    masterVolume: volume,
+    cityAmbience: prefs.cityAmbience !== false,
+    movementSounds: prefs.movementSounds !== false,
+    vehicleSounds: prefs.vehicleSounds !== false,
+    transitSounds: prefs.transitSounds !== false,
+    mechanicalSounds: prefs.mechanicalSounds !== false,
+    waterSounds: prefs.waterSounds !== false,
+    crowdSounds: prefs.crowdSounds !== false,
+  };
+}
 
 export function parseAudioPrefs(raw: string | null | undefined): NocturneAudioPrefs {
   if (!raw) return { ...DEFAULT_AUDIO_PREFS };
   try {
-    const p = JSON.parse(raw) as Partial<NocturneAudioPrefs>;
-    return {
-      enabled: Boolean(p.enabled),
-      masterVolume:
-        typeof p.masterVolume === 'number' && Number.isFinite(p.masterVolume)
-          ? Math.max(0, Math.min(1, p.masterVolume))
-          : DEFAULT_AUDIO_PREFS.masterVolume,
-      cityAmbience: p.cityAmbience !== false,
-      transitSounds: p.transitSounds !== false,
-      mechanicalSounds: p.mechanicalSounds !== false,
-      waterSounds: p.waterSounds !== false,
-    };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ...DEFAULT_AUDIO_PREFS };
+    }
+    return normalizeAudioPrefs(parsed as AudioPrefsInput);
   } catch {
     return { ...DEFAULT_AUDIO_PREFS };
   }
@@ -79,17 +103,38 @@ export function loadAudioPrefs(): NocturneAudioPrefs {
 export function saveAudioPrefs(prefs: NocturneAudioPrefs): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(AUDIO_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    window.localStorage.setItem(AUDIO_PREFS_STORAGE_KEY, JSON.stringify(normalizeAudioPrefs(prefs)));
   } catch {
-    // Ignore storage quota errors cleanly
+    // Storage can be unavailable in private browsing or under quota restrictions.
+  }
+}
+
+export function getAudioCueCategory(kind: NocturneAudioCue): NocturneAudioCategory {
+  switch (kind) {
+    case 'footstep':
+    case 'jump':
+    case 'land':
+    case 'dash':
+    case 'transform':
+      return 'movement';
+    case 'vehicle-boost':
+    case 'vehicle-brake':
+      return 'vehicle';
+    case 'station-chime':
+      return 'transit';
+    case 'door':
+    case 'elevator-call':
+    case 'elevator-arrive':
+      return 'mechanical';
   }
 }
 
 function createNoiseBuffer(ctx: AudioContext, seconds: number, brown: boolean): AudioBuffer {
-  const sampleCount = Math.floor(ctx.sampleRate * seconds);
+  const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * seconds));
   const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
   const data = buffer.getChannelData(0);
   let last = 0;
+
   for (let i = 0; i < sampleCount; i++) {
     const white = Math.random() * 2 - 1;
     if (brown) {
@@ -103,44 +148,77 @@ function createNoiseBuffer(ctx: AudioContext, seconds: number, brown: boolean): 
   return buffer;
 }
 
+function setSmoothGain(
+  ctx: AudioContext,
+  node: GainNode | null,
+  value: number,
+  timeConstant = 0.25,
+): void {
+  if (!node || ctx.state === 'closed') return;
+  node.gain.setTargetAtTime(Math.max(0, Math.min(1, value)), ctx.currentTime, timeConstant);
+}
+
 export class NocturneAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+
+  private ambienceBus: GainNode | null = null;
+  private movementBus: GainNode | null = null;
+  private vehicleBus: GainNode | null = null;
+  private transitBus: GainNode | null = null;
+  private mechanicalBus: GainNode | null = null;
+  private waterBus: GainNode | null = null;
+  private crowdBus: GainNode | null = null;
+
   private outdoorGain: GainNode | null = null;
   private indoorGain: GainNode | null = null;
   private waterGain: GainNode | null = null;
   private transitGain: GainNode | null = null;
+  private mechanicalAmbienceGain: GainNode | null = null;
+  private crowdGain: GainNode | null = null;
+
   private vehicleOscillator: OscillatorNode | null = null;
   private vehicleHarmonic: OscillatorNode | null = null;
+  private vehicleWhine: OscillatorNode | null = null;
   private vehicleGain: GainNode | null = null;
+  private vehicleWindGain: GainNode | null = null;
+
   private initialized = false;
   private disposed = false;
   private prefs: NocturneAudioPrefs = { ...DEFAULT_AUDIO_PREFS };
 
-  setPrefs(next: NocturneAudioPrefs): void {
+  /** Apply preferences. Context creation/resume is attempted only while audio is enabled. */
+  setPrefs(next: NocturneAudioPrefs): boolean {
     const wasEnabled = this.prefs.enabled;
-    this.prefs = { ...next };
+    this.prefs = normalizeAudioPrefs(next);
+
     if (this.prefs.enabled) {
       this.ensureStarted();
+      this.applyCategoryGains();
+      this.applyMaster();
     } else {
       this.applyMaster();
-      // Muting alone leaves looping noise and oscillators consuming CPU. Suspend
-      // the context entirely when the user disables World audio.
-      if (wasEnabled && this.ctx?.state === 'running') {
+      // Suspend even when resume() is still pending; this closes the enable/disable race.
+      if (this.ctx && this.ctx.state !== 'closed') {
         this.ctx.suspend().catch(() => {});
       }
     }
+
+    return Boolean(this.ctx && this.initialized && !this.disposed);
   }
 
   private ensureStarted(): void {
     if (this.disposed || typeof window === 'undefined') return;
+
     if (!this.initialized) {
       const AudioCtor =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtor) return;
+
+      let ctx: AudioContext | null = null;
       try {
-        const ctx = new AudioCtor();
+        ctx = new AudioCtor();
         this.ctx = ctx;
 
         const master = ctx.createGain();
@@ -148,92 +226,152 @@ export class NocturneAudioEngine {
         master.connect(ctx.destination);
         this.masterGain = master;
 
-        const brownBuf = createNoiseBuffer(ctx, 4, true);
-        const softBuf = createNoiseBuffer(ctx, 3, false);
+        const createBus = (): GainNode => {
+          const bus = ctx!.createGain();
+          bus.gain.value = 1;
+          bus.connect(master);
+          return bus;
+        };
 
-        // 1. Outdoor city air bed (calm low-passed brown noise)
-        const outSrc = ctx.createBufferSource();
-        outSrc.buffer = brownBuf;
-        outSrc.loop = true;
-        const outFilter = ctx.createBiquadFilter();
-        outFilter.type = 'lowpass';
-        outFilter.frequency.value = 280;
-        const outGain = ctx.createGain();
-        outGain.gain.value = 0;
-        outSrc.connect(outFilter).connect(outGain).connect(master);
-        outSrc.start();
-        this.outdoorGain = outGain;
+        this.ambienceBus = createBus();
+        this.movementBus = createBus();
+        this.vehicleBus = createBus();
+        this.transitBus = createBus();
+        this.mechanicalBus = createBus();
+        this.waterBus = createBus();
+        this.crowdBus = createBus();
 
-        // 2. Indoor quiet room tone & soft ventilation
-        const inSrc = ctx.createBufferSource();
-        inSrc.buffer = brownBuf;
-        inSrc.loop = true;
-        const inFilter = ctx.createBiquadFilter();
-        inFilter.type = 'bandpass';
-        inFilter.frequency.value = 115;
-        inFilter.Q.value = 1.6;
-        const inGain = ctx.createGain();
-        inGain.gain.value = 0;
-        inSrc.connect(inFilter).connect(inGain).connect(master);
-        inSrc.start();
-        this.indoorGain = inGain;
+        const brownBuffer = createNoiseBuffer(ctx, 4, true);
+        const softBuffer = createNoiseBuffer(ctx, 3, false);
 
-        // 3. Distant reflecting pool / fountain trickle
-        const waterSrc = ctx.createBufferSource();
-        waterSrc.buffer = softBuf;
-        waterSrc.loop = true;
-        const waterFilter = ctx.createBiquadFilter();
-        waterFilter.type = 'bandpass';
-        waterFilter.frequency.value = 1480;
-        waterFilter.Q.value = 0.7;
-        const waterGain = ctx.createGain();
-        waterGain.gain.value = 0;
-        waterSrc.connect(waterFilter).connect(waterGain).connect(master);
-        waterSrc.start();
-        this.waterGain = waterGain;
+        const startNoiseLayer = (
+          buffer: AudioBuffer,
+          filterType: BiquadFilterType,
+          frequency: number,
+          q: number,
+          destination: AudioNode,
+        ): GainNode => {
+          const source = ctx!.createBufferSource();
+          source.buffer = buffer;
+          source.loop = true;
+          const filter = ctx!.createBiquadFilter();
+          filter.type = filterType;
+          filter.frequency.value = frequency;
+          filter.Q.value = q;
+          const gain = ctx!.createGain();
+          gain.gain.value = 0;
+          source.connect(filter).connect(gain).connect(destination);
+          source.start();
+          return gain;
+        };
 
-        // 4. Subtle distant maglev electric hum
-        const trOsc = ctx.createOscillator();
-        trOsc.type = 'sine';
-        trOsc.frequency.value = 74;
-        const trSub = ctx.createOscillator();
-        trSub.type = 'triangle';
-        trSub.frequency.value = 148;
-        const trFilter = ctx.createBiquadFilter();
-        trFilter.type = 'lowpass';
-        trFilter.frequency.value = 210;
-        const trGain = ctx.createGain();
-        trGain.gain.value = 0;
-        trOsc.connect(trFilter);
-        trSub.connect(trFilter);
-        trFilter.connect(trGain).connect(master);
-        trOsc.start();
-        trSub.start();
-        this.transitGain = trGain;
+        // Outdoor city air: low, restrained, and intentionally free of harsh hiss.
+        this.outdoorGain = startNoiseLayer(brownBuffer, 'lowpass', 280, 0.7, this.ambienceBus);
 
-        // Low, filtered propulsion tone; gain stays at zero until a vehicle is active.
-        const vehicleOsc = ctx.createOscillator();
-        vehicleOsc.type = 'sawtooth';
-        vehicleOsc.frequency.value = 38;
+        // Indoor room tone: a narrower, quieter acoustic bed.
+        this.indoorGain = startNoiseLayer(brownBuffer, 'bandpass', 115, 1.6, this.ambienceBus);
+
+        // Water feature: soft filtered movement, not broadband white noise.
+        this.waterGain = startNoiseLayer(softBuffer, 'bandpass', 1480, 0.7, this.waterBus);
+
+        // Building ventilation: very low filtered air, controlled independently.
+        this.mechanicalAmbienceGain = startNoiseLayer(
+          softBuffer,
+          'lowpass',
+          360,
+          0.65,
+          this.mechanicalBus,
+        );
+
+        // Muffled crowd presence is a distant texture, not intelligible speech.
+        this.crowdGain = startNoiseLayer(softBuffer, 'bandpass', 690, 0.42, this.crowdBus);
+
+        // Distant maglev electrical hum.
+        const transitOscillator = ctx.createOscillator();
+        transitOscillator.type = 'sine';
+        transitOscillator.frequency.value = 74;
+        const transitHarmonic = ctx.createOscillator();
+        transitHarmonic.type = 'triangle';
+        transitHarmonic.frequency.value = 148;
+        const transitFilter = ctx.createBiquadFilter();
+        transitFilter.type = 'lowpass';
+        transitFilter.frequency.value = 210;
+        const transitGain = ctx.createGain();
+        transitGain.gain.value = 0;
+        transitOscillator.connect(transitFilter);
+        transitHarmonic.connect(transitFilter);
+        transitFilter.connect(transitGain).connect(this.transitBus);
+        transitOscillator.start();
+        transitHarmonic.start();
+        this.transitGain = transitGain;
+
+        // Layered electric hover propulsion: body tone, harmonic structure, turbine whine.
+        const vehicleOscillator = ctx.createOscillator();
+        vehicleOscillator.type = 'sawtooth';
+        vehicleOscillator.frequency.value = 38;
         const vehicleHarmonic = ctx.createOscillator();
         vehicleHarmonic.type = 'sine';
         vehicleHarmonic.frequency.value = 76;
+        const vehicleWhine = ctx.createOscillator();
+        vehicleWhine.type = 'triangle';
+        vehicleWhine.frequency.value = 154;
         const vehicleFilter = ctx.createBiquadFilter();
         vehicleFilter.type = 'lowpass';
-        vehicleFilter.frequency.value = 180;
+        vehicleFilter.frequency.value = 520;
         const vehicleGain = ctx.createGain();
         vehicleGain.gain.value = 0;
-        vehicleOsc.connect(vehicleFilter);
+        vehicleOscillator.connect(vehicleFilter);
         vehicleHarmonic.connect(vehicleFilter);
-        vehicleFilter.connect(vehicleGain).connect(master);
-        vehicleOsc.start();
+        vehicleWhine.connect(vehicleFilter);
+        vehicleFilter.connect(vehicleGain).connect(this.vehicleBus);
+        vehicleOscillator.start();
         vehicleHarmonic.start();
-        this.vehicleOscillator = vehicleOsc;
+        vehicleWhine.start();
+
+        // Speed-dependent air layer adds motion without a constant loud hiss.
+        const vehicleWindSource = ctx.createBufferSource();
+        vehicleWindSource.buffer = softBuffer;
+        vehicleWindSource.loop = true;
+        const vehicleWindFilter = ctx.createBiquadFilter();
+        vehicleWindFilter.type = 'bandpass';
+        vehicleWindFilter.frequency.value = 820;
+        vehicleWindFilter.Q.value = 0.38;
+        const vehicleWindGain = ctx.createGain();
+        vehicleWindGain.gain.value = 0;
+        vehicleWindSource.connect(vehicleWindFilter).connect(vehicleWindGain).connect(this.vehicleBus);
+        vehicleWindSource.start();
+
+        this.vehicleOscillator = vehicleOscillator;
         this.vehicleHarmonic = vehicleHarmonic;
+        this.vehicleWhine = vehicleWhine;
         this.vehicleGain = vehicleGain;
+        this.vehicleWindGain = vehicleWindGain;
 
         this.initialized = true;
       } catch {
+        // A partially constructed graph must not leave an orphaned running context.
+        if (ctx) ctx.close().catch(() => {});
+        this.ctx = null;
+        this.masterGain = null;
+        this.ambienceBus = null;
+        this.movementBus = null;
+        this.vehicleBus = null;
+        this.transitBus = null;
+        this.mechanicalBus = null;
+        this.waterBus = null;
+        this.crowdBus = null;
+        this.outdoorGain = null;
+        this.indoorGain = null;
+        this.waterGain = null;
+        this.transitGain = null;
+        this.mechanicalAmbienceGain = null;
+        this.crowdGain = null;
+        this.vehicleOscillator = null;
+        this.vehicleHarmonic = null;
+        this.vehicleWhine = null;
+        this.vehicleGain = null;
+        this.vehicleWindGain = null;
+        this.initialized = false;
         return;
       }
     }
@@ -241,7 +379,6 @@ export class NocturneAudioEngine {
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
-    this.applyMaster();
   }
 
   private applyMaster(): void {
@@ -250,27 +387,57 @@ export class NocturneAudioEngine {
     this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.25);
   }
 
-  updateEnvironment(env: EnvironmentIntelligenceState): void {
-    if (!this.ctx || !this.initialized || !this.prefs.enabled) return;
+  private applyCategoryGains(): void {
+    if (!this.ctx || !this.initialized) return;
     const now = this.ctx.currentTime;
+    const prefs = this.prefs;
+
+    setSmoothGain(this.ctx, this.ambienceBus, prefs.cityAmbience ? 1 : 0, 0.2);
+    setSmoothGain(this.ctx, this.movementBus, prefs.movementSounds ? 1 : 0, 0.2);
+    setSmoothGain(this.ctx, this.vehicleBus, prefs.vehicleSounds ? 1 : 0, 0.2);
+    setSmoothGain(this.ctx, this.transitBus, prefs.transitSounds ? 1 : 0, 0.2);
+    setSmoothGain(this.ctx, this.mechanicalBus, prefs.mechanicalSounds ? 1 : 0, 0.2);
+    setSmoothGain(this.ctx, this.waterBus, prefs.waterSounds ? 1 : 0, 0.2);
+    setSmoothGain(this.ctx, this.crowdBus, prefs.crowdSounds ? 1 : 0, 0.2);
+
+    // Retain a current-time read so category changes are smoothed on the same clock.
+    void now;
+  }
+
+  updateEnvironment(env: EnvironmentIntelligenceState): void {
+    if (!this.ctx || !this.initialized || !this.prefs.enabled || this.ctx.state !== 'running') return;
+
     const cityOn = this.prefs.cityAmbience ? 1 : 0;
     const transitOn = this.prefs.transitSounds ? 1 : 0;
     const waterOn = this.prefs.waterSounds ? 1 : 0;
+    const mechanicalOn = this.prefs.mechanicalSounds ? 1 : 0;
+    const crowdOn = this.prefs.crowdSounds ? 1 : 0;
+    const now = this.ctx.currentTime;
 
     this.outdoorGain?.gain.setTargetAtTime(env.outdoorAudioGain * 0.34 * cityOn, now, 0.45);
     this.indoorGain?.gain.setTargetAtTime(env.indoorAudioGain * 0.28 * cityOn, now, 0.45);
     this.waterGain?.gain.setTargetAtTime(env.waterAudioGain * 0.14 * waterOn, now, 0.35);
     this.transitGain?.gain.setTargetAtTime(env.transitAudioGain * 0.1 * transitOn, now, 0.35);
+    this.mechanicalAmbienceGain?.gain.setTargetAtTime(
+      env.mechanicalActivityLevel * 0.022 * mechanicalOn,
+      now,
+      0.55,
+    );
+    this.crowdGain?.gain.setTargetAtTime(
+      Math.max(0, Math.min(1, env.activeCrowdRatio)) * 0.035 * crowdOn,
+      now,
+      0.7,
+    );
   }
 
-  playCue(
-    kind: NocturneAudioCue,
-    options?: { footstepClass?: 'hard' | 'metal' | 'glass' | 'wet' | 'soft' | 'stair' | 'asphalt' },
-  ): void {
-    if (!this.ctx || !this.masterGain || !this.prefs.enabled) return;
-    if (kind === 'station-chime' && !this.prefs.transitSounds) return;
-    if (kind !== 'station-chime' && !this.prefs.mechanicalSounds) return;
-    if (this.ctx.state !== 'running') return;
+  playCue(kind: NocturneAudioCue, options?: {
+    footstepClass?: 'hard' | 'metal' | 'glass' | 'wet' | 'soft' | 'stair' | 'asphalt';
+  }): void {
+    if (!this.ctx || !this.masterGain || !this.prefs.enabled || this.ctx.state !== 'running') return;
+
+    const category = getAudioCueCategory(kind);
+    const destination = this.getCategoryBus(category);
+    if (!destination) return;
 
     const now = this.ctx.currentTime;
     const playSweep = (
@@ -281,19 +448,25 @@ export class NocturneAudioEngine {
       volume: number,
       delaySec = 0,
     ) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx || this.ctx.state !== 'running') return;
       const t0 = now + delaySec;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
+      const duration = Math.max(0.025, durationSec);
       osc.type = wave;
       osc.frequency.setValueAtTime(Math.max(1, startHz), t0);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(1, endHz), t0 + durationSec);
+      if (Math.abs(endHz - startHz) > 0.01) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(1, endHz), t0 + duration);
+      }
       gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume), t0 + Math.min(0.025, durationSec * 0.25));
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + durationSec);
-      osc.connect(gain).connect(this.masterGain);
+      gain.gain.exponentialRampToValueAtTime(
+        Math.max(0.0002, volume),
+        t0 + Math.min(0.025, duration * 0.25),
+      );
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+      osc.connect(gain).connect(destination);
       osc.start(t0);
-      osc.stop(t0 + durationSec + 0.015);
+      osc.stop(t0 + duration + 0.015);
     };
 
     switch (kind) {
@@ -353,6 +526,7 @@ export class NocturneAudioEngine {
         return;
       case 'vehicle-boost':
         playSweep('sine', 240, 820, 0.17, 0.032);
+        playSweep('triangle', 110, 440, 0.2, 0.014, 0.025);
         return;
       case 'vehicle-brake':
         playSweep('sawtooth', 210, 58, 0.24, 0.028);
@@ -360,32 +534,73 @@ export class NocturneAudioEngine {
     }
   }
 
-  /** Update the single local player's continuous propulsion tone. */
+  private getCategoryBus(category: NocturneAudioCategory): GainNode | null {
+    switch (category) {
+      case 'city': return this.ambienceBus;
+      case 'movement': return this.movementBus;
+      case 'vehicle': return this.vehicleBus;
+      case 'transit': return this.transitBus;
+      case 'mechanical': return this.mechanicalBus;
+      case 'water': return this.waterBus;
+      case 'crowd': return this.crowdBus;
+    }
+  }
+
+  /** Update the local electric hover vehicle's layered propulsion and air response. */
   updateVehicleState(input: {
     active: boolean;
     speedMps: number;
     boost?: boolean;
     lateralSpeedMps?: number;
   }): void {
-    if (!this.ctx || !this.prefs.enabled || !this.vehicleGain || !this.vehicleOscillator || !this.vehicleHarmonic) {
-      return;
-    }
-    const now = this.ctx.currentTime;
+    if (
+      !this.ctx ||
+      !this.prefs.enabled ||
+      !this.vehicleGain ||
+      !this.vehicleOscillator ||
+      !this.vehicleHarmonic ||
+      !this.vehicleWhine ||
+      !this.vehicleWindGain
+    ) return;
     if (this.ctx.state !== 'running') return;
-    const speed = Number.isFinite(input.speedMps) ? Math.max(0, Math.min(32, input.speedMps)) : 0;
-    const lateral = Number.isFinite(input.lateralSpeedMps) ? Math.abs(input.lateralSpeedMps ?? 0) : 0;
+
+    const now = this.ctx.currentTime;
+    const speed = Number.isFinite(input.speedMps)
+      ? Math.max(0, Math.min(32, input.speedMps))
+      : 0;
+    const lateral = Number.isFinite(input.lateralSpeedMps)
+      ? Math.abs(input.lateralSpeedMps ?? 0)
+      : 0;
     const boost = Boolean(input.boost);
     const targetGain = input.active
       ? Math.min(0.055, 0.005 + speed * 0.00105 + (boost ? 0.014 : 0) + Math.min(0.006, lateral * 0.0007))
       : 0;
-    this.vehicleOscillator.frequency.setTargetAtTime(38 + speed * 2.1 + (boost ? 14 : 0), now, 0.12);
-    this.vehicleHarmonic.frequency.setTargetAtTime(76 + speed * 3.6 + (boost ? 28 : 0), now, 0.15);
+    const windGain = input.active
+      ? Math.min(0.014, speed * 0.00034 + (boost ? 0.0025 : 0))
+      : 0;
+
+    this.vehicleOscillator.frequency.setTargetAtTime(
+      38 + speed * 2.1 + (boost ? 14 : 0),
+      now,
+      0.12,
+    );
+    this.vehicleHarmonic.frequency.setTargetAtTime(
+      76 + speed * 3.6 + (boost ? 28 : 0),
+      now,
+      0.15,
+    );
+    this.vehicleWhine.frequency.setTargetAtTime(
+      154 + speed * 7.2 + (boost ? 92 : 0),
+      now,
+      0.18,
+    );
     this.vehicleGain.gain.setTargetAtTime(targetGain, now, input.active ? 0.18 : 0.12);
+    this.vehicleWindGain.gain.setTargetAtTime(windGain, now, 0.3);
   }
 
   /** Suspend all synthesis while the World is hidden or inactive. */
   setWorldActive(active: boolean): void {
-    if (!this.ctx) return;
+    if (!this.ctx || this.ctx.state === 'closed') return;
     if (active && this.prefs.enabled && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     } else if ((!active || !this.prefs.enabled) && this.ctx.state === 'running') {
@@ -400,8 +615,24 @@ export class NocturneAudioEngine {
       this.ctx = null;
     }
     this.initialized = false;
+    this.masterGain = null;
+    this.ambienceBus = null;
+    this.movementBus = null;
+    this.vehicleBus = null;
+    this.transitBus = null;
+    this.mechanicalBus = null;
+    this.waterBus = null;
+    this.crowdBus = null;
+    this.outdoorGain = null;
+    this.indoorGain = null;
+    this.waterGain = null;
+    this.transitGain = null;
+    this.mechanicalAmbienceGain = null;
+    this.crowdGain = null;
     this.vehicleOscillator = null;
     this.vehicleHarmonic = null;
+    this.vehicleWhine = null;
     this.vehicleGain = null;
+    this.vehicleWindGain = null;
   }
 }
