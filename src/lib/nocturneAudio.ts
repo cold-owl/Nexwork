@@ -316,6 +316,7 @@ export class NocturneAudioEngine {
         transitGain.gain.value = 0;
         transitOscillator.connect(transitFilter);
         transitHarmonic.connect(transitFilter);
+        transitFilter.connect(transitGain);
         const transitPanner = ctx.createPanner();
         transitPanner.panningModel = 'HRTF';
         transitPanner.distanceModel = 'inverse';
