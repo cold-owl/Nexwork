@@ -479,7 +479,7 @@ function isMissingAcademySchema(error: unknown): boolean {
 }
 function isMissingAcademyProfileSnapshotColumn(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /no such column:\s*profile_snapshot_json|profile_snapshot_json.*no such column/i.test(message);
+  return /no such column:\s*profile_snapshot_json|profile_snapshot_json.*no such column|no column named\s+profile_snapshot_json/i.test(message);
 }
 function isUniqueConstraintError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
