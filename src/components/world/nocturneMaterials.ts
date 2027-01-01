@@ -2259,12 +2259,12 @@ export function createNocturneMaterialLibrary(
 
   // Restrained brushed & matte architectural metals (high roughness, desaturated, zero chrome sheen)
   const brushedSteel = withMetalPbr(
-    makePbr({ color: 0x6d7279, roughness: 0.68, metalness: 0.56, envMapIntensity: 0.30 }),
+    makePbr({ color: 0x6d7279, roughness: 0.68, metalness: 0.86, envMapIntensity: 0.30 }),
     0.22,
     0.34,
   );
   const titanium = withMetalPbr(
-    makePbr({ color: 0x7c7e80, roughness: 0.72, metalness: 0.44, envMapIntensity: 0.28 }),
+    makePbr({ color: 0x7c7e80, roughness: 0.72, metalness: 0.88, envMapIntensity: 0.28 }),
     0.20,
     0.32,
   );
@@ -2273,7 +2273,7 @@ export function createNocturneMaterialLibrary(
     detailNormalMaterials += 1;
   }
   const gunmetal = withMetalPbr(
-    makePbr({ color: 0x2b2e34, roughness: 0.74, metalness: 0.42, envMapIntensity: 0.24 }),
+    makePbr({ color: 0x2b2e34, roughness: 0.74, metalness: 0.90, envMapIntensity: 0.24 }),
     0.20,
     0.32,
   );
@@ -2281,7 +2281,7 @@ export function createNocturneMaterialLibrary(
     track(new THREE.MeshPhysicalMaterial({
       color: 0x262930,
       roughness: 0.72,
-      metalness: 0.40,
+      metalness: 0.84,
       clearcoat: 0.0,
       clearcoatRoughness: 0.6,
       envMapIntensity: 0.24,
@@ -2290,17 +2290,17 @@ export function createNocturneMaterialLibrary(
     0.30,
   );
   const bronze = withMetalPbr(
-    makePbr({ color: 0x8c6e4b, roughness: 0.66, metalness: 0.52, envMapIntensity: 0.30 }),
+    makePbr({ color: 0x8c6e4b, roughness: 0.66, metalness: 0.86, envMapIntensity: 0.30 }),
     0.20,
     0.32,
   );
   const darkBronzeFin = withMetalPbr(
-    makePbr({ color: 0x4c3d30, roughness: 0.72, metalness: 0.42, envMapIntensity: 0.26 }),
+    makePbr({ color: 0x4c3d30, roughness: 0.72, metalness: 0.84, envMapIntensity: 0.26 }),
     0.20,
     0.32,
   );
   const satinAluminium = withMetalPbr(
-    makePbr({ color: 0x7a7d80, roughness: 0.74, metalness: 0.40, envMapIntensity: 0.26 }),
+    makePbr({ color: 0x7a7d80, roughness: 0.74, metalness: 0.84, envMapIntensity: 0.26 }),
     0.18,
     0.30,
   );
@@ -2308,8 +2308,8 @@ export function createNocturneMaterialLibrary(
   const polishedMetalTrim = track(
     new THREE.MeshPhysicalMaterial({
       color: 0x7c828a,
-      roughness: 0.58,
-      metalness: 0.58,
+      roughness: 0.12,
+      metalness: 0.98,
       clearcoat: 0.0,
       clearcoatRoughness: 0.48,
       normalMap: architecturalMetalNormalMap,
