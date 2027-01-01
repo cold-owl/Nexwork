@@ -54,7 +54,8 @@ test('active World builders use physically based materials for next-gen sci-fi a
     'nocturneMaterials.ts must not use legacy MeshToonMaterial',
   );
   assert.match(materialSource, /new\s+THREE\.MeshPhysicalMaterial/);
-  assert.match(materialSource, /clearcoat:\s*1/);
+  assert.match(materialSource, /const waterDualNormal = glassTier !== 'standard'/);
+  assert.match(materialSource, /clearcoat:\s*waterDualNormal \? 1\.0 : 0\.4/);
   assert.match(materialSource, /normalMap:/);
   assert.match(materialSource, /roughnessMap:/);
   assert.match(materialSource, /metalnessMap:/);
