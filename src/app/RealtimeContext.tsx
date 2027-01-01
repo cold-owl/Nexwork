@@ -88,6 +88,15 @@ interface RealtimeContextValue {
 
 const RealtimeContext = createContext<RealtimeContextValue | null>(null);
 
+type RealtimeShellContextValue = Pick<
+  RealtimeContextValue,
+  'pendingInvite' | 'setActiveProjectScope' | 'dismissInvite'
+>;
+
+// Keep the persistent world shell subscribed only to the realtime values it uses.
+// Chat, presence, and participant updates should not rerender the entire world UI.
+const RealtimeShellContext = createContext<RealtimeShellContextValue | null>(null);
+
 function toRoomJoinMessage(target: RoomMembershipTarget): ClientRealtimeMessage {
   return {
     type: 'room:join',
@@ -806,7 +815,26 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
+  const shellValue = useMemo<RealtimeShellContextValue>(
+    () => ({ pendingInvite, setActiveProjectScope, dismissInvite }),
+    [pendingInvite, setActiveProjectScope, dismissInvite],
+  );
+
+  return (
+    <RealtimeContext.Provider value={value}>
+      <RealtimeShellContext.Provider value={shellValue}>
+        {children}
+      </RealtimeShellContext.Provider>
+    </RealtimeContext.Provider>
+  );
+}
+
+export function useRealtimeShell(): RealtimeShellContextValue {
+  const ctx = useContext(RealtimeShellContext);
+  if (!ctx) {
+    throw new Error('useRealtimeShell must be used within RealtimeProvider');
+  }
+  return ctx;
 }
 
 export function useRealtime(): RealtimeContextValue {
