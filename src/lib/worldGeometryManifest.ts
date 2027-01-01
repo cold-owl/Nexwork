@@ -301,6 +301,9 @@ export const CIVIC_PLAZA_LAYOUT = Object.freeze({
     { id: 'bench-r-22', plazaX: 9.5, plazaZ: 22, w: 0.9, d: 3.8, h: 0.52 },
     { id: 'bench-r-32', plazaX: 9.5, plazaZ: 32, w: 0.9, d: 3.8, h: 0.52 },
   ] as const),
+  // Dedicated pedestrian lanes between the central promenade and reflecting pools.
+  // Decorative crowd must never orbit freely through district road corridors.
+  pedestrianLanes: Object.freeze({ laneX: [-8.1, 8.1] as const, startZ: 16, endZ: 44 }),
 });
 
 /** Height for water-surface effects, offset slightly above the rendered pool slab. */
