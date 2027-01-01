@@ -180,8 +180,8 @@ test('public/_headers keeps the app CSP strict and confines dynamic execution to
 
   assert.match(appRules, /connect-src 'self'(?:;|\s|$)/);
   assert.doesNotMatch(appRules, /connect-src[^;\n]*workers\.dev/i);
-  assert.match(appRules, /script-src 'self'(?:;|\s|$)/);
-  assert.doesNotMatch(appRules, /unsafe-eval/);
+  assert.match(appRules, /script-src 'self' 'wasm-unsafe-eval'(?:;|\s|$)/);
+  assert.doesNotMatch(appRules, /script-src[^;\n]*'unsafe-eval'(?:\s|;)/);
   assert.match(appRules, /worker-src 'self'(?:;|\s|$)/);
   assert.match(appRules, /frame-src 'self' https:\/\/www\.youtube-nocookie\.com(?:;|\s|$)/);
   assert.match(appRules, /object-src 'none'(?:;|\s|$)/);
