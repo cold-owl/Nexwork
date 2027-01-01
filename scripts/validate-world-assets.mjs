@@ -207,8 +207,12 @@ function validatePng(id, buf, spec) {
     }
   }
 
-  // Seamless wrap continuity check on base tiling albedo/normal/orm maps (skip alpha cutout border)
-  if (!/-alpha(-low)?\.png$/.test(baseName) && !/-emissive(-low)?\.png$/.test(baseName)) {
+  // Seamless wrap continuity check on base tiling albedo/normal/orm maps (skip alpha cutout, emissive, and world-space lightmap/AO atlases)
+  const isLightmapAtlas = spec.category === 'lightmap';
+  if (isLightmapAtlas && spec.colorSpace !== 'linear') {
+    fail(`${id}: Baked lightmap "${baseName}" must declare colorSpace: "linear" (got "${spec.colorSpace}")`);
+  }
+  if (!isLightmapAtlas && !/-alpha(-low)?\.png$/.test(baseName) && !/-emissive(-low)?\.png$/.test(baseName)) {
     let lrDiff = 0;
     for (let y = 0; y < height; y++) {
       const a = y * width * bpp;

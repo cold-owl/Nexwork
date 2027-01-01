@@ -964,6 +964,7 @@ export function selectNextQualityProfile(params: {
   consecutiveFastFrames: number;
   cooldownFramesRemaining?: number;
   maxProfile?: QualityProfileId;
+  transitionActive?: boolean;
 }): { next: QualityProfileId; resetCounters: boolean; cooldownFrames?: number } {
   const cooldown = params.cooldownFramesRemaining ?? 0;
   if (cooldown > 0) {
@@ -971,6 +972,11 @@ export function selectNextQualityProfile(params: {
   }
   const idx = QUALITY_ORDER.indexOf(params.current);
   const maxIdx = params.maxProfile ? QUALITY_ORDER.indexOf(params.maxProfile) : QUALITY_ORDER.length - 1;
+  // Freeze non-critical tier switches during active portal or camera transitions.
+  const isCriticalSlowdown = params.avgFrameMs > 50 && params.consecutiveSlowFrames >= 48;
+  if (params.transitionActive && !isCriticalSlowdown) {
+    return { next: params.current, resetCounters: false };
+  }
   // Adaptive resolution is deliberately tried first; only step down a quality tier
   // after a longer sustained slowdown, once pixel-ratio headroom has been used.
   if (params.avgFrameMs > 28 && params.consecutiveSlowFrames >= 36 && idx > 0) {

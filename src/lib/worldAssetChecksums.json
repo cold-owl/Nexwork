@@ -1,47 +1,75 @@
 {
-  "/assets/models/nexus-waystone.glb": {
-    "bytes": 44260,
-    "sha256": "14443759dc4ddeff5663e89d8e4d67b4a38ee7368bd032d7c7c4a26020768937"
+  "/assets/decoders/basis/basis_transcoder.js": {
+    "bytes": 57529,
+    "sha256": "8478b5b6d6b74e7d3082b89f6417321d8d1dc0307f2b30d4484bb11b441696a1"
+  },
+  "/assets/decoders/basis/basis_transcoder.wasm": {
+    "bytes": 527333,
+    "sha256": "6cf17dc889352c42e9acf8897107978d127005fe3386c36a0e3845e27967630a"
+  },
+  "/assets/decoders/draco/draco_decoder.wasm": {
+    "bytes": 285747,
+    "sha256": "c55a594e8ffd18426d36b27fea9618af3df5e173640a3e56d46f09d76f0574f2"
+  },
+  "/assets/decoders/draco/draco_wasm_wrapper.js": {
+    "bytes": 58763,
+    "sha256": "e8049906ef3f8f75d3456c22a3f31bfdfe5b5b5bd09ccdec613b9e9a49d554d8"
+  },
+  "/assets/env/draftwork-twilight.hdr": {
+    "bytes": 32881,
+    "sha256": "fcfcd28cf74b99401cc917b814b6bb1ee562497dd9f290840b182e39425320bf"
+  },
+  "/assets/lightmaps/architectural-facade-lightmap-low.png": {
+    "bytes": 10129,
+    "sha256": "23e9ae53c7a4cb8dfd3ff72042f2a8da5e5e1f227a0acaf6438aeb64f7453672"
+  },
+  "/assets/lightmaps/architectural-facade-lightmap.png": {
+    "bytes": 23036,
+    "sha256": "b599346353cb25f0e5544b80c06f86f7678f92c30a214373bd46bb80174da0c8"
+  },
+  "/assets/lightmaps/city-ground-ao-low.png": {
+    "bytes": 26825,
+    "sha256": "60626b2ce84e42a10f51207391fa635c259fb7d0563bb9f53a1bebef487f8388"
+  },
+  "/assets/lightmaps/city-ground-ao.png": {
+    "bytes": 74011,
+    "sha256": "1a6d1f4c23f5d0d2e3c85bfdc25e02f47d5cbdb7527f35e7dd36bb6a6e381140"
+  },
+  "/assets/lightmaps/city-ground-lightmap-low.png": {
+    "bytes": 29723,
+    "sha256": "6f7368252c020559834e2547503e21bbe35e579231cf49c74ce0ecb473399ee6"
+  },
+  "/assets/lightmaps/city-ground-lightmap.png": {
+    "bytes": 74199,
+    "sha256": "394a42e5e0e19632df6bfe7f12231c70e119acc4fed7eadf591cd45213de9003"
   },
   "/assets/models/archive-monolith.glb": {
     "bytes": 11840,
     "sha256": "2545ef81e2cb49502ad55cd3f988971cdc7e733a4d356ac0e49becf9e4f79283"
   },
-  "/assets/models/observatory-orrery.glb": {
-    "bytes": 43324,
-    "sha256": "1daf0442b06232a4f5028d25a93123444bb9ed6dbb053db3e89ad15120554e71"
-  },
-  "/assets/models/workstation-console.glb": {
-    "bytes": 13448,
-    "sha256": "5647a078aa2a4178ce922cf6abf2b1c7dbc5ce979a2909d5aecdb48bffe1f968"
-  },
   "/assets/models/lounge-planter.glb": {
     "bytes": 15692,
     "sha256": "82bafb8fd371781fdcd8ca2d1cb4c5fb482acb190db02ee113758dd1a465ae37"
+  },
+  "/assets/models/nexus-waystone.glb": {
+    "bytes": 44260,
+    "sha256": "14443759dc4ddeff5663e89d8e4d67b4a38ee7368bd032d7c7c4a26020768937"
+  },
+  "/assets/models/observatory-orrery.glb": {
+    "bytes": 43324,
+    "sha256": "1daf0442b06232a4f5028d25a93123444bb9ed6dbb053db3e89ad15120554e71"
   },
   "/assets/models/transit-kiosk.glb": {
     "bytes": 11840,
     "sha256": "7aa9bd87f4b54d0bd747caff06026df8e2842881b05f0a4621a35f56ff62f805"
   },
-  "/assets/textures/travertine-albedo.png": {
-    "bytes": 327356,
-    "sha256": "1b9cc4914e211be0e862d71d37dedf672fdd92e70e8535c67c46acbfd855ef5c"
+  "/assets/models/workstation-console.glb": {
+    "bytes": 13448,
+    "sha256": "5647a078aa2a4178ce922cf6abf2b1c7dbc5ce979a2909d5aecdb48bffe1f968"
   },
-  "/assets/textures/travertine-orm.png": {
-    "bytes": 71027,
-    "sha256": "6a17190f20a14ce94fec730e56c43989a8083ca5bf8ba9dd88da1158f4f95336"
-  },
-  "/assets/textures/warm-oak-albedo.png": {
-    "bytes": 255756,
-    "sha256": "ca067a5d1b38f54fc1227187840e8e792a168104c9d4ba28241db94de629c5af"
-  },
-  "/assets/textures/warm-oak-normal.png": {
-    "bytes": 123677,
-    "sha256": "88d456a024675d0edbfb38397ec6e6d7668eb0da244a0522f31426d3217eee12"
-  },
-  "/assets/textures/warm-oak-orm.png": {
-    "bytes": 58526,
-    "sha256": "588453b8ee05ffa9279e515939e9e7238094973a89d70a562dc8a742838b3756"
+  "/assets/textures/architectural-concrete-albedo-low.png": {
+    "bytes": 11476,
+    "sha256": "0078eca0be358bb2ec5caa175e7d5697876010875fd123dd963bfe4d96f90181"
   },
   "/assets/textures/architectural-concrete-albedo.png": {
     "bytes": 48814,
@@ -51,29 +79,29 @@
     "bytes": 68507,
     "sha256": "5e91c07e82c0205cfc580ceb4f4c35ab4e9fc5a27c05342bd2cd9edf194058f1"
   },
-  "/assets/textures/structural-concrete-height.png": {
-    "bytes": 29594,
-    "sha256": "f3a56eff0249be3f14e358cb0de3cf14675b652c36323ab1a3bb5fc59708b0fa"
+  "/assets/textures/architectural-panel-albedo-low.png": {
+    "bytes": 6596,
+    "sha256": "0aad0e8e224cedb2c7e5717e6ebe81e80b6d9026ac8eb120e63cb654a2d8ac8a"
   },
-  "/assets/textures/plaza-terrazzo-albedo.png": {
-    "bytes": 199736,
-    "sha256": "06ab06e569c0034c31e5811233237d82ceab57124ef12b22b7df61dcd46a59fc"
+  "/assets/textures/architectural-panel-albedo.png": {
+    "bytes": 15775,
+    "sha256": "b396dacd2c32d972682210b6e4c56b0edd5e614bf028765be35c20433c980e84"
   },
-  "/assets/textures/stone-normal.png": {
-    "bytes": 170622,
-    "sha256": "5797bade2ff64d382405a08ff0869619104759570953cab6c9d17e3bc1186b76"
+  "/assets/textures/architectural-panel-emissive.png": {
+    "bytes": 705,
+    "sha256": "c7fe573f737d820f163fd2e62a86800217291f0e62cb7f043cd561ad67365b68"
   },
-  "/assets/textures/brushed-aluminium-albedo.png": {
-    "bytes": 17872,
-    "sha256": "10f3d3df09fd4692573c38b4436a2548f9ca5fd0dfad21ebbe97fb0d68c6d87d"
+  "/assets/textures/architectural-panel-normal.png": {
+    "bytes": 71902,
+    "sha256": "ede887ddd087170ffca1c3feb890f6f0493d5b707586e4009274b003787638b1"
   },
-  "/assets/textures/brushed-metal-normal.png": {
-    "bytes": 126085,
-    "sha256": "090034b12fa9fa99d723676f63fbb4fd54653c01b235899869c952cbb101719d"
+  "/assets/textures/architectural-panel-orm.png": {
+    "bytes": 32650,
+    "sha256": "d1a935059f8515eb0d3ba6158c54208897f20ebab810c1d7aa19b6c2837a5459"
   },
-  "/assets/textures/brushed-metal-orm.png": {
-    "bytes": 53348,
-    "sha256": "7d3a0489b9e2d1fd405967ce8f87d5aa7930b07a60ddc09e4a78f2aaebaba01e"
+  "/assets/textures/asphalt-albedo-low.png": {
+    "bytes": 13781,
+    "sha256": "60952fc5a5340e9d64630327ec3c9c4e66f69706bf3c33cdd4721758088e7450"
   },
   "/assets/textures/asphalt-albedo.png": {
     "bytes": 56744,
@@ -87,33 +115,17 @@
     "bytes": 103846,
     "sha256": "0aa86e38076671b2de67a93b8bd8ce26925b7c030a1c0e755d26fe636b898bb8"
   },
-  "/assets/textures/perforated-grille-alpha.png": {
-    "bytes": 1603,
-    "sha256": "d24def514b37809ec1127556052cd314332372a79bc457507d708133200227de"
+  "/assets/textures/brushed-aluminium-albedo.png": {
+    "bytes": 17872,
+    "sha256": "10f3d3df09fd4692573c38b4436a2548f9ca5fd0dfad21ebbe97fb0d68c6d87d"
   },
-  "/assets/textures/titanium-albedo.png": {
-    "bytes": 18738,
-    "sha256": "d6d07183b7406a5c800e1e31a81172c58d87cb93d2b2ae19c29725cfdf5cdfe5"
+  "/assets/textures/brushed-metal-normal.png": {
+    "bytes": 126085,
+    "sha256": "090034b12fa9fa99d723676f63fbb4fd54653c01b235899869c952cbb101719d"
   },
-  "/assets/textures/titanium-normal.png": {
-    "bytes": 99668,
-    "sha256": "56ffdcb69d6b60b9587b50e470f80aa8dbc4d7fab61ae5c2c9f35b30e9e1d1bf"
-  },
-  "/assets/textures/titanium-orm.png": {
-    "bytes": 37426,
-    "sha256": "519b4194168ed363cd34492503139a634d022dc0c380fe5d2f686bfb3afca7f3"
-  },
-  "/assets/textures/gunmetal-albedo.png": {
-    "bytes": 30037,
-    "sha256": "e943fd53369f3908f9ea2ee7148cda2477f46e4a3816d0dd5c8c7e3789ff5fe8"
-  },
-  "/assets/textures/gunmetal-normal.png": {
-    "bytes": 132272,
-    "sha256": "ad7720a10f407668816f613c67d8ec9f588ffba3dba22982709446764cbb7c83"
-  },
-  "/assets/textures/gunmetal-orm.png": {
-    "bytes": 92218,
-    "sha256": "b0fad6fffc376cca35dbe508fa8def7c3326d8f2b9837adc809b2f4f64801807"
+  "/assets/textures/brushed-metal-orm.png": {
+    "bytes": 53348,
+    "sha256": "7d3a0489b9e2d1fd405967ce8f87d5aa7930b07a60ddc09e4a78f2aaebaba01e"
   },
   "/assets/textures/carbon-composite-albedo.png": {
     "bytes": 32430,
@@ -139,49 +151,17 @@
     "bytes": 17382,
     "sha256": "60d0fddc14fc3e2dbda9c5349e05f5929f244a44915e104b23c1ef4136c73edb"
   },
-  "/assets/textures/architectural-panel-albedo.png": {
-    "bytes": 15775,
-    "sha256": "b396dacd2c32d972682210b6e4c56b0edd5e614bf028765be35c20433c980e84"
+  "/assets/textures/gunmetal-albedo.png": {
+    "bytes": 30037,
+    "sha256": "e943fd53369f3908f9ea2ee7148cda2477f46e4a3816d0dd5c8c7e3789ff5fe8"
   },
-  "/assets/textures/architectural-panel-normal.png": {
-    "bytes": 71902,
-    "sha256": "ede887ddd087170ffca1c3feb890f6f0493d5b707586e4009274b003787638b1"
+  "/assets/textures/gunmetal-normal.png": {
+    "bytes": 132272,
+    "sha256": "ad7720a10f407668816f613c67d8ec9f588ffba3dba22982709446764cbb7c83"
   },
-  "/assets/textures/architectural-panel-orm.png": {
-    "bytes": 32650,
-    "sha256": "d1a935059f8515eb0d3ba6158c54208897f20ebab810c1d7aa19b6c2837a5459"
-  },
-  "/assets/textures/architectural-panel-emissive.png": {
-    "bytes": 705,
-    "sha256": "c7fe573f737d820f163fd2e62a86800217291f0e62cb7f043cd561ad67365b68"
-  },
-  "/assets/textures/smart-glass-albedo.png": {
-    "bytes": 18316,
-    "sha256": "9af3816da24c1a84897a48bba021edf010d730779d62823cbe3f07a574049e7b"
-  },
-  "/assets/textures/smart-glass-normal.png": {
-    "bytes": 15548,
-    "sha256": "f716129c4a91afb4608e2eb1bb36861312b5ec596f6ee928f86a80eb14490081"
-  },
-  "/assets/textures/smart-glass-orm.png": {
-    "bytes": 12357,
-    "sha256": "ebe1e5f05c579b072e50db77ce4db2a630139dd2a04f2ed4c88112a3c651d3a2"
-  },
-  "/assets/textures/smart-glass-emissive.png": {
-    "bytes": 1312,
-    "sha256": "90cf6b3b5dc4dcd0af84945ade86c9e77b93149859b48c3492ded310f1460438"
-  },
-  "/assets/textures/reflective-glass-albedo.png": {
-    "bytes": 12513,
-    "sha256": "9202665eaad868bd903593359162c3162403c614fdcf4804e2a2cd103cb9b043"
-  },
-  "/assets/textures/reflective-glass-normal.png": {
-    "bytes": 5454,
-    "sha256": "493ab8e64029e1e7bed34bb6597d0c4e7f40b2f6ab7349993528adbc1230dc3f"
-  },
-  "/assets/textures/reflective-glass-orm.png": {
-    "bytes": 6814,
-    "sha256": "cf4f34c63e245d86f9c397681830fbf7f62d9bea39d6f42b84a06f7c436ef5e9"
+  "/assets/textures/gunmetal-orm.png": {
+    "bytes": 92218,
+    "sha256": "b0fad6fffc376cca35dbe508fa8def7c3326d8f2b9837adc809b2f4f64801807"
   },
   "/assets/textures/industrial-flooring-albedo.png": {
     "bytes": 27406,
@@ -195,17 +175,73 @@
     "bytes": 27930,
     "sha256": "bfcda2ecaf03d7a7eee33cdc514cf5f19a16d8d1c942a901b50172104bdb5f2b"
   },
-  "/assets/textures/water-albedo.png": {
-    "bytes": 39921,
-    "sha256": "4f19fcb7e7f0eef8f0491796c6030e08169005785ab7fcfe38addcb78bbedab4"
+  "/assets/textures/perforated-grille-alpha.png": {
+    "bytes": 1603,
+    "sha256": "d24def514b37809ec1127556052cd314332372a79bc457507d708133200227de"
   },
-  "/assets/textures/water-normal.png": {
-    "bytes": 173195,
-    "sha256": "ccc8710f7987b0b1688098cb0c355582e83400fa29dfe4b8a1e10794121bdeb1"
+  "/assets/textures/plaza-terrazzo-albedo.png": {
+    "bytes": 199736,
+    "sha256": "06ab06e569c0034c31e5811233237d82ceab57124ef12b22b7df61dcd46a59fc"
   },
-  "/assets/textures/water-orm.png": {
-    "bytes": 18587,
-    "sha256": "5a2d2c77f3c29f76c7c3beb9842981c58616c20567543186e964881639721f2d"
+  "/assets/textures/reflective-glass-albedo.png": {
+    "bytes": 12513,
+    "sha256": "9202665eaad868bd903593359162c3162403c614fdcf4804e2a2cd103cb9b043"
+  },
+  "/assets/textures/reflective-glass-normal.png": {
+    "bytes": 5454,
+    "sha256": "493ab8e64029e1e7bed34bb6597d0c4e7f40b2f6ab7349993528adbc1230dc3f"
+  },
+  "/assets/textures/reflective-glass-orm.png": {
+    "bytes": 6814,
+    "sha256": "cf4f34c63e245d86f9c397681830fbf7f62d9bea39d6f42b84a06f7c436ef5e9"
+  },
+  "/assets/textures/smart-glass-albedo.png": {
+    "bytes": 18316,
+    "sha256": "9af3816da24c1a84897a48bba021edf010d730779d62823cbe3f07a574049e7b"
+  },
+  "/assets/textures/smart-glass-emissive.png": {
+    "bytes": 1312,
+    "sha256": "90cf6b3b5dc4dcd0af84945ade86c9e77b93149859b48c3492ded310f1460438"
+  },
+  "/assets/textures/smart-glass-normal.png": {
+    "bytes": 15548,
+    "sha256": "f716129c4a91afb4608e2eb1bb36861312b5ec596f6ee928f86a80eb14490081"
+  },
+  "/assets/textures/smart-glass-orm.png": {
+    "bytes": 12357,
+    "sha256": "ebe1e5f05c579b072e50db77ce4db2a630139dd2a04f2ed4c88112a3c651d3a2"
+  },
+  "/assets/textures/stone-normal.png": {
+    "bytes": 170622,
+    "sha256": "5797bade2ff64d382405a08ff0869619104759570953cab6c9d17e3bc1186b76"
+  },
+  "/assets/textures/structural-concrete-height.png": {
+    "bytes": 29594,
+    "sha256": "f3a56eff0249be3f14e358cb0de3cf14675b652c36323ab1a3bb5fc59708b0fa"
+  },
+  "/assets/textures/titanium-albedo.png": {
+    "bytes": 18738,
+    "sha256": "d6d07183b7406a5c800e1e31a81172c58d87cb93d2b2ae19c29725cfdf5cdfe5"
+  },
+  "/assets/textures/titanium-normal.png": {
+    "bytes": 99668,
+    "sha256": "56ffdcb69d6b60b9587b50e470f80aa8dbc4d7fab61ae5c2c9f35b30e9e1d1bf"
+  },
+  "/assets/textures/titanium-orm.png": {
+    "bytes": 37426,
+    "sha256": "519b4194168ed363cd34492503139a634d022dc0c380fe5d2f686bfb3afca7f3"
+  },
+  "/assets/textures/travertine-albedo-low.png": {
+    "bytes": 19617,
+    "sha256": "7e164db4015cbac4276d6a0714f9757c9f44b257932450ceb81defe893eda96d"
+  },
+  "/assets/textures/travertine-albedo.png": {
+    "bytes": 327356,
+    "sha256": "1b9cc4914e211be0e862d71d37dedf672fdd92e70e8535c67c46acbfd855ef5c"
+  },
+  "/assets/textures/travertine-orm.png": {
+    "bytes": 71027,
+    "sha256": "6a17190f20a14ce94fec730e56c43989a8083ca5bf8ba9dd88da1158f4f95336"
   },
   "/assets/textures/vegetation-albedo.png": {
     "bytes": 74991,
@@ -219,48 +255,36 @@
     "bytes": 65072,
     "sha256": "dbe0b0d83a585b76abc32aa42d288f2e700231f017c12070afd29b82044f896e"
   },
-  "/assets/textures/travertine-albedo-low.png": {
-    "bytes": 19617,
-    "sha256": "7e164db4015cbac4276d6a0714f9757c9f44b257932450ceb81defe893eda96d"
-  },
   "/assets/textures/warm-oak-albedo-low.png": {
     "bytes": 14619,
     "sha256": "3fb33d424a79c77baa9620dcb53744acdca1e0f8d4ec72e85bc09899018d9935"
   },
-  "/assets/textures/architectural-concrete-albedo-low.png": {
-    "bytes": 11476,
-    "sha256": "0078eca0be358bb2ec5caa175e7d5697876010875fd123dd963bfe4d96f90181"
+  "/assets/textures/warm-oak-albedo.png": {
+    "bytes": 255756,
+    "sha256": "ca067a5d1b38f54fc1227187840e8e792a168104c9d4ba28241db94de629c5af"
   },
-  "/assets/textures/architectural-panel-albedo-low.png": {
-    "bytes": 6596,
-    "sha256": "0aad0e8e224cedb2c7e5717e6ebe81e80b6d9026ac8eb120e63cb654a2d8ac8a"
+  "/assets/textures/warm-oak-normal.png": {
+    "bytes": 123677,
+    "sha256": "88d456a024675d0edbfb38397ec6e6d7668eb0da244a0522f31426d3217eee12"
   },
-  "/assets/textures/asphalt-albedo-low.png": {
-    "bytes": 13781,
-    "sha256": "60952fc5a5340e9d64630327ec3c9c4e66f69706bf3c33cdd4721758088e7450"
+  "/assets/textures/warm-oak-orm.png": {
+    "bytes": 58526,
+    "sha256": "588453b8ee05ffa9279e515939e9e7238094973a89d70a562dc8a742838b3756"
+  },
+  "/assets/textures/water-albedo.png": {
+    "bytes": 39921,
+    "sha256": "4f19fcb7e7f0eef8f0491796c6030e08169005785ab7fcfe38addcb78bbedab4"
   },
   "/assets/textures/water-normal-low.png": {
     "bytes": 45390,
     "sha256": "a8f81dfd5a39d9524885c8d21dc33395c61aa184d98bf6a4299425078cb03439"
   },
-  "/assets/env/draftwork-twilight.hdr": {
-    "bytes": 32881,
-    "sha256": "fcfcd28cf74b99401cc917b814b6bb1ee562497dd9f290840b182e39425320bf"
+  "/assets/textures/water-normal.png": {
+    "bytes": 173195,
+    "sha256": "ccc8710f7987b0b1688098cb0c355582e83400fa29dfe4b8a1e10794121bdeb1"
   },
-  "/assets/decoders/draco/draco_decoder.wasm": {
-    "bytes": 285747,
-    "sha256": "c55a594e8ffd18426d36b27fea9618af3df5e173640a3e56d46f09d76f0574f2"
-  },
-  "/assets/decoders/draco/draco_wasm_wrapper.js": {
-    "bytes": 58763,
-    "sha256": "e8049906ef3f8f75d3456c22a3f31bfdfe5b5b5bd09ccdec613b9e9a49d554d8"
-  },
-  "/assets/decoders/basis/basis_transcoder.wasm": {
-    "bytes": 527333,
-    "sha256": "6cf17dc889352c42e9acf8897107978d127005fe3386c36a0e3845e27967630a"
-  },
-  "/assets/decoders/basis/basis_transcoder.js": {
-    "bytes": 57529,
-    "sha256": "8478b5b6d6b74e7d3082b89f6417321d8d1dc0307f2b30d4484bb11b441696a1"
+  "/assets/textures/water-orm.png": {
+    "bytes": 18587,
+    "sha256": "5a2d2c77f3c29f76c7c3beb9842981c58616c20567543186e964881639721f2d"
   }
 }

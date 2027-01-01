@@ -6,6 +6,10 @@ import {
   type NocturneTimeOfDay,
 } from '../../lib/nocturneArtDirection';
 import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
+import {
+  BAKED_GROUND_BOUNDS,
+  BAKED_LIGHTING_TOD_CALIBRATION,
+} from '../../lib/nocturneBakedLighting';
 import type { ArchitecturalGlassTier } from './engine/renderProfile';
 
 /**
@@ -206,6 +210,50 @@ uniform float uDetailNormalStrength;`,
   material.needsUpdate = true;
 }
 
+export const GROUND_BAKED_SHADER_CACHE_KEY = 'nocturne-ground-baked-v1';
+
+export interface BakedLightmapPayload {
+  groundLightMap?: THREE.Texture | null;
+  groundAoMap?: THREE.Texture | null;
+  facadeLightMap?: THREE.Texture | null;
+  tier: 'high' | 'low' | 'procedural';
+}
+
+export interface BakedLightingDiagnostics {
+  activeTier: 'high' | 'low' | 'procedural';
+  groundLightMapActive: boolean;
+  groundAoMapActive: boolean;
+  facadeLightMapActive: boolean;
+  groundLightMapIntensity: number;
+  groundAoIntensity: number;
+  facadeLightMapIntensity: number;
+  timeOfDay: NocturneTimeOfDay;
+  facadeMaterialCount: number;
+  worldSpaceGroundMaterialCount: number;
+  groundShaderKey: string;
+}
+
+/**
+ * Shared 1×1 linear neutral fallback textures so shaders never sample null/black
+ * prior to async lightmap loading or on the procedural mobile fallback tier.
+ */
+function createNeutralBakedFallbackTexture(
+  r: number,
+  g: number,
+  b: number,
+): THREE.DataTexture {
+  const data = new Uint8Array([r, g, b, 255]);
+  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export interface NocturneMaterialLibrary {
   // Shared legacy ramp token retained for compatibility + subtle architectural edge highlights
   toonGradient: THREE.DataTexture;
@@ -308,6 +356,8 @@ export interface NocturneMaterialLibrary {
   obsidianInlayViolet: THREE.MeshStandardMaterial;
   // Dynamic Day / Evening / Night PBR calibration (zero rebuilds)
   applyTimeOfDay: (mode: NocturneTimeOfDay) => void;
+  applyBakedLightmaps: (maps: BakedLightmapPayload) => void;
+  getBakedLightingDiagnostics: () => BakedLightingDiagnostics;
   animateWater?: (timeSec: number) => void;
   estimateGpuMemoryBytes: () => number;
   getMaterialFactoryStats: () => MaterialFactoryStats;
@@ -3096,7 +3146,199 @@ gl_FragColor.rgb = mix( gl_FragColor.rgb, uTerrainFogColor, clamp( terrainFogFac
     metalness: 0.0,
   });
 
+  // Baked static lighting: neutral 1×1 linear fallbacks (zero black patches before load or on mobile)
+  const fallbackGroundLightTex = createNeutralBakedFallbackTexture(0, 0, 0);
+  const fallbackGroundAoTex = createNeutralBakedFallbackTexture(255, 255, 255);
+  const fallbackFacadeLightTex = createNeutralBakedFallbackTexture(0, 0, 0);
+  fallbackFacadeLightTex.channel = 1;
+  disposables.push(fallbackGroundLightTex, fallbackGroundAoTex, fallbackFacadeLightTex);
+
+  const groundBakedUniforms = {
+    uBakedGroundLightMap: { value: fallbackGroundLightTex as THREE.Texture },
+    uBakedGroundAoMap: { value: fallbackGroundAoTex as THREE.Texture },
+    uBakedGroundLightIntensity: { value: BAKED_LIGHTING_TOD_CALIBRATION.day.groundLightMapIntensity },
+    uBakedGroundAoIntensity: { value: BAKED_LIGHTING_TOD_CALIBRATION.day.groundAoIntensity },
+    uBakedGroundMin: { value: new THREE.Vector2(BAKED_GROUND_BOUNDS.minX, BAKED_GROUND_BOUNDS.minZ) },
+    uBakedGroundInvSpan: { value: 1 / BAKED_GROUND_BOUNDS.spanM },
+  };
+
+  let bakedTierActive: 'high' | 'low' | 'procedural' = 'procedural';
+  let bakedGroundLightActive = false;
+  let bakedGroundAoActive = false;
+  let bakedFacadeLightActive = false;
+
+  const worldSpaceGroundMaterials: THREE.MeshStandardMaterial[] = [
+    obsidianMatte,
+    obsidianSatinReflective,
+    roadAsphalt,
+    sidewalkStone,
+  ];
+  for (const mat of worldSpaceGroundMaterials) {
+    mat.customProgramCacheKey = () => GROUND_BAKED_SHADER_CACHE_KEY;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uBakedGroundLightMap = groundBakedUniforms.uBakedGroundLightMap;
+      shader.uniforms.uBakedGroundAoMap = groundBakedUniforms.uBakedGroundAoMap;
+      shader.uniforms.uBakedGroundLightIntensity = groundBakedUniforms.uBakedGroundLightIntensity;
+      shader.uniforms.uBakedGroundAoIntensity = groundBakedUniforms.uBakedGroundAoIntensity;
+      shader.uniforms.uBakedGroundMin = groundBakedUniforms.uBakedGroundMin;
+      shader.uniforms.uBakedGroundInvSpan = groundBakedUniforms.uBakedGroundInvSpan;
+
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        `#include <common>
+uniform vec2 uBakedGroundMin;
+uniform float uBakedGroundInvSpan;
+varying vec2 vBakedWorldUv;
+varying float vBakedGroundWeight;`,
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+#ifdef USE_INSTANCING
+\tvec4 noxBakeWp = modelMatrix * instanceMatrix * vec4( transformed, 1.0 );
+#else
+\tvec4 noxBakeWp = modelMatrix * vec4( transformed, 1.0 );
+#endif
+vBakedWorldUv = clamp( ( noxBakeWp.xz - uBakedGroundMin ) * uBakedGroundInvSpan, 0.0, 1.0 );
+vBakedGroundWeight = smoothstep( 6.0, 1.2, noxBakeWp.y );`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        `#include <common>
+uniform sampler2D uBakedGroundLightMap;
+uniform sampler2D uBakedGroundAoMap;
+uniform float uBakedGroundLightIntensity;
+uniform float uBakedGroundAoIntensity;
+varying vec2 vBakedWorldUv;
+varying float vBakedGroundWeight;`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_fragment_maps>',
+        `#include <lights_fragment_maps>
+#if defined( RE_IndirectDiffuse )
+\tirradiance += texture2D( uBakedGroundLightMap, vBakedWorldUv ).rgb * ( uBakedGroundLightIntensity * vBakedGroundWeight );
+#endif`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+float noxBakedGroundAo = ( texture2D( uBakedGroundAoMap, vBakedWorldUv ).r - 1.0 ) * ( uBakedGroundAoIntensity * vBakedGroundWeight ) + 1.0;
+reflectedLight.indirectDiffuse *= noxBakedGroundAo;
+#if defined( USE_CLEARCOAT )
+\tclearcoatSpecularIndirect *= noxBakedGroundAo;
+#endif
+#if defined( USE_ENVMAP ) && defined( STANDARD )
+\tfloat noxDotNV = saturate( dot( geometryNormal, geometryViewDir ) );
+\treflectedLight.indirectSpecular *= computeSpecularOcclusion( noxDotNV, noxBakedGroundAo, material.roughness );
+#endif`,
+      );
+    };
+    mat.userData.bakedGroundLighting = {
+      mode: 'world-space-shader',
+      sharedShaderKey: GROUND_BAKED_SHADER_CACHE_KEY,
+      bounds: BAKED_GROUND_BOUNDS,
+    };
+    mat.needsUpdate = true;
+  }
+
+  // Vertical architectural facade materials receive baked canyon irradiance via uv1 (channel = 1),
+  // preserving tile-seam micro-AO on aoMap (channel = 0).
+  const facadeLightmapMaterials: THREE.MeshStandardMaterial[] = [
+    cityTowerFacade,
+    arcologyCladding,
+    facadePanel,
+    compositePanel,
+    ...ALL_MASTERPLAN_DISTRICT_IDS.map((id) => districtCladding[id]),
+    ...ALL_MASTERPLAN_DISTRICT_IDS.map((id) => districtFacades[id]),
+  ];
+  for (const mat of facadeLightmapMaterials) {
+    mat.lightMap = fallbackFacadeLightTex;
+    mat.lightMapIntensity = BAKED_LIGHTING_TOD_CALIBRATION.day.facadeLightMapIntensity;
+    mat.userData.bakedFacadeLighting = {
+      mode: 'texture-uv1-channel1',
+      channel: 1,
+    };
+  }
+
   const eveningRoofTint = new THREE.Color(0x52466e);
+
+  const syncBakedCalibrationForMode = (mode: NocturneTimeOfDay) => {
+    const cal = BAKED_LIGHTING_TOD_CALIBRATION[mode];
+    groundBakedUniforms.uBakedGroundLightIntensity.value = bakedGroundLightActive
+      ? cal.groundLightMapIntensity
+      : 0;
+    groundBakedUniforms.uBakedGroundAoIntensity.value = bakedGroundAoActive
+      ? cal.groundAoIntensity
+      : 0;
+    const facadeIntensity = bakedFacadeLightActive ? cal.facadeLightMapIntensity : 0;
+    for (const mat of facadeLightmapMaterials) {
+      mat.lightMapIntensity = facadeIntensity;
+    }
+  };
+
+  const applyBakedLightmaps = (maps: BakedLightmapPayload) => {
+    bakedTierActive = maps.tier;
+    const useExternal = maps.tier !== 'procedural';
+
+    const nextGroundLight =
+      useExternal && maps.groundLightMap ? maps.groundLightMap : fallbackGroundLightTex;
+    const nextGroundAo =
+      useExternal && maps.groundAoMap ? maps.groundAoMap : fallbackGroundAoTex;
+    const nextFacadeLight =
+      useExternal && maps.facadeLightMap ? maps.facadeLightMap : fallbackFacadeLightTex;
+
+    bakedGroundLightActive = nextGroundLight !== fallbackGroundLightTex;
+    bakedGroundAoActive = nextGroundAo !== fallbackGroundAoTex;
+    bakedFacadeLightActive = nextFacadeLight !== fallbackFacadeLightTex;
+
+    if (bakedGroundLightActive) {
+      nextGroundLight.colorSpace = THREE.NoColorSpace;
+      nextGroundLight.wrapS = THREE.ClampToEdgeWrapping;
+      nextGroundLight.wrapT = THREE.ClampToEdgeWrapping;
+    }
+    if (bakedGroundAoActive) {
+      nextGroundAo.colorSpace = THREE.NoColorSpace;
+      nextGroundAo.wrapS = THREE.ClampToEdgeWrapping;
+      nextGroundAo.wrapT = THREE.ClampToEdgeWrapping;
+    }
+    if (bakedFacadeLightActive) {
+      nextFacadeLight.colorSpace = THREE.NoColorSpace;
+      nextFacadeLight.wrapS = THREE.ClampToEdgeWrapping;
+      nextFacadeLight.wrapT = THREE.ClampToEdgeWrapping;
+      nextFacadeLight.channel = 1;
+    }
+
+    groundBakedUniforms.uBakedGroundLightMap.value = nextGroundLight;
+    groundBakedUniforms.uBakedGroundAoMap.value = nextGroundAo;
+
+    let facadeSwapChanged = false;
+    for (const mat of facadeLightmapMaterials) {
+      if (mat.lightMap !== nextFacadeLight) {
+        mat.lightMap = nextFacadeLight;
+        facadeSwapChanged = true;
+      }
+    }
+    syncBakedCalibrationForMode(activeTerrainMode);
+    if (facadeSwapChanged) {
+      for (const mat of facadeLightmapMaterials) {
+        mat.needsUpdate = true;
+      }
+    }
+  };
+
+  const getBakedLightingDiagnostics = (): BakedLightingDiagnostics => ({
+    activeTier: bakedTierActive,
+    groundLightMapActive: bakedGroundLightActive,
+    groundAoMapActive: bakedGroundAoActive,
+    facadeLightMapActive: bakedFacadeLightActive,
+    groundLightMapIntensity: groundBakedUniforms.uBakedGroundLightIntensity.value,
+    groundAoIntensity: groundBakedUniforms.uBakedGroundAoIntensity.value,
+    facadeLightMapIntensity: cityTowerFacade.lightMapIntensity,
+    timeOfDay: activeTerrainMode,
+    facadeMaterialCount: facadeLightmapMaterials.length,
+    worldSpaceGroundMaterialCount: worldSpaceGroundMaterials.length,
+    groundShaderKey: GROUND_BAKED_SHADER_CACHE_KEY,
+  });
 
   const applyTimeOfDay = (mode: NocturneTimeOfDay) => {
     const p = NOCTURNE_LIGHTING_PRESETS[mode];
@@ -3233,6 +3475,8 @@ gl_FragColor.rgb = mix( gl_FragColor.rgb, uTerrainFogColor, clamp( terrainFogFac
         districtFacades[id].color.lerp(eveningWarmShift, 0.08);
       }
     }
+
+    syncBakedCalibrationForMode(mode);
   };
 
   // Start materials synchronized to the authoritative 'day' lighting preset
@@ -3361,6 +3605,8 @@ gl_FragColor.rgb = mix( gl_FragColor.rgb, uTerrainFogColor, clamp( terrainFogFac
     obsidianInlayWarm,
     obsidianInlayViolet,
     applyTimeOfDay,
+    applyBakedLightmaps,
+    getBakedLightingDiagnostics,
     animateWater: (timeSec: number) => {
       waterTex.offset.set(timeSec * 0.012, timeSec * 0.007);
       waterNormalMap.offset.set(-timeSec * 0.018, timeSec * 0.014);

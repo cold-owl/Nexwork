@@ -271,16 +271,20 @@ export interface AdaptiveResolutionInput {
   consecutiveFastFrames: number;
   minScale?: number;
   maxScale?: number;
+  cooldownFramesRemaining?: number;
+  transitionActive?: boolean;
 }
 
 export interface AdaptiveResolutionResult {
   nextScale: number;
   resetCounters: boolean;
+  cooldownFrames?: number;
 }
 
 /**
  * Steps internal rendering resolution gently downward under sustained slow frames
  * before forcing a coarser quality profile, and restores sharpness once headroom returns.
+ * Respects cooldown/residence time and freezes non-critical steps during active transitions.
  */
 export function computeGovernorResolutionScale(
   input: AdaptiveResolutionInput,
@@ -288,15 +292,26 @@ export function computeGovernorResolutionScale(
   const minScale = input.minScale ?? 0.7;
   const maxScale = input.maxScale ?? 1.0;
   const current = Math.max(minScale, Math.min(maxScale, input.currentScale));
+  const cooldown = input.cooldownFramesRemaining ?? 0;
+
+  if (cooldown > 0) {
+    return { nextScale: current, resetCounters: false };
+  }
+
+  // Freeze non-critical resolution shifts during portal or camera transitions.
+  const isCriticalSlowdown = input.avgFrameMs > 45 && input.consecutiveSlowFrames >= 30;
+  if (input.transitionActive && !isCriticalSlowdown) {
+    return { nextScale: current, resetCounters: false };
+  }
 
   if (input.consecutiveSlowFrames >= 18 && input.avgFrameMs > 28 && current > minScale) {
     const stepped = Math.max(minScale, Math.round((current - 0.1) * 100) / 100);
-    return { nextScale: stepped, resetCounters: true };
+    return { nextScale: stepped, resetCounters: true, cooldownFrames: 24 };
   }
 
   if (input.consecutiveFastFrames >= 45 && input.avgFrameMs < 12.5 && current < maxScale) {
     const stepped = Math.min(maxScale, Math.round((current + 0.05) * 100) / 100);
-    return { nextScale: stepped, resetCounters: true };
+    return { nextScale: stepped, resetCounters: true, cooldownFrames: 45 };
   }
 
   return { nextScale: current, resetCounters: false };

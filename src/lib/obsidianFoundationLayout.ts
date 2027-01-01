@@ -611,3 +611,273 @@ export function generateObsidianFoundationLayout(
     },
   };
 }
+
+export interface ContinuousBaseSpec {
+  widthM: number;
+  depthM: number;
+  halfWidthM: number;
+  halfDepthM: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** World elevation Y of the continuous base mesh (strictly below every plate, sub-base, and canal basin). */
+  elevationY: number;
+  /** Lowest bottom Y among all Obsidian foundation plates, sub-bases, canal basin segments, and roads. */
+  lowestStructureBottomY: number;
+  /** Vertical gap (m) separating the continuous base from the lowest overlying structure bottom. */
+  clearanceBelowLowestM: number;
+  /** Vertical gap (m) separating the continuous base from the lowest Obsidian plate top surface. */
+  clearanceBelowLowestPlateTopM: number;
+}
+
+/**
+ * Compute authoritative world-space bounds and elevation for the continuous
+ * `terrainGround` base plane from the actual generated Obsidian Mirrorfield
+ * layout and known city road/canal/horizon datums.
+ */
+export function computeContinuousBaseSpec(
+  layout: ObsidianFoundationLayout,
+  options?: {
+    /** Full width/depth of the continuous base plane (default 7200 m covers the 6000 m envelope + 3380 m horizon skirt). */
+    sizeM?: number;
+    /** Vertical separation below the deepest foundation bottom Y to prevent z-fighting (default 0.16 m). */
+    clearanceM?: number;
+  },
+): ContinuousBaseSpec {
+  const sizeM = Math.max(7200, options?.sizeM ?? 7200);
+  const clearanceM = Math.max(0.08, options?.clearanceM ?? 0.16);
+  const half = sizeM * 0.5;
+
+  // Baseline includes boulevard sidewalk bottom (-0.96 m) and asphalt bottom (-0.94 m).
+  let lowestStructureBottomY = -0.96;
+  let lowestPlateTopY: number = OBSIDIAN_FOUNDATION_CONSTANTS.maxPlateTopY;
+
+  for (const p of layout.plates) {
+    const bottomY = p.topY - p.thickness;
+    if (bottomY < lowestStructureBottomY) lowestStructureBottomY = bottomY;
+    if (p.topY < lowestPlateTopY) lowestPlateTopY = p.topY;
+  }
+  for (const sb of layout.subBases) {
+    const bottomY = sb.topY - sb.thickness;
+    if (bottomY < lowestStructureBottomY) lowestStructureBottomY = bottomY;
+  }
+  for (const cb of layout.canalBasinSegments) {
+    const bottomY = cb.topY - cb.thickness;
+    if (bottomY < lowestStructureBottomY) lowestStructureBottomY = bottomY;
+  }
+
+  const elevationY = Math.round((lowestStructureBottomY - clearanceM) * 1000) / 1000;
+  return {
+    widthM: sizeM,
+    depthM: sizeM,
+    halfWidthM: half,
+    halfDepthM: half,
+    minX: -half,
+    maxX: half,
+    minZ: -half,
+    maxZ: half,
+    elevationY,
+    lowestStructureBottomY: Math.round(lowestStructureBottomY * 1000) / 1000,
+    clearanceBelowLowestM: Math.round((lowestStructureBottomY - elevationY) * 1000) / 1000,
+    clearanceBelowLowestPlateTopM: Math.round((lowestPlateTopY - elevationY) * 1000) / 1000,
+  };
+}
+
+export type BaseCoverageZone =
+  | 'inner-city'
+  | 'inter-plate-gap'
+  | 'road-or-intersection'
+  | 'park-boundary'
+  | 'building-perimeter'
+  | 'central-nexus-surroundings'
+  | 'canal-edge'
+  | 'promenade-transition'
+  | 'outer-perimeter'
+  | 'world-envelope-boundary';
+
+export interface BaseCoverageSample {
+  zone: BaseCoverageZone;
+  label: string;
+  x: number;
+  z: number;
+}
+
+export interface ContinuousBaseCoverageReport {
+  totalSamples: number;
+  coveredSamples: number;
+  uncoveredSamples: BaseCoverageSample[];
+  samplesByZone: Record<BaseCoverageZone, number>;
+  allPlatesAboveBase: boolean;
+  allSubBasesAboveBase: boolean;
+  allCanalBasinsAboveBase: boolean;
+  valid: boolean;
+}
+
+/**
+ * Validate that actual rendered continuous base bounds cover every required
+ * megacity zone and that every overlying foundation component stays strictly
+ * above the base plane (zero gaps, zero z-fighting).
+ */
+export function validateContinuousBaseCoverage(
+  base: ContinuousBaseSpec,
+  layout: ObsidianFoundationLayout,
+  context: {
+    parks: readonly FoundationExclusionPark[];
+    roads: readonly FoundationExclusionRoad[];
+    districts: readonly FoundationExclusionDistrict[];
+    envelopeHalfExtentM?: number;
+  },
+): ContinuousBaseCoverageReport {
+  const envHalf = context.envelopeHalfExtentM ?? 3000;
+  const samples: BaseCoverageSample[] = [];
+  const push = (zone: BaseCoverageZone, label: string, x: number, z: number) => {
+    samples.push({ zone, label, x, z });
+  };
+
+  // 1. Inner city core
+  push('inner-city', 'origin', 0, 0);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    push('inner-city', `inner-r60-${i}`, Math.cos(a) * 60, Math.sin(a) * 60);
+    push('inner-city', `inner-r260-${i}`, Math.cos(a) * 260, Math.sin(a) * 260);
+  }
+
+  // 2. Gaps between adjacent foundation plates (inner & outer seams)
+  const innerPlates = layout.plates.filter((p) => p.zone === 'inner-core');
+  const outerPlates = layout.plates.filter((p) => p.zone === 'outer-bastion');
+  for (let i = 0; i < Math.min(24, innerPlates.length - 1); i++) {
+    const a = innerPlates[i];
+    const b = innerPlates[i + 1];
+    push('inter-plate-gap', `inner-gap-${i}`, (a.x + b.x) * 0.5, (a.z + b.z) * 0.5);
+  }
+  for (let i = 0; i < Math.min(16, outerPlates.length - 1); i++) {
+    const a = outerPlates[i];
+    const b = outerPlates[i + 1];
+    push('inter-plate-gap', `outer-gap-${i}`, (a.x + b.x) * 0.5, (a.z + b.z) * 0.5);
+  }
+
+  // 3. Roads & intersections
+  for (let i = 0; i < context.roads.length; i++) {
+    const rd = context.roads[i];
+    push('road-or-intersection', `road-mid-${i}`, (rd.sx + rd.ex) * 0.5, (rd.sz + rd.ez) * 0.5);
+    push('road-or-intersection', `road-start-${i}`, rd.sx, rd.sz);
+  }
+  for (const r of [420, 900, 1500, 2180]) {
+    push('road-or-intersection', `cardinal-e-${r}`, r, 0);
+    push('road-or-intersection', `cardinal-w-${r}`, -r, 0);
+    push('road-or-intersection', `cardinal-s-${r}`, 0, r);
+    push('road-or-intersection', `cardinal-n-${r}`, 0, -r);
+  }
+
+  // 4. Park boundaries
+  for (let i = 0; i < context.parks.length; i++) {
+    const pk = context.parks[i];
+    for (let j = 0; j < 4; j++) {
+      const a = pk.rot + (j * Math.PI) / 2;
+      push(
+        'park-boundary',
+        `park-${i}-edge-${j}`,
+        pk.x + Math.cos(a) * (pk.rx + 2),
+        pk.z + Math.sin(a) * (pk.rz + 2),
+      );
+    }
+  }
+
+  // 5. Building perimeters & 6. Central Nexus surroundings
+  for (let i = 0; i < context.districts.length; i++) {
+    const dt = context.districts[i];
+    const isNexus = Math.hypot(dt.x, dt.z) < 40;
+    const zone: BaseCoverageZone = isNexus ? 'central-nexus-surroundings' : 'building-perimeter';
+    push(zone, `dist-${i}-n`, dt.x, dt.z - dt.halfD - 4);
+    push(zone, `dist-${i}-s`, dt.x, dt.z + dt.halfD + 4);
+    push(zone, `dist-${i}-e`, dt.x + dt.halfW + 4, dt.z);
+    push(zone, `dist-${i}-w`, dt.x - dt.halfW - 4, dt.z);
+  }
+
+  // 7. Canal edges
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    push('canal-edge', `canal-inner-${i}`, Math.cos(a) * (OBSIDIAN_FOUNDATION_CONSTANTS.canalInnerR - 2), Math.sin(a) * (OBSIDIAN_FOUNDATION_CONSTANTS.canalInnerR - 2));
+    push('canal-edge', `canal-mid-${i}`, Math.cos(a) * 1033.5, Math.sin(a) * 1033.5);
+    push('canal-edge', `canal-outer-${i}`, Math.cos(a) * (OBSIDIAN_FOUNDATION_CONSTANTS.canalOuterR + 2), Math.sin(a) * (OBSIDIAN_FOUNDATION_CONSTANTS.canalOuterR + 2));
+  }
+
+  // 8. Promenade transitions
+  for (const [rIn, rOut] of OBSIDIAN_FOUNDATION_CONSTANTS.promenadeRings) {
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.35;
+      push('promenade-transition', `prom-in-${rIn}-${i}`, Math.cos(a) * (rIn - 2), Math.sin(a) * (rIn - 2));
+      push('promenade-transition', `prom-out-${rOut}-${i}`, Math.cos(a) * (rOut + 2), Math.sin(a) * (rOut + 2));
+    }
+  }
+
+  // 9. Outer city perimeter
+  for (const r of [1940, 2500, OBSIDIAN_FOUNDATION_CONSTANTS.outerMaxRadiusM]) {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      push('outer-perimeter', `outer-r${r}-${i}`, Math.cos(a) * r, Math.sin(a) * r);
+    }
+  }
+
+  // 10. Full world envelope boundaries & corners
+  for (const [label, x, z] of [
+    ['nw-corner', -envHalf, -envHalf],
+    ['ne-corner', envHalf, -envHalf],
+    ['se-corner', envHalf, envHalf],
+    ['sw-corner', -envHalf, envHalf],
+    ['north-edge', 0, -envHalf],
+    ['south-edge', 0, envHalf],
+    ['west-edge', -envHalf, 0],
+    ['east-edge', envHalf, 0],
+    ['horizon-n', 0, -3380],
+    ['horizon-s', 0, 3380],
+    ['horizon-w', -3380, 0],
+    ['horizon-e', 3380, 0],
+  ] as const) {
+    push('world-envelope-boundary', label, x, z);
+  }
+
+  const samplesByZone: Record<BaseCoverageZone, number> = {
+    'inner-city': 0,
+    'inter-plate-gap': 0,
+    'road-or-intersection': 0,
+    'park-boundary': 0,
+    'building-perimeter': 0,
+    'central-nexus-surroundings': 0,
+    'canal-edge': 0,
+    'promenade-transition': 0,
+    'outer-perimeter': 0,
+    'world-envelope-boundary': 0,
+  };
+  const uncoveredSamples: BaseCoverageSample[] = [];
+  for (const s of samples) {
+    samplesByZone[s.zone] += 1;
+    const covered =
+      s.x >= base.minX &&
+      s.x <= base.maxX &&
+      s.z >= base.minZ &&
+      s.z <= base.maxZ;
+    if (!covered) uncoveredSamples.push(s);
+  }
+
+  const allPlatesAboveBase = layout.plates.every((p) => p.topY - p.thickness > base.elevationY);
+  const allSubBasesAboveBase = layout.subBases.every((sb) => sb.topY - sb.thickness > base.elevationY);
+  const allCanalBasinsAboveBase = layout.canalBasinSegments.every((cb) => cb.topY - cb.thickness > base.elevationY);
+
+  return {
+    totalSamples: samples.length,
+    coveredSamples: samples.length - uncoveredSamples.length,
+    uncoveredSamples,
+    samplesByZone,
+    allPlatesAboveBase,
+    allSubBasesAboveBase,
+    allCanalBasinsAboveBase,
+    valid:
+      uncoveredSamples.length === 0 &&
+      allPlatesAboveBase &&
+      allSubBasesAboveBase &&
+      allCanalBasinsAboveBase,
+  };
+}
+

@@ -1,16 +1,33 @@
-/** Manages WebGL2 FenceSync backpressure and frame pacing for software and hardware WebGL contexts. */
+export interface GpuFencePacerDiagnostics {
+  pendingRaf: boolean;
+  pendingTimer: boolean;
+  pendingFences: number;
+  duplicateAttempts: number;
+  cancelledCount: number;
+  generation: number;
+}
+
+/** Manages WebGL2 FenceSync backpressure and single-continuation frame pacing for software and hardware WebGL contexts. */
 export function createGpuFencePacer(params: {
   gl: WebGLRenderingContext | WebGL2RenderingContext;
   isSoftwareGl: boolean;
   isDisposed: () => boolean;
   isContextLost: () => boolean;
+  isDocumentHidden?: () => boolean;
 }) {
   const { gl, isSoftwareGl, isDisposed, isContextLost } = params;
+  const isDocumentHidden =
+    params.isDocumentHidden ?? (() => typeof document !== 'undefined' && document.hidden);
   const isGl2 =
     typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
   const pendingGpuFences = new Set<WebGLSync>();
   let timerId = 0;
   let rafId = 0;
+  let generation = 0;
+  let duplicateAttempts = 0;
+  let cancelledCount = 0;
+
+  const canSchedule = () => !isDisposed() && !isContextLost() && !isDocumentHidden();
 
   const releaseGpuFence = (sync: WebGLSync | null) => {
     if (!sync) return;
@@ -23,14 +40,19 @@ export function createGpuFencePacer(params: {
   };
 
   const clearScheduled = () => {
+    let didCancel = false;
+    generation += 1;
     if (rafId) {
       cancelAnimationFrame(rafId);
       rafId = 0;
+      didCancel = true;
     }
     if (timerId) {
       window.clearTimeout(timerId);
       timerId = 0;
+      didCancel = true;
     }
+    if (didCancel) cancelledCount += 1;
   };
 
   const flushAllFences = () => {
@@ -41,10 +63,30 @@ export function createGpuFencePacer(params: {
 
   const hasPendingTick = () => rafId !== 0 || timerId !== 0;
 
+  const scheduleRaf = (next: () => void, token: number) => {
+    if (token !== generation || !canSchedule()) return;
+    if (rafId) {
+      duplicateAttempts += 1;
+      return;
+    }
+    rafId = requestAnimationFrame(() => {
+      if (token !== generation || !canSchedule()) {
+        rafId = 0;
+        return;
+      }
+      rafId = 0;
+      next();
+    });
+  };
+
   const scheduleImmediate = (next: () => void) => {
-    if (isDisposed() || isContextLost() || document.hidden) return;
-    if (rafId || timerId) return;
-    rafId = requestAnimationFrame(next);
+    if (!canSchedule()) return;
+    if (rafId || timerId) {
+      duplicateAttempts += 1;
+      return;
+    }
+    const token = ++generation;
+    scheduleRaf(next, token);
   };
 
   const consumeRafId = () => {
@@ -52,22 +94,29 @@ export function createGpuFencePacer(params: {
   };
 
   const afterDraw = (next: () => void, idleDelayMs = 0) => {
-    if (isDisposed() || isContextLost()) return;
+    // Always cancel any stale pending continuation before scheduling the next one.
+    if (rafId || timerId) {
+      duplicateAttempts += 1;
+      clearScheduled();
+    }
+    if (!canSchedule()) return;
+    const token = ++generation;
+
     if (!isSoftwareGl) {
       if (idleDelayMs > 0) {
         timerId = window.setTimeout(() => {
           timerId = 0;
-          if (!isDisposed() && !isContextLost()) rafId = requestAnimationFrame(next);
+          scheduleRaf(next, token);
         }, idleDelayMs);
       } else {
-        rafId = requestAnimationFrame(next);
+        scheduleRaf(next, token);
       }
       return;
     }
     if (!isGl2) {
       timerId = window.setTimeout(() => {
         timerId = 0;
-        if (!isDisposed() && !isContextLost()) rafId = requestAnimationFrame(next);
+        scheduleRaf(next, token);
       }, 80);
       return;
     }
@@ -77,14 +126,14 @@ export function createGpuFencePacer(params: {
     gl2.flush();
     const poll = () => {
       timerId = 0;
-      if (isDisposed() || isContextLost()) {
+      if (token !== generation || !canSchedule()) {
         releaseGpuFence(sync);
         return;
       }
       if (!sync) {
         timerId = window.setTimeout(() => {
           timerId = 0;
-          if (!isDisposed() && !isContextLost()) next();
+          if (token === generation && canSchedule()) next();
         }, 60);
         return;
       }
@@ -93,7 +142,7 @@ export function createGpuFencePacer(params: {
         releaseGpuFence(sync);
         timerId = window.setTimeout(() => {
           timerId = 0;
-          if (!isDisposed() && !isContextLost()) rafId = requestAnimationFrame(next);
+          scheduleRaf(next, token);
         }, 50);
       } else {
         timerId = window.setTimeout(poll, 16);
@@ -101,6 +150,15 @@ export function createGpuFencePacer(params: {
     };
     timerId = window.setTimeout(poll, 16);
   };
+
+  const getDiagnostics = (): GpuFencePacerDiagnostics => ({
+    pendingRaf: rafId !== 0,
+    pendingTimer: timerId !== 0,
+    pendingFences: pendingGpuFences.size,
+    duplicateAttempts,
+    cancelledCount,
+    generation,
+  });
 
   return {
     afterDraw,
@@ -110,7 +168,103 @@ export function createGpuFencePacer(params: {
     scheduleImmediate,
     consumeRafId,
     releaseGpuFence,
+    getDiagnostics,
   };
+}
+
+export interface CoalescedResizeDiagnostics {
+  lastWidth: number;
+  lastHeight: number;
+  applyCount: number;
+  coalescedCount: number;
+  skippedSameSizeCount: number;
+  skippedZeroSizeCount: number;
+}
+
+/**
+ * Coalesces rapid container/window resize notifications into at most one apply per frame,
+ * skips unchanged or zero dimensions, and cleans up pending RAF safely on unmount.
+ */
+export function createCoalescedResizeController(params: {
+  initialWidth: number;
+  initialHeight: number;
+  onApply: (width: number, height: number) => void;
+  scheduleRaf?: (cb: () => void) => number;
+  cancelRaf?: (id: number) => void;
+}) {
+  const scheduleRaf = params.scheduleRaf ?? ((cb) => requestAnimationFrame(cb));
+  const cancelRaf = params.cancelRaf ?? ((id) => cancelAnimationFrame(id));
+  let lastWidth = params.initialWidth;
+  let lastHeight = params.initialHeight;
+  let pendingWidth = params.initialWidth;
+  let pendingHeight = params.initialHeight;
+  let pendingRafId = 0;
+  let disposed = false;
+  let applyCount = 0;
+  let coalescedCount = 0;
+  let skippedSameSizeCount = 0;
+  let skippedZeroSizeCount = 0;
+
+  const flush = (force = false) => {
+    pendingRafId = 0;
+    if (disposed) return;
+    if (pendingWidth <= 0 || pendingHeight <= 0) {
+      skippedZeroSizeCount += 1;
+      return;
+    }
+    const w = Math.floor(pendingWidth);
+    const h = Math.floor(pendingHeight);
+    if (!force && w === lastWidth && h === lastHeight) {
+      skippedSameSizeCount += 1;
+      return;
+    }
+    lastWidth = w;
+    lastHeight = h;
+    applyCount += 1;
+    params.onApply(w, h);
+  };
+
+  const request = (width: number, height: number, immediate = false) => {
+    if (disposed) return;
+    pendingWidth = width;
+    pendingHeight = height;
+    if (immediate) {
+      if (pendingRafId) {
+        cancelRaf(pendingRafId);
+        pendingRafId = 0;
+      }
+      flush(true);
+      return;
+    }
+    if (width <= 0 || height <= 0) {
+      skippedZeroSizeCount += 1;
+      return;
+    }
+    if (pendingRafId) {
+      coalescedCount += 1;
+      return;
+    }
+    pendingRafId = scheduleRaf(() => flush(false));
+  };
+
+  const dispose = () => {
+    disposed = true;
+    if (pendingRafId) {
+      cancelRaf(pendingRafId);
+      pendingRafId = 0;
+    }
+  };
+
+  const getDiagnostics = (): CoalescedResizeDiagnostics => ({
+    lastWidth,
+    lastHeight,
+    applyCount,
+    coalescedCount,
+    skippedSameSizeCount,
+    skippedZeroSizeCount,
+  });
+
+  return { request, flushNow: () => flush(true), dispose, getDiagnostics };
 }
 
 export interface WorldLoopSuppressionInput {

@@ -308,9 +308,10 @@ export function buildEnclosedMegabuildingShell(
   const lod0Group = new THREE.Group();
   const interactableMeshes: THREE.Mesh[] = [];
   const unitBox = sharedKit?.geos.box ?? trackGeo(geos, new THREE.BoxGeometry(1, 1, 1));
-  if (!unitBox.getAttribute('uv2')) {
-    const uv = unitBox.getAttribute('uv');
-    if (uv) unitBox.setAttribute('uv2', uv.clone());
+  const unitUv = unitBox.getAttribute('uv');
+  if (unitUv) {
+    if (!unitBox.getAttribute('uv1')) unitBox.setAttribute('uv1', unitUv.clone());
+    if (!unitBox.getAttribute('uv2')) unitBox.setAttribute('uv2', unitUv.clone());
   }
   const shellBatcher = new InteriorInstanceBatcher();
   const shellLod3Batcher = new InteriorInstanceBatcher();

@@ -81,6 +81,10 @@ import {
   buildObsidianMirrorfield,
   type BuiltObsidianFoundation,
 } from './nocturneObsidianFoundation';
+import {
+  computeContinuousBaseSpec,
+  type ContinuousBaseSpec,
+} from '../../lib/obsidianFoundationLayout';
 
 export interface MasterplanDistrictHandle {
   district: MasterplanDistrict;
@@ -95,7 +99,8 @@ export interface MasterplanDistrictHandle {
 
 export interface NocturneMasterplanRuntime {
   root: THREE.Group;
-  terrainGroundMesh: THREE.Mesh | null;
+  terrainGroundMesh: THREE.Mesh;
+  continuousBaseSpec: ContinuousBaseSpec;
   obsidianFoundation: BuiltObsidianFoundation;
   streamer: NocturneWorldStreamer;
   districts: Record<MasterplanDistrictId, MasterplanDistrictHandle>;
@@ -761,13 +766,18 @@ function buildUrbanSectorsLayerB(
   const n = blocks.length;
   if (n === 0) return group;
 
-  const boxGeo = trackGeo(geos, new THREE.BoxGeometry(1, 1, 1));
-  const hexGeo = trackGeo(geos, new THREE.CylinderGeometry(0.46, 0.58, 1, 6));
-  const ovalCylGeo = trackGeo(geos, new THREE.CylinderGeometry(0.36, 0.54, 1, 12));
+  const ensureStaticUv1 = (geo: THREE.BufferGeometry): THREE.BufferGeometry => {
+    const uv = geo.getAttribute('uv');
+    if (uv && !geo.getAttribute('uv1')) geo.setAttribute('uv1', uv.clone());
+    return geo;
+  };
+  const boxGeo = ensureStaticUv1(trackGeo(geos, new THREE.BoxGeometry(1, 1, 1)));
+  const hexGeo = ensureStaticUv1(trackGeo(geos, new THREE.CylinderGeometry(0.46, 0.58, 1, 6)));
+  const ovalCylGeo = ensureStaticUv1(trackGeo(geos, new THREE.CylinderGeometry(0.36, 0.54, 1, 12)));
   const domeGeo = trackGeo(geos, new THREE.SphereGeometry(0.5, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5));
   const haloGeo = trackGeo(geos, new THREE.TorusGeometry(0.52, 0.022, 6, 24));
   haloGeo.rotateX(Math.PI / 2);
-  const pyramidGeo = trackGeo(geos, new THREE.CylinderGeometry(0.18, 0.68, 1, 4));
+  const pyramidGeo = ensureStaticUv1(trackGeo(geos, new THREE.CylinderGeometry(0.18, 0.68, 1, 4)));
   pyramidGeo.rotateY(Math.PI * 0.25);
   const vaultGeo = trackGeo(geos, new THREE.CylinderGeometry(0.5, 0.5, 1, 12, 1, false, 0, Math.PI));
   vaultGeo.rotateZ(Math.PI * 0.5);
@@ -2391,8 +2401,8 @@ export function buildNocturneMasterplan(
   const layout = getMasterplanLayout();
   const aoFootprints: Array<{ x: number; z: number; w: number; d: number; yaw: number }> = [];
 
-  // Replace the former continuous 6,000 × 6,000 m ground PlaneGeometry with the
-  // deliberately composed, segmented NOCTURNE Obsidian Mirrorfield architectural foundation.
+  // Architectural Obsidian Mirrorfield plates, inlays, glass insets, and edge ribs
+  // sit above the restored continuous terrainGround base mesh below.
   const obsidianFoundation = buildObsidianMirrorfield(
     {
       parks: layout.innerParks,
@@ -2418,6 +2428,30 @@ export function buildNocturneMasterplan(
     },
     mats,
   );
+
+  // Restore genuine continuous rendered ground mesh strictly beneath all foundation
+  // plates, expansion-seam sub-bases, canal basin segments, roads, parks, and plazas.
+  const continuousBaseSpec = computeContinuousBaseSpec(obsidianFoundation.layout, {
+    sizeM: 7200,
+    clearanceM: 0.16,
+  });
+  const terrainGroundGeo = trackGeo(
+    geos,
+    new THREE.PlaneGeometry(continuousBaseSpec.widthM, continuousBaseSpec.depthM, 1, 1),
+  );
+  terrainGroundGeo.rotateX(-Math.PI * 0.5);
+  terrainGroundGeo.computeBoundingBox();
+  terrainGroundGeo.computeBoundingSphere();
+  const terrainGroundMesh = new THREE.Mesh(terrainGroundGeo, mats.terrainGround);
+  terrainGroundMesh.name = 'nocturne-continuous-base-terrain';
+  terrainGroundMesh.position.set(0, continuousBaseSpec.elevationY, 0);
+  terrainGroundMesh.receiveShadow = true;
+  terrainGroundMesh.castShadow = false;
+  terrainGroundMesh.visible = true;
+  terrainGroundMesh.userData.continuousBaseSpec = continuousBaseSpec;
+  terrainGroundMesh.updateMatrixWorld(true);
+
+  root.add(terrainGroundMesh);
   root.add(obsidianFoundation.group);
 
   const layerB = buildUrbanSectorsLayerB(geos, mats, layout, aoFootprints);
@@ -3169,6 +3203,7 @@ export function buildNocturneMasterplan(
   };
 
   let tickCounter = 0;
+  let lastHighOverview = false;
   let lastAmbientDetailUpdateSec = Number.NEGATIVE_INFINITY;
   let treeMotionWasActive = false;
   let transitTransformsInitialized = false;
@@ -3242,6 +3277,10 @@ export function buildNocturneMasterplan(
         : Math.min(2, prof.maxConcurrentLoads);
     let builtThisTick = 0;
 
+    const isHighOverview =
+      params.cameraY !== undefined &&
+      (lastHighOverview ? params.cameraY > 245 : params.cameraY > 275);
+    lastHighOverview = isHighOverview;
     for (const d of MASTERPLAN_DISTRICTS) {
       const handle = districts[d.id];
       const entry = snap.districtLods[d.id];
@@ -3250,7 +3289,6 @@ export function buildNocturneMasterplan(
       handle.lod1Group.visible = entry.lod === 'LOD0' || entry.lod === 'LOD1' || entry.lod === 'LOD2';
       handle.lod0Group.visible = entry.lod === 'LOD0' || entry.lod === 'LOD1' || interiorActiveIds.has(d.id);
 
-      const isHighOverview = params.cameraY !== undefined && params.cameraY > 260;
       const shouldLoadInterior =
         (!isHighOverview && entry.lod === 'LOD0') || interiorActiveIds.has(d.id);
       const key = `district:${d.id}:interior`;
@@ -3284,7 +3322,11 @@ export function buildNocturneMasterplan(
   };
 
   const animate: NocturneMasterplanRuntime['animate'] = (timeSec, dt, opts) => {
-    // Live draw distance toggles outer megacity rings; keep horizon mountains visible outside 'near'
+    // Continuous base ground and Obsidian Mirrorfield remain attached & visible at all draw distances
+    if (terrainGroundMesh.parent !== root) {
+      root.add(terrainGroundMesh);
+    }
+    terrainGroundMesh.visible = true;
     layerB.visible = true;
     layerC.group.visible = opts.drawDistance !== 'near';
     layerD.visible = opts.drawDistance !== 'near';
@@ -3531,6 +3573,16 @@ export function buildNocturneMasterplan(
   const getLifecycleStats = () => interiorCache.getStats();
 
   const refreshAfterContextRestore = () => {
+    if (terrainGroundMesh.parent !== root) {
+      root.add(terrainGroundMesh);
+    }
+    terrainGroundMesh.visible = true;
+    if (mats.terrainGround.map) mats.terrainGround.map.needsUpdate = true;
+    if (mats.terrainGround.roughnessMap) mats.terrainGround.roughnessMap.needsUpdate = true;
+    if (obsidianFoundation.group.parent !== root) {
+      root.add(obsidianFoundation.group);
+    }
+    obsidianFoundation.group.visible = true;
     physicalTransit.refreshAfterContextRestore();
     for (const interior of activeInteriors.values()) {
       interior.group.traverse((obj) => {
@@ -3547,7 +3599,8 @@ export function buildNocturneMasterplan(
 
   return {
     root,
-    terrainGroundMesh: null,
+    terrainGroundMesh,
+    continuousBaseSpec,
     obsidianFoundation,
     streamer,
     districts,

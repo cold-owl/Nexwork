@@ -13,7 +13,7 @@
 
 export interface PreloadScoreItem {
   id: string;
-  category: 'landmark' | 'prop' | 'texture' | 'environment' | 'decoder' | 'procedural';
+  category: 'landmark' | 'prop' | 'texture' | 'lightmap' | 'environment' | 'decoder' | 'procedural';
   lazy: boolean;
   isTargetDistrict: boolean;
   isPredictedDistrict: boolean;
@@ -101,6 +101,7 @@ export function scorePreloadBatchSync(items: readonly PreloadScoreItem[]): Score
     if (it.category === 'landmark') score += 260;
     else if (it.category === 'prop') score += 180;
     else if (it.category === 'environment') score += 140;
+    else if (it.category === 'lightmap') score += 115;
     else if (it.category === 'texture') score += 100;
     if (!it.lazy) score += 120;
     if (it.isTargetDistrict) score += 500;

@@ -59,6 +59,7 @@ import {
   type ProximityPromptTarget,
 } from '../../lib/nocturneAssets';
 import { NOCTURNE_LIGHTING_PRESETS } from '../../lib/nocturneArtDirection';
+import { resolveBakedLightmapTier } from '../../lib/nocturneBakedLighting';
 import {
   computeProjectSanctuaryLayout,
   getSanctuaryCameraPose,
@@ -96,7 +97,11 @@ import {
   selectHardwareWorldProfile,
 } from './engine/worldSceneLifecycle';
 import { createWorldAssetPipeline } from './engine/worldAssetPipeline';
-import { civicPlazaLocalToWorld } from '../../lib/worldGeometryManifest';
+import {
+  CIVIC_PLAZA_LAYOUT,
+  civicPlazaLocalToWorld,
+  getCivicPlazaFrame,
+} from '../../lib/worldGeometryManifest';
 import {
   loadDiscoveredStations,
   persistDiscoveredStation,
@@ -117,6 +122,7 @@ import {
 import {
   FixedStepAccumulator,
   FrameIntervalRingBuffer,
+  createCoalescedResizeController,
   createGpuFencePacer,
   shouldSuppressWorldLoop,
 } from './engine/worldRendering';
@@ -905,6 +911,18 @@ export default function SpatialWorldCanvas() {
       scene.add(l);
       return l;
     });
+    const targetNeonSpillBaseIntensities = neonSpillLights.map((l) => l.intensity);
+    const computeNeonSpillTarget = (idx: number, base: number, camX: number, camY: number, camZ: number): number => {
+      if (base <= 0) return 0;
+      const [ax, ay, az, dist] = neonSpillAnchors[idx];
+      const d = Math.hypot(camX - ax, camY - ay, camZ - az);
+      const inner = dist * 0.9;
+      const outer = dist * 2.4;
+      if (d <= inner) return base;
+      if (d >= outer) return 0;
+      const t = (d - inner) / Math.max(1, outer - inner);
+      return base * (1 - t * t * (3 - 2 * t));
+    };
 
     let targetHubIntensity = initPreset.hubPointIntensity;
     let targetRimIntensity = initPreset.rimLightIntensity;
@@ -996,6 +1014,99 @@ export default function SpatialWorldCanvas() {
       },
     );
     void textureSetBinding.syncForProfile(initialWorldQualityProfileId);
+
+    // Signature-gated baked static lightmap loader (never reloads on adaptive DPR/resolution changes)
+    let activeBakedTier: 'high' | 'low' | 'procedural' | null = null;
+    let pendingBakedTier: 'high' | 'low' | 'procedural' | null = null;
+    let bakedLightmapEpoch = 0;
+    let bakedLightmapLoadFailures = 0;
+    let heldBakedAssetIds: string[] = [];
+
+    const releaseHeldBakedAssets = (ids: string[]) => {
+      for (const id of ids) {
+        assetPipeline.releaseAsset(id);
+      }
+    };
+
+    const syncBakedLightmapsForProfile = (profileId: QualityProfileId) => {
+      const sel = resolveBakedLightmapTier(profileId);
+      if (sel.resolutionTier === activeBakedTier || sel.resolutionTier === pendingBakedTier) {
+        return;
+      }
+      bakedLightmapEpoch += 1;
+      const reqEpoch = bakedLightmapEpoch;
+
+      if (!sel.useExternal || !sel.groundLightmapAssetId || !sel.groundAoAssetId || !sel.facadeLightmapAssetId) {
+        pendingBakedTier = null;
+        const prevIds = heldBakedAssetIds;
+        heldBakedAssetIds = [];
+        activeBakedTier = 'procedural';
+        masterplanMats.applyBakedLightmaps({ tier: 'procedural' });
+        releaseHeldBakedAssets(prevIds);
+        needsRender = true;
+        scheduleTick();
+        return;
+      }
+
+      pendingBakedTier = sel.resolutionTier;
+      const reqIds = [
+        sel.groundLightmapAssetId,
+        sel.groundAoAssetId,
+        sel.facadeLightmapAssetId,
+      ] as const;
+
+      void Promise.all([
+        assetPipeline.loadAsset(reqIds[0], { retain: true }),
+        assetPipeline.loadAsset(reqIds[1], { retain: true }),
+        assetPipeline.loadAsset(reqIds[2], { retain: true }),
+      ])
+        .then(([groundLightRes, groundAoRes, facadeLightRes]) => {
+          const allOk =
+            groundLightRes.ok &&
+            groundAoRes.ok &&
+            facadeLightRes.ok &&
+            groundLightRes.payload.texture &&
+            groundAoRes.payload.texture &&
+            facadeLightRes.payload.texture;
+
+          if (disposed || reqEpoch !== bakedLightmapEpoch) {
+            if (groundLightRes.ok) assetPipeline.releaseAsset(reqIds[0]);
+            if (groundAoRes.ok) assetPipeline.releaseAsset(reqIds[1]);
+            if (facadeLightRes.ok) assetPipeline.releaseAsset(reqIds[2]);
+            return;
+          }
+
+          pendingBakedTier = null;
+          if (!allOk) {
+            bakedLightmapLoadFailures += 1;
+            if (groundLightRes.ok) assetPipeline.releaseAsset(reqIds[0]);
+            if (groundAoRes.ok) assetPipeline.releaseAsset(reqIds[1]);
+            if (facadeLightRes.ok) assetPipeline.releaseAsset(reqIds[2]);
+            return;
+          }
+
+          const prevIds = heldBakedAssetIds;
+          heldBakedAssetIds = [...reqIds];
+          activeBakedTier = sel.resolutionTier;
+          masterplanMats.applyBakedLightmaps({
+            groundLightMap: groundLightRes.payload.texture,
+            groundAoMap: groundAoRes.payload.texture,
+            facadeLightMap: facadeLightRes.payload.texture,
+            tier: sel.resolutionTier,
+          });
+          releaseHeldBakedAssets(prevIds);
+          needsRender = true;
+          scheduleTick();
+        })
+        .catch(() => {
+          if (!disposed && reqEpoch === bakedLightmapEpoch) {
+            pendingBakedTier = null;
+            bakedLightmapLoadFailures += 1;
+          }
+        });
+    };
+    syncBakedLightmapsForProfile(initialWorldQualityProfileId);
+
     (window as unknown as Record<string, unknown>).__draftworkAssetPipeline = () =>
       assetPipeline.getSnapshot();
     const localAssetAnchorGroup = new THREE.Group();
@@ -1082,6 +1193,39 @@ export default function SpatialWorldCanvas() {
       });
     };
 
+    let districtAssetAttachCount = 0;
+    let districtAssetDetachCount = 0;
+    let districtAssetLoadFailureCount = 0;
+    let districtAssetStaleDropCount = 0;
+    const blinkDiagEvents: Array<{ t: number; kind: string; detail: string }> = [];
+    const pushBlinkEvent = (kind: string, detail: string) => {
+      if (blinkDiagEvents.length >= 64) blinkDiagEvents.shift();
+      blinkDiagEvents.push({ t: Math.round(performance.now()), kind, detail });
+    };
+
+    const detachActiveDistrictAsset = (reason: string): void => {
+      if (!activeDistrictAssetRoot && !activeDistrictColliderId && !activeDistrictAssetId) return;
+      const prevRoot = activeDistrictAssetRoot;
+      const prevColliderId = activeDistrictColliderId;
+      const prevAssetId = activeDistrictAssetId;
+      const prevKey = activeDistrictAssetKey;
+      activeDistrictAssetRoot = null;
+      activeDistrictColliderId = null;
+      activeDistrictAssetId = null;
+      activeDistrictAssetKey = null;
+      if (prevRoot) {
+        localAssetAnchorGroup.remove(prevRoot);
+        districtAssetDetachCount += 1;
+      }
+      if (prevColliderId) {
+        unregisterDynamicCollider(physicsWorld, prevColliderId);
+      }
+      if (prevAssetId) {
+        assetPipeline.releaseAsset(prevAssetId);
+      }
+      pushBlinkEvent('asset-detach', `${prevKey ?? prevAssetId ?? 'none'}:${reason}`);
+    };
+
     const updateActiveDistrictAsset = (districtId: MasterplanDistrictId | null): void => {
       const mount = districtId ? districtAssetMounts[districtId] : undefined;
       const nextKey = mount && districtId ? `${districtId}:${mount.assetId}` : null;
@@ -1096,22 +1240,15 @@ export default function SpatialWorldCanvas() {
       const requestEpoch = districtAssetRequestEpoch;
       pendingDistrictAssetKey = null;
 
-      if (activeDistrictAssetRoot) {
-        localAssetAnchorGroup.remove(activeDistrictAssetRoot);
-        if (activeDistrictColliderId) {
-          unregisterDynamicCollider(physicsWorld, activeDistrictColliderId);
-          activeDistrictColliderId = null;
-        }
-        if (activeDistrictAssetId) assetPipeline.releaseAsset(activeDistrictAssetId);
-        activeDistrictAssetRoot = null;
-        activeDistrictAssetId = null;
-        activeDistrictAssetKey = null;
-      }
-
+      // Only clear immediately when moving to a district with no mounted GLB asset.
+      // When switching to or reloading a mounted asset, keep the current valid mesh
+      // and collider mounted until the replacement finishes loading and swaps atomically.
       if (!mount || !districtId) {
         attemptedDistrictAssetKey = null;
+        detachActiveDistrictAsset('no-mount');
         return;
       }
+
       pendingDistrictAssetKey = nextKey;
       const requestProfile = currentQualityProfile;
       const requestAttemptKey = `${nextKey}:${requestProfile}`;
@@ -1124,20 +1261,28 @@ export default function SpatialWorldCanvas() {
           requestEpoch !== districtAssetRequestEpoch ||
           pendingDistrictAssetKey !== nextKey
         ) {
+          districtAssetStaleDropCount += 1;
+          pushBlinkEvent('asset-stale-drop', requestAttemptKey);
           if (result.ok) assetPipeline.releaseAsset(mount.assetId);
           return;
         }
 
         pendingDistrictAssetKey = null;
         attemptedDistrictAssetKey = requestAttemptKey;
-        if (!result.ok || !result.payload.object) return;
+        if (!result.ok || !result.payload.object) {
+          districtAssetLoadFailureCount += 1;
+          pushBlinkEvent('asset-load-fail', `${requestAttemptKey}:${result.ok ? 'empty' : result.reason}`);
+          return;
+        }
 
         const building = MEGABUILDING_SPECS.find((spec) => spec.districtId === districtId);
         if (!building) {
+          districtAssetLoadFailureCount += 1;
           assetPipeline.releaseAsset(mount.assetId);
           return;
         }
 
+        // Stage replacement mesh and collider metadata before detaching the previous asset.
         const position = civicPlazaLocalToWorld(
           building,
           mount.plazaX,
@@ -1158,13 +1303,38 @@ export default function SpatialWorldCanvas() {
           }
         });
 
-        localAssetAnchorGroup.add(root);
+        const prevRoot = activeDistrictAssetRoot;
+        const prevColliderId = activeDistrictColliderId;
+        const prevAssetId = activeDistrictAssetId;
+        const prevKey = activeDistrictAssetKey;
         const colliderId = `dynamic:district-asset:${districtId}`;
+
+        // Attach replacement and register its collider atomically (replacing same ID in place).
+        localAssetAnchorGroup.add(root);
         registerObjectBoxCollider(colliderId, root, 'furniture');
+
         activeDistrictColliderId = colliderId;
         activeDistrictAssetKey = nextKey;
         activeDistrictAssetId = mount.assetId;
         activeDistrictAssetRoot = root;
+        districtAssetAttachCount += 1;
+
+        // Remove previous model, collider (if different ID), and ref ONLY after replacement is live.
+        if (prevRoot && prevRoot !== root) {
+          localAssetAnchorGroup.remove(prevRoot);
+          districtAssetDetachCount += 1;
+        }
+        if (prevColliderId && prevColliderId !== colliderId) {
+          unregisterDynamicCollider(physicsWorld, prevColliderId);
+        }
+        if (prevAssetId) {
+          assetPipeline.releaseAsset(prevAssetId);
+        }
+        pushBlinkEvent(
+          prevKey ? 'asset-swap' : 'asset-attach',
+          `${prevKey ?? 'none'}->${nextKey}`,
+        );
+
         needsRender = true;
         scheduleTick();
       });
@@ -1254,23 +1424,40 @@ export default function SpatialWorldCanvas() {
       needsRender = true;
       scheduleTick();
     };
-    const completeTransitJourney = () => {
+    const finishTransitJourney = (outcome: 'complete' | 'cancel') => {
       if (!activeTransitJourney) return;
       const j = activeTransitJourney;
-      worldAudio.playCue('station-chime');
+      if (outcome === 'complete') {
+        worldAudio.playCue('station-chime');
+        markStationDiscovered(j.toStationId);
+      }
       activeTransitJourney = null;
-      markStationDiscovered(j.toStationId);
       const restoreMode: 'orbit' | 'first-person' | 'third-person' =
         transitReturnCameraMode === 'first-person' ? 'first-person' : 'third-person';
       transitReturnCameraMode = null;
       settingsRef.current = { ...settingsRef.current, cameraMode: restoreMode };
       cameraOrch.mode = restoreMode;
+      if (restoreMode !== 'first-person') {
+        isFirstPersonEyeCamActive = false;
+      }
       updateRenderSettings({ cameraMode: restoreMode });
-      const arrivalPose = resolveTransitArrivalPose(j);
-      if (arrivalPose) {
-        const safeArrival = sanitizePlayerSpawnPose(arrivalPose, initPlazaSpawn);
-        resetWorldFormForArrival();
-        playerState = createInitialPlayerState(safeArrival.x, safeArrival.y, safeArrival.z, safeArrival.yaw);
+      if (outcome === 'complete') {
+        const arrivalPose = resolveTransitArrivalPose(j);
+        if (arrivalPose) {
+          const safeArrival = sanitizePlayerSpawnPose(arrivalPose, initPlazaSpawn);
+          resetWorldFormForArrival();
+          playerState = createInitialPlayerState(safeArrival.x, safeArrival.y, safeArrival.z, safeArrival.yaw);
+          previousPlayerPhysicsState = playerState;
+          syncCameraViewToPlayer();
+          commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
+        }
+      } else {
+        // Ensure a cancelled or interrupted transit never leaves an invalid pose or stale interpolation.
+        const safeCurrent = sanitizePlayerSpawnPose(playerState, initPlazaSpawn);
+        if (!validatePlayerPosition(playerState).valid) {
+          playerState = createInitialPlayerState(safeCurrent.x, safeCurrent.y, safeCurrent.z, safeCurrent.yaw);
+        }
+        previousPlayerPhysicsState = playerState;
         syncCameraViewToPlayer();
         commitPlayerModePose({ snap: true, commitNow: true, forceThirdPersonSnap: true });
       }
@@ -1283,15 +1470,22 @@ export default function SpatialWorldCanvas() {
             fromName: j.fromName,
             toName: j.toName,
             toStationId: j.toStationId,
-            progress: 1,
+            progress: outcome === 'complete' ? 1 : 0,
             etaSec: 0,
           },
         }),
       );
+      if (!glLost) {
+        syncLocalCharacter(0, playerState);
+      } else {
+        updateLocalCharacterVisibility();
+      }
       lastOrientationEmit = 0;
       needsRender = true;
       scheduleTick();
     };
+    const completeTransitJourney = () => finishTransitJourney('complete');
+    const cancelTransitJourney = () => finishTransitJourney('cancel');
 
     // Physical human-scale player capsule spawned cleanly on the active route's civic plaza
     const initRouteDistrict = resolveMasterplanDistrictForRoute(
@@ -1385,6 +1579,7 @@ export default function SpatialWorldCanvas() {
       });
       const stats = inspectRigMeshes(candidate.root);
       if (stats.childMeshCount === 0 || stats.validGeometryCount === 0 || stats.missingVertexColorCount > 0) {
+        candidate.dispose();
         throw new Error(
           `Invalid full avatar rig (meshes=${stats.childMeshCount}, validGeo=${stats.validGeometryCount}, missingVertexColors=${stats.missingVertexColorCount})`,
         );
@@ -1714,6 +1909,7 @@ export default function SpatialWorldCanvas() {
       if (!posValidation.valid) {
         const safe = sanitizePlayerSpawnPose(null, initPlazaSpawn);
         playerState = createInitialPlayerState(safe.x, safe.y, safe.z, safe.yaw);
+        previousPlayerPhysicsState = playerState;
         syncCameraViewToPlayer();
       }
       const visualAttached = localCharacter.root.parent === scene;
@@ -1782,22 +1978,23 @@ export default function SpatialWorldCanvas() {
         Boolean(worldFormState.transition) ||
         worldFormState.form === 'vehicle';
 
-      localCharacter.root.position.set(renderState.x, renderState.y, renderState.z);
-      localCharacter.root.rotation.y = renderState.yaw;
-      const yawDeltaRaw = renderState.yaw - previousCharacterAnimYaw;
+      const safeRenderState = validatePlayerPosition(renderState).valid ? renderState : playerState;
+      localCharacter.root.position.set(safeRenderState.x, safeRenderState.y, safeRenderState.z);
+      localCharacter.root.rotation.y = safeRenderState.yaw;
+      const yawDeltaRaw = safeRenderState.yaw - previousCharacterAnimYaw;
       const yawDelta = ((yawDeltaRaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
       const turnRateRadS = dtSec > 1e-4 && Math.abs(yawDelta) < 0.45 ? yawDelta / dtSec : 0;
-      previousCharacterAnimYaw = renderState.yaw;
+      previousCharacterAnimYaw = safeRenderState.yaw;
       if (characterVisualActive) {
         const next = stepCharacterAnimation(
           characterAnim,
           {
-            speedMps: renderState.speedMps,
-            isRunning: renderState.isRunning,
-            grounded: renderState.grounded,
-            verticalVelocityMps: renderState.vy,
-            isDashing: renderState.dashRemainingSec > 0,
-            isSprinting: renderState.isRunning && renderState.speedMps >= 7.0,
+            speedMps: safeRenderState.speedMps,
+            isRunning: safeRenderState.isRunning,
+            grounded: safeRenderState.grounded,
+            verticalVelocityMps: safeRenderState.vy,
+            isDashing: safeRenderState.dashRemainingSec > 0,
+            isSprinting: safeRenderState.isRunning && safeRenderState.speedMps >= 7.0,
             turnRateRadS,
             reducedMotion: capsRef.current.reducedMotion,
           },
@@ -1807,10 +2004,10 @@ export default function SpatialWorldCanvas() {
         localCharacter.applyPose(next.pose);
       }
 
-      const forward = computeHorizontalForward(renderState.yaw);
+      const forward = computeHorizontalForward(safeRenderState.yaw);
       const rightX = -forward.z;
       const rightZ = forward.x;
-      const lateralSpeed = renderState.vx * rightX + renderState.vz * rightZ;
+      const lateralSpeed = safeRenderState.vx * rightX + safeRenderState.vz * rightZ;
       const vehicleAudioActive = worldFormState.form === 'vehicle' && !worldFormState.transition;
 
       // Keep the synthesized propulsion tone smooth at 10 Hz, and update
@@ -1823,8 +2020,8 @@ export default function SpatialWorldCanvas() {
         vehicleAudioAccumulatorSec %= 0.1;
         worldAudio.updateVehicleState({
           active: vehicleAudioActive,
-          speedMps: renderState.speedMps,
-          boost: renderState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
+          speedMps: safeRenderState.speedMps,
+          boost: safeRenderState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
           lateralSpeedMps: lateralSpeed,
         });
       }
@@ -1899,15 +2096,44 @@ export default function SpatialWorldCanvas() {
         });
         const vehicleBoostLive =
           vehicleAudioActive &&
-          (inputState.vehicleBoostActive || vehicleMoveVec.holdingSprint || renderState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5);
-        const signedForwardSpeed = renderState.vx * forward.x + renderState.vz * forward.z;
+          (inputState.vehicleBoostActive || vehicleMoveVec.holdingSprint || safeRenderState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5);
+        const signedForwardSpeed = safeRenderState.vx * forward.x + safeRenderState.vz * forward.z;
+        // Align hover-car visual base to authoritative raised promenade/apron/road surface height (zero physics change).
+        let vehicleVisualY = safeRenderState.y;
+        if (safeRenderState.y < 0.08) {
+          let surfaceTopY = 0.02; // roadAsphalt top (-0.46 + 0.96 * 0.5)
+          const { apron, promenade } = CIVIC_PLAZA_LAYOUT;
+          const promHalfW = promenade.w * 0.5;
+          const promHalfD = promenade.d * 0.5;
+          const apronHalfD = apron.depthM * 0.5;
+          for (let i = 0; i < MEGABUILDING_SPECS.length; i++) {
+            const b = MEGABUILDING_SPECS[i];
+            const frame = getCivicPlazaFrame(b);
+            const dx = safeRenderState.x - frame.originX;
+            const dz = safeRenderState.z - frame.originZ;
+            const c = Math.cos(frame.rotY);
+            const s = Math.sin(frame.rotY);
+            const lx = dx * c - dz * s;
+            const lz = dx * s + dz * c;
+            if (Math.abs(lx) <= promHalfW + 1.0 && Math.abs(lz - promenade.centerZ) <= promHalfD + 1.0) {
+              surfaceTopY = promenade.centerY + promenade.h * 0.5;
+              break;
+            }
+            const apronHalfW = (b.widthM + apron.extraWidthM) * 0.5;
+            if (Math.abs(lx) <= apronHalfW + 0.5 && Math.abs(lz - apron.centerZ) <= apronHalfD + 0.5) {
+              surfaceTopY = Math.max(surfaceTopY, apron.centerY + apron.heightM * 0.5);
+            }
+          }
+          if (surfaceTopY > vehicleVisualY) vehicleVisualY = surfaceTopY;
+        }
         hoverVehicle.update({
-          x: renderState.x,
-          y: renderState.y,
-          z: renderState.z,
-          yaw: renderState.yaw,
+          x: safeRenderState.x,
+          y: safeRenderState.y,
+          surfaceOffsetY: Math.max(0, vehicleVisualY - safeRenderState.y),
+          z: safeRenderState.z,
+          yaw: safeRenderState.yaw,
           dtSec,
-          speedMps: renderState.speedMps,
+          speedMps: safeRenderState.speedMps,
           lateralSpeedMps: lateralSpeed,
           boost: vehicleBoostLive,
           braking: vehicleAudioActive && vehicleMoveVec.moveZ < -0.05 && signedForwardSpeed > 0.5,
@@ -2167,8 +2393,25 @@ export default function SpatialWorldCanvas() {
     let appliedDetectedTier = detectedTierRef.current;
     let appliedCapabilities = capsRef.current;
     let adaptiveResolutionScale = 1.0;
+    let resolutionCooldownFrames = 0;
+    let contextLossCount = 0;
     let contextRestoreCount = 0;
     let restoreFailureCount = 0;
+    let lastContextLostAtMs: number | null = null;
+    let lastContextRestoredAtMs: number | null = null;
+    let lastRestoreDurationMs: number | null = null;
+    let contextLossSnapshot: {
+      profile: QualityProfileId;
+      width: number;
+      height: number;
+      pixelRatio: number;
+      geometries: number;
+      textures: number;
+      programs: number;
+    } | null = null;
+    let loopSuspendCount = 0;
+    let loopResumeCount = 0;
+    let lastAppliedDpr = renderer.getPixelRatio();
     let lastStreamingSnapshot: StreamingSnapshot | null = null;
     let slowFrameStreak = 0;
     let fastFrameStreak = 0;
@@ -2483,6 +2726,12 @@ export default function SpatialWorldCanvas() {
           ? { x: Math.round(lastShadowCenterX * 100) / 100, z: Math.round(lastShadowCenterZ * 100) / 100 }
           : null,
         materials: masterplanMats.getMaterialFactoryStats(),
+        bakedLighting: {
+          ...masterplanMats.getBakedLightingDiagnostics(),
+          requestedTier: activeBakedTier,
+          pendingTier: pendingBakedTier,
+          loadFailures: bakedLightmapLoadFailures,
+        },
       },
       obsidianFoundation: {
         continuousBaseTerrainRemoved: masterplan.terrainGroundMesh === null,
@@ -2531,9 +2780,20 @@ export default function SpatialWorldCanvas() {
         activeTimeOfDay: settingsRef.current.timeOfDay,
       },
       baseTerrain: {
-        meshName: masterplan.terrainGroundMesh?.name ?? null,
-        meshAttached: Boolean(masterplan.terrainGroundMesh?.parent),
+        meshName: masterplan.terrainGroundMesh.name,
+        meshAttached: Boolean(masterplan.terrainGroundMesh.parent),
+        visible: masterplan.terrainGroundMesh.visible,
         continuousBaseTerrainRemoved: masterplan.terrainGroundMesh === null,
+        elevationY: masterplan.continuousBaseSpec.elevationY,
+        widthM: masterplan.continuousBaseSpec.widthM,
+        depthM: masterplan.continuousBaseSpec.depthM,
+        minX: masterplan.continuousBaseSpec.minX,
+        maxX: masterplan.continuousBaseSpec.maxX,
+        minZ: masterplan.continuousBaseSpec.minZ,
+        maxZ: masterplan.continuousBaseSpec.maxZ,
+        lowestStructureBottomY: masterplan.continuousBaseSpec.lowestStructureBottomY,
+        clearanceBelowLowestM: masterplan.continuousBaseSpec.clearanceBelowLowestM,
+        clearanceBelowLowestPlateTopM: masterplan.continuousBaseSpec.clearanceBelowLowestPlateTopM,
         activeTimeOfDay: settingsRef.current.timeOfDay,
       },
       perf: {
@@ -2564,6 +2824,37 @@ export default function SpatialWorldCanvas() {
           lastRenderSyncMs: Math.round(worldPerf.lastRenderSyncMs * 1000) / 1000,
           lastStreamingUpdateMs: Math.round(worldPerf.lastStreamingUpdateMs * 1000) / 1000,
         },
+      },
+      blinkDiagnostics: {
+        userQualityPreference: preferenceRef.current,
+        effectiveQualityProfile: currentQualityProfile,
+        textureBinding: textureSetBinding.getDiagnostics(),
+        scheduler: {
+          ...gpuPacer.getDiagnostics(),
+          suspendCount: loopSuspendCount,
+          resumeCount: loopResumeCount,
+        },
+        resize: resizeController.getDiagnostics(),
+        districtAssets: {
+          activeKey: activeDistrictAssetKey,
+          pendingKey: pendingDistrictAssetKey,
+          attachCount: districtAssetAttachCount,
+          detachCount: districtAssetDetachCount,
+          loadFailureCount: districtAssetLoadFailureCount,
+          staleDropCount: districtAssetStaleDropCount,
+        },
+        context: {
+          status: glLost ? (restoreFailureCount >= 3 ? 'failed' : 'lost') : 'healthy',
+          lossCount: contextLossCount,
+          restoreCount: contextRestoreCount,
+          restoreFailureCount,
+          lastLostAtMs: lastContextLostAtMs,
+          lastRestoredAtMs: lastContextRestoredAtMs,
+          lastRestoreDurationMs,
+          lossSnapshot: contextLossSnapshot,
+        },
+        neonSpillIntensities: neonSpillLights.map((l) => Math.round(l.intensity * 100) / 100),
+        recentEvents: blinkDiagEvents.slice(-24),
       },
     });
 
@@ -2624,61 +2915,62 @@ export default function SpatialWorldCanvas() {
       if (prof.lightingComplexity === 'minimal') {
         targetRimIntensity = next.targetRimIntensity * 0.45;
         targetHubIntensity = 0;
-        hubPoint.intensity = 0;
-        cursorLight.intensity = 0;
-        for (let i = 0; i < neonSpillLights.length; i++) neonSpillLights[i].intensity = 0;
+        const baseSpill = tod === 'night' ? 12 : tod === 'evening' ? 6 : 0;
+        for (let i = 0; i < neonSpillLights.length; i++) {
+          targetNeonSpillBaseIntensities[i] = baseSpill;
+        }
       } else {
         targetRimIntensity = next.targetRimIntensity;
         targetHubIntensity = next.targetHubIntensity;
-        const maxSpill = prof.lightingComplexity === 'standard' ? 2 : neonSpillLights.length;
-        const baseSpill = tod === 'night' ? 28 : tod === 'evening' ? 14 : 0;
+        const tierMult = prof.lightingComplexity === 'standard' ? 0.72 : 1.0;
+        const baseSpill = (tod === 'night' ? 28 : tod === 'evening' ? 14 : 0) * tierMult;
         for (let i = 0; i < neonSpillLights.length; i++) {
-          neonSpillLights[i].intensity = i < maxSpill ? baseSpill : 0;
+          targetNeonSpillBaseIntensities[i] = baseSpill;
+        }
+      }
+      // Keep current neonSpillLights smoothly damped toward target rather than snapping to 0.
+      for (let i = 0; i < neonSpillLights.length; i++) {
+        if (targetNeonSpillBaseIntensities[i] === 0 && neonSpillLights[i].intensity > 0) {
+          neonSpillLights[i].intensity *= 0.85;
         }
       }
     };
 
-    const applyQualityProfileLive = (profileId: QualityProfileId, syncStreaming = false) => {
+    const applyAdaptiveResolution = (profileId: QualityProfileId = currentQualityProfile): boolean => {
       const prof = QUALITY_PROFILES[profileId];
-      assetPipeline.setProfile(profileId);
-      void textureSetBinding.syncForProfile(profileId);
+      const nextDpr = computeAdaptivePixelRatio({
+        isSoftwareGl: capsRef.current.isSoftwareGl,
+        maxPixelRatio: Math.min(tierRef.current.maxPixelRatio, prof.pixelRatioCap),
+        resolutionScale: settingsRef.current.resolutionScale * adaptiveResolutionScale,
+      });
+      if (Math.abs(lastAppliedDpr - nextDpr) <= 0.01 && Math.abs(renderer.getPixelRatio() - nextDpr) <= 0.01) {
+        return false;
+      }
+      lastAppliedDpr = nextDpr;
+      renderer.setPixelRatio(nextDpr);
+      pushBlinkEvent('resolution', `dpr=${nextDpr.toFixed(2)} scale=${adaptiveResolutionScale.toFixed(2)}`);
+      needsRender = true;
+      return true;
+    };
+
+    const applyShadowConfiguration = (profileId: QualityProfileId) => {
+      const prof = QUALITY_PROFILES[profileId];
       const graphics = resolveWorldGraphicsPreset({
         qualityProfileId: profileId,
         isSoftwareGl: capsRef.current.isSoftwareGl,
       });
-      renderer.toneMapping = graphics.toneMapping === 'aces-filmic'
-        ? THREE.ACESFilmicToneMapping
-        : THREE.NoToneMapping;
-      const activeTodPreset = NOCTURNE_LIGHTING_PRESETS[settingsRef.current.timeOfDay];
-      renderer.toneMappingExposure = Math.max(
-        0.75,
-        Math.min(1.5, activeTodPreset.exposure * graphics.exposureScale),
-      );
-      scene.environmentIntensity = Math.max(
-        0.2,
-        Math.min(2.0, activeTodPreset.environmentIntensity * graphics.environmentIntensityScale),
-      );
       const nextShadowType = graphics.shadowFilter === 'pcf-soft'
         ? THREE.PCFSoftShadowMap
         : THREE.PCFShadowMap;
       if (renderer.shadowMap.type !== nextShadowType) {
-        // A live filter change must rebuild the cached depth target with the
-        // new sampling mode rather than retaining stale shadow-map state.
         if (keyLight.shadow.map) {
           safeDisposeResource(keyLight.shadow.map);
           keyLight.shadow.map = null;
         }
         renderer.shadowMap.type = nextShadowType;
       }
-      const s = settingsRef.current;
-      const activeTier = tierRef.current;
-      const nextDpr = computeAdaptivePixelRatio({
-        isSoftwareGl: capsRef.current.isSoftwareGl,
-        maxPixelRatio: Math.min(activeTier.maxPixelRatio, prof.pixelRatioCap),
-        resolutionScale: s.resolutionScale * adaptiveResolutionScale,
-      });
-      renderer.setPixelRatio(nextDpr);
-      const wantShadows = !capsRef.current.isSoftwareGl && prof.enableShadows && activeTier.shadows;
+      const wantShadows = !capsRef.current.isSoftwareGl && prof.enableShadows && tierRef.current.shadows;
+      const shadowsChanged = renderer.shadowMap.enabled !== wantShadows || keyLight.castShadow !== wantShadows;
       renderer.shadowMap.enabled = wantShadows;
       renderer.shadowMap.autoUpdate = false;
       keyLight.castShadow = wantShadows;
@@ -2686,8 +2978,6 @@ export default function SpatialWorldCanvas() {
         shadowDirty = true;
       }
       if (!wantShadows && keyLight.shadow.map) {
-        // A quality downgrade should return the shadow texture to the GPU budget,
-        // not only stop sampling it.
         safeDisposeResource(keyLight.shadow.map);
         keyLight.shadow.map = null;
       }
@@ -2701,7 +2991,6 @@ export default function SpatialWorldCanvas() {
       if (wantShadows && prof.shadowMapSize > 0) {
         const nextMapSize = prof.shadowMapSize;
         activeShadowMapSize = nextMapSize;
-        // Depth texture budget estimate (24/32-bit depth per texel)
         shadowMapBytes = nextMapSize * nextMapSize * 4;
         if (keyLight.shadow.mapSize.x !== nextMapSize || keyLight.shadow.mapSize.y !== nextMapSize) {
           keyLight.shadow.mapSize.set(nextMapSize, nextMapSize);
@@ -2710,27 +2999,58 @@ export default function SpatialWorldCanvas() {
             keyLight.shadow.map = null;
           }
         }
-        // The renderer starts with shadows off to avoid allocating a map before
-        // the live profile is known. Configure the orthographic caster here so
-        // re-enabling shadows does not rely on Three.js's tiny default frustum.
         const shadowCamera = keyLight.shadow.camera as THREE.OrthographicCamera;
         const shadowExtent = resolveShadowExtentForTier({
           qualityProfileId: profileId,
           isSoftwareGl: capsRef.current.isSoftwareGl,
         }) || 68;
-        activeShadowExtent = shadowExtent;
-        shadowCamera.near = 10;
-        shadowCamera.far = 220;
-        shadowCamera.left = -shadowExtent;
-        shadowCamera.right = shadowExtent;
-        shadowCamera.top = shadowExtent;
-        shadowCamera.bottom = -shadowExtent;
-        shadowCamera.updateProjectionMatrix();
-        keyLight.shadow.bias = -0.00035;
-        keyLight.shadow.normalBias = 0.025;
+        if (activeShadowExtent !== shadowExtent || shadowsChanged) {
+          activeShadowExtent = shadowExtent;
+          shadowCamera.near = 10;
+          shadowCamera.far = 220;
+          shadowCamera.left = -shadowExtent;
+          shadowCamera.right = shadowExtent;
+          shadowCamera.top = shadowExtent;
+          shadowCamera.bottom = -shadowExtent;
+          shadowCamera.updateProjectionMatrix();
+          keyLight.shadow.bias = -0.00035;
+          keyLight.shadow.normalBias = 0.025;
+        }
         syncShadowFrustumCenter(playerState.x, playerState.z, true);
       }
-      applyLightingPreset(s.timeOfDay);
+    };
+
+    const syncTexturesForEffectiveTier = (profileId: QualityProfileId) => {
+      assetPipeline.setProfile(profileId);
+      void textureSetBinding.syncForProfile(profileId);
+      syncBakedLightmapsForProfile(profileId);
+    };
+
+    const applyQualityProfileLive = (profileId: QualityProfileId, syncStreaming = false) => {
+      syncTexturesForEffectiveTier(profileId);
+      const graphics = resolveWorldGraphicsPreset({
+        qualityProfileId: profileId,
+        isSoftwareGl: capsRef.current.isSoftwareGl,
+      });
+      const nextToneMapping = graphics.toneMapping === 'aces-filmic'
+        ? THREE.ACESFilmicToneMapping
+        : THREE.NoToneMapping;
+      if (renderer.toneMapping !== nextToneMapping) {
+        renderer.toneMapping = nextToneMapping;
+      }
+      const activeTodPreset = NOCTURNE_LIGHTING_PRESETS[settingsRef.current.timeOfDay];
+      renderer.toneMappingExposure = Math.max(
+        0.75,
+        Math.min(1.5, activeTodPreset.exposure * graphics.exposureScale),
+      );
+      scene.environmentIntensity = Math.max(
+        0.2,
+        Math.min(2.0, activeTodPreset.environmentIntensity * graphics.environmentIntensityScale),
+      );
+      applyAdaptiveResolution(profileId);
+      applyShadowConfiguration(profileId);
+      applyLightingPreset(settingsRef.current.timeOfDay);
+      pushBlinkEvent('quality-profile', `${profileId}${syncStreaming ? ':stream' : ''}`);
       if (syncStreaming) {
         runMasterplanStreaming(performance.now(), true);
       }
@@ -2745,6 +3065,9 @@ export default function SpatialWorldCanvas() {
     applyThemeRef.current = applyThemeToWorld;
 
     let prevCameraMode = settingsRef.current.cameraMode;
+    let prevTimeOfDay = settingsRef.current.timeOfDay;
+    let prevDrawDistance = settingsRef.current.drawDistance;
+    let prevResolutionScale = settingsRef.current.resolutionScale;
 
     const applyRenderSettingsLive = () => {
       const s = settingsRef.current;
@@ -2757,6 +3080,7 @@ export default function SpatialWorldCanvas() {
       const hardwareSelectionChanged = detectedTierChanged || capabilitiesChanged;
       const qualitySelectionChanged =
         preferenceChanged || effectiveTierChanged || hardwareSelectionChanged;
+
       if (qualitySelectionChanged) {
         appliedQualityPreference = nextPreference;
         appliedEffectiveTier = nextEffectiveTier;
@@ -2777,14 +3101,25 @@ export default function SpatialWorldCanvas() {
         if (preferredProfile !== currentQualityProfile) {
           currentQualityProfile = preferredProfile;
           adaptiveResolutionScale = 1.0;
+          resolutionCooldownFrames = 0;
           slowFrameStreak = 0;
           fastFrameStreak = 0;
           applyQualityProfileLive(currentQualityProfile, true);
-        } else {
-          applyQualityProfileLive(currentQualityProfile, false);
+          prevTimeOfDay = s.timeOfDay;
+          prevDrawDistance = s.drawDistance;
+          prevResolutionScale = s.resolutionScale;
         }
       } else {
-        applyQualityProfileLive(currentQualityProfile, false);
+        // Keep resolution, lighting, and texture sync completely independent on non-tier setting updates.
+        if (s.resolutionScale !== prevResolutionScale) {
+          prevResolutionScale = s.resolutionScale;
+          applyAdaptiveResolution(currentQualityProfile);
+        }
+        if (s.timeOfDay !== prevTimeOfDay || s.drawDistance !== prevDrawDistance) {
+          prevTimeOfDay = s.timeOfDay;
+          prevDrawDistance = s.drawDistance;
+          applyLightingPreset(s.timeOfDay);
+        }
       }
 
       // Clean separation between Human Walk modes (first-person / third-person) & Aerial Orbit mode
@@ -2822,6 +3157,7 @@ export default function SpatialWorldCanvas() {
             trackFlight: true,
           });
         }
+        updateLocalCharacterVisibility();
       }
       needsRender = true;
       scheduleTick();
@@ -3336,6 +3672,8 @@ export default function SpatialWorldCanvas() {
       if (isWorldSuppressed()) {
         if (!worldLoopSuspended) {
           worldLoopSuspended = true;
+          loopSuspendCount += 1;
+          pushBlinkEvent('loop-suspend', document.hidden ? 'hidden' : 'suppressed');
           gpuPacer.clearScheduled();
           gpuPacer.flushAllFences();
           physicsAccumulator.reset();
@@ -3348,6 +3686,8 @@ export default function SpatialWorldCanvas() {
       }
       if (worldLoopSuspended) {
         worldLoopSuspended = false;
+        loopResumeCount += 1;
+        pushBlinkEvent('loop-resume', 'active');
         lastTime = performance.now();
         lastContinuousRenderTs = 0;
         physicsAccumulator.reset();
@@ -4681,6 +5021,18 @@ export default function SpatialWorldCanvas() {
         rimLight.intensity += (targetRimIntensity - rimLight.intensity) * lightLerp;
         needsRender = true;
       }
+      for (let i = 0; i < neonSpillLights.length; i++) {
+        const spillTarget = computeNeonSpillTarget(
+          i,
+          targetNeonSpillBaseIntensities[i],
+          camera.position.x,
+          camera.position.y,
+          camera.position.z,
+        );
+        if (Math.abs(neonSpillLights[i].intensity - spillTarget) > 0.08) {
+          neonSpillLights[i].intensity += (spillTarget - neonSpillLights[i].intensity) * lightLerp;
+        }
+      }
 
       if (idleAnim) {
         shaderTime += dt * (isFocusedMode ? 0.35 : 0.72);
@@ -4804,6 +5156,7 @@ export default function SpatialWorldCanvas() {
         if (!isSw) {
           reportFrameRef.current(effectiveFrameMs);
           if (governorCooldownFrames > 0) governorCooldownFrames -= 1;
+          if (resolutionCooldownFrames > 0) resolutionCooldownFrames -= 1;
           avgFrameMs = avgFrameMs * 0.9 + effectiveFrameMs * 0.1;
           if (avgFrameMs > 28) {
             slowFrameStreak += 1;
@@ -4815,17 +5168,27 @@ export default function SpatialWorldCanvas() {
             slowFrameStreak = Math.max(0, slowFrameStreak - 1);
             fastFrameStreak = Math.max(0, fastFrameStreak - 1);
           }
-          // First step internal rendering resolution smoothly before dropping profile fidelity
+          const transitionActive =
+            portalTransitionController.isActive() ||
+            activeTransitJourney !== null ||
+            activeAtlasTrajectory !== null ||
+            activePresetTransition !== null ||
+            activeCinematicEntry !== null ||
+            activeChoreography !== null;
+          // First step internal rendering resolution smoothly (without rebuilding textures/lighting/shadows)
           const resStep = computeGovernorResolutionScale({
             currentScale: adaptiveResolutionScale,
             avgFrameMs,
             consecutiveSlowFrames: slowFrameStreak,
             consecutiveFastFrames: fastFrameStreak,
+            cooldownFramesRemaining: resolutionCooldownFrames,
+            transitionActive,
           });
           if (resStep.nextScale !== adaptiveResolutionScale) {
             adaptiveResolutionScale = resStep.nextScale;
             governorResolutionSteps += 1;
-            applyQualityProfileLive(currentQualityProfile, false);
+            resolutionCooldownFrames = resStep.cooldownFrames ?? 24;
+            applyAdaptiveResolution(currentQualityProfile);
             if (resStep.resetCounters) {
               slowFrameStreak = 0;
               fastFrameStreak = 0;
@@ -4838,6 +5201,7 @@ export default function SpatialWorldCanvas() {
               consecutiveFastFrames: fastFrameStreak,
               cooldownFramesRemaining: governorCooldownFrames,
               maxProfile: initialQualityProfileId,
+              transitionActive,
             });
             if (governed.next !== currentQualityProfile) {
               const prevIdx = QUALITY_ORDER.indexOf(currentQualityProfile);
@@ -4846,7 +5210,8 @@ export default function SpatialWorldCanvas() {
               else governorUpgrades += 1;
               currentQualityProfile = governed.next;
               adaptiveResolutionScale = 1.0;
-              governorCooldownFrames = governed.cooldownFrames ?? 60;
+              resolutionCooldownFrames = 24;
+              governorCooldownFrames = governed.cooldownFrames ?? 120;
               applyQualityProfileLive(currentQualityProfile, true);
             }
             if (governed.resetCounters) {
@@ -6224,6 +6589,22 @@ export default function SpatialWorldCanvas() {
     const onContextLost = (e: Event) => {
       e.preventDefault();
       glLost = true;
+      contextLossCount += 1;
+      lastContextLostAtMs = Date.now();
+      const metrics = collectRendererMetrics(renderer);
+      contextLossSnapshot = {
+        profile: currentQualityProfile,
+        width: renderer.domElement.width,
+        height: renderer.domElement.height,
+        pixelRatio: renderer.getPixelRatio(),
+        geometries: metrics.geometries,
+        textures: metrics.textures,
+        programs: metrics.programs,
+      };
+      pushBlinkEvent(
+        'webgl-context-lost',
+        `profile=${currentQualityProfile} ${metrics.textures}tex ${renderer.domElement.width}x${renderer.domElement.height}`,
+      );
       // A lost context invalidates its sync handles; release our JS references
       // instead of retaining stale fences until the renderer is unmounted.
       gpuPacer.flushAllFences();
@@ -6231,7 +6612,8 @@ export default function SpatialWorldCanvas() {
       physicsAccumulator.reset();
       lastContinuousRenderTs = 0;
       renderer.renderLists.dispose();
-      // Cancel any active portal transition, camera choreography, and held input cleanly so overlays never stick on WebGL loss.
+      // Cancel any active transit journey, portal transition, camera choreography, and held input cleanly so avatar/overlays never stick on WebGL loss.
+      cancelTransitJourney();
       interruptChoreography();
       invalidateInput('context-lost');
       clearHighlight();
@@ -6251,6 +6633,7 @@ export default function SpatialWorldCanvas() {
         setWorldError('WebGL context could not be restored. Interactive 2D map is active.');
         return;
       }
+      const restoreStartMs = performance.now();
       try {
         const restoreTod = settingsRef.current.timeOfDay;
         envCache.clear();
@@ -6263,10 +6646,21 @@ export default function SpatialWorldCanvas() {
         scene.environment = nextEnv.texture;
         masterplanMats.refreshTexturesAfterContextRestore();
         masterplan.refreshAfterContextRestore();
+        if (masterplan.terrainGroundMesh.parent !== masterplan.root) {
+          masterplan.root.add(masterplan.terrainGroundMesh);
+        }
+        masterplan.terrainGroundMesh.visible = true;
+        if (masterplan.obsidianFoundation.group.parent !== masterplan.root) {
+          masterplan.root.add(masterplan.obsidianFoundation.group);
+        }
+        masterplan.obsidianFoundation.group.visible = true;
         localCharacter.refreshAfterContextRestore?.();
         remoteAvatars.refreshAfterContextRestore();
         if (remoteAvatars.root.parent !== scene) {
           scene.add(remoteAvatars.root);
+        }
+        if (hoverVehicle.root.parent !== scene) {
+          scene.add(hoverVehicle.root);
         }
         dedupeLocalPlayerMeshes(scene, localCharacter.root);
         applyQualityProfileLive(currentQualityProfile, false);
@@ -6276,20 +6670,29 @@ export default function SpatialWorldCanvas() {
           renderer.compile(scene, camera);
         }
         contextRestoreCount += 1;
+        lastContextRestoredAtMs = Date.now();
+        lastRestoreDurationMs = Math.round((performance.now() - restoreStartMs) * 10) / 10;
+        pushBlinkEvent('webgl-context-restored', `duration=${lastRestoreDurationMs}ms`);
         glLost = false;
         if (settingsRef.current.cameraMode !== 'first-person') {
           isFirstPersonEyeCamActive = false;
         }
+        previousPlayerPhysicsState = playerState;
         snapshotPrtPodRenderState(prtPods);
         setContextLost(false);
         setWorldFallback(false);
         setWorldError(null);
-        onResize();
-        updateLocalCharacterVisibility();
+        applyResizeNow(
+          Math.max(1, container.clientWidth || window.innerWidth),
+          Math.max(1, container.clientHeight || window.innerHeight),
+        );
+        syncLocalCharacter(0, playerState);
         needsRender = true;
         scheduleTick();
       } catch {
         restoreFailureCount += 1;
+        lastRestoreDurationMs = Math.round((performance.now() - restoreStartMs) * 10) / 10;
+        pushBlinkEvent('webgl-context-restore-fail', `attempt=${restoreFailureCount}`);
         glLost = true;
         setContextLost(true);
         setWorldFallback(true);
@@ -6920,9 +7323,8 @@ export default function SpatialWorldCanvas() {
       scheduleTick();
     };
 
-    const onResize = () => {
-      const nw = Math.max(1, container.clientWidth || window.innerWidth);
-      const nh = Math.max(1, container.clientHeight || window.innerHeight);
+    const applyResizeNow = (nw: number, nh: number) => {
+      if (nw <= 0 || nh <= 0) return;
       camera.aspect = nw / nh;
       const transitionOwner = resolveActiveCameraTransitionOwner({
         hasTransitJourney: Boolean(activeTransitJourney),
@@ -6942,6 +7344,8 @@ export default function SpatialWorldCanvas() {
       if (policy === 'fov-only') {
         cameraOrch.rendered.fov = resolveEffectiveFov(cameraOrch.interpolated.fov, camera.aspect);
         commitCameraToThree({ forceProjectionUpdate: true });
+      } else {
+        camera.updateProjectionMatrix();
       }
       renderer.setSize(nw, nh, false);
       const pSnapResize = portalTransitionController.getSnapshot();
@@ -6951,9 +7355,22 @@ export default function SpatialWorldCanvas() {
           projectDisplayToScreen(pSnapResize.displayId, _portalRect),
         );
       }
+      pushBlinkEvent('resize', `${nw}x${nh}`);
       needsRender = true;
       syncWorldLoopSuspension();
       scheduleTick();
+    };
+
+    const resizeController = createCoalescedResizeController({
+      initialWidth: width,
+      initialHeight: height,
+      onApply: applyResizeNow,
+    });
+
+    const onResize = () => {
+      const nw = container.clientWidth || window.innerWidth;
+      const nh = container.clientHeight || window.innerHeight;
+      resizeController.request(nw, nh);
     };
 
     const onVirtualMove = (e: Event) => {
@@ -7308,6 +7725,16 @@ export default function SpatialWorldCanvas() {
     window.addEventListener('blur', onWindowBlur);
     document.addEventListener('focusin', onFocusIn);
     window.addEventListener('resize', onResize);
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver((entries) => {
+            const entry = entries[entries.length - 1];
+            const rect = entry?.contentRect;
+            if (!rect) return;
+            resizeController.request(rect.width, rect.height);
+          })
+        : null;
+    resizeObserver?.observe(container);
     window.addEventListener(NOCTURNE_SCROLL_EVENT, onWorkspaceScroll);
     window.addEventListener('academy:chamber-change', onAcademyChamberChange);
     window.addEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
@@ -7523,6 +7950,8 @@ export default function SpatialWorldCanvas() {
       window.removeEventListener('blur', onWindowBlur);
       document.removeEventListener('focusin', onFocusIn);
       window.removeEventListener('resize', onResize);
+      resizeObserver?.disconnect();
+      resizeController.dispose();
       window.removeEventListener(NOCTURNE_SCROLL_EVENT, onWorkspaceScroll);
       window.removeEventListener('academy:chamber-change', onAcademyChamberChange);
       window.removeEventListener(NOCTURNE_MASTERPLAN_TRAVEL_EVENT, onMasterplanTravel);
@@ -7574,6 +8003,8 @@ export default function SpatialWorldCanvas() {
         scene.remove(neonSpillLights[i]);
         neonSpillLights[i].dispose();
       }
+      releaseHeldBakedAssets(heldBakedAssetIds);
+      heldBakedAssetIds = [];
       textureSetBinding.dispose();
       assetPipeline.dispose();
       envCache.dispose();
