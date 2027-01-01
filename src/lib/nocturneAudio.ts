@@ -59,7 +59,7 @@ export const DEFAULT_AUDIO_PREFS: NocturneAudioPrefs = {
 type AudioPrefsInput = Partial<NocturneAudioPrefs> | null | undefined;
 
 export function normalizeAudioPrefs(input: AudioPrefsInput): NocturneAudioPrefs {
-  const prefs = input && typeof input === 'object' ? input : {};
+  const prefs: Partial<NocturneAudioPrefs> = input && typeof input === 'object' ? input : {};
   const volume =
     typeof prefs.masterVolume === 'number' && Number.isFinite(prefs.masterVolume)
       ? Math.max(0, Math.min(1, prefs.masterVolume))
@@ -127,6 +127,7 @@ export function getAudioCueCategory(kind: NocturneAudioCue): NocturneAudioCatego
     case 'elevator-arrive':
       return 'mechanical';
   }
+  return 'mechanical';
 }
 
 function createNoiseBuffer(ctx: AudioContext, seconds: number, brown: boolean): AudioBuffer {
@@ -360,7 +361,7 @@ export class NocturneAudioEngine {
         vehicleWindFilter.Q.value = 0.38;
         const vehicleWindGain = ctx.createGain();
         vehicleWindGain.gain.value = 0;
-        vehicleWindSource.connect(vehicleWindFilter).connect(vehicleWindGain).connect(this.vehicleBus);
+        vehicleWindSource.connect(vehicleWindFilter).connect(vehicleWindGain).connect(this.vehicleBus!);
         vehicleWindSource.start();
 
         this.vehicleOscillator = vehicleOscillator;
@@ -589,6 +590,7 @@ export class NocturneAudioEngine {
       case 'water': return this.waterBus;
       case 'crowd': return this.crowdBus;
     }
+    return null;
   }
 
   /** Update the local electric hover vehicle's layered propulsion and air response. */
