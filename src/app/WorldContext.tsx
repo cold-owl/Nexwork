@@ -229,6 +229,32 @@ interface WorldContextValue {
 }
 
 const WorldContext = createContext<WorldContextValue | null>(null);
+type WorldShellContextValue = Pick<
+  WorldContextValue,
+  | 'location'
+  | 'navigationIntent'
+  | 'beginWorldTravel'
+  | 'beginPortalNavigation'
+  | 'completePortalOpen'
+  | 'cancelPortalToWorld'
+  | 'beginInAppNavigation'
+  | 'activeDistrict'
+  | 'viewMode'
+  | 'workspaceMode'
+  | 'enterFocusedWorkspace'
+  | 'exitFocusedWorkspace'
+  | 'toggleFocusedWorkspace'
+  | 'experienceMode'
+  | 'enterWorld'
+  | 'openWork'
+  | 'hudHidden'
+  | 'setHudHidden'
+  | 'isProjectSanctuary'
+  | 'worldReady'
+  | 'worldFallback'
+  | 'worldLifecycle'
+>;
+const WorldShellContext = createContext<WorldShellContextValue | null>(null);
 const WorldTransitionContext = createContext<SpatialTransitionState | null>(null);
 
 function readHistoryFromStorage(): WorldHistoryState {
@@ -1440,11 +1466,72 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const shellValue = useMemo<WorldShellContextValue>(
+    () => ({
+      location,
+      navigationIntent,
+      beginWorldTravel,
+      beginPortalNavigation,
+      completePortalOpen,
+      cancelPortalToWorld,
+      beginInAppNavigation,
+      activeDistrict,
+      viewMode,
+      workspaceMode,
+      enterFocusedWorkspace,
+      exitFocusedWorkspace,
+      toggleFocusedWorkspace,
+      experienceMode,
+      enterWorld,
+      openWork,
+      hudHidden,
+      setHudHidden,
+      isProjectSanctuary,
+      worldReady,
+      worldFallback,
+      worldLifecycle,
+    }),
+    [
+      location,
+      navigationIntent,
+      beginWorldTravel,
+      beginPortalNavigation,
+      completePortalOpen,
+      cancelPortalToWorld,
+      beginInAppNavigation,
+      activeDistrict,
+      viewMode,
+      workspaceMode,
+      enterFocusedWorkspace,
+      exitFocusedWorkspace,
+      toggleFocusedWorkspace,
+      experienceMode,
+      enterWorld,
+      openWork,
+      hudHidden,
+      setHudHidden,
+      isProjectSanctuary,
+      worldReady,
+      worldFallback,
+      worldLifecycle,
+    ],
+  );
+
   return (
     <WorldTransitionContext.Provider value={transitionState}>
-      <WorldContext.Provider value={value}>{children}</WorldContext.Provider>
+      <WorldContext.Provider value={value}>
+        <WorldShellContext.Provider value={shellValue}>{children}</WorldShellContext.Provider>
+      </WorldContext.Provider>
     </WorldTransitionContext.Provider>
   );
+}
+
+export function useWorldShell(): WorldShellContextValue {
+  const ctx = useContext(WorldShellContext);
+  if (!ctx) {
+    throw new Error('useWorldShell must be used within WorldProvider');
+  }
+  return ctx;
 }
 
 export function useWorld(): WorldContextValue {
