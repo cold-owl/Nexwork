@@ -1236,7 +1236,7 @@ export interface UniversalRoomHudProps {
  * Connected Universal Room HUD mounted once inside the persistent single-world shell (`AppLayout`).
  * Throttles high-frequency movement telemetry and isolates display updates to the active room's displayId.
  */
-export function UniversalRoomHud({
+function UniversalRoomHud({
   hudHidden,
   showRoomStage,
   portalState,
@@ -1752,3 +1752,5 @@ export function UniversalRoomHud({
     />
   );
 }
+
+export const UniversalRoomHud = memo(UniversalRoomHud);
