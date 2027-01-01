@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { apiRequest, clearInflightApiRequests, getAuthToken, getSessionTransport, setAuthToken } from '../services/api';
 import type { PublicUser } from '../types/domain';
 
@@ -18,6 +18,7 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+const AuthUserContext = createContext<PublicUser | null | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<PublicUser | null>(null);
@@ -110,11 +111,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const value = useMemo<AuthContextValue>(
+    () => ({ user, authLoading, login, register, logout, refreshUser }),
+    [user, authLoading, login, register, logout, refreshUser],
+  );
+
   return (
-    <AuthContext.Provider value={{ user, authLoading, login, register, logout, refreshUser }}>
-      {children}
+    <AuthContext.Provider value={value}>
+      <AuthUserContext.Provider value={user}>{children}</AuthUserContext.Provider>
     </AuthContext.Provider>
   );
+}
+
+export function useAuthUser(): PublicUser | null {
+  const user = useContext(AuthUserContext);
+  if (user === undefined) throw new Error('useAuthUser must be used within AuthProvider');
+  return user;
 }
 
 export function useAuth() {
