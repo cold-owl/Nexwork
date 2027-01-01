@@ -57,6 +57,7 @@ import {
   NOCTURNE_BUILDING_STANDARD,
   computeBridgeRampTransform,
   civicPlazaLocalToWorld,
+  getCivicPlazaRoadSetback,
   getCivicPlazaWaterSurfaceY,
 } from '../../lib/worldGeometryManifest';
 import {
@@ -2523,7 +2524,9 @@ export function buildNocturneMasterplan(
   // Inter-district boulevards CLIPPED cleanly outside both endpoints' building/plaza setbacks
   const setbackByDistrict = new Map<MasterplanDistrictId, number>();
   for (const bSpec of MEGABUILDING_SPECS) {
-    setbackByDistrict.set(bSpec.districtId, Math.max(bSpec.widthM, bSpec.depthM) * 0.5 + 32);
+    // The former +32m trim ended inside the 52m entrance apron. Roads could
+    // cut across the outer half of reflecting pools and their hydro-sculptures.
+    setbackByDistrict.set(bSpec.districtId, getCivicPlazaRoadSetback(bSpec));
   }
 
   for (const seg of roadSegments) {
