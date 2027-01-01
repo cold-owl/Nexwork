@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -21,12 +21,12 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../app/AuthContext';
-import { usePersonalization } from '../../app/PersonalizationContext';
-import { useRealtime } from '../../app/RealtimeContext';
-import { useSpatial } from '../../app/SpatialContext';
+import { usePersonalizationTopBar } from '../../app/PersonalizationContext';
+import { useRealtimeTopBar } from '../../app/RealtimeContext';
+import { useSpatialSettingsActions } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
 import { escapeArbiter } from '../../lib/inputArbitration';
-import { useWorld } from '../../app/WorldContext';
+import { useWorldTopBar } from '../../app/WorldContext';
 import { useWorldAvailability } from '../../hooks/useWorldAvailability';
 import { apiRequest } from '../../services/api';
 import type { SearchResults } from '../../types/domain';
@@ -66,7 +66,9 @@ import {
   readRecentLocationIds,
   recordRecentLocationId,
 } from '../../lib/worldShortcutRegistry';
-import { SpatialSettingsPanel } from '../settings/SpatialSettingsPanel';
+const SpatialSettingsPanel = lazy(() =>
+  import('../settings/SpatialSettingsPanel').then((module) => ({ default: module.SpatialSettingsPanel })),
+);
 import { IllustratedSketchEmblem } from './IllustratedSketchEmblem';
 
 interface ExtensionSearchHit {
@@ -91,10 +93,10 @@ export function UnifiedTopBar() {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const { user } = useAuth();
-  const { prefs, isFavorite, toggleFavorite } = usePersonalization();
-  const { onlineCount, status: realtimeStatus } = useRealtime();
+  const { prefs, isFavorite, toggleFavorite } = usePersonalizationTopBar();
+  const { onlineCount, status: realtimeStatus } = useRealtimeTopBar();
   const { theme, toggleTheme } = useTheme();
-  const { updateRenderSettings } = useSpatial();
+  const { updateRenderSettings } = useSpatialSettingsActions();
   const {
     location: spatialLocation,
     previousContext,
@@ -107,7 +109,7 @@ export function UnifiedTopBar() {
     lastWorkRoute,
     enterWorld,
     openWork,
-  } = useWorld();
+  } = useWorldTopBar();
   const worldEligible = useWorldAvailability().eligible;
 
   const [query, setQuery] = useState('');
@@ -1482,7 +1484,9 @@ export function UnifiedTopBar() {
               </button>
             </div>
             <div className="px-4 py-4">
-              <SpatialSettingsPanel />
+              <Suspense fallback={<div className="h-48 rounded-xl bg-ink/5" aria-hidden="true" />}>
+                <SpatialSettingsPanel />
+              </Suspense>
             </div>
           </aside>
         </>
