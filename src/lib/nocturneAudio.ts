@@ -158,6 +158,12 @@ function setSmoothGain(
   node.gain.setTargetAtTime(Math.max(0, Math.min(1, value)), ctx.currentTime, timeConstant);
 }
 
+export interface NocturneAudioSpatialState {
+  listener: { x: number; y: number; z: number; yaw: number };
+  nearestTransit: { x: number; z: number } | null;
+  nearestWater: { x: number; z: number } | null;
+}
+
 export class NocturneAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -174,6 +180,8 @@ export class NocturneAudioEngine {
   private indoorGain: GainNode | null = null;
   private waterGain: GainNode | null = null;
   private transitGain: GainNode | null = null;
+  private transitPanner: PannerNode | null = null;
+  private waterPanner: PannerNode | null = null;
   private mechanicalAmbienceGain: GainNode | null = null;
   private crowdGain: GainNode | null = null;
 
@@ -270,8 +278,16 @@ export class NocturneAudioEngine {
         // Indoor room tone: a narrower, quieter acoustic bed.
         this.indoorGain = startNoiseLayer(brownBuffer, 'bandpass', 115, 1.6, this.ambienceBus);
 
-        // Water feature: soft filtered movement, not broadband white noise.
-        this.waterGain = startNoiseLayer(softBuffer, 'bandpass', 1480, 0.7, this.waterBus);
+        // Water feature: soft filtered movement, spatialized from its actual world position.
+        const waterPanner = ctx.createPanner();
+        waterPanner.panningModel = 'HRTF';
+        waterPanner.distanceModel = 'inverse';
+        waterPanner.refDistance = 1;
+        waterPanner.maxDistance = 1200;
+        waterPanner.rolloffFactor = 0;
+        waterPanner.connect(this.waterBus);
+        this.waterPanner = waterPanner;
+        this.waterGain = startNoiseLayer(softBuffer, 'bandpass', 1480, 0.7, waterPanner);
 
         // Building ventilation: very low filtered air, controlled independently.
         this.mechanicalAmbienceGain = startNoiseLayer(
@@ -299,7 +315,14 @@ export class NocturneAudioEngine {
         transitGain.gain.value = 0;
         transitOscillator.connect(transitFilter);
         transitHarmonic.connect(transitFilter);
-        transitFilter.connect(transitGain).connect(this.transitBus);
+        const transitPanner = ctx.createPanner();
+        transitPanner.panningModel = 'HRTF';
+        transitPanner.distanceModel = 'inverse';
+        transitPanner.refDistance = 1;
+        transitPanner.maxDistance = 1200;
+        transitPanner.rolloffFactor = 0;
+        transitGain.connect(transitPanner).connect(this.transitBus);
+        this.transitPanner = transitPanner;
         transitOscillator.start();
         transitHarmonic.start();
         this.transitGain = transitGain;
@@ -363,6 +386,8 @@ export class NocturneAudioEngine {
         this.indoorGain = null;
         this.waterGain = null;
         this.transitGain = null;
+        this.transitPanner = null;
+        this.waterPanner = null;
         this.mechanicalAmbienceGain = null;
         this.crowdGain = null;
         this.vehicleOscillator = null;
@@ -399,7 +424,7 @@ export class NocturneAudioEngine {
     setSmoothGain(this.ctx, this.crowdBus, prefs.crowdSounds ? 1 : 0, 0.2);
   }
 
-  updateEnvironment(env: EnvironmentIntelligenceState): void {
+  updateEnvironment(env: EnvironmentIntelligenceState, spatial?: NocturneAudioSpatialState): void {
     if (!this.ctx || !this.initialized || !this.prefs.enabled || this.ctx.state !== 'running') return;
 
     const cityOn = this.prefs.cityAmbience ? 1 : 0;
@@ -408,6 +433,31 @@ export class NocturneAudioEngine {
     const mechanicalOn = this.prefs.mechanicalSounds ? 1 : 0;
     const crowdOn = this.prefs.crowdSounds ? 1 : 0;
     const now = this.ctx.currentTime;
+
+    if (spatial) {
+      const listener = this.ctx.listener;
+      const { x, y, z, yaw } = spatial.listener;
+      listener.positionX.setTargetAtTime(Number.isFinite(x) ? x : 0, now, 0.2);
+      listener.positionY.setTargetAtTime(Number.isFinite(y) ? y : 0, now, 0.2);
+      listener.positionZ.setTargetAtTime(Number.isFinite(z) ? z : 0, now, 0.2);
+      listener.forwardX.setTargetAtTime(Math.sin(yaw), now, 0.2);
+      listener.forwardY.setTargetAtTime(0, now, 0.2);
+      listener.forwardZ.setTargetAtTime(Math.cos(yaw), now, 0.2);
+      listener.upX.setTargetAtTime(0, now, 0.2);
+      listener.upY.setTargetAtTime(1, now, 0.2);
+      listener.upZ.setTargetAtTime(0, now, 0.2);
+
+      if (spatial.nearestTransit) {
+        this.transitPanner?.positionX.setTargetAtTime(spatial.nearestTransit.x, now, 0.3);
+        this.transitPanner?.positionY.setTargetAtTime(1.5, now, 0.3);
+        this.transitPanner?.positionZ.setTargetAtTime(spatial.nearestTransit.z, now, 0.3);
+      }
+      if (spatial.nearestWater) {
+        this.waterPanner?.positionX.setTargetAtTime(spatial.nearestWater.x, now, 0.3);
+        this.waterPanner?.positionY.setTargetAtTime(0.8, now, 0.3);
+        this.waterPanner?.positionZ.setTargetAtTime(spatial.nearestWater.z, now, 0.3);
+      }
+    }
 
     this.outdoorGain?.gain.setTargetAtTime(env.outdoorAudioGain * 0.34 * cityOn, now, 0.45);
     this.indoorGain?.gain.setTargetAtTime(env.indoorAudioGain * 0.28 * cityOn, now, 0.45);
@@ -622,6 +672,8 @@ export class NocturneAudioEngine {
     this.indoorGain = null;
     this.waterGain = null;
     this.transitGain = null;
+    this.transitPanner = null;
+    this.waterPanner = null;
     this.mechanicalAmbienceGain = null;
     this.crowdGain = null;
     this.vehicleOscillator = null;
