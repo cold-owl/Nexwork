@@ -509,12 +509,15 @@ export class NocturneRealtimeHubDO {
 
     const viewers = this.collectPresenceViewerGroups();
     await forEachConcurrent(viewers, async ({ viewer, sockets }) => {
+      // A user is represented by one shared participant across all of their
+      // tabs. Never echo that participant's own full update back to its owner.
+      if (viewer.userId === sender.userId) return;
       const canSee = await this.canViewerSeeParticipant(viewer, sender.participant, nowMs);
       if (canSee) {
         for (const socket of sockets) {
           safeSendRaw(socket, updatePayload);
         }
-      } else if (viewer.userId !== sender.userId) {
+      } else {
         for (const socket of sockets) {
           safeSendRaw(socket, leavePayload);
         }
