@@ -2,6 +2,9 @@ name = "draftwork-api"
 main = "workers/src/index.ts"
 compatibility_date = "2026-01-15"
 # Workers + D1 API uses pure Web APIs (Web Crypto, Fetch, URL) — no nodejs_compat required.
+# Preserve dashboard-managed non-secret variables that are intentionally omitted below.
+# Without this, Wrangler deletes them on deploy; configured values belong in this file.
+keep_vars = true
 
 [vars]
 APP_NAME = "Draftwork"
@@ -10,13 +13,11 @@ ENVIRONMENT = "production"
 # while Bearer headers remain supported for backward-compatible clients and automated tests.
 SESSION_TRANSPORT = "dual"
 COOKIE_SAME_SITE = "none"
+# ALLOWED_ORIGINS, APP_PUBLIC_URL and optional email sender/provider values are
+# deliberately dashboard-managed (or supplied through an environment-specific
+# Wrangler vars block); keep_vars=true prevents a deploy from blanking/removing them.
 # Comma-separated exact browser origins permitted by CORS and CSRF Origin checks (no wildcards).
 # Configure per environment (staging/production) via Cloudflare dashboard or env-specific wrangler overrides.
-ALLOWED_ORIGINS = ""
-EMAIL_PROVIDER = ""
-EMAIL_FROM_ADDRESS = ""
-EMAIL_FROM_NAME = "Draftwork"
-APP_PUBLIC_URL = ""
 # Keep realtime disabled until D1 migration 0031 and the Durable Object migration
 # below are explicitly deployed and verified in Cloudflare. Separately, D1 migrations
 # 0032 and 0033 are required for production rate limiting and account personalization.
