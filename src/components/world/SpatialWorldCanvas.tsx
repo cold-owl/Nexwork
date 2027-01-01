@@ -679,6 +679,10 @@ function SpatialWorldCanvas() {
       worldAudio.setWorldActive(detail.enabled && !document.hidden);
     };
     window.addEventListener(NOCTURNE_AUDIO_PREFS_EVENT, onAudioPrefs);
+    // Start/resume audio from the first real interaction anywhere in the world
+    // shell, not only pointer events that happen to land directly on the canvas.
+    window.addEventListener('pointerdown', activateWorldAudioFromGesture);
+    window.addEventListener('keydown', activateWorldAudioFromGesture);
 
     const commonsAudioBuilding = MEGABUILDING_SPECS.find((building) => building.districtId === 'commons');
     const audioFountainPositions = commonsAudioBuilding
@@ -7991,6 +7995,8 @@ function SpatialWorldCanvas() {
       window.removeEventListener(NOCTURNE_TRANSFORM_EVENT, onTransformForm);
       window.removeEventListener(NOCTURNE_VEHICLE_BOOST_EVENT, onVehicleBoost);
       window.removeEventListener(NOCTURNE_AUDIO_PREFS_EVENT, onAudioPrefs);
+      window.removeEventListener('pointerdown', activateWorldAudioFromGesture);
+      window.removeEventListener('keydown', activateWorldAudioFromGesture);
       window.removeEventListener(NOCTURNE_ENTER_CAFETERIA_EVENT, onEnterCafeteria);
       window.removeEventListener(NOCTURNE_ENTER_PARK_EVENT, onEnterPark);
       window.removeEventListener(NOCTURNE_ENTER_THEATRE_EVENT, onEnterTheatre);
