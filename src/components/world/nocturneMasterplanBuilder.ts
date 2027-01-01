@@ -56,6 +56,7 @@ import {
   CIVIC_PLAZA_LAYOUT,
   NOCTURNE_BUILDING_STANDARD,
   computeBridgeRampTransform,
+  civicPlazaLocalToWorld,
   getCivicPlazaWaterSurfaceY,
 } from '../../lib/worldGeometryManifest';
 import {
@@ -1654,10 +1655,12 @@ function buildElevatedTransitSystem(
 }
 
 interface PedestrianAgent {
-  cx: number;
-  cz: number;
-  radius: number;
-  angle: number;
+  startX: number;
+  startZ: number;
+  endX: number;
+  endZ: number;
+  lengthM: number;
+  progress: number;
   speed: number;
   heightScale: number;
   dir: 1 | -1;
@@ -1683,30 +1686,48 @@ function buildAmbientCrowd(
 
   return MASTERPLAN_DISTRICTS.map((district) => {
     const center = getMasterplanCenterWorld(district);
+    const hostSpec = MEGABUILDING_SPECS.find((building) => building.districtId === district.id);
     const count =
       district.id === 'central-nexus' ? 14 : district.id === 'the-academy' ? 12 : 8;
-    const minRadius = district.id === 'central-nexus' ? 42 : 34;
-    const maxRadius = district.id === 'central-nexus' ? 62 : 58;
     const agents: PedestrianAgent[] = [];
+    let maxDistanceFromCenter = 0;
+    const lanes = CIVIC_PLAZA_LAYOUT.pedestrianLanes;
 
-    for (let i = 0; i < count; i++) {
-      agents.push({
-        cx: center.x,
-        cz: center.z,
-        radius: minRadius + rng() * (maxRadius - minRadius),
-        angle: rng() * Math.PI * 2,
-        speed: 0.018 + rng() * 0.022,
-        heightScale: 0.9 + rng() * 0.16,
-        dir: rng() > 0.5 ? 1 : -1,
-      });
+    // Populate only the two protected civic-plaza walking lanes. The previous
+    // district-centred circular orbits crossed vehicle roads and looked like
+    // pedestrians were walking on moving treadmills in traffic.
+    if (hostSpec) {
+      for (let i = 0; i < count; i++) {
+        const laneX = lanes.laneX[i % lanes.laneX.length];
+        const start = civicPlazaLocalToWorld(hostSpec, laneX, lanes.startZ);
+        const end = civicPlazaLocalToWorld(hostSpec, laneX, lanes.endZ);
+        const lengthM = Math.hypot(end.x - start.x, end.z - start.z);
+        const progress = ((Math.floor(i / lanes.laneX.length) + 0.5) /
+          Math.ceil(count / lanes.laneX.length));
+        maxDistanceFromCenter = Math.max(
+          maxDistanceFromCenter,
+          Math.hypot(start.x - center.x, start.z - center.z),
+          Math.hypot(end.x - center.x, end.z - center.z),
+        );
+        agents.push({
+          startX: start.x,
+          startZ: start.z,
+          endX: end.x,
+          endZ: end.z,
+          lengthM,
+          progress,
+          speed: 0.65 + rng() * 0.35,
+          heightScale: 0.9 + rng() * 0.16,
+          dir: rng() > 0.5 ? 1 : -1,
+        });
+      }
     }
 
-    // The two instanced meshes share geometry/materials. Their conservative
-    // district-local bounds are static because each pedestrian stays on a fixed
-    // circle around this district center; no 18 bounds recomputations per frame.
+    // Static bounds include the complete entrance apron, regardless of which
+    // side of the building the plaza occupies, so no lane is prematurely culled.
     const bounds = new THREE.Sphere(
       new THREE.Vector3(center.x, 0.95, center.z),
-      maxRadius + 3.0,
+      Math.max(8, maxDistanceFromCenter + 3.0),
     );
     const mesh = new THREE.InstancedMesh(bodyGeo, mats.ambientCitizen, agents.length);
     const headMesh = new THREE.InstancedMesh(headGeo, mats.titanium, agents.length);
@@ -3366,12 +3387,22 @@ export function buildNocturneMasterplan(
           : Math.max(0, Math.min(0.25, timeSec - batch.lastUpdateSec));
         for (let i = 0; i < visibleAgents; i++) {
           const ag = batch.agents[i];
-          if (crowdMotionActive) ag.angle += ag.speed * ag.dir * elapsed * s;
-          const px = ag.cx + Math.cos(ag.angle) * ag.radius;
-          const pz = ag.cz + Math.sin(ag.angle) * ag.radius;
+          if (crowdMotionActive && ag.lengthM > 0) {
+            ag.progress += (ag.speed * elapsed * s / ag.lengthM) * ag.dir;
+            if (ag.progress >= 1) {
+              ag.progress = 1;
+              ag.dir = -1;
+            } else if (ag.progress <= 0) {
+              ag.progress = 0;
+              ag.dir = 1;
+            }
+          }
+          const px = ag.startX + (ag.endX - ag.startX) * ag.progress;
+          const pz = ag.startZ + (ag.endZ - ag.startZ) * ag.progress;
+          const laneYaw = Math.atan2(ag.endX - ag.startX, ag.endZ - ag.startZ);
           const bob = crowdMotionActive ? Math.abs(Math.sin(timeSec * 4.2 + i)) * 0.06 : 0;
           animDummy.position.set(px, 0.85 * ag.heightScale + bob, pz);
-          animDummy.rotation.set(0, -ag.angle + (ag.dir > 0 ? 0 : Math.PI), 0);
+          animDummy.rotation.set(0, laneYaw + (ag.dir > 0 ? 0 : Math.PI), 0);
           animDummy.scale.setScalar(ag.heightScale);
           animDummy.updateMatrix();
           batch.mesh.setMatrixAt(i, animDummy.matrix);
