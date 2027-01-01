@@ -315,6 +315,18 @@ export function getCivicPlazaWaterSurfaceY(
   return pool.waterCenterY + pool.waterH * 0.5 + clearance;
 }
 
+/**
+ * Minimum road-centreline trim from a district centre so inter-district roads
+ * begin beyond the full civic entrance apron, not through its pools or sculpture.
+ */
+export function getCivicPlazaRoadSetback(
+  spec: { widthM: number; depthM: number },
+  clearanceM = 12,
+): number {
+  const clearance = Number.isFinite(clearanceM) ? Math.max(0, clearanceM) : 12;
+  return Math.max(spec.widthM, spec.depthM) * 0.5 + CIVIC_PLAZA_LAYOUT.apron.depthM + clearance;
+}
+
 export interface SpanInterval {
   min: number;
   max: number;
