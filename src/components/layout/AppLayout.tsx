@@ -38,7 +38,7 @@ import { useAuth } from '../../app/AuthContext';
 import { WorldProvider, useWorld, useWorldTransition } from '../../app/WorldContext';
 import { useSpatial } from '../../app/SpatialContext';
 import { useTheme } from '../../app/ThemeContext';
-import { usePersonalization } from '../../app/PersonalizationContext';
+import { usePersonalizationShell } from '../../app/PersonalizationContext';
 import { useRealtimeShell } from '../../app/RealtimeContext';
 import { apiRequest } from '../../services/api';
 import { getDistrictById } from '../../lib/spatialWorld';
@@ -222,7 +222,7 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const { theme } = useTheme();
-  const { recordWorkspaceRoute } = usePersonalization();
+  const { recordWorkspaceRoute } = usePersonalizationShell();
   const { setActiveProjectScope, pendingInvite, dismissInvite } = useRealtimeShell();
   const {
     location: spatialLocation,
