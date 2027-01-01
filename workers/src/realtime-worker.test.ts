@@ -780,7 +780,9 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
     [aliceTab1, aliceTab2, nearWs, farWs, teamWs, outsiderWs].forEach((ws) => ws.drain());
 
     // 1. Self-echo elimination + spatial interest + duplicate suppression in public area
-    h.advanceClock(100);
+    // Alice's first pose is 12m from the seeded spawn; allow a plausible movement interval
+    // so this assertion tests echo suppression rather than server speed validation.
+    h.advanceClock(1500);
     const movePayload = JSON.stringify({
       type: 'presence:move',
       x: 12.3456,
