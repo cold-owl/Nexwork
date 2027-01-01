@@ -25,16 +25,21 @@ import {
   ASSET_TIER_BUDGETS,
   WORLD_LOCAL_ASSETS,
   WORLD_LOCAL_ASSETS_BY_ID,
+  WORLD_TEXTURE_SETS,
   checkAssetAgainstTierBudget,
   getAssetsForDistrict,
   getAssetsForRoute,
   isLocalAssetPath,
   resolveAnisotropyForTier,
+  resolvePreferredTextureSource,
+  resolveTextureAssetIdForTier,
   type WorldAssetCategory,
   type WorldAssetColorSpace,
   type WorldAssetCompression,
   type WorldAssetFormat,
   type WorldLocalAssetSpec,
+  type WorldTextureMapSlot,
+  type WorldTextureSetBinding,
 } from '../../../lib/worldAssetManifest';
 import {
   AssetCacheManager,
@@ -152,15 +157,17 @@ export function applyTextureBudget(
     colorSpace: WorldAssetColorSpace;
     assetMaxAnisotropy?: number;
     allowMipmapsOverride?: boolean;
+    isSoftwareGl?: boolean;
   },
 ): void {
   const tier = ASSET_TIER_BUDGETS[opts.profileId];
   const useMipmaps = opts.allowMipmapsOverride ?? tier.allowMipmaps;
-  const nextAnisotropy = resolveAnisotropyForTier(
+  const rawAnisotropy = resolveAnisotropyForTier(
     opts.profileId,
     opts.rendererMaxAnisotropy,
     opts.assetMaxAnisotropy,
   );
+  const nextAnisotropy = opts.isSoftwareGl ? 1 : rawAnisotropy;
   const nextMinFilter = useMipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
   const nextMagFilter = THREE.LinearFilter;
   const nextColorSpace =
@@ -250,6 +257,138 @@ function measureObject3DGpuBytes(root: THREE.Object3D): {
   };
 }
 
+export interface MaterialTextureBackup {
+  map: THREE.Texture | null;
+  normalMap: THREE.Texture | null;
+  roughnessMap: THREE.Texture | null;
+  metalnessMap: THREE.Texture | null;
+  aoMap: THREE.Texture | null;
+  emissiveMap: THREE.Texture | null;
+  displacementMap: THREE.Texture | null;
+  alphaMap: THREE.Texture | null;
+  normalScaleX: number;
+  normalScaleY: number;
+  aoMapIntensity: number;
+  displacementScale: number;
+  emissiveIntensity: number;
+  alphaTest: number;
+}
+
+export interface AppliedTextureSetHandle {
+  restore: () => void;
+  clonedTextures: THREE.Texture[];
+}
+
+/**
+ * Bind loaded manifest PBR texture maps onto a live Three.js material while
+ * enforcing exact color spaces (`sRGB` for albedo/emissive, linear for
+ * normal/ORM/height/alpha) and recording a lossless procedural rollback handle.
+ */
+export function applyTextureSetToMaterial(
+  material: THREE.MeshStandardMaterial,
+  materialKey: string,
+  set: WorldTextureSetBinding,
+  loadedMaps: Partial<Record<WorldTextureMapSlot, THREE.Texture>>,
+  opts?: { existingBackup?: MaterialTextureBackup },
+): AppliedTextureSetHandle {
+  const backup: MaterialTextureBackup = opts?.existingBackup ?? {
+    map: material.map,
+    normalMap: material.normalMap,
+    roughnessMap: material.roughnessMap,
+    metalnessMap: material.metalnessMap,
+    aoMap: material.aoMap,
+    emissiveMap: material.emissiveMap,
+    displacementMap: material.displacementMap,
+    alphaMap: material.alphaMap,
+    normalScaleX: material.normalScale.x,
+    normalScaleY: material.normalScale.y,
+    aoMapIntensity: material.aoMapIntensity,
+    displacementScale: material.displacementScale,
+    emissiveIntensity: material.emissiveIntensity,
+    alphaTest: material.alphaTest,
+  };
+
+  const clonedTextures: THREE.Texture[] = [];
+  const prepare = (src: THREE.Texture, colorSpace: WorldAssetColorSpace): THREE.Texture => {
+    const targetCs = colorSpace === 'srgb' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    const needsClone =
+      Math.abs(src.repeat.x - set.repeat[0]) > 1e-4 ||
+      Math.abs(src.repeat.y - set.repeat[1]) > 1e-4;
+    const tex = needsClone ? src.clone() : src;
+    if (needsClone) clonedTextures.push(tex);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(set.repeat[0], set.repeat[1]);
+    tex.colorSpace = targetCs;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  if (loadedMaps.albedo) {
+    material.map = prepare(loadedMaps.albedo, 'srgb');
+  }
+  if (loadedMaps.normal) {
+    material.normalMap = prepare(loadedMaps.normal, 'linear');
+    if (set.normalScale) {
+      material.normalScale.set(set.normalScale[0], set.normalScale[1]);
+    }
+  }
+  if (loadedMaps.orm) {
+    const orm = prepare(loadedMaps.orm, 'linear');
+    material.aoMap = orm;
+    material.roughnessMap = orm;
+    material.metalnessMap = orm;
+    if (typeof set.aoMapIntensity === 'number') {
+      material.aoMapIntensity = set.aoMapIntensity;
+    }
+  }
+  if (loadedMaps.emissive) {
+    material.emissiveMap = prepare(loadedMaps.emissive, 'srgb');
+    if (typeof set.emissiveIntensity === 'number') {
+      material.emissiveIntensity = set.emissiveIntensity;
+    }
+  }
+  if (loadedMaps.height && set.displacementMaterialKeys?.includes(materialKey)) {
+    material.displacementMap = prepare(loadedMaps.height, 'linear');
+    if (typeof set.displacementScale === 'number') {
+      material.displacementScale = set.displacementScale;
+    }
+  }
+  if (loadedMaps.alpha) {
+    material.alphaMap = prepare(loadedMaps.alpha, 'linear');
+    if (typeof set.alphaTest === 'number') {
+      material.alphaTest = set.alphaTest;
+    }
+  }
+  material.needsUpdate = true;
+
+  return {
+    clonedTextures,
+    restore: () => {
+      material.map = backup.map;
+      material.normalMap = backup.normalMap;
+      material.roughnessMap = backup.roughnessMap;
+      material.metalnessMap = backup.metalnessMap;
+      material.aoMap = backup.aoMap;
+      material.emissiveMap = backup.emissiveMap;
+      material.displacementMap = backup.displacementMap;
+      material.alphaMap = backup.alphaMap;
+      material.normalScale.set(backup.normalScaleX, backup.normalScaleY);
+      material.aoMapIntensity = backup.aoMapIntensity;
+      material.displacementScale = backup.displacementScale;
+      material.emissiveIntensity = backup.emissiveIntensity;
+      material.alphaTest = backup.alphaTest;
+      material.needsUpdate = true;
+      for (const c of clonedTextures) c.dispose();
+    },
+  };
+}
+
+export interface TextureBindingController {
+  syncForProfile: (profileId: QualityProfileId) => Promise<void>;
+  dispose: () => void;
+}
+
 export interface WorldAssetPipeline {
   setProfile: (profileId: QualityProfileId) => void;
   getProfile: () => QualityProfileId;
@@ -258,6 +397,10 @@ export interface WorldAssetPipeline {
     opts?: { retain?: boolean },
   ) => Promise<{ ok: true; payload: LoadedAssetPayload; spec: WorldLocalAssetSpec } | { ok: false; fallbackKey: string; reason: string; spec: WorldLocalAssetSpec | null }>;
   releaseAsset: (id: string) => void;
+  bindTextureSets: (
+    materialLibrary: Record<string, unknown>,
+    opts?: { onApplied?: () => void },
+  ) => TextureBindingController;
   preloadForRoute: (pathname: string, districtId?: MasterplanDistrictId | null) => Promise<void>;
   preloadForDistrict: (districtId: MasterplanDistrictId) => Promise<void>;
   getSnapshot: () => WorldAssetPipelineSnapshot;
@@ -424,12 +567,20 @@ export function createWorldAssetPipeline(
 
     if (spec.category === 'texture') {
       let tex: THREE.Texture;
-      if (spec.format === 'ktx2') {
+      if (spec.format === 'ktx2' || spec.compressedVariant) {
         ensureGltfLoader();
-        if (!ktx2Loader) {
-          throw new Error('KTX2 transcoder unavailable on this device');
+      }
+      const preferred = resolvePreferredTextureSource(spec, Boolean(ktx2Loader));
+      if (preferred.format === 'ktx2' && ktx2Loader) {
+        try {
+          assertLocalAssetUrl(preferred.localPath);
+          tex = await ktx2Loader.loadAsync(preferred.localPath);
+        } catch {
+          // Seamless fallback to verified local PNG companion
+          tex = await ensureTextureLoader().loadAsync(spec.localPath);
         }
-        tex = await ktx2Loader.loadAsync(spec.localPath);
+      } else if (spec.format === 'ktx2') {
+        throw new Error('KTX2 transcoder unavailable on this device');
       } else {
         tex = await ensureTextureLoader().loadAsync(spec.localPath);
       }
@@ -756,11 +907,101 @@ export function createWorldAssetPipeline(
     hdrLoader = null;
   };
 
+  const bindTextureSets: WorldAssetPipeline['bindTextureSets'] = (materialLibrary, opts) => {
+    let bindingDisposed = false;
+    let epoch = 0;
+    const retainedIds = new Set<string>();
+    const appliedHandles: AppliedTextureSetHandle[] = [];
+
+    const clearApplied = () => {
+      while (appliedHandles.length > 0) {
+        const handle = appliedHandles.pop()!;
+        handle.restore();
+      }
+      for (const id of retainedIds) {
+        releaseAsset(id);
+      }
+      retainedIds.clear();
+    };
+
+    const syncForProfile = async (nextProfile: QualityProfileId) => {
+      if (disposed || bindingDisposed) return;
+      const myEpoch = ++epoch;
+      const tier = ASSET_TIER_BUDGETS[nextProfile];
+
+      if (!tier.allowExternalTextures) {
+        clearApplied();
+        opts?.onApplied?.();
+        return;
+      }
+
+      const nextRetained: string[] = [];
+      const loadedBySet = new Map<string, Partial<Record<WorldTextureMapSlot, THREE.Texture>>>();
+      const slots: WorldTextureMapSlot[] = ['albedo', 'normal', 'orm', 'height', 'emissive', 'alpha'];
+
+      const tasks: Promise<void>[] = [];
+      for (const set of WORLD_TEXTURE_SETS) {
+        const mapRecord: Partial<Record<WorldTextureMapSlot, THREE.Texture>> = {};
+        loadedBySet.set(set.id, mapRecord);
+        for (const slot of slots) {
+          const assetId = resolveTextureAssetIdForTier(set, slot, nextProfile);
+          if (!assetId) continue;
+          const spec = WORLD_LOCAL_ASSETS_BY_ID.get(assetId);
+          if (!spec || !checkAssetAgainstTierBudget(spec, nextProfile).allowed) continue;
+          tasks.push(
+            loadAsset(assetId, { retain: true }).then((res) => {
+              if (res.ok && res.payload.texture) {
+                if (disposed || bindingDisposed || myEpoch !== epoch) {
+                  releaseAsset(assetId);
+                  return;
+                }
+                nextRetained.push(assetId);
+                mapRecord[slot] = res.payload.texture;
+              }
+            }),
+          );
+        }
+      }
+
+      await Promise.allSettled(tasks);
+      if (disposed || bindingDisposed || myEpoch !== epoch) {
+        for (const id of nextRetained) releaseAsset(id);
+        return;
+      }
+
+      clearApplied();
+      for (const id of nextRetained) retainedIds.add(id);
+
+      for (const set of WORLD_TEXTURE_SETS) {
+        const maps = loadedBySet.get(set.id);
+        if (!maps || Object.keys(maps).length === 0) continue;
+        for (const key of set.materialKeys) {
+          const candidate = materialLibrary[key];
+          if (candidate instanceof THREE.MeshStandardMaterial) {
+            appliedHandles.push(applyTextureSetToMaterial(candidate, key, set, maps));
+          }
+        }
+      }
+      opts?.onApplied?.();
+    };
+
+    return {
+      syncForProfile,
+      dispose: () => {
+        if (bindingDisposed) return;
+        bindingDisposed = true;
+        epoch += 1;
+        clearApplied();
+      },
+    };
+  };
+
   return {
     setProfile,
     getProfile: () => profileId,
     loadAsset,
     releaseAsset,
+    bindTextureSets,
     preloadForRoute,
     preloadForDistrict,
     getSnapshot,

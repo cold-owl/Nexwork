@@ -9,6 +9,19 @@
 
 import type { MasterplanDistrictId } from './nocturneMasterplan.ts';
 import type { PresenceAvailability, PresenceVisibility } from './nocturnePersonalization.ts';
+import {
+  sanitizeAvatarAppearance,
+  sanitizeVehicleAppearance,
+  type AvatarAppearance,
+  type VehicleAppearance,
+} from './nocturneCustomization.ts';
+
+export type PlayerMovementForm = 'character' | 'vehicle';
+
+/** Generous server movement envelopes accounting for dash/boost & frame jitter. */
+export const MAX_SERVER_PLAYER_SPEED_MPS = 22;
+export const MAX_SERVER_VEHICLE_SPEED_MPS = 52;
+export const MAX_SERVER_TELEPORT_SLACK_M = 8.0;
 
 export const NOCTURNE_WS_PATH = '/ws/nocturne';
 export const REALTIME_STATUS_ENDPOINT = '/api/realtime/status';
@@ -132,6 +145,8 @@ export interface RemoteParticipant {
   username: string;
   displayName: string;
   avatarColorHex: number;
+  avatarAppearance?: AvatarAppearance;
+  vehicleAppearance?: VehicleAppearance;
   availability: PresenceAvailability;
   visibility: PresenceVisibility;
   statusMessage: string;
@@ -145,6 +160,11 @@ export interface RemoteParticipant {
   y: number;
   z: number;
   yaw: number;
+  form?: PlayerMovementForm;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  vehicleSpeedMps?: number;
   /** Optional World session flag (`false` when signed-in user exited 3D World). */
   inWorld?: boolean;
   updatedAt: number;
@@ -168,6 +188,11 @@ export interface PresencePositionUpdate {
   y: number;
   z: number;
   yaw: number;
+  form?: PlayerMovementForm;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  vehicleSpeedMps?: number;
   updatedAt: number;
 }
 
@@ -220,6 +245,11 @@ export type ClientRealtimeMessage =
       locationKind?: PhysicalLocationKind;
       buildingId?: string;
       stationId?: string;
+      form?: PlayerMovementForm;
+      vx?: number;
+      vy?: number;
+      vz?: number;
+      vehicleSpeedMps?: number;
     }
   | {
       type: 'presence:status';
@@ -227,6 +257,8 @@ export type ClientRealtimeMessage =
       visibility: PresenceVisibility;
       statusMessage: string;
       avatarColorHex: number;
+      avatarAppearance?: AvatarAppearance;
+      vehicleAppearance?: VehicleAppearance;
     }
   | {
       type: 'presence:heartbeat';
@@ -252,12 +284,22 @@ export type ServerRealtimeMessage =
       type: 'presence:snapshot';
       selfUserId: string;
       participants: RemoteParticipant[];
+      serverTime?: number;
     }
   | {
       type: 'presence:update';
       participant: RemoteParticipant;
     }
   | PresencePositionUpdate
+  | {
+      type: 'presence:correction';
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      reason: string;
+      serverTime: number;
+    }
   | {
       type: 'presence:leave';
       userId: string;
@@ -524,6 +566,13 @@ export function formatCompactPositionUpdate(participant: RemoteParticipant): Pre
     y: roundTo(participant.y, 2),
     z: roundTo(participant.z, 2),
     yaw: roundTo(participant.yaw, 3),
+    ...(participant.form ? { form: participant.form } : {}),
+    ...(typeof participant.vx === 'number' && Number.isFinite(participant.vx) ? { vx: roundTo(participant.vx, 2) } : {}),
+    ...(typeof participant.vy === 'number' && Number.isFinite(participant.vy) ? { vy: roundTo(participant.vy, 2) } : {}),
+    ...(typeof participant.vz === 'number' && Number.isFinite(participant.vz) ? { vz: roundTo(participant.vz, 2) } : {}),
+    ...(typeof participant.vehicleSpeedMps === 'number' && Number.isFinite(participant.vehicleSpeedMps)
+      ? { vehicleSpeedMps: roundTo(participant.vehicleSpeedMps, 2) }
+      : {}),
     updatedAt: participant.updatedAt,
   };
 }
@@ -538,6 +587,70 @@ export interface MoveSampleLike {
   locationKind?: PhysicalLocationKind;
   buildingId?: string;
   stationId?: string;
+  form?: PlayerMovementForm;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  vehicleSpeedMps?: number;
+}
+
+/**
+ * Validate whether a reported player move is physically plausible relative to
+ * the previous authoritative state. Allows discrete room/district/station
+ * transitions (teleports, portals, transit arrival) and long idle gaps.
+ */
+export function validateMovementPlausibility(
+  prev: {
+    x: number;
+    y: number;
+    z: number;
+    districtId: MasterplanDistrictId;
+    roomId: string;
+    form?: PlayerMovementForm;
+    updatedAt: number;
+  },
+  next: {
+    x: number;
+    y: number;
+    z: number;
+    districtId: MasterplanDistrictId;
+    roomId: string;
+    form?: PlayerMovementForm;
+  },
+  nowMs: number,
+): { allowed: boolean; speedMps: number; reason?: string } {
+  const dtSec = (nowMs - prev.updatedAt) / 1000;
+  // Allow discrete location transitions (portals, room travel, transit arrival) or stale resync.
+  if (
+    prev.districtId !== next.districtId ||
+    prev.roomId !== next.roomId ||
+    !Number.isFinite(dtSec) ||
+    dtSec <= 0 ||
+    dtSec > 3.5
+  ) {
+    return { allowed: true, speedMps: 0 };
+  }
+  const distXZ = Math.hypot(next.x - prev.x, next.z - prev.z);
+  const distY = Math.abs(next.y - prev.y);
+  const isVehicle = prev.form === 'vehicle' || next.form === 'vehicle';
+  const maxSpeed = isVehicle ? MAX_SERVER_VEHICLE_SPEED_MPS : MAX_SERVER_PLAYER_SPEED_MPS;
+  const allowedDist = maxSpeed * Math.max(0.05, dtSec) + MAX_SERVER_TELEPORT_SLACK_M;
+  const speedMps = distXZ / Math.max(0.05, dtSec);
+  if (distXZ > allowedDist) {
+    return {
+      allowed: false,
+      speedMps,
+      reason: `Exceeded max ${isVehicle ? 'vehicle' : 'player'} speed (${speedMps.toFixed(1)} m/s)`,
+    };
+  }
+  if (distY > 24 + dtSec * 30) {
+    return {
+      allowed: false,
+      speedMps,
+      reason: `Vertical jump too large (${distY.toFixed(1)} m)`,
+    };
+  }
+  return { allowed: true, speedMps };
 }
 
 /**
@@ -555,7 +668,8 @@ export function isEquivalentMovePose(
     prev.roomId !== next.roomId ||
     (prev.locationKind ?? undefined) !== (next.locationKind ?? undefined) ||
     (prev.buildingId ?? undefined) !== (next.buildingId ?? undefined) ||
-    (prev.stationId ?? undefined) !== (next.stationId ?? undefined)
+    (prev.stationId ?? undefined) !== (next.stationId ?? undefined) ||
+    (prev.form ?? 'character') !== (next.form ?? 'character')
   ) {
     return false;
   }
@@ -706,6 +820,15 @@ export function parseAndValidateClientMessage(raw: string | ArrayBuffer | Uint8A
     const stationId = isValidPhysicalLocationId(record.stationId)
       ? record.stationId
       : undefined;
+    const form: PlayerMovementForm | undefined =
+      record.form === 'vehicle' || record.form === 'character' ? record.form : undefined;
+    const vx = typeof record.vx === 'number' && Number.isFinite(record.vx) ? clampCoord(record.vx, 80) : undefined;
+    const vy = typeof record.vy === 'number' && Number.isFinite(record.vy) ? clampCoord(record.vy, 60) : undefined;
+    const vz = typeof record.vz === 'number' && Number.isFinite(record.vz) ? clampCoord(record.vz, 80) : undefined;
+    const vehicleSpeedMps =
+      typeof record.vehicleSpeedMps === 'number' && Number.isFinite(record.vehicleSpeedMps)
+        ? clampCoord(record.vehicleSpeedMps, 80)
+        : undefined;
     return {
       ok: true,
       message: {
@@ -719,6 +842,11 @@ export function parseAndValidateClientMessage(raw: string | ArrayBuffer | Uint8A
         ...(locationKind ? { locationKind } : {}),
         ...(buildingId ? { buildingId } : {}),
         ...(stationId ? { stationId } : {}),
+        ...(form ? { form } : {}),
+        ...(vx !== undefined ? { vx } : {}),
+        ...(vy !== undefined ? { vy } : {}),
+        ...(vz !== undefined ? { vz } : {}),
+        ...(vehicleSpeedMps !== undefined ? { vehicleSpeedMps } : {}),
       },
     };
   }
@@ -734,6 +862,14 @@ export function parseAndValidateClientMessage(raw: string | ArrayBuffer | Uint8A
       typeof record.avatarColorHex === 'number' && Number.isInteger(record.avatarColorHex)
         ? record.avatarColorHex
         : -1;
+    const avatarAppearance =
+      record.avatarAppearance && typeof record.avatarAppearance === 'object'
+        ? sanitizeAvatarAppearance(record.avatarAppearance, avatarColorHex >= 0 ? avatarColorHex : undefined)
+        : undefined;
+    const vehicleAppearance =
+      record.vehicleAppearance && typeof record.vehicleAppearance === 'object'
+        ? sanitizeVehicleAppearance(record.vehicleAppearance)
+        : undefined;
     return {
       ok: true,
       message: {
@@ -742,6 +878,8 @@ export function parseAndValidateClientMessage(raw: string | ArrayBuffer | Uint8A
         visibility,
         statusMessage: sanitizeRealtimeText(record.statusMessage, MAX_STATUS_MESSAGE_LEN),
         avatarColorHex,
+        ...(avatarAppearance ? { avatarAppearance } : {}),
+        ...(vehicleAppearance ? { vehicleAppearance } : {}),
       },
     };
   }

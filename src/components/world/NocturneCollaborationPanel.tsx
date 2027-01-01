@@ -42,6 +42,7 @@ import {
   type PresenceVisibility,
 } from '../../lib/nocturnePersonalization';
 import { isPublicRoomScope, type PresencePositionUpdate, type RemoteParticipant } from '../../lib/nocturneRealtime';
+import { NOCTURNE_OPEN_CUSTOMIZATION_EVENT } from '../../lib/nocturneEvents';
 import { resolveParticipantLocationTarget } from '../../lib/worldLocationIdentity';
 import {
   NOCTURNE_APPROACH_PARTICIPANT_EVENT,
@@ -1695,6 +1696,38 @@ export function NocturneCollaborationPanel({
                           />
                         );
                       })}
+                    </div>
+                    <div className="pt-2 grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="open-avatar-customization-btn"
+                        onClick={() =>
+                          window.dispatchEvent(
+                            new CustomEvent(NOCTURNE_OPEN_CUSTOMIZATION_EVENT, {
+                              detail: { tab: 'character' },
+                            }),
+                          )
+                        }
+                        className={`min-h-[34px] px-2.5 border border-line bg-canvas text-[11px] font-medium text-ink hover:border-accent flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${FOCUS_RING}`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-accent" />
+                        Customize Avatar
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="open-vehicle-customization-btn"
+                        onClick={() =>
+                          window.dispatchEvent(
+                            new CustomEvent(NOCTURNE_OPEN_CUSTOMIZATION_EVENT, {
+                              detail: { tab: 'vehicle' },
+                            }),
+                          )
+                        }
+                        className={`min-h-[34px] px-2.5 border border-line bg-canvas text-[11px] font-medium text-ink hover:border-accent flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${FOCUS_RING}`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-accent" />
+                        Customize Vehicle
+                      </button>
                     </div>
                   </div>
                 ) : null}

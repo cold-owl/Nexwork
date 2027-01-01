@@ -27,13 +27,36 @@ import {
   createLocalPlayerCharacter,
   type LocalPlayerCharacterRig,
 } from './localPlayerCharacterMesh';
+import {
+  createHoverVehicle,
+  type HoverVehicleRig,
+} from './hoverVehicleMesh';
+import {
+  createRemoteNameplate,
+  type RemoteNameplateHandle,
+} from './remoteNameplate';
+import {
+  buildAvatarAppearanceKey,
+  buildVehicleAppearanceKey,
+} from '../../lib/nocturneCustomization';
+import {
+  createPlayerPedEntity,
+  createPlayerVehicleEntity,
+  type DynamicEntity,
+} from '../../lib/dynamicCollision';
+import type { PlayerMovementForm } from '../../lib/nocturneRealtime';
 
 interface RemoteAvatarNode {
   userId: string;
   fullRig: LocalPlayerCharacterRig | null;
+  vehicleRig: HoverVehicleRig | null;
+  nameplate: RemoteNameplateHandle | null;
   proxyGroup: THREE.Group;
   proxyCoatMat: THREE.MeshBasicMaterial;
   coatColorHex: number;
+  avatarKey: string;
+  vehicleKey: string;
+  form: PlayerMovementForm;
   lod: RemoteAvatarLod;
 }
 
@@ -51,11 +74,14 @@ export interface RemoteAvatarDebugEntry {
   roomId: string;
   lod: RemoteAvatarLod;
   coatColorHex: number;
+  form: PlayerMovementForm;
   mode: string;
   distanceM: number;
   position: { x: number; y: number; z: number };
   yaw: number;
   hasFullRig: boolean;
+  hasVehicleRig: boolean;
+  nameplateVisible: boolean;
 }
 
 export interface RemoteAvatarsDebugSnapshot {
@@ -65,6 +91,8 @@ export interface RemoteAvatarsDebugSnapshot {
   simplifiedCount: number;
   culledCount: number;
   allocatedFullRigs: number;
+  allocatedVehicleRigs: number;
+  activeNameplates: number;
   disposed: boolean;
   avatars: RemoteAvatarDebugEntry[];
 }
@@ -82,6 +110,7 @@ export interface RemoteAvatarsLayer {
       camera?: THREE.Camera;
     },
   ): boolean;
+  getDynamicEntities(nearX: number, nearZ: number, radiusM: number): DynamicEntity[];
   pickAvatar(raycaster: THREE.Raycaster): RemoteAvatarDebugEntry | null;
   getDebugSnapshot(): RemoteAvatarsDebugSnapshot;
   clear(): void;
@@ -158,9 +187,14 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
     return {
       userId,
       fullRig: null,
+      vehicleRig: null,
+      nameplate: null,
       proxyGroup,
       proxyCoatMat,
       coatColorHex: safeCoat,
+      avatarKey: '',
+      vehicleKey: '',
+      form: 'character',
       lod: 'culled',
     };
   };
@@ -172,6 +206,14 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
     if (node.fullRig) {
       node.fullRig.dispose();
       node.fullRig = null;
+    }
+    if (node.vehicleRig) {
+      node.vehicleRig.dispose();
+      node.vehicleRig = null;
+    }
+    if (node.nameplate) {
+      node.nameplate.dispose();
+      node.nameplate = null;
     }
     if (node.proxyGroup.parent) {
       node.proxyGroup.parent.remove(node.proxyGroup);
@@ -215,8 +257,18 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
       if (node.coatColorHex !== state.coatColorHex) {
         node.coatColorHex = state.coatColorHex;
         node.proxyCoatMat.color.setHex(state.coatColorHex);
-        node.fullRig?.setCoatColor(state.coatColorHex);
       }
+      const nextAvatarKey = buildAvatarAppearanceKey(state.avatarAppearance);
+      if (node.fullRig && node.avatarKey !== nextAvatarKey) {
+        node.avatarKey = nextAvatarKey;
+        node.fullRig.setAppearance(state.avatarAppearance);
+      }
+      const nextVehicleKey = buildVehicleAppearanceKey(state.vehicleAppearance);
+      if (node.vehicleRig && node.vehicleKey !== nextVehicleKey) {
+        node.vehicleKey = nextVehicleKey;
+        node.vehicleRig.setAppearance(state.vehicleAppearance);
+      }
+      node.nameplate?.updateLabel(state.displayName, state.username, state.availability);
     }
 
     if (res.spawned.length > 0 || res.updated.length > 0 || res.removed.length > 0) {
@@ -271,9 +323,14 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
         if (node) {
           node.lod = 'culled';
           node.proxyGroup.visible = false;
+          node.nameplate?.setVisible(false);
           if (node.fullRig) {
             node.fullRig.dispose();
             node.fullRig = null;
+          }
+          if (node.vehicleRig) {
+            node.vehicleRig.dispose();
+            node.vehicleRig = null;
           }
         }
         continue;
@@ -284,49 +341,103 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
         nodes.set(id, node);
       }
       node.lod = state.lod;
+      node.form = state.form;
 
+      const isDriving = state.form === 'vehicle';
       const inFrustum =
         !useFrustum ||
         frustum.intersectsSphere(
-          avatarBounds.set(avatarBounds.center.set(state.x, state.y + 0.95, state.z), 1.6),
+          avatarBounds.set(avatarBounds.center.set(state.x, state.y + 0.95, state.z), isDriving ? 2.6 : 1.6),
         );
 
-      if (state.lod === 'full') {
-        if (!inFrustum) {
-          node.proxyGroup.visible = false;
-          if (node.fullRig) node.fullRig.setVisible(false);
-          continue;
-        }
-        if (!node.fullRig) {
-          // Reuse the authoritative local avatar model factory (shadows off for low-end GPU headroom)
-          node.fullRig = createLocalPlayerCharacter({
-            coatColorHex: state.coatColorHex,
-            castShadow: false,
-          });
-          node.fullRig.root.name = `remote-avatar:${id}`;
-          node.fullRig.root.traverse((obj) => {
-            obj.userData.remoteUserId = id;
-          });
-          root.add(node.fullRig.root);
-        } else if (node.fullRig.getCoatColor() !== state.coatColorHex) {
-          node.fullRig.setCoatColor(state.coatColorHex);
-        }
+      // Update floating camera-facing nameplate (never for self, culled, or off-screen peers)
+      if (!node.nameplate) {
+        node.nameplate = createRemoteNameplate(id, state.displayName, state.username, state.availability);
+        root.add(node.nameplate.sprite);
+      } else {
+        node.nameplate.updateLabel(state.displayName, state.username, state.availability);
+      }
+      if (!inFrustum) {
         node.proxyGroup.visible = false;
-        node.fullRig.setVisible(true);
-        node.fullRig.root.position.set(state.x, state.y, state.z);
-        node.fullRig.root.rotation.y = state.yaw;
-        if (state.lastPose) {
-          node.fullRig.applyPose(state.lastPose);
+        node.fullRig?.setVisible(false);
+        node.vehicleRig?.setVisible(false);
+        node.nameplate.setVisible(false);
+        continue;
+      }
+      const distCam = cam
+        ? Math.hypot(state.x - cam.position.x, state.y - cam.position.y, state.z - cam.position.z)
+        : state.distanceToViewerM;
+      node.nameplate.updateTransform(state.x, state.y, state.z, state.form, distCam);
+
+      if (state.lod === 'full') {
+        node.proxyGroup.visible = false;
+        if (isDriving) {
+          node.fullRig?.setVisible(false);
+          if (!node.vehicleRig) {
+            node.vehicleRig = createHoverVehicle();
+            node.vehicleRig.root.name = `remote-vehicle:${id}`;
+            node.vehicleRig.root.traverse((obj) => {
+              obj.userData.remoteUserId = id;
+            });
+            node.vehicleRig.setAppearance(state.vehicleAppearance);
+            node.vehicleKey = buildVehicleAppearanceKey(state.vehicleAppearance);
+            root.add(node.vehicleRig.root);
+          } else {
+            const vk = buildVehicleAppearanceKey(state.vehicleAppearance);
+            if (node.vehicleKey !== vk) {
+              node.vehicleKey = vk;
+              node.vehicleRig.setAppearance(state.vehicleAppearance);
+            }
+          }
+          node.vehicleRig.setVisible(true);
+          node.vehicleRig.setBodyVisible(true);
+          node.vehicleRig.setFirstPersonMode(false);
+          node.vehicleRig.update({
+            x: state.x,
+            y: state.y,
+            z: state.z,
+            yaw: state.yaw,
+            dtSec,
+            speedMps: state.vehicleSpeedMps || state.derivedSpeedMps,
+            lateralSpeedMps: 0,
+            boost: (state.vehicleSpeedMps || state.derivedSpeedMps) > 31,
+            reducedMotion: Boolean(updateOptions?.reducedMotion),
+          });
+        } else {
+          node.vehicleRig?.setVisible(false);
+          if (!node.fullRig) {
+            node.fullRig = createLocalPlayerCharacter({
+              coatColorHex: state.coatColorHex,
+              appearance: state.avatarAppearance,
+              castShadow: false,
+            });
+            node.avatarKey = buildAvatarAppearanceKey(state.avatarAppearance);
+            node.fullRig.root.name = `remote-avatar:${id}`;
+            node.fullRig.root.traverse((obj) => {
+              obj.userData.remoteUserId = id;
+            });
+            root.add(node.fullRig.root);
+          } else {
+            const ak = buildAvatarAppearanceKey(state.avatarAppearance);
+            if (node.avatarKey !== ak) {
+              node.avatarKey = ak;
+              node.fullRig.setAppearance(state.avatarAppearance);
+            }
+          }
+          node.fullRig.setVisible(true);
+          node.fullRig.root.position.set(state.x, state.y, state.z);
+          node.fullRig.root.rotation.y = state.yaw;
+          if (state.lastPose) {
+            node.fullRig.applyPose(state.lastPose);
+          }
         }
       } else if (state.lod === 'simplified') {
-        if (node.fullRig) {
-          node.fullRig.setVisible(false);
-        }
-        node.proxyGroup.visible = inFrustum;
-        if (inFrustum) {
-          node.proxyGroup.position.set(state.x, state.y, state.z);
-          node.proxyGroup.rotation.y = state.yaw;
-        }
+        node.fullRig?.setVisible(false);
+        node.vehicleRig?.setVisible(false);
+        node.proxyGroup.visible = true;
+        node.proxyGroup.position.set(state.x, state.y, state.z);
+        node.proxyGroup.rotation.y = state.yaw;
+        node.proxyGroup.scale.set(isDriving ? 1.8 : 1.0, isDriving ? 0.78 : 1.0, isDriving ? 2.4 : 1.0);
       }
     }
 
@@ -433,6 +544,7 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
       roomId: state.roomId,
       lod: state.lod,
       coatColorHex: state.coatColorHex,
+      form: state.form,
       mode: state.anim.mode,
       distanceM: Math.round(state.distanceToViewerM * 100) / 100,
       position: {
@@ -442,7 +554,59 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
       },
       yaw: Math.round(state.yaw * 1000) / 1000,
       hasFullRig: Boolean(node?.fullRig),
+      hasVehicleRig: Boolean(node?.vehicleRig),
+      nameplateVisible: Boolean(node?.nameplate?.sprite.visible),
     };
+  };
+
+  const getDynamicEntities = (nearX: number, nearZ: number, radiusM: number): DynamicEntity[] => {
+    const out: DynamicEntity[] = [];
+    const rSq = radiusM * radiusM;
+    const selfUserId = options.getSelfUserId();
+    for (const [id, state] of registry.entries) {
+      if (selfUserId && id === selfUserId) continue;
+      if (state.visibility === 'invisible') continue;
+      const dx = state.x - nearX;
+      const dz = state.z - nearZ;
+      if (dx * dx + dz * dz > rSq) continue;
+      const roomScope = state.roomId && !state.roomId.startsWith('exterior') ? state.roomScope || state.roomId : 'exterior';
+      if (state.form === 'vehicle') {
+        out.push(
+          createPlayerVehicleEntity({
+            id: `remote:${id}`,
+            source: 'remote',
+            x: state.x,
+            y: state.y,
+            z: state.z,
+            vx: state.velX,
+            vy: state.velY,
+            vz: state.velZ,
+            yaw: state.yaw,
+            roomScope,
+            districtId: state.districtId,
+            kinematic: true,
+          }),
+        );
+      } else {
+        out.push(
+          createPlayerPedEntity({
+            id: `remote:${id}`,
+            source: 'remote',
+            x: state.x,
+            y: state.y,
+            z: state.z,
+            vx: state.velX,
+            vy: state.velY,
+            vz: state.velZ,
+            yaw: state.yaw,
+            roomScope,
+            districtId: state.districtId,
+            kinematic: true,
+          }),
+        );
+      }
+    }
+    return out;
   };
 
   const pickAvatar = (raycaster: THREE.Raycaster): RemoteAvatarDebugEntry | null => {
@@ -453,8 +617,12 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
       if (selfUserId && id === selfUserId) continue;
       const state = registry.entries.get(id);
       if (!state || state.visibility === 'invisible') continue;
-      if (node.lod === 'full' && node.fullRig?.root.visible) {
-        targets.push(node.fullRig.root);
+      if (node.lod === 'full') {
+        if (node.form === 'vehicle' && node.vehicleRig?.root.visible) {
+          targets.push(node.vehicleRig.root);
+        } else if (node.fullRig?.root.visible) {
+          targets.push(node.fullRig.root);
+        }
       } else if (node.lod === 'simplified' && node.proxyGroup.visible) {
         targets.push(node.proxyGroup);
       }
@@ -479,11 +647,15 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
 
   const getDebugSnapshot = (): RemoteAvatarsDebugSnapshot => {
     let allocatedFullRigs = 0;
+    let allocatedVehicleRigs = 0;
+    let activeNameplates = 0;
     const avatars: RemoteAvatarDebugEntry[] = [];
     for (const id of registry.entries.keys()) {
       const entry = buildEntry(id);
       if (!entry) continue;
       if (entry.hasFullRig) allocatedFullRigs += 1;
+      if (entry.hasVehicleRig) allocatedVehicleRigs += 1;
+      if (entry.nameplateVisible) activeNameplates += 1;
       avatars.push(entry);
     }
     return {
@@ -493,6 +665,8 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
       simplifiedCount: lastStats.simplifiedCount,
       culledCount: lastStats.culledCount,
       allocatedFullRigs,
+      allocatedVehicleRigs,
+      activeNameplates,
       disposed,
       avatars,
     };
@@ -502,6 +676,7 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
     root,
     syncParticipants,
     update,
+    getDynamicEntities,
     pickAvatar,
     getDebugSnapshot,
     clear,

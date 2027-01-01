@@ -54,6 +54,7 @@ import {
   parseAndValidateClientMessage,
   pruneRateLimitBuckets,
   sanitizeRealtimeText,
+  validateMovementPlausibility,
   type MoveSampleLike,
   type RealtimeStatusResponse,
   type RealtimeTicketResponse,
@@ -506,6 +507,7 @@ export function attachNocturneRealtimeHub(
       type: 'presence:snapshot',
       selfUserId: user.id,
       participants: buildSnapshotFor(user, nowMs),
+      serverTime: nowMs,
     });
     sendJson(socket, {
       type: 'room:history',
@@ -560,8 +562,46 @@ export function attachNocturneRealtimeHub(
           locationKind: client.participant.locationKind,
           buildingId: client.participant.buildingId,
           stationId: client.participant.stationId,
+          form: client.participant.form,
         };
         const wasInWorld = client.participant.inWorld !== false;
+
+        // Server-side movement plausibility validation: reject sustained impossible speeds.
+        if (wasInWorld && client.participant.roomId) {
+          const check = validateMovementPlausibility(
+            {
+              x: client.participant.x,
+              y: client.participant.y,
+              z: client.participant.z,
+              districtId: client.participant.districtId,
+              roomId: client.participant.roomId,
+              form: client.participant.form,
+              updatedAt: client.participant.updatedAt,
+            },
+            {
+              x: msg.x,
+              y: msg.y,
+              z: msg.z,
+              districtId: msg.districtId,
+              roomId: msg.roomId || client.participant.roomId,
+              form: msg.form,
+            },
+            currentMs,
+          );
+          if (!check.allowed) {
+            client.lastMoveMs = currentMs;
+            sendJson(socket, {
+              type: 'presence:correction',
+              x: client.participant.x,
+              y: client.participant.y,
+              z: client.participant.z,
+              yaw: client.participant.yaw,
+              reason: check.reason ?? 'Movement rejected by server.',
+              serverTime: currentMs,
+            });
+            return;
+          }
+        }
 
         client.lastMoveMs = currentMs;
         client.participant.x = msg.x;
@@ -569,6 +609,13 @@ export function attachNocturneRealtimeHub(
         client.participant.z = msg.z;
         client.participant.yaw = msg.yaw;
         client.participant.districtId = msg.districtId;
+        if (msg.form) {
+          client.participant.form = msg.form;
+        }
+        if (msg.vx !== undefined) client.participant.vx = msg.vx;
+        if (msg.vy !== undefined) client.participant.vy = msg.vy;
+        if (msg.vz !== undefined) client.participant.vz = msg.vz;
+        if (msg.vehicleSpeedMps !== undefined) client.participant.vehicleSpeedMps = msg.vehicleSpeedMps;
         if (msg.roomId) {
           client.participant.roomId = msg.roomId;
         }
@@ -601,6 +648,7 @@ export function attachNocturneRealtimeHub(
           locationKind: client.participant.locationKind,
           buildingId: client.participant.buildingId,
           stationId: client.participant.stationId,
+          form: client.participant.form,
         };
         if (wasInWorld && isEquivalentMovePose(prevPose, nextPose, 0.001, 0.0005)) {
           return;
@@ -687,8 +735,16 @@ export function attachNocturneRealtimeHub(
       if (msg.type === 'presence:status') {
         client.participant.availability = msg.availability;
         client.participant.visibility = msg.visibility;
-        if (AVATAR_COAT_PALETTE.includes(msg.avatarColorHex)) {
+        if (msg.avatarAppearance) {
+          client.participant.avatarAppearance = msg.avatarAppearance;
+          if (AVATAR_COAT_PALETTE.includes(msg.avatarAppearance.coatColorHex)) {
+            client.participant.avatarColorHex = msg.avatarAppearance.coatColorHex;
+          }
+        } else if (AVATAR_COAT_PALETTE.includes(msg.avatarColorHex)) {
           client.participant.avatarColorHex = msg.avatarColorHex;
+        }
+        if (msg.vehicleAppearance) {
+          client.participant.vehicleAppearance = msg.vehicleAppearance;
         }
         client.participant.statusMessage = msg.statusMessage;
         client.participant.updatedAt = currentMs;

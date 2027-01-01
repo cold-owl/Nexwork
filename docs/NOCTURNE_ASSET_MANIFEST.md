@@ -53,7 +53,7 @@ All mineral pigments are calibrated in `src/lib/nocturneArtDirection.ts` and mir
 
 ## 4. Bundled Local Assets (`public/assets/` & `src/lib/worldAssetManifest.ts`)
 
-All 17 manifest entries (16 local files + bundled meshopt decoder) load strictly from local first-party paths with zero external CDN dependencies. Licensing details are maintained in [ASSET_LICENSING_POLICY.md](./ASSET_LICENSING_POLICY.md).
+All 67 manifest entries (66 local files + bundled meshopt decoder) load strictly from local first-party paths with zero external CDN dependencies. Licensing details are maintained in [ASSET_LICENSING_POLICY.md](./ASSET_LICENSING_POLICY.md).
 
 ### 3D Models (GLB)
 - `model:landmark-nexus-waystone` → `public/assets/models/nexus-waystone.glb`
@@ -63,12 +63,29 @@ All 17 manifest entries (16 local files + bundled meshopt decoder) load strictly
 - `model:prop-lounge-planter` → `public/assets/models/lounge-planter.glb`
 - `model:prop-transit-kiosk` → `public/assets/models/transit-kiosk.glb`
 
-### Textures (PNG)
-- `tex:stone-travertine` → `public/assets/textures/travertine-albedo.png`
-- `tex:timber-warm-oak` → `public/assets/textures/warm-oak-albedo.png`
-- `tex:concrete-architectural` → `public/assets/textures/architectural-concrete-albedo.png`
-- `tex:plaza-terrazzo` → `public/assets/textures/plaza-terrazzo-albedo.png`
-- `tex:stone-normal` → `public/assets/textures/stone-normal.png`
+### Seamless PBR Texture Sets (14 Material Families + Specialty Maps, 55 PNGs)
+Every texture set is registered in `WORLD_TEXTURE_SETS` and actively bound onto `NocturneMaterialLibrary` materials by `worldAssetPipeline.bindTextureSets(...)` in `SpatialWorldCanvas.tsx`. Packed ORM maps use glTF channel layout (`R = AO`, `G = Roughness`, `B = Metalness`, linear color space). Color/emissive maps declare `srgb`; normal, ORM, height, and alpha maps declare `linear`.
+
+1. **Titanium** (`titanium-{albedo,normal,orm}.png`, 256×256)
+2. **Brushed Aluminium** (`brushed-aluminium-albedo.png`, `brushed-metal-{normal,orm}.png`, 256×256)
+3. **Gunmetal** (`gunmetal-{albedo,normal,orm}.png`, 256×256)
+4. **Carbon Composite** (`carbon-composite-{albedo,normal,orm}.png`, 256×256)
+5. **Structural Concrete** (`architectural-concrete-{albedo,orm}.png`, `stone-normal.png`, `structural-concrete-height.png`, 256×256; hero `architecturalStoneDetail` displacement)
+6. **Ceramic Cladding** (`ceramic-cladding-{albedo,normal,orm}.png`, 256×256)
+7. **Futuristic Architectural Panels** (`architectural-panel-{albedo,normal,orm,emissive}.png`, 256×256)
+8. **Smart Glass** (`smart-glass-{albedo,normal,orm,emissive}.png`, 256×256)
+9. **Reflective Glass** (`reflective-glass-{albedo,normal,orm}.png`, 256×256)
+10. **Industrial Flooring** (`industrial-flooring-{albedo,normal,orm}.png`, 256×256)
+11. **Roads and Pavement** (`asphalt-{albedo,normal,orm}.png`, 256×256)
+12. **Water** (`water-{albedo,normal,orm}.png`, 256×256)
+13. **Vegetation** (`vegetation-{albedo,normal,orm}.png`, 256×256)
+14. **Interior Architectural Materials** (`warm-oak-albedo.png` 512×512, `warm-oak-{normal,orm}.png` 256×256)
+
+**Specialty heritage sets:** `travertine-{albedo,orm}.png` + `stone-normal.png`, `plaza-terrazzo-albedo.png` (512×512), `perforated-grille-alpha.png` (256×256).
+
+**Constrained-tier 128×128 variants** (box-filtered albedo & renormalized tangent-space normal, selected on `balanced`): `travertine-albedo-low.png`, `warm-oak-albedo-low.png`, `architectural-concrete-albedo-low.png`, `architectural-panel-albedo-low.png`, `asphalt-albedo-low.png`, `water-normal-low.png`.
+
+**KTX2 / Basis Universal note:** Runtime `KTX2Loader` prefers verified local `.ktx2` companions when present and GPU-supported, falling back transparently to lossless local PNGs. Optional `--with-ktx2` encoding in `scripts/generate-world-assets.mjs` invokes `toktx`/`basisu` when installed on `PATH` and skips honestly when CLI encoders are unavailable.
 
 ### Environment & Decoders
 - `env:draftwork-twilight` → `public/assets/env/draftwork-twilight.hdr`

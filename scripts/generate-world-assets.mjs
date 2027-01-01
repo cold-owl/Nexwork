@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import { execFileSync } from 'node:child_process';
 
 const ROOT = process.cwd();
 const ASSETS_DIR = path.join(ROOT, 'public', 'assets');
@@ -296,12 +297,12 @@ function generateStoneNormalMap(size = 256) {
   for (let y = 0; y < size; y++) {
     const r = Math.floor(y / rowH);
     const ly = y % rowH;
-    const isHJoint = ly < 3 || ly === rowH - 1;
+    const isHJoint = ly < 2 || ly >= rowH - 2;
     for (let x = 0; x < size; x++) {
       const stagger = r % 2 === 1 ? colW * 0.5 : 0;
       const sx = (x + stagger) % size;
       const lx = sx % colW;
-      const isVJoint = lx < 3;
+      const isVJoint = lx < 2 || lx >= colW - 2;
       const bevelH = Math.min(ly, rowH - 1 - ly);
       const bevelV = Math.min(lx, colW - 1 - lx);
       const bevel = Math.min(1, Math.min(bevelH, bevelV) / 6);
@@ -477,10 +478,10 @@ function generateWarmOakMaps(size = 256) {
   for (let y = 0; y < size; y++) {
     const p = Math.floor(y / plankH);
     const ly = y % plankH;
-    const isSeam = ly < 2 || ly === plankH - 1;
+    const isSeam = ly < 2 || ly >= plankH - 2;
     const phase = phases[p];
     for (let x = 0; x < size; x++) {
-      const endJoint = (x + p * 173) % 128 < 2;
+      const endJoint = (x + p * 173) % 128 < 2 || (x + p * 173) % 128 >= 126;
       const u = x / size;
       const ny = ly / plankH;
       const ring = Math.sin((ny * 14 + Math.sin(u * Math.PI * 4 + phase) * 0.9) * Math.PI);
@@ -507,9 +508,9 @@ function generateBrushedMetalMaps(size = 256) {
   const orm = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y++) {
     const rowStreak = (rng() - 0.5) * 0.14;
-    const hSeam = y < 2 || y === size - 1;
+    const hSeam = y < 2 || y >= size - 2;
     for (let x = 0; x < size; x++) {
-      const vSeam = x < 2 || x === size - 1;
+      const vSeam = x < 2 || x >= size - 2;
       const seam = hSeam || vSeam;
       const u = x / size;
       const v = y / size;
@@ -1046,6 +1047,640 @@ function buildTransitKioskGlb() {
 }
 
 // ---------------------------------------------------------------------------
+// Additional Seamless 14-Family PBR Texture Set Generators (pure Node)
+// ---------------------------------------------------------------------------
+function encodeHeightGrayPng(size, height) {
+  const rgba = Buffer.alloc(size * size * 4);
+  for (let i = 0; i < size * size; i++) {
+    const v = clampByte(height[i] * 255);
+    const idx = i * 4;
+    rgba[idx] = v;
+    rgba[idx + 1] = v;
+    rgba[idx + 2] = v;
+    rgba[idx + 3] = 255;
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+function downsampleRgba(srcSize, srcRgba, dstSize) {
+  const factor = Math.max(1, Math.floor(srcSize / dstSize));
+  const dst = Buffer.alloc(dstSize * dstSize * 4);
+  const inv = 1 / (factor * factor);
+  for (let y = 0; y < dstSize; y++) {
+    for (let x = 0; x < dstSize; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let dy = 0; dy < factor; dy++) {
+        for (let dx = 0; dx < factor; dx++) {
+          const sx = Math.min(srcSize - 1, x * factor + dx);
+          const sy = Math.min(srcSize - 1, y * factor + dy);
+          const si = (sy * srcSize + sx) * 4;
+          r += srcRgba[si];
+          g += srcRgba[si + 1];
+          b += srcRgba[si + 2];
+          a += srcRgba[si + 3];
+        }
+      }
+      const di = (y * dstSize + x) * 4;
+      dst[di] = clampByte(r * inv);
+      dst[di + 1] = clampByte(g * inv);
+      dst[di + 2] = clampByte(b * inv);
+      dst[di + 3] = clampByte(a * inv);
+    }
+  }
+  return dst;
+}
+
+function downsampleNormalRgba(srcSize, srcRgba, dstSize) {
+  const factor = Math.max(1, Math.floor(srcSize / dstSize));
+  const dst = Buffer.alloc(dstSize * dstSize * 4);
+  for (let y = 0; y < dstSize; y++) {
+    for (let x = 0; x < dstSize; x++) {
+      let nx = 0;
+      let ny = 0;
+      let nz = 0;
+      for (let dy = 0; dy < factor; dy++) {
+        for (let dx = 0; dx < factor; dx++) {
+          const sx = Math.min(srcSize - 1, x * factor + dx);
+          const sy = Math.min(srcSize - 1, y * factor + dy);
+          const si = (sy * srcSize + sx) * 4;
+          nx += (srcRgba[si] / 255) * 2 - 1;
+          ny += (srcRgba[si + 1] / 255) * 2 - 1;
+          nz += (srcRgba[si + 2] / 255) * 2 - 1;
+        }
+      }
+      const invLen = 1 / Math.max(1e-6, Math.hypot(nx, ny, nz));
+      const di = (y * dstSize + x) * 4;
+      dst[di] = clampByte((nx * invLen * 0.5 + 0.5) * 255);
+      dst[di + 1] = clampByte((ny * invLen * 0.5 + 0.5) * 255);
+      dst[di + 2] = clampByte((nz * invLen * 0.5 + 0.5) * 255);
+      dst[di + 3] = 255;
+    }
+  }
+  return dst;
+}
+
+function heightToNormalRgba(size, height, strength = 2.6) {
+  const sample = (x, y) => height[((y + size) % size) * size + ((x + size) % size)];
+  const rgba = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx =
+        (sample(x + 1, y - 1) + 2 * sample(x + 1, y) + sample(x + 1, y + 1) -
+          (sample(x - 1, y - 1) + 2 * sample(x - 1, y) + sample(x - 1, y + 1))) *
+        strength;
+      const dy =
+        (sample(x - 1, y + 1) + 2 * sample(x, y + 1) + sample(x + 1, y + 1) -
+          (sample(x - 1, y - 1) + 2 * sample(x, y - 1) + sample(x + 1, y - 1))) *
+        strength;
+      const dz = 1;
+      const invLen = 1 / Math.hypot(dx, dy, dz);
+      const idx = (y * size + x) * 4;
+      rgba[idx] = clampByte(((-dx * invLen) * 0.5 + 0.5) * 255);
+      rgba[idx + 1] = clampByte(((-dy * invLen) * 0.5 + 0.5) * 255);
+      rgba[idx + 2] = clampByte(((dz * invLen) * 0.5 + 0.5) * 255);
+      rgba[idx + 3] = 255;
+    }
+  }
+  return rgba;
+}
+
+function decodePngRgbaUnfiltered(pngBuf) {
+  const width = pngBuf.readUInt32BE(16);
+  const height = pngBuf.readUInt32BE(20);
+  let off = 8;
+  const idatChunks = [];
+  while (off < pngBuf.length) {
+    const len = pngBuf.readUInt32BE(off);
+    const type = pngBuf.subarray(off + 4, off + 8).toString('ascii');
+    if (type === 'IDAT') idatChunks.push(pngBuf.subarray(off + 8, off + 8 + len));
+    off += 12 + len;
+    if (type === 'IEND') break;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  const stride = width * 4;
+  const rgba = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    raw.copy(rgba, y * stride, y * (stride + 1) + 1, (y + 1) * (stride + 1));
+  }
+  return { width, height, rgba };
+}
+
+function generateTitaniumMaps(size = 256) {
+  const rng = makeRng(110017);
+  const brush = makePeriodicGrid(rng, 32);
+  const macro = makePeriodicGrid(rng, 8);
+  const albedo = Buffer.alloc(size * size * 4);
+  const orm = Buffer.alloc(size * size * 4);
+  const height = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const hSeam = y < 2 || y >= size - 2;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const vSeam = x < 2 || x >= size - 2;
+      const seam = hSeam || vSeam;
+      const grain = samplePeriodic(brush, 32, u * 0.5, v * 8.0);
+      const tone = samplePeriodic(macro, 8, u, v);
+      const band = Math.sin(v * Math.PI * 2 * 24) * 0.015;
+      const base = seam ? 168 : 216 + tone * 14 + grain * 18 + band * 120;
+      const idx = (y * size + x) * 4;
+      albedo[idx] = clampByte(base - 4);
+      albedo[idx + 1] = clampByte(base + 1);
+      albedo[idx + 2] = clampByte(base + 10);
+      albedo[idx + 3] = 255;
+      height[y * size + x] = seam ? 0.2 : 0.62 + grain * 0.07 + band;
+      orm[idx] = clampByte(seam ? 168 : 248 + grain * 8);
+      orm[idx + 1] = clampByte(seam ? 162 : 76 + grain * 26 + tone * 16);
+      orm[idx + 2] = clampByte(seam ? 215 : 244 + grain * 8);
+      orm[idx + 3] = 255;
+    }
+  }
+  return {
+    albedo: encodePngRgba(size, size, albedo),
+    normal: encodePngRgba(size, size, heightToNormalRgba(size, height, 2.2)),
+    orm: encodePngRgba(size, size, orm),
+  };
+}
+
+function generateBrushedAluminiumAlbedo(size = 256) {
+  const rng = makeRng(110051);
+  const brush = makePeriodicGrid(rng, 32);
+  const macro = makePeriodicGrid(rng, 8);
+  const albedo = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const hSeam = y < 2 || y >= size - 2;
+    const streak = Math.sin(v * Math.PI * 2 * 48) * 5;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const vSeam = x < 2 || x >= size - 2;
+      const seam = hSeam || vSeam;
+      const fine = samplePeriodic(brush, 32, u * 0.5, v * 6.0);
+      const tone = samplePeriodic(macro, 8, u, v);
+      const base = seam ? 162 : 210 + tone * 12 + fine * 18 + streak;
+      const idx = (y * size + x) * 4;
+      albedo[idx] = clampByte(base - 3);
+      albedo[idx + 1] = clampByte(base + 1);
+      albedo[idx + 2] = clampByte(base + 7);
+      albedo[idx + 3] = 255;
+    }
+  }
+  return encodePngRgba(size, size, albedo);
+}
+
+function generateGunmetalMaps(size = 256) {
+  const rng = makeRng(110119);
+  const brush = makePeriodicGrid(rng, 32);
+  const grit = makePeriodicGrid(rng, 64);
+  const albedo = Buffer.alloc(size * size * 4);
+  const orm = Buffer.alloc(size * size * 4);
+  const height = new Float32Array(size * size);
+  const tile = size / 2;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const ly = y % tile;
+    const hSeam = ly < 2 || ly >= tile - 2;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const lx = x % tile;
+      const vSeam = lx < 2 || lx >= tile - 2;
+      const bevel = Math.min(1, Math.min(ly, tile - 1 - ly, lx, tile - 1 - lx) / 5);
+      const seam = hSeam || vSeam;
+      const b = samplePeriodic(brush, 32, u * 2.0, v * 0.5);
+      const g = samplePeriodic(grit, 64, u, v);
+      const base = seam ? 104 : 152 + b * 14 + g * 12;
+      const idx = (y * size + x) * 4;
+      albedo[idx] = clampByte(base - 6);
+      albedo[idx + 1] = clampByte(base);
+      albedo[idx + 2] = clampByte(base + 12);
+      albedo[idx + 3] = 255;
+      height[y * size + x] = seam ? 0.16 : 0.48 + bevel * 0.22 + b * 0.04 + g * 0.05;
+      orm[idx] = clampByte(seam ? 148 : 238 + g * 16);
+      orm[idx + 1] = clampByte(seam ? 196 : 102 + g * 34 + b * 24);
+      orm[idx + 2] = clampByte(seam ? 204 : 232 + g * 14);
+      orm[idx + 3] = 255;
+    }
+  }
+  return {
+    albedo: encodePngRgba(size, size, albedo),
+    normal: encodePngRgba(size, size, heightToNormalRgba(size, height, 2.5)),
+    orm: encodePngRgba(size, size, orm),
+  };
+}
+
+function generateCarbonCompositeMaps(size = 256) {
+  const rng = makeRng(110183);
+  const micro = makePeriodicGrid(rng, 32);
+  const albedo = Buffer.alloc(size * size * 4);
+  const orm = Buffer.alloc(size * size * 4);
+  const height = new Float32Array(size * size);
+  const cells = 16; // 2x2 diagonal twill tiles cleanly across power-of-2
+  const cell = size / cells;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const cy = Math.floor(y / cell);
+    const ly = (y % cell) / cell;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const cx = Math.floor(x / cell);
+      const lx = (x % cell) / cell;
+      const phase = (cx + cy) % 4;
+      const isWarp = phase < 2;
+      const fiberCoord = isWarp ? lx : ly;
+      const alongCoord = isWarp ? ly : lx;
+      const crown = Math.sin(fiberCoord * Math.PI);
+      const strand = Math.sin(alongCoord * Math.PI * 6) * 0.04;
+      const sheenShift = isWarp ? 12 : -10;
+      const n = samplePeriodic(micro, 32, u, v);
+      const base = 114 + sheenShift + crown * 28 + strand * 40 + n * 10;
+      const idx = (y * size + x) * 4;
+      albedo[idx] = clampByte(base - 4);
+      albedo[idx + 1] = clampByte(base);
+      albedo[idx + 2] = clampByte(base + 8);
+      albedo[idx + 3] = 255;
+      height[y * size + x] = 0.25 + crown * 0.55 + strand;
+      orm[idx] = clampByte(178 + crown * 70);
+      orm[idx + 1] = clampByte(isWarp ? 78 + (1 - crown) * 48 : 108 + (1 - crown) * 46);
+      orm[idx + 2] = clampByte(isWarp ? 124 : 96);
+      orm[idx + 3] = 255;
+    }
+  }
+  return {
+    albedo: encodePngRgba(size, size, albedo),
+    normal: encodePngRgba(size, size, heightToNormalRgba(size, height, 2.8)),
+    orm: encodePngRgba(size, size, orm),
+  };
+}
+
+function generateStructuralConcreteHeight(size = 256) {
+  const rng = makeRng(350377);
+  const grain = makePeriodicGrid(rng, 32);
+  const height = new Float32Array(size * size);
+  const bands = 4;
+  const bandH = size / bands;
+  for (let y = 0; y < size; y++) {
+    const b = Math.floor(y / bandH);
+    const ly = y % bandH;
+    const hSeam = ly < 2 || ly >= bandH - 2;
+    const vBevelH = Math.min(ly, bandH - 1 - ly);
+    for (let x = 0; x < size; x++) {
+      const lx = (x + b * 64) % 128;
+      const vSeam = lx < 2 || lx >= 126;
+      const vBevelV = Math.min(lx, 127 - lx);
+      const bevel = Math.min(1, Math.min(vBevelH, vBevelV) / 5);
+      const n = samplePeriodic(grain, 32, x / size, y / size);
+      height[y * size + x] = hSeam || vSeam ? 0.12 : 0.48 + bevel * 0.3 + n * 0.1;
+    }
+  }
+  for (let b = 0; b < bands; b++) {
+    const cy = Math.floor(b * bandH + bandH * 0.5);
+    for (const cxRaw of [32, 160]) {
+      const cx = (cxRaw + b * 64) % size;
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= 9) {
+            const wx = (cx + dx + size) % size;
+            const wy = (cy + dy + size) % size;
+            height[wy * size + wx] = 0.06 + (d2 / 9) * 0.12;
+          }
+        }
+      }
+    }
+  }
+  return encodeHeightGrayPng(size, height);
+}
+
+function generateCeramicCladdingMaps(size = 256) {
+  const rng = makeRng(110237);
+  const glaze = makePeriodicGrid(rng, 16);
+  const albedo = Buffer.alloc(size * size * 4);
+  const orm = Buffer.alloc(size * size * 4);
+  const height = new Float32Array(size * size);
+  const rows = 4;
+  const cols = 4;
+  const rowH = size / rows;
+  const colW = size / cols;
+  const tileTint = Array.from({ length: rows * cols }, () => (rng() - 0.5) * 10);
+  for (let y = 0; y < size; y++) {
+    const r = Math.floor(y / rowH);
+    const ly = y % rowH;
+    const hJoint = ly < 2 || ly >= rowH - 2;
+    for (let x = 0; x < size; x++) {
+      const sx = (x + (r % 2 === 1 ? colW * 0.5 : 0)) % size;
+      const c = Math.floor(sx / colW);
+      const lx = sx % colW;
+      const vJoint = lx < 2 || lx >= colW - 2;
+      const joint = hJoint || vJoint;
+      const bevel = Math.min(1, Math.min(ly, rowH - 1 - ly, lx, colW - 1 - lx) / 4);
+      const g = samplePeriodic(glaze, 16, x / size, y / size);
+      const t = tileTint[r * cols + c];
+      const idx = (y * size + x) * 4;
+      if (joint) {
+        albedo[idx] = 148;
+        albedo[idx + 1] = 158;
+        albedo[idx + 2] = 172;
+      } else {
+        const v = 228 + t + g * 10;
+        albedo[idx] = clampByte(v - 2);
+        albedo[idx + 1] = clampByte(v + 1);
+        albedo[idx + 2] = clampByte(v + 6);
+      }
+      albedo[idx + 3] = 255;
+      height[y * size + x] = joint ? 0.14 : 0.6 + bevel * 0.25 + g * 0.03;
+      orm[idx] = clampByte(joint ? 148 : 248 + g * 6);
+      orm[idx + 1] = clampByte(joint ? 222 : 58 + g * 20);
+      orm[idx + 2] = 0;
+      orm[idx + 3] = 255;
+    }
+  }
+  return {
+    albedo: encodePngRgba(size, size, albedo),
+    normal: encodePngRgba(size, size, heightToNormalRgba(size, height, 2.4)),
+    orm: encodePngRgba(size, size, orm),
+  };
+}
+
+function generateArchitecturalPanelMaps(size = 256) {
+  const rng = makeRng(110311);
+  const grain = makePeriodicGrid(rng, 32);
+  const albedo = Buffer.alloc(size * size * 4);
+  const orm = Buffer.alloc(size * size * 4);
+  const emissive = Buffer.alloc(size * size * 4);
+  const height = new Float32Array(size * size);
+  const tile = size / 2;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const ly = y % tile;
+    const isHChannel = ly < 3 || ly >= tile - 2;
+    const isLedLine = ly === 5;
+    const isLouver = ly >= tile * 0.62 && ly <= tile * 0.84 && (ly % 6 < 2);
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const lx = x % tile;
+      const isVChannel = lx < 3 || lx >= tile - 2;
+      const channel = isHChannel || isVChannel;
+      const bevel = Math.min(1, Math.min(ly, tile - 1 - ly, lx, tile - 1 - lx) / 6);
+      const isBolt =
+        ((lx === 10 || lx === tile - 10) && (ly === 12 || ly === tile - 12));
+      const g = samplePeriodic(grain, 32, u, v);
+      const idx = (y * size + x) * 4;
+      const base = channel ? 116 : isLouver ? 132 : isBolt ? 96 : 196 + g * 12;
+      albedo[idx] = clampByte(base - 4);
+      albedo[idx + 1] = clampByte(base + 2);
+      albedo[idx + 2] = clampByte(base + 12);
+      albedo[idx + 3] = 255;
+
+      height[y * size + x] = channel ? 0.14 : isBolt ? 0.28 : isLouver ? 0.34 : 0.62 + bevel * 0.24 + g * 0.04;
+      orm[idx] = clampByte(channel ? 136 : isLouver ? 168 : isBolt ? 150 : 244 + g * 10);
+      orm[idx + 1] = clampByte(channel ? 192 : isLouver ? 174 : 108 + g * 28);
+      orm[idx + 2] = clampByte(channel ? 112 : isLouver ? 186 : 198 + g * 18);
+      orm[idx + 3] = 255;
+
+      // Restrained architectural seam pin-light on upper edge only
+      const glow = isLedLine && lx >= 18 && lx <= tile - 18 && (lx % 12 < 8);
+      emissive[idx] = glow ? 56 : 0;
+      emissive[idx + 1] = glow ? 168 : 0;
+      emissive[idx + 2] = glow ? 235 : 0;
+      emissive[idx + 3] = 255;
+    }
+  }
+  return {
+    albedo: encodePngRgba(size, size, albedo),
+    normal: encodePngRgba(size, size, heightToNormalRgba(size, height, 2.7)),
+    orm: encodePngRgba(size, size, orm),
+    emissive: encodePngRgba(size, size, emissive),
+  };
+}
+
+function generateSmartGlassMaps(size = 256) {
+  const rng = makeRng(110359);
+  const wave = makePeriodicGrid(rng, 16);
+  const albedo = Buffer.alloc(size * size * 4);
+  const orm = Buffer.alloc(size * size * 4);
+  const emissive = Buffer.alloc(size * size * 4);
+  const height = new Float32Array(size * size);
+  const pane = size / 2;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const ly = y % pane;
+    const hMullion = ly < 3 || ly >= pane - 3;
+    const hBand = ly >= Math.floor(pane * 0.46) && ly <= Math.floor(pane * 0.54);
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const lx = x % pane;
+      const vMullion = lx < 3 || lx >= pane - 3;
+      const mullion = hMullion || vMullion;
+      const trace = !mullion && ((lx % 16 === 0 && ly > 12 && ly < pane - 12) || (ly === Math.floor(pane * 0.5) && lx % 8 < 5));
+      const w = samplePeriodic(wave, 16, u, v);
+      const idx = (y * size + x) * 4;
+      if (mullion) {
+        albedo[idx] = 88;
+        albedo[idx + 1] = 104;
+        albedo[idx + 2] = 128;
+      } else {
+        albedo[idx] = clampByte(118 + w * 14 + (hBand ? 12 : 0));
+        albedo[idx + 1] = clampByte(174 + w * 16 + (hBand ? 16 : 0));
+        albedo[idx + 2] = clampByte(218 + w * 14 + (hBand ? 14 : 0));
+      }
+      albedo[idx + 3] = 255;
+      height[y * size + x] = mullion ? 0.72 : 0.42 + w * 0.03;
+      orm[idx] = clampByte(mullion ? 210 : 250);
+      orm[idx + 1] = clampByte(mullion ? 132 : 24 + (hBand ? 12 : 0) + Math.abs(w) * 18);
+      orm[idx + 2] = clampByte(mullion ? 216 : 28);
+      orm[idx + 3] = 255;
+      emissive[idx] = trace ? 48 : 0;
+      emissive[idx + 1] = trace ? 148 : 0;
+      emissive[idx + 2] = trace ? 214 : 0;
+      emissive[idx + 3] = 255;
+    }
+  }
+  return {
+    albedo: encodePngRgba(size, size, albedo),
+    normal: encodePngRgba(size, size, heightToNormalRgba(size, height, 1.9)),
+    orm: encodePngRgba(size, size, orm),
+    emissive: encodePngRgba(size, size, emissive),
+  };
+}
+
+function generateReflectiveGlassMaps(size = 256) {
+  const rng = makeRng(110419);
+  const bow = makePeriodicGrid(rng, 8);
+  const albedo = Buffer.alloc(size * size * 4);
+  const orm = Buffer.alloc(size * size * 4);
+  const height = new Float32Array(size * size);
+  const pane = size / 2;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const ly = y % pane;
+    const hJoint = ly < 2 || ly >= pane - 2;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const lx = x % pane;
+      const vJoint = lx < 2 || lx >= pane - 2;
+      const joint = hJoint || vJoint;
+      const w = samplePeriodic(bow, 8, u, v);
+      const paneTint = ((Math.floor(x / pane) + Math.floor(y / pane)) % 2) * 6;
+      const idx = (y * size + x) * 4;
+      if (joint) {
+        albedo[idx] = 74;
+        albedo[idx + 1] = 88;
+        albedo[idx + 2] = 108;
+      } else {
+        albedo[idx] = clampByte(168 + paneTint + w * 14);
+        albedo[idx + 1] = clampByte(206 + paneTint + w * 12);
+        albedo[idx + 2] = clampByte(234 + paneTint + w * 10);
+      }
+      albedo[idx + 3] = 255;
+      height[y * size + x] = joint ? 0.28 : 0.56 + w * 0.04;
+      orm[idx] = clampByte(joint ? 172 : 252);
+      orm[idx + 1] = clampByte(joint ? 176 : 14 + Math.abs(w) * 14);
+      orm[idx + 2] = clampByte(joint ? 18 : 96 + paneTint * 2);
+      orm[idx + 3] = 255;
+    }
+  }
+  return {
+    albedo: encodePngRgba(size, size, albedo),
+    normal: encodePngRgba(size, size, heightToNormalRgba(size, height, 1.4)),
+    orm: encodePngRgba(size, size, orm),
+  };
+}
+
+function generateIndustrialFlooringMaps(size = 256) {
+  const rng = makeRng(110491);
+  const grit = makePeriodicGrid(rng, 32);
+  const albedo = Buffer.alloc(size * size * 4);
+  const orm = Buffer.alloc(size * size * 4);
+  const height = new Float32Array(size * size);
+  const tile = size / 2;
+  const studStep = tile / 8;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const ly = y % tile;
+    const hJoint = ly < 2 || ly >= tile - 2;
+    const sy = ((ly % studStep) / studStep) - 0.5;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const lx = x % tile;
+      const vJoint = lx < 2 || lx >= tile - 2;
+      const joint = hJoint || vJoint;
+      const sx = ((lx % studStep) / studStep) - 0.5;
+      const d = Math.hypot(sx, sy);
+      const stud = !joint && d < 0.28 ? 1 - (d / 0.28) * 0.25 : 0;
+      const g = samplePeriodic(grit, 32, u, v);
+      const base = joint ? 58 : 88 + stud * 22 + g * 18;
+      const idx = (y * size + x) * 4;
+      albedo[idx] = clampByte(base - 2);
+      albedo[idx + 1] = clampByte(base + 3);
+      albedo[idx + 2] = clampByte(base + 11);
+      albedo[idx + 3] = 255;
+      height[y * size + x] = joint ? 0.14 : 0.44 + stud * 0.36 + g * 0.06;
+      orm[idx] = clampByte(joint ? 132 : stud > 0 ? 246 : 216 + g * 16);
+      orm[idx + 1] = clampByte(joint ? 240 : stud > 0 ? 186 : 214 + g * 24);
+      orm[idx + 2] = 0;
+      orm[idx + 3] = 255;
+    }
+  }
+  return {
+    albedo: encodePngRgba(size, size, albedo),
+    normal: encodePngRgba(size, size, heightToNormalRgba(size, height, 2.8)),
+    orm: encodePngRgba(size, size, orm),
+  };
+}
+
+function generateWaterMaps(size = 256) {
+  const rng = makeRng(110567);
+  const g1 = makePeriodicGrid(rng, 16);
+  const g2 = makePeriodicGrid(rng, 32);
+  const albedo = Buffer.alloc(size * size * 4);
+  const orm = Buffer.alloc(size * size * 4);
+  const height = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const w1 = samplePeriodic(g1, 16, u, v);
+      const w2 = samplePeriodic(g2, 32, u, v);
+      const swell = Math.sin(u * Math.PI * 2 * 4 + v * Math.PI * 2 * 2) * 0.12
+        + Math.cos(v * Math.PI * 2 * 6 - u * Math.PI * 2 * 2) * 0.09;
+      const h = 0.5 + swell + w1 * 0.32 + w2 * 0.16;
+      height[y * size + x] = h;
+      const caustic = Math.max(0, Math.min(1, (h - 0.35) * 1.45));
+      const idx = (y * size + x) * 4;
+      albedo[idx] = clampByte(62 + caustic * 44);
+      albedo[idx + 1] = clampByte(142 + caustic * 56);
+      albedo[idx + 2] = clampByte(188 + caustic * 48);
+      albedo[idx + 3] = 255;
+      orm[idx] = clampByte(246 + caustic * 8);
+      orm[idx + 1] = clampByte(14 + (1 - caustic) * 16);
+      orm[idx + 2] = clampByte(26 + caustic * 10);
+      orm[idx + 3] = 255;
+    }
+  }
+  const normalRgba = heightToNormalRgba(size, height, 2.2);
+  return {
+    albedo: encodePngRgba(size, size, albedo),
+    normal: encodePngRgba(size, size, normalRgba),
+    normalRgba,
+    orm: encodePngRgba(size, size, orm),
+  };
+}
+
+function generateVegetationMaps(size = 256) {
+  const rng = makeRng(110629);
+  const macro = makePeriodicGrid(rng, 16);
+  const tuft = makePeriodicGrid(rng, 64);
+  const albedo = Buffer.alloc(size * size * 4);
+  const orm = Buffer.alloc(size * size * 4);
+  const height = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const m = samplePeriodic(macro, 16, u, v);
+      const t = samplePeriodic(tuft, 64, u, v);
+      const blade = Math.sin((u * 32 + t * 2.5) * Math.PI * 2) * 0.08 + Math.cos((v * 32 - m * 2.0) * Math.PI * 2) * 0.06;
+      const h = Math.max(0, Math.min(1, 0.5 + m * 0.3 + t * 0.38 + blade));
+      height[y * size + x] = h;
+      const idx = (y * size + x) * 4;
+      albedo[idx] = clampByte(86 + m * 28 + t * 34);
+      albedo[idx + 1] = clampByte(136 + m * 36 + t * 44);
+      albedo[idx + 2] = clampByte(96 + m * 20 + t * 26);
+      albedo[idx + 3] = 255;
+      orm[idx] = clampByte(168 + h * 78);
+      orm[idx + 1] = clampByte(208 + (1 - h) * 34);
+      orm[idx + 2] = 0;
+      orm[idx + 3] = 255;
+    }
+  }
+  return {
+    albedo: encodePngRgba(size, size, albedo),
+    normal: encodePngRgba(size, size, heightToNormalRgba(size, height, 2.6)),
+    orm: encodePngRgba(size, size, orm),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Optional CLI KTX2/Basis Universal encoding (only when toktx or basisu exists)
+// ---------------------------------------------------------------------------
+function detectKtx2Encoder() {
+  for (const bin of ['toktx', 'basisu']) {
+    try {
+      execFileSync(bin, ['--version'], { stdio: 'ignore' });
+      return bin;
+    } catch {
+      // Binary not installed in this environment
+    }
+  }
+  return null;
+}
+
+const wantsKtx2 = process.argv.includes('--with-ktx2');
+
+// ---------------------------------------------------------------------------
 // Execute generation & record exact SHA-256 + byte lengths
 // ---------------------------------------------------------------------------
 const checksums = {};
@@ -1067,18 +1702,24 @@ writeTracked('/assets/models/workstation-console.glb', buildWorkstationConsoleGl
 writeTracked('/assets/models/lounge-planter.glb', buildLoungePlanterGlb());
 writeTracked('/assets/models/transit-kiosk.glb', buildTransitKioskGlb());
 
-console.log('Generating seamless power-of-2 architectural textures & packed PBR sets…');
-writeTracked('/assets/textures/travertine-albedo.png', generateTravertineTexture(512));
+console.log('Generating seamless power-of-2 architectural textures & 14-family PBR sets…');
+// Heritage / existing named architectural sets (preserved for backward compatibility)
+const travertineAlbedoPng = generateTravertineTexture(512);
+writeTracked('/assets/textures/travertine-albedo.png', travertineAlbedoPng);
 writeTracked('/assets/textures/travertine-orm.png', generateTravertineOrmTexture(256));
-writeTracked('/assets/textures/warm-oak-albedo.png', generateWarmOakTexture(512));
+const warmOakAlbedoPng = generateWarmOakTexture(512);
+writeTracked('/assets/textures/warm-oak-albedo.png', warmOakAlbedoPng);
 const warmOakMaps = generateWarmOakMaps(256);
 writeTracked('/assets/textures/warm-oak-normal.png', warmOakMaps.normal);
 writeTracked('/assets/textures/warm-oak-orm.png', warmOakMaps.orm);
-writeTracked('/assets/textures/architectural-concrete-albedo.png', generateConcreteTexture(256));
+const concreteAlbedoPng = generateConcreteTexture(256);
+writeTracked('/assets/textures/architectural-concrete-albedo.png', concreteAlbedoPng);
 writeTracked('/assets/textures/architectural-concrete-orm.png', generateConcreteOrmTexture(256));
+writeTracked('/assets/textures/structural-concrete-height.png', generateStructuralConcreteHeight(256));
 writeTracked('/assets/textures/plaza-terrazzo-albedo.png', generatePlazaTerrazzoTexture(512));
 writeTracked('/assets/textures/stone-normal.png', generateStoneNormalMap(256));
 const brushedMetalMaps = generateBrushedMetalMaps(256);
+writeTracked('/assets/textures/brushed-aluminium-albedo.png', generateBrushedAluminiumAlbedo(256));
 writeTracked('/assets/textures/brushed-metal-normal.png', brushedMetalMaps.normal);
 writeTracked('/assets/textures/brushed-metal-orm.png', brushedMetalMaps.orm);
 const asphaltMaps = generateAsphaltMaps(256);
@@ -1086,6 +1727,108 @@ writeTracked('/assets/textures/asphalt-albedo.png', asphaltMaps.albedo);
 writeTracked('/assets/textures/asphalt-normal.png', asphaltMaps.normal);
 writeTracked('/assets/textures/asphalt-orm.png', asphaltMaps.orm);
 writeTracked('/assets/textures/perforated-grille-alpha.png', generatePerforatedGrilleAlpha(256));
+
+// Complete remaining material families (14/14 families covered)
+const titaniumMaps = generateTitaniumMaps(256);
+writeTracked('/assets/textures/titanium-albedo.png', titaniumMaps.albedo);
+writeTracked('/assets/textures/titanium-normal.png', titaniumMaps.normal);
+writeTracked('/assets/textures/titanium-orm.png', titaniumMaps.orm);
+
+const gunmetalMaps = generateGunmetalMaps(256);
+writeTracked('/assets/textures/gunmetal-albedo.png', gunmetalMaps.albedo);
+writeTracked('/assets/textures/gunmetal-normal.png', gunmetalMaps.normal);
+writeTracked('/assets/textures/gunmetal-orm.png', gunmetalMaps.orm);
+
+const carbonMaps = generateCarbonCompositeMaps(256);
+writeTracked('/assets/textures/carbon-composite-albedo.png', carbonMaps.albedo);
+writeTracked('/assets/textures/carbon-composite-normal.png', carbonMaps.normal);
+writeTracked('/assets/textures/carbon-composite-orm.png', carbonMaps.orm);
+
+const ceramicMaps = generateCeramicCladdingMaps(256);
+writeTracked('/assets/textures/ceramic-cladding-albedo.png', ceramicMaps.albedo);
+writeTracked('/assets/textures/ceramic-cladding-normal.png', ceramicMaps.normal);
+writeTracked('/assets/textures/ceramic-cladding-orm.png', ceramicMaps.orm);
+
+const archPanelMaps = generateArchitecturalPanelMaps(256);
+writeTracked('/assets/textures/architectural-panel-albedo.png', archPanelMaps.albedo);
+writeTracked('/assets/textures/architectural-panel-normal.png', archPanelMaps.normal);
+writeTracked('/assets/textures/architectural-panel-orm.png', archPanelMaps.orm);
+writeTracked('/assets/textures/architectural-panel-emissive.png', archPanelMaps.emissive);
+
+const smartGlassMaps = generateSmartGlassMaps(256);
+writeTracked('/assets/textures/smart-glass-albedo.png', smartGlassMaps.albedo);
+writeTracked('/assets/textures/smart-glass-normal.png', smartGlassMaps.normal);
+writeTracked('/assets/textures/smart-glass-orm.png', smartGlassMaps.orm);
+writeTracked('/assets/textures/smart-glass-emissive.png', smartGlassMaps.emissive);
+
+const reflectiveGlassMaps = generateReflectiveGlassMaps(256);
+writeTracked('/assets/textures/reflective-glass-albedo.png', reflectiveGlassMaps.albedo);
+writeTracked('/assets/textures/reflective-glass-normal.png', reflectiveGlassMaps.normal);
+writeTracked('/assets/textures/reflective-glass-orm.png', reflectiveGlassMaps.orm);
+
+const industrialFloorMaps = generateIndustrialFlooringMaps(256);
+writeTracked('/assets/textures/industrial-flooring-albedo.png', industrialFloorMaps.albedo);
+writeTracked('/assets/textures/industrial-flooring-normal.png', industrialFloorMaps.normal);
+writeTracked('/assets/textures/industrial-flooring-orm.png', industrialFloorMaps.orm);
+
+const waterMaps = generateWaterMaps(256);
+writeTracked('/assets/textures/water-albedo.png', waterMaps.albedo);
+writeTracked('/assets/textures/water-normal.png', waterMaps.normal);
+writeTracked('/assets/textures/water-orm.png', waterMaps.orm);
+
+const vegetationMaps = generateVegetationMaps(256);
+writeTracked('/assets/textures/vegetation-albedo.png', vegetationMaps.albedo);
+writeTracked('/assets/textures/vegetation-normal.png', vegetationMaps.normal);
+writeTracked('/assets/textures/vegetation-orm.png', vegetationMaps.orm);
+
+// Constrained-hardware 128x128 lower-resolution variants (box-filter / renormalized normals)
+console.log('Generating 128x128 constrained-tier texture variants…');
+const writeLowColor = (srcPng, outRel) => {
+  const decoded = decodePngRgbaUnfiltered(srcPng);
+  const lowRgba = downsampleRgba(decoded.width, decoded.rgba, 128);
+  writeTracked(outRel, encodePngRgba(128, 128, lowRgba));
+};
+writeLowColor(travertineAlbedoPng, '/assets/textures/travertine-albedo-low.png');
+writeLowColor(warmOakAlbedoPng, '/assets/textures/warm-oak-albedo-low.png');
+writeLowColor(concreteAlbedoPng, '/assets/textures/architectural-concrete-albedo-low.png');
+writeLowColor(archPanelMaps.albedo, '/assets/textures/architectural-panel-albedo-low.png');
+writeLowColor(asphaltMaps.albedo, '/assets/textures/asphalt-albedo-low.png');
+writeTracked('/assets/textures/water-normal-low.png', encodePngRgba(128, 128, downsampleNormalRgba(256, waterMaps.normalRgba, 128)));
+
+if (wantsKtx2) {
+  const encoder = detectKtx2Encoder();
+  if (!encoder) {
+    console.log('NOTE: --with-ktx2 requested, but neither toktx nor basisu is installed on PATH; skipping KTX2 encoding and keeping lossless local PNG fallbacks.');
+  } else {
+    console.log(`Encoding KTX2 companions using ${encoder}…`);
+    for (const rel of Object.keys(checksums)) {
+      if (!rel.startsWith('/assets/textures/') || !rel.endsWith('.png')) continue;
+      const srcAbs = path.join(ROOT, 'public', rel.replace(/^\//, ''));
+      const outRel = rel.replace(/\.png$/, '.ktx2');
+      const outAbs = path.join(ROOT, 'public', outRel.replace(/^\//, ''));
+      const isLinear = /-(normal|orm|height|alpha)(-low)?\.png$/i.test(rel);
+      const args = encoder === 'toktx'
+        ? [
+            '--genmipmap',
+            '--t2',
+            ...(isLinear ? ['--encode', 'uastc', '--assign_oetf', 'linear'] : ['--encode', 'etc1s', '--assign_oetf', 'srgb']),
+            outAbs,
+            srcAbs,
+          ]
+        : [
+            '-ktx2',
+            '-mipmap',
+            ...(isLinear ? ['-uastc', '-linear'] : []),
+            '-output_file',
+            outAbs,
+            srcAbs,
+          ];
+      execFileSync(encoder, args, { stdio: 'inherit' });
+      const buf = fs.readFileSync(outAbs);
+      checksums[outRel] = { bytes: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex') };
+    }
+  }
+}
 
 console.log('Generating local Radiance RGBE HDR environment…');
 writeTracked('/assets/env/draftwork-twilight.hdr', generateTwilightHdr(128, 64));

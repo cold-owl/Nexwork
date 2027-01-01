@@ -79,13 +79,17 @@ import {
   collectRendererMetrics,
   computeAdaptivePixelRatio,
   computeGovernorResolutionScale,
+  computeSnappedShadowCenter,
   resolveArchitecturalGlassTier,
   resolveArchitecturalPbrTextureSize,
+  resolveRenderTierPath,
+  resolveShadowExtentForTier,
   resolveWorldGraphicsPreset,
+  shouldUpdateShadowMap,
 } from './engine/renderProfile';
 import { applyWorldLightingPreset } from './engine/worldLighting';
 import {
-  buildWorldEnvTarget,
+  createWorldEnvCache,
   releaseCanvasPointerCaptureSafely,
   releaseCanvasPointerLockSafely,
   resolvePreferredWorldProfile,
@@ -151,6 +155,7 @@ import {
   type Vec3Like,
 } from '../../lib/portalProjection';
 import {
+  QUALITY_ORDER,
   QUALITY_PROFILES,
   WORLD_ENVELOPE,
   classifyGpuClass,
@@ -183,9 +188,12 @@ import {
   getSurfacePhysics,
   interpolatePlayerPhysicsState,
   isColliderActive,
+  queryPhysicsWorldNearby,
+  registerDynamicCollider,
   stepDoors,
   stepElevators,
   stepPlayerPhysics,
+  unregisterDynamicCollider,
   type DoorState,
   type PlayerPhysicsState,
 } from '../../lib/nocturnePhysics';
@@ -254,6 +262,7 @@ import {
   NOCTURNE_TRANSIT_STATUS_EVENT,
   NOCTURNE_VIRTUAL_MOVE_EVENT,
   NOCTURNE_WORLD_LEAVE_EVENT,
+  NOCTURNE_PRESENCE_CORRECTION_EVENT,
   type ApproachParticipantEventDetail,
   type AtlasCommandDetail,
   type AtlasHoverPayload,
@@ -265,6 +274,7 @@ import {
   type NearbyInteractableSnapshot,
   type NocturneOrientationSnapshot,
   type OpenCollabEventDetail,
+  type PresenceCorrectionEventDetail,
   type SpatialInteractionStateSnapshot,
   type SpatialTransitionSnapshot,
   type TransitBoardRequest,
@@ -313,6 +323,15 @@ import {
   stepWorldTransformation,
 } from '../../lib/worldTransformation';
 import { createRemoteAvatarsLayer } from './remoteAvatarsLayer';
+import { createNpcTrafficLayer } from './npcTrafficLayer';
+import {
+  createDynamicCollisionStats,
+  createPlayerPedEntity,
+  createPlayerVehicleEntity,
+  solveDynamicCollisions,
+  type DynamicEntity,
+} from '../../lib/dynamicCollision';
+import type { AvatarAppearance, VehicleAppearance } from '../../lib/nocturneCustomization';
 import {
   buildCinematicRoomEntryToHudPath,
   buildPresetTransitionPath,
@@ -430,9 +449,13 @@ export default function SpatialWorldCanvas() {
   const applyThemeRef = useRef<(t: 'dark' | 'light') => void>(() => {});
   const applySettingsRef = useRef<() => void>(() => {});
   const applyAvatarColorRef = useRef<(hex: number) => void>(() => {});
+  const applyAvatarAppearanceRef = useRef<(appearance: AvatarAppearance) => void>(() => {});
+  const applyVehicleAppearanceRef = useRef<(appearance: VehicleAppearance) => void>(() => {});
   const invalidateInputRef = useRef<(reason: WorldInputInvalidationReason) => void>(() => {});
   const syncLoopSuspensionRef = useRef<() => void>(() => {});
   const avatarColorHexRef = useRef(prefs.avatarColorHex);
+  const avatarAppearanceRef = useRef(prefs.avatarAppearance);
+  const vehicleAppearanceRef = useRef(prefs.vehicleAppearance);
   const vehicleSpeedEffectsRef = useRef(prefs.vehicleSpeedEffects);
   const vehicleReducedMotionRef = useRef(
     prefs.reducedMotionOverride === 'reduced' ||
@@ -447,6 +470,8 @@ export default function SpatialWorldCanvas() {
   capsRef.current = capabilities;
   settingsRef.current = renderSettings;
   avatarColorHexRef.current = prefs.avatarColorHex;
+  avatarAppearanceRef.current = prefs.avatarAppearance;
+  vehicleAppearanceRef.current = prefs.vehicleAppearance;
   vehicleSpeedEffectsRef.current = prefs.vehicleSpeedEffects;
   vehicleReducedMotionRef.current =
     prefs.reducedMotionOverride === 'reduced' ||
@@ -502,6 +527,16 @@ export default function SpatialWorldCanvas() {
     applyAvatarColorRef.current(prefs.avatarColorHex);
     requestRenderRef.current();
   }, [prefs.avatarColorHex]);
+
+  useEffect(() => {
+    applyAvatarAppearanceRef.current(prefs.avatarAppearance);
+    requestRenderRef.current();
+  }, [prefs.avatarAppearance]);
+
+  useEffect(() => {
+    applyVehicleAppearanceRef.current(prefs.vehicleAppearance);
+    requestRenderRef.current();
+  }, [prefs.vehicleAppearance]);
 
   useEffect(() => {
     rebuildInteractiveSanctuaryRef.current();
@@ -745,11 +780,9 @@ export default function SpatialWorldCanvas() {
     commitCameraToThree({ forceProjectionUpdate: true });
 
     const isDarkInit = themeRef.current === 'dark';
-    const buildEnvTarget = (tod: 'day' | 'evening' | 'night' = initTod): THREE.WebGLRenderTarget =>
-      buildWorldEnvTarget(renderer, tod);
-    let envTarget = buildEnvTarget(initTod);
+    const envCache = createWorldEnvCache(renderer);
     let envTargetTod: 'day' | 'evening' | 'night' = initTod;
-    scene.environment = envTarget.texture;
+    scene.environment = envCache.getOrBuild(initTod).texture;
     scene.environmentIntensity = initPreset.environmentIntensity;
 
     // Unified cinematic PBR 3-point lighting driven by NOCTURNE_LIGHTING_PRESETS
@@ -761,13 +794,50 @@ export default function SpatialWorldCanvas() {
     scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(initPreset.keyLightHex, initPreset.keyLightIntensity);
-    keyLight.position.set(initPreset.keyLightPos[0], initPreset.keyLightPos[1], initPreset.keyLightPos[2]);
+    const keyLightOffset = new THREE.Vector3(
+      initPreset.keyLightPos[0],
+      initPreset.keyLightPos[1],
+      initPreset.keyLightPos[2],
+    );
+    keyLight.position.copy(keyLightOffset);
+    let activeShadowExtent = 0;
+    let lastShadowCenterX = Number.NaN;
+    let lastShadowCenterZ = Number.NaN;
+    let shadowDirty = true;
+    let framesSinceShadowUpdate = 0;
+    let shadowUpdates = 0;
+    let shadowSkipped = 0;
+    let governorCooldownFrames = 0;
+    let governorDowngrades = 0;
+    let governorUpgrades = 0;
+    let governorResolutionSteps = 0;
+    const syncShadowFrustumCenter = (targetX: number, targetZ: number, force = false) => {
+      if (!keyLight.castShadow || activeShadowMapSize <= 0 || activeShadowExtent <= 0) return;
+      const snapped = computeSnappedShadowCenter({
+        targetX,
+        targetZ,
+        shadowExtent: activeShadowExtent,
+        shadowMapSize: activeShadowMapSize,
+      });
+      if (!force && snapped.x === lastShadowCenterX && snapped.z === lastShadowCenterZ) return;
+      lastShadowCenterX = snapped.x;
+      lastShadowCenterZ = snapped.z;
+      keyLight.target.position.set(snapped.x, 0, snapped.z);
+      keyLight.position.set(
+        snapped.x + keyLightOffset.x,
+        keyLightOffset.y,
+        snapped.z + keyLightOffset.z,
+      );
+      keyLight.target.updateMatrixWorld();
+      keyLight.shadow.camera.updateMatrixWorld();
+      shadowDirty = true;
+    };
     if (renderer.shadowMap.enabled) {
       keyLight.castShadow = true;
       const mapSize = initialTier.tier === 'full' ? 2048 : 1024;
       keyLight.shadow.mapSize.set(mapSize, mapSize);
       keyLight.shadow.camera.near = 10;
-      keyLight.shadow.camera.far = 200;
+      keyLight.shadow.camera.far = 220;
       const d = 76;
       keyLight.shadow.camera.left = -d;
       keyLight.shadow.camera.right = d;
@@ -776,6 +846,7 @@ export default function SpatialWorldCanvas() {
       keyLight.shadow.bias = -0.00035;
       keyLight.shadow.normalBias = 0.025;
     }
+    scene.add(keyLight.target);
     scene.add(keyLight);
 
     // Cool metallic architectural fill preventing crushed shadows
@@ -826,6 +897,10 @@ export default function SpatialWorldCanvas() {
     const initialWorldQualityProfileId = resolvePreferredWorldProfileLocal(initialQualityProfileId);
 
     // Mount the continuous 6,000 × 6,000 m NOCTURNE megacity with 9 REAL enclosed megabuildings
+    const initialGraphicsPreset = resolveWorldGraphicsPreset({
+      qualityProfileId: initialWorldQualityProfileId,
+      isSoftwareGl: isSw,
+    });
     const architecturalPbrTextureSize = resolveArchitecturalPbrTextureSize({
       qualityProfileId: initialWorldQualityProfileId,
       isSoftwareGl: isSw,
@@ -834,14 +909,27 @@ export default function SpatialWorldCanvas() {
       qualityProfileId: initialWorldQualityProfileId,
       isSoftwareGl: isSw,
     });
-    const masterplanMats = createNocturneMaterialLibrary(maxAniso, {
-      pbrTextureSize: architecturalPbrTextureSize,
-      glassTier: architecturalGlassTier,
-    });
+    const masterplanMats = createNocturneMaterialLibrary(
+      Math.min(maxAniso, initialGraphicsPreset.maxAnisotropyCap),
+      {
+        pbrTextureSize: architecturalPbrTextureSize,
+        glassTier: architecturalGlassTier,
+      },
+    );
     masterplanMats.applyTimeOfDay(initTod);
+    // Build single-source-of-truth physics world & interactable registry for all 9 buildings + physical transit network
+    // before masterplan construction so tree-density tier switches sync trunk colliders automatically.
+    const { physicsWorld, interactables: worldInteractables } = buildMasterPhysicsWorld();
+    appendTransitPhysics(physicsWorld, worldInteractables);
+    const interactablesById = new Map<string, WorldBuildingInteractable>();
+    for (const item of worldInteractables) {
+      interactablesById.set(item.id, item);
+    }
+
     const masterplan = buildNocturneMasterplan(masterplanMats, {
       initialProfileId: initialWorldQualityProfileId,
       skipInitialInterior: viewModeRef.current === 'overview',
+      physicsWorld,
     });
     scene.add(masterplan.root);
 
@@ -851,12 +939,31 @@ export default function SpatialWorldCanvas() {
       maxAnisotropy: maxAniso,
       initialProfileId: initialWorldQualityProfileId,
     });
+    // Lifecycle flags hoisted above synchronous asset-pipeline callbacks to avoid TDZ errors
+    let disposed = false;
+    let glLost = false;
+    let needsRender = true;
+    let scheduleTickImpl: (() => void) | null = null;
+    const scheduleTick = () => {
+      if (disposed || glLost) return;
+      scheduleTickImpl?.();
+    };
+    const textureSetBinding = assetPipeline.bindTextureSets(
+      masterplanMats as unknown as Record<string, unknown>,
+      {
+        onApplied: () => {
+          if (disposed) return;
+          needsRender = true;
+          scheduleTick();
+        },
+      },
+    );
+    void textureSetBinding.syncForProfile(initialWorldQualityProfileId);
     (window as unknown as Record<string, unknown>).__draftworkAssetPipeline = () =>
       assetPipeline.getSnapshot();
     const localAssetAnchorGroup = new THREE.Group();
     localAssetAnchorGroup.name = 'draftwork-local-asset-anchors';
     scene.add(localAssetAnchorGroup);
-    let usingHdrEnv = false;
     let lastPreloadedDistrictId: MasterplanDistrictId | null = null;
 
     const districtAssetMounts: Partial<Record<MasterplanDistrictId, {
@@ -885,8 +992,8 @@ export default function SpatialWorldCanvas() {
       },
       commons: {
         assetId: 'model:prop-lounge-planter',
-        plazaX: 36,
-        plazaZ: 25,
+        plazaX: 34.5,
+        plazaZ: 40.5,
         surfaceY: 0.15,
       },
       'the-academy': {
@@ -899,9 +1006,43 @@ export default function SpatialWorldCanvas() {
     let activeDistrictAssetKey: string | null = null;
     let activeDistrictAssetId: string | null = null;
     let activeDistrictAssetRoot: THREE.Group | null = null;
+    let activeDistrictColliderId: string | null = null;
     let pendingDistrictAssetKey: string | null = null;
     let attemptedDistrictAssetKey: string | null = null;
     let districtAssetRequestEpoch = 0;
+
+    const registerObjectBoxCollider = (colliderId: string, obj: THREE.Object3D, category: 'furniture' | 'pillar' = 'furniture'): void => {
+      obj.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(obj);
+      if (box.isEmpty()) return;
+      const minX = box.min.x;
+      const maxX = box.max.x;
+      const minY = Math.max(0, box.min.y);
+      const maxY = box.max.y;
+      const minZ = box.min.z;
+      const maxZ = box.max.z;
+      if (
+        !Number.isFinite(minX) || !Number.isFinite(maxX) ||
+        !Number.isFinite(minY) || !Number.isFinite(maxY) ||
+        !Number.isFinite(minZ) || !Number.isFinite(maxZ) ||
+        minX >= maxX || minY >= maxY || minZ >= maxZ
+      ) return;
+      registerDynamicCollider(physicsWorld, {
+        id: colliderId,
+        kind: 'aabb',
+        collider: {
+          id: colliderId,
+          category,
+          role: 'solid',
+          minX,
+          maxX,
+          minY,
+          maxY,
+          minZ,
+          maxZ,
+        },
+      });
+    };
 
     const updateActiveDistrictAsset = (districtId: MasterplanDistrictId | null): void => {
       const mount = districtId ? districtAssetMounts[districtId] : undefined;
@@ -919,6 +1060,10 @@ export default function SpatialWorldCanvas() {
 
       if (activeDistrictAssetRoot) {
         localAssetAnchorGroup.remove(activeDistrictAssetRoot);
+        if (activeDistrictColliderId) {
+          unregisterDynamicCollider(physicsWorld, activeDistrictColliderId);
+          activeDistrictColliderId = null;
+        }
         if (activeDistrictAssetId) assetPipeline.releaseAsset(activeDistrictAssetId);
         activeDistrictAssetRoot = null;
         activeDistrictAssetId = null;
@@ -976,6 +1121,9 @@ export default function SpatialWorldCanvas() {
         });
 
         localAssetAnchorGroup.add(root);
+        const colliderId = `dynamic:district-asset:${districtId}`;
+        registerObjectBoxCollider(colliderId, root, 'furniture');
+        activeDistrictColliderId = colliderId;
         activeDistrictAssetKey = nextKey;
         activeDistrictAssetId = mount.assetId;
         activeDistrictAssetRoot = root;
@@ -1002,16 +1150,18 @@ export default function SpatialWorldCanvas() {
           }
         });
         localAssetAnchorGroup.add(clone);
+        registerObjectBoxCollider('dynamic:central-nexus:waystone', clone, 'pillar');
         needsRender = true;
         scheduleTick();
       });
       void assetPipeline.loadAsset('model:prop-transit-kiosk', { retain: true }).then((res) => {
         if (disposed || !res.ok || !res.payload.object) return;
-        const pos = civicPlazaLocalToWorld(nexusSpec, 11.5, 40, 0.06);
+        const pos = civicPlazaLocalToWorld(nexusSpec, 13.2, 39.2, 0.06);
         const kiosk = res.payload.object;
         kiosk.position.set(pos.x, pos.y, pos.z);
         kiosk.rotation.y = Math.PI;
         localAssetAnchorGroup.add(kiosk);
+        registerObjectBoxCollider('dynamic:central-nexus:transit-kiosk', kiosk, 'furniture');
         needsRender = true;
         scheduleTick();
       });
@@ -1022,14 +1172,6 @@ export default function SpatialWorldCanvas() {
       window.location.pathname,
       resolveMasterplanDistrictForRoute(window.location.pathname, window.location.search),
     );
-
-    // Build single-source-of-truth physics world & interactable registry for all 9 buildings + physical transit network
-    const { physicsWorld, interactables: worldInteractables } = buildMasterPhysicsWorld();
-    appendTransitPhysics(physicsWorld, worldInteractables);
-    const interactablesById = new Map<string, WorldBuildingInteractable>();
-    for (const item of worldInteractables) {
-      interactablesById.set(item.id, item);
-    }
 
     // Live physical transit simulation state (4 articulated maglev trains, 7 PRT pods, active journey & discovered stations)
     const maglevTrains = createInitialMaglevTrains();
@@ -1131,18 +1273,21 @@ export default function SpatialWorldCanvas() {
     try {
       localCharacter = createLocalPlayerCharacter({
         coatColorHex: avatarColorHexRef.current,
+        appearance: avatarAppearanceRef.current,
         castShadow: renderer.shadowMap.enabled,
       });
     } catch {
       playerVisualFailed = true;
       localCharacter = createFallbackPlayerCharacter({
         coatColorHex: avatarColorHexRef.current,
+        appearance: avatarAppearanceRef.current,
       });
     }
     localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
     localCharacter.root.rotation.y = playerState.yaw;
     dedupeLocalPlayerMeshes(scene, localCharacter.root);
     const hoverVehicle = createHoverVehicle();
+    hoverVehicle.setAppearance(vehicleAppearanceRef.current);
     hoverVehicle.setVisible(false);
     scene.add(hoverVehicle.root);
     const resetWorldFormForArrival = () => {
@@ -1168,6 +1313,44 @@ export default function SpatialWorldCanvas() {
       },
     });
     scene.add(remoteAvatars.root);
+    const npcTraffic = createNpcTrafficLayer();
+    let serverClockOffsetMs = 0;
+    let networkCorrectionCount = 0;
+    const dynamicCollisionStats = createDynamicCollisionStats();
+    npcTraffic.simulation.seedInitialTraffic({
+      dt: 1 / 60,
+      viewerX: playerState.x,
+      viewerZ: playerState.z,
+      qualityProfile: initialWorldQualityProfileId,
+      epochTimeSec: (Date.now() + serverClockOffsetMs) / 1000,
+    });
+    scene.add(npcTraffic.root);
+    const onServerClock = (ev: Event) => {
+      const d = (ev as CustomEvent<{ offsetMs?: number }>).detail;
+      if (d && typeof d.offsetMs === 'number' && Number.isFinite(d.offsetMs)) {
+        serverClockOffsetMs = d.offsetMs;
+      }
+    };
+    const onPresenceCorrection = (ev: Event) => {
+      const d = (ev as CustomEvent<PresenceCorrectionEventDetail>).detail;
+      if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y) || !Number.isFinite(d.z)) return;
+      networkCorrectionCount += 1;
+      playerState = {
+        ...playerState,
+        x: d.x,
+        y: d.y,
+        z: d.z,
+        yaw: Number.isFinite(d.yaw) ? d.yaw : playerState.yaw,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        speedMps: 0,
+      };
+      previousPlayerPhysicsState = playerState;
+      needsRender = true;
+    };
+    window.addEventListener('nocturne:server-clock', onServerClock);
+    window.addEventListener(NOCTURNE_PRESENCE_CORRECTION_EVENT, onPresenceCorrection);
     let characterAnim = createInitialCharacterAnimState();
     let audioFootstepAccumulatorSec = 0;
     let audioPreviousGrounded = playerState.grounded;
@@ -1244,6 +1427,12 @@ export default function SpatialWorldCanvas() {
     };
     applyAvatarColorRef.current = (hex: number) => {
       localCharacter.setCoatColor(hex);
+    };
+    applyAvatarAppearanceRef.current = (appearance: AvatarAppearance) => {
+      localCharacter.setAppearance(appearance);
+    };
+    applyVehicleAppearanceRef.current = (appearance: VehicleAppearance) => {
+      hoverVehicle.setAppearance(appearance);
     };
     const lastPlayerDiagAttrs = new Map<string, string>();
     const setPlayerDiagAttr = (name: string, value: string) => {
@@ -1957,6 +2146,26 @@ export default function SpatialWorldCanvas() {
         },
       },
       remoteAvatars: remoteAvatars.getDebugSnapshot(),
+      npcTraffic: npcTraffic.getDiagnostics(),
+      dynamicCollision: {
+        ...dynamicCollisionStats,
+        networkCorrectionCount,
+      },
+      rendering: {
+        renderTierPath: resolveRenderTierPath({
+          qualityProfileId: currentQualityProfile,
+          isSoftwareGl: capsRef.current.isSoftwareGl,
+        }),
+        glassTier: architecturalGlassTier,
+        pbrTextureSize: architecturalPbrTextureSize,
+        envCache: envCache.getStats(),
+        cachedEnvModes: envCache.getCachedModes(),
+        shadowExtent: activeShadowExtent,
+        shadowCenter: Number.isFinite(lastShadowCenterX)
+          ? { x: Math.round(lastShadowCenterX * 100) / 100, z: Math.round(lastShadowCenterZ * 100) / 100 }
+          : null,
+        materials: masterplanMats.getMaterialFactoryStats(),
+      },
       perf: {
         adaptiveResolutionScale,
         avgFrameMs: Math.round(avgFrameMs * 100) / 100,
@@ -1966,6 +2175,14 @@ export default function SpatialWorldCanvas() {
         remoteAvatarCpu: remoteAvatarCpuBuffer.getPercentiles(),
         shadowMapSize: activeShadowMapSize,
         shadowMapBytes,
+        shadowUpdates,
+        shadowSkipped,
+        governor: {
+          cooldownFramesRemaining: governorCooldownFrames,
+          downgrades: governorDowngrades,
+          upgrades: governorUpgrades,
+          resolutionSteps: governorResolutionSteps,
+        },
         loopSuspended: worldLoopSuspended,
       },
     });
@@ -1988,15 +2205,15 @@ export default function SpatialWorldCanvas() {
 
     const applyLightingPreset = (tod: 'day' | 'evening' | 'night') => {
       const prof = QUALITY_PROFILES[currentQualityProfile];
+      const graphics = resolveWorldGraphicsPreset({
+        qualityProfileId: currentQualityProfile,
+        isSoftwareGl: capsRef.current.isSoftwareGl,
+      });
       if (!renderer.getContext()?.isContextLost?.() && envTargetTod !== tod) {
         try {
-          const nextEnv = buildEnvTarget(tod);
-          const previous = envTarget;
-          envTarget = nextEnv;
+          const nextEnv = envCache.getOrBuild(tod);
           envTargetTod = tod;
           scene.environment = nextEnv.texture;
-          usingHdrEnv = false;
-          safeDisposeResource(previous);
         } catch {
           // Retain current valid PMREM target if GPU context is temporarily busy
         }
@@ -2016,7 +2233,13 @@ export default function SpatialWorldCanvas() {
         },
         tod,
         clampDrawDistance(settingsRef.current.drawDistance, prof.drawDistance),
+        {
+          exposureScale: graphics.exposureScale,
+          environmentIntensityScale: graphics.environmentIntensityScale,
+        },
       );
+      keyLightOffset.copy(keyLight.position);
+      syncShadowFrustumCenter(playerState.x, playerState.z, true);
       if (prof.lightingComplexity === 'minimal') {
         targetRimIntensity = next.targetRimIntensity * 0.45;
         targetHubIntensity = 0;
@@ -2031,6 +2254,7 @@ export default function SpatialWorldCanvas() {
     const applyQualityProfileLive = (profileId: QualityProfileId, syncStreaming = false) => {
       const prof = QUALITY_PROFILES[profileId];
       assetPipeline.setProfile(profileId);
+      void textureSetBinding.syncForProfile(profileId);
       const graphics = resolveWorldGraphicsPreset({
         qualityProfileId: profileId,
         isSoftwareGl: capsRef.current.isSoftwareGl,
@@ -2062,7 +2286,11 @@ export default function SpatialWorldCanvas() {
       renderer.setPixelRatio(nextDpr);
       const wantShadows = !capsRef.current.isSoftwareGl && prof.enableShadows && activeTier.shadows;
       renderer.shadowMap.enabled = wantShadows;
+      renderer.shadowMap.autoUpdate = false;
       keyLight.castShadow = wantShadows;
+      if (wantShadows) {
+        shadowDirty = true;
+      }
       if (!wantShadows && keyLight.shadow.map) {
         // A quality downgrade should return the shadow texture to the GPU budget,
         // not only stop sampling it.
@@ -2071,7 +2299,10 @@ export default function SpatialWorldCanvas() {
       }
       if (!wantShadows) {
         activeShadowMapSize = 0;
+        activeShadowExtent = 0;
         shadowMapBytes = 0;
+        lastShadowCenterX = Number.NaN;
+        lastShadowCenterZ = Number.NaN;
       }
       if (wantShadows && prof.shadowMapSize > 0) {
         const nextMapSize = prof.shadowMapSize;
@@ -2089,7 +2320,11 @@ export default function SpatialWorldCanvas() {
         // the live profile is known. Configure the orthographic caster here so
         // re-enabling shadows does not rely on Three.js's tiny default frustum.
         const shadowCamera = keyLight.shadow.camera as THREE.OrthographicCamera;
-        const shadowExtent = 76;
+        const shadowExtent = resolveShadowExtentForTier({
+          qualityProfileId: profileId,
+          isSoftwareGl: capsRef.current.isSoftwareGl,
+        }) || 68;
+        activeShadowExtent = shadowExtent;
         shadowCamera.near = 10;
         shadowCamera.far = 220;
         shadowCamera.left = -shadowExtent;
@@ -2099,6 +2334,7 @@ export default function SpatialWorldCanvas() {
         shadowCamera.updateProjectionMatrix();
         keyLight.shadow.bias = -0.00035;
         keyLight.shadow.normalBias = 0.025;
+        syncShadowFrustumCenter(playerState.x, playerState.z, true);
       }
       applyLightingPreset(s.timeOfDay);
       if (syncStreaming) {
@@ -2667,9 +2903,6 @@ export default function SpatialWorldCanvas() {
     };
 
     // Frame pacing with WebGL2 FenceSync afterDraw guard for software Chromium
-    let disposed = false;
-    let glLost = false;
-    let needsRender = true;
     let lastTime = performance.now();
     let shaderTime = 1.2;
     const gpuPacer = createGpuFencePacer({
@@ -2691,7 +2924,7 @@ export default function SpatialWorldCanvas() {
         mobileMaxWidth: ADAPTIVE_BREAKPOINTS.mobileMaxWidth,
       });
     const afterDraw = (next: () => void, idleDelayMs = 0) => gpuPacer.afterDraw(next, idleDelayMs);
-    const scheduleTick = () => {
+    scheduleTickImpl = () => {
       if (disposed || glLost || isWorldSuppressed()) return;
       gpuPacer.scheduleImmediate(tick);
     };
@@ -2873,6 +3106,103 @@ export default function SpatialWorldCanvas() {
               physicsWorld,
               fixedStep.fixedDt,
             );
+
+            // Resolve real dynamic collisions (local ↔ remote players/vehicles ↔ NPC traffic)
+            const localLoc = locatePlayerInWorld(playerState.x, playerState.y, playerState.z);
+            const localRoomScope =
+              localLoc.insideBuilding && localLoc.roomId
+                ? localLoc.roomId
+                : 'exterior';
+            const localDistrictId = localLoc.districtId;
+            const remoteNearby = remoteAvatars.getDynamicEntities(playerState.x, playerState.z, 24);
+            const npcNearby = localRoomScope === 'exterior'
+              ? npcTraffic.getDynamicEntitiesNear(playerState.x, playerState.z, 24)
+              : [];
+            if (remoteNearby.length > 0 || npcNearby.length > 0) {
+              const localId = 'local-player';
+              const localEnt: DynamicEntity = vehicleMode
+                ? createPlayerVehicleEntity({
+                    id: localId,
+                    source: 'local',
+                    x: playerState.x,
+                    y: playerState.y,
+                    z: playerState.z,
+                    prevX: previousPlayerPhysicsState.x,
+                    prevZ: previousPlayerPhysicsState.z,
+                    vx: playerState.vx,
+                    vy: playerState.vy,
+                    vz: playerState.vz,
+                    yaw: playerState.yaw,
+                    roomScope: localRoomScope,
+                    districtId: localDistrictId,
+                    kinematic: false,
+                  })
+                : createPlayerPedEntity({
+                    id: localId,
+                    source: 'local',
+                    x: playerState.x,
+                    y: playerState.y,
+                    z: playerState.z,
+                    prevX: previousPlayerPhysicsState.x,
+                    prevZ: previousPlayerPhysicsState.z,
+                    vx: playerState.vx,
+                    vy: playerState.vy,
+                    vz: playerState.vz,
+                    yaw: playerState.yaw,
+                    roomScope: localRoomScope,
+                    districtId: localDistrictId,
+                    kinematic: false,
+                  });
+              const dynResult = solveDynamicCollisions(
+                [localEnt, ...remoteNearby, ...npcNearby],
+                localId,
+                dynamicCollisionStats,
+                2,
+              );
+              if (dynResult.events.length > 0) {
+                // Only apply horizontal push when candidate position remains clear of static walls/pillars.
+                const candX = playerState.x + dynResult.localDeltaX;
+                const candZ = playerState.z + dynResult.localDeltaZ;
+                const nearbyStatic = queryPhysicsWorldNearby(physicsWorld, candX, candZ, vehicleMode ? 2.2 : 1.0);
+                let blockedByWall = false;
+                for (const c of nearbyStatic.solids) {
+                  if (playerState.y + 1.4 <= c.minY || playerState.y >= c.maxY) continue;
+                  const r = vehicleMode ? 0.85 : 0.30;
+                  if (candX + r > c.minX && candX - r < c.maxX && candZ + r > c.minZ && candZ - r < c.maxZ) {
+                    blockedByWall = true;
+                    break;
+                  }
+                }
+                const nextX = blockedByWall ? playerState.x : candX;
+                const nextZ = blockedByWall ? playerState.z : candZ;
+                let nextVx = dynResult.localVx;
+                let nextVz = dynResult.localVz;
+                if (vehicleMode && dynResult.vehicleBrakingFactor < 1) {
+                  nextVx *= dynResult.vehicleBrakingFactor;
+                  nextVz *= dynResult.vehicleBrakingFactor;
+                }
+                playerState = {
+                  ...playerState,
+                  x: nextX,
+                  z: nextZ,
+                  vx: nextVx,
+                  vz: nextVz,
+                  speedMps: Math.hypot(nextVx, nextVz),
+                };
+                // Propagate gentle braking/deflection onto struck NPC vehicles.
+                for (const ev of dynResult.events) {
+                  const npcId = ev.entityAId.startsWith('npc-veh-')
+                    ? ev.entityAId
+                    : ev.entityBId.startsWith('npc-veh-')
+                      ? ev.entityBId
+                      : null;
+                  if (npcId) {
+                    const lateralNudge = ev.entityAId === npcId ? -ev.normalX * 0.25 : ev.normalX * 0.25;
+                    npcTraffic.applyCollisionImpact(npcId, ev.vehicleBrakeFactor ?? 0.55, lateralNudge);
+                  }
+                }
+              }
+            }
           }
           if (requestedJump && wasGroundedBeforeStep && !playerState.grounded && playerState.vy > 0) {
             worldAudio.playCue('jump');
@@ -3091,6 +3421,28 @@ export default function SpatialWorldCanvas() {
       });
       remoteAvatarCpuBuffer.record(performance.now() - remoteStepStart);
       if (remotesNeedRender) needsRender = true;
+
+      // Step autonomous NPC road traffic with pedestrian & player-vehicle awareness
+      const localPedList = worldFormState.form === 'character'
+        ? [{ id: 'local', x: playerState.x, y: playerState.y, z: playerState.z, radiusM: 0.35, roomScope: 'exterior' }]
+        : [];
+      const localVehList = worldFormState.form === 'vehicle'
+        ? [{ id: 'local', x: playerState.x, y: playerState.y, z: playerState.z, radiusM: 1.9 }]
+        : [];
+      npcTraffic.step(
+        {
+          dt,
+          viewerX: playerState.x,
+          viewerZ: playerState.z,
+          qualityProfile: currentQualityProfile,
+          epochTimeSec: (Date.now() + serverClockOffsetMs) / 1000,
+          pedestrians: localPedList,
+          playerVehicles: localVehList,
+        },
+        camera,
+      );
+      if (npcTraffic.getDiagnostics().visibleMeshes > 0) needsRender = true;
+      syncShadowFrustumCenter(playerState.x, playerState.z);
 
       // Keep train/pod simulation at frame precision, but copy background transit
       // transforms to Three.js at 30 Hz on modest profiles. Camera/player motion and
@@ -3381,6 +3733,11 @@ export default function SpatialWorldCanvas() {
               locationKind: physicalLocation.locationKind,
               ...(physicalLocation.buildingId ? { buildingId: physicalLocation.buildingId } : {}),
               ...(physicalLocation.stationId ? { stationId: physicalLocation.stationId } : {}),
+              form: worldFormState.form,
+              vx: playerState.vx,
+              vy: playerState.vy,
+              vz: playerState.vz,
+              vehicleSpeedMps: worldFormState.form === 'vehicle' ? playerState.speedMps : 0,
             },
           }),
         );
@@ -3893,6 +4250,30 @@ export default function SpatialWorldCanvas() {
       if (tasksMoving) needsRender = true;
 
       if (needsRender) {
+        if (renderer.shadowMap.enabled && keyLight.castShadow) {
+          const activeTierPath = resolveRenderTierPath({
+            qualityProfileId: currentQualityProfile,
+            isSoftwareGl: capsRef.current.isSoftwareGl,
+          });
+          const hasDynamicShadowMotion = moving || tasksMoving || Math.abs(playerState.speedMps) > 0.08;
+          if (
+            shouldUpdateShadowMap({
+              shadowsEnabled: true,
+              tierPath: activeTierPath,
+              force: shadowDirty,
+              hasDynamicShadowMotion,
+              framesSinceLastUpdate: framesSinceShadowUpdate,
+            })
+          ) {
+            renderer.shadowMap.needsUpdate = true;
+            shadowDirty = false;
+            framesSinceShadowUpdate = 0;
+            shadowUpdates += 1;
+          } else {
+            framesSinceShadowUpdate += 1;
+            shadowSkipped += 1;
+          }
+        }
         const renderStart = performance.now();
         renderFrame();
         const renderMs = performance.now() - renderStart;
@@ -3914,11 +4295,12 @@ export default function SpatialWorldCanvas() {
 
         if (!isSw) {
           reportFrameRef.current(effectiveFrameMs);
+          if (governorCooldownFrames > 0) governorCooldownFrames -= 1;
           avgFrameMs = avgFrameMs * 0.9 + effectiveFrameMs * 0.1;
           if (avgFrameMs > 28) {
             slowFrameStreak += 1;
             fastFrameStreak = 0;
-          } else if (avgFrameMs < 13) {
+          } else if (avgFrameMs < 11.5) {
             fastFrameStreak += 1;
             slowFrameStreak = 0;
           } else {
@@ -3934,6 +4316,7 @@ export default function SpatialWorldCanvas() {
           });
           if (resStep.nextScale !== adaptiveResolutionScale) {
             adaptiveResolutionScale = resStep.nextScale;
+            governorResolutionSteps += 1;
             applyQualityProfileLive(currentQualityProfile, false);
             if (resStep.resetCounters) {
               slowFrameStreak = 0;
@@ -3945,10 +4328,17 @@ export default function SpatialWorldCanvas() {
               avgFrameMs,
               consecutiveSlowFrames: slowFrameStreak,
               consecutiveFastFrames: fastFrameStreak,
+              cooldownFramesRemaining: governorCooldownFrames,
+              maxProfile: initialQualityProfileId,
             });
             if (governed.next !== currentQualityProfile) {
+              const prevIdx = QUALITY_ORDER.indexOf(currentQualityProfile);
+              const nextIdx = QUALITY_ORDER.indexOf(governed.next);
+              if (nextIdx < prevIdx) governorDowngrades += 1;
+              else governorUpgrades += 1;
               currentQualityProfile = governed.next;
               adaptiveResolutionScale = 1.0;
+              governorCooldownFrames = governed.cooldownFrames ?? 60;
               applyQualityProfileLive(currentQualityProfile, true);
             }
             if (governed.resetCounters) {
@@ -5342,17 +5732,23 @@ export default function SpatialWorldCanvas() {
       }
       try {
         const restoreTod = settingsRef.current.timeOfDay;
-        const nextEnv = buildEnvTarget(restoreTod);
-        safeDisposeResource(envTarget);
-        envTarget = nextEnv;
+        envCache.clear();
+        if (keyLight.shadow.map) {
+          safeDisposeResource(keyLight.shadow.map);
+          keyLight.shadow.map = null;
+        }
+        const nextEnv = envCache.getOrBuild(restoreTod);
         envTargetTod = restoreTod;
-        scene.environment = envTarget.texture;
+        scene.environment = nextEnv.texture;
         masterplanMats.refreshTexturesAfterContextRestore();
         masterplan.refreshAfterContextRestore();
         dedupeLocalPlayerMeshes(scene, localCharacter.root);
         applyQualityProfileLive(currentQualityProfile, false);
         applyLightingPreset(restoreTod);
         runMasterplanStreaming(performance.now(), true);
+        if (!capsRef.current.isSoftwareGl) {
+          renderer.compile(scene, camera);
+        }
         contextRestoreCount += 1;
         glLost = false;
         setContextLost(false);
@@ -6634,17 +7030,23 @@ export default function SpatialWorldCanvas() {
       worldDisplayController.clearTransientState();
       window.dispatchEvent(new CustomEvent(NOCTURNE_WORLD_LEAVE_EVENT));
       applyAvatarColorRef.current = () => {};
+      applyAvatarAppearanceRef.current = () => {};
+      applyVehicleAppearanceRef.current = () => {};
+      window.removeEventListener('nocturne:server-clock', onServerClock);
+      window.removeEventListener(NOCTURNE_PRESENCE_CORRECTION_EVENT, onPresenceCorrection);
       worldAudio.updateVehicleState({ active: false, speedMps: 0 });
       worldAudio.dispose();
       hoverVehicle.dispose();
+      npcTraffic.dispose();
       scene.remove(localAssetAnchorGroup);
+      textureSetBinding.dispose();
       assetPipeline.dispose();
+      envCache.dispose();
       disposeAll([
         taskCourt,
         masterplan,
         masterplanMats,
         skyDomeGeo,
-        ...(usingHdrEnv ? [] : [envTarget]),
         remoteAvatars,
         localCharacter, ...palette.disposables,
       ]);

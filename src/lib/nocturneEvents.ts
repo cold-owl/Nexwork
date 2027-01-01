@@ -65,6 +65,20 @@ export const NOCTURNE_OPEN_SQUAD_STATION_EVENT = 'nocturne:open-squad-station';
 export const NOCTURNE_OPEN_HIRING_HALL_EVENT = 'nocturne:open-hiring-hall';
 export const NOCTURNE_OPEN_THEATRE_EVENT = 'nocturne:open-theatre';
 export const NOCTURNE_APPROACH_PARTICIPANT_EVENT = 'nocturne:approach-participant';
+export const NOCTURNE_OPEN_CUSTOMIZATION_EVENT = 'nocturne:open-customization';
+export const NOCTURNE_PRESENCE_CORRECTION_EVENT = 'nocturne:presence-correction';
+
+export interface OpenCustomizationEventDetail {
+  tab?: 'character' | 'vehicle';
+}
+
+export interface PresenceCorrectionEventDetail {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  reason: string;
+}
 
 export interface OpenSquadStationEventDetail {
   tab?: 'roles' | 'guilds' | 'projects' | 'manage';
@@ -110,6 +124,11 @@ export interface LocalMoveEventDetail {
   locationKind: PhysicalLocationKind;
   buildingId?: string;
   stationId?: string;
+  form?: 'character' | 'vehicle';
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  vehicleSpeedMps?: number;
 }
 
 export type CameraPresetCommandAction =

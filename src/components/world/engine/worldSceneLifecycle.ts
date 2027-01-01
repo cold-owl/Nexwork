@@ -68,32 +68,38 @@ export function buildWorldEnvTarget(
 
     if (tod === 'day') {
       // Bright high-altitude blue zenith, clean sunlit softbox, crisp horizon ring
-      addPanel(32, 32, 0x7cb8f5, 2.2, [0, 14, 0]);
-      addPanel(14, 14, 0xfff5e0, 5.2, [10, 10, 8]);
-      addPanel(40, 6, 0xdbeeff, 2.0, [0, 2, -16]);
-      addPanel(40, 6, 0xc4e0f9, 1.8, [0, 2, 16]);
-      addPanel(40, 6, 0xcfe7fb, 1.9, [16, 2, 0]);
-      addPanel(40, 6, 0xa8cceb, 1.6, [-16, 2, 0]);
+      addPanel(32, 32, 0x7cb8f5, 2.3, [0, 14, 0]);
+      addPanel(14, 14, 0xfff5e0, 5.6, [10, 10, 8]);
+      addPanel(40, 6, 0xe4f2ff, 2.2, [0, 2, -16]);
+      addPanel(40, 6, 0xc4e0f9, 1.9, [0, 2, 16]);
+      addPanel(40, 6, 0xd4eafd, 2.0, [16, 2, 0]);
+      addPanel(40, 6, 0xa8cceb, 1.7, [-16, 2, 0]);
+      // Crisp sky-glass horizon strip accent for gleaming skyscraper mullions
+      addPanel(36, 1.8, 0xffffff, 2.8, [0, 5.2, -14]);
+      addPanel(36, 1.8, 0x8fd2ff, 1.6, [14, 4.4, 0]);
       // Cool slate ground bounce
-      addPanel(32, 32, 0x2d3e56, 0.9, [0, -10, 0]);
+      addPanel(32, 32, 0x31445f, 1.0, [0, -10, 0]);
     } else if (tod === 'evening') {
       // Deep cobalt zenith + dramatic golden-amber low sun card + violet opposite bounce
-      addPanel(32, 32, 0x2a3b75, 1.5, [0, 14, 0]);
-      addPanel(18, 10, 0xffaa58, 6.0, [-14, 3.5, 8]);
-      addPanel(36, 7, 0xe88958, 2.6, [-12, 1.5, -10]);
-      addPanel(36, 6, 0x5d7ac4, 1.6, [15, 3, -6]);
-      addPanel(36, 5, 0x7a5ea8, 1.3, [8, 2, 15]);
+      addPanel(32, 32, 0x2a3b75, 1.6, [0, 14, 0]);
+      addPanel(18, 10, 0xffaa58, 6.4, [-14, 3.5, 8]);
+      addPanel(36, 7, 0xe88958, 2.8, [-12, 1.5, -10]);
+      addPanel(36, 6, 0x5d7ac4, 1.7, [15, 3, -6]);
+      addPanel(36, 5, 0x7a5ea8, 1.4, [8, 2, 15]);
+      // Architectural dusk city-window reflection ribbon
+      addPanel(28, 1.6, 0xffcb82, 2.4, [-12, 0.4, 12]);
+      addPanel(28, 1.6, 0x62a8f5, 1.6, [14, 1.2, 8]);
       // Warm dusk plaza bounce + cool shadow base
-      addPanel(32, 32, 0x28233b, 0.85, [0, -10, 0]);
+      addPanel(32, 32, 0x302844, 0.95, [0, -10, 0]);
     } else {
       // Deep blue & violet midnight dome + silver lunar highlight + restrained city strip bounce
-      addPanel(32, 32, 0x161d4a, 1.3, [0, 14, 0]);
-      addPanel(12, 12, 0xc8deff, 4.4, [-8, 12, -8]);
-      addPanel(36, 4.5, 0x3b8ce0, 1.9, [0, 1.5, -16]);
-      addPanel(36, 4.5, 0x6f50c8, 1.6, [16, 1.5, 0]);
-      addPanel(36, 3.5, 0x45c4e8, 1.7, [-16, 1.2, 6]);
-      addPanel(14, 2.5, 0xffbe70, 2.2, [8, 0.5, 14]);
-      addPanel(32, 32, 0x11152c, 0.75, [0, -10, 0]);
+      addPanel(32, 32, 0x161d4a, 1.4, [0, 14, 0]);
+      addPanel(12, 12, 0xc8deff, 4.8, [-8, 12, -8]);
+      addPanel(36, 4.5, 0x3b8ce0, 2.1, [0, 1.5, -16]);
+      addPanel(36, 4.5, 0x6f50c8, 1.75, [16, 1.5, 0]);
+      addPanel(36, 3.5, 0x45c4e8, 1.9, [-16, 1.2, 6]);
+      addPanel(14, 2.5, 0xffbe70, 2.4, [8, 0.5, 14]);
+      addPanel(32, 32, 0x141936, 0.85, [0, -10, 0]);
     }
 
     return pmrem.fromScene(envScene, 0.045);
@@ -101,6 +107,55 @@ export function buildWorldEnvTarget(
     for (const d of disposables) d.dispose();
     pmrem.dispose();
   }
+}
+
+export interface WorldEnvCache {
+  getOrBuild: (tod: 'day' | 'evening' | 'night') => THREE.WebGLRenderTarget;
+  getCachedModes: () => Array<'day' | 'evening' | 'night'>;
+  getStats: () => { hits: number; builds: number; cachedCount: number };
+  clear: () => void;
+  dispose: () => void;
+}
+
+/**
+ * Caches up to 3 procedural PMREM environment targets (day/evening/night) so
+ * switching lighting moods triggers zero GPU cubemap recompilation stalls.
+ */
+export function createWorldEnvCache(renderer: THREE.WebGLRenderer): WorldEnvCache {
+  const targets = new Map<'day' | 'evening' | 'night', THREE.WebGLRenderTarget>();
+  let hits = 0;
+  let builds = 0;
+
+  const getOrBuild = (tod: 'day' | 'evening' | 'night'): THREE.WebGLRenderTarget => {
+    const existing = targets.get(tod);
+    if (existing) {
+      hits += 1;
+      return existing;
+    }
+    const built = buildWorldEnvTarget(renderer, tod);
+    targets.set(tod, built);
+    builds += 1;
+    return built;
+  };
+
+  const clear = () => {
+    for (const target of targets.values()) {
+      try {
+        target.dispose();
+      } catch {
+        // Target may belong to a lost WebGL context
+      }
+    }
+    targets.clear();
+  };
+
+  return {
+    getOrBuild,
+    getCachedModes: () => Array.from(targets.keys()),
+    getStats: () => ({ hits, builds, cachedCount: targets.size }),
+    clear,
+    dispose: clear,
+  };
 }
 
 /** Resolve the hardware-appropriate masterplan quality profile. */

@@ -19,22 +19,35 @@ export interface WorldLightingTargets {
   applyMasterplanTimeOfDay: (tod: WorldTimeOfDay) => void;
 }
 
+export interface WorldLightingScaleOptions {
+  exposureScale?: number;
+  environmentIntensityScale?: number;
+}
+
 export interface AppliedLightingState {
   targetRimIntensity: number;
   targetHubIntensity: number;
+  effectiveExposure: number;
+  effectiveEnvironmentIntensity: number;
 }
 
 /**
  * Applies unified physically based architectural lighting, fog, sky dome, and
- * ground palette directly from `NOCTURNE_LIGHTING_PRESETS`.
+ * ground palette directly from `NOCTURNE_LIGHTING_PRESETS` while preserving
+ * tier-aware exposure and environment reflection scales.
  */
 export function applyWorldLightingPreset(
   targets: WorldLightingTargets,
   tod: WorldTimeOfDay,
   drawDistance: 'near' | 'medium' | 'far',
+  scales: WorldLightingScaleOptions = {},
 ): AppliedLightingState {
   const preset = NOCTURNE_LIGHTING_PRESETS[tod];
   const drawMult = drawDistance === 'near' ? 1.5 : drawDistance === 'medium' ? 1.15 : 1.0;
+  const exposureScale = Number.isFinite(scales.exposureScale) ? (scales.exposureScale as number) : 1.0;
+  const envScale = Number.isFinite(scales.environmentIntensityScale)
+    ? (scales.environmentIntensityScale as number)
+    : 1.0;
 
   if (targets.scene.background instanceof THREE.Color) {
     targets.scene.background.setHex(preset.backgroundHex);
@@ -66,9 +79,14 @@ export function applyWorldLightingPreset(
   floorUniforms.uDeepGlow.value.setHex(preset.groundDeepHex);
   floorUniforms.uHorizonColor.value.setHex(preset.skyHorizonHex);
   floorUniforms.uIsLight.value = preset.skyLightFlag;
+  if (floorUniforms.uSunDir?.value instanceof THREE.Vector3) {
+    floorUniforms.uSunDir.value.set(keyX, keyY, keyZ).normalize();
+  }
 
-  targets.scene.environmentIntensity = preset.environmentIntensity;
-  targets.renderer.toneMappingExposure = preset.exposure;
+  const effectiveEnvironmentIntensity = Math.max(0.25, Math.min(2.0, preset.environmentIntensity * envScale));
+  const effectiveExposure = Math.max(0.75, Math.min(1.5, preset.exposure * exposureScale));
+  targets.scene.environmentIntensity = effectiveEnvironmentIntensity;
+  targets.renderer.toneMappingExposure = effectiveExposure;
 
   targets.hemi.color.setHex(preset.hemiSkyHex);
   targets.hemi.groundColor.setHex(preset.hemiGroundHex);
@@ -95,5 +113,7 @@ export function applyWorldLightingPreset(
   return {
     targetRimIntensity: preset.rimLightIntensity,
     targetHubIntensity: preset.hubPointIntensity,
+    effectiveExposure,
+    effectiveEnvironmentIntensity,
   };
 }

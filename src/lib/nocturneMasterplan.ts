@@ -956,21 +956,29 @@ export function selectInitialQualityProfile(caps: QualityCapabilityInput): Quali
   return 'balanced';
 }
 
-/** Hysteresis frame-time governor adjusting quality smoothly without flicker */
+/** Hysteresis frame-time governor adjusting quality smoothly without oscillation */
 export function selectNextQualityProfile(params: {
   current: QualityProfileId;
   avgFrameMs: number;
   consecutiveSlowFrames: number;
   consecutiveFastFrames: number;
-}): { next: QualityProfileId; resetCounters: boolean } {
+  cooldownFramesRemaining?: number;
+  maxProfile?: QualityProfileId;
+}): { next: QualityProfileId; resetCounters: boolean; cooldownFrames?: number } {
+  const cooldown = params.cooldownFramesRemaining ?? 0;
+  if (cooldown > 0) {
+    return { next: params.current, resetCounters: false };
+  }
   const idx = QUALITY_ORDER.indexOf(params.current);
+  const maxIdx = params.maxProfile ? QUALITY_ORDER.indexOf(params.maxProfile) : QUALITY_ORDER.length - 1;
   // Adaptive resolution is deliberately tried first; only step down a quality tier
   // after a longer sustained slowdown, once pixel-ratio headroom has been used.
   if (params.avgFrameMs > 28 && params.consecutiveSlowFrames >= 36 && idx > 0) {
-    return { next: QUALITY_ORDER[idx - 1], resetCounters: true };
+    return { next: QUALITY_ORDER[idx - 1], resetCounters: true, cooldownFrames: 90 };
   }
-  if (params.avgFrameMs < 13 && params.consecutiveFastFrames >= 45 && idx < QUALITY_ORDER.length - 1) {
-    return { next: QUALITY_ORDER[idx + 1], resetCounters: true };
+  // Wider deadband (< 11.5ms vs > 28ms) prevents borderline GPUs from oscillating
+  if (params.avgFrameMs < 11.5 && params.consecutiveFastFrames >= 45 && idx < Math.min(maxIdx, QUALITY_ORDER.length - 1)) {
+    return { next: QUALITY_ORDER[idx + 1], resetCounters: true, cooldownFrames: 60 };
   }
   return { next: params.current, resetCounters: false };
 }

@@ -23,6 +23,7 @@ import { PWAInstallRow } from '../pwa/PWAInstallRow';
 import { AssetPipelineInspector } from './AssetPipelineInspector';
 import { Button } from '../ui/Button';
 import { loadAudioPrefs, saveAudioPrefs, type NocturneAudioPrefs } from '../../lib/nocturneAudio';
+import { NOCTURNE_OPEN_CUSTOMIZATION_EVENT } from '../../lib/nocturneEvents';
 import { NOCTURNE_AUDIO_PREFS_EVENT } from '../../lib/nocturneEvents';
 import {
   MAX_THIRD_PERSON_DISTANCE_M,
@@ -718,6 +719,39 @@ export function SpatialSettingsPanel() {
                     />
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-xs font-medium text-ink block">Appearance Studio</span>
+                <span className="text-[11px] text-ink-muted">Full avatar &amp; hover vehicle customization with 3D preview</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    window.dispatchEvent(
+                      new CustomEvent(NOCTURNE_OPEN_CUSTOMIZATION_EVENT, { detail: { tab: 'character' } }),
+                    )
+                  }
+                >
+                  Avatar
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    window.dispatchEvent(
+                      new CustomEvent(NOCTURNE_OPEN_CUSTOMIZATION_EVENT, { detail: { tab: 'vehicle' } }),
+                    )
+                  }
+                >
+                  Vehicle
+                </Button>
               </div>
             </div>
 

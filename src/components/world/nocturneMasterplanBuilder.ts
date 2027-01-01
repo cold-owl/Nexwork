@@ -6,7 +6,6 @@ import {
   OUTER_ARCOLOGIES,
   WORLD_ENVELOPE,
   getMasterplanCenterWorld,
-  getMasterplanRoadSegments,
   type MasterplanDistrict,
   type MasterplanDistrictId,
   type QualityProfileId,
@@ -20,7 +19,18 @@ import {
   MEGABUILDING_SPECS,
   type MegabuildingSpec,
 } from '../../lib/nocturneBuildingSpecs';
-import type { DoorState, ElevatorState } from '../../lib/nocturnePhysics';
+import {
+  invalidatePhysicsWorldCache,
+  type CylinderCollider,
+  type DoorState,
+  type ElevatorState,
+  type PhysicsWorld,
+} from '../../lib/nocturnePhysics';
+import {
+  getMasterplanLayout,
+  type MasterplanLayoutData,
+  type TreeSpecies,
+} from '../../lib/worldCollisionRegistry';
 import type { NocturneMaterialLibrary } from './nocturneMaterials';
 import { DISTRICT_ART_DIRECTION } from '../../lib/nocturneArtDirection';
 import {
@@ -30,6 +40,7 @@ import {
   type BuiltMegabuildingInterior,
   type BuiltMegabuildingShell,
   type ElevatorRig,
+  type SharedShellGeometries,
   type SlidingDoorRig,
 } from './nocturneArchitectureBuilder';
 import {
@@ -260,9 +271,9 @@ function buildInstancedStreetlights(
  *  2 — Layered Cedar/Pine (3-tier conical conifer silhouette)
  *  3 — Ornamental Blossom (airy warm blush/golden canopy)
  */
-type TreeSpecies = 0 | 1 | 2 | 3;
 
 interface TreeSpec {
+  id?: string;
   x: number;
   z: number;
   scale: number;
@@ -274,7 +285,7 @@ interface InstancedTreeBatch {
   trunks: THREE.InstancedMesh;
   crownsLow: THREE.InstancedMesh;
   crownsTop: THREE.InstancedMesh;
-  trees: Array<{ x: number; z: number; scale: number; tint: number; species: TreeSpecies }>;
+  trees: Array<{ id?: string; x: number; z: number; scale: number; tint: number; species: TreeSpecies }>;
   indexOffset: number;
   activeCount: number;
 }
@@ -293,6 +304,7 @@ function buildInstancedTrees(
   const blossomGeo = trackGeo(geos, new THREE.IcosahedronGeometry(4.6, 0));
 
   const normalized = trees.map((t, i) => ({
+    id: t.id,
     x: t.x,
     z: t.z,
     scale: t.scale,
@@ -435,18 +447,6 @@ function buildInstancedTrees(
   return result;
 }
 
-/** Distance from point (px, pz) to line segment (ax, az)->(bx, bz) */
-function distToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
-  const vx = bx - ax;
-  const vz = bz - az;
-  const wx = px - ax;
-  const wz = pz - az;
-  const lenSq = vx * vx + vz * vz;
-  if (lenSq < 1e-6) return Math.hypot(wx, wz);
-  const t = Math.max(0, Math.min(1, (wx * vx + wz * vz) / lenSq));
-  return Math.hypot(px - (ax + t * vx), pz - (az + t * vz));
-}
-
 /**
  * Layer B — Rich Garden-City Urban Fabric, Grand Canal Ring & Outer Sectors.
  *
@@ -461,14 +461,12 @@ function distToSegment(px: number, pz: number, ax: number, az: number, bx: numbe
 function buildUrbanSectorsLayerB(
   geos: THREE.BufferGeometry[],
   mats: NocturneMaterialLibrary,
-  rng: () => number,
+  layout: MasterplanLayoutData,
   aoFootprints: Array<{ x: number; z: number; w: number; d: number; yaw: number }>,
-  extraTrees: TreeSpec[],
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = 'megacity-layer-b-urban-sectors';
 
-  const roadSegments = getMasterplanRoadSegments();
   const canalInnerR = 1005;
   const canalOuterR = 1062;
   const canalMidR = (canalInnerR + canalOuterR) * 0.5;
@@ -538,20 +536,7 @@ function buildUrbanSectorsLayerB(
   }
 
   // ── 2. Inner Landscaped Greenbelt Park Ovals between the 9 Hero Districts ──
-  const innerParks: Array<{ x: number; z: number; rx: number; rz: number; rot: number }> = [
-    { x: -165, z: -315, rx: 125, rz: 82, rot: 0.35 },
-    { x: 185, z: -285, rx: 108, rz: 74, rot: -0.22 },
-    { x: 350, z: 195, rx: 130, rz: 86, rot: 0.42 },
-    { x: -160, z: 145, rx: 92, rz: 66, rot: -0.3 },
-    { x: -245, z: -480, rx: 118, rz: 78, rot: 0.18 },
-    { x: 525, z: -345, rx: 105, rz: 76, rot: -0.45 },
-    { x: 255, z: 545, rx: 165, rz: 92, rot: 0.08 },
-    { x: -215, z: 585, rx: 155, rz: 88, rot: -0.15 },
-    { x: -640, z: 120, rx: 145, rz: 96, rot: 0.12 },
-    { x: -575, z: -335, rx: 125, rz: 85, rot: -0.28 },
-    { x: 65, z: -785, rx: 175, rz: 82, rot: 0.04 },
-    { x: 735, z: -375, rx: 115, rz: 86, rot: 0.32 },
-  ];
+  const innerParks = layout.innerParks;
   const ovalGeo = trackGeo(geos, new THREE.CircleGeometry(1, 32));
   ovalGeo.rotateX(-Math.PI / 2);
   const parkMeshes = new THREE.InstancedMesh(ovalGeo, mats.parkTurf, innerParks.length);
@@ -569,8 +554,8 @@ function buildUrbanSectorsLayerB(
   parkPathMeshes.name = 'garden-city-park-paths';
   const parkPondGeo = trackGeo(geos, new THREE.CircleGeometry(1, 24));
   parkPondGeo.rotateX(-Math.PI / 2);
-  const parkPondIndices = new Set([1, 3, 4, 6, 8, 9, 10, 11]); // skip indices [0,2,5,7] holding aero-observatories
-  const parkPondMeshes = new THREE.InstancedMesh(parkPondGeo, mats.waterSurface, parkPondIndices.size);
+  const pondCount = innerParks.filter((pk) => pk.hasPond).length;
+  const parkPondMeshes = new THREE.InstancedMesh(parkPondGeo, mats.waterSurface, pondCount);
   parkPondMeshes.name = 'garden-city-park-ponds';
   let pondCursor = 0;
   const parkDummy = new THREE.Object3D();
@@ -603,40 +588,11 @@ function buildUrbanSectorsLayerB(
     parkPlazaMeshes.setMatrixAt(idx, parkDummy.matrix);
 
     // Luminous reflecting basin inside open garden parks without an aero-observatory
-    if (parkPondIndices.has(idx)) {
-      const pondR = clearingR * 0.62;
+    if (pk.hasPond) {
       parkDummy.position.set(pk.x, -0.50, pk.z);
-      parkDummy.scale.set(pondR, 1, pondR);
+      parkDummy.scale.set(pk.pondRadiusM, 1, pk.pondRadiusM);
       parkDummy.updateMatrix();
       parkPondMeshes.setMatrixAt(pondCursor++, parkDummy.matrix);
-    }
-
-    // Lush layered multi-species tree groves filling out each botanical park oval
-    const treeCount = 30 + (idx % 4) * 4;
-    for (let ti = 0; ti < treeCount; ti++) {
-      const ang = (ti / treeCount) * Math.PI * 2 + (rng() - 0.5) * 0.35;
-      // Avoid blocking the two perpendicular walkways
-      if (Math.abs(Math.sin(ang)) < 0.12 || Math.abs(Math.cos(ang)) < 0.12) continue;
-      const dist = 0.36 + rng() * 0.54;
-      const lx = Math.cos(ang) * pk.rx * dist;
-      const lz = Math.sin(ang) * pk.rz * dist;
-      const tx = pk.x + lx * Math.cos(pk.rot) + lz * Math.sin(pk.rot);
-      const tz = pk.z - lx * Math.sin(pk.rot) + lz * Math.cos(pk.rot);
-      const sp = (ti % 5 === 0 ? 1 : ti % 4 === 0 ? 3 : ti % 3 === 0 ? 2 : 0) as TreeSpecies;
-      const tintPool = sp === 1
-        ? [0x1f4d36, 0x265940, 0x1a422f]
-        : sp === 2
-          ? [0x265e4d, 0x204f40, 0x316e5a]
-          : sp === 3
-            ? [0x4c6e60, 0x3e6152, 0x567a6c]
-            : [0x2a6144, 0x336e4d, 0x235239, 0x3a7856];
-      extraTrees.push({
-        x: tx,
-        z: tz,
-        scale: 1.1 + rng() * 0.68,
-        tint: tintPool[Math.floor(rng() * tintPool.length)],
-        species: sp,
-      });
     }
   });
   [parkMeshes, parkCurbMeshes, parkPlazaMeshes, parkPathMeshes, parkPondMeshes].forEach((im) => {
@@ -644,23 +600,6 @@ function buildUrbanSectorsLayerB(
     im.computeBoundingSphere();
     group.add(im);
   });
-
-  // Lush riverside promenade trees encircling both embankments of the Grand Canal
-  for (let i = 0; i < 112; i++) {
-    const a = (i / 112) * Math.PI * 2;
-    // Skip the 4 radial boulevard bridge crossings
-    if (Math.abs(Math.sin(a)) < 0.075 || Math.abs(Math.cos(a)) < 0.075) continue;
-    const r = i % 2 === 0 ? canalInnerR - 14 : canalOuterR + 15;
-    const sp = (i % 6 === 0 ? 1 : i % 5 === 0 ? 3 : i % 4 === 0 ? 2 : 0) as TreeSpecies;
-    const tint = sp === 3 ? 0x4c6e60 : sp === 1 ? 0x1f4d36 : sp === 2 ? 0x265e4d : 0x2a6144;
-    extraTrees.push({
-      x: Math.cos(a) * r,
-      z: Math.sin(a) * r,
-      scale: 1.08 + rng() * 0.48,
-      tint,
-      species: sp,
-    });
-  }
 
   // Sleek autonomous metallic hydro-skimmers gliding along the Grand Ring Canal
   const bargeAngles = [0.42, 1.88, -0.58, -1.92, 2.72];
@@ -802,164 +741,9 @@ function buildUrbanSectorsLayerB(
     group.add(gg);
   }
 
-  // ── 3. Safety Clearance Predicate (Zero overlap with hero districts, roads, stations, or canal) ──
-  const heroClearanceBoxes = MASTERPLAN_DISTRICTS.map((hd) => {
-    const hc = getMasterplanCenterWorld(hd);
-    return {
-      cx: hc.x,
-      cz: hc.z,
-      hw: hd.widthM * 0.5 + 62,
-      hd: hd.depthM * 0.5 + 62,
-    };
-  });
-
-  const isSiteClear = (x: number, z: number, padM: number, allowInner: boolean): boolean => {
-    const r = Math.hypot(x, z);
-    // Keep major N/S/E/W vista boulevard corridors unobstructed
-    if (Math.abs(x) < 46 + padM * 0.42 || Math.abs(z) < 46 + padM * 0.42) return false;
-    // Keep Grand Canal & quay promenades unobstructed
-    if (r > canalInnerR - 24 - padM * 0.5 && r < canalOuterR + 36 + padM * 0.5) return false;
-    if (!allowInner && r < canalOuterR + 40) return false;
-    // Keep all 9 hero districts & entrance plazas generously clear
-    for (const hb of heroClearanceBoxes) {
-      if (Math.abs(x - hb.cx) < hb.hw + padM * 0.45 && Math.abs(z - hb.cz) < hb.hd + padM * 0.45) {
-        return false;
-      }
-    }
-    // Keep inter-district road segments unobstructed
-    for (const seg of roadSegments) {
-      if (distToSegment(x, z, seg.start.x, seg.start.z, seg.end.x, seg.end.z) < seg.widthM * 0.5 + 20 + padM * 0.45) {
-        return false;
-      }
-    }
-    return true;
-  };
-
-  // ── 4. Eight Futuristic Architectural Families ──
-  // 0: Twisted / Tapered Sculpted Skyscraper   1: Terraced Biophilic Research Campus
-  // 2: Twin-Tower Skybridge Complex            3: Curved Crescent Sail Tower
-  // 4: Suspended Cantilever Sky-Habitat        5: Diagrid Pyramid / Eco-Ziggurat
-  // 6: Vaulted Futuristic Civic Hall           7: Needle Spire Triad
-  type BlockArchetype = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
-  interface UrbanBlockSpec {
-    x: number;
-    z: number;
-    w: number;
-    d: number;
-    h: number;
-    yaw: number;
-    archetype: BlockArchetype;
-    accentType: 0 | 1 | 2;
-    isInner: boolean;
-  }
-
-  const blocks: UrbanBlockSpec[] = [];
-  const interSkybridges: Array<{ x1: number; z1: number; x2: number; z2: number; y: number; accent: 0 | 1 | 2 }> = [];
-
-  // Inner ring (r = 365..860m): curated research campuses, suspended habitats, curved sails & skybridge clusters
-  const innerRings = [365, 485, 605, 730, 860];
-  for (let rIdx = 0; rIdx < innerRings.length; rIdx++) {
-    const r = innerRings[rIdx];
-    const count = 24 + rIdx * 8;
-    for (let i = 0; i < count; i++) {
-      const ang = (i / count) * Math.PI * 2 + (rIdx % 2) * 0.11 + (rng() - 0.5) * 0.04;
-      const rr = r + (rng() - 0.5) * 38;
-      const x = Math.cos(ang) * rr;
-      const z = Math.sin(ang) * rr;
-      const w = 32 + rng() * 24;
-      const d = 28 + rng() * 22;
-      if (!isSiteClear(x, z, Math.max(w, d), true)) continue;
-      let inPark = false;
-      for (const pk of innerParks) {
-        if (Math.hypot((x - pk.x) / pk.rx, (z - pk.z) / pk.rz) < 0.94) {
-          inPark = true;
-          break;
-        }
-      }
-      if (inPark) continue;
-
-      const archChoices: BlockArchetype[] = [0, 1, 2, 4, 5, 6, 7, 3];
-      const archetype = archChoices[(i + rIdx * 3) % archChoices.length];
-      blocks.push({
-        x,
-        z,
-        w,
-        d,
-        h: 24 + rIdx * 8.5 + rng() * 24,
-        yaw: -ang + Math.PI * 0.5,
-        archetype,
-        accentType: ((i + rIdx) % 3) as 0 | 1 | 2,
-        isInner: true,
-      });
-
-      const treeAng = ang + 0.07;
-      const tx = x + Math.cos(treeAng) * (w * 0.72);
-      const tz = z + Math.sin(treeAng) * (d * 0.72);
-      if (isSiteClear(tx, tz, 4, true)) {
-        extraTrees.push({
-          x: tx,
-          z: tz,
-          scale: 0.95 + rng() * 0.42,
-          tint: i % 4 === 0 ? 0x4c6e60 : i % 3 === 0 ? 0x1f4d36 : 0x2a6144,
-          species: (i % 4 === 0 ? 3 : i % 3 === 0 ? 1 : 0) as TreeSpecies,
-        });
-      }
-    }
-  }
-
-  // Outer metropolitan skyline (r = 1170..1690m): dense tiered clusters linked by elevated skybridges
-  const outerRings = [1170, 1320, 1485, 1685];
-  const outerClusterCounts = [20, 24, 26, 26];
-  for (let rIdx = 0; rIdx < outerRings.length; rIdx++) {
-    const r = outerRings[rIdx];
-    const clusterCount = outerClusterCounts[rIdx];
-    for (let c = 0; c < clusterCount; c++) {
-      const baseAng = (c / clusterCount) * Math.PI * 2 + (rIdx % 2) * 0.12;
-      const subCount = rIdx < 2 ? 3 : 2;
-      let prevTower: { x: number; z: number; h: number } | null = null;
-      for (let s = 0; s < subCount; s++) {
-        const ang = baseAng + (s - (subCount - 1) * 0.5) * (0.041 - rIdx * 0.004);
-        const rr = r + (s === 1 ? -18 : 14) + (rng() - 0.5) * 26;
-        const x = Math.cos(ang) * rr;
-        const z = Math.sin(ang) * rr;
-        // Keep clear of the 4 monumental cardinal gateway portals
-        if (rIdx === 0 && (Math.abs(x) < 120 || Math.abs(z) < 120)) continue;
-        const w = 40 + rng() * 28;
-        const d = 38 + rng() * 24;
-        if (!isSiteClear(x, z, Math.max(w, d), false)) continue;
-
-        const baseH = rIdx === 0 ? 58 : rIdx === 1 ? 94 : rIdx === 2 ? 136 : 182;
-        const h = baseH + rng() * (rIdx === 0 ? 48 : 96);
-        const outerChoices: BlockArchetype[] = [0, 2, 3, 4, 5, 7, 1, 6];
-        const archetype = outerChoices[(c * 3 + s + rIdx * 2) % outerChoices.length];
-        blocks.push({
-          x,
-          z,
-          w,
-          d,
-          h,
-          yaw: -ang + Math.PI * 0.5,
-          archetype,
-          accentType: ((c + s + rIdx) % 3) as 0 | 1 | 2,
-          isInner: false,
-        });
-
-        // Connect neighboring cluster towers with sleek elevated skybridges
-        if (prevTower && rIdx >= 1 && Math.hypot(x - prevTower.x, z - prevTower.z) < 140) {
-          const bridgeY = Math.min(prevTower.h, h) * (0.58 + ((c + s) % 2) * 0.18);
-          interSkybridges.push({
-            x1: prevTower.x,
-            z1: prevTower.z,
-            x2: x,
-            z2: z,
-            y: bridgeY,
-            accent: ((c + rIdx) % 3) as 0 | 1 | 2,
-          });
-        }
-        prevTower = { x, z, h };
-      }
-    }
-  }
+  // ── 3 & 4. Authoritative Layer-B Urban Blocks & Inter-Tower Skybridges (single source of truth with physics) ──
+  const blocks = layout.urbanBlocks;
+  const interSkybridges = layout.interSkybridges;
 
   const n = blocks.length;
   if (n === 0) return group;
@@ -1873,6 +1657,16 @@ interface StreetHoverShuttle {
   laneOffsetZ: number;
 }
 
+interface SharedPlazaGeometries {
+  bollardGeo: THREE.CylinderGeometry;
+  bollardCapGeo: THREE.CylinderGeometry;
+  rippleGeo: THREE.RingGeometry;
+  plinthSculpGeo: THREE.CylinderGeometry;
+  spireSculpGeo: THREE.CylinderGeometry;
+  sculpRingGeo: THREE.TorusGeometry;
+  holoHaloGeo: THREE.TorusGeometry;
+}
+
 /** Build futuristic civic arrival plaza (paving, kinetic reflecting pools, holo displays, gardens, glass colonnades & benches) outside a building entrance */
 function buildCivicEntrancePlaza(
   spec: MegabuildingSpec,
@@ -1881,6 +1675,7 @@ function buildCivicEntrancePlaza(
   disposables: Array<{ dispose: () => void }>,
   sharedKit: ArchitectureKitResources,
   plazaBatcher: InteriorInstanceBatcher,
+  sharedPlazaGeos: SharedPlazaGeometries,
 ): {
   group: THREE.Group;
   ripple: THREE.Mesh | null;
@@ -1932,9 +1727,17 @@ function buildCivicEntrancePlaza(
   const rightPool = pools.find((pool) => pool.plazaX > 0);
   const leftRippleY = leftPool ? getCivicPlazaWaterSurfaceY(leftPool) : 0.195;
   const rightRippleY = rightPool ? getCivicPlazaWaterSurfaceY(rightPool) : leftRippleY;
-  addBox(pg, unitBox, spec.widthM + apron.extraWidthM, apron.heightM, apron.depthM, mats.sidewalkStone, 0, apron.centerY, apron.centerZ, false, true);
+  plazaBatcher.addBox(unitBox, mats.sidewalkStone, spec.widthM + apron.extraWidthM, apron.heightM, apron.depthM, 0, apron.centerY, apron.centerZ, {
+    ...parentOpts,
+    castShadow: false,
+    receiveShadow: true,
+  });
   // Wide central ceremonial honed-slate promenade leading straight into doors
-  addBox(pg, unitBox, promenade.w, promenade.h, promenade.d, mats.travertine, 0, promenade.centerY, promenade.centerZ, false, true);
+  plazaBatcher.addBox(unitBox, mats.travertine, promenade.w, promenade.h, promenade.d, 0, promenade.centerY, promenade.centerZ, {
+    ...parentOpts,
+    castShadow: false,
+    receiveShadow: true,
+  });
   // Subtle precision architectural paving joints along central promenade (instanced globally)
   for (const pz of pavingJointZ) {
     plazaBatcher.addBox(unitBox, mats.sidewalkStone, promenade.w, 0.025, 0.08, 0, 0.205, pz, {
@@ -1945,17 +1748,10 @@ function buildCivicEntrancePlaza(
   }
 
   // Recessed luminous promenade edge guide strips & futuristic flanking path bollards (clear of |plazaX| < 7.25)
-  const bollardGeo = trackGeo(geos, new THREE.CylinderGeometry(0.08, 0.12, 0.96, 10));
-  const bollardCapGeo = trackGeo(geos, new THREE.CylinderGeometry(0.11, 0.08, 0.12, 10));
+  const { bollardGeo, bollardCapGeo, rippleGeo, plinthSculpGeo, spireSculpGeo, sculpRingGeo, holoHaloGeo } = sharedPlazaGeos;
   const accentMatHex = DISTRICT_ART_DIRECTION[spec.districtId].accentHexLight;
-  const distAccentMat = new THREE.MeshStandardMaterial({
-    color: accentMatHex,
-    emissive: accentMatHex,
-    emissiveIntensity: 0.45,
-    roughness: 0.22,
-    metalness: 0.35,
-  });
-  disposables.push(distAccentMat);
+  // Reuse the shared catalog district accent material instead of allocating 9 duplicate materials
+  const distAccentMat = mats.districtAccents[spec.districtId];
   for (const sgn of [-1, 1]) {
     plazaBatcher.addBox(unitBox, mats.neonCyan, 0.09, 0.04, promenade.d - 2, sgn * 7.12, 0.225, promenade.centerZ, {
       ...parentOpts,
@@ -1981,17 +1777,21 @@ function buildCivicEntrancePlaza(
   const secondaryRipples: THREE.Mesh[] = [];
   const kineticRings: StreetKineticHandle[] = [];
   const holoHalos: StreetHoloHandle[] = [];
-  const rippleGeo = trackGeo(geos, new THREE.RingGeometry(0.95, 1.22, 28));
-  const plinthSculpGeo = trackGeo(geos, new THREE.CylinderGeometry(1.15, 1.55, 0.72, 8));
-  const spireSculpGeo = trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.44, 4.2, 8));
-  const sculpRingGeo = trackGeo(geos, new THREE.TorusGeometry(1.75, 0.09, 8, 28));
   for (const pool of pools) {
     const rimX = (pool.curbW - pool.waterW) * 0.5;
     const rimZ = (pool.curbD - pool.waterD) * 0.5;
     // 4 perimeter rim rails matching the exact curbW × curbD × curbH physics footprint
     for (const sgn of [-1, 1]) {
-      addBox(pg, unitBox, pool.curbW, pool.curbH, rimZ, mats.travertine, pool.plazaX, pool.curbCenterY, pool.plazaZ + sgn * (pool.waterD + rimZ) * 0.5, true, true);
-      addBox(pg, unitBox, rimX, pool.curbH, pool.waterD, mats.travertine, pool.plazaX + sgn * (pool.waterW + rimX) * 0.5, pool.curbCenterY, pool.plazaZ, true, true);
+      plazaBatcher.addBox(unitBox, mats.travertine, pool.curbW, pool.curbH, rimZ, pool.plazaX, pool.curbCenterY, pool.plazaZ + sgn * (pool.waterD + rimZ) * 0.5, {
+        ...parentOpts,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      plazaBatcher.addBox(unitBox, mats.travertine, rimX, pool.curbH, pool.waterD, pool.plazaX + sgn * (pool.waterW + rimX) * 0.5, pool.curbCenterY, pool.plazaZ, {
+        ...parentOpts,
+        castShadow: true,
+        receiveShadow: true,
+      });
       // Continuous recessed under-rim cyan architectural waterline accent (all 4 inner edges)
       plazaBatcher.addBox(unitBox, mats.neonCyan, pool.waterW, 0.05, 0.07, pool.plazaX, 0.24, pool.plazaZ + sgn * (pool.waterD * 0.5 - 0.02), {
         ...parentOpts,
@@ -2005,9 +1805,17 @@ function buildCivicEntrancePlaza(
       });
     }
     // Pale sunlit stone basin floor resting directly below the transparent cerulean water surface
-    addBox(pg, unitBox, pool.waterW + 0.12, 0.06, pool.waterD + 0.12, mats.sidewalkStone, pool.plazaX, pool.waterCenterY - pool.waterH * 0.5 + 0.03, pool.plazaZ, false, true);
+    plazaBatcher.addBox(unitBox, mats.sidewalkStone, pool.waterW + 0.12, 0.06, pool.waterD + 0.12, pool.plazaX, pool.waterCenterY - pool.waterH * 0.5 + 0.03, pool.plazaZ, {
+      ...parentOpts,
+      castShadow: false,
+      receiveShadow: true,
+    });
     // Luminous cerulean water volume flush inside the hollow travertine rim (top y = 0.18 < rim top y = 0.27)
-    addBox(pg, unitBox, pool.waterW, pool.waterH, pool.waterD, mats.waterSurface, pool.plazaX, pool.waterCenterY, pool.plazaZ, false, true);
+    plazaBatcher.addBox(unitBox, mats.waterSurface, pool.waterW, pool.waterH, pool.waterD, pool.plazaX, pool.waterCenterY, pool.plazaZ, {
+      ...parentOpts,
+      castShadow: false,
+      receiveShadow: true,
+    });
 
     // Sculptural kinetic hydro-light installation anchored safely inside each water basin
     const scPlinth = new THREE.Mesh(plinthSculpGeo, mats.titanium);
@@ -2039,7 +1847,11 @@ function buildCivicEntrancePlaza(
     }
   }
   for (const lawn of lawnStrips) {
-    addBox(pg, unitBox, lawn.w, lawn.h, lawn.d, mats.parkTurf, lawn.plazaX, lawn.centerY, lawn.plazaZ, false, true);
+    plazaBatcher.addBox(unitBox, mats.parkTurf, lawn.w, lawn.h, lawn.d, lawn.plazaX, lawn.centerY, lawn.plazaZ, {
+      ...parentOpts,
+      castShadow: false,
+      receiveShadow: true,
+    });
     // Low brushed-titanium landscape edging framing each integrated plaza garden
     for (const sgn of [-1, 1]) {
       plazaBatcher.addBox(unitBox, mats.titanium, lawn.w + 0.3, 0.16, 0.24, lawn.plazaX, 0.12, lawn.plazaZ + sgn * (lawn.d * 0.5), {
@@ -2158,7 +1970,6 @@ function buildCivicEntrancePlaza(
     opacity: 0.9,
   });
   disposables.push(holoTex, holoMat);
-  const holoHaloGeo = trackGeo(geos, new THREE.TorusGeometry(0.92, 0.045, 6, 24));
   for (const sgn of [-1, 1]) {
     const hx = sgn * 10.6;
     const hz = 43.5;
@@ -2409,6 +2220,8 @@ function buildMasterplanDistrictShell(
   disposables: Array<{ dispose: () => void }>,
   sharedKit: ArchitectureKitResources,
   plazaBatcher: InteriorInstanceBatcher,
+  sharedShellGeos: SharedShellGeometries,
+  sharedPlazaGeos: SharedPlazaGeometries,
 ): {
   handle: MasterplanDistrictHandle;
   shell: BuiltMegabuildingShell;
@@ -2421,8 +2234,8 @@ function buildMasterplanDistrictShell(
   plazaGroup: THREE.Group;
 } {
   const spec = MEGABUILDING_SPECS.find((s) => s.districtId === d.id)!;
-  const shell = buildEnclosedMegabuildingShell(spec, mats, geos, disposables, sharedKit);
-  const plaza = buildCivicEntrancePlaza(spec, mats, geos, disposables, sharedKit, plazaBatcher);
+  const shell = buildEnclosedMegabuildingShell(spec, mats, geos, disposables, sharedKit, sharedShellGeos);
+  const plaza = buildCivicEntrancePlaza(spec, mats, geos, disposables, sharedKit, plazaBatcher, sharedPlazaGeos);
 
   return {
     handle: {
@@ -2449,6 +2262,8 @@ function buildMasterplanDistrictShell(
 export interface BuildNocturneMasterplanOptions {
   initialProfileId?: QualityProfileId;
   skipInitialInterior?: boolean;
+  /** Optional PhysicsWorld to keep tree trunk collider active state in sync with quality density tiers. */
+  physicsWorld?: PhysicsWorld;
 }
 
 export function buildNocturneMasterplan(
@@ -2494,9 +2309,9 @@ export function buildNocturneMasterplan(
   root.add(ground);
 
   // Outer megacity structural layers (Layers B, C, D) + shared baked contact-AO footprints
+  const layout = getMasterplanLayout();
   const aoFootprints: Array<{ x: number; z: number; w: number; d: number; yaw: number }> = [];
-  const treeSpecs: TreeSpec[] = [];
-  const layerB = buildUrbanSectorsLayerB(geos, mats, rng, aoFootprints, treeSpecs);
+  const layerB = buildUrbanSectorsLayerB(geos, mats, layout, aoFootprints);
   const layerC = buildArcologiesLayerC(geos, mats, aoFootprints);
   const layerD = buildHorizonLayerD(geos, mats, rng);
   root.add(layerB, layerC.group, layerD);
@@ -2513,10 +2328,9 @@ export function buildNocturneMasterplan(
   for (const batch of crowd) root.add(batch.mesh, batch.headMesh);
 
   // Interconnected road, boulevard (30m), avenue (18m), and architectural bridge (20m) network
-  const roadSegments = getMasterplanRoadSegments();
-  const streetLights: Array<{ x: number; z: number; yaw: number }> = [];
-  // Realistic urban architectural canopy greens (multiplied over mats.foliageCanopy)
-  const foliageTints = [0x2a6144, 0x336e4d, 0x22523a, 0x3c7857];
+  const roadSegments = layout.roadSegments;
+  const streetLights = layout.streetLights;
+  const treeSpecs: TreeSpec[] = layout.trees;
 
   // Radial outer arterial boulevards with raised stone sidewalks, planted medians, lamps & trees
   for (let i = 0; i < 4; i++) {
@@ -2540,31 +2354,6 @@ export function buildNocturneMasterplan(
     addBox(arm, unitBox, 2.2, 0.22, armLen - 80, mats.parkTurf, 0, 0.04, 0, false, true);
     addBox(arm, unitBox, 0.42, 0.08, armLen - 40, mats.lightFunctionalPath, 0, 0.14, 0, false, false);
     root.add(arm);
-
-    // Boulevard street trees & lamps marching rhythmically down outer arteries (skip canal crossing)
-    const nx = -sinA;
-    const nz = cosA;
-    for (let dist = 460; dist <= 2050; dist += 78) {
-      if (dist > 980 && dist < 1105) continue;
-      const px = cosA * dist;
-      const pz = sinA * dist;
-      for (const side of [-1, 1]) {
-        if (dist % 156 === 0) {
-          streetLights.push({
-            x: px + nx * side * 15.8,
-            z: pz + nz * side * 15.8,
-            yaw: Math.atan2(cosA, sinA) + (side > 0 ? Math.PI : 0),
-          });
-        }
-        treeSpecs.push({
-          x: px + nx * side * 22.0,
-          z: pz + nz * side * 22.0,
-          scale: 1.05 + rng() * 0.42,
-          tint: dist % 234 === 0 ? 0x1f4d36 : dist % 312 === 0 ? 0x4c6e60 : foliageTints[Math.floor(rng() * foliageTints.length)],
-          species: (dist % 234 === 0 ? 1 : dist % 312 === 0 ? 3 : 0) as TreeSpecies,
-        });
-      }
-    }
   }
 
   // Inter-district boulevards CLIPPED cleanly outside both endpoints' building/plaza setbacks
@@ -2757,38 +2546,39 @@ export function buildNocturneMasterplan(
       }
     }
 
-    const nx = Math.cos(angle);
-    const nz = -Math.sin(angle);
-    const steps = Math.max(2, Math.floor(length / 68));
-    for (let i = 1; i < steps; i++) {
-      const t = i / steps;
-      const px = sx + (ex - sx) * t;
-      const pz = sz + (ez - sz) * t;
-      for (const side of [-1, 1]) {
-        const lx = px + nx * side * (seg.widthM * 0.5 + 3.4);
-        const lz = pz + nz * side * (seg.widthM * 0.5 + 3.4);
-        streetLights.push({ x: lx, z: lz, yaw: angle + (side > 0 ? Math.PI : 0) });
-
-        if (seg.kind !== 'bridge') {
-          const sp = (i % 4 === 0 ? 1 : i % 3 === 0 ? 3 : i % 5 === 0 ? 2 : 0) as TreeSpecies;
-          treeSpecs.push({
-            x: px + nx * side * (seg.widthM * 0.5 + 12.2),
-            z: pz + nz * side * (seg.widthM * 0.5 + 12.2),
-            scale: 0.98 + rng() * 0.38,
-            tint: sp === 3 ? 0x4c6e60 : sp === 1 ? 0x1f4d36 : sp === 2 ? 0x265e4d : foliageTints[Math.floor(rng() * foliageTints.length)],
-            species: sp,
-          });
-        }
-      }
-    }
   }
 
   buildInstancedStreetlights(root, geos, mats, streetLights);
   // Keep one compact full-capacity instance buffer; profile changes alter draw
   // counts in-place, so the governor can raise/lower density without rebuilding.
   const treeHandles = buildInstancedTrees(root, geos, mats, treeSpecs);
+  // Index tree trunk CylinderColliders once so density-tier changes never leave invisible trunks.
+  const treeColliderById = new Map<string, CylinderCollider>();
+  if (options?.physicsWorld?.cylinders) {
+    for (const cyl of options.physicsWorld.cylinders) {
+      if (cyl.id.startsWith('tree:')) {
+        treeColliderById.set(cyl.id, cyl);
+      }
+    }
+  }
 
   // Build all 9 megabuilding exterior shells + instanced civic plazas (interiors stream lazily on demand)
+  const sharedShellGeos: SharedShellGeometries = {
+    bolBaseGeo: trackGeo(geos, new THREE.CylinderGeometry(0.19, 0.23, 0.1, 16)),
+    bolStemGeo: trackGeo(geos, new THREE.CylinderGeometry(0.105, 0.145, 0.88, 16)),
+    bolDiffGeo: trackGeo(geos, new THREE.CylinderGeometry(0.092, 0.092, 0.12, 16)),
+    bolRingGeo: trackGeo(geos, new THREE.TorusGeometry(0.112, 0.012, 8, 20)),
+    bolCapGeo: trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.16, 0.09, 16)),
+  };
+  const sharedPlazaGeos: SharedPlazaGeometries = {
+    bollardGeo: trackGeo(geos, new THREE.CylinderGeometry(0.08, 0.12, 0.96, 10)),
+    bollardCapGeo: trackGeo(geos, new THREE.CylinderGeometry(0.11, 0.08, 0.12, 10)),
+    rippleGeo: trackGeo(geos, new THREE.RingGeometry(0.95, 1.22, 28)),
+    plinthSculpGeo: trackGeo(geos, new THREE.CylinderGeometry(1.15, 1.55, 0.72, 8)),
+    spireSculpGeo: trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.44, 4.2, 8)),
+    sculpRingGeo: trackGeo(geos, new THREE.TorusGeometry(1.75, 0.09, 8, 28)),
+    holoHaloGeo: trackGeo(geos, new THREE.TorusGeometry(0.92, 0.045, 6, 24)),
+  };
   const districts = {} as Record<MasterplanDistrictId, MasterplanDistrictHandle>;
   const skyBeamMats: THREE.ShaderMaterial[] = [];
   for (let i = 0; i < MASTERPLAN_DISTRICTS.length; i++) {
@@ -2800,6 +2590,8 @@ export function buildNocturneMasterplan(
       extraDisposables,
       sharedKit,
       plazaBatcher,
+      sharedShellGeos,
+      sharedPlazaGeos,
     );
     districts[d.id] = handle;
     doorRigs.set(shell.doorRig.doorId, shell.doorRig);
@@ -2973,6 +2765,7 @@ export function buildNocturneMasterplan(
         const cx = spec.worldCenterX + sx * rx;
         const cz = spec.worldCenterZ + sz * rz;
         // Two-lobe natural cluster per corner
+        const foliageTints = [0x2a6144, 0x336e4d, 0x22523a, 0x3c7857];
         for (let k = 0; k < 2; k++) {
           const ox = k === 0 ? 0 : sx * -3.4;
           const oz = k === 0 ? sz * -3.4 : 0;
@@ -3228,6 +3021,7 @@ export function buildNocturneMasterplan(
     }
 
     const treeDensityRatio = QUALITY_PROFILES[params.profileId].treeDensityRatio;
+    let treeCollidersChanged = false;
     for (const batch of treeHandles) {
       const nextCount = Math.max(0, Math.min(
         batch.trees.length,
@@ -3237,8 +3031,24 @@ export function buildNocturneMasterplan(
         batch.trunks.count = nextCount;
         batch.crownsLow.count = nextCount;
         batch.crownsTop.count = nextCount;
+        if (treeColliderById.size > 0) {
+          for (let ti = 0; ti < batch.trees.length; ti++) {
+            const tid = batch.trees[ti].id;
+            if (!tid) continue;
+            const cyl = treeColliderById.get(tid);
+            if (!cyl) continue;
+            const shouldBeActive = ti < nextCount;
+            if ((cyl.active ?? true) !== shouldBeActive) {
+              cyl.active = shouldBeActive;
+              treeCollidersChanged = true;
+            }
+          }
+        }
         batch.activeCount = nextCount;
       }
+    }
+    if (treeCollidersChanged && options?.physicsWorld) {
+      invalidatePhysicsWorldCache(options.physicsWorld);
     }
 
     const snap = streamer.update({

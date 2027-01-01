@@ -20,6 +20,7 @@ import { ArchitecturalRoomStage } from '../world/ArchitecturalRoomStage';
 import { AdaptiveWorkspaceHost } from '../world/AdaptiveWorkspaceHost';
 import { SpatialLiteWorldMap } from '../world/SpatialLiteWorldMap';
 import { NocturneCollaborationPanel } from '../world/NocturneCollaborationPanel';
+import { CustomizationPanel } from '../world/CustomizationPanel';
 import SquadStationPanel from '../world/SquadStationPanel';
 import HiringHallPanel from '../world/HiringHallPanel';
 import CommunityTheatrePanel from '../world/CommunityTheatrePanel';
@@ -926,6 +927,8 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           notice={collabNotice}
           playerPos={playerPos}
         />
+
+        <CustomizationPanel />
 
         <SquadStationPanel
           open={squadStationOpen}

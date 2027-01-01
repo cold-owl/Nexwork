@@ -7,6 +7,11 @@
 
 import * as THREE from 'three';
 import { VEHICLE_BOOST_SPEED_MPS, VEHICLE_MAX_SPEED_MPS } from '../../lib/nocturnePhysics';
+import {
+  DEFAULT_VEHICLE_APPEARANCE,
+  sanitizeVehicleAppearance,
+  type VehicleAppearance,
+} from '../../lib/nocturneCustomization';
 
 export interface HoverVehicleUpdate {
   x: number;
@@ -39,6 +44,8 @@ export interface HoverVehicleRig {
   setBodyVisible(visible: boolean): void;
   setFirstPersonMode(enabled: boolean): void;
   setTransition(progress: number | null, direction: 'to-vehicle' | 'to-character' | null): void;
+  setAppearance(appearance: Partial<VehicleAppearance>): void;
+  getAppearance(): VehicleAppearance;
   getDebugState(): HoverVehicleDebugState;
   update(input: HoverVehicleUpdate): void;
   dispose(): void;
@@ -235,6 +242,109 @@ export function createHoverVehicle(): HoverVehicleRig {
   );
   frontHoodCrease.position.set(0, 0.56, 1.18);
   frontHoodCrease.rotation.x = 0.16;
+
+  // Cosmetic decal & propulsion accents (zero change to authoritative collision box)
+  const decalCenter = addMesh(
+    geometry(new THREE.BoxGeometry(0.18, 0.025, 1.38)),
+    accentMat,
+    bodyPivot,
+    'vehicle-decal-center',
+  );
+  decalCenter.position.set(0, 0.59, 0.96);
+  decalCenter.rotation.x = 0.14;
+
+  const decalChevronL = addMesh(
+    geometry(new THREE.BoxGeometry(0.36, 0.025, 0.14)),
+    accentMat,
+    bodyPivot,
+    'vehicle-decal-chevron-l',
+  );
+  decalChevronL.position.set(-0.24, 0.58, 1.05);
+  decalChevronL.rotation.y = 0.48;
+  decalChevronL.rotation.x = 0.12;
+
+  const decalChevronR = addMesh(
+    geometry(new THREE.BoxGeometry(0.36, 0.025, 0.14)),
+    accentMat,
+    bodyPivot,
+    'vehicle-decal-chevron-r',
+  );
+  decalChevronR.position.set(0.24, 0.58, 1.05);
+  decalChevronR.rotation.y = -0.48;
+  decalChevronR.rotation.x = 0.12;
+
+  const decalSideBandL = addMesh(
+    geometry(new THREE.BoxGeometry(0.03, 0.055, 1.92)),
+    accentMat,
+    bodyPivot,
+    'vehicle-decal-side-l',
+  );
+  decalSideBandL.position.set(-0.56, 0.40, 0.24);
+
+  const decalSideBandR = addMesh(
+    geometry(new THREE.BoxGeometry(0.03, 0.055, 1.92)),
+    accentMat,
+    bodyPivot,
+    'vehicle-decal-side-r',
+  );
+  decalSideBandR.position.set(0.56, 0.40, 0.24);
+
+  const propulsionFinL = addMesh(
+    geometry(new THREE.BoxGeometry(0.06, 0.30, 0.62)),
+    trimMat,
+    bodyPivot,
+    'vehicle-propulsion-fin-l',
+  );
+  propulsionFinL.position.set(-0.54, 0.66, -0.78);
+  propulsionFinL.rotation.z = 0.24;
+
+  const propulsionFinR = addMesh(
+    geometry(new THREE.BoxGeometry(0.06, 0.30, 0.62)),
+    trimMat,
+    bodyPivot,
+    'vehicle-propulsion-fin-r',
+  );
+  propulsionFinR.position.set(0.54, 0.66, -0.78);
+  propulsionFinR.rotation.z = -0.24;
+
+  const quadVaneGroup = new THREE.Group();
+  quadVaneGroup.name = 'vehicle-quad-vanes';
+  for (const sx of [-1, 1]) {
+    const vane = addMesh(
+      geometry(new THREE.BoxGeometry(0.18, 0.04, 0.46)),
+      accentMat,
+      quadVaneGroup,
+      `vehicle-vane-${sx > 0 ? 'r' : 'l'}`,
+    );
+    vane.position.set(sx * 0.64, 0.24, -0.68);
+  }
+  bodyPivot.add(quadVaneGroup);
+
+  let currentAppearance: VehicleAppearance = { ...DEFAULT_VEHICLE_APPEARANCE };
+  const applyVehicleAppearance = (next: VehicleAppearance): void => {
+    currentAppearance = next;
+    hullMat.color.setHex(next.bodyColorHex);
+    trimMat.color.setHex(next.trimColorHex);
+    canopyMat.color.setHex(next.canopyTintHex);
+    canopyMat.emissive.setHex(next.canopyTintHex);
+    accentMat.color.setHex(next.emissiveColorHex);
+    accentMat.emissive.setHex(next.emissiveColorHex);
+    thrusterMat.color.setHex(next.emissiveColorHex);
+    thrusterMat.emissive.setHex(next.emissiveColorHex);
+    glowMat.color.setHex(next.underglowColorHex);
+    boostGlowMat.color.setHex(next.underglowColorHex);
+
+    decalCenter.visible = next.decalStyle === 'center-stripe';
+    decalChevronL.visible = next.decalStyle === 'chevron';
+    decalChevronR.visible = next.decalStyle === 'chevron';
+    decalSideBandL.visible = next.decalStyle === 'side-band';
+    decalSideBandR.visible = next.decalStyle === 'side-band';
+
+    propulsionFinL.visible = next.propulsionStyle === 'vector-fin';
+    propulsionFinR.visible = next.propulsionStyle === 'vector-fin';
+    quadVaneGroup.visible = next.propulsionStyle === 'quad-vane';
+  };
+  applyVehicleAppearance(currentAppearance);
 
   // Front full-width DRL lightbar + recessed headlamps (+Z nose).
   const frontLightbar = addMesh(
@@ -631,6 +741,12 @@ export function createHoverVehicle(): HoverVehicleRig {
           ? 0
           : Math.sin(Math.PI * transitionProgress) * 0.92;
     },
+    setAppearance(appearance) {
+      if (disposed) return;
+      const clean = sanitizeVehicleAppearance({ ...currentAppearance, ...appearance });
+      applyVehicleAppearance(clean);
+    },
+    getAppearance: () => ({ ...currentAppearance }),
     getDebugState() {
       return {
         visible: root.visible,
@@ -695,12 +811,12 @@ export function createHoverVehicle(): HoverVehicleRig {
         trail.visible = trailActive;
         trail.scale.set(1, 1, 0.25 + speedRatio * 1.25 + (input.boost ? 0.65 : 0));
       }
-      trailMat.color.setHex(input.boost ? 0x9cf8ff : 0x4bdcf4);
+      trailMat.color.setHex(input.boost ? 0xffffff : currentAppearance.emissiveColorHex);
       trailMat.opacity = trailActive ? 0.10 + speedRatio * 0.24 + (input.boost ? 0.16 : 0) : 0;
       thrusterMat.emissiveIntensity = 0.65 + speedRatio * 1.2 + (input.boost ? 0.85 : 0);
-      boostGlowMat.color.setHex(input.boost ? 0xc2fbff : 0x62eeff);
+      boostGlowMat.color.setHex(input.boost ? 0xe0f8ff : currentAppearance.underglowColorHex);
       glowMat.opacity = 0.44 + speedRatio * 0.34 + (input.boost ? 0.18 : 0);
-      canopyMat.emissiveIntensity = 0.34 + speedRatio * 0.2;
+      canopyMat.emissiveIntensity = 0.26 + speedRatio * 0.18;
       tailMat.color.setHex(input.braking || input.reversing ? 0xff936e : 0xff3b5c);
       beamMat.opacity = 0.11 + speedRatio * 0.07 + (input.boost ? 0.06 : 0);
     },

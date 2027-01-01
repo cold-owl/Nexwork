@@ -790,6 +790,7 @@ function createObsidianFloorMaterial(isDark: boolean): THREE.ShaderMaterial {
       uHighlight: { value: new THREE.Color(isDark ? 0xf2d99b : 0x2d7d76) },
       uMoodGlow: { value: new THREE.Color(isDark ? 0x5c6d9c : 0xd8d0c0) },
       uHorizonColor: { value: new THREE.Color(isDark ? 0x262f4d : 0xefe6d2) },
+      uSunDir: { value: new THREE.Vector3(0.55, 0.72, 0.42).normalize() },
       uCursorWorld: { value: new THREE.Vector3(0, 0, 0) },
       uCursorStrength: { value: 0.0 },
       uRippleCenter: { value: new THREE.Vector2(0, 0) },
@@ -815,6 +816,7 @@ function createObsidianFloorMaterial(isDark: boolean): THREE.ShaderMaterial {
       uniform vec3 uHighlight;
       uniform vec3 uMoodGlow;
       uniform vec3 uHorizonColor;
+      uniform vec3 uSunDir;
       uniform vec3 uCursorWorld;
       uniform float uCursorStrength;
       uniform vec2 uRippleCenter;
@@ -863,6 +865,13 @@ function createObsidianFloorMaterial(isDark: boolean): THREE.ShaderMaterial {
         float cDist = length(p - uCursorWorld.xz);
         float cursorPool = exp(-cDist * cDist * 0.018) * uCursorStrength;
         col = mix(col, uAccent, cursorPool * mix(0.18, 0.10, uIsLight));
+
+        // Subtle grazing sky/sun sheen across honed basalt arrival slabs (zero extra lights)
+        vec3 viewVec = normalize(cameraPosition - vWorldPos);
+        vec3 halfVec = normalize(normalize(uSunDir) + viewVec);
+        float sheenSpec = pow(max(0.0, halfVec.y), 18.0) * (0.08 + 0.08 * seam);
+        float fresnel = pow(1.0 - clamp(viewVec.y, 0.0, 1.0), 3.0);
+        col += mix(uAccent, uHorizonColor, 0.65) * (sheenSpec + fresnel * 0.06) * (0.7 + 0.3 * uIsLight);
 
         // Soft painted atmospheric horizon blend matching sky wash
         float viewDist = length(cameraPosition.xz - p);

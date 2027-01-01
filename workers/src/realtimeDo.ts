@@ -49,6 +49,7 @@ import {
   parseAndValidateClientMessage,
   pruneRateLimitBuckets,
   sanitizeRealtimeText,
+  validateMovementPlausibility,
   type MoveSampleLike,
   type RemoteParticipant,
   type RoomChatMessage,
@@ -671,6 +672,7 @@ export class NocturneRealtimeHubDO {
         type: 'presence:snapshot',
         selfUserId: userId,
         participants: snapshot,
+        serverTime: nowMs,
       });
       safeSend(server, {
         type: 'room:history',
@@ -897,8 +899,47 @@ export class NocturneRealtimeHubDO {
         locationKind: att.participant.locationKind,
         buildingId: att.participant.buildingId,
         stationId: att.participant.stationId,
+        form: att.participant.form,
       };
       const wasInWorld = att.participant.inWorld !== false;
+
+      // Server-side movement plausibility validation: reject sustained impossible speeds.
+      if (wasInWorld && att.participant.roomId) {
+        const check = validateMovementPlausibility(
+          {
+            x: att.participant.x,
+            y: att.participant.y,
+            z: att.participant.z,
+            districtId: att.participant.districtId,
+            roomId: att.participant.roomId,
+            form: att.participant.form,
+            updatedAt: att.participant.updatedAt,
+          },
+          {
+            x: msg.x,
+            y: msg.y,
+            z: msg.z,
+            districtId: msg.districtId,
+            roomId: msg.roomId || att.participant.roomId,
+            form: msg.form,
+          },
+          nowMs,
+        );
+        if (!check.allowed) {
+          att.lastMoveMs = nowMs;
+          this.writeAttachment(ws, att);
+          safeSend(ws, {
+            type: 'presence:correction',
+            x: att.participant.x,
+            y: att.participant.y,
+            z: att.participant.z,
+            yaw: att.participant.yaw,
+            reason: check.reason ?? 'Movement rejected by server.',
+            serverTime: nowMs,
+          });
+          return;
+        }
+      }
 
       att.lastMoveMs = nowMs;
       att.participant.x = msg.x;
@@ -906,6 +947,13 @@ export class NocturneRealtimeHubDO {
       att.participant.z = msg.z;
       att.participant.yaw = msg.yaw;
       att.participant.districtId = msg.districtId;
+      if (msg.form) {
+        att.participant.form = msg.form;
+      }
+      if (msg.vx !== undefined) att.participant.vx = msg.vx;
+      if (msg.vy !== undefined) att.participant.vy = msg.vy;
+      if (msg.vz !== undefined) att.participant.vz = msg.vz;
+      if (msg.vehicleSpeedMps !== undefined) att.participant.vehicleSpeedMps = msg.vehicleSpeedMps;
       if (msg.roomId) {
         att.participant.roomId = msg.roomId;
       }
@@ -939,6 +987,7 @@ export class NocturneRealtimeHubDO {
         locationKind: att.participant.locationKind,
         buildingId: att.participant.buildingId,
         stationId: att.participant.stationId,
+        form: att.participant.form,
       };
 
       // Suppress identical redundant movement frames (TTL already refreshed above).
@@ -1042,8 +1091,16 @@ export class NocturneRealtimeHubDO {
     if (msg.type === 'presence:status') {
       att.participant.availability = msg.availability;
       att.participant.visibility = msg.visibility;
-      if (AVATAR_COAT_PALETTE.includes(msg.avatarColorHex)) {
+      if (msg.avatarAppearance) {
+        att.participant.avatarAppearance = msg.avatarAppearance;
+        if (AVATAR_COAT_PALETTE.includes(msg.avatarAppearance.coatColorHex)) {
+          att.participant.avatarColorHex = msg.avatarAppearance.coatColorHex;
+        }
+      } else if (AVATAR_COAT_PALETTE.includes(msg.avatarColorHex)) {
         att.participant.avatarColorHex = msg.avatarColorHex;
+      }
+      if (msg.vehicleAppearance) {
+        att.participant.vehicleAppearance = msg.vehicleAppearance;
       }
       att.participant.statusMessage = msg.statusMessage;
       att.participant.updatedAt = nowMs;

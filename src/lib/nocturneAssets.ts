@@ -10,6 +10,7 @@ export {
   ASSET_TIER_BUDGETS,
   WORLD_LOCAL_ASSETS,
   WORLD_LOCAL_ASSETS_BY_ID,
+  WORLD_TEXTURE_SETS,
   checkAssetAgainstTierBudget,
   estimateManifestTextureGpuBytes,
   getAssetsForDistrict,
@@ -19,15 +20,20 @@ export {
   isLocalAssetPath,
   isPowerOfTwo,
   resolveAnisotropyForTier,
+  resolvePreferredTextureSource,
+  resolveTextureAssetIdForTier,
   type AssetProvenance,
   type AssetTierBudget,
   type WorldAssetBudget,
   type WorldAssetCategory,
   type WorldAssetColorSpace,
+  type WorldAssetCompressedVariant,
   type WorldAssetCompression,
   type WorldAssetFormat,
   type WorldAssetSourceKind,
   type WorldLocalAssetSpec,
+  type WorldTextureMapSlot,
+  type WorldTextureSetBinding,
 } from './worldAssetManifest';
 
 export type NocturneAssetRole =
@@ -48,13 +54,15 @@ export interface NocturneAssetRecord {
 }
 
 /**
- * Honest inventory of every asset integrated into Draftwork NOCTURNE.
- * External model/HDR downloads (Sketchfab, Poly Haven, ambientCG, Quaternius, Kenney)
- * and KTX2/Draco compressed GLB packs are NOT downloaded or bundled in this environment
- * to guarantee zero 404s, zero unverified license exposure, and instant sandboxed loading.
- * All geometry and Canvas2D/DataTexture materials below are original first-party procedural
- * code owned by this project (see `docs/ASSET_LICENSING_POLICY.md`). No public-domain or CC0
- * waiver is asserted unless explicitly granted by a repository-root LICENSE file.
+ * Honest inventory of assets integrated into Draftwork NOCTURNE.
+ * External third-party downloads (Sketchfab, Poly Haven, ambientCG, Quaternius, Kenney)
+ * are NOT fetched at runtime — guaranteeing zero external 404s and zero unverified license exposure.
+ * Local first-party assets generated deterministically under `public/assets/` include 6 GLB 2.0
+ * models, an HDR twilight environment, local Draco/Basis decoders, and 14 material families of
+ * seamless power-of-2 PBR PNG textures (albedo, tangent-space normal, packed ORM [R=AO, G=Rough,
+ * B=Metal], height/displacement, and selective emissive) with 128px constrained-tier variants.
+ * KTX2/Basis Universal companions are supported cleanly at runtime with lossless local PNG
+ * fallback when CLI encoders (`toktx`/`basisu`) are absent. See `docs/ASSET_LICENSING_POLICY.md`.
  */
 export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
   {

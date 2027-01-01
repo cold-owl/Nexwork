@@ -28,6 +28,7 @@ interface PersonalizationContextValue {
   hydrated: boolean;
   workspaceSnapshot: WorkspaceRestoreSnapshot | null;
   updatePrefs: (patch: Partial<NocturnePersonalizationPrefs>) => void;
+  savePrefs: (patch: Partial<NocturnePersonalizationPrefs>) => Promise<{ ok: boolean; error?: string }>;
   toggleFavorite: (roomId: string) => void;
   isFavorite: (roomId: string) => boolean;
   dismissRecommendation: (recId: string) => void;
@@ -184,6 +185,43 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
     [scheduleServerSync, ownerUserId, userId, hydrated],
   );
 
+  const savePrefs = useCallback(
+    async (patch: Partial<NocturnePersonalizationPrefs>): Promise<{ ok: boolean; error?: string }> => {
+      if (ownerUserId !== userId || (userId !== null && !hydrated)) {
+        return { ok: false, error: 'Profile preferences are still loading.' };
+      }
+      const sanitizedPatch = sanitizePersonalizationPrefsPatch(patch);
+      const previous = prefsRef.current;
+      const optimistic = sanitizePersonalizationPrefs({ ...previous, ...sanitizedPatch });
+      clearPendingServerSync();
+      setPrefs(optimistic);
+      writeLocalPrefs(optimistic, userId);
+
+      // Anonymous / guest sessions persist cleanly in localStorage.
+      if (!user) {
+        return { ok: true };
+      }
+
+      try {
+        const res = await apiRequest<{ preferences?: NocturnePersonalizationPrefs }>('/api/users/me/personalization', {
+          method: 'PATCH',
+          body: JSON.stringify(sanitizedPatch),
+        });
+        const confirmed = res?.preferences ? sanitizePersonalizationPrefs(res.preferences) : optimistic;
+        setPrefs(confirmed);
+        writeLocalPrefs(confirmed, userId);
+        return { ok: true };
+      } catch (err) {
+        // Revert to previously confirmed state instead of silently losing saved settings.
+        setPrefs(previous);
+        writeLocalPrefs(previous, userId);
+        const message = err instanceof Error ? err.message : 'Unable to save appearance settings.';
+        return { ok: false, error: message };
+      }
+    },
+    [user, ownerUserId, userId, hydrated, clearPendingServerSync],
+  );
+
   const toggleFavorite = useCallback(
     (roomId: string) => {
       if (ownerUserId !== userId || (userId !== null && !hydrated)) return;
@@ -312,6 +350,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
       hydrated: ownerUserId === userId && hydrated,
       workspaceSnapshot: activeWorkspaceSnapshot,
       updatePrefs,
+      savePrefs,
       toggleFavorite,
       isFavorite,
       dismissRecommendation,
@@ -328,6 +367,7 @@ export function PersonalizationProvider({ children }: { children: ReactNode }) {
       ownerUserId,
       userId,
       updatePrefs,
+      savePrefs,
       toggleFavorite,
       isFavorite,
       dismissRecommendation,

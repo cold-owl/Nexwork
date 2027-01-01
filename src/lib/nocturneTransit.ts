@@ -24,6 +24,7 @@ import type {
   UndergroundVolume,
 } from './nocturnePhysics';
 import type { WorldBuildingInteractable } from './nocturneBuildingSpecs';
+import { appendTransitStructureColliders } from './worldCollisionRegistry';
 
 export const MAGLEV_PLATFORM_Y = 6.2;
 export const MAGLEV_TRACK_OFFSET_X = 7.4;
@@ -1463,4 +1464,5 @@ export function appendTransitPhysics(
 
   physicsWorld.movingWalkways = movingWalkways;
   physicsWorld.undergroundZones = undergroundZones;
+  appendTransitStructureColliders(physicsWorld);
 }

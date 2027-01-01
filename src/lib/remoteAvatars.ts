@@ -15,12 +15,17 @@ import {
 } from './localPlayerCharacter.ts';
 import type { MasterplanDistrictId } from './nocturneMasterplan.ts';
 import type { PresenceAvailability, PresenceVisibility } from './nocturnePersonalization.ts';
+import type { PlayerMovementForm, PresencePositionUpdate, RemoteParticipant } from './nocturneRealtime.ts';
+import {
+  sanitizeAvatarAppearance,
+  sanitizeVehicleAppearance,
+  type AvatarAppearance,
+  type VehicleAppearance,
+} from './nocturneCustomization.ts';
 import {
   PRESENCE_TTL_MS,
   VALID_DISTRICTS,
   isValidPhysicalLocationId,
-  type PresencePositionUpdate,
-  type RemoteParticipant,
 } from './nocturneRealtime.ts';
 import { dampAngleRad, dampScalar, shortestAngleDeltaRad } from './thirdPersonCamera.ts';
 
@@ -54,6 +59,10 @@ export interface RemoteAvatarRuntimeState {
   username: string;
   displayName: string;
   coatColorHex: number;
+  avatarAppearance: AvatarAppearance;
+  vehicleAppearance: VehicleAppearance;
+  form: PlayerMovementForm;
+  vehicleSpeedMps: number;
   availability: PresenceAvailability;
   visibility: PresenceVisibility;
   districtId: MasterplanDistrictId;
@@ -235,6 +244,10 @@ export function syncRemoteParticipants(
               ? item.username
               : item.userId,
         coatColorHex,
+        avatarAppearance: sanitizeAvatarAppearance(item.avatarAppearance, coatColorHex),
+        vehicleAppearance: sanitizeVehicleAppearance(item.vehicleAppearance),
+        form: item.form === 'vehicle' ? 'vehicle' : 'character',
+        vehicleSpeedMps: typeof item.vehicleSpeedMps === 'number' && Number.isFinite(item.vehicleSpeedMps) ? item.vehicleSpeedMps : 0,
         availability: item.availability,
         visibility: item.visibility,
         districtId: item.districtId,
@@ -273,6 +286,10 @@ export function syncRemoteParticipants(
         existing.displayName =
           typeof item.displayName === 'string' && item.displayName ? item.displayName : existing.displayName;
         existing.coatColorHex = coatColorHex;
+        existing.avatarAppearance = sanitizeAvatarAppearance(item.avatarAppearance ?? existing.avatarAppearance, coatColorHex);
+        if (item.vehicleAppearance) {
+          existing.vehicleAppearance = sanitizeVehicleAppearance(item.vehicleAppearance);
+        }
         existing.availability = item.availability;
         existing.visibility = item.visibility;
         existing.metadataUpdatedAtMs = item.updatedAt;
@@ -288,8 +305,15 @@ export function syncRemoteParticipants(
         existing.districtId = item.districtId;
         existing.roomId = item.roomId;
         existing.roomScope = typeof item.roomScope === 'string' ? item.roomScope : existing.roomScope;
+        if (item.form === 'vehicle' || item.form === 'character') {
+          existing.form = item.form;
+        }
+        if (typeof item.vehicleSpeedMps === 'number' && Number.isFinite(item.vehicleSpeedMps)) {
+          existing.vehicleSpeedMps = item.vehicleSpeedMps;
+        }
 
-        const teleported = deltaDist > REMOTE_AVATAR_TELEPORT_SNAP_M;
+        const maxSpeed = existing.form === 'vehicle' ? 44.0 : REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS;
+        const teleported = deltaDist > (existing.form === 'vehicle' ? 28 : REMOTE_AVATAR_TELEPORT_SNAP_M);
         if (teleported) {
           existing.x = item.x;
           existing.y = item.y;
@@ -301,14 +325,21 @@ export function syncRemoteParticipants(
           existing.derivedSpeedMps = 0;
           existing.isMoving = false;
         } else if (deltaDist > 0.015) {
-          const dtSec = dtMs / 1000;
-          const instantSpeed = deltaDist / dtSec;
-          const clampedSpeed = Math.min(REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS, instantSpeed);
-          const scale = instantSpeed > 0 ? clampedSpeed / instantSpeed : 0;
-          existing.velX = (dx / dtSec) * scale;
-          existing.velY = (dy / dtSec) * scale;
-          existing.velZ = (dz / dtSec) * scale;
-          existing.derivedSpeedMps = clampedSpeed;
+          if (typeof item.vx === 'number' && typeof item.vz === 'number' && Number.isFinite(item.vx) && Number.isFinite(item.vz)) {
+            existing.velX = item.vx;
+            existing.velY = typeof item.vy === 'number' && Number.isFinite(item.vy) ? item.vy : 0;
+            existing.velZ = item.vz;
+            existing.derivedSpeedMps = Math.min(maxSpeed, Math.hypot(item.vx, item.vz));
+          } else {
+            const dtSec = dtMs / 1000;
+            const instantSpeed = deltaDist / dtSec;
+            const clampedSpeed = Math.min(maxSpeed, instantSpeed);
+            const scale = instantSpeed > 0 ? clampedSpeed / instantSpeed : 0;
+            existing.velX = (dx / dtSec) * scale;
+            existing.velY = (dy / dtSec) * scale;
+            existing.velZ = (dz / dtSec) * scale;
+            existing.derivedSpeedMps = clampedSpeed;
+          }
           existing.isMoving = true;
         } else if (options.nowMs - existing.lastReceivedAtMs > REMOTE_AVATAR_IDLE_TIMEOUT_MS) {
           existing.velX = 0;
@@ -382,8 +413,15 @@ export function applyRemoteAvatarPosition(
 
   existing.districtId = update.districtId;
   existing.roomId = update.roomId;
+  if (update.form === 'vehicle' || update.form === 'character') {
+    existing.form = update.form;
+  }
+  if (typeof update.vehicleSpeedMps === 'number' && Number.isFinite(update.vehicleSpeedMps)) {
+    existing.vehicleSpeedMps = update.vehicleSpeedMps;
+  }
 
-  if (deltaDist > REMOTE_AVATAR_TELEPORT_SNAP_M) {
+  const maxSpeed = existing.form === 'vehicle' ? 44.0 : REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS;
+  if (deltaDist > (existing.form === 'vehicle' ? 28 : REMOTE_AVATAR_TELEPORT_SNAP_M)) {
     existing.x = update.x;
     existing.y = update.y;
     existing.z = update.z;
@@ -394,14 +432,21 @@ export function applyRemoteAvatarPosition(
     existing.derivedSpeedMps = 0;
     existing.isMoving = false;
   } else if (deltaDist > 0.015) {
-    const dtSec = dtMs / 1000;
-    const instantSpeed = deltaDist / dtSec;
-    const clampedSpeed = Math.min(REMOTE_AVATAR_MAX_DERIVED_SPEED_MPS, instantSpeed);
-    const scale = instantSpeed > 0 ? clampedSpeed / instantSpeed : 0;
-    existing.velX = (dx / dtSec) * scale;
-    existing.velY = (dy / dtSec) * scale;
-    existing.velZ = (dz / dtSec) * scale;
-    existing.derivedSpeedMps = clampedSpeed;
+    if (typeof update.vx === 'number' && typeof update.vz === 'number' && Number.isFinite(update.vx) && Number.isFinite(update.vz)) {
+      existing.velX = update.vx;
+      existing.velY = typeof update.vy === 'number' && Number.isFinite(update.vy) ? update.vy : 0;
+      existing.velZ = update.vz;
+      existing.derivedSpeedMps = Math.min(maxSpeed, Math.hypot(update.vx, update.vz));
+    } else {
+      const dtSec = dtMs / 1000;
+      const instantSpeed = deltaDist / dtSec;
+      const clampedSpeed = Math.min(maxSpeed, instantSpeed);
+      const scale = instantSpeed > 0 ? clampedSpeed / instantSpeed : 0;
+      existing.velX = (dx / dtSec) * scale;
+      existing.velY = (dy / dtSec) * scale;
+      existing.velZ = (dz / dtSec) * scale;
+      existing.derivedSpeedMps = clampedSpeed;
+    }
     existing.isMoving = true;
   } else if (options.nowMs - existing.lastReceivedAtMs > REMOTE_AVATAR_IDLE_TIMEOUT_MS) {
     existing.velX = 0;

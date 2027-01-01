@@ -36,6 +36,9 @@ export interface MaterialFactoryStats {
   estimatedGpuMemoryBytes: number;
   totalCatalogMaterials: number;
   glassTier: ArchitecturalGlassTier;
+  tierAnisotropy: number;
+  waterDualNormal: boolean;
+  sharedDetailShaderKey: string;
 }
 
 /**
@@ -152,11 +155,15 @@ export function ensurePbrUvChannelsAndTangents(
   return geometry;
 }
 
+export const DETAIL_NORMAL_SHADER_CACHE_KEY = 'nocturne-detail-normal-v2';
+
 /**
  * Attach a tiling high-frequency micro-detail normal map onto a `MeshStandardMaterial`
  * or `MeshPhysicalMaterial` with a tangent-space normalMap already bound.
- * Uses Three.js r187's built-in `normal_fragment_maps` chunk inside `USE_NORMALMAP_TANGENTSPACE`
- * so no vertex tangents are required and `customProgramCacheKey` keeps shaders cached cleanly.
+ *
+ * Uses a single shared `customProgramCacheKey` across every scale/strength pair so
+ * Three.js compiles ONE shared PBR shader program instead of one per material, and
+ * smoothly attenuates micro-normal strength with camera distance to eliminate far-field aliasing.
  */
 export function attachDetailNormalMap(
   material: THREE.MeshStandardMaterial,
@@ -169,9 +176,9 @@ export function attachDetailNormalMap(
     scale: detailScale,
     strength: detailStrength,
     texture: detailNormalMap,
+    sharedShaderKey: DETAIL_NORMAL_SHADER_CACHE_KEY,
   };
-  material.customProgramCacheKey = () =>
-    `nocturne-detail-normal:${detailScale.toFixed(2)}:${detailStrength.toFixed(2)}`;
+  material.customProgramCacheKey = () => DETAIL_NORMAL_SHADER_CACHE_KEY;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uDetailNormalMap = { value: detailNormalMap };
     shader.uniforms.uDetailNormalScale = { value: detailScale };
@@ -186,8 +193,12 @@ uniform float uDetailNormalStrength;`,
     shader.fragmentShader = shader.fragmentShader.replace(
       'normal = normalize( tbn * mapN );',
       `#ifdef USE_NORMALMAP_TANGENTSPACE
-\tvec3 detailMapN = texture2D( uDetailNormalMap, vNormalMapUv * uDetailNormalScale ).xyz * 2.0 - 1.0;
-\tmapN.xy += detailMapN.xy * uDetailNormalStrength;
+\tfloat detailDistM = length( vViewPosition );
+\tfloat detailFade = smoothstep( 58.0, 14.0, detailDistM );
+\tif ( detailFade > 0.01 ) {
+\t\tvec3 detailMapN = texture2D( uDetailNormalMap, vNormalMapUv * uDetailNormalScale ).xyz * 2.0 - 1.0;
+\t\tmapN.xy += detailMapN.xy * ( uDetailNormalStrength * detailFade );
+\t}
 #endif
 \tnormal = normalize( tbn * mapN );`,
     );
@@ -2042,9 +2053,14 @@ export function createNocturneMaterialLibrary(
   const perforatedAlphaTex = registerTexture('alpha:perforated-grille', () =>
     createPerforatedAlphaTexture(maxAnisotropy, disposables),
   );
-  const clearcoatRoughTex = registerTexture('clearcoat:micro-roughness', () =>
-    createClearcoatRoughnessTexture(maxAnisotropy, disposables),
-  );
+  // Skip redundant clearcoat roughness micro-map on standard/mobile/software tiers.
+  const useClearcoatMicroMap = glassTier !== 'standard';
+  const clearcoatRoughTex = useClearcoatMicroMap
+    ? registerTexture('clearcoat:micro-roughness', () =>
+        createClearcoatRoughnessTexture(maxAnisotropy, disposables),
+      )
+    : null;
+  const clearcoatMapParam = clearcoatRoughTex ? { clearcoatRoughnessMap: clearcoatRoughTex } : {};
 
   const waterTex = registerTexture('albedo:water', () => createIllustratedWaterTexture(maxAnisotropy, disposables));
   const waterNormalMap = registerTexture('normal:water', () => createWaterNormalMap(maxAnisotropy, disposables));
@@ -2138,26 +2154,26 @@ export function createNocturneMaterialLibrary(
       color: 0x1d283d,
       roughness: 0.3,
       metalness: 0.86,
-      clearcoat: 0.55,
+      clearcoat: glassTier === 'standard' ? 0.0 : 0.55,
       clearcoatRoughness: 0.24,
-      clearcoatRoughnessMap: clearcoatRoughTex,
-      envMapIntensity: 1.22,
+      ...clearcoatMapParam,
+      envMapIntensity: 1.24,
     })),
     0.14,
     0.22,
   );
   const bronze = withMetalPbr(
-    makePbr({ color: 0x9c8e7a, roughness: 0.26, metalness: 0.92, envMapIntensity: 1.3 }),
+    makePbr({ color: 0x9c8e7a, roughness: 0.26, metalness: 0.92, envMapIntensity: 1.32 }),
     0.18,
     0.26,
   );
   const darkBronzeFin = withMetalPbr(
-    makePbr({ color: 0x57504a, roughness: 0.32, metalness: 0.88, envMapIntensity: 1.15 }),
+    makePbr({ color: 0x57504a, roughness: 0.32, metalness: 0.88, envMapIntensity: 1.18 }),
     0.18,
     0.28,
   );
   const satinAluminium = withMetalPbr(
-    makePbr({ color: 0xd8e4f2, roughness: 0.26, metalness: 0.9, envMapIntensity: 1.34 }),
+    makePbr({ color: 0xd8e4f2, roughness: 0.26, metalness: 0.9, envMapIntensity: 1.36 }),
     0.16,
     0.24,
   );
@@ -2167,12 +2183,12 @@ export function createNocturneMaterialLibrary(
       color: 0xe6eef8,
       roughness: 0.1,
       metalness: 0.98,
-      clearcoat: glassTier === 'standard' ? 0.3 : 0.85,
+      clearcoat: glassTier === 'standard' ? 0.25 : 0.88,
       clearcoatRoughness: 0.06,
-      clearcoatRoughnessMap: clearcoatRoughTex,
+      ...clearcoatMapParam,
       normalMap: architecturalMetalNormalMap,
       normalScale: new THREE.Vector2(0.06, 0.06),
-      envMapIntensity: 1.65,
+      envMapIntensity: 1.68,
     }),
   );
   const carbonComposite = track(
@@ -2180,10 +2196,10 @@ export function createNocturneMaterialLibrary(
       color: 0x2a3342,
       roughness: carbonMaps ? 0.72 : 0.32,
       metalness: 0.42,
-      clearcoat: glassTier === 'standard' ? 0.4 : 0.92,
+      clearcoat: glassTier === 'standard' ? 0.0 : 0.92,
       clearcoatRoughness: 0.12,
-      clearcoatRoughnessMap: clearcoatRoughTex,
-      envMapIntensity: 1.32,
+      ...clearcoatMapParam,
+      envMapIntensity: 1.34,
       ...(carbonMaps
         ? {
             map: carbonMaps.map,
@@ -2209,10 +2225,10 @@ export function createNocturneMaterialLibrary(
         metalnessMap: compositeMaps.ormMap,
         aoMap: compositeMaps.ormMap,
         aoMapIntensity: 0.34,
-        envMapIntensity: 1.08,
+        envMapIntensity: 1.1,
       })
     : withMetalPbr(
-        makePbr({ color: 0x94a8c2, map: ribbedTex, roughness: 0.38, metalness: 0.52, envMapIntensity: 0.96 }),
+        makePbr({ color: 0x94a8c2, map: ribbedTex, roughness: 0.38, metalness: 0.52, envMapIntensity: 0.98 }),
         0.16,
         0.26,
       );
@@ -2221,10 +2237,10 @@ export function createNocturneMaterialLibrary(
       color: 0xe6edf4,
       roughness: ceramicMaps ? 0.85 : 0.24,
       metalness: 0.0,
-      clearcoat: glassTier === 'standard' ? 0.2 : 0.62,
+      clearcoat: glassTier === 'standard' ? 0.0 : 0.62,
       clearcoatRoughness: 0.14,
-      clearcoatRoughnessMap: clearcoatRoughTex,
-      envMapIntensity: 0.78,
+      ...clearcoatMapParam,
+      envMapIntensity: 0.8,
       ...(ceramicMaps
         ? {
             map: ceramicMaps.map,
@@ -2310,8 +2326,8 @@ export function createNocturneMaterialLibrary(
     color: 0x6cb0de,
     roughness: 0.05,
     metalness: 0.06,
-    clearcoatRoughnessMap: clearcoatRoughTex,
-    envMapIntensity: 1.85,
+    ...clearcoatMapParam,
+    envMapIntensity: 1.88,
     opacity: 0.42,
   });
   const smokedGlass = makeGlass({
@@ -2319,8 +2335,8 @@ export function createNocturneMaterialLibrary(
     roughness: 0.05,
     opacity: 0.72,
     metalness: 0.1,
-    clearcoatRoughnessMap: clearcoatRoughTex,
-    envMapIntensity: 1.9,
+    ...clearcoatMapParam,
+    envMapIntensity: 1.92,
   });
   const frostedGlass = makeGlass({
     color: 0xa4c2de,
@@ -2334,17 +2350,17 @@ export function createNocturneMaterialLibrary(
     roughness: 0.05,
     opacity: 0.52,
     metalness: 0.08,
-    clearcoatRoughnessMap: clearcoatRoughTex,
-    envMapIntensity: 1.9,
+    ...clearcoatMapParam,
+    envMapIntensity: 1.94,
   });
   const reflectiveGlass = makeGlass({
     color: 0x86bce6,
     roughness: 0.03,
-    metalness: 0.36,
+    metalness: 0.38,
     opacity: 0.78,
     ior: 1.54,
-    clearcoatRoughnessMap: clearcoatRoughTex,
-    envMapIntensity: 2.25,
+    ...clearcoatMapParam,
+    envMapIntensity: 2.32,
     ...(glassTier !== 'standard'
       ? {
           iridescence: 0.42,
@@ -2357,8 +2373,8 @@ export function createNocturneMaterialLibrary(
     roughness: 0.08,
     metalness: 0.12,
     opacity: 0.58,
-    clearcoatRoughnessMap: clearcoatRoughTex,
-    envMapIntensity: 1.78,
+    ...clearcoatMapParam,
+    envMapIntensity: 1.8,
     ...(smartGlassMaps
       ? {
           map: smartGlassMaps.map,
@@ -2375,8 +2391,8 @@ export function createNocturneMaterialLibrary(
     opacity: 0.76,
     emissive: 0x9ee0ff,
     emissiveIntensity: 0.36,
-    clearcoatRoughnessMap: clearcoatRoughTex,
-    envMapIntensity: 1.65,
+    ...clearcoatMapParam,
+    envMapIntensity: 1.68,
     ...(illuminatedGlassMaps
       ? {
           map: illuminatedGlassMaps.map,
@@ -2391,10 +2407,10 @@ export function createNocturneMaterialLibrary(
     color: 0x62a6db,
     roughness: 0.04,
     metalness: 0.06,
-    opacity: glassTier === 'ultra' ? 0.92 : 0.48,
+    opacity: glassTier === 'ultra' ? 0.92 : 0.5,
     ior: 1.52,
-    clearcoatRoughnessMap: clearcoatRoughTex,
-    envMapIntensity: 2.1,
+    ...clearcoatMapParam,
+    envMapIntensity: glassTier === 'ultra' ? 2.15 : 2.2,
     ...(glassTier === 'ultra'
       ? {
           transmission: 0.58,
@@ -2404,8 +2420,8 @@ export function createNocturneMaterialLibrary(
         }
       : glassTier === 'physical'
         ? {
-            iridescence: 0.28,
-            iridescenceIOR: 1.32,
+            iridescence: 0.34,
+            iridescenceIOR: 1.35,
           }
         : {}),
   });
@@ -2473,21 +2489,27 @@ export function createNocturneMaterialLibrary(
         }
       : {}),
   });
+  const waterDualNormal = glassTier !== 'standard';
   const waterSurface = track(
     new THREE.MeshPhysicalMaterial({
       color: 0x185885,
       map: waterTex,
       normalMap: waterNormalMap,
-      normalScale: new THREE.Vector2(0.34, 0.34),
+      normalScale: new THREE.Vector2(0.36, 0.36),
       roughness: 0.04,
       metalness: 0.12,
-      clearcoat: 1.0,
+      clearcoat: waterDualNormal ? 1.0 : 0.4,
       clearcoatRoughness: 0.03,
-      clearcoatRoughnessMap: clearcoatRoughTex,
-      clearcoatNormalMap: waterNormalMap,
-      clearcoatNormalScale: new THREE.Vector2(0.18, 0.18),
+      ...clearcoatMapParam,
+      ...(waterDualNormal
+        ? {
+            clearcoatNormalMap: waterNormalMap,
+            clearcoatNormalScale: new THREE.Vector2(0.2, 0.2),
+          }
+        : {}),
       ior: 1.333,
-      envMapIntensity: 2.05,
+      reflectivity: 0.92,
+      envMapIntensity: waterDualNormal ? 2.15 : 1.85,
       emissive: 0x0e3b5c,
       emissiveIntensity: 0.14,
       transparent: true,
@@ -2644,10 +2666,10 @@ export function createNocturneMaterialLibrary(
       color: 0x3a4d68,
       roughness: paintMaps ? 0.88 : 0.42,
       metalness: 0.18,
-      clearcoat: glassTier === 'standard' ? 0.15 : 0.48,
+      clearcoat: glassTier === 'standard' ? 0.0 : 0.48,
       clearcoatRoughness: 0.28,
-      clearcoatRoughnessMap: clearcoatRoughTex,
-      envMapIntensity: 0.74,
+      ...clearcoatMapParam,
+      envMapIntensity: 0.76,
       ...(paintMaps
         ? {
             map: paintMaps.map,
@@ -2770,10 +2792,10 @@ export function createNocturneMaterialLibrary(
       color: 0xdbe6f4,
       roughness: 0.22,
       metalness: 0.72,
-      clearcoat: 0.85,
+      clearcoat: glassTier === 'standard' ? 0.0 : 0.85,
       clearcoatRoughness: 0.09,
-      clearcoatRoughnessMap: clearcoatRoughTex,
-      envMapIntensity: 1.32,
+      ...clearcoatMapParam,
+      envMapIntensity: 1.36,
       emissive: 0x4fb8e6,
       emissiveIntensity: 0.34,
     }),
@@ -2907,6 +2929,9 @@ export function createNocturneMaterialLibrary(
       estimatedGpuMemoryBytes: estimateGpuMemoryBytes(),
       totalCatalogMaterials,
       glassTier,
+      tierAnisotropy: Math.min(8, Math.max(1, maxAnisotropy)),
+      waterDualNormal,
+      sharedDetailShaderKey: DETAIL_NORMAL_SHADER_CACHE_KEY,
     };
   };
 

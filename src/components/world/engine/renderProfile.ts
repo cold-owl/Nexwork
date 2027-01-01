@@ -50,11 +50,28 @@ export function resolveArchitecturalPbrTextureSize(input: {
 
 export type ArchitecturalGlassTier = 'standard' | 'physical' | 'ultra';
 
+export type RenderTierPath =
+  | 'software'
+  | 'mobile'
+  | 'performance'
+  | 'balanced'
+  | 'high'
+  | 'ultra';
+
+/** Canonical active rendering pipeline path factoring hardware GL vs software WebGL. */
+export function resolveRenderTierPath(input: {
+  qualityProfileId: WorldGraphicsQualityProfile;
+  isSoftwareGl: boolean;
+}): RenderTierPath {
+  if (input.isSoftwareGl) return 'software';
+  return input.qualityProfileId;
+}
+
 /**
  * Selects progressive MeshPhysicalMaterial glazing features per rendering tier.
  * Software WebGL/mobile/performance stay on lightweight clearcoated alpha glass;
- * balanced enables reflective/iridescent clearcoat; high/ultra enable selective
- * transmission and volumetric thickness on hero layered glass facades.
+ * balanced/high enable reflective iridescent clearcoat with zero extra scene pass;
+ * ultra enables selective transmission and volumetric thickness on hero facades.
  */
 export function resolveArchitecturalGlassTier(input: {
   qualityProfileId: WorldGraphicsQualityProfile;
@@ -63,10 +80,72 @@ export function resolveArchitecturalGlassTier(input: {
   if (input.isSoftwareGl || input.qualityProfileId === 'mobile' || input.qualityProfileId === 'performance') {
     return 'standard';
   }
-  if (input.qualityProfileId === 'high' || input.qualityProfileId === 'ultra') {
+  if (input.qualityProfileId === 'ultra') {
     return 'ultra';
   }
   return 'physical';
+}
+
+/** Directional shadow frustum half-extent tuned per quality tier. */
+export function resolveShadowExtentForTier(input: {
+  qualityProfileId: WorldGraphicsQualityProfile;
+  isSoftwareGl: boolean;
+}): number {
+  if (input.isSoftwareGl || input.qualityProfileId === 'mobile') return 0;
+  if (input.qualityProfileId === 'ultra') return 96;
+  if (input.qualityProfileId === 'high') return 84;
+  if (input.qualityProfileId === 'balanced') return 68;
+  return 52;
+}
+
+/**
+ * Snaps a moving directional shadow frustum center to discrete shadow-map texels
+ * so shadows stay anchored across all 9 districts without shimmering on motion.
+ */
+export function computeSnappedShadowCenter(input: {
+  targetX: number;
+  targetZ: number;
+  shadowExtent: number;
+  shadowMapSize: number;
+}): { x: number; z: number } {
+  const safeExtent = Math.max(1, input.shadowExtent);
+  const safeSize = Math.max(1, input.shadowMapSize);
+  const worldUnitsPerTexel = (safeExtent * 2) / safeSize;
+  const x = Math.round(input.targetX / worldUnitsPerTexel) * worldUnitsPerTexel;
+  const z = Math.round(input.targetZ / worldUnitsPerTexel) * worldUnitsPerTexel;
+  return { x, z };
+}
+
+/**
+ * Tier-aware shadow-map refresh interval in rendered frames while dynamic objects move.
+ * Returns 0 when shadows are disabled on software/mobile tiers.
+ */
+export function resolveShadowUpdateInterval(tierPath: RenderTierPath): number {
+  if (tierPath === 'software' || tierPath === 'mobile') return 0;
+  if (tierPath === 'ultra') return 1;
+  if (tierPath === 'high') return 2;
+  if (tierPath === 'balanced') return 3;
+  return 4;
+}
+
+/**
+ * Decides whether the directional shadow map should redraw this rendered frame.
+ * Forced updates (frustum shift, lighting/quality change, context restore) always run immediately;
+ * static idle scenes skip redraws entirely.
+ */
+export function shouldUpdateShadowMap(input: {
+  shadowsEnabled: boolean;
+  tierPath: RenderTierPath;
+  force: boolean;
+  hasDynamicShadowMotion: boolean;
+  framesSinceLastUpdate: number;
+}): boolean {
+  if (!input.shadowsEnabled) return false;
+  if (input.force) return true;
+  if (!input.hasDynamicShadowMotion) return false;
+  const interval = resolveShadowUpdateInterval(input.tierPath);
+  if (interval <= 0) return false;
+  return input.framesSinceLastUpdate >= interval;
 }
 
 export interface WorldGraphicsPreset {
@@ -74,12 +153,18 @@ export interface WorldGraphicsPreset {
   toneMappingExposure: number;
   shadowFilter: 'pcf-soft' | 'pcf';
   environmentIntensity: number;
+  /** Multiplicative finishing scale applied on top of Day/Evening/Night preset exposure. */
+  exposureScale: number;
+  /** Multiplicative reflection scale applied on top of Day/Evening/Night preset environmentIntensity. */
+  environmentIntensityScale: number;
+  /** Anisotropy cap used by procedural PBR textures on this tier. */
+  maxAnisotropyCap: number;
 }
 
 /**
- * Tier-aware finishing pass for the illustrated World.
- * Filmic highlight compression and softer PCF shadows are reserved for capable
- * hardware; software GL and low tiers keep the inexpensive untone-mapped path.
+ * Tier-aware finishing pass for the futuristic PBR World.
+ * Preserves ACES Filmic highlight compression and environment reflections across
+ * all hardware tiers while scaling shadow filtering, anisotropy, and glass complexity.
  */
 export function resolveWorldGraphicsPreset(input: {
   qualityProfileId: WorldGraphicsQualityProfile;
@@ -91,6 +176,9 @@ export function resolveWorldGraphicsPreset(input: {
       toneMappingExposure: 1.04,
       shadowFilter: 'pcf',
       environmentIntensity: 0.72,
+      exposureScale: 0.98,
+      environmentIntensityScale: 0.88,
+      maxAnisotropyCap: input.isSoftwareGl ? 1 : input.qualityProfileId === 'mobile' ? 2 : 4,
     };
   }
 
@@ -100,6 +188,9 @@ export function resolveWorldGraphicsPreset(input: {
       toneMappingExposure: 1.08,
       shadowFilter: 'pcf-soft',
       environmentIntensity: 0.92,
+      exposureScale: 1.03,
+      environmentIntensityScale: 1.08,
+      maxAnisotropyCap: 8,
     };
   }
 
@@ -109,6 +200,9 @@ export function resolveWorldGraphicsPreset(input: {
       toneMappingExposure: 1.06,
       shadowFilter: 'pcf-soft',
       environmentIntensity: 0.85,
+      exposureScale: 1.01,
+      environmentIntensityScale: 1.0,
+      maxAnisotropyCap: 8,
     };
   }
 
@@ -117,6 +211,9 @@ export function resolveWorldGraphicsPreset(input: {
     toneMappingExposure: 1.05,
     shadowFilter: 'pcf',
     environmentIntensity: 0.8,
+    exposureScale: 1.0,
+    environmentIntensityScale: 0.94,
+    maxAnisotropyCap: 4,
   };
 }
 

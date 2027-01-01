@@ -208,6 +208,38 @@ test('ref-counted asset lifecycle, retry limits, hysteresis bands, and quality g
   });
   assert.equal(up.next, 'high');
   assert.equal(up.resetCounters, true);
+  assert.equal(up.cooldownFrames, 60);
+  assert.equal(down.cooldownFrames, 90);
+
+  // Cooldown prevents rapid oscillation after a transition
+  const lockedOut = selectNextQualityProfile({
+    current: 'balanced',
+    avgFrameMs: 8,
+    consecutiveSlowFrames: 0,
+    consecutiveFastFrames: 99,
+    cooldownFramesRemaining: 30,
+  });
+  assert.equal(lockedOut.next, 'balanced');
+  assert.equal(lockedOut.resetCounters, false);
+
+  // Borderline 12.2ms stays inside deadband instead of oscillating upward
+  const deadbandHold = selectNextQualityProfile({
+    current: 'balanced',
+    avgFrameMs: 12.2,
+    consecutiveSlowFrames: 0,
+    consecutiveFastFrames: 80,
+  });
+  assert.equal(deadbandHold.next, 'balanced');
+
+  // maxProfile prevents upgrading past hardware ceiling
+  const capped = selectNextQualityProfile({
+    current: 'high',
+    avgFrameMs: 8,
+    consecutiveSlowFrames: 0,
+    consecutiveFastFrames: 80,
+    maxProfile: 'high',
+  });
+  assert.equal(capped.next, 'high');
 
   assert.equal(FAST_TRAVEL_STAGES.length, 6);
   assert.equal(FAST_TRAVEL_STAGES[FAST_TRAVEL_STAGES.length - 1].progressPct, 100);

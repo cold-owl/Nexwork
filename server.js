@@ -4250,6 +4250,388 @@ function getEndpointRoomByRoomId(roomId) {
   return NOCTURNE_ENDPOINT_ROOMS.find((r) => r.roomId === roomId);
 }
 
+// src/lib/nocturneCustomization.ts
+var AVATAR_SKIN_TONES = Object.freeze([
+  { label: "Alabaster", hex: 15127490 },
+  { label: "Sand", hex: 14203037 },
+  { label: "Warm Honey", hex: 13212796 },
+  { label: "Ochre", hex: 11567196 },
+  { label: "Umber", hex: 8870978 },
+  { label: "Espresso", hex: 6110508 }
+]);
+var AVATAR_HAIR_COLORS = Object.freeze([
+  { label: "Obsidian", hex: 1448226 },
+  { label: "Graphite", hex: 3159621 },
+  { label: "Chestnut", hex: 4928296 },
+  { label: "Copper", hex: 8013872 },
+  { label: "Silver Mist", hex: 10463160 },
+  { label: "Platinum", hex: 13883618 },
+  { label: "Midnight Teal", hex: 2378076 },
+  { label: "Violet Slate", hex: 4864614 }
+]);
+var AVATAR_COAT_COLORS = Object.freeze([
+  { label: "Slate", hex: 7174543 },
+  { label: "Steel Blue", hex: 5796236 },
+  { label: "Muted Violet", hex: 8088975 },
+  { label: "Sage Pine", hex: 6058854 },
+  { label: "Warm Stone", hex: 7892063 },
+  { label: "Dusk Plum", hex: 7232642 },
+  { label: "Cobalt Grey", hex: 5335173 },
+  { label: "Bronze Umber", hex: 9203802 },
+  { label: "Obsidian Weave", hex: 2436152 },
+  { label: "Pearl Shell", hex: 13094102 },
+  { label: "Deep Teal", hex: 2907238 },
+  { label: "Crimson Ash", hex: 8207174 }
+]);
+var AVATAR_UPPER_COLORS = Object.freeze([
+  { label: "Carbon", hex: 2238518 },
+  { label: "Ivory Knit", hex: 13159896 },
+  { label: "Slate Blue", hex: 4085363 },
+  { label: "Moss", hex: 4085577 },
+  { label: "Plum Dusk", hex: 5061724 },
+  { label: "Warm Sand", hex: 10259320 },
+  { label: "Cerulean", hex: 3107458 },
+  { label: "Oxblood", hex: 6696760 }
+]);
+var AVATAR_LOWER_COLORS = Object.freeze([
+  { label: "Nightfall", hex: 1975344 },
+  { label: "Charcoal", hex: 3093826 },
+  { label: "Ash Grey", hex: 5397097 },
+  { label: "Taupe", hex: 5984842 },
+  { label: "Indigo", hex: 2898004 },
+  { label: "Olive Slate", hex: 3621433 }
+]);
+var AVATAR_ACCENT_COLORS = Object.freeze([
+  { label: "Cyan Pulse", hex: 4774143 },
+  { label: "Amber Signal", hex: 16757844 },
+  { label: "Violet Arc", hex: 10980346 },
+  { label: "Emerald", hex: 3462041 },
+  { label: "Coral Flame", hex: 16739194 },
+  { label: "Ice White", hex: 15135999 }
+]);
+var AVATAR_FOOTWEAR_COLORS = Object.freeze([
+  { label: "Void Black", hex: 1316897 },
+  { label: "Graphite", hex: 2962240 },
+  { label: "Stone White", hex: 12370895 },
+  { label: "Saddle", hex: 5914158 },
+  { label: "Cobalt Trim", hex: 3100011 }
+]);
+var AVATAR_HAIR_STYLES = Object.freeze([
+  { id: "sculpted", label: "Sculpted" },
+  { id: "cropped", label: "Cropped" },
+  { id: "swept", label: "Swept" },
+  { id: "bob", label: "Layered Bob" },
+  { id: "topknot", label: "Topknot" }
+]);
+var AVATAR_OUTFIT_STYLES = Object.freeze([
+  { id: "trench", label: "Tech Trench" },
+  { id: "blazer", label: "Tailored Blazer" },
+  { id: "tactical", label: "Field Jacket" },
+  { id: "minimal", label: "Studio Shell" }
+]);
+var AVATAR_ACCESSORY_STYLES = Object.freeze([
+  { id: "full-kit", label: "Scarf + Satchel" },
+  { id: "scarf", label: "Aero Scarf" },
+  { id: "satchel", label: "Data Satchel" },
+  { id: "visor-band", label: "Optic Visor" },
+  { id: "none", label: "Minimal" }
+]);
+var DEFAULT_AVATAR_APPEARANCE = Object.freeze({
+  presetId: "architect",
+  skinToneHex: 13212796,
+  hairStyle: "sculpted",
+  hairColorHex: 1448226,
+  outfitStyle: "trench",
+  upperColorHex: 2238518,
+  lowerColorHex: 1975344,
+  coatColorHex: 8088975,
+  accentColorHex: 4774143,
+  footwearColorHex: 1316897,
+  accessory: "full-kit"
+});
+var AVATAR_PRESETS = Object.freeze([
+  {
+    id: "architect",
+    label: "Architect",
+    appearance: { ...DEFAULT_AVATAR_APPEARANCE }
+  },
+  {
+    id: "courier",
+    label: "Sky Courier",
+    appearance: {
+      presetId: "courier",
+      skinToneHex: 14203037,
+      hairStyle: "swept",
+      hairColorHex: 4928296,
+      outfitStyle: "tactical",
+      upperColorHex: 2238518,
+      lowerColorHex: 3093826,
+      coatColorHex: 2907238,
+      accentColorHex: 3462041,
+      footwearColorHex: 12370895,
+      accessory: "visor-band"
+    }
+  },
+  {
+    id: "vanguard",
+    label: "Vanguard",
+    appearance: {
+      presetId: "vanguard",
+      skinToneHex: 8870978,
+      hairStyle: "cropped",
+      hairColorHex: 1448226,
+      outfitStyle: "tactical",
+      upperColorHex: 2238518,
+      lowerColorHex: 1975344,
+      coatColorHex: 2436152,
+      accentColorHex: 16757844,
+      footwearColorHex: 1316897,
+      accessory: "satchel"
+    }
+  },
+  {
+    id: "scholar",
+    label: "Scholar",
+    appearance: {
+      presetId: "scholar",
+      skinToneHex: 15127490,
+      hairStyle: "bob",
+      hairColorHex: 8013872,
+      outfitStyle: "blazer",
+      upperColorHex: 13159896,
+      lowerColorHex: 5984842,
+      coatColorHex: 7892063,
+      accentColorHex: 10980346,
+      footwearColorHex: 5914158,
+      accessory: "scarf"
+    }
+  },
+  {
+    id: "envoy",
+    label: "Envoy",
+    appearance: {
+      presetId: "envoy",
+      skinToneHex: 11567196,
+      hairStyle: "topknot",
+      hairColorHex: 3159621,
+      outfitStyle: "minimal",
+      upperColorHex: 13159896,
+      lowerColorHex: 2898004,
+      coatColorHex: 13094102,
+      accentColorHex: 4774143,
+      footwearColorHex: 3100011,
+      accessory: "visor-band"
+    }
+  },
+  {
+    id: "nomad",
+    label: "Nomad",
+    appearance: {
+      presetId: "nomad",
+      skinToneHex: 6110508,
+      hairStyle: "cropped",
+      hairColorHex: 13883618,
+      outfitStyle: "trench",
+      upperColorHex: 6696760,
+      lowerColorHex: 3093826,
+      coatColorHex: 8207174,
+      accentColorHex: 16739194,
+      footwearColorHex: 1316897,
+      accessory: "full-kit"
+    }
+  }
+]);
+var VEHICLE_BODY_COLORS = Object.freeze([
+  { label: "Obsidian Alloy", hex: 2765637 },
+  { label: "Glacier White", hex: 13358561 },
+  { label: "Cobalt Aero", hex: 2051965 },
+  { label: "Emerald Carbon", hex: 1988425 },
+  { label: "Crimson Oxide", hex: 8201784 },
+  { label: "Solar Amber", hex: 10183716 },
+  { label: "Nocturne Violet", hex: 4928880 },
+  { label: "Graphite Matte", hex: 3621201 },
+  { label: "Titanium Silver", hex: 9148587 }
+]);
+var VEHICLE_TRIM_COLORS = Object.freeze([
+  { label: "Brushed Steel", hex: 6583435 },
+  { label: "Anodized Dark", hex: 1976635 },
+  { label: "Champagne Gold", hex: 12558437 },
+  { label: "Silver Chrome", hex: 12240854 },
+  { label: "Carbon Matte", hex: 2567480 }
+]);
+var VEHICLE_CANOPY_TINTS = Object.freeze([
+  { label: "Smoked Cyan", hex: 795704 },
+  { label: "Obsidian Tint", hex: 988970 },
+  { label: "Amber Glass", hex: 3023122 },
+  { label: "Violet Glass", hex: 1972278 },
+  { label: "Clear Ice", hex: 2507092 }
+]);
+var VEHICLE_EMISSIVE_COLORS = Object.freeze([
+  { label: "Cyan Core", hex: 3718648 },
+  { label: "Ice White", hex: 14742270 },
+  { label: "Solar Gold", hex: 16498468 },
+  { label: "Pulse Violet", hex: 10980346 },
+  { label: "Emerald Ion", hex: 3462041 },
+  { label: "Laser Rose", hex: 16478597 }
+]);
+var VEHICLE_PROPULSION_STYLES = Object.freeze([
+  { id: "dual-ring", label: "Dual Ring" },
+  { id: "quad-vane", label: "Quad Vane" },
+  { id: "vector-fin", label: "Vector Fin" }
+]);
+var VEHICLE_DECAL_STYLES = Object.freeze([
+  { id: "none", label: "Clean Hull" },
+  { id: "center-stripe", label: "Aero Stripe" },
+  { id: "chevron", label: "Chevron Arc" },
+  { id: "side-band", label: "Side Band" }
+]);
+var DEFAULT_VEHICLE_APPEARANCE = Object.freeze({
+  presetId: "phantom",
+  bodyColorHex: 2765637,
+  trimColorHex: 6583435,
+  canopyTintHex: 795704,
+  emissiveColorHex: 3718648,
+  underglowColorHex: 3718648,
+  propulsionStyle: "dual-ring",
+  decalStyle: "center-stripe"
+});
+var VEHICLE_PRESETS = Object.freeze([
+  {
+    id: "phantom",
+    label: "Phantom",
+    appearance: { ...DEFAULT_VEHICLE_APPEARANCE }
+  },
+  {
+    id: "solstice",
+    label: "Solstice",
+    appearance: {
+      presetId: "solstice",
+      bodyColorHex: 13358561,
+      trimColorHex: 1976635,
+      canopyTintHex: 988970,
+      emissiveColorHex: 16498468,
+      underglowColorHex: 16498468,
+      propulsionStyle: "vector-fin",
+      decalStyle: "center-stripe"
+    }
+  },
+  {
+    id: "cobalt",
+    label: "Cobalt GT",
+    appearance: {
+      presetId: "cobalt",
+      bodyColorHex: 2051965,
+      trimColorHex: 12240854,
+      canopyTintHex: 795704,
+      emissiveColorHex: 14742270,
+      underglowColorHex: 3718648,
+      propulsionStyle: "quad-vane",
+      decalStyle: "side-band"
+    }
+  },
+  {
+    id: "vanguard",
+    label: "Vanguard",
+    appearance: {
+      presetId: "vanguard",
+      bodyColorHex: 8201784,
+      trimColorHex: 2567480,
+      canopyTintHex: 988970,
+      emissiveColorHex: 16478597,
+      underglowColorHex: 16478597,
+      propulsionStyle: "vector-fin",
+      decalStyle: "chevron"
+    }
+  },
+  {
+    id: "meridian",
+    label: "Meridian",
+    appearance: {
+      presetId: "meridian",
+      bodyColorHex: 1988425,
+      trimColorHex: 12558437,
+      canopyTintHex: 3023122,
+      emissiveColorHex: 3462041,
+      underglowColorHex: 3462041,
+      propulsionStyle: "dual-ring",
+      decalStyle: "side-band"
+    }
+  },
+  {
+    id: "obsidian",
+    label: "Obsidian",
+    appearance: {
+      presetId: "obsidian",
+      bodyColorHex: 4928880,
+      trimColorHex: 1976635,
+      canopyTintHex: 1972278,
+      emissiveColorHex: 10980346,
+      underglowColorHex: 10980346,
+      propulsionStyle: "quad-vane",
+      decalStyle: "none"
+    }
+  }
+]);
+var SKIN_SET = new Set(AVATAR_SKIN_TONES.map((s) => s.hex));
+var HAIR_COLOR_SET = new Set(AVATAR_HAIR_COLORS.map((s) => s.hex));
+var COAT_COLOR_SET = new Set(AVATAR_COAT_COLORS.map((s) => s.hex));
+var UPPER_COLOR_SET = new Set(AVATAR_UPPER_COLORS.map((s) => s.hex));
+var LOWER_COLOR_SET = new Set(AVATAR_LOWER_COLORS.map((s) => s.hex));
+var ACCENT_COLOR_SET = new Set(AVATAR_ACCENT_COLORS.map((s) => s.hex));
+var FOOTWEAR_COLOR_SET = new Set(AVATAR_FOOTWEAR_COLORS.map((s) => s.hex));
+var HAIR_STYLE_SET = new Set(AVATAR_HAIR_STYLES.map((s) => s.id));
+var OUTFIT_STYLE_SET = new Set(AVATAR_OUTFIT_STYLES.map((s) => s.id));
+var ACCESSORY_SET = new Set(AVATAR_ACCESSORY_STYLES.map((s) => s.id));
+var AVATAR_PRESET_SET = new Set(AVATAR_PRESETS.map((p) => p.id));
+var VEHICLE_BODY_SET = new Set(VEHICLE_BODY_COLORS.map((s) => s.hex));
+var VEHICLE_TRIM_SET = new Set(VEHICLE_TRIM_COLORS.map((s) => s.hex));
+var VEHICLE_CANOPY_SET = new Set(VEHICLE_CANOPY_TINTS.map((s) => s.hex));
+var VEHICLE_EMISSIVE_SET = new Set(VEHICLE_EMISSIVE_COLORS.map((s) => s.hex));
+var VEHICLE_PROPULSION_SET = new Set(VEHICLE_PROPULSION_STYLES.map((s) => s.id));
+var VEHICLE_DECAL_SET = new Set(VEHICLE_DECAL_STYLES.map((s) => s.id));
+var VEHICLE_PRESET_SET = new Set(VEHICLE_PRESETS.map((p) => p.id));
+function pickAllowedHex(val, allowed, fallback) {
+  return typeof val === "number" && Number.isInteger(val) && allowed.has(val) ? val : fallback;
+}
+function sanitizeAvatarAppearance(raw, legacyCoatHex) {
+  const baseCoat = typeof legacyCoatHex === "number" && COAT_COLOR_SET.has(legacyCoatHex) ? legacyCoatHex : DEFAULT_AVATAR_APPEARANCE.coatColorHex;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_AVATAR_APPEARANCE, coatColorHex: baseCoat };
+  }
+  const r = raw;
+  const presetId = typeof r.presetId === "string" && AVATAR_PRESET_SET.has(r.presetId) ? r.presetId : DEFAULT_AVATAR_APPEARANCE.presetId;
+  return {
+    presetId,
+    skinToneHex: pickAllowedHex(r.skinToneHex, SKIN_SET, DEFAULT_AVATAR_APPEARANCE.skinToneHex),
+    hairStyle: typeof r.hairStyle === "string" && HAIR_STYLE_SET.has(r.hairStyle) ? r.hairStyle : DEFAULT_AVATAR_APPEARANCE.hairStyle,
+    hairColorHex: pickAllowedHex(r.hairColorHex, HAIR_COLOR_SET, DEFAULT_AVATAR_APPEARANCE.hairColorHex),
+    outfitStyle: typeof r.outfitStyle === "string" && OUTFIT_STYLE_SET.has(r.outfitStyle) ? r.outfitStyle : DEFAULT_AVATAR_APPEARANCE.outfitStyle,
+    upperColorHex: pickAllowedHex(r.upperColorHex, UPPER_COLOR_SET, DEFAULT_AVATAR_APPEARANCE.upperColorHex),
+    lowerColorHex: pickAllowedHex(r.lowerColorHex, LOWER_COLOR_SET, DEFAULT_AVATAR_APPEARANCE.lowerColorHex),
+    coatColorHex: pickAllowedHex(r.coatColorHex, COAT_COLOR_SET, baseCoat),
+    accentColorHex: pickAllowedHex(r.accentColorHex, ACCENT_COLOR_SET, DEFAULT_AVATAR_APPEARANCE.accentColorHex),
+    footwearColorHex: pickAllowedHex(r.footwearColorHex, FOOTWEAR_COLOR_SET, DEFAULT_AVATAR_APPEARANCE.footwearColorHex),
+    accessory: typeof r.accessory === "string" && ACCESSORY_SET.has(r.accessory) ? r.accessory : DEFAULT_AVATAR_APPEARANCE.accessory
+  };
+}
+function sanitizeVehicleAppearance(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_VEHICLE_APPEARANCE };
+  }
+  const r = raw;
+  const presetId = typeof r.presetId === "string" && VEHICLE_PRESET_SET.has(r.presetId) ? r.presetId : DEFAULT_VEHICLE_APPEARANCE.presetId;
+  return {
+    presetId,
+    bodyColorHex: pickAllowedHex(r.bodyColorHex, VEHICLE_BODY_SET, DEFAULT_VEHICLE_APPEARANCE.bodyColorHex),
+    trimColorHex: pickAllowedHex(r.trimColorHex, VEHICLE_TRIM_SET, DEFAULT_VEHICLE_APPEARANCE.trimColorHex),
+    canopyTintHex: pickAllowedHex(r.canopyTintHex, VEHICLE_CANOPY_SET, DEFAULT_VEHICLE_APPEARANCE.canopyTintHex),
+    emissiveColorHex: pickAllowedHex(r.emissiveColorHex, VEHICLE_EMISSIVE_SET, DEFAULT_VEHICLE_APPEARANCE.emissiveColorHex),
+    underglowColorHex: pickAllowedHex(r.underglowColorHex, VEHICLE_EMISSIVE_SET, DEFAULT_VEHICLE_APPEARANCE.underglowColorHex),
+    propulsionStyle: typeof r.propulsionStyle === "string" && VEHICLE_PROPULSION_SET.has(r.propulsionStyle) ? r.propulsionStyle : DEFAULT_VEHICLE_APPEARANCE.propulsionStyle,
+    decalStyle: typeof r.decalStyle === "string" && VEHICLE_DECAL_SET.has(r.decalStyle) ? r.decalStyle : DEFAULT_VEHICLE_APPEARANCE.decalStyle
+  };
+}
+
 // src/lib/nocturnePersonalization.ts
 var AVATAR_COAT_PALETTE = [
   7174543,
@@ -4281,7 +4663,9 @@ var DEFAULT_PERSONALIZATION_PREFS = {
   presenceVisibility: "everyone",
   availability: "available",
   statusMessage: "",
-  avatarColorHex: AVATAR_COAT_PALETTE[2]
+  avatarColorHex: AVATAR_COAT_PALETTE[2],
+  avatarAppearance: { ...DEFAULT_AVATAR_APPEARANCE },
+  vehicleAppearance: { ...DEFAULT_VEHICLE_APPEARANCE }
 };
 var VALID_DISTRICTS = /* @__PURE__ */ new Set([
   "central-nexus",
@@ -4333,7 +4717,10 @@ function sanitizePersonalizationPrefs(raw) {
   const vehicleSpeedEffects = typeof p.vehicleSpeedEffects === "boolean" ? p.vehicleSpeedEffects : DEFAULT_PERSONALIZATION_PREFS.vehicleSpeedEffects;
   const presenceVisibility = p.presenceVisibility === "team" || p.presenceVisibility === "invisible" || p.presenceVisibility === "everyone" ? p.presenceVisibility : DEFAULT_PERSONALIZATION_PREFS.presenceVisibility;
   const availability = p.availability === "busy" || p.availability === "focusing" || p.availability === "away" || p.availability === "available" ? p.availability : DEFAULT_PERSONALIZATION_PREFS.availability;
-  const avatarColorHex = typeof p.avatarColorHex === "number" && AVATAR_COAT_PALETTE.includes(p.avatarColorHex) ? p.avatarColorHex : DEFAULT_PERSONALIZATION_PREFS.avatarColorHex;
+  const legacyCoatHex = typeof p.avatarColorHex === "number" && AVATAR_COAT_PALETTE.includes(p.avatarColorHex) ? p.avatarColorHex : DEFAULT_PERSONALIZATION_PREFS.avatarColorHex;
+  const avatarAppearance = sanitizeAvatarAppearance(p.avatarAppearance, legacyCoatHex);
+  const avatarColorHex = AVATAR_COAT_PALETTE.includes(avatarAppearance.coatColorHex) ? avatarAppearance.coatColorHex : legacyCoatHex;
+  const vehicleAppearance = sanitizeVehicleAppearance(p.vehicleAppearance);
   return {
     favoriteRoomIds,
     preferredStartDistrict,
@@ -4346,11 +4733,16 @@ function sanitizePersonalizationPrefs(raw) {
     presenceVisibility,
     availability,
     statusMessage: sanitizeShortText(p.statusMessage, 80),
-    avatarColorHex
+    avatarColorHex,
+    avatarAppearance,
+    vehicleAppearance
   };
 }
 
 // src/lib/nocturneRealtime.ts
+var MAX_SERVER_PLAYER_SPEED_MPS = 22;
+var MAX_SERVER_VEHICLE_SPEED_MPS = 52;
+var MAX_SERVER_TELEPORT_SLACK_M = 8;
 var NOCTURNE_WS_PATH = "/ws/nocturne";
 var REALTIME_STATUS_ENDPOINT = "/api/realtime/status";
 var REALTIME_TICKET_ENDPOINT = "/api/realtime/ticket";
@@ -4567,11 +4959,43 @@ function formatCompactPositionUpdate(participant) {
     y: roundTo(participant.y, 2),
     z: roundTo(participant.z, 2),
     yaw: roundTo(participant.yaw, 3),
+    ...participant.form ? { form: participant.form } : {},
+    ...typeof participant.vx === "number" && Number.isFinite(participant.vx) ? { vx: roundTo(participant.vx, 2) } : {},
+    ...typeof participant.vy === "number" && Number.isFinite(participant.vy) ? { vy: roundTo(participant.vy, 2) } : {},
+    ...typeof participant.vz === "number" && Number.isFinite(participant.vz) ? { vz: roundTo(participant.vz, 2) } : {},
+    ...typeof participant.vehicleSpeedMps === "number" && Number.isFinite(participant.vehicleSpeedMps) ? { vehicleSpeedMps: roundTo(participant.vehicleSpeedMps, 2) } : {},
     updatedAt: participant.updatedAt
   };
 }
+function validateMovementPlausibility(prev, next, nowMs) {
+  const dtSec = (nowMs - prev.updatedAt) / 1e3;
+  if (prev.districtId !== next.districtId || prev.roomId !== next.roomId || !Number.isFinite(dtSec) || dtSec <= 0 || dtSec > 3.5) {
+    return { allowed: true, speedMps: 0 };
+  }
+  const distXZ = Math.hypot(next.x - prev.x, next.z - prev.z);
+  const distY = Math.abs(next.y - prev.y);
+  const isVehicle = prev.form === "vehicle" || next.form === "vehicle";
+  const maxSpeed = isVehicle ? MAX_SERVER_VEHICLE_SPEED_MPS : MAX_SERVER_PLAYER_SPEED_MPS;
+  const allowedDist = maxSpeed * Math.max(0.05, dtSec) + MAX_SERVER_TELEPORT_SLACK_M;
+  const speedMps = distXZ / Math.max(0.05, dtSec);
+  if (distXZ > allowedDist) {
+    return {
+      allowed: false,
+      speedMps,
+      reason: `Exceeded max ${isVehicle ? "vehicle" : "player"} speed (${speedMps.toFixed(1)} m/s)`
+    };
+  }
+  if (distY > 24 + dtSec * 30) {
+    return {
+      allowed: false,
+      speedMps,
+      reason: `Vertical jump too large (${distY.toFixed(1)} m)`
+    };
+  }
+  return { allowed: true, speedMps };
+}
 function isEquivalentMovePose(prev, next, posEpsilonM = MOVE_DEADBAND_M, yawEpsilonRad = MOVE_YAW_DEADBAND_RAD) {
-  if (prev.districtId !== next.districtId || prev.roomId !== next.roomId || (prev.locationKind ?? void 0) !== (next.locationKind ?? void 0) || (prev.buildingId ?? void 0) !== (next.buildingId ?? void 0) || (prev.stationId ?? void 0) !== (next.stationId ?? void 0)) {
+  if (prev.districtId !== next.districtId || prev.roomId !== next.roomId || (prev.locationKind ?? void 0) !== (next.locationKind ?? void 0) || (prev.buildingId ?? void 0) !== (next.buildingId ?? void 0) || (prev.stationId ?? void 0) !== (next.stationId ?? void 0) || (prev.form ?? "character") !== (next.form ?? "character")) {
     return false;
   }
   const dx = next.x - prev.x;
@@ -4672,6 +5096,11 @@ function parseAndValidateClientMessage(raw) {
     const locationKind = isValidPhysicalLocationKind(record.locationKind) ? record.locationKind : void 0;
     const buildingId = isValidPhysicalLocationId(record.buildingId) ? record.buildingId : void 0;
     const stationId = isValidPhysicalLocationId(record.stationId) ? record.stationId : void 0;
+    const form = record.form === "vehicle" || record.form === "character" ? record.form : void 0;
+    const vx = typeof record.vx === "number" && Number.isFinite(record.vx) ? clampCoord(record.vx, 80) : void 0;
+    const vy = typeof record.vy === "number" && Number.isFinite(record.vy) ? clampCoord(record.vy, 60) : void 0;
+    const vz = typeof record.vz === "number" && Number.isFinite(record.vz) ? clampCoord(record.vz, 80) : void 0;
+    const vehicleSpeedMps = typeof record.vehicleSpeedMps === "number" && Number.isFinite(record.vehicleSpeedMps) ? clampCoord(record.vehicleSpeedMps, 80) : void 0;
     return {
       ok: true,
       message: {
@@ -4684,7 +5113,12 @@ function parseAndValidateClientMessage(raw) {
         roomId: isValidPhysicalLocationId(record.roomId) ? record.roomId : "",
         ...locationKind ? { locationKind } : {},
         ...buildingId ? { buildingId } : {},
-        ...stationId ? { stationId } : {}
+        ...stationId ? { stationId } : {},
+        ...form ? { form } : {},
+        ...vx !== void 0 ? { vx } : {},
+        ...vy !== void 0 ? { vy } : {},
+        ...vz !== void 0 ? { vz } : {},
+        ...vehicleSpeedMps !== void 0 ? { vehicleSpeedMps } : {}
       }
     };
   }
@@ -4692,6 +5126,8 @@ function parseAndValidateClientMessage(raw) {
     const availability = VALID_AVAILABILITIES.has(record.availability) ? record.availability : "available";
     const visibility = VALID_VISIBILITIES.has(record.visibility) ? record.visibility : "everyone";
     const avatarColorHex = typeof record.avatarColorHex === "number" && Number.isInteger(record.avatarColorHex) ? record.avatarColorHex : -1;
+    const avatarAppearance = record.avatarAppearance && typeof record.avatarAppearance === "object" ? sanitizeAvatarAppearance(record.avatarAppearance, avatarColorHex >= 0 ? avatarColorHex : void 0) : void 0;
+    const vehicleAppearance = record.vehicleAppearance && typeof record.vehicleAppearance === "object" ? sanitizeVehicleAppearance(record.vehicleAppearance) : void 0;
     return {
       ok: true,
       message: {
@@ -4699,7 +5135,9 @@ function parseAndValidateClientMessage(raw) {
         availability,
         visibility,
         statusMessage: sanitizeRealtimeText(record.statusMessage, MAX_STATUS_MESSAGE_LEN),
-        avatarColorHex
+        avatarColorHex,
+        ...avatarAppearance ? { avatarAppearance } : {},
+        ...vehicleAppearance ? { vehicleAppearance } : {}
       }
     };
   }
@@ -5085,7 +5523,8 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
     sendJson(socket, {
       type: "presence:snapshot",
       selfUserId: user.id,
-      participants: buildSnapshotFor(user, nowMs)
+      participants: buildSnapshotFor(user, nowMs),
+      serverTime: nowMs
     });
     sendJson(socket, {
       type: "room:history",
@@ -5128,15 +5567,58 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
           roomId: client.participant.roomId,
           locationKind: client.participant.locationKind,
           buildingId: client.participant.buildingId,
-          stationId: client.participant.stationId
+          stationId: client.participant.stationId,
+          form: client.participant.form
         };
         const wasInWorld = client.participant.inWorld !== false;
+        if (wasInWorld && client.participant.roomId) {
+          const check = validateMovementPlausibility(
+            {
+              x: client.participant.x,
+              y: client.participant.y,
+              z: client.participant.z,
+              districtId: client.participant.districtId,
+              roomId: client.participant.roomId,
+              form: client.participant.form,
+              updatedAt: client.participant.updatedAt
+            },
+            {
+              x: msg.x,
+              y: msg.y,
+              z: msg.z,
+              districtId: msg.districtId,
+              roomId: msg.roomId || client.participant.roomId,
+              form: msg.form
+            },
+            currentMs
+          );
+          if (!check.allowed) {
+            client.lastMoveMs = currentMs;
+            sendJson(socket, {
+              type: "presence:correction",
+              x: client.participant.x,
+              y: client.participant.y,
+              z: client.participant.z,
+              yaw: client.participant.yaw,
+              reason: check.reason ?? "Movement rejected by server.",
+              serverTime: currentMs
+            });
+            return;
+          }
+        }
         client.lastMoveMs = currentMs;
         client.participant.x = msg.x;
         client.participant.y = msg.y;
         client.participant.z = msg.z;
         client.participant.yaw = msg.yaw;
         client.participant.districtId = msg.districtId;
+        if (msg.form) {
+          client.participant.form = msg.form;
+        }
+        if (msg.vx !== void 0) client.participant.vx = msg.vx;
+        if (msg.vy !== void 0) client.participant.vy = msg.vy;
+        if (msg.vz !== void 0) client.participant.vz = msg.vz;
+        if (msg.vehicleSpeedMps !== void 0) client.participant.vehicleSpeedMps = msg.vehicleSpeedMps;
         if (msg.roomId) {
           client.participant.roomId = msg.roomId;
         }
@@ -5167,7 +5649,8 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
           roomId: client.participant.roomId,
           locationKind: client.participant.locationKind,
           buildingId: client.participant.buildingId,
-          stationId: client.participant.stationId
+          stationId: client.participant.stationId,
+          form: client.participant.form
         };
         if (wasInWorld && isEquivalentMovePose(prevPose, nextPose, 1e-3, 5e-4)) {
           return;
@@ -5247,8 +5730,16 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
       if (msg.type === "presence:status") {
         client.participant.availability = msg.availability;
         client.participant.visibility = msg.visibility;
-        if (AVATAR_COAT_PALETTE.includes(msg.avatarColorHex)) {
+        if (msg.avatarAppearance) {
+          client.participant.avatarAppearance = msg.avatarAppearance;
+          if (AVATAR_COAT_PALETTE.includes(msg.avatarAppearance.coatColorHex)) {
+            client.participant.avatarColorHex = msg.avatarAppearance.coatColorHex;
+          }
+        } else if (AVATAR_COAT_PALETTE.includes(msg.avatarColorHex)) {
           client.participant.avatarColorHex = msg.avatarColorHex;
+        }
+        if (msg.vehicleAppearance) {
+          client.participant.vehicleAppearance = msg.vehicleAppearance;
         }
         client.participant.statusMessage = msg.statusMessage;
         client.participant.updatedAt = currentMs;

@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as THREE from 'three';
 import {
   ASSET_TIER_BUDGETS,
   WORLD_LOCAL_ASSETS,
   WORLD_LOCAL_ASSETS_BY_ID,
+  WORLD_TEXTURE_SETS,
   checkAssetAgainstTierBudget,
   estimateManifestTextureGpuBytes,
   getAssetsForDistrict,
@@ -15,11 +17,14 @@ import {
   isLocalAssetPath,
   isPowerOfTwo,
   resolveAnisotropyForTier,
+  resolvePreferredTextureSource,
+  resolveTextureAssetIdForTier,
 } from './worldAssetManifest';
 import {
   AssetCacheManager,
   resolveConcurrentAssetRetainCount,
 } from '../components/world/engine/assetLifecycle';
+import { applyTextureSetToMaterial } from '../components/world/engine/worldAssetPipeline';
 
 test('WORLD_LOCAL_ASSETS has unique IDs, ownership, local paths, verified licenses, and fallbacks', () => {
   assert.ok(WORLD_LOCAL_ASSETS.length >= 12);
@@ -184,4 +189,100 @@ test('AssetCacheManager enforces GPU byte budget LRU eviction and single-dispose
   assert.equal(cache.has('c'), true);
   cache.disposeAll();
   assert.equal(disposed.length, 3);
+});
+
+test('WORLD_TEXTURE_SETS covers all 14 material families and binds 100% of manifest textures', () => {
+  const required = [
+    'titanium',
+    'brushed-aluminium',
+    'gunmetal',
+    'carbon-composite',
+    'structural-concrete',
+    'ceramic-cladding',
+    'architectural-panel',
+    'smart-glass',
+    'reflective-glass',
+    'industrial-flooring',
+    'roads-pavement',
+    'water',
+    'vegetation',
+    'interior-architectural',
+  ];
+  const families = new Set(WORLD_TEXTURE_SETS.map((s) => s.family));
+  for (const fam of required) {
+    assert.equal(families.has(fam), true, `Missing required material family: ${fam}`);
+  }
+
+  const boundIds = new Set<string>();
+  for (const set of WORLD_TEXTURE_SETS) {
+    for (const id of Object.values(set.maps)) boundIds.add(id);
+    for (const id of Object.values(set.lowVariants ?? {})) boundIds.add(id);
+  }
+  for (const spec of WORLD_LOCAL_ASSETS) {
+    if (spec.category === 'texture') {
+      assert.equal(boundIds.has(spec.id), true, `Texture asset is unused: ${spec.id}`);
+    }
+  }
+});
+
+test('resolveTextureAssetIdForTier selects 128px variants on balanced and KTX2 fallback resolves cleanly', () => {
+  const concreteSet = WORLD_TEXTURE_SETS.find((s) => s.id === 'set:structural-concrete')!;
+  assert.equal(resolveTextureAssetIdForTier(concreteSet, 'albedo', 'balanced'), 'tex:concrete-architectural-low');
+  assert.equal(resolveTextureAssetIdForTier(concreteSet, 'albedo', 'high'), 'tex:concrete-architectural');
+  assert.equal(resolveTextureAssetIdForTier(concreteSet, 'albedo', 'ultra'), 'tex:concrete-architectural');
+
+  const baseSpec = WORLD_LOCAL_ASSETS_BY_ID.get('tex:titanium-albedo')!;
+  assert.equal(resolvePreferredTextureSource(baseSpec, false).format, 'png');
+  assert.equal(resolvePreferredTextureSource(baseSpec, true).localPath, baseSpec.localPath);
+
+  const withKtx = {
+    ...baseSpec,
+    compressedVariant: {
+      localPath: '/assets/textures/titanium-albedo.ktx2',
+      compression: 'basis-etc1s' as const,
+      maxFileBytes: 65536,
+      sha256: 'a'.repeat(64),
+    },
+  };
+  assert.equal(resolvePreferredTextureSource(withKtx, true).format, 'ktx2');
+  assert.equal(resolvePreferredTextureSource(withKtx, false).format, 'png');
+});
+
+test('applyTextureSetToMaterial enforces color spaces, hero-only displacement, and lossless rollback', () => {
+  const makeTex = () => new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+  const origMap = makeTex();
+  const mat = new THREE.MeshStandardMaterial({ map: origMap });
+  const heroMat = new THREE.MeshStandardMaterial();
+  const set = WORLD_TEXTURE_SETS.find((s) => s.id === 'set:structural-concrete')!;
+  const maps = {
+    albedo: makeTex(),
+    normal: makeTex(),
+    orm: makeTex(),
+    height: makeTex(),
+  };
+
+  const bulkHandle = applyTextureSetToMaterial(mat, 'texturedConcrete', set, maps);
+  assert.equal(mat.map!.colorSpace, THREE.SRGBColorSpace);
+  assert.equal(mat.normalMap!.colorSpace, THREE.NoColorSpace);
+  assert.equal(mat.aoMap!.colorSpace, THREE.NoColorSpace);
+  assert.equal(mat.roughnessMap!.colorSpace, THREE.NoColorSpace);
+  assert.equal(mat.metalnessMap!.colorSpace, THREE.NoColorSpace);
+  assert.equal(mat.displacementMap, null, 'Non-hero material must not bind displacementMap');
+
+  const heroHandle = applyTextureSetToMaterial(heroMat, 'architecturalStoneDetail', set, maps);
+  assert.ok(heroMat.displacementMap, 'Hero stone detail must bind height as displacementMap');
+  assert.equal(heroMat.displacementMap!.colorSpace, THREE.NoColorSpace);
+
+  bulkHandle.restore();
+  assert.equal(mat.map, origMap);
+  assert.equal(mat.normalMap, null);
+  assert.equal(mat.aoMap, null);
+
+  heroHandle.restore();
+  assert.equal(heroMat.displacementMap, null);
+
+  origMap.dispose();
+  for (const t of Object.values(maps)) t.dispose();
+  mat.dispose();
+  heroMat.dispose();
 });

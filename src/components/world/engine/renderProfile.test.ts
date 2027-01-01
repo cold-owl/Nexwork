@@ -3,8 +3,14 @@ import { test } from 'node:test';
 import {
   FrameTimeSampler,
   computeAdaptivePixelRatio,
+  computeSnappedShadowCenter,
+  resolveArchitecturalGlassTier,
   resolveArchitecturalPbrTextureSize,
+  resolveRenderTierPath,
+  resolveShadowExtentForTier,
+  resolveShadowUpdateInterval,
   resolveWorldGraphicsPreset,
+  shouldUpdateShadowMap,
 } from './renderProfile.ts';
 import {
   QUALITY_PROFILES,
@@ -12,6 +18,7 @@ import {
   selectInitialQualityProfile,
 } from '../../../lib/nocturneMasterplan.ts';
 import { NocturneWorldStreamer } from '../../../lib/worldStreaming.ts';
+import { DETAIL_NORMAL_SHADER_CACHE_KEY } from '../nocturneMaterials.ts';
 
 test('computeAdaptivePixelRatio forces 1.0 on software WebGL and clamps hardware DPR', () => {
   assert.equal(
@@ -70,6 +77,9 @@ test('resolveWorldGraphicsPreset enables ACES filmic tone mapping and PBR reflec
       toneMappingExposure: 1.08,
       shadowFilter: 'pcf-soft',
       environmentIntensity: 0.92,
+      exposureScale: 1.03,
+      environmentIntensityScale: 1.08,
+      maxAnisotropyCap: 8,
     },
   );
   assert.deepEqual(
@@ -79,14 +89,125 @@ test('resolveWorldGraphicsPreset enables ACES filmic tone mapping and PBR reflec
       toneMappingExposure: 1.06,
       shadowFilter: 'pcf-soft',
       environmentIntensity: 0.85,
+      exposureScale: 1.01,
+      environmentIntensityScale: 1.0,
+      maxAnisotropyCap: 8,
     },
   );
   assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'balanced', isSoftwareGl: false }).toneMapping, 'aces-filmic');
   assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'performance', isSoftwareGl: false }).shadowFilter, 'pcf');
   assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'mobile', isSoftwareGl: false }).environmentIntensity, 0.72);
+  assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'mobile', isSoftwareGl: false }).maxAnisotropyCap, 2);
+  assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'ultra', isSoftwareGl: true }).maxAnisotropyCap, 1);
   assert.deepEqual(
     resolveWorldGraphicsPreset({ qualityProfileId: 'ultra', isSoftwareGl: true }),
-    resolveWorldGraphicsPreset({ qualityProfileId: 'performance', isSoftwareGl: false }),
+    {
+      ...resolveWorldGraphicsPreset({ qualityProfileId: 'performance', isSoftwareGl: false }),
+      maxAnisotropyCap: 1,
+    },
+  );
+});
+
+test('resolveRenderTierPath, resolveArchitecturalGlassTier, and resolveShadowExtentForTier isolate expensive features cleanly', () => {
+  assert.equal(resolveRenderTierPath({ qualityProfileId: 'ultra', isSoftwareGl: true }), 'software');
+  assert.equal(resolveRenderTierPath({ qualityProfileId: 'high', isSoftwareGl: false }), 'high');
+  assert.equal(resolveRenderTierPath({ qualityProfileId: 'mobile', isSoftwareGl: false }), 'mobile');
+
+  // Transmission pass strictly restricted to ultra; high/balanced use physical iridescent clearcoat
+  assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'ultra', isSoftwareGl: false }), 'ultra');
+  assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'high', isSoftwareGl: false }), 'physical');
+  assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'balanced', isSoftwareGl: false }), 'physical');
+  assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'performance', isSoftwareGl: false }), 'standard');
+  assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'mobile', isSoftwareGl: false }), 'standard');
+  assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'ultra', isSoftwareGl: true }), 'standard');
+
+  assert.equal(resolveShadowExtentForTier({ qualityProfileId: 'ultra', isSoftwareGl: false }), 96);
+  assert.equal(resolveShadowExtentForTier({ qualityProfileId: 'high', isSoftwareGl: false }), 84);
+  assert.equal(resolveShadowExtentForTier({ qualityProfileId: 'balanced', isSoftwareGl: false }), 68);
+  assert.equal(resolveShadowExtentForTier({ qualityProfileId: 'performance', isSoftwareGl: false }), 52);
+  assert.equal(resolveShadowExtentForTier({ qualityProfileId: 'mobile', isSoftwareGl: false }), 0);
+  assert.equal(resolveShadowExtentForTier({ qualityProfileId: 'ultra', isSoftwareGl: true }), 0);
+});
+
+test('computeSnappedShadowCenter quantizes directional shadow frustum to texel grid and avoids swimming', () => {
+  const texel = (84 * 2) / 1024;
+  const a = computeSnappedShadowCenter({ targetX: 120.02, targetZ: -210.02, shadowExtent: 84, shadowMapSize: 1024 });
+  const b = computeSnappedShadowCenter({ targetX: 120.06, targetZ: -210.04, shadowExtent: 84, shadowMapSize: 1024 });
+  assert.deepEqual(a, b);
+  assert.ok(Math.abs(a.x / texel - Math.round(a.x / texel)) < 1e-6);
+  assert.ok(Math.abs(a.z / texel - Math.round(a.z / texel)) < 1e-6);
+
+  const far = computeSnappedShadowCenter({ targetX: 450, targetZ: -380, shadowExtent: 96, shadowMapSize: 2048 });
+  assert.ok(Math.abs(far.x - 450) <= (96 * 2) / 2048);
+  assert.ok(Math.abs(far.z - (-380)) <= (96 * 2) / 2048);
+});
+
+test('DETAIL_NORMAL_SHADER_CACHE_KEY exports a single shared program key', () => {
+  assert.equal(typeof DETAIL_NORMAL_SHADER_CACHE_KEY, 'string');
+  assert.ok(DETAIL_NORMAL_SHADER_CACHE_KEY.length > 0);
+});
+
+test('resolveShadowUpdateInterval and shouldUpdateShadowMap throttle redraws and skip static frames', () => {
+  assert.equal(resolveShadowUpdateInterval('ultra'), 1);
+  assert.equal(resolveShadowUpdateInterval('high'), 2);
+  assert.equal(resolveShadowUpdateInterval('balanced'), 3);
+  assert.equal(resolveShadowUpdateInterval('performance'), 4);
+  assert.equal(resolveShadowUpdateInterval('mobile'), 0);
+  assert.equal(resolveShadowUpdateInterval('software'), 0);
+
+  // Disabled shadows never redraw
+  assert.equal(
+    shouldUpdateShadowMap({
+      shadowsEnabled: false,
+      tierPath: 'high',
+      force: true,
+      hasDynamicShadowMotion: true,
+      framesSinceLastUpdate: 99,
+    }),
+    false,
+  );
+  // Forced refresh always updates immediately
+  assert.equal(
+    shouldUpdateShadowMap({
+      shadowsEnabled: true,
+      tierPath: 'balanced',
+      force: true,
+      hasDynamicShadowMotion: false,
+      framesSinceLastUpdate: 0,
+    }),
+    true,
+  );
+  // Idle scene skips shadow redraw
+  assert.equal(
+    shouldUpdateShadowMap({
+      shadowsEnabled: true,
+      tierPath: 'ultra',
+      force: false,
+      hasDynamicShadowMotion: false,
+      framesSinceLastUpdate: 10,
+    }),
+    false,
+  );
+  // High tier redraws every 2 frames when moving
+  assert.equal(
+    shouldUpdateShadowMap({
+      shadowsEnabled: true,
+      tierPath: 'high',
+      force: false,
+      hasDynamicShadowMotion: true,
+      framesSinceLastUpdate: 1,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldUpdateShadowMap({
+      shadowsEnabled: true,
+      tierPath: 'high',
+      force: false,
+      hasDynamicShadowMotion: true,
+      framesSinceLastUpdate: 2,
+    }),
+    true,
   );
 });
 

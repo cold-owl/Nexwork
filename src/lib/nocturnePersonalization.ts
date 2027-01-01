@@ -12,6 +12,14 @@ import {
   resolveDynamicRouteWithContext,
 } from './nocturneEndpointRegistry';
 import type { NotificationItem } from '../types/domain';
+import {
+  DEFAULT_AVATAR_APPEARANCE,
+  DEFAULT_VEHICLE_APPEARANCE,
+  sanitizeAvatarAppearance,
+  sanitizeVehicleAppearance,
+  type AvatarAppearance,
+  type VehicleAppearance,
+} from './nocturneCustomization';
 
 export const PERSONALIZATION_STORAGE_KEY = 'nocturne:personalization:v1';
 export const WORKSPACE_RESTORE_STORAGE_KEY = 'nocturne:workspace-restore:v1';
@@ -57,6 +65,8 @@ export interface NocturnePersonalizationPrefs {
   availability: PresenceAvailability;
   statusMessage: string;
   avatarColorHex: number;
+  avatarAppearance: AvatarAppearance;
+  vehicleAppearance: VehicleAppearance;
 }
 
 export const DEFAULT_PERSONALIZATION_PREFS: NocturnePersonalizationPrefs = {
@@ -72,6 +82,8 @@ export const DEFAULT_PERSONALIZATION_PREFS: NocturnePersonalizationPrefs = {
   availability: 'available',
   statusMessage: '',
   avatarColorHex: AVATAR_COAT_PALETTE[2]!,
+  avatarAppearance: { ...DEFAULT_AVATAR_APPEARANCE },
+  vehicleAppearance: { ...DEFAULT_VEHICLE_APPEARANCE },
 };
 
 const VALID_DISTRICTS = new Set<MasterplanDistrictId>([
@@ -161,10 +173,17 @@ export function sanitizePersonalizationPrefs(raw: unknown): NocturnePersonalizat
       ? p.availability
       : DEFAULT_PERSONALIZATION_PREFS.availability;
 
-  const avatarColorHex =
+  const legacyCoatHex =
     typeof p.avatarColorHex === 'number' && AVATAR_COAT_PALETTE.includes(p.avatarColorHex)
       ? p.avatarColorHex
       : DEFAULT_PERSONALIZATION_PREFS.avatarColorHex;
+
+  const avatarAppearance = sanitizeAvatarAppearance(p.avatarAppearance, legacyCoatHex);
+  // Keep legacy avatarColorHex synchronized with the authoritative coat color.
+  const avatarColorHex = AVATAR_COAT_PALETTE.includes(avatarAppearance.coatColorHex)
+    ? avatarAppearance.coatColorHex
+    : legacyCoatHex;
+  const vehicleAppearance = sanitizeVehicleAppearance(p.vehicleAppearance);
 
   return {
     favoriteRoomIds,
@@ -182,6 +201,8 @@ export function sanitizePersonalizationPrefs(raw: unknown): NocturnePersonalizat
     availability,
     statusMessage: sanitizeShortText(p.statusMessage, 80),
     avatarColorHex,
+    avatarAppearance,
+    vehicleAppearance,
   };
 }
 

@@ -78,6 +78,13 @@ export interface WorldAssetBudget {
   estimatedGpuBytes: number;
 }
 
+export interface WorldAssetCompressedVariant {
+  localPath: string;
+  compression: 'basis-uastc' | 'basis-etc1s';
+  maxFileBytes: number;
+  sha256: string | null;
+}
+
 export interface WorldLocalAssetSpec {
   id: string;
   name: string;
@@ -89,6 +96,8 @@ export interface WorldLocalAssetSpec {
   colorSpace: WorldAssetColorSpace;
   /** Strictly local `/assets/...` path or `procedural://...` identifier. */
   localPath: string;
+  /** Optional verified local KTX2/Basis Universal companion used when supported by the GPU. */
+  compressedVariant?: WorldAssetCompressedVariant;
   /** Key identifying the unconditional procedural fallback used on error or constrained devices. */
   proceduralFallback: string;
   /** If true, asset is only fetched when its route/district is entered or preloaded. */
@@ -102,6 +111,30 @@ export interface WorldLocalAssetSpec {
   budget: WorldAssetBudget;
   provenance: AssetProvenance;
   notes: string;
+}
+
+export type WorldTextureMapSlot = 'albedo' | 'normal' | 'orm' | 'height' | 'emissive' | 'alpha';
+
+export interface WorldTextureSetBinding {
+  id: string;
+  family: string;
+  label: string;
+  /** Active material keys on `NocturneMaterialLibrary` that consume this texture set. */
+  materialKeys: readonly string[];
+  maps: Partial<Record<WorldTextureMapSlot, string>>;
+  /** Optional 128x128 constrained-tier override asset IDs (selected on `balanced`). */
+  lowVariants?: Partial<Record<WorldTextureMapSlot, string>>;
+  /** World meters represented by one UV tile for consistent texel density. */
+  uvMetersPerTile: number;
+  repeat: readonly [number, number];
+  normalScale?: readonly [number, number];
+  aoMapIntensity?: number;
+  displacementScale?: number;
+  emissiveIntensity?: number;
+  /** Hero material key(s) permitted to bind height as vertex displacementMap. */
+  displacementMaterialKeys?: readonly string[];
+  /** Optional override for alphaMap cutout threshold. */
+  alphaTest?: number;
 }
 
 export interface AssetTierBudget {
@@ -129,7 +162,7 @@ export const ASSET_TIER_BUDGETS: Record<QualityProfileId, AssetTierBudget> = {
     allowExternalModels: true,
     allowExternalTextures: true,
     maxResidentModels: 12,
-    maxResidentTextures: 16,
+    maxResidentTextures: 64,
     maxGpuMemoryBytes: 32 * 1024 * 1024,
   },
   high: {
@@ -142,7 +175,7 @@ export const ASSET_TIER_BUDGETS: Record<QualityProfileId, AssetTierBudget> = {
     allowExternalModels: true,
     allowExternalTextures: true,
     maxResidentModels: 8,
-    maxResidentTextures: 12,
+    maxResidentTextures: 56,
     maxGpuMemoryBytes: 24 * 1024 * 1024,
   },
   balanced: {
@@ -155,7 +188,7 @@ export const ASSET_TIER_BUDGETS: Record<QualityProfileId, AssetTierBudget> = {
     allowExternalModels: true,
     allowExternalTextures: true,
     maxResidentModels: 6,
-    maxResidentTextures: 8,
+    maxResidentTextures: 24,
     maxGpuMemoryBytes: 16 * 1024 * 1024,
   },
   performance: {
@@ -195,7 +228,68 @@ function checksumOf(localPath: string): string | null {
 const FIRST_PARTY_LICENSE =
   'First-party project asset (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)';
 const FIRST_PARTY_EVIDENCE = 'docs/ASSET_LICENSING_POLICY.md';
-const VERIFIED_DATE = '2026-12-30';
+const VERIFIED_DATE = '2026-12-31';
+
+function makePbrTexSpec(opts: {
+  id: string;
+  name: string;
+  localPath: string;
+  colorSpace: 'srgb' | 'linear';
+  size: number;
+  minProfile: QualityProfileId;
+  maxFileBytes: number;
+  proceduralFallback: string;
+  notes: string;
+  maxAnisotropy?: number;
+}): WorldLocalAssetSpec {
+  const ktxPath = opts.localPath.replace(/\.png$/, '.ktx2');
+  const ktxInfo = CHECKSUMS[ktxPath];
+  return {
+    id: opts.id,
+    name: opts.name,
+    category: 'texture',
+    owner: 'shared-world',
+    format: 'png',
+    compression: 'lossless-png',
+    colorSpace: opts.colorSpace,
+    localPath: opts.localPath,
+    ...(ktxInfo
+      ? {
+          compressedVariant: {
+            localPath: ktxPath,
+            compression: opts.colorSpace === 'linear' ? 'basis-uastc' : 'basis-etc1s',
+            maxFileBytes: Math.max(64 * 1024, ktxInfo.bytes * 2),
+            sha256: ktxInfo.sha256,
+          },
+        }
+      : {}),
+    proceduralFallback: opts.proceduralFallback,
+    lazy: true,
+    minProfile: opts.minProfile,
+    preloadRoutes: ['/'],
+    districtIds: ['central-nexus'],
+    budget: {
+      maxFileBytes: opts.maxFileBytes,
+      maxTextureDim: opts.size,
+      textureWidth: opts.size,
+      textureHeight: opts.size,
+      mipmaps: true,
+      maxAnisotropy: opts.maxAnisotropy ?? (opts.colorSpace === 'srgb' ? 8 : 4),
+      estimatedGpuBytes: Math.ceil((opts.size * opts.size * 4 * 4) / 3),
+    },
+    provenance: {
+      author: 'Draftwork World',
+      generator: 'scripts/generate-world-assets.mjs',
+      source: 'local-generated',
+      license: FIRST_PARTY_LICENSE,
+      licenseVerified: true,
+      evidencePath: FIRST_PARTY_EVIDENCE,
+      verifiedAt: VERIFIED_DATE,
+      sha256: checksumOf(opts.localPath),
+    },
+    notes: opts.notes,
+  };
+}
 
 /**
  * Single authoritative registry of every local binary model, architectural texture,
@@ -1100,11 +1194,783 @@ export const WORLD_LOCAL_ASSETS: ReadonlyArray<WorldLocalAssetSpec> = [
     },
     notes: 'Local JS loader shim paired with basis_transcoder.wasm.',
   },
+  // ---- 14-Family Seamless PBR Texture Sets (256x256 base + 128x128 constrained variants) ----
+  makePbrTexSpec({
+    id: 'tex:structural-concrete-height',
+    name: 'Structural Concrete Height / Displacement Map',
+    localPath: '/assets/textures/structural-concrete-height.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:stone-height',
+    notes: 'Board-formed tie-rod & seam heightfield bound to hero architecturalStoneDetail displacementMap.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:brushed-aluminium-albedo',
+    name: 'Brushed Aluminium Albedo',
+    localPath: '/assets/textures/brushed-aluminium-albedo.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'balanced',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:brushed-aluminium',
+    notes: 'Seamless directional anodized aluminium base color paired with brushed-metal normal & packed ORM.',
+  }),
+  // 1. Titanium
+  makePbrTexSpec({
+    id: 'tex:titanium-albedo',
+    name: 'Aerospace Titanium Albedo',
+    localPath: '/assets/textures/titanium-albedo.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:titanium',
+    notes: 'Seamless unlit cool-silver machined titanium grain with subtle panel seams.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:titanium-normal',
+    name: 'Aerospace Titanium Normal Map',
+    localPath: '/assets/textures/titanium-normal.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 256 * 1024,
+    proceduralFallback: 'procedural:metal-normal',
+    notes: 'Tangent-space micro-machined brushing & recessed seam bevels (linear).',
+  }),
+  makePbrTexSpec({
+    id: 'tex:titanium-orm',
+    name: 'Aerospace Titanium Packed ORM',
+    localPath: '/assets/textures/titanium-orm.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:metal-orm',
+    notes: 'Packed glTF ORM (R=AO, G=Roughness, B=Metalness) for titanium.',
+  }),
+  // 3. Gunmetal
+  makePbrTexSpec({
+    id: 'tex:gunmetal-albedo',
+    name: 'Forged Gunmetal Albedo',
+    localPath: '/assets/textures/gunmetal-albedo.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:gunmetal',
+    notes: 'Seamless forged slate-steel micro-grain with recessed plate seams.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:gunmetal-normal',
+    name: 'Forged Gunmetal Normal Map',
+    localPath: '/assets/textures/gunmetal-normal.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 256 * 1024,
+    proceduralFallback: 'procedural:metal-normal',
+    notes: 'Tangent-space chamfered plate relief & micro-pitting (linear).',
+  }),
+  makePbrTexSpec({
+    id: 'tex:gunmetal-orm',
+    name: 'Forged Gunmetal Packed ORM',
+    localPath: '/assets/textures/gunmetal-orm.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:metal-orm',
+    notes: 'Packed glTF ORM (R=AO, G=Roughness, B=Metalness) for gunmetal.',
+  }),
+  // 4. Carbon composite
+  makePbrTexSpec({
+    id: 'tex:carbon-composite-albedo',
+    name: 'Carbon Composite 2x2 Twill Albedo',
+    localPath: '/assets/textures/carbon-composite-albedo.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:carbon-composite',
+    notes: 'Seamless 2x2 diagonal carbon twill weave base color.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:carbon-composite-normal',
+    name: 'Carbon Composite Normal Map',
+    localPath: '/assets/textures/carbon-composite-normal.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:carbon-normal',
+    notes: 'Tangent-space alternating woven tow curvature relief (linear).',
+  }),
+  makePbrTexSpec({
+    id: 'tex:carbon-composite-orm',
+    name: 'Carbon Composite Packed ORM',
+    localPath: '/assets/textures/carbon-composite-orm.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:carbon-orm',
+    notes: 'Packed glTF ORM (R=AO, G=Roughness, B=Metalness) for carbon composite.',
+  }),
+  // 6. Ceramic cladding
+  makePbrTexSpec({
+    id: 'tex:ceramic-cladding-albedo',
+    name: 'Ceramic Rainscreen Cladding Albedo',
+    localPath: '/assets/textures/ceramic-cladding-albedo.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:ceramic-cladding',
+    notes: 'Seamless staggered porcelain rainscreen panels with clean mortar seams.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:ceramic-cladding-normal',
+    name: 'Ceramic Rainscreen Normal Map',
+    localPath: '/assets/textures/ceramic-cladding-normal.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:ceramic-normal',
+    notes: 'Tangent-space chamfered ceramic panel bevels & glaze undulation (linear).',
+  }),
+  makePbrTexSpec({
+    id: 'tex:ceramic-cladding-orm',
+    name: 'Ceramic Rainscreen Packed ORM',
+    localPath: '/assets/textures/ceramic-cladding-orm.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:ceramic-orm',
+    notes: 'Packed glTF ORM (R=AO, G=Roughness, B=Metalness=0) for dielectric ceramic.',
+  }),
+  // 7. Futuristic architectural panels
+  makePbrTexSpec({
+    id: 'tex:architectural-panel-albedo',
+    name: 'Futuristic Architectural Panel Albedo',
+    localPath: '/assets/textures/architectural-panel-albedo.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'balanced',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:architectural-panel',
+    notes: 'Seamless modular facade cassette with technical service channels.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:architectural-panel-normal',
+    name: 'Futuristic Architectural Panel Normal Map',
+    localPath: '/assets/textures/architectural-panel-normal.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'balanced',
+    maxFileBytes: 256 * 1024,
+    proceduralFallback: 'procedural:architectural-panel-normal',
+    notes: 'Tangent-space cassette bevels, fastener dimples & horizontal louver relief (linear).',
+  }),
+  makePbrTexSpec({
+    id: 'tex:architectural-panel-orm',
+    name: 'Futuristic Architectural Panel Packed ORM',
+    localPath: '/assets/textures/architectural-panel-orm.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'balanced',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:architectural-panel-orm',
+    notes: 'Packed glTF ORM (R=AO, G=Roughness, B=Metalness) for facade panels.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:architectural-panel-emissive',
+    name: 'Futuristic Architectural Panel Emissive Mask',
+    localPath: '/assets/textures/architectural-panel-emissive.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'balanced',
+    maxFileBytes: 64 * 1024,
+    proceduralFallback: 'procedural:architectural-panel-emissive',
+    notes: 'Restrained cool-cyan architectural seam pin-lights (sRGB).',
+  }),
+  // 8. Smart glass
+  makePbrTexSpec({
+    id: 'tex:smart-glass-albedo',
+    name: 'Electrochromic Smart Glass Albedo',
+    localPath: '/assets/textures/smart-glass-albedo.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:smart-glass',
+    notes: 'Seamless tinted electrochromic glazing grid with mullions.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:smart-glass-normal',
+    name: 'Electrochromic Smart Glass Normal Map',
+    localPath: '/assets/textures/smart-glass-normal.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:smart-glass-normal',
+    notes: 'Tangent-space gasket channels & flush mullion frames (linear).',
+  }),
+  makePbrTexSpec({
+    id: 'tex:smart-glass-orm',
+    name: 'Electrochromic Smart Glass Packed ORM',
+    localPath: '/assets/textures/smart-glass-orm.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:smart-glass-orm',
+    notes: 'Packed glTF ORM differentiating low-roughness glass from metallic mullions.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:smart-glass-emissive',
+    name: 'Electrochromic Smart Glass Emissive',
+    localPath: '/assets/textures/smart-glass-emissive.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 64 * 1024,
+    proceduralFallback: 'procedural:smart-glass-emissive',
+    notes: 'Subtle etched horizon-band smart-glass conductive traces (sRGB).',
+  }),
+  // 9. Reflective glass
+  makePbrTexSpec({
+    id: 'tex:reflective-glass-albedo',
+    name: 'Reflective Curtain-Wall Glass Albedo',
+    localPath: '/assets/textures/reflective-glass-albedo.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:reflective-glass',
+    notes: 'Low-iron mirrored curtain-wall panes with subtle optical tint variation.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:reflective-glass-normal',
+    name: 'Reflective Curtain-Wall Glass Normal Map',
+    localPath: '/assets/textures/reflective-glass-normal.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:reflective-glass-normal',
+    notes: 'Tangent-space silicone-glazed pane bevels & thermal micro-wave (linear).',
+  }),
+  makePbrTexSpec({
+    id: 'tex:reflective-glass-orm',
+    name: 'Reflective Curtain-Wall Glass Packed ORM',
+    localPath: '/assets/textures/reflective-glass-orm.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:reflective-glass-orm',
+    notes: 'Packed glTF ORM for low-roughness low-E coated glazing.',
+  }),
+  // 10. Industrial flooring
+  makePbrTexSpec({
+    id: 'tex:industrial-flooring-albedo',
+    name: 'Industrial Elastomer Flooring Albedo',
+    localPath: '/assets/textures/industrial-flooring-albedo.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:industrial-flooring',
+    notes: 'Seamless interlocking anti-slip elastomer floor tiles.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:industrial-flooring-normal',
+    name: 'Industrial Elastomer Flooring Normal Map',
+    localPath: '/assets/textures/industrial-flooring-normal.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 256 * 1024,
+    proceduralFallback: 'procedural:industrial-flooring-normal',
+    notes: 'Tangent-space tactile anti-slip stud relief & expansion joints (linear).',
+  }),
+  makePbrTexSpec({
+    id: 'tex:industrial-flooring-orm',
+    name: 'Industrial Elastomer Flooring Packed ORM',
+    localPath: '/assets/textures/industrial-flooring-orm.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:industrial-flooring-orm',
+    notes: 'Packed glTF ORM (R=AO, G=Roughness, B=Metalness=0) for rubber flooring.',
+  }),
+  // 12. Water
+  makePbrTexSpec({
+    id: 'tex:water-albedo',
+    name: 'Architectural Water Albedo',
+    localPath: '/assets/textures/water-albedo.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'balanced',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:water-surface',
+    notes: 'Seamless unlit deep-teal water absorption micro-pattern.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:water-normal',
+    name: 'Architectural Water Normal Map',
+    localPath: '/assets/textures/water-normal.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'balanced',
+    maxFileBytes: 320 * 1024,
+    proceduralFallback: 'procedural:water-normal',
+    notes: 'Periodic scrolling capillary wave tangent-space normal map (linear).',
+  }),
+  makePbrTexSpec({
+    id: 'tex:water-orm',
+    name: 'Architectural Water Packed ORM',
+    localPath: '/assets/textures/water-orm.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'balanced',
+    maxFileBytes: 128 * 1024,
+    proceduralFallback: 'procedural:water-orm',
+    notes: 'Packed glTF ORM for low-roughness water surface.',
+  }),
+  // 13. Vegetation
+  makePbrTexSpec({
+    id: 'tex:vegetation-albedo',
+    name: 'Botanical Turf & Canopy Albedo',
+    localPath: '/assets/textures/vegetation-albedo.png',
+    colorSpace: 'srgb',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 192 * 1024,
+    proceduralFallback: 'procedural:vegetation',
+    notes: 'Seamless organic botanical turf & blade-cluster modulation.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:vegetation-normal',
+    name: 'Botanical Turf & Canopy Normal Map',
+    localPath: '/assets/textures/vegetation-normal.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 384 * 1024,
+    proceduralFallback: 'procedural:vegetation-normal',
+    notes: 'Tangent-space multi-scale blade-tuft relief (linear).',
+  }),
+  makePbrTexSpec({
+    id: 'tex:vegetation-orm',
+    name: 'Botanical Turf & Canopy Packed ORM',
+    localPath: '/assets/textures/vegetation-orm.png',
+    colorSpace: 'linear',
+    size: 256,
+    minProfile: 'high',
+    maxFileBytes: 192 * 1024,
+    proceduralFallback: 'procedural:vegetation-orm',
+    notes: 'Packed glTF ORM (R=AO, G=Roughness, B=Metalness=0) for matte foliage.',
+  }),
+  // ---- Constrained-hardware 128x128 lower-resolution variants ----
+  makePbrTexSpec({
+    id: 'tex:stone-travertine-low',
+    name: 'Architectural Travertine Albedo (128px)',
+    localPath: '/assets/textures/travertine-albedo-low.png',
+    colorSpace: 'srgb',
+    size: 128,
+    minProfile: 'balanced',
+    maxFileBytes: 64 * 1024,
+    proceduralFallback: 'procedural:travertine',
+    notes: 'Constrained-tier 128x128 box-filtered variant of travertine albedo.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:timber-warm-oak-low',
+    name: 'Interior Warm Oak Albedo (128px)',
+    localPath: '/assets/textures/warm-oak-albedo-low.png',
+    colorSpace: 'srgb',
+    size: 128,
+    minProfile: 'balanced',
+    maxFileBytes: 64 * 1024,
+    proceduralFallback: 'procedural:warm-oak',
+    notes: 'Constrained-tier 128x128 box-filtered variant of warm oak albedo.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:concrete-architectural-low',
+    name: 'Structural Concrete Albedo (128px)',
+    localPath: '/assets/textures/architectural-concrete-albedo-low.png',
+    colorSpace: 'srgb',
+    size: 128,
+    minProfile: 'balanced',
+    maxFileBytes: 64 * 1024,
+    proceduralFallback: 'procedural:concrete',
+    notes: 'Constrained-tier 128x128 box-filtered variant of structural concrete albedo.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:architectural-panel-albedo-low',
+    name: 'Futuristic Architectural Panel Albedo (128px)',
+    localPath: '/assets/textures/architectural-panel-albedo-low.png',
+    colorSpace: 'srgb',
+    size: 128,
+    minProfile: 'balanced',
+    maxFileBytes: 64 * 1024,
+    proceduralFallback: 'procedural:architectural-panel',
+    notes: 'Constrained-tier 128x128 box-filtered variant of architectural panel albedo.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:road-asphalt-albedo-low',
+    name: 'Road Asphalt Albedo (128px)',
+    localPath: '/assets/textures/asphalt-albedo-low.png',
+    colorSpace: 'srgb',
+    size: 128,
+    minProfile: 'balanced',
+    maxFileBytes: 64 * 1024,
+    proceduralFallback: 'procedural:asphalt',
+    notes: 'Constrained-tier 128x128 box-filtered variant of road asphalt albedo.',
+  }),
+  makePbrTexSpec({
+    id: 'tex:water-normal-low',
+    name: 'Architectural Water Normal Map (128px)',
+    localPath: '/assets/textures/water-normal-low.png',
+    colorSpace: 'linear',
+    size: 128,
+    minProfile: 'balanced',
+    maxFileBytes: 96 * 1024,
+    proceduralFallback: 'procedural:water-normal',
+    notes: 'Constrained-tier 128x128 renormalized tangent-space water normal map.',
+  }),
+];
+
+/**
+ * Authoritative runtime material-binding registry connecting all 14 required
+ * PBR material families (plus heritage specialty maps) to `NocturneMaterialLibrary`.
+ * Every `tex:*` entry in `WORLD_LOCAL_ASSETS` MUST be referenced here.
+ */
+export const WORLD_TEXTURE_SETS: ReadonlyArray<WorldTextureSetBinding> = [
+  {
+    id: 'set:titanium',
+    family: 'titanium',
+    label: 'Titanium',
+    materialKeys: ['titanium', 'polishedMetalTrim'],
+    maps: {
+      albedo: 'tex:titanium-albedo',
+      normal: 'tex:titanium-normal',
+      orm: 'tex:titanium-orm',
+    },
+    uvMetersPerTile: 3,
+    repeat: [2, 2],
+    normalScale: [0.22, 0.22],
+    aoMapIntensity: 0.34,
+  },
+  {
+    id: 'set:brushed-aluminium',
+    family: 'brushed-aluminium',
+    label: 'Brushed Aluminium',
+    materialKeys: ['anodizedAluminium', 'satinAluminium', 'brushedSteel'],
+    maps: {
+      albedo: 'tex:brushed-aluminium-albedo',
+      normal: 'tex:metal-brushed-normal',
+      orm: 'tex:metal-brushed-orm',
+    },
+    uvMetersPerTile: 3,
+    repeat: [2, 2],
+    normalScale: [0.2, 0.2],
+    aoMapIntensity: 0.32,
+  },
+  {
+    id: 'set:gunmetal',
+    family: 'gunmetal',
+    label: 'Gunmetal',
+    materialKeys: ['gunmetal', 'darkBronzeFin'],
+    maps: {
+      albedo: 'tex:gunmetal-albedo',
+      normal: 'tex:gunmetal-normal',
+      orm: 'tex:gunmetal-orm',
+    },
+    uvMetersPerTile: 3,
+    repeat: [2, 2],
+    normalScale: [0.26, 0.26],
+    aoMapIntensity: 0.36,
+  },
+  {
+    id: 'set:carbon-composite',
+    family: 'carbon-composite',
+    label: 'Carbon Composite',
+    materialKeys: ['carbonComposite'],
+    maps: {
+      albedo: 'tex:carbon-composite-albedo',
+      normal: 'tex:carbon-composite-normal',
+      orm: 'tex:carbon-composite-orm',
+    },
+    uvMetersPerTile: 1.5,
+    repeat: [3, 3],
+    normalScale: [0.36, 0.36],
+    aoMapIntensity: 0.38,
+  },
+  {
+    id: 'set:structural-concrete',
+    family: 'structural-concrete',
+    label: 'Structural Concrete',
+    materialKeys: ['texturedConcrete', 'basalt', 'highDensityStructural', 'sculptedStone', 'architecturalStoneDetail'],
+    maps: {
+      albedo: 'tex:concrete-architectural',
+      normal: 'tex:stone-normal',
+      orm: 'tex:concrete-architectural-orm',
+      height: 'tex:structural-concrete-height',
+    },
+    lowVariants: {
+      albedo: 'tex:concrete-architectural-low',
+    },
+    uvMetersPerTile: 4,
+    repeat: [2, 2],
+    normalScale: [0.32, 0.32],
+    aoMapIntensity: 0.38,
+    displacementScale: 0.035,
+    displacementMaterialKeys: ['architecturalStoneDetail'],
+  },
+  {
+    id: 'set:ceramic-cladding',
+    family: 'ceramic-cladding',
+    label: 'Ceramic Cladding',
+    materialKeys: ['ceramicPanel'],
+    maps: {
+      albedo: 'tex:ceramic-cladding-albedo',
+      normal: 'tex:ceramic-cladding-normal',
+      orm: 'tex:ceramic-cladding-orm',
+    },
+    uvMetersPerTile: 3,
+    repeat: [2, 2],
+    normalScale: [0.24, 0.24],
+    aoMapIntensity: 0.32,
+  },
+  {
+    id: 'set:architectural-panel',
+    family: 'architectural-panel',
+    label: 'Futuristic Architectural Panels',
+    materialKeys: ['facadePanel', 'compositePanel', 'cityTowerFacade', 'arcologyCladding'],
+    maps: {
+      albedo: 'tex:architectural-panel-albedo',
+      normal: 'tex:architectural-panel-normal',
+      orm: 'tex:architectural-panel-orm',
+      emissive: 'tex:architectural-panel-emissive',
+    },
+    lowVariants: {
+      albedo: 'tex:architectural-panel-albedo-low',
+    },
+    uvMetersPerTile: 6,
+    repeat: [2, 2],
+    normalScale: [0.3, 0.3],
+    aoMapIntensity: 0.36,
+    emissiveIntensity: 0.28,
+  },
+  {
+    id: 'set:smart-glass',
+    family: 'smart-glass',
+    label: 'Smart Glass',
+    materialKeys: ['smartGlass', 'illuminatedGlass'],
+    maps: {
+      albedo: 'tex:smart-glass-albedo',
+      normal: 'tex:smart-glass-normal',
+      orm: 'tex:smart-glass-orm',
+      emissive: 'tex:smart-glass-emissive',
+    },
+    uvMetersPerTile: 4,
+    repeat: [2, 2],
+    normalScale: [0.14, 0.14],
+    aoMapIntensity: 0.22,
+    emissiveIntensity: 0.32,
+  },
+  {
+    id: 'set:reflective-glass',
+    family: 'reflective-glass',
+    label: 'Reflective Glass',
+    materialKeys: ['reflectiveGlass', 'clearGlass', 'layeredGlassFacade'],
+    maps: {
+      albedo: 'tex:reflective-glass-albedo',
+      normal: 'tex:reflective-glass-normal',
+      orm: 'tex:reflective-glass-orm',
+    },
+    uvMetersPerTile: 4,
+    repeat: [2, 2],
+    normalScale: [0.1, 0.1],
+    aoMapIntensity: 0.18,
+  },
+  {
+    id: 'set:industrial-flooring',
+    family: 'industrial-flooring',
+    label: 'Industrial Flooring',
+    materialKeys: ['rubberFloor', 'paintedIndustrial'],
+    maps: {
+      albedo: 'tex:industrial-flooring-albedo',
+      normal: 'tex:industrial-flooring-normal',
+      orm: 'tex:industrial-flooring-orm',
+    },
+    uvMetersPerTile: 2.5,
+    repeat: [3, 3],
+    normalScale: [0.32, 0.32],
+    aoMapIntensity: 0.34,
+  },
+  {
+    id: 'set:roads-pavement',
+    family: 'roads-pavement',
+    label: 'Roads and Pavement',
+    materialKeys: ['roadAsphalt', 'sidewalkStone'],
+    maps: {
+      albedo: 'tex:road-asphalt-albedo',
+      normal: 'tex:road-asphalt-normal',
+      orm: 'tex:road-asphalt-orm',
+    },
+    lowVariants: {
+      albedo: 'tex:road-asphalt-albedo-low',
+    },
+    uvMetersPerTile: 6,
+    repeat: [4, 4],
+    normalScale: [0.34, 0.34],
+    aoMapIntensity: 0.34,
+  },
+  {
+    id: 'set:water',
+    family: 'water',
+    label: 'Water',
+    materialKeys: ['waterSurface'],
+    maps: {
+      albedo: 'tex:water-albedo',
+      normal: 'tex:water-normal',
+      orm: 'tex:water-orm',
+    },
+    lowVariants: {
+      normal: 'tex:water-normal-low',
+    },
+    uvMetersPerTile: 6,
+    repeat: [3, 3],
+    normalScale: [0.32, 0.32],
+    aoMapIntensity: 0.15,
+  },
+  {
+    id: 'set:vegetation',
+    family: 'vegetation',
+    label: 'Vegetation',
+    materialKeys: ['parkTurf', 'foliageCanopy', 'treeBark'],
+    maps: {
+      albedo: 'tex:vegetation-albedo',
+      normal: 'tex:vegetation-normal',
+      orm: 'tex:vegetation-orm',
+    },
+    uvMetersPerTile: 4,
+    repeat: [3, 3],
+    normalScale: [0.28, 0.28],
+    aoMapIntensity: 0.3,
+  },
+  {
+    id: 'set:interior-architectural',
+    family: 'interior-architectural',
+    label: 'Interior Architectural Materials',
+    materialKeys: ['warmTimber', 'darkHardwood', 'ceilingAcoustic', 'upholsteryFabric'],
+    maps: {
+      albedo: 'tex:timber-warm-oak',
+      normal: 'tex:timber-warm-oak-normal',
+      orm: 'tex:timber-warm-oak-orm',
+    },
+    lowVariants: {
+      albedo: 'tex:timber-warm-oak-low',
+    },
+    uvMetersPerTile: 2.5,
+    repeat: [2, 2],
+    normalScale: [0.28, 0.28],
+    aoMapIntensity: 0.28,
+  },
+  // Heritage / specialty bindings so every generated PNG is actively consumed
+  {
+    id: 'set:stone-travertine',
+    family: 'travertine-stone',
+    label: 'Architectural Travertine',
+    materialKeys: ['travertine', 'limestone'],
+    maps: {
+      albedo: 'tex:stone-travertine',
+      normal: 'tex:stone-normal',
+      orm: 'tex:stone-travertine-orm',
+    },
+    lowVariants: {
+      albedo: 'tex:stone-travertine-low',
+    },
+    uvMetersPerTile: 4,
+    repeat: [2, 2],
+    normalScale: [0.26, 0.26],
+    aoMapIntensity: 0.3,
+  },
+  {
+    id: 'set:plaza-terrazzo',
+    family: 'plaza-terrazzo',
+    label: 'Plaza & Interior Terrazzo',
+    materialKeys: ['interiorFlooring'],
+    maps: {
+      albedo: 'tex:plaza-terrazzo',
+    },
+    uvMetersPerTile: 3,
+    repeat: [2, 2],
+  },
+  {
+    id: 'set:perforated-metal',
+    family: 'perforated-metal',
+    label: 'Perforated Acoustic Grille',
+    materialKeys: ['perforatedMetal'],
+    maps: {
+      alpha: 'tex:metal-perforated-alpha',
+    },
+    uvMetersPerTile: 1,
+    repeat: [4, 4],
+    alphaTest: 0.45,
+  },
 ];
 
 export const WORLD_LOCAL_ASSETS_BY_ID: ReadonlyMap<string, WorldLocalAssetSpec> = new Map(
   WORLD_LOCAL_ASSETS.map((spec) => [spec.id, spec]),
 );
+
+/** Resolve the manifest texture ID for a given slot and active quality profile (uses 128px variants on `balanced`). */
+export function resolveTextureAssetIdForTier(
+  set: WorldTextureSetBinding,
+  slot: WorldTextureMapSlot,
+  profileId: QualityProfileId,
+): string | null {
+  if (profileId === 'balanced' && set.lowVariants?.[slot]) {
+    return set.lowVariants[slot]!;
+  }
+  return set.maps[slot] ?? null;
+}
+
+/** Prefer a verified local KTX2 companion when supported by the GPU; otherwise return the local PNG fallback. */
+export function resolvePreferredTextureSource(
+  spec: WorldLocalAssetSpec,
+  ktx2Supported: boolean,
+): { localPath: string; format: WorldAssetFormat; compression: WorldAssetCompression; isCompressedFallbackFree: boolean } {
+  if (
+    ktx2Supported &&
+    spec.compressedVariant &&
+    isLocalAssetPath(spec.compressedVariant.localPath) &&
+    spec.compressedVariant.sha256
+  ) {
+    return {
+      localPath: spec.compressedVariant.localPath,
+      format: 'ktx2',
+      compression: spec.compressedVariant.compression,
+      isCompressedFallbackFree: false,
+    };
+  }
+  return {
+    localPath: spec.localPath,
+    format: spec.format,
+    compression: spec.compression,
+    isCompressedFallbackFree: true,
+  };
+}
 
 const PROFILE_RANK: Record<QualityProfileId, number> = {
   mobile: 0,

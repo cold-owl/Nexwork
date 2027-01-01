@@ -263,6 +263,13 @@ export type ColliderCategory =
   | 'curb'
   | 'water';
 
+export type CollisionSemanticClass =
+  | 'solid'
+  | 'walkable-support'
+  | 'non-walkable-volume'
+  | 'trigger'
+  | 'decorative';
+
 export interface AABBCollider {
   id: string;
   category: ColliderCategory;
@@ -274,8 +281,12 @@ export interface AABBCollider {
   maxZ: number;
   /** Optional physical surface override for friction/resistance/footsteps. */
   surface?: PhysicsSurfaceType;
+  /** Optional semantic collision class used by validation and reporting. */
+  role?: CollisionSemanticClass;
   /** Optional doorId — collider only blocks when door openProgress < 0.72 */
   doorId?: string;
+  /** Optional active toggle (false disables collision without rebuilding arrays). */
+  active?: boolean;
 }
 
 export interface CylinderCollider {
@@ -287,7 +298,9 @@ export interface CylinderCollider {
   minY: number;
   maxY: number;
   surface?: PhysicsSurfaceType;
+  role?: CollisionSemanticClass;
   doorId?: string;
+  active?: boolean;
 }
 
 export interface OrientedBoxCollider {
@@ -302,7 +315,9 @@ export interface OrientedBoxCollider {
   minY: number;
   maxY: number;
   surface?: PhysicsSurfaceType;
+  role?: CollisionSemanticClass;
   doorId?: string;
+  active?: boolean;
 }
 
 export interface CapsuleCollider {
@@ -316,7 +331,9 @@ export interface CapsuleCollider {
   bz: number;
   radius: number;
   surface?: PhysicsSurfaceType;
+  role?: CollisionSemanticClass;
   doorId?: string;
+  active?: boolean;
 }
 
 export interface ConvexPolygonCollider2D {
@@ -327,7 +344,9 @@ export interface ConvexPolygonCollider2D {
   minY: number;
   maxY: number;
   surface?: PhysicsSurfaceType;
+  role?: CollisionSemanticClass;
   doorId?: string;
+  active?: boolean;
 }
 
 export interface SimplifiedTriangleCollider {
@@ -582,6 +601,131 @@ export interface PhysicsWorld {
   triggers?: TriggerVolume[];
   groundY?: number;
   defaultGroundSurface?: PhysicsSurfaceType;
+  /** Monotonic revision counter bumped whenever colliders are mutated in place. */
+  revision?: number;
+}
+
+/** Bump revision and drop cached spatial grids so in-place collider edits take effect immediately. */
+export function invalidatePhysicsWorldCache(world: PhysicsWorld): void {
+  world.revision = (world.revision ?? 0) + 1;
+  colliderGroups.delete(world);
+}
+
+export type DynamicColliderEntry =
+  | { id: string; kind: 'aabb'; collider: AABBCollider }
+  | { id: string; kind: 'cylinder'; collider: CylinderCollider }
+  | { id: string; kind: 'orientedBox'; collider: OrientedBoxCollider }
+  | { id: string; kind: 'capsule'; collider: CapsuleCollider }
+  | { id: string; kind: 'convex'; collider: ConvexPolygonCollider2D };
+
+const dynamicColliderRegistries = new WeakMap<PhysicsWorld, Map<string, DynamicColliderEntry>>();
+
+function removeColliderFromArrayById<T extends { id: string }>(arr: T[] | undefined, id: string): boolean {
+  if (!arr) return false;
+  let removed = false;
+  for (let i = arr.length - 1; i >= 0; i--) {
+    if (arr[i].id === id) {
+      arr.splice(i, 1);
+      removed = true;
+    }
+  }
+  return removed;
+}
+
+/**
+ * Register a dynamic or streamed-asset collider on a PhysicsWorld by unique ID.
+ * If the same ID is already registered, it is cleanly replaced without creating
+ * duplicates or stale entries.
+ */
+export function registerDynamicCollider(world: PhysicsWorld, entry: DynamicColliderEntry): void {
+  let registry = dynamicColliderRegistries.get(world);
+  if (!registry) {
+    registry = new Map<string, DynamicColliderEntry>();
+    dynamicColliderRegistries.set(world, registry);
+  }
+  // Remove any prior registration with the same ID across all shape arrays
+  if (registry.has(entry.id)) {
+    unregisterDynamicCollider(world, entry.id);
+  }
+  // Stamp matching ID on the underlying shape so removal/auditing stay authoritative
+  entry.collider.id = entry.id;
+  switch (entry.kind) {
+    case 'aabb':
+      removeColliderFromArrayById(world.colliders, entry.id);
+      world.colliders.push(entry.collider);
+      break;
+    case 'cylinder':
+      if (!world.cylinders) world.cylinders = [];
+      removeColliderFromArrayById(world.cylinders, entry.id);
+      world.cylinders.push(entry.collider);
+      break;
+    case 'orientedBox':
+      if (!world.orientedBoxes) world.orientedBoxes = [];
+      removeColliderFromArrayById(world.orientedBoxes, entry.id);
+      world.orientedBoxes.push(entry.collider);
+      break;
+    case 'capsule':
+      if (!world.capsules) world.capsules = [];
+      removeColliderFromArrayById(world.capsules, entry.id);
+      world.capsules.push(entry.collider);
+      break;
+    case 'convex':
+      if (!world.convexVolumes) world.convexVolumes = [];
+      removeColliderFromArrayById(world.convexVolumes, entry.id);
+      world.convexVolumes.push(entry.collider);
+      break;
+  }
+  registry.set(entry.id, entry);
+  invalidatePhysicsWorldCache(world);
+}
+
+/** Unregister a dynamic collider by ID when its asset unloads, swaps, or is disposed. */
+export function unregisterDynamicCollider(world: PhysicsWorld, id: string): boolean {
+  const registry = dynamicColliderRegistries.get(world);
+  const existing = registry?.get(id);
+  let removed = false;
+  if (existing) {
+    switch (existing.kind) {
+      case 'aabb':
+        removed = removeColliderFromArrayById(world.colliders, id);
+        break;
+      case 'cylinder':
+        removed = removeColliderFromArrayById(world.cylinders, id);
+        break;
+      case 'orientedBox':
+        removed = removeColliderFromArrayById(world.orientedBoxes, id);
+        break;
+      case 'capsule':
+        removed = removeColliderFromArrayById(world.capsules, id);
+        break;
+      case 'convex':
+        removed = removeColliderFromArrayById(world.convexVolumes, id);
+        break;
+    }
+    registry!.delete(id);
+  } else {
+    removed =
+      removeColliderFromArrayById(world.colliders, id) ||
+      removeColliderFromArrayById(world.cylinders, id) ||
+      removeColliderFromArrayById(world.orientedBoxes, id) ||
+      removeColliderFromArrayById(world.capsules, id) ||
+      removeColliderFromArrayById(world.convexVolumes, id);
+  }
+  if (removed) invalidatePhysicsWorldCache(world);
+  return removed;
+}
+
+/** Update an existing dynamic collider (registers if not yet present). */
+export function updateDynamicCollider(world: PhysicsWorld, entry: DynamicColliderEntry): void {
+  registerDynamicCollider(world, entry);
+}
+
+export function getDynamicColliderCount(world: PhysicsWorld): number {
+  return dynamicColliderRegistries.get(world)?.size ?? 0;
+}
+
+export function hasDynamicCollider(world: PhysicsWorld, id: string): boolean {
+  return dynamicColliderRegistries.get(world)?.has(id) ?? false;
 }
 
 interface CachedDoorStateMap {
@@ -603,6 +747,14 @@ const elevatorHeightBuffers = new WeakMap<PhysicsWorld, CachedElevatorHeightBuff
 interface PhysicsStepScratch {
   nearbySolidColliders: AABBCollider[];
   nearbySolidColliderSet: Set<AABBCollider>;
+  nearbyCylinders: CylinderCollider[];
+  nearbyCylinderSet: Set<CylinderCollider>;
+  nearbyOBBs: OrientedBoxCollider[];
+  nearbyOBBSet: Set<OrientedBoxCollider>;
+  nearbyCapsules: CapsuleCollider[];
+  nearbyCapsuleSet: Set<CapsuleCollider>;
+  nearbyConvex: ConvexPolygonCollider2D[];
+  nearbyConvexSet: Set<ConvexPolygonCollider2D>;
   nearbyFloors: AABBCollider[];
   nearbyFloorSet: Set<AABBCollider>;
   nearbyCeilings: AABBCollider[];
@@ -620,6 +772,14 @@ function getPhysicsStepScratch(world: PhysicsWorld): PhysicsStepScratch {
     scratch = {
       nearbySolidColliders: [],
       nearbySolidColliderSet: new Set<AABBCollider>(),
+      nearbyCylinders: [],
+      nearbyCylinderSet: new Set<CylinderCollider>(),
+      nearbyOBBs: [],
+      nearbyOBBSet: new Set<OrientedBoxCollider>(),
+      nearbyCapsules: [],
+      nearbyCapsuleSet: new Set<CapsuleCollider>(),
+      nearbyConvex: [],
+      nearbyConvexSet: new Set<ConvexPolygonCollider2D>(),
       nearbyFloors: [],
       nearbyFloorSet: new Set<AABBCollider>(),
       nearbyCeilings: [],
@@ -636,9 +796,24 @@ function getPhysicsStepScratch(world: PhysicsWorld): PhysicsStepScratch {
 const SOLID_COLLIDER_GRID_CELL_M = 16;
 const MAX_COLLIDER_GRID_CELLS = 64;
 
+interface SpatialShapeGrid<T> {
+  grid: Map<number, T[]>;
+  global: T[];
+  globalBounds: Array<{ item: T; minX: number; maxX: number; minZ: number; maxZ: number }>;
+}
+
 interface CachedColliderGroups {
+  revision: number;
   source: AABBCollider[];
   sourceLength: number;
+  cylSource: CylinderCollider[] | undefined;
+  cylLength: number;
+  obbSource: OrientedBoxCollider[] | undefined;
+  obbLength: number;
+  capSource: CapsuleCollider[] | undefined;
+  capLength: number;
+  convexSource: ConvexPolygonCollider2D[] | undefined;
+  convexLength: number;
   floors: AABBCollider[];
   ceilingsAndFloors: AABBCollider[];
   solids: AABBCollider[];
@@ -648,6 +823,10 @@ interface CachedColliderGroups {
   globalCeilingsAndFloors: AABBCollider[];
   solidGrid: Map<number, AABBCollider[]>;
   globalSolids: AABBCollider[];
+  cylinderGrid: SpatialShapeGrid<CylinderCollider>;
+  obbGrid: SpatialShapeGrid<OrientedBoxCollider>;
+  capsuleGrid: SpatialShapeGrid<CapsuleCollider>;
+  convexGrid: SpatialShapeGrid<ConvexPolygonCollider2D>;
 }
 
 const colliderGroups = new WeakMap<PhysicsWorld, CachedColliderGroups>();
@@ -659,9 +838,103 @@ function getColliderCellKey(cellX: number, cellZ: number): number {
   return (cellX + CELL_KEY_BIAS) * CELL_KEY_STRIDE + (cellZ + CELL_KEY_BIAS);
 }
 
+function createEmptyShapeGrid<T>(): SpatialShapeGrid<T> {
+  return {
+    grid: new Map<number, T[]>(),
+    global: [],
+    globalBounds: [],
+  };
+}
+
+function addBoundsToShapeGrid<T>(
+  sg: SpatialShapeGrid<T>,
+  item: T,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): void {
+  const minCellX = Math.floor(minX / SOLID_COLLIDER_GRID_CELL_M);
+  const maxCellX = Math.floor(maxX / SOLID_COLLIDER_GRID_CELL_M);
+  const minCellZ = Math.floor(minZ / SOLID_COLLIDER_GRID_CELL_M);
+  const maxCellZ = Math.floor(maxZ / SOLID_COLLIDER_GRID_CELL_M);
+  const cellCount = (maxCellX - minCellX + 1) * (maxCellZ - minCellZ + 1);
+  if (!Number.isFinite(cellCount) || cellCount > MAX_COLLIDER_GRID_CELLS) {
+    sg.global.push(item);
+    sg.globalBounds.push({ item, minX, maxX, minZ, maxZ });
+    return;
+  }
+  for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+    for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+      const key = getColliderCellKey(cellX, cellZ);
+      let bucket = sg.grid.get(key);
+      if (!bucket) {
+        bucket = [];
+        sg.grid.set(key, bucket);
+      }
+      bucket.push(item);
+    }
+  }
+}
+
+function queryShapeGridRect<T>(
+  sg: SpatialShapeGrid<T>,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  candidates: T[],
+  candidateSet: Set<T>,
+): readonly T[] {
+  candidates.length = 0;
+  candidateSet.clear();
+  const minCellX = Math.floor(minX / SOLID_COLLIDER_GRID_CELL_M);
+  const maxCellX = Math.floor(maxX / SOLID_COLLIDER_GRID_CELL_M);
+  const minCellZ = Math.floor(minZ / SOLID_COLLIDER_GRID_CELL_M);
+  const maxCellZ = Math.floor(maxZ / SOLID_COLLIDER_GRID_CELL_M);
+  for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+    for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+      const bucket = sg.grid.get(getColliderCellKey(cellX, cellZ));
+      if (!bucket) continue;
+      for (let i = 0; i < bucket.length; i++) {
+        const item = bucket[i];
+        if (candidateSet.has(item)) continue;
+        candidateSet.add(item);
+        candidates.push(item);
+      }
+    }
+  }
+  for (let i = 0; i < sg.globalBounds.length; i++) {
+    const entry = sg.globalBounds[i];
+    if (entry.maxX < minX || entry.minX > maxX || entry.maxZ < minZ || entry.minZ > maxZ) continue;
+    if (candidateSet.has(entry.item)) continue;
+    candidateSet.add(entry.item);
+    candidates.push(entry.item);
+  }
+  return candidates;
+}
+
 function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
+  const rev = world.revision ?? 0;
+  const cyls = world.cylinders;
+  const obbs = world.orientedBoxes;
+  const caps = world.capsules;
+  const convex = world.convexVolumes;
   const cached = colliderGroups.get(world);
-  if (cached && cached.source === world.colliders && cached.sourceLength === world.colliders.length) {
+  if (
+    cached &&
+    cached.revision === rev &&
+    cached.source === world.colliders &&
+    cached.sourceLength === world.colliders.length &&
+    cached.cylSource === cyls &&
+    cached.cylLength === (cyls?.length ?? 0) &&
+    cached.obbSource === obbs &&
+    cached.obbLength === (obbs?.length ?? 0) &&
+    cached.capSource === caps &&
+    cached.capLength === (caps?.length ?? 0) &&
+    cached.convexSource === convex &&
+    cached.convexLength === (convex?.length ?? 0)
+  ) {
     return cached;
   }
 
@@ -680,7 +953,7 @@ function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
     const minCellZ = Math.floor(collider.minZ / SOLID_COLLIDER_GRID_CELL_M);
     const maxCellZ = Math.floor(collider.maxZ / SOLID_COLLIDER_GRID_CELL_M);
     const cellCount = (maxCellX - minCellX + 1) * (maxCellZ - minCellZ + 1);
-    if (cellCount > MAX_COLLIDER_GRID_CELLS) {
+    if (!Number.isFinite(cellCount) || cellCount > MAX_COLLIDER_GRID_CELLS) {
       global.push(collider);
       return;
     }
@@ -717,9 +990,70 @@ function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
     addToGrid(solidGrid, globalSolids, collider);
   }
 
-  const groups = {
+  const cylinderGrid = createEmptyShapeGrid<CylinderCollider>();
+  if (cyls) {
+    for (let i = 0; i < cyls.length; i++) {
+      const c = cyls[i];
+      addBoundsToShapeGrid(cylinderGrid, c, c.x - c.radius, c.x + c.radius, c.z - c.radius, c.z + c.radius);
+    }
+  }
+
+  const obbGrid = createEmptyShapeGrid<OrientedBoxCollider>();
+  if (obbs) {
+    for (let i = 0; i < obbs.length; i++) {
+      const b = obbs[i];
+      const absCos = Math.abs(Math.cos(b.rotY));
+      const absSin = Math.abs(Math.sin(b.rotY));
+      const ex = b.halfWidthM * absCos + b.halfDepthM * absSin;
+      const ez = b.halfWidthM * absSin + b.halfDepthM * absCos;
+      addBoundsToShapeGrid(obbGrid, b, b.centerX - ex, b.centerX + ex, b.centerZ - ez, b.centerZ + ez);
+    }
+  }
+
+  const capsuleGrid = createEmptyShapeGrid<CapsuleCollider>();
+  if (caps) {
+    for (let i = 0; i < caps.length; i++) {
+      const cap = caps[i];
+      const minX = Math.min(cap.ax, cap.bx) - cap.radius;
+      const maxX = Math.max(cap.ax, cap.bx) + cap.radius;
+      const minZ = Math.min(cap.az, cap.bz) - cap.radius;
+      const maxZ = Math.max(cap.az, cap.bz) + cap.radius;
+      addBoundsToShapeGrid(capsuleGrid, cap, minX, maxX, minZ, maxZ);
+    }
+  }
+
+  const convexGrid = createEmptyShapeGrid<ConvexPolygonCollider2D>();
+  if (convex) {
+    for (let i = 0; i < convex.length; i++) {
+      const poly = convex[i];
+      if (poly.vertices.length < 3) continue;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (let v = 0; v < poly.vertices.length; v++) {
+        const pt = poly.vertices[v];
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.z < minZ) minZ = pt.z;
+        if (pt.z > maxZ) maxZ = pt.z;
+      }
+      addBoundsToShapeGrid(convexGrid, poly, minX, maxX, minZ, maxZ);
+    }
+  }
+
+  const groups: CachedColliderGroups = {
+    revision: rev,
     source: world.colliders,
     sourceLength: world.colliders.length,
+    cylSource: cyls,
+    cylLength: cyls?.length ?? 0,
+    obbSource: obbs,
+    obbLength: obbs?.length ?? 0,
+    capSource: caps,
+    capLength: caps?.length ?? 0,
+    convexSource: convex,
+    convexLength: convex?.length ?? 0,
     floors,
     ceilingsAndFloors,
     solids,
@@ -729,9 +1063,40 @@ function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
     globalCeilingsAndFloors,
     solidGrid,
     globalSolids,
+    cylinderGrid,
+    obbGrid,
+    capsuleGrid,
+    convexGrid,
   };
   colliderGroups.set(world, groups);
   return groups;
+}
+
+/** Diagnostic / test helper: query spatial-grid candidates overlapping a circular XZ area. */
+export function queryPhysicsWorldNearby(
+  world: PhysicsWorld,
+  x: number,
+  z: number,
+  radius: number,
+): {
+  solids: AABBCollider[];
+  cylinders: CylinderCollider[];
+  orientedBoxes: OrientedBoxCollider[];
+  capsules: CapsuleCollider[];
+  convexVolumes: ConvexPolygonCollider2D[];
+} {
+  const groups = getColliderGroups(world);
+  const solids: AABBCollider[] = [];
+  const cylinders: CylinderCollider[] = [];
+  const orientedBoxes: OrientedBoxCollider[] = [];
+  const capsules: CapsuleCollider[] = [];
+  const convexVolumes: ConvexPolygonCollider2D[] = [];
+  queryColliderGrid(groups.solidGrid, groups.globalSolids, x, z, radius, solids, new Set<AABBCollider>());
+  queryShapeGridRect(groups.cylinderGrid, x - radius, x + radius, z - radius, z + radius, cylinders, new Set());
+  queryShapeGridRect(groups.obbGrid, x - radius, x + radius, z - radius, z + radius, orientedBoxes, new Set());
+  queryShapeGridRect(groups.capsuleGrid, x - radius, x + radius, z - radius, z + radius, capsules, new Set());
+  queryShapeGridRect(groups.convexGrid, x - radius, x + radius, z - radius, z + radius, convexVolumes, new Set());
+  return { solids, cylinders, orientedBoxes, capsules, convexVolumes };
 }
 
 function queryColliderGrid(
@@ -829,8 +1194,12 @@ export function createInitialPlayerState(x: number, y: number, z: number, yaw = 
   };
 }
 
-/** Determine whether a collider (or optional shape with doorId) is physically solid. */
-export function isColliderActive(c: { doorId?: string }, doorMap: Map<string, DoorState>): boolean {
+/** Determine whether a collider (or optional shape with doorId / active flag) is physically solid. */
+export function isColliderActive(
+  c: { doorId?: string; active?: boolean },
+  doorMap: Map<string, DoorState>,
+): boolean {
+  if (c.active === false) return false;
   if (!c.doorId) return true;
   const d = doorMap.get(c.doorId);
   if (!d) return true;
@@ -1755,14 +2124,18 @@ export function stepPlayerPhysics(
   const supportSampleScratch = stepScratch.supportSample;
   const nearbySolidColliders = stepScratch.nearbySolidColliders;
   const nearbySolidColliderSet = stepScratch.nearbySolidColliderSet;
-  const extraCylinders = world.cylinders;
-  const extraOBBs = world.orientedBoxes;
-  const extraCapsules = world.capsules;
-  const extraConvex = world.convexVolumes;
-  const hasCylinders = Boolean(extraCylinders && extraCylinders.length > 0);
-  const hasOBBs = Boolean(extraOBBs && extraOBBs.length > 0);
-  const hasCapsules = Boolean(extraCapsules && extraCapsules.length > 0);
-  const hasConvex = Boolean(extraConvex && extraConvex.length > 0);
+  const nearbyCylinders = stepScratch.nearbyCylinders;
+  const nearbyCylinderSet = stepScratch.nearbyCylinderSet;
+  const nearbyOBBs = stepScratch.nearbyOBBs;
+  const nearbyOBBSet = stepScratch.nearbyOBBSet;
+  const nearbyCapsules = stepScratch.nearbyCapsules;
+  const nearbyCapsuleSet = stepScratch.nearbyCapsuleSet;
+  const nearbyConvex = stepScratch.nearbyConvex;
+  const nearbyConvexSet = stepScratch.nearbyConvexSet;
+  const hasCylinders = Boolean(world.cylinders && world.cylinders.length > 0);
+  const hasOBBs = Boolean(world.orientedBoxes && world.orientedBoxes.length > 0);
+  const hasCapsules = Boolean(world.capsules && world.capsules.length > 0);
+  const hasConvex = Boolean(world.convexVolumes && world.convexVolumes.length > 0);
 
   // Sample starting ground surface so acceleration/deceleration/traction react to surface immediately.
   const initialSurface = getSurfacePhysics(state.groundSurface ?? world.defaultGroundSurface);
@@ -1861,12 +2234,17 @@ export function stepPlayerPhysics(
 
     // Query only static obstacle cells intersecting the swept player footprint.
     // Scratch arrays/sets are reused for every substep, avoiding per-frame allocation.
+    const queryPad = movementRadius * 2 + 0.25;
+    const sweepMinX = Math.min(stepStartX, x) - queryPad;
+    const sweepMaxX = Math.max(stepStartX, x) + queryPad;
+    const sweepMinZ = Math.min(stepStartZ, z) - queryPad;
+    const sweepMaxZ = Math.max(stepStartZ, z) + queryPad;
     nearbySolidColliders.length = 0;
     nearbySolidColliderSet.clear();
-    const queryMinX = Math.floor((Math.min(stepStartX, x) - movementRadius * 2 - 0.25) / SOLID_COLLIDER_GRID_CELL_M);
-    const queryMaxX = Math.floor((Math.max(stepStartX, x) + movementRadius * 2 + 0.25) / SOLID_COLLIDER_GRID_CELL_M);
-    const queryMinZ = Math.floor((Math.min(stepStartZ, z) - movementRadius * 2 - 0.25) / SOLID_COLLIDER_GRID_CELL_M);
-    const queryMaxZ = Math.floor((Math.max(stepStartZ, z) + movementRadius * 2 + 0.25) / SOLID_COLLIDER_GRID_CELL_M);
+    const queryMinX = Math.floor(sweepMinX / SOLID_COLLIDER_GRID_CELL_M);
+    const queryMaxX = Math.floor(sweepMaxX / SOLID_COLLIDER_GRID_CELL_M);
+    const queryMinZ = Math.floor(sweepMinZ / SOLID_COLLIDER_GRID_CELL_M);
+    const queryMaxZ = Math.floor(sweepMaxZ / SOLID_COLLIDER_GRID_CELL_M);
     for (let cellX = queryMinX; cellX <= queryMaxX; cellX++) {
       for (let cellZ = queryMinZ; cellZ <= queryMaxZ; cellZ++) {
         const bucket = colliderCache.solidGrid.get(getColliderCellKey(cellX, cellZ));
@@ -1882,6 +2260,50 @@ export function stepPlayerPhysics(
       if (nearbySolidColliderSet.has(collider)) continue;
       nearbySolidColliderSet.add(collider);
       nearbySolidColliders.push(collider);
+    }
+    if (hasCylinders) {
+      queryShapeGridRect(
+        colliderCache.cylinderGrid,
+        sweepMinX,
+        sweepMaxX,
+        sweepMinZ,
+        sweepMaxZ,
+        nearbyCylinders,
+        nearbyCylinderSet,
+      );
+    }
+    if (hasOBBs) {
+      queryShapeGridRect(
+        colliderCache.obbGrid,
+        sweepMinX,
+        sweepMaxX,
+        sweepMinZ,
+        sweepMaxZ,
+        nearbyOBBs,
+        nearbyOBBSet,
+      );
+    }
+    if (hasCapsules) {
+      queryShapeGridRect(
+        colliderCache.capsuleGrid,
+        sweepMinX,
+        sweepMaxX,
+        sweepMinZ,
+        sweepMaxZ,
+        nearbyCapsules,
+        nearbyCapsuleSet,
+      );
+    }
+    if (hasConvex) {
+      queryShapeGridRect(
+        colliderCache.convexGrid,
+        sweepMinX,
+        sweepMaxX,
+        sweepMinZ,
+        sweepMaxZ,
+        nearbyConvex,
+        nearbyConvexSet,
+      );
     }
 
     // Resolve elevator door closure (keep player inside moving cab or outside closed shaft)
@@ -1927,7 +2349,7 @@ export function stepPlayerPhysics(
         }
       }
       if (hasCylinders) {
-        for (const cyl of extraCylinders!) {
+        for (const cyl of nearbyCylinders) {
           if (!isColliderActive(cyl, doorMap)) continue;
           if (cyl.maxY <= feetCheckY || cyl.minY >= headCheckY) continue;
           const res = pushCircleOutOfCylinderXZ(x, z, movementRadius, cyl, collisionResultScratch);
@@ -1949,7 +2371,7 @@ export function stepPlayerPhysics(
         }
       }
       if (hasOBBs) {
-        for (const box of extraOBBs!) {
+        for (const box of nearbyOBBs) {
           if (!isColliderActive(box, doorMap)) continue;
           if (box.maxY <= feetCheckY || box.minY >= headCheckY) continue;
           const res = pushCircleOutOfOBBXZ(x, z, movementRadius, box, collisionResultScratch);
@@ -1971,7 +2393,7 @@ export function stepPlayerPhysics(
         }
       }
       if (hasCapsules) {
-        for (const cap of extraCapsules!) {
+        for (const cap of nearbyCapsules) {
           if (!isColliderActive(cap, doorMap)) continue;
           const res = pushCapsuleOutOfCapsule3D(x, y, z, movementRadius, movementHeight, cap, collisionResultScratch);
           if (res.hit) {
@@ -1992,7 +2414,7 @@ export function stepPlayerPhysics(
         }
       }
       if (hasConvex) {
-        for (const poly of extraConvex!) {
+        for (const poly of nearbyConvex) {
           if (!isColliderActive(poly, doorMap)) continue;
           if (poly.maxY <= feetCheckY || poly.minY >= headCheckY) continue;
           const res = pushCircleOutOfConvexPolygonXZ(x, z, movementRadius, poly, collisionResultScratch);

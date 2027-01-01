@@ -27,12 +27,20 @@ import {
   type CharacterPose,
 } from '../../lib/localPlayerCharacter';
 
+import {
+  DEFAULT_AVATAR_APPEARANCE,
+  sanitizeAvatarAppearance,
+  type AvatarAppearance,
+} from '../../lib/nocturneCustomization';
+
 export interface LocalPlayerCharacterRig {
   readonly root: THREE.Group;
   readonly partCount: number;
   readonly isFallback?: boolean;
   setCoatColor(hex: number): void;
   getCoatColor(): number;
+  setAppearance(appearance: Partial<AvatarAppearance>): void;
+  getAppearance(): AvatarAppearance;
   setVisible(visible: boolean): void;
   isVisible(): boolean;
   applyPose(pose: CharacterPose): void;
@@ -41,6 +49,7 @@ export interface LocalPlayerCharacterRig {
 
 export interface CreateLocalPlayerCharacterOptions {
   coatColorHex?: number;
+  appearance?: Partial<AvatarAppearance>;
   castShadow?: boolean;
 }
 
@@ -272,25 +281,82 @@ export function createLocalPlayerCharacter(
   options: CreateLocalPlayerCharacterOptions = {},
 ): LocalPlayerCharacterRig {
   const pool = acquireSharedAvatarPool();
-  const { geos, lapelMat, trouserMat, skinMat, inkMat, satchelMat, visorMat, shadowMat } = pool;
+  const { geos, shadowMat } = pool;
 
-  let currentCoatHex = resolveAvatarCoatColor(options.coatColorHex);
+  let currentAppearance: AvatarAppearance = sanitizeAvatarAppearance(
+    options.appearance,
+    options.coatColorHex ?? DEFAULT_AVATAR_APPEARANCE.coatColorHex,
+  );
+  let currentCoatHex = resolveAvatarCoatColor(currentAppearance.coatColorHex);
   let disposed = false;
   let partCount = 0;
 
-  // Per-instance mutable tailored tech-coat materials (only 2 unique materials per avatar!)
+  // Per-instance mutable PBR materials so each player displays unique customized colors
+  // while still sharing 100% of pooled BufferGeometries & textures.
   const coatMat = new THREE.MeshStandardMaterial({
-    color: currentCoatHex,
+    color: currentAppearance.coatColorHex,
     roughness: 0.46,
     metalness: 0.22,
     vertexColors: true,
   });
   const coatTrimMat = new THREE.MeshStandardMaterial({
-    color: shadeHexColor(currentCoatHex, 0.72),
+    color: shadeHexColor(currentAppearance.coatColorHex, 0.72),
     roughness: 0.34,
     metalness: 0.48,
     vertexColors: true,
   });
+  const upperMat = new THREE.MeshStandardMaterial({
+    color: currentAppearance.upperColorHex,
+    roughness: 0.48,
+    metalness: 0.14,
+  });
+  const trouserMat = new THREE.MeshStandardMaterial({
+    color: currentAppearance.lowerColorHex,
+    roughness: 0.58,
+    metalness: 0.16,
+    vertexColors: true,
+  });
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: currentAppearance.skinToneHex,
+    roughness: 0.62,
+    metalness: 0.0,
+    vertexColors: true,
+  });
+  const hairMat = new THREE.MeshStandardMaterial({
+    color: currentAppearance.hairColorHex,
+    roughness: 0.52,
+    metalness: 0.14,
+  });
+  const bootMat = new THREE.MeshStandardMaterial({
+    color: currentAppearance.footwearColorHex,
+    roughness: 0.42,
+    metalness: 0.28,
+  });
+  const satchelMat = new THREE.MeshStandardMaterial({
+    color: shadeHexColor(currentAppearance.upperColorHex, 0.85),
+    roughness: 0.4,
+    metalness: 0.46,
+  });
+  const visorMat = new THREE.MeshStandardMaterial({
+    color: currentAppearance.accentColorHex,
+    emissive: currentAppearance.accentColorHex,
+    emissiveIntensity: 0.48,
+    metalness: 0.85,
+    roughness: 0.14,
+  });
+  const lapelMat = upperMat;
+  const inkMat = bootMat;
+  const instanceMats = [
+    coatMat,
+    coatTrimMat,
+    upperMat,
+    trouserMat,
+    skinMat,
+    hairMat,
+    bootMat,
+    satchelMat,
+    visorMat,
+  ];
 
   const castShadow = Boolean(options.castShadow);
   const makeMesh = (
@@ -379,10 +445,16 @@ export function createLocalPlayerCharacter(
   headMesh.position.y = DIM.headCenterYFromHipM - DIM.neckYFromHipM;
   headPivot.add(headMesh);
 
-  const hairMesh = makeMesh('player-hair-cap', geos.hair, inkMat, false);
+  const hairMesh = makeMesh('player-hair-cap', geos.hair, hairMat, false);
   hairMesh.position.set(0, DIM.headCenterYFromHipM - DIM.neckYFromHipM + 0.015, -0.012);
   hairMesh.rotation.x = -0.22;
   headPivot.add(hairMesh);
+
+  // Subtle hair silhouette variant accent (reuses head/coatTail geometry, zero new buffers)
+  const hairAccent = makeMesh('player-hair-accent', geos.hand, hairMat, false);
+  hairAccent.position.set(0, DIM.headCenterYFromHipM - DIM.neckYFromHipM + DIM.headRadiusM * 0.92, -DIM.headRadiusM * 0.65);
+  hairAccent.scale.set(1.1, 1.0, 1.1);
+  headPivot.add(hairAccent);
 
   // Directional optical brow/visor facing +Z
   const visorMesh = makeMesh('player-visor', geos.visor, visorMat, false);
@@ -432,13 +504,86 @@ export function createLocalPlayerCharacter(
   const leftLegPivot = createLeg(1, 'player-leg-left');
   const rightLegPivot = createLeg(-1, 'player-leg-right');
 
+  const applyAppearanceState = (next: AvatarAppearance): void => {
+    currentAppearance = next;
+    currentCoatHex = next.coatColorHex;
+
+    coatMat.color.setHex(next.coatColorHex);
+    coatTrimMat.color.setHex(shadeHexColor(next.coatColorHex, 0.72));
+    upperMat.color.setHex(next.upperColorHex);
+    trouserMat.color.setHex(next.lowerColorHex);
+    skinMat.color.setHex(next.skinToneHex);
+    hairMat.color.setHex(next.hairColorHex);
+    bootMat.color.setHex(next.footwearColorHex);
+    satchelMat.color.setHex(shadeHexColor(next.upperColorHex, 0.85));
+    visorMat.color.setHex(next.accentColorHex);
+    visorMat.emissive.setHex(next.accentColorHex);
+
+    // Hair silhouette style
+    if (next.hairStyle === 'cropped') {
+      hairMesh.scale.set(0.96, 0.84, 0.96);
+      hairMesh.rotation.x = -0.14;
+      hairAccent.visible = false;
+    } else if (next.hairStyle === 'swept') {
+      hairMesh.scale.set(1.04, 1.05, 1.12);
+      hairMesh.rotation.x = -0.34;
+      hairAccent.visible = false;
+    } else if (next.hairStyle === 'bob') {
+      hairMesh.scale.set(1.08, 1.28, 1.08);
+      hairMesh.rotation.x = -0.18;
+      hairAccent.visible = false;
+    } else if (next.hairStyle === 'topknot') {
+      hairMesh.scale.set(1.0, 0.95, 1.0);
+      hairMesh.rotation.x = -0.22;
+      hairAccent.visible = true;
+    } else {
+      hairMesh.scale.set(1.0, 1.0, 1.0);
+      hairMesh.rotation.x = -0.22;
+      hairAccent.visible = false;
+    }
+
+    // Outfit style adjustments
+    if (next.outfitStyle === 'blazer') {
+      coatTailPivot.visible = true;
+      coatTailMesh.scale.set(0.96, 0.62, 0.95);
+      torsoMesh.scale.set(1.05, 1.0, 0.76);
+    } else if (next.outfitStyle === 'tactical') {
+      coatTailPivot.visible = true;
+      coatTailMesh.scale.set(1.04, 0.44, 1.1);
+      torsoMesh.scale.set(1.14, 1.0, 0.84);
+    } else if (next.outfitStyle === 'minimal') {
+      coatTailPivot.visible = false;
+      torsoMesh.scale.set(1.02, 1.0, 0.74);
+    } else {
+      coatTailPivot.visible = true;
+      coatTailMesh.scale.set(1.0, 1.0, 1.0);
+      torsoMesh.scale.set(1.08, 1.0, 0.78);
+    }
+
+    // Accessories
+    const hasScarf = next.accessory === 'scarf' || next.accessory === 'full-kit';
+    const hasSatchel = next.accessory === 'satchel' || next.accessory === 'full-kit';
+    const hasVisor = next.accessory === 'visor-band' || next.accessory === 'full-kit';
+    collarMesh.visible = true;
+    scarfTailPivot.visible = hasScarf;
+    satchelMesh.visible = hasSatchel;
+    visorMesh.scale.set(hasVisor ? 1.14 : 0.96, hasVisor ? 1.15 : 0.88, 1.0);
+    visorMat.emissiveIntensity = hasVisor ? 0.65 : 0.28;
+  };
+
+  applyAppearanceState(currentAppearance);
+
   const setCoatColor = (hex: number): void => {
     if (disposed) return;
     const next = resolveAvatarCoatColor(hex);
     if (next === currentCoatHex) return;
-    currentCoatHex = next;
-    coatMat.color.setHex(next);
-    coatTrimMat.color.setHex(shadeHexColor(next, 0.72));
+    applyAppearanceState({ ...currentAppearance, coatColorHex: next });
+  };
+
+  const setAppearance = (appearance: Partial<AvatarAppearance>): void => {
+    if (disposed) return;
+    const clean = sanitizeAvatarAppearance({ ...currentAppearance, ...appearance }, currentCoatHex);
+    applyAppearanceState(clean);
   };
 
   const applyPose = (pose: CharacterPose): void => {
@@ -470,8 +615,7 @@ export function createLocalPlayerCharacter(
     if (root.parent) {
       root.parent.remove(root);
     }
-    coatMat.dispose();
-    coatTrimMat.dispose();
+    for (const mat of instanceMats) mat.dispose();
     releaseSharedAvatarPool(pool);
   };
 
@@ -481,6 +625,8 @@ export function createLocalPlayerCharacter(
     isFallback: false,
     setCoatColor,
     getCoatColor: () => currentCoatHex,
+    setAppearance,
+    getAppearance: () => ({ ...currentAppearance }),
     setVisible: (visible: boolean) => {
       root.visible = visible;
     },
@@ -531,6 +677,18 @@ export function createFallbackPlayerCharacter(
       bodyMat.color.setHex(next);
     },
     getCoatColor: () => currentCoatHex,
+    setAppearance(appearance: Partial<AvatarAppearance>) {
+      if (disposed) return;
+      if (typeof appearance.coatColorHex === 'number') {
+        const next = resolveAvatarCoatColor(appearance.coatColorHex);
+        currentCoatHex = next;
+        bodyMat.color.setHex(next);
+      }
+      if (typeof appearance.skinToneHex === 'number') {
+        headMat.color.setHex(appearance.skinToneHex);
+      }
+    },
+    getAppearance: () => ({ ...DEFAULT_AVATAR_APPEARANCE, coatColorHex: currentCoatHex }),
     setVisible(visible: boolean) {
       root.visible = visible;
     },

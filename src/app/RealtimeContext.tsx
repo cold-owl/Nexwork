@@ -15,6 +15,7 @@ import { ApiError, apiRequest } from '../services/api';
 import type { MasterplanDistrictId } from '../lib/nocturneMasterplan';
 import {
   NOCTURNE_LOCAL_MOVE_EVENT,
+  NOCTURNE_PRESENCE_CORRECTION_EVENT,
   NOCTURNE_REMOTE_PARTICIPANTS_EVENT,
   NOCTURNE_REMOTE_POSITION_EVENT,
   NOCTURNE_WORLD_LEAVE_EVENT,
@@ -219,6 +220,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           locationKind: detail.locationKind,
           buildingId: detail.buildingId || undefined,
           stationId: detail.stationId || undefined,
+          form: detail.form,
         };
         if (!hasSignificantMoveDelta(lastSentMoveRef.current, sample, nowMs)) {
           return;
@@ -234,6 +236,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           ...(sample.locationKind ? { locationKind: sample.locationKind } : {}),
           ...(sample.buildingId ? { buildingId: sample.buildingId } : {}),
           ...(sample.stationId ? { stationId: sample.stationId } : {}),
+          ...(detail.form ? { form: detail.form } : {}),
+          ...(typeof detail.vx === 'number' ? { vx: detail.vx } : {}),
+          ...(typeof detail.vy === 'number' ? { vy: detail.vy } : {}),
+          ...(typeof detail.vz === 'number' ? { vz: detail.vz } : {}),
+          ...(typeof detail.vehicleSpeedMps === 'number' ? { vehicleSpeedMps: detail.vehicleSpeedMps } : {}),
         });
         if (sent) {
           lastSentMoveRef.current = { ...sample, sentAtMs: nowMs };
@@ -304,7 +311,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
   }, [leaveWorldSession, sendRaw, syncMembershipFromWorldAndProject]);
 
-  // Broadcast presence status/privacy/avatar color changes immediately
+  // Broadcast presence status/privacy/avatar/vehicle customization changes immediately
   useEffect(() => {
     sendRaw({
       type: 'presence:status',
@@ -312,8 +319,18 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       visibility: prefs.presenceVisibility,
       statusMessage: prefs.statusMessage,
       avatarColorHex: prefs.avatarColorHex,
+      avatarAppearance: prefs.avatarAppearance,
+      vehicleAppearance: prefs.vehicleAppearance,
     });
-  }, [prefs.availability, prefs.presenceVisibility, prefs.statusMessage, prefs.avatarColorHex, sendRaw]);
+  }, [
+    prefs.availability,
+    prefs.presenceVisibility,
+    prefs.statusMessage,
+    prefs.avatarColorHex,
+    prefs.avatarAppearance,
+    prefs.vehicleAppearance,
+    sendRaw,
+  ]);
 
   // Establish single authenticated WebSocket connection using short-lived, single-use tickets
   // (raw session bearer tokens are NEVER sent in WebSocket query strings).
@@ -488,6 +505,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
             visibility: p.presenceVisibility,
             statusMessage: p.statusMessage,
             avatarColorHex: p.avatarColorHex,
+            avatarAppearance: p.avatarAppearance,
+            vehicleAppearance: p.vehicleAppearance,
           } satisfies ClientRealtimeMessage),
         );
         const target = resolveWorldRoomMembershipTarget({
@@ -533,16 +552,36 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (msg.type === 'presence:pong') {
+          if (typeof msg.serverTime === 'number' && Number.isFinite(msg.serverTime)) {
+            window.dispatchEvent(new CustomEvent('nocturne:server-clock', { detail: { offsetMs: msg.serverTime - Date.now() } }));
+          }
           return;
         }
         if (msg.type === 'presence:snapshot') {
           clearPendingPresenceUpdates();
           setSelfUserId(msg.selfUserId);
+          if (typeof msg.serverTime === 'number' && Number.isFinite(msg.serverTime)) {
+            window.dispatchEvent(new CustomEvent('nocturne:server-clock', { detail: { offsetMs: msg.serverTime - Date.now() } }));
+          }
           const next = new Map<string, RemoteParticipant>();
           for (const p of msg.participants) {
             next.set(p.userId, p);
           }
           setParticipantsMap(next);
+          return;
+        }
+        if (msg.type === 'presence:correction') {
+          window.dispatchEvent(
+            new CustomEvent(NOCTURNE_PRESENCE_CORRECTION_EVENT, {
+              detail: {
+                x: msg.x,
+                y: msg.y,
+                z: msg.z,
+                yaw: msg.yaw,
+                reason: msg.reason,
+              },
+            }),
+          );
           return;
         }
         if (msg.type === 'presence:update') {

@@ -106,6 +106,14 @@ export interface BuiltMegabuildingShell {
   interactableMeshes: THREE.Mesh[];
 }
 
+export interface SharedShellGeometries {
+  bolBaseGeo: THREE.CylinderGeometry;
+  bolStemGeo: THREE.CylinderGeometry;
+  bolDiffGeo: THREE.CylinderGeometry;
+  bolRingGeo: THREE.TorusGeometry;
+  bolCapGeo: THREE.CylinderGeometry;
+}
+
 function trackGeo<T extends THREE.BufferGeometry>(geos: THREE.BufferGeometry[], g: T): T {
   geos.push(g);
   return g;
@@ -162,6 +170,8 @@ function addScaledBox(
   parent.add(m);
   return m;
 }
+const _createBoxMesh = addBox;
+const _createScaledBoxMesh = addScaledBox;
 
 function pickPalette(spec: MegabuildingSpec, mats: NocturneMaterialLibrary) {
   const profile = DISTRICT_ART_DIRECTION[spec.districtId];
@@ -287,6 +297,7 @@ export function buildEnclosedMegabuildingShell(
   geos: THREE.BufferGeometry[],
   disposables: Array<{ dispose: () => void }>,
   sharedKit?: ArchitectureKitResources,
+  sharedShellGeos?: SharedShellGeometries,
 ): BuiltMegabuildingShell {
   const root = new THREE.Group();
   root.position.set(spec.worldCenterX, 0, spec.worldCenterZ);
@@ -297,7 +308,89 @@ export function buildEnclosedMegabuildingShell(
   const lod0Group = new THREE.Group();
   const interactableMeshes: THREE.Mesh[] = [];
   const unitBox = sharedKit?.geos.box ?? trackGeo(geos, new THREE.BoxGeometry(1, 1, 1));
+  if (!unitBox.getAttribute('uv2')) {
+    const uv = unitBox.getAttribute('uv');
+    if (uv) unitBox.setAttribute('uv2', uv.clone());
+  }
   const shellBatcher = new InteriorInstanceBatcher();
+  const shellLod3Batcher = new InteriorInstanceBatcher();
+  const shellLod0Batcher = new InteriorInstanceBatcher();
+  let shellPorticoGroup: THREE.Group | null = null;
+  const resolveStaticBatchTarget = (
+    parent: THREE.Object3D,
+  ): { batcher: InteriorInstanceBatcher; usePorticoTransform: boolean } | null => {
+    if (parent === lod3Group) return { batcher: shellLod3Batcher, usePorticoTransform: false };
+    if (parent === lod1Group) return { batcher: shellBatcher, usePorticoTransform: false };
+    if (parent === lod0Group) return { batcher: shellLod0Batcher, usePorticoTransform: false };
+    if (shellPorticoGroup && parent === shellPorticoGroup) {
+      return { batcher: shellBatcher, usePorticoTransform: true };
+    }
+    return null;
+  };
+  // Local shadow wrappers route static exterior boxes into per-LOD InstancedMeshes
+  // instead of allocating unique BoxGeometries and individual draw calls per wall/trim.
+  const addBox = (
+    parent: THREE.Object3D,
+    geoList: THREE.BufferGeometry[],
+    w: number,
+    h: number,
+    d: number,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    castShadow = true,
+    receiveShadow = true,
+  ): THREE.Mesh | null => {
+    const target = resolveStaticBatchTarget(parent);
+    if (!target) {
+      return _createBoxMesh(parent, geoList, w, h, d, mat, x, y, z, castShadow, receiveShadow);
+    }
+    target.batcher.addBox(unitBox, mat, w, h, d, x, y, z, {
+      ...(target.usePorticoTransform && shellPorticoGroup
+        ? {
+            parentX: shellPorticoGroup.position.x,
+            parentY: shellPorticoGroup.position.y,
+            parentZ: shellPorticoGroup.position.z,
+            parentRotY: shellPorticoGroup.rotation.y,
+          }
+        : {}),
+      castShadow,
+      receiveShadow,
+    });
+    return null;
+  };
+  const addScaledBox = (
+    parent: THREE.Object3D,
+    boxGeo: THREE.BoxGeometry,
+    w: number,
+    h: number,
+    d: number,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    castShadow = true,
+    receiveShadow = true,
+  ): THREE.Mesh | null => {
+    const target = resolveStaticBatchTarget(parent);
+    if (!target || boxGeo !== unitBox) {
+      return _createScaledBoxMesh(parent, boxGeo, w, h, d, mat, x, y, z, castShadow, receiveShadow);
+    }
+    target.batcher.addBox(unitBox, mat, w, h, d, x, y, z, {
+      ...(target.usePorticoTransform && shellPorticoGroup
+        ? {
+            parentX: shellPorticoGroup.position.x,
+            parentY: shellPorticoGroup.position.y,
+            parentZ: shellPorticoGroup.position.z,
+            parentRotY: shellPorticoGroup.rotation.y,
+          }
+        : {}),
+      castShadow,
+      receiveShadow,
+    });
+    return null;
+  };
 
   const pal = pickPalette(spec, mats);
   const w = spec.widthM;
@@ -431,6 +524,7 @@ export function buildEnclosedMegabuildingShell(
   const porticoWidth = spec.doorWidthM + 10.5;
   const porticoH = spec.doorHeightM + 3.4;
   const porticoGroup = new THREE.Group();
+  shellPorticoGroup = porticoGroup;
   if (spec.entranceSide === 'north') {
     porticoGroup.position.set(0, 0, -hd);
     porticoGroup.rotation.y = Math.PI;
@@ -476,12 +570,12 @@ export function buildEnclosedMegabuildingShell(
       (porticoDepth + 4.0) * 0.5, false, false);
   }
 
-  // Share bollard geometries across both piers of this portico
-  const bolBaseGeo = trackGeo(geos, new THREE.CylinderGeometry(0.19, 0.23, 0.1, 16));
-  const bolStemGeo = trackGeo(geos, new THREE.CylinderGeometry(0.105, 0.145, 0.88, 16));
-  const bolDiffGeo = trackGeo(geos, new THREE.CylinderGeometry(0.092, 0.092, 0.12, 16));
-  const bolRingGeo = trackGeo(geos, new THREE.TorusGeometry(0.112, 0.012, 8, 20));
-  const bolCapGeo = trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.16, 0.09, 16));
+  // Share bollard geometries across all 9 districts (fallback to local if called standalone)
+  const bolBaseGeo = sharedShellGeos?.bolBaseGeo ?? trackGeo(geos, new THREE.CylinderGeometry(0.19, 0.23, 0.1, 16));
+  const bolStemGeo = sharedShellGeos?.bolStemGeo ?? trackGeo(geos, new THREE.CylinderGeometry(0.105, 0.145, 0.88, 16));
+  const bolDiffGeo = sharedShellGeos?.bolDiffGeo ?? trackGeo(geos, new THREE.CylinderGeometry(0.092, 0.092, 0.12, 16));
+  const bolRingGeo = sharedShellGeos?.bolRingGeo ?? trackGeo(geos, new THREE.TorusGeometry(0.112, 0.012, 8, 20));
+  const bolCapGeo = sharedShellGeos?.bolCapGeo ?? trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.16, 0.09, 16));
 
   for (const sgn of [-1, 1]) {
     const pierX = sgn * (porticoWidth * 0.5 - 1.1);
@@ -1316,7 +1410,9 @@ export function buildEnclosedMegabuildingShell(
   addScaledBox(lod0Group, unitBox, 0.22, 0.22, d + 5.0, pal.accent, -(hw + 2.7), h + 2.9, 0, false, false);
   addScaledBox(lod0Group, unitBox, 0.22, 0.22, d + 5.0, pal.accent, hw + 2.7, h + 2.9, 0, false, false);
 
+  shellLod3Batcher.flush(lod3Group, disposables);
   shellBatcher.flush(lod1Group, disposables);
+  shellLod0Batcher.flush(lod0Group, disposables);
 
   // ── STAGE 4 (Exterior Shell Portion): Sliding Monumental Double Entrance Doors ──
   const leafW = spec.doorWidthM * 0.5;

@@ -23,6 +23,7 @@ import {
   getMasterplanRoadSegments,
   type MasterplanDistrictId,
 } from './nocturneMasterplan';
+import { appendMasterplanPhysics } from './worldCollisionRegistry';
 import type {
   AABBCollider,
   DoorState,
@@ -1581,8 +1582,10 @@ export function buildMasterPhysicsWorld(): {
     }
   }
 
+  const physicsWorld: PhysicsWorld = { colliders, stairs, doors, elevators, orientedDecks, groundY: 0 };
+  appendMasterplanPhysics(physicsWorld);
   return {
-    physicsWorld: { colliders, stairs, doors, elevators, orientedDecks, groundY: 0 },
+    physicsWorld,
     interactables,
   };
 }
