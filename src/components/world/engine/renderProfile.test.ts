@@ -62,28 +62,28 @@ test('resolveArchitecturalPbrTextureSize respects software GL and quality-tier m
   assert.equal(resolveArchitecturalPbrTextureSize({ qualityProfileId: 'ultra', isSoftwareGl: false }), 256);
 });
 
-test('resolveWorldGraphicsPreset adds filmic highlights and soft shadows only on capable tiers', () => {
+test('resolveWorldGraphicsPreset enables ACES filmic tone mapping and PBR reflections across tiers with soft shadows on capable hardware', () => {
   assert.deepEqual(
     resolveWorldGraphicsPreset({ qualityProfileId: 'ultra', isSoftwareGl: false }),
     {
       toneMapping: 'aces-filmic',
-      toneMappingExposure: 1.04,
+      toneMappingExposure: 1.08,
       shadowFilter: 'pcf-soft',
-      environmentIntensity: 0.38,
+      environmentIntensity: 0.92,
     },
   );
   assert.deepEqual(
     resolveWorldGraphicsPreset({ qualityProfileId: 'high', isSoftwareGl: false }),
     {
       toneMapping: 'aces-filmic',
-      toneMappingExposure: 1,
+      toneMappingExposure: 1.06,
       shadowFilter: 'pcf-soft',
-      environmentIntensity: 0.34,
+      environmentIntensity: 0.85,
     },
   );
-  assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'balanced', isSoftwareGl: false }).toneMapping, 'none');
+  assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'balanced', isSoftwareGl: false }).toneMapping, 'aces-filmic');
   assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'performance', isSoftwareGl: false }).shadowFilter, 'pcf');
-  assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'mobile', isSoftwareGl: false }).environmentIntensity, 0.24);
+  assert.equal(resolveWorldGraphicsPreset({ qualityProfileId: 'mobile', isSoftwareGl: false }).environmentIntensity, 0.72);
   assert.deepEqual(
     resolveWorldGraphicsPreset({ qualityProfileId: 'ultra', isSoftwareGl: true }),
     resolveWorldGraphicsPreset({ qualityProfileId: 'performance', isSoftwareGl: false }),

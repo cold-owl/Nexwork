@@ -85,12 +85,12 @@ interface SharedAvatarAssetPool {
   refCount: number;
   toonRamp: THREE.DataTexture;
   shadowTex: THREE.CanvasTexture | THREE.DataTexture;
-  lapelMat: THREE.MeshToonMaterial;
-  trouserMat: THREE.MeshToonMaterial;
-  skinMat: THREE.MeshToonMaterial;
-  inkMat: THREE.MeshToonMaterial;
-  satchelMat: THREE.MeshToonMaterial;
-  visorMat: THREE.MeshToonMaterial;
+  lapelMat: THREE.MeshStandardMaterial;
+  trouserMat: THREE.MeshStandardMaterial;
+  skinMat: THREE.MeshStandardMaterial;
+  inkMat: THREE.MeshStandardMaterial;
+  satchelMat: THREE.MeshStandardMaterial;
+  visorMat: THREE.MeshStandardMaterial;
   shadowMat: THREE.MeshBasicMaterial;
   geos: {
     shadow: THREE.BufferGeometry;
@@ -150,21 +150,22 @@ function acquireSharedAvatarPool(): SharedAvatarAssetPool {
   const toonRamp = track(createToonRampTexture());
   const shadowTex = track(createContactShadowTexture());
 
-  const lapelMat = track(new THREE.MeshToonMaterial({ color: 0xf4eee0, gradientMap: toonRamp }));
+  const lapelMat = track(new THREE.MeshStandardMaterial({ color: 0xe6eef8, roughness: 0.42, metalness: 0.18 }));
   const trouserMat = track(
-    new THREE.MeshToonMaterial({ color: 0x2f2a42, gradientMap: toonRamp, vertexColors: true }),
+    new THREE.MeshStandardMaterial({ color: 0x1e2536, roughness: 0.58, metalness: 0.16, vertexColors: true }),
   );
   const skinMat = track(
-    new THREE.MeshToonMaterial({ color: 0xeac8ae, gradientMap: toonRamp, vertexColors: true }),
+    new THREE.MeshStandardMaterial({ color: 0xe0bca0, roughness: 0.62, metalness: 0.0, vertexColors: true }),
   );
-  const inkMat = track(new THREE.MeshToonMaterial({ color: 0x1f1930, gradientMap: toonRamp }));
-  const satchelMat = track(new THREE.MeshToonMaterial({ color: 0x946d4f, gradientMap: toonRamp }));
+  const inkMat = track(new THREE.MeshStandardMaterial({ color: 0x151b29, roughness: 0.45, metalness: 0.25 }));
+  const satchelMat = track(new THREE.MeshStandardMaterial({ color: 0x2c374b, roughness: 0.4, metalness: 0.52 }));
   const visorMat = track(
-    new THREE.MeshToonMaterial({
-      color: 0x9ac0e6,
-      emissive: 0x3f5e9c,
-      emissiveIntensity: 0.24,
-      gradientMap: toonRamp,
+    new THREE.MeshStandardMaterial({
+      color: 0x5cc4f5,
+      emissive: 0x22c8eb,
+      emissiveIntensity: 0.44,
+      metalness: 0.85,
+      roughness: 0.14,
     }),
   );
   const shadowMat = track(
@@ -271,21 +272,23 @@ export function createLocalPlayerCharacter(
   options: CreateLocalPlayerCharacterOptions = {},
 ): LocalPlayerCharacterRig {
   const pool = acquireSharedAvatarPool();
-  const { geos, toonRamp, lapelMat, trouserMat, skinMat, inkMat, satchelMat, visorMat, shadowMat } = pool;
+  const { geos, lapelMat, trouserMat, skinMat, inkMat, satchelMat, visorMat, shadowMat } = pool;
 
   let currentCoatHex = resolveAvatarCoatColor(options.coatColorHex);
   let disposed = false;
   let partCount = 0;
 
-  // Per-instance mutable coat materials (only 2 unique materials per avatar!)
-  const coatMat = new THREE.MeshToonMaterial({
+  // Per-instance mutable tailored tech-coat materials (only 2 unique materials per avatar!)
+  const coatMat = new THREE.MeshStandardMaterial({
     color: currentCoatHex,
-    gradientMap: toonRamp,
+    roughness: 0.46,
+    metalness: 0.22,
     vertexColors: true,
   });
-  const coatTrimMat = new THREE.MeshToonMaterial({
+  const coatTrimMat = new THREE.MeshStandardMaterial({
     color: shadeHexColor(currentCoatHex, 0.72),
-    gradientMap: toonRamp,
+    roughness: 0.34,
+    metalness: 0.48,
     vertexColors: true,
   });
 

@@ -87,7 +87,7 @@ export function HomeFirstVisitGuide({ enabled }: { enabled: boolean }) {
           setStep(0);
           setOpen(true);
         }}
-        className="fixed left-4 top-[56px] z-[55] min-h-[34px] px-2.5 inline-flex items-center gap-1.5 border border-[var(--sketch-outline)]/30 bg-canvas/95 text-ink-muted hover:text-accent hover:border-accent text-[11px] font-semibold cursor-pointer shadow-sm"
+        className="fixed left-4 top-[110px] sm:top-[56px] z-[55] min-h-[34px] px-2.5 inline-flex items-center gap-1.5 border border-[var(--sketch-outline)]/30 bg-canvas/95 text-ink-muted hover:text-accent hover:border-accent text-[11px] font-semibold cursor-pointer shadow-sm"
       >
         <Compass className="w-3.5 h-3.5" aria-hidden="true" />
         Getting started

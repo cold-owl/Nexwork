@@ -6,7 +6,6 @@
  */
 
 import * as THREE from 'three';
-import { NOCTURNE_LIGHTING_PRESETS } from '../../lib/nocturneArtDirection';
 import { VEHICLE_BOOST_SPEED_MPS, VEHICLE_MAX_SPEED_MPS } from '../../lib/nocturnePhysics';
 
 export interface HoverVehicleUpdate {
@@ -74,43 +73,43 @@ export function createHoverVehicle(): HoverVehicleRig {
     return value;
   };
 
-  // Shared 4-band toon gradient ramp synchronized to NOCTURNE_LIGHTING_PRESETS.
-  const toonLevels = new Uint8Array(NOCTURNE_LIGHTING_PRESETS.day.toonRampStops);
-  const toonRamp = new THREE.DataTexture(toonLevels, toonLevels.length, 1, THREE.RedFormat);
-  toonRamp.minFilter = THREE.NearestFilter;
-  toonRamp.magFilter = THREE.NearestFilter;
-  toonRamp.generateMipmaps = false;
-  toonRamp.colorSpace = THREE.NoColorSpace;
-  toonRamp.needsUpdate = true;
-  textures.push(toonRamp);
-
-  const hullMat = material(new THREE.MeshToonMaterial({
-    color: 0x354459,
-    emissive: 0x091624,
-    emissiveIntensity: 0.34,
-    gradientMap: toonRamp,
+  // Clearcoated aerospace PBR materials (no toon ramp or heavy ink shading)
+  const hullMat = material(new THREE.MeshPhysicalMaterial({
+    color: 0x1e2c42,
+    metalness: 0.78,
+    roughness: 0.24,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.45,
   }));
-  const trimMat = material(new THREE.MeshToonMaterial({
-    color: 0xb7c7da,
-    emissive: 0x101c2a,
-    emissiveIntensity: 0.14,
-    gradientMap: toonRamp,
+  const trimMat = material(new THREE.MeshStandardMaterial({
+    color: 0xc2d0e0,
+    metalness: 0.88,
+    roughness: 0.22,
+    envMapIntensity: 1.35,
   }));
-  const darkMat = material(new THREE.MeshToonMaterial({
-    color: 0x141d2b,
-    gradientMap: toonRamp,
+  const darkMat = material(new THREE.MeshStandardMaterial({
+    color: 0x121926,
+    metalness: 0.45,
+    roughness: 0.48,
   }));
-  const canopyMat = material(new THREE.MeshToonMaterial({
-    color: 0x1b4254,
-    emissive: 0x0f3b4d,
-    emissiveIntensity: 0.22,
-    gradientMap: toonRamp,
+  const canopyMat = material(new THREE.MeshPhysicalMaterial({
+    color: 0x0d2842,
+    metalness: 0.12,
+    roughness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    ior: 1.52,
+    envMapIntensity: 1.65,
+    emissive: 0x0e3d59,
+    emissiveIntensity: 0.18,
   }));
-  const accentMat = material(new THREE.MeshToonMaterial({
-    color: 0x1d7887,
-    emissive: 0x1d7887,
-    emissiveIntensity: 0.24,
-    gradientMap: toonRamp,
+  const accentMat = material(new THREE.MeshStandardMaterial({
+    color: 0x38c8f0,
+    emissive: 0x22c8eb,
+    emissiveIntensity: 0.46,
+    metalness: 0.25,
+    roughness: 0.18,
   }));
   const glowMat = material(new THREE.MeshBasicMaterial({
     color: 0x5ad0de,
@@ -124,13 +123,14 @@ export function createHoverVehicle(): HoverVehicleRig {
     opacity: 0.72,
     depthWrite: false,
   }));
-  const lampMat = material(new THREE.MeshBasicMaterial({ color: 0xf4eee0 }));
-  const tailMat = material(new THREE.MeshBasicMaterial({ color: 0xb0485c }));
-  const thrusterMat = material(new THREE.MeshToonMaterial({
-    color: 0x1d7887,
-    emissive: 0x2f9eb0,
-    emissiveIntensity: 0.52,
-    gradientMap: toonRamp,
+  const lampMat = material(new THREE.MeshBasicMaterial({ color: 0xeef6ff }));
+  const tailMat = material(new THREE.MeshBasicMaterial({ color: 0xc9425a }));
+  const thrusterMat = material(new THREE.MeshStandardMaterial({
+    color: 0x28c2eb,
+    emissive: 0x38d6f5,
+    emissiveIntensity: 0.62,
+    metalness: 0.35,
+    roughness: 0.2,
   }));
   const beamMat = material(new THREE.MeshBasicMaterial({
     color: 0xdff2f5,

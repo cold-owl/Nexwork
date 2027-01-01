@@ -56,6 +56,9 @@ export function applyWorldLightingPreset(
   if (skyUniforms.uSunDir?.value instanceof THREE.Vector3) {
     skyUniforms.uSunDir.value.set(keyX, keyY, keyZ).normalize();
   }
+  if (skyUniforms.uMoodGlow?.value instanceof THREE.Color) {
+    skyUniforms.uMoodGlow.value.setHex(preset.skyHorizonTintHex);
+  }
 
   const floorUniforms = targets.liquidFloorMaterial.uniforms;
   floorUniforms.uBaseColor.value.setHex(preset.groundBaseHex);
@@ -77,9 +80,14 @@ export function applyWorldLightingPreset(
 
   targets.fillLight.color.setHex(preset.fillLightHex);
   targets.fillLight.intensity = preset.fillLightIntensity;
+  // Counter-balance fill light strictly opposite key azimuth for deep 3D architectural relief
+  targets.fillLight.position.set(-keyX * 0.52, Math.max(36, keyY * 0.45), -keyZ * 0.48);
 
   targets.rimLight.color.setHex(preset.rimLightHex);
   targets.rimLight.intensity = preset.rimLightIntensity;
+  targets.rimLight.position.set(-keyX * 0.65, 42, -keyZ * 0.72);
+
+  targets.hubPoint.color.setHex(tod === 'evening' ? 0xffb36c : tod === 'night' ? 0x62b8ff : 0x56d0ff);
   targets.hubPoint.intensity = preset.hubPointIntensity;
 
   targets.applyMasterplanTimeOfDay(tod);

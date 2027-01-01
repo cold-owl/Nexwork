@@ -301,10 +301,9 @@ test('live NOCTURNE architecture exposes shared albedo, normal, roughness, metal
   assert.match(src, /createArchitecturalPbrMaps/);
   assert.match(src, /normalMap\.colorSpace = THREE\.NoColorSpace/);
   assert.match(src, /normalMap\.needsUpdate = true/);
-  assert.match(src, /withToonNormal/);
-  assert.match(src, /limestone = withToonNormal/);
-  assert.match(src, /travertine = withToonNormal/);
-  assert.match(src, /brushedSteel = withToonNormal/);
+  assert.match(src, /limestone = withPbrNormal/);
+  assert.match(src, /travertine = withPbrNormal/);
+  assert.match(src, /brushedSteel = withPbrNormal/);
   assert.match(src, /refreshTexturesAfterContextRestore: \(\) =>/);
 });
 
@@ -722,7 +721,7 @@ test('nocturneMaterials initializes with day preset, applies anisotropy to water
   assert.match(src, /function createIllustratedWaterTexture\(\s*anisotropy: number,/);
   assert.match(src, /tex\.anisotropy = Math\.min\(8, Math\.max\(1, anisotropy\)\);/);
   assert.match(src, /const waterTex = createIllustratedWaterTexture\(maxAnisotropy, disposables\);/);
-  assert.match(src, /const eveningRoofTint = new THREE\.Color\(0xe6bfa0\);/);
+  assert.match(src, /const eveningRoofTint = new THREE\.Color\(0x52466e\);/);
   assert.match(src, /applyTimeOfDay\('day'\);/);
 });
 

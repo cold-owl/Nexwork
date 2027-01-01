@@ -58,6 +58,7 @@ import {
   getNearestProximityPrompt,
   type ProximityPromptTarget,
 } from '../../lib/nocturneAssets';
+import { NOCTURNE_LIGHTING_PRESETS } from '../../lib/nocturneArtDirection';
 import {
   computeProjectSanctuaryLayout,
   getSanctuaryCameraPose,
@@ -592,7 +593,8 @@ export default function SpatialWorldCanvas() {
     renderer.domElement.style.display = 'block';
     renderer.domElement.setAttribute('data-testid', 'draftwork-world-canvas');
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = NOCTURNE_LIGHTING_PRESETS[settingsRef.current.timeOfDay].exposure;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.enabled = false;
 
@@ -636,13 +638,11 @@ export default function SpatialWorldCanvas() {
       : [];
 
     const scene = new THREE.Scene();
-    // Illustrated sketchbook sky & atmospheric perspective (matches cel-shaded world)
+    // Next-gen sci-fi atmospheric sky & perspective fog synced directly to canonical preset
     const initTod = settingsRef.current.timeOfDay;
-    const initBgHex = initTod === 'day' ? 0xcfe2f2 : initTod === 'night' ? 0x1d243b : 0xdcb8a2;
-    const initFogHex = initTod === 'day' ? 0xefe6d2 : initTod === 'night' ? 0x262f4d : 0xe3c8b8;
-    const initFogDensity = initTod === 'day' ? 0.00018 : initTod === 'night' ? 0.00024 : 0.00022;
-    scene.background = new THREE.Color(initBgHex);
-    scene.fog = new THREE.FogExp2(initFogHex, initFogDensity);
+    const initPreset = NOCTURNE_LIGHTING_PRESETS[initTod];
+    scene.background = new THREE.Color(initPreset.backgroundHex);
+    scene.fog = new THREE.FogExp2(initPreset.fogHex, initPreset.fogDensity);
 
     // Far plane 7,800 m encompasses full 6,000 x 6,000 m megacity & distant ridges
     const camera = new THREE.PerspectiveCamera(WORLD_DEFAULT_FOV, width / height, 0.65, 7800);
@@ -743,59 +743,61 @@ export default function SpatialWorldCanvas() {
     commitCameraToThree({ forceProjectionUpdate: true });
 
     const isDarkInit = themeRef.current === 'dark';
-    const buildEnvTarget = (): THREE.WebGLRenderTarget => buildWorldEnvTarget(renderer);
-    let envTarget = buildEnvTarget();
+    const buildEnvTarget = (tod: 'day' | 'evening' | 'night' = initTod): THREE.WebGLRenderTarget =>
+      buildWorldEnvTarget(renderer, tod);
+    let envTarget = buildEnvTarget(initTod);
+    let envTargetTod: 'day' | 'evening' | 'night' = initTod;
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.25;
+    scene.environmentIntensity = initPreset.environmentIntensity;
 
-    // Unified 3-point cel-shaded illustration lighting (matches IllustratedArtifactViewport)
+    // Unified cinematic PBR 3-point lighting driven by NOCTURNE_LIGHTING_PRESETS
     const hemi = new THREE.HemisphereLight(
-      isDarkInit ? 0xb8ccf2 : 0xeef5ff,
-      isDarkInit ? 0x3b3552 : 0x9c8e78,
-      isDarkInit ? 0.96 : 1.05,
+      initPreset.hemiSkyHex,
+      initPreset.hemiGroundHex,
+      initPreset.hemiIntensity,
     );
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(isDarkInit ? 0xfff0cf : 0xfff4db, isDarkInit ? 1.85 : 1.95);
-    keyLight.position.set(58, 86, 48);
+    const keyLight = new THREE.DirectionalLight(initPreset.keyLightHex, initPreset.keyLightIntensity);
+    keyLight.position.set(initPreset.keyLightPos[0], initPreset.keyLightPos[1], initPreset.keyLightPos[2]);
     if (renderer.shadowMap.enabled) {
       keyLight.castShadow = true;
       const mapSize = initialTier.tier === 'full' ? 2048 : 1024;
       keyLight.shadow.mapSize.set(mapSize, mapSize);
       keyLight.shadow.camera.near = 10;
       keyLight.shadow.camera.far = 200;
-      const d = 64;
+      const d = 76;
       keyLight.shadow.camera.left = -d;
       keyLight.shadow.camera.right = d;
       keyLight.shadow.camera.top = d;
       keyLight.shadow.camera.bottom = -d;
-      keyLight.shadow.bias = -0.0004;
-      keyLight.shadow.normalBias = 0.028;
+      keyLight.shadow.bias = -0.00035;
+      keyLight.shadow.normalBias = 0.025;
     }
     scene.add(keyLight);
 
-    // Soft opposite cool-neutral architectural fill preventing crushed black shadows
-    const fillLight = new THREE.DirectionalLight(0xdde5f5, isDarkInit ? 0.78 : 0.6);
+    // Cool metallic architectural fill preventing crushed shadows
+    const fillLight = new THREE.DirectionalLight(initPreset.fillLightHex, initPreset.fillLightIntensity);
     fillLight.position.set(-48, 28, 32);
     scene.add(fillLight);
 
-    // 2. Secondary cool-lavender back-rim preserving the NOCTURNE twilight identity
-    const rimLight = new THREE.DirectionalLight(0xb89ef7, isDarkInit ? 1.45 : 0.58);
+    // Crisp cyan/blue rim light separating glass skyscrapers from atmospheric haze
+    const rimLight = new THREE.DirectionalLight(initPreset.rimLightHex, initPreset.rimLightIntensity);
     rimLight.position.set(-40, 34, -44);
     scene.add(rimLight);
 
-    // 3. Restrained active-zone accent point light highlighting the current landmark
-    const hubPoint = new THREE.PointLight(0x9b6ae8, isDarkInit ? 18 : 6, 56, 1.65);
+    // Restrained active-zone accent point light highlighting the current landmark
+    const hubPoint = new THREE.PointLight(0x42c8f5, initPreset.hubPointIntensity, 56, 1.65);
     hubPoint.position.set(0, 11.2, 5.5);
     scene.add(hubPoint);
 
-    // Gentle cursor-reactive sketchbook indigo light floating over the courtyard plaza
-    const cursorLight = new THREE.PointLight(isDarkInit ? 0x8f9bff : 0x4f46b8, 0, 22, 1.8);
+    // Subtle cursor-reactive holographic cyan light over the arrival plaza
+    const cursorLight = new THREE.PointLight(isDarkInit ? 0x38d6f5 : 0x5cc4f5, 0, 22, 1.8);
     cursorLight.position.set(0, 2.4, 0);
     scene.add(cursorLight);
 
-    let targetHubIntensity = isDarkInit ? 11 : 4;
-    let targetRimIntensity = isDarkInit ? 0.92 : 0.68;
+    let targetHubIntensity = initPreset.hubPointIntensity;
+    let targetRimIntensity = initPreset.rimLightIntensity;
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy?.() ?? 1;
     const palette = createWorldAtmospherePalette(themeRef.current);
@@ -975,18 +977,8 @@ export default function SpatialWorldCanvas() {
       });
     };
 
-    // Upgrade PMREM environment asynchronously from local Radiance RGBE HDR (falls back cleanly to RoomEnvironment)
-    if (!isSw) {
-      void assetPipeline.loadAsset('env:draftwork-twilight', { retain: true }).then((res) => {
-        if (disposed || glLost || !res.ok || !res.payload.envTarget) return;
-        const previousFallback = envTarget;
-        scene.environment = res.payload.envTarget.texture;
-        usingHdrEnv = true;
-        previousFallback.dispose();
-        needsRender = true;
-        scheduleTick();
-      });
-    }
+    // PMREM environment reflections are generated procedurally per time-of-day mood
+    // via buildWorldEnvTarget(renderer, tod) so Day, Evening, and Night stay synchronized.
 
     // Mount sculpted local GLB landmark & wayfinding kiosk on unobstructed Central Nexus plaza spots
     const nexusSpec = MEGABUILDING_SPECS.find((b) => b.districtId === 'central-nexus');
@@ -1987,6 +1979,19 @@ export default function SpatialWorldCanvas() {
 
     const applyLightingPreset = (tod: 'day' | 'evening' | 'night') => {
       const prof = QUALITY_PROFILES[currentQualityProfile];
+      if (!renderer.getContext()?.isContextLost?.() && envTargetTod !== tod) {
+        try {
+          const nextEnv = buildEnvTarget(tod);
+          const previous = envTarget;
+          envTarget = nextEnv;
+          envTargetTod = tod;
+          scene.environment = nextEnv.texture;
+          usingHdrEnv = false;
+          safeDisposeResource(previous);
+        } catch {
+          // Retain current valid PMREM target if GPU context is temporarily busy
+        }
+      }
       const next = applyWorldLightingPreset(
         {
           scene,
@@ -2075,16 +2080,16 @@ export default function SpatialWorldCanvas() {
         // the live profile is known. Configure the orthographic caster here so
         // re-enabling shadows does not rely on Three.js's tiny default frustum.
         const shadowCamera = keyLight.shadow.camera as THREE.OrthographicCamera;
-        const shadowExtent = 64;
+        const shadowExtent = 76;
         shadowCamera.near = 10;
-        shadowCamera.far = 200;
+        shadowCamera.far = 220;
         shadowCamera.left = -shadowExtent;
         shadowCamera.right = shadowExtent;
         shadowCamera.top = shadowExtent;
         shadowCamera.bottom = -shadowExtent;
         shadowCamera.updateProjectionMatrix();
-        keyLight.shadow.bias = -0.0004;
-        keyLight.shadow.normalBias = 0.028;
+        keyLight.shadow.bias = -0.00035;
+        keyLight.shadow.normalBias = 0.025;
       }
       applyLightingPreset(s.timeOfDay);
       if (syncStreaming) {
@@ -5327,15 +5332,17 @@ export default function SpatialWorldCanvas() {
         return;
       }
       try {
-        const nextEnv = buildEnvTarget();
+        const restoreTod = settingsRef.current.timeOfDay;
+        const nextEnv = buildEnvTarget(restoreTod);
         safeDisposeResource(envTarget);
         envTarget = nextEnv;
+        envTargetTod = restoreTod;
         scene.environment = envTarget.texture;
         masterplanMats.refreshTexturesAfterContextRestore();
         masterplan.refreshAfterContextRestore();
         dedupeLocalPlayerMeshes(scene, localCharacter.root);
         applyQualityProfileLive(currentQualityProfile, false);
-        applyLightingPreset(settingsRef.current.timeOfDay);
+        applyLightingPreset(restoreTod);
         runMasterplanStreaming(performance.now(), true);
         contextRestoreCount += 1;
         glLost = false;

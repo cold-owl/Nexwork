@@ -43,6 +43,15 @@ import {
   parsePlanProfileSnapshot,
   summarizePlanLessonProgress,
 } from '../../src/lib/academyPlanHistory.ts';
+import {
+  MENTOR_CODE_MAX_CHARS,
+  MENTOR_PROMPT_MAX_CHARS,
+  MENTOR_PROMPT_MIN_CHARS,
+  buildMentorAssistantTimestamp,
+  buildMentorHistoryPage,
+  mergeMentorMessages,
+  parseMentorHistoryQueryParams,
+} from '../../src/lib/academyMentorHistory.ts';
 import { evaluateAcademySubmissionPlan } from '../../src/lib/academyEvaluation.ts';
 import {
   SAFE_VIDEO_ID_RE,
@@ -141,8 +150,8 @@ const submissionSchema = z.object({
 });
 const mentorAskSchema = z.object({
   mode: z.enum(['explain', 'step_by_step', 'debug', 'line_by_line', 'hint', 'review']).default('explain'),
-  prompt: z.string().trim().min(2).max(2000),
-  code: z.string().max(8000).optional(),
+  prompt: z.string().trim().min(MENTOR_PROMPT_MIN_CHARS).max(MENTOR_PROMPT_MAX_CHARS),
+  code: z.string().max(MENTOR_CODE_MAX_CHARS).optional(),
   lessonId: z.string().max(80).nullable().optional(),
 });
 const forumCreateSchema = z.object({
@@ -1441,13 +1450,13 @@ export async function handleAcademyWorkerRoute(
           loadProgress(env.DB, viewer.id),
           loadMastery(env.DB, viewer.id),
           env.DB.prepare('SELECT id, user_id, lesson_id, exercise_id, code_or_answer, passed, score, hints_used, feedback, evaluated_by, created_at FROM academy_submissions WHERE user_id = ? ORDER BY created_at DESC LIMIT 25').bind(viewer.id).all<SubmissionRow>(),
-          env.DB.prepare('SELECT id, role, content, lesson_id, provider, is_live_ai, created_at FROM academy_mentor_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 12').bind(viewer.id).all<MentorRow>(),
+          env.DB.prepare('SELECT id, role, content, lesson_id, provider, is_live_ai, created_at FROM academy_mentor_messages WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 12').bind(viewer.id).all<MentorRow>(),
         ]);
         profile = mapProfile(profileRow);
         progress = progressData;
         mastery = masteryData;
         submissions = submissionRows.results.map(mapSubmission);
-        recentMentor = mentorRows.results.reverse().map(mapMentor);
+        recentMentor = mergeMentorMessages([], mentorRows.results.map(mapMentor));
       }
       const activePlan = viewer ? await loadActiveGeneratedPlan(env.DB, viewer.id) : null;
       const summary = activePlan
@@ -2286,8 +2295,45 @@ export async function handleAcademyWorkerRoute(
     if (pathname === '/api/academy/mentor/messages' && method === 'GET') {
       const auth = await requireAuth();
       if (isAuthRejected(auth)) return auth.response;
-      const rows = await env.DB.prepare('SELECT id, role, content, lesson_id, provider, is_live_ai, created_at FROM academy_mentor_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 80').bind(auth.user.id).all<MentorRow>();
-      return jsonResponse({ messages: rows.results.reverse().map(mapMentor), status: publicAiStatus(env) }, 200, request, env, { noStore: true });
+      const parsedQuery = parseMentorHistoryQueryParams({
+        limit: url.searchParams.get('limit'),
+        before: url.searchParams.get('before'),
+      });
+      if (!parsedQuery.ok) {
+        return badInput(request, env, parsedQuery.error);
+      }
+      const { limit, cursor } = parsedQuery;
+      const rows = cursor
+        ? await env.DB.prepare(
+            'SELECT id, role, content, lesson_id, provider, is_live_ai, created_at ' +
+              'FROM academy_mentor_messages ' +
+              'WHERE user_id = ? AND (created_at < ? OR (created_at = ? AND id < ?)) ' +
+              'ORDER BY created_at DESC, id DESC LIMIT ?',
+          )
+            .bind(auth.user.id, cursor.createdAt, cursor.createdAt, cursor.id, limit + 1)
+            .all<MentorRow>()
+        : await env.DB.prepare(
+            'SELECT id, role, content, lesson_id, provider, is_live_ai, created_at ' +
+              'FROM academy_mentor_messages ' +
+              'WHERE user_id = ? ' +
+              'ORDER BY created_at DESC, id DESC LIMIT ?',
+          )
+            .bind(auth.user.id, limit + 1)
+            .all<MentorRow>();
+      const page = buildMentorHistoryPage(rows.results.map(mapMentor), limit);
+      return jsonResponse(
+        {
+          messages: page.messages,
+          hasMore: page.hasMore,
+          nextCursor: page.nextCursor,
+          limit: page.limit,
+          status: publicAiStatus(env),
+        },
+        200,
+        request,
+        env,
+        { noStore: true },
+      );
     }
     if (pathname === '/api/academy/mentor/ask' && method === 'POST') {
       const auth = await requireAuth();
@@ -2324,13 +2370,15 @@ export async function handleAcademyWorkerRoute(
       }
       const userMessageId = makeId('msg');
       const assistantMessageId = makeId('msg');
+      const userCreatedAt = NOW();
+      const assistantCreatedAt = buildMentorAssistantTimestamp(userCreatedAt);
       const userMessage: MentorMessageRecord = {
         id: userMessageId, role: 'user', content: parsed.data.prompt, lessonId: lessonInfo?.lesson.id || null,
-        provider: 'learner', isLiveAi: false, createdAt: NOW(),
+        provider: 'learner', isLiveAi: false, createdAt: userCreatedAt,
       };
       const assistantMessage: MentorMessageRecord = {
         id: assistantMessageId, role: 'assistant', content: review.text, lessonId: lessonInfo?.lesson.id || null,
-        provider: review.provider, isLiveAi: review.isLiveAi, createdAt: NOW(),
+        provider: review.provider, isLiveAi: review.isLiveAi, createdAt: assistantCreatedAt,
       };
       await env.DB.batch([
         env.DB.prepare('INSERT INTO academy_mentor_messages (id, user_id, role, content, lesson_id, provider, is_live_ai, tokens_estimated, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(userMessage.id, auth.user.id, 'user', userMessage.content, userMessage.lessonId, userMessage.provider, 0, Math.max(1, Math.ceil(userMessage.content.length / 4)), userMessage.createdAt),

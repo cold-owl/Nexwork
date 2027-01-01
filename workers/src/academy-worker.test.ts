@@ -3072,6 +3072,218 @@ test('Phase 5: concurrent generation, concurrent restore, corrupted restore fail
   }
 });
 
+test('Phase 6: Mentor history cursor pagination, tie-breaking, validation, and owner isolation', async () => {
+  const { db, d1 } = createSqliteD1();
+  const userA = makeUser('u_mentor_a');
+  const userB = makeUser('u_mentor_b');
+  userB.username = 'mentor-b';
+  userB.email = 'mentor-b@example.test';
+  try {
+    db.prepare(
+      'INSERT INTO users (id,username,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+    ).run(userB.id, userB.username, userB.email, 'Mentor B', userB.created_at, userB.updated_at);
+
+    // Unauthenticated history request rejected with 401
+    const unauth = await invoke(d1, null, '/api/academy/mentor/messages');
+    assert.equal(unauth.status, 401);
+
+    // Seed 35 messages for User A including an intentional same-timestamp pair across a page boundary
+    const baseMs = Date.parse('2026-12-20T10:00:00.000Z');
+    const seededIds: string[] = [];
+    for (let i = 0; i < 35; i += 1) {
+      const id = `msg_seed_${String(i).padStart(2, '0')}`;
+      seededIds.push(id);
+      const ts =
+        i === 24 || i === 25
+          ? new Date(baseMs + 24_000).toISOString()
+          : new Date(baseMs + i * 1000).toISOString();
+      db.prepare(
+        'INSERT INTO academy_mentor_messages (id,user_id,role,content,lesson_id,provider,is_live_ai,tokens_estimated,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      ).run(
+        id,
+        userA.id,
+        i % 2 === 0 ? 'user' : 'assistant',
+        `Message #${i}`,
+        null,
+        i % 2 === 0 ? 'learner' : 'Local Socratic Teacher',
+        0,
+        12,
+        ts,
+      );
+    }
+
+    // Seed a private message for User B
+    db.prepare(
+      'INSERT INTO academy_mentor_messages (id,user_id,role,content,lesson_id,provider,is_live_ai,tokens_estimated,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    ).run('msg_b_only', userB.id, 'user', 'User B secret question', null, 'learner', 0, 8, new Date(baseMs + 50_000).toISOString());
+
+    // Overview still returns only the latest 12 messages in chronological order
+    const overviewA = await readJson<{ recentMentor: Array<{ id: string }> }>(
+      await invoke(d1, userA, '/api/academy/overview'),
+    );
+    assert.equal(overviewA.recentMentor.length, 12);
+    assert.equal(overviewA.recentMentor[11].id, 'msg_seed_34');
+
+    // Walk all pages using cursor pagination (limit=10) and verify zero gaps & zero dupes
+    const collected: Array<{ id: string; content: string; createdAt: string }> = [];
+    let cursor: string | null = null;
+    let firstPageCursor: string | null = null;
+    let pages = 0;
+    while (true) {
+      const qs = cursor ? `?limit=10&before=${encodeURIComponent(cursor)}` : '?limit=10';
+      const res = await invoke(d1, userA, `/api/academy/mentor/messages${qs}`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      const body = await readJson<{
+        messages: Array<{ id: string; content: string; createdAt: string }>;
+        hasMore: boolean;
+        nextCursor: string | null;
+        limit: number;
+      }>(res);
+      assert.equal(body.limit, 10);
+      pages += 1;
+      if (pages === 1) {
+        assert.equal(body.hasMore, true);
+        assert.ok(body.nextCursor);
+        firstPageCursor = body.nextCursor;
+        // Page 1 returns newest 10 in chronological order
+        assert.equal(body.messages.length, 10);
+        assert.equal(body.messages[0].id, 'msg_seed_25');
+        assert.equal(body.messages[9].id, 'msg_seed_34');
+      }
+      collected.push(...body.messages);
+      if (!body.hasMore) {
+        assert.equal(body.nextCursor, null);
+        break;
+      }
+      cursor = body.nextCursor;
+      assert.ok(pages <= 5, 'Pagination loop should terminate in 4 pages');
+    }
+
+    assert.equal(pages, 4);
+    assert.equal(collected.length, 35);
+    assert.equal(new Set(collected.map((m) => m.id)).size, 35);
+    assert.deepEqual(new Set(collected.map((m) => m.id)), new Set(seededIds));
+    assert.equal(collected.some((m) => m.id === 'msg_b_only'), false);
+
+    // Owner isolation: User B supplying User A's cursor still sees only User B's own messages
+    assert.ok(firstPageCursor);
+    const crossRes = await invoke(
+      d1,
+      userB,
+      `/api/academy/mentor/messages?limit=10&before=${encodeURIComponent(firstPageCursor)}`,
+    );
+    assert.equal(crossRes.status, 200);
+    const crossBody = await readJson<{ messages: Array<{ id: string }> }>(crossRes);
+    assert.deepEqual(crossBody.messages, []);
+
+    // Invalid cursor and invalid limits return 400
+    assert.equal((await invoke(d1, userA, '/api/academy/mentor/messages?before=not-a-cursor')).status, 400);
+    assert.equal((await invoke(d1, userA, '/api/academy/mentor/messages?limit=0')).status, 400);
+    assert.equal((await invoke(d1, userA, '/api/academy/mentor/messages?limit=99')).status, 400);
+    assert.equal((await invoke(d1, userA, '/api/academy/mentor/messages?limit=abc')).status, 400);
+
+    // Prompt and code size limits remain enforced identically
+    assert.equal((await invoke(d1, userA, '/api/academy/mentor/ask', 'POST', { mode: 'explain', prompt: '   ' })).status, 400);
+    assert.equal((await invoke(d1, userA, '/api/academy/mentor/ask', 'POST', { mode: 'explain', prompt: 'x'.repeat(2001) })).status, 400);
+    assert.equal(
+      (await invoke(d1, userA, '/api/academy/mentor/ask', 'POST', { mode: 'debug', prompt: 'Check this code', code: 'a'.repeat(8001) })).status,
+      400,
+    );
+
+    // New ask guarantees strictly monotonic timestamps (assistant after user) even in fast local fallback
+    const askRes = await invoke(d1, userA, '/api/academy/mentor/ask', 'POST', {
+      mode: 'hint',
+      prompt: 'How should I decompose a parser?',
+    });
+    assert.equal(askRes.status, 201);
+    const askBody = await readJson<{
+      userMessage: { id: string; createdAt: string };
+      assistantMessage: { id: string; createdAt: string; isLiveAi: boolean };
+    }>(askRes);
+    assert.equal(Date.parse(askBody.assistantMessage.createdAt) > Date.parse(askBody.userMessage.createdAt), true);
+    assert.equal(askBody.assistantMessage.isLiveAi, false);
+
+    // Refresh reflects persisted new pair at the tail with zero loss of older history
+    const afterRefresh = await readJson<{ messages: Array<{ id: string }>; hasMore: boolean }>(
+      await invoke(d1, userA, '/api/academy/mentor/messages?limit=10'),
+    );
+    assert.equal(afterRefresh.hasMore, true);
+    assert.equal(afterRefresh.messages[afterRefresh.messages.length - 2].id, askBody.userMessage.id);
+    assert.equal(afterRefresh.messages[afterRefresh.messages.length - 1].id, askBody.assistantMessage.id);
+  } finally {
+    db.close();
+  }
+});
+
+test('Phase 6: Mentor live AI context never leaks server-side answer keys or private tests', async () => {
+  const { db, d1 } = createSqliteD1();
+  const userA = makeUser('u_mentor_priv');
+  const originalFetch = globalThis.fetch;
+  let capturedRequestBody = '';
+  try {
+    const lessonId = await seedAndGetLessonId(d1, db, userA);
+    // Inject sentinel secrets into the stored private plan_json row
+    const secretAnswerKey = 'ULTRA_SECRET_ANSWER_KEY_918273';
+    const secretReferenceSolution = 'def secret_solution(): return 42_SECRET';
+    const secretPrivateTest = 'assert fn(9) == 81_PRIVATE_TEST';
+    const planRow = db
+      .prepare("SELECT id, plan_json FROM academy_generated_plans WHERE user_id = ? AND status = 'active'")
+      .get(userA.id) as { id: string; plan_json: string };
+    const parsedPlan = JSON.parse(planRow.plan_json) as {
+      tracks: Array<{ lessons: Array<{ id: string; exercise: Record<string, unknown> }> }>;
+    };
+    for (const track of parsedPlan.tracks) {
+      for (const lesson of track.lessons) {
+        if (lesson.id === lessonId) {
+          lesson.exercise.answerKey = secretAnswerKey;
+          lesson.exercise.referenceSolution = secretReferenceSolution;
+          lesson.exercise.privateTests = [secretPrivateTest];
+          lesson.exercise.modelAnswer = secretAnswerKey;
+        }
+      }
+    }
+    db.prepare('UPDATE academy_generated_plans SET plan_json = ? WHERE id = ?').run(
+      JSON.stringify(parsedPlan),
+      planRow.id,
+    );
+
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      capturedRequestBody = typeof init?.body === 'string' ? init.body : '';
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'Think about breaking the loop condition into a clear invariant.' }] } }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const askRes = await invoke(
+      d1,
+      userA,
+      '/api/academy/mentor/ask',
+      'POST',
+      {
+        mode: 'hint',
+        prompt: 'Give me a hint for this exercise without spoiling it.',
+        lessonId,
+      },
+      PHASE5_AI_ENV,
+    );
+    assert.equal(askRes.status, 201);
+    const body = await readJson<{ assistantMessage: { isLiveAi: boolean; content: string } }>(askRes);
+    assert.equal(body.assistantMessage.isLiveAi, true);
+    assert.ok(capturedRequestBody.length > 0, 'Expected live AI request body to be captured');
+    assert.equal(capturedRequestBody.includes(secretAnswerKey), false);
+    assert.equal(capturedRequestBody.includes(secretReferenceSolution), false);
+    assert.equal(capturedRequestBody.includes(secretPrivateTest), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});
+
+
 
 
 

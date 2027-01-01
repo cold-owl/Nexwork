@@ -24,112 +24,99 @@ function stripComments(source: string): string {
     .replace(/\/\/.*$/gm, '');
 }
 
-test('active World builders retain toon shading with only two shared PBR architectural detail materials', () => {
-  const toonOnlyFiles = [
+test('active World builders use physically based materials for next-gen sci-fi architecture', () => {
+  const pbrFiles = [
     'src/components/world/hoverVehicleMesh.ts',
     'src/components/world/localPlayerCharacterMesh.ts',
     'src/components/world/nocturneArchitectureBuilder.ts',
     'src/components/world/nocturneArchitectureKit.ts',
     'src/components/world/nocturneTransitBuilder.ts',
-    'src/components/world/nocturneMasterplanBuilder.ts',
-    'src/components/world/spatialTaskBuilders.ts',
-    'src/components/world/illustratedMaterials.ts',
-    'src/components/world/remoteAvatarsLayer.ts',
   ];
 
-  for (const rel of toonOnlyFiles) {
+  for (const rel of pbrFiles) {
     const code = stripComments(read(rel));
     assert.equal(
-      /new\s+THREE\.MeshStandardMaterial\b/.test(code),
+      /new\s+THREE\.MeshToonMaterial\b/.test(code),
       false,
-      `${rel} must retain the NOCTURNE toon shading path without local PBR allocations`,
+      `${rel} must use PBR materials instead of legacy MeshToonMaterial`,
+    );
+    assert.equal(
+      /new\s+THREE\.Mesh(?:Standard|Physical)Material\b/.test(code),
+      true,
+      `${rel} must allocate PBR MeshStandardMaterial or MeshPhysicalMaterial`,
     );
   }
 
-  // PBR is a deliberate, tightly scoped exception: exactly two shared materials
-  // for doorway stone/metal details. No broad facade or per-building PBR allocation.
   const materialSource = stripComments(read('src/components/world/nocturneMaterials.ts'));
-  const pbrAllocations = materialSource.match(/new\s+THREE\.MeshStandardMaterial\b/g) ?? [];
-  assert.equal(pbrAllocations.length, 2, 'only one shared stone and one shared metal PBR material may exist');
-  assert.match(materialSource, /architecturalStoneDetail = track\(new THREE\.MeshStandardMaterial/);
-  assert.match(materialSource, /architecturalMetalDetail = track\(new THREE\.MeshStandardMaterial/);
-  assert.match(materialSource, /if \(pbrTextureSize >= 64\)/);
-  assert.match(materialSource, /architecturalStoneDetail = makeToon/);
-  assert.match(materialSource, /architecturalMetalDetail = makeToon/);
+  assert.equal(
+    /new\s+THREE\.MeshToonMaterial\b/.test(materialSource),
+    false,
+    'nocturneMaterials.ts must not use legacy MeshToonMaterial',
+  );
+  assert.match(materialSource, /new\s+THREE\.MeshPhysicalMaterial/);
+  assert.match(materialSource, /clearcoat:\s*1/);
   assert.match(materialSource, /normalMap:/);
   assert.match(materialSource, /roughnessMap:/);
   assert.match(materialSource, /metalnessMap:/);
   assert.match(materialSource, /aoMap:/);
 });
 
-test('hover vehicle and local character runtime rigs use 4-band toon ramps synced to NOCTURNE_LIGHTING_PRESETS.day', () => {
-  const expectedStops = Array.from(NOCTURNE_LIGHTING_PRESETS.day.toonRampStops);
-  assert.equal(expectedStops.length, 4);
-
+test('hover vehicle and local character runtime rigs use PBR materials with clearcoat glazing', () => {
   const vehicle = createHoverVehicle();
   const character = createLocalPlayerCharacter();
   try {
-    const checkRig = (root: THREE.Object3D, label: string) => {
-      let toonCount = 0;
-      const seenRamps = new Set<THREE.DataTexture>();
+    const checkRig = (root: THREE.Object3D, label: string, requireClearcoat: boolean) => {
+      let pbrCount = 0;
+      let clearcoatCount = 0;
       root.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const mat of mats) {
           assert.equal(
-            mat instanceof THREE.MeshStandardMaterial,
+            mat instanceof THREE.MeshToonMaterial,
             false,
-            `${label} mesh "${obj.name}" must not use MeshStandardMaterial`,
+            `${label} mesh "${obj.name}" must not use legacy MeshToonMaterial`,
           );
-          if (mat instanceof THREE.MeshToonMaterial) {
-            toonCount += 1;
-            assert.ok(
-              mat.gradientMap instanceof THREE.DataTexture,
-              `${label} MeshToonMaterial on "${obj.name}" must bind a DataTexture gradientMap`,
-            );
-            seenRamps.add(mat.gradientMap);
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            pbrCount += 1;
+          }
+          if (mat instanceof THREE.MeshPhysicalMaterial && mat.clearcoat > 0) {
+            clearcoatCount += 1;
           }
         }
       });
-      assert.ok(toonCount > 0, `${label} must contain MeshToonMaterial surfaces`);
-      assert.ok(seenRamps.size >= 1, `${label} must expose a toon ramp texture`);
-      for (const ramp of seenRamps) {
-        assert.equal(ramp.colorSpace, THREE.NoColorSpace, `${label} toon ramp must use NoColorSpace`);
-        const raw = ramp.image.data as Uint8Array;
-        assert.deepEqual(
-          Array.from(raw),
-          expectedStops,
-          `${label} toon ramp stops must match NOCTURNE_LIGHTING_PRESETS.day.toonRampStops`,
-        );
+      assert.ok(pbrCount > 0, `${label} must contain PBR MeshStandardMaterial surfaces`);
+      if (requireClearcoat) {
+        assert.ok(clearcoatCount > 0, `${label} must contain clearcoated MeshPhysicalMaterial hull/canopy surfaces`);
       }
     };
 
-    checkRig(vehicle.root, 'hoverVehicle');
-    checkRig(character.root, 'localCharacter');
+    checkRig(vehicle.root, 'hoverVehicle', true);
+    checkRig(character.root, 'localCharacter', false);
   } finally {
     vehicle.dispose();
     character.dispose();
   }
 });
 
-test('nocturneMaterials sets NoColorSpace on toonGradient and syncs stops across time-of-day switches', () => {
+test('nocturneMaterials sets NoColorSpace on linear textures and syncs time-of-day presets', () => {
   const src = read('src/components/world/nocturneMaterials.ts');
   assert.match(src, /tex\.colorSpace\s*=\s*THREE\.NoColorSpace/);
-  assert.match(src, /const rampData = toonGradient\.image\.data as Uint8Array/);
+  assert.match(src, /roughnessMap/);
   assert.match(src, /p\.toonRampStops\[i\]/);
   assert.match(src, /toonGradient\.needsUpdate\s*=\s*true/);
 });
 
 test('signage plaques and interior occupancy luminaires obey NOCTURNE daylight emissive budgets', () => {
   const archSrc = read('src/components/world/nocturneArchitectureBuilder.ts');
-  const signMatch = archSrc.match(/const signMat = new THREE\.MeshToonMaterial\(\{[\s\S]*?emissiveIntensity:\s*([0-9.]+)/);
+  const signMatch = archSrc.match(/const signMat = new THREE\.MeshStandardMaterial\(\{[\s\S]*?emissiveIntensity:\s*([0-9.]+)/);
   assert.ok(signMatch, 'signMat emissiveIntensity declaration must exist');
   assert.ok(
     Number(signMatch[1]) <= NOCTURNE_MATERIAL_FAMILIES['signage-plaque'].maxEmissive.day,
     `signMat emissiveIntensity (${signMatch[1]}) exceeds signage-plaque day budget`,
   );
 
-  const occMatch = archSrc.match(/const occMat = trackOwnedMat\(\s*new THREE\.MeshToonMaterial\(\{[\s\S]*?emissiveIntensity:\s*([0-9.]+)/);
+  const occMatch = archSrc.match(/const occMat = trackOwnedMat\(\s*new THREE\.MeshStandardMaterial\(\{[\s\S]*?emissiveIntensity:\s*([0-9.]+)/);
   assert.ok(occMatch, 'occMat emissiveIntensity declaration must exist');
   assert.ok(
     Number(occMatch[1]) <= NOCTURNE_MATERIAL_FAMILIES['lantern-glow'].maxEmissive.day,

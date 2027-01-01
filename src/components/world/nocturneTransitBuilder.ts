@@ -315,7 +315,7 @@ function buildMaglevStation(
     addBox(g, geos, 0.65, canopyH, 0.65, mats.anodizedAluminium, cx, MAGLEV_PLATFORM_Y + canopyH * 0.5, cz);
   });
 
-  // District-specific roof form
+  // District-specific roof form (preserving roof.rotation.z & roof.scale contract)
   if (st.roofStyle === 'vault-arch' || st.roofStyle === 'aero-shell') {
     const roof = new THREE.Mesh(
       trackGeo(geos, new THREE.CylinderGeometry(6.8, 6.8, st.lengthM + 4, 16, 1, false, 0, Math.PI)),
@@ -346,6 +346,28 @@ function buildMaglevStation(
       0,
     );
   }
+
+  // Structural cantilevered truss ribs & luminous arrival fins framing the platform roof
+  const ribOffsets = [-st.lengthM * 0.34, -st.lengthM * 0.17, 0, st.lengthM * 0.17, st.lengthM * 0.34];
+  ribOffsets.forEach((off) => {
+    if (st.axis === 'z') {
+      addBox(g, geos, platW + 3.8, 0.34, 0.38, mats.anodizedAluminium, 0, roofY + 0.62, off);
+      addBox(g, geos, 0.28, 0.9, 0.28, accentMat, -platW * 0.5 - 1.65, roofY + 0.3, off);
+      addBox(g, geos, 0.28, 0.9, 0.28, accentMat, platW * 0.5 + 1.65, roofY + 0.3, off);
+    } else {
+      addBox(g, geos, 0.38, 0.34, platD + 3.8, mats.anodizedAluminium, off, roofY + 0.62, 0);
+      addBox(g, geos, 0.28, 0.9, 0.28, accentMat, off, roofY + 0.3, -platD * 0.5 - 1.65);
+      addBox(g, geos, 0.28, 0.9, 0.28, accentMat, off, roofY + 0.3, platD * 0.5 + 1.65);
+    }
+  });
+  // Sculptural overhead holographic arrival halo mounted at the platform center
+  const portalArch = new THREE.Mesh(
+    trackGeo(geos, new THREE.TorusGeometry(Math.min(platW, platD) * 0.44, 0.14, 8, 24, Math.PI)),
+    accentMat,
+  );
+  portalArch.position.set(0, roofY + 0.55, 0);
+  if (st.axis === 'x') portalArch.rotation.y = Math.PI * 0.5;
+  g.add(portalArch);
 
   // Warm overhead linear lighting under canopy + crisp restrained station accent stripe
   addBox(
@@ -418,11 +440,24 @@ function buildMaglevStation(
     scr.rotation.y = st.accessSide > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
     g.add(term, scr);
 
-    const gKiosk = addBox(g, geos, 0.6, 2.7, 1.8, mats.gunmetal, st.accessSide * 15, 1.35, -8);
+    // Sculptural Ground Holographic Transit Information Monolith
+    const kx = st.accessSide * 15;
+    addBox(g, geos, 1.35, 0.24, 2.55, mats.titanium, kx, 0.12, -8);
+    const gKiosk = addBox(g, geos, 0.62, 2.9, 1.88, mats.gunmetal, kx, 1.55, -8);
+    addBox(g, geos, 0.72, 0.14, 2.25, mats.titanium, kx, 3.06, -8);
+    addBox(g, geos, 0.1, 2.85, 0.1, accentMat, kx, 1.55, -8.98);
+    addBox(g, geos, 0.1, 2.85, 0.1, accentMat, kx, 1.55, -7.02);
+    const holoHalo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(0.95, 0.045, 6, 20)), accentMat);
+    holoHalo.rotation.x = Math.PI * 0.5;
+    holoHalo.position.set(kx, 3.45, -8);
+    g.add(holoHalo);
     const gScr = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(1.5, 2.2)), displayMat);
-    gScr.position.set(st.accessSide * 15 + (st.accessSide < 0 ? -0.34 : 0.34), 1.48, -8);
+    gScr.position.set(kx + (st.accessSide < 0 ? -0.34 : 0.34), 1.62, -8);
     gScr.rotation.y = st.accessSide < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
-    g.add(gKiosk, gScr);
+    const gScrBack = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(1.5, 2.2)), displayMat);
+    gScrBack.position.set(kx + (st.accessSide < 0 ? 0.34 : -0.34), 1.62, -8);
+    gScrBack.rotation.y = st.accessSide < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    g.add(gKiosk, gScr, gScrBack);
 
     return {
       group: g,
@@ -452,11 +487,23 @@ function buildMaglevStation(
   scr.rotation.y = st.accessSide > 0 ? Math.PI : 0;
   g.add(term, scr);
 
-  const gKiosk = addBox(g, geos, 1.8, 2.7, 0.6, mats.gunmetal, -8, 1.35, st.accessSide * 15);
+  const kz = st.accessSide * 15;
+  addBox(g, geos, 2.55, 0.24, 1.35, mats.titanium, -8, 0.12, kz);
+  const gKiosk = addBox(g, geos, 1.88, 2.9, 0.62, mats.gunmetal, -8, 1.55, kz);
+  addBox(g, geos, 2.25, 0.14, 0.72, mats.titanium, -8, 3.06, kz);
+  addBox(g, geos, 0.1, 2.85, 0.1, accentMat, -8.98, 1.55, kz);
+  addBox(g, geos, 0.1, 2.85, 0.1, accentMat, -7.02, 1.55, kz);
+  const holoHaloH = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(0.95, 0.045, 6, 20)), accentMat);
+  holoHaloH.rotation.x = Math.PI * 0.5;
+  holoHaloH.position.set(-8, 3.45, kz);
+  g.add(holoHaloH);
   const gScr = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(1.5, 2.2)), displayMat);
-  gScr.position.set(-8, 1.48, st.accessSide * 15 + (st.accessSide > 0 ? 0.34 : -0.34));
+  gScr.position.set(-8, 1.62, kz + (st.accessSide > 0 ? 0.34 : -0.34));
   gScr.rotation.y = st.accessSide > 0 ? 0 : Math.PI;
-  g.add(gKiosk, gScr);
+  const gScrBack = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(1.5, 2.2)), displayMat);
+  gScrBack.position.set(-8, 1.62, kz + (st.accessSide > 0 ? -0.34 : 0.34));
+  gScrBack.rotation.y = st.accessSide > 0 ? Math.PI : 0;
+  g.add(gKiosk, gScr, gScrBack);
 
   return {
     group: g,
@@ -495,11 +542,12 @@ function buildMaglevGuideways(
       segGroup.position.set(mx, MAGLEV_PLATFORM_Y - 0.55 + lineOffsetY, mz);
       segGroup.rotation.y = yaw;
 
-      // Sculpted elevated concrete guideway beam
-      addBox(segGroup, geos, 3.6, 0.95, len + 1.2, mats.texturedConcrete, 0, -0.1, 0);
+      // Sculpted elevated limestone guideway beam (soft architectural ribbon from aerial view)
+      addBox(segGroup, geos, 3.6, 0.85, len + 1.2, mats.limestone, 0, -0.06, 0);
+      addBox(segGroup, geos, 3.9, 0.24, len + 1.2, mats.satinAluminium, 0, -0.45, 0);
       // Side magnetic induction rails
-      addBox(segGroup, geos, 0.24, 0.2, len + 1.0, accentMat, -1.6, 0.48, 0);
-      addBox(segGroup, geos, 0.24, 0.2, len + 1.0, accentMat, 1.6, 0.48, 0);
+      addBox(segGroup, geos, 0.22, 0.18, len + 1.0, accentMat, -1.62, 0.46, 0);
+      addBox(segGroup, geos, 0.22, 0.18, len + 1.0, accentMat, 1.62, 0.46, 0);
       parent.add(segGroup);
 
       // Structural piers every ~46 m
@@ -515,7 +563,7 @@ function buildMaglevGuideways(
     }
 
     if (pierTransforms.length > 0) {
-      const piers = new THREE.InstancedMesh(pierGeo, mats.texturedConcrete, pierTransforms.length);
+      const piers = new THREE.InstancedMesh(pierGeo, mats.limestone, pierTransforms.length);
       pierTransforms.forEach((m, idx) => piers.setMatrixAt(idx, m));
       piers.instanceMatrix.needsUpdate = true;
       piers.computeBoundingSphere();
@@ -584,44 +632,80 @@ function buildPrtPodNetwork(
     }
   }
 
-  // Glass-canopy plaza pod stops
+  // Sculptural curved arched glass-canopy plaza pod stops
+  const podCanopyGeo = trackGeo(geos, new THREE.CylinderGeometry(2.15, 2.15, 5.4, 14, 1, true, 0, Math.PI));
+  podCanopyGeo.rotateZ(Math.PI * 0.5);
+  const podRibGeo = trackGeo(geos, new THREE.TorusGeometry(2.18, 0.08, 6, 18, Math.PI));
+  const podBollardGeo = trackGeo(geos, new THREE.CylinderGeometry(0.08, 0.11, 1.15, 10));
   for (const stop of PRT_POD_STOPS) {
     const sg = new THREE.Group();
     sg.position.set(stop.x, 0, stop.z);
     sg.rotation.y = stop.yaw;
 
-    addBox(sg, geos, 5.2, 0.14, 3.2, mats.limestone, 0, 0.07, 0);
-    addBox(sg, geos, 0.22, 3.0, 0.22, mats.gunmetal, -2.3, 1.5, -1.3);
-    addBox(sg, geos, 0.22, 3.0, 0.22, mats.gunmetal, 2.3, 1.5, -1.3);
-    addBox(sg, geos, 5.4, 0.2, 3.2, mats.titanium, 0, 3.05, -0.2);
-    addBox(sg, geos, 4.8, 2.6, 0.12, mats.structuralGlass, 0, 1.5, -1.35);
-    addBox(sg, geos, 5.2, 0.12, 0.16, mats.neonCyan, 0, 3.16, 1.35);
-    addBox(sg, geos, 2.2, 0.45, 0.65, mats.warmTimber, 0, 0.36, -0.75);
+    addBox(sg, geos, 5.6, 0.16, 3.6, mats.travertine, 0, 0.08, 0);
+    addBox(sg, geos, 5.7, 0.06, 0.1, mats.neonCyan, 0, 0.16, 1.76);
+    addBox(sg, geos, 0.18, 2.7, 0.24, mats.titanium, -2.55, 1.35, -1.2);
+    addBox(sg, geos, 0.18, 2.7, 0.24, mats.titanium, 2.55, 1.35, -1.2);
+    addBox(sg, geos, 5.2, 2.45, 0.12, mats.structuralGlass, 0, 1.38, -1.28);
+    // Arched translucent glass shelter roof & titanium structural hoops
+    const archRoof = new THREE.Mesh(podCanopyGeo, mats.structuralGlass);
+    archRoof.scale.set(1, 0.58, 0.92);
+    archRoof.position.set(0, 2.6, 0.08);
+    sg.add(archRoof);
+    for (const rx of [-2.4, 0, 2.4]) {
+      const rib = new THREE.Mesh(podRibGeo, mats.titanium);
+      rib.rotation.y = Math.PI * 0.5;
+      rib.scale.set(0.92, 0.59, 1);
+      rib.position.set(rx, 2.6, 0.08);
+      sg.add(rib);
+    }
+    // Warm slatted waiting bench with dark bronze legs & twin illuminated arrival bollards
+    addBox(sg, geos, 2.6, 0.1, 0.62, mats.warmTimber, 0, 0.52, -0.78);
+    for (const bx of [-1.05, 1.05]) {
+      addBox(sg, geos, 0.14, 0.44, 0.52, mats.bronze, bx, 0.24, -0.78);
+    }
+    for (const bx of [-2.95, 2.95]) {
+      const bol = new THREE.Mesh(podBollardGeo, mats.gunmetal);
+      bol.position.set(bx, 0.6, 1.45);
+      sg.add(bol);
+      addBox(sg, geos, 0.18, 0.12, 0.18, mats.neonCyan, bx, 1.18, 1.45);
+    }
 
     const signTex = createStationSignTexture('PRT', stop.label.replace(' Pod Stop', ''), 'AUTOMATED POD STOP', 0x38bdf8, disposables);
     const signMat = new THREE.MeshBasicMaterial({ map: signTex });
     disposables.push(signMat);
-    const sign = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(3.2, 0.62)), signMat);
-    sign.position.set(0, 2.75, 1.42);
+    const sign = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(3.4, 0.64)), signMat);
+    sign.position.set(0, 3.02, 1.92);
     sg.add(sign);
 
     parent.add(sg);
   }
 
-  // Animated 2-seat glass-canopy automated transit pods
+  // Animated 2-seat aerodynamic glass-canopy automated transit pods
   const podMeshes = new Map<string, THREE.Group>();
+  const hullGeo = trackGeo(geos, new THREE.CapsuleGeometry(0.92, 2.45, 6, 12));
+  hullGeo.rotateX(Math.PI * 0.5);
+  const canopyDomeGeo = trackGeo(geos, new THREE.SphereGeometry(0.96, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55));
   for (const r of PRT_POD_ROUTES) {
     const pg = new THREE.Group();
-    // Low sculptural chassis
-    addBox(pg, geos, 1.9, 0.62, 3.8, mats.gunmetal, 0, 0.48, 0);
-    // White titanium lower body trim
-    addBox(pg, geos, 2.0, 0.34, 3.6, mats.titanium, 0, 0.72, 0);
-    // Glass panoramic passenger canopy
-    addBox(pg, geos, 1.82, 1.08, 2.65, mats.smokedGlass, 0, 1.38, 0);
-    // Accent roof rail & glowing front light strip
-    addBox(pg, geos, 1.4, 0.12, 2.2, mats.lightPrimaryWhite, 0, 1.98, 0);
-    addBox(pg, geos, 1.7, 0.14, 0.12, mats.neonCyan, 0, 0.75, 1.92);
-    addBox(pg, geos, 1.7, 0.14, 0.12, mats.neonAmber, 0, 0.75, -1.92);
+    const beltMat = getAccentMat(mats, r.colorHex === 0x38bdf8 ? 'cyan' : r.colorHex === 0xf59e0b ? 'amber' : 'violet');
+    // Low hover-skirt undercarriage
+    addBox(pg, geos, 1.82, 0.28, 3.55, mats.gunmetal, 0, 0.34, 0);
+    // Sleek sculpted aerodynamic capsule fuselage
+    const hull = new THREE.Mesh(hullGeo, mats.titanium);
+    hull.scale.set(1.04, 0.62, 1.0);
+    hull.position.set(0, 0.72, 0);
+    pg.add(hull);
+    // Smoked panoramic glass canopy bubble
+    const dome = new THREE.Mesh(canopyDomeGeo, mats.smokedGlass);
+    dome.scale.set(0.94, 0.98, 1.56);
+    dome.position.set(0, 1.02, 0);
+    pg.add(dome);
+    // Continuous glowing beltline trim, headlights & roof telemetry fin
+    addBox(pg, geos, 1.98, 0.08, 3.05, beltMat, 0, 0.76, 0);
+    addBox(pg, geos, 0.14, 0.18, 0.95, mats.anodizedAluminium, 0, 1.98, -0.35);
+    addBox(pg, geos, 1.38, 0.1, 0.12, mats.neonCyan, 0, 0.78, 2.08);
+    addBox(pg, geos, 1.38, 0.1, 0.12, mats.neonAmber, 0, 0.78, -2.08);
 
     parent.add(pg);
     podMeshes.set(`pod-veh-${r.id}`, pg);
@@ -651,14 +735,30 @@ function buildShortcutsAndCorridors(
         addBox(parent, geos, w, 1.25, 0.16, mats.structuralGlass, cx, sb.elevationY + 0.625, sz);
         addBox(parent, geos, w, 0.12, 0.2, accentMat, cx, sb.elevationY - 0.48, sz);
       }
-      // Subtle steel arch ribs & glass roof canopy
-      addBox(parent, geos, w, 0.18, d + 0.8, mats.clearGlass, cx, sb.elevationY + 3.4, cz);
-      const ribCount = Math.max(3, Math.floor(w / 24));
+      // Sculptural ribbed arched glass roof canopy & piers
+      const vaultX = new THREE.Mesh(
+        trackGeo(geos, new THREE.CylinderGeometry(d * 0.56, d * 0.56, w, 14, 1, true, 0, Math.PI)),
+        mats.structuralGlass,
+      );
+      vaultX.rotation.z = Math.PI * 0.5;
+      vaultX.scale.set(0.46, 1, 1);
+      vaultX.position.set(cx, sb.elevationY + 2.8, cz);
+      parent.add(vaultX);
+      const ribCount = Math.max(3, Math.floor(w / 20));
       for (let i = 0; i <= ribCount; i++) {
         const rx = sb.minX + (i / ribCount) * w;
-        addBox(parent, geos, 0.45, 3.6, d + 0.6, mats.anodizedAluminium, rx, sb.elevationY + 1.75, cz);
+        const hoop = new THREE.Mesh(
+          trackGeo(geos, new THREE.TorusGeometry(d * 0.58, 0.18, 6, 18, Math.PI)),
+          mats.titanium,
+        );
+        hoop.rotation.y = Math.PI * 0.5;
+        hoop.scale.set(1, 0.48, 1);
+        hoop.position.set(rx, sb.elevationY + 2.8, cz);
+        parent.add(hoop);
+        addBox(parent, geos, 0.28, 2.8, 0.28, mats.anodizedAluminium, rx, sb.elevationY + 1.4, sb.minZ);
+        addBox(parent, geos, 0.28, 2.8, 0.28, mats.anodizedAluminium, rx, sb.elevationY + 1.4, sb.maxZ);
         if (i % 2 === 1 && i < ribCount) {
-          addBox(parent, geos, 1.1, sb.elevationY - 0.4, 1.1, mats.texturedConcrete, rx, (sb.elevationY - 0.4) * 0.5, cz);
+          addBox(parent, geos, 1.15, sb.elevationY - 0.4, 1.15, mats.texturedConcrete, rx, (sb.elevationY - 0.4) * 0.5, cz);
         }
       }
     } else {
@@ -666,13 +766,28 @@ function buildShortcutsAndCorridors(
         addBox(parent, geos, 0.16, 1.25, d, mats.structuralGlass, sx, sb.elevationY + 0.625, cz);
         addBox(parent, geos, 0.2, 0.12, d, accentMat, sx, sb.elevationY - 0.48, cz);
       }
-      addBox(parent, geos, w + 0.8, 0.18, d, mats.clearGlass, cx, sb.elevationY + 3.4, cz);
-      const ribCount = Math.max(3, Math.floor(d / 28));
+      const vaultZ = new THREE.Mesh(
+        trackGeo(geos, new THREE.CylinderGeometry(w * 0.56, w * 0.56, d, 14, 1, true, 0, Math.PI)),
+        mats.structuralGlass,
+      );
+      vaultZ.rotation.set(0, Math.PI * 0.5, Math.PI * 0.5);
+      vaultZ.scale.set(0.46, 1, 1);
+      vaultZ.position.set(cx, sb.elevationY + 2.8, cz);
+      parent.add(vaultZ);
+      const ribCount = Math.max(3, Math.floor(d / 22));
       for (let i = 0; i <= ribCount; i++) {
         const rz = sb.minZ + (i / ribCount) * d;
-        addBox(parent, geos, w + 0.6, 3.6, 0.45, mats.anodizedAluminium, cx, sb.elevationY + 1.75, rz);
+        const hoop = new THREE.Mesh(
+          trackGeo(geos, new THREE.TorusGeometry(w * 0.58, 0.18, 6, 18, Math.PI)),
+          mats.titanium,
+        );
+        hoop.scale.set(1, 0.48, 1);
+        hoop.position.set(cx, sb.elevationY + 2.8, rz);
+        parent.add(hoop);
+        addBox(parent, geos, 0.28, 2.8, 0.28, mats.anodizedAluminium, sb.minX, sb.elevationY + 1.4, rz);
+        addBox(parent, geos, 0.28, 2.8, 0.28, mats.anodizedAluminium, sb.maxX, sb.elevationY + 1.4, rz);
         if (i % 2 === 1 && i < ribCount) {
-          addBox(parent, geos, 1.1, sb.elevationY - 0.4, 1.1, mats.texturedConcrete, cx, (sb.elevationY - 0.4) * 0.5, rz);
+          addBox(parent, geos, 1.15, sb.elevationY - 0.4, 1.15, mats.texturedConcrete, cx, (sb.elevationY - 0.4) * 0.5, rz);
         }
       }
     }
@@ -680,7 +795,11 @@ function buildShortcutsAndCorridors(
 
   // 2. Covered Twin-Lane Moving Walkway Travelator (Central Nexus <-> Task Court)
   const beltTex = createChevronBeltTexture(disposables);
-  const beltMat = new THREE.MeshToonMaterial({ map: beltTex, gradientMap: mats.toonGradient });
+  const beltMat = new THREE.MeshStandardMaterial({
+    map: beltTex,
+    roughness: 0.56,
+    metalness: 0.28,
+  });
   disposables.push(beltMat);
 
   for (const mw of MOVING_WALKWAYS) {
@@ -689,22 +808,41 @@ function buildShortcutsAndCorridors(
     const cx = (mw.minX + mw.maxX) * 0.5;
     const cz = (mw.minZ + mw.maxZ) * 0.5;
     addBox(parent, geos, w, mw.elevationY, d, beltMat, cx, mw.elevationY * 0.5, cz);
-    // Stainless curbs & glass railings
+    // Stainless curbs, glowing side guide rails & glass railings
     for (const side of [-1, 1]) {
       addBox(parent, geos, 0.22, 0.95, d, mats.structuralGlass, cx + side * (w * 0.5), 0.475, cz);
-      addBox(parent, geos, 0.28, 0.12, d, mats.gunmetal, cx + side * (w * 0.5), 0.98, cz);
+      addBox(parent, geos, 0.28, 0.12, d, mats.titanium, cx + side * (w * 0.5), 0.98, cz);
+      addBox(parent, geos, 0.08, 0.06, d, mats.neonCyan, cx + side * (w * 0.5 - 0.16), mw.elevationY + 0.05, cz);
     }
   }
-  // Shared glass canopy overarching both travelator lanes
+  // Sculptural arched glass travelator tunnel overarching both moving lanes
   const mwMinZ = MOVING_WALKWAYS[0].minZ;
   const mwMaxZ = MOVING_WALKWAYS[0].maxZ;
   const mwLen = mwMaxZ - mwMinZ;
   const mwMidZ = (mwMinZ + mwMaxZ) * 0.5;
-  addBox(parent, geos, 9.2, 0.22, mwLen, mats.clearGlass, 0, 3.85, mwMidZ);
-  for (let z = mwMinZ; z <= mwMaxZ; z += 20) {
-    addBox(parent, geos, 0.35, 3.9, 0.35, mats.anodizedAluminium, -4.4, 1.95, z);
-    addBox(parent, geos, 0.35, 3.9, 0.35, mats.anodizedAluminium, 4.4, 1.95, z);
-    addBox(parent, geos, 9.2, 0.25, 0.35, mats.anodizedAluminium, 0, 3.8, z);
+  const mwVault = new THREE.Mesh(
+    trackGeo(geos, new THREE.CylinderGeometry(4.9, 4.9, mwLen, 16, 1, true, 0, Math.PI)),
+    mats.structuralGlass,
+  );
+  mwVault.rotation.set(0, Math.PI * 0.5, Math.PI * 0.5);
+  mwVault.scale.set(0.45, 1, 1);
+  mwVault.position.set(0, 3.05, mwMidZ);
+  parent.add(mwVault);
+  const mwRibGeo = trackGeo(geos, new THREE.TorusGeometry(4.95, 0.16, 6, 20, Math.PI));
+  for (let z = mwMinZ; z <= mwMaxZ; z += 18) {
+    addBox(parent, geos, 0.28, 3.08, 0.28, mats.titanium, -4.65, 1.54, z);
+    addBox(parent, geos, 0.28, 3.08, 0.28, mats.titanium, 4.65, 1.54, z);
+    const hoop = new THREE.Mesh(mwRibGeo, mats.titanium);
+    hoop.scale.set(1, 0.46, 1);
+    hoop.position.set(0, 3.05, z);
+    parent.add(hoop);
+  }
+  // Luminous entry/exit portal arches marking the travelator corridor ends
+  for (const ez of [mwMinZ, mwMaxZ]) {
+    const entryHalo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(5.05, 0.11, 6, 24, Math.PI)), mats.neonCyan);
+    entryHalo.scale.set(1, 0.48, 1);
+    entryHalo.position.set(0, 3.05, ez);
+    parent.add(entryHalo);
   }
 
   // 3. Escalators (physical sloped ramps matching exact StairVolume physics!)
@@ -770,10 +908,19 @@ function buildShortcutsAndCorridors(
   for (const p of portals) {
     const pg = new THREE.Group();
     pg.position.set(p.x, 0, p.z);
-    addBox(pg, geos, 0.4, 3.6, 8.5, mats.anodizedAluminium, -3.1, 1.8, 4.2);
-    addBox(pg, geos, 0.4, 3.6, 8.5, mats.anodizedAluminium, 3.1, 1.8, 4.2);
-    addBox(pg, geos, 6.8, 0.45, 8.8, mats.titanium, 0, 3.7, 4.2);
-    addBox(pg, geos, 6.8, 0.16, 0.18, mats.neonAmber, 0, 3.9, -0.2);
+    addBox(pg, geos, 0.28, 3.6, 8.6, mats.structuralGlass, -3.2, 1.8, 4.2);
+    addBox(pg, geos, 0.28, 3.6, 8.6, mats.structuralGlass, 3.2, 1.8, 4.2);
+    addBox(pg, geos, 0.4, 3.7, 0.4, mats.titanium, -3.2, 1.85, 0.1);
+    addBox(pg, geos, 0.4, 3.7, 0.4, mats.titanium, 3.2, 1.85, 0.1);
+    addBox(pg, geos, 0.4, 3.7, 0.4, mats.titanium, -3.2, 1.85, 8.3);
+    addBox(pg, geos, 0.4, 3.7, 0.4, mats.titanium, 3.2, 1.85, 8.3);
+    addBox(pg, geos, 7.0, 0.45, 9.0, mats.titanium, 0, 3.7, 4.2);
+    addBox(pg, geos, 6.2, 0.18, 8.2, mats.clearGlass, 0, 3.96, 4.2);
+    addBox(pg, geos, 7.0, 0.14, 0.2, mats.neonAmber, 0, 3.92, -0.2);
+    const metroHalo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(3.6, 0.1, 6, 20, Math.PI)), mats.neonAmber);
+    metroHalo.scale.set(1, 0.45, 1);
+    metroHalo.position.set(0, 3.95, -0.1);
+    pg.add(metroHalo);
 
     const signTex = createStationSignTexture('U1', 'SUBWAY CONCOURSE', p.label, 0xf59e0b, disposables);
     const signMat = new THREE.MeshBasicMaterial({ map: signTex });

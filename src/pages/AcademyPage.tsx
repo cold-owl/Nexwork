@@ -43,7 +43,12 @@ import {
   type MentorMessageRecord,
 } from '../lib/academy';
 import type { AcademyLabSubmitOutcome, AcademySubmissionFeedback } from '../components/academy/AcademyLab';
-import type { AcademyMentorAskResult } from '../components/academy/AcademyMentor';
+import type { AcademyMentorAskResult, MentorHistoryLoadState } from '../components/academy/AcademyMentor';
+import {
+  MENTOR_HISTORY_DEFAULT_LIMIT,
+  mergeMentorMessages,
+  type MentorHistoryPage,
+} from '../lib/academyMentorHistory';
 import type {
   OnboardingGenerationState,
   OnboardingProfilePayload,
@@ -280,6 +285,15 @@ export default function AcademyPage() {
     uncompletableLegacyLessons: 0,
   });
   const [mentorMessages, setMentorMessages] = useState<MentorMessageRecord[]>([]);
+  const [mentorLoadState, setMentorLoadState] = useState<MentorHistoryLoadState>('idle');
+  const [mentorError, setMentorError] = useState<string | null>(null);
+  const [mentorHasMore, setMentorHasMore] = useState(false);
+  const [mentorNextCursor, setMentorNextCursor] = useState<string | null>(null);
+  const [mentorLoadingOlder, setMentorLoadingOlder] = useState(false);
+  const [mentorOlderError, setMentorOlderError] = useState<string | null>(null);
+  const [mentorLiveConfirmed, setMentorLiveConfirmed] = useState(false);
+  const [mentorLastReplyFallback, setMentorLastReplyFallback] = useState(false);
+  const [mentorLastStatusNote, setMentorLastStatusNote] = useState<string | null>(null);
   const [forumPosts, setForumPosts] = useState<AcademyForumPostRecord[]>([]);
   const [forumLoading, setForumLoading] = useState(false);
   const [forumError, setForumError] = useState<string | null>(null);
@@ -332,6 +346,12 @@ export default function AcademyPage() {
   const historyAbortRef = useRef<AbortController | null>(null);
   const inspectReqIdRef = useRef(0);
   const inspectAbortRef = useRef<AbortController | null>(null);
+  const mentorReqIdRef = useRef(0);
+  const mentorAbortRef = useRef<AbortController | null>(null);
+  const mentorOlderReqIdRef = useRef(0);
+  const mentorOlderAbortRef = useRef<AbortController | null>(null);
+  const mentorCursorRef = useRef<string | null>(null);
+  const mentorHistoryInitializedRef = useRef(false);
   const mutationAbortControllersRef = useRef<Set<AbortController>>(new Set());
   const sessionControllerRef = useRef<AcademyStudySessionController | null>(null);
   const currentUserId = signedIn && user?.id ? user.id : null;
@@ -383,6 +403,10 @@ export default function AcademyPage() {
     historyAbortRef.current = null;
     inspectAbortRef.current?.abort();
     inspectAbortRef.current = null;
+    mentorAbortRef.current?.abort();
+    mentorAbortRef.current = null;
+    mentorOlderAbortRef.current?.abort();
+    mentorOlderAbortRef.current = null;
     for (const ctrl of mutationAbortControllersRef.current) {
       ctrl.abort();
     }
@@ -433,7 +457,14 @@ export default function AcademyPage() {
       setMastery(reqUserId ? data.mastery : {});
       setCheckpointRetries(reqUserId ? data.checkpointRetries ?? {} : {});
       setRecs(data.recommendations);
-      setMentorMessages(reqUserId ? data.recentMentor : []);
+      if (reqUserId) {
+        setMentorMessages((prev) => mergeMentorMessages(prev, data.recentMentor));
+        if (data.recentMentor.some((m) => m.role === 'assistant' && m.isLiveAi)) {
+          setMentorLiveConfirmed(true);
+        }
+      } else {
+        setMentorMessages([]);
+      }
       const nextPlan = reqUserId ? planData.plan : null;
       const tracks = nextPlan?.tracks ?? [];
       setGeneratedPlan(nextPlan);
@@ -502,6 +533,146 @@ export default function AcademyPage() {
       }
       setForumLoading(false);
       setForumError(classifyAcademyApiError(error).message);
+    }
+  }, []);
+
+  const loadMentorHistory = useCallback(async (opts: { mode?: 'initial' | 'older' } = {}) => {
+    const mode = opts.mode ?? 'initial';
+    const reqUserId = signedInUserIdRef.current;
+    if (!reqUserId) {
+      mentorAbortRef.current?.abort();
+      mentorAbortRef.current = null;
+      mentorOlderAbortRef.current?.abort();
+      mentorOlderAbortRef.current = null;
+      setMentorMessages([]);
+      setMentorHasMore(false);
+      setMentorNextCursor(null);
+      mentorCursorRef.current = null;
+      mentorHistoryInitializedRef.current = false;
+      setMentorLoadState('unauthorized');
+      setMentorError(null);
+      setMentorLoadingOlder(false);
+      setMentorOlderError(null);
+      return;
+    }
+
+    if (mode === 'older') {
+      const cursor = mentorCursorRef.current;
+      if (!cursor || mentorOlderAbortRef.current) return;
+      const controller = new AbortController();
+      mentorOlderAbortRef.current = controller;
+      const reqId = ++mentorOlderReqIdRef.current;
+      const reqEpoch = accountEpochRef.current;
+      setMentorLoadingOlder(true);
+      setMentorOlderError(null);
+      try {
+        const qs = new URLSearchParams({
+          limit: String(MENTOR_HISTORY_DEFAULT_LIMIT),
+          before: cursor,
+        });
+        const data = await apiRequest<MentorHistoryPage & { status?: AcademyStatus }>(
+          `/api/academy/mentor/messages?${qs.toString()}`,
+          { signal: controller.signal },
+        );
+        if (
+          reqId !== mentorOlderReqIdRef.current ||
+          reqEpoch !== accountEpochRef.current ||
+          signedInUserIdRef.current !== reqUserId ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
+        const incoming = Array.isArray(data.messages) ? data.messages : [];
+        if (data.status) setStatus(data.status);
+        setMentorMessages((prev) => mergeMentorMessages(prev, incoming));
+        if (incoming.some((m) => m.role === 'assistant' && m.isLiveAi)) {
+          setMentorLiveConfirmed(true);
+        }
+        setMentorHasMore(Boolean(data.hasMore && data.nextCursor));
+        setMentorNextCursor(data.hasMore ? data.nextCursor ?? null : null);
+        mentorCursorRef.current = data.hasMore ? data.nextCursor ?? null : null;
+        setMentorLoadingOlder(false);
+      } catch (error) {
+        if (
+          reqId !== mentorOlderReqIdRef.current ||
+          reqEpoch !== accountEpochRef.current ||
+          signedInUserIdRef.current !== reqUserId ||
+          controller.signal.aborted ||
+          isAbortError(error)
+        ) {
+          return;
+        }
+        setMentorLoadingOlder(false);
+        setMentorOlderError(classifyAcademyApiError(error).message);
+      } finally {
+        if (mentorOlderAbortRef.current === controller) {
+          mentorOlderAbortRef.current = null;
+        }
+      }
+      return;
+    }
+
+    mentorAbortRef.current?.abort();
+    const controller = new AbortController();
+    mentorAbortRef.current = controller;
+    const reqId = ++mentorReqIdRef.current;
+    const reqEpoch = accountEpochRef.current;
+    setMentorLoadState('loading');
+    setMentorError(null);
+    try {
+      const qs = new URLSearchParams({ limit: String(MENTOR_HISTORY_DEFAULT_LIMIT) });
+      const data = await apiRequest<MentorHistoryPage & { status?: AcademyStatus }>(
+        `/api/academy/mentor/messages?${qs.toString()}`,
+        { signal: controller.signal },
+      );
+      if (
+        reqId !== mentorReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      const incoming = Array.isArray(data.messages) ? data.messages : [];
+      if (data.status) setStatus(data.status);
+      setMentorMessages((prev) => mergeMentorMessages(prev, incoming));
+      if (incoming.some((m) => m.role === 'assistant' && m.isLiveAi)) {
+        setMentorLiveConfirmed(true);
+      }
+      if (!mentorHistoryInitializedRef.current) {
+        mentorHistoryInitializedRef.current = true;
+        setMentorHasMore(Boolean(data.hasMore && data.nextCursor));
+        setMentorNextCursor(data.hasMore ? data.nextCursor ?? null : null);
+        mentorCursorRef.current = data.hasMore ? data.nextCursor ?? null : null;
+      }
+      setMentorLoadState('loaded');
+    } catch (error) {
+      if (
+        reqId !== mentorReqIdRef.current ||
+        reqEpoch !== accountEpochRef.current ||
+        signedInUserIdRef.current !== reqUserId ||
+        controller.signal.aborted ||
+        isAbortError(error)
+      ) {
+        return;
+      }
+      const classified = classifyAcademyApiError(error);
+      if (classified.viewState === 'unauthorized') {
+        setMentorMessages([]);
+        setMentorHasMore(false);
+        setMentorNextCursor(null);
+        mentorCursorRef.current = null;
+        mentorHistoryInitializedRef.current = false;
+        setMentorLoadState('unauthorized');
+        setMentorError(null);
+        return;
+      }
+      setMentorLoadState('error');
+      setMentorError(classified.message);
+    } finally {
+      if (mentorAbortRef.current === controller) {
+        mentorAbortRef.current = null;
+      }
     }
   }, []);
 
@@ -683,6 +854,17 @@ export default function AcademyPage() {
         uncompletableLegacyLessons: 0,
       });
       setMentorMessages([]);
+      setMentorLoadState(currentUserId ? 'idle' : 'unauthorized');
+      setMentorError(null);
+      setMentorHasMore(false);
+      setMentorNextCursor(null);
+      mentorCursorRef.current = null;
+      mentorHistoryInitializedRef.current = false;
+      setMentorLoadingOlder(false);
+      setMentorOlderError(null);
+      setMentorLiveConfirmed(false);
+      setMentorLastReplyFallback(false);
+      setMentorLastStatusNote(null);
       setForumPosts([]);
       setForumError(null);
       setForumLoading(false);
@@ -721,6 +903,12 @@ export default function AcademyPage() {
       abortAllRequests();
     };
   }, [abortAllRequests, currentUserId, loadForum, loadOverview, loadPlanHistory, syncSelectionParams]);
+
+  useEffect(() => {
+    if (activeChamber === 'mentor') {
+      void loadMentorHistory({ mode: 'initial' });
+    }
+  }, [activeChamber, currentUserId, loadMentorHistory]);
 
   const unmetPrerequisiteIds = useCallback(
     (lesson: AcademyLesson) => getUnmetPrerequisites(lesson, progress),
@@ -1319,7 +1507,14 @@ export default function AcademyPage() {
       ) {
         return { ok: false, ignored: true };
       }
-      setMentorMessages((prev) => [...prev, res.userMessage, res.assistantMessage]);
+      setMentorMessages((prev) => mergeMentorMessages(prev, [res.userMessage, res.assistantMessage]));
+      if (res.assistantMessage.isLiveAi) {
+        setMentorLiveConfirmed(true);
+        setMentorLastReplyFallback(false);
+      } else if (status.aiConfigured) {
+        setMentorLastReplyFallback(true);
+      }
+      setMentorLastStatusNote(res.statusNote ?? null);
       return { ok: true, statusNote: res.statusNote };
     } catch (error) {
       if (
@@ -2207,6 +2402,14 @@ export default function AcademyPage() {
           <AcademyMentor
             key={currentUserId ?? 'anon'}
             messages={mentorMessages}
+            loadState={mentorLoadState}
+            loadError={mentorError}
+            hasMore={mentorHasMore && Boolean(mentorNextCursor)}
+            loadingOlder={mentorLoadingOlder}
+            olderError={mentorOlderError}
+            liveConfirmed={mentorLiveConfirmed}
+            lastReplyFallback={mentorLastReplyFallback}
+            lastStatusNote={mentorLastStatusNote}
             aiConfigured={status.aiConfigured}
             aiProviderLabel={status.aiProviderLabel}
             aiModel={status.aiModel}
@@ -2216,6 +2419,8 @@ export default function AcademyPage() {
             activeLessonId={activeLesson.id !== EMPTY_ACADEMY_LESSON.id ? activeLesson.id : null}
             activeLessonTitle={activeLesson.id !== EMPTY_ACADEMY_LESSON.id ? activeLesson.title : null}
             onAsk={handleAskMentor}
+            onLoadOlder={() => loadMentorHistory({ mode: 'older' })}
+            onRetryLoad={() => loadMentorHistory({ mode: 'initial' })}
           />
         </Suspense>
       )}

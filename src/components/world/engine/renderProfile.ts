@@ -66,36 +66,36 @@ export function resolveWorldGraphicsPreset(input: {
 }): WorldGraphicsPreset {
   if (input.isSoftwareGl || input.qualityProfileId === 'performance' || input.qualityProfileId === 'mobile') {
     return {
-      toneMapping: 'none',
-      toneMappingExposure: 1,
+      toneMapping: 'aces-filmic',
+      toneMappingExposure: 1.04,
       shadowFilter: 'pcf',
-      environmentIntensity: 0.24,
+      environmentIntensity: 0.72,
     };
   }
 
   if (input.qualityProfileId === 'ultra') {
     return {
       toneMapping: 'aces-filmic',
-      toneMappingExposure: 1.04,
+      toneMappingExposure: 1.08,
       shadowFilter: 'pcf-soft',
-      environmentIntensity: 0.38,
+      environmentIntensity: 0.92,
     };
   }
 
   if (input.qualityProfileId === 'high') {
     return {
       toneMapping: 'aces-filmic',
-      toneMappingExposure: 1,
+      toneMappingExposure: 1.06,
       shadowFilter: 'pcf-soft',
-      environmentIntensity: 0.34,
+      environmentIntensity: 0.85,
     };
   }
 
   return {
-    toneMapping: 'none',
-    toneMappingExposure: 1,
+    toneMapping: 'aces-filmic',
+    toneMappingExposure: 1.05,
     shadowFilter: 'pcf',
-    environmentIntensity: 0.3,
+    environmentIntensity: 0.8,
   };
 }
 

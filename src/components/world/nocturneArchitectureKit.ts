@@ -178,39 +178,39 @@ export interface ArchitectureKitResources {
     bollDodec: THREE.DodecahedronGeometry;
   };
   mats: {
-    foliageDeep: THREE.MeshToonMaterial;
-    foliageMid: THREE.MeshToonMaterial;
-    foliageBright: THREE.MeshToonMaterial;
-    soil: THREE.MeshToonMaterial;
-    ceramic: THREE.MeshToonMaterial;
-    upholsterySlate: THREE.MeshToonMaterial;
-    upholsteryMoss: THREE.MeshToonMaterial;
-    upholsteryPlum: THREE.MeshToonMaterial;
-    serverBody: THREE.MeshToonMaterial;
-    serverTrim: THREE.MeshToonMaterial;
+    foliageDeep: THREE.MeshStandardMaterial;
+    foliageMid: THREE.MeshStandardMaterial;
+    foliageBright: THREE.MeshStandardMaterial;
+    soil: THREE.MeshStandardMaterial;
+    ceramic: THREE.MeshStandardMaterial;
+    upholsterySlate: THREE.MeshStandardMaterial;
+    upholsteryMoss: THREE.MeshStandardMaterial;
+    upholsteryPlum: THREE.MeshStandardMaterial;
+    serverBody: THREE.MeshStandardMaterial;
+    serverTrim: THREE.MeshStandardMaterial;
     ledCyan: THREE.MeshBasicMaterial;
     ledAmber: THREE.MeshBasicMaterial;
     ledGreen: THREE.MeshBasicMaterial;
-    trophyGold: THREE.MeshToonMaterial;
-    trophySilver: THREE.MeshToonMaterial;
-    pedestalMarble: THREE.MeshToonMaterial;
+    trophyGold: THREE.MeshStandardMaterial;
+    trophySilver: THREE.MeshStandardMaterial;
+    pedestalMarble: THREE.MeshStandardMaterial;
     displayScreen: THREE.MeshBasicMaterial;
-    pinPaper: THREE.MeshToonMaterial;
-    chalkBoard: THREE.MeshToonMaterial;
-    rugNeutral: THREE.MeshToonMaterial;
-    lampShade: THREE.MeshToonMaterial;
-    slateDark: THREE.MeshToonMaterial;
-    ceilingBaffle: THREE.MeshToonMaterial;
+    pinPaper: THREE.MeshStandardMaterial;
+    chalkBoard: THREE.MeshStandardMaterial;
+    rugNeutral: THREE.MeshStandardMaterial;
+    lampShade: THREE.MeshStandardMaterial;
+    slateDark: THREE.MeshStandardMaterial;
+    ceilingBaffle: THREE.MeshStandardMaterial;
   };
-  bookMats: THREE.MeshToonMaterial[];
-  rugMatCache: Map<string, THREE.MeshToonMaterial>;
-  bezelMatCache: Map<string, THREE.MeshToonMaterial>;
+  bookMats: THREE.MeshStandardMaterial[];
+  rugMatCache: Map<string, THREE.MeshStandardMaterial>;
+  bezelMatCache: Map<string, THREE.MeshStandardMaterial>;
   accentMatCache: Map<string, THREE.MeshBasicMaterial>;
   disposables: Array<THREE.BufferGeometry | THREE.Material>;
 }
 
 export function createArchitectureKitResources(
-  lib: NocturneMaterialLibrary,
+  _lib: NocturneMaterialLibrary,
 ): ArchitectureKitResources {
   const disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
@@ -222,18 +222,25 @@ export function createArchitectureKitResources(
     return m;
   };
 
-  const toon = (color: number, emissive = 0x000000, emissiveIntensity = 0) =>
+  const pbr = (
+    color: number,
+    roughness = 0.58,
+    metalness = 0.12,
+    emissive = 0x000000,
+    emissiveIntensity = 0,
+  ) =>
     trackMat(
-      new THREE.MeshToonMaterial({
+      new THREE.MeshStandardMaterial({
         color,
+        roughness,
+        metalness,
         emissive,
         emissiveIntensity,
-        gradientMap: lib.toonGradient,
       }),
     );
 
-  const bookPalette = [0x8b4a3d, 0x466362, 0x5c5378, 0xb88f4c, 0x3f5469, 0x765242];
-  const bookMats = bookPalette.map((hex) => toon(hex));
+  const bookPalette = [0x3b5c7d, 0x2c4b59, 0x4b4668, 0x73634a, 0x2d3f54, 0x4f4448];
+  const bookMats = bookPalette.map((hex) => pbr(hex, 0.72, 0.05));
 
   return {
     geos: {
@@ -245,29 +252,29 @@ export function createArchitectureKitResources(
       bollDodec: trackGeo(new THREE.DodecahedronGeometry(0.5, 1)),
     },
     mats: {
-      foliageDeep: toon(0x3a6443),
-      foliageMid: toon(0x528056),
-      foliageBright: toon(0x709e69),
-      soil: toon(0x3b2c23),
-      ceramic: toon(0xd8cbb8),
-      upholsterySlate: toon(0x4b5563),
-      upholsteryMoss: toon(0x496152),
-      upholsteryPlum: toon(0x5d4c68),
-      serverBody: toon(0x283142),
-      serverTrim: toon(0x46546b),
-      ledCyan: trackMat(new THREE.MeshBasicMaterial({ color: 0x3b8f9e })),
-      ledAmber: trackMat(new THREE.MeshBasicMaterial({ color: 0xd9873b })),
-      ledGreen: trackMat(new THREE.MeshBasicMaterial({ color: 0x3d8a6d })),
-      trophyGold: toon(0xd4a44a, 0xc78d2c, 0.08),
-      trophySilver: toon(0xc4d0de),
-      pedestalMarble: toon(0xe8e0d2),
-      displayScreen: trackMat(new THREE.MeshBasicMaterial({ color: 0x1d2436 })),
-      pinPaper: toon(0xf5ede0),
-      chalkBoard: toon(0x2f4b47),
-      rugNeutral: toon(0xe5d7bc),
-      lampShade: toon(0xfff1cf, 0xffd58a, 0.3),
-      slateDark: toon(0x2d3548),
-      ceilingBaffle: toon(0xcabaa5),
+      foliageDeep: pbr(0x1f4f38, 0.84, 0.0),
+      foliageMid: pbr(0x2c6648, 0.82, 0.0),
+      foliageBright: pbr(0x3e7d58, 0.8, 0.0),
+      soil: pbr(0x22262e, 0.92, 0.0),
+      ceramic: pbr(0xd4dce6, 0.34, 0.18),
+      upholsterySlate: pbr(0x2e3a4d, 0.72, 0.06),
+      upholsteryMoss: pbr(0x2c4d44, 0.74, 0.05),
+      upholsteryPlum: pbr(0x413859, 0.72, 0.06),
+      serverBody: pbr(0x182130, 0.38, 0.72),
+      serverTrim: pbr(0x3a4d68, 0.28, 0.82),
+      ledCyan: trackMat(new THREE.MeshBasicMaterial({ color: 0x38d6f5 })),
+      ledAmber: trackMat(new THREE.MeshBasicMaterial({ color: 0xf59e3d })),
+      ledGreen: trackMat(new THREE.MeshBasicMaterial({ color: 0x34d399 })),
+      trophyGold: pbr(0xd4a84f, 0.22, 0.92, 0xc78d2c, 0.06),
+      trophySilver: pbr(0xc8d4e3, 0.18, 0.94),
+      pedestalMarble: pbr(0x2a3548, 0.32, 0.35),
+      displayScreen: trackMat(new THREE.MeshBasicMaterial({ color: 0x0e1626 })),
+      pinPaper: pbr(0xdce6f2, 0.65, 0.04),
+      chalkBoard: pbr(0x182436, 0.42, 0.25),
+      rugNeutral: pbr(0x263144, 0.88, 0.02),
+      lampShade: pbr(0xeef6ff, 0.22, 0.1, 0x99d6ff, 0.38),
+      slateDark: pbr(0x1b2434, 0.44, 0.42),
+      ceilingBaffle: pbr(0x28354a, 0.4, 0.56),
     },
     bookMats,
     rugMatCache: new Map(),
@@ -279,14 +286,15 @@ export function createArchitectureKitResources(
 
 function getCachedToon(
   kit: ArchitectureKitResources,
-  lib: NocturneMaterialLibrary,
+  _lib: NocturneMaterialLibrary,
   hex: string,
-): THREE.MeshToonMaterial {
+): THREE.MeshStandardMaterial {
   const existing = kit.rugMatCache.get(hex);
   if (existing) return existing;
-  const mat = new THREE.MeshToonMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(hex),
-    gradientMap: lib.toonGradient,
+    roughness: 0.78,
+    metalness: 0.08,
   });
   kit.rugMatCache.set(hex, mat);
   kit.disposables.push(mat);
@@ -295,25 +303,26 @@ function getCachedToon(
 
 function getCachedBezel(
   kit: ArchitectureKitResources,
-  lib: NocturneMaterialLibrary,
+  _lib: NocturneMaterialLibrary,
   style: DistrictArchitecturalIdentity['bezelStyle'],
-): THREE.MeshToonMaterial {
+): THREE.MeshStandardMaterial {
   const existing = kit.bezelMatCache.get(style);
   if (existing) return existing;
   const colorMap: Record<DistrictArchitecturalIdentity['bezelStyle'], number> = {
-    'civic-bronze': 0x6e5436,
-    'studio-titanium': 0x364054,
-    'ops-slate': 0x373c57,
-    'archive-walnut': 0x523828,
-    'observatory-brass': 0x7a6038,
-    'commons-oak': 0x694c34,
-    'arena-graphite': 0x2b3142,
-    'exchange-marble': 0x464e5c,
-    'academy-ash': 0x4f463d,
+    'civic-bronze': 0x5c6678,
+    'studio-titanium': 0x3a4a63,
+    'ops-slate': 0x2c364d,
+    'archive-walnut': 0x2b3b52,
+    'observatory-brass': 0x5d6e82,
+    'commons-oak': 0x3e4d63,
+    'arena-graphite': 0x1c2536,
+    'exchange-marble': 0x425066,
+    'academy-ash': 0x38465a,
   };
-  const mat = new THREE.MeshToonMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     color: colorMap[style],
-    gradientMap: lib.toonGradient,
+    roughness: 0.28,
+    metalness: 0.82,
   });
   kit.bezelMatCache.set(style, mat);
   kit.disposables.push(mat);

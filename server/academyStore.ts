@@ -32,6 +32,16 @@ import {
   summarizePlanLessonProgress,
   type AcademyPlanProfileSnapshot,
 } from '../src/lib/academyPlanHistory.ts';
+import {
+  MENTOR_CODE_MAX_CHARS,
+  MENTOR_PREVIEW_STORE_MAX_MESSAGES,
+  MENTOR_PROMPT_MAX_CHARS,
+  MENTOR_PROMPT_MIN_CHARS,
+  buildMentorAssistantTimestamp,
+  buildMentorHistoryPage,
+  mergeMentorMessages,
+  parseMentorHistoryQueryParams,
+} from '../src/lib/academyMentorHistory.ts';
 import { evaluateAcademySubmissionPlan } from '../src/lib/academyEvaluation.ts';
 import {
   SAFE_VIDEO_ID_RE,
@@ -142,8 +152,8 @@ const submissionSchema = z.object({
 
 const mentorAskSchema = z.object({
   mode: z.enum(['explain', 'step_by_step', 'debug', 'line_by_line', 'hint', 'review']).default('explain'),
-  prompt: z.string().min(2).max(2000),
-  code: z.string().max(8000).optional(),
+  prompt: z.string().trim().min(MENTOR_PROMPT_MIN_CHARS).max(MENTOR_PROMPT_MAX_CHARS),
+  code: z.string().max(MENTOR_CODE_MAX_CHARS).optional(),
   lessonId: z.string().max(80).nullable().optional(),
 });
 
@@ -786,7 +796,9 @@ export function registerAcademyRoutes(
       .filter((item) => item.attempts > 0 && (item.masteryScore < 65 || item.needsRevision))
       .sort((a, b) => a.masteryScore - b.masteryScore)
       .slice(0, 5);
-    const recentMentor = viewer ? (mentorByUser.get(viewer.id) ?? []).slice(-12) : [];
+    const recentMentor = viewer
+      ? mergeMentorMessages([], mentorByUser.get(viewer.id) ?? []).slice(-12)
+      : [];
 
     res.setHeader('Cache-Control', 'no-store');
     res.json({
@@ -1467,9 +1479,36 @@ export function registerAcademyRoutes(
   app.get('/api/academy/mentor/messages', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
+    const parsedQuery = parseMentorHistoryQueryParams({
+      limit: req.query.limit,
+      before: req.query.before,
+    });
+    if (!parsedQuery.ok) {
+      res.status(400).json({ error: parsedQuery.error });
+      return;
+    }
+    const { limit, cursor } = parsedQuery;
+    const ownedDesc = (mentorByUser.get(user.id) ?? [])
+      .slice()
+      .sort((a, b) => {
+        if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt ? -1 : 1;
+        if (a.id === b.id) return 0;
+        return a.id > b.id ? -1 : 1;
+      });
+    const filteredDesc = cursor
+      ? ownedDesc.filter(
+          (row) =>
+            row.createdAt < cursor.createdAt ||
+            (row.createdAt === cursor.createdAt && row.id < cursor.id),
+        )
+      : ownedDesc;
+    const page = buildMentorHistoryPage(filteredDesc.slice(0, limit + 1), limit);
     res.setHeader('Cache-Control', 'no-store');
     res.json({
-      messages: mentorByUser.get(user.id) ?? [],
+      messages: page.messages,
+      hasMore: page.hasMore,
+      nextCursor: page.nextCursor,
+      limit: page.limit,
       status: buildPublicAiStatus(),
     });
   });
@@ -1534,11 +1573,11 @@ export function registerAcademyRoutes(
       lessonId: lessonInfo?.lesson.id ?? null,
       provider: reply.provider,
       isLiveAi: reply.isLiveAi,
-      createdAt: new Date().toISOString(),
+      createdAt: buildMentorAssistantTimestamp(userMsg.createdAt),
     };
 
     const thread = mentorByUser.get(user.id) ?? [];
-    mentorByUser.set(user.id, [...thread, userMsg, assistantMsg].slice(-80));
+    mentorByUser.set(user.id, mergeMentorMessages(thread, [userMsg, assistantMsg]).slice(-MENTOR_PREVIEW_STORE_MAX_MESSAGES));
 
     res.status(201).json({
       userMessage: userMsg,

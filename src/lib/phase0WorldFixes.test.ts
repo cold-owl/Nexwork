@@ -75,15 +75,16 @@ test('hover vehicle aligns thruster cores rearward, grounds underglow, anchors t
   }
 });
 
-test('hover vehicle materials use a shared 4-band toon gradientMap matching the character rig', () => {
+test('hover vehicle materials use clearcoated aerospace PBR materials matching the sci-fi megacity', () => {
   const rig = createHoverVehicle();
   try {
     const hull = rig.root.getObjectByName('vehicle-main-hull') as {
-      material: { gradientMap?: { image?: { width?: number } } | null };
+      material: { isMeshPhysicalMaterial?: boolean; clearcoat?: number; metalness?: number };
     } | undefined;
     assert.ok(hull, 'vehicle-main-hull must exist');
-    assert.ok(hull.material.gradientMap, 'hull MeshToonMaterial must bind a toon gradientMap');
-    assert.equal(hull.material.gradientMap?.image?.width, 4);
+    assert.equal(hull.material.isMeshPhysicalMaterial, true, 'hull must use MeshPhysicalMaterial');
+    assert.ok((hull.material.clearcoat ?? 0) >= 0.9, 'hull must have clearcoat lacquer reflection');
+    assert.ok((hull.material.metalness ?? 0) >= 0.7, 'hull must have metallic aerospace reflectance');
   } finally {
     rig.dispose();
   }

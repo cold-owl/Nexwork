@@ -21575,6 +21575,115 @@ function buildRestoreExplanationMessage(version, summary, alreadyActive) {
   return `Restored curriculum v${version} without regenerating it with AI. This version has no saved lesson progress yet. Progress from your other plan versions remains preserved separately under their own lesson IDs and is never merged by title.`;
 }
 
+// src/lib/academyMentorHistory.ts
+var MENTOR_HISTORY_MIN_LIMIT = 1;
+var MENTOR_HISTORY_DEFAULT_LIMIT = 20;
+var MENTOR_HISTORY_MAX_LIMIT = 50;
+var MENTOR_PREVIEW_STORE_MAX_MESSAGES = 500;
+var MENTOR_PROMPT_MIN_CHARS = 2;
+var MENTOR_PROMPT_MAX_CHARS = 2e3;
+var MENTOR_CODE_MAX_CHARS = 8e3;
+var MENTOR_CURSOR_MAX_LENGTH = 256;
+var MENTOR_CURSOR_ID_RE = /^[A-Za-z0-9_-]{3,80}$/;
+var MENTOR_ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+var POSITIVE_INT_RE = /^\d+$/;
+function encodeMentorCursor(cursor) {
+  const payload = `${cursor.createdAt}|${cursor.id}`;
+  const encoded = btoa(payload);
+  return encoded.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+function decodeMentorCursor(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MENTOR_CURSOR_MAX_LENGTH) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(trimmed)) return null;
+  const padded = trimmed.replace(/-/g, "+").replace(/_/g, "/");
+  const padLen = (4 - padded.length % 4) % 4;
+  let decoded = "";
+  try {
+    decoded = atob(padded + "=".repeat(padLen));
+  } catch {
+    return null;
+  }
+  const sep = decoded.indexOf("|");
+  if (sep <= 0 || decoded.indexOf("|", sep + 1) !== -1) return null;
+  const createdAt = decoded.slice(0, sep);
+  const id = decoded.slice(sep + 1);
+  if (!MENTOR_ISO_TS_RE.test(createdAt) || Number.isNaN(Date.parse(createdAt))) return null;
+  if (!MENTOR_CURSOR_ID_RE.test(id)) return null;
+  return { createdAt, id };
+}
+function parseMentorHistoryQueryParams(params) {
+  let limit = MENTOR_HISTORY_DEFAULT_LIMIT;
+  if (params.limit !== void 0 && params.limit !== null && String(params.limit).trim() !== "") {
+    const rawLimit = typeof params.limit === "string" ? params.limit.trim() : String(params.limit);
+    if (!POSITIVE_INT_RE.test(rawLimit)) {
+      return {
+        ok: false,
+        error: `Invalid limit parameter. Provide an integer between ${MENTOR_HISTORY_MIN_LIMIT} and ${MENTOR_HISTORY_MAX_LIMIT}.`
+      };
+    }
+    const parsedLimit = Number(rawLimit);
+    if (!Number.isSafeInteger(parsedLimit) || parsedLimit < MENTOR_HISTORY_MIN_LIMIT || parsedLimit > MENTOR_HISTORY_MAX_LIMIT) {
+      return {
+        ok: false,
+        error: `limit must be between ${MENTOR_HISTORY_MIN_LIMIT} and ${MENTOR_HISTORY_MAX_LIMIT}.`
+      };
+    }
+    limit = parsedLimit;
+  }
+  let cursor = null;
+  if (params.before !== void 0 && params.before !== null && String(params.before).trim() !== "") {
+    if (typeof params.before !== "string") {
+      return { ok: false, error: "Invalid pagination cursor." };
+    }
+    const decoded = decodeMentorCursor(params.before);
+    if (!decoded) {
+      return { ok: false, error: "Invalid or corrupted pagination cursor." };
+    }
+    cursor = decoded;
+  }
+  return { ok: true, limit, cursor };
+}
+function buildMentorAssistantTimestamp(userCreatedAtIso, nowMs = Date.now()) {
+  const userMs = Date.parse(userCreatedAtIso);
+  if (Number.isNaN(userMs)) return new Date(nowMs).toISOString();
+  return new Date(Math.max(nowMs, userMs + 1)).toISOString();
+}
+function compareMentorMessages(a, b) {
+  const aMs = Date.parse(a.createdAt);
+  const bMs = Date.parse(b.createdAt);
+  if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) {
+    return aMs - bMs;
+  }
+  if (a.createdAt !== b.createdAt) {
+    return a.createdAt < b.createdAt ? -1 : 1;
+  }
+  if (a.role !== b.role) {
+    return a.role === "user" ? -1 : 1;
+  }
+  if (a.id === b.id) return 0;
+  return a.id < b.id ? -1 : 1;
+}
+function mergeMentorMessages(existing, incoming) {
+  const byId = /* @__PURE__ */ new Map();
+  for (const msg of existing) {
+    if (msg && msg.id) byId.set(msg.id, msg);
+  }
+  for (const msg of incoming) {
+    if (msg && msg.id) byId.set(msg.id, msg);
+  }
+  return Array.from(byId.values()).sort(compareMentorMessages);
+}
+function buildMentorHistoryPage(rowsDesc, limit) {
+  const hasMore = rowsDesc.length > limit;
+  const pageDesc = rowsDesc.slice(0, limit);
+  const oldest = pageDesc.length > 0 ? pageDesc[pageDesc.length - 1] : null;
+  const nextCursor = hasMore && oldest ? encodeMentorCursor({ createdAt: oldest.createdAt, id: oldest.id }) : null;
+  const messages = mergeMentorMessages([], pageDesc);
+  return { messages, hasMore, nextCursor, limit };
+}
+
 // src/lib/academyEvaluation.ts
 function buildAdvisoryDisclaimer(kind) {
   switch (kind) {
@@ -22307,8 +22416,8 @@ var submissionSchema = z6.object({
 });
 var mentorAskSchema = z6.object({
   mode: z6.enum(["explain", "step_by_step", "debug", "line_by_line", "hint", "review"]).default("explain"),
-  prompt: z6.string().min(2).max(2e3),
-  code: z6.string().max(8e3).optional(),
+  prompt: z6.string().trim().min(MENTOR_PROMPT_MIN_CHARS).max(MENTOR_PROMPT_MAX_CHARS),
+  code: z6.string().max(MENTOR_CODE_MAX_CHARS).optional(),
   lessonId: z6.string().max(80).nullable().optional()
 });
 var forumCreateSchema = z6.object({
@@ -22823,7 +22932,7 @@ function registerAcademyRoutes(app, store2, requireAuth2) {
       }
     }
     const revisionConcepts = Object.values(mastery).filter((item) => item.attempts > 0 && (item.masteryScore < 65 || item.needsRevision)).sort((a, b) => a.masteryScore - b.masteryScore).slice(0, 5);
-    const recentMentor = viewer ? (mentorByUser.get(viewer.id) ?? []).slice(-12) : [];
+    const recentMentor = viewer ? mergeMentorMessages([], mentorByUser.get(viewer.id) ?? []).slice(-12) : [];
     res.setHeader("Cache-Control", "no-store");
     res.json({
       signedIn: Boolean(viewer),
@@ -23433,9 +23542,30 @@ ${evalPlan.disclaimer}`;
   app.get("/api/academy/mentor/messages", (req, res) => {
     const user = requireAuth2(req, res);
     if (!user) return;
+    const parsedQuery = parseMentorHistoryQueryParams({
+      limit: req.query.limit,
+      before: req.query.before
+    });
+    if (!parsedQuery.ok) {
+      res.status(400).json({ error: parsedQuery.error });
+      return;
+    }
+    const { limit, cursor } = parsedQuery;
+    const ownedDesc = (mentorByUser.get(user.id) ?? []).slice().sort((a, b) => {
+      if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt ? -1 : 1;
+      if (a.id === b.id) return 0;
+      return a.id > b.id ? -1 : 1;
+    });
+    const filteredDesc = cursor ? ownedDesc.filter(
+      (row) => row.createdAt < cursor.createdAt || row.createdAt === cursor.createdAt && row.id < cursor.id
+    ) : ownedDesc;
+    const page = buildMentorHistoryPage(filteredDesc.slice(0, limit + 1), limit);
     res.setHeader("Cache-Control", "no-store");
     res.json({
-      messages: mentorByUser.get(user.id) ?? [],
+      messages: page.messages,
+      hasMore: page.hasMore,
+      nextCursor: page.nextCursor,
+      limit: page.limit,
       status: buildPublicAiStatus()
     });
   });
@@ -23495,10 +23625,10 @@ ${evalPlan.disclaimer}`;
       lessonId: lessonInfo?.lesson.id ?? null,
       provider: reply.provider,
       isLiveAi: reply.isLiveAi,
-      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      createdAt: buildMentorAssistantTimestamp(userMsg.createdAt)
     };
     const thread = mentorByUser.get(user.id) ?? [];
-    mentorByUser.set(user.id, [...thread, userMsg, assistantMsg].slice(-80));
+    mentorByUser.set(user.id, mergeMentorMessages(thread, [userMsg, assistantMsg]).slice(-MENTOR_PREVIEW_STORE_MAX_MESSAGES));
     res.status(201).json({
       userMessage: userMsg,
       assistantMessage: assistantMsg,

@@ -76,7 +76,7 @@ export interface BuiltMegabuilding {
   elevatorRig: ElevatorRig;
   interactableMeshes: THREE.Mesh[];
   displayHandles: BuiltWorldDisplayHandle[];
-  occupancyMats: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial>;
+  occupancyMats: THREE.MeshStandardMaterial[];
 }
 
 export interface BuiltMegabuildingInterior {
@@ -86,7 +86,7 @@ export interface BuiltMegabuildingInterior {
   elevatorRig: ElevatorRig;
   interactableMeshes: THREE.Mesh[];
   displayHandles: BuiltWorldDisplayHandle[];
-  occupancyMats: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial>;
+  occupancyMats: THREE.MeshStandardMaterial[];
   estimatedBytes: number;
   resourceCounts: {
     geometries: number;
@@ -178,7 +178,7 @@ function pickPalette(spec: MegabuildingSpec, mats: NocturneMaterialLibrary) {
   };
 }
 
-/** Generate a crisp illustrated vellum architectural inscription plaque matching the sketchbook palette */
+/** Generate a sleek smoked-obsidian holographic architectural signage plaque */
 export function makeSignageTexture(
   title: string,
   subtitle: string,
@@ -192,50 +192,58 @@ export function makeSignageTexture(
   const sy = c.height / 148;
   const ctx = c.getContext('2d')!;
 
-  // Warm parchment vellum plaque base (from unified SIGNAGE_PLAQUE_STYLE)
-  const bg = ctx.createLinearGradient(0, 0, 0, c.height);
+  // Smoked obsidian glass backing gradient (from unified SIGNAGE_PLAQUE_STYLE)
+  const bg = ctx.createLinearGradient(0, 0, c.width, c.height);
   bg.addColorStop(0, SIGNAGE_PLAQUE_STYLE.vellumTopHex);
   bg.addColorStop(1, SIGNAGE_PLAQUE_STYLE.vellumBottomHex);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, c.width, c.height);
 
-  // Subtle horizontal sketchbook ruling lines
+  // Faint holographic scanline lattice
   ctx.strokeStyle = SIGNAGE_PLAQUE_STYLE.rulingLineCss;
   ctx.lineWidth = 1;
-  for (let y = 18 * sy; y < c.height; y += 16 * sy) {
+  for (let y = 12 * sy; y < c.height; y += 10 * sy) {
     ctx.beginPath();
-    ctx.moveTo(14 * sx, y);
-    ctx.lineTo(c.width - 14 * sx, y);
+    ctx.moveTo(0, y);
+    ctx.lineTo(c.width, y);
     ctx.stroke();
   }
 
-  // Hand-inked outer & inset frame borders
+  // Machined metallic outer frame & subtle inner hairline
   ctx.strokeStyle = SIGNAGE_PLAQUE_STYLE.inkBorderHex;
-  ctx.lineWidth = Math.max(2, 6 * sx);
-  ctx.strokeRect(5 * sx, 5 * sy, c.width - 10 * sx, c.height - 10 * sy);
-  ctx.lineWidth = Math.max(1, 2 * sx);
-  ctx.strokeRect(16 * sx, 16 * sy, c.width - 32 * sx, c.height - 32 * sy);
+  ctx.lineWidth = Math.max(2, 4 * sx);
+  ctx.strokeRect(4 * sx, 4 * sy, c.width - 8 * sx, c.height - 8 * sy);
+  ctx.strokeStyle = 'rgba(158, 197, 227, 0.25)';
+  ctx.lineWidth = Math.max(1, 1.5 * sx);
+  ctx.strokeRect(14 * sx, 14 * sy, c.width - 28 * sx, c.height - 28 * sy);
 
-  // District accent vertical bar & bottom datum rule
-  ctx.fillStyle = accentCss;
-  ctx.fillRect(16 * sx, 16 * sy, Math.max(4, 12 * sx), c.height - 32 * sy);
-  ctx.fillRect(16 * sx, c.height - 22 * sy, c.width - 32 * sx, Math.max(2, 4 * sy));
-
-  // Brass corner mounting rivets
-  ctx.fillStyle = SIGNAGE_PLAQUE_STYLE.rivetBrassHex;
-  ctx.strokeStyle = SIGNAGE_PLAQUE_STYLE.inkBorderHex;
-  ctx.lineWidth = Math.max(1, 2 * sx);
-  for (const [rx, ry] of [
-    [32 * sx, 30 * sy],
-    [c.width - 32 * sx, 30 * sy],
-    [32 * sx, c.height - 30 * sy],
-    [c.width - 32 * sx, c.height - 30 * sy],
+  // Corner holographic targeting brackets
+  const bLen = 20 * sx;
+  ctx.strokeStyle = accentCss;
+  ctx.lineWidth = Math.max(2, 3 * sx);
+  for (const [cx, cy, dx, dy] of [
+    [14 * sx, 14 * sy, 1, 1],
+    [c.width - 14 * sx, 14 * sy, -1, 1],
+    [14 * sx, c.height - 14 * sy, 1, -1],
+    [c.width - 14 * sx, c.height - 14 * sy, -1, -1],
   ]) {
     ctx.beginPath();
-    ctx.arc(rx, ry, Math.max(2.5, 5 * sx), 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(cx + dx * bLen, cy);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx, cy + dy * bLen);
     ctx.stroke();
   }
+
+  // District accent vertical bar & thin glowing datum line
+  ctx.fillStyle = accentCss;
+  ctx.fillRect(16 * sx, 18 * sy, Math.max(4, 10 * sx), c.height - 36 * sy);
+  ctx.fillRect(16 * sx, c.height - 20 * sy, c.width - 32 * sx, Math.max(2, 3 * sy));
+
+  // Status indicator node in upper right
+  ctx.fillStyle = SIGNAGE_PLAQUE_STYLE.rivetBrassHex;
+  ctx.beginPath();
+  ctx.arc(c.width - 34 * sx, 34 * sy, Math.max(3, 5 * sx), 0, Math.PI * 2);
+  ctx.fill();
 
   // Dynamic font fit so long titles retain generous horizontal breathing room
   const maxTextW = c.width - 130 * sx;
@@ -512,12 +520,13 @@ export function buildEnclosedMegabuildingShell(
 
   const signTex = makeSignageTexture(spec.name, `PUBLIC ENTRY · EXIT · L1–L${spec.floors.length}`, accentHex);
   disposables.push(signTex);
-  const signMat = new THREE.MeshToonMaterial({
+  const signMat = new THREE.MeshStandardMaterial({
     map: signTex,
-    gradientMap: mats.toonGradient,
-    emissive: new THREE.Color('#fff7e6'),
+    roughness: 0.22,
+    metalness: 0.3,
+    emissive: new THREE.Color('#c8e8ff'),
     emissiveMap: signTex,
-    emissiveIntensity: 0.14,
+    emissiveIntensity: 0.42,
   });
   disposables.push(signMat);
   const signMesh = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(signW, signH)), signMat);
@@ -530,89 +539,772 @@ export function buildEnclosedMegabuildingShell(
   porticoGroup.add(insideSignMesh);
 
   addScaledBox(porticoGroup, unitBox, porticoWidth + 0.22, 0.08, 0.12, pal.accent, 0, porticoH + 1.38, porticoDepth + 0.08, false, false);
-  lod1Group.add(porticoGroup);
 
-  // Distinct Architectural Crown Silhouettes per District
+  // Distinctive sculptural entrance crown framing per district (strictly above porticoH + 1.4; zero collision impact)
   if (spec.style === 'rotunda-civic') {
-    const drumBase = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(18.6, 19.4, 2.2, 32)), pal.secondary);
-    drumBase.position.set(0, h + 1.6, 0);
-    lod3Group.add(drumBase);
-    const drum = new THREE.Mesh(
-      trackGeo(geos, new THREE.CylinderGeometry(17.2, 18.0, 7.6, 32, 1, true)),
+    const portalHalo = new THREE.Mesh(
+      trackGeo(geos, new THREE.TorusGeometry(porticoWidth * 0.44, 0.28, 8, 28, Math.PI)),
+      mats.titanium,
+    );
+    portalHalo.position.set(0, porticoH + 1.4, porticoDepth - 0.8);
+    porticoGroup.add(portalHalo);
+    const portalGlow = new THREE.Mesh(
+      trackGeo(geos, new THREE.TorusGeometry(porticoWidth * 0.44 + 0.36, 0.09, 6, 28, Math.PI)),
+      pal.accent,
+    );
+    portalGlow.position.set(0, porticoH + 1.4, porticoDepth - 0.65);
+    porticoGroup.add(portalGlow);
+  } else if (spec.style === 'cantilever-studio') {
+    const fin = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(porticoWidth + 5.2, 0.42, 4.6)), mats.titanium);
+    fin.rotation.z = 0.07;
+    fin.position.set(1.4, porticoH + 2.6, porticoDepth * 0.62);
+    porticoGroup.add(fin);
+    addScaledBox(porticoGroup, unitBox, 0.28, 2.2, 4.2, pal.accent, -porticoWidth * 0.46, porticoH + 2.1, porticoDepth * 0.62, false, false);
+  } else if (spec.style === 'terraced-court') {
+    for (let si = 0; si < 3; si++) {
+      const sw = porticoWidth * (0.94 - si * 0.22);
+      addScaledBox(porticoGroup, unitBox, sw, 0.32, 3.2 - si * 0.6, mats.titanium, 0, porticoH + 1.7 + si * 0.62, porticoDepth - 1.2 - si * 0.9, true, false);
+      addScaledBox(porticoGroup, unitBox, sw + 0.2, 0.08, 0.14, pal.accent, 0, porticoH + 1.88 + si * 0.62, porticoDepth + 0.42 - si * 1.2, false, false);
+    }
+  } else if (spec.style === 'clerestory-archive') {
+    const pedR = porticoWidth * 0.52;
+    const pediment = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(pedR, pedR, 2.4, 3)), mats.bronze);
+    pediment.rotation.set(Math.PI * 0.5, Math.PI, 0);
+    pediment.scale.set(1, 1, 0.26);
+    pediment.position.set(0, porticoH + 1.65 + pedR * 0.13, porticoDepth - 0.6);
+    porticoGroup.add(pediment);
+    addScaledBox(porticoGroup, unitBox, porticoWidth + 0.8, 0.24, 2.4, mats.darkBronzeFin, 0, porticoH + 1.55, porticoDepth - 0.5, true, false);
+  } else if (spec.style === 'panoramic-observatory') {
+    const sensorArc = new THREE.Mesh(
+      trackGeo(geos, new THREE.TorusGeometry(porticoWidth * 0.48, 0.22, 8, 30, Math.PI)),
+      mats.satinAluminium,
+    );
+    sensorArc.scale.set(1, 0.42, 1);
+    sensorArc.position.set(0, porticoH + 1.5, porticoDepth - 0.5);
+    porticoGroup.add(sensorArc);
+    const lens = new THREE.Mesh(trackGeo(geos, new THREE.SphereGeometry(0.45, 10, 8)), mats.neonCyan);
+    lens.position.set(0, porticoH + 3.4, porticoDepth - 0.4);
+    porticoGroup.add(lens);
+  } else if (spec.style === 'timber-commons') {
+    for (let bi = -3; bi <= 3; bi++) {
+      addScaledBox(porticoGroup, unitBox, 0.34, 0.36, 4.6, mats.warmTimber, bi * (porticoWidth * 0.13), porticoH + 1.85, porticoDepth * 0.66, true, false);
+    }
+    addScaledBox(porticoGroup, unitBox, porticoWidth * 0.92, 0.22, 0.38, mats.foliageCanopy, 0, porticoH + 2.18, porticoDepth - 0.5, false, false);
+  } else if (spec.style === 'arena-frontier') {
+    for (const sgn of [-1, 1]) {
+      addScaledBox(porticoGroup, unitBox, 0.85, 2.8, 1.8, mats.gunmetal, sgn * (porticoWidth * 0.45), porticoH + 2.7, porticoDepth - 1.1, true, false);
+    }
+    addScaledBox(porticoGroup, unitBox, porticoWidth * 0.96, 0.68, 1.6, mats.titanium, 0, porticoH + 3.9, porticoDepth - 1.1, true, false);
+    addScaledBox(porticoGroup, unitBox, porticoWidth * 0.72, 0.14, 0.24, mats.neonAmber, 0, porticoH + 4.3, porticoDepth - 0.22, false, false);
+  } else if (spec.style === 'vault-exchange') {
+    for (const sgn of [-1, 1]) {
+      const blade = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(0.48, 3.8, 2.4)), mats.bronze);
+      blade.rotation.z = sgn * -0.18;
+      blade.position.set(sgn * (porticoWidth * 0.46), porticoH + 3.1, porticoDepth - 0.9);
+      porticoGroup.add(blade);
+    }
+    addScaledBox(porticoGroup, unitBox, porticoWidth * 0.86, 0.42, 1.4, mats.titanium, 0, porticoH + 4.4, porticoDepth - 0.9, true, false);
+  } else if (spec.style === 'academy-quad') {
+    const atriumVault = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(porticoWidth * 0.44, porticoWidth * 0.44, porticoDepth * 0.92, 16, 1, true, 0, Math.PI)),
       mats.structuralGlass,
     );
-    drum.position.set(0, h + 6.4, 0);
-    lod3Group.add(drum);
-    for (let mi = 0; mi < 16; mi++) {
-      const a = (mi / 16) * Math.PI * 2;
-      shellBatcher.addBox(unitBox, pal.fin, 0.48, 8.0, 0.72, Math.cos(a) * 17.6, h + 6.4, Math.sin(a) * 17.6, { rotY: -a, castShadow: true, receiveShadow: false });
+    atriumVault.rotation.set(0, Math.PI * 0.5, Math.PI * 0.5);
+    atriumVault.scale.set(0.36, 1, 1);
+    atriumVault.position.set(0, porticoH + 1.4, porticoDepth * 0.5);
+    porticoGroup.add(atriumVault);
+    for (const rz of [0.22, 0.54, 0.86]) {
+      const rib = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(porticoWidth * 0.45, 0.18, 6, 20, Math.PI)), mats.titanium);
+      rib.scale.set(1, 0.37, 1);
+      rib.position.set(0, porticoH + 1.4, porticoDepth * rz);
+      porticoGroup.add(rib);
     }
-    const ringTop = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(17.4, 0.85, 10, 48)), pal.trim);
+  }
+
+  lod1Group.add(porticoGroup);
+
+  // ── STAGE 3: Nine Unmistakable Futuristic District Architectural Complexes (strictly above roof h; zero physics impact) ──
+  if (spec.style === 'rotunda-civic') {
+    // CENTRAL NEXUS — Monumental Futuristic City Hub: sculptural cathedral dome, exoskeleton arches,
+    // double cantilevered observation halos, flaring aerodynamic core spire, and 4 corner transit pylons
+    const drumBase = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(20.6, 22.8, 3.6, 32)), pal.secondary);
+    drumBase.position.set(0, h + 2.0, 0);
+    lod3Group.add(drumBase);
+    const drum = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(18.6, 19.6, 11.0, 32, 1, true)),
+      mats.structuralGlass,
+    );
+    drum.position.set(0, h + 8.6, 0);
+    lod3Group.add(drum);
+    for (let mi = 0; mi < 20; mi++) {
+      const a = (mi / 20) * Math.PI * 2;
+      shellBatcher.addBox(unitBox, pal.fin, 0.48, 11.4, 0.9, Math.cos(a) * 19.0, h + 8.6, Math.sin(a) * 19.0, { rotY: -a, castShadow: true, receiveShadow: false });
+    }
+    const ringTop = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(19.0, 1.15, 10, 48)), mats.titanium);
     ringTop.rotation.x = Math.PI / 2;
-    ringTop.position.set(0, h + 10.4, 0);
+    ringTop.position.set(0, h + 14.0, 0);
     lod3Group.add(ringTop);
-    const accentCrown = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(18.1, 0.16, 6, 48)), pal.accent);
-    accentCrown.rotation.x = Math.PI / 2;
-    accentCrown.position.set(0, h + 10.4, 0);
-    lod0Group.add(accentCrown);
+    // Luminous sculpted civic cupola dome cradled inside exoskeleton ribs
+    const dome = new THREE.Mesh(
+      trackGeo(geos, new THREE.SphereGeometry(18.4, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+      mats.satinAluminium,
+    );
+    dome.position.set(0, h + 13.8, 0);
+    dome.scale.set(1, 0.86, 1);
+    lod3Group.add(dome);
+    // Four soaring parabolic titanium exoskeleton arches cradling the spire complex
+    for (let ai = 0; ai < 4; ai++) {
+      const ang = (ai / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const arch = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(32, 1.85, 8, 32, Math.PI * 0.5)), mats.titanium);
+      arch.rotation.y = -ang;
+      arch.position.set(0, h + 14.0, 0);
+      arch.scale.set(1.12, 1.72, 1);
+      lod3Group.add(arch);
+    }
+    // Lower monumental cantilevered transit & sky-observation halo
+    const skyHalo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(26.0, 1.9, 10, 48)), mats.satinAluminium);
+    skyHalo.rotation.x = Math.PI / 2;
+    skyHalo.position.set(0, h + 44.0, 0);
+    lod3Group.add(skyHalo);
+    const skyHaloGlass = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(26.8, 25.0, 4.4, 36, 1, true)), mats.structuralGlass);
+    skyHaloGlass.position.set(0, h + 46.6, 0);
+    lod3Group.add(skyHaloGlass);
+    const accentHalo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(27.4, 0.42, 6, 48)), pal.accent);
+    accentHalo.rotation.x = Math.PI / 2;
+    accentHalo.position.set(0, h + 44.0, 0);
+    lod3Group.add(accentHalo);
+    // Mid observation disc halo
+    const midHalo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(16.2, 1.25, 8, 36)), mats.titanium);
+    midHalo.rotation.x = Math.PI / 2;
+    midHalo.position.set(0, h + 68.0, 0);
+    lod3Group.add(midHalo);
+    // Soaring tiered crystalline central spire core with 4 flaring wing-fins
+    const midCore = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(7.2, 11.4, 42, 12)), mats.arcologyCladding);
+    midCore.position.set(0, h + 44.0, 0);
+    lod3Group.add(midCore);
+    const upperCore = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(3.6, 7.0, 38, 12)), mats.structuralGlass);
+    upperCore.position.set(0, h + 80.0, 0);
+    lod3Group.add(upperCore);
+    for (let fi = 0; fi < 4; fi++) {
+      const fa = (fi / 4) * Math.PI * 2;
+      const fin = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(1.25, 76, 5.4)), mats.titanium);
+      fin.rotation.y = -fa;
+      fin.position.set(Math.cos(fa) * 7.2, h + 62.0, Math.sin(fa) * 7.2);
+      lod3Group.add(fin);
+    }
+    // Upper glowing crown ring & beacon spire reaching ~h + 132m
+    const crownHalo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(10.2, 0.52, 8, 32)), pal.accent);
+    crownHalo.rotation.x = Math.PI / 2;
+    crownHalo.position.set(0, h + 96.0, 0);
+    lod3Group.add(crownHalo);
+    const finial = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.28, 1.5, 32, 8)), mats.titanium);
+    finial.position.set(0, h + 115.0, 0);
+    lod3Group.add(finial);
+    const apexBeacon = new THREE.Mesh(trackGeo(geos, new THREE.SphereGeometry(1.85, 12, 10)), pal.accent);
+    apexBeacon.position.set(0, h + 131.5, 0);
+    lod3Group.add(apexBeacon);
+    // Four corner sculpted transit pylons linked by elevated sky-ring conduits
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const px = sx * (w * 0.37);
+        const pz = sz * (d * 0.35);
+        const pav = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(5.6, 7.6, 12.0, 8)), pal.secondary);
+        pav.position.set(px, h + 6.0, pz);
+        lod3Group.add(pav);
+        const capGlass = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(6.8, 5.6, 3.2, 8)), mats.structuralGlass);
+        capGlass.position.set(px, h + 13.4, pz);
+        lod3Group.add(capGlass);
+        const pylonRing = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(7.0, 0.32, 6, 20)), pal.accent);
+        pylonRing.rotation.x = Math.PI / 2;
+        pylonRing.position.set(px, h + 15.0, pz);
+        lod3Group.add(pylonRing);
+        const pylonMast = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.25, 0.7, 14, 6)), mats.titanium);
+        pylonMast.position.set(px, h + 21.8, pz);
+        lod3Group.add(pylonMast);
+      }
+    }
+    // Sweeping perimeter nexus transport beams tying the 4 corner pylons together
+    addBox(lod3Group, geos, w * 0.74, 1.4, 2.2, mats.satinAluminium, 0, h + 11.2, d * 0.35, false, false);
+    addBox(lod3Group, geos, w * 0.74, 1.4, 2.2, mats.satinAluminium, 0, h + 11.2, -d * 0.35, false, false);
+    addBox(lod3Group, geos, 2.2, 1.4, d * 0.7, mats.satinAluminium, w * 0.37, h + 11.2, 0, false, false);
+    addBox(lod3Group, geos, 2.2, 1.4, d * 0.7, mats.satinAluminium, -w * 0.37, h + 11.2, 0, false, false);
   } else if (spec.style === 'cantilever-studio') {
-    addBox(lod3Group, geos, w * 0.42, 7.5, d * 0.72, pal.secondary, -w * 0.24, h + 5.2, -4, true, true);
-    addScaledBox(lod1Group, unitBox, w * 0.36, 5.2, 0.25, mats.smokedGlass, -w * 0.24, h + 5.2, d * 0.36 - 4, false, false);
-    addBox(lod3Group, geos, 14, 34, 14, pal.primary, w * 0.34, h + 17, -d * 0.22, true, true);
-    addScaledBox(lod0Group, unitBox, 14.6, 0.3, 14.6, pal.accent, w * 0.34, h + 33.4, -d * 0.22, false, false);
+    // PROJECT DISTRICT — Creative Technology Campus: asymmetric glass towers, bold suspended studio volume,
+    // triple staggered skybridges, north-light exhibition sawtooths, and roof terrace garden
+    // Low sawtooth Exhibition Pavilion on West half
+    addBox(lod3Group, geos, w * 0.48, 8.8, d * 0.68, pal.secondary, -w * 0.21, h + 5.2, 0, true, true);
+    addScaledBox(lod1Group, unitBox, w * 0.44, 5.6, 0.3, mats.structuralGlass, -w * 0.21, h + 5.2, d * 0.34, false, false);
+    for (let si = 0; si < 4; si++) {
+      const rx = -w * 0.38 + si * 12.6;
+      const shed = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(4.4, 4.4, 46, 3)), mats.satinAluminium);
+      shed.rotation.z = Math.PI * 0.5;
+      shed.rotation.y = Math.PI * 0.5;
+      shed.position.set(rx, h + 11.2, -2);
+      lod3Group.add(shed);
+      const skylight = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(1.8, 3.2, 44)), mats.structuralGlass);
+      skylight.position.set(rx + 2.5, h + 11.6, -2);
+      lod3Group.add(skylight);
+    }
+    // Roof garden deck over central terrace
+    addScaledBox(lod3Group, unitBox, 26, 0.6, 28, mats.parkTurf, -w * 0.04, h + 1.4, d * 0.24, false, true);
+    // Primary sculpted Milestone Glass Tower (East-North)
+    const t1x = w * 0.31;
+    const t1z = -d * 0.14;
+    const t1 = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(8.4, 12.2, 62, 8)), mats.arcologyCladding);
+    t1.position.set(t1x, h + 31, t1z);
+    lod3Group.add(t1);
+    const t1Crown = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(6.2, 8.8, 18, 8)), mats.structuralGlass);
+    t1Crown.position.set(t1x, h + 70, t1z);
+    lod3Group.add(t1Crown);
+    const t1Ring = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(9.6, 0.42, 6, 24)), pal.accent);
+    t1Ring.rotation.x = Math.PI / 2;
+    t1Ring.position.set(t1x, h + 61.5, t1z);
+    lod3Group.add(t1Ring);
+    // Secondary slender curtain-wall Research Blade (Center-North)
+    const t2x = w * 0.04;
+    const t2z = -d * 0.22;
+    const t2 = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(11.5, 58, 16.5)), mats.cityTowerFacade);
+    t2.position.set(t2x, h + 29, t2z);
+    lod3Group.add(t2);
+    // Diagonal sliced architectural cap
+    const t2Cap = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(12.2, 1.4, 17.2)), mats.titanium);
+    t2Cap.rotation.z = 0.22;
+    t2Cap.position.set(t2x, h + 58.6, t2z);
+    lod3Group.add(t2Cap);
+    // Third Tower — South-East glass studio core supporting the cantilevered floating box
+    const t3x = w * 0.29;
+    const t3z = d * 0.24;
+    const t3 = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(13.5, 44, 13.5)), mats.cityTowerFacade);
+    t3.position.set(t3x, h + 22, t3z);
+    lod3Group.add(t3);
+    // Dramatic SUSPENDED glass creative studio box cantilevered boldly westward over the pavilion
+    const studioBox = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(34, 8.8, 15.5)), mats.structuralGlass);
+    studioBox.position.set(w * 0.07, h + 34, d * 0.22);
+    lod3Group.add(studioBox);
+    addBox(lod3Group, geos, 35.4, 1.1, 16.8, mats.titanium, w * 0.07, h + 38.8, d * 0.22, true, true);
+    addBox(lod3Group, geos, 35.4, 1.1, 16.8, mats.gunmetal, w * 0.07, h + 29.2, d * 0.22, true, true);
+    addScaledBox(lod3Group, unitBox, 35.4, 0.34, 0.36, pal.accent, w * 0.07, h + 28.6, d * 0.22 + 8.4, false, false);
+    // Diagonal tension struts cradling the suspended studio from the South-East core
+    for (const sz of [-5.8, 5.8]) {
+      const strut = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(1.1, 22, 1.1)), mats.titanium);
+      strut.rotation.z = 0.58;
+      strut.position.set(w * 0.16, h + 20, d * 0.22 + sz);
+      lod3Group.add(strut);
+    }
+    // Triple staggered glazed skybridges connecting the studio campus towers
+    for (const [bx1, bz1, bx2, bz2, by] of [
+      [t1x, t1z, t2x, t2z, 26],
+      [t1x, t1z, t2x, t2z, 46],
+      [t1x, t1z, t3x, t3z, 36],
+    ] as const) {
+      const len = Math.hypot(bx2 - bx1, bz2 - bz1);
+      const ang = Math.atan2(bz2 - bz1, bx2 - bx1);
+      const bGroup = new THREE.Group();
+      bGroup.position.set((bx1 + bx2) * 0.5, h + by, (bz1 + bz2) * 0.5);
+      bGroup.rotation.y = -ang;
+      const bridge = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(len, 3.8, 6.2)), mats.structuralGlass);
+      bGroup.add(bridge);
+      addScaledBox(bGroup, unitBox, len, 0.34, 6.6, pal.accent, 0, -2.0, 0, false, false);
+      lod3Group.add(bGroup);
+    }
+    // Sweeping vertical titanium sky-fin & antenna mast
+    addBox(lod3Group, geos, 2.8, 86, 20, mats.titanium, t1x + 8.0, h + 43, t1z, true, true);
+    const mast = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.28, 0.9, 26, 8)), pal.trim);
+    mast.position.set(t1x + 8.0, h + 98, t1z);
+    lod3Group.add(mast);
   } else if (spec.style === 'terraced-court') {
+    // TASK COURT — Dramatic Tiered Megastructure: 5 cantilevered stepped biophilic decks,
+    // sweeping curved solar-glass canopy, diagonal circulation tube, and monolithic command blade
     const terrColors = DISTRICT_ART_DIRECTION['task-court'].subWingHexes ?? ['#647087', '#3f68a8', '#6a58a8', '#3c7a62'];
-    terrColors.forEach((hex, idx) => {
-      const tx = -24 + idx * 16;
-      addBox(lod3Group, geos, 10, 6.5 + idx * 1.6, 12, pal.secondary, tx, h + 3.2 + idx * 0.8, -12, true, true);
-      const tMat = new THREE.MeshToonMaterial({
+    const tiers = 5;
+    for (let idx = 0; idx < tiers; idx++) {
+      const tx = -30 + idx * 14.8;
+      const th = 9.5 + idx * 7.8;
+      const tz = -16 + (idx % 2 === 0 ? 4 : -4);
+      const tw = 16.5 - idx * 0.4;
+      const td = 26 - idx * 1.4;
+      addBox(lod3Group, geos, tw, th, td, pal.secondary, tx, h + th * 0.5 + 0.6, tz, true, true);
+      // Cantilevered upper floor slab overhang creating unmistakable layered profile
+      addBox(lod3Group, geos, tw + 4.4, 1.4, td + 4.0, mats.titanium, tx, h + th + 0.4, tz, true, true);
+      addScaledBox(lod3Group, unitBox, tw + 2.8, 0.55, td + 2.4, mats.parkTurf, tx, h + th + 1.25, tz, false, true);
+      // Transparent perimeter sky-deck balustrades
+      addScaledBox(lod3Group, unitBox, tw + 4.0, 1.6, 0.22, mats.clearGlass, tx, h + th + 2.2, tz + (td + 3.6) * 0.5, false, false);
+      const hex = terrColors[idx % terrColors.length];
+      const tMat = new THREE.MeshStandardMaterial({
         color: hex,
         emissive: hex,
-        emissiveIntensity: 0.24,
-        gradientMap: mats.toonGradient,
+        emissiveIntensity: 0.42,
+        roughness: 0.24,
+        metalness: 0.35,
       });
       disposables.push(tMat);
-      addScaledBox(lod0Group, unitBox, 9.6, 0.28, 0.35, tMat, tx, h + 6.6 + idx * 1.6, -5.9, false, false);
-    });
+      addScaledBox(lod3Group, unitBox, tw + 4.4, 0.4, 0.42, tMat, tx, h + th + 0.25, tz + (td + 4.1) * 0.5, false, false);
+    }
+    // Sweeping curved cantilevered solar-glass vaulted canopy arcing over upper terraces
+    const canopyGroup = new THREE.Group();
+    canopyGroup.position.set(0, h + 18, -10);
+    const canopy = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(26, 26, 68, 22, 1, true, 0.14, Math.PI - 0.28)),
+      mats.structuralGlass,
+    );
+    canopy.rotation.z = Math.PI * 0.5;
+    canopyGroup.add(canopy);
+    for (let ri = 0; ri < 7; ri++) {
+      const rib = new THREE.Mesh(
+        trackGeo(geos, new THREE.TorusGeometry(26.35, 0.72, 6, 24, Math.PI - 0.28)),
+        mats.titanium,
+      );
+      rib.rotation.set(0, Math.PI * 0.5, 0.14);
+      rib.position.x = -32 + ri * 10.6;
+      canopyGroup.add(rib);
+    }
+    const canopyEdge = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(68, 0.65, 1.1)), pal.accent);
+    canopyEdge.position.set(0, 3.6, 25.8);
+    canopyGroup.add(canopyEdge);
+    lod3Group.add(canopyGroup);
+    // Sculptural diagonal enclosed glass circulation / sky-escalator tube rising across front deck
+    const tubeGroup = new THREE.Group();
+    tubeGroup.position.set(-4, h + 21, 18);
+    tubeGroup.rotation.z = 0.54;
+    const tube = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(58, 4.2, 5.2)), mats.structuralGlass);
+    tubeGroup.add(tube);
+    addScaledBox(tubeGroup, unitBox, 59, 0.5, 5.6, mats.titanium, 0, -2.3, 0, false, false);
+    addScaledBox(tubeGroup, unitBox, 59, 0.5, 5.6, mats.titanium, 0, 2.3, 0, false, false);
+    lod3Group.add(tubeGroup);
+    // Monolithic sloped Command Blade rising at the apex (East end)
+    const cmdTower = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(12.5, 62, 16)), mats.arcologyCladding);
+    cmdTower.position.set(w * 0.32, h + 31, -d * 0.14);
+    lod3Group.add(cmdTower);
+    const cmdSideFin = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(2.2, 74, 19)), mats.titanium);
+    cmdSideFin.position.set(w * 0.32 + 6.8, h + 37, -d * 0.14);
+    lod3Group.add(cmdSideFin);
+    const cmdCap = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.4, 1.2, 20, 8)), pal.accent);
+    cmdCap.position.set(w * 0.32 + 6.8, h + 82, -d * 0.14);
+    lod3Group.add(cmdCap);
+    // Elevated workflow sky-pavilion deck facing arrival court
+    addBox(lod3Group, geos, w * 0.46, 5.0, 14, mats.structuralGlass, -6, h + 3.8, 18, false, false);
   } else if (spec.style === 'clerestory-archive') {
-    addBox(lod3Group, geos, w * 0.65, 8.2, d * 0.4, pal.primary, 0, h + 5.4, 0, true, true);
-    addScaledBox(lod1Group, unitBox, w * 0.62, 4.4, 0.25, mats.clearGlass, 0, h + 5.6, d * 0.2 + 0.1, false, false);
-    addScaledBox(lod1Group, unitBox, w * 0.62, 4.4, 0.25, mats.clearGlass, 0, h + 5.6, -d * 0.2 - 0.1, false, false);
+    // ARCHIVE — Monumental Futuristic Knowledge Institution: ribbed bronze-titanium vault basilica,
+    // floating geometric Prism Repository, twin hexagonal data stacks, and soaring Knowledge Spire
+    // Central grand glass & bronze-ribbed basilica vault
+    addBox(lod3Group, geos, w * 0.72, 10.5, d * 0.44, pal.primary, 0, h + 5.8, 4, true, true);
+    const barrel = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(d * 0.24, d * 0.24, w * 0.76, 20, 1, false, 0, Math.PI)),
+      mats.structuralGlass,
+    );
+    barrel.rotation.z = Math.PI * 0.5;
+    barrel.scale.set(0.58, 1, 1);
+    barrel.position.set(0, h + 10.8, 4);
+    lod3Group.add(barrel);
+    for (let ri = -4; ri <= 4; ri++) {
+      const rib = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(d * 0.246, 0.58, 6, 22, Math.PI)), mats.bronze);
+      rib.rotation.y = Math.PI * 0.5;
+      rib.scale.set(1, 0.59, 1);
+      rib.position.set(ri * (w * 0.088), h + 10.8, 4);
+      lod3Group.add(rib);
+    }
+    // Floating tilted geometric Prism Repository hovering over rear cradle struts
+    const prismCradle = new THREE.Group();
+    prismCradle.position.set(0, h + 40, -d * 0.24);
+    const prism = new THREE.Mesh(trackGeo(geos, new THREE.OctahedronGeometry(14.5, 0)), mats.arcologyCladding);
+    prism.scale.set(1.35, 0.95, 1.0);
+    prism.rotation.y = Math.PI * 0.25;
+    prismCradle.add(prism);
+    const prismBand = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(16.8, 0.55, 8, 4)), mats.bronze);
+    prismBand.rotation.x = Math.PI / 2;
+    prismCradle.add(prismBand);
+    const prismGlow = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(17.4, 0.34, 6, 32)), pal.accent);
+    prismGlow.rotation.x = Math.PI / 2;
+    prismCradle.add(prismGlow);
+    lod3Group.add(prismCradle);
+    // Four inclined monumental cradle piers lifting the prism vault
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const pier = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(2.6, 38, 2.6)), mats.darkBronzeFin);
+        pier.position.set(sx * 10.5, h + 19, -d * 0.24 + sz * 7.5);
+        pier.rotation.z = sx * 0.16;
+        pier.rotation.x = -sz * 0.14;
+        lod3Group.add(pier);
+      }
+    }
+    // Twin hexagonal Data Archive Vault monolith towers flanking the basilica
+    for (const [sx, th] of [[-1, 56], [1, 46]] as const) {
+      const tx = sx * (w * 0.34);
+      const vault = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(7.8, 9.2, th, 6)), mats.cityTowerFacade);
+      vault.position.set(tx, h + th * 0.5, -d * 0.12);
+      lod3Group.add(vault);
+      const collar = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(9.2, 9.2, 2.2, 6)), mats.bronze);
+      collar.position.set(tx, h + th - 1.0, -d * 0.12);
+      lod3Group.add(collar);
+      const crownSlit = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(1.2, 9.5, 16.5)), pal.accent);
+      crownSlit.position.set(tx, h + th - 5.5, -d * 0.12);
+      lod3Group.add(crownSlit);
+    }
+    // Slender Knowledge Telemetry Needle rising behind the floating prism
+    const needle = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.32, 2.2, 54, 8)), mats.titanium);
+    needle.position.set(0, h + 64, -d * 0.24);
+    lod3Group.add(needle);
+    for (const ry of [60, 72]) {
+      const ring = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(ry > 65 ? 4.2 : 6.4, 0.38, 6, 20)), mats.bronze);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(0, h + ry, -d * 0.24);
+      lod3Group.add(ring);
+    }
+    // Expansive warm-glowing clerestory facade strips
+    addScaledBox(lod0Group, unitBox, w * 0.68, 0.45, 0.35, pal.accent, 0, h + 10.6, d * 0.22 + 4.2, false, false);
+    addScaledBox(lod0Group, unitBox, w * 0.68, 0.45, 0.35, pal.accent, 0, h + 10.6, -d * 0.22 + 3.8, false, false);
   } else if (spec.style === 'panoramic-observatory') {
-    const towerH = 44;
-    addBox(lod3Group, geos, 18, towerH, 18, pal.primary, 0, h + towerH * 0.5, -d * 0.2, true, true);
-    const obsDeck = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(16, 13, 6.5, 24)), mats.structuralGlass);
-    obsDeck.position.set(0, h + towerH + 2, -d * 0.2);
+    // OBSERVATORY — Spectacular Skyline Landmark: triple hyperboloid buttresses, tallest tapered spire,
+    // double cantilevered observation saucers, split titanium dome with cyan optical slit, & 3 orbital rings
+    const towerH = 84;
+    const ox = 0;
+    const oz = -d * 0.14;
+    // Central tapered titanium-and-glass telemetry shaft
+    const shaft = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(9.2, 16.2, towerH, 16)), mats.arcologyCladding);
+    shaft.position.set(ox, h + towerH * 0.5, oz);
+    lod3Group.add(shaft);
+    // Three soaring sculpted tripod buttress fins anchoring the tower
+    for (let bi = 0; bi < 3; bi++) {
+      const ba = (bi / 3) * Math.PI * 2 + Math.PI / 6;
+      const fin = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(3.2, 62, 12.0)), mats.titanium);
+      fin.rotation.y = -ba;
+      fin.rotation.z = 0.18;
+      fin.position.set(ox + Math.cos(ba) * 14.2, h + 28, oz + Math.sin(ba) * 14.2);
+      lod3Group.add(fin);
+    }
+    // Lower cantilevered glass sky-lounge saucer
+    const lowerDeck = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(22.0, 11.8, 4.2, 28)), mats.satinAluminium);
+    lowerDeck.position.set(ox, h + towerH * 0.56, oz);
+    lod3Group.add(lowerDeck);
+    const lowerGlass = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(20.6, 20.6, 3.6, 28)), mats.structuralGlass);
+    lowerGlass.position.set(ox, h + towerH * 0.56 + 3.6, oz);
+    lod3Group.add(lowerGlass);
+    // Massive upper panoramic observatory saucer gallery
+    const deckPlinth = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(27.0, 15.0, 4.6, 32)), pal.secondary);
+    deckPlinth.position.set(ox, h + towerH - 0.8, oz);
+    lod3Group.add(deckPlinth);
+    const obsDeck = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(25.6, 23.2, 7.8, 32)), mats.structuralGlass);
+    obsDeck.position.set(ox, h + towerH + 5.2, oz);
     lod3Group.add(obsDeck);
-    const spire = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.3, 1.4, 24, 12)), pal.trim);
-    spire.position.set(0, h + towerH + 17, -d * 0.2);
-    lod1Group.add(spire);
-    const deckRing = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(16.3, 0.2, 6, 36)), pal.accent);
-    deckRing.rotation.x = Math.PI / 2;
-    deckRing.position.set(0, h + towerH + 5.2, -d * 0.2);
-    lod0Group.add(deckRing);
+    const deckRim = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(26.4, 0.48, 8, 40)), pal.accent);
+    deckRim.rotation.x = Math.PI / 2;
+    deckRim.position.set(ox, h + towerH + 1.6, oz);
+    lod3Group.add(deckRim);
+    // Sculptural SPLIT titanium astronomical dome revealing luminous cyan zenith aperture slit
+    for (const sgn of [-1, 1]) {
+      const halfDome = new THREE.Mesh(
+        trackGeo(geos, new THREE.SphereGeometry(16.2, 20, 14, sgn > 0 ? 0.22 : Math.PI + 0.22, Math.PI - 0.44, 0, Math.PI * 0.52)),
+        mats.titanium,
+      );
+      halfDome.position.set(ox + sgn * 1.4, h + towerH + 8.6, oz);
+      lod3Group.add(halfDome);
+    }
+    const zenithSlit = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(2.4, 15.5, 29.0)), mats.neonCyan);
+    zenithSlit.position.set(ox, h + towerH + 14.5, oz);
+    lod3Group.add(zenithSlit);
+    // Triple intersecting tilted orbital armillary rings framing the crown
+    const armConfigs = [
+      { r: 24.5, tube: 0.68, mat: mats.bronze, rx: Math.PI * 0.34, ry: 0.4, rz: 0 },
+      { r: 21.8, tube: 0.54, mat: mats.titanium, rx: -Math.PI * 0.28, ry: -0.65, rz: 0.3 },
+      { r: 27.6, tube: 0.36, mat: pal.accent, rx: Math.PI * 0.48, ry: 0.15, rz: -0.45 },
+    ];
+    for (const cfg of armConfigs) {
+      const arm = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(cfg.r, cfg.tube, 8, 44)), cfg.mat);
+      arm.rotation.set(cfg.rx, cfg.ry, cfg.rz);
+      arm.position.set(ox, h + towerH + 18.0, oz);
+      lod3Group.add(arm);
+    }
+    // Needle telemetry spire reaching h + 124m
+    const spire = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.32, 1.45, 32, 12)), mats.titanium);
+    spire.position.set(ox, h + towerH + 34, oz);
+    lod3Group.add(spire);
+    const beacon = new THREE.Mesh(trackGeo(geos, new THREE.SphereGeometry(1.4, 10, 8)), pal.accent);
+    beacon.position.set(ox, h + towerH + 50, oz);
+    lod3Group.add(beacon);
   } else if (spec.style === 'timber-commons') {
-    addBox(lod3Group, geos, w * 0.72, 4.8, d * 0.45, mats.warmTimber, 0, h + 3.6, 0, true, true);
-    for (let x = -w * 0.32; x <= w * 0.32; x += 4) {
-      shellBatcher.addBox(unitBox, mats.warmTimber, 0.38, 6.2, 0.9, x, h + 4.2, d * 0.24, { castShadow: true, receiveShadow: false });
+    // COMMONS — Futuristic Botanical District: triple undulating glass conservatory geodesic domes,
+    // warm acoustic-timber pavilions, elevated sky-garden loop, rooftop water strips, and botanical light spires
+    // Central monumental Grand Botanical Conservatory Dome
+    const centerBase = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(23.5, 25.0, 4.4, 24)), mats.warmTimber);
+    centerBase.position.set(0, h + 2.4, 0);
+    lod3Group.add(centerBase);
+    const centerDome = new THREE.Mesh(
+      trackGeo(geos, new THREE.SphereGeometry(22.5, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.52)),
+      mats.structuralGlass,
+    );
+    centerDome.position.set(0, h + 4.4, 0);
+    centerDome.scale.set(1.12, 0.96, 1.0);
+    lod3Group.add(centerDome);
+    // Gleaming diagrid arch ribs arcing over the central conservatory dome
+    for (let ai = 0; ai < 6; ai++) {
+      const arch = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(23.2, 0.58, 6, 26, Math.PI)), mats.titanium);
+      arch.rotation.y = (ai / 6) * Math.PI;
+      arch.scale.set(1.08, 0.94, 1.0);
+      arch.position.set(0, h + 4.4, 0);
+      lod3Group.add(arch);
+    }
+    // Lush emerald canopy mounds visible inside the transparent conservatory!
+    for (const [gx, gz, gr] of [[0, 0, 8.5], [-9, -5, 5.8], [9, 4, 6.2], [-4, 8, 5.0]] as const) {
+      const treeBall = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(gr, 1)), mats.foliageCanopy);
+      treeBall.scale.set(1.0, 0.85, 1.0);
+      treeBall.position.set(gx, h + 7.2 + gr * 0.4, gz);
+      lod3Group.add(treeBall);
+    }
+    // Twin flanking glass conservatory garden domes + elevated linking sky-walkways
+    for (const sx of [-1, 1]) {
+      const dx = sx * (w * 0.34);
+      const sideBase = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(12.2, 13.5, 3.6, 18)), mats.warmTimber);
+      sideBase.position.set(dx, h + 2.0, -4);
+      lod3Group.add(sideBase);
+      const sideDome = new THREE.Mesh(
+        trackGeo(geos, new THREE.SphereGeometry(11.8, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52)),
+        mats.clearGlass,
+      );
+      sideDome.position.set(dx, h + 3.8, -4);
+      lod3Group.add(sideDome);
+      const sideRing = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(12.2, 0.52, 6, 24)), mats.titanium);
+      sideRing.rotation.x = Math.PI / 2;
+      sideRing.position.set(dx, h + 3.8, -4);
+      lod3Group.add(sideRing);
+      const innerFoliage = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(5.6, 1)), mats.foliageCanopy);
+      innerFoliage.position.set(dx, h + 7.6, -4);
+      lod3Group.add(innerFoliage);
+      // Connecting elevated glass botanical walkway bridge
+      const linkBridge = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(16, 2.8, 5.2)), mats.structuralGlass);
+      linkBridge.position.set(sx * (w * 0.2), h + 9.2, -2);
+      lod3Group.add(linkBridge);
+      // Slender bio-luminescent garden light spires flanking the rear terrace
+      const spireCol = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(2.6, 4.8, 34, 8)), mats.structuralGlass);
+      spireCol.position.set(dx, h + 17, -d * 0.28);
+      lod3Group.add(spireCol);
+      const halo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(4.4, 0.36, 6, 20)), pal.accent);
+      halo.rotation.x = Math.PI / 2;
+      halo.position.set(dx, h + 31, -d * 0.28);
+      lod3Group.add(halo);
+    }
+    // Sweeping rooftop water reflection basins & landscaped emerald turf plazas
+    for (const sz of [-1, 1]) {
+      addScaledBox(lod3Group, unitBox, w * 0.68, 0.52, 10.0, mats.parkTurf, 0, h + 1.4, sz * (d * 0.34), false, true);
+      addScaledBox(lod3Group, unitBox, w * 0.44, 0.58, 3.2, mats.waterSurface, 0, h + 1.46, sz * (d * 0.34), false, false);
     }
   } else if (spec.style === 'arena-frontier') {
-    const collar = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(28, 34, 9, 8)), pal.secondary);
-    collar.position.set(0, h + 5.2, 0);
+    // FRONTIER — Experimental Tech & Industrial Megastructure: 4 massive leaning mega-pylon buttresses,
+    // suspended Oculus Arena ring with truss cables, twin industrial test reactors, & overhead gantry crane
+    const collar = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(31, 39, 12.8, 8)), pal.secondary);
+    collar.position.set(0, h + 6.4, 0);
     lod3Group.add(collar);
-    const arenaBeacon = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(28.4, 0.25, 6, 8)), pal.accent);
+    const upperRing = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(29, 2.5, 8, 16)), mats.gunmetal);
+    upperRing.rotation.x = Math.PI / 2;
+    upperRing.position.set(0, h + 14.0, 0);
+    lod3Group.add(upperRing);
+    const oculusDome = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(18, 28, 8.2, 16, 1, true)),
+      mats.structuralGlass,
+    );
+    oculusDome.position.set(0, h + 17.2, 0);
+    lod3Group.add(oculusDome);
+    // Glowing recessed fusion/telemetry aperture floor beneath the floating ring
+    const dish = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(12, 14, 1.2, 24)), pal.accent);
+    dish.position.set(0, h + 13.4, 0);
+    lod3Group.add(dish);
+    // Suspended elevated industrial Oculus Arena Halo hovering dramatically at h + 40m
+    const suspendedHalo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(25.5, 2.1, 8, 32)), mats.titanium);
+    suspendedHalo.rotation.x = Math.PI / 2;
+    suspendedHalo.position.set(0, h + 40.0, 0);
+    lod3Group.add(suspendedHalo);
+    const arenaBeacon = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(27.2, 0.44, 6, 36)), pal.accent);
     arenaBeacon.rotation.x = Math.PI / 2;
-    arenaBeacon.position.set(0, h + 9.4, 0);
-    lod0Group.add(arenaBeacon);
+    arenaBeacon.position.set(0, h + 40.0, 0);
+    lod3Group.add(arenaBeacon);
+    // Four colossal leaning mega-buttress pylons cradling the floating ring + diagonal truss struts
+    for (let pi = 0; pi < 4; pi++) {
+      const a = (pi / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const px = Math.cos(a) * (w * 0.39);
+      const pz = Math.sin(a) * (d * 0.37);
+      const pylon = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(6.4, 58, 6.4)), mats.gunmetal);
+      pylon.position.set(px * 0.9, h + 29.0, pz * 0.9);
+      pylon.rotation.z = -Math.cos(a) * 0.14;
+      pylon.rotation.x = Math.sin(a) * 0.14;
+      lod3Group.add(pylon);
+      // Brushed steel exoskeleton spine along each pylon
+      const spine = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(2.0, 62, 7.6)), mats.titanium);
+      spine.rotation.y = -a;
+      spine.position.set(px * 0.88, h + 31.0, pz * 0.88);
+      spine.rotation.z = -Math.cos(a) * 0.14;
+      spine.rotation.x = Math.sin(a) * 0.14;
+      lod3Group.add(spine);
+      const tip = new THREE.Mesh(trackGeo(geos, new THREE.ConeGeometry(4.6, 13.5, 4)), pal.accent);
+      tip.rotation.y = Math.PI * 0.25;
+      tip.position.set(px * 0.78, h + 63.5, pz * 0.78);
+      lod3Group.add(tip);
+    }
+    // Twin industrial test reactor cylinders with amber telemetry rings along the North deck
+    for (const sx of [-1, 1]) {
+      const rx = sx * (w * 0.32);
+      const rz = -d * 0.29;
+      const reactor = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(6.2, 7.2, 24, 14)), mats.gunmetal);
+      reactor.position.set(rx, h + 12, rz);
+      lod3Group.add(reactor);
+      const rRing = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(6.8, 0.35, 6, 20)), mats.neonAmber);
+      rRing.rotation.x = Math.PI / 2;
+      rRing.position.set(rx, h + 21, rz);
+      lod3Group.add(rRing);
+    }
+    // Heavy overhead industrial gantry truss beam spanning the North test deck
+    addBox(lod3Group, geos, w * 0.68, 2.4, 3.2, mats.titanium, 0, h + 28.5, -d * 0.29, false, false);
   } else if (spec.style === 'vault-exchange') {
-    addBox(lod3Group, geos, w * 0.56, 7.2, d * 0.5, pal.primary, 0, h + 4.8, 0, true, true);
-    addScaledBox(lod1Group, unitBox, w * 0.58, 0.9, d * 0.52, pal.trim, 0, h + 8.6, 0, true, true);
-    addScaledBox(lod0Group, unitBox, w * 0.58, 0.22, 0.22, pal.accent, 0, h + 8.9, d * 0.26 + 0.1, false, false);
+    // EXCHANGE — Monumental Financial Skyscraper Citadel: soaring asymmetrical twin glass skyscrapers
+    // with sliced crowns, massive cantilevered suspended sky-vault atrium block, & champagne-titanium trim
+    const podium = addBox(lod3Group, geos, w * 0.78, 7.2, d * 0.72, mats.gunmetal, 0, h + 3.8, 0, true, true);
+    void podium;
+    addScaledBox(lod3Group, unitBox, w * 0.8, 0.85, d * 0.74, mats.bronze, 0, h + 7.5, 0, true, true);
+    // Twin soaring asymmetrical glass-and-titanium skyscrapers with diagonal chamfered crowns
+    const towerOffset = w * 0.27;
+    for (const [sx, towerH, rotZ] of [[-1, 88, 0.26], [1, 74, -0.22]] as const) {
+      const tx = sx * towerOffset;
+      const core = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(19.5, towerH, 22.0)), mats.cityTowerFacade);
+      core.position.set(tx, h + towerH * 0.5 + 4, 0);
+      lod3Group.add(core);
+      // Premium champagne-titanium vertical structural edge columns
+      for (const cx of [-9.9, 9.9]) {
+        for (const cz of [-11.2, 11.2]) {
+          addBox(lod3Group, geos, 1.35, towerH + 3, 1.35, mats.bronze, tx + cx, h + towerH * 0.5 + 4.5, cz, false, false);
+        }
+      }
+      // Sculpted diagonally sliced glass-and-titanium crown parapet
+      const crown = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(20.6, 5.2, 23.0)), mats.titanium);
+      crown.rotation.z = rotZ;
+      crown.position.set(tx, h + towerH + 4.5, 0);
+      lod3Group.add(crown);
+      // Luminous subtle roofline trim band
+      addScaledBox(lod3Group, unitBox, 20.8, 0.36, 0.36, pal.accent, tx, h + towerH + 1.5, 11.4, false, false);
+    }
+    // MASSIVE SUSPENDED SKY-VAULT ATRIUM BLOCK floating cleanly between both skyscrapers at h + 52m
+    const vaultY = h + 52;
+    const vaultBlock = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(towerOffset * 2 - 4, 14.5, 18.5)), mats.structuralGlass);
+    vaultBlock.position.set(0, vaultY, 0);
+    lod3Group.add(vaultBlock);
+    // Premium brushed titanium upper & lower horizontal coffer plates
+    addBox(lod3Group, geos, towerOffset * 2 - 2, 1.6, 19.8, mats.bronze, 0, vaultY + 7.8, 0, true, true);
+    addBox(lod3Group, geos, towerOffset * 2 - 2, 1.8, 19.8, mats.gunmetal, 0, vaultY - 7.8, 0, true, true);
+    addScaledBox(lod3Group, unitBox, towerOffset * 2 - 2, 0.42, 0.42, pal.accent, 0, vaultY - 8.7, 9.8, false, false);
+    addScaledBox(lod3Group, unitBox, towerOffset * 2 - 2, 0.42, 0.42, pal.accent, 0, vaultY - 8.7, -9.8, false, false);
+    // Lower panoramic skybridge connecting podium lobby levels
+    const lowBridge = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(towerOffset * 2 - 6, 4.2, 8.8)), mats.structuralGlass);
+    lowBridge.position.set(0, h + 22, 0);
+    lod3Group.add(lowBridge);
+    // Slender executive mast atop the taller West skyscraper reaching h + 114m
+    const mast = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(0.3, 1.25, 24, 8)), mats.titanium);
+    mast.position.set(-towerOffset, h + 104, 0);
+    lod3Group.add(mast);
   } else if (spec.style === 'academy-quad') {
-    addBox(lod3Group, geos, 16, 38, 16, pal.primary, 0, h + 19, -d * 0.26, true, true);
-    addScaledBox(lod1Group, unitBox, 17, 1.4, 17, pal.trim, 0, h + 38.4, -d * 0.26, true, true);
-    addScaledBox(lod1Group, unitBox, 12, 8.5, 0.3, mats.clearGlass, 0, h + 30, -d * 0.26 + 8.1, false, false);
-    addScaledBox(lod0Group, unitBox, 17.2, 0.26, 17.2, pal.accent, 0, h + 38.6, -d * 0.26, false, false);
+    // THE ACADEMY — Spectacular Futuristic University Campus: iconic central spire complex with
+    // double cantilevered halo decks, arched-glass Lecture Hall wing, Research Tower with floating lab pods,
+    // twin Seminar Pavilions, 4 elevated glass skybridges, and an elevated landscaped Quad Sky-Garden!
+    // 1. Elevated Landscaped Central Quad Sky-Garden & Reflecting Courtyard Pool
+    addScaledBox(lod3Group, unitBox, w * 0.56, 0.55, d * 0.52, mats.parkTurf, 0, h + 1.2, 8, false, true);
+    addScaledBox(lod3Group, unitBox, 16, 0.62, 11, mats.waterSurface, 0, h + 1.26, 12, false, false);
+    for (const [gx, gz] of [[-16, 12], [16, 12], [-18, 2], [18, 2]] as const) {
+      const tree = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(3.4, 1)), mats.foliageCanopy);
+      tree.position.set(gx, h + 4.4, gz);
+      lod3Group.add(tree);
+    }
+    // 2. Iconic Central University Rotunda & Spire Complex (North-Center)
+    const acZ = -d * 0.25;
+    const baseDrum = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(14.5, 16.5, 22, 16)), pal.primary);
+    baseDrum.position.set(0, h + 11, acZ);
+    lod3Group.add(baseDrum);
+    const baseGlass = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(13.8, 13.8, 18, 16, 1, true)), mats.structuralGlass);
+    baseGlass.position.set(0, h + 30, acZ);
+    lod3Group.add(baseGlass);
+    const midT = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(8.6, 11.4, 34, 10)), mats.arcologyCladding);
+    midT.position.set(0, h + 52, acZ);
+    lod3Group.add(midT);
+    // Double cantilevered circular library & observatory halo decks
+    for (const [ry, rad] of [[38.0, 17.5], [64.0, 12.2]] as const) {
+      const disc = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(rad, 1.55, 8, 32)), mats.titanium);
+      disc.rotation.x = Math.PI / 2;
+      disc.position.set(0, h + ry, acZ);
+      lod3Group.add(disc);
+      const glowRing = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(rad + 1.4, 0.34, 6, 32)), pal.accent);
+      glowRing.rotation.x = Math.PI / 2;
+      glowRing.position.set(0, h + ry, acZ);
+      lod3Group.add(glowRing);
+    }
+    // Four vertical aerodynamic titanium fins framing the spire
+    for (let fi = 0; fi < 4; fi++) {
+      const fa = (fi / 4) * Math.PI * 2;
+      const fin = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(1.1, 66, 4.4)), mats.satinAluminium);
+      fin.rotation.y = -fa;
+      fin.position.set(Math.cos(fa) * 9.8, h + 44, acZ + Math.sin(fa) * 9.8);
+      lod3Group.add(fin);
+    }
+    const spire = new THREE.Mesh(trackGeo(geos, new THREE.ConeGeometry(8.0, 32.0, 8)), mats.titanium);
+    spire.position.set(0, h + 84.0, acZ);
+    lod3Group.add(spire);
+    const apex = new THREE.Mesh(trackGeo(geos, new THREE.SphereGeometry(1.5, 10, 8)), pal.accent);
+    apex.position.set(0, h + 101.0, acZ);
+    lod3Group.add(apex);
+    // 3. West Wing — Monumental Arched-Glass Lecture Hall Complex with parallel structural ribs
+    const wx = -w * 0.34;
+    addBox(lod3Group, geos, 22, 11.5, d * 0.64, pal.secondary, wx, h + 5.8, 4, true, true);
+    const lecVault = new THREE.Mesh(
+      trackGeo(geos, new THREE.CylinderGeometry(12.8, 12.8, d * 0.66, 16, 1, false, 0, Math.PI)),
+      mats.structuralGlass,
+    );
+    lecVault.rotation.set(0, Math.PI * 0.5, Math.PI * 0.5);
+    lecVault.scale.set(0.56, 1, 1);
+    lecVault.position.set(wx, h + 11.6, 4);
+    lod3Group.add(lecVault);
+    for (let ri = -3; ri <= 3; ri++) {
+      const archRib = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(13.0, 0.52, 6, 20, Math.PI)), mats.titanium);
+      archRib.scale.set(1, 0.56, 1);
+      archRib.position.set(wx, h + 11.6, 4 + ri * 8.2);
+      lod3Group.add(archRib);
+    }
+    // 4. East Wing — Advanced Research Tower with protruding floating lab pods
+    const ex = w * 0.34;
+    const resTower = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(19, 60, 24)), mats.cityTowerFacade);
+    resTower.position.set(ex, h + 30, -4);
+    lod3Group.add(resTower);
+    for (const [py, pxOff] of [[24, -6.5], [40, -8.5], [52, -5.0]] as const) {
+      const pod = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(12, 6.4, 14)), mats.structuralGlass);
+      pod.position.set(ex + pxOff, h + py, -4);
+      lod3Group.add(pod);
+      addScaledBox(lod3Group, unitBox, 12.4, 0.32, 14.4, pal.accent, ex + pxOff, h + py - 3.3, -4, false, false);
+    }
+    const resCap = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(20, 1.8, 25)), mats.titanium);
+    resCap.rotation.z = -0.18;
+    resCap.position.set(ex, h + 61, -4);
+    lod3Group.add(resCap);
+    // 5. South-East & South-West Corner Seminar Pavilions with canted skylight roofs
+    for (const sx of [-1, 1]) {
+      const sxPos = sx * (w * 0.34);
+      const pav = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(18, 13.5, 16)), pal.secondary);
+      pav.position.set(sxPos, h + 6.8, d * 0.32);
+      lod3Group.add(pav);
+      const roof = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(19.5, 1.2, 17.5)), mats.structuralGlass);
+      roof.rotation.x = 0.24;
+      roof.position.set(sxPos, h + 14.5, d * 0.32);
+      lod3Group.add(roof);
+    }
+    // 6. Network of 4 Elevated Glass Skybridges interconnecting the entire university campus
+    for (const [bx1, bz1, bx2, bz2, by] of [
+      [wx + 8, 2, 0, acZ, 18],
+      [ex - 6, -4, 0, acZ, 26],
+      [ex - 6, -4, 0, acZ, 40],
+      [wx + 10, 14, ex - 10, 14, 16],
+    ] as const) {
+      const len = Math.hypot(bx2 - bx1, bz2 - bz1);
+      const ang = Math.atan2(bz2 - bz1, bx2 - bx1);
+      const bGroup = new THREE.Group();
+      bGroup.position.set((bx1 + bx2) * 0.5, h + by, (bz1 + bz2) * 0.5);
+      bGroup.rotation.y = -ang;
+      const bridge = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(len, 3.6, 5.8)), mats.structuralGlass);
+      bGroup.add(bridge);
+      addScaledBox(bGroup, unitBox, len, 0.34, 6.2, pal.accent, 0, -1.9, 0, false, false);
+      lod3Group.add(bGroup);
+    }
   }
 
   // Stage 5: Restrained crisp roofline edge accent strips (shared unit box)
@@ -762,7 +1454,7 @@ export function buildMegabuildingInterior(
   const ownedDisposables: Array<{ dispose: () => void }> = [];
   const interactableMeshes: THREE.Mesh[] = [];
   const displayHandles: BuiltWorldDisplayHandle[] = [];
-  const occupancyMats: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial> = [];
+  const occupancyMats: THREE.MeshStandardMaterial[] = [];
   const batcher = new InteriorInstanceBatcher();
   let textureCount = 0;
   let textureBytes = 0;
@@ -885,11 +1577,12 @@ export function buildMegabuildingInterior(
 
   // Per-district occupancy light material & accent border (only 2 bespoke mats; rest come from sharedKit!)
   const occMat = trackOwnedMat(
-    new THREE.MeshToonMaterial({
-      color: 0xfff3d8,
-      emissive: 0xffd585,
-      emissiveIntensity: 0.2,
-      gradientMap: mats.toonGradient,
+    new THREE.MeshStandardMaterial({
+      color: 0xdff2ff,
+      emissive: 0x5cc4f5,
+      emissiveIntensity: 0.38,
+      roughness: 0.2,
+      metalness: 0.25,
     }),
   );
   occupancyMats.push(occMat);
@@ -1001,16 +1694,17 @@ export function buildMegabuildingInterior(
   }
 
   // Dedicated room placards, portal header accent strips & threshold inlays (reusing shared inlay mats by hex)
-  const roomInlayMatCache = new Map<string, THREE.MeshToonMaterial>();
+  const roomInlayMatCache = new Map<string, THREE.MeshStandardMaterial>();
   const getRoomInlayMat = (hex: string) => {
     const existing = roomInlayMatCache.get(hex);
     if (existing) return existing;
     const mat = trackOwnedMat(
-      new THREE.MeshToonMaterial({
+      new THREE.MeshStandardMaterial({
         color: hex,
         emissive: hex,
-        emissiveIntensity: 0.22,
-        gradientMap: mats.toonGradient,
+        emissiveIntensity: 0.36,
+        roughness: 0.22,
+        metalness: 0.3,
       }),
     );
     roomInlayMatCache.set(hex, mat);

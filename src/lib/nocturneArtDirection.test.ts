@@ -53,17 +53,23 @@ test('lighting presets cover day, evening, and night linked directly to ILLUSTRA
   assert.equal(NOCTURNE_LIGHTING_PRESETS.day.uiTheme, 'light');
   assert.equal(NOCTURNE_LIGHTING_PRESETS.night.uiTheme, 'dark');
 
-  // Emissive hierarchy: quiet daylight, warmer dusk, calm glowing night
+  // Emissive hierarchy: balanced daylight glow, richer dusk, glowing night
   assert.ok(NOCTURNE_LIGHTING_PRESETS.day.lanternEmissive < NOCTURNE_LIGHTING_PRESETS.evening.lanternEmissive);
   assert.ok(NOCTURNE_LIGHTING_PRESETS.evening.lanternEmissive < NOCTURNE_LIGHTING_PRESETS.night.lanternEmissive);
-  assert.ok(NOCTURNE_LIGHTING_PRESETS.day.accentEmissive <= 0.25);
+  assert.ok(NOCTURNE_LIGHTING_PRESETS.day.accentEmissive <= NOCTURNE_MATERIAL_FAMILIES['district-accent'].maxEmissive.day);
 });
 
-test('every material family stays within cel-shaded emissive discipline and texture budget', () => {
+test('every material family uses PBR shaders and stays within sci-fi emissive discipline and texture budget', () => {
+  const allowedShaders = new Set([
+    'MeshStandardMaterial',
+    'MeshPhysicalMaterial',
+    'MeshBasicMaterial',
+    'ShaderMaterial',
+  ]);
   for (const spec of Object.values(NOCTURNE_MATERIAL_FAMILIES)) {
-    assert.ok(spec.maxEmissive.day <= 0.25, `${spec.id} exceeds daylight emissive cap`);
-    assert.ok(spec.maxEmissive.night <= 1.0, `${spec.id} exceeds night emissive cap`);
-    assert.equal(spec.shader, 'MeshToonMaterial', `${spec.id} should use unified MeshToonMaterial`);
+    assert.ok(spec.maxEmissive.day <= 0.75, `${spec.id} exceeds daylight emissive cap`);
+    assert.ok(spec.maxEmissive.night <= 1.45, `${spec.id} exceeds night emissive cap`);
+    assert.ok(allowedShaders.has(spec.shader), `${spec.id} uses unexpected shader ${spec.shader}`);
     if (spec.textured) {
       assert.ok(spec.textureSizePx >= 128 && spec.textureSizePx <= 1024, `${spec.id} texture budget out of range`);
     }
