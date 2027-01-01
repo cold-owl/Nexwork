@@ -330,7 +330,7 @@ test('worldAssetManifest enforces linear colorSpace on all ORM/normal/alpha PBR 
 
 test('futuristic architectural material catalog supports tier-aware glass, distinct PBR maps, district pools, and interior reuse', () => {
   assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'ultra', isSoftwareGl: false }), 'ultra');
-  assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'high', isSoftwareGl: false }), 'ultra');
+  assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'high', isSoftwareGl: false }), 'physical');
   assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'balanced', isSoftwareGl: false }), 'physical');
   assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'performance', isSoftwareGl: false }), 'standard');
   assert.equal(resolveArchitecturalGlassTier({ qualityProfileId: 'mobile', isSoftwareGl: false }), 'standard');
