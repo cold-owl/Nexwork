@@ -297,7 +297,7 @@ test('authoritative NOCTURNE PBR library validates packed ORM, color spaces, phy
       testMat.onBeforeCompile(fakeShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
       assert.ok(fakeShader.uniforms.uDetailNormalMap, 'onBeforeCompile must declare uDetailNormalMap uniform');
       assert.match(fakeShader.fragmentShader, /uniform sampler2D uDetailNormalMap;/);
-      assert.match(fakeShader.fragmentShader, /detailMapN\.xy \* uDetailNormalStrength/);
+      assert.match(fakeShader.fragmentShader, /detailMapN\.xy \* \( uDetailNormalStrength \* detailFade \)/);
       testMat.dispose();
       detailTex.dispose();
 
