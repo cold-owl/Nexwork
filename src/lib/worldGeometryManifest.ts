@@ -320,11 +320,64 @@ export function getCivicPlazaWaterSurfaceY(
  * begin beyond the full civic entrance apron, not through its pools or sculpture.
  */
 export function getCivicPlazaRoadSetback(
-  spec: { widthM: number; depthM: number },
+  spec: PlazaHostSpec,
+  targetX: number,
+  targetZ: number,
   clearanceM = 12,
 ): number {
   const clearance = Number.isFinite(clearanceM) ? Math.max(0, clearanceM) : 12;
-  return Math.max(spec.widthM, spec.depthM) * 0.5 + CIVIC_PLAZA_LAYOUT.apron.depthM + clearance;
+  const start = civicPlazaWorldToLocal(spec, spec.worldCenterX, spec.worldCenterZ);
+  const target = civicPlazaWorldToLocal(spec, targetX, targetZ);
+  const dx = target.plazaX - start.plazaX;
+  const dz = target.plazaZ - start.plazaZ;
+  const length = Math.hypot(dx, dz);
+  if (length < 1e-6) return Math.max(spec.widthM, spec.depthM) * 0.5 + clearance;
+  const dirX = dx / length;
+  const dirZ = dz / length;
+
+  const rayExit = (
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number,
+  ): number | null => {
+    let entry = 0;
+    let exit = Number.POSITIVE_INFINITY;
+    for (const [origin, direction, min, max] of [
+      [start.plazaX, dirX, minX, maxX],
+      [start.plazaZ, dirZ, minZ, maxZ],
+    ]) {
+      if (Math.abs(direction) < 1e-8) {
+        if (origin < min || origin > max) return null;
+        continue;
+      }
+      let a = (min - origin) / direction;
+      let b = (max - origin) / direction;
+      if (a > b) [a, b] = [b, a];
+      entry = Math.max(entry, a);
+      exit = Math.min(exit, b);
+      if (exit < entry) return null;
+    }
+    return exit >= 0 ? exit : null;
+  };
+
+  // East/west entrances rotate the building footprint relative to plaza-local X/Z.
+  const swapsXZ = spec.entranceSide === 'east' || spec.entranceSide === 'west';
+  const buildingHalfX = (swapsXZ ? spec.depthM : spec.widthM) * 0.5;
+  const buildingDepthZ = swapsXZ ? spec.widthM : spec.depthM;
+  const buildingExit = rayExit(-buildingHalfX, buildingHalfX, -buildingDepthZ, 0);
+  const apron = CIVIC_PLAZA_LAYOUT.apron;
+  const apronExit = rayExit(
+    -(spec.widthM + apron.extraWidthM) * 0.5,
+    (spec.widthM + apron.extraWidthM) * 0.5,
+    apron.centerZ - apron.depthM * 0.5,
+    apron.centerZ + apron.depthM * 0.5,
+  );
+
+  // Only extend the road when its actual direction intersects the apron. This
+  // protects pools/sculptures without deleting short inter-district connections
+  // that approach a building from another side.
+  return Math.max(buildingExit ?? 0, apronExit ?? 0) + clearance;
 }
 
 export interface SpanInterval {
