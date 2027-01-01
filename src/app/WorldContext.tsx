@@ -271,6 +271,18 @@ type WorldTopBarContextValue = Pick<
   | 'openWork'
 >;
 const WorldTopBarContext = createContext<WorldTopBarContextValue | null>(null);
+type WorldLandingContextValue = Pick<
+  WorldContextValue,
+  | 'recentProjects'
+  | 'lastWorkRoute'
+  | 'worldReady'
+  | 'worldFallback'
+  | 'worldError'
+  | 'retryWorld3D'
+  | 'travelToPhysicalDestination'
+  | 'beginInAppNavigation'
+>;
+const WorldLandingContext = createContext<WorldLandingContextValue | null>(null);
 const WorldTransitionContext = createContext<SpatialTransitionState | null>(null);
 
 function readHistoryFromStorage(): WorldHistoryState {
@@ -1564,15 +1576,48 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const landingValue = useMemo<WorldLandingContextValue>(
+    () => ({
+      recentProjects: history.recentProjects,
+      lastWorkRoute,
+      worldReady,
+      worldFallback,
+      worldError,
+      retryWorld3D,
+      travelToPhysicalDestination,
+      beginInAppNavigation,
+    }),
+    [
+      history.recentProjects,
+      lastWorkRoute,
+      worldReady,
+      worldFallback,
+      worldError,
+      retryWorld3D,
+      travelToPhysicalDestination,
+      beginInAppNavigation,
+    ],
+  );
+
   return (
     <WorldTransitionContext.Provider value={transitionState}>
       <WorldContext.Provider value={value}>
         <WorldShellContext.Provider value={shellValue}>
-          <WorldTopBarContext.Provider value={topBarValue}>{children}</WorldTopBarContext.Provider>
+          <WorldTopBarContext.Provider value={topBarValue}>
+            <WorldLandingContext.Provider value={landingValue}>{children}</WorldLandingContext.Provider>
+          </WorldTopBarContext.Provider>
         </WorldShellContext.Provider>
       </WorldContext.Provider>
     </WorldTransitionContext.Provider>
   );
+}
+
+export function useWorldLanding(): WorldLandingContextValue {
+  const ctx = useContext(WorldLandingContext);
+  if (!ctx) {
+    throw new Error('useWorldLanding must be used within WorldProvider');
+  }
+  return ctx;
 }
 
 export function useWorldTopBar(): WorldTopBarContextValue {
