@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
   isSafeApiPathname,
+  MAX_PROXY_API_BODY_BYTES,
   proxyApiRequest,
   resolveUpstreamOrigin,
   rewriteSetCookieForSameOrigin,
@@ -128,6 +129,37 @@ function extractSessionCookie(headers: Headers): string | null {
   const match = candidates.find((c) => c.startsWith('draftwork_session='));
   return match ?? null;
 }
+
+test('Pages proxy rejects oversized streaming API bodies before calling the upstream', async () => {
+  let upstreamCalled = false;
+  const request = new Request('https://draftwork-ewr.pages.dev/api/projects', {
+    method: 'POST',
+    headers: {
+      origin: 'https://draftwork-ewr.pages.dev',
+      'content-type': 'application/json',
+    },
+    body: 'x'.repeat(MAX_PROXY_API_BODY_BYTES + 1),
+  });
+  assert.equal(request.headers.has('content-length'), false);
+
+  const response = await proxyApiRequest(
+    { request, env: TEST_PROXY_ENV },
+    async () => {
+      upstreamCalled = true;
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  );
+
+  assert.equal(response.status, 413);
+  assert.deepEqual(await response.json(), {
+    error: 'Request payload is too large.',
+    code: 'PAYLOAD_TOO_LARGE',
+  });
+  assert.equal(upstreamCalled, false);
+});
 
 test('Pages Function proxy: path validation & SSRF upstream allowlist', () => {
   assert.equal(isSafeApiPathname('/api/auth/login'), true);
