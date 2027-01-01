@@ -343,10 +343,11 @@ export function getCivicPlazaRoadSetback(
   ): number | null => {
     let entry = 0;
     let exit = Number.POSITIVE_INFINITY;
-    for (const [origin, direction, min, max] of [
+    const slabs: Array<[number, number, number, number]> = [
       [start.plazaX, dirX, minX, maxX],
       [start.plazaZ, dirZ, minZ, maxZ],
-    ]) {
+    ];
+    for (const [origin, direction, min, max] of slabs) {
       if (Math.abs(direction) < 1e-8) {
         if (origin < min || origin > max) return null;
         continue;
