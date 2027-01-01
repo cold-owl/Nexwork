@@ -601,8 +601,9 @@ function compareAssetQueueEntries(
 export function insertAssetQueueEntry<T extends { priority: AssetLoadPriority; seq: number }>(
   entries: T[],
   entry: T,
+  startIndex = 0,
 ): void {
-  let low = 0;
+  let low = Math.max(0, Math.min(startIndex, entries.length));
   let high = entries.length;
   while (low < high) {
     const mid = (low + high) >>> 1;
@@ -662,6 +663,9 @@ export function createWorldAssetPipeline(
     cancel: () => void;
   }
   const loadQueue: QueuedLoadTask[] = [];
+  // Consume from a head cursor instead of Array.shift(), which moves every
+  // remaining task on each opened concurrency slot.
+  let queueHead = 0;
   const queuedById = new Map<string, QueuedLoadTask>();
   let queueSeq = 0;
   let activeSlotCount = 0;
@@ -680,12 +684,18 @@ export function createWorldAssetPipeline(
   const getMaxConcurrency = () => MAX_CONCURRENCY_BY_PROFILE[profileId];
 
   const pumpQueue = () => {
-    while (!disposed && activeSlotCount < getMaxConcurrency() && loadQueue.length > 0) {
-      const next = loadQueue.shift()!;
+    while (!disposed && activeSlotCount < getMaxConcurrency() && queueHead < loadQueue.length) {
+      const next = loadQueue[queueHead++];
       queuedById.delete(next.id);
       activeSlotCount += 1;
       if (activeSlotCount > concurrencyPeak) concurrencyPeak = activeSlotCount;
       next.start();
+    }
+
+    // Bound retained consumed entries without shifting the live queue on every pop.
+    if (queueHead >= 128 && queueHead * 2 >= loadQueue.length) {
+      loadQueue.splice(0, queueHead);
+      queueHead = 0;
     }
   };
 
@@ -1045,10 +1055,10 @@ export function createWorldAssetPipeline(
       }
       const queued = queuedById.get(id);
       if (queued && PRIORITY_RANK[priority] < PRIORITY_RANK[queued.priority]) {
-        const queuedIndex = loadQueue.indexOf(queued);
+        const queuedIndex = loadQueue.indexOf(queued, queueHead);
         if (queuedIndex >= 0) loadQueue.splice(queuedIndex, 1);
         queued.priority = priority;
-        if (queuedIndex >= 0) insertAssetQueueEntry(loadQueue, queued);
+        if (queuedIndex >= 0) insertAssetQueueEntry(loadQueue, queued, queueHead);
       }
       return pending;
     }
@@ -1174,7 +1184,7 @@ export function createWorldAssetPipeline(
         });
       },
     };
-    insertAssetQueueEntry(loadQueue, queuedEntry);
+    insertAssetQueueEntry(loadQueue, queuedEntry, queueHead);
     queuedById.set(id, queuedEntry);
     pumpQueue();
 
@@ -1412,7 +1422,7 @@ export function createWorldAssetPipeline(
         deduplicatedRequests,
         abortedRequests,
         timedOutRequests,
-        queueDepth: loadQueue.length,
+        queueDepth: loadQueue.length - queueHead,
         inFlightCount: activeSlotCount,
         concurrencyPeak,
         maxConcurrency: getMaxConcurrency(),
@@ -1436,7 +1446,8 @@ export function createWorldAssetPipeline(
       ctrl.abort();
     }
     activeControllers.clear();
-    const pendingQueued = loadQueue.splice(0, loadQueue.length);
+    const pendingQueued = loadQueue.splice(queueHead);
+    queueHead = 0;
     queuedById.clear();
     for (const task of pendingQueued) {
       task.cancel();
