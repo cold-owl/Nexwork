@@ -283,6 +283,38 @@ type WorldLandingContextValue = Pick<
   | 'beginInAppNavigation'
 >;
 const WorldLandingContext = createContext<WorldLandingContextValue | null>(null);
+type WorldCanvasContextValue = Pick<
+  WorldContextValue,
+  | 'activeDistrict'
+  | 'viewMode'
+  | 'workspaceMode'
+  | 'panelOpen'
+  | 'hudHidden'
+  | 'flyToDistrict'
+  | 'worldReady'
+  | 'setWorldReady'
+  | 'setWorldFallback'
+  | 'setWorldError'
+  | 'worldRetrySeq'
+  | 'setHoveredEntity'
+  | 'projects'
+  | 'posts'
+  | 'cameraResetSeq'
+  | 'activeProjectTelemetry'
+  | 'selectedDiscoverSlug'
+  | 'lastWorldEvent'
+  | 'isProjectSanctuary'
+  | 'projectSanctuaryData'
+  | 'setSanctuarySelection'
+  | 'sanctuarySelection'
+  | 'sanctuaryEditing'
+  | 'sanctuaryLabelRefs'
+  | 'focusedTaskRegion'
+  | 'setFocusedTaskRegion'
+  | 'taskCourtFilter'
+  | 'taskRegionLabelRefs'
+>;
+const WorldCanvasContext = createContext<WorldCanvasContextValue | null>(null);
 const WorldTransitionContext = createContext<SpatialTransitionState | null>(null);
 
 function readHistoryFromStorage(): WorldHistoryState {
@@ -1599,17 +1631,90 @@ export function WorldProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const canvasValue = useMemo<WorldCanvasContextValue>(
+    () => ({
+      activeDistrict,
+      viewMode,
+      workspaceMode,
+      panelOpen,
+      hudHidden,
+      flyToDistrict,
+      worldReady,
+      setWorldReady,
+      setWorldFallback,
+      setWorldError,
+      worldRetrySeq,
+      setHoveredEntity,
+      projects,
+      posts,
+      cameraResetSeq,
+      activeProjectTelemetry,
+      selectedDiscoverSlug,
+      lastWorldEvent,
+      isProjectSanctuary,
+      projectSanctuaryData,
+      setSanctuarySelection,
+      sanctuarySelection,
+      sanctuaryEditing,
+      sanctuaryLabelRefs,
+      focusedTaskRegion,
+      setFocusedTaskRegion,
+      taskCourtFilter,
+      taskRegionLabelRefs,
+    }),
+    [
+      activeDistrict,
+      viewMode,
+      workspaceMode,
+      panelOpen,
+      hudHidden,
+      flyToDistrict,
+      worldReady,
+      setWorldReady,
+      setWorldFallback,
+      setWorldError,
+      worldRetrySeq,
+      setHoveredEntity,
+      projects,
+      posts,
+      cameraResetSeq,
+      activeProjectTelemetry,
+      selectedDiscoverSlug,
+      lastWorldEvent,
+      isProjectSanctuary,
+      projectSanctuaryData,
+      setSanctuarySelection,
+      sanctuarySelection,
+      sanctuaryEditing,
+      sanctuaryLabelRefs,
+      focusedTaskRegion,
+      setFocusedTaskRegion,
+      taskCourtFilter,
+      taskRegionLabelRefs,
+    ],
+  );
+
   return (
     <WorldTransitionContext.Provider value={transitionState}>
       <WorldContext.Provider value={value}>
         <WorldShellContext.Provider value={shellValue}>
           <WorldTopBarContext.Provider value={topBarValue}>
-            <WorldLandingContext.Provider value={landingValue}>{children}</WorldLandingContext.Provider>
+            <WorldLandingContext.Provider value={landingValue}>
+              <WorldCanvasContext.Provider value={canvasValue}>{children}</WorldCanvasContext.Provider>
+            </WorldLandingContext.Provider>
           </WorldTopBarContext.Provider>
         </WorldShellContext.Provider>
       </WorldContext.Provider>
     </WorldTransitionContext.Provider>
   );
+}
+
+export function useWorldCanvas(): WorldCanvasContextValue {
+  const ctx = useContext(WorldCanvasContext);
+  if (!ctx) {
+    throw new Error('useWorldCanvas must be used within WorldProvider');
+  }
+  return ctx;
 }
 
 export function useWorldLanding(): WorldLandingContextValue {
