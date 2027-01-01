@@ -1819,6 +1819,7 @@ export default function SpatialWorldCanvas() {
     let vehicleAudioAccumulatorSec = 0;
     let environmentAudioAccumulatorSec = 0;
     let previousVehicleAudioActive = false;
+    let previousVehicleBraking = false;
     let isFirstPersonEyeCamActive = false;
     let isThirdPersonActive = false;
     const cameraDoorMap = new Map<string, DoorState>();
@@ -2113,6 +2114,12 @@ export default function SpatialWorldCanvas() {
           vehicleAudioActive &&
           (inputState.vehicleBoostActive || vehicleMoveVec.holdingSprint || safeRenderState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5);
         const signedForwardSpeed = safeRenderState.vx * forward.x + safeRenderState.vz * forward.z;
+        const vehicleBraking =
+          vehicleAudioActive && vehicleMoveVec.moveZ < -0.05 && signedForwardSpeed > 0.5;
+        if (vehicleBraking && !previousVehicleBraking) {
+          worldAudio.playCue('vehicle-brake');
+        }
+        previousVehicleBraking = vehicleBraking;
         // Align hover-car visual base to authoritative raised promenade/apron/road surface height (zero physics change).
         let vehicleVisualY = safeRenderState.y;
         if (safeRenderState.y < 0.08) {
@@ -2156,6 +2163,8 @@ export default function SpatialWorldCanvas() {
           reducedMotion: vehicleReducedMotionRef.current,
           speedEffectsEnabled: vehicleSpeedEffectsRef.current,
         });
+      } else {
+        previousVehicleBraking = false;
       }
     };
     if (isWalkingCameraMode(settingsRef.current.cameraMode) && viewModeRef.current !== 'overview' && !isSanctuaryRef.current) {
@@ -7360,7 +7369,9 @@ export default function SpatialWorldCanvas() {
         cameraOrch.rendered.fov = resolveEffectiveFov(cameraOrch.interpolated.fov, camera.aspect);
         commitCameraToThree({ forceProjectionUpdate: true });
       } else {
-        camera.updateProjectionMatrix();
+        // Preserve the current rendered pose while updating projection through
+        // the same authoritative camera commit path used everywhere else.
+        commitCameraToThree({ forceProjectionUpdate: true });
       }
       renderer.setSize(nw, nh, false);
       const pSnapResize = portalTransitionController.getSnapshot();
