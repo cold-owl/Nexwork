@@ -62,14 +62,20 @@ test('src/main.tsx imports zodConfig as its first import', () => {
   assert.equal(firstNonEmptyLine, "import './lib/zodConfig';");
 });
 
-test('public/_headers keeps strict CSP without unsafe-eval or direct Worker connect-src', () => {
+test('public/_headers allows WebAssembly decoders without enabling JavaScript eval or direct Worker connect-src', () => {
   const headers = fs.readFileSync(path.resolve('public/_headers'), 'utf8');
   const cspLine = headers
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => line.toLowerCase().startsWith('content-security-policy:'));
   assert.ok(cspLine, 'Content-Security-Policy header must exist in public/_headers');
-  assert.equal(cspLine.includes('unsafe-eval'), false, 'CSP must never allow unsafe-eval');
+
+  const scriptSrcMatch = cspLine.match(/script-src\s+([^;]+)/i);
+  assert.ok(scriptSrcMatch, 'CSP must specify script-src');
+  const scriptSources = new Set(scriptSrcMatch[1].trim().split(/\s+/));
+  assert.ok(scriptSources.has("'self'"), 'scripts must remain same-origin');
+  assert.ok(scriptSources.has("'wasm-unsafe-eval'"), 'local Three.js WASM decoders require the narrowly scoped WebAssembly permission');
+  assert.equal(scriptSources.has("'unsafe-eval'"), false, 'CSP must never allow general JavaScript eval');
 
   const connectSrcMatch = cspLine.match(/connect-src\s+([^;]+)/i);
   assert.ok(connectSrcMatch, 'CSP must specify connect-src');
