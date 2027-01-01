@@ -2435,7 +2435,7 @@ export function createNocturneMaterialLibrary(
     makePbr({
       color: 0x343a44,
       roughness: 0.72,
-      metalness: 0.44,
+      metalness: 0.84,
       alphaMap: perforatedAlphaTex,
       alphaTest: 0.45,
       side: THREE.DoubleSide,
@@ -2488,7 +2488,13 @@ export function createNocturneMaterialLibrary(
     clearcoatRoughness: 0.44,
     reflectivity: 0.28,
     envMapIntensity: 0.46,
-    iridescence: 0.0,
+    iridescence: glassTier === 'ultra' ? 0.34 : 0.0,
+    ...(glassTier === 'ultra'
+      ? {
+          iridescenceIOR: 1.3,
+          iridescenceThicknessRange: [120, 420],
+        }
+      : {}),
   });
   const smartGlass = makeGlass({
     color: 0x2c3c4b,
