@@ -664,8 +664,9 @@ export default function SpatialWorldCanvas() {
     const activateWorldAudioFromGesture = () => {
       if (!worldAudioPrefs.enabled) return;
       if (!worldAudioStarted) {
-        worldAudioStarted = true;
-        worldAudio.setPrefs(worldAudioPrefs);
+        // setPrefs reports whether the browser successfully created the context.
+        // Keep this false on unsupported browsers so a later gesture can retry.
+        worldAudioStarted = worldAudio.setPrefs(worldAudioPrefs);
       } else {
         worldAudio.setWorldActive(true);
       }
@@ -674,8 +675,7 @@ export default function SpatialWorldCanvas() {
       const detail = (event as CustomEvent<NocturneAudioPrefs>).detail;
       if (!detail) return;
       worldAudioPrefs = { ...detail };
-      worldAudioStarted = detail.enabled;
-      worldAudio.setPrefs(worldAudioPrefs);
+      worldAudioStarted = detail.enabled ? worldAudio.setPrefs(worldAudioPrefs) : false;
       worldAudio.setWorldActive(detail.enabled && !document.hidden);
     };
     window.addEventListener(NOCTURNE_AUDIO_PREFS_EVENT, onAudioPrefs);
