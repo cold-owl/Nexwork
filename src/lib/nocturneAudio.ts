@@ -45,7 +45,8 @@ export interface NocturneAudioPrefs {
 }
 
 export const DEFAULT_AUDIO_PREFS: NocturneAudioPrefs = {
-  enabled: false,
+  // Audio remains gesture-gated by the browser, but the world is audible by default.
+  enabled: true,
   masterVolume: 0.45,
   cityAmbience: true,
   movementSounds: true,
