@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useTheme } from '../../app/ThemeContext';
-import { useAuth } from '../../app/AuthContext';
-import { usePersonalization } from '../../app/PersonalizationContext';
+import { useAuthUser } from '../../app/AuthContext';
+import { useWorldCanvasPersonalization } from '../../app/PersonalizationContext';
 import { useSpatial } from '../../app/SpatialContext';
-import { useWorld } from '../../app/WorldContext';
+import { useWorldCanvas } from '../../app/WorldContext';
 import {
   canTriggerWorldClick,
   classifyWorldPointerDown,
@@ -394,8 +394,8 @@ export {
 export default function SpatialWorldCanvas() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const { theme } = useTheme();
-  const { user } = useAuth();
-  const { prefs } = usePersonalization();
+  const user = useAuthUser();
+  const prefs = useWorldCanvasPersonalization();
   const { preference, detectedTier, tierConfig, capabilities, reportFrameTime, renderSettings, updateRenderSettings } = useSpatial();
   const {
     activeDistrict,
@@ -426,7 +426,7 @@ export default function SpatialWorldCanvas() {
     setFocusedTaskRegion,
     taskCourtFilter,
     taskRegionLabelRefs,
-  } = useWorld();
+  } = useWorldCanvas();
   const [contextLost, setContextLost] = useState(false);
 
   const themeRef = useRef(theme);
