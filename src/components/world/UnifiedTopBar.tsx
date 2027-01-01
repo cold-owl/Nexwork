@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -89,7 +89,7 @@ interface ExtensionSearchHit {
  *   3. Right: Work/World mode switch, one-click pinned workstation switch,
  *      People, and progressive-disclosure Utilities menu (Pin, Theme, Display, Account).
  */
-export function UnifiedTopBar() {
+function UnifiedTopBar() {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const user = useAuthUser();
@@ -1499,3 +1499,4 @@ export function UnifiedTopBar() {
     </>
   );
 }
+export const UnifiedTopBar = memo(UnifiedTopBar);
