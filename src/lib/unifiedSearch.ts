@@ -83,6 +83,52 @@ const QUICK_ACTIONS: UnifiedSearchResult[] = [
   { id: 'act-ecosystem', label: 'Ecosystem & Modules', subtitle: 'Configure experience profile and optional modules', group: 'Action', route: '/ecosystem', districtId: 'central-nexus', keywords: 'modules profile plugins' },
 ];
 
+// Build the static part of the command index once. Search runs on every keystroke,
+// so route parsing and endpoint lookup belong at module initialization, not per query.
+const LOCATION_ITEMS: UnifiedSearchResult[] = NOCTURNE_PLACES.map((place) =>
+  withRoomMeta({
+    id: `loc-${place.id}`,
+    label: place.label,
+    subtitle: `${place.worldName} · ${place.purpose}`,
+    group: 'Location',
+    route: place.route,
+    districtId: place.id,
+    keywords: `${place.worldName} ${place.code}`,
+  }),
+);
+
+const ACADEMY_CHAMBER_ITEMS: UnifiedSearchResult[] = ACADEMY_CHAMBERS.map((ch) =>
+  withRoomMeta({
+    id: `acad-${ch.id}`,
+    label: ch.label,
+    subtitle: `The Academy · Wing ${ch.index} · ${ch.architecturalIdentity}`,
+    group: 'Academy',
+    route: ch.id === 'entrance' ? '/academy' : `/academy/${ch.id}`,
+    districtId: 'the-academy',
+    keywords: `${ch.shortLabel} lesson learn study`,
+  }),
+);
+
+const ARCHITECTURE_ITEMS: UnifiedSearchResult[] = ACADEMY_ARCHITECTURE_TOPICS.map((topic) =>
+  withRoomMeta({
+    id: `arch-${topic.id}`,
+    label: topic.title,
+    subtitle: `Architecture Hall · ${topic.category.replace('_', ' ')}`,
+    group: 'Architecture',
+    route: `/academy/architecture?topic=${encodeURIComponent(topic.id)}`,
+    districtId: 'the-academy',
+    keywords: `${topic.summary} ${topic.whyItExists}`,
+  }),
+);
+
+const STATIC_SEARCH_CANDIDATES: readonly UnifiedSearchResult[] = [
+  ...LOCATION_ITEMS,
+  ...ACADEMY_CHAMBER_ITEMS,
+  ...ARCHITECTURE_ITEMS,
+  ...ARCHIVE_CHARTER_ITEMS,
+  ...QUICK_ACTIONS,
+];
+
 /**
  * Computes deterministic, deduplicated search hits across the entire world.
  * When `rawQuery` is empty, returns the primary spatial locations and key actions.
@@ -91,45 +137,9 @@ export function queryUnifiedWorld(rawQuery: string, limit = 16): UnifiedSearchRe
   const q = rawQuery.trim().toLowerCase();
   const safeLimit = Math.max(1, Math.min(40, limit));
 
-  const locationItems: UnifiedSearchResult[] = NOCTURNE_PLACES.map((place) =>
-    withRoomMeta({
-      id: `loc-${place.id}`,
-      label: place.label,
-      subtitle: `${place.worldName} · ${place.purpose}`,
-      group: 'Location',
-      route: place.route,
-      districtId: place.id,
-      keywords: `${place.worldName} ${place.code}`,
-    }),
-  );
-
   if (!q) {
-    return [...locationItems, ...QUICK_ACTIONS.slice(0, 4)].slice(0, safeLimit);
+    return [...LOCATION_ITEMS, ...QUICK_ACTIONS.slice(0, 4)].slice(0, safeLimit);
   }
-
-  const academyChamberItems: UnifiedSearchResult[] = ACADEMY_CHAMBERS.map((ch) =>
-    withRoomMeta({
-      id: `acad-${ch.id}`,
-      label: ch.label,
-      subtitle: `The Academy · Wing ${ch.index} · ${ch.architecturalIdentity}`,
-      group: 'Academy',
-      route: ch.id === 'entrance' ? '/academy' : `/academy/${ch.id}`,
-      districtId: 'the-academy',
-      keywords: `${ch.shortLabel} lesson learn study`,
-    }),
-  );
-
-  const archItems: UnifiedSearchResult[] = ACADEMY_ARCHITECTURE_TOPICS.map((topic) =>
-    withRoomMeta({
-      id: `arch-${topic.id}`,
-      label: topic.title,
-      subtitle: `Architecture Hall · ${topic.category.replace('_', ' ')}`,
-      group: 'Architecture',
-      route: `/academy/architecture?topic=${encodeURIComponent(topic.id)}`,
-      districtId: 'the-academy',
-      keywords: `${topic.summary} ${topic.whyItExists}`,
-    }),
-  );
 
   const roomItems: UnifiedSearchResult[] = searchEndpointRooms(q)
     .filter((rm) => !isDynamicRouteTemplate(rm.route))
@@ -159,13 +169,7 @@ export function queryUnifiedWorld(rawQuery: string, limit = 16): UnifiedSearchRe
     return score;
   };
 
-  const candidates = [
-    ...locationItems,
-    ...academyChamberItems,
-    ...archItems,
-    ...ARCHIVE_CHARTER_ITEMS,
-    ...QUICK_ACTIONS,
-  ];
+  const candidates = STATIC_SEARCH_CANDIDATES;
 
   const scored: Array<{ item: UnifiedSearchResult; score: number }> = [];
   for (const item of candidates) {
