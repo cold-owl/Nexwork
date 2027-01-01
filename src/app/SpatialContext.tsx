@@ -95,6 +95,8 @@ const UNPROBED_INELIGIBLE_CAPS: HardwareCapabilities = {
 
 const SpatialContext = createContext<SpatialContextValue | null>(null);
 const SpatialCapabilitiesContext = createContext<HardwareCapabilities | null>(null);
+type SpatialSettingsActionsContextValue = Pick<SpatialContextValue, 'updateRenderSettings'>;
+const SpatialSettingsActionsContext = createContext<SpatialSettingsActionsContextValue | null>(null);
 
 function readSavedPreference(): QualityPreference {
   if (typeof window === 'undefined') return 'auto';
@@ -325,11 +327,26 @@ export function SpatialProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const settingsActionsValue = useMemo<SpatialSettingsActionsContextValue>(
+    () => ({ updateRenderSettings }),
+    [updateRenderSettings],
+  );
+
   return (
     <SpatialCapabilitiesContext.Provider value={capabilities}>
-      <SpatialContext.Provider value={value}>{children}</SpatialContext.Provider>
+      <SpatialSettingsActionsContext.Provider value={settingsActionsValue}>
+        <SpatialContext.Provider value={value}>{children}</SpatialContext.Provider>
+      </SpatialSettingsActionsContext.Provider>
     </SpatialCapabilitiesContext.Provider>
   );
+}
+
+export function useSpatialSettingsActions(): SpatialSettingsActionsContextValue {
+  const ctx = useContext(SpatialSettingsActionsContext);
+  if (!ctx) {
+    throw new Error('useSpatialSettingsActions must be used within SpatialProvider');
+  }
+  return ctx;
 }
 
 export function useSpatialCapabilities(): HardwareCapabilities {
