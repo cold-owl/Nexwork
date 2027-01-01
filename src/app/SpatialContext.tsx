@@ -94,6 +94,7 @@ const UNPROBED_INELIGIBLE_CAPS: HardwareCapabilities = {
 };
 
 const SpatialContext = createContext<SpatialContextValue | null>(null);
+const SpatialCapabilitiesContext = createContext<HardwareCapabilities | null>(null);
 
 function readSavedPreference(): QualityPreference {
   if (typeof window === 'undefined') return 'auto';
@@ -324,7 +325,19 @@ export function SpatialProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <SpatialContext.Provider value={value}>{children}</SpatialContext.Provider>;
+  return (
+    <SpatialCapabilitiesContext.Provider value={capabilities}>
+      <SpatialContext.Provider value={value}>{children}</SpatialContext.Provider>
+    </SpatialCapabilitiesContext.Provider>
+  );
+}
+
+export function useSpatialCapabilities(): HardwareCapabilities {
+  const ctx = useContext(SpatialCapabilitiesContext);
+  if (!ctx) {
+    throw new Error('useSpatialCapabilities must be used within SpatialProvider');
+  }
+  return ctx;
 }
 
 export function useSpatial(): SpatialContextValue {
