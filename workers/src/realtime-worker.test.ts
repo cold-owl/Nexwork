@@ -824,7 +824,8 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
       JSON.stringify({ type: 'room:join', roomScope: 'project:vault-room', districtId: 'project-district', roomId: 'vault-r1' }),
     );
     // Move teammate far away in XZ, but same named project roomId -> must stay synced!
-    h.advanceClock(100);
+    // This is test-world setup teleportation, so exceed the server's 3.5s resync window.
+    h.advanceClock(4000);
     await h.getHub().webSocketMessage(
       teamWs,
       JSON.stringify({ type: 'presence:move', x: 600, y: 0, z: 600, yaw: 0, districtId: 'project-district', roomId: 'vault-r1' }),
@@ -832,7 +833,8 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
     [aliceTab1, teamWs, outsiderWs].forEach((ws) => ws.drain());
 
     // First move populates permission cache; subsequent 5 moves hit cache (0 D1 queries!)
-    h.advanceClock(100);
+    // Alice's private-room setup position is a deliberate long-distance resync.
+    h.advanceClock(4000);
     await h.getHub().webSocketMessage(
       aliceTab1,
       JSON.stringify({ type: 'presence:move', x: 200, y: 0, z: 200, yaw: 0.2, districtId: 'project-district', roomId: 'vault-r1' }),
