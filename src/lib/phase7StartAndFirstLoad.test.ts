@@ -190,7 +190,12 @@ test('first-visit guide covers Draftwork features, search and World controls and
   assert.ok(guideSrc.includes('Orbit'));
   assert.ok(guideSrc.includes('Getting started'));
   assert.ok(guideSrc.includes('Start exploring'));
-  assert.ok(layoutSrc.includes("HomeFirstVisitGuide enabled={pathname === '/'}"));
+  assert.ok(layoutSrc.includes("const HomeFirstVisitGuide = lazy("));
+  assert.ok(
+    layoutSrc.includes("pathname === '/' ? (") &&
+      layoutSrc.includes('<HomeFirstVisitGuide enabled />'),
+    'HomeFirstVisitGuide must remain conditionally mounted on Home while being loaded on demand',
+  );
 });
 
 test('LandingPage rehydration preserves active roaming until an explicit home return', () => {
