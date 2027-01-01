@@ -15,7 +15,7 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   normalizeNotificationPreferences,
 } from '../../src/lib/phase6.ts';
-import { jsonResponse, MAX_JSON_BODY_BYTES, readJsonBody } from './http.ts';
+import { jsonResponse, readBoundedTextBody, readJsonBody } from './http.ts';
 import { handleGithubWorkerRoute } from './github.ts';
 import {
   githubRestRequest,
@@ -165,10 +165,17 @@ export async function handlePhase26WorkerRoute(
         { noStore: true }
       );
     }
-    const rawBody = await request.text();
-    if (new TextEncoder().encode(rawBody).byteLength > MAX_JSON_BODY_BYTES) {
-      return jsonResponse({ error: 'Webhook payload is too large.' }, 413, request, env, { noStore: true });
+    const rawBodyResult = await readBoundedTextBody(request);
+    if (!rawBodyResult.ok) {
+      return jsonResponse(
+        { error: rawBodyResult.error },
+        rawBodyResult.status,
+        request,
+        env,
+        { noStore: true },
+      );
     }
+    const rawBody = rawBodyResult.text;
     const sig = request.headers.get('x-hub-signature-256');
     const valid = await verifyGithubWebhookSignature(env.GITHUB_WEBHOOK_SECRET, rawBody, sig);
     if (!valid) {
