@@ -207,6 +207,62 @@ function errorResponse(status: number, body: Record<string, unknown>): Response 
   });
 }
 
+export const MAX_PROXY_API_BODY_BYTES = 1024 * 1024;
+
+async function readBoundedRequestBody(
+  request: Request,
+): Promise<
+  | { ok: true; body: ArrayBuffer | undefined }
+  | { ok: false; status: 400 | 413; code: 'INVALID_CONTENT_LENGTH' | 'PAYLOAD_TOO_LARGE' | 'BODY_READ_FAILED'; error: string }
+> {
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader !== null) {
+    const length = Number(contentLengthHeader);
+    if (!Number.isSafeInteger(length) || length < 0) {
+      return { ok: false, status: 400, code: 'INVALID_CONTENT_LENGTH', error: 'Invalid Content-Length header.' };
+    }
+    if (length > MAX_PROXY_API_BODY_BYTES) {
+      return { ok: false, status: 413, code: 'PAYLOAD_TOO_LARGE', error: 'Request payload is too large.' };
+    }
+  }
+
+  if (!request.body) return { ok: true, body: undefined };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_PROXY_API_BODY_BYTES) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 413, code: 'PAYLOAD_TOO_LARGE', error: 'Request payload is too large.' };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+    return { ok: false, status: 400, code: 'BODY_READ_FAILED', error: 'Unable to read request body.' };
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // A cancelled or failed stream may already have released its reader.
+    }
+  }
+
+  if (totalBytes === 0) return { ok: true, body: undefined };
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, body: bytes.buffer };
+}
+
 export async function proxyApiRequest(
   context: PagesFunctionContext,
   fetchImpl: typeof fetch = fetch,
@@ -243,7 +299,14 @@ export async function proxyApiRequest(
   }
 
   const hasBody = method !== 'GET' && method !== 'HEAD';
-  const requestBody = hasBody ? await request.arrayBuffer() : undefined;
+  const boundedBody = hasBody ? await readBoundedRequestBody(request) : { ok: true as const, body: undefined };
+  if (!boundedBody.ok) {
+    return errorResponse(boundedBody.status, {
+      error: boundedBody.error,
+      code: boundedBody.code,
+    });
+  }
+  const requestBody = boundedBody.body;
   const cookieOnlyRequested =
     request.headers.get('x-draftwork-cookie-only') === '1' &&
     COOKIE_ONLY_AUTH_PATHS.has(incomingUrl.pathname);
