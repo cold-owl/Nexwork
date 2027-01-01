@@ -241,7 +241,9 @@ type WorldShellContextValue = Pick<
   | 'beginInAppNavigation'
   | 'activeDistrict'
   | 'viewMode'
+  | 'setViewMode'
   | 'workspaceMode'
+  | 'setWorkspaceMode'
   | 'enterFocusedWorkspace'
   | 'exitFocusedWorkspace'
   | 'toggleFocusedWorkspace'
@@ -1538,7 +1540,9 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       beginInAppNavigation,
       activeDistrict,
       viewMode,
+      setViewMode,
       workspaceMode,
+      setWorkspaceMode,
       enterFocusedWorkspace,
       exitFocusedWorkspace,
       toggleFocusedWorkspace,
@@ -1563,7 +1567,9 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       beginInAppNavigation,
       activeDistrict,
       viewMode,
+      setViewMode,
       workspaceMode,
+      setWorkspaceMode,
       enterFocusedWorkspace,
       exitFocusedWorkspace,
       toggleFocusedWorkspace,
