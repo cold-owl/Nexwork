@@ -2523,8 +2523,8 @@ export function buildNocturneMasterplan(
 
   // Inter-district boulevards are clipped against each endpoint's actual
   // oriented building + entrance-apron footprint, not a circular blanket radius.
-  const buildingSpecByDistrict = new Map(
-    MEGABUILDING_SPECS.map((building) => [building.districtId, building]),
+  const buildingSpecByDistrict = new Map<MasterplanDistrictId, MegabuildingSpec>(
+    MEGABUILDING_SPECS.map((building) => [building.districtId, building] as const),
   );
 
   for (const seg of roadSegments) {
