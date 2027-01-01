@@ -1251,10 +1251,16 @@ export function createWorldAssetPipeline(
 
     if (disposed) return;
     const orderedIds = workerScores.map((w) => w.id);
-    // Keep priority semantics aligned with manifest helper for any missing ID
     const byId = new Map(filtered.map((s) => [s.id, s]));
-    const fallbackOrder = resolveAssetsByPriority(filtered, ctx).map((e) => e.spec.id);
-    const finalOrder = orderedIds.length === filtered.length ? orderedIds : fallbackOrder;
+    // The worker normally returns a complete permutation. Validate it without
+    // doing duplicate fallback ranking on every successful preload batch.
+    const hasCompleteWorkerOrder =
+      orderedIds.length === filtered.length &&
+      new Set(orderedIds).size === filtered.length &&
+      orderedIds.every((id) => byId.has(id));
+    const finalOrder = hasCompleteWorkerOrder
+      ? orderedIds
+      : resolveAssetsByPriority(filtered, ctx).map((entry) => entry.spec.id);
 
     await Promise.allSettled(
       finalOrder.map((assetId, idx) => {
