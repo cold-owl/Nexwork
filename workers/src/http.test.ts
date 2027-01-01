@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MAX_JSON_BODY_BYTES, readJsonBody } from './http.ts';
+import { MAX_JSON_BODY_BYTES, readBoundedTextBody, readJsonBody } from './http.ts';
+
+test('readBoundedTextBody preserves exact raw text for webhook signature verification', async () => {
+  const raw = ' { "zen": "raw bytes stay unmodified", "n": 2 } ';
+  const request = new Request('https://api.example.test/api/webhooks/github', {
+    method: 'POST',
+    body: raw,
+  });
+  assert.deepEqual(await readBoundedTextBody(request), { ok: true, text: raw });
+});
 
 test('readJsonBody parses bounded JSON bodies', async () => {
   const request = new Request('https://api.example.test/api/example', {
