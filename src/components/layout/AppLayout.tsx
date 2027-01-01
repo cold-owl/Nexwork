@@ -16,7 +16,7 @@ import { AlertTriangle, Eye, Info, UserPlus, X } from 'lucide-react';
 import { UnifiedTopBar } from '../world/UnifiedTopBar';
 import { OfflineIndicator } from '../pwa/OfflineIndicator';
 import { SpatialLiteWorldMap } from '../world/SpatialLiteWorldMap';
-import { CustomizationPanel } from '../world/CustomizationPanel';
+
 
 import { SPATIAL_OVERLAY_Z } from '../../lib/spatialOverlayLayout';
 import {
@@ -46,6 +46,7 @@ import {
   NOCTURNE_INTERACTION_STATE_EVENT,
   NOCTURNE_MASTERPLAN_TRAVEL_EVENT,
   NOCTURNE_OPEN_COLLAB_EVENT,
+  NOCTURNE_OPEN_CUSTOMIZATION_EVENT,
   NOCTURNE_OPEN_HIRING_HALL_EVENT,
   NOCTURNE_OPEN_SQUAD_STATION_EVENT,
   NOCTURNE_OPEN_THEATRE_EVENT,
@@ -54,6 +55,7 @@ import {
   NOCTURNE_TRANSITION_EVENT,
   type NocturneOrientationSnapshot,
   type OpenCollabEventDetail,
+  type OpenCustomizationEventDetail,
   type OpenHiringHallEventDetail,
   type OpenSquadStationEventDetail,
   type OpenTheatreEventDetail,
@@ -86,6 +88,9 @@ import {
 import { useNocturneScrollChoreography } from '../motion/NocturneScrollChoreography';
 
 const SpatialWorldCanvas = lazy(() => import('../world/SpatialWorldCanvas'));
+const CustomizationPanel = lazy(() =>
+  import('../world/CustomizationPanel').then((module) => ({ default: module.CustomizationPanel })),
+);
 const SpatialWorldOverlay = lazy(() =>
   import('../world/SpatialWorldOverlay').then((module) => ({ default: module.SpatialWorldOverlay })),
 );
@@ -286,6 +291,24 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
   const [portalSnap, setPortalSnap] = useState<PortalTransitionSnapshot>(() =>
     portalTransitionController.getSnapshot(),
   );
+  const customizationRequestSequenceRef = useRef(0);
+  const [customizationRequest, setCustomizationRequest] = useState<{
+    sequence: number;
+    detail?: OpenCustomizationEventDetail;
+  } | null>(null);
+
+  useEffect(() => {
+    const onOpenCustomization = (event: Event) => {
+      customizationRequestSequenceRef.current += 1;
+      setCustomizationRequest({
+        sequence: customizationRequestSequenceRef.current,
+        detail: (event as CustomEvent<OpenCustomizationEventDetail | undefined>).detail,
+      });
+    };
+    window.addEventListener(NOCTURNE_OPEN_CUSTOMIZATION_EVENT, onOpenCustomization);
+    return () => window.removeEventListener(NOCTURNE_OPEN_CUSTOMIZATION_EVENT, onOpenCustomization);
+  }, []);
+
   // Defer large interaction panels until their first use, then keep them mounted
   // so their local form/search state survives normal close/reopen cycles.
   const [loadedPanels, setLoadedPanels] = useState({
@@ -981,7 +1004,11 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </Suspense>
         ) : null}
 
-        <CustomizationPanel />
+        {customizationRequest ? (
+          <Suspense fallback={null}>
+            <CustomizationPanel openRequest={customizationRequest} />
+          </Suspense>
+        ) : null}
 
         {loadedPanels.squadStation ? (
           <Suspense fallback={null}>
