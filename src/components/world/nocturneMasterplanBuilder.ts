@@ -2536,11 +2536,12 @@ export function buildNocturneMasterplan(
     const uz = fullDz / fullLen;
     const fromSpec = buildingSpecByDistrict.get(seg.from);
     const toSpec = buildingSpecByDistrict.get(seg.to);
+    const corridorHalfWidthM = seg.widthM * 0.5 + 4.2; // asphalt half-width + 4.2m sidewalk outer projection
     const trimStart = fromSpec
-      ? getCivicPlazaRoadSetback(fromSpec, seg.end.x, seg.end.z)
+      ? getCivicPlazaRoadSetback(fromSpec, seg.end.x, seg.end.z, corridorHalfWidthM)
       : 72;
     const trimEnd = toSpec
-      ? getCivicPlazaRoadSetback(toSpec, seg.start.x, seg.start.z)
+      ? getCivicPlazaRoadSetback(toSpec, seg.start.x, seg.start.z, corridorHalfWidthM)
       : 72;
     const length = fullLen - trimStart - trimEnd;
     if (length < 24) continue;
