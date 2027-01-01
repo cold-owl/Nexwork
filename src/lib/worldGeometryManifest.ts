@@ -323,8 +323,10 @@ export function getCivicPlazaRoadSetback(
   spec: PlazaHostSpec,
   targetX: number,
   targetZ: number,
+  roadHalfWidthM = 0,
   clearanceM = 12,
 ): number {
+  const roadHalfWidth = Number.isFinite(roadHalfWidthM) ? Math.max(0, roadHalfWidthM) : 0;
   const clearance = Number.isFinite(clearanceM) ? Math.max(0, clearanceM) : 12;
   const start = civicPlazaWorldToLocal(spec, spec.worldCenterX, spec.worldCenterZ);
   const target = civicPlazaWorldToLocal(spec, targetX, targetZ);
@@ -366,13 +368,20 @@ export function getCivicPlazaRoadSetback(
   const swapsXZ = spec.entranceSide === 'east' || spec.entranceSide === 'west';
   const buildingHalfX = (swapsXZ ? spec.depthM : spec.widthM) * 0.5;
   const buildingDepthZ = swapsXZ ? spec.widthM : spec.depthM;
-  const buildingExit = rayExit(-buildingHalfX, buildingHalfX, -buildingDepthZ, 0);
+  // Include the complete road + sidewalk corridor envelope, not only its
+  // centreline. Civic approaches must remain clear even for wide boulevards.
+  const buildingExit = rayExit(
+    -buildingHalfX - roadHalfWidth,
+    buildingHalfX + roadHalfWidth,
+    -buildingDepthZ - roadHalfWidth,
+    roadHalfWidth,
+  );
   const apron = CIVIC_PLAZA_LAYOUT.apron;
   const apronExit = rayExit(
-    -(spec.widthM + apron.extraWidthM) * 0.5,
-    (spec.widthM + apron.extraWidthM) * 0.5,
-    apron.centerZ - apron.depthM * 0.5,
-    apron.centerZ + apron.depthM * 0.5,
+    -(spec.widthM + apron.extraWidthM) * 0.5 - roadHalfWidth,
+    (spec.widthM + apron.extraWidthM) * 0.5 + roadHalfWidth,
+    apron.centerZ - apron.depthM * 0.5 - roadHalfWidth,
+    apron.centerZ + apron.depthM * 0.5 + roadHalfWidth,
   );
 
   // Only extend the road when its actual direction intersects the apron. This
