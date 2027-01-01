@@ -4,7 +4,7 @@ export const SESSION_COOKIE_NAME = 'draftwork_session';
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 export const CSRF_HEADER_NAME = 'x-requested-with';
 export const CSRF_HEADER_VALUE = 'Draftwork';
-export export const MAX_JSON_BODY_BYTES = 1024 * 1024; // 1 MB
+export const MAX_JSON_BODY_BYTES = 1024 * 1024; // 1 MB
 
 type OriginConfig = Pick<Env, 'ALLOWED_ORIGINS'> & Partial<Pick<Env, 'APP_PUBLIC_URL'>>;
 type CorsConfig = OriginConfig & Pick<Env, 'SESSION_TRANSPORT'>;
