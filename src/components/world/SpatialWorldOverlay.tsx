@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { DoorOpen } from 'lucide-react';
 import { useSpatialCapabilities, useSpatialPresentation } from '../../app/SpatialContext';
@@ -95,7 +95,7 @@ function sendAtlasCommand(detail: AtlasCommandDetail) {
  * ZERO duplicate top bar, ZERO floating City Atlas marketing card, ZERO duplicate
  * miniature interior surfaces (`renderInteriorSurface` removed), ZERO permanent HUD clutter.
  */
-export function SpatialWorldOverlay() {
+function SpatialWorldOverlay() {
   const { pathname } = useLocation();
   const { renderSettings, updateRenderSettings } = useSpatialPresentation();
   const capabilities = useSpatialCapabilities();
@@ -1045,3 +1045,4 @@ export function SpatialWorldOverlay() {
     </div>
   );
 }
+export const SpatialWorldOverlay = memo(SpatialWorldOverlay);
