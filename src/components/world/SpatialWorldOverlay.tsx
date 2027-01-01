@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { DoorOpen } from 'lucide-react';
-import { useSpatial } from '../../app/SpatialContext';
-import { useWorld } from '../../app/WorldContext';
+import { useSpatialCapabilities, useSpatialPresentation } from '../../app/SpatialContext';
+import { useWorldShell } from '../../app/WorldContext';
 import { useAdaptiveViewport } from '../../hooks/useAdaptiveViewport';
 import { shouldShowWorldExplorationChrome } from '../../lib/nocturneNavigation';
 import { getAtlasBuildings, type AtlasCameraState } from '../../lib/nocturneAtlas';
@@ -97,7 +97,8 @@ function sendAtlasCommand(detail: AtlasCommandDetail) {
  */
 export function SpatialWorldOverlay() {
   const { pathname } = useLocation();
-  const { renderSettings, updateRenderSettings, capabilities } = useSpatial();
+  const { renderSettings, updateRenderSettings } = useSpatialPresentation();
+  const capabilities = useSpatialCapabilities();
   const {
     location: spatialLocation,
     viewMode,
@@ -107,7 +108,7 @@ export function SpatialWorldOverlay() {
     isProjectSanctuary,
     hudHidden,
     worldFallback,
-  } = useWorld();
+  } = useWorldShell();
   const viewport = useAdaptiveViewport();
 
   const [orientation, setOrientation] = useState<NocturneOrientationSnapshot>(INITIAL_ORIENTATION);
