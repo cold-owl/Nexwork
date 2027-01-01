@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Compass, LayoutGrid, RefreshCw } from 'lucide-react';
-import { useWorld } from '../app/WorldContext';
-import { useSpatial } from '../app/SpatialContext';
+import { useWorldLanding } from '../app/WorldContext';
+import { useSpatialPresentation } from '../app/SpatialContext';
 import { useTheme } from '../app/ThemeContext';
 import { useWorldAvailability } from '../hooks/useWorldAvailability';
 import {
@@ -42,8 +42,8 @@ export default function LandingPage() {
     retryWorld3D,
     travelToPhysicalDestination,
     beginInAppNavigation,
-  } = useWorld();
-  const { renderSettings, updateRenderSettings } = useSpatial();
+  } = useWorldLanding();
+  const { renderSettings, updateRenderSettings } = useSpatialPresentation();
   const { theme } = useTheme();
   const worldAvailability = useWorldAvailability();
   const full3DEligible = worldAvailability.full3DEligible;
