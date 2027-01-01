@@ -465,7 +465,9 @@ test('incremental asset queue insertion preserves priority order and FIFO ties a
   queue.splice(queue.indexOf(promoted), 1);
   promoted.priority = 'high';
   insertAssetQueueEntry(queue, promoted);
-  assert.deepEqual(queue.map((entry) => entry.id), ['crit', 'high-1', 'high-2', 'bg', 'norm']);
+  // Promotion keeps the task's original queue sequence, so it leads other
+  // entries at the same priority instead of losing FIFO position.
+  assert.deepEqual(queue.map((entry) => entry.id), ['crit', 'bg', 'high-1', 'high-2', 'norm']);
 });
 
 test('priority queue sorting and manifest priority planner put target landmarks before distant textures', () => {
