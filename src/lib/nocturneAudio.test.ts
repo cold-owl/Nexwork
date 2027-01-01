@@ -14,6 +14,8 @@ test('world audio is enabled by default and remains gesture-gated by the engine'
   assert.equal(prefs.cityAmbience, true);
   assert.equal(prefs.movementSounds, true);
   assert.equal(prefs.vehicleSounds, true);
+  assert.equal(normalizeAudioPrefs({ masterVolume: 0.3 }).enabled, true);
+  assert.equal(normalizeAudioPrefs({ enabled: false }).enabled, false);
 });
 
 test('legacy saved preferences remain compatible with the expanded category model', () => {
