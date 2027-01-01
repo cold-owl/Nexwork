@@ -89,7 +89,7 @@ interface ExtensionSearchHit {
  *   3. Right: Work/World mode switch, one-click pinned workstation switch,
  *      People, and progressive-disclosure Utilities menu (Pin, Theme, Display, Account).
  */
-function UnifiedTopBar() {
+function UnifiedTopBarComponent() {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const user = useAuthUser();
@@ -1499,4 +1499,4 @@ function UnifiedTopBar() {
     </>
   );
 }
-export const UnifiedTopBar = memo(UnifiedTopBar);
+export const UnifiedTopBar = memo(UnifiedTopBarComponent);
