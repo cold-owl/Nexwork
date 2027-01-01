@@ -96,6 +96,8 @@ type RealtimeShellContextValue = Pick<
 // Keep the persistent world shell subscribed only to the realtime values it uses.
 // Chat, presence, and participant updates should not rerender the entire world UI.
 const RealtimeShellContext = createContext<RealtimeShellContextValue | null>(null);
+type RealtimeTopBarContextValue = Pick<RealtimeContextValue, 'status' | 'onlineCount'>;
+const RealtimeTopBarContext = createContext<RealtimeTopBarContextValue | null>(null);
 
 function toRoomJoinMessage(target: RoomMembershipTarget): ClientRealtimeMessage {
   return {
@@ -820,13 +822,28 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     [pendingInvite, setActiveProjectScope, dismissInvite],
   );
 
+  const topBarValue = useMemo<RealtimeTopBarContextValue>(
+    () => ({ status, onlineCount }),
+    [status, onlineCount],
+  );
+
   return (
     <RealtimeContext.Provider value={value}>
       <RealtimeShellContext.Provider value={shellValue}>
-        {children}
+        <RealtimeTopBarContext.Provider value={topBarValue}>
+          {children}
+        </RealtimeTopBarContext.Provider>
       </RealtimeShellContext.Provider>
     </RealtimeContext.Provider>
   );
+}
+
+export function useRealtimeTopBar(): RealtimeTopBarContextValue {
+  const ctx = useContext(RealtimeTopBarContext);
+  if (!ctx) {
+    throw new Error('useRealtimeTopBar must be used within RealtimeProvider');
+  }
+  return ctx;
 }
 
 export function useRealtimeShell(): RealtimeShellContextValue {
