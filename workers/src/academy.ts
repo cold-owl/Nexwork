@@ -1075,7 +1075,7 @@ export async function handleAcademyWorkerRoute(
         loadPlanHistoryRows(env.DB, auth.user.id),
         loadProgress(env.DB, auth.user.id),
       ]);
-      const plans = rows.results.map((r) => {
+      const plans = rows.map((r) => {
         let tracksCount = 0;
         let lessonsCount = 0;
         let legacyUncompletableCount = 0;
