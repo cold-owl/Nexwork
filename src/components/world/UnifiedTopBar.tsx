@@ -274,16 +274,19 @@ export function UnifiedTopBar() {
     if ((!searchOpen && !switcherOpen) || trimmed.length < 2) {
       setRemote(null);
       setExtHits([]);
+      setLoadingRemote(false);
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setLoadingRemote(true);
       try {
         const q = encodeURIComponent(trimmed);
+        const requestOptions: RequestInit = { signal: controller.signal };
         const [searchRes, extRes] = await Promise.all([
-          apiRequest<SearchResults>(`/api/search?q=${q}`).catch(() => null),
-          apiRequest<{ extensions: ExtensionSearchHit[] }>(`/api/extensions?q=${q}`).catch(() => null),
+          apiRequest<SearchResults>(`/api/search?q=${q}`, requestOptions).catch(() => null),
+          apiRequest<{ extensions: ExtensionSearchHit[] }>(`/api/extensions?q=${q}`, requestOptions).catch(() => null),
         ]);
         if (!cancelled) {
           setRemote(searchRes);
@@ -296,6 +299,8 @@ export function UnifiedTopBar() {
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      controller.abort();
+      setLoadingRemote(false);
     };
   }, [query, searchOpen, switcherOpen]);
 
