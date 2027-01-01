@@ -335,7 +335,12 @@ function Live3DPreview({
   );
 }
 
-export function CustomizationPanel() {
+export interface CustomizationPanelProps {
+  /** Monotonic request from the world shell, used when this panel is loaded on first demand. */
+  openRequest?: { sequence: number; detail?: OpenCustomizationEventDetail } | null;
+}
+
+export function CustomizationPanel({ openRequest = null }: CustomizationPanelProps) {
   const { prefs, savePrefs } = usePersonalization();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'character' | 'vehicle'>('character');
@@ -358,6 +363,18 @@ export function CustomizationPanel() {
     window.addEventListener(NOCTURNE_OPEN_CUSTOMIZATION_EVENT, onOpen);
     return () => window.removeEventListener(NOCTURNE_OPEN_CUSTOMIZATION_EVENT, onOpen);
   }, [prefs.avatarAppearance, prefs.vehicleAppearance]);
+
+  useEffect(() => {
+    if (!openRequest) return;
+    const detail = openRequest.detail;
+    if (detail?.tab === 'vehicle' || detail?.tab === 'character') {
+      setTab(detail.tab);
+    }
+    setDraftAvatar(prefs.avatarAppearance);
+    setDraftVehicle(prefs.vehicleAppearance);
+    setSaveMessage(null);
+    setOpen(true);
+  }, [openRequest, prefs.avatarAppearance, prefs.vehicleAppearance]);
 
   useEffect(() => {
     if (!open) return;
