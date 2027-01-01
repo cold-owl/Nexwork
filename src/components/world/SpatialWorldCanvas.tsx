@@ -2058,24 +2058,29 @@ export default function SpatialWorldCanvas() {
         const environmentDistrict = activeMasterplanDistrictId ?? 'central-nexus';
         const insideBuilding = Boolean(activeInteriorDistrictId);
         let nearestTransitDistM = Number.POSITIVE_INFINITY;
+        let nearestTransitPosition: { x: number; z: number } | null = null;
         for (const station of MAGLEV_STATIONS) {
-          nearestTransitDistM = Math.min(
-            nearestTransitDistM,
-            Math.hypot(station.x - playerState.x, station.z - playerState.z),
-          );
+          const distance = Math.hypot(station.x - playerState.x, station.z - playerState.z);
+          if (distance < nearestTransitDistM) {
+            nearestTransitDistM = distance;
+            nearestTransitPosition = { x: station.x, z: station.z };
+          }
         }
         for (const stop of PRT_POD_STOPS) {
-          nearestTransitDistM = Math.min(
-            nearestTransitDistM,
-            Math.hypot(stop.x - playerState.x, stop.z - playerState.z),
-          );
+          const distance = Math.hypot(stop.x - playerState.x, stop.z - playerState.z);
+          if (distance < nearestTransitDistM) {
+            nearestTransitDistM = distance;
+            nearestTransitPosition = { x: stop.x, z: stop.z };
+          }
         }
         let nearestFountainDistM = Number.POSITIVE_INFINITY;
+        let nearestFountainPosition: { x: number; z: number } | null = null;
         for (const poolWorld of audioFountainPositions) {
-          nearestFountainDistM = Math.min(
-            nearestFountainDistM,
-            Math.hypot(poolWorld.x - playerState.x, poolWorld.z - playerState.z),
-          );
+          const distance = Math.hypot(poolWorld.x - playerState.x, poolWorld.z - playerState.z);
+          if (distance < nearestFountainDistM) {
+            nearestFountainDistM = distance;
+            nearestFountainPosition = { x: poolWorld.x, z: poolWorld.z };
+          }
         }
         worldAudio.updateEnvironment(
           computeEnvironmentState({
@@ -2087,6 +2092,16 @@ export default function SpatialWorldCanvas() {
             nearestFountainDistM,
             ambientMotion: settingsRef.current.ambientMotion,
           }),
+          {
+            listener: {
+              x: playerState.x,
+              y: playerState.y + 1.6,
+              z: playerState.z,
+              yaw: playerState.yaw,
+            },
+            nearestTransit: nearestTransitPosition,
+            nearestWater: nearestFountainPosition,
+          },
         );
       }
 
