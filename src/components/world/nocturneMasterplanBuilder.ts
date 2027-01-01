@@ -2521,13 +2521,11 @@ export function buildNocturneMasterplan(
     root.add(arm);
   }
 
-  // Inter-district boulevards CLIPPED cleanly outside both endpoints' building/plaza setbacks
-  const setbackByDistrict = new Map<MasterplanDistrictId, number>();
-  for (const bSpec of MEGABUILDING_SPECS) {
-    // The former +32m trim ended inside the 52m entrance apron. Roads could
-    // cut across the outer half of reflecting pools and their hydro-sculptures.
-    setbackByDistrict.set(bSpec.districtId, getCivicPlazaRoadSetback(bSpec));
-  }
+  // Inter-district boulevards are clipped against each endpoint's actual
+  // oriented building + entrance-apron footprint, not a circular blanket radius.
+  const buildingSpecByDistrict = new Map(
+    MEGABUILDING_SPECS.map((building) => [building.districtId, building]),
+  );
 
   for (const seg of roadSegments) {
     const fullDx = seg.end.x - seg.start.x;
@@ -2536,8 +2534,14 @@ export function buildNocturneMasterplan(
     if (fullLen < 1) continue;
     const ux = fullDx / fullLen;
     const uz = fullDz / fullLen;
-    const trimStart = setbackByDistrict.get(seg.from) ?? 72;
-    const trimEnd = setbackByDistrict.get(seg.to) ?? 72;
+    const fromSpec = buildingSpecByDistrict.get(seg.from);
+    const toSpec = buildingSpecByDistrict.get(seg.to);
+    const trimStart = fromSpec
+      ? getCivicPlazaRoadSetback(fromSpec, seg.end.x, seg.end.z)
+      : 72;
+    const trimEnd = toSpec
+      ? getCivicPlazaRoadSetback(toSpec, seg.start.x, seg.start.z)
+      : 72;
     const length = fullLen - trimStart - trimEnd;
     if (length < 24) continue;
 
