@@ -208,7 +208,11 @@ test('Application shell mounts 3D on full3DEligible, lite map on mobile, and kee
   assert.ok(appLayoutSrc.includes('data-experience-mode={experienceMode}'));
 
   // 3D canvas & overlay stay gated on full3DEligible; lite map mounts directly on mobile
-  assert.ok(appLayoutSrc.includes('{worldEligible ? <SpatialWorldOverlay /> : null}'));
+  assert.ok(appLayoutSrc.includes('const SpatialWorldOverlay = lazy('));
+  assert.ok(
+    /\{worldEligible \? \([\s\S]*?<SpatialWorldOverlay \/>[\s\S]*?\) : null\}/.test(appLayoutSrc),
+    'SpatialWorldOverlay must remain gated on worldEligible while loading on demand',
+  );
   assert.ok(
     /\{full3DEligible \? \([\s\S]*?<SpatialWorldCanvas \/>[\s\S]*?\) : \([\s\S]*?<SpatialLiteWorldMap/.test(
       appLayoutSrc,
@@ -217,7 +221,11 @@ test('Application shell mounts 3D on full3DEligible, lite map on mobile, and kee
   );
 
   // Lightweight physical World navigation controls remain mounted on all viewports
-  assert.ok(appLayoutSrc.includes('{physicalWorldEligible ? <PortalTransitionLayer /> : null}'));
+  assert.ok(appLayoutSrc.includes('const PortalTransitionLayer = lazy('));
+  assert.ok(
+    /\{physicalWorldEligible \? \([\s\S]*?<PortalTransitionLayer \/>[\s\S]*?\) : null\}/.test(appLayoutSrc),
+    'PortalTransitionLayer must remain gated on physicalWorldEligible while loading on demand',
+  );
   assert.ok(appLayoutSrc.includes('{physicalWorldEligible && hudHidden ?'));
   assert.ok(appLayoutSrc.includes('{physicalWorldEligible && !hudHidden && !portalActive && !isHomeHub && !isProjectSanctuary && workspaceMode === \'explore\' ?'));
   assert.ok(appLayoutSrc.includes('worldNavigationAvailable: physicalWorldEligible'));
