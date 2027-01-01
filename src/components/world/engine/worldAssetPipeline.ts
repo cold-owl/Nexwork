@@ -1446,7 +1446,8 @@ export function createWorldAssetPipeline(
       ctrl.abort();
     }
     activeControllers.clear();
-    const pendingQueued = loadQueue.splice(queueHead);
+    const pendingQueued = loadQueue.slice(queueHead);
+    loadQueue.length = 0;
     queueHead = 0;
     queuedById.clear();
     for (const task of pendingQueued) {
