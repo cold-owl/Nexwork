@@ -46,6 +46,35 @@ jobs:
       - name: Run complete test suite
         run: bun run test:all
 
+  migrations:
+    name: D1 migration rehearsal
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Cache Bun package downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
       - name: Rehearse all D1 migrations in memory
         run: bun run db:rehearse
 
@@ -98,7 +127,7 @@ jobs:
 
   e2e:
     name: Playwright Chromium E2E (desktop + mobile)
-    needs: [validate, build]
+    needs: [validate, migrations, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
