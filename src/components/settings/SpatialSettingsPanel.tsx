@@ -472,7 +472,7 @@ export function SpatialSettingsPanel() {
               aria-label="World audio"
               aria-checked={audioPrefs.enabled}
               onClick={() => updateAudioPrefs({ enabled: !audioPrefs.enabled })}
-              className={\`font-mono text-[10.5px] uppercase tracking-[0.12em] shrink-0 cursor-pointer \${audioPrefs.enabled ? 'text-accent' : 'text-ink-muted'}\`}
+              className={`font-mono text-[10.5px] uppercase tracking-[0.12em] shrink-0 cursor-pointer ${audioPrefs.enabled ? 'text-accent' : 'text-ink-muted'}`}
             >
               {audioPrefs.enabled ? 'On' : 'Off'}
             </button>
@@ -502,10 +502,10 @@ export function SpatialSettingsPanel() {
                       key={key}
                       type="button"
                       role="switch"
-                      aria-label={\`\${label} sounds\`}
+                      aria-label={`${label} sounds`}
                       aria-checked={active}
-                      onClick={() => updateAudioPrefs({ [key]: !active })}
-                      className={\`flex items-center justify-between gap-2 border px-2.5 py-2 text-[10.5px] transition-colors cursor-pointer \${active ? 'border-accent/50 text-ink bg-accent/5' : 'border-line text-ink-muted bg-surface hover:text-ink'}\`}
+                      onClick={() => updateAudioPrefs({ [key]: !active } as Partial<NocturneAudioPrefs>)}
+                      className={`flex items-center justify-between gap-2 border px-2.5 py-2 text-[10.5px] transition-colors cursor-pointer ${active ? 'border-accent/50 text-ink bg-accent/5' : 'border-line text-ink-muted bg-surface hover:text-ink'}`}
                     >
                       <span>{label}</span>
                       <span className="font-mono uppercase tracking-[0.08em]">{active ? 'On' : 'Off'}</span>
