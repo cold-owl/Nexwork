@@ -9,6 +9,7 @@ import {
   PRT_POD_STOPS,
   SKYBRIDGES,
   UNDERGROUND_SEGMENTS,
+  interpolatePrtPodState,
   type MaglevStationSpec,
   type MaglevTrainState,
   type PrtPodState,
@@ -40,7 +41,12 @@ interface LiveDepartureBoard {
 
 export interface NocturneTransitRuntime {
   root: THREE.Group;
-  syncVehicles: (trains: MaglevTrainState[], pods: PrtPodState[], timeSec: number) => void;
+  syncVehicles: (
+    trains: MaglevTrainState[],
+    pods: PrtPodState[],
+    timeSec: number,
+    podInterpolationAlpha?: number,
+  ) => void;
   refreshAfterContextRestore: () => void;
   dispose: () => void;
 }
@@ -686,6 +692,14 @@ function buildPrtPodNetwork(
   const hullGeo = trackGeo(geos, new THREE.CapsuleGeometry(0.92, 2.45, 6, 12));
   hullGeo.rotateX(Math.PI * 0.5);
   const canopyDomeGeo = trackGeo(geos, new THREE.SphereGeometry(0.96, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55));
+  const podBrakeMat = new THREE.MeshStandardMaterial({
+    color: 0xff3b3b,
+    emissive: 0xff2222,
+    emissiveIntensity: 1.65,
+    roughness: 0.25,
+    metalness: 0.15,
+  });
+  disposables.push(podBrakeMat);
   for (const r of PRT_POD_ROUTES) {
     const pg = new THREE.Group();
     const beltMat = getAccentMat(mats, r.colorHex === 0x38bdf8 ? 'cyan' : r.colorHex === 0xf59e0b ? 'amber' : 'violet');
@@ -705,7 +719,11 @@ function buildPrtPodNetwork(
     addBox(pg, geos, 1.98, 0.08, 3.05, beltMat, 0, 0.76, 0);
     addBox(pg, geos, 0.14, 0.18, 0.95, mats.anodizedAluminium, 0, 1.98, -0.35);
     addBox(pg, geos, 1.38, 0.1, 0.12, mats.neonCyan, 0, 0.78, 2.08);
-    addBox(pg, geos, 1.38, 0.1, 0.12, mats.neonAmber, 0, 0.78, -2.08);
+    const tailLight = addBox(pg, geos, 1.38, 0.1, 0.12, mats.neonAmber, 0, 0.78, -2.08);
+    tailLight.userData.isPodBrakeLight = true;
+    pg.userData.tailLight = tailLight;
+    pg.userData.amberMat = mats.neonAmber;
+    pg.userData.brakeMat = podBrakeMat;
 
     parent.add(pg);
     podMeshes.set(`pod-veh-${r.id}`, pg);
@@ -972,7 +990,12 @@ export function buildNocturneTransitNetwork(mats: NocturneMaterialLibrary): Noct
   const { beltTex } = buildShortcutsAndCorridors(root, geos, mats, disposables);
 
   let lastBoardDrawSec = -10;
-  const syncVehicles: NocturneTransitRuntime['syncVehicles'] = (trains, pods, timeSec) => {
+  const syncVehicles: NocturneTransitRuntime['syncVehicles'] = (
+    trains,
+    pods,
+    timeSec,
+    podInterpolationAlpha = 1,
+  ) => {
     // Scroll moving walkway chevron belt continuously
     beltTex.offset.y = -(timeSec * 0.55) % 1;
 
@@ -1019,8 +1042,17 @@ export function buildNocturneTransitNetwork(mats: NocturneMaterialLibrary): Noct
     for (const pod of pods) {
       const pm = podMeshes.get(pod.id);
       if (pm) {
-        pm.position.set(pod.x, pod.y, pod.z);
-        pm.rotation.y = pod.yaw;
+        const pose = interpolatePrtPodState(pod, podInterpolationAlpha);
+        pm.position.set(pose.x, pose.y, pose.z);
+        pm.rotation.y = pose.yaw;
+        const tailLight = pm.userData.tailLight as THREE.Mesh | undefined;
+        const wantBrake = Boolean(pod.braking || pod.stoppedByObstacle);
+        if (tailLight) {
+          const targetMat = (wantBrake ? pm.userData.brakeMat : pm.userData.amberMat) as THREE.Material | undefined;
+          if (targetMat && tailLight.material !== targetMat) {
+            tailLight.material = targetMat;
+          }
+        }
       }
     }
   };

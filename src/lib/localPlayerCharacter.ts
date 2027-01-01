@@ -10,10 +10,16 @@ import {
   AVATAR_COAT_PALETTE,
   DEFAULT_PERSONALIZATION_PREFS,
 } from './nocturnePersonalization.ts';
+import { AVATAR_COAT_COLORS } from './nocturneCustomization.ts';
 import {
   PLAYER_HEIGHT_M,
   PLAYER_RADIUS_M,
 } from './nocturnePhysics.ts';
+
+const VALID_COAT_HEXES = new Set<number>([
+  ...AVATAR_COAT_PALETTE,
+  ...AVATAR_COAT_COLORS.map((c) => c.hex),
+]);
 
 export type CharacterAnimMode = 'idle' | 'walk' | 'run' | 'sprint' | 'turn' | 'air' | 'land' | 'dash';
 export type CharacterAirPhase = 'jump' | 'fall' | null;
@@ -155,7 +161,7 @@ export function createInitialCharacterAnimState(): CharacterAnimState {
 /** Resolve personalized coat hex safely against valid RGB integers (fallback: default palette). */
 export function resolveAvatarCoatColor(hex: unknown): number {
   if (typeof hex === 'number' && Number.isInteger(hex) && hex >= 0 && hex <= 0xffffff) {
-    if (AVATAR_COAT_PALETTE.includes(hex)) return hex;
+    if (VALID_COAT_HEXES.has(hex)) return hex;
   }
   return DEFAULT_PERSONALIZATION_PREFS.avatarColorHex;
 }

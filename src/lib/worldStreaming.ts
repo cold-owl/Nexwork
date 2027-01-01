@@ -40,6 +40,8 @@ export type AssetLifecycleState =
   | 'disposed'
   | 'failed';
 
+export type StreamingTextureTier = 'high' | 'medium' | 'low';
+
 export interface StreamingCell {
   id: string;
   gx: number;
@@ -54,6 +56,8 @@ export interface StreamingCell {
   priority: number;
   state: AssetLifecycleState;
   lastTouchedTick: number;
+  cachedAtTick: number;
+  evictedAtTick: number;
   retries: number;
 }
 
@@ -79,6 +83,26 @@ export interface StreamingUpdateInput {
   tick: number;
 }
 
+export interface PreloadQueueItem {
+  districtId: MasterplanDistrictId;
+  band: StreamingBand;
+  priority: number;
+  distanceM: number;
+  predicted: boolean;
+  etaSec: number | null;
+  textureTier: StreamingTextureTier;
+  textureDim: number;
+}
+
+export interface StreamingTelemetry {
+  hits: number;
+  misses: number;
+  totalEvictions: number;
+  thrashPrevented: number;
+  predictedPromotions: number;
+  peakResidentMb: number;
+}
+
 export interface StreamingSnapshot {
   tick: number;
   profile: QualityProfileId;
@@ -89,12 +113,33 @@ export interface StreamingSnapshot {
   landmarkCells: number;
   cachedCells: number;
   evictedThisTick: string[];
-  districtLods: Record<MasterplanDistrictId, { band: StreamingBand; lod: LodLevel; distanceM: number; predicted: boolean }>;
+  districtLods: Record<
+    MasterplanDistrictId,
+    {
+      band: StreamingBand;
+      lod: LodLevel;
+      distanceM: number;
+      predicted: boolean;
+      etaSec: number | null;
+      textureTier: StreamingTextureTier;
+      textureDim: number;
+    }
+  >;
+  preloadDistrictIds: MasterplanDistrictId[];
+  unloadDistrictIds: MasterplanDistrictId[];
+  preloadQueue: PreloadQueueItem[];
+  telemetry: StreamingTelemetry;
   estimatedResidentMb: number;
 }
 
 /** Deterministic hysteresis buffer preventing LOD popping on cell boundaries */
 const HYSTERESIS_M = 18;
+/** Minimum ticks a cell remains warm in cache before normal-pressure LRU eviction */
+const MIN_CELL_RESIDENCY_TICKS = 4;
+/** Cooldown ticks after eviction before a cell becomes immediately re-evictable */
+const EVICTION_COOLDOWN_TICKS = 6;
+/** Maximum predictive velocity lookahead horizon (meters) for fast hover travel */
+const MAX_LOOKAHEAD_M = 260;
 
 export function bandToLod(band: StreamingBand): LodLevel {
   switch (band) {
@@ -122,6 +167,76 @@ export function classifyDistanceBand(
   return 'unloaded';
 }
 
+/**
+ * Select texture quality tier based on distance band and active quality profile.
+ */
+export function resolveStreamingTextureTier(
+  distanceM: number,
+  profileId: QualityProfileId,
+): StreamingTextureTier {
+  const profile = QUALITY_PROFILES[profileId];
+  if (profileId === 'mobile' || profileId === 'performance') return 'low';
+  if (distanceM <= profile.immediateRadiusM + HYSTERESIS_M) {
+    return profileId === 'balanced' ? 'medium' : 'high';
+  }
+  if (distanceM <= profile.highRadiusM + HYSTERESIS_M) {
+    return profileId === 'balanced' ? 'low' : 'medium';
+  }
+  return 'low';
+}
+
+/**
+ * Compute power-of-2 texture dimension cap for a given distance and quality tier.
+ */
+export function resolveStreamingTextureDim(
+  distanceM: number,
+  profileId: QualityProfileId,
+  baseDim = 256,
+): number {
+  const safeBase = Math.max(64, 1 << Math.floor(Math.log2(Math.max(64, baseDim))));
+  const tier = resolveStreamingTextureTier(distanceM, profileId);
+  const scale = tier === 'high' ? 1 : tier === 'medium' ? 0.5 : 0.25;
+  const target = Math.max(64, Math.floor(safeBase * scale));
+  return Math.max(64, 1 << Math.floor(Math.log2(target)));
+}
+
+/**
+ * Directional dot-product + ETA bonus for velocity-based predictive loading.
+ * Destinations directly ahead of the player's motion vector receive higher
+ * effective closeness than objects behind or perpendicular to travel.
+ */
+function computePredictiveDistance(
+  rawDx: number,
+  rawDz: number,
+  rawDist: number,
+  predX: number,
+  predZ: number,
+  centerX: number,
+  centerZ: number,
+  dirX: number,
+  dirZ: number,
+  speed: number,
+  leadPadM: number,
+): { effectiveDist: number; predicted: boolean; etaSec: number | null; alignment: number } {
+  if (speed <= 0.5) {
+    return { effectiveDist: rawDist, predicted: false, etaSec: null, alignment: 0 };
+  }
+  const pdx = centerX - predX;
+  const pdz = centerZ - predZ;
+  const predDist = Math.sqrt(pdx * pdx + pdz * pdz);
+  const alignment = rawDist > 1e-4 ? (rawDx * dirX + rawDz * dirZ) / rawDist : 0;
+  // Smooth cone bonus: objects within ~60° ahead (alignment > 0.5) get full lookahead boost
+  const coneFactor = alignment > 0 ? Math.min(1, alignment * 1.15) : 0;
+  const lookaheadDiscount = coneFactor > 0 ? Math.max(0, rawDist - predDist) * coneFactor : 0;
+  const coneEffective = Math.max(0, rawDist - lookaheadDiscount);
+  const legacyEffective = Math.min(rawDist, predDist + leadPadM);
+  const effectiveDist = alignment >= 0 ? Math.min(coneEffective, legacyEffective) : rawDist;
+  const predicted = coneFactor >= 0.35 && (predDist + 15 < rawDist || lookaheadDiscount > 12);
+  const closingSpeed = speed * alignment;
+  const etaSec = closingSpeed > 0.5 ? Math.round((rawDist / closingSpeed) * 10) / 10 : null;
+  return { effectiveDist, predicted, etaSec, alignment };
+}
+
 export class NocturneWorldStreamer {
   readonly cells: StreamingCell[] = [];
   readonly subCells = new Map<string, BuildingSubCell>();
@@ -133,6 +248,14 @@ export class NocturneWorldStreamer {
   // Reuse the eviction candidate buffer across streaming updates to avoid
   // allocating a filtered array whenever a profile's cache budget is exceeded.
   private readonly cachedEvictionScratch: StreamingCell[] = [];
+  private readonly referencedDistrictScratch = new Set<MasterplanDistrictId>();
+
+  private cacheHits = 0;
+  private cacheMisses = 0;
+  private totalEvictions = 0;
+  private thrashPrevented = 0;
+  private predictedPromotions = 0;
+  private peakResidentMb = 0;
 
   constructor() {
     for (const d of MASTERPLAN_DISTRICTS) {
@@ -174,6 +297,8 @@ export class NocturneWorldStreamer {
           priority: 0,
           state: 'not_requested',
           lastTouchedTick: 0,
+          cachedAtTick: 0,
+          evictedAtTick: -EVICTION_COOLDOWN_TICKS,
           retries: 0,
         });
       }
@@ -226,6 +351,19 @@ export class NocturneWorldStreamer {
     return this.assetRefCounts.get(assetId) ?? 0;
   }
 
+  /** True if any active non-LOD3 asset (e.g. interior) references the district. */
+  isDistrictReferenced(districtId: MasterplanDistrictId): boolean {
+    const prefix = `district:${districtId}:`;
+    for (const [key, count] of this.assetRefCounts.entries()) {
+      if (count <= 0) continue;
+      if (key.startsWith(prefix) && !key.endsWith(':lod3')) return true;
+    }
+    for (const sub of this.subCells.values()) {
+      if (sub.districtId === districtId && sub.refCount > 0) return true;
+    }
+    return false;
+  }
+
   markAssetFailed(assetId: string): { retryable: boolean; attempts: number } {
     const attempts = (this.assetRetries.get(assetId) ?? 0) + 1;
     this.assetRetries.set(assetId, attempts);
@@ -240,13 +378,41 @@ export class NocturneWorldStreamer {
     return true;
   }
 
+  getTelemetry(): StreamingTelemetry {
+    return {
+      hits: this.cacheHits,
+      misses: this.cacheMisses,
+      totalEvictions: this.totalEvictions,
+      thrashPrevented: this.thrashPrevented,
+      predictedPromotions: this.predictedPromotions,
+      peakResidentMb: Math.round(this.peakResidentMb * 10) / 10,
+    };
+  }
+
   update(input: StreamingUpdateInput): StreamingSnapshot {
     const profile = QUALITY_PROFILES[input.profileId];
     const vx = input.velocityX ?? 0;
     const vz = input.velocityZ ?? 0;
     const speed = Math.hypot(vx, vz);
-    const predX = input.cameraX + (speed > 0.5 ? (vx / speed) * Math.min(180, speed * 4) : 0);
-    const predZ = input.cameraZ + (speed > 0.5 ? (vz / speed) * Math.min(180, speed * 4) : 0);
+    const dirX = speed > 0.5 ? vx / speed : 0;
+    const dirZ = speed > 0.5 ? vz / speed : 0;
+    const lookaheadM = speed > 0.5 ? Math.min(MAX_LOOKAHEAD_M, speed * 4.2) : 0;
+    const predX = input.cameraX + dirX * lookaheadM;
+    const predZ = input.cameraZ + dirZ * lookaheadM;
+
+    // Collect districts with active non-LOD3 references so eviction never drops live assets
+    const referencedDistricts = this.referencedDistrictScratch;
+    referencedDistricts.clear();
+    for (const [key, count] of this.assetRefCounts.entries()) {
+      if (count <= 0 || !key.startsWith('district:') || key.endsWith(':lod3')) continue;
+      const parts = key.split(':');
+      if (parts.length >= 3) {
+        referencedDistricts.add(parts[1] as MasterplanDistrictId);
+      }
+    }
+    for (const sub of this.subCells.values()) {
+      if (sub.refCount > 0) referencedDistricts.add(sub.districtId);
+    }
 
     let immediateCells = 0;
     let highCells = 0;
@@ -259,27 +425,49 @@ export class NocturneWorldStreamer {
       const dx = cell.centerWorldX - input.cameraX;
       const dz = cell.centerWorldZ - input.cameraZ;
       const dist = Math.sqrt(dx * dx + dz * dz);
-      const pdx = cell.centerWorldX - predX;
-      const pdz = cell.centerWorldZ - predZ;
-      const predDist = Math.sqrt(pdx * pdx + pdz * pdz);
-      const effectiveDist = Math.min(dist, predDist + 35);
-      const band = classifyDistanceBand(effectiveDist, profile, cell.band);
+      const pred = computePredictiveDistance(
+        dx,
+        dz,
+        dist,
+        predX,
+        predZ,
+        cell.centerWorldX,
+        cell.centerWorldZ,
+        dirX,
+        dirZ,
+        speed,
+        35,
+      );
+      const prevBand = cell.band;
+      const band = classifyDistanceBand(pred.effectiveDist, profile, prevBand);
       cell.band = band;
       cell.lod = bandToLod(band);
 
       const hasTarget =
         Boolean(input.targetDistrictId) && cell.districtIds.includes(input.targetDistrictId!);
-      cell.priority = (hasTarget ? 500 : 0) + Math.max(0, 1400 - effectiveDist);
+      cell.priority =
+        (hasTarget ? 600 : 0) +
+        (pred.predicted ? 180 : 0) +
+        Math.max(0, 1400 - pred.effectiveDist);
 
       if (band === 'unloaded') {
         if (cell.state === 'active' || cell.state === 'ready') {
           cell.state = 'cached';
+          cell.cachedAtTick = input.tick;
         }
         if (cell.state === 'cached') {
           cachedCells += 1;
           residentMb += cell.estimatedMemoryMb * 0.4;
         }
       } else {
+        if (cell.state === 'cached') {
+          this.cacheHits += 1;
+        } else if (cell.state === 'not_requested' || cell.state === 'disposed') {
+          this.cacheMisses += 1;
+        }
+        if (prevBand === 'unloaded' && pred.predicted) {
+          this.predictedPromotions += 1;
+        }
         cell.state = 'active';
         cell.lastTouchedTick = input.tick;
         residentMb += cell.estimatedMemoryMb;
@@ -290,64 +478,158 @@ export class NocturneWorldStreamer {
       }
     }
 
-    // LRU eviction when cached cells exceed adaptive memory budget
+    // LRU eviction with anti-thrashing cooldown & ref-count protection
     const evictedThisTick: string[] = [];
     if (cachedCells > 0 && residentMb > profile.cacheBudgetMb) {
       const candidates = this.cachedEvictionScratch;
       candidates.length = 0;
+      const hardPressure = residentMb > profile.cacheBudgetMb * 1.2;
       for (const cell of this.cells) {
-        if (cell.state === 'cached') candidates.push(cell);
+        if (cell.state !== 'cached') continue;
+        const isProtectedByRef = cell.districtIds.some((dId) => referencedDistricts.has(dId));
+        if (isProtectedByRef) {
+          this.thrashPrevented += 1;
+          continue;
+        }
+        const residencyAge = input.tick - cell.cachedAtTick;
+        const sinceEvict = input.tick - cell.evictedAtTick;
+        if (!hardPressure && (residencyAge < MIN_CELL_RESIDENCY_TICKS || sinceEvict < EVICTION_COOLDOWN_TICKS)) {
+          this.thrashPrevented += 1;
+          continue;
+        }
+        candidates.push(cell);
       }
       candidates.sort((a, b) => a.lastTouchedTick - b.lastTouchedTick);
       for (const cell of candidates) {
         if (residentMb <= profile.cacheBudgetMb * 0.88) break;
         cell.state = 'disposed';
+        cell.evictedAtTick = input.tick;
         evictedThisTick.push(cell.id);
+        this.totalEvictions += 1;
         cachedCells = Math.max(0, cachedCells - 1);
         residentMb -= cell.estimatedMemoryMb * 0.4;
       }
       candidates.length = 0;
     }
 
+    if (residentMb > this.peakResidentMb) {
+      this.peakResidentMb = residentMb;
+    }
+
     // Hierarchical district + room sub-cell bands (every distant landmark stays visible in skyline!)
-    const districtLods = {} as Record<
-      MasterplanDistrictId,
-      { band: StreamingBand; lod: LodLevel; distanceM: number; predicted: boolean }
-    >;
+    const districtLods = {} as StreamingSnapshot['districtLods'];
+    const preloadQueue: PreloadQueueItem[] = [];
+    const unloadDistrictIds: MasterplanDistrictId[] = [];
 
     for (const d of MASTERPLAN_DISTRICTS) {
       const center = this.districtCenters.get(d.id)!;
       const dx = center.x - input.cameraX;
       const dz = center.z - input.cameraZ;
       const rawDist = Math.sqrt(dx * dx + dz * dz);
-      const pdx = center.x - predX;
-      const pdz = center.z - predZ;
-      const predDist = Math.sqrt(pdx * pdx + pdz * pdz);
       const isTargeted = input.targetDistrictId === d.id;
-      const effectiveDist = isTargeted ? Math.min(rawDist, profile.immediateRadiusM) : Math.min(rawDist, predDist + 25);
+      const pred = computePredictiveDistance(
+        dx,
+        dz,
+        rawDist,
+        predX,
+        predZ,
+        center.x,
+        center.z,
+        dirX,
+        dirZ,
+        speed,
+        25,
+      );
+      const effectiveDist = isTargeted ? Math.min(rawDist, profile.immediateRadiusM) : pred.effectiveDist;
+      const isPredicted = pred.predicted || isTargeted;
+
       // Districts always remain at least 'landmark' silhouette so skyline never vanishes,
       // and retain hysteresis via previousDistrictBands to prevent boundary LOD popping.
       const prevBand = this.previousDistrictBands.get(d.id);
       const rawBand = classifyDistanceBand(effectiveDist, profile, prevBand);
       const band: StreamingBand = rawBand === 'unloaded' ? 'landmark' : rawBand;
+      if (prevBand && band !== prevBand && pred.predicted && band === 'immediate') {
+        this.predictedPromotions += 1;
+      }
       this.previousDistrictBands.set(d.id, band);
+
+      const textureTier = resolveStreamingTextureTier(effectiveDist, input.profileId);
+      const textureDim = resolveStreamingTextureDim(effectiveDist, input.profileId, 256);
+
       districtLods[d.id] = {
         band,
         lod: bandToLod(band),
         distanceM: Math.round(rawDist),
-        predicted: predDist + 15 < rawDist || isTargeted,
+        predicted: isPredicted,
+        etaSec: isTargeted ? 0 : pred.etaSec,
+        textureTier,
+        textureDim,
       };
+
+      const shouldPreload =
+        isTargeted ||
+        band === 'immediate' ||
+        band === 'high' ||
+        (pred.predicted && rawDist <= profile.mediumRadiusM + 140);
+
+      if (shouldPreload) {
+        const bandBonus =
+          isTargeted ? 1000 : band === 'immediate' ? 600 : band === 'high' ? 350 : 180;
+        const predBonus = pred.predicted ? 240 : 0;
+        const etaBonus = pred.etaSec !== null ? Math.max(0, 120 - pred.etaSec * 6) : 0;
+        const priority = Math.round(bandBonus + predBonus + etaBonus + Math.max(0, 600 - rawDist * 0.4));
+        preloadQueue.push({
+          districtId: d.id,
+          band,
+          priority,
+          distanceM: Math.round(rawDist),
+          predicted: isPredicted,
+          etaSec: isTargeted ? 0 : pred.etaSec,
+          textureTier,
+          textureDim,
+        });
+      } else if (
+        band === 'landmark' &&
+        !isTargeted &&
+        !referencedDistricts.has(d.id) &&
+        rawDist > profile.mediumRadiusM + HYSTERESIS_M
+      ) {
+        unloadDistrictIds.push(d.id);
+      }
     }
+
+    preloadQueue.sort((a, b) => b.priority - a.priority || a.distanceM - b.distanceM);
+    const preloadDistrictIds = preloadQueue.map((item) => item.districtId);
 
     for (const sub of this.subCells.values()) {
       const dx = sub.centerWorldX - input.cameraX;
       const dz = sub.centerWorldZ - input.cameraZ;
       const dist = Math.sqrt(dx * dx + dz * dz);
-      const band = classifyDistanceBand(dist, profile, sub.band);
+      const pred = computePredictiveDistance(
+        dx,
+        dz,
+        dist,
+        predX,
+        predZ,
+        sub.centerWorldX,
+        sub.centerWorldZ,
+        dirX,
+        dirZ,
+        speed,
+        20,
+      );
+      const band = classifyDistanceBand(pred.effectiveDist, profile, sub.band);
       sub.band = band;
       sub.lod = bandToLod(band);
-      sub.state = band === 'unloaded' ? (sub.state === 'active' ? 'cached' : sub.state) : 'active';
+      sub.state =
+        band === 'unloaded' && sub.refCount === 0
+          ? sub.state === 'active'
+            ? 'cached'
+            : sub.state
+          : 'active';
     }
+
+    referencedDistricts.clear();
 
     return {
       tick: input.tick,
@@ -360,6 +642,10 @@ export class NocturneWorldStreamer {
       cachedCells,
       evictedThisTick,
       districtLods,
+      preloadDistrictIds,
+      unloadDistrictIds,
+      preloadQueue,
+      telemetry: this.getTelemetry(),
       estimatedResidentMb: Math.round(residentMb * 10) / 10,
     };
   }

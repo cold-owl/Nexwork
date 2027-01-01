@@ -17,14 +17,35 @@ import {
   isLocalAssetPath,
   isPowerOfTwo,
   resolveAnisotropyForTier,
+  resolveAssetsByPriority,
   resolvePreferredTextureSource,
+  resolveTextureAssetIdForDistanceAndTier,
   resolveTextureAssetIdForTier,
 } from './worldAssetManifest';
 import {
   AssetCacheManager,
   resolveConcurrentAssetRetainCount,
 } from '../components/world/engine/assetLifecycle';
-import { applyTextureSetToMaterial } from '../components/world/engine/worldAssetPipeline';
+import {
+  applyTextureSetToMaterial,
+  sortAssetQueueEntries,
+} from '../components/world/engine/worldAssetPipeline';
+import {
+  NocturneWorldStreamer,
+  resolveStreamingTextureDim,
+  resolveStreamingTextureTier,
+} from './worldStreaming';
+import {
+  analyzeGeometryStatsSync,
+  createAssetPrepClient,
+  scorePreloadBatchSync,
+  synthesizeProceduralSurfaceSync,
+} from '../components/world/engine/assetPrepWorker';
+import { disposeTextureSafely } from '../components/world/engine/disposal';
+import {
+  getMasterplanCenterWorld,
+  getMasterplanDistrictById,
+} from './nocturneMasterplan';
 
 test('WORLD_LOCAL_ASSETS has unique IDs, ownership, local paths, verified licenses, and fallbacks', () => {
   assert.ok(WORLD_LOCAL_ASSETS.length >= 12);
@@ -285,4 +306,258 @@ test('applyTextureSetToMaterial enforces color spaces, hero-only displacement, a
   for (const t of Object.values(maps)) t.dispose();
   mat.dispose();
   heroMat.dispose();
+});
+
+test('predictive velocity cone ranks destination ahead above perpendicular/rear districts and populates unloadDistrictIds', () => {
+  const streamer = new NocturneWorldStreamer();
+  const exchange = getMasterplanCenterWorld(getMasterplanDistrictById('exchange'));
+  const snap = streamer.update({
+    cameraX: 0,
+    cameraZ: exchange.z,
+    velocityX: 48,
+    velocityZ: 0,
+    profileId: 'balanced',
+    tick: 1,
+  });
+
+  assert.equal(snap.districtLods.exchange.predicted, true);
+  assert.ok(
+    snap.districtLods.exchange.etaSec !== null && snap.districtLods.exchange.etaSec > 0,
+    'Expected positive ETA when moving toward Exchange',
+  );
+  assert.ok(snap.preloadDistrictIds.length > 0, 'Expected ranked preloadDistrictIds');
+  assert.ok(
+    snap.preloadQueue.every((item, i, arr) => i === 0 || arr[i - 1].priority >= item.priority),
+    'preloadQueue must be sorted by descending priority',
+  );
+  assert.ok(
+    snap.preloadDistrictIds.includes('exchange'),
+    'Moving eastward at vehicle speed must include exchange in preloadDistrictIds',
+  );
+  assert.ok(
+    snap.telemetry.peakResidentMb >= snap.estimatedResidentMb,
+    'Expected peakResidentMb telemetry >= current resident MB',
+  );
+});
+
+test('NocturneWorldStreamer protects referenced districts from eviction and tracks anti-thrash cooldown', () => {
+  const streamer = new NocturneWorldStreamer();
+  const nexus = getMasterplanCenterWorld(getMasterplanDistrictById('central-nexus'));
+  streamer.retainAsset('district:central-nexus:interior');
+  assert.equal(streamer.isDistrictReferenced('central-nexus'), true);
+
+  // Visit Nexus so its cells are active
+  streamer.update({
+    cameraX: nexus.x,
+    cameraZ: nexus.z,
+    profileId: 'mobile',
+    tick: 1,
+  });
+
+  // Jump far away; central-nexus MUST NOT appear in unloadDistrictIds while referenced
+  const farSnap = streamer.update({
+    cameraX: 2500,
+    cameraZ: 2500,
+    profileId: 'mobile',
+    tick: 2,
+  });
+  assert.equal(
+    farSnap.unloadDistrictIds.includes('central-nexus'),
+    false,
+    'Referenced district must never be marked for unload',
+  );
+
+  // Release ref; now it becomes eligible when distant
+  assert.equal(streamer.releaseAsset('district:central-nexus:interior'), true);
+  assert.equal(streamer.isDistrictReferenced('central-nexus'), false);
+  const releasedSnap = streamer.update({
+    cameraX: 2500,
+    cameraZ: 2500,
+    profileId: 'mobile',
+    tick: 3,
+  });
+  assert.equal(
+    releasedSnap.unloadDistrictIds.includes('central-nexus'),
+    true,
+    'Unreferenced distant district should be eligible for unload',
+  );
+});
+
+test('AssetCacheManager anti-thrash cooldown, evictByPrefix, and hitRate telemetry work cleanly', () => {
+  const disposed: string[] = [];
+  const cache = new AssetCacheManager({
+    maxCached: 1,
+    maxBudgetBytes: 500,
+    minCachedAgeOps: 10,
+  });
+  const make = (id: string, bytes: number) => ({
+    id,
+    estimatedBytes: bytes,
+    resourceCounts: { geometries: 1, materials: 1, textures: 0 },
+    dispose: () => disposed.push(id),
+  });
+
+  cache.acquire('distA:prop1', () => make('distA:prop1', 100));
+  cache.release('distA:prop1');
+  // Hit warm entry
+  cache.acquire('distA:prop1', () => make('distA:prop1', 100));
+  assert.equal(cache.getRefCount('distA:prop1'), 1);
+
+  cache.acquire('distA:prop2', () => make('distA:prop2', 100));
+  cache.release('distA:prop2');
+  cache.acquire('distB:prop1', () => make('distB:prop1', 100));
+  cache.release('distB:prop1');
+
+  // Soft budget exceeded (2 cached > maxCached 1), both recently detached -> cooldown shields thrashing
+  const stats = cache.getStats();
+  assert.ok((stats.thrashPrevented ?? 0) > 0, 'Expected cooldown to defer premature eviction');
+  assert.ok((stats.hitRatePct ?? 0) > 0, 'Expected non-zero hitRatePct');
+
+  // evictByPrefix must remove ONLY unreferenced distA:prop2 while preserving active distA:prop1
+  const res = cache.evictByPrefix('distA:');
+  assert.deepEqual(res.evictedIds, ['distA:prop2']);
+  assert.deepEqual(res.preservedIds, ['distA:prop1']);
+  assert.equal(cache.has('distA:prop1'), true);
+  assert.equal(cache.has('distA:prop2'), false);
+  assert.equal(disposed.includes('distA:prop2'), true);
+  assert.equal(disposed.includes('distA:prop1'), false);
+
+  cache.disposeAll();
+});
+
+test('distance and quality-tier texture resolution helpers clamp POT dimensions cleanly', () => {
+  assert.equal(resolveStreamingTextureTier(20, 'ultra'), 'high');
+  assert.equal(resolveStreamingTextureTier(20, 'balanced'), 'medium');
+  assert.equal(resolveStreamingTextureTier(20, 'mobile'), 'low');
+  assert.equal(resolveStreamingTextureDim(20, 'ultra', 256), 256);
+  assert.equal(resolveStreamingTextureDim(20, 'balanced', 256), 128);
+  assert.equal(resolveStreamingTextureDim(900, 'ultra', 256), 64);
+
+  const concreteSet = WORLD_TEXTURE_SETS.find((s) => s.id === 'set:structural-concrete')!;
+  assert.equal(
+    resolveTextureAssetIdForDistanceAndTier(concreteSet, 'albedo', 'high', 50),
+    'tex:concrete-architectural',
+  );
+  assert.equal(
+    resolveTextureAssetIdForDistanceAndTier(concreteSet, 'albedo', 'high', 400),
+    'tex:concrete-architectural-low',
+  );
+  assert.equal(
+    resolveTextureAssetIdForDistanceAndTier(concreteSet, 'albedo', 'balanced', 20),
+    'tex:concrete-architectural-low',
+  );
+});
+
+test('priority queue sorting and manifest priority planner put target landmarks before distant textures', () => {
+  const sorted = sortAssetQueueEntries([
+    { id: 'bg', priority: 'background', seq: 1 },
+    { id: 'norm', priority: 'normal', seq: 2 },
+    { id: 'crit', priority: 'critical', seq: 3 },
+    { id: 'high1', priority: 'high', seq: 4 },
+    { id: 'high2', priority: 'high', seq: 5 },
+  ]);
+  assert.deepEqual(
+    sorted.map((e) => e.id),
+    ['crit', 'high1', 'high2', 'norm', 'bg'],
+  );
+
+  const ranked = resolveAssetsByPriority(WORLD_LOCAL_ASSETS, {
+    targetDistrictId: 'observatory',
+    districtDistancesM: { observatory: 40, archive: 600 },
+  });
+  assert.ok(ranked.length > 0);
+  assert.ok(ranked.every((e) => e.spec.category !== 'decoder'));
+  assert.equal(ranked[0].spec.id, 'model:landmark-observatory-orrery');
+});
+
+test('assetPrepWorker sync fallback produces deterministic preload scores, tileable PBR buffers, and geometry bounds', async () => {
+  const scores = scorePreloadBatchSync([
+    {
+      id: 'far-tex',
+      category: 'texture',
+      lazy: true,
+      isTargetDistrict: false,
+      isPredictedDistrict: false,
+      nearestDistanceM: 800,
+      basePriority: 0,
+    },
+    {
+      id: 'target-landmark',
+      category: 'landmark',
+      lazy: true,
+      isTargetDistrict: true,
+      isPredictedDistrict: true,
+      nearestDistanceM: 40,
+      basePriority: 0,
+    },
+  ]);
+  assert.equal(scores[0].id, 'target-landmark');
+  assert.ok(scores[0].score > scores[1].score);
+
+  const surface = synthesizeProceduralSurfaceSync({
+    width: 32,
+    height: 32,
+    seed: 7,
+    roughnessBase: 0.45,
+    metalnessBase: 0.7,
+    normalStrength: 2.2,
+    panelFreq: 4,
+  });
+  assert.equal(surface.heightData.length, 32 * 32 * 4);
+  assert.equal(surface.normalData.length, 32 * 32 * 4);
+  assert.equal(surface.ormData.length, 32 * 32 * 4);
+
+  const positions = new Float32Array([
+    0, 0, 0,
+    2, 0, 0,
+    0, 2, 0,
+    0, 0, 0,
+    0, 0, 0,
+    1, 0, 0,
+  ]);
+  const geoStats = analyzeGeometryStatsSync(positions);
+  assert.equal(geoStats.vertexCount, 6);
+  assert.equal(geoStats.triangleCount, 2);
+  assert.equal(geoStats.degenerateTriangles, 1);
+  assert.deepEqual(geoStats.min, [0, 0, 0]);
+  assert.deepEqual(geoStats.max, [2, 2, 0]);
+
+  const client = createAssetPrepClient();
+  const asyncScores = await client.scorePreloadBatch([
+    {
+      id: 'a',
+      category: 'prop',
+      lazy: false,
+      isTargetDistrict: false,
+      isPredictedDistrict: false,
+      nearestDistanceM: 100,
+      basePriority: 0,
+    },
+  ]);
+  assert.equal(asyncScores.length, 1);
+  assert.equal(client.getTasksCompleted(), 1);
+  client.dispose();
+});
+
+test('disposeTextureSafely disposes once and closes underlying ImageBitmap when present', () => {
+  let closed = 0;
+  let disposed = 0;
+  const fakeBitmap = {
+    [Symbol.toStringTag]: 'ImageBitmap',
+    close: () => {
+      closed += 1;
+    },
+  };
+  const tex = new THREE.Texture(fakeBitmap as unknown as ImageBitmap);
+  const origDispose = tex.dispose.bind(tex);
+  tex.dispose = () => {
+    disposed += 1;
+    origDispose();
+  };
+
+  assert.equal(disposeTextureSafely(tex), true);
+  assert.equal(disposeTextureSafely(tex), false);
+  assert.equal(disposed, 1);
+  assert.equal(closed, 1);
+  assert.equal(tex.image, null);
 });

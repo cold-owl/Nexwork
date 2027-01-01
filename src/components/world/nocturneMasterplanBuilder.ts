@@ -102,7 +102,12 @@ export interface NocturneMasterplanRuntime {
   setDisplayVisualState: (displayId: string, state: WorldDisplayInteractionState) => void;
   setBuildingHighlight: (districtId: MasterplanDistrictId | null, mode: 'none' | 'hover' | 'selected') => void;
   syncMechanicals: (doors: DoorState[], elevators: ElevatorState[], playerX: number, playerZ: number) => void;
-  syncTransit: (trains: MaglevTrainState[], pods: PrtPodState[], timeSec: number) => void;
+  syncTransit: (
+    trains: MaglevTrainState[],
+    pods: PrtPodState[],
+    timeSec: number,
+    podInterpolationAlpha?: number,
+  ) => void;
   updateStreaming: (params: {
     cameraX: number;
     cameraZ: number;
@@ -765,8 +770,8 @@ function buildUrbanSectorsLayerB(
   const shaftsHex = new THREE.InstancedMesh(hexGeo, mats.arcologyCladding, n * 3);
   const shaftsCurved = new THREE.InstancedMesh(ovalCylGeo, mats.cityTowerFacade, n);
   const pyramids = new THREE.InstancedMesh(pyramidGeo, mats.arcologyCladding, n);
-  const vaults = new THREE.InstancedMesh(vaultGeo, mats.satinAluminium, n);
-  const crowns = new THREE.InstancedMesh(boxGeo, mats.satinAluminium, n * 2);
+  const vaults = new THREE.InstancedMesh(vaultGeo, mats.ceramicPanel, n);
+  const crowns = new THREE.InstancedMesh(boxGeo, mats.compositePanel, n * 2);
   const domes = new THREE.InstancedMesh(domeGeo, mats.structuralGlass, n);
   const halos = new THREE.InstancedMesh(haloGeo, mats.satinAluminium, n);
   const terraces = new THREE.InstancedMesh(boxGeo, mats.parkTurf, n * 2);
@@ -776,8 +781,33 @@ function buildUrbanSectorsLayerB(
   const dummy = new THREE.Object3D();
   const zero = new THREE.Matrix4().makeScale(0, 0, 0);
   const tmpTint = new THREE.Color();
-  const coolTints = [0xe8f0f8, 0xf2f4f8, 0xe2eaf2, 0xf0eee8, 0xe5ecf0, 0xedeaf5];
-  const podiumTints = [0xf4eee0, 0xe9e4da, 0xe2e7ee, 0xedf0f4];
+  const towerTints = [
+    0xf4eee2, // warm ivory ceramic
+    0xdcccb6, // pale sandstone / limestone
+    0x9aaab9, // muted blue-grey slate
+    0x7c828c, // architectural graphite
+    0x687b91, // deep midnight blue-slate
+    0xe8e3d8, // off-white porcelain panel
+    0xb5a694, // warm taupe sandstone
+    0x6a8387, // dark teal-slate architectural tone
+    0xcdd2d6, // restrained neutral stone-grey
+    0x8f7d6c, // muted warm earth umber-stone
+  ];
+  const podiumTints = [
+    0xf0e7d8, // warm limestone
+    0xd8cbb6, // sandstone
+    0x6a7079, // dark graphite stone
+    0xbeb6a8, // honed warm concrete
+    0x87939f, // muted blue-grey slate
+    0xe3ddd1, // ivory travertine
+  ];
+  const vaultTints = [
+    0xeae2d4, // warm ivory ceramic shell
+    0x8796a6, // slate composite
+    0xb5a38d, // sandstone composite
+    0x636b78, // charcoal slate
+    0xcfc7b8, // pale concrete vault
+  ];
 
   for (let i = 0; i < n; i++) {
     shaftsBox.setMatrixAt(i * 3, zero);
@@ -806,7 +836,9 @@ function buildUrbanSectorsLayerB(
     const sinY = Math.sin(b.yaw);
     const podiumH = b.isInner ? 6.5 : 14 + b.h * 0.06;
     const bodyH = Math.max(10, b.h - podiumH);
-    const wallTint = coolTints[(idx * 3 + b.accentType) % coolTints.length];
+    const wallTint = towerTints[(idx * 3 + b.accentType) % towerTints.length];
+    const altTint = towerTints[(idx * 3 + b.accentType + 4) % towerTints.length];
+    const crownTint = vaultTints[(idx + b.accentType) % vaultTints.length];
 
     dummy.rotation.set(0, b.yaw, 0);
     dummy.position.set(b.x, podiumH * 0.5, b.z);
@@ -826,7 +858,7 @@ function buildUrbanSectorsLayerB(
         dummy.scale.set(b.w * 0.76 * tf, th, b.d * 0.76 * tf);
         dummy.updateMatrix();
         shaftsHex.setMatrixAt(idx * 3 + tier, dummy.matrix);
-        shaftsHex.setColorAt(idx * 3 + tier, tmpTint.setHex(wallTint));
+        shaftsHex.setColorAt(idx * 3 + tier, tmpTint.setHex(tier === 1 ? altTint : wallTint));
       }
       dummy.rotation.set(0, b.yaw, 0);
       dummy.position.set(b.x, b.h - 1.5, b.z);
@@ -854,7 +886,7 @@ function buildUrbanSectorsLayerB(
       dummy.scale.set(b.w * 0.62, bodyH * 0.34, b.d * 0.64);
       dummy.updateMatrix();
       shaftsBox.setMatrixAt(idx * 3 + 1, dummy.matrix);
-      shaftsBox.setColorAt(idx * 3 + 1, tmpTint.setHex(0xeef5fc));
+      shaftsBox.setColorAt(idx * 3 + 1, tmpTint.setHex(altTint));
 
       dummy.position.set(b.x - cosY * b.w * 0.18, podiumH + bodyH * 0.72 + 1.5, b.z + sinY * b.w * 0.18);
       dummy.scale.set(b.w * 0.44, Math.min(18, b.d * 0.38), b.d * 0.44);
@@ -875,7 +907,7 @@ function buildUrbanSectorsLayerB(
       dummy.scale.set(b.w * 0.34, hB, b.d * 0.68);
       dummy.updateMatrix();
       shaftsBox.setMatrixAt(idx * 3 + 1, dummy.matrix);
-      shaftsBox.setColorAt(idx * 3 + 1, tmpTint.setHex(0xeaf2fa));
+      shaftsBox.setColorAt(idx * 3 + 1, tmpTint.setHex(altTint));
 
       // Twin skybridges linking blade A and blade B
       for (let bi = 0; bi < 2; bi++) {
@@ -884,6 +916,7 @@ function buildUrbanSectorsLayerB(
         dummy.scale.set(sep * 2.1, 4.4, b.d * 0.32);
         dummy.updateMatrix();
         crowns.setMatrixAt(idx * 2 + bi, dummy.matrix);
+        crowns.setColorAt(idx * 2 + bi, tmpTint.setHex(crownTint));
         dummy.position.set(b.x, by - 2.4, b.z);
         dummy.scale.set(sep * 2.1, 0.7, b.d * 0.35);
         dummy.updateMatrix();
@@ -899,12 +932,14 @@ function buildUrbanSectorsLayerB(
       dummy.scale.set(b.w * 0.58, bodyH * 1.04, b.d * 0.88);
       dummy.updateMatrix();
       shaftsCurved.setMatrixAt(idx, dummy.matrix);
+      shaftsCurved.setColorAt(idx, tmpTint.setHex(wallTint));
 
-      // Sweeping metallic vertical dorsal spine fin
+      // Sweeping vertical dorsal spine fin in composite cladding
       dummy.position.set(b.x + cosY * b.w * 0.24, podiumH + bodyH * 0.56, b.z - sinY * b.w * 0.24);
       dummy.scale.set(2.4, bodyH * 1.24, b.d * 0.34);
       dummy.updateMatrix();
       crowns.setMatrixAt(idx * 2, dummy.matrix);
+      crowns.setColorAt(idx * 2, tmpTint.setHex(crownTint));
 
       // Tight architectural crown collar & recessed observation deck ring
       dummy.position.set(b.x, podiumH + bodyH * 0.88, b.z);
@@ -917,7 +952,7 @@ function buildUrbanSectorsLayerB(
       dummy.scale.set(b.w * 0.54, bodyH * 0.88, b.d * 0.58);
       dummy.updateMatrix();
       shaftsHex.setMatrixAt(idx * 3, dummy.matrix);
-      shaftsHex.setColorAt(idx * 3, tmpTint.setHex(0xeef2f7));
+      shaftsHex.setColorAt(idx * 3, tmpTint.setHex(altTint));
 
       // Balanced cantilevered sky-volume overhanging cleanly from a solid structural core
       const off = b.w * 0.14;
@@ -932,7 +967,7 @@ function buildUrbanSectorsLayerB(
       dummy.scale.set(b.w * 0.74, bodyH * 0.48, b.d * 0.64);
       dummy.updateMatrix();
       shaftsBox.setMatrixAt(idx * 3 + 1, dummy.matrix);
-      shaftsBox.setColorAt(idx * 3 + 1, tmpTint.setHex(0xeaf1f8));
+      shaftsBox.setColorAt(idx * 3 + 1, tmpTint.setHex(crownTint));
 
       // Crisp underside rim highlighting the cantilevered soffit cleanly
       dummy.position.set(b.x + cosY * off, podiumH + bodyH * 0.61, b.z - sinY * off);
@@ -976,13 +1011,14 @@ function buildUrbanSectorsLayerB(
       dummy.scale.set(b.w * 0.96, Math.min(20, b.d * 0.46), b.d * 0.86);
       dummy.updateMatrix();
       vaults.setMatrixAt(idx, dummy.matrix);
+      vaults.setColorAt(idx, tmpTint.setHex(crownTint));
 
       dummy.position.set(b.x, podiumH + bodyH * 0.68 + Math.min(20, b.d * 0.46) * 0.52, b.z);
       dummy.scale.set(b.w * 0.72, 1.2, 2.2);
       dummy.updateMatrix();
       accentBands.setMatrixAt(idx * 2, dummy.matrix);
     } else {
-      // Needle Spire Triad: 3 slender unequal hexagonal glass/aluminium spires on a shared podium
+      // Needle Spire Triad: 3 slender unequal hexagonal towers on a shared podium
       const triadOff: Array<[number, number, number, number]> = [
         [-b.w * 0.24, -b.d * 0.14, 1.18, 0.34],
         [b.w * 0.22, -b.d * 0.12, 0.92, 0.28],
@@ -996,7 +1032,7 @@ function buildUrbanSectorsLayerB(
         dummy.scale.set(b.w * wMul, th, b.d * wMul);
         dummy.updateMatrix();
         shaftsHex.setMatrixAt(idx * 3 + ti, dummy.matrix);
-        shaftsHex.setColorAt(idx * 3 + ti, tmpTint.setHex(ti === 0 ? wallTint : 0xedf4fc));
+        shaftsHex.setColorAt(idx * 3 + ti, tmpTint.setHex(ti === 0 ? wallTint : ti === 1 ? altTint : crownTint));
       });
       dummy.position.set(b.x - cosY * b.w * 0.24 + sinY * -b.d * 0.14, podiumH + bodyH * 1.18 + 14, b.z + sinY * b.w * 0.24 + cosY * -b.d * 0.14);
       dummy.scale.set(1.5, 28, 1.5);
@@ -1130,7 +1166,7 @@ function buildArcologiesLayerC(
       }
       const skyRing = new THREE.Mesh(
         trackGeo(geos, new THREE.TorusGeometry(a.baseRadiusM * 1.12, 12.5, 10, 32)),
-        mats.satinAluminium,
+        mats.compositePanel,
       );
       skyRing.rotation.x = Math.PI / 2;
       skyRing.position.y = pierH * 0.9;
@@ -1168,13 +1204,13 @@ function buildArcologiesLayerC(
       for (const sgn of [-1, 1]) {
         const blade = new THREE.Mesh(
           trackGeo(geos, new THREE.BoxGeometry(a.baseRadiusM * 0.66, bladeH, a.baseRadiusM * 1.08)),
-          mats.arcologyCladding,
+          mats.cityTowerFacade,
         );
         blade.position.set(sgn * a.baseRadiusM * 0.78, bladeH * 0.5, 0);
         ag.add(blade);
         const cap = new THREE.Mesh(
           trackGeo(geos, new THREE.CylinderGeometry(1.2, a.baseRadiusM * 0.46, 40, 4)),
-          mats.satinAluminium,
+          mats.bronze,
         );
         cap.rotation.y = Math.PI * 0.25;
         cap.position.set(sgn * a.baseRadiusM * 0.78, bladeH + 20, 0);
@@ -1190,7 +1226,7 @@ function buildArcologiesLayerC(
       }
       const crownArch = new THREE.Mesh(
         trackGeo(geos, new THREE.TorusGeometry(a.baseRadiusM * 0.78, 4.4, 8, 24, Math.PI)),
-        mats.satinAluminium,
+        mats.compositePanel,
       );
       crownArch.position.set(0, bladeH - 12, 0);
       ag.add(crownArch);
@@ -2813,6 +2849,7 @@ export function buildNocturneMasterplan(
     {
       maxCached: initialProfile.maxResidentInteriors,
       maxBudgetBytes: initialProfile.interiorCacheBudgetMb * 1024 * 1024,
+      minCachedAgeOps: 2,
     },
     {
       onAttach: (bundle) => {
@@ -3017,6 +3054,7 @@ export function buildNocturneMasterplan(
       interiorCache.setBudget({
         maxCached: prof.maxResidentInteriors,
         maxBudgetBytes: prof.interiorCacheBudgetMb * 1024 * 1024,
+        minCachedAgeOps: 2,
       });
     }
 

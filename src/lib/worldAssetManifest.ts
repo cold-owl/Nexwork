@@ -2121,3 +2121,77 @@ export function resolveAnisotropyForTier(
   const assetCap = assetMaxAnisotropy ? Math.max(1, assetMaxAnisotropy) : tierCap;
   return Math.max(1, Math.min(tierCap, hwCap, assetCap));
 }
+
+/**
+ * Select the manifest texture ID for a given slot, quality tier, and camera distance.
+ * Uses 128px `lowVariants` on constrained tiers (`balanced`, `performance`, `mobile`)
+ * OR when the sampled surface is beyond `highDistanceThresholdM` (default 220m).
+ */
+export function resolveTextureAssetIdForDistanceAndTier(
+  set: WorldTextureSetBinding,
+  slot: WorldTextureMapSlot,
+  profileId: QualityProfileId,
+  distanceM: number,
+  highDistanceThresholdM = 220,
+): string | null {
+  const useLow =
+    profileId === 'balanced' ||
+    profileId === 'performance' ||
+    profileId === 'mobile' ||
+    (Number.isFinite(distanceM) && distanceM >= highDistanceThresholdM);
+  if (useLow && set.lowVariants?.[slot]) {
+    return set.lowVariants[slot]!;
+  }
+  return set.maps[slot] ?? null;
+}
+
+export interface AssetPriorityContext {
+  targetDistrictId?: MasterplanDistrictId | null;
+  districtDistancesM?: Partial<Record<MasterplanDistrictId, number>>;
+  predictedDistrictIds?: ReadonlySet<MasterplanDistrictId>;
+}
+
+/**
+ * Rank non-decoder manifest assets deterministically so landmarks & interactables
+ * in the target/immediate district always stream before distant textures or props.
+ */
+export function resolveAssetsByPriority(
+  assets: readonly WorldLocalAssetSpec[],
+  ctx: AssetPriorityContext = {},
+): Array<{ spec: WorldLocalAssetSpec; score: number }> {
+  const out: Array<{ spec: WorldLocalAssetSpec; score: number }> = [];
+  for (const spec of assets) {
+    if (spec.category === 'decoder') continue;
+    let score = 0;
+    if (spec.category === 'landmark') score += 260;
+    else if (spec.category === 'prop') score += 180;
+    else if (spec.category === 'environment') score += 140;
+    else if (spec.category === 'texture') score += 100;
+
+    if (!spec.lazy) score += 120;
+    if (ctx.targetDistrictId && spec.districtIds.includes(ctx.targetDistrictId)) {
+      score += 500;
+    }
+    if (ctx.predictedDistrictIds) {
+      for (const dId of spec.districtIds) {
+        if (ctx.predictedDistrictIds.has(dId)) {
+          score += 220;
+          break;
+        }
+      }
+    }
+    if (ctx.districtDistancesM) {
+      let bestDist = Infinity;
+      for (const dId of spec.districtIds) {
+        const d = ctx.districtDistancesM[dId];
+        if (typeof d === 'number' && Number.isFinite(d) && d < bestDist) bestDist = d;
+      }
+      if (Number.isFinite(bestDist)) {
+        score += Math.max(0, Math.round(400 - bestDist * 0.45));
+      }
+    }
+    out.push({ spec, score });
+  }
+  out.sort((a, b) => b.score - a.score || a.spec.id.localeCompare(b.spec.id));
+  return out;
+}

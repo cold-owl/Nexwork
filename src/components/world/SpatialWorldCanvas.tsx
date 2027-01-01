@@ -181,6 +181,8 @@ import { createNocturneMaterialLibrary } from './nocturneMaterials';
 import { buildNocturneMasterplan } from './nocturneMasterplanBuilder';
 import {
   PLAYER_EYE_HEIGHT_M,
+  PLAYER_HEIGHT_M,
+  PLAYER_RADIUS_M,
   VEHICLE_MAX_SPEED_MPS,
   VEHICLE_BOOST_SPEED_MPS,
   callElevatorToFloor,
@@ -323,8 +325,10 @@ import {
   stepWorldTransformation,
 } from '../../lib/worldTransformation';
 import { createRemoteAvatarsLayer } from './remoteAvatarsLayer';
-import { createNpcTrafficLayer } from './npcTrafficLayer';
 import {
+  HOVER_VEHICLE_HALF_LENGTH_M,
+  HOVER_VEHICLE_HALF_WIDTH_M,
+  HOVER_VEHICLE_HEIGHT_M,
   createDynamicCollisionStats,
   createPlayerPedEntity,
   createPlayerVehicleEntity,
@@ -347,15 +351,21 @@ import {
   MAGLEV_STATIONS,
   PRT_POD_STOPS,
   appendTransitPhysics,
+  applyPrtPodCollisionImpact,
   buildTransitJourney,
   createInitialMaglevTrains,
   createInitialPrtPods,
+  getPrtPodDiagnostics,
+  getPrtPodDynamicEntities,
   getStationByDistrict,
   getStationById,
   sampleTransitJourney,
+  snapshotPrtPodRenderState,
   stepMaglevTrains,
   stepPrtPods,
   type ActiveTransitJourney,
+  type PrtPodObstacle,
+  type PrtPodStepContext,
 } from '../../lib/nocturneTransit';
 
 export {
@@ -965,6 +975,7 @@ export default function SpatialWorldCanvas() {
     localAssetAnchorGroup.name = 'draftwork-local-asset-anchors';
     scene.add(localAssetAnchorGroup);
     let lastPreloadedDistrictId: MasterplanDistrictId | null = null;
+    let lastPreloadQueueKey = '';
 
     const districtAssetMounts: Partial<Record<MasterplanDistrictId, {
       assetId: string;
@@ -1176,8 +1187,12 @@ export default function SpatialWorldCanvas() {
     // Live physical transit simulation state (4 articulated maglev trains, 7 PRT pods, active journey & discovered stations)
     const maglevTrains = createInitialMaglevTrains();
     const prtPods = createInitialPrtPods();
-    masterplan.syncTransit(maglevTrains, prtPods, 0);
-    let transitVisualSyncAccumulatorSec = 0;
+    snapshotPrtPodRenderState(prtPods);
+    masterplan.syncTransit(maglevTrains, prtPods, 0, 1);
+    let lastTransitRenderSyncAtMs = 0;
+    let transitRenderSyncHz = 0;
+    let lastPrtInterpolationAlpha = 1;
+    let lastPrtNearbyIds: string[] = [];
     let activeTransitJourney: ActiveTransitJourney | null = null;
     const discoveredStations = loadDiscoveredStations();
     const markStationDiscovered = (stationId: string) => {
@@ -1266,22 +1281,104 @@ export default function SpatialWorldCanvas() {
     let previousPlayerPhysicsState: PlayerPhysicsState = playerState;
     let playerInitialized = true;
     let playerPresentationState: PlayerPresentationState = 'initializing';
+    let playerPresentationReason = 'initializing';
     let playerVisualFailed = false;
+    let playerVisualInitError: string | null = null;
+    let fullRigInitialized = false;
+    let fallbackInitialized = false;
+    let fallbackInitError: string | null = null;
+    const inspectRigMeshes = (root: THREE.Object3D) => {
+      root.updateWorldMatrix(true, true);
+      let childMeshCount = 0;
+      let visibleMeshCount = 0;
+      let validGeometryCount = 0;
+      let missingVertexColorCount = 0;
+      root.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const mesh = obj as THREE.Mesh;
+        childMeshCount += 1;
+        let ancestorsVisible = true;
+        let cur: THREE.Object3D | null = mesh;
+        while (cur) {
+          if (!cur.visible) {
+            ancestorsVisible = false;
+            break;
+          }
+          cur = cur.parent;
+        }
+        if (ancestorsVisible) visibleMeshCount += 1;
+        const posAttr = mesh.geometry?.getAttribute?.('position');
+        if (posAttr && posAttr.count > 0) {
+          validGeometryCount += 1;
+        }
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          if (mat && (mat as THREE.Material).vertexColors && !mesh.geometry?.getAttribute?.('color')) {
+            missingVertexColorCount += 1;
+            break;
+          }
+        }
+      });
+      const wp = new THREE.Vector3();
+      const ws = new THREE.Vector3();
+      root.getWorldPosition(wp);
+      root.getWorldScale(ws);
+      return {
+        childMeshCount,
+        visibleMeshCount,
+        validGeometryCount,
+        missingVertexColorCount,
+        worldPosition: {
+          x: Math.round(wp.x * 1000) / 1000,
+          y: Math.round(wp.y * 1000) / 1000,
+          z: Math.round(wp.z * 1000) / 1000,
+        },
+        worldScale: {
+          x: Math.round(ws.x * 1000) / 1000,
+          y: Math.round(ws.y * 1000) / 1000,
+          z: Math.round(ws.z * 1000) / 1000,
+        },
+      };
+    };
+    const dashDiagnostics = {
+      activationCount: 0,
+      rejectionCount: 0,
+      lastActivatedAtMs: null as number | null,
+      lastRejectionReason: null as string | null,
+    };
     let worldFormState = createInitialWorldTransformationState();
     let transformationProgress = 0;
     let localCharacter: LocalPlayerCharacterRig;
     try {
-      localCharacter = createLocalPlayerCharacter({
+      const candidate = createLocalPlayerCharacter({
         coatColorHex: avatarColorHexRef.current,
         appearance: avatarAppearanceRef.current,
         castShadow: renderer.shadowMap.enabled,
       });
-    } catch {
+      const stats = inspectRigMeshes(candidate.root);
+      if (stats.childMeshCount === 0 || stats.validGeometryCount === 0 || stats.missingVertexColorCount > 0) {
+        throw new Error(
+          `Invalid full avatar rig (meshes=${stats.childMeshCount}, validGeo=${stats.validGeometryCount}, missingVertexColors=${stats.missingVertexColorCount})`,
+        );
+      }
+      localCharacter = candidate;
+      fullRigInitialized = true;
+    } catch (err) {
       playerVisualFailed = true;
-      localCharacter = createFallbackPlayerCharacter({
+      playerVisualInitError = err instanceof Error ? err.message : String(err);
+      console.error('[NOCTURNE] Local player character rig initialization failed:', err);
+      const fb = createFallbackPlayerCharacter({
         coatColorHex: avatarColorHexRef.current,
         appearance: avatarAppearanceRef.current,
       });
+      const fbStats = inspectRigMeshes(fb.root);
+      if (fbStats.childMeshCount > 0 && fbStats.validGeometryCount > 0 && fbStats.missingVertexColorCount === 0) {
+        fallbackInitialized = true;
+      } else {
+        fallbackInitError = `Invalid fallback avatar rig (meshes=${fbStats.childMeshCount}, validGeo=${fbStats.validGeometryCount}, missingVertexColors=${fbStats.missingVertexColorCount})`;
+        console.error('[NOCTURNE] Fallback player character rig validation failed:', fallbackInitError);
+      }
+      localCharacter = fb;
     }
     localCharacter.root.position.set(playerState.x, playerState.y, playerState.z);
     localCharacter.root.rotation.y = playerState.yaw;
@@ -1313,18 +1410,69 @@ export default function SpatialWorldCanvas() {
       },
     });
     scene.add(remoteAvatars.root);
-    const npcTraffic = createNpcTrafficLayer();
     let serverClockOffsetMs = 0;
     let networkCorrectionCount = 0;
     const dynamicCollisionStats = createDynamicCollisionStats();
-    npcTraffic.simulation.seedInitialTraffic({
-      dt: 1 / 60,
-      viewerX: playerState.x,
-      viewerZ: playerState.z,
-      qualityProfile: initialWorldQualityProfileId,
-      epochTimeSec: (Date.now() + serverClockOffsetMs) / 1000,
-    });
-    scene.add(npcTraffic.root);
+    const buildPrtPodStepContext = (): PrtPodStepContext => {
+      const pedestrians: PrtPodObstacle[] = [];
+      const vehicles: PrtPodObstacle[] = [];
+      const localLoc = locatePlayerInWorld(playerState.x, playerState.y, playerState.z);
+      const localRoomScope =
+        localLoc.insideBuilding && localLoc.roomId ? localLoc.roomId : 'exterior';
+      if (localRoomScope === 'exterior') {
+        if (worldFormState.form === 'vehicle' && !worldFormState.transition) {
+          vehicles.push({
+            id: 'local-player',
+            x: playerState.x,
+            y: playerState.y,
+            z: playerState.z,
+            radiusM: Math.hypot(HOVER_VEHICLE_HALF_WIDTH_M, HOVER_VEHICLE_HALF_LENGTH_M),
+            halfWidthM: HOVER_VEHICLE_HALF_WIDTH_M,
+            halfLengthM: HOVER_VEHICLE_HALF_LENGTH_M,
+            heightM: HOVER_VEHICLE_HEIGHT_M,
+            roomScope: 'exterior',
+          });
+        } else {
+          pedestrians.push({
+            id: 'local-player',
+            x: playerState.x,
+            y: playerState.y,
+            z: playerState.z,
+            radiusM: PLAYER_RADIUS_M,
+            heightM: PLAYER_HEIGHT_M,
+            roomScope: 'exterior',
+          });
+        }
+      }
+      const remoteEntities = remoteAvatars.getDynamicEntities(playerState.x, playerState.z, 180);
+      for (const re of remoteEntities) {
+        if (re.roomScope !== 'exterior') continue;
+        if (re.kind === 'player-vehicle') {
+          vehicles.push({
+            id: re.id,
+            x: re.x,
+            y: re.y,
+            z: re.z,
+            radiusM: re.radiusM,
+            halfWidthM: re.halfWidthM,
+            halfLengthM: re.halfLengthM,
+            heightM: re.heightM,
+            roomScope: 'exterior',
+          });
+        } else if (re.kind === 'player-ped') {
+          pedestrians.push({
+            id: re.id,
+            x: re.x,
+            y: re.y,
+            z: re.z,
+            radiusM: re.radiusM,
+            heightM: re.heightM,
+            roomScope: 'exterior',
+          });
+        }
+      }
+      return { pedestrians, vehicles, world: physicsWorld };
+    };
     const onServerClock = (ev: Event) => {
       const d = (ev as CustomEvent<{ offsetMs?: number }>).detail;
       if (d && typeof d.offsetMs === 'number' && Number.isFinite(d.offsetMs)) {
@@ -1441,6 +1589,9 @@ export default function SpatialWorldCanvas() {
       container.setAttribute(name, value);
     };
     const updateLocalCharacterVisibility = () => {
+      if (settingsRef.current.cameraMode !== 'first-person') {
+        isFirstPersonEyeCamActive = false;
+      }
       const posValidation = validatePlayerPosition(playerState);
       if (!posValidation.valid) {
         const safe = sanitizePlayerSpawnPose(null, initPlazaSpawn);
@@ -1479,6 +1630,7 @@ export default function SpatialWorldCanvas() {
         inSanctuaryOverview,
       });
       playerPresentationState = presentation.presentationState;
+      playerPresentationReason = presentation.reason;
       const charVisible = characterMix >= 0.5 && presentation.visible;
       localCharacter.setVisible(charVisible);
       hoverVehicle.setTransition(
@@ -1948,9 +2100,24 @@ export default function SpatialWorldCanvas() {
       updateActiveDistrictAsset(preloadDistrictTarget);
       if (preloadDistrictTarget && preloadDistrictTarget !== lastPreloadedDistrictId) {
         lastPreloadedDistrictId = preloadDistrictTarget;
-        void assetPipeline.preloadForDistrict(preloadDistrictTarget);
+        void assetPipeline.preloadForDistrict(preloadDistrictTarget, {
+          priority: 'high',
+          distanceM: snapshot.districtLods[preloadDistrictTarget]?.distanceM,
+        });
       } else if (!preloadDistrictTarget) {
         lastPreloadedDistrictId = null;
+      }
+
+      const nextQueueKey = `${preloadDistrictTarget ?? 'none'}|${snapshot.preloadDistrictIds.slice(0, 3).join(',')}|${snapshot.unloadDistrictIds.join(',')}`;
+      if (nextQueueKey !== lastPreloadQueueKey) {
+        lastPreloadQueueKey = nextQueueKey;
+        const safeSnapshot: StreamingSnapshot = {
+          ...snapshot,
+          unloadDistrictIds: snapshot.unloadDistrictIds.filter(
+            (id) => id !== preloadDistrictTarget && id !== activeInteriorDistrictId,
+          ),
+        };
+        void assetPipeline.preloadPredictive(safeSnapshot);
       }
 
       if (forceEmit || nowMs - lastSnapshotEmitTime >= 400) {
@@ -2097,25 +2264,49 @@ export default function SpatialWorldCanvas() {
       lifecycle: masterplan.getLifecycleStats(),
       assets: assetPipeline.getSnapshot(),
       streaming: lastStreamingSnapshot,
-      localCharacter: {
-        initialized: playerInitialized,
-        attached: localCharacter.root.parent === scene,
-        visible: localCharacter.isVisible(),
-        presentationState: playerPresentationState,
-        isFallback: Boolean(localCharacter.isFallback),
-        positionValid: validatePlayerPosition(playerState).valid,
-        form: worldFormState.form,
-        cameraMode: settingsRef.current.cameraMode,
-        duplicateMeshCount: scene.children.filter((c) => c.name === 'local-player-character').length - 1,
-        mode: characterAnim.mode,
-        position: {
-          x: playerState.x,
-          y: playerState.y,
-          z: playerState.z,
-        },
-        yaw: playerState.yaw,
-        coatColorHex: localCharacter.getCoatColor(),
-        partCount: localCharacter.partCount,
+      localCharacter: (() => {
+        const meshStats = inspectRigMeshes(localCharacter.root);
+        return {
+          initialized: playerInitialized,
+          fullRigInitialized,
+          fallbackInitialized,
+          fallbackInitError,
+          initStatus: playerVisualFailed ? 'fallback' : 'ready',
+          initError: playerVisualInitError,
+          attached: localCharacter.root.parent === scene,
+          visible: localCharacter.isVisible(),
+          presentationState: playerPresentationState,
+          presentationReason: playerPresentationReason,
+          isFallback: Boolean(localCharacter.isFallback),
+          positionValid: validatePlayerPosition(playerState).valid,
+          form: worldFormState.form,
+          cameraMode: settingsRef.current.cameraMode,
+          duplicateMeshCount: scene.children.filter((c) => c.name === 'local-player-character').length - 1,
+          mode: characterAnim.mode,
+          position: {
+            x: playerState.x,
+            y: playerState.y,
+            z: playerState.z,
+          },
+          yaw: playerState.yaw,
+          coatColorHex: localCharacter.getCoatColor(),
+          partCount: localCharacter.partCount,
+          childMeshCount: meshStats.childMeshCount,
+          visibleMeshCount: meshStats.visibleMeshCount,
+          validGeometryCount: meshStats.validGeometryCount,
+          missingVertexColorCount: meshStats.missingVertexColorCount,
+          worldPosition: meshStats.worldPosition,
+          worldScale: meshStats.worldScale,
+        };
+      })(),
+      dash: {
+        active: playerState.dashRemainingSec > 0,
+        remainingSec: Math.round(playerState.dashRemainingSec * 1000) / 1000,
+        cooldownRemainingSec: Math.round(playerState.dashCooldownRemainingSec * 1000) / 1000,
+        activationCount: dashDiagnostics.activationCount,
+        rejectionCount: dashDiagnostics.rejectionCount,
+        lastActivatedAtMs: dashDiagnostics.lastActivatedAtMs,
+        lastRejectionReason: dashDiagnostics.lastRejectionReason,
       },
       vehicle: {
         attached: hoverVehicle.root.parent === scene,
@@ -2146,10 +2337,16 @@ export default function SpatialWorldCanvas() {
         },
       },
       remoteAvatars: remoteAvatars.getDebugSnapshot(),
-      npcTraffic: npcTraffic.getDiagnostics(),
+      prtPods: getPrtPodDiagnostics(prtPods, {
+        simulationHz: 60,
+        renderSyncHz: Math.round(transitRenderSyncHz * 10) / 10,
+        interpolationAlpha: Math.round(lastPrtInterpolationAlpha * 1000) / 1000,
+        nearbyCollisionEntities: lastPrtNearbyIds,
+      }),
       dynamicCollision: {
         ...dynamicCollisionStats,
         networkCorrectionCount,
+        serverClockOffsetMs,
       },
       rendering: {
         renderTierPath: resolveRenderTierPath({
@@ -2410,6 +2607,7 @@ export default function SpatialWorldCanvas() {
             snap: false,
           });
         } else if (s.cameraMode === 'third-person') {
+          isFirstPersonEyeCamActive = false;
           masterplanRoamActive = true;
           activeChoreography = null;
           // Rebuild the collision-aware follow rig from the current eye orientation,
@@ -2420,6 +2618,7 @@ export default function SpatialWorldCanvas() {
             forceThirdPersonSnap: true,
           });
         } else {
+          isFirstPersonEyeCamActive = false;
           // Orbit/Inspection mode elevates above the player's current physical district
           commitPlayerModePose({
             snap: false,
@@ -2936,6 +3135,7 @@ export default function SpatialWorldCanvas() {
           gpuPacer.clearScheduled();
           gpuPacer.flushAllFences();
           physicsAccumulator.reset();
+          snapshotPrtPodRenderState(prtPods);
           previousPlayerPhysicsState = playerState;
           lastContinuousRenderTs = 0;
           worldAudio.setWorldActive(false);
@@ -2947,6 +3147,7 @@ export default function SpatialWorldCanvas() {
         lastTime = performance.now();
         lastContinuousRenderTs = 0;
         physicsAccumulator.reset();
+        snapshotPrtPodRenderState(prtPods);
         previousPlayerPhysicsState = playerState;
         if (worldAudioStarted) worldAudio.setWorldActive(true);
         if (!glLost) {
@@ -3072,20 +3273,19 @@ export default function SpatialWorldCanvas() {
         const vehicleMode = worldFormState.form === 'vehicle' && !transformationWasActive;
         const vehicleBoosting = vehicleMode && (holdingSprint || inputState.vehicleBoostActive);
         const vehicleSpeedLimit = vehicleBoosting ? VEHICLE_BOOST_SPEED_MPS : VEHICLE_MAX_SPEED_MPS;
-        const dashFovKick =
-          !vehicleMode && playerState.dashRemainingSec > 0 && !capsRef.current.reducedMotion
-            ? 4.5
-            : 0;
         const previousPlayerYaw = playerState.yaw;
         // Fixed-timestep simulation (60 Hz) with bounded catch-up keeps jump arcs,
-        // acceleration, and wall collision deterministic across 30/60/120/144 Hz monitors.
+        // acceleration, dash bursts, PRT pods, and wall collision deterministic across 30/60/120/144 Hz monitors.
         const stepCount = fixedStep.steps;
+        let dashActivatedThisFrame = false;
         if (stepCount > 0) {
           const requestedJump = inputState.jumpPressed;
           const requestedDash = inputState.dashPressed;
           const wasGroundedBeforeStep = playerState.grounded;
           const prevDashRemainingSec = playerState.dashRemainingSec;
           for (let sub = 0; sub < stepCount; sub++) {
+            const beforeDashRem = playerState.dashRemainingSec;
+            const beforeDashCooldown = playerState.dashCooldownRemainingSec;
             previousPlayerPhysicsState = playerState;
             playerState = stepPlayerPhysics(
               playerState,
@@ -3106,8 +3306,19 @@ export default function SpatialWorldCanvas() {
               physicsWorld,
               fixedStep.fixedDt,
             );
+            if (sub === 0 && requestedDash && !vehicleMode) {
+              if (
+                (beforeDashRem <= 0 && playerState.dashRemainingSec > 0) ||
+                (beforeDashCooldown <= 0 && playerState.dashCooldownRemainingSec > 0)
+              ) {
+                dashActivatedThisFrame = true;
+              }
+            }
 
-            // Resolve real dynamic collisions (local ↔ remote players/vehicles ↔ NPC traffic)
+            // Advance existing PRT transit pods on the same 60 Hz fixed step with world/player awareness.
+            stepPrtPods(prtPods, fixedStep.fixedDt, buildPrtPodStepContext());
+
+            // Resolve real dynamic collisions (local ↔ remote players/vehicles ↔ PRT transit pods)
             const localLoc = locatePlayerInWorld(playerState.x, playerState.y, playerState.z);
             const localRoomScope =
               localLoc.insideBuilding && localLoc.roomId
@@ -3115,10 +3326,11 @@ export default function SpatialWorldCanvas() {
                 : 'exterior';
             const localDistrictId = localLoc.districtId;
             const remoteNearby = remoteAvatars.getDynamicEntities(playerState.x, playerState.z, 24);
-            const npcNearby = localRoomScope === 'exterior'
-              ? npcTraffic.getDynamicEntitiesNear(playerState.x, playerState.z, 24)
+            const prtNearby = localRoomScope === 'exterior'
+              ? getPrtPodDynamicEntities(prtPods, playerState.x, playerState.z, 24)
               : [];
-            if (remoteNearby.length > 0 || npcNearby.length > 0) {
+            lastPrtNearbyIds = prtNearby.map((p) => p.id);
+            if (remoteNearby.length > 0 || prtNearby.length > 0) {
               const localId = 'local-player';
               const localEnt: DynamicEntity = vehicleMode
                 ? createPlayerVehicleEntity({
@@ -3154,7 +3366,7 @@ export default function SpatialWorldCanvas() {
                     kinematic: false,
                   });
               const dynResult = solveDynamicCollisions(
-                [localEnt, ...remoteNearby, ...npcNearby],
+                [localEnt, ...remoteNearby, ...prtNearby],
                 localId,
                 dynamicCollisionStats,
                 2,
@@ -3180,6 +3392,13 @@ export default function SpatialWorldCanvas() {
                 if (vehicleMode && dynResult.vehicleBrakingFactor < 1) {
                   nextVx *= dynResult.vehicleBrakingFactor;
                   nextVz *= dynResult.vehicleBrakingFactor;
+                } else if (
+                  !vehicleMode &&
+                  !blockedByWall &&
+                  Math.hypot(dynResult.pedestrianKnockbackVx, dynResult.pedestrianKnockbackVz) > 0.05
+                ) {
+                  nextVx = dynResult.pedestrianKnockbackVx;
+                  nextVz = dynResult.pedestrianKnockbackVz;
                 }
                 playerState = {
                   ...playerState,
@@ -3189,16 +3408,15 @@ export default function SpatialWorldCanvas() {
                   vz: nextVz,
                   speedMps: Math.hypot(nextVx, nextVz),
                 };
-                // Propagate gentle braking/deflection onto struck NPC vehicles.
+                // Propagate controlled braking/backup onto struck PRT pods without derailing them.
                 for (const ev of dynResult.events) {
-                  const npcId = ev.entityAId.startsWith('npc-veh-')
+                  const podId = ev.entityAId.startsWith('pod-veh-')
                     ? ev.entityAId
-                    : ev.entityBId.startsWith('npc-veh-')
+                    : ev.entityBId.startsWith('pod-veh-')
                       ? ev.entityBId
                       : null;
-                  if (npcId) {
-                    const lateralNudge = ev.entityAId === npcId ? -ev.normalX * 0.25 : ev.normalX * 0.25;
-                    npcTraffic.applyCollisionImpact(npcId, ev.vehicleBrakeFactor ?? 0.55, lateralNudge);
+                  if (podId) {
+                    applyPrtPodCollisionImpact(prtPods, podId, ev.vehicleBrakeFactor ?? 0.55, 0.08);
                   }
                 }
               }
@@ -3208,14 +3426,25 @@ export default function SpatialWorldCanvas() {
             worldAudio.playCue('jump');
           }
           if (requestedDash && prevDashRemainingSec <= 0 && playerState.dashRemainingSec > 0) {
+            dashActivatedThisFrame = true;
+          }
+          if (dashActivatedThisFrame) {
+            dashDiagnostics.activationCount += 1;
+            dashDiagnostics.lastActivatedAtMs = Date.now();
+            dashDiagnostics.lastRejectionReason = null;
             worldAudio.playCue('dash');
             window.dispatchEvent(
               new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
                 detail: { id: 'player:dash', state: 'activated', label: 'Dash!' },
               }),
             );
+          } else if (requestedDash && vehicleMode) {
+            dashDiagnostics.rejectionCount += 1;
+            dashDiagnostics.lastRejectionReason = 'vehicle-mode';
           } else if (requestedDash && playerState.dashCooldownRemainingSec > 0) {
             const remaining = playerState.dashCooldownRemainingSec.toFixed(1);
+            dashDiagnostics.rejectionCount += 1;
+            dashDiagnostics.lastRejectionReason = 'cooldown';
             window.dispatchEvent(
               new CustomEvent<SpatialInteractionStateSnapshot>(NOCTURNE_INTERACTION_STATE_EVENT, {
                 detail: { id: 'player:dash', state: 'error', label: `Dash recharging (${remaining}s).` },
@@ -3237,6 +3466,12 @@ export default function SpatialWorldCanvas() {
           playerState,
           fixedStep.alpha,
         );
+        const dashFovKick =
+          !vehicleMode &&
+          (playerState.dashRemainingSec > 0 || renderPlayerState.dashRemainingSec > 0 || dashActivatedThisFrame) &&
+          !capsRef.current.reducedMotion
+            ? 4.5
+            : 0;
         const cameraYawOffset = Math.atan2(
           Math.sin(cameraView.azimuthRad - playerState.yaw),
           Math.cos(cameraView.azimuthRad - playerState.yaw),
@@ -3376,18 +3611,32 @@ export default function SpatialWorldCanvas() {
             { snap: true },
           );
         }
-        if (Math.hypot(moveX, moveZ) > 0.01 || !playerState.grounded || physicsWorld.elevators.some((e) => e.moving) || (vehicleMode && playerState.speedMps > 0.05) || transformationWasActive) {
+        if (
+          Math.hypot(moveX, moveZ) > 0.01 ||
+          !playerState.grounded ||
+          playerState.dashRemainingSec > 0 ||
+          dashActivatedThisFrame ||
+          inputState.dashPressed ||
+          inputState.jumpPressed ||
+          (!vehicleMode && playerState.speedMps > 0.05) ||
+          physicsWorld.elevators.some((e) => e.moving) ||
+          (vehicleMode && playerState.speedMps > 0.05) ||
+          transformationWasActive
+        ) {
           interruptChoreography();
           needsRender = true;
         }
       } else {
         isFirstPersonEyeCamActive = false;
+        lastPrtNearbyIds = [];
         // First-/third-person calls stepPlayerPhysics, which advances these mechanisms
         // alongside capsule movement. Orbit mode has no player physics step, so it
-        // advances the same mechanisms here instead (exactly once per fixed substep).
+        // advances the same mechanisms and PRT pods here instead (exactly once per fixed substep).
+        const transitContext = fixedStep.steps > 0 ? buildPrtPodStepContext() : undefined;
         for (let sub = 0; sub < fixedStep.steps; sub++) {
           stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, fixedStep.fixedDt);
           stepElevators(physicsWorld.elevators, fixedStep.fixedDt);
+          stepPrtPods(prtPods, fixedStep.fixedDt, transitContext);
         }
         // Do not carry queued movement abilities into an aerial/transition camera mode.
         inputState.jumpPressed = false;
@@ -3421,42 +3670,31 @@ export default function SpatialWorldCanvas() {
       });
       remoteAvatarCpuBuffer.record(performance.now() - remoteStepStart);
       if (remotesNeedRender) needsRender = true;
-
-      // Step autonomous NPC road traffic with pedestrian & player-vehicle awareness
-      const localPedList = worldFormState.form === 'character'
-        ? [{ id: 'local', x: playerState.x, y: playerState.y, z: playerState.z, radiusM: 0.35, roomScope: 'exterior' }]
-        : [];
-      const localVehList = worldFormState.form === 'vehicle'
-        ? [{ id: 'local', x: playerState.x, y: playerState.y, z: playerState.z, radiusM: 1.9 }]
-        : [];
-      npcTraffic.step(
-        {
-          dt,
-          viewerX: playerState.x,
-          viewerZ: playerState.z,
-          qualityProfile: currentQualityProfile,
-          epochTimeSec: (Date.now() + serverClockOffsetMs) / 1000,
-          pedestrians: localPedList,
-          playerVehicles: localVehList,
-        },
-        camera,
-      );
-      if (npcTraffic.getDiagnostics().visibleMeshes > 0) needsRender = true;
       syncShadowFrustumCenter(playerState.x, playerState.z);
 
-      // Keep train/pod simulation at frame precision, but copy background transit
-      // transforms to Three.js at 30 Hz on modest profiles. Camera/player motion and
-      // active transit journeys remain on the normal frame loop.
+      // Keep train simulation at frame precision and sync PRT pods on EVERY rendered frame
+      // with fixed-step interpolation alpha regardless of quality profile to eliminate 30 Hz judder.
       stepMaglevTrains(maglevTrains, dt);
-      stepPrtPods(prtPods, dt);
-      transitVisualSyncAccumulatorSec += dt;
-      const transitVisualIntervalSec =
-        currentQualityProfile === 'ultra' || currentQualityProfile === 'high' ? 0 : 1 / 30;
-      if (transitVisualIntervalSec === 0 || transitVisualSyncAccumulatorSec >= transitVisualIntervalSec) {
-        masterplan.syncTransit(maglevTrains, prtPods, shaderTime);
-        transitVisualSyncAccumulatorSec =
-          transitVisualIntervalSec === 0 ? 0 : transitVisualSyncAccumulatorSec % transitVisualIntervalSec;
+      for (const pod of prtPods) {
+        if (pod.speedMps > 0.1) {
+          const dx = pod.x - camera.position.x;
+          const dz = pod.z - camera.position.z;
+          if (dx * dx + dz * dz <= 180 * 180) {
+            needsRender = true;
+            break;
+          }
+        }
       }
+      lastPrtInterpolationAlpha = Math.max(0, Math.min(1, fixedStep.alpha));
+      masterplan.syncTransit(maglevTrains, prtPods, shaderTime, lastPrtInterpolationAlpha);
+      if (lastTransitRenderSyncAtMs > 0) {
+        const frameGapMs = now - lastTransitRenderSyncAtMs;
+        if (frameGapMs > 1 && frameGapMs < 500) {
+          const instHz = 1000 / frameGapMs;
+          transitRenderSyncHz = transitRenderSyncHz > 0 ? transitRenderSyncHz * 0.8 + instHz * 0.2 : instHz;
+        }
+      }
+      lastTransitRenderSyncAtMs = now;
 
       if (activeTransitJourney) {
         activeTransitJourney.elapsedSec += dt;
@@ -5550,19 +5788,25 @@ export default function SpatialWorldCanvas() {
           if (e.repeat) return;
           const blockReason = getCharacterAbilityBlockReason({ allowInterruptChoreography: true });
           if (blockReason) {
+            if (isDash) {
+              dashDiagnostics.rejectionCount += 1;
+              dashDiagnostics.lastRejectionReason = blockReason;
+            }
             emitAbilityNotice(isDash ? 'player:dash' : 'player:jump', 'error', blockReason);
             return;
           }
+          activateWorldAudioFromGesture();
+          interruptChoreography();
+          pressWorldKey(inputState, e.code, { suspended: false });
+          if (isJump) inputState.jumpPressed = true;
+          if (isDash) inputState.dashPressed = true;
+          needsRender = true;
+          scheduleTick();
+          return;
         }
         activateWorldAudioFromGesture();
         interruptChoreography();
-        const newlyPressed = pressWorldKey(inputState, e.code, { suspended: false });
-        if (newlyPressed && isJump) {
-          inputState.jumpPressed = true;
-        }
-        if (newlyPressed && isDash) {
-          inputState.dashPressed = true;
-        }
+        pressWorldKey(inputState, e.code, { suspended: false });
         scheduleTick();
       } else if (matchShortcutEvent('world.action.interact', e)) {
         if (currentNearbyInteractable) activateWorldAudioFromGesture();
@@ -5742,6 +5986,11 @@ export default function SpatialWorldCanvas() {
         scene.environment = nextEnv.texture;
         masterplanMats.refreshTexturesAfterContextRestore();
         masterplan.refreshAfterContextRestore();
+        localCharacter.refreshAfterContextRestore?.();
+        remoteAvatars.refreshAfterContextRestore();
+        if (remoteAvatars.root.parent !== scene) {
+          scene.add(remoteAvatars.root);
+        }
         dedupeLocalPlayerMeshes(scene, localCharacter.root);
         applyQualityProfileLive(currentQualityProfile, false);
         applyLightingPreset(restoreTod);
@@ -5751,6 +6000,10 @@ export default function SpatialWorldCanvas() {
         }
         contextRestoreCount += 1;
         glLost = false;
+        if (settingsRef.current.cameraMode !== 'first-person') {
+          isFirstPersonEyeCamActive = false;
+        }
+        snapshotPrtPodRenderState(prtPods);
         setContextLost(false);
         setWorldFallback(false);
         setWorldError(null);
@@ -6476,6 +6729,8 @@ export default function SpatialWorldCanvas() {
     const onDashAbility = () => {
       const blockReason = getCharacterAbilityBlockReason({ allowInterruptChoreography: true });
       if (blockReason) {
+        dashDiagnostics.rejectionCount += 1;
+        dashDiagnostics.lastRejectionReason = blockReason;
         emitAbilityNotice('player:dash', 'error', blockReason);
         return;
       }
@@ -7037,7 +7292,6 @@ export default function SpatialWorldCanvas() {
       worldAudio.updateVehicleState({ active: false, speedMps: 0 });
       worldAudio.dispose();
       hoverVehicle.dispose();
-      npcTraffic.dispose();
       scene.remove(localAssetAnchorGroup);
       textureSetBinding.dispose();
       assetPipeline.dispose();

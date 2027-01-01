@@ -26,8 +26,21 @@ export const HOVER_VEHICLE_HALF_WIDTH_M = 0.92;
 export const HOVER_VEHICLE_HALF_LENGTH_M = 1.68;
 export const HOVER_VEHICLE_HEIGHT_M = VEHICLE_COLLISION_HEIGHT_M;
 
-export type DynamicEntityKind = 'player-ped' | 'player-vehicle' | 'npc-vehicle';
-export type DynamicEntitySource = 'local' | 'remote' | 'npc';
+/**
+ * Authoritative physical envelope for existing PRT transit pods, derived directly
+ * from the rendered model in `nocturneTransitBuilder.ts`:
+ * - undercarriage: 1.82m W x 0.28m H x 3.55m L at y=0.34
+ * - hull capsule:  1.91m W x 1.14m H x 4.29m L at y=0.72
+ * - beltline trim: 1.98m W x 0.08m H x 3.05m L at y=0.76
+ * - light bars:    outer Z = +/-2.14m (4.28m L)
+ * - roof fin top:  y=2.07m
+ */
+export const PRT_POD_HALF_WIDTH_M = 0.99;
+export const PRT_POD_HALF_LENGTH_M = 2.15;
+export const PRT_POD_HEIGHT_M = 2.08;
+
+export type DynamicEntityKind = 'player-ped' | 'player-vehicle' | 'prt-pod';
+export type DynamicEntitySource = 'local' | 'remote' | 'prt';
 
 export interface DynamicEntity {
   id: string;
@@ -103,6 +116,7 @@ export interface DynamicCollisionStats {
   playerPlayerCount: number;
   vehicleVehicleCount: number;
   vehiclePedestrianCount: number;
+  prtPodCollisionCount: number;
   lastPairsTested: number;
   lastActiveDynamicColliders: number;
 }
@@ -114,6 +128,7 @@ export function createDynamicCollisionStats(): DynamicCollisionStats {
     playerPlayerCount: 0,
     vehicleVehicleCount: 0,
     vehiclePedestrianCount: 0,
+    prtPodCollisionCount: 0,
     lastPairsTested: 0,
     lastActiveDynamicColliders: 0,
   };
@@ -122,7 +137,7 @@ export function createDynamicCollisionStats(): DynamicCollisionStats {
 /** Mass constants tuned for calm, physically grounded Nocturne interactions. */
 export const PEDESTRIAN_MASS_KG = 78;
 export const PLAYER_VEHICLE_MASS_KG = 1350;
-export const NPC_DEFAULT_MASS_KG = 1480;
+export const PRT_POD_MASS_KG = 1150;
 
 /** Safe upper limits so collisions never explode, launch, or trap players. */
 export const MAX_DYNAMIC_PUSH_PER_STEP_M = 0.85;
@@ -212,8 +227,47 @@ export function createPlayerVehicleEntity(params: {
   };
 }
 
+export function createPrtPodEntity(params: {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  prevX?: number;
+  prevZ?: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  yaw: number;
+  roomScope?: string;
+  districtId?: string;
+  kinematic?: boolean;
+}): DynamicEntity {
+  return {
+    id: params.id,
+    kind: 'prt-pod',
+    source: 'prt',
+    x: params.x,
+    y: params.y,
+    z: params.z,
+    prevX: params.prevX ?? params.x,
+    prevZ: params.prevZ ?? params.z,
+    vx: params.vx ?? 0,
+    vy: params.vy ?? 0,
+    vz: params.vz ?? 0,
+    yaw: params.yaw,
+    radiusM: Math.hypot(PRT_POD_HALF_WIDTH_M, PRT_POD_HALF_LENGTH_M),
+    halfWidthM: PRT_POD_HALF_WIDTH_M,
+    halfLengthM: PRT_POD_HALF_LENGTH_M,
+    heightM: PRT_POD_HEIGHT_M,
+    massKg: PRT_POD_MASS_KG,
+    roomScope: params.roomScope ?? 'exterior',
+    districtId: params.districtId ?? 'central-nexus',
+    kinematic: params.kinematic ?? false,
+  };
+}
+
 function isVehicleKind(kind: DynamicEntityKind): boolean {
-  return kind === 'player-vehicle' || kind === 'npc-vehicle';
+  return kind === 'player-vehicle' || kind === 'prt-pod';
 }
 
 /**
@@ -615,31 +669,38 @@ export function solveDynamicCollisions(
             }
           } else if (eventType === 'vehicle-vehicle') {
             // Elastic-damped bumper deflection with friction along tangent.
-            const restitution = closingSpeed > 18 ? 0.34 : 0.24;
+            const aStaticPrt = a.kind === 'prt-pod' && Math.hypot(a.vx, a.vz) < 0.2;
+            const bStaticPrt = b.kind === 'prt-pod' && Math.hypot(b.vx, b.vz) < 0.2;
+            const restitution = closingSpeed > 18 ? 0.34 : (aStaticPrt || bStaticPrt ? 0.12 : 0.24);
             const approach = Math.max(0, closingSpeed);
             if (approach > 0) {
-              const jMag = ((1 + restitution) * approach) / invSum;
-              impactImpulse = jMag;
-              const dvA = Math.min(MAX_VEHICLE_IMPULSE_DV_MPS, jMag * invMassA);
-              const dvB = Math.min(MAX_VEHICLE_IMPULSE_DV_MPS, jMag * invMassB);
-              // Tangent friction transfers realistic lateral scraping feel.
-              const tx = -contact.nz;
-              const tz = contact.nx;
-              const relVt = relVx * tx + relVz * tz;
-              const friction = 0.22;
-              const jt = Math.max(-jMag * friction, Math.min(jMag * friction, -relVt / invSum));
+              const effInvA = aStaticPrt ? 0 : invMassA;
+              const effInvB = bStaticPrt ? 0 : invMassB;
+              const effInvSum = effInvA + effInvB;
+              if (effInvSum > 0) {
+                const jMag = ((1 + restitution) * approach) / effInvSum;
+                impactImpulse = jMag;
+                const dvA = Math.min(MAX_VEHICLE_IMPULSE_DV_MPS, jMag * effInvA);
+                const dvB = Math.min(MAX_VEHICLE_IMPULSE_DV_MPS, jMag * effInvB);
+                // Tangent friction transfers realistic lateral scraping feel.
+                const tx = -contact.nz;
+                const tz = contact.nx;
+                const relVt = relVx * tx + relVz * tz;
+                const friction = 0.22;
+                const jt = Math.max(-jMag * friction, Math.min(jMag * friction, -relVt / effInvSum));
 
-              if (!a.kinematic) {
-                a.vx -= contact.nx * dvA;
-                a.vz -= contact.nz * dvA;
-                a.vx -= tx * jt * invMassA * 0.5;
-                a.vz -= tz * jt * invMassA * 0.5;
-              }
-              if (!b.kinematic) {
-                b.vx += contact.nx * dvB;
-                b.vz += contact.nz * dvB;
-                b.vx += tx * jt * invMassB * 0.5;
-                b.vz += tz * jt * invMassB * 0.5;
+                if (!a.kinematic && !aStaticPrt) {
+                  a.vx -= contact.nx * dvA;
+                  a.vz -= contact.nz * dvA;
+                  a.vx -= tx * jt * effInvA * 0.5;
+                  a.vz -= tz * jt * effInvA * 0.5;
+                }
+                if (!b.kinematic && !bStaticPrt) {
+                  b.vx += contact.nx * dvB;
+                  b.vz += contact.nz * dvB;
+                  b.vx += tx * jt * effInvB * 0.5;
+                  b.vz += tz * jt * effInvB * 0.5;
+                }
               }
             }
             pairBrakeFactor = approach > 12 ? 0.72 : approach > 5 ? 0.85 : 0.94;
@@ -648,7 +709,8 @@ export function solveDynamicCollisions(
               vehImpactSpeed = Math.max(vehImpactSpeed, approach);
             }
           } else {
-            // Vehicle ↔ Pedestrian: recoverable knockback + vehicle safety braking.
+            // Vehicle ↔ Pedestrian: recoverable knockback for moving vehicles;
+            // calm solid stop/slide when walking into a stationary vehicle/pod.
             const veh = aVeh ? a : b;
             const ped = aVeh ? b : a;
             // Normal pointing from vehicle toward pedestrian.
@@ -660,46 +722,61 @@ export function solveDynamicCollisions(
               (ped.vx - veh.vx) * vToP_nx +
               (ped.vz - veh.vz) * vToP_nz
             ));
-            // Scale gentle nudge up smoothly with vehicle speed, strictly capped.
-            const pushSpeed = Math.min(
-              MAX_PEDESTRIAN_KNOCKBACK_MPS,
-              Math.max(1.2, relImpact * 0.58 + vehSpeed * 0.14),
-            );
-            impactImpulse = pushSpeed * ped.massKg;
-
-            // Slight lateral deflection so pedestrian slides off the bumper instead of riding forward forever.
-            const sideSign = ((veh.x - ped.x) * -vToP_nz + (veh.z - ped.z) * vToP_nx) >= 0 ? 1 : -1;
-            const kbX = vToP_nx * pushSpeed * 0.82 + (-vToP_nz * sideSign) * pushSpeed * 0.42;
-            const kbZ = vToP_nz * pushSpeed * 0.82 + (vToP_nx * sideSign) * pushSpeed * 0.42;
-            const clampedKb = clampVecLength(kbX, kbZ, MAX_PEDESTRIAN_KNOCKBACK_MPS);
-            knockbackVx = clampedKb.x;
-            knockbackVz = clampedKb.z;
-
-            if (!ped.kinematic) {
-              ped.vx = ped.vx * 0.25 + clampedKb.x;
-              ped.vz = ped.vz * 0.25 + clampedKb.z;
-              const pedSpeed = Math.hypot(ped.vx, ped.vz);
-              if (pedSpeed > MAX_PEDESTRIAN_KNOCKBACK_MPS) {
-                const s = MAX_PEDESTRIAN_KNOCKBACK_MPS / pedSpeed;
-                ped.vx *= s;
-                ped.vz *= s;
+            if (vehSpeed < 0.2) {
+              // Solid stationary hull: cancel inward velocity so player slides smoothly without launching.
+              if (!ped.kinematic) {
+                const inward = ped.vx * vToP_nx + ped.vz * vToP_nz;
+                if (inward < 0) {
+                  ped.vx -= vToP_nx * inward;
+                  ped.vz -= vToP_nz * inward;
+                }
               }
-              if (ped.id === localId) {
-                pedKnockX += clampedKb.x;
-                pedKnockZ += clampedKb.z;
-              }
-            }
+              knockbackVx = 0;
+              knockbackVz = 0;
+              pairBrakeFactor = 0;
+              impactImpulse = relImpact * ped.massKg;
+            } else {
+              // Scale gentle nudge up smoothly with vehicle speed, strictly capped.
+              const pushSpeed = Math.min(
+                MAX_PEDESTRIAN_KNOCKBACK_MPS,
+                Math.max(1.2, relImpact * 0.58 + vehSpeed * 0.14),
+              );
+              impactImpulse = pushSpeed * ped.massKg;
 
-            pairBrakeFactor = Math.max(
-              VEHICLE_PEDESTRIAN_BRAKE_MIN,
-              1 - Math.min(0.55, relImpact * 0.032),
-            );
-            if (!veh.kinematic) {
-              veh.vx *= pairBrakeFactor;
-              veh.vz *= pairBrakeFactor;
-              if (veh.id === localId) {
-                vehBrakeFactor = Math.min(vehBrakeFactor, pairBrakeFactor);
-                vehImpactSpeed = Math.max(vehImpactSpeed, relImpact);
+              // Slight lateral deflection so pedestrian slides off the bumper instead of riding forward forever.
+              const sideSign = ((veh.x - ped.x) * -vToP_nz + (veh.z - ped.z) * vToP_nx) >= 0 ? 1 : -1;
+              const kbX = vToP_nx * pushSpeed * 0.82 + (-vToP_nz * sideSign) * pushSpeed * 0.42;
+              const kbZ = vToP_nz * pushSpeed * 0.82 + (vToP_nx * sideSign) * pushSpeed * 0.42;
+              const clampedKb = clampVecLength(kbX, kbZ, MAX_PEDESTRIAN_KNOCKBACK_MPS);
+              knockbackVx = clampedKb.x;
+              knockbackVz = clampedKb.z;
+
+              if (!ped.kinematic) {
+                ped.vx = ped.vx * 0.25 + clampedKb.x;
+                ped.vz = ped.vz * 0.25 + clampedKb.z;
+                const pedSpeed = Math.hypot(ped.vx, ped.vz);
+                if (pedSpeed > MAX_PEDESTRIAN_KNOCKBACK_MPS) {
+                  const s = MAX_PEDESTRIAN_KNOCKBACK_MPS / pedSpeed;
+                  ped.vx *= s;
+                  ped.vz *= s;
+                }
+                if (ped.id === localId) {
+                  pedKnockX += clampedKb.x;
+                  pedKnockZ += clampedKb.z;
+                }
+              }
+
+              pairBrakeFactor = Math.max(
+                VEHICLE_PEDESTRIAN_BRAKE_MIN,
+                1 - Math.min(0.55, relImpact * 0.032),
+              );
+              if (!veh.kinematic) {
+                veh.vx *= pairBrakeFactor;
+                veh.vz *= pairBrakeFactor;
+                if (veh.id === localId) {
+                  vehBrakeFactor = Math.min(vehBrakeFactor, pairBrakeFactor);
+                  vehImpactSpeed = Math.max(vehImpactSpeed, relImpact);
+                }
               }
             }
           }
@@ -747,6 +824,9 @@ export function solveDynamicCollisions(
       if (ev.type === 'player-player') stats.playerPlayerCount += 1;
       else if (ev.type === 'vehicle-vehicle') stats.vehicleVehicleCount += 1;
       else stats.vehiclePedestrianCount += 1;
+      if (ev.entityAId.startsWith('pod-veh-') || ev.entityBId.startsWith('pod-veh-')) {
+        stats.prtPodCollisionCount += 1;
+      }
     }
   }
 

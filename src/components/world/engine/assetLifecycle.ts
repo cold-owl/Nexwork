@@ -42,6 +42,8 @@ export interface AssetCacheBudget {
   maxCached: number;
   /** Soft byte budget across ALL resident (active + cached) owned assets */
   maxBudgetBytes: number;
+  /** Optional minimum seq-ops age after detach before normal-pressure eviction (anti-thrash cooldown) */
+  minCachedAgeOps?: number;
 }
 
 export interface AssetCacheStats {
@@ -62,6 +64,10 @@ export interface AssetCacheStats {
   liveTextures: number;
   activeIds: string[];
   cachedIds: string[];
+  hitRatePct?: number;
+  thrashPrevented?: number;
+  skippedProtected?: number;
+  predicateEvictions?: number;
 }
 
 interface CacheEntry<T extends OwnedAsset> {
@@ -69,6 +75,8 @@ interface CacheEntry<T extends OwnedAsset> {
   refCount: number;
   state: OwnedAssetState;
   lastUsedSeq: number;
+  detachedSeq: number;
+  hits: number;
   disposed: boolean;
 }
 
@@ -103,11 +111,15 @@ export class AssetCacheManager<T extends OwnedAsset> {
   private doubleDisposePrevented = 0;
   private ignoredReleases = 0;
   private disposedCount = 0;
+  private thrashPrevented = 0;
+  private skippedProtected = 0;
+  private predicateEvictions = 0;
 
   constructor(budget: AssetCacheBudget, callbacks: AssetCacheCallbacks<T> = {}) {
     this.budget = {
       maxCached: Math.max(0, Math.floor(budget.maxCached)),
       maxBudgetBytes: Math.max(0, Math.floor(budget.maxBudgetBytes)),
+      minCachedAgeOps: Math.max(0, Math.floor(budget.minCachedAgeOps ?? 0)),
     };
     this.callbacks = callbacks;
   }
@@ -133,6 +145,7 @@ export class AssetCacheManager<T extends OwnedAsset> {
     this.budget = {
       maxCached: Math.max(0, Math.floor(next.maxCached)),
       maxBudgetBytes: Math.max(0, Math.floor(next.maxBudgetBytes)),
+      minCachedAgeOps: Math.max(0, Math.floor(next.minCachedAgeOps ?? this.budget.minCachedAgeOps ?? 0)),
     };
     return this.evictIfOverBudget();
   }
@@ -172,6 +185,7 @@ export class AssetCacheManager<T extends OwnedAsset> {
       const wasCached = existing.refCount === 0;
       existing.refCount += 1;
       existing.lastUsedSeq = this.seq;
+      existing.hits += 1;
       existing.state = 'active';
       this.cacheHits += 1;
       if (wasCached) {
@@ -187,6 +201,8 @@ export class AssetCacheManager<T extends OwnedAsset> {
       refCount: 1,
       state: 'active',
       lastUsedSeq: this.seq,
+      detachedSeq: 0,
+      hits: 0,
       disposed: false,
     };
     this.entries.set(id, entry);
@@ -195,6 +211,16 @@ export class AssetCacheManager<T extends OwnedAsset> {
     this.callbacks.onAttach?.(asset);
     this.evictIfOverBudget();
     return { asset, hit: false, rebuilt };
+  }
+
+  /** Refresh recency & hit count for a warm entry without altering its refCount. */
+  touch(id: string): boolean {
+    const entry = this.entries.get(id);
+    if (!entry || entry.disposed) return false;
+    this.seq += 1;
+    entry.lastUsedSeq = this.seq;
+    entry.hits += 1;
+    return true;
   }
 
   /**
@@ -215,6 +241,7 @@ export class AssetCacheManager<T extends OwnedAsset> {
 
     this.seq += 1;
     entry.lastUsedSeq = this.seq;
+    entry.detachedSeq = this.seq;
     entry.state = 'cached';
     this.callbacks.onDetach?.(entry.asset);
     const evictedIds = this.evictIfOverBudget();
@@ -224,7 +251,11 @@ export class AssetCacheManager<T extends OwnedAsset> {
   /** Force-evict a single unreferenced cached asset (e.g., during context pressure). */
   evict(id: string): boolean {
     const entry = this.entries.get(id);
-    if (!entry || entry.disposed || entry.refCount > 0) return false;
+    if (!entry || entry.disposed) return false;
+    if (entry.refCount > 0) {
+      this.skippedProtected += 1;
+      return false;
+    }
     this.callbacks.onEvict?.(entry.asset);
     this.evictions += 1;
     this.safeDispose(entry);
@@ -232,16 +263,50 @@ export class AssetCacheManager<T extends OwnedAsset> {
   }
 
   /**
+   * Evict all unreferenced (`refCount === 0`) cached entries matching a predicate.
+   * Referenced entries are strictly preserved and counted in `preservedIds`.
+   */
+  evictPredicate(predicate: (asset: T) => boolean): { evictedIds: string[]; preservedIds: string[] } {
+    const evictedIds: string[] = [];
+    const preservedIds: string[] = [];
+    const targets: CacheEntry<T>[] = [];
+    for (const entry of this.entries.values()) {
+      if (entry.disposed) continue;
+      if (!predicate(entry.asset)) continue;
+      if (entry.refCount > 0) {
+        preservedIds.push(entry.asset.id);
+        this.skippedProtected += 1;
+        continue;
+      }
+      targets.push(entry);
+    }
+    for (const entry of targets) {
+      evictedIds.push(entry.asset.id);
+      this.callbacks.onEvict?.(entry.asset);
+      this.evictions += 1;
+      this.predicateEvictions += 1;
+      this.safeDispose(entry);
+    }
+    return { evictedIds, preservedIds };
+  }
+
+  /**
+   * Evict all unreferenced (`refCount === 0`) cached entries whose ID starts with `prefix`.
+   */
+  evictByPrefix(prefix: string): { evictedIds: string[]; preservedIds: string[] } {
+    return this.evictPredicate((asset) => asset.id.startsWith(prefix));
+  }
+
+  /**
    * Evict least-recently-used unreferenced (`refCount === 0`) entries until both
    * `maxCached` and `maxBudgetBytes` are respected. Active entries are never evicted.
+   * When `minCachedAgeOps > 0`, recently detached entries are shielded under soft
+   * pressure to prevent cache thrashing near budget boundaries.
    */
   evictIfOverBudget(): string[] {
     const cached = this.cachedEvictionScratch;
     cached.length = 0;
 
-    // Count resident bytes and collect only unreferenced entries in one pass.
-    // Most acquire/release calls are under budget, so they now avoid allocating
-    // and sorting a temporary array altogether.
     let totalBytes = 0;
     for (const entry of this.entries.values()) {
       if (entry.disposed) continue;
@@ -256,14 +321,26 @@ export class AssetCacheManager<T extends OwnedAsset> {
     }
 
     const evictedIds: string[] = [];
+    const minAge = this.budget.minCachedAgeOps ?? 0;
+    const hardBytePressure = this.budget.maxBudgetBytes > 0 && totalBytes > this.budget.maxBudgetBytes * 1.25;
     try {
-      // Pay the sort cost only when an actual cache budget has been exceeded.
-      cached.sort((a, b) => a.lastUsedSeq - b.lastUsedSeq);
+      // Score by LRU order with gentle protection for frequently hit warm assets
+      cached.sort((a, b) => {
+        if (a.lastUsedSeq !== b.lastUsedSeq) return a.lastUsedSeq - b.lastUsedSeq;
+        return a.hits - b.hits;
+      });
 
+      const deferred: CacheEntry<T>[] = [];
       for (const candidate of cached) {
         const overCount = cachedCount > this.budget.maxCached;
         const overBytes = totalBytes > this.budget.maxBudgetBytes;
         if (!overCount && !overBytes) break;
+        const ageOps = this.seq - candidate.detachedSeq;
+        if (minAge > 0 && !hardBytePressure && candidate.detachedSeq > 0 && ageOps < minAge) {
+          deferred.push(candidate);
+          this.thrashPrevented += 1;
+          continue;
+        }
         totalBytes -= candidate.asset.estimatedBytes;
         cachedCount -= 1;
         evictedIds.push(candidate.asset.id);
@@ -271,9 +348,21 @@ export class AssetCacheManager<T extends OwnedAsset> {
         this.evictions += 1;
         this.safeDispose(candidate);
       }
+
+      // If still strictly over hard maxCached count or byte budget after respecting cooldown,
+      // fall back to evicting the oldest deferred entries so budgets can never leak unbounded.
+      if (hardBytePressure || totalBytes > this.budget.maxBudgetBytes * 1.25) {
+        for (const candidate of deferred) {
+          if (cachedCount <= this.budget.maxCached && totalBytes <= this.budget.maxBudgetBytes) break;
+          totalBytes -= candidate.asset.estimatedBytes;
+          cachedCount -= 1;
+          evictedIds.push(candidate.asset.id);
+          this.callbacks.onEvict?.(candidate.asset);
+          this.evictions += 1;
+          this.safeDispose(candidate);
+        }
+      }
     } finally {
-      // Keep the scratch allocation reusable even when an external dispose
-      // callback throws during eviction.
       cached.length = 0;
     }
 
@@ -325,6 +414,10 @@ export class AssetCacheManager<T extends OwnedAsset> {
       }
     }
 
+    const totalLookups = this.builds + this.cacheHits;
+    const hitRatePct =
+      totalLookups > 0 ? Math.round((this.cacheHits / totalLookups) * 1000) / 10 : 0;
+
     return {
       builds: this.builds,
       rebuilds: this.rebuilds,
@@ -343,6 +436,10 @@ export class AssetCacheManager<T extends OwnedAsset> {
       liveTextures,
       activeIds,
       cachedIds,
+      hitRatePct,
+      thrashPrevented: this.thrashPrevented,
+      skippedProtected: this.skippedProtected,
+      predicateEvictions: this.predicateEvictions,
     };
   }
 }

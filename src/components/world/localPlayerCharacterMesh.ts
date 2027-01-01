@@ -44,6 +44,7 @@ export interface LocalPlayerCharacterRig {
   setVisible(visible: boolean): void;
   isVisible(): boolean;
   applyPose(pose: CharacterPose): void;
+  refreshAfterContextRestore?(): void;
   dispose(): void;
 }
 
@@ -632,6 +633,11 @@ export function createLocalPlayerCharacter(
     },
     isVisible: () => root.visible,
     applyPose,
+    refreshAfterContextRestore: () => {
+      if (disposed) return;
+      pool.shadowTex.needsUpdate = true;
+      pool.toonRamp.needsUpdate = true;
+    },
     dispose,
   };
 }
@@ -698,6 +704,7 @@ export function createFallbackPlayerCharacter(
       bodyMesh.position.y = 0.63 + pose.bodyBobY;
       headMesh.position.y = 1.44 + pose.bodyBobY;
     },
+    refreshAfterContextRestore: () => {},
     dispose() {
       if (disposed) return;
       disposed = true;

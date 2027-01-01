@@ -21,6 +21,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import type { MasterplanDistrictId, QualityProfileId } from '../../../lib/nocturneMasterplan';
+import type { StreamingSnapshot } from '../../../lib/worldStreaming';
 import {
   ASSET_TIER_BUDGETS,
   WORLD_LOCAL_ASSETS,
@@ -31,7 +32,9 @@ import {
   getAssetsForRoute,
   isLocalAssetPath,
   resolveAnisotropyForTier,
+  resolveAssetsByPriority,
   resolvePreferredTextureSource,
+  resolveTextureAssetIdForDistanceAndTier,
   resolveTextureAssetIdForTier,
   type WorldAssetCategory,
   type WorldAssetColorSpace,
@@ -47,7 +50,8 @@ import {
   type AssetCacheStats,
   type OwnedAsset,
 } from './assetLifecycle';
-import { disposeObject3D } from './disposal';
+import { createAssetPrepClient, type AssetPrepClient } from './assetPrepWorker';
+import { disposeObject3D, disposeTextureSafely } from './disposal';
 import { estimateGeometryBytes, estimateTextureBytes } from './renderProfile';
 
 export const DRAFTWORK_ASSET_PIPELINE_EVENT = 'draftwork:asset-pipeline-update';
@@ -84,6 +88,22 @@ export interface AssetRuntimeRecordSnapshot {
   loadTimeMs: number | null;
 }
 
+export interface WorldAssetStreamingTelemetry {
+  deduplicatedRequests: number;
+  abortedRequests: number;
+  timedOutRequests: number;
+  queueDepth: number;
+  inFlightCount: number;
+  concurrencyPeak: number;
+  maxConcurrency: number;
+  bitmapDecodes: number;
+  fallbackDecodes: number;
+  districtUnloads: number;
+  workerTasksCompleted: number;
+  workerAvailable: boolean;
+  avgLoadMs: number;
+}
+
 export interface WorldAssetPipelineSnapshot {
   profileId: QualityProfileId;
   maxGpuBudgetBytes: number;
@@ -108,6 +128,7 @@ export interface WorldAssetPipelineSnapshot {
     verifiedLicenses: number;
   };
   cacheStats: AssetCacheStats;
+  streamingTelemetry?: WorldAssetStreamingTelemetry;
   assets: AssetRuntimeRecordSnapshot[];
   updatedAt: number;
 }
@@ -389,12 +410,20 @@ export interface TextureBindingController {
   dispose: () => void;
 }
 
+export type AssetLoadPriority = 'critical' | 'high' | 'normal' | 'background';
+
+export interface AssetLoadOptions {
+  retain?: boolean;
+  priority?: AssetLoadPriority;
+  distanceM?: number;
+}
+
 export interface WorldAssetPipeline {
   setProfile: (profileId: QualityProfileId) => void;
   getProfile: () => QualityProfileId;
   loadAsset: (
     id: string,
-    opts?: { retain?: boolean },
+    opts?: AssetLoadOptions,
   ) => Promise<{ ok: true; payload: LoadedAssetPayload; spec: WorldLocalAssetSpec } | { ok: false; fallbackKey: string; reason: string; spec: WorldLocalAssetSpec | null }>;
   releaseAsset: (id: string) => void;
   bindTextureSets: (
@@ -402,12 +431,49 @@ export interface WorldAssetPipeline {
     opts?: { onApplied?: () => void },
   ) => TextureBindingController;
   preloadForRoute: (pathname: string, districtId?: MasterplanDistrictId | null) => Promise<void>;
-  preloadForDistrict: (districtId: MasterplanDistrictId) => Promise<void>;
+  preloadForDistrict: (districtId: MasterplanDistrictId, opts?: { priority?: AssetLoadPriority; distanceM?: number }) => Promise<void>;
+  preloadPredictive: (snapshot: StreamingSnapshot) => Promise<void>;
+  unloadDistrict: (districtId: MasterplanDistrictId) => { evictedIds: string[]; preservedReferencedIds: string[] };
+  resolveTextureAssetForDistance: (
+    set: WorldTextureSetBinding,
+    slot: WorldTextureMapSlot,
+    distanceM: number,
+  ) => string | null;
   getSnapshot: () => WorldAssetPipelineSnapshot;
   dispose: () => void;
 }
 
 const MAX_RETRIES = 2;
+const LOAD_TIMEOUT_MS = 12000;
+
+const PRIORITY_RANK: Record<AssetLoadPriority, number> = {
+  critical: 0,
+  high: 1,
+  normal: 2,
+  background: 3,
+};
+
+const MAX_CONCURRENCY_BY_PROFILE: Record<QualityProfileId, number> = {
+  mobile: 2,
+  performance: 2,
+  balanced: 4,
+  high: 6,
+  ultra: 6,
+};
+
+/**
+ * Pure helper exposed for unit tests: orders queued tasks by priority rank
+ * (critical before high before normal before background) and FIFO seq tiebreak.
+ */
+export function sortAssetQueueEntries<T extends { priority: AssetLoadPriority; seq: number }>(
+  entries: T[],
+): T[] {
+  return entries.sort((a, b) => {
+    const pr = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+    if (pr !== 0) return pr;
+    return a.seq - b.seq;
+  });
+}
 
 export function createWorldAssetPipeline(
   options: WorldAssetPipelineOptions,
@@ -432,11 +498,62 @@ export function createWorldAssetPipeline(
     });
   }
 
-  const inFlight = new Map<string, Promise<
+  type LoadResult =
     | { ok: true; payload: LoadedAssetPayload; spec: WorldLocalAssetSpec }
-    | { ok: false; fallbackKey: string; reason: string; spec: WorldLocalAssetSpec | null }
-  >>();
+    | { ok: false; fallbackKey: string; reason: string; spec: WorldLocalAssetSpec | null };
+
+  const inFlight = new Map<string, Promise<LoadResult>>();
   const inFlightRetainCounts = new Map<string, number>();
+  const activeControllers = new Map<string, AbortController>();
+
+  // Priority-ordered concurrency-limited loading queue
+  interface QueuedLoadTask {
+    id: string;
+    priority: AssetLoadPriority;
+    seq: number;
+    start: () => void;
+    cancel: () => void;
+  }
+  const loadQueue: QueuedLoadTask[] = [];
+  const queuedById = new Map<string, QueuedLoadTask>();
+  let queueSeq = 0;
+  let activeSlotCount = 0;
+  let concurrencyPeak = 0;
+
+  // Measurable streaming & decoding telemetry
+  let deduplicatedRequests = 0;
+  let abortedRequests = 0;
+  let timedOutRequests = 0;
+  let bitmapDecodes = 0;
+  let fallbackDecodes = 0;
+  let districtUnloads = 0;
+  let loadSamplesCount = 0;
+  let loadSamplesTotalMs = 0;
+
+  const getMaxConcurrency = () => MAX_CONCURRENCY_BY_PROFILE[profileId];
+
+  const pumpQueue = () => {
+    while (!disposed && activeSlotCount < getMaxConcurrency() && loadQueue.length > 0) {
+      sortAssetQueueEntries(loadQueue);
+      const next = loadQueue.shift()!;
+      queuedById.delete(next.id);
+      activeSlotCount += 1;
+      if (activeSlotCount > concurrencyPeak) concurrencyPeak = activeSlotCount;
+      next.start();
+    }
+  };
+
+  const releaseSlot = () => {
+    activeSlotCount = Math.max(0, activeSlotCount - 1);
+    pumpQueue();
+  };
+
+  // Lazy Web Worker client for off-thread preload scoring & CPU asset preprocessing
+  let prepClient: AssetPrepClient | null = null;
+  const ensurePrepClient = (): AssetPrepClient => {
+    if (!prepClient) prepClient = createAssetPrepClient();
+    return prepClient;
+  };
 
   // Lazy local-only loaders
   let gltfLoader: GLTFLoader | null = null;
@@ -462,6 +579,8 @@ export function createWorldAssetPipeline(
         ASSET_TIER_BUDGETS[profileId].maxResidentModels +
         ASSET_TIER_BUDGETS[profileId].maxResidentTextures,
       maxBudgetBytes: ASSET_TIER_BUDGETS[profileId].maxGpuMemoryBytes,
+      // Brief cooldown shields recently detached interiors/textures from boundary thrashing
+      minCachedAgeOps: 2,
     },
     {
       onDetach: (asset) => {
@@ -514,16 +633,72 @@ export function createWorldAssetPipeline(
     return hdrLoader;
   };
 
-  const loadFromDisk = async (spec: WorldLocalAssetSpec): Promise<OwnedWorldAsset> => {
+  const loadRasterTextureNonBlocking = async (
+    url: string,
+    signal: AbortSignal,
+  ): Promise<THREE.Texture> => {
+    assertLocalAssetUrl(url);
+    const canBitmapDecode =
+      typeof fetch === 'function' &&
+      typeof createImageBitmap === 'function' &&
+      typeof window !== 'undefined';
+
+    if (canBitmapDecode) {
+      try {
+        const response = await fetch(url, { signal });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status} loading local texture ${url}`);
+        }
+        const blob = await response.blob();
+        if (signal.aborted) {
+          throw new DOMException('Texture load aborted', 'AbortError');
+        }
+        const bitmap = await createImageBitmap(blob, {
+          imageOrientation: 'flipY',
+          premultiplyAlpha: 'none',
+          colorSpaceConversion: 'none',
+        });
+        if (signal.aborted) {
+          bitmap.close();
+          throw new DOMException('Texture load aborted', 'AbortError');
+        }
+        const tex = new THREE.Texture(bitmap);
+        // imageOrientation:'flipY' already matched WebGL UV origin off-thread.
+        tex.flipY = false;
+        tex.needsUpdate = true;
+        bitmapDecodes += 1;
+        return tex;
+      } catch (err) {
+        if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw err;
+        }
+        if (err instanceof Error && /HTTP 404/i.test(err.message)) {
+          throw err;
+        }
+        // Seamless fallback to standard TextureLoader if ImageBitmap decoding fails
+      }
+    }
+
+    fallbackDecodes += 1;
+    return ensureTextureLoader().loadAsync(url);
+  };
+
+  const loadFromDisk = async (
+    spec: WorldLocalAssetSpec,
+    signal: AbortSignal,
+  ): Promise<OwnedWorldAsset> => {
     assertLocalAssetUrl(spec.localPath);
     const tier = ASSET_TIER_BUDGETS[profileId];
 
     if (spec.category === 'landmark' || spec.category === 'prop') {
       const loader = ensureGltfLoader();
       const gltf = await loader.loadAsync(spec.localPath);
+      if (signal.aborted) {
+        disposeObject3D(gltf.scene, { disposeMaterials: true, disposeTextures: true });
+        throw new DOMException('Model load aborted', 'AbortError');
+      }
       const root = gltf.scene;
       root.name = spec.id;
-      // Apply tier anisotropy/mipmap budget to every embedded PBR texture slot
       const trackedTextures: Array<{ tex: THREE.Texture; colorSpace: WorldAssetColorSpace }> = [];
       const seenTex = new Set<THREE.Texture>();
       root.traverse((obj) => {
@@ -576,13 +751,16 @@ export function createWorldAssetPipeline(
           assertLocalAssetUrl(preferred.localPath);
           tex = await ktx2Loader.loadAsync(preferred.localPath);
         } catch {
-          // Seamless fallback to verified local PNG companion
-          tex = await ensureTextureLoader().loadAsync(spec.localPath);
+          tex = await loadRasterTextureNonBlocking(spec.localPath, signal);
         }
       } else if (spec.format === 'ktx2') {
         throw new Error('KTX2 transcoder unavailable on this device');
       } else {
-        tex = await ensureTextureLoader().loadAsync(spec.localPath);
+        tex = await loadRasterTextureNonBlocking(spec.localPath, signal);
+      }
+      if (signal.aborted) {
+        disposeTextureSafely(tex);
+        throw new DOMException('Texture load aborted', 'AbortError');
       }
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
@@ -613,7 +791,7 @@ export function createWorldAssetPipeline(
         resourceCounts: { geometries: 0, materials: 0, textures: 1 },
         payload: { kind: 'texture', texture: tex },
         dispose: () => {
-          tex.dispose();
+          disposeTextureSafely(tex);
         },
       };
     }
@@ -645,6 +823,7 @@ export function createWorldAssetPipeline(
 
   const loadAsset: WorldAssetPipeline['loadAsset'] = async (id, opts) => {
     const retain = opts?.retain ?? true;
+    const priority: AssetLoadPriority = opts?.priority ?? (retain ? 'high' : 'normal');
     if (disposed) {
       return {
         ok: false,
@@ -672,6 +851,8 @@ export function createWorldAssetPipeline(
       if (retain) {
         cache.acquire(id, () => existing);
         meta.status = 'loaded';
+      } else {
+        cache.touch(id);
       }
       return { ok: true, payload: existing.payload, spec };
     }
@@ -700,39 +881,76 @@ export function createWorldAssetPipeline(
       };
     }
 
-    // Deduplicate concurrent requests without losing ownership claims. A route
-    // preload often starts with retain:false; a scene mount joining that request
-    // with retain:true must still receive its own cache reference.
+    // Deduplicate concurrent requests without losing ownership claims, and promote
+    // queue priority if a higher-priority caller (e.g. active mount) joins a preload.
     const pending = inFlight.get(id);
     if (pending) {
+      deduplicatedRequests += 1;
       if (retain) {
         inFlightRetainCounts.set(id, (inFlightRetainCounts.get(id) ?? 0) + 1);
+      }
+      const queued = queuedById.get(id);
+      if (queued && PRIORITY_RANK[priority] < PRIORITY_RANK[queued.priority]) {
+        queued.priority = priority;
+        sortAssetQueueEntries(loadQueue);
       }
       return pending;
     }
 
-    const task = (async () => {
+    let resolveTask!: (res: LoadResult) => void;
+    const task = new Promise<LoadResult>((resolve) => {
+      resolveTask = resolve;
+    });
+    inFlight.set(id, task);
+
+    const runQueuedLoad = async () => {
+      if (disposed) {
+        inFlight.delete(id);
+        inFlightRetainCounts.delete(id);
+        releaseSlot();
+        resolveTask({
+          ok: false,
+          fallbackKey: spec.proceduralFallback,
+          reason: 'Pipeline disposed before load started',
+          spec,
+        });
+        return;
+      }
+
       const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const abortController = new AbortController();
+      activeControllers.set(id, abortController);
+      let timedOut = false;
+      const timeoutHandle = setTimeout(() => {
+        timedOut = true;
+        timedOutRequests += 1;
+        abortController.abort();
+      }, LOAD_TIMEOUT_MS);
+
       meta.status = 'loading';
       meta.fallbackReason = null;
       emitSnapshot();
+
       try {
-        const owned = await loadFromDisk(spec);
-        if (disposed) {
+        const owned = await loadFromDisk(spec, abortController.signal);
+        if (disposed || abortController.signal.aborted) {
           owned.dispose();
-          return {
-            ok: false as const,
+          if (abortController.signal.aborted && !timedOut) abortedRequests += 1;
+          meta.status = 'fallback';
+          meta.fallbackReason = timedOut ? 'Asset load timed out' : 'Load aborted';
+          emitSnapshot();
+          resolveTask({
+            ok: false,
             fallbackKey: spec.proceduralFallback,
-            reason: 'Pipeline disposed during load',
+            reason: meta.fallbackReason,
             spec,
-          };
+          });
+          return;
         }
         const retainCount = resolveConcurrentAssetRetainCount(
           retain,
           inFlightRetainCounts.get(id) ?? 0,
         );
-        // Acquire once for every caller that asked to retain. With no retainers,
-        // acquire+release once so the freshly loaded asset enters the warm LRU.
         const acquireCount = Math.max(1, retainCount);
         for (let i = 0; i < acquireCount; i++) {
           cache.acquire(id, () => owned);
@@ -740,32 +958,70 @@ export function createWorldAssetPipeline(
         if (retainCount === 0) cache.release(id);
 
         const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startMs;
+        loadSamplesCount += 1;
+        loadSamplesTotalMs += elapsed;
         meta.status = retainCount > 0 ? 'loaded' : 'cached';
         meta.measuredGpuBytes = owned.estimatedBytes;
         meta.loadTimeMs = Math.round(elapsed * 10) / 10;
         meta.fallbackReason = null;
         emitSnapshot();
-        return { ok: true as const, payload: owned.payload, spec };
+        resolveTask({ ok: true, payload: owned.payload, spec });
       } catch (err) {
-        meta.retries += 1;
-        const message = err instanceof Error ? err.message : String(err);
+        const isAbort =
+          abortController.signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError');
+        if (isAbort && !timedOut) {
+          abortedRequests += 1;
+        }
+        if (!isAbort) {
+          meta.retries += 1;
+        }
+        const message = timedOut
+          ? `Asset load timed out after ${LOAD_TIMEOUT_MS}ms`
+          : err instanceof Error
+            ? err.message
+            : String(err);
         const isMissing = /404|not found|failed to fetch/i.test(message);
         meta.status = isMissing ? 'missing' : 'fallback';
         meta.fallbackReason = message;
         emitSnapshot();
-        return {
-          ok: false as const,
+        resolveTask({
+          ok: false,
           fallbackKey: spec.proceduralFallback,
           reason: message,
           spec,
-        };
+        });
       } finally {
+        clearTimeout(timeoutHandle);
+        activeControllers.delete(id);
         inFlight.delete(id);
         inFlightRetainCounts.delete(id);
+        releaseSlot();
       }
-    })();
+    };
 
-    inFlight.set(id, task);
+    const queuedEntry: QueuedLoadTask = {
+      id,
+      priority,
+      seq: ++queueSeq,
+      start: () => {
+        void runQueuedLoad();
+      },
+      cancel: () => {
+        abortedRequests += 1;
+        if (meta.status === 'loading') meta.status = 'fallback';
+        resolveTask({
+          ok: false,
+          fallbackKey: spec.proceduralFallback,
+          reason: 'Pipeline disposed while queued',
+          spec,
+        });
+      },
+    };
+    loadQueue.push(queuedEntry);
+    queuedById.set(id, queuedEntry);
+    pumpQueue();
+
     return task;
   };
 
@@ -776,28 +1032,137 @@ export function createWorldAssetPipeline(
     }
   };
 
-  const preloadForRoute = async (pathname: string, districtId?: MasterplanDistrictId | null) => {
+  const unloadDistrict: WorldAssetPipeline['unloadDistrict'] = (districtId) => {
+    // Only evict unreferenced assets owned exclusively by this district.
+    // Shared-world, engine, and refCount > 0 assets are strictly preserved.
+    const { evictedIds, preservedIds } = cache.evictPredicate((asset) => {
+      if (asset.spec.owner !== districtId) return false;
+      return true;
+    });
+    if (evictedIds.length > 0) {
+      districtUnloads += evictedIds.length;
+      emitSnapshot();
+    }
+    return { evictedIds, preservedReferencedIds: preservedIds };
+  };
+
+  const preloadWithPriority = async (
+    specs: readonly WorldLocalAssetSpec[],
+    priority: AssetLoadPriority,
+    ctx?: {
+      targetDistrictId?: MasterplanDistrictId | null;
+      predictedDistrictIds?: ReadonlySet<MasterplanDistrictId>;
+      districtDistancesM?: Partial<Record<MasterplanDistrictId, number>>;
+    },
+  ) => {
+    if (disposed || specs.length === 0) return;
+    const filtered = specs.filter((s) => s.category !== 'decoder' && !cache.has(s.id));
+    if (filtered.length === 0) return;
+
+    // Score preload batch using off-thread Web Worker (or exact sync fallback)
+    const workerScores = await ensurePrepClient().scorePreloadBatch(
+      filtered.map((s) => {
+        let nearest = Infinity;
+        if (ctx?.districtDistancesM) {
+          for (const dId of s.districtIds) {
+            const d = ctx.districtDistancesM[dId];
+            if (typeof d === 'number' && Number.isFinite(d) && d < nearest) nearest = d;
+          }
+        }
+        return {
+          id: s.id,
+          category: s.category,
+          lazy: s.lazy,
+          isTargetDistrict: Boolean(ctx?.targetDistrictId && s.districtIds.includes(ctx.targetDistrictId)),
+          isPredictedDistrict: Boolean(
+            ctx?.predictedDistrictIds && s.districtIds.some((d) => ctx.predictedDistrictIds!.has(d)),
+          ),
+          nearestDistanceM: nearest,
+          basePriority: 0,
+        };
+      }),
+    );
+
     if (disposed) return;
-    const targets = getAssetsForRoute(pathname, districtId);
-    // Preload gently with retain:false so evicted/unused route assets stay LRU-reclaimable
+    const orderedIds = workerScores.map((w) => w.id);
+    // Keep priority semantics aligned with manifest helper for any missing ID
+    const byId = new Map(filtered.map((s) => [s.id, s]));
+    const fallbackOrder = resolveAssetsByPriority(filtered, ctx).map((e) => e.spec.id);
+    const finalOrder = orderedIds.length === filtered.length ? orderedIds : fallbackOrder;
+
     await Promise.allSettled(
-      targets.map((spec) => {
-        if (cache.has(spec.id)) return Promise.resolve();
-        return loadAsset(spec.id, { retain: false });
+      finalOrder.map((assetId, idx) => {
+        const spec = byId.get(assetId);
+        if (!spec || cache.has(spec.id)) return Promise.resolve();
+        const itemPriority: AssetLoadPriority =
+          priority === 'critical'
+            ? idx < 2
+              ? 'critical'
+              : 'high'
+            : idx < 3
+              ? priority
+              : 'background';
+        return loadAsset(spec.id, { retain: false, priority: itemPriority });
       }),
     );
   };
 
-  const preloadForDistrict = async (districtId: MasterplanDistrictId) => {
+  const preloadForRoute = async (pathname: string, districtId?: MasterplanDistrictId | null) => {
+    if (disposed) return;
+    const targets = getAssetsForRoute(pathname, districtId);
+    await preloadWithPriority(targets, 'normal', { targetDistrictId: districtId ?? null });
+  };
+
+  const preloadForDistrict: WorldAssetPipeline['preloadForDistrict'] = async (districtId, opts) => {
     if (disposed) return;
     const targets = getAssetsForDistrict(districtId);
-    await Promise.allSettled(
-      targets.map((spec) => {
-        if (cache.has(spec.id)) return Promise.resolve();
-        return loadAsset(spec.id, { retain: false });
-      }),
-    );
+    await preloadWithPriority(targets, opts?.priority ?? 'high', {
+      targetDistrictId: districtId,
+      districtDistancesM: typeof opts?.distanceM === 'number' ? { [districtId]: opts.distanceM } : undefined,
+    });
   };
+
+  const preloadPredictive: WorldAssetPipeline['preloadPredictive'] = async (snapshot) => {
+    if (disposed) return;
+    const predictedSet = new Set<MasterplanDistrictId>();
+    const distances: Partial<Record<MasterplanDistrictId, number>> = {};
+    const collected = new Map<string, WorldLocalAssetSpec>();
+
+    for (const [dId, entry] of Object.entries(snapshot.districtLods) as Array<
+      [MasterplanDistrictId, StreamingSnapshot['districtLods'][MasterplanDistrictId]]
+    >) {
+      distances[dId] = entry.distanceM;
+      if (entry.predicted) predictedSet.add(dId);
+    }
+
+    // Limit predictive fan-out to top 3 likely destinations so bandwidth stays focused
+    const topTargets = snapshot.preloadQueue.slice(0, 3);
+    for (const item of topTargets) {
+      for (const spec of getAssetsForDistrict(item.districtId)) {
+        collected.set(spec.id, spec);
+      }
+    }
+
+    if (collected.size > 0) {
+      const targetId = topTargets[0]?.districtId ?? null;
+      await preloadWithPriority(Array.from(collected.values()), 'high', {
+        targetDistrictId: targetId,
+        predictedDistrictIds: predictedSet,
+        districtDistancesM: distances,
+      });
+    }
+
+    // Reclaim unreferenced assets exclusively owned by distant unloaded districts
+    for (const distantId of snapshot.unloadDistrictIds) {
+      unloadDistrict(distantId);
+    }
+  };
+
+  const resolveTextureAssetForDistance: WorldAssetPipeline['resolveTextureAssetForDistance'] = (
+    set,
+    slot,
+    distanceM,
+  ) => resolveTextureAssetIdForDistanceAndTier(set, slot, profileId, distanceM);
 
   const setProfile = (next: QualityProfileId) => {
     if (next === profileId) return;
@@ -806,8 +1171,8 @@ export function createWorldAssetPipeline(
     cache.setBudget({
       maxCached: tier.maxResidentModels + tier.maxResidentTextures,
       maxBudgetBytes: tier.maxGpuMemoryBytes,
+      minCachedAgeOps: 2,
     });
-    // Live-update anisotropy & mipmap policy across all warm cached textures (idempotent)
     for (const entries of warmTextureEntries.values()) {
       for (const entry of entries) {
         applyTextureBudget(entry.tex, {
@@ -819,6 +1184,7 @@ export function createWorldAssetPipeline(
         });
       }
     }
+    pumpQueue();
     emitSnapshot();
   };
 
@@ -886,6 +1252,22 @@ export function createWorldAssetPipeline(
       },
       counts,
       cacheStats,
+      streamingTelemetry: {
+        deduplicatedRequests,
+        abortedRequests,
+        timedOutRequests,
+        queueDepth: loadQueue.length,
+        inFlightCount: activeSlotCount,
+        concurrencyPeak,
+        maxConcurrency: getMaxConcurrency(),
+        bitmapDecodes,
+        fallbackDecodes,
+        districtUnloads,
+        workerTasksCompleted: prepClient ? prepClient.getTasksCompleted() : 0,
+        workerAvailable: prepClient ? prepClient.workerAvailable : false,
+        avgLoadMs:
+          loadSamplesCount > 0 ? Math.round((loadSamplesTotalMs / loadSamplesCount) * 10) / 10 : 0,
+      },
       assets,
       updatedAt: Date.now(),
     };
@@ -894,9 +1276,20 @@ export function createWorldAssetPipeline(
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    for (const ctrl of activeControllers.values()) {
+      ctrl.abort();
+    }
+    activeControllers.clear();
+    const pendingQueued = loadQueue.splice(0, loadQueue.length);
+    queuedById.clear();
+    for (const task of pendingQueued) {
+      task.cancel();
+    }
     inFlight.clear();
     inFlightRetainCounts.clear();
     warmTextureEntries.clear();
+    prepClient?.dispose();
+    prepClient = null;
     cache.disposeAll();
     dracoLoader?.dispose();
     ktx2Loader?.dispose();
@@ -1004,6 +1397,9 @@ export function createWorldAssetPipeline(
     bindTextureSets,
     preloadForRoute,
     preloadForDistrict,
+    preloadPredictive,
+    unloadDistrict,
+    resolveTextureAssetForDistance,
     getSnapshot,
     dispose,
   };

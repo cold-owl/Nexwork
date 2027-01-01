@@ -18,7 +18,13 @@ import {
   sanitizePersonalizationPrefs,
   sanitizePersonalizationPrefsPatch,
 } from './nocturnePersonalization.ts';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
+  PRT_POD_HALF_LENGTH_M,
+  PRT_POD_HALF_WIDTH_M,
+  PRT_POD_HEIGHT_M,
+  PRT_POD_MASS_KG,
   MAX_DYNAMIC_PUSH_PER_STEP_M,
   MAX_PEDESTRIAN_KNOCKBACK_MPS,
   createDynamicCollisionStats,
@@ -28,14 +34,15 @@ import {
   solveDynamicCollisions,
 } from './dynamicCollision.ts';
 import {
-  NPC_ARCHETYPE_ORDER,
-  NPC_VEHICLE_SPECS,
-  NocturneTrafficSimulation,
-  TRAFFIC_BUDGETS_BY_QUALITY,
-  buildTrafficLanes,
-  computeDeterministicSlotState,
-  isTrafficSpawnSafe,
-} from './nocturneTraffic.ts';
+  POD_CRUISE_MPS,
+  PRT_POD_DIMENSIONS,
+  PRT_POD_ROUTES,
+  applyPrtPodCollisionImpact,
+  createInitialPrtPods,
+  getPrtPodDiagnostics,
+  getPrtPodDynamicEntities,
+  stepPrtPods,
+} from './nocturneTransit.ts';
 import {
   formatCompactPositionUpdate,
   isEquivalentMovePose,
@@ -154,84 +161,85 @@ test('dynamic collision: handles crowded multi-player groups without NaN or runa
   }
 });
 
-test('npc traffic: builds valid exterior lanes covering all 5 futuristic vehicle archetypes', () => {
-  const lanes = buildTrafficLanes();
-  assert.ok(lanes.length >= 24, `expected rich road lane network, got ${lanes.length}`);
-  assert.equal(NPC_ARCHETYPE_ORDER.length, 5);
-  for (const id of NPC_ARCHETYPE_ORDER) {
-    assert.ok(NPC_VEHICLE_SPECS[id].massKg > 900);
-    assert.ok(NPC_VEHICLE_SPECS[id].halfLengthM > 1.2);
-  }
-  for (const lane of lanes) {
-    // Lane offset plus widest possible vehicle must remain strictly inside asphalt curb bounds.
-    assert.ok(
-      lane.lateralOffsetM + 1.12 <= lane.asphaltHalfWidthM,
-      `lane ${lane.id} too close to sidewalk curb`,
-    );
-    assert.ok(lane.lengthM >= 32);
-    assert.ok(lane.surfaceY === 0.02 || lane.surfaceY === 6.90);
-  }
+test('npc traffic removal: extra road-car modules and runtime integration are completely removed', () => {
+  const root = process.cwd();
+  assert.equal(fs.existsSync(path.resolve(root, 'src/lib/nocturneTraffic.ts')), false);
+  assert.equal(fs.existsSync(path.resolve(root, 'src/components/world/npcTrafficLayer.ts')), false);
+  const canvasSrc = fs.readFileSync(
+    path.resolve(root, 'src/components/world/SpatialWorldCanvas.tsx'),
+    'utf8',
+  );
+  assert.equal(canvasSrc.includes('npcTraffic'), false);
+  assert.equal(canvasSrc.includes('createNpcTrafficLayer'), false);
+  assert.equal(canvasSrc.includes('npc-veh-'), false);
 });
 
-test('npc traffic: deterministic multi-client coherence, quality scaling, and pedestrian yielding', () => {
-  const lanes = buildTrafficLanes();
-  const sampleLane = lanes[0]!;
-  const stateA = computeDeterministicSlotState(sampleLane, 0, 1735700000);
-  const stateB = computeDeterministicSlotState(sampleLane, 0, 1735700000);
-  assert.deepEqual(stateA, stateB, 'two clients at same epoch must produce identical slot state');
+test('prt pods: authoritative footprint, odd-pod heading, obstacle braking, vertical isolation, and collision recovery', () => {
+  // Authoritative rendered dimensions: 1.98m W x 4.30m L x 2.08m H, mass 1150 kg
+  assert.equal(PRT_POD_HALF_WIDTH_M, 0.99);
+  assert.equal(PRT_POD_HALF_LENGTH_M, 2.15);
+  assert.equal(PRT_POD_HEIGHT_M, 2.08);
+  assert.equal(PRT_POD_MASS_KG, 1150);
+  assert.equal(PRT_POD_DIMENSIONS.widthM, 1.98);
+  assert.equal(PRT_POD_DIMENSIONS.lengthM, 4.3);
+  assert.equal(PRT_POD_DIMENSIONS.heightM, 2.08);
 
-  const sim = new NocturneTrafficSimulation(lanes);
-  sim.seedInitialTraffic({
-    dt: 1 / 60,
-    viewerX: 0,
-    viewerZ: 0,
-    qualityProfile: 'balanced',
-    epochTimeSec: 1735700000,
-    minCameraSpawnDistM: 20,
-  });
-  const diagBalanced = sim.getDiagnostics();
-  assert.ok(diagBalanced.activeVehicles > 0);
-  assert.ok(diagBalanced.activeVehicles <= TRAFFIC_BUDGETS_BY_QUALITY.balanced.maxActive);
+  const pods = createInitialPrtPods();
+  assert.equal(pods.length, PRT_POD_ROUTES.length);
+  const oddPod = pods.find((p) => p.direction === -1);
+  assert.ok(oddPod, 'expected at least one reverse-direction initial pod');
+  assert.ok(oddPod.speedMps > 0, 'reverse-direction pod should start moving along its route');
 
-  // Lowering quality profile immediately enforces tighter vehicle cap.
-  sim.step({
-    dt: 1 / 60,
-    viewerX: 0,
-    viewerZ: 0,
-    qualityProfile: 'mobile',
-    epochTimeSec: 1735700001,
-  });
-  assert.ok(sim.getDiagnostics().activeVehicles <= TRAFFIC_BUDGETS_BY_QUALITY.mobile.maxActive);
+  // Verify moving pod yields and brakes for a pedestrian directly ahead on the same elevation.
+  const testPod = oddPod;
+  testPod.dwellTimerSec = 0;
+  testPod.speedMps = POD_CRUISE_MPS * 0.7;
+  const fx = Math.sin(testPod.yaw);
+  const fz = Math.cos(testPod.yaw);
+  const startSpeed = testPod.speedMps;
 
-  // Pedestrian placed directly ahead of an active car triggers yielding/braking.
-  const activeCar = sim.pool.find((v) => v.active)!;
-  const carLane = lanes.find((l) => l.id === activeCar.laneId)!;
-  const startSpeed = activeCar.speedMps;
-  sim.step({
-    dt: 0.05,
-    viewerX: activeCar.x + 60,
-    viewerZ: activeCar.z + 60,
-    qualityProfile: 'ultra',
-    epochTimeSec: 1735700002,
+  // Vertical separation: a pedestrian on the skybridge (Y = 6.2) must NOT stop a street pod.
+  stepPrtPods(pods, 1 / 60, {
     pedestrians: [{
-      id: 'blocker-ped',
-      x: activeCar.x + carLane.ux * 5.0,
-      y: carLane.surfaceY,
-      z: activeCar.z + carLane.uz * 5.0,
+      id: 'skybridge-ped',
+      x: testPod.x + fx * 5.0,
+      y: testPod.y + 6.2,
+      z: testPod.z + fz * 5.0,
       radiusM: 0.35,
+      heightM: 1.75,
       roomScope: 'exterior',
     }],
   });
-  assert.equal(activeCar.yieldingToPedestrian, true);
-  assert.ok(activeCar.speedMps < startSpeed, 'car must brake when yielding to pedestrian');
+  assert.notEqual(testPod.blockedByKind, 'pedestrian', 'elevated pedestrian must not block ground pod');
 
-  // Camera proximity exclusion rejects spawning directly onto viewer.
-  assert.equal(
-    isTrafficSpawnSafe(
-      sampleLane.startX, sampleLane.startZ, sampleLane, 0.94, 2.15, [], sampleLane.startX, sampleLane.startZ, 34,
-    ),
-    false,
-  );
+  // Ground-level pedestrian directly ahead triggers braking and yields.
+  for (let i = 0; i < 45; i++) {
+    stepPrtPods(pods, 1 / 60, {
+      pedestrians: [{
+        id: 'blocker-ped',
+        x: testPod.x + fx * 4.2,
+        y: testPod.y,
+        z: testPod.z + fz * 4.2,
+        radiusM: 0.35,
+        heightM: 1.75,
+        roomScope: 'exterior',
+      }],
+    });
+  }
+  assert.equal(testPod.braking, true, 'pod must brake for pedestrian directly ahead');
+  assert.ok(testPod.speedMps < startSpeed, 'pod speed must decrease while braking for pedestrian');
+  assert.equal(testPod.blockedByKind, 'pedestrian');
+
+  // Dynamic entities & impact recovery preserve route integrity.
+  const dynEnts = getPrtPodDynamicEntities(pods, testPod.x, testPod.z, 12);
+  assert.ok(dynEnts.some((e) => e.id === testPod.id));
+  const beforeCollisions = testPod.collisionCount ?? 0;
+  assert.equal(applyPrtPodCollisionImpact(pods, testPod.id, 0.4, 0.12), true);
+  assert.equal(testPod.collisionCount, beforeCollisions + 1);
+  assert.ok(Number.isFinite(testPod.x) && Number.isFinite(testPod.z));
+  const diag = getPrtPodDiagnostics(pods);
+  assert.equal(diag.activeCount, pods.length);
+  assert.ok(diag.collisionCount >= 1);
 });
 
 test('customization: strict sanitization, presets, legacy coat compatibility, and persistence patch', () => {
