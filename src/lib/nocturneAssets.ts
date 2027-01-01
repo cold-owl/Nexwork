@@ -159,13 +159,13 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
   },
   {
     id: 'mat-library-masterplan',
-    name: 'Material-First Architectural PBR Library (30+ materials)',
+    name: 'Material-First Architectural PBR Library (50+ materials, Packed ORM)',
     category: 'pbr-texture',
     role: 'primary-megastructure',
     source: 'procedural-in-repo',
     license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
-    resolutionOrScale: '256x256 procedural CanvasTexture + bump/roughness maps',
-    notes: 'Limestone, travertine, basalt, polished/textured concrete, sculpted stone, steel, titanium, satin aluminium, gunmetal, anodized aluminium, bronze, clear/smoked/frosted/reflective glazing, warm/dark timber, water, foliage, bark, ribbed/perforated/composite panels, 5-layer architectural lighting.',
+    resolutionOrScale: '256x256–512x512 seamless albedo + tangent normal + height/bump + packed ORM (R=AO G=Rough B=Metal) + alpha cutout + detail normal',
+    notes: 'Authoritative single PBR library (nocturneMaterials.ts) with reference-counted texture registry, glTF-standard packed ORM maps, calibrated dielectrics & brushed alloys, dedicated facade/asphalt/timber/turf/bark/perforated-metal sets, displacement on hero stone detail, detail-normal micro-relief, clearcoat glazing/water maps, and live Day/Evening/Night presets.',
   },
   {
     id: 'arch-masterplan-9-districts',

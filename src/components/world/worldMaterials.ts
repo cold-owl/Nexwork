@@ -1,6 +1,17 @@
 import * as THREE from 'three';
 import { NOCTURNE_LIGHTING_PRESETS } from '../../lib/nocturneArtDirection';
 
+/**
+ * Legacy atmosphere & post-processing shader utilities.
+ *
+ * AUTHORITATIVE PBR MATERIAL LIBRARY: `src/components/world/nocturneMaterials.ts`
+ * is the single canonical PBR material system for all districts, buildings,
+ * infrastructure, and interiors. Do NOT add new world surface materials here.
+ * Active exports retained from this module:
+ *  - `NocturnePostShader` (post-processing pass)
+ *  - `createWorldAtmospherePalette` (sky dome & basin horizon uniforms)
+ * `createWorldPalette()` is retained strictly as unreferenced legacy code.
+ */
 export interface WorldPalette {
   /** Tactile obsidian & brushed titanium-silver architectural materials */
   obsidianMatte: THREE.MeshStandardMaterial;

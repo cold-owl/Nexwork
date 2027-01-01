@@ -263,7 +263,10 @@ export class NocturneAudioEngine {
     this.transitGain?.gain.setTargetAtTime(env.transitAudioGain * 0.1 * transitOn, now, 0.35);
   }
 
-  playCue(kind: NocturneAudioCue): void {
+  playCue(
+    kind: NocturneAudioCue,
+    options?: { footstepClass?: 'hard' | 'metal' | 'glass' | 'wet' | 'soft' | 'stair' | 'asphalt' },
+  ): void {
     if (!this.ctx || !this.masterGain || !this.prefs.enabled) return;
     if (kind === 'station-chime' && !this.prefs.transitSounds) return;
     if (kind !== 'station-chime' && !this.prefs.mechanicalSounds) return;
@@ -308,9 +311,33 @@ export class NocturneAudioEngine {
         playSweep('sine', 523.25, 523.25, 0.45, 0.065);
         playSweep('sine', 659.25, 659.25, 0.45, 0.065, 0.14);
         return;
-      case 'footstep':
-        playSweep('triangle', 76, 48, 0.085, 0.018);
-        return;
+      case 'footstep': {
+        const surface = options?.footstepClass ?? 'hard';
+        switch (surface) {
+          case 'metal':
+            playSweep('triangle', 148, 88, 0.095, 0.020);
+            playSweep('sine', 310, 210, 0.06, 0.008);
+            return;
+          case 'glass':
+            playSweep('sine', 290, 175, 0.065, 0.014);
+            return;
+          case 'wet':
+            playSweep('sine', 120, 62, 0.105, 0.016);
+            return;
+          case 'soft':
+            playSweep('sine', 56, 36, 0.095, 0.012);
+            return;
+          case 'stair':
+            playSweep('triangle', 96, 56, 0.09, 0.020);
+            return;
+          case 'asphalt':
+            playSweep('triangle', 68, 42, 0.08, 0.019);
+            return;
+          default:
+            playSweep('triangle', 76, 48, 0.085, 0.018);
+            return;
+        }
+      }
       case 'jump':
         playSweep('sine', 185, 410, 0.19, 0.045);
         return;

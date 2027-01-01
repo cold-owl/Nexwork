@@ -128,11 +128,16 @@ export class NocturneWorldStreamer {
   private readonly assetRefCounts = new Map<string, number>();
   private readonly assetStates = new Map<string, AssetLifecycleState>();
   private readonly assetRetries = new Map<string, number>();
+  private readonly districtCenters = new Map<MasterplanDistrictId, { x: number; z: number }>();
+  private readonly previousDistrictBands = new Map<MasterplanDistrictId, StreamingBand>();
   // Reuse the eviction candidate buffer across streaming updates to avoid
   // allocating a filtered array whenever a profile's cache budget is exceeded.
   private readonly cachedEvictionScratch: StreamingCell[] = [];
 
   constructor() {
+    for (const d of MASTERPLAN_DISTRICTS) {
+      this.districtCenters.set(d.id, getMasterplanCenterWorld(d));
+    }
     for (let gz = 0; gz < STREAMING_GRID_ROWS; gz++) {
       for (let gx = 0; gx < STREAMING_GRID_COLS; gx++) {
         const planMinX = gx * STREAMING_CELL_SIZE_M;
@@ -251,8 +256,12 @@ export class NocturneWorldStreamer {
     let residentMb = 0;
 
     for (const cell of this.cells) {
-      const dist = Math.hypot(cell.centerWorldX - input.cameraX, cell.centerWorldZ - input.cameraZ);
-      const predDist = Math.hypot(cell.centerWorldX - predX, cell.centerWorldZ - predZ);
+      const dx = cell.centerWorldX - input.cameraX;
+      const dz = cell.centerWorldZ - input.cameraZ;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      const pdx = cell.centerWorldX - predX;
+      const pdz = cell.centerWorldZ - predZ;
+      const predDist = Math.sqrt(pdx * pdx + pdz * pdz);
       const effectiveDist = Math.min(dist, predDist + 35);
       const band = classifyDistanceBand(effectiveDist, profile, cell.band);
       cell.band = band;
@@ -283,7 +292,7 @@ export class NocturneWorldStreamer {
 
     // LRU eviction when cached cells exceed adaptive memory budget
     const evictedThisTick: string[] = [];
-    if (residentMb > profile.cacheBudgetMb) {
+    if (cachedCells > 0 && residentMb > profile.cacheBudgetMb) {
       const candidates = this.cachedEvictionScratch;
       candidates.length = 0;
       for (const cell of this.cells) {
@@ -307,14 +316,21 @@ export class NocturneWorldStreamer {
     >;
 
     for (const d of MASTERPLAN_DISTRICTS) {
-      const center = getMasterplanCenterWorld(d);
-      const rawDist = Math.hypot(center.x - input.cameraX, center.z - input.cameraZ);
-      const predDist = Math.hypot(center.x - predX, center.z - predZ);
+      const center = this.districtCenters.get(d.id)!;
+      const dx = center.x - input.cameraX;
+      const dz = center.z - input.cameraZ;
+      const rawDist = Math.sqrt(dx * dx + dz * dz);
+      const pdx = center.x - predX;
+      const pdz = center.z - predZ;
+      const predDist = Math.sqrt(pdx * pdx + pdz * pdz);
       const isTargeted = input.targetDistrictId === d.id;
       const effectiveDist = isTargeted ? Math.min(rawDist, profile.immediateRadiusM) : Math.min(rawDist, predDist + 25);
-      // Districts always remain at least 'landmark' silhouette so skyline never vanishes
-      const rawBand = classifyDistanceBand(effectiveDist, profile);
+      // Districts always remain at least 'landmark' silhouette so skyline never vanishes,
+      // and retain hysteresis via previousDistrictBands to prevent boundary LOD popping.
+      const prevBand = this.previousDistrictBands.get(d.id);
+      const rawBand = classifyDistanceBand(effectiveDist, profile, prevBand);
       const band: StreamingBand = rawBand === 'unloaded' ? 'landmark' : rawBand;
+      this.previousDistrictBands.set(d.id, band);
       districtLods[d.id] = {
         band,
         lod: bandToLod(band),
@@ -324,7 +340,9 @@ export class NocturneWorldStreamer {
     }
 
     for (const sub of this.subCells.values()) {
-      const dist = Math.hypot(sub.centerWorldX - input.cameraX, sub.centerWorldZ - input.cameraZ);
+      const dx = sub.centerWorldX - input.cameraX;
+      const dz = sub.centerWorldZ - input.cameraZ;
+      const dist = Math.sqrt(dx * dx + dz * dz);
       const band = classifyDistanceBand(dist, profile, sub.band);
       sub.band = band;
       sub.lod = bandToLod(band);

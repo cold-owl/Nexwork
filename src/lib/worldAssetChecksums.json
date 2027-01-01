@@ -27,13 +27,29 @@
     "bytes": 327356,
     "sha256": "1b9cc4914e211be0e862d71d37dedf672fdd92e70e8535c67c46acbfd855ef5c"
   },
+  "/assets/textures/travertine-orm.png": {
+    "bytes": 71027,
+    "sha256": "6a17190f20a14ce94fec730e56c43989a8083ca5bf8ba9dd88da1158f4f95336"
+  },
   "/assets/textures/warm-oak-albedo.png": {
     "bytes": 255756,
     "sha256": "ca067a5d1b38f54fc1227187840e8e792a168104c9d4ba28241db94de629c5af"
   },
+  "/assets/textures/warm-oak-normal.png": {
+    "bytes": 128558,
+    "sha256": "eecda666a5f50aa1884089bc7939c1994734e0e7c88ed256ed410bf8db24a781"
+  },
+  "/assets/textures/warm-oak-orm.png": {
+    "bytes": 60852,
+    "sha256": "ff6e618205b57a4a08a0223c2440ebad56184145d4afb458beb1ce50a2168a16"
+  },
   "/assets/textures/architectural-concrete-albedo.png": {
     "bytes": 48814,
     "sha256": "c4fd7282dcc300786387db612f0855ee13f0d5a2c2cfa4b140100daaf5c01e41"
+  },
+  "/assets/textures/architectural-concrete-orm.png": {
+    "bytes": 68507,
+    "sha256": "5e91c07e82c0205cfc580ceb4f4c35ab4e9fc5a27c05342bd2cd9edf194058f1"
   },
   "/assets/textures/plaza-terrazzo-albedo.png": {
     "bytes": 199736,
@@ -42,6 +58,30 @@
   "/assets/textures/stone-normal.png": {
     "bytes": 172418,
     "sha256": "987e436b119acb864242acdeb2446eca6ba002ca7fb556dffa27938fed16fb6b"
+  },
+  "/assets/textures/brushed-metal-normal.png": {
+    "bytes": 126919,
+    "sha256": "00956d35929bb06dcc9223b3af9e35c7f8e4ead1e90facedbe2c9f57d0fe5a23"
+  },
+  "/assets/textures/brushed-metal-orm.png": {
+    "bytes": 53650,
+    "sha256": "dd70b91cc3b8280888ddb8430294c472d1696d114259b07e3abbafd3d44c76fd"
+  },
+  "/assets/textures/asphalt-albedo.png": {
+    "bytes": 56744,
+    "sha256": "ef601b67f183884221ebb28210a084527fa8e1743a83c19ac758aa2b29247061"
+  },
+  "/assets/textures/asphalt-normal.png": {
+    "bytes": 213559,
+    "sha256": "838a4e595f4d8d0c622f5f3bbf218a6ea21080d322c10b4cf152e71b42455e69"
+  },
+  "/assets/textures/asphalt-orm.png": {
+    "bytes": 103846,
+    "sha256": "0aa86e38076671b2de67a93b8bd8ce26925b7c030a1c0e755d26fe636b898bb8"
+  },
+  "/assets/textures/perforated-grille-alpha.png": {
+    "bytes": 1603,
+    "sha256": "d24def514b37809ec1127556052cd314332372a79bc457507d708133200227de"
   },
   "/assets/env/draftwork-twilight.hdr": {
     "bytes": 32881,

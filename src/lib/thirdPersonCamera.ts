@@ -26,7 +26,7 @@ const CAMERA_COLLIDER_MAX_GRID_CELLS = 64;
 interface CameraColliderIndex {
   source: readonly AABBCollider[];
   sourceLength: number;
-  grid: Map<string, AABBCollider[]>;
+  grid: Map<number, AABBCollider[]>;
   global: AABBCollider[];
   hasGridColliders: boolean;
   gridMinX: number;
@@ -43,8 +43,10 @@ interface CameraColliderIndex {
 
 const cameraColliderIndices = new WeakMap<object, CameraColliderIndex>();
 
-function cameraColliderCellKey(cellX: number, cellZ: number): string {
-  return `${cellX}:${cellZ}`;
+const CAMERA_CELL_KEY_BIAS = 32768;
+const CAMERA_CELL_KEY_STRIDE = 65536;
+function cameraColliderCellKey(cellX: number, cellZ: number): number {
+  return (cellX + CAMERA_CELL_KEY_BIAS) * CAMERA_CELL_KEY_STRIDE + (cellZ + CAMERA_CELL_KEY_BIAS);
 }
 
 function getCameraColliderIndex(colliders: readonly AABBCollider[]): CameraColliderIndex {
@@ -52,7 +54,7 @@ function getCameraColliderIndex(colliders: readonly AABBCollider[]): CameraColli
   const cached = cameraColliderIndices.get(key);
   if (cached && cached.source === colliders && cached.sourceLength === colliders.length) return cached;
 
-  const grid = new Map<string, AABBCollider[]>();
+  const grid = new Map<number, AABBCollider[]>();
   const global: AABBCollider[] = [];
   let hasGridColliders = false;
   let gridMinX = Infinity;
@@ -771,12 +773,13 @@ function pickBestFallbackPose(
     );
   }
 
+  const focusClearance = checkCameraVolumeClearance(focus, colliders, { ...options, cameraRadiusM: radius });
   let best = {
     pos: { x: focus.x, y: focus.y, z: focus.z },
     distanceM: 0,
     shoulderOffsetM: 0,
-    surfaceDistanceM: checkCameraVolumeClearance(focus, colliders, { ...options, cameraRadiusM: radius }).surfaceDistanceM,
-    colliderId: checkCameraVolumeClearance(focus, colliders, { ...options, cameraRadiusM: radius }).colliderId,
+    surfaceDistanceM: focusClearance.surfaceDistanceM,
+    colliderId: focusClearance.colliderId,
   };
 
   for (let i = 1; i < candidates.length; i++) {
@@ -1196,16 +1199,22 @@ export function stepThirdPersonCamera(
   // FINAL AUTHORITATIVE REVALIDATION:
   // Re-run full swept-volume + floor/ceiling + volume-clearance validation on the damped pose
   // so no intermediate damping, shoulder shift, or vertical clamp can ever penetrate a solid!
-  const finalPose = resolveThirdPersonCameraPose(
-    focus,
-    yaw,
-    boomPitch,
-    currentDistanceM,
-    currentShoulderOffsetM,
-    input.playerY,
-    colliders,
-    colOpts,
-  );
+  // Short-circuit when the damped distance & shoulder already match the evaluated fullPose.
+  const reuseFullPose =
+    Math.abs(currentDistanceM - configuredDist) < 1e-6 &&
+    Math.abs(currentShoulderOffsetM - desiredShoulder) < 1e-6;
+  const finalPose = reuseFullPose
+    ? fullPose
+    : resolveThirdPersonCameraPose(
+        focus,
+        yaw,
+        boomPitch,
+        currentDistanceM,
+        currentShoulderOffsetM,
+        input.playerY,
+        colliders,
+        colOpts,
+      );
 
   const focusErr = Math.hypot(targetFocus.x - followX, targetFocus.y - followY, targetFocus.z - followZ);
   const angleErr =

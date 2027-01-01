@@ -542,9 +542,9 @@ function buildMaglevGuideways(
       segGroup.position.set(mx, MAGLEV_PLATFORM_Y - 0.55 + lineOffsetY, mz);
       segGroup.rotation.y = yaw;
 
-      // Sculpted elevated limestone guideway beam (soft architectural ribbon from aerial view)
-      addBox(segGroup, geos, 3.6, 0.85, len + 1.2, mats.limestone, 0, -0.06, 0);
-      addBox(segGroup, geos, 3.9, 0.24, len + 1.2, mats.satinAluminium, 0, -0.45, 0);
+      // Sculpted elevated brushed-titanium guideway beam integrating cleanly over city streets
+      addBox(segGroup, geos, 3.6, 0.85, len + 1.2, mats.travertine, 0, -0.06, 0);
+      addBox(segGroup, geos, 3.9, 0.24, len + 1.2, mats.gunmetal, 0, -0.45, 0);
       // Side magnetic induction rails
       addBox(segGroup, geos, 0.22, 0.18, len + 1.0, accentMat, -1.62, 0.46, 0);
       addBox(segGroup, geos, 0.22, 0.18, len + 1.0, accentMat, 1.62, 0.46, 0);

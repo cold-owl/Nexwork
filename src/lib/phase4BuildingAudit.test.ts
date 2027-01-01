@@ -301,9 +301,9 @@ test('live NOCTURNE architecture exposes shared albedo, normal, roughness, metal
   assert.match(src, /createArchitecturalPbrMaps/);
   assert.match(src, /normalMap\.colorSpace = THREE\.NoColorSpace/);
   assert.match(src, /normalMap\.needsUpdate = true/);
-  assert.match(src, /limestone = withPbrNormal/);
-  assert.match(src, /travertine = withPbrNormal/);
-  assert.match(src, /brushedSteel = withPbrNormal/);
+  assert.match(src, /limestone = with(?:PbrNormal|StonePbr)/);
+  assert.match(src, /travertine = with(?:PbrNormal|StonePbr)/);
+  assert.match(src, /brushedSteel = with(?:PbrNormal|MetalPbr)/);
   assert.match(src, /refreshTexturesAfterContextRestore: \(\) =>/);
 });
 
@@ -720,15 +720,16 @@ test('nocturneMaterials initializes with day preset, applies anisotropy to water
   const src = readProjectFile('src/components/world/nocturneMaterials.ts');
   assert.match(src, /function createIllustratedWaterTexture\(\s*anisotropy: number,/);
   assert.match(src, /tex\.anisotropy = Math\.min\(8, Math\.max\(1, anisotropy\)\);/);
-  assert.match(src, /const waterTex = createIllustratedWaterTexture\(maxAnisotropy, disposables\);/);
+  assert.match(src, /const waterTex = registerTexture\('albedo:water', \(\) => createIllustratedWaterTexture\(maxAnisotropy, disposables\)\);/);
   assert.match(src, /const eveningRoofTint = new THREE\.Color\(0x52466e\);/);
   assert.match(src, /applyTimeOfDay\('day'\);/);
 });
 
 test('worldAssetPipeline treats both diffuse map and emissiveMap as sRGB color textures', () => {
   const src = readProjectFile('src/components/world/engine/worldAssetPipeline.ts');
-  assert.match(src, /const isColorTex = val === stdMat\.map \|\| val === stdMat\.emissiveMap;/);
-  assert.match(src, /colorSpace: isColorTex \? 'srgb' : 'linear',/);
+  assert.match(src, /if \(tex === mat\.map \|\| tex === mat\.emissiveMap\) return 'srgb';/);
+  assert.match(src, /const cs = classifyMaterialTextureColorSpace\(m, val\);/);
+  assert.match(src, /colorSpace: cs,/);
 });
 
 test('masterplan builder allocates fair per-district & transit ink-edge budgets and uses art-direction accents', () => {

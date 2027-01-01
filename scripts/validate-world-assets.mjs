@@ -87,6 +87,13 @@ function validatePng(id, buf, spec) {
   if (spec.budget.maxTextureDim && (width > spec.budget.maxTextureDim || height > spec.budget.maxTextureDim)) {
     fail(`${id}: PNG ${width}x${height} exceeds budget maxTextureDim=${spec.budget.maxTextureDim}`);
   }
+  const baseName = path.basename(spec.localPath).toLowerCase();
+  if (/-(orm|normal|roughness|metalness|ao|bump|height|displacement|alpha)\.png$/.test(baseName) && spec.colorSpace !== 'linear') {
+    fail(`${id}: PBR data map "${baseName}" must declare colorSpace: "linear" (got "${spec.colorSpace}")`);
+  }
+  if (/-(albedo|emissive)\.png$/.test(baseName) && spec.colorSpace !== 'srgb') {
+    fail(`${id}: PBR color map "${baseName}" must declare colorSpace: "srgb" (got "${spec.colorSpace}")`);
+  }
 }
 
 function validateHdr(id, buf) {

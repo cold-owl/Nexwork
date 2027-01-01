@@ -79,6 +79,7 @@ import {
   collectRendererMetrics,
   computeAdaptivePixelRatio,
   computeGovernorResolutionScale,
+  resolveArchitecturalGlassTier,
   resolveArchitecturalPbrTextureSize,
   resolveWorldGraphicsPreset,
 } from './engine/renderProfile';
@@ -179,6 +180,7 @@ import {
   VEHICLE_BOOST_SPEED_MPS,
   callElevatorToFloor,
   createInitialPlayerState,
+  getSurfacePhysics,
   interpolatePlayerPhysicsState,
   isColliderActive,
   stepDoors,
@@ -828,8 +830,13 @@ export default function SpatialWorldCanvas() {
       qualityProfileId: initialWorldQualityProfileId,
       isSoftwareGl: isSw,
     });
+    const architecturalGlassTier = resolveArchitecturalGlassTier({
+      qualityProfileId: initialWorldQualityProfileId,
+      isSoftwareGl: isSw,
+    });
     const masterplanMats = createNocturneMaterialLibrary(maxAniso, {
       pbrTextureSize: architecturalPbrTextureSize,
+      glassTier: architecturalGlassTier,
     });
     masterplanMats.applyTimeOfDay(initTod);
     const masterplan = buildNocturneMasterplan(masterplanMats, {
@@ -1378,7 +1385,9 @@ export default function SpatialWorldCanvas() {
         const footstepInterval = Math.max(0.28, 0.62 - playerState.speedMps * 0.035);
         if (audioFootstepAccumulatorSec >= footstepInterval) {
           audioFootstepAccumulatorSec %= footstepInterval;
-          worldAudio.playCue('footstep');
+          worldAudio.playCue('footstep', {
+            footstepClass: getSurfacePhysics(playerState.groundSurface).footstepClass,
+          });
         }
       } else {
         audioFootstepAccumulatorSec = 0;

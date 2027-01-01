@@ -336,6 +336,262 @@ function generateStoneNormalMap(size = 256) {
 }
 
 // ---------------------------------------------------------------------------
+// Reusable Seamless Noise & Height-to-Normal Helpers for Packed PBR Sets
+// ---------------------------------------------------------------------------
+function makePeriodicGrid(rng, gridSize = 32) {
+  const grid = new Float32Array(gridSize * gridSize);
+  for (let i = 0; i < grid.length; i++) grid[i] = rng() - 0.5;
+  return grid;
+}
+
+function samplePeriodic(grid, gridSize, u, v) {
+  const gx = (((u % 1) + 1) % 1) * gridSize;
+  const gy = (((v % 1) + 1) % 1) * gridSize;
+  const x0 = Math.floor(gx) % gridSize;
+  const y0 = Math.floor(gy) % gridSize;
+  const x1 = (x0 + 1) % gridSize;
+  const y1 = (y0 + 1) % gridSize;
+  const fx = gx - Math.floor(gx);
+  const fy = gy - Math.floor(gy);
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = grid[y0 * gridSize + x0] * (1 - sx) + grid[y0 * gridSize + x1] * sx;
+  const b = grid[y1 * gridSize + x0] * (1 - sx) + grid[y1 * gridSize + x1] * sx;
+  return a * (1 - sy) + b * sy;
+}
+
+function encodeHeightToNormalPng(size, height, strength = 2.6) {
+  const sample = (x, y) => height[((y + size) % size) * size + ((x + size) % size)];
+  const rgba = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx =
+        (sample(x + 1, y - 1) + 2 * sample(x + 1, y) + sample(x + 1, y + 1) -
+          (sample(x - 1, y - 1) + 2 * sample(x - 1, y) + sample(x - 1, y + 1))) *
+        strength;
+      const dy =
+        (sample(x - 1, y + 1) + 2 * sample(x, y + 1) + sample(x + 1, y + 1) -
+          (sample(x - 1, y - 1) + 2 * sample(x, y - 1) + sample(x + 1, y - 1))) *
+        strength;
+      const dz = 1;
+      const invLen = 1 / Math.hypot(dx, dy, dz);
+      const idx = (y * size + x) * 4;
+      rgba[idx] = clampByte(((-dx * invLen) * 0.5 + 0.5) * 255);
+      rgba[idx + 1] = clampByte(((-dy * invLen) * 0.5 + 0.5) * 255);
+      rgba[idx + 2] = clampByte(((dz * invLen) * 0.5 + 0.5) * 255);
+      rgba[idx + 3] = 255;
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+/** Packed glTF ORM texture: R = Ambient Occlusion, G = Roughness, B = Metalness (linear). */
+function generateTravertineOrmTexture(size = 256) {
+  const rng = makeRng(701321);
+  const roughGrid = makePeriodicGrid(rng, 32);
+  const aoGrid = makePeriodicGrid(rng, 16);
+  const rgba = Buffer.alloc(size * size * 4);
+  const rows = 8;
+  const rowH = size / rows;
+  const cols = 4;
+  const colW = size / cols;
+  for (let y = 0; y < size; y++) {
+    const r = Math.floor(y / rowH);
+    const ly = y % rowH;
+    const isHJoint = ly < 2 || ly === rowH - 1;
+    for (let x = 0; x < size; x++) {
+      const stagger = r % 2 === 1 ? colW * 0.5 : 0;
+      const sx = (x + stagger) % size;
+      const lx = sx % colW;
+      const isVJoint = lx < 2;
+      const pit = rng() > 0.992 ? 1 : 0;
+      const u = x / size;
+      const v = y / size;
+      const nR = samplePeriodic(roughGrid, 32, u, v);
+      const nA = samplePeriodic(aoGrid, 16, u, v);
+      const idx = (y * size + x) * 4;
+      rgba[idx] = clampByte(isHJoint || isVJoint ? 158 : pit ? 186 : 244 + nA * 22); // R: AO
+      rgba[idx + 1] = clampByte(isHJoint || isVJoint ? 228 : pit ? 236 : 168 + nR * 44); // G: Roughness
+      rgba[idx + 2] = 0; // B: Dielectric metalness = 0
+      rgba[idx + 3] = 255;
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+function generateConcreteOrmTexture(size = 256) {
+  const rng = makeRng(742913);
+  const roughGrid = makePeriodicGrid(rng, 32);
+  const aoGrid = makePeriodicGrid(rng, 16);
+  const rgba = Buffer.alloc(size * size * 4);
+  const bands = 4;
+  const bandH = size / bands;
+  for (let y = 0; y < size; y++) {
+    const b = Math.floor(y / bandH);
+    const ly = y % bandH;
+    const hSeam = ly < 2;
+    for (let x = 0; x < size; x++) {
+      const vSeam = (x + b * 64) % 128 < 2;
+      const u = x / size;
+      const v = y / size;
+      const nR = samplePeriodic(roughGrid, 32, u, v);
+      const nA = samplePeriodic(aoGrid, 16, u, v);
+      const idx = (y * size + x) * 4;
+      rgba[idx] = clampByte(hSeam || vSeam ? 152 : 242 + nA * 24);
+      rgba[idx + 1] = clampByte(hSeam || vSeam ? 238 : 204 + nR * 36);
+      rgba[idx + 2] = 0;
+      rgba[idx + 3] = 255;
+    }
+  }
+  // Form-tie recess AO + rougher interior
+  for (let b = 0; b < bands; b++) {
+    const cy = Math.floor(b * bandH + bandH * 0.5);
+    for (const cxRaw of [32, 160]) {
+      const cx = (cxRaw + b * 64) % size;
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          if (dx * dx + dy * dy <= 9) {
+            const wx = (cx + dx + size) % size;
+            const wy = (cy + dy + size) % size;
+            const idx = (wy * size + wx) * 4;
+            rgba[idx] = 112;
+            rgba[idx + 1] = 242;
+            rgba[idx + 2] = 0;
+          }
+        }
+      }
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+function generateWarmOakMaps(size = 256) {
+  const rng = makeRng(812341);
+  const grainGrid = makePeriodicGrid(rng, 32);
+  const height = new Float32Array(size * size);
+  const orm = Buffer.alloc(size * size * 4);
+  const planks = 8;
+  const plankH = size / planks;
+  const phases = Array.from({ length: planks }, () => rng() * Math.PI * 2);
+
+  for (let y = 0; y < size; y++) {
+    const p = Math.floor(y / plankH);
+    const ly = y % plankH;
+    const isSeam = ly < 2 || ly === plankH - 1;
+    const phase = phases[p];
+    for (let x = 0; x < size; x++) {
+      const endJoint = (x + p * 173) % 128 < 2;
+      const u = x / size;
+      const ny = ly / plankH;
+      const ring = Math.sin((ny * 14 + Math.sin(u * Math.PI * 4 + phase) * 0.9) * Math.PI);
+      const fiber = samplePeriodic(grainGrid, 32, u * 0.5, (y / size) * 4.0);
+      const seam = isSeam || endJoint;
+      height[y * size + x] = seam ? 0.14 : 0.62 + ring * 0.08 + fiber * 0.06;
+      const idx = (y * size + x) * 4;
+      orm[idx] = clampByte(seam ? 148 : 244 + fiber * 18); // R: AO
+      orm[idx + 1] = clampByte(seam ? 220 : 148 + ring * 18 + fiber * 24); // G: satin-matte wood roughness
+      orm[idx + 2] = 0; // B: dielectric
+      orm[idx + 3] = 255;
+    }
+  }
+  return {
+    normal: encodeHeightToNormalPng(size, height, 2.2),
+    orm: encodePngRgba(size, size, orm),
+  };
+}
+
+function generateBrushedMetalMaps(size = 256) {
+  const rng = makeRng(884217);
+  const scratchGrid = makePeriodicGrid(rng, 32);
+  const height = new Float32Array(size * size);
+  const orm = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const rowStreak = (rng() - 0.5) * 0.14;
+    const hSeam = y < 2 || y === size - 1;
+    for (let x = 0; x < size; x++) {
+      const vSeam = x < 2 || x === size - 1;
+      const seam = hSeam || vSeam;
+      const u = x / size;
+      const v = y / size;
+      const fine = samplePeriodic(scratchGrid, 32, u * 0.5, v * 4.0);
+      const wave = Math.sin(v * Math.PI * 2 * 48) * 0.03;
+      height[y * size + x] = seam ? 0.18 : 0.55 + rowStreak * 0.25 + fine * 0.08 + wave;
+      const idx = (y * size + x) * 4;
+      orm[idx] = clampByte(seam ? 168 : 246 + fine * 12); // R: AO
+      orm[idx + 1] = clampByte(seam ? 186 : 134 + rowStreak * 120 + fine * 40); // G: calibrated ~0.525 mean
+      orm[idx + 2] = clampByte(seam ? 210 : 236 + fine * 18); // B: metallic alloy
+      orm[idx + 3] = 255;
+    }
+  }
+  return {
+    normal: encodeHeightToNormalPng(size, height, 2.8),
+    orm: encodePngRgba(size, size, orm),
+  };
+}
+
+function generateAsphaltMaps(size = 256) {
+  const rng = makeRng(931753);
+  const wearGrid = makePeriodicGrid(rng, 16);
+  const gritGrid = makePeriodicGrid(rng, 64);
+  const albedo = Buffer.alloc(size * size * 4);
+  const orm = Buffer.alloc(size * size * 4);
+  const height = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const wear = samplePeriodic(wearGrid, 16, u, v);
+      const grit = samplePeriodic(gritGrid, 64, u, v);
+      const pebble = (rng() - 0.5) * 1.0;
+      const tireTrack = Math.exp(-Math.pow((u - 0.28) / 0.09, 2)) + Math.exp(-Math.pow((u - 0.72) / 0.09, 2));
+      const crack = Math.abs(Math.sin(v * Math.PI * 2 + wear * 1.2)) < 0.008 ? 1 : 0;
+      const base = crack ? 32 : 52 + wear * 14 + grit * 20 + pebble * 16 - tireTrack * 7;
+      const idx = (y * size + x) * 4;
+      albedo[idx] = clampByte(base - 2);
+      albedo[idx + 1] = clampByte(base + 1);
+      albedo[idx + 2] = clampByte(base + 6);
+      albedo[idx + 3] = 255;
+
+      height[y * size + x] = crack ? 0.12 : 0.5 + grit * 0.28 + pebble * 0.14;
+      orm[idx] = clampByte(crack ? 128 : 234 + grit * 24 - Math.max(0, -pebble * 20)); // R: AO
+      orm[idx + 1] = clampByte(crack ? 242 : 212 + grit * 28 - tireTrack * 34); // G: matte tarmac w/ smooth tire paths
+      orm[idx + 2] = 0; // B: dielectric
+      orm[idx + 3] = 255;
+    }
+  }
+  return {
+    albedo: encodePngRgba(size, size, albedo),
+    normal: encodeHeightToNormalPng(size, height, 3.0),
+    orm: encodePngRgba(size, size, orm),
+  };
+}
+
+function generatePerforatedGrilleAlpha(size = 256) {
+  const rgba = Buffer.alloc(size * size * 4);
+  const cells = 16;
+  const step = size / cells;
+  const holeR = step * 0.31;
+  for (let y = 0; y < size; y++) {
+    const row = Math.floor(y / step);
+    const ly = (y % step) - step * 0.5;
+    for (let x = 0; x < size; x++) {
+      const stagger = row % 2 === 1 ? step * 0.5 : 0;
+      const lx = ((x + stagger) % step) - step * 0.5;
+      const d = Math.hypot(lx, ly);
+      const border = x < 4 || x >= size - 4 || y < 4 || y >= size - 4;
+      const alpha = border ? 255 : d < holeR - 1 ? 0 : d > holeR + 1 ? 255 : clampByte(((d - (holeR - 1)) / 2) * 255);
+      const idx = (y * size + x) * 4;
+      rgba[idx] = alpha;
+      rgba[idx + 1] = alpha;
+      rgba[idx + 2] = alpha;
+      rgba[idx + 3] = 255;
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+// ---------------------------------------------------------------------------
 // Radiance RGBE (.hdr) equirectangular environment generator (uncompressed)
 // ---------------------------------------------------------------------------
 function floatToRgbe(r, g, b) {
@@ -811,12 +1067,25 @@ writeTracked('/assets/models/workstation-console.glb', buildWorkstationConsoleGl
 writeTracked('/assets/models/lounge-planter.glb', buildLoungePlanterGlb());
 writeTracked('/assets/models/transit-kiosk.glb', buildTransitKioskGlb());
 
-console.log('Generating seamless power-of-2 architectural textures…');
+console.log('Generating seamless power-of-2 architectural textures & packed PBR sets…');
 writeTracked('/assets/textures/travertine-albedo.png', generateTravertineTexture(512));
+writeTracked('/assets/textures/travertine-orm.png', generateTravertineOrmTexture(256));
 writeTracked('/assets/textures/warm-oak-albedo.png', generateWarmOakTexture(512));
+const warmOakMaps = generateWarmOakMaps(256);
+writeTracked('/assets/textures/warm-oak-normal.png', warmOakMaps.normal);
+writeTracked('/assets/textures/warm-oak-orm.png', warmOakMaps.orm);
 writeTracked('/assets/textures/architectural-concrete-albedo.png', generateConcreteTexture(256));
+writeTracked('/assets/textures/architectural-concrete-orm.png', generateConcreteOrmTexture(256));
 writeTracked('/assets/textures/plaza-terrazzo-albedo.png', generatePlazaTerrazzoTexture(512));
 writeTracked('/assets/textures/stone-normal.png', generateStoneNormalMap(256));
+const brushedMetalMaps = generateBrushedMetalMaps(256);
+writeTracked('/assets/textures/brushed-metal-normal.png', brushedMetalMaps.normal);
+writeTracked('/assets/textures/brushed-metal-orm.png', brushedMetalMaps.orm);
+const asphaltMaps = generateAsphaltMaps(256);
+writeTracked('/assets/textures/asphalt-albedo.png', asphaltMaps.albedo);
+writeTracked('/assets/textures/asphalt-normal.png', asphaltMaps.normal);
+writeTracked('/assets/textures/asphalt-orm.png', asphaltMaps.orm);
+writeTracked('/assets/textures/perforated-grille-alpha.png', generatePerforatedGrilleAlpha(256));
 
 console.log('Generating local Radiance RGBE HDR environment…');
 writeTracked('/assets/env/draftwork-twilight.hdr', generateTwilightHdr(128, 64));

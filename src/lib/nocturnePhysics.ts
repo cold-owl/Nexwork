@@ -87,8 +87,170 @@ export const VEHICLE_MOVEMENT_CONFIG = {
 } as const;
 export const MAX_STEP_HEIGHT_M = 0.42;
 export const MAX_SLOPE_RAD = Math.PI / 5; // 36 deg
+const COS_MAX_SLOPE_RAD = Math.cos(MAX_SLOPE_RAD);
+export const TERMINAL_VELOCITY_MPS = -55.0;
+export const AIR_ACCEL_SCALE = 0.35;
+export const AIR_DECEL_MPS2 = 2.0;
+export const MAX_PHYSICS_SUBSTEPS = 64;
+export const COLLISION_RELAXATION_PASSES = 4;
 export const ELEVATOR_SPEED_MPS = 3.2;
 export const DOOR_OPEN_SPEED = 1.6; // full open/close in ~0.62 s
+
+export type PhysicsSurfaceType =
+  | 'futuristic-floor'
+  | 'concrete'
+  | 'metal-walkway'
+  | 'glass'
+  | 'wet'
+  | 'grass'
+  | 'stair'
+  | 'ramp'
+  | 'asphalt';
+
+export type FootstepSurfaceClass =
+  | 'hard'
+  | 'metal'
+  | 'glass'
+  | 'wet'
+  | 'soft'
+  | 'stair'
+  | 'asphalt';
+
+export interface SurfacePhysicsProps {
+  readonly surface: PhysicsSurfaceType;
+  /** Relative traction/grip multiplier (1.0 = nominal dry floor/concrete). */
+  readonly friction: number;
+  /** Scales on-foot linear acceleration. */
+  readonly accelScale: number;
+  /** Scales on-foot linear deceleration / braking. */
+  readonly decelScale: number;
+  /** Gentle steady-state resistance ratio (0..0.3) applied on soft terrain such as grass. */
+  readonly resistance: number;
+  /** Scales hover-vehicle acceleration/braking authority. */
+  readonly vehicleTraction: number;
+  /** Audio/visual footstep classification. */
+  readonly footstepClass: FootstepSurfaceClass;
+}
+
+export const SURFACE_PHYSICS_TABLE: Readonly<Record<PhysicsSurfaceType, SurfacePhysicsProps>> = {
+  'futuristic-floor': {
+    surface: 'futuristic-floor',
+    friction: 1.0,
+    accelScale: 1.0,
+    decelScale: 1.0,
+    resistance: 0,
+    vehicleTraction: 1.0,
+    footstepClass: 'hard',
+  },
+  concrete: {
+    surface: 'concrete',
+    friction: 1.0,
+    accelScale: 1.0,
+    decelScale: 1.0,
+    resistance: 0,
+    vehicleTraction: 1.0,
+    footstepClass: 'hard',
+  },
+  asphalt: {
+    surface: 'asphalt',
+    friction: 1.05,
+    accelScale: 1.02,
+    decelScale: 1.05,
+    resistance: 0,
+    vehicleTraction: 1.08,
+    footstepClass: 'asphalt',
+  },
+  'metal-walkway': {
+    surface: 'metal-walkway',
+    friction: 0.92,
+    accelScale: 0.96,
+    decelScale: 0.90,
+    resistance: 0,
+    vehicleTraction: 0.88,
+    footstepClass: 'metal',
+  },
+  glass: {
+    surface: 'glass',
+    friction: 0.58,
+    accelScale: 0.72,
+    decelScale: 0.50,
+    resistance: 0,
+    vehicleTraction: 0.62,
+    footstepClass: 'glass',
+  },
+  wet: {
+    surface: 'wet',
+    friction: 0.45,
+    accelScale: 0.66,
+    decelScale: 0.38,
+    resistance: 0,
+    vehicleTraction: 0.52,
+    footstepClass: 'wet',
+  },
+  grass: {
+    surface: 'grass',
+    friction: 0.90,
+    accelScale: 0.86,
+    decelScale: 1.15,
+    resistance: 0.12,
+    vehicleTraction: 0.78,
+    footstepClass: 'soft',
+  },
+  stair: {
+    surface: 'stair',
+    friction: 1.02,
+    accelScale: 0.94,
+    decelScale: 1.08,
+    resistance: 0,
+    vehicleTraction: 0.82,
+    footstepClass: 'stair',
+  },
+  ramp: {
+    surface: 'ramp',
+    friction: 1.0,
+    accelScale: 0.96,
+    decelScale: 1.04,
+    resistance: 0,
+    vehicleTraction: 0.94,
+    footstepClass: 'hard',
+  },
+};
+
+export function getSurfacePhysics(surface?: PhysicsSurfaceType): SurfacePhysicsProps {
+  return SURFACE_PHYSICS_TABLE[surface ?? 'futuristic-floor'] ?? SURFACE_PHYSICS_TABLE['futuristic-floor'];
+}
+
+/** Infer physical surface type from collider ID/category when not explicitly annotated. */
+export function inferSurfaceType(id: string, category?: ColliderCategory): PhysicsSurfaceType {
+  const lower = id.toLowerCase();
+  if (lower.includes('pool') || lower.includes('water') || lower.includes('wet') || lower.includes('fountain')) {
+    return 'wet';
+  }
+  if (lower.includes('glass') || lower.includes('skylight') || lower.includes('window')) {
+    return 'glass';
+  }
+  if (lower.includes('grass') || lower.includes('lawn') || lower.includes('park') || lower.includes('turf') || lower.includes('garden')) {
+    return 'grass';
+  }
+  if (lower.includes('stair') || lower.includes('step')) {
+    return 'stair';
+  }
+  if (lower.includes('ramp') || lower.includes('slope')) {
+    return 'ramp';
+  }
+  if (lower.includes('bridge') || lower.includes('catwalk') || lower.includes('grate') || lower.includes('walkway') || lower.includes('steel') || lower.includes('metal') || lower.includes('platform')) {
+    return 'metal-walkway';
+  }
+  if (lower.includes('road') || lower.includes('street') || lower.includes('avenue') || lower.includes('asphalt') || lower.includes('drive')) {
+    return 'asphalt';
+  }
+  if (lower.includes('plaza') || lower.includes('slab') || lower.includes('curb') || lower.includes('sidewalk') || lower.includes('concrete') || lower.includes('terrace')) {
+    return 'concrete';
+  }
+  if (category === 'water') return 'wet';
+  if (category === 'curb') return 'concrete';
+  return 'futuristic-floor';
+}
 
 export type ColliderCategory =
   | 'wall'
@@ -110,8 +272,81 @@ export interface AABBCollider {
   maxY: number;
   minZ: number;
   maxZ: number;
+  /** Optional physical surface override for friction/resistance/footsteps. */
+  surface?: PhysicsSurfaceType;
   /** Optional doorId — collider only blocks when door openProgress < 0.72 */
   doorId?: string;
+}
+
+export interface CylinderCollider {
+  id: string;
+  category: ColliderCategory;
+  x: number;
+  z: number;
+  radius: number;
+  minY: number;
+  maxY: number;
+  surface?: PhysicsSurfaceType;
+  doorId?: string;
+}
+
+export interface OrientedBoxCollider {
+  id: string;
+  category: ColliderCategory;
+  centerX: number;
+  centerZ: number;
+  /** World rotation about +Y (radians, matching Three.js rotation.y). */
+  rotY: number;
+  halfWidthM: number;
+  halfDepthM: number;
+  minY: number;
+  maxY: number;
+  surface?: PhysicsSurfaceType;
+  doorId?: string;
+}
+
+export interface CapsuleCollider {
+  id: string;
+  category: ColliderCategory;
+  ax: number;
+  ay: number;
+  az: number;
+  bx: number;
+  by: number;
+  bz: number;
+  radius: number;
+  surface?: PhysicsSurfaceType;
+  doorId?: string;
+}
+
+export interface ConvexPolygonCollider2D {
+  id: string;
+  category: ColliderCategory;
+  /** Ordered polygon vertices (CW or CCW) in world XZ plane; must have >= 3 vertices. */
+  vertices: ReadonlyArray<{ x: number; z: number }>;
+  minY: number;
+  maxY: number;
+  surface?: PhysicsSurfaceType;
+  doorId?: string;
+}
+
+export interface SimplifiedTriangleCollider {
+  id: string;
+  a: { x: number; y: number; z: number };
+  b: { x: number; y: number; z: number };
+  c: { x: number; y: number; z: number };
+  surface?: PhysicsSurfaceType;
+}
+
+export interface TriggerVolume {
+  id: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  kind?: 'portal' | 'zone' | 'interact' | 'hazard';
 }
 
 export interface StairVolume {
@@ -125,6 +360,7 @@ export interface StairVolume {
   startY: number;
   /** Elevation (Y) at max axis edge */
   endY: number;
+  surface?: PhysicsSurfaceType;
 }
 
 export interface DoorState {
@@ -195,6 +431,15 @@ export interface PlayerPhysicsState {
   /** Current horizontal dash direction, normalized when active. */
   dashDirX: number;
   dashDirZ: number;
+  /** Surface type directly beneath the player (optional for backwards compatibility). */
+  groundSurface?: PhysicsSurfaceType;
+  /** Cos(slope) of the supporting ground normal (1.0 = flat). */
+  groundNormalY?: number;
+  /** Last horizontal collision contact unit normal (0,0 when no contact). */
+  lastContactNormalX?: number;
+  lastContactNormalZ?: number;
+  /** IDs of non-solid TriggerVolumes overlapping the player this step. */
+  activeTriggerIds?: string[];
 }
 
 /**
@@ -289,6 +534,7 @@ export interface MovingWalkwayVolume {
   /** Assisted travel velocity (m/s) applied to standing/walking player */
   vx: number;
   vz: number;
+  surface?: PhysicsSurfaceType;
 }
 
 export interface UndergroundVolume {
@@ -315,6 +561,7 @@ export interface OrientedDeckVolume {
   startY: number;
   /** Local Z=+halfLengthM top elevation (m) */
   endY: number;
+  surface?: PhysicsSurfaceType;
 }
 
 export interface PhysicsWorld {
@@ -325,7 +572,16 @@ export interface PhysicsWorld {
   movingWalkways?: MovingWalkwayVolume[];
   undergroundZones?: UndergroundVolume[];
   orientedDecks?: OrientedDeckVolume[];
+  /** Optional extended static collider shapes (zero overhead when omitted/empty). */
+  cylinders?: CylinderCollider[];
+  orientedBoxes?: OrientedBoxCollider[];
+  capsules?: CapsuleCollider[];
+  convexVolumes?: ConvexPolygonCollider2D[];
+  triangles?: SimplifiedTriangleCollider[];
+  /** Optional non-solid trigger volumes evaluated each step. */
+  triggers?: TriggerVolume[];
   groundY?: number;
+  defaultGroundSurface?: PhysicsSurfaceType;
 }
 
 interface CachedDoorStateMap {
@@ -353,6 +609,7 @@ interface PhysicsStepScratch {
   nearbyCeilingSet: Set<AABBCollider>;
   collisionResult: CirclePushResult;
   supportSample: SupportSample;
+  activeTriggerIds: string[];
 }
 
 const physicsStepScratch = new WeakMap<PhysicsWorld, PhysicsStepScratch>();
@@ -367,8 +624,9 @@ function getPhysicsStepScratch(world: PhysicsWorld): PhysicsStepScratch {
       nearbyFloorSet: new Set<AABBCollider>(),
       nearbyCeilings: [],
       nearbyCeilingSet: new Set<AABBCollider>(),
-      collisionResult: { x: 0, z: 0, hit: false },
-      supportSample: { supportY: 0, elevatorId: null },
+      collisionResult: { x: 0, z: 0, nx: 0, nz: 0, pen: 0, hit: false },
+      supportSample: { supportY: 0, elevatorId: null, surface: 'futuristic-floor', normalY: 1 },
+      activeTriggerIds: [],
     };
     physicsStepScratch.set(world, scratch);
   }
@@ -384,18 +642,21 @@ interface CachedColliderGroups {
   floors: AABBCollider[];
   ceilingsAndFloors: AABBCollider[];
   solids: AABBCollider[];
-  floorGrid: Map<string, AABBCollider[]>;
+  floorGrid: Map<number, AABBCollider[]>;
   globalFloors: AABBCollider[];
-  ceilingGrid: Map<string, AABBCollider[]>;
+  ceilingGrid: Map<number, AABBCollider[]>;
   globalCeilingsAndFloors: AABBCollider[];
-  solidGrid: Map<string, AABBCollider[]>;
+  solidGrid: Map<number, AABBCollider[]>;
   globalSolids: AABBCollider[];
 }
 
 const colliderGroups = new WeakMap<PhysicsWorld, CachedColliderGroups>();
 
-function getColliderCellKey(cellX: number, cellZ: number): string {
-  return `${cellX}:${cellZ}`;
+// Exact safe-integer 2D cell packing (supports cell coordinates in [-32768, 32767], i.e. ±524 km at 16m cells)
+const CELL_KEY_BIAS = 32768;
+const CELL_KEY_STRIDE = 65536;
+function getColliderCellKey(cellX: number, cellZ: number): number {
+  return (cellX + CELL_KEY_BIAS) * CELL_KEY_STRIDE + (cellZ + CELL_KEY_BIAS);
 }
 
 function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
@@ -407,13 +668,13 @@ function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
   const floors: AABBCollider[] = [];
   const ceilingsAndFloors: AABBCollider[] = [];
   const solids: AABBCollider[] = [];
-  const floorGrid = new Map<string, AABBCollider[]>();
+  const floorGrid = new Map<number, AABBCollider[]>();
   const globalFloors: AABBCollider[] = [];
-  const ceilingGrid = new Map<string, AABBCollider[]>();
+  const ceilingGrid = new Map<number, AABBCollider[]>();
   const globalCeilingsAndFloors: AABBCollider[] = [];
-  const solidGrid = new Map<string, AABBCollider[]>();
+  const solidGrid = new Map<number, AABBCollider[]>();
   const globalSolids: AABBCollider[] = [];
-  const addToGrid = (grid: Map<string, AABBCollider[]>, global: AABBCollider[], collider: AABBCollider) => {
+  const addToGrid = (grid: Map<number, AABBCollider[]>, global: AABBCollider[], collider: AABBCollider) => {
     const minCellX = Math.floor(collider.minX / SOLID_COLLIDER_GRID_CELL_M);
     const maxCellX = Math.floor(collider.maxX / SOLID_COLLIDER_GRID_CELL_M);
     const minCellZ = Math.floor(collider.minZ / SOLID_COLLIDER_GRID_CELL_M);
@@ -474,7 +735,7 @@ function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
 }
 
 function queryColliderGrid(
-  grid: Map<string, AABBCollider[]>,
+  grid: Map<number, AABBCollider[]>,
   global: AABBCollider[],
   x: number,
   z: number,
@@ -568,28 +829,46 @@ export function createInitialPlayerState(x: number, y: number, z: number, yaw = 
   };
 }
 
-/** Determine whether a collider is physically solid given current door states */
-export function isColliderActive(c: AABBCollider, doorMap: Map<string, DoorState>): boolean {
+/** Determine whether a collider (or optional shape with doorId) is physically solid. */
+export function isColliderActive(c: { doorId?: string }, doorMap: Map<string, DoorState>): boolean {
   if (!c.doorId) return true;
   const d = doorMap.get(c.doorId);
   if (!d) return true;
   return d.openProgress < 0.72;
 }
 
-interface CirclePushResult {
+export interface CirclePushResult {
   x: number;
   z: number;
+  /** Outward unit contact normal X (0 when no hit). */
+  nx: number;
+  /** Outward unit contact normal Z (0 when no hit). */
+  nz: number;
+  /** Penetration depth resolved (m). */
+  pen: number;
   hit: boolean;
 }
 
+function clearPushResult(x: number, z: number, out?: CirclePushResult): CirclePushResult {
+  const res = out ?? { x: 0, z: 0, nx: 0, nz: 0, pen: 0, hit: false };
+  res.x = x;
+  res.z = z;
+  res.nx = 0;
+  res.nz = 0;
+  res.pen = 0;
+  res.hit = false;
+  return res;
+}
+
 /** Check horizontal overlap between circle (x,z,r) and AABB XZ footprint. */
-function pushCircleOutOfAABBXZ(
+export function pushCircleOutOfAABBXZ(
   x: number,
   z: number,
   r: number,
-  b: AABBCollider,
-  out: CirclePushResult,
+  b: Pick<AABBCollider, 'minX' | 'maxX' | 'minZ' | 'maxZ'>,
+  out?: CirclePushResult,
 ): CirclePushResult {
+  const res = out ?? { x: 0, z: 0, nx: 0, nz: 0, pen: 0, hit: false };
   const closestX = Math.max(b.minX, Math.min(x, b.maxX));
   const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));
   const dx = x - closestX;
@@ -597,20 +876,22 @@ function pushCircleOutOfAABBXZ(
   const distSq = dx * dx + dz * dz;
 
   if (distSq >= r * r) {
-    out.x = x;
-    out.z = z;
-    out.hit = false;
-    return out;
+    return clearPushResult(x, z, res);
   }
 
   // Circle center is outside the box.
   if (distSq > 1e-8) {
     const dist = Math.sqrt(distSq);
+    const nx = dx / dist;
+    const nz = dz / dist;
     const overlap = r - dist;
-    out.x = x + (dx / dist) * overlap;
-    out.z = z + (dz / dist) * overlap;
-    out.hit = true;
-    return out;
+    res.x = x + nx * overlap;
+    res.z = z + nz * overlap;
+    res.nx = nx;
+    res.nz = nz;
+    res.pen = overlap;
+    res.hit = true;
+    return res;
   }
 
   // Circle center is inside the box: eject along shallowest axis.
@@ -620,17 +901,360 @@ function pushCircleOutOfAABBXZ(
   const penBack = b.maxZ - z;
   const minPen = Math.min(penLeft, penRight, penFront, penBack);
 
-  out.x = minPen === penLeft ? b.minX - r : minPen === penRight ? b.maxX + r : x;
-  out.z = minPen === penFront ? b.minZ - r : minPen === penBack ? b.maxZ + r : z;
-  out.hit = true;
-  return out;
+  if (minPen === penLeft) {
+    res.x = b.minX - r;
+    res.z = z;
+    res.nx = -1;
+    res.nz = 0;
+  } else if (minPen === penRight) {
+    res.x = b.maxX + r;
+    res.z = z;
+    res.nx = 1;
+    res.nz = 0;
+  } else if (minPen === penFront) {
+    res.x = x;
+    res.z = b.minZ - r;
+    res.nx = 0;
+    res.nz = -1;
+  } else {
+    res.x = x;
+    res.z = b.maxZ + r;
+    res.nx = 0;
+    res.nz = 1;
+  }
+  res.pen = minPen + r;
+  res.hit = true;
+  return res;
+}
+
+/** Check horizontal overlap between circle (x,z,r) and upright cylinder collider. */
+export function pushCircleOutOfCylinderXZ(
+  x: number,
+  z: number,
+  r: number,
+  cyl: Pick<CylinderCollider, 'x' | 'z' | 'radius'>,
+  out?: CirclePushResult,
+): CirclePushResult {
+  const res = out ?? { x: 0, z: 0, nx: 0, nz: 0, pen: 0, hit: false };
+  const combinedR = r + Math.max(0, cyl.radius);
+  const dx = x - cyl.x;
+  const dz = z - cyl.z;
+  const distSq = dx * dx + dz * dz;
+  if (distSq >= combinedR * combinedR) {
+    return clearPushResult(x, z, res);
+  }
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    const nx = dx / dist;
+    const nz = dz / dist;
+    const pen = combinedR - dist;
+    res.x = x + nx * pen;
+    res.z = z + nz * pen;
+    res.nx = nx;
+    res.nz = nz;
+    res.pen = pen;
+    res.hit = true;
+    return res;
+  }
+  // Exact center overlap: eject deterministically along +Z.
+  res.x = x;
+  res.z = cyl.z + combinedR;
+  res.nx = 0;
+  res.nz = 1;
+  res.pen = combinedR;
+  res.hit = true;
+  return res;
+}
+
+/** Check horizontal overlap between circle (x,z,r) and Y-rotated oriented box (OBB). */
+export function pushCircleOutOfOBBXZ(
+  x: number,
+  z: number,
+  r: number,
+  box: Pick<OrientedBoxCollider, 'centerX' | 'centerZ' | 'rotY' | 'halfWidthM' | 'halfDepthM'>,
+  out?: CirclePushResult,
+): CirclePushResult {
+  const res = out ?? { x: 0, z: 0, nx: 0, nz: 0, pen: 0, hit: false };
+  const dx = x - box.centerX;
+  const dz = z - box.centerZ;
+  const cosR = Math.cos(box.rotY);
+  const sinR = Math.sin(box.rotY);
+  // Inverse Y-rotation into box local XZ frame (matches Three.js rotation.y convention).
+  const localX = dx * cosR - dz * sinR;
+  const localZ = dx * sinR + dz * cosR;
+  const clampedX = Math.max(-box.halfWidthM, Math.min(localX, box.halfWidthM));
+  const clampedZ = Math.max(-box.halfDepthM, Math.min(localZ, box.halfDepthM));
+  const diffX = localX - clampedX;
+  const diffZ = localZ - clampedZ;
+  const distSq = diffX * diffX + diffZ * diffZ;
+
+  if (distSq >= r * r) {
+    return clearPushResult(x, z, res);
+  }
+
+  let localNx: number;
+  let localNz: number;
+  let pen: number;
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    localNx = diffX / dist;
+    localNz = diffZ / dist;
+    pen = r - dist;
+  } else {
+    const penLeft = localX + box.halfWidthM;
+    const penRight = box.halfWidthM - localX;
+    const penFront = localZ + box.halfDepthM;
+    const penBack = box.halfDepthM - localZ;
+    const minPen = Math.min(penLeft, penRight, penFront, penBack);
+    if (minPen === penLeft) {
+      localNx = -1;
+      localNz = 0;
+    } else if (minPen === penRight) {
+      localNx = 1;
+      localNz = 0;
+    } else if (minPen === penFront) {
+      localNx = 0;
+      localNz = -1;
+    } else {
+      localNx = 0;
+      localNz = 1;
+    }
+    pen = minPen + r;
+  }
+
+  // Rotate unit normal back to world XZ frame.
+  const worldNx = localNx * cosR + localNz * sinR;
+  const worldNz = -localNx * sinR + localNz * cosR;
+  res.x = x + worldNx * pen;
+  res.z = z + worldNz * pen;
+  res.nx = worldNx;
+  res.nz = worldNz;
+  res.pen = pen;
+  res.hit = true;
+  return res;
+}
+
+/**
+ * Closest horizontal push-out between an upright player capsule
+ * `(x, y + r .. y + h - r, z)` and an arbitrary 3D capsule barrier `A..B`.
+ */
+export function pushCapsuleOutOfCapsule3D(
+  x: number,
+  y: number,
+  z: number,
+  playerRadius: number,
+  playerHeight: number,
+  cap: Pick<CapsuleCollider, 'ax' | 'ay' | 'az' | 'bx' | 'by' | 'bz' | 'radius'>,
+  out?: CirclePushResult,
+): CirclePushResult {
+  const res = out ?? { x: 0, z: 0, nx: 0, nz: 0, pen: 0, hit: false };
+  const pMinY = y + Math.min(playerRadius, playerHeight * 0.45);
+  const pMaxY = Math.max(pMinY, y + playerHeight - playerRadius);
+
+  // Closest points between vertical segment P=(x, py, z) and arbitrary 3D segment Q=A + s*(B-A)
+  const ux = cap.bx - cap.ax;
+  const uy = cap.by - cap.ay;
+  const uz = cap.bz - cap.az;
+  const segLenSq = ux * ux + uy * uy + uz * uz;
+
+  let bestS = 0;
+  let bestDistSq = Infinity;
+  // Evaluate unconstrained optimum in XZ plane for vertical segment interior,
+  // plus both vertical cap endpoints (pMinY, pMaxY) and segment endpoints (s=0, s=1).
+  const checkS = (sRaw: number) => {
+    const s = Math.max(0, Math.min(1, sRaw));
+    const qx = cap.ax + ux * s;
+    const qy = cap.ay + uy * s;
+    const qz = cap.az + uz * s;
+    const py = Math.max(pMinY, Math.min(qy, pMaxY));
+    const dx = x - qx;
+    const dy = py - qy;
+    const dz = z - qz;
+    const dSq = dx * dx + dy * dy + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestS = s;
+    }
+  };
+
+  checkS(0);
+  checkS(1);
+  const xzLenSq = ux * ux + uz * uz;
+  if (xzLenSq > 1e-8) {
+    checkS(((x - cap.ax) * ux + (z - cap.az) * uz) / xzLenSq);
+  }
+  if (segLenSq > 1e-8) {
+    checkS(((x - cap.ax) * ux + (pMinY - cap.ay) * uy + (z - cap.az) * uz) / segLenSq);
+    checkS(((x - cap.ax) * ux + (pMaxY - cap.ay) * uy + (z - cap.az) * uz) / segLenSq);
+  }
+
+  const combinedR = playerRadius + Math.max(0, cap.radius);
+  if (bestDistSq >= combinedR * combinedR) {
+    return clearPushResult(x, z, res);
+  }
+
+  const qx = cap.ax + ux * bestS;
+  const qy = cap.ay + uy * bestS;
+  const qz = cap.az + uz * bestS;
+  const py = Math.max(pMinY, Math.min(qy, pMaxY));
+  const dy = py - qy;
+  const vertSq = dy * dy;
+  if (vertSq >= combinedR * combinedR) {
+    return clearPushResult(x, z, res);
+  }
+  const reqHorizR = Math.sqrt(combinedR * combinedR - vertSq);
+  const dx = x - qx;
+  const dz = z - qz;
+  const hDistSq = dx * dx + dz * dz;
+  if (hDistSq >= reqHorizR * reqHorizR) {
+    return clearPushResult(x, z, res);
+  }
+
+  if (hDistSq > 1e-8) {
+    const hDist = Math.sqrt(hDistSq);
+    const nx = dx / hDist;
+    const nz = dz / hDist;
+    const pen = reqHorizR - hDist;
+    res.x = x + nx * pen;
+    res.z = z + nz * pen;
+    res.nx = nx;
+    res.nz = nz;
+    res.pen = pen;
+    res.hit = true;
+    return res;
+  }
+
+  // Exact vertical alignment: eject along perpendicular horizontal direction.
+  let nx = 0;
+  let nz = 1;
+  if (xzLenSq > 1e-8) {
+    const hLen = Math.sqrt(xzLenSq);
+    nx = -uz / hLen;
+    nz = ux / hLen;
+  }
+  res.x = x + nx * reqHorizR;
+  res.z = z + nz * reqHorizR;
+  res.nx = nx;
+  res.nz = nz;
+  res.pen = reqHorizR;
+  res.hit = true;
+  return res;
+}
+
+/**
+ * Resolve circle (x,z,r) against a 2D convex polygon in the XZ plane (CW or CCW).
+ */
+export function pushCircleOutOfConvexPolygonXZ(
+  x: number,
+  z: number,
+  r: number,
+  poly: Pick<ConvexPolygonCollider2D, 'vertices'>,
+  out?: CirclePushResult,
+): CirclePushResult {
+  const res = out ?? { x: 0, z: 0, nx: 0, nz: 0, pen: 0, hit: false };
+  const verts = poly.vertices;
+  const n = verts.length;
+  if (n < 3) return clearPushResult(x, z, res);
+
+  // Determine signed area so outward edge normals work for both CW and CCW winding.
+  let signedArea2 = 0;
+  for (let i = 0; i < n; i++) {
+    const a = verts[i];
+    const b = verts[(i + 1) % n];
+    signedArea2 += a.x * b.z - b.x * a.z;
+  }
+  if (Math.abs(signedArea2) < 1e-8) return clearPushResult(x, z, res);
+  const ccw = signedArea2 > 0;
+
+  let inside = true;
+  let minEdgeDist = Infinity;
+  let insideNx = 0;
+  let insideNz = 1;
+
+  let closestDistSq = Infinity;
+  let closestX = x;
+  let closestZ = z;
+
+  for (let i = 0; i < n; i++) {
+    const a = verts[i];
+    const b = verts[(i + 1) % n];
+    const ex = b.x - a.x;
+    const ez = b.z - a.z;
+    const edgeLen = Math.hypot(ex, ez);
+    if (edgeLen < 1e-8) continue;
+
+    // Outward unit normal in XZ plane
+    const enx = ccw ? ez / edgeLen : -ez / edgeLen;
+    const enz = ccw ? -ex / edgeLen : ex / edgeLen;
+    const signedDist = (x - a.x) * enx + (z - a.z) * enz;
+    if (signedDist > 0) {
+      inside = false;
+    } else if (-signedDist < minEdgeDist) {
+      minEdgeDist = -signedDist;
+      insideNx = enx;
+      insideNz = enz;
+    }
+
+    const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / (edgeLen * edgeLen)));
+    const cx = a.x + ex * t;
+    const cz = a.z + ez * t;
+    const dx = x - cx;
+    const dz = z - cz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < closestDistSq) {
+      closestDistSq = dSq;
+      closestX = cx;
+      closestZ = cz;
+    }
+  }
+
+  if (inside) {
+    const pen = minEdgeDist + r;
+    res.x = x + insideNx * pen;
+    res.z = z + insideNz * pen;
+    res.nx = insideNx;
+    res.nz = insideNz;
+    res.pen = pen;
+    res.hit = true;
+    return res;
+  }
+
+  if (closestDistSq >= r * r) {
+    return clearPushResult(x, z, res);
+  }
+  if (closestDistSq > 1e-8) {
+    const dist = Math.sqrt(closestDistSq);
+    const nx = (x - closestX) / dist;
+    const nz = (z - closestZ) / dist;
+    const pen = r - dist;
+    res.x = x + nx * pen;
+    res.z = z + nz * pen;
+    res.nx = nx;
+    res.nz = nz;
+    res.pen = pen;
+    res.hit = true;
+    return res;
+  }
+  const pen = r;
+  res.x = x + insideNx * pen;
+  res.z = z + insideNz * pen;
+  res.nx = insideNx;
+  res.nz = insideNz;
+  res.pen = pen;
+  res.hit = true;
+  return res;
 }
 
 /** Advance all automatic/manual doors based on player proximity */
-export function stepDoors(doors: DoorState[], playerX: number, playerY: number, playerZ: number, dt: number): void {
+export function stepDoors(doors: DoorState[], playerX: number, playerY: number, playerZ: number, dtRaw: number): void {
+  const dt = Number.isFinite(dtRaw) && dtRaw > 0 ? dtRaw : 0;
+  if (dt <= 0) return;
+  const px = Number.isFinite(playerX) ? playerX : 0;
+  const py = Number.isFinite(playerY) ? playerY : 0;
+  const pz = Number.isFinite(playerZ) ? playerZ : 0;
   for (const d of doors) {
-    const distXZ = Math.hypot(playerX - d.centerX, playerZ - d.centerZ);
-    const dy = Math.abs(playerY - d.centerY);
+    const distXZ = Math.hypot(px - d.centerX, pz - d.centerZ);
+    const dy = Math.abs(py - d.centerY);
     const shouldOpen = d.manualOpen || (distXZ <= d.autoOpenRadiusM && dy < 3.5);
     const target = shouldOpen ? 1 : 0;
     const step = DOOR_OPEN_SPEED * dt;
@@ -657,7 +1281,9 @@ export function callElevatorToFloor(elevator: ElevatorState, floorIndex: number)
 }
 
 /** Advance all elevators physically (close doors → travel → arrive → open doors) */
-export function stepElevators(elevators: ElevatorState[], dt: number): void {
+export function stepElevators(elevators: ElevatorState[], dtRaw: number): void {
+  const dt = Number.isFinite(dtRaw) && dtRaw > 0 ? dtRaw : 0;
+  if (dt <= 0) return;
   for (const el of elevators) {
     const targetStop = el.floors[el.targetFloorIndex] ?? el.floors[0];
     const targetY = targetStop.elevationY;
@@ -707,10 +1333,52 @@ export function stepElevators(elevators: ElevatorState[], dt: number): void {
   }
 }
 
-/** Sample highest walkable floor/stair/elevator elevation beneath (x, z) reachable from currentY */
+/** Sample highest walkable floor/stair/deck/triangle/elevator elevation beneath (x, z) */
 interface SupportSample {
   supportY: number;
   elevatorId: string | null;
+  surface: PhysicsSurfaceType;
+  normalY: number;
+}
+
+/**
+ * Sample static simplified triangle surface Y at (x, z) via barycentric coords.
+ * Rejects faces steeper than MAX_SLOPE_RAD (|normal.y| < cos(MAX_SLOPE_RAD)).
+ */
+function sampleSimplifiedTriangleY(
+  x: number,
+  z: number,
+  tri: SimplifiedTriangleCollider,
+): { y: number; normalY: number } | null {
+  const { a, b, c } = tri;
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const abz = b.z - a.z;
+  const acx = c.x - a.x;
+  const acy = c.y - a.y;
+  const acz = c.z - a.z;
+
+  // Reject near-vertical / steep impassable faces via face normal Y
+  const nx = aby * acz - abz * acy;
+  const ny = abz * acx - abx * acz;
+  const nz = abx * acy - aby * acx;
+  const nLen = Math.hypot(nx, ny, nz);
+  if (nLen < 1e-8) return null;
+  const absNy = Math.abs(ny) / nLen;
+  if (absNy < COS_MAX_SLOPE_RAD) return null;
+
+  // Barycentric coordinates in XZ plane
+  const denom = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+  if (Math.abs(denom) < 1e-8) return null;
+  const w1 = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / denom;
+  const w2 = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / denom;
+  const w3 = 1 - w1 - w2;
+  if (w1 < -1e-5 || w2 < -1e-5 || w3 < -1e-5) return null;
+
+  return {
+    y: w1 * a.y + w2 * b.y + w3 * c.y,
+    normalY: absNy,
+  };
 }
 
 function sampleSupportY(
@@ -723,12 +1391,16 @@ function sampleSupportY(
   out?: SupportSample,
 ): SupportSample {
   let supportY = baseGroundY;
+  let surface: PhysicsSurfaceType = world.defaultGroundSurface ?? 'futuristic-floor';
+  let normalY = 1;
   // Underground portals/tunnels lower the effective floor datum beneath street level
   if (world.undergroundZones) {
     for (const uz of world.undergroundZones) {
       if (x >= uz.minX && x <= uz.maxX && z >= uz.minZ && z <= uz.maxZ) {
         if (currentY < uz.ceilingY - 0.5) {
           supportY = uz.floorY;
+          surface = 'concrete';
+          normalY = 1;
           break;
         }
       }
@@ -761,10 +1433,12 @@ function sampleSupportY(
     }
     if (c.maxY <= maxReachY && c.maxY > supportY) {
       supportY = c.maxY;
+      surface = c.surface ?? inferSurfaceType(c.id, c.category);
+      normalY = 1;
     }
   }
 
-  // Check oriented elevated bridge decks and sloped approach ramps
+  // Check oriented elevated bridge decks and sloped approach ramps (enforcing MAX_SLOPE_RAD)
   if (world.orientedDecks) {
     for (const d of world.orientedDecks) {
       const dx = x - d.centerX;
@@ -780,11 +1454,31 @@ function sampleSupportY(
       ) {
         continue;
       }
-      const tRaw = (localZ + d.halfLengthM) / Math.max(0.001, d.halfLengthM * 2);
+      const deckRun = Math.max(0.001, d.halfLengthM * 2);
+      const deckRise = Math.abs(d.endY - d.startY);
+      const slopeRad = Math.atan2(deckRise, deckRun);
+      // Enforce MAX_SLOPE_RAD: impassable steep ramps cannot act as climbable support.
+      if (slopeRad > MAX_SLOPE_RAD) continue;
+      const tRaw = (localZ + d.halfLengthM) / deckRun;
       const t = Math.max(0, Math.min(1, tRaw));
       const deckY = d.startY + (d.endY - d.startY) * t;
       if (deckY <= maxReachY && deckY > supportY) {
         supportY = deckY;
+        surface = d.surface ?? inferSurfaceType(d.id);
+        normalY = Math.cos(slopeRad);
+      }
+    }
+  }
+
+  // Check optional static simplified triangle support surfaces (enforcing MAX_SLOPE_RAD)
+  if (world.triangles && world.triangles.length > 0) {
+    for (const tri of world.triangles) {
+      const hit = sampleSimplifiedTriangleY(x, z, tri);
+      if (!hit) continue;
+      if (hit.y <= maxReachY && hit.y > supportY) {
+        supportY = hit.y;
+        surface = tri.surface ?? inferSurfaceType(tri.id);
+        normalY = hit.normalY;
       }
     }
   }
@@ -792,14 +1486,37 @@ function sampleSupportY(
   // Check stair ramp volumes (smooth continuous vertical interpolation)
   for (const s of world.stairs) {
     if (x < s.minX - 0.1 || x > s.maxX + 0.1 || z < s.minZ - 0.1 || z > s.maxZ + 0.1) continue;
+    const span = s.axis === 'x'
+      ? Math.max(0.001, s.maxX - s.minX)
+      : Math.max(0.001, s.maxZ - s.minZ);
     const tRaw =
       s.axis === 'x'
-        ? (x - s.minX) / Math.max(0.001, s.maxX - s.minX)
-        : (z - s.minZ) / Math.max(0.001, s.maxZ - s.minZ);
+        ? (x - s.minX) / span
+        : (z - s.minZ) / span;
     const t = Math.max(0, Math.min(1, tRaw));
     const stairY = s.startY + (s.endY - s.startY) * t;
     if (stairY <= maxReachY + 0.18 && stairY >= currentY - 1.2 && stairY >= supportY - 0.05) {
-      supportY = Math.max(supportY, stairY);
+      if (stairY >= supportY) {
+        supportY = stairY;
+        surface = s.surface ?? 'stair';
+        normalY = Math.cos(Math.atan2(Math.abs(s.endY - s.startY), span));
+      }
+    }
+  }
+
+  // Check moving walkways surface labeling
+  if (world.movingWalkways) {
+    for (const mw of world.movingWalkways) {
+      if (
+        x >= mw.minX &&
+        x <= mw.maxX &&
+        z >= mw.minZ &&
+        z <= mw.maxZ &&
+        Math.abs(mw.elevationY - supportY) <= 0.2
+      ) {
+        surface = mw.surface ?? 'metal-walkway';
+        break;
+      }
     }
   }
 
@@ -810,14 +1527,18 @@ function sampleSupportY(
         if (el.currentY >= supportY - 0.1) {
           supportY = el.currentY;
           elevatorId = el.id;
+          surface = 'metal-walkway';
+          normalY = 1;
         }
       }
     }
   }
 
-  const result = out ?? { supportY: baseGroundY, elevatorId: null };
+  const result = out ?? { supportY: baseGroundY, elevatorId: null, surface, normalY };
   result.supportY = supportY;
   result.elevatorId = elevatorId;
+  result.surface = surface;
+  result.normalY = normalY;
   return result;
 }
 
@@ -877,26 +1598,33 @@ export function stepPlayerPhysics(
   world: PhysicsWorld,
   dtRaw: number,
 ): PlayerPhysicsState {
-  const dt = Math.max(0, Math.min(0.1, dtRaw));
+  const dt = Number.isFinite(dtRaw) ? Math.max(0, Math.min(0.1, dtRaw)) : 0;
   if (dt <= 0) return state;
 
-  const baseGroundY = world.groundY ?? 0;
+  const baseGroundY = Number.isFinite(world.groundY) ? (world.groundY as number) : 0;
 
   // Reuse per-world caches; only the numeric elevator snapshot is refreshed.
   const previousElevatorHeights = captureElevatorHeights(world);
   const doorMap = getDoorStateMap(world);
 
+  // Sanitize state against NaN/Infinity propagation
+  let x = Number.isFinite(state.x) ? state.x : 0;
+  let y = Number.isFinite(state.y) ? state.y : baseGroundY;
+  let z = Number.isFinite(state.z) ? state.z : 0;
+  const safeVx = Number.isFinite(state.vx) ? state.vx : 0;
+  const safeVz = Number.isFinite(state.vz) ? state.vz : 0;
+  let vy = Number.isFinite(state.vy) ? Math.max(TERMINAL_VELOCITY_MPS, state.vy) : 0;
+  const safeYaw = Number.isFinite(state.yaw) ? state.yaw : 0;
+  const safePitch = Number.isFinite(state.pitch) ? state.pitch : 0;
+
   stepDoors(world.doors, state.x, state.y, state.z, dt);
   stepElevators(world.elevators, dt);
 
-  // If riding an elevator cab, carry feet vertically with the cab floor
-  let x = state.x;
-  let y = state.y;
-  let z = state.z;
-  let vy = state.vy;
   let ridingElevatorId = state.ridingElevatorId;
-  let dashRemainingSec = Math.max(0, state.dashRemainingSec ?? 0);
-  let dashCooldownRemainingSec = Math.max(0, (state.dashCooldownRemainingSec ?? 0) - dt);
+  let dashRemainingSec = Number.isFinite(state.dashRemainingSec) ? Math.max(0, state.dashRemainingSec) : 0;
+  let dashCooldownRemainingSec = Number.isFinite(state.dashCooldownRemainingSec)
+    ? Math.max(0, state.dashCooldownRemainingSec - dt)
+    : 0;
   let dashDirX = Number.isFinite(state.dashDirX) ? state.dashDirX : 0;
   let dashDirZ = Number.isFinite(state.dashDirZ) ? state.dashDirZ : 0;
   const vehicleMode = Boolean(input.vehicleMode);
@@ -933,7 +1661,7 @@ export function stepPlayerPhysics(
   const basisYaw =
     !vehicleMode && input.referenceYaw !== undefined && Number.isFinite(input.referenceYaw)
       ? input.referenceYaw
-      : state.yaw;
+      : safeYaw;
   const worldMove = resolveWorldMovementVector(
     { moveX: vehicleMode ? 0 : input.moveX, moveZ: vehicleMode ? 0 : input.moveZ },
     basisYaw,
@@ -943,7 +1671,7 @@ export function stepPlayerPhysics(
 
   // Vehicle steering turns the same player body. Momentum follows behind the
   // changing heading, integrated per substep below for 30-165 Hz determinism.
-  let vehicleYaw = state.yaw;
+  let vehicleYaw = safeYaw;
   const vehicleSteering = vehicleMode && Number.isFinite(input.moveX)
     ? Math.max(-1, Math.min(1, input.moveX))
     : 0;
@@ -952,7 +1680,7 @@ export function stepPlayerPhysics(
     : 0;
 
   if (!vehicleMode && input.dashPressed && dashCooldownRemainingSec <= 0) {
-    const fallbackForward = computeHorizontalForward(state.yaw);
+    const fallbackForward = computeHorizontalForward(safeYaw);
     const dashLength = worldMove.speedMps > 0.05 ? Math.hypot(worldMove.dirX, worldMove.dirZ) : 0;
     dashDirX = dashLength > 1e-6 ? worldMove.dirX / dashLength : fallbackForward.x;
     dashDirZ = dashLength > 1e-6 ? worldMove.dirZ / dashLength : fallbackForward.z;
@@ -979,11 +1707,11 @@ export function stepPlayerPhysics(
   if (world.movingWalkways) {
     for (const mw of world.movingWalkways) {
       if (
-        state.x >= mw.minX &&
-        state.x <= mw.maxX &&
-        state.z >= mw.minZ &&
-        state.z <= mw.maxZ &&
-        Math.abs(state.y - mw.elevationY) <= 0.65
+        x >= mw.minX &&
+        x <= mw.maxX &&
+        z >= mw.minZ &&
+        z <= mw.maxZ &&
+        Math.abs(y - mw.elevationY) <= 0.65
       ) {
         walkwayVx = mw.vx;
         walkwayVz = mw.vz;
@@ -996,8 +1724,8 @@ export function stepPlayerPhysics(
 
   const useAccel = Boolean(input.useAcceleration);
   const needsSubsteppedIntegration = useAccel || vehicleMode;
-  let simVx = needsSubsteppedIntegration ? state.vx : desiredVx;
-  let simVz = needsSubsteppedIntegration ? state.vz : desiredVz;
+  let simVx = needsSubsteppedIntegration ? safeVx : desiredVx;
+  let simVz = needsSubsteppedIntegration ? safeVz : desiredVz;
   // A dash is a real velocity impulse, then remains inside the same collision solver.
   if (dashStartedThisStep) {
     simVx = dashDirX * DASH_SPEED_MPS;
@@ -1014,7 +1742,7 @@ export function stepPlayerPhysics(
   const moveDist = peakSpeed * dt;
   const distSubSteps = Math.ceil(moveDist / MAX_LOCOMOTION_SUBSTEP_DIST_M);
   const timeSubSteps = needsSubsteppedIntegration ? Math.ceil(dt / MAX_LOCOMOTION_SUBSTEP_SEC) : 1;
-  const subSteps = Math.max(1, distSubSteps, timeSubSteps);
+  const subSteps = Math.min(MAX_PHYSICS_SUBSTEPS, Math.max(1, distSubSteps, timeSubSteps));
   const subDt = dt / subSteps;
 
   const startX = x;
@@ -1027,17 +1755,35 @@ export function stepPlayerPhysics(
   const supportSampleScratch = stepScratch.supportSample;
   const nearbySolidColliders = stepScratch.nearbySolidColliders;
   const nearbySolidColliderSet = stepScratch.nearbySolidColliderSet;
+  const extraCylinders = world.cylinders;
+  const extraOBBs = world.orientedBoxes;
+  const extraCapsules = world.capsules;
+  const extraConvex = world.convexVolumes;
+  const hasCylinders = Boolean(extraCylinders && extraCylinders.length > 0);
+  const hasOBBs = Boolean(extraOBBs && extraOBBs.length > 0);
+  const hasCapsules = Boolean(extraCapsules && extraCapsules.length > 0);
+  const hasConvex = Boolean(extraConvex && extraConvex.length > 0);
+
+  // Sample starting ground surface so acceleration/deceleration/traction react to surface immediately.
+  const initialSurface = getSurfacePhysics(state.groundSurface ?? world.defaultGroundSurface);
+  let activeSurfaceProps = initialSurface;
+  let lastContactNx = 0;
+  let lastContactNz = 0;
+  let subGrounded = state.grounded || ridingElevatorId !== null;
+  const accelConfigScratch = { accelerationMps2: 0, decelerationMps2: 0 };
 
   for (let s = 0; s < subSteps; s++) {
     const dashActive = dashRemainingSec > 0;
-    let targetVx = dashActive ? dashDirX * DASH_SPEED_MPS : desiredVx;
-    let targetVz = dashActive ? dashDirZ * DASH_SPEED_MPS : desiredVz;
+    const resistanceScale = !dashActive && subGrounded ? 1 - activeSurfaceProps.resistance : 1;
+    let targetVx = dashActive ? dashDirX * DASH_SPEED_MPS : desiredVx * resistanceScale;
+    let targetVz = dashActive ? dashDirZ * DASH_SPEED_MPS : desiredVz * resistanceScale;
     if (vehicleMode) {
       const currentForward = computeHorizontalForward(vehicleYaw);
       const signedSpeed = simVx * currentForward.x + simVz * currentForward.z;
       const speedRatio = Math.min(1, Math.abs(signedSpeed) / Math.max(1, VEHICLE_MAX_SPEED_MPS * 0.7));
       // Agile turn authority at low speed (0.42 base), slightly stabilized near 40 m/s boost.
       const highSpeedStability = Math.abs(signedSpeed) > VEHICLE_MAX_SPEED_MPS ? 0.86 : 1.0;
+      const gripTurnScale = 0.72 + Math.min(1, activeSurfaceProps.friction) * 0.28;
       // Arcade steering is direction-invariant: A always steers left and D always steers right,
       // even while reversing. Do not silently invert steering when signedSpeed becomes negative.
       // From a +Z-facing camera, screen-right is world -X. Positive yaw points
@@ -1047,19 +1793,22 @@ export function stepPlayerPhysics(
         VEHICLE_TURN_RATE_RAD_S *
         (0.42 + speedRatio * 0.58) *
         highSpeedStability *
+        gripTurnScale *
         subDt;
       const rawYaw = vehicleYaw + yawDelta;
       vehicleYaw = ((rawYaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
 
       const forward = computeHorizontalForward(vehicleYaw);
       const currentSpeedAlongHeading = simVx * forward.x + simVz * forward.z;
+      const vehicleMaxOnSurface = maxSpeed * (1 - activeSurfaceProps.resistance * 0.5);
       let targetSignedSpeed = currentSpeedAlongHeading;
       if (vehicleThrottle > 0.01) {
-        targetSignedSpeed = Math.min(maxSpeed, vehicleThrottle * maxSpeed);
+        targetSignedSpeed = Math.min(vehicleMaxOnSurface, vehicleThrottle * vehicleMaxOnSurface);
       } else if (vehicleThrottle < -0.01) {
         targetSignedSpeed = Math.max(-VEHICLE_REVERSE_SPEED_MPS, vehicleThrottle * VEHICLE_REVERSE_SPEED_MPS);
       } else {
-        const coastStep = VEHICLE_COAST_DECEL_MPS2 * subDt;
+        const coastDecel = VEHICLE_COAST_DECEL_MPS2 * Math.max(0.45, Math.min(1.0, activeSurfaceProps.friction));
+        const coastStep = coastDecel * subDt;
         targetSignedSpeed =
           Math.abs(currentSpeedAlongHeading) <= coastStep
             ? 0
@@ -1069,12 +1818,29 @@ export function stepPlayerPhysics(
       targetVz = forward.z * targetSignedSpeed;
     }
     if (needsSubsteppedIntegration) {
-      const nextVel = stepVelocityWithAcceleration(simVx, simVz, targetVx, targetVz, subDt, {
-        accelerationMps2: vehicleMode ? VEHICLE_ACCEL_MPS2 : input.accelerationMps2,
-        decelerationMps2: vehicleMode
-          ? (Math.abs(vehicleThrottle) > 0.05 ? VEHICLE_BRAKE_MPS2 : VEHICLE_COAST_DECEL_MPS2)
-          : input.decelerationMps2,
-      });
+      let accelRate: number;
+      let decelRate: number;
+      if (vehicleMode) {
+        const traction = activeSurfaceProps.vehicleTraction;
+        accelRate = VEHICLE_ACCEL_MPS2 * traction;
+        decelRate =
+          Math.abs(vehicleThrottle) > 0.05
+            ? VEHICLE_BRAKE_MPS2 * traction
+            : VEHICLE_COAST_DECEL_MPS2 * Math.max(0.45, Math.min(1.0, activeSurfaceProps.friction));
+      } else if (!subGrounded && !dashActive) {
+        // Controlled airborne steering preserves jump horizontal momentum.
+        const baseAccel = input.accelerationMps2 ?? PLAYER_MOVEMENT_CONFIG.accelerationMps2;
+        accelRate = baseAccel * AIR_ACCEL_SCALE;
+        decelRate = AIR_DECEL_MPS2;
+      } else {
+        const baseAccel = input.accelerationMps2 ?? PLAYER_MOVEMENT_CONFIG.accelerationMps2;
+        const baseDecel = input.decelerationMps2 ?? PLAYER_MOVEMENT_CONFIG.decelerationMps2;
+        accelRate = baseAccel * activeSurfaceProps.accelScale;
+        decelRate = baseDecel * activeSurfaceProps.decelScale;
+      }
+      accelConfigScratch.accelerationMps2 = accelRate;
+      accelConfigScratch.decelerationMps2 = decelRate;
+      const nextVel = stepVelocityWithAcceleration(simVx, simVz, targetVx, targetVz, subDt, accelConfigScratch);
       simVx = nextVel.vx;
       simVz = nextVel.vz;
     } else {
@@ -1121,8 +1887,8 @@ export function stepPlayerPhysics(
     // Resolve elevator door closure (keep player inside moving cab or outside closed shaft)
     for (const el of world.elevators) {
       if (el.doorProgress < 0.72) {
-        const insideX = state.x >= el.minX && state.x <= el.maxX;
-        const insideZ = state.z >= el.minZ && state.z <= el.maxZ;
+        const insideX = x >= el.minX && x <= el.maxX;
+        const insideZ = z >= el.minZ && z <= el.maxZ;
         if (insideX && insideZ && Math.abs(el.currentY - y) < 1.2) {
           // Keep player safely inside moving elevator cab
           x = Math.max(el.minX + movementRadius, Math.min(el.maxX - movementRadius, x));
@@ -1131,12 +1897,13 @@ export function stepPlayerPhysics(
       }
     }
 
-    // 3 relaxation iterations resolve corner contacts cleanly without jitter/tunneling
+    // 4 relaxation iterations resolve multi-surface & corner contacts cleanly without jitter/tunneling.
     const feetCheckY = y + MAX_STEP_HEIGHT_M * 0.55;
     const movementHeight = vehicleMode ? VEHICLE_COLLISION_HEIGHT_M : PLAYER_HEIGHT_M;
     const headCheckY = y + movementHeight - 0.08;
+    let projectedContact = false;
 
-    for (let iter = 0; iter < 3; iter++) {
+    for (let iter = 0; iter < COLLISION_RELAXATION_PASSES; iter++) {
       let anyHit = false;
       for (const c of nearbySolidColliders) {
         if (!isColliderActive(c, doorMap)) continue;
@@ -1146,15 +1913,111 @@ export function stepPlayerPhysics(
         if (res.hit) {
           x = res.x;
           z = res.z;
+          lastContactNx = res.nx;
+          lastContactNz = res.nz;
+          if (needsSubsteppedIntegration && (res.nx !== 0 || res.nz !== 0)) {
+            const vn = simVx * res.nx + simVz * res.nz;
+            if (vn < 0) {
+              simVx -= vn * res.nx;
+              simVz -= vn * res.nz;
+              projectedContact = true;
+            }
+          }
           anyHit = true;
+        }
+      }
+      if (hasCylinders) {
+        for (const cyl of extraCylinders!) {
+          if (!isColliderActive(cyl, doorMap)) continue;
+          if (cyl.maxY <= feetCheckY || cyl.minY >= headCheckY) continue;
+          const res = pushCircleOutOfCylinderXZ(x, z, movementRadius, cyl, collisionResultScratch);
+          if (res.hit) {
+            x = res.x;
+            z = res.z;
+            lastContactNx = res.nx;
+            lastContactNz = res.nz;
+            if (needsSubsteppedIntegration && (res.nx !== 0 || res.nz !== 0)) {
+              const vn = simVx * res.nx + simVz * res.nz;
+              if (vn < 0) {
+                simVx -= vn * res.nx;
+                simVz -= vn * res.nz;
+                projectedContact = true;
+              }
+            }
+            anyHit = true;
+          }
+        }
+      }
+      if (hasOBBs) {
+        for (const box of extraOBBs!) {
+          if (!isColliderActive(box, doorMap)) continue;
+          if (box.maxY <= feetCheckY || box.minY >= headCheckY) continue;
+          const res = pushCircleOutOfOBBXZ(x, z, movementRadius, box, collisionResultScratch);
+          if (res.hit) {
+            x = res.x;
+            z = res.z;
+            lastContactNx = res.nx;
+            lastContactNz = res.nz;
+            if (needsSubsteppedIntegration && (res.nx !== 0 || res.nz !== 0)) {
+              const vn = simVx * res.nx + simVz * res.nz;
+              if (vn < 0) {
+                simVx -= vn * res.nx;
+                simVz -= vn * res.nz;
+                projectedContact = true;
+              }
+            }
+            anyHit = true;
+          }
+        }
+      }
+      if (hasCapsules) {
+        for (const cap of extraCapsules!) {
+          if (!isColliderActive(cap, doorMap)) continue;
+          const res = pushCapsuleOutOfCapsule3D(x, y, z, movementRadius, movementHeight, cap, collisionResultScratch);
+          if (res.hit) {
+            x = res.x;
+            z = res.z;
+            lastContactNx = res.nx;
+            lastContactNz = res.nz;
+            if (needsSubsteppedIntegration && (res.nx !== 0 || res.nz !== 0)) {
+              const vn = simVx * res.nx + simVz * res.nz;
+              if (vn < 0) {
+                simVx -= vn * res.nx;
+                simVz -= vn * res.nz;
+                projectedContact = true;
+              }
+            }
+            anyHit = true;
+          }
+        }
+      }
+      if (hasConvex) {
+        for (const poly of extraConvex!) {
+          if (!isColliderActive(poly, doorMap)) continue;
+          if (poly.maxY <= feetCheckY || poly.minY >= headCheckY) continue;
+          const res = pushCircleOutOfConvexPolygonXZ(x, z, movementRadius, poly, collisionResultScratch);
+          if (res.hit) {
+            x = res.x;
+            z = res.z;
+            lastContactNx = res.nx;
+            lastContactNz = res.nz;
+            if (needsSubsteppedIntegration && (res.nx !== 0 || res.nz !== 0)) {
+              const vn = simVx * res.nx + simVz * res.nz;
+              if (vn < 0) {
+                simVx -= vn * res.nx;
+                simVz -= vn * res.nz;
+                projectedContact = true;
+              }
+            }
+            anyHit = true;
+          }
         }
       }
       if (!anyHit) break;
     }
 
-    // Re-sync velocity when a solid obstruction clipped horizontal displacement
-    // so momentum never accumulates invisibly into walls or closed doors.
-    if (needsSubsteppedIntegration && subDt > 1e-6) {
+    // Re-sync velocity if a tight wedge blocked displacement without a clean sliding normal.
+    if (needsSubsteppedIntegration && subDt > 1e-6 && !projectedContact) {
       const displacedX = x - stepStartX;
       const displacedZ = z - stepStartZ;
       const expectedStepDist = Math.hypot(simVx * subDt, simVz * subDt);
@@ -1165,24 +2028,38 @@ export function stepPlayerPhysics(
       }
     }
 
-    // Ground & stair/elevator vertical support snapping + gravity
+    // Ground & stair/elevator vertical support snapping + gravity.
+    // Slightly widen downward snap tolerance when descending at dash/vehicle speeds
+    // while already grounded so steep ramps/stairs never trigger micro-bounce chatter.
     const support = sampleSupportY(x, y, z, world, baseGroundY, movementRadius, supportSampleScratch);
-    if (y <= support.supportY + 0.08 && vy <= 0) {
+    const snapTolerance =
+      (ridingElevatorId !== null || subGrounded || vy === 0) &&
+      (vehicleMode || dashActive || isRunning)
+        ? Math.max(0.08, MAX_STEP_HEIGHT_M * 0.45)
+        : 0.08;
+    if (y <= support.supportY + snapTolerance && vy <= 0) {
       y = support.supportY;
       vy = 0;
       ridingElevatorId = support.elevatorId;
+      subGrounded = true;
+      activeSurfaceProps = getSurfacePhysics(support.surface);
     } else if (support.elevatorId && ridingElevatorId === support.elevatorId) {
       y = support.supportY;
       vy = 0;
+      subGrounded = true;
+      activeSurfaceProps = getSurfacePhysics(support.surface);
     } else {
-      vy -= GRAVITY_MPS2 * subDt;
+      vy = Math.max(TERMINAL_VELOCITY_MPS, vy - GRAVITY_MPS2 * subDt);
       y += vy * subDt;
       if (y <= support.supportY) {
         y = support.supportY;
         vy = 0;
         ridingElevatorId = support.elevatorId;
+        subGrounded = true;
+        activeSurfaceProps = getSurfacePhysics(support.surface);
       } else {
         ridingElevatorId = null;
+        subGrounded = false;
       }
     }
 
@@ -1217,15 +2094,39 @@ export function stepPlayerPhysics(
     ridingElevatorId = finalSupport.elevatorId;
   }
 
+  // Evaluate non-solid TriggerVolumes (omitted when world has no triggers or none active).
+  let activeTriggerIds: string[] | undefined;
+  if (world.triggers && world.triggers.length > 0) {
+    const trigRadius = vehicleMode ? VEHICLE_COLLISION_RADIUS_M : PLAYER_RADIUS_M;
+    const trigHeight = vehicleMode ? VEHICLE_COLLISION_HEIGHT_M : PLAYER_HEIGHT_M;
+    const scratchIds = stepScratch.activeTriggerIds;
+    scratchIds.length = 0;
+    for (const t of world.triggers) {
+      if (
+        x + trigRadius >= t.minX &&
+        x - trigRadius <= t.maxX &&
+        z + trigRadius >= t.minZ &&
+        z - trigRadius <= t.maxZ &&
+        y + trigHeight >= t.minY &&
+        y <= t.maxY
+      ) {
+        scratchIds.push(t.id);
+      }
+    }
+    if (scratchIds.length > 0) {
+      activeTriggerIds = scratchIds.slice();
+    }
+  }
+
   const actualVx = (x - startX) / dt;
   const actualVz = (z - startZ) / dt;
   const nextYaw = vehicleMode
     ? vehicleYaw
     : input.controlScheme === 'camera-relative'
-      ? updateCharacterHeading(state.yaw, worldMove, 'camera-relative', basisYaw, dt, input.turnLambda)
-      : state.yaw;
+      ? updateCharacterHeading(safeYaw, worldMove, 'camera-relative', basisYaw, dt, input.turnLambda)
+      : safeYaw;
 
-  return {
+  const result: PlayerPhysicsState = {
     x,
     y,
     z,
@@ -1233,7 +2134,7 @@ export function stepPlayerPhysics(
     vy,
     vz: needsSubsteppedIntegration ? simVz : actualVz,
     yaw: nextYaw,
-    pitch: state.pitch,
+    pitch: safePitch,
     grounded,
     ridingElevatorId,
     speedMps: Math.hypot(actualVx, actualVz),
@@ -1242,5 +2143,13 @@ export function stepPlayerPhysics(
     dashCooldownRemainingSec,
     dashDirX: dashRemainingSec > 0 ? dashDirX : 0,
     dashDirZ: dashRemainingSec > 0 ? dashDirZ : 0,
+    groundSurface: finalSupport.surface,
+    groundNormalY: finalSupport.normalY,
+    lastContactNormalX: lastContactNx,
+    lastContactNormalZ: lastContactNz,
   };
+  if (activeTriggerIds) {
+    result.activeTriggerIds = activeTriggerIds;
+  }
+  return result;
 }

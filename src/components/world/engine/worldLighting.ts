@@ -25,7 +25,7 @@ export interface AppliedLightingState {
 }
 
 /**
- * Applies unified 3-point cel-shaded lighting, fog, sky dome, and courtyard
+ * Applies unified physically based architectural lighting, fog, sky dome, and
  * ground palette directly from `NOCTURNE_LIGHTING_PRESETS`.
  */
 export function applyWorldLightingPreset(

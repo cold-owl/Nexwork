@@ -48,6 +48,27 @@ export function resolveArchitecturalPbrTextureSize(input: {
   return 128;
 }
 
+export type ArchitecturalGlassTier = 'standard' | 'physical' | 'ultra';
+
+/**
+ * Selects progressive MeshPhysicalMaterial glazing features per rendering tier.
+ * Software WebGL/mobile/performance stay on lightweight clearcoated alpha glass;
+ * balanced enables reflective/iridescent clearcoat; high/ultra enable selective
+ * transmission and volumetric thickness on hero layered glass facades.
+ */
+export function resolveArchitecturalGlassTier(input: {
+  qualityProfileId: WorldGraphicsQualityProfile;
+  isSoftwareGl: boolean;
+}): ArchitecturalGlassTier {
+  if (input.isSoftwareGl || input.qualityProfileId === 'mobile' || input.qualityProfileId === 'performance') {
+    return 'standard';
+  }
+  if (input.qualityProfileId === 'high' || input.qualityProfileId === 'ultra') {
+    return 'ultra';
+  }
+  return 'physical';
+}
+
 export interface WorldGraphicsPreset {
   toneMapping: 'aces-filmic' | 'none';
   toneMappingExposure: number;

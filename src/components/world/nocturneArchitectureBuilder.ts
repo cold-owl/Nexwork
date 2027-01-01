@@ -174,6 +174,9 @@ function pickPalette(spec: MegabuildingSpec, mats: NocturneMaterialLibrary) {
     floorMat: mats[r.floor],
     interiorWall: mats[r.interiorWall],
     roof: mats.districtRoofs[spec.districtId],
+    cladding: mats.districtCladding[spec.districtId],
+    facade: mats.districtFacades[spec.districtId],
+    upholstery: mats.districtUpholstery[spec.districtId],
     accent: mats.districtAccents[spec.districtId],
   };
 }
@@ -483,9 +486,9 @@ export function buildEnclosedMegabuildingShell(
   for (const sgn of [-1, 1]) {
     const pierX = sgn * (porticoWidth * 0.5 - 1.1);
     addScaledBox(porticoGroup, unitBox, 1.56, porticoH + 0.08, 1.56, pal.trim, pierX, porticoH * 0.5, porticoDepth - 1.1, true, true);
-    addScaledBox(porticoGroup, unitBox, 2.24, 0.52, 2.24, pal.secondary, pierX, 0.26, porticoDepth - 1.1, true, true);
-    addScaledBox(porticoGroup, unitBox, 1.88, 0.14, 1.88, pal.fin, pierX, 0.58, porticoDepth - 1.1, true, false);
-    addScaledBox(porticoGroup, unitBox, 0.16, porticoH - 1.2, 0.12, pal.fin, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.3, false, false);
+    addScaledBox(porticoGroup, unitBox, 2.24, 0.52, 2.24, mats.highDensityStructural, pierX, 0.26, porticoDepth - 1.1, true, true);
+    addScaledBox(porticoGroup, unitBox, 1.88, 0.14, 1.88, mats.polishedMetalTrim, pierX, 0.58, porticoDepth - 1.1, true, false);
+    addScaledBox(porticoGroup, unitBox, 0.16, porticoH - 1.2, 0.12, mats.carbonComposite, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.3, false, false);
     addScaledBox(porticoGroup, unitBox, 0.06, porticoH - 1.8, 0.05, pal.accent, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.24, false, false);
 
     const bolX = sgn * (spec.doorWidthM * 0.5 + 2.05);
@@ -522,11 +525,11 @@ export function buildEnclosedMegabuildingShell(
   disposables.push(signTex);
   const signMat = new THREE.MeshStandardMaterial({
     map: signTex,
-    roughness: 0.22,
-    metalness: 0.3,
+    roughness: 0.72,
+    metalness: 0.05,
     emissive: new THREE.Color('#c8e8ff'),
     emissiveMap: signTex,
-    emissiveIntensity: 0.42,
+    emissiveIntensity: 0.46,
   });
   disposables.push(signMat);
   const signMesh = new THREE.Mesh(trackGeo(geos, new THREE.PlaneGeometry(signW, signH)), signMat);
@@ -627,12 +630,12 @@ export function buildEnclosedMegabuildingShell(
   if (spec.style === 'rotunda-civic') {
     // CENTRAL NEXUS — Monumental Futuristic City Hub: sculptural cathedral dome, exoskeleton arches,
     // double cantilevered observation halos, flaring aerodynamic core spire, and 4 corner transit pylons
-    const drumBase = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(20.6, 22.8, 3.6, 32)), pal.secondary);
+    const drumBase = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(20.6, 22.8, 3.6, 32)), pal.cladding);
     drumBase.position.set(0, h + 2.0, 0);
     lod3Group.add(drumBase);
     const drum = new THREE.Mesh(
       trackGeo(geos, new THREE.CylinderGeometry(18.6, 19.6, 11.0, 32, 1, true)),
-      mats.structuralGlass,
+      mats.layeredGlassFacade,
     );
     drum.position.set(0, h + 8.6, 0);
     lod3Group.add(drum);
@@ -640,14 +643,14 @@ export function buildEnclosedMegabuildingShell(
       const a = (mi / 20) * Math.PI * 2;
       shellBatcher.addBox(unitBox, pal.fin, 0.48, 11.4, 0.9, Math.cos(a) * 19.0, h + 8.6, Math.sin(a) * 19.0, { rotY: -a, castShadow: true, receiveShadow: false });
     }
-    const ringTop = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(19.0, 1.15, 10, 48)), mats.titanium);
+    const ringTop = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(19.0, 1.15, 10, 48)), mats.polishedMetalTrim);
     ringTop.rotation.x = Math.PI / 2;
     ringTop.position.set(0, h + 14.0, 0);
     lod3Group.add(ringTop);
     // Luminous sculpted civic cupola dome cradled inside exoskeleton ribs
     const dome = new THREE.Mesh(
       trackGeo(geos, new THREE.SphereGeometry(18.4, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.5)),
-      mats.satinAluminium,
+      mats.reflectiveGlass,
     );
     dome.position.set(0, h + 13.8, 0);
     dome.scale.set(1, 0.86, 1);
@@ -666,7 +669,7 @@ export function buildEnclosedMegabuildingShell(
     skyHalo.rotation.x = Math.PI / 2;
     skyHalo.position.set(0, h + 44.0, 0);
     lod3Group.add(skyHalo);
-    const skyHaloGlass = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(26.8, 25.0, 4.4, 36, 1, true)), mats.structuralGlass);
+    const skyHaloGlass = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(26.8, 25.0, 4.4, 36, 1, true)), mats.smartGlass);
     skyHaloGlass.position.set(0, h + 46.6, 0);
     lod3Group.add(skyHaloGlass);
     const accentHalo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(27.4, 0.42, 6, 48)), pal.accent);
@@ -674,15 +677,15 @@ export function buildEnclosedMegabuildingShell(
     accentHalo.position.set(0, h + 44.0, 0);
     lod3Group.add(accentHalo);
     // Mid observation disc halo
-    const midHalo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(16.2, 1.25, 8, 36)), mats.titanium);
+    const midHalo = new THREE.Mesh(trackGeo(geos, new THREE.TorusGeometry(16.2, 1.25, 8, 36)), mats.polishedMetalTrim);
     midHalo.rotation.x = Math.PI / 2;
     midHalo.position.set(0, h + 68.0, 0);
     lod3Group.add(midHalo);
     // Soaring tiered crystalline central spire core with 4 flaring wing-fins
-    const midCore = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(7.2, 11.4, 42, 12)), mats.arcologyCladding);
+    const midCore = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(7.2, 11.4, 42, 12)), pal.facade);
     midCore.position.set(0, h + 44.0, 0);
     lod3Group.add(midCore);
-    const upperCore = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(3.6, 7.0, 38, 12)), mats.structuralGlass);
+    const upperCore = new THREE.Mesh(trackGeo(geos, new THREE.CylinderGeometry(3.6, 7.0, 38, 12)), mats.illuminatedGlass);
     upperCore.position.set(0, h + 80.0, 0);
     lod3Group.add(upperCore);
     for (let fi = 0; fi < 4; fi++) {
@@ -1542,16 +1545,16 @@ export function buildMegabuildingInterior(
   }
   const cabGroup = new THREE.Group();
   cabGroup.position.set(elCx, 0, elCz);
-  addScaledBox(cabGroup, unitBox, elW - 0.35, 0.22, elD - 0.35, pal.floorMat, 0, 0.11, 0, false, true);
-  addScaledBox(cabGroup, unitBox, elW - 0.35, 0.26, elD - 0.35, pal.trim, 0, 2.85, 0, false, false);
+  addScaledBox(cabGroup, unitBox, elW - 0.35, 0.22, elD - 0.35, mats.rubberFloor, 0, 0.11, 0, false, true);
+  addScaledBox(cabGroup, unitBox, elW - 0.35, 0.26, elD - 0.35, mats.polishedMetalTrim, 0, 2.85, 0, false, false);
   addScaledBox(cabGroup, unitBox, elW - 0.6, 0.08, elD - 0.6, mats.lightPrimaryWarm, 0, 2.68, 0, false, false);
-  addScaledBox(cabGroup, unitBox, 0.12, 2.6, elD - 0.4, mats.clearGlass, elW * 0.5 - 0.22, 1.45, 0, false, false);
-  addScaledBox(cabGroup, unitBox, elW - 0.4, 2.6, 0.12, mats.clearGlass, 0, 1.45, -elD * 0.5 + 0.22, false, false);
-  addScaledBox(cabGroup, unitBox, elW - 0.4, 2.6, 0.12, mats.clearGlass, 0, 1.45, elD * 0.5 - 0.22, false, false);
+  addScaledBox(cabGroup, unitBox, 0.12, 2.6, elD - 0.4, mats.smartGlass, elW * 0.5 - 0.22, 1.45, 0, false, false);
+  addScaledBox(cabGroup, unitBox, elW - 0.4, 2.6, 0.12, mats.smartGlass, 0, 1.45, -elD * 0.5 + 0.22, false, false);
+  addScaledBox(cabGroup, unitBox, elW - 0.4, 2.6, 0.12, mats.smartGlass, 0, 1.45, elD * 0.5 - 0.22, false, false);
   const elDoorGeo = trackGeo(ownedGeos, new THREE.BoxGeometry(0.1, 2.45, (elD - 0.6) * 0.5));
-  const doorLeft = new THREE.Mesh(elDoorGeo, pal.trim);
+  const doorLeft = new THREE.Mesh(elDoorGeo, mats.machinedSteel);
   doorLeft.position.set(-elW * 0.5 + 0.22, 1.38, -(elD - 0.6) * 0.25);
-  const doorRight = new THREE.Mesh(elDoorGeo, pal.trim);
+  const doorRight = new THREE.Mesh(elDoorGeo, mats.machinedSteel);
   doorRight.position.set(-elW * 0.5 + 0.22, 1.38, (elD - 0.6) * 0.25);
   cabGroup.add(doorLeft, doorRight);
   interiorGroup.add(cabGroup);

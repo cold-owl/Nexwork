@@ -156,17 +156,51 @@ export function applyTextureBudget(
 ): void {
   const tier = ASSET_TIER_BUDGETS[opts.profileId];
   const useMipmaps = opts.allowMipmapsOverride ?? tier.allowMipmaps;
-  tex.anisotropy = resolveAnisotropyForTier(
+  const nextAnisotropy = resolveAnisotropyForTier(
     opts.profileId,
     opts.rendererMaxAnisotropy,
     opts.assetMaxAnisotropy,
   );
-  tex.generateMipmaps = useMipmaps;
-  tex.minFilter = useMipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.colorSpace =
+  const nextMinFilter = useMipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  const nextMagFilter = THREE.LinearFilter;
+  const nextColorSpace =
     opts.colorSpace === 'srgb' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  const changed =
+    tex.anisotropy !== nextAnisotropy ||
+    tex.generateMipmaps !== useMipmaps ||
+    tex.minFilter !== nextMinFilter ||
+    tex.magFilter !== nextMagFilter ||
+    tex.colorSpace !== nextColorSpace;
+  if (!changed) return;
+  tex.anisotropy = nextAnisotropy;
+  tex.generateMipmaps = useMipmaps;
+  tex.minFilter = nextMinFilter;
+  tex.magFilter = nextMagFilter;
+  tex.colorSpace = nextColorSpace;
   tex.needsUpdate = true;
+}
+
+/** Explicit PBR slot color-space classifier (sRGB only for color/emissive; linear for all data maps). */
+export function classifyMaterialTextureColorSpace(
+  material: THREE.Material,
+  tex: THREE.Texture,
+): WorldAssetColorSpace {
+  const mat = material as THREE.MeshStandardMaterial & THREE.MeshPhysicalMaterial;
+  if (tex === mat.map || tex === mat.emissiveMap) return 'srgb';
+  if (
+    tex === mat.normalMap ||
+    tex === mat.roughnessMap ||
+    tex === mat.metalnessMap ||
+    tex === mat.aoMap ||
+    tex === mat.bumpMap ||
+    tex === mat.displacementMap ||
+    tex === mat.alphaMap ||
+    tex === mat.clearcoatRoughnessMap ||
+    tex === mat.clearcoatNormalMap
+  ) {
+    return 'linear';
+  }
+  return 'linear';
 }
 
 function measureObject3DGpuBytes(root: THREE.Object3D): {
@@ -195,7 +229,7 @@ function measureObject3DGpuBytes(root: THREE.Object3D): {
         if (!seenMat.has(m)) {
           seenMat.add(m);
           for (const value of Object.values(m)) {
-            if (value && typeof value === 'object' && 'isTexture' in value) {
+            if (value && typeof value === 'object' && (value as THREE.Texture).isTexture === true) {
               const t = value as THREE.Texture;
               if (!seenTex.has(t)) {
                 seenTex.add(t);
@@ -277,6 +311,8 @@ export function createWorldAssetPipeline(
     );
   };
 
+  const warmTextureEntries = new Map<string, Array<{ tex: THREE.Texture; colorSpace: WorldAssetColorSpace; assetMaxAnisotropy?: number; allowMipmapsOverride?: boolean }>>();
+
   const cache = new AssetCacheManager<OwnedWorldAsset>(
     {
       maxCached:
@@ -292,6 +328,7 @@ export function createWorldAssetPipeline(
         }
       },
       onEvict: (asset) => {
+        warmTextureEntries.delete(asset.id);
         const meta = metaById.get(asset.id);
         if (meta) {
           meta.status = 'disposed';
@@ -343,25 +380,31 @@ export function createWorldAssetPipeline(
       const gltf = await loader.loadAsync(spec.localPath);
       const root = gltf.scene;
       root.name = spec.id;
-      // Apply tier anisotropy/mipmap budget to any embedded textures
+      // Apply tier anisotropy/mipmap budget to every embedded PBR texture slot
+      const trackedTextures: Array<{ tex: THREE.Texture; colorSpace: WorldAssetColorSpace }> = [];
+      const seenTex = new Set<THREE.Texture>();
       root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           for (const m of mats) {
             for (const val of Object.values(m)) {
-              if (val instanceof THREE.Texture) {
-                const stdMat = m as THREE.MeshStandardMaterial;
-                const isColorTex = val === stdMat.map || val === stdMat.emissiveMap;
+              if (val instanceof THREE.Texture && !seenTex.has(val)) {
+                seenTex.add(val);
+                const cs = classifyMaterialTextureColorSpace(m, val);
                 applyTextureBudget(val, {
                   profileId,
                   rendererMaxAnisotropy: maxAnisotropy,
-                  colorSpace: isColorTex ? 'srgb' : 'linear',
+                  colorSpace: cs,
                 });
+                trackedTextures.push({ tex: val, colorSpace: cs });
               }
             }
           }
         }
       });
+      if (trackedTextures.length > 0) {
+        warmTextureEntries.set(spec.id, trackedTextures);
+      }
       const stats = measureObject3DGpuBytes(root);
       return {
         id: spec.id,
@@ -399,6 +442,14 @@ export function createWorldAssetPipeline(
         assetMaxAnisotropy: spec.budget.maxAnisotropy,
         allowMipmapsOverride: spec.budget.mipmaps ?? tier.allowMipmaps,
       });
+      warmTextureEntries.set(spec.id, [
+        {
+          tex,
+          colorSpace: spec.colorSpace,
+          assetMaxAnisotropy: spec.budget.maxAnisotropy,
+          allowMipmapsOverride: spec.budget.mipmaps ?? tier.allowMipmaps,
+        },
+      ]);
       const estBytes = estimateTextureBytes(
         tex,
         spec.budget.textureWidth ?? 256,
@@ -605,6 +656,18 @@ export function createWorldAssetPipeline(
       maxCached: tier.maxResidentModels + tier.maxResidentTextures,
       maxBudgetBytes: tier.maxGpuMemoryBytes,
     });
+    // Live-update anisotropy & mipmap policy across all warm cached textures (idempotent)
+    for (const entries of warmTextureEntries.values()) {
+      for (const entry of entries) {
+        applyTextureBudget(entry.tex, {
+          profileId,
+          rendererMaxAnisotropy: maxAnisotropy,
+          colorSpace: entry.colorSpace,
+          assetMaxAnisotropy: entry.assetMaxAnisotropy,
+          allowMipmapsOverride: entry.allowMipmapsOverride,
+        });
+      }
+    }
     emitSnapshot();
   };
 
@@ -682,6 +745,7 @@ export function createWorldAssetPipeline(
     disposed = true;
     inFlight.clear();
     inFlightRetainCounts.clear();
+    warmTextureEntries.clear();
     cache.disposeAll();
     dracoLoader?.dispose();
     ktx2Loader?.dispose();

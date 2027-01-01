@@ -210,7 +210,7 @@ export interface ArchitectureKitResources {
 }
 
 export function createArchitectureKitResources(
-  _lib: NocturneMaterialLibrary,
+  lib: NocturneMaterialLibrary,
 ): ArchitectureKitResources {
   const disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
@@ -220,6 +220,11 @@ export function createArchitectureKitResources(
   const trackMat = <T extends THREE.Material>(m: T): T => {
     disposables.push(m);
     return m;
+  };
+  const tintFrom = <T extends THREE.MeshStandardMaterial>(base: T, hex: number): T => {
+    const cloned = base.clone() as T;
+    cloned.color.setHex(hex);
+    return trackMat(cloned);
   };
 
   const pbr = (
@@ -240,7 +245,7 @@ export function createArchitectureKitResources(
     );
 
   const bookPalette = [0x3b5c7d, 0x2c4b59, 0x4b4668, 0x73634a, 0x2d3f54, 0x4f4448];
-  const bookMats = bookPalette.map((hex) => pbr(hex, 0.72, 0.05));
+  const bookMats = bookPalette.map((hex) => tintFrom(lib.mattePolymer, hex));
 
   return {
     geos: {
@@ -252,29 +257,29 @@ export function createArchitectureKitResources(
       bollDodec: trackGeo(new THREE.DodecahedronGeometry(0.5, 1)),
     },
     mats: {
-      foliageDeep: pbr(0x1f4f38, 0.84, 0.0),
-      foliageMid: pbr(0x2c6648, 0.82, 0.0),
-      foliageBright: pbr(0x3e7d58, 0.8, 0.0),
-      soil: pbr(0x22262e, 0.92, 0.0),
-      ceramic: pbr(0xd4dce6, 0.34, 0.18),
-      upholsterySlate: pbr(0x2e3a4d, 0.72, 0.06),
-      upholsteryMoss: pbr(0x2c4d44, 0.74, 0.05),
-      upholsteryPlum: pbr(0x413859, 0.72, 0.06),
-      serverBody: pbr(0x182130, 0.38, 0.72),
-      serverTrim: pbr(0x3a4d68, 0.28, 0.82),
+      foliageDeep: tintFrom(lib.foliageCanopy, 0x1f4f38),
+      foliageMid: tintFrom(lib.foliageCanopy, 0x2c6648),
+      foliageBright: tintFrom(lib.foliageCanopy, 0x3e7d58),
+      soil: pbr(0x22262e, 0.94, 0.0),
+      ceramic: tintFrom(lib.ceramicPanel, 0xd4dce6),
+      upholsterySlate: tintFrom(lib.upholsteryFabric, 0x2e3a4d),
+      upholsteryMoss: tintFrom(lib.upholsteryFabric, 0x2c4d44),
+      upholsteryPlum: tintFrom(lib.upholsteryFabric, 0x413859),
+      serverBody: tintFrom(lib.paintedIndustrial, 0x1e293b),
+      serverTrim: tintFrom(lib.carbonComposite, 0x3a4d68),
       ledCyan: trackMat(new THREE.MeshBasicMaterial({ color: 0x38d6f5 })),
       ledAmber: trackMat(new THREE.MeshBasicMaterial({ color: 0xf59e3d })),
       ledGreen: trackMat(new THREE.MeshBasicMaterial({ color: 0x34d399 })),
-      trophyGold: pbr(0xd4a84f, 0.22, 0.92, 0xc78d2c, 0.06),
-      trophySilver: pbr(0xc8d4e3, 0.18, 0.94),
-      pedestalMarble: pbr(0x2a3548, 0.32, 0.35),
+      trophyGold: pbr(0xd4a84f, 0.16, 0.94, 0xc78d2c, 0.06),
+      trophySilver: tintFrom(lib.polishedMetalTrim, 0xdce6f2),
+      pedestalMarble: tintFrom(lib.interiorFlooring, 0x46546b),
       displayScreen: trackMat(new THREE.MeshBasicMaterial({ color: 0x0e1626 })),
-      pinPaper: pbr(0xdce6f2, 0.65, 0.04),
-      chalkBoard: pbr(0x182436, 0.42, 0.25),
-      rugNeutral: pbr(0x263144, 0.88, 0.02),
-      lampShade: pbr(0xeef6ff, 0.22, 0.1, 0x99d6ff, 0.38),
-      slateDark: pbr(0x1b2434, 0.44, 0.42),
-      ceilingBaffle: pbr(0x28354a, 0.4, 0.56),
+      pinPaper: pbr(0xdce6f2, 0.72, 0.0),
+      chalkBoard: tintFrom(lib.mattePolymer, 0x182436),
+      rugNeutral: tintFrom(lib.upholsteryFabric, 0x2c384c),
+      lampShade: pbr(0xeef6ff, 0.22, 0.04, 0x99d6ff, 0.38),
+      slateDark: tintFrom(lib.highDensityStructural, 0x263144),
+      ceilingBaffle: tintFrom(lib.ceilingAcoustic, 0x34435a),
     },
     bookMats,
     rugMatCache: new Map(),

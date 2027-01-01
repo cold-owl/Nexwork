@@ -1,7 +1,7 @@
-# NOCTURNE World Audit — Phase 0, Phase 4 & Phase 5
+# NOCTURNE World Audit — Phase 0, Phase 4, Phase 5 & Phase 6 (Futuristic Megacity PBR)
 
-**Date:** 2026-12-30  
-**Scope:** Evidence-based audit across the World runtime (21 core modules, tests, and Playwright specs), 12 failure modes, 5 responsive viewports (`1920×1080`, `1440×900`, `1280×720`, `390×844`, `360×800`), 15 user scenarios, building/asset standards (Phase 4), and unified *Architectural Sketchbook & Painted Gouache* art direction (Phase 5).
+**Date:** 2026-12-31  
+**Scope:** Evidence-based audit across the World runtime (21 core modules, tests, and Playwright specs), 5 responsive viewports, building/asset standards (Phase 4), art direction (note: active World builders now use **Next-Generation Sci-Fi Megacity PBR** — `MeshStandardMaterial` + `MeshPhysicalMaterial` with clearcoat glazing and ACES Filmic tone mapping, enforced by `src/lib/phase5ArtDirectionAudit.test.ts`), and **Phase 6** visual verification across aerial, street-level, district plaza, and Day/Evening/Night screenshots.
 
 > **Environment / Git / CI Boundary**  
 > This workspace does **not** contain a `.git` directory (`fatal: not a git repository`), and no GitHub CLI/API credentials are available. Remote GitHub Actions runs cannot be fetched and commits cannot be pushed to `main` from this container. `.github/workflows/ci.yml` and `.github/workflows/refresh-bun-lock.yml` were inspected on disk; local CI equivalents were executed directly:
@@ -189,4 +189,140 @@ All **6 Phase 0 P0 blockers** remain fixed and regression-tested. Three previous
 1. **Phase 0 (Done):** P0 blockers, hover vehicle mechanics, handoff, shortcuts, choreography dash/jump, `activeMotion`, WebGL blur removal.
 2. **Phase 4 (Done):** Building standard, bridge ramps, railings, vault canopies, textured lawns, atrium displays, signage.
 3. **Phase 5 (Done here):** Unified 4-band toon materials across vehicle/character/architecture, live time-of-day toon ramp sync, daylight emissive budgets, mineral-gouache accents, zero panel `backdrop-blur`, regression test suite.
-4. **Next — Phase 6 (Optional Polish):** `P1-UX-1` start-screen framing/CTA parity, `P2-CAM-1` transition curve tuning, `P3-CLN-1` remove unreferenced `nocturneMegastructures.ts` & `createWorldPalette()`.
+4. **Phase 6 (Done — 2026-12-31):** Visual audit and targeted fixes for the futuristic PBR megacity redesign (see section below).
+
+---
+
+## Phase 6 — Futuristic Megacity PBR Visual Audit & Remediation (2026-12-31)
+
+> **Art Direction Note:** Active World builders (`nocturneMaterials.ts`, `nocturneMasterplanBuilder.ts`, `nocturneArchitectureBuilder.ts`, `hoverVehicleMesh.ts`, `localPlayerCharacterMesh.ts`) use **Next-Generation Sci-Fi Megacity PBR** (`MeshStandardMaterial` + `MeshPhysicalMaterial`, clearcoat glazing, ACES Filmic tone mapping). References above to `MeshToonMaterial` reflect the historical Phase 5 snapshot before the PBR migration verified by `src/lib/phase5ArtDirectionAudit.test.ts`.
+
+### Visual Defects Found in Rendered Screenshots & Fixed
+| Area | File(s) | Defect Observed | Fix Applied |
+| --- | --- | --- | --- |
+| Grand Ring Canal & Inner Parks | `src/components/world/nocturneMasterplanBuilder.ts` | Z-stacking clipped canal quay walls; inner oval parks felt sparse | Re-stacked ring elevations (`quay` at `-0.46` above `canalWater` `-0.58`); added crosswise stone walkways, travertine curbs, reflecting basins (8 parks), and denser multi-species groves (`30–42` trees/park). |
+| Gateway Sky-Arches | `src/components/world/nocturneMasterplanBuilder.ts` | Beacon rings appeared detached from the 4 cardinal arches | Added horizontal brushed-titanium structural tie-beams (`88×3.6×8.2` at `y = 72`) anchoring outer satin-aluminium and inner accent rings. |
+| Outer Skyscraper Silhouettes | `src/components/world/nocturneMasterplanBuilder.ts` | `archetype === 4` cantilevered towers looked top-heavy/detached; bloated `neonCyan` torus halos and translucent shafts repeated | Widened `archetype === 4` core (`0.54w × 0.58d`), tightened overhang (`0.14w` offset, `0.88w` upper deck), added counter-balancing lower terrace podium; shrank/de-emissived halos to slim `satinAluminium` collars; switched curved shafts to opaque `cityTowerFacade`. |
+| Family 1 Arcology Piers | `src/components/world/nocturneMasterplanBuilder.ts` | Leaning anchor piers appeared slightly thin relative to the sky-city ring | Widened pier geometry from `14×16` to `19×20`. |
+| Horizon Mountains | `src/components/world/nocturneMasterplanBuilder.ts` | Distant `Layer D` mountains disappeared outside `'far'` draw distance | Enabled `layerD.visible = opts.drawDistance !== 'near'`. |
+| Facades, Roads & Ground Tone | `src/components/world/nocturneMaterials.ts`, `src/lib/nocturneArtDirection.ts` | Daylight ground read overly blue; `applyTimeOfDay()` overrode `roadAsphalt` back to glossy mirror (`0.32/0.95`); low-res skyscraper facade grid caused blotchy windows | Shifted ground wash texture and `day.terrainTintHex` (`0xa2abb5`) to neutral cool architectural slate; fixed `applyTimeOfDay()` `roadAsphalt` roughness (`0.8/0.64/0.56`) and `envMapIntensity` (`0.32/0.45/0.52`); upgraded `createIllustratedCityFacade` to `12×36` crisp curtain-wall rhythm. |
+| Maglev Guideways | `src/components/world/nocturneTransitBuilder.ts` | Deck albedo glared in daylight | Toned guideway deck to `mats.travertine` / `mats.gunmetal`. |
+| Civic Promenade Joints | `src/components/world/nocturneMasterplanBuilder.ts` | Dark `polishedConcrete` expansion strips read like black cables across bright travertine | Replaced with slim `mats.sidewalkStone` joints (`0.025m` high, `0.08m` wide at `y = 0.205`). |
+| Portal Signage Glare | `src/components/world/nocturneArchitectureBuilder.ts` | Smoked-obsidian entrance plaques washed out under direct daylight specular glare | Adjusted `signMat` to `roughness: 0.72, metalness: 0.05, emissiveIntensity: 0.46` (within `NOCTURNE_MATERIAL_FAMILIES` daylight budget `0.48`). |
+
+### Verified Evidence (Round 3 — 2026-12-31)
+- **Unit & audit suites:** `npx --yes tsx --test src/lib/phase5ArtDirectionAudit.test.ts src/lib/nocturneArtDirection.test.ts src/lib/worldCityAudit.test.ts src/lib/phase4BuildingAudit.test.ts src/lib/geometryReconciliation.test.ts src/lib/worldAssetPipeline.test.ts` → **62/62 passed, 0 failed**.
+- **Local asset pipeline:** `node scripts/validate-world-assets.mjs` → **17 manifest assets (16 local files), 0 orphans, 0 external URLs, OK**.
+- **Compile & type check:** `compile_applet` (build succeeded) + `lint_applet` (`tsc --noEmit`, 0 errors).
+- **Rendered screenshots inspected in headless Chromium (`playwright-cli`, `1280×800`, 0 console errors / 0 warnings):**
+  - `.playwright-cli/audit-r3-day-aerial.png` — neutral cool-slate city ground, crisp dark matte-satin roads, grounded cantilevered towers, anchored gateway rings, enriched parks with walkways/ponds/trees, visible horizon mountains.
+  - `.playwright-cli/audit-r3-evening-aerial.png` — cobalt-to-amber dusk atmosphere with glowing windows and skybridges.
+  - `.playwright-cli/audit-r3-night-aerial.png` — cohesive midnight sapphire skyline (non-black ground, crisp window rhythm).
+  - `.playwright-cli/audit-r3-nexus-street.png` — Central Nexus Civic Hall plaza with subtle stone paving joints and crisp readable signage.
+  - `.playwright-cli/audit-r3-observatory-street.png` — Observatory Horizon Complex plaza with glare-free readable signage.
+  - `.playwright-cli/audit-r3-exchange-street.png` — Exchange Reserve Hall plaza with bronze-trimmed framing and visible interior escalator.
+
+### Remaining Notes / Honest Limits
+- Headless SwiftShader executes with `profile: "performance"` and `shadowMapSize: 0`; real-GPU crisp shadow maps and high-tier HDR environments require hardware WebGL verification.
+- Using `Locations → Walk` sets `syncRoute: false`, so the bottom-left HUD card continues displaying the active route label (`Central Nexus · Grand Arrival Atrium`) while the 3D viewport relocates to the chosen district plaza.
+- Direct navigation to `/projects` returns the 404 chamber route; districts are navigated via `/` map buttons, `Locations` drawer, or `/world?district=...`.
+
+---
+
+## Phase 7 — Engineering Audit: Physics, Camera, PBR Maps, Streaming & Memory Budgeting (2026-12-31)
+
+### Key Findings & Fixes Applied
+| Severity | Area | File(s) | Issue | Fix Applied |
+| --- | --- | --- | --- | --- |
+| High | Physics spatial grid | `src/lib/nocturnePhysics.ts` | Per-substep `${cellX}:${cellZ}` string-key allocations across `solidGrid`, `floorGrid`, `ceilingGrid` | Replaced with packed safe-integer cell keys `(cellX + 32768) * 65536 + (cellZ + 32768)`. |
+| High | Ramp/stair descent | `src/lib/nocturnePhysics.ts` | Fixed `0.08m` downward snap tolerance allowed micro-bounce chatter down steep ramps/stairs at dash/vehicle speeds | Added grounded high-speed snap stickiness (`max(0.08, MAX_STEP_HEIGHT_M * 0.45)`) while moving down support (`vy <= 0`). |
+| Medium | Elevator containment | `src/lib/nocturnePhysics.ts` | Moving closed-door elevator cab containment checked stale start-of-step `state.x`/`state.z` | Switched containment check to live substep coordinates `x`/`z`. |
+| High | Camera spatial grid & checks | `src/lib/thirdPersonCamera.ts` | String map keys on every camera sweep; duplicate identical `checkCameraVolumeClearance(focus, ...)` call in `pickBestFallbackPose`; redundant second `resolveThirdPersonCameraPose` when damping matched envelope | Packed numeric grid keys; cached focus clearance result; reused `fullPose` when `currentDistanceM` & `currentShoulderOffsetM` match `fullPose`. |
+| High | Streaming LOD popping & CPU | `src/lib/worldStreaming.ts` | Missing `previousDistrictBands` hysteresis caused boundary popping; `getMasterplanCenterWorld` called per tick; `Math.hypot` ran 1,800+ times/tick; LRU eviction sorted even with `0` cached cells | Added `previousDistrictBands` hysteresis (`HYSTERESIS_M = 18`); cached district centers; switched distance loops to `Math.sqrt(dx*dx + dz*dz)`; guarded eviction sort with `cachedCells > 0`. |
+| High | PBR roughness multiplier & map coverage | `src/components/world/nocturneMaterials.ts` | `architecturalMetalDetail` (`roughness: 0.26 * 0.525 = 0.136`) read as mirror chrome instead of brushed metal; stone/concrete/timber/road/alloy materials lacked shared `roughnessMap`/`aoMap` | Calibrated `architecturalMetalDetail` (`roughness: 0.52`, `metalness: 0.96` → effective `~0.27 / ~0.83`); shared `roughnessMap`/`aoMap`/`normalMap` via `withStonePbr` / `withMetalPbr` at **0 extra GPU texture allocations**; calibrated `roadAsphalt.roughness` in `applyTimeOfDay()`; added `estimateGpuMemoryBytes()`. |
+| High | Linear texture color space | `src/components/world/illustratedMaterials.ts` | `createToonGradient()` omitted explicit `THREE.NoColorSpace` | Explicitly set `tex.colorSpace = THREE.NoColorSpace`. |
+| Medium | Texture budget idempotency | `src/components/world/engine/worldAssetPipeline.ts` | `applyTextureBudget()` always set `tex.needsUpdate = true`, forcing redundant GPU re-uploads; loose `'isTexture' in value` check | Made `applyTextureBudget()` skip `needsUpdate` when unchanged; tightened check to `isTexture === true`. |
+| Low | Stale doc comment | `src/components/world/engine/worldLighting.ts` | JSDoc referenced "3-point cel-shaded lighting" | Updated comment to "physically based architectural lighting". |
+
+### Measurable Before vs. After CPU Benchmarks (Solo Apples-to-Apples Runs, `1601` colliders)
+| Benchmark | Baseline | After | Change |
+| --- | --- | --- | --- |
+| `stepPlayerPhysics` on-foot (10,000 steps) | `86.55 ms` | `77.31 ms` | **−10.7%** |
+| `stepPlayerPhysics` vehicle hitch (3,000 × 0.05s) | `26.27 ms` | `23.37 ms` | **−11.0%** |
+| `stepThirdPersonCamera` (4,000 steps) | `62.17 ms` | `48.84 ms` | **−21.4%** |
+| `NocturneWorldStreamer.update` (2,000 ticks) | `1244.25 ms` | `1120.31 ms` | **−10.0%** |
+
+> Separate corrected-field typed baseline run (`moveX`/`moveZ`/`run`/`vehicleMode` + `playerX`/`playerY`/`playerZ`/`playerYaw`/`playerPitch`): `onFoot10kStepsMs: 117.64`, `vehicle3kHitchStepsMs: 110.46`, `thirdPersonCam4kStepsMs: 258.52`, `streaming2kTicksMs: 1163.3`.
+
+### Verified Results
+- **Unit & regression suites:** **113 / 113 passed** across 12 test files including new `src/lib/nocturneEngineeringAudit.test.ts` (7 tests covering negative/positive numeric spatial grids, grounded high-speed ramp descent, closed elevator substep containment, district LOD hysteresis, camera `reuseFullPose` parity, idempotent `applyTextureBudget`, and PBR color-space/roughness calibration).
+- **Updated contract test:** `src/lib/phase4BuildingAudit.test.ts` accepts `withStonePbr` / `withMetalPbr` alongside `withPbrNormal`.
+- **Asset manifest validation:** `npm run assets:validate` → **17 manifest assets (16 local files), 0 orphans, 0 external URLs, OK**.
+- **Build & type check:** `compile_applet` (PASS) + `lint_applet` (`tsc --noEmit`, 0 errors).
+- **Visual verification (`playwright-cli`):** Fresh Day aerial (`.playwright-cli/eng-audit-day-clear.png`) and Night aerial (`.playwright-cli/eng-audit-night-clear.png`) captured after dev server restart — **0 console errors, 0 warnings**.
+
+### Remaining Notes / Dead Legacy Modules Documented
+- No `.git` directory exists in this workspace, so git branch/diff operations (`main`) could not be verified directly.
+- Legacy unreferenced modules noted without destructive removal: `createWorldPalette()` in `src/components/world/worldMaterials.ts` (enforced unused by `phase5ArtDirectionAudit.test.ts`) and `src/components/world/nocturneMegastructures.ts` (zero imports in `src/`).
+- `assetLifecycle.ts` / `worldAssetPipeline.ts` `setProfile()` updates cache budgets but does not yet iterate warm cached textures to live-update `anisotropy`.
+- `npm run perf:world:all` shows `mobile`/`performance`/`balanced` active cell memory estimates (`197.2`–`270.5 MB`) exceeding nominal profile cache budgets (`128`–`256 MB`); trimming streaming cell `estimatedMemoryMb` or shrinking radii requires design review to preserve skyline density.
+- Hardware GPU WebGL testing (shadow maps, KTX2/HDR, sustained FPS) remains separate from headless SwiftShader verification.
+
+---
+
+## Phase 8 — NOCTURNE Physics, Collision & Surface Upgrade (2026-12-31)
+
+### Key Upgrades Applied (Modified Directly in Existing Solver)
+| Area | File(s) | Improvement |
+| --- | --- | --- |
+| Surface Physics Registry | `src/lib/nocturnePhysics.ts`, `src/lib/nocturneAudio.ts`, `src/components/world/SpatialWorldCanvas.tsx` | Added `PhysicsSurfaceType` (`futuristic-floor`, `concrete`, `metal-walkway`, `glass`, `wet`, `grass`, `stair`, `ramp`, `asphalt`), `SURFACE_PHYSICS_TABLE`, `getSurfacePhysics()`, and `inferSurfaceType()`. Controls friction, acceleration/deceleration scaling, gentle soft-terrain resistance (`grass`), hover-vehicle traction, and footstep audio classification (`footstepClass`). Zero resistance on default dry surfaces keeps legacy pace contracts exact. |
+| Extended Collider Shapes & Triggers | `src/lib/nocturnePhysics.ts` | Added optional zero-overhead fields on `PhysicsWorld` (`cylinders`, `orientedBoxes`, `capsules`, `convexVolumes`, `triangles`, `triggers`) with exported zero-allocation narrow-phase solvers (`pushCircleOutOfAABBXZ`, `pushCircleOutOfCylinderXZ`, `pushCircleOutOfOBBXZ`, `pushCapsuleOutOfCapsule3D`, `pushCircleOutOfConvexPolygonXZ`) plus barycentric static triangle support sampling (`sampleSimplifiedTriangleY`) and non-solid `TriggerVolume` reporting (`activeTriggerIds`). |
+| Slope Enforcement (`MAX_SLOPE_RAD`) | `src/lib/nocturnePhysics.ts` | Enforced `MAX_SLOPE_RAD` (36°) on `orientedDecks` and static simplified triangles via slope angle / face normal Y (`|ny| >= cos(MAX_SLOPE_RAD)`). Impassable slopes reject climbing while gentle slopes (`<= 36°`) hold stationary without sliding down. Verified all real `buildMasterPhysicsWorld()` decks and stairs remain passable. |
+| Wall Sliding & Multi-Surface Corners | `src/lib/nocturnePhysics.ts` | Extended `CirclePushResult` with outward unit contact normal `(nx, nz)` and penetration depth `pen`. Increased relaxation iterations to `4` with early exit and projected only the inward normal velocity component (`vn < 0`) so diagonal wall slides retain full tangential speed without sticking or pinching. Inlined contact projection and reused `accelConfigScratch` to avoid per-substep closure/object allocations. |
+| Airborne Control & Stability | `src/lib/nocturnePhysics.ts` | Added airborne steering/momentum preservation (`AIR_ACCEL_SCALE = 0.35`, `AIR_DECEL_MPS2 = 2.0`), `TERMINAL_VELOCITY_MPS = -55.0`, `MAX_PHYSICS_SUBSTEPS = 64`, `NaN`/`Infinity` state sanitization, and finite `dt` guards. Preserved standalone `stepDoors`/`stepElevators` behavior and `phase4BuildingAudit.test.ts` contracts. |
+
+### Measurable Solo Benchmarks (`1601` colliders)
+| Benchmark | Result | Per-Step Cost |
+| --- | --- | --- |
+| `stepPlayerPhysics` legacy on-foot (10,000 × 1/60s) | `187.00 ms` | `18.7 µs/step` |
+| `stepPlayerPhysics` accelerated + surface physics (10,000 × 1/60s) | `246.59 ms` | `24.7 µs/step` (0.15% of 60 Hz budget) |
+| `stepPlayerPhysics` vehicle boost hitch (3,000 × 0.05s) | `233.13 ms` | `77.7 µs/hitch-frame` |
+| `stepThirdPersonCamera` (4,000 × 1/60s) | `67.23 ms` | `16.8 µs/step` |
+
+### Verified Results
+- **Unit & regression suites:** **144 / 144 passed** across 16 test files including new `src/lib/nocturnePhysicsUpgrade.test.ts` covering 30/60/120/144 FPS determinism, all 9 surface types, all 6 collider/triangle primitives + non-solid triggers, unit contact normals, `MAX_SLOPE_RAD` enforcement, diagonal wall sliding, acute/overlapping corners, airborne momentum, ledge drops, 40 m/s thin-wall (0.05 m) non-tunneling, `NaN`/large-`dt` recovery, terminal velocity, teleport snapping, and real masterplan decks/stairs.
+- **Build & type check:** `compile_applet` (PASS) + `lint_applet` (`tsc --noEmit`, 0 errors).
+- **Notes:** No visual/rendering shaders or geometry builders were altered in this pass; existing Day/Night Playwright renders remain current.
+
+---
+
+## Phase 9 — Complete PBR Material Pipeline Upgrade (2026-12-31)
+
+### Key Upgrades Applied (Directly in Existing Authoritative Pipeline)
+| Area | File(s) | Improvement |
+| --- | --- | --- |
+| Material Authority Consolidation | `src/components/world/nocturneMaterials.ts`, `src/components/world/worldMaterials.ts` | Documented `nocturneMaterials.ts` as the single canonical PBR material library. `worldMaterials.ts` retains only `NocturnePostShader` and `createWorldAtmospherePalette` (legacy `createWorldPalette()` remains unreferenced per `phase5ArtDirectionAudit.test.ts`). |
+| Packed ORM & Full PBR Texture Sets | `src/components/world/nocturneMaterials.ts` | Upgraded `createIllustratedCityFacade` and `createArchitecturalPbrMaps` to generate packed glTF **ORM textures** (R=AO, G=Roughness, B=Metalness, linear `NoColorSpace`) aliased to `aoMap`/`roughnessMap`/`metalnessMap`, plus recessed tangent `normalMap`, `map`, and `emissiveMap`. Added `createSurfacePbrMaps` (`timber`, `asphalt`, `turf`, `bark`), `createPerforatedAlphaTexture`, `createClearcoatRoughnessTexture`, and `createMicroDetailNormalTexture`. |
+| Redundant Map & Software-GL Hygiene | `src/components/world/nocturneMaterials.ts` | Dropped ignored `bumpMap` allocations wherever `normalMap` is active (Three.js r187 `normal_fragment_maps.glsl.js` skips `USE_BUMPMAP` when `USE_NORMALMAP_TANGENTSPACE` is defined), keeping height data only for hero `architecturalStoneDetail` `displacementMap`. Conditionally spread optional surface map properties so software WebGL (`pbrTextureSize: 0`) emits zero `parameter '...' has value of undefined` warnings. |
+| Physical Calibration & Detail Shading | `src/components/world/nocturneMaterials.ts` | Dielectrics calibrated to `metalness <= 0.04` with honed/matte roughness; metals calibrated to `metalness >= 0.84` with satin micro-roughness variation. Added `perforatedMetal` (`alphaMap` + `alphaTest: 0.45` + `DoubleSide`), `MeshPhysicalMaterial` clearcoat roughness/normal maps (`anodizedAluminium`, `transitPodBody`, glazing, `waterSurface`), `ensurePbrUvChannelsAndTangents`, and `attachDetailNormalMap` (`onBeforeCompile` + `customProgramCacheKey`) on 3 hero close-up materials. |
+| Reference-Counted Texture Registry | `src/components/world/nocturneMaterials.ts` | Added `PbrResourceRegistry` (`acquire`, `release`, `getRefCount`, `getUniqueCount`, `getTotalRefs`, `disposeAll`, `clearWithoutDispose`) with deduplicated `dispose()` to eliminate double-dispose. |
+| Local Seamless PBR Assets & Validator | `scripts/generate-world-assets.mjs`, `scripts/validate-world-assets.mjs`, `src/lib/worldAssetManifest.ts`, `src/lib/worldAssetChecksums.json`, `src/lib/nocturneAssets.ts` | Generated 10 seamless power-of-2 (256×256) PBR textures (`travertine-orm`, `warm-oak-normal/orm`, `architectural-concrete-orm`, `brushed-metal-normal/orm`, `asphalt-albedo/normal/orm`, `perforated-grille-alpha`). Added color-space naming enforcement in `validate-world-assets.mjs` (`linear` vs `srgb`). |
+| Live Asset Pipeline Alignment | `src/components/world/engine/worldAssetPipeline.ts` | Exported `classifyMaterialTextureColorSpace()` and tracked `warmTextureEntries` so `setProfile()` live-updates anisotropy/mipmaps idempotently and cleans up entries on eviction/dispose. |
+
+### Measurable Texture & GPU Memory Stats (`getMaterialFactoryStats()`)
+| Profile / Texture Size | Unique Textures | Active Refs | Packed ORM | Detail-Normal Hero Mats | Estimated GPU Memory |
+| --- | --- | --- | --- | --- | --- |
+| `pbrTextureSize: 256` (before bump cleanup) | `44` | `12` | `8` | `3` | `16,515,079 B` (~15.75 MB) |
+| `pbrTextureSize: 256` (final) | `39` (-5) | `12` | `8` | `3` | `15,029,598 B` (~14.33 MB, -9.0%) |
+| `pbrTextureSize: 128` (before bump cleanup) | `44` | `12` | `8` | `3` | `11,272,199 B` (~10.75 MB) |
+| `pbrTextureSize: 128` (final) | `39` (-5) | `12` | `8` | `3` | `10,835,294 B` (~10.33 MB, -3.9%) |
+| `pbrTextureSize: 0` (software WebGL fallback) | `21` | `11` | `2` | `0` | `9,131,364 B` (~8.71 MB) |
+
+### Verified Results
+- **Asset manifest validation:** `npm run assets:validate` → **27 manifest assets (26 local files), 0 orphans, 0 external URLs, all checksums/formats/licenses/budgets OK**.
+- **Unit & regression tests:** `npm test` → **713 / 713 passed** (539 top-level entries, 32 suites, 0 failed), including `src/lib/nocturnePbrPipeline.test.ts` and updated `src/lib/phase4BuildingAudit.test.ts`.
+- **Build & type check:** `compile_applet` (PASS) + `lint_applet` (`tsc --noEmit`, 0 errors).
+- **Visual verification (`playwright-cli`, headless Chromium at 1440×900):** Captured fresh Day aerial (`.playwright-cli/pbr-v2-day-clear.png`), Twilight Ink aerial (`.playwright-cli/pbr-v2-night-clear.png`), Twilight Ink street-level Central Nexus plaza (`.playwright-cli/pbr-v2-street-night.png`), and Daylight Paper street-level plaza (`.playwright-cli/pbr-v2-street-day.png`) after dev server restart — **0 console errors, 0 warnings** (down from 27 Three.js undefined-map warnings).
+- **Minor visual observation:** Foreground travertine slabs read slightly bright under Daylight Paper compared to the crisper joint contrast in Twilight Ink; overview camera zooms via district/walk navigation controls rather than wheel scroll. No high-severity defects found.
+- **Scope note:** No `.git` directory exists in this workspace, and hardware GPU WebGL profiling (shadow maps, sustained FPS, full-resolution PBR tier) remains distinct from headless SwiftShader verification.
+
