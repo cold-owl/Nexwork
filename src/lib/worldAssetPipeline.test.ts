@@ -28,6 +28,7 @@ import {
 } from '../components/world/engine/assetLifecycle';
 import {
   applyTextureSetToMaterial,
+  insertAssetQueueEntry,
   sortAssetQueueEntries,
 } from '../components/world/engine/worldAssetPipeline';
 import {
@@ -446,6 +447,25 @@ test('distance and quality-tier texture resolution helpers clamp POT dimensions 
     resolveTextureAssetIdForDistanceAndTier(concreteSet, 'albedo', 'balanced', 20),
     'tex:concrete-architectural-low',
   );
+});
+
+test('incremental asset queue insertion preserves priority order and FIFO ties after promotion', () => {
+  const queue: Array<{ id: string; priority: 'critical' | 'high' | 'normal' | 'background'; seq: number }> = [];
+  const entries = [
+    { id: 'bg', priority: 'background' as const, seq: 1 },
+    { id: 'norm', priority: 'normal' as const, seq: 2 },
+    { id: 'high-1', priority: 'high' as const, seq: 3 },
+    { id: 'high-2', priority: 'high' as const, seq: 4 },
+    { id: 'crit', priority: 'critical' as const, seq: 5 },
+  ];
+  for (const entry of entries) insertAssetQueueEntry(queue, entry);
+  assert.deepEqual(queue.map((entry) => entry.id), ['crit', 'high-1', 'high-2', 'norm', 'bg']);
+
+  const promoted = queue.find((entry) => entry.id === 'bg')!;
+  queue.splice(queue.indexOf(promoted), 1);
+  promoted.priority = 'high';
+  insertAssetQueueEntry(queue, promoted);
+  assert.deepEqual(queue.map((entry) => entry.id), ['crit', 'high-1', 'high-2', 'bg', 'norm']);
 });
 
 test('priority queue sorting and manifest priority planner put target landmarks before distant textures', () => {
