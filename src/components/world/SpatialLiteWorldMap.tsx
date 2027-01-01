@@ -11,8 +11,8 @@ import {
   Minimize2,
 } from 'lucide-react';
 import { useTheme } from '../../app/ThemeContext';
-import { useWorld } from '../../app/WorldContext';
-import { useSpatial } from '../../app/SpatialContext';
+import { useWorldShell } from '../../app/WorldContext';
+import { useSpatialCapabilities } from '../../app/SpatialContext';
 import {
   MASTERPLAN_DISTRICTS,
   getMasterplanCenterWorld,
@@ -52,8 +52,8 @@ const DISTRICT_ORDER = MASTERPLAN_DISTRICTS.map((d) => d.id);
 export function SpatialLiteWorldMap({ interactive = true }: SpatialLiteWorldMapProps) {
   const { theme } = useTheme();
   const { pathname, search } = useLocation();
-  const { capabilities } = useSpatial();
-  const { workspaceMode, travelToPhysicalDestination, openWork } = useWorld();
+  const capabilities = useSpatialCapabilities();
+  const { workspaceMode, travelToPhysicalDestination, openWork } = useWorldShell();
 
   const spatialLocation = useMemo(
     () => resolveSpatialLocation(pathname, search),
