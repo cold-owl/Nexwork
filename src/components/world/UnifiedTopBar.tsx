@@ -20,7 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useAuth } from '../../app/AuthContext';
+import { useAuthUser } from '../../app/AuthContext';
 import { usePersonalizationTopBar } from '../../app/PersonalizationContext';
 import { useRealtimeTopBar } from '../../app/RealtimeContext';
 import { useSpatialSettingsActions } from '../../app/SpatialContext';
@@ -92,7 +92,7 @@ interface ExtensionSearchHit {
 export function UnifiedTopBar() {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
-  const { user } = useAuth();
+  const user = useAuthUser();
   const { prefs, isFavorite, toggleFavorite } = usePersonalizationTopBar();
   const { onlineCount, status: realtimeStatus } = useRealtimeTopBar();
   const { theme, toggleTheme } = useTheme();
