@@ -878,6 +878,33 @@ function academyAiQuotaResponse(
   }, 429, request, env, { noStore: true });
 }
 
+async function loadPlanHistoryRows(
+  db: Env['DB'],
+  userId: string,
+): Promise<Array<Omit<GeneratedPlanRow, 'user_id'>>> {
+  const baseColumns =
+    'SELECT id, version, schema_version, status, title, summary, target_outcome, estimated_weeks, plan_json, ' +
+    'provider, model, created_at, updated_at FROM academy_generated_plans WHERE user_id = ? ORDER BY version DESC LIMIT 50';
+  try {
+    const result = await db.prepare(
+      'SELECT id, version, schema_version, status, title, summary, target_outcome, estimated_weeks, plan_json, profile_snapshot_json, provider, model, created_at, updated_at ' +
+      'FROM academy_generated_plans WHERE user_id = ? ORDER BY version DESC LIMIT 50',
+    ).bind(userId).all<Omit<GeneratedPlanRow, 'user_id'>>();
+    return result.results;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    // Migration 0034 only adds optional per-version profile snapshots. Keep
+    // existing version history readable while production D1 is being upgraded.
+    if (!/no such column:\s*profile_snapshot_json|profile_snapshot_json.*no such column/i.test(detail)) {
+      throw error;
+    }
+    const legacy = await db.prepare(baseColumns)
+      .bind(userId)
+      .all<Omit<GeneratedPlanRow, 'user_id'>>();
+    return legacy.results.map((row) => ({ ...row, profile_snapshot_json: null }));
+  }
+}
+
 async function loadProgress(db: Env['DB'], userId: string): Promise<Record<string, LessonProgressRecord>> {
   const result = await db.prepare('SELECT lesson_id, status, completed_at, time_spent_seconds, video_completed, last_score, attempts FROM academy_lesson_progress WHERE user_id = ? ORDER BY lesson_id').bind(userId).all<ProgressRow>();
   return Object.fromEntries(result.results.map((row) => [row.lesson_id, mapProgress(row)]));
@@ -1045,10 +1072,7 @@ export async function handleAcademyWorkerRoute(
       const auth = await requireAuth();
       if (isAuthRejected(auth)) return auth.response;
       const [rows, progress] = await Promise.all([
-        env.DB.prepare(
-          'SELECT id, version, schema_version, status, title, summary, target_outcome, estimated_weeks, plan_json, profile_snapshot_json, provider, model, created_at, updated_at ' +
-          'FROM academy_generated_plans WHERE user_id = ? ORDER BY version DESC LIMIT 50',
-        ).bind(auth.user.id).all<Omit<GeneratedPlanRow, 'user_id'>>(),
+        loadPlanHistoryRows(env.DB, auth.user.id),
         loadProgress(env.DB, auth.user.id),
       ]);
       const plans = rows.results.map((r) => {
