@@ -477,6 +477,10 @@ function isMissingAcademySchema(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /no such table|no such column/i.test(message);
 }
+function isMissingAcademyProfileSnapshotColumn(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /no such column:\s*profile_snapshot_json|profile_snapshot_json.*no such column/i.test(message);
+}
 function isUniqueConstraintError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /UNIQUE constraint failed/i.test(message);
@@ -892,10 +896,9 @@ async function loadPlanHistoryRows(
     ).bind(userId).all<Omit<GeneratedPlanRow, 'user_id'>>();
     return result.results;
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
     // Migration 0034 only adds optional per-version profile snapshots. Keep
     // existing version history readable while production D1 is being upgraded.
-    if (!/no such column:\s*profile_snapshot_json|profile_snapshot_json.*no such column/i.test(detail)) {
+    if (!isMissingAcademyProfileSnapshotColumn(error)) {
       throw error;
     }
     const legacy = await db.prepare(baseColumns)
@@ -1423,23 +1426,41 @@ export async function handleAcademyWorkerRoute(
       const planJson = JSON.stringify(strictParsed.value);
       const profileSnapshotJson = JSON.stringify(buildPlanProfileSnapshot(profile, createdAt));
       let saved = false;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          await env.DB.batch([
-            env.DB.prepare("UPDATE academy_generated_plans SET status = 'archived', updated_at = ? WHERE user_id = ? AND status = 'active'").bind(createdAt, auth.user.id),
-            env.DB.prepare(
+      let includeProfileSnapshot = true;
+      let uniqueRetryUsed = false;
+      while (!saved) {
+        const archiveActivePlan = env.DB.prepare(
+          "UPDATE academy_generated_plans SET status = 'archived', updated_at = ? WHERE user_id = ? AND status = 'active'",
+        ).bind(createdAt, auth.user.id);
+        const insertPlan = includeProfileSnapshot
+          ? env.DB.prepare(
               "INSERT INTO academy_generated_plans (id, user_id, version, schema_version, status, title, summary, target_outcome, estimated_weeks, plan_json, profile_snapshot_json, provider, model, created_at, updated_at) " +
               "SELECT ?, ?, COALESCE(MAX(version), 0) + 1, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ? " +
               "FROM academy_generated_plans WHERE user_id = ?",
             ).bind(
               planId, auth.user.id, planData.schemaVersion, planData.title, planData.summary, planData.targetOutcome,
               planData.estimatedWeeks, planJson, profileSnapshotJson, generated.provider, generated.model, createdAt, createdAt, auth.user.id,
-            ),
-          ]);
+            )
+          : env.DB.prepare(
+              "INSERT INTO academy_generated_plans (id, user_id, version, schema_version, status, title, summary, target_outcome, estimated_weeks, plan_json, provider, model, created_at, updated_at) " +
+              "SELECT ?, ?, COALESCE(MAX(version), 0) + 1, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ? " +
+              "FROM academy_generated_plans WHERE user_id = ?",
+            ).bind(
+              planId, auth.user.id, planData.schemaVersion, planData.title, planData.summary, planData.targetOutcome,
+              planData.estimatedWeeks, planJson, generated.provider, generated.model, createdAt, createdAt, auth.user.id,
+            );
+        try {
+          await env.DB.batch([archiveActivePlan, insertPlan]);
           saved = true;
-          break;
         } catch (err) {
-          if (attempt === 0 && isUniqueConstraintError(err)) {
+          if (includeProfileSnapshot && isMissingAcademyProfileSnapshotColumn(err)) {
+            // Older production D1 databases can still accept a new curriculum;
+            // only its optional profile snapshot is omitted until migration 0034.
+            includeProfileSnapshot = false;
+            continue;
+          }
+          if (!uniqueRetryUsed && isUniqueConstraintError(err)) {
+            uniqueRetryUsed = true;
             continue;
           }
           await finishAcademyAiUsage(env.DB, usageReservation.reservationId, 'failed', generated.tokensEstimated, 'DB_WRITE_FAILED');
