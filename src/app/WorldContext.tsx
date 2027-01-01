@@ -234,6 +234,7 @@ type WorldShellContextValue = Pick<
   | 'location'
   | 'navigationIntent'
   | 'beginWorldTravel'
+  | 'travelToPhysicalDestination'
   | 'beginPortalNavigation'
   | 'completePortalOpen'
   | 'cancelPortalToWorld'
@@ -1486,6 +1487,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       location,
       navigationIntent,
       beginWorldTravel,
+      travelToPhysicalDestination,
       beginPortalNavigation,
       completePortalOpen,
       cancelPortalToWorld,
@@ -1510,6 +1512,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       location,
       navigationIntent,
       beginWorldTravel,
+      travelToPhysicalDestination,
       beginPortalNavigation,
       completePortalOpen,
       cancelPortalToWorld,
