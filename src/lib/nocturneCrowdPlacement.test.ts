@@ -46,8 +46,12 @@ test('inter-district roads clear entrance aprons without deleting short connecti
   for (const segment of segments) {
     const from = MEGABUILDING_SPECS.find((building) => building.districtId === segment.from)!;
     const to = MEGABUILDING_SPECS.find((building) => building.districtId === segment.to)!;
-    const trimStart = getCivicPlazaRoadSetback(from, segment.end.x, segment.end.z);
-    const trimEnd = getCivicPlazaRoadSetback(to, segment.start.x, segment.start.z);
+    const trimStart = getCivicPlazaRoadSetback(from, segment.end.x, segment.end.z, segment.widthM * 0.5 + 4.2);
+    const trimEnd = getCivicPlazaRoadSetback(to, segment.start.x, segment.start.z, segment.widthM * 0.5 + 4.2);
+    const centrelineTrimStart = getCivicPlazaRoadSetback(from, segment.end.x, segment.end.z);
+    const centrelineTrimEnd = getCivicPlazaRoadSetback(to, segment.start.x, segment.start.z);
+    assert.ok(trimStart >= centrelineTrimStart, `${segment.id} must clear its full corridor at the origin`);
+    assert.ok(trimEnd >= centrelineTrimEnd, `${segment.id} must clear its full corridor at the destination`);
     const length = Math.hypot(segment.end.x - segment.start.x, segment.end.z - segment.start.z);
     assert.ok(length - trimStart - trimEnd >= 24, `${segment.id} must retain a visible road span`);
   }
