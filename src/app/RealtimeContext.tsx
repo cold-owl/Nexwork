@@ -381,6 +381,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
     let disposed = false;
     let stopReconnect = false;
+    // Prevent overlapping status/ticket requests before socketRef is assigned.
+    let connectInFlight = false;
 
     // Fold bursty remote presence packets into one React state update per frame.
     // A Map retains only the newest state per user while preserving leave/update order.
@@ -445,8 +447,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
 
     const connect = async () => {
-      if (disposed || stopReconnect) return;
-      setStatus((prev) => (prev === 'disconnected' ? 'connecting' : 'reconnecting'));
+      if (disposed || stopReconnect || connectInFlight) return;
+      connectInFlight = true;
+      try {
+        setStatus((prev) => (prev === 'disconnected' ? 'connecting' : 'reconnecting'));
 
       // 1. Check honest server capability before attempting WS handshake
       let rtStatus: RealtimeStatusResponse;
@@ -499,7 +503,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       socketRef.current = ws;
 
       ws.onopen = () => {
-        if (disposed) {
+        if (disposed || socketRef.current !== ws) {
           ws.close();
           return;
         }
@@ -547,6 +551,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       };
 
       ws.onmessage = (ev) => {
+        if (disposed || socketRef.current !== ws) return;
         let msg: ServerRealtimeMessage;
         try {
           msg = JSON.parse(String(ev.data)) as ServerRealtimeMessage;
@@ -663,9 +668,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       };
 
       ws.onclose = (closeEvent) => {
+        // An old effect/socket must never clear the heartbeat or state of a newer
+        // connection after account changes, reconnects, or React effect cleanup.
+        if (disposed || socketRef.current !== ws) return;
         clearHeartbeat();
         flushPendingPresenceUpdates();
-        if (disposed) return;
         socketRef.current = null;
         if (closeEvent.code === 4001) {
           stopReconnect = true;
@@ -681,12 +688,20 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       ws.onerror = () => {
         // Close handler manages backoff reconnection
       };
+      } finally {
+        connectInFlight = false;
+      }
     };
 
     const onBrowserOnline = () => {
       if (disposed || stopReconnect) return;
       const ws = socketRef.current;
-      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+      if (
+        ws &&
+        (ws.readyState === WebSocket.OPEN ||
+          ws.readyState === WebSocket.CONNECTING ||
+          ws.readyState === WebSocket.CLOSING)
+      ) return;
       backoffMsRef.current = 1000;
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
