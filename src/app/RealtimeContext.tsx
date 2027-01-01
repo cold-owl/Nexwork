@@ -98,6 +98,8 @@ type RealtimeShellContextValue = Pick<
 const RealtimeShellContext = createContext<RealtimeShellContextValue | null>(null);
 type RealtimeTopBarContextValue = Pick<RealtimeContextValue, 'status' | 'onlineCount'>;
 const RealtimeTopBarContext = createContext<RealtimeTopBarContextValue | null>(null);
+type RealtimeHudContextValue = Pick<RealtimeContextValue, 'status' | 'onlineCount' | 'currentRoomScope'>;
+const RealtimeHudContext = createContext<RealtimeHudContextValue | null>(null);
 
 function toRoomJoinMessage(target: RoomMembershipTarget): ClientRealtimeMessage {
   return {
@@ -826,12 +828,16 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     () => ({ status, onlineCount }),
     [status, onlineCount],
   );
+  const hudValue = useMemo<RealtimeHudContextValue>(
+    () => ({ status, onlineCount, currentRoomScope }),
+    [status, onlineCount, currentRoomScope],
+  );
 
   return (
     <RealtimeContext.Provider value={value}>
       <RealtimeShellContext.Provider value={shellValue}>
         <RealtimeTopBarContext.Provider value={topBarValue}>
-          {children}
+          <RealtimeHudContext.Provider value={hudValue}>{children}</RealtimeHudContext.Provider>
         </RealtimeTopBarContext.Provider>
       </RealtimeShellContext.Provider>
     </RealtimeContext.Provider>
@@ -842,6 +848,14 @@ export function useRealtimeTopBar(): RealtimeTopBarContextValue {
   const ctx = useContext(RealtimeTopBarContext);
   if (!ctx) {
     throw new Error('useRealtimeTopBar must be used within RealtimeProvider');
+  }
+  return ctx;
+}
+
+export function useRealtimeHud(): RealtimeHudContextValue {
+  const ctx = useContext(RealtimeHudContext);
+  if (!ctx) {
+    throw new Error('useRealtimeHud must be used within RealtimeProvider');
   }
   return ctx;
 }
