@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Compass, LayoutGrid, RefreshCw } from 'lucide-react';
 import { useWorldLanding } from '../app/WorldContext';
@@ -31,7 +31,7 @@ import { LazyIllustratedArtifactViewport } from '../components/world/LazyIllustr
  *
  * Integrated unboxed horizon strip — zero floating modal card over the World.
  */
-export default function LandingPage() {
+function LandingPage() {
   const navigate = useNavigate();
   const {
     recentProjects,
@@ -309,3 +309,4 @@ export default function LandingPage() {
     </div>
   );
 }
+export default memo(LandingPage);
