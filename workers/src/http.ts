@@ -4,7 +4,7 @@ export const SESSION_COOKIE_NAME = 'draftwork_session';
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 export const CSRF_HEADER_NAME = 'x-requested-with';
 export const CSRF_HEADER_VALUE = 'Draftwork';
-export const MAX_JSON_BODY_BYTES = 1024 * 1024; // 1 MB
+export export const MAX_JSON_BODY_BYTES = 1024 * 1024; // 1 MB
 
 type OriginConfig = Pick<Env, 'ALLOWED_ORIGINS'> & Partial<Pick<Env, 'APP_PUBLIC_URL'>>;
 type CorsConfig = OriginConfig & Pick<Env, 'SESSION_TRANSPORT'>;
@@ -254,21 +254,57 @@ export async function readJsonBody<T = Record<string, unknown>>(
   request: Request,
 ): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
   const contentLengthHeader = request.headers.get('content-length');
-  if (contentLengthHeader) {
+  if (contentLengthHeader !== null) {
     const length = Number(contentLengthHeader);
-    if (Number.isFinite(length) && length > MAX_JSON_BODY_BYTES) {
+    if (!Number.isSafeInteger(length) || length < 0) {
+      return { ok: false, status: 400, error: 'Invalid Content-Length header.' };
+    }
+    if (length > MAX_JSON_BODY_BYTES) {
       return { ok: false, status: 413, error: 'Request payload is too large.' };
     }
   }
 
-  const raw = await request.text();
-  const rawByteLength = new TextEncoder().encode(raw).byteLength;
-  if (rawByteLength > MAX_JSON_BODY_BYTES) {
-    return { ok: false, status: 413, error: 'Request payload is too large.' };
+  // Enforce the byte cap while consuming the stream. Checking after request.text()
+  // allowed chunked/no-Content-Length bodies to be fully buffered before rejection.
+  const body = request.body;
+  if (!body) return { ok: true, data: {} as T };
+
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 413, error: 'Request payload is too large.' };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+    return { ok: false, status: 400, error: 'Unable to read request body.' };
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // A cancelled or failed stream may already have released its reader.
+    }
   }
-  if (!raw.trim()) {
-    return { ok: true, data: {} as T };
+
+  if (totalBytes === 0) return { ok: true, data: {} as T };
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
   }
+
+  const raw = new TextDecoder().decode(bytes);
   try {
     return { ok: true, data: JSON.parse(raw) as T };
   } catch {
