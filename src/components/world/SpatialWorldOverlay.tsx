@@ -95,7 +95,7 @@ function sendAtlasCommand(detail: AtlasCommandDetail) {
  * ZERO duplicate top bar, ZERO floating City Atlas marketing card, ZERO duplicate
  * miniature interior surfaces (`renderInteriorSurface` removed), ZERO permanent HUD clutter.
  */
-function SpatialWorldOverlay() {
+function SpatialWorldOverlayComponent() {
   const { pathname } = useLocation();
   const { renderSettings, updateRenderSettings } = useSpatialPresentation();
   const capabilities = useSpatialCapabilities();
@@ -1045,4 +1045,4 @@ function SpatialWorldOverlay() {
     </div>
   );
 }
-export const SpatialWorldOverlay = memo(SpatialWorldOverlay);
+export const SpatialWorldOverlay = memo(SpatialWorldOverlayComponent);
