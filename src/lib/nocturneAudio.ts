@@ -189,7 +189,6 @@ export class NocturneAudioEngine {
 
   /** Apply preferences. Context creation/resume is attempted only while audio is enabled. */
   setPrefs(next: NocturneAudioPrefs): boolean {
-    const wasEnabled = this.prefs.enabled;
     this.prefs = normalizeAudioPrefs(next);
 
     if (this.prefs.enabled) {
@@ -389,7 +388,6 @@ export class NocturneAudioEngine {
 
   private applyCategoryGains(): void {
     if (!this.ctx || !this.initialized) return;
-    const now = this.ctx.currentTime;
     const prefs = this.prefs;
 
     setSmoothGain(this.ctx, this.ambienceBus, prefs.cityAmbience ? 1 : 0, 0.2);
@@ -399,9 +397,6 @@ export class NocturneAudioEngine {
     setSmoothGain(this.ctx, this.mechanicalBus, prefs.mechanicalSounds ? 1 : 0, 0.2);
     setSmoothGain(this.ctx, this.waterBus, prefs.waterSounds ? 1 : 0, 0.2);
     setSmoothGain(this.ctx, this.crowdBus, prefs.crowdSounds ? 1 : 0, 0.2);
-
-    // Retain a current-time read so category changes are smoothed on the same clock.
-    void now;
   }
 
   updateEnvironment(env: EnvironmentIntelligenceState): void {
