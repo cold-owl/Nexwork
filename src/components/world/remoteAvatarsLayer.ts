@@ -118,7 +118,7 @@ export interface RemoteAvatarsLayer {
       camera?: THREE.Camera;
     },
   ): boolean;
-  getDynamicEntities(nearX: number, nearZ: number, radiusM: number): DynamicEntity[];
+  getDynamicEntities(nearX: number, nearZ: number, radiusM: number, out?: DynamicEntity[]): DynamicEntity[];
   pickAvatar(raycaster: THREE.Raycaster): RemoteAvatarDebugEntry | null;
   getDebugSnapshot(): RemoteAvatarsDebugSnapshot;
   refreshAfterContextRestore(): void;
@@ -606,8 +606,14 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
     };
   };
 
-  const getDynamicEntities = (nearX: number, nearZ: number, radiusM: number): DynamicEntity[] => {
-    const out: DynamicEntity[] = [];
+  const getDynamicEntities = (
+    nearX: number,
+    nearZ: number,
+    radiusM: number,
+    out?: DynamicEntity[],
+  ): DynamicEntity[] => {
+    const target = out ?? [];
+    target.length = 0;
     const rSq = radiusM * radiusM;
     const selfUserId = options.getSelfUserId();
     for (const [id, state] of registry.entries) {
@@ -618,7 +624,7 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
       if (dx * dx + dz * dz > rSq) continue;
       const roomScope = state.roomId && !state.roomId.startsWith('exterior') ? state.roomScope || state.roomId : 'exterior';
       if (state.form === 'vehicle') {
-        out.push(
+        target.push(
           createPlayerVehicleEntity({
             id: `remote:${id}`,
             source: 'remote',
@@ -635,7 +641,7 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
           }),
         );
       } else {
-        out.push(
+        target.push(
           createPlayerPedEntity({
             id: `remote:${id}`,
             source: 'remote',
@@ -653,7 +659,7 @@ export function createRemoteAvatarsLayer(options: RemoteAvatarsLayerOptions): Re
         );
       }
     }
-    return out;
+    return target;
   };
 
   const pickAvatar = (raycaster: THREE.Raycaster): RemoteAvatarDebugEntry | null => {

@@ -14,6 +14,7 @@ export interface WorldLightingTargets {
   fillLight: THREE.DirectionalLight;
   rimLight: THREE.DirectionalLight;
   hubPoint: THREE.PointLight;
+  neonSpillLights?: readonly THREE.PointLight[];
   skyMaterial: THREE.ShaderMaterial;
   liquidFloorMaterial: THREE.ShaderMaterial;
   applyMasterplanTimeOfDay: (tod: WorldTimeOfDay) => void;
@@ -105,8 +106,17 @@ export function applyWorldLightingPreset(
   targets.rimLight.intensity = preset.rimLightIntensity;
   targets.rimLight.position.set(-keyX * 0.65, 42, -keyZ * 0.72);
 
-  targets.hubPoint.color.setHex(tod === 'evening' ? 0xffb36c : tod === 'night' ? 0x62b8ff : 0x56d0ff);
+  targets.hubPoint.color.setHex(tod === 'evening' ? 0xb86de8 : tod === 'night' ? 0x9b5de5 : 0x56d0ff);
   targets.hubPoint.intensity = preset.hubPointIntensity;
+
+  if (targets.neonSpillLights) {
+    const spillIntensity = tod === 'night' ? 28 : tod === 'evening' ? 14 : 0;
+    for (let i = 0; i < targets.neonSpillLights.length; i++) {
+      const l = targets.neonSpillLights[i];
+      l.intensity = spillIntensity;
+      l.color.setHex(i % 2 === 0 ? 0x7c3aed : 0xa855f7);
+    }
+  }
 
   targets.applyMasterplanTimeOfDay(tod);
 

@@ -119,6 +119,8 @@ export interface DynamicCollisionStats {
   prtPodCollisionCount: number;
   lastPairsTested: number;
   lastActiveDynamicColliders: number;
+  lastGridCellsVisited: number;
+  lastContactEvents: number;
 }
 
 export function createDynamicCollisionStats(): DynamicCollisionStats {
@@ -131,6 +133,29 @@ export function createDynamicCollisionStats(): DynamicCollisionStats {
     prtPodCollisionCount: 0,
     lastPairsTested: 0,
     lastActiveDynamicColliders: 0,
+    lastGridCellsVisited: 0,
+    lastContactEvents: 0,
+  };
+}
+
+/** Per-world reusable scratch storage eliminating per-step Map/Set/array allocations. */
+export interface DynamicCollisionScratch {
+  ordered: DynamicEntity[];
+  grid: Map<number, number[]>;
+  touchedKeys: number[];
+  seenPairs: Set<number>;
+  recordedEvents: Set<number>;
+  events: DynamicCollisionPairEvent[];
+}
+
+export function createDynamicCollisionScratch(): DynamicCollisionScratch {
+  return {
+    ordered: [],
+    grid: new Map<number, number[]>(),
+    touchedKeys: [],
+    seenPairs: new Set<number>(),
+    recordedEvents: new Set<number>(),
+    events: [],
   };
 }
 
@@ -146,6 +171,13 @@ export const MAX_VEHICLE_IMPULSE_DV_MPS = 14.0;
 export const VEHICLE_PEDESTRIAN_BRAKE_MIN = 0.42;
 
 const GRID_CELL_SIZE_M = 16;
+const GRID_CELL_KEY_BIAS = 32768;
+const GRID_CELL_KEY_STRIDE = 65536;
+const PAIR_KEY_STRIDE = 65536;
+
+function packDynCellKey(cx: number, cz: number): number {
+  return (cx + GRID_CELL_KEY_BIAS) * GRID_CELL_KEY_STRIDE + (cz + GRID_CELL_KEY_BIAS);
+}
 
 export function createPlayerPedEntity(params: {
   id: string;
@@ -533,9 +565,19 @@ export function solveDynamicCollisions(
   localId?: string,
   stats?: DynamicCollisionStats,
   iterations = 2,
+  scratch?: DynamicCollisionScratch,
 ): DynamicCollisionResult {
-  const events: DynamicCollisionPairEvent[] = [];
-  const localEntity = localId ? entities.find((e) => e.id === localId) : undefined;
+  const events: DynamicCollisionPairEvent[] = scratch ? scratch.events : [];
+  events.length = 0;
+  let localEntity: DynamicEntity | undefined;
+  if (localId) {
+    for (let i = 0; i < entities.length; i++) {
+      if (entities[i].id === localId) {
+        localEntity = entities[i];
+        break;
+      }
+    }
+  }
   const origLocalX = localEntity?.x ?? 0;
   const origLocalZ = localEntity?.z ?? 0;
   let pedKnockX = 0;
@@ -548,6 +590,8 @@ export function solveDynamicCollisions(
       stats.totalSteps += 1;
       stats.lastPairsTested = 0;
       stats.lastActiveDynamicColliders = entities.length;
+      stats.lastGridCellsVisited = 0;
+      stats.lastContactEvents = 0;
     }
     return {
       localDeltaX: 0,
@@ -565,10 +609,27 @@ export function solveDynamicCollisions(
   }
 
   // Deterministic entity order prevents jitter in crowded groups.
-  const ordered = [...entities].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const ordered = scratch ? scratch.ordered : [];
+  ordered.length = 0;
+  let isAlreadySorted = true;
+  for (let i = 0; i < entities.length; i++) {
+    const e = entities[i];
+    if (i > 0 && ordered[i - 1].id > e.id) isAlreadySorted = false;
+    ordered.push(e);
+  }
+  if (!isAlreadySorted) {
+    ordered.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
 
-  // Build spatial hash grid covering each entity's swept footprint.
-  const grid = new Map<string, number[]>();
+  // Reuse numeric-keyed spatial hash grid covering each entity's swept footprint.
+  const grid = scratch ? scratch.grid : new Map<number, number[]>();
+  const touchedKeys = scratch ? scratch.touchedKeys : [];
+  for (let t = 0; t < touchedKeys.length; t++) {
+    const b = grid.get(touchedKeys[t]);
+    if (b) b.length = 0;
+  }
+  touchedKeys.length = 0;
+
   for (let i = 0; i < ordered.length; i++) {
     const e = ordered[i];
     if (e.stale) continue;
@@ -579,30 +640,34 @@ export function solveDynamicCollisions(
     const maxCz = Math.floor((e.z + r) / GRID_CELL_SIZE_M);
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cz = minCz; cz <= maxCz; cz++) {
-        const key = `${cx}:${cz}`;
+        const key = packDynCellKey(cx, cz);
         let bucket = grid.get(key);
         if (!bucket) {
           bucket = [];
           grid.set(key, bucket);
         }
+        if (bucket.length === 0) touchedKeys.push(key);
         bucket.push(i);
       }
     }
   }
 
-  const seenPairs = new Set<string>();
+  const seenPairs = scratch ? scratch.seenPairs : new Set<number>();
+  const recordedEvents = scratch ? scratch.recordedEvents : new Set<number>();
+  recordedEvents.clear();
   let pairsTested = 0;
-  const recordedEvents = new Set<string>();
+  const gridCellsVisited = touchedKeys.length;
 
   for (let iter = 0; iter < Math.max(1, iterations); iter++) {
     seenPairs.clear();
-    for (const bucket of grid.values()) {
-      if (bucket.length < 2) continue;
+    for (let ti = 0; ti < touchedKeys.length; ti++) {
+      const bucket = grid.get(touchedKeys[ti]);
+      if (!bucket || bucket.length < 2) continue;
       for (let bi = 0; bi < bucket.length; bi++) {
         for (let bj = bi + 1; bj < bucket.length; bj++) {
           const i = bucket[bi] < bucket[bj] ? bucket[bi] : bucket[bj];
           const j = bucket[bi] < bucket[bj] ? bucket[bj] : bucket[bi];
-          const pairKey = `${i}:${j}`;
+          const pairKey = i * PAIR_KEY_STRIDE + j;
           if (seenPairs.has(pairKey)) continue;
           seenPairs.add(pairKey);
 
@@ -610,6 +675,7 @@ export function solveDynamicCollisions(
           const b = ordered[j];
           // When solving on a client with a localId, only resolve pairs where at least one entity is mutable.
           if (a.kinematic && b.kinematic) continue;
+          // Early room-scope and vertical separation rejection before any sweep/OBB math.
           if (!canEntitiesPhysicallyInteract(a, b)) continue;
 
           pairsTested += 1;
@@ -820,6 +886,8 @@ export function solveDynamicCollisions(
     stats.totalCollisions += events.length;
     stats.lastPairsTested = pairsTested;
     stats.lastActiveDynamicColliders = entities.length;
+    stats.lastGridCellsVisited = gridCellsVisited;
+    stats.lastContactEvents = events.length;
     for (const ev of events) {
       if (ev.type === 'player-player') stats.playerPlayerCount += 1;
       else if (ev.type === 'vehicle-vehicle') stats.vehicleVehicleCount += 1;
@@ -841,6 +909,6 @@ export function solveDynamicCollisions(
     vehicleImpactSpeedMps: vehImpactSpeed,
     events,
     pairsTested,
-    gridCellsUsed: grid.size,
+    gridCellsUsed: gridCellsVisited,
   };
 }

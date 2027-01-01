@@ -931,8 +931,8 @@ export function buildEnclosedMegabuildingShell(
         color: hex,
         emissive: hex,
         emissiveIntensity: 0.42,
-        roughness: 0.24,
-        metalness: 0.35,
+        roughness: 0.58,
+        metalness: 0.10,
       });
       disposables.push(tMat);
       addScaledBox(lod3Group, unitBox, tw + 4.4, 0.4, 0.42, tMat, tx, h + th + 0.25, tz + (td + 4.1) * 0.5, false, false);
@@ -1680,8 +1680,8 @@ export function buildMegabuildingInterior(
       color: 0xdff2ff,
       emissive: 0x5cc4f5,
       emissiveIntensity: 0.38,
-      roughness: 0.2,
-      metalness: 0.25,
+      roughness: 0.58,
+      metalness: 0.08,
     }),
   );
   occupancyMats.push(occMat);
@@ -1802,8 +1802,8 @@ export function buildMegabuildingInterior(
         color: hex,
         emissive: hex,
         emissiveIntensity: 0.36,
-        roughness: 0.22,
-        metalness: 0.3,
+        roughness: 0.62,
+        metalness: 0.10,
       }),
     );
     roomInlayMatCache.set(hex, mat);

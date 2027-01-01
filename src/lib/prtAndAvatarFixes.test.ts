@@ -3,18 +3,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  PRT_POD_HEIGHT_M,
   createDynamicCollisionStats,
   createPlayerPedEntity,
   createPlayerVehicleEntity,
   createPrtPodEntity,
   solveDynamicCollisions,
 } from './dynamicCollision.ts';
+import { buildMasterPhysicsWorld } from './nocturneBuildingSpecs.ts';
+import { queryPhysicsWorldNearby } from './nocturnePhysics.ts';
 import {
+  PRT_POD_ROUTES,
+  appendTransitPhysics,
   applyPrtPodCollisionImpact,
   createInitialPrtPods,
+  getPolylineLength,
   getPrtPodDiagnostics,
   interpolatePrtPodState,
   lerpAngleShortest,
+  samplePolyline,
   sampleSmoothPolylineYaw,
   snapshotPrtPodRenderState,
   stepPrtPods,
@@ -211,4 +218,69 @@ test('SpatialWorldCanvas removes 30 Hz transit throttling, passes interpolation 
 
   const transitSrc = fs.readFileSync(path.resolve('src/lib/nocturneTransit.ts'), 'utf8');
   assert.ok(!transitSrc.includes('pod.speedM = 0'), 'Typo pod.speedM must not exist');
+});
+
+test('all PRT pod routes are clear of static world colliders and operate smoothly without deadlocks or 180-deg snaps', () => {
+  const { physicsWorld, interactables } = buildMasterPhysicsWorld();
+  appendTransitPhysics(physicsWorld, interactables);
+
+  for (const r of PRT_POD_ROUTES) {
+    const len = getPolylineLength(r.waypoints);
+    for (let d = 0; d <= len; d += 0.5) {
+      const p = samplePolyline(r.waypoints, d);
+      const near = queryPhysicsWorldNearby(physicsWorld, p.x, p.z, 3.0);
+      for (const c of near.solids) {
+        if (
+          c.active === false ||
+          c.category === 'floor' ||
+          c.category === 'ceiling' ||
+          c.category === 'curb' ||
+          c.category === 'water'
+        ) {
+          continue;
+        }
+        if (c.maxY <= p.y + 0.35 || c.minY >= p.y + PRT_POD_HEIGHT_M - 0.1) continue;
+        const dx = Math.max(c.minX - p.x, 0, p.x - c.maxX);
+        const dz = Math.max(c.minZ - p.z, 0, p.z - c.maxZ);
+        assert.ok(
+          Math.hypot(dx, dz) >= 1.2,
+          `Route ${r.id} clips static collider ${c.id} at d=${d.toFixed(1)} (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`,
+        );
+      }
+    }
+  }
+
+  const pods = createInitialPrtPods();
+  const traveled = pods.map(() => 0);
+  let maxYawJumpDeg = 0;
+  let maxStepDistM = 0;
+  for (let step = 0; step < 60 * 120; step++) {
+    const before = pods.map((p) => ({ x: p.x, z: p.z, yaw: p.yaw }));
+    stepPrtPods(pods, 1 / 60, { world: physicsWorld });
+    for (let i = 0; i < pods.length; i++) {
+      const p = pods[i];
+      const b = before[i];
+      let dy = p.yaw - b.yaw;
+      while (dy > Math.PI) dy -= Math.PI * 2;
+      while (dy < -Math.PI) dy += Math.PI * 2;
+      maxYawJumpDeg = Math.max(maxYawJumpDeg, Math.abs((dy * 180) / Math.PI));
+      const dm = Math.hypot(p.x - b.x, p.z - b.z);
+      traveled[i] += dm;
+      maxStepDistM = Math.max(maxStepDistM, dm);
+      assert.notEqual(
+        p.blockedByKind,
+        'world',
+        `Pod ${p.id} should not be blocked by static world geometry on its own route (by=${p.blockedById})`,
+      );
+    }
+  }
+
+  assert.ok(maxYawJumpDeg < 10, `Expected smooth turnaround yaw (<10 deg/tick), got ${maxYawJumpDeg.toFixed(2)}`);
+  assert.ok(maxStepDistM <= 0.36, `Expected smooth step distance (<=0.36 m/tick), got ${maxStepDistM.toFixed(4)}`);
+  for (let i = 0; i < pods.length; i++) {
+    assert.ok(
+      traveled[i] > 800,
+      `Expected pod ${pods[i].id} to travel >800m in 120s without deadlocking, traveled ${traveled[i].toFixed(1)}m`,
+    );
+  }
 });

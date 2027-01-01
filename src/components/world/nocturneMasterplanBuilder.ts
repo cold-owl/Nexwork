@@ -4,7 +4,6 @@ import {
   ELEVATED_TRANSIT_RINGS,
   MASTERPLAN_DISTRICTS,
   OUTER_ARCOLOGIES,
-  WORLD_ENVELOPE,
   getMasterplanCenterWorld,
   type MasterplanDistrict,
   type MasterplanDistrictId,
@@ -78,6 +77,10 @@ import {
   type BuiltWorldDisplayHandle,
 } from './nocturneDisplayKit';
 import type { WorldDisplayInteractionState } from '../../lib/worldDisplayController';
+import {
+  buildObsidianMirrorfield,
+  type BuiltObsidianFoundation,
+} from './nocturneObsidianFoundation';
 
 export interface MasterplanDistrictHandle {
   district: MasterplanDistrict;
@@ -92,6 +95,8 @@ export interface MasterplanDistrictHandle {
 
 export interface NocturneMasterplanRuntime {
   root: THREE.Group;
+  terrainGroundMesh: THREE.Mesh | null;
+  obsidianFoundation: BuiltObsidianFoundation;
   streamer: NocturneWorldStreamer;
   districts: Record<MasterplanDistrictId, MasterplanDistrictHandle>;
   doorRigs: Map<string, SlidingDoorRig>;
@@ -207,9 +212,9 @@ function buildInstancedStreetlights(
     const bucket = buckets[quadrant];
     if (bucket.length === 0) continue;
     const plinths = new THREE.InstancedMesh(plinthGeo, mats.titanium, bucket.length);
-    const baseRings = new THREE.InstancedMesh(baseRingGeo, mats.neonCyan, bucket.length);
+    const baseRings = new THREE.InstancedMesh(baseRingGeo, mats.neonUltraviolet, bucket.length);
     const poles = new THREE.InstancedMesh(poleGeo, mats.gunmetal, bucket.length);
-    const spines = new THREE.InstancedMesh(spineGeo, mats.neonCyan, bucket.length);
+    const spines = new THREE.InstancedMesh(spineGeo, mats.lightAccentViolet, bucket.length);
     const arms = new THREE.InstancedMesh(armGeo, mats.anodizedAluminium, bucket.length);
     const blades = new THREE.InstancedMesh(bladeGeo, mats.titanium, bucket.length);
     const lamps = new THREE.InstancedMesh(lampGeo, mats.lightPrimaryWhite, bucket.length);
@@ -658,7 +663,7 @@ function buildUrbanSectorsLayerB(
     lawn.position.y = 32.6;
     const dome = new THREE.Mesh(aeroDomeGeo, mats.structuralGlass);
     dome.position.y = 32.6;
-    const glow = new THREE.Mesh(aeroAccentGeo, pi % 2 === 0 ? mats.neonCyan : mats.lightAccentViolet);
+    const glow = new THREE.Mesh(aeroAccentGeo, pi % 3 === 2 ? mats.neonCyan : mats.lightAccentViolet);
     glow.rotation.x = Math.PI / 2;
     glow.position.y = 30.6;
     ag.add(ring, deck, lawn, dome, glow);
@@ -679,7 +684,10 @@ function buildUrbanSectorsLayerB(
     parapL.position.set(-17.4, 2.4, 0);
     const parapR = parapL.clone();
     parapR.position.x = 17.4;
-    const glowDeck = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(0.9, 0.35, canalWidth + 14)), mats.neonCyan);
+    const glowDeck = new THREE.Mesh(
+      trackGeo(geos, new THREE.BoxGeometry(0.9, 0.35, canalWidth + 14)),
+      i % 2 === 0 ? mats.lightAccentViolet : mats.neonUltraviolet,
+    );
     glowDeck.position.y = 1.85;
     bg.add(bridgeDeck, parapL, parapR, glowDeck);
     // Twin soaring parabolic aluminium suspension arches + vertical hanger cables
@@ -722,7 +730,7 @@ function buildUrbanSectorsLayerB(
     }
     const bridgeDeck = new THREE.Mesh(gateDeckGeo, mats.structuralGlass);
     bridgeDeck.position.set(0, 118, 0);
-    const bridgeBand = new THREE.Mesh(gateHaloGeo, i % 2 === 0 ? mats.neonCyan : mats.lightAccentViolet);
+    const bridgeBand = new THREE.Mesh(gateHaloGeo, i === 3 ? mats.neonCyan : mats.lightAccentViolet);
     bridgeBand.position.set(0, 113, 0);
     const crownArch = new THREE.Mesh(gateArchGeo, mats.satinAluminium);
     crownArch.scale.set(1.06, 0.92, 1);
@@ -739,7 +747,7 @@ function buildUrbanSectorsLayerB(
     gateBeaconRing.position.set(0, 72, 0);
     const gateAccentRing = new THREE.Mesh(
       trackGeo(geos, new THREE.TorusGeometry(20.4, 0.45, 6, 32)),
-      i % 2 === 0 ? mats.neonCyan : mats.lightAccentViolet,
+      i % 2 === 0 ? mats.neonLavender : mats.neonUltraviolet,
     );
     gateAccentRing.position.set(0, 72, 0);
     gg.add(bridgeDeck, bridgeBand, crownArch, gateBeaconRing, gateAccentRing);
@@ -777,6 +785,8 @@ function buildUrbanSectorsLayerB(
   const terraces = new THREE.InstancedMesh(boxGeo, mats.parkTurf, n * 2);
   const spires = new THREE.InstancedMesh(hexGeo, mats.satinAluminium, n * 2);
   const accentBands = new THREE.InstancedMesh(boxGeo, mats.lightAccentViolet, n * 2);
+  const verticalNeonRibs = new THREE.InstancedMesh(boxGeo, mats.neonUltraviolet, n);
+  const crownNeonBeacons = new THREE.InstancedMesh(boxGeo, mats.neonLavender, n);
 
   const dummy = new THREE.Object3D();
   const zero = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -829,6 +839,8 @@ function buildUrbanSectorsLayerB(
     spires.setMatrixAt(i * 2 + 1, zero);
     accentBands.setMatrixAt(i * 2, zero);
     accentBands.setMatrixAt(i * 2 + 1, zero);
+    verticalNeonRibs.setMatrixAt(i, zero);
+    crownNeonBeacons.setMatrixAt(i, zero);
   }
 
   blocks.forEach((b, idx) => {
@@ -1040,10 +1052,51 @@ function buildUrbanSectorsLayerB(
       spires.setMatrixAt(idx * 2, dummy.matrix);
     }
 
+    // Selective purple/ultraviolet facade channels & lavender crown accents (skyline hierarchy, never every building)
+    const hierarchyRoll = (idx * 7 + b.accentType * 3) % 10;
+    if (hierarchyRoll < 4 && bodyH >= 24) {
+      // Recessed-style thin vertical ultraviolet structural channel along one tower edge
+      const sideSign = idx % 2 === 0 ? 1 : -1;
+      const ribH = bodyH * (0.48 + (hierarchyRoll % 3) * 0.16);
+      const ribY = podiumH + bodyH * (0.28 + (hierarchyRoll % 2) * 0.14) + ribH * 0.5;
+      dummy.rotation.set(0, b.yaw, 0);
+      dummy.position.set(
+        b.x + cosY * sideSign * (b.w * 0.37),
+        Math.min(b.h - ribH * 0.5, ribY),
+        b.z - sinY * sideSign * (b.w * 0.37),
+      );
+      dummy.scale.set(0.55, Math.min(ribH, bodyH * 0.78), 0.72);
+      dummy.updateMatrix();
+      verticalNeonRibs.setMatrixAt(idx, dummy.matrix);
+    }
+    if ((b.archetype === 0 || b.archetype === 2 || b.archetype === 3 || b.archetype === 5) && idx % 3 === 0) {
+      // Crisp selective lavender crown highlight bar establishing tall skyline focal hierarchy
+      dummy.rotation.set(0, b.yaw, 0);
+      dummy.position.set(b.x, b.h - 0.6, b.z);
+      dummy.scale.set(b.w * 0.38, 0.75, 0.9);
+      dummy.updateMatrix();
+      crownNeonBeacons.setMatrixAt(idx, dummy.matrix);
+    }
+
     aoFootprints.push({ x: b.x, z: b.z, w: b.w * 1.42, d: b.d * 1.42, yaw: b.yaw });
   });
 
-  [podiums, shaftsBox, shaftsHex, shaftsCurved, pyramids, vaults, crowns, domes, halos, terraces, spires, accentBands].forEach((im) => {
+  [
+    podiums,
+    shaftsBox,
+    shaftsHex,
+    shaftsCurved,
+    pyramids,
+    vaults,
+    crowns,
+    domes,
+    halos,
+    terraces,
+    spires,
+    accentBands,
+    verticalNeonRibs,
+    crownNeonBeacons,
+  ].forEach((im) => {
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     im.computeBoundingSphere();
@@ -1053,7 +1106,7 @@ function buildUrbanSectorsLayerB(
   // Instanced elevated inter-tower skybridges linking outer skyscraper clusters
   if (interSkybridges.length > 0) {
     const sbBody = new THREE.InstancedMesh(boxGeo, mats.structuralGlass, interSkybridges.length);
-    const sbTrim = new THREE.InstancedMesh(boxGeo, mats.neonCyan, interSkybridges.length);
+    const sbTrim = new THREE.InstancedMesh(boxGeo, mats.lightAccentViolet, interSkybridges.length);
     interSkybridges.forEach((sb, i) => {
       const dx = sb.x2 - sb.x1;
       const dz = sb.z2 - sb.z1;
@@ -1533,7 +1586,7 @@ function buildElevatedTransitSystem(
     vg.rotation.y = Math.atan2(Math.cos(a), Math.sin(a));
     const deck = new THREE.Mesh(hyperGeo, mats.satinAluminium);
     deck.position.y = 54;
-    const rail = new THREE.Mesh(hyperRailGeo, i % 2 === 0 ? mats.neonCyan : mats.lightAccentViolet);
+    const rail = new THREE.Mesh(hyperRailGeo, i === 3 ? mats.neonCyan : mats.lightAccentViolet);
     rail.position.y = 55.8;
     vg.add(deck, rail);
     for (let pz = -420; pz <= 420; pz += 140) {
@@ -1547,7 +1600,7 @@ function buildElevatedTransitSystem(
     for (const dir of [1, -1] as const) {
       const cg = new THREE.Group();
       const shell = new THREE.Mesh(capBodyGeo, mats.transitPodBody);
-      const band = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(4.4, 0.5, 11)), dir > 0 ? mats.neonCyan : mats.lightAccentViolet);
+      const band = new THREE.Mesh(trackGeo(geos, new THREE.BoxGeometry(4.4, 0.5, 11)), dir > 0 ? mats.neonLavender : mats.neonUltraviolet);
       cg.add(shell, band);
       group.add(cg);
       radialCapsules.push({
@@ -1572,7 +1625,7 @@ function buildElevatedTransitSystem(
     wing.position.set(0, -0.1, -1.2);
     const nav = new THREE.Mesh(
       beaconGeo,
-      s % 3 === 0 ? mats.neonCyan : s % 3 === 1 ? mats.lightAccentViolet : mats.neonAmber,
+      s % 4 === 0 ? mats.neonCyan : s % 4 === 3 ? mats.neonAmber : mats.neonLavender,
     );
     nav.position.set(0, -0.5, -2.5);
     g.add(hull, wing, nav);
@@ -1789,7 +1842,7 @@ function buildCivicEntrancePlaza(
   // Reuse the shared catalog district accent material instead of allocating 9 duplicate materials
   const distAccentMat = mats.districtAccents[spec.districtId];
   for (const sgn of [-1, 1]) {
-    plazaBatcher.addBox(unitBox, mats.neonCyan, 0.09, 0.04, promenade.d - 2, sgn * 7.12, 0.225, promenade.centerZ, {
+    plazaBatcher.addBox(unitBox, mats.neonUltraviolet, 0.09, 0.04, promenade.d - 2, sgn * 7.12, 0.225, promenade.centerZ, {
       ...parentOpts,
       castShadow: false,
       receiveShadow: false,
@@ -2334,19 +2387,39 @@ export function buildNocturneMasterplan(
   const retainedInteriorIds = new Set<MasterplanDistrictId>();
   const rng = makeRng(90210);
 
-  // Continuous 6,000 × 6,000 m terrain datum lowered cleanly below quay, park, and road decks
-  const ground = new THREE.Mesh(
-    trackGeo(geos, new THREE.PlaneGeometry(WORLD_ENVELOPE.lengthM + 2600, WORLD_ENVELOPE.widthM + 2600, 1, 1)),
-    mats.terrainGround,
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.95;
-  ground.receiveShadow = true;
-  root.add(ground);
-
   // Outer megacity structural layers (Layers B, C, D) + shared baked contact-AO footprints
   const layout = getMasterplanLayout();
   const aoFootprints: Array<{ x: number; z: number; w: number; d: number; yaw: number }> = [];
+
+  // Replace the former continuous 6,000 × 6,000 m ground PlaneGeometry with the
+  // deliberately composed, segmented NOCTURNE Obsidian Mirrorfield architectural foundation.
+  const obsidianFoundation = buildObsidianMirrorfield(
+    {
+      parks: layout.innerParks,
+      roads: layout.roadSegments
+        .filter((seg) => seg.kind !== 'bridge')
+        .map((seg) => ({
+          sx: seg.start.x,
+          sz: seg.start.z,
+          ex: seg.end.x,
+          ez: seg.end.z,
+          halfWidthM: seg.widthM * 0.5 + 4.8,
+        })),
+      districts: MEGABUILDING_SPECS.map((bSpec) => {
+        const d = MASTERPLAN_DISTRICTS.find((md) => md.id === bSpec.districtId);
+        const center = d ? getMasterplanCenterWorld(d) : { x: 0, z: 0 };
+        return {
+          x: center.x,
+          z: center.z,
+          halfW: Math.max(bSpec.widthM * 0.5 + 24, 52),
+          halfD: Math.max(bSpec.depthM * 0.5 + 32, 62),
+        };
+      }),
+    },
+    mats,
+  );
+  root.add(obsidianFoundation.group);
+
   const layerB = buildUrbanSectorsLayerB(geos, mats, layout, aoFootprints);
   const layerC = buildArcologiesLayerC(geos, mats, aoFootprints);
   const layerD = buildHorizonLayerD(geos, mats, rng);
@@ -2617,6 +2690,62 @@ export function buildNocturneMasterplan(
   };
   const districts = {} as Record<MasterplanDistrictId, MasterplanDistrictHandle>;
   const skyBeamMats: THREE.ShaderMaterial[] = [];
+
+  // Lightweight layered indigo-violet atmospheric haze rings separating mid-distance & skyline silhouettes
+  const hazeMats: THREE.ShaderMaterial[] = [];
+  const hazeRings: Array<{ r: number; h: number; y: number; colorHex: number; maxAlpha: number }> = [
+    { r: 520, h: 120, y: 42, colorHex: 0x3b155f, maxAlpha: 0.11 },
+    { r: 940, h: 175, y: 66, colorHex: 0x2b1152, maxAlpha: 0.155 },
+    { r: 1480, h: 240, y: 88, colorHex: 0x1d0d3d, maxAlpha: 0.205 },
+  ];
+  for (let hi = 0; hi < hazeRings.length; hi++) {
+    const hr = hazeRings[hi];
+    const hazeGeo = trackGeo(geos, new THREE.CylinderGeometry(hr.r, hr.r * 0.96, hr.h, 36, 1, true));
+    const hazeMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.BackSide,
+      blending: THREE.NormalBlending,
+      toneMapped: false,
+      fog: false,
+      uniforms: {
+        uColor: { value: new THREE.Color(hr.colorHex) },
+        uOpacity: { value: 0.0 },
+        uMaxAlpha: { value: hr.maxAlpha },
+        uPhase: { value: hi * 1.7 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        uniform float uMaxAlpha;
+        uniform float uPhase;
+        varying vec2 vUv;
+        void main() {
+          float vertical = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.18, vUv.y);
+          float band = 0.82 + 0.18 * sin(vUv.x * 18.84955 + uPhase);
+          float alpha = vertical * band * uOpacity * uMaxAlpha;
+          if (alpha < 0.002) discard;
+          gl_FragColor = vec4(uColor, alpha);
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    extraDisposables.push(hazeMat);
+    hazeMats.push(hazeMat);
+    const hazeMesh = new THREE.Mesh(hazeGeo, hazeMat);
+    hazeMesh.name = `nocturne-atmospheric-haze-ring-${hi}`;
+    hazeMesh.position.y = hr.y;
+    hazeMesh.renderOrder = 3;
+    hazeMesh.frustumCulled = false;
+    root.add(hazeMesh);
+  }
   for (let i = 0; i < MASTERPLAN_DISTRICTS.length; i++) {
     const d = MASTERPLAN_DISTRICTS[i];
     const { handle, shell, ripple, secondaryRipples, kineticRings, holoHalos, parkAmbient, plazaInteractables, plazaGroup } = buildMasterplanDistrictShell(
@@ -2651,7 +2780,10 @@ export function buildNocturneMasterplan(
       const beamBaseR = d.id === 'central-nexus' ? 2.8 : 2.1;
       const beamTopR = d.id === 'central-nexus' ? 13.5 : 10.0;
       const beamGeo = trackGeo(geos, new THREE.CylinderGeometry(beamTopR, beamBaseR, beamHeight, 14, 1, true));
-      const beamColorHex = DISTRICT_ART_DIRECTION[d.id].accentHexDark;
+      const beamColorHex = new THREE.Color(DISTRICT_ART_DIRECTION[d.id].accentHexDark).lerp(
+        new THREE.Color(0x7c3aed),
+        0.65,
+      );
       const beamMat = new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
@@ -2659,7 +2791,7 @@ export function buildNocturneMasterplan(
         side: THREE.DoubleSide,
         toneMapped: false,
         uniforms: {
-          uColor: { value: new THREE.Color(beamColorHex) },
+          uColor: { value: beamColorHex },
           uOpacity: { value: 0.05 },
         },
         vertexShader: /* glsl */ `
@@ -2684,7 +2816,7 @@ export function buildNocturneMasterplan(
             float edge = pow(abs(dot(normalize(vNormalW), normalize(vViewDir))), 2.4);
             float axial = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.06, vUv.y);
             float alpha = edge * axial * uOpacity;
-            gl_FragColor = vec4(uColor * alpha, alpha);
+            gl_FragColor = vec4(uColor, alpha);
             #include <colorspace_fragment>
           }
         `,
@@ -3312,11 +3444,18 @@ export function buildNocturneMasterplan(
     }
     treeMotionWasActive = treeMotionActive;
 
-    // Sync subtle atmospheric sky-beam intensity smoothly with active mood (whisper in Day, dramatic in Night)
-    const lanternLvl = mats.lightPrimaryWarm.emissiveIntensity;
-    const beamTarget = lanternLvl < 0.6 ? 0.016 : lanternLvl < 1.1 ? 0.052 : 0.092;
-    for (const bm of skyBeamMats) {
-      bm.uniforms.uOpacity.value = beamTarget;
+    // Sync atmospheric violet sky-beams & layered skyline haze rings from NOCTURNE_LIGHTING_PRESETS
+    const presetBeam =
+      typeof mats.lightAccentViolet.userData.skyBeamOpacity === 'number'
+        ? (mats.lightAccentViolet.userData.skyBeamOpacity as number)
+        : 0.012;
+    const todMode = mats.lightAccentViolet.userData.timeOfDay as string | undefined;
+    const hazeWeight = todMode === 'night' ? 1.0 : todMode === 'evening' ? 0.56 : 0.0;
+    for (let bi = 0; bi < skyBeamMats.length; bi++) {
+      skyBeamMats[bi].uniforms.uOpacity.value = presetBeam;
+    }
+    for (let hi = 0; hi < hazeMats.length; hi++) {
+      hazeMats[hi].uniforms.uOpacity.value = hazeWeight;
     }
 
     if (s <= 0) return;
@@ -3408,6 +3547,8 @@ export function buildNocturneMasterplan(
 
   return {
     root,
+    terrainGroundMesh: null,
+    obsidianFoundation,
     streamer,
     districts,
     doorRigs,
@@ -3427,6 +3568,7 @@ export function buildNocturneMasterplan(
       retainedInteriorIds.clear();
       interiorCache.disposeAll();
       physicalTransit.dispose();
+      obsidianFoundation.dispose();
       for (const g of geos) safeDisposeResource(g);
       for (const d of extraDisposables) safeDisposeResource(d);
       for (const d of sharedKit.disposables) safeDisposeResource(d);

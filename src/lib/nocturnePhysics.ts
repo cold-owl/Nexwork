@@ -1072,6 +1072,54 @@ function getColliderGroups(world: PhysicsWorld): CachedColliderGroups {
   return groups;
 }
 
+interface SolidQueryScratch {
+  candidates: AABBCollider[];
+  candidateSet: Set<AABBCollider>;
+}
+
+const solidQueryScratchMap = new WeakMap<PhysicsWorld, SolidQueryScratch>();
+
+function getSolidQueryScratch(world: PhysicsWorld): SolidQueryScratch {
+  let scratch = solidQueryScratchMap.get(world);
+  if (!scratch) {
+    scratch = {
+      candidates: [],
+      candidateSet: new Set<AABBCollider>(),
+    };
+    solidQueryScratchMap.set(world, scratch);
+  }
+  return scratch;
+}
+
+/**
+ * Allocation-conscious static solid AABB query reusing the per-world cached
+ * spatial grid and per-world scratch buffers (never shared across worlds).
+ * Preserves collider revision invalidation for streamed colliders.
+ *
+ * When `out` is omitted, returns the world's reused scratch array — consume
+ * results immediately before calling this function again on the same world.
+ */
+export function queryPhysicsWorldSolids(
+  world: PhysicsWorld,
+  x: number,
+  z: number,
+  radius: number,
+  out?: AABBCollider[],
+): readonly AABBCollider[] {
+  const groups = getColliderGroups(world);
+  const scratch = getSolidQueryScratch(world);
+  const target = out ?? scratch.candidates;
+  return queryColliderGrid(
+    groups.solidGrid,
+    groups.globalSolids,
+    x,
+    z,
+    radius,
+    target,
+    scratch.candidateSet,
+  );
+}
+
 /** Diagnostic / test helper: query spatial-grid candidates overlapping a circular XZ area. */
 export function queryPhysicsWorldNearby(
   world: PhysicsWorld,

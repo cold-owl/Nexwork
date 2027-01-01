@@ -326,8 +326,8 @@ function getCachedBezel(
   };
   const mat = new THREE.MeshStandardMaterial({
     color: colorMap[style],
-    roughness: 0.28,
-    metalness: 0.82,
+    roughness: 0.68,
+    metalness: 0.44,
   });
   kit.bezelMatCache.set(style, mat);
   kit.disposables.push(mat);

@@ -278,10 +278,12 @@ export interface NocturneMaterialLibrary {
   darkBronzeFin: THREE.MeshStandardMaterial;
   interiorDisplayBacking: THREE.MeshStandardMaterial;
   interiorCoveWash: THREE.MeshStandardMaterial;
-  // Restrained electric cyan, cobalt & warm amber accents
+  // Primary purple/ultraviolet cyberpunk neon & restrained secondary accents
   neonCyan: THREE.MeshStandardMaterial;
   neonBlue: THREE.MeshStandardMaterial;
   neonAmber: THREE.MeshStandardMaterial;
+  neonUltraviolet: THREE.MeshStandardMaterial;
+  neonLavender: THREE.MeshStandardMaterial;
   // Pooled per-district identity materials (shared across shells, crowns, roofs & interiors)
   districtAccents: Record<MasterplanDistrictId, THREE.MeshStandardMaterial>;
   districtRoofs: Record<MasterplanDistrictId, THREE.MeshStandardMaterial>;
@@ -295,6 +297,15 @@ export interface NocturneMaterialLibrary {
   transitPodBody: THREE.MeshStandardMaterial;
   ambientCitizen: THREE.MeshStandardMaterial;
   fountainRipple: THREE.MeshStandardMaterial;
+  // Segmented Obsidian Mirrorfield architectural foundation materials
+  obsidianMatte: THREE.MeshStandardMaterial;
+  obsidianSatinReflective: THREE.MeshPhysicalMaterial;
+  obsidianEdgeTrim: THREE.MeshStandardMaterial;
+  obsidianGlassInset: THREE.MeshPhysicalMaterial;
+  obsidianSubBase: THREE.MeshStandardMaterial;
+  obsidianInlayCyan: THREE.MeshStandardMaterial;
+  obsidianInlayWarm: THREE.MeshStandardMaterial;
+  obsidianInlayViolet: THREE.MeshStandardMaterial;
   // Dynamic Day / Evening / Night PBR calibration (zero rebuilds)
   applyTimeOfDay: (mode: NocturneTimeOfDay) => void;
   animateWater?: (timeSec: number) => void;
@@ -450,11 +461,11 @@ function createIllustratedGroundWashTexture(options: {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Neutral architectural graphite/slate-grey megacity ground plate (zero blue/violet albedo bias)
-  ctx.fillStyle = '#6f7072';
+  // Strictly neutral graphite/slate-grey megacity ground plate (zero blue/violet albedo bias)
+  ctx.fillStyle = '#6f6f6f';
   ctx.fillRect(0, 0, size, size);
 
-  const washColors = ['#78797b', '#636466', '#727375', '#5c5d5f', '#7d7e80'];
+  const washColors = ['#787878', '#636363', '#737373', '#5c5c5c', '#7e7e7e'];
   for (let i = 0; i < 36; i++) {
     const cx = rng() * size;
     const cy = rng() * size;
@@ -467,7 +478,7 @@ function createIllustratedGroundWashTexture(options: {
         if (px + radius < 0 || px - radius > size || py + radius < 0 || py - radius > size) continue;
         const grad = ctx.createRadialGradient(px, py, radius * 0.1, px, py, radius);
         grad.addColorStop(0, hex);
-        grad.addColorStop(1, 'rgba(111,112,114,0)');
+        grad.addColorStop(1, 'rgba(111,111,111,0)');
         ctx.globalAlpha = 0.26 + rng() * 0.18;
         ctx.fillStyle = grad;
         ctx.beginPath();
@@ -483,12 +494,12 @@ function createIllustratedGroundWashTexture(options: {
     const px = rng() * size;
     const py = rng() * size;
     const s = 1 + rng() * 1.4;
-    ctx.fillStyle = rng() > 0.5 ? 'rgba(232,233,235,0.06)' : 'rgba(26,26,28,0.09)';
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(232,232,232,0.06)' : 'rgba(26,26,26,0.09)';
     ctx.fillRect(px, py, s, s);
   }
 
   // Subtle urban paving joint rhythm (no distracting high-contrast aliasing lines from aerial views)
-  ctx.strokeStyle = 'rgba(212, 214, 216, 0.08)';
+  ctx.strokeStyle = 'rgba(212,212,212,0.08)';
   ctx.lineWidth = 1.5;
   for (let g = 0; g < 4; g++) {
     const pos = (g / 4) * size;
@@ -499,7 +510,7 @@ function createIllustratedGroundWashTexture(options: {
     ctx.lineTo(pos, size);
     ctx.stroke();
   }
-  ctx.fillStyle = 'rgba(136, 138, 140, 0.05)';
+  ctx.fillStyle = 'rgba(136,136,136,0.05)';
   ctx.fillRect(16, 16, 96, 96);
   ctx.fillRect(272, 272, 96, 96);
 
@@ -603,13 +614,13 @@ function createIllustratedCityFacade(
   hCanvas.height = h;
   const hCtx = hCanvas.getContext('2d')!;
 
-  // Architectural cladding spandrel base: warm ivory-sandstone (warm) or muted slate-navy composite (cool)
-  aCtx.fillStyle = paletteTone === 'warm' ? '#cfc4b2' : '#4a586a';
+  // Matte dark architectural spandrels: warm charcoal-stone (warm) or deep slate-graphite (cool)
+  aCtx.fillStyle = paletteTone === 'warm' ? '#524c46' : '#323740';
   aCtx.fillRect(0, 0, w, h);
   eCtx.fillStyle = '#000000';
   eCtx.fillRect(0, 0, w, h);
-  // Packed ORM base: R=AO (234), G=Roughness (162 -> ~0.64 matte-satin panel), B=Metalness (24 -> ~0.09 painted dielectric)
-  ormCtx.fillStyle = 'rgb(234,162,24)';
+  // Packed ORM base: R=AO (234), G=Roughness (226 -> ~0.89 matte architectural cladding), B=Metalness (0 -> dielectric)
+  ormCtx.fillStyle = 'rgb(234,226,0)';
   ormCtx.fillRect(0, 0, w, h);
   // Height base: raised mullions/spandrels (210), recessed glass (112)
   hCtx.fillStyle = 'rgb(210,210,210)';
@@ -624,37 +635,37 @@ function createIllustratedCityFacade(
     const isMechFloor = r % 9 === 0;
     const isAccentBand = r === 18 || r === 34;
     if (isMechFloor) {
-      aCtx.fillStyle = paletteTone === 'warm' ? '#8c7e6a' : '#3a4654';
+      aCtx.fillStyle = paletteTone === 'warm' ? '#3a3530' : '#262b33';
       aCtx.fillRect(0, r * ch, w, ch * 0.72);
-      aCtx.fillStyle = 'rgba(20, 24, 30, 0.42)';
+      aCtx.fillStyle = 'rgba(12, 14, 18, 0.48)';
       for (let ly = 2; ly < ch * 0.68; ly += 3) {
         aCtx.fillRect(0, r * ch + ly, w, 1.2);
       }
-      // Mechanical louver band: anodized recessed metal slats (G=0.64, B=0.58 selective metal)
-      ormCtx.fillStyle = 'rgb(186,164,148)';
+      // Mechanical louver band: matte anodized dark graphite slats (G=0.85, B=0.14)
+      ormCtx.fillStyle = 'rgb(186,216,36)';
       ormCtx.fillRect(0, r * ch, w, ch * 0.72);
       hCtx.fillStyle = 'rgb(142,142,142)';
       hCtx.fillRect(0, r * ch, w, ch * 0.72);
       continue;
     }
     if (isAccentBand) {
-      const bandColor = paletteTone === 'warm' ? '#e5ae6b' : '#4ec2de';
+      const bandColor = paletteTone === 'warm' ? '#a855f7' : '#7c3aed';
       eCtx.fillStyle = bandColor;
-      eCtx.globalAlpha = 0.4;
+      eCtx.globalAlpha = 0.44;
       eCtx.fillRect(0, r * ch + ch * 0.74, w, 1.8);
       eCtx.globalAlpha = 1;
     }
 
-    const floorOccupancy = isAccentBand ? 0.52 : 0.12 + rng() * 0.28;
-    const isWarmFloor = rng() < 0.62;
+    const floorOccupancy = isAccentBand ? 0.34 : 0.08 + rng() * 0.21;
+    const isWarmFloor = rng() < 0.36;
     for (let c = 0; c < cols; c++) {
       const px = c * cw + 1.5;
       const py = r * ch + 1.8;
       const pw = cw - 3.0;
       const ph = ch - 3.4;
 
-      // Recessed glazing: R=AO (212 perimeter/glass reveal), G=glossy (26 -> ~0.10), B=dielectric glass (20 -> ~0.08)
-      ormCtx.fillStyle = 'rgb(212,26,20)';
+      // Anti-glare smoked recessed glazing: R=AO (212), G=subdued satin-matte (144 -> ~0.56), B=dielectric (12 -> ~0.05)
+      ormCtx.fillStyle = 'rgb(212,144,12)';
       ormCtx.fillRect(px, py, pw, ph);
       hCtx.fillStyle = 'rgb(110,110,110)';
       hCtx.fillRect(px, py, pw, ph);
@@ -662,18 +673,22 @@ function createIllustratedCityFacade(
       const isLit = rng() < floorOccupancy;
       if (isLit) {
         const pick = rng();
-        const litTop = pick < 0.56 || isWarmFloor
-          ? '#ffefd1'
-          : pick < 0.86
-            ? '#dceeff'
-            : '#a8e4fa';
-        const litBot = pick < 0.56 || isWarmFloor
-          ? '#cf9b5e'
-          : pick < 0.86
-            ? '#74a0cf'
-            : '#4ba8d1';
-        const litIntensity = 0.28 + rng() * 0.42;
-        aCtx.fillStyle = paletteTone === 'warm' ? '#3a6273' : '#2d4d6e';
+        const litTop = pick < 0.32
+          ? '#a855f7'
+          : pick < 0.48
+            ? '#7c3aed'
+            : isWarmFloor || pick < 0.74
+              ? '#d4a276'
+              : '#6d84ad';
+        const litBot = pick < 0.32
+          ? '#6d28d9'
+          : pick < 0.48
+            ? '#3b155f'
+            : isWarmFloor || pick < 0.74
+              ? '#8c6042'
+              : '#3d4c73';
+        const litIntensity = 0.20 + rng() * 0.34;
+        aCtx.fillStyle = paletteTone === 'warm' ? '#24202e' : '#1b1d2b';
         aCtx.fillRect(px, py, pw, ph);
 
         const roomGrad = eCtx.createLinearGradient(px, py, px, py + ph);
@@ -687,28 +702,28 @@ function createIllustratedCityFacade(
       } else {
         const glassGrad = aCtx.createLinearGradient(px, py, px, py + ph);
         if (paletteTone === 'warm') {
-          // Dark teal-slate architectural tinted glass contrasting warm ivory/sandstone spandrels
-          glassGrad.addColorStop(0, '#507d8f');
-          glassGrad.addColorStop(0.5, '#2e5366');
-          glassGrad.addColorStop(1, '#193242');
+          // Dark smoked anti-glare glass contrasting matte charcoal-stone spandrels
+          glassGrad.addColorStop(0, '#2a333c');
+          glassGrad.addColorStop(0.5, '#1b2229');
+          glassGrad.addColorStop(1, '#12161c');
         } else {
-          // Deep navy / blue-tinted curtain-wall glazing contrasting slate composite spandrels
-          glassGrad.addColorStop(0, '#456b8e');
-          glassGrad.addColorStop(0.5, '#264363');
-          glassGrad.addColorStop(1, '#152840');
+          // Deep smoked slate glazing contrasting matte graphite spandrels
+          glassGrad.addColorStop(0, '#26303c');
+          glassGrad.addColorStop(0.5, '#182029');
+          glassGrad.addColorStop(1, '#10151c');
         }
         aCtx.fillStyle = glassGrad;
         aCtx.fillRect(px, py, pw, ph);
       }
 
-      aCtx.fillStyle = paletteTone === 'warm' ? 'rgba(242, 232, 214, 0.14)' : 'rgba(210, 226, 244, 0.12)';
+      aCtx.fillStyle = paletteTone === 'warm' ? 'rgba(180, 172, 160, 0.08)' : 'rgba(160, 172, 186, 0.08)';
       aCtx.fillRect(px, py, pw, 1);
     }
   }
 
-  // Selective metallic vertical trim fins (bronze on warm facades, brushed gunmetal/steel on cool facades)
-  aCtx.fillStyle = paletteTone === 'warm' ? 'rgba(182, 152, 112, 0.72)' : 'rgba(148, 160, 176, 0.58)';
-  ormCtx.fillStyle = 'rgb(246,104,218)';
+  // Matte brushed vertical trim fins (desaturated muted bronze on warm facades, matte gunmetal on cool)
+  aCtx.fillStyle = paletteTone === 'warm' ? 'rgba(116, 102, 86, 0.72)' : 'rgba(84, 90, 99, 0.66)';
+  ormCtx.fillStyle = 'rgb(242,190,78)';
   hCtx.fillStyle = 'rgb(248,248,248)';
   for (let c = 0; c <= cols; c += 3) {
     aCtx.fillRect(c * cw - 0.8, 0, 1.6, h);
@@ -1210,14 +1225,14 @@ function createArchitecturalPbrMaps(options: {
       const metalSample = samplePeriodicNoise(metalNoise, 32, u, v);
       const aoSample = samplePeriodicNoise(aoNoise, 16, u, v);
       // Packed glTF ORM layout: R = AO, G = Roughness, B = Metalness
-      // Metal roughness mean stays centered at 134/255 (~0.525) for satin-brushed calibration.
+      // Matte stone centered at 228/255 (~0.894); brushed matte metal centered at 184/255 (~0.72).
       const aoVal = joint ? 160 : metalSeam ? 196 : 246 + Math.round(aoSample * 18);
       const roughVal = options.metal
-        ? 134 + Math.round(roughSample * 46 + smudge - scratch * 26)
+        ? 184 + Math.round(roughSample * 30 + smudge * 0.45 - scratch * 12)
         : joint
-          ? 244
-          : 212 + Math.round(roughSample * 28);
-      const metalVal = options.metal ? (metalSeam ? 192 : 228 + Math.round(metalSample * 24)) : 0;
+          ? 246
+          : 228 + Math.round(roughSample * 18);
+      const metalVal = options.metal ? (metalSeam ? 172 : 212 + Math.round(metalSample * 18)) : 0;
       ormData[i] = Math.max(0, Math.min(255, aoVal));
       ormData[i + 1] = Math.max(0, Math.min(255, roughVal));
       ormData[i + 2] = Math.max(0, Math.min(255, metalVal));
@@ -1485,10 +1500,10 @@ function createEngineeredPbrMaps(
         b = base + 8 + strand * 0.5 + f1 * 6;
         h = 0.25 + crown * 0.65;
         ao = 165 + crown * 85;
-        rough = isWarp ? 72 + (1 - crown) * 58 : 108 + (1 - crown) * 64;
-        metal = isWarp ? 110 : 78;
+        rough = isWarp ? 186 + (1 - crown) * 30 : 206 + (1 - crown) * 28;
+        metal = isWarp ? 34 : 18;
       } else if (kind === 'ceramic') {
-        // Rectified smooth warm-ivory architectural ceramic tiles with micro-chamfer joints & glaze variation
+        // Rectified matte architectural ceramic tiles with micro-chamfer joints & subtle glaze variation
         const cols = 4;
         const rows = 4;
         const fx = (u * cols) % 1;
@@ -1496,17 +1511,17 @@ function createEngineeredPbrMaps(
         const edge = Math.min(fx, 1 - fx, fy, 1 - fy);
         const joint = edge < 0.025;
         const bevel = !joint && edge < 0.06;
-        const glazeVar = samplePeriodicNoise(nB, 16, Math.floor(u * cols) / cols, Math.floor(v * rows) / rows) * 14;
-        const lum = joint ? 132 : 226 + glazeVar + f1 * 7 + (bevel ? 4 : 0);
-        r = lum + 3;
+        const glazeVar = samplePeriodicNoise(nB, 16, Math.floor(u * cols) / cols, Math.floor(v * rows) / rows) * 12;
+        const lum = joint ? 124 : 208 + glazeVar + f1 * 6 + (bevel ? 3 : 0);
+        r = lum + 2;
         g = lum + 1;
-        b = lum - 4;
+        b = lum - 2;
         h = joint ? 0.14 : bevel ? 0.52 + (edge - 0.025) * 8 : 0.8 + f1 * 0.03;
         ao = joint ? 148 : bevel ? 222 : 248;
-        rough = joint ? 236 : 112 + Math.abs(f2) * 42;
+        rough = joint ? 242 : 206 + Math.abs(f2) * 28;
         metal = 0;
       } else if (kind === 'composite') {
-        // Painted architectural composite cladding with staggered flush seams & metallic micro-fasteners
+        // Matte painted architectural composite cladding with staggered flush seams & muted micro-fasteners
         const cols = 2;
         const rows = 4;
         const rowIdx = Math.floor(v * rows);
@@ -1523,34 +1538,33 @@ function createEngineeredPbrMaps(
           Math.hypot(fx - 0.92, fy - 0.88),
         );
         const rivet = rivetDist < 0.026;
-        const panelTone = (Math.sin(rowIdx * 2.1 + Math.floor((u + shiftU) * cols) * 1.7) * 0.5 + 0.5) * 18;
-        const grain = Math.sin(u * Math.PI * 2 * 36) * 2.5 + f1 * 12;
-        const base = seam ? 84 : rivet ? 112 : 196 + panelTone + grain + (wear ? 6 : 0);
+        const panelTone = (Math.sin(rowIdx * 2.1 + Math.floor((u + shiftU) * cols) * 1.7) * 0.5 + 0.5) * 16;
+        const grain = Math.sin(u * Math.PI * 2 * 36) * 2.0 + f1 * 12;
+        const base = seam ? 82 : rivet ? 106 : 188 + panelTone + grain + (wear ? 4 : 0);
         r = base;
         g = base;
-        b = base - 2;
+        b = base - 1;
         h = seam ? 0.12 : rivet ? 0.28 : wear ? 0.7 : 0.62 + f1 * 0.05;
         ao = seam ? 140 : rivet ? 175 : 244 + f2 * 10;
-        rough = seam ? 232 : wear ? 132 : 148 + f1 * 36;
-        // Painted dielectric panel faces (0.07..0.12); metallic fasteners/rivets only (~0.78)
-        metal = seam ? 96 : rivet ? 198 : 18 + f2 * 12;
+        rough = seam ? 240 : wear ? 196 : 206 + f1 * 24;
+        // Matte dielectric panel faces; subtle brushed micro-fasteners only
+        metal = seam ? 12 : rivet ? 120 : 8 + f2 * 4;
       } else if (kind === 'facade') {
-        // Precision-engineered dielectric architectural facade panel with datum grooves & metallic louver vents
+        // Matte dielectric architectural facade panel with datum grooves & muted louver vents
         const fx = (u * 2) % 1;
         const fy = (v * 2) % 1;
         const border = Math.min(fx, 1 - fx, fy, 1 - fy);
         const seam = border < 0.022;
         const techGroove = Math.abs(fy - 0.32) < 0.012 || (fx > 0.14 && fx < 0.86 && Math.abs(fy - 0.74) < 0.01);
         const ventBand = fx > 0.18 && fx < 0.82 && fy > 0.78 && fy < 0.9 && ((Math.floor(y) % 4) < 2);
-        const base = seam ? 82 : ventBand ? 98 : techGroove ? 128 : 206 + f2 * 16 + f1 * 10;
+        const base = seam ? 78 : ventBand ? 94 : techGroove ? 122 : 194 + f2 * 14 + f1 * 10;
         r = base;
         g = base;
-        b = base - 2;
+        b = base - 1;
         h = seam ? 0.1 : ventBand ? 0.24 : techGroove ? 0.36 : 0.68 + f1 * 0.04;
         ao = seam ? 136 : ventBand ? 152 : techGroove ? 186 : 246;
-        rough = seam ? 236 : ventBand ? 188 : techGroove ? 168 : 152 + f1 * 32;
-        // Dielectric ceramic/composite face (~0.06); selective anodized micro-vents (~0.61)
-        metal = seam ? 32 : ventBand ? 156 : 16;
+        rough = seam ? 242 : ventBand ? 216 : techGroove ? 208 : 208 + f1 * 22;
+        metal = seam ? 8 : ventBand ? 84 : 6;
       } else if (kind === 'polymer') {
         // Fine micro-bead soft-touch matte polymer
         const bead = Math.sin(u * Math.PI * 2 * 48) * Math.sin(v * Math.PI * 2 * 48) * 0.06;
@@ -1561,7 +1575,7 @@ function createEngineeredPbrMaps(
         b = base + 7;
         h = 0.5 + bead + f1 * 0.14;
         ao = 236 + f1 * 18;
-        rough = 192 + f1 * 26;
+        rough = 216 + f1 * 22;
         metal = 0;
       } else if (kind === 'structural') {
         // High-density reinforced graphite structural core with recessed expansion seams & wear edges
@@ -1571,13 +1585,13 @@ function createEngineeredPbrMaps(
         const seam = edge < 0.025;
         const wear = !seam && edge < 0.06;
         const agg = (rng() - 0.5) * 14;
-        const base = seam ? 22 : wear ? 58 : 42 + f2 * 12 + f1 * 14 + agg * 0.6;
-        r = base - 2;
-        g = base + 2;
-        b = base + 10;
+        const base = seam ? 22 : wear ? 56 : 42 + f2 * 12 + f1 * 14 + agg * 0.6;
+        r = base - 1;
+        g = base + 1;
+        b = base + 4;
         h = seam ? 0.08 : 0.56 + f1 * 0.18 + (wear ? 0.08 : 0);
         ao = seam ? 128 : 234 + f1 * 20;
-        rough = seam ? 242 : wear ? 148 : 186 + f1 * 32;
+        rough = seam ? 246 : wear ? 206 : 220 + f1 * 20;
         metal = 0;
       } else if (kind === 'rubber') {
         // Anti-slip micro-studded / flecked dark elastomer floor
@@ -1635,41 +1649,41 @@ function createEngineeredPbrMaps(
         rough = 228 + weave * 16;
         metal = 0;
       } else if (kind === 'paint') {
-        // Powder-coated industrial chassis with subtle orange-peel micro-normal & faint edge wear
+        // Matte powder-coated industrial chassis with subtle micro-normal
         const peel = samplePeriodicNoise(nA, 32, u * 3, v * 3) * 0.16;
-        const wearMask = f2 > 0.28 ? 14 : 0;
+        const wearMask = f2 > 0.28 ? 10 : 0;
         const seam = (x % 64) < 1 || (y % 64) < 1;
-        const base = seam ? 34 : 76 + f1 * 12 + wearMask;
-        r = base - 3;
-        g = base + 4;
-        b = base + 14;
+        const base = seam ? 34 : 72 + f1 * 10 + wearMask;
+        r = base - 1;
+        g = base + 1;
+        b = base + 5;
         h = seam ? 0.15 : 0.58 + peel;
         ao = seam ? 150 : 242;
-        rough = seam ? 225 : 108 + peel * 95 - wearMask * 0.8;
-        metal = 36 + wearMask * 1.4;
+        rough = seam ? 236 : 196 + peel * 45;
+        metal = 12;
       } else if (kind === 'smart-glass') {
-        // Electrochromic smart glass with fine micro-frit conductive grid
+        // Anti-glare smoked electrochromic smart glass with fine micro-frit conductive grid
         const gridLine = (x % 16) === 0 || (y % 16) === 0;
-        const tint = 88 + f2 * 20;
-        r = gridLine ? 168 : tint * 0.72;
-        g = gridLine ? 210 : tint * 1.05;
-        b = gridLine ? 242 : tint * 1.38;
+        const tint = 62 + f2 * 16;
+        r = gridLine ? 108 : tint * 0.85;
+        g = gridLine ? 128 : tint * 1.0;
+        b = gridLine ? 148 : tint * 1.18;
         h = gridLine ? 0.62 : 0.48;
         ao = 248;
-        rough = gridLine ? 98 : 22 + Math.abs(f1) * 18;
-        metal = gridLine ? 120 : 18;
+        rough = gridLine ? 172 : 118 + Math.abs(f1) * 24;
+        metal = gridLine ? 62 : 10;
       } else {
-        // illuminated-glass: clear/frosted architectural glazing with selective horizontal light diffusers
+        // illuminated-glass: anti-glare smoked glazing with selective horizontal light diffusers
         const row = (v * 6) % 1;
         const band = row > 0.42 && row < 0.54;
         const mullion = (u * 3) % 1 < 0.045;
-        r = mullion ? 46 : band ? 210 : 78 + f1 * 14;
-        g = mullion ? 58 : band ? 236 : 112 + f1 * 16;
-        b = mullion ? 78 : band ? 255 : 158 + f1 * 18;
+        r = mullion ? 42 : band ? 176 : 56 + f1 * 10;
+        g = mullion ? 48 : band ? 202 : 76 + f1 * 12;
+        b = mullion ? 58 : band ? 222 : 98 + f1 * 14;
         h = mullion ? 0.82 : band ? 0.56 : 0.46;
         ao = mullion ? 236 : 248;
-        rough = mullion ? 132 : band ? 92 : 28;
-        metal = mullion ? 205 : 16;
+        rough = mullion ? 196 : band ? 148 : 118;
+        metal = mullion ? 92 : 10;
         if (eImg) {
           const glow = !mullion && band ? 1 : !mullion && row > 0.34 && row < 0.62 ? 0.22 : 0;
           eImg.data[i] = clampB(glow * 148);
@@ -1877,12 +1891,13 @@ export function createNocturneMaterialLibrary(
   const makeGlass = (params: THREE.MeshPhysicalMaterialParameters) =>
     track(
       new THREE.MeshPhysicalMaterial({
-        roughness: 0.08,
-        metalness: 0.08,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
+        roughness: 0.42,
+        metalness: 0.06,
+        clearcoat: 0.0,
+        clearcoatRoughness: 0.48,
         ior: 1.52,
-        envMapIntensity: 1.55,
+        reflectivity: 0.22,
+        envMapIntensity: 0.34,
         transparent: true,
         depthWrite: false,
         ...params,
@@ -1930,9 +1945,9 @@ export function createNocturneMaterialLibrary(
       createMicroDetailNormalTexture(maxAnisotropy, disposables),
     );
 
-    // Hero close-up stone: full PBR stack + packed ORM + selective displacement relief
+    // Hero close-up stone: matte mineral PBR stack + packed ORM + selective displacement relief
     architecturalStoneDetail = track(new THREE.MeshStandardMaterial({
-      color: 0x728096,
+      color: 0x565a62,
       map: architecturalStoneMaps.map,
       normalMap: architecturalStoneMaps.normalMap,
       normalScale: new THREE.Vector2(0.38, 0.38),
@@ -1945,31 +1960,30 @@ export function createNocturneMaterialLibrary(
             displacementBias: -0.007,
           }
         : {}),
-      roughness: 0.72,
+      roughness: 0.96,
       roughnessMap: architecturalStoneMaps.roughnessMap,
-      metalness: 0.02,
+      metalness: 0.0,
       metalnessMap: architecturalStoneMaps.metalnessMap,
       aoMap: architecturalStoneMaps.aoMap,
-      aoMapIntensity: 0.42,
-      envMapIntensity: 0.62,
+      aoMapIntensity: 0.48,
+      envMapIntensity: 0.14,
     }));
-    attachDetailNormalMap(architecturalStoneDetail, microDetailNormalTex, 8.0, 0.24);
+    attachDetailNormalMap(architecturalStoneDetail, microDetailNormalTex, 8.0, 0.26);
     detailNormalMaterials += 1;
 
-    // Calibrate against packed ORM G mean (~134/255 = 0.525) & B mean (~228/255 = 0.894)
-    // so effective surface reads as machined satin metal (~0.27 roughness, ~0.86 metalness).
+    // Matte brushed architectural metal calibrated against ORM G mean (~184/255 = 0.72)
     architecturalMetalDetail = track(new THREE.MeshStandardMaterial({
-      color: 0xc8d4e6,
+      color: 0x70757d,
       map: architecturalMetalMaps.map,
       normalMap: architecturalMetalMaps.normalMap,
-      normalScale: new THREE.Vector2(0.3, 0.3),
-      roughness: 0.52,
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      roughness: 0.96,
       roughnessMap: architecturalMetalMaps.roughnessMap,
-      metalness: 0.96,
+      metalness: 0.62,
       metalnessMap: architecturalMetalMaps.metalnessMap,
       aoMap: architecturalMetalMaps.aoMap,
-      aoMapIntensity: 0.32,
-      envMapIntensity: 1.15,
+      aoMapIntensity: 0.38,
+      envMapIntensity: 0.28,
     }));
     attachDetailNormalMap(architecturalMetalDetail, microDetailNormalTex, 10.0, 0.18);
     detailNormalMaterials += 1;
@@ -1988,12 +2002,12 @@ export function createNocturneMaterialLibrary(
       anisotropy: Math.min(2, maxAnisotropy),
       disposables,
     });
-    architecturalStoneDetail = makePbr({ color: 0x627087, roughness: 0.72, metalness: 0.02 });
-    architecturalMetalDetail = makePbr({ color: 0xb8c7da, roughness: 0.28, metalness: 0.88 });
+    architecturalStoneDetail = makePbr({ color: 0x565a62, roughness: 0.90, metalness: 0.0, envMapIntensity: 0.14 });
+    architecturalMetalDetail = makePbr({ color: 0x70757d, roughness: 0.72, metalness: 0.52, envMapIntensity: 0.28 });
   }
 
-  const STONE_ROUGH_MEAN = 212 / 255;
-  const METAL_ROUGH_MEAN = 134 / 255;
+  const STONE_ROUGH_MEAN = 228 / 255;
+  const METAL_ROUGH_MEAN = 184 / 255;
   const withPbrNormal = <T extends THREE.MeshStandardMaterial>(
     material: T,
     normalMap: THREE.DataTexture,
@@ -2161,109 +2175,106 @@ export function createNocturneMaterialLibrary(
   const smartGlassMaps = makeEng('smart-glass', 12457, ARCHITECTURAL_UV_SCALE_TABLE.smartGlass.repeatX, ARCHITECTURAL_UV_SCALE_TABLE.smartGlass.repeatY);
   const illuminatedGlassMaps = makeEng('illuminated-glass', 12491, ARCHITECTURAL_UV_SCALE_TABLE.illuminatedGlass.repeatX, ARCHITECTURAL_UV_SCALE_TABLE.illuminatedGlass.repeatY);
 
-  // Calibrated dielectric stone & concrete cladding (low realistic metalness, varied matte/honed roughness)
+  // Matte architectural stone & concrete cladding (metalness 0.0, roughness 0.84–0.94, low env glare)
   const limestone = withStonePbr(
-    makePbr({ color: 0xe6edf6, map: limeTex, roughness: 0.68, metalness: 0.02, envMapIntensity: 0.56 }),
-    0.22,
-    0.32,
+    makePbr({ color: 0xa8acb0, map: limeTex, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.14 }),
+    0.26,
+    0.38,
   );
   const travertine = withStonePbr(
-    makePbr({ color: 0xc8d5e6, map: travTex, roughness: 0.58, metalness: 0.03, envMapIntensity: 0.64 }),
-    0.2,
-    0.3,
-  );
-  const basalt = withStonePbr(
-    makePbr({ color: 0x424750, map: concTex, roughness: 0.78, metalness: 0.03, envMapIntensity: 0.38 }),
+    makePbr({ color: 0x93979c, map: travTex, roughness: 0.86, metalness: 0.0, envMapIntensity: 0.15 }),
     0.24,
     0.36,
   );
+  const basalt = withStonePbr(
+    makePbr({ color: 0x32353b, map: concTex, roughness: 0.90, metalness: 0.0, envMapIntensity: 0.12 }),
+    0.28,
+    0.42,
+  );
   const polishedConcrete = withStonePbr(
-    makePbr({ color: 0x6b7078, map: concTex, roughness: 0.58, metalness: 0.03, envMapIntensity: 0.44 }),
-    0.14,
-    0.24,
+    makePbr({ color: 0x55585e, map: concTex, roughness: 0.84, metalness: 0.0, envMapIntensity: 0.14 }),
+    0.18,
+    0.32,
   );
   const texturedConcrete = withStonePbr(
-    makePbr({ color: 0x7a7874, map: concTex, roughness: 0.84, metalness: 0.02, envMapIntensity: 0.34 }),
+    makePbr({ color: 0x5e5c59, map: concTex, roughness: 0.93, metalness: 0.0, envMapIntensity: 0.10 }),
+    0.26,
+    0.40,
+  );
+  const sculptedStone = withStonePbr(
+    makePbr({ color: 0x4d5056, map: concTex, roughness: 0.90, metalness: 0.0, envMapIntensity: 0.12 }),
+    0.28,
+    0.38,
+  );
+
+  // Restrained brushed & matte architectural metals (high roughness, desaturated, zero chrome sheen)
+  const brushedSteel = withMetalPbr(
+    makePbr({ color: 0x6d7279, roughness: 0.68, metalness: 0.56, envMapIntensity: 0.30 }),
     0.22,
     0.34,
   );
-  const sculptedStone = withStonePbr(
-    makePbr({ color: 0x686b72, map: concTex, roughness: 0.76, metalness: 0.02, envMapIntensity: 0.38 }),
-    0.24,
+  const titanium = withMetalPbr(
+    makePbr({ color: 0x7c7e80, roughness: 0.72, metalness: 0.44, envMapIntensity: 0.28 }),
+    0.20,
     0.32,
   );
-
-  // Genuine architectural metals (selective mullions, frames, fins, trims & structural accents)
-  const brushedSteel = withMetalPbr(
-    makePbr({ color: 0xb0b8c2, roughness: 0.29, metalness: 0.88, envMapIntensity: 0.98 }),
-    0.2,
-    0.28,
-  );
-  const titanium = withMetalPbr(
-    makePbr({ color: 0xc8c7c2, roughness: 0.28, metalness: 0.9, envMapIntensity: 1.06 }),
-    0.16,
-    0.24,
-  );
   if (microDetailNormalTex) {
-    attachDetailNormalMap(titanium, microDetailNormalTex, 9.0, 0.16);
+    attachDetailNormalMap(titanium, microDetailNormalTex, 9.0, 0.18);
     detailNormalMaterials += 1;
   }
   const gunmetal = withMetalPbr(
-    makePbr({ color: 0x353b45, roughness: 0.34, metalness: 0.86, envMapIntensity: 0.92 }),
-    0.18,
-    0.28,
+    makePbr({ color: 0x2b2e34, roughness: 0.74, metalness: 0.42, envMapIntensity: 0.24 }),
+    0.20,
+    0.32,
   );
   const anodizedAluminium = withMetalPbr(
     track(new THREE.MeshPhysicalMaterial({
-      color: 0x262d38,
-      roughness: 0.34,
-      metalness: 0.84,
-      clearcoat: glassTier === 'standard' ? 0.0 : 0.42,
-      clearcoatRoughness: 0.28,
-      ...clearcoatMapParam,
-      envMapIntensity: 0.92,
+      color: 0x262930,
+      roughness: 0.72,
+      metalness: 0.40,
+      clearcoat: 0.0,
+      clearcoatRoughness: 0.6,
+      envMapIntensity: 0.24,
     })),
-    0.14,
-    0.22,
+    0.18,
+    0.30,
   );
   const bronze = withMetalPbr(
-    makePbr({ color: 0xb58d58, roughness: 0.32, metalness: 0.86, envMapIntensity: 0.98 }),
-    0.18,
-    0.26,
+    makePbr({ color: 0x8c6e4b, roughness: 0.66, metalness: 0.52, envMapIntensity: 0.30 }),
+    0.20,
+    0.32,
   );
   const darkBronzeFin = withMetalPbr(
-    makePbr({ color: 0x634d39, roughness: 0.36, metalness: 0.84, envMapIntensity: 0.88 }),
-    0.18,
-    0.28,
+    makePbr({ color: 0x4c3d30, roughness: 0.72, metalness: 0.42, envMapIntensity: 0.26 }),
+    0.20,
+    0.32,
   );
   const satinAluminium = withMetalPbr(
-    makePbr({ color: 0xd4d2cd, roughness: 0.32, metalness: 0.84, envMapIntensity: 0.96 }),
-    0.16,
-    0.24,
+    makePbr({ color: 0x7a7d80, roughness: 0.74, metalness: 0.40, envMapIntensity: 0.26 }),
+    0.18,
+    0.30,
   );
   const machinedSteel = brushedSteel;
   const polishedMetalTrim = track(
     new THREE.MeshPhysicalMaterial({
-      color: 0xe6eef8,
-      roughness: 0.1,
-      metalness: 0.98,
-      clearcoat: glassTier === 'standard' ? 0.25 : 0.88,
-      clearcoatRoughness: 0.06,
-      ...clearcoatMapParam,
+      color: 0x7c828a,
+      roughness: 0.58,
+      metalness: 0.58,
+      clearcoat: 0.0,
+      clearcoatRoughness: 0.48,
       normalMap: architecturalMetalNormalMap,
-      normalScale: new THREE.Vector2(0.06, 0.06),
-      envMapIntensity: 1.68,
+      normalScale: new THREE.Vector2(0.08, 0.08),
+      envMapIntensity: 0.34,
     }),
   );
   const carbonComposite = track(
     new THREE.MeshPhysicalMaterial({
-      color: 0x2a3342,
-      roughness: carbonMaps ? 0.72 : 0.32,
-      metalness: 0.42,
-      clearcoat: glassTier === 'standard' ? 0.0 : 0.92,
-      clearcoatRoughness: 0.12,
-      ...clearcoatMapParam,
-      envMapIntensity: 1.34,
+      color: 0x23262c,
+      roughness: carbonMaps ? 0.96 : 0.84,
+      metalness: 0.12,
+      clearcoat: 0.0,
+      clearcoatRoughness: 0.55,
+      envMapIntensity: 0.20,
       ...(carbonMaps
         ? {
             map: carbonMaps.map,
@@ -2272,173 +2283,170 @@ export function createNocturneMaterialLibrary(
             roughnessMap: carbonMaps.ormMap,
             metalnessMap: carbonMaps.ormMap,
             aoMap: carbonMaps.ormMap,
-            aoMapIntensity: 0.35,
+            aoMapIntensity: 0.40,
           }
         : {}),
     }),
   );
   const compositePanel = compositeMaps
     ? makePbr({
-        color: 0xd8d3c9,
+        color: 0xa4a29d,
         map: compositeMaps.map,
         normalMap: compositeMaps.normalMap,
-        normalScale: new THREE.Vector2(0.3, 0.3),
-        roughness: 0.96,
+        normalScale: new THREE.Vector2(0.32, 0.32),
+        roughness: 0.98,
         roughnessMap: compositeMaps.ormMap,
-        metalness: 0.95,
+        metalness: 0.05,
         metalnessMap: compositeMaps.ormMap,
         aoMap: compositeMaps.ormMap,
-        aoMapIntensity: 0.34,
-        envMapIntensity: 0.48,
+        aoMapIntensity: 0.40,
+        envMapIntensity: 0.16,
       })
     : withStonePbr(
-        makePbr({ color: 0xb6afa3, map: ribbedTex, roughness: 0.58, metalness: 0.1, envMapIntensity: 0.48 }),
-        0.16,
-        0.26,
+        makePbr({ color: 0x7e7b76, map: ribbedTex, roughness: 0.84, metalness: 0.04, envMapIntensity: 0.16 }),
+        0.18,
+        0.32,
       );
   const ceramicPanel = track(
     new THREE.MeshPhysicalMaterial({
-      color: 0xede6d8,
-      roughness: ceramicMaps ? 0.92 : 0.42,
+      color: 0xb6b3ac,
+      roughness: ceramicMaps ? 0.98 : 0.84,
       metalness: 0.0,
-      clearcoat: glassTier === 'standard' ? 0.0 : 0.32,
-      clearcoatRoughness: 0.24,
-      ...clearcoatMapParam,
-      envMapIntensity: 0.46,
+      clearcoat: 0.0,
+      clearcoatRoughness: 0.6,
+      envMapIntensity: 0.16,
       ...(ceramicMaps
         ? {
             map: ceramicMaps.map,
             normalMap: ceramicMaps.normalMap,
-            normalScale: new THREE.Vector2(0.24, 0.24),
+            normalScale: new THREE.Vector2(0.28, 0.28),
             roughnessMap: ceramicMaps.ormMap,
             aoMap: ceramicMaps.ormMap,
-            aoMapIntensity: 0.32,
+            aoMapIntensity: 0.38,
           }
         : {}),
     }),
   );
   const facadePanel = makePbr({
-    color: 0xddd7cc,
-    roughness: facadeMaps ? 0.96 : 0.62,
-    metalness: facadeMaps ? 0.92 : 0.08,
-    envMapIntensity: 0.46,
+    color: 0xa6a49f,
+    roughness: facadeMaps ? 0.98 : 0.85,
+    metalness: facadeMaps ? 0.05 : 0.03,
+    envMapIntensity: 0.15,
     ...(facadeMaps
       ? {
           map: facadeMaps.map,
           normalMap: facadeMaps.normalMap,
-          normalScale: new THREE.Vector2(0.32, 0.32),
+          normalScale: new THREE.Vector2(0.34, 0.34),
           roughnessMap: facadeMaps.ormMap,
           metalnessMap: facadeMaps.ormMap,
           aoMap: facadeMaps.ormMap,
-          aoMapIntensity: 0.36,
+          aoMapIntensity: 0.40,
         }
       : {}),
   });
   const mattePolymer = makePbr({
-    color: 0x3b4659,
-    roughness: polymerMaps ? 0.96 : 0.74,
+    color: 0x33373f,
+    roughness: polymerMaps ? 0.98 : 0.90,
     metalness: 0.0,
-    envMapIntensity: 0.34,
+    envMapIntensity: 0.12,
     ...(polymerMaps
       ? {
           map: polymerMaps.map,
           normalMap: polymerMaps.normalMap,
-          normalScale: new THREE.Vector2(0.22, 0.22),
+          normalScale: new THREE.Vector2(0.24, 0.24),
           roughnessMap: polymerMaps.ormMap,
           aoMap: polymerMaps.ormMap,
-          aoMapIntensity: 0.28,
+          aoMapIntensity: 0.34,
         }
       : {}),
   });
   const highDensityStructural = makePbr({
-    color: 0x2f3b4f,
-    roughness: structuralMaps ? 0.92 : 0.66,
-    metalness: 0.04,
-    envMapIntensity: 0.48,
+    color: 0x2b2f38,
+    roughness: structuralMaps ? 0.98 : 0.88,
+    metalness: 0.02,
+    envMapIntensity: 0.14,
     ...(structuralMaps
       ? {
           map: structuralMaps.map,
           normalMap: structuralMaps.normalMap,
-          normalScale: new THREE.Vector2(0.36, 0.36),
+          normalScale: new THREE.Vector2(0.38, 0.38),
           roughnessMap: structuralMaps.ormMap,
           aoMap: structuralMaps.ormMap,
-          aoMapIntensity: 0.38,
+          aoMapIntensity: 0.42,
         }
       : {}),
   });
   const ribbedPanel = withMetalPbr(
-    makePbr({ color: 0x7a8ea8, map: ribbedTex, roughness: 0.42, metalness: 0.48, envMapIntensity: 0.92 }),
-    0.14,
-    0.26,
+    makePbr({ color: 0x4f565f, map: ribbedTex, roughness: 0.78, metalness: 0.24, envMapIntensity: 0.22 }),
+    0.16,
+    0.32,
   );
   const perforatedMetal = withMetalPbr(
     makePbr({
-      color: 0x41526e,
-      roughness: 0.34,
-      metalness: 0.84,
+      color: 0x343a44,
+      roughness: 0.72,
+      metalness: 0.44,
       alphaMap: perforatedAlphaTex,
       alphaTest: 0.45,
       side: THREE.DoubleSide,
-      envMapIntensity: 1.05,
+      envMapIntensity: 0.26,
     }),
     0.22,
-    0.3,
+    0.34,
   );
 
-  // Clearcoated reflective architectural glass blues with tier-aware transmission/iridescence fallbacks
+  // Subdued anti-glare smoked architectural glass (zero harsh mirror highlights)
   const clearGlass = makeGlass({
-    color: 0x6cb0de,
-    roughness: 0.05,
-    metalness: 0.06,
-    ...clearcoatMapParam,
-    envMapIntensity: 1.88,
-    opacity: 0.42,
+    color: 0x3e5466,
+    roughness: 0.38,
+    metalness: 0.05,
+    clearcoat: 0.0,
+    envMapIntensity: 0.34,
+    opacity: 0.48,
   });
   const smokedGlass = makeGlass({
-    color: 0x1e3859,
-    roughness: 0.05,
-    opacity: 0.72,
-    metalness: 0.1,
-    ...clearcoatMapParam,
-    envMapIntensity: 1.92,
+    color: 0x1b222a,
+    roughness: 0.40,
+    opacity: 0.78,
+    metalness: 0.06,
+    clearcoat: 0.0,
+    envMapIntensity: 0.32,
   });
   const frostedGlass = makeGlass({
-    color: 0xa4c2de,
-    roughness: 0.26,
-    metalness: 0.02,
-    opacity: 0.68,
-    envMapIntensity: 1.25,
+    color: 0x5e6b78,
+    roughness: 0.62,
+    metalness: 0.0,
+    opacity: 0.72,
+    clearcoat: 0.0,
+    envMapIntensity: 0.22,
   });
   const structuralGlass = makeGlass({
-    color: 0x387db8,
-    roughness: 0.05,
-    opacity: 0.52,
-    metalness: 0.08,
-    ...clearcoatMapParam,
-    envMapIntensity: 1.94,
+    color: 0x283847,
+    roughness: 0.40,
+    opacity: 0.62,
+    metalness: 0.06,
+    clearcoat: 0.0,
+    envMapIntensity: 0.34,
   });
   const reflectiveGlass = makeGlass({
-    color: 0x86bce6,
-    roughness: 0.03,
-    metalness: 0.38,
-    opacity: 0.78,
-    ior: 1.54,
-    ...clearcoatMapParam,
-    envMapIntensity: 2.32,
-    ...(glassTier !== 'standard'
-      ? {
-          iridescence: 0.42,
-          iridescenceIOR: 1.38,
-        }
-      : {}),
+    color: 0x3b4d5c,
+    roughness: 0.34,
+    metalness: 0.14,
+    opacity: 0.80,
+    ior: 1.52,
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.44,
+    reflectivity: 0.28,
+    envMapIntensity: 0.46,
+    iridescence: 0.0,
   });
   const smartGlass = makeGlass({
-    color: 0x4b87b8,
-    roughness: 0.08,
-    metalness: 0.12,
-    opacity: 0.58,
-    ...clearcoatMapParam,
-    envMapIntensity: 1.8,
+    color: 0x2c3c4b,
+    roughness: 0.46,
+    metalness: 0.05,
+    opacity: 0.66,
+    clearcoat: 0.0,
+    envMapIntensity: 0.32,
     ...(smartGlassMaps
       ? {
           map: smartGlassMaps.map,
@@ -2449,14 +2457,14 @@ export function createNocturneMaterialLibrary(
       : {}),
   });
   const illuminatedGlass = makeGlass({
-    color: 0x99d0f2,
-    roughness: 0.14,
-    metalness: 0.08,
-    opacity: 0.76,
-    emissive: 0x9ee0ff,
-    emissiveIntensity: 0.36,
-    ...clearcoatMapParam,
-    envMapIntensity: 1.68,
+    color: 0x4d6b7d,
+    roughness: 0.48,
+    metalness: 0.04,
+    opacity: 0.78,
+    emissive: 0x8cc9e8,
+    emissiveIntensity: 0.30,
+    clearcoat: 0.0,
+    envMapIntensity: 0.28,
     ...(illuminatedGlassMaps
       ? {
           map: illuminatedGlassMaps.map,
@@ -2468,26 +2476,22 @@ export function createNocturneMaterialLibrary(
       : {}),
   });
   const layeredGlassFacade = makeGlass({
-    color: 0x62a6db,
-    roughness: 0.04,
+    color: 0x2c3e4d,
+    roughness: 0.38,
     metalness: 0.06,
-    opacity: glassTier === 'ultra' ? 0.92 : 0.5,
+    opacity: glassTier === 'ultra' ? 0.90 : 0.60,
     ior: 1.52,
-    ...clearcoatMapParam,
-    envMapIntensity: glassTier === 'ultra' ? 2.15 : 2.2,
+    clearcoat: 0.0,
+    reflectivity: 0.24,
+    envMapIntensity: 0.38,
     ...(glassTier === 'ultra'
       ? {
-          transmission: 0.58,
+          transmission: 0.42,
           thickness: 0.35,
-          attenuationColor: new THREE.Color(0x2a6c9e),
+          attenuationColor: new THREE.Color(0x1f303e),
           attenuationDistance: 4.5,
         }
-      : glassTier === 'physical'
-        ? {
-            iridescence: 0.34,
-            iridescenceIOR: 1.35,
-          }
-        : {}),
+      : {}),
   });
 
   // Biophilic dedicated timber, bark, organic turf & moving-ripple water
@@ -2634,17 +2638,100 @@ export function createNocturneMaterialLibrary(
     0.18,
     0.28,
   );
+  // Terrain-only neutral lighting & fog uniforms (isolates 6km datum from purple fog and colored sky lights)
+  const terrainUniforms = {
+    uTerrainFogColor: { value: new THREE.Vector3(0x88 / 255, 0x88 / 255, 0x88 / 255) },
+    uTerrainFogDensity: { value: 0.0003 },
+    uTerrainLightBoost: { value: 1.0 },
+  };
+  let activeTerrainMode: NocturneTimeOfDay = 'day';
+  const resolveTerrainProfile = (mode: NocturneTimeOfDay) => {
+    if (mode === 'day') {
+      return {
+        tintHex: 0xa0a0a0,
+        fogHex: 0x8a8a8a,
+        fogVal: 0x8a / 255,
+        fogDensity: 0.00028,
+        lightBoost: 0.96,
+      };
+    }
+    if (mode === 'evening') {
+      return {
+        tintHex: 0x777777,
+        fogHex: 0x525252,
+        fogVal: 0x52 / 255,
+        fogDensity: 0.00034,
+        lightBoost: 1.08,
+      };
+    }
+    return {
+      tintHex: 0x494949,
+      fogHex: 0x262626,
+      fogVal: 0x26 / 255,
+      fogDensity: 0.0004,
+      lightBoost: 1.18,
+    };
+  };
   const terrainGround = makePbr({
-    color: dayPreset.terrainTintHex,
+    name: 'nocturne-continuous-base-terrain-material',
+    color: resolveTerrainProfile('day').tintHex,
     map: terrainTex,
     roughnessMap: terrainRoughnessTex,
     roughness: 1.0,
     metalness: 0.0,
-    envMapIntensity: 0.14,
+    envMapIntensity: 0.0,
+    fog: false,
     polygonOffset: true,
     polygonOffsetFactor: 4,
     polygonOffsetUnits: 4,
   });
+  terrainGround.customProgramCacheKey = () => 'nocturne-neutral-terrain-v1';
+  terrainGround.onBeforeCompile = (shader) => {
+    shader.uniforms.uTerrainFogColor = terrainUniforms.uTerrainFogColor;
+    shader.uniforms.uTerrainFogDensity = terrainUniforms.uTerrainFogDensity;
+    shader.uniforms.uTerrainLightBoost = terrainUniforms.uTerrainLightBoost;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+varying float vTerrainFogDepth;`,
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+vTerrainFogDepth = - mvPosition.z;`,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+uniform vec3 uTerrainFogColor;
+uniform float uTerrainFogDensity;
+uniform float uTerrainLightBoost;
+varying float vTerrainFogDepth;`,
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      'vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;',
+      `float terrainDiffLum = dot( totalDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) );
+float terrainSpecLum = dot( totalSpecular, vec3( 0.2126, 0.7152, 0.0722 ) );
+vec3 outgoingLight = vec3( terrainDiffLum * uTerrainLightBoost + terrainSpecLum * 0.12 ) + totalEmissiveRadiance;`,
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <fog_fragment>',
+      `#include <fog_fragment>
+float terrainFogFactor = 1.0 - exp( - uTerrainFogDensity * uTerrainFogDensity * vTerrainFogDepth * vTerrainFogDepth );
+gl_FragColor.rgb = mix( gl_FragColor.rgb, uTerrainFogColor, clamp( terrainFogFactor, 0.0, 1.0 ) );`,
+    );
+  };
+  terrainGround.userData.neutralTerrainFix = {
+    applied: true,
+    mode: 'day',
+    tintHex: '#a0a0a0',
+    neutralFogEnabled: true,
+    neutralFogHex: '#8a8a8a',
+    lightingIsolated: true,
+    uniforms: terrainUniforms,
+  };
   const parkTurf = makePbr({
     color: 0x4b7d63,
     roughness: turfMaps ? 0.96 : 0.88,
@@ -2735,13 +2822,12 @@ export function createNocturneMaterialLibrary(
   );
   const paintedIndustrial = track(
     new THREE.MeshPhysicalMaterial({
-      color: 0x3a4d68,
-      roughness: paintMaps ? 0.88 : 0.42,
-      metalness: 0.18,
-      clearcoat: glassTier === 'standard' ? 0.0 : 0.48,
-      clearcoatRoughness: 0.28,
-      ...clearcoatMapParam,
-      envMapIntensity: 0.76,
+      color: 0x343b45,
+      roughness: paintMaps ? 0.96 : 0.84,
+      metalness: 0.08,
+      clearcoat: 0.0,
+      clearcoatRoughness: 0.6,
+      envMapIntensity: 0.18,
       ...(paintMaps
         ? {
             map: paintMaps.map,
@@ -2749,7 +2835,7 @@ export function createNocturneMaterialLibrary(
             normalScale: new THREE.Vector2(0.24, 0.24),
             roughnessMap: paintMaps.ormMap,
             aoMap: paintMaps.ormMap,
-            aoMapIntensity: 0.3,
+            aoMapIntensity: 0.36,
           }
         : {}),
     }),
@@ -2767,20 +2853,22 @@ export function createNocturneMaterialLibrary(
       polygonOffsetUnits: -1,
     }),
   );
-  const horizonRidge = makePbr({ color: 0x364f70, roughness: 0.92, metalness: 0.02 });
-  const distantMonolith = makePbr({ color: 0x2a3e5c, roughness: 0.52, metalness: 0.38, envMapIntensity: 0.82 });
+  const horizonRidge = makePbr({ color: 0x2a2f3a, roughness: 0.96, metalness: 0.0, envMapIntensity: 0.08 });
+  const distantMonolith = makePbr({ color: 0x262930, roughness: 0.88, metalness: 0.06, envMapIntensity: 0.14 });
 
-  // Restrained architectural linear LED & holographic accents
-  const lightPrimaryWarm = makePbr({ color: 0xffe4b8, emissive: 0xffb85c, emissiveIntensity: 0.5, roughness: 0.25 });
-  const lightPrimaryWhite = makePbr({ color: 0xeef6ff, emissive: 0xcce4ff, emissiveIntensity: 0.46, roughness: 0.22 });
-  const lightSecondarySilver = makePbr({ color: 0xbdd4ed, emissive: 0x7cb4f0, emissiveIntensity: 0.34, roughness: 0.24 });
-  const lightSkylight = makePbr({ color: 0xcce8ff, emissive: 0x6ac4ff, emissiveIntensity: 0.52, roughness: 0.18 });
-  const lightAccentViolet = makePbr({ color: 0x9b82ff, emissive: 0x7e6cf0, emissiveIntensity: 0.56, roughness: 0.22 });
-  const lightFunctionalPath = makePbr({ color: 0x90e0ff, emissive: 0x38c6f0, emissiveIntensity: 0.48, roughness: 0.22 });
+  // Restrained architectural linear LED & dominant purple/ultraviolet cyberpunk neon
+  const lightPrimaryWarm = makePbr({ color: 0xe6c8a0, emissive: 0xd9944e, emissiveIntensity: 0.36, roughness: 0.45 });
+  const lightPrimaryWhite = makePbr({ color: 0xd8dce6, emissive: 0xaab4c8, emissiveIntensity: 0.36, roughness: 0.42 });
+  const lightSecondarySilver = makePbr({ color: 0x9aa4bd, emissive: 0x62729e, emissiveIntensity: 0.24, roughness: 0.44 });
+  const lightSkylight = makePbr({ color: 0x9cb4db, emissive: 0x5c6cb8, emissiveIntensity: 0.38, roughness: 0.40 });
+  const lightAccentViolet = makePbr({ color: 0xa855f7, emissive: 0x7c3aed, emissiveIntensity: 0.42, roughness: 0.36, metalness: 0.08 });
+  const lightFunctionalPath = makePbr({ color: 0xa78bfa, emissive: 0x6d28d9, emissiveIntensity: 0.44, roughness: 0.40 });
 
-  const neonCyan = makePbr({ color: 0x7ce8ff, emissive: 0x22c8eb, emissiveIntensity: 0.58, roughness: 0.18, metalness: 0.1 });
-  const neonBlue = makePbr({ color: 0x72b4ff, emissive: 0x3b82f6, emissiveIntensity: 0.56, roughness: 0.18, metalness: 0.1 });
-  const neonAmber = makePbr({ color: 0xffc670, emissive: 0xf59e3d, emissiveIntensity: 0.54, roughness: 0.2, metalness: 0.08 });
+  const neonCyan = makePbr({ color: 0x58c4db, emissive: 0x1ba2bf, emissiveIntensity: 0.44, roughness: 0.38, metalness: 0.08 });
+  const neonBlue = makePbr({ color: 0x6485d8, emissive: 0x3b4fd4, emissiveIntensity: 0.44, roughness: 0.38, metalness: 0.08 });
+  const neonAmber = makePbr({ color: 0xe6a85c, emissive: 0xd9822b, emissiveIntensity: 0.42, roughness: 0.40, metalness: 0.06 });
+  const neonUltraviolet = makePbr({ color: 0x7c3aed, emissive: 0x6d28d9, emissiveIntensity: 0.42, roughness: 0.36, metalness: 0.08 });
+  const neonLavender = makePbr({ color: 0xc4a1ff, emissive: 0xa855f7, emissiveIntensity: 0.38, roughness: 0.34, metalness: 0.08 });
 
   // Pooled per-district identity accents, roofs, cladding, facades & upholstery (zero duplicate textures)
   const districtAccents = {} as Record<MasterplanDistrictId, THREE.MeshStandardMaterial>;
@@ -2795,19 +2883,19 @@ export function createNocturneMaterialLibrary(
       color: profile.accentHexDark,
       emissive: profile.accentHexDark,
       emissiveIntensity: 0.56,
-      roughness: 0.22,
-      metalness: 0.15,
+      roughness: 0.42,
+      metalness: 0.08,
     });
     districtRoofs[id] = withStonePbr(
       makePbr({
         color: profile.roofTintHex,
         map: concTex,
-        roughness: 0.78,
-        metalness: 0.04,
-        envMapIntensity: 0.4,
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.12,
       }),
-      0.16,
-      0.26,
+      0.22,
+      0.34,
     );
     districtCladding[id] = track(compositePanel.clone());
     districtCladding[id].color.set(profile.shellCladdingHex);
@@ -2817,47 +2905,47 @@ export function createNocturneMaterialLibrary(
     districtUpholstery[id].color.set(profile.roofTintHex).lerp(distTint, 0.22);
   }
 
-  const interiorDisplayBacking = makePbr({ color: 0x101829, emissive: 0x1c2d4a, emissiveIntensity: 0.26, roughness: 0.32, metalness: 0.42 });
-  const interiorCoveWash = makePbr({ color: 0xe6f2ff, emissive: 0xaad4ff, emissiveIntensity: 0.48, roughness: 0.25 });
+  const interiorDisplayBacking = makePbr({ color: 0x101829, emissive: 0x1c2d4a, emissiveIntensity: 0.26, roughness: 0.62, metalness: 0.18 });
+  const interiorCoveWash = makePbr({ color: 0xd0cce0, emissive: 0x7c6aa8, emissiveIntensity: 0.32, roughness: 0.45 });
 
-  // Curtain-wall skyscraper & arcology cladding driven directly by packed ORM channels:
-  // dielectric painted/ceramic spandrels (~0.09 metal, ~0.64 rough), glossy recessed glass (~0.08 metal, ~0.10 rough),
-  // and selective metallic mullions/fins/louvers (~0.58-0.85 metal).
+  // Matte curtain-wall skyscraper & arcology cladding driven directly by packed ORM channels:
+  // matte spandrels (~0.0 metal, ~0.89 rough), anti-glare smoked glass (~0.05 metal, ~0.56 rough),
+  // and brushed matte fins (~0.31 metal, ~0.74 rough).
   const cityTowerFacade = withPbrNormal(
     makePbr({
-      color: 0xffffff,
+      color: 0xccd0d6,
       map: cityFacadeTex.map,
       roughness: 1.0,
       roughnessMap: cityFacadeTex.ormMap,
       metalness: 1.0,
       metalnessMap: cityFacadeTex.ormMap,
       aoMap: cityFacadeTex.ormMap,
-      aoMapIntensity: 0.34,
-      envMapIntensity: 0.74,
+      aoMapIntensity: 0.42,
+      envMapIntensity: 0.22,
       emissive: 0xffffff,
       emissiveMap: cityFacadeTex.emissiveMap,
-      emissiveIntensity: 0.28,
+      emissiveIntensity: 0.22,
     }),
     cityFacadeTex.normalMap,
-    0.26,
+    0.28,
   );
   const arcologyCladding = withPbrNormal(
     makePbr({
-      color: 0xf4f6f8,
+      color: 0xbac0c7,
       map: arcologyFacadeTex.map,
       roughness: 1.0,
       roughnessMap: arcologyFacadeTex.ormMap,
       metalness: 1.0,
       metalnessMap: arcologyFacadeTex.ormMap,
       aoMap: arcologyFacadeTex.ormMap,
-      aoMapIntensity: 0.36,
-      envMapIntensity: 0.78,
+      aoMapIntensity: 0.44,
+      envMapIntensity: 0.24,
       emissive: 0xffffff,
       emissiveMap: arcologyFacadeTex.emissiveMap,
-      emissiveIntensity: 0.34,
+      emissiveIntensity: 0.26,
     }),
     arcologyFacadeTex.normalMap,
-    0.28,
+    0.30,
   );
   const transitPodBody = track(
     new THREE.MeshPhysicalMaterial({
@@ -2873,6 +2961,140 @@ export function createNocturneMaterialLibrary(
     }),
   );
   const ambientCitizen = makePbr({ color: 0x4f607d, roughness: 0.72, metalness: 0.0 });
+
+  // Segmented Obsidian Mirrorfield architectural foundation materials
+  // Procedural subtle basalt grain & micro-distorted satin obsidian roughness/normal maps
+  const obsidianSize = Math.max(64, Math.min(256, pbrTextureSize >= 64 ? pbrTextureSize : 64));
+  const obsidianRng = makeRng(77123);
+  const obsGridA = makePeriodicNoiseGrid(obsidianRng, 16);
+  const obsGridB = makePeriodicNoiseGrid(obsidianRng, 32);
+  const obsHeight = new Float32Array(obsidianSize * obsidianSize);
+  const obsAlbedoData = new Uint8Array(obsidianSize * obsidianSize * 4);
+  const obsSatinRoughData = new Uint8Array(obsidianSize * obsidianSize * 4);
+  for (let y = 0; y < obsidianSize; y++) {
+    const v = y / obsidianSize;
+    for (let x = 0; x < obsidianSize; x++) {
+      const u = x / obsidianSize;
+      const idx = y * obsidianSize + x;
+      const p4 = idx * 4;
+      const macro = samplePeriodicNoise(obsGridA, 16, u, v);
+      const micro = samplePeriodicNoise(obsGridB, 32, u, v);
+      const bevelMask = Math.min(u, 1 - u, v, 1 - v);
+      const edgeRim = bevelMask < 0.045 ? (bevelMask / 0.045) : 1.0;
+      const hVal = 0.52 + macro * 0.14 + micro * 0.08 - (1 - edgeRim) * 0.28;
+      obsHeight[idx] = Math.max(0, Math.min(1, hVal));
+      // Normalized greyscale mineral albedo with bevel-edge shadow so material.color sets final charcoal luminance without double-darkening
+      const lum = Math.max(115, Math.min(242, Math.round((186 + macro * 34 + micro * 22) * (0.68 + edgeRim * 0.32))));
+      obsAlbedoData[p4] = lum;
+      obsAlbedoData[p4 + 1] = lum + 1;
+      obsAlbedoData[p4 + 2] = Math.min(255, lum + 3);
+      obsAlbedoData[p4 + 3] = 255;
+      // Satin obsidian roughness variation (0.29..0.50 -> soft, blurred dark reflections)
+      const rVal = Math.max(74, Math.min(128, Math.round(98 + macro * 22 + micro * 10)));
+      obsSatinRoughData[p4] = rVal;
+      obsSatinRoughData[p4 + 1] = rVal;
+      obsSatinRoughData[p4 + 2] = rVal;
+      obsSatinRoughData[p4 + 3] = 255;
+    }
+  }
+  const obsidianAlbedoTex = registerTexture('obsidian:albedo', () => {
+    const tex = new THREE.DataTexture(obsAlbedoData, obsidianSize, obsidianSize, THREE.RGBAFormat);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  });
+  const obsidianSatinRoughTex = registerTexture('obsidian:satin-rough', () =>
+    createLinearDataTexture(obsSatinRoughData, obsidianSize, maxAnisotropy, 1, 1),
+  );
+  const obsidianNormalTex = registerTexture('obsidian:normal', () => {
+    const { normalMap } = buildNormalAndBumpFromHeight(obsHeight, obsidianSize, 1.4, maxAnisotropy, 1, 1, false);
+    return normalMap;
+  });
+
+  const obsidianMatte = makePbr({
+    name: 'nocturne-obsidian-matte',
+    color: 0x2b2f38,
+    map: obsidianAlbedoTex,
+    normalMap: obsidianNormalTex,
+    normalScale: new THREE.Vector2(0.28, 0.28),
+    roughness: 0.90,
+    metalness: 0.0,
+    envMapIntensity: 0.14,
+  });
+  const obsidianSatinReflective = track(
+    new THREE.MeshPhysicalMaterial({
+      name: 'nocturne-obsidian-satin-reflective',
+      color: 0x161a22,
+      map: obsidianAlbedoTex,
+      normalMap: obsidianNormalTex,
+      normalScale: new THREE.Vector2(0.08, 0.08),
+      roughness: 0.95,
+      roughnessMap: obsidianSatinRoughTex,
+      metalness: 0.18,
+      clearcoat: glassTier === 'standard' ? 0.0 : 0.14,
+      clearcoatRoughness: 0.42,
+      reflectivity: 0.36,
+      envMapIntensity: 0.42,
+    }),
+  );
+  const obsidianEdgeTrim = makePbr({
+    name: 'nocturne-obsidian-edge-trim',
+    color: 0x303540,
+    roughness: 0.78,
+    metalness: 0.22,
+    envMapIntensity: 0.18,
+  });
+  const obsidianGlassInset = track(
+    new THREE.MeshPhysicalMaterial({
+      name: 'nocturne-obsidian-glass-inset',
+      color: 0x0e1218,
+      normalMap: obsidianNormalTex,
+      normalScale: new THREE.Vector2(0.05, 0.05),
+      roughness: 0.32,
+      metalness: 0.14,
+      clearcoat: glassTier === 'standard' ? 0.0 : 0.18,
+      clearcoatRoughness: 0.36,
+      reflectivity: 0.38,
+      envMapIntensity: 0.38,
+    }),
+  );
+  const obsidianSubBase = makePbr({
+    name: 'nocturne-obsidian-sub-base',
+    color: 0x090b0f,
+    roughness: 0.98,
+    metalness: 0.0,
+    envMapIntensity: 0.02,
+  });
+  const obsidianInlayCyan = makePbr({
+    name: 'nocturne-obsidian-inlay-cyan',
+    color: 0x163844,
+    emissive: 0x22b8dc,
+    emissiveIntensity: 0.20,
+    roughness: 0.45,
+    metalness: 0.0,
+  });
+  const obsidianInlayWarm = makePbr({
+    name: 'nocturne-obsidian-inlay-warm',
+    color: 0x3b372f,
+    emissive: 0xe8d5b8,
+    emissiveIntensity: 0.16,
+    roughness: 0.45,
+    metalness: 0.0,
+  });
+  const obsidianInlayViolet = makePbr({
+    name: 'nocturne-obsidian-inlay-violet',
+    color: 0x272138,
+    emissive: 0x6d5fc7,
+    emissiveIntensity: 0.10,
+    roughness: 0.48,
+    metalness: 0.0,
+  });
 
   const eveningRoofTint = new THREE.Color(0x52466e);
 
@@ -2898,7 +3120,26 @@ export function createNocturneMaterialLibrary(
     inkLineSoftMat.color.setHex(p.inkLineSoftHex);
     inkLineSoftMat.opacity = p.inkLineSoftOpacity;
 
-    terrainGround.color.setHex(p.terrainTintHex);
+    // Enforce strictly neutral graphite/slate terrain tint, lighting isolation, and neutral fog on every TOD switch
+    activeTerrainMode = mode;
+    const tp = resolveTerrainProfile(mode);
+    terrainGround.color.setHex(tp.tintHex);
+    terrainGround.fog = false;
+    terrainGround.metalness = 0.0;
+    terrainGround.roughness = 1.0;
+    terrainGround.envMapIntensity = 0.0;
+    terrainUniforms.uTerrainFogColor.value.set(tp.fogVal, tp.fogVal, tp.fogVal);
+    terrainUniforms.uTerrainFogDensity.value = tp.fogDensity;
+    terrainUniforms.uTerrainLightBoost.value = tp.lightBoost;
+    terrainGround.userData.neutralTerrainFix = {
+      applied: true,
+      mode,
+      tintHex: `#${tp.tintHex.toString(16).padStart(6, '0')}`,
+      neutralFogEnabled: true,
+      neutralFogHex: `#${tp.fogHex.toString(16).padStart(6, '0')}`,
+      lightingIsolated: true,
+      uniforms: terrainUniforms,
+    };
     parkTurf.color.setHex(p.parkTurfTintHex);
     buildingAoMat.opacity = p.buildingAoOpacity;
     buildingAoMat.color.setHex(p.buildingAoTintHex);
@@ -2923,30 +3164,53 @@ export function createNocturneMaterialLibrary(
       travertine.color.multiplyScalar(0.86);
       sidewalkStone.color.setHex(0x7c8ea4);
     } else if (mode === 'evening') {
-      sidewalkStone.color.setHex(0x708299);
+      sidewalkStone.color.setHex(0x4f5168);
     } else {
-      sidewalkStone.color.setHex(0x5c6e85);
+      sidewalkStone.color.setHex(0x323047);
     }
     sculptedStone.color.setHex(p.sculptedStoneTintHex);
     satinAluminium.color.setHex(p.satinAluminiumTintHex);
-    smartGlass.color.setHex(mode === 'day' ? 0x3b6e99 : mode === 'evening' ? 0x4b87b8 : 0x5c9cd1);
-    smartGlass.opacity = mode === 'day' ? 0.68 : mode === 'evening' ? 0.56 : 0.46;
-    illuminatedGlass.emissiveIntensity = mode === 'day' ? 0.16 : mode === 'evening' ? 0.48 : 0.72;
-    reflectiveGlass.envMapIntensity = mode === 'day' ? 2.35 : mode === 'evening' ? 2.1 : 1.9;
+    smartGlass.color.setHex(mode === 'day' ? 0x2c3c4b : mode === 'evening' ? 0x222036 : 0x191729);
+    smartGlass.opacity = mode === 'day' ? 0.72 : mode === 'evening' ? 0.64 : 0.58;
+    illuminatedGlass.emissive.setHex(
+      mode === 'day' ? 0x8cc9e8 : mode === 'evening' ? 0x7c5cc4 : 0x6d28d9,
+    );
+    illuminatedGlass.emissiveIntensity = mode === 'day' ? 0.14 : mode === 'evening' ? 0.30 : 0.38;
+    reflectiveGlass.envMapIntensity = mode === 'day' ? 0.46 : mode === 'evening' ? 0.38 : 0.32;
     cityTowerFacade.color.setHex(p.cityTowerTintHex);
+    cityTowerFacade.emissive.setHex(p.cityWindowEmissiveHex);
     cityTowerFacade.emissiveIntensity = p.cityTowerEmissive;
+    cityTowerFacade.envMapIntensity = mode === 'day' ? 0.22 : mode === 'evening' ? 0.19 : 0.16;
     arcologyCladding.color.setHex(p.arcologyTintHex);
+    arcologyCladding.emissive.setHex(p.cityWindowEmissiveHex);
     arcologyCladding.emissiveIntensity = p.arcologyEmissive;
+    arcologyCladding.envMapIntensity = mode === 'day' ? 0.24 : mode === 'evening' ? 0.21 : 0.18;
+    obsidianMatte.color.setHex(mode === 'day' ? 0x2b2f38 : mode === 'evening' ? 0x201e2b : 0x161420);
+    obsidianSatinReflective.color.setHex(mode === 'day' ? 0x161a22 : mode === 'evening' ? 0x11101b : 0x0b0a14);
+    obsidianSatinReflective.envMapIntensity = mode === 'day' ? 0.42 : mode === 'evening' ? 0.42 : 0.44;
+    obsidianGlassInset.envMapIntensity = mode === 'day' ? 0.38 : mode === 'evening' ? 0.40 : 0.42;
+    obsidianInlayCyan.emissiveIntensity = mode === 'day' ? 0.16 : mode === 'evening' ? 0.32 : 0.48;
+    obsidianInlayWarm.emissiveIntensity = mode === 'day' ? 0.12 : mode === 'evening' ? 0.24 : 0.36;
+    obsidianInlayViolet.emissiveIntensity = mode === 'day' ? 0.08 : mode === 'evening' ? 0.36 : 0.62;
+    interiorCoveWash.emissiveIntensity = mode === 'day' ? 0.34 : mode === 'evening' ? 0.28 : 0.22;
     lightPrimaryWarm.emissiveIntensity = p.lanternEmissive;
     lightPrimaryWhite.emissiveIntensity = p.whiteLightEmissive;
     lightFunctionalPath.emissiveIntensity = p.pathLightEmissive;
     lightSecondarySilver.emissiveIntensity = p.silverLightEmissive;
     lightSkylight.emissiveIntensity = p.skylightEmissive;
-    lightAccentViolet.emissiveIntensity = p.accentEmissive;
+    lightAccentViolet.emissiveIntensity = p.neonVioletEmissive;
+    lightAccentViolet.userData.skyBeamOpacity = p.skyBeamOpacity;
+    lightAccentViolet.userData.timeOfDay = mode;
+    neonUltraviolet.emissiveIntensity = p.neonVioletEmissive * 1.05;
+    neonLavender.emissiveIntensity = p.neonLavenderEmissive;
     neonCyan.emissiveIntensity = p.accentEmissive;
     neonBlue.emissiveIntensity = p.accentEmissive;
     neonAmber.emissiveIntensity = p.amberEmissive;
+    transitPodBody.emissive.setHex(
+      mode === 'day' ? 0x4fb8e6 : mode === 'evening' ? 0x7e5bef : 0x7c3aed,
+    );
     transitPodBody.emissiveIntensity = p.transitPodEmissive;
+    transitPodBody.envMapIntensity = mode === 'day' ? 1.36 : mode === 'evening' ? 0.85 : 0.62;
     fountainRipple.emissiveIntensity = p.rippleEmissive;
 
     const eveningWarmShift = new THREE.Color(0xdfd0c0);
@@ -3075,6 +3339,8 @@ export function createNocturneMaterialLibrary(
     neonCyan,
     neonBlue,
     neonAmber,
+    neonUltraviolet,
+    neonLavender,
     districtAccents,
     districtRoofs,
     districtCladding,
@@ -3086,6 +3352,14 @@ export function createNocturneMaterialLibrary(
     transitPodBody,
     ambientCitizen,
     fountainRipple,
+    obsidianMatte,
+    obsidianSatinReflective,
+    obsidianEdgeTrim,
+    obsidianGlassInset,
+    obsidianSubBase,
+    obsidianInlayCyan,
+    obsidianInlayWarm,
+    obsidianInlayViolet,
     applyTimeOfDay,
     animateWater: (timeSec: number) => {
       waterTex.offset.set(timeSec * 0.012, timeSec * 0.007);
@@ -3099,6 +3373,8 @@ export function createNocturneMaterialLibrary(
           d.needsUpdate = true;
         }
       }
+      applyTimeOfDay(activeTerrainMode);
+      terrainGround.needsUpdate = true;
     },
     dispose: () => {
       const seen = new Set<{ dispose: () => void }>();

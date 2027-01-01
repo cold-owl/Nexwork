@@ -190,7 +190,7 @@ import {
   getSurfacePhysics,
   interpolatePlayerPhysicsState,
   isColliderActive,
-  queryPhysicsWorldNearby,
+  queryPhysicsWorldSolids,
   registerDynamicCollider,
   stepDoors,
   stepElevators,
@@ -329,6 +329,7 @@ import {
   HOVER_VEHICLE_HALF_LENGTH_M,
   HOVER_VEHICLE_HALF_WIDTH_M,
   HOVER_VEHICLE_HEIGHT_M,
+  createDynamicCollisionScratch,
   createDynamicCollisionStats,
   createPlayerPedEntity,
   createPlayerVehicleEntity,
@@ -355,6 +356,7 @@ import {
   buildTransitJourney,
   createInitialMaglevTrains,
   createInitialPrtPods,
+  createPrtPodSimulationScratch,
   getPrtPodDiagnostics,
   getPrtPodDynamicEntities,
   getStationByDistrict,
@@ -870,14 +872,39 @@ export default function SpatialWorldCanvas() {
     scene.add(rimLight);
 
     // Restrained active-zone accent point light highlighting the current landmark
-    const hubPoint = new THREE.PointLight(0x42c8f5, initPreset.hubPointIntensity, 56, 1.65);
+    const hubPoint = new THREE.PointLight(
+      initTod === 'night' ? 0x9b5de5 : initTod === 'evening' ? 0xb86de8 : 0x56d0ff,
+      initPreset.hubPointIntensity,
+      64,
+      1.55,
+    );
     hubPoint.position.set(0, 11.2, 5.5);
     scene.add(hubPoint);
 
-    // Subtle cursor-reactive holographic cyan light over the arrival plaza
-    const cursorLight = new THREE.PointLight(isDarkInit ? 0x38d6f5 : 0x5cc4f5, 0, 22, 1.8);
+    // Subtle cursor-reactive violet neon pool over the arrival plaza at night
+    const cursorLight = new THREE.PointLight(isDarkInit ? 0x8b5cf6 : 0x5cc4f5, 0, 22, 1.8);
     cursorLight.position.set(0, 2.4, 0);
     scene.add(cursorLight);
+
+    // Strictly bounded pool of 4 zero-shadow localized purple neon spill lights near key landmarks
+    const neonSpillAnchors: ReadonlyArray<readonly [number, number, number, number]> = [
+      [0, 32, 34, 90],     // Central Nexus crown & plaza spill
+      [188, 28, -96, 85],  // Project District skybridge atrium spill
+      [-188, 28, -96, 85], // Observatory halo deck spill
+      [0, 26, -196, 88],   // Frontier / northern gateway spill
+    ];
+    const neonSpillLights: THREE.PointLight[] = neonSpillAnchors.map(([x, y, z, dist], idx) => {
+      const l = new THREE.PointLight(
+        idx % 2 === 0 ? 0x7c3aed : 0xa855f7,
+        initTod === 'night' ? 28 : initTod === 'evening' ? 14 : 0,
+        dist,
+        1.6,
+      );
+      l.name = `nocturne-neon-spill-${idx}`;
+      l.position.set(x, y, z);
+      scene.add(l);
+      return l;
+    });
 
     let targetHubIntensity = initPreset.hubPointIntensity;
     let targetRimIntensity = initPreset.rimLightIntensity;
@@ -1193,6 +1220,7 @@ export default function SpatialWorldCanvas() {
     let transitRenderSyncHz = 0;
     let lastPrtInterpolationAlpha = 1;
     let lastPrtNearbyIds: string[] = [];
+    const activePrtContactIds = new Set<string>();
     let activeTransitJourney: ActiveTransitJourney | null = null;
     const discoveredStations = loadDiscoveredStations();
     const markStationDiscovered = (stationId: string) => {
@@ -1413,65 +1441,155 @@ export default function SpatialWorldCanvas() {
     let serverClockOffsetMs = 0;
     let networkCorrectionCount = 0;
     const dynamicCollisionStats = createDynamicCollisionStats();
-    const buildPrtPodStepContext = (): PrtPodStepContext => {
-      const pedestrians: PrtPodObstacle[] = [];
-      const vehicles: PrtPodObstacle[] = [];
-      const localLoc = locatePlayerInWorld(playerState.x, playerState.y, playerState.z);
+    const dynamicCollisionScratch = createDynamicCollisionScratch();
+    const prtSimScratch = createPrtPodSimulationScratch();
+    const prtContextPeds: PrtPodObstacle[] = [];
+    const prtContextVehs: PrtPodObstacle[] = [];
+    const prtRemotePedPool: PrtPodObstacle[] = [];
+    const prtRemoteVehPool: PrtPodObstacle[] = [];
+    const prtRemotePedsCache: PrtPodObstacle[] = [];
+    const prtRemoteVehsCache: PrtPodObstacle[] = [];
+    const prtContextRemoteScratch: DynamicEntity[] = [];
+    const prtLocalPedObstacle: PrtPodObstacle = {
+      id: 'local-player',
+      x: 0,
+      y: 0,
+      z: 0,
+      radiusM: PLAYER_RADIUS_M,
+      heightM: PLAYER_HEIGHT_M,
+      roomScope: 'exterior',
+    };
+    const prtLocalVehObstacle: PrtPodObstacle = {
+      id: 'local-player',
+      x: 0,
+      y: 0,
+      z: 0,
+      radiusM: Math.hypot(HOVER_VEHICLE_HALF_WIDTH_M, HOVER_VEHICLE_HALF_LENGTH_M),
+      halfWidthM: HOVER_VEHICLE_HALF_WIDTH_M,
+      halfLengthM: HOVER_VEHICLE_HALF_LENGTH_M,
+      heightM: HOVER_VEHICLE_HEIGHT_M,
+      roomScope: 'exterior',
+    };
+    const prtStepContextScratch: PrtPodStepContext = {
+      pedestrians: prtContextPeds,
+      vehicles: prtContextVehs,
+      world: physicsWorld,
+      scratch: prtSimScratch,
+    };
+    const dynamicRemoteScratch: DynamicEntity[] = [];
+    const dynamicPrtScratch: DynamicEntity[] = [];
+    const dynamicSolverInput: DynamicEntity[] = [];
+    const stepContactPodIds = new Set<string>();
+    const worldPerf = {
+      fixedStepCatchupCount: 0,
+      totalFixedSteps: 0,
+      totalMaglevSteps: 0,
+      lastMainThreadUpdateMs: 0,
+      avgMainThreadUpdateMs: 0,
+      mainThreadSampleCount: 0,
+      lastWorldUpdateMs: 0,
+      lastRenderSyncMs: 0,
+      lastStreamingUpdateMs: 0,
+    };
+    const buildPrtPodStepContext = (
+      existingLocalLoc?: ReturnType<typeof locatePlayerInWorld>,
+      reuseRemotes = false,
+    ): PrtPodStepContext => {
+      if (!reuseRemotes) {
+        prtRemotePedsCache.length = 0;
+        prtRemoteVehsCache.length = 0;
+        const remoteEntities = remoteAvatars.getDynamicEntities(
+          playerState.x,
+          playerState.z,
+          180,
+          prtContextRemoteScratch,
+        );
+        let pedIdx = 0;
+        let vehIdx = 0;
+        for (let i = 0; i < remoteEntities.length; i++) {
+          const re = remoteEntities[i];
+          if (re.roomScope !== 'exterior') continue;
+          if (re.kind === 'player-vehicle') {
+            let slot = prtRemoteVehPool[vehIdx];
+            if (!slot) {
+              slot = {
+                id: re.id,
+                x: re.x,
+                y: re.y,
+                z: re.z,
+                radiusM: re.radiusM,
+                halfWidthM: re.halfWidthM,
+                halfLengthM: re.halfLengthM,
+                heightM: re.heightM,
+                roomScope: 'exterior',
+              };
+              prtRemoteVehPool.push(slot);
+            } else {
+              slot.id = re.id;
+              slot.x = re.x;
+              slot.y = re.y;
+              slot.z = re.z;
+              slot.radiusM = re.radiusM;
+              slot.halfWidthM = re.halfWidthM;
+              slot.halfLengthM = re.halfLengthM;
+              slot.heightM = re.heightM;
+              slot.roomScope = 'exterior';
+            }
+            prtRemoteVehsCache.push(slot);
+            vehIdx += 1;
+          } else if (re.kind === 'player-ped') {
+            let slot = prtRemotePedPool[pedIdx];
+            if (!slot) {
+              slot = {
+                id: re.id,
+                x: re.x,
+                y: re.y,
+                z: re.z,
+                radiusM: re.radiusM,
+                heightM: re.heightM,
+                roomScope: 'exterior',
+              };
+              prtRemotePedPool.push(slot);
+            } else {
+              slot.id = re.id;
+              slot.x = re.x;
+              slot.y = re.y;
+              slot.z = re.z;
+              slot.radiusM = re.radiusM;
+              slot.heightM = re.heightM;
+              slot.roomScope = 'exterior';
+            }
+            prtRemotePedsCache.push(slot);
+            pedIdx += 1;
+          }
+        }
+      }
+
+      prtContextPeds.length = 0;
+      prtContextVehs.length = 0;
+      const localLoc = existingLocalLoc ?? locatePlayerInWorld(playerState.x, playerState.y, playerState.z);
       const localRoomScope =
         localLoc.insideBuilding && localLoc.roomId ? localLoc.roomId : 'exterior';
       if (localRoomScope === 'exterior') {
         if (worldFormState.form === 'vehicle' && !worldFormState.transition) {
-          vehicles.push({
-            id: 'local-player',
-            x: playerState.x,
-            y: playerState.y,
-            z: playerState.z,
-            radiusM: Math.hypot(HOVER_VEHICLE_HALF_WIDTH_M, HOVER_VEHICLE_HALF_LENGTH_M),
-            halfWidthM: HOVER_VEHICLE_HALF_WIDTH_M,
-            halfLengthM: HOVER_VEHICLE_HALF_LENGTH_M,
-            heightM: HOVER_VEHICLE_HEIGHT_M,
-            roomScope: 'exterior',
-          });
+          prtLocalVehObstacle.x = playerState.x;
+          prtLocalVehObstacle.y = playerState.y;
+          prtLocalVehObstacle.z = playerState.z;
+          prtContextVehs.push(prtLocalVehObstacle);
         } else {
-          pedestrians.push({
-            id: 'local-player',
-            x: playerState.x,
-            y: playerState.y,
-            z: playerState.z,
-            radiusM: PLAYER_RADIUS_M,
-            heightM: PLAYER_HEIGHT_M,
-            roomScope: 'exterior',
-          });
+          prtLocalPedObstacle.x = playerState.x;
+          prtLocalPedObstacle.y = playerState.y;
+          prtLocalPedObstacle.z = playerState.z;
+          prtContextPeds.push(prtLocalPedObstacle);
         }
       }
-      const remoteEntities = remoteAvatars.getDynamicEntities(playerState.x, playerState.z, 180);
-      for (const re of remoteEntities) {
-        if (re.roomScope !== 'exterior') continue;
-        if (re.kind === 'player-vehicle') {
-          vehicles.push({
-            id: re.id,
-            x: re.x,
-            y: re.y,
-            z: re.z,
-            radiusM: re.radiusM,
-            halfWidthM: re.halfWidthM,
-            halfLengthM: re.halfLengthM,
-            heightM: re.heightM,
-            roomScope: 'exterior',
-          });
-        } else if (re.kind === 'player-ped') {
-          pedestrians.push({
-            id: re.id,
-            x: re.x,
-            y: re.y,
-            z: re.z,
-            radiusM: re.radiusM,
-            heightM: re.heightM,
-            roomScope: 'exterior',
-          });
-        }
+      for (let i = 0; i < prtRemotePedsCache.length; i++) {
+        prtContextPeds.push(prtRemotePedsCache[i]);
       }
-      return { pedestrians, vehicles, world: physicsWorld };
+      for (let i = 0; i < prtRemoteVehsCache.length; i++) {
+        prtContextVehs.push(prtRemoteVehsCache[i]);
+      }
+      return prtStepContextScratch;
     };
     const onServerClock = (ev: Event) => {
       const d = (ev as CustomEvent<{ offsetMs?: number }>).detail;
@@ -2084,6 +2202,7 @@ export default function SpatialWorldCanvas() {
       const vx = cameraVx * (1 - playerVelocityBlend) + playerState.vx * playerVelocityBlend;
       const vz = cameraVz * (1 - playerVelocityBlend) + playerState.vz * playerVelocityBlend;
 
+      const streamStart = performance.now();
       const snapshot: StreamingSnapshot = masterplan.updateStreaming({
         cameraX: camera.position.x,
         cameraZ: camera.position.z,
@@ -2094,6 +2213,7 @@ export default function SpatialWorldCanvas() {
         activeInteriorDistrictId,
         profileId: currentQualityProfile,
       });
+      worldPerf.lastStreamingUpdateMs = performance.now() - streamStart;
       lastStreamingSnapshot = snapshot;
 
       const preloadDistrictTarget = activeInteriorDistrictId ?? activeMasterplanDistrictId;
@@ -2342,6 +2462,7 @@ export default function SpatialWorldCanvas() {
         renderSyncHz: Math.round(transitRenderSyncHz * 10) / 10,
         interpolationAlpha: Math.round(lastPrtInterpolationAlpha * 1000) / 1000,
         nearbyCollisionEntities: lastPrtNearbyIds,
+        scratch: prtSimScratch,
       }),
       dynamicCollision: {
         ...dynamicCollisionStats,
@@ -2363,6 +2484,58 @@ export default function SpatialWorldCanvas() {
           : null,
         materials: masterplanMats.getMaterialFactoryStats(),
       },
+      obsidianFoundation: {
+        continuousBaseTerrainRemoved: masterplan.terrainGroundMesh === null,
+        groupName: masterplan.obsidianFoundation.group.name,
+        attached: Boolean(masterplan.obsidianFoundation.group.parent),
+        drawCallsEstimate: masterplan.obsidianFoundation.drawCallsEstimate,
+        hasInvisiblePhysicsFloor: Number.isFinite(physicsWorld.groundY ?? 0),
+        groundPhysicsY: physicsWorld.groundY ?? 0,
+        ...masterplan.obsidianFoundation.layout.stats,
+        materials: {
+          matte: {
+            roughness: masterplanMats.obsidianMatte.roughness,
+            metalness: masterplanMats.obsidianMatte.metalness,
+            envMapIntensity: masterplanMats.obsidianMatte.envMapIntensity,
+            colorHex: `#${masterplanMats.obsidianMatte.color.getHexString()}`,
+          },
+          satinReflective: {
+            roughness: masterplanMats.obsidianSatinReflective.roughness,
+            metalness: masterplanMats.obsidianSatinReflective.metalness,
+            clearcoat: masterplanMats.obsidianSatinReflective.clearcoat,
+            envMapIntensity: masterplanMats.obsidianSatinReflective.envMapIntensity,
+            colorHex: `#${masterplanMats.obsidianSatinReflective.color.getHexString()}`,
+          },
+          limestone: {
+            roughness: masterplanMats.limestone.roughness,
+            metalness: masterplanMats.limestone.metalness,
+            envMapIntensity: masterplanMats.limestone.envMapIntensity,
+          },
+          titanium: {
+            roughness: masterplanMats.titanium.roughness,
+            metalness: masterplanMats.titanium.metalness,
+            envMapIntensity: masterplanMats.titanium.envMapIntensity,
+          },
+          ceramicPanel: {
+            roughness: masterplanMats.ceramicPanel.roughness,
+            metalness: masterplanMats.ceramicPanel.metalness,
+            envMapIntensity: masterplanMats.ceramicPanel.envMapIntensity,
+          },
+          clearGlass: {
+            roughness: masterplanMats.clearGlass.roughness,
+            metalness: masterplanMats.clearGlass.metalness,
+            clearcoat: masterplanMats.clearGlass.clearcoat,
+            envMapIntensity: masterplanMats.clearGlass.envMapIntensity,
+          },
+        },
+        activeTimeOfDay: settingsRef.current.timeOfDay,
+      },
+      baseTerrain: {
+        meshName: masterplan.terrainGroundMesh?.name ?? null,
+        meshAttached: Boolean(masterplan.terrainGroundMesh?.parent),
+        continuousBaseTerrainRemoved: masterplan.terrainGroundMesh === null,
+        activeTimeOfDay: settingsRef.current.timeOfDay,
+      },
       perf: {
         adaptiveResolutionScale,
         avgFrameMs: Math.round(avgFrameMs * 100) / 100,
@@ -2381,6 +2554,16 @@ export default function SpatialWorldCanvas() {
           resolutionSteps: governorResolutionSteps,
         },
         loopSuspended: worldLoopSuspended,
+        worldPerf: {
+          fixedStepCatchupCount: worldPerf.fixedStepCatchupCount,
+          totalFixedSteps: worldPerf.totalFixedSteps,
+          totalMaglevSteps: worldPerf.totalMaglevSteps,
+          lastMainThreadUpdateMs: Math.round(worldPerf.lastMainThreadUpdateMs * 1000) / 1000,
+          avgMainThreadUpdateMs: Math.round(worldPerf.avgMainThreadUpdateMs * 1000) / 1000,
+          lastWorldUpdateMs: Math.round(worldPerf.lastWorldUpdateMs * 1000) / 1000,
+          lastRenderSyncMs: Math.round(worldPerf.lastRenderSyncMs * 1000) / 1000,
+          lastStreamingUpdateMs: Math.round(worldPerf.lastStreamingUpdateMs * 1000) / 1000,
+        },
       },
     });
 
@@ -2424,6 +2607,7 @@ export default function SpatialWorldCanvas() {
           fillLight,
           rimLight,
           hubPoint,
+          neonSpillLights,
           skyMaterial: palette.skyMaterial,
           liquidFloorMaterial: palette.liquidFloorMaterial,
           applyMasterplanTimeOfDay: (nextTod) => masterplanMats.applyTimeOfDay(nextTod),
@@ -2442,9 +2626,15 @@ export default function SpatialWorldCanvas() {
         targetHubIntensity = 0;
         hubPoint.intensity = 0;
         cursorLight.intensity = 0;
+        for (let i = 0; i < neonSpillLights.length; i++) neonSpillLights[i].intensity = 0;
       } else {
         targetRimIntensity = next.targetRimIntensity;
         targetHubIntensity = next.targetHubIntensity;
+        const maxSpill = prof.lightingComplexity === 'standard' ? 2 : neonSpillLights.length;
+        const baseSpill = tod === 'night' ? 28 : tod === 'evening' ? 14 : 0;
+        for (let i = 0; i < neonSpillLights.length; i++) {
+          neonSpillLights[i].intensity = i < maxSpill ? baseSpill : 0;
+        }
       }
     };
 
@@ -2459,8 +2649,15 @@ export default function SpatialWorldCanvas() {
       renderer.toneMapping = graphics.toneMapping === 'aces-filmic'
         ? THREE.ACESFilmicToneMapping
         : THREE.NoToneMapping;
-      renderer.toneMappingExposure = graphics.toneMappingExposure;
-      scene.environmentIntensity = graphics.environmentIntensity;
+      const activeTodPreset = NOCTURNE_LIGHTING_PRESETS[settingsRef.current.timeOfDay];
+      renderer.toneMappingExposure = Math.max(
+        0.75,
+        Math.min(1.5, activeTodPreset.exposure * graphics.exposureScale),
+      );
+      scene.environmentIntensity = Math.max(
+        0.2,
+        Math.min(2.0, activeTodPreset.environmentIntensity * graphics.environmentIntensityScale),
+      );
       const nextShadowType = graphics.shadowFilter === 'pcf-soft'
         ? THREE.PCFSoftShadowMap
         : THREE.PCFShadowMap;
@@ -2639,10 +2836,17 @@ export default function SpatialWorldCanvas() {
     const moodColorTmp = new THREE.Color();
     let highlightedDistrict: WorldDistrictId = districtRef.current;
 
+    const violetSpillMix = new THREE.Color(0x7c3aed);
     const applyHighlightDistrict = (focusId: WorldDistrictId, snapMood: boolean) => {
       highlightedDistrict = focusId;
       const dMeta = getDistrictById(focusId);
+      const activeTod = settingsRef.current.timeOfDay;
       moodColorTmp.setHex(dMeta.moodGlowHex);
+      if (activeTod === 'night') {
+        moodColorTmp.lerp(violetSpillMix, 0.68);
+      } else if (activeTod === 'evening') {
+        moodColorTmp.lerp(violetSpillMix, 0.36);
+      }
       hubPoint.color.copy(moodColorTmp);
       hubPoint.position.set(dMeta.position.x, 8.2, dMeta.position.z + 4.5);
       if (snapMood) {
@@ -3183,10 +3387,15 @@ export default function SpatialWorldCanvas() {
       if (worldAudioStarted) worldAudio.setWorldActive(true);
 
       const now = performance.now();
+      const tickStartMs = now;
       const rawDtSec = Math.min(0.25, Math.max(0.001, (now - lastTime) / 1000));
       const dt = Math.min(0.05, rawDtSec);
       lastTime = now;
       const fixedStep = physicsAccumulator.advance(rawDtSec);
+      worldPerf.totalFixedSteps += fixedStep.steps;
+      if (fixedStep.steps > 1) {
+        worldPerf.fixedStepCatchupCount += fixedStep.steps - 1;
+      }
 
       // Movement: true First-Person (1.72 m eye height, mouse-look, walk/sprint, virtual joystick) OR Orbit free-roam
       // Never override Project Sanctuary / Task Court camera when inside a project workspace
@@ -3315,21 +3524,33 @@ export default function SpatialWorldCanvas() {
               }
             }
 
-            // Advance existing PRT transit pods on the same 60 Hz fixed step with world/player awareness.
-            stepPrtPods(prtPods, fixedStep.fixedDt, buildPrtPodStepContext());
-
-            // Resolve real dynamic collisions (local ↔ remote players/vehicles ↔ PRT transit pods)
+            // Locate player once per fixed substep and reuse for both PRT context and dynamic collision.
             const localLoc = locatePlayerInWorld(playerState.x, playerState.y, playerState.z);
             const localRoomScope =
               localLoc.insideBuilding && localLoc.roomId
                 ? localLoc.roomId
                 : 'exterior';
             const localDistrictId = localLoc.districtId;
-            const remoteNearby = remoteAvatars.getDynamicEntities(playerState.x, playerState.z, 24);
-            const prtNearby = localRoomScope === 'exterior'
-              ? getPrtPodDynamicEntities(prtPods, playerState.x, playerState.z, 24)
-              : [];
-            lastPrtNearbyIds = prtNearby.map((p) => p.id);
+
+            // Advance existing PRT transit pods on the same 60 Hz fixed step with world/player awareness.
+            // Refresh remote obstacle cache once per frame (sub === 0) and reuse across catch-up substeps.
+            stepPrtPods(prtPods, fixedStep.fixedDt, buildPrtPodStepContext(localLoc, sub > 0));
+
+            // Resolve real dynamic collisions (local ↔ remote players/vehicles ↔ PRT transit pods)
+            const remoteNearby = remoteAvatars.getDynamicEntities(
+              playerState.x,
+              playerState.z,
+              24,
+              dynamicRemoteScratch,
+            );
+            const prtNearby =
+              localRoomScope === 'exterior'
+                ? getPrtPodDynamicEntities(prtPods, playerState.x, playerState.z, 24, dynamicPrtScratch)
+                : (dynamicPrtScratch.length = 0, dynamicPrtScratch);
+            lastPrtNearbyIds.length = 0;
+            for (let i = 0; i < prtNearby.length; i++) {
+              lastPrtNearbyIds.push(prtNearby[i].id);
+            }
             if (remoteNearby.length > 0 || prtNearby.length > 0) {
               const localId = 'local-player';
               const localEnt: DynamicEntity = vehicleMode
@@ -3365,21 +3586,36 @@ export default function SpatialWorldCanvas() {
                     districtId: localDistrictId,
                     kinematic: false,
                   });
+              dynamicSolverInput.length = 0;
+              dynamicSolverInput.push(localEnt);
+              for (let i = 0; i < remoteNearby.length; i++) {
+                dynamicSolverInput.push(remoteNearby[i]);
+              }
+              for (let i = 0; i < prtNearby.length; i++) {
+                dynamicSolverInput.push(prtNearby[i]);
+              }
               const dynResult = solveDynamicCollisions(
-                [localEnt, ...remoteNearby, ...prtNearby],
+                dynamicSolverInput,
                 localId,
                 dynamicCollisionStats,
                 2,
+                dynamicCollisionScratch,
               );
               if (dynResult.events.length > 0) {
                 // Only apply horizontal push when candidate position remains clear of static walls/pillars.
                 const candX = playerState.x + dynResult.localDeltaX;
                 const candZ = playerState.z + dynResult.localDeltaZ;
-                const nearbyStatic = queryPhysicsWorldNearby(physicsWorld, candX, candZ, vehicleMode ? 2.2 : 1.0);
+                const nearbySolids = queryPhysicsWorldSolids(
+                  physicsWorld,
+                  candX,
+                  candZ,
+                  vehicleMode ? 2.2 : 1.0,
+                );
                 let blockedByWall = false;
-                for (const c of nearbyStatic.solids) {
+                const r = vehicleMode ? 0.85 : 0.30;
+                for (let i = 0; i < nearbySolids.length; i++) {
+                  const c = nearbySolids[i];
                   if (playerState.y + 1.4 <= c.minY || playerState.y >= c.maxY) continue;
-                  const r = vehicleMode ? 0.85 : 0.30;
                   if (candX + r > c.minX && candX - r < c.maxX && candZ + r > c.minZ && candZ - r < c.maxZ) {
                     blockedByWall = true;
                     break;
@@ -3409,17 +3645,39 @@ export default function SpatialWorldCanvas() {
                   speedMps: Math.hypot(nextVx, nextVz),
                 };
                 // Propagate controlled braking/backup onto struck PRT pods without derailing them.
-                for (const ev of dynResult.events) {
+                // Edge-gate resting contacts so standing against a parked pod counts once per contact episode.
+                stepContactPodIds.clear();
+                for (let i = 0; i < dynResult.events.length; i++) {
+                  const ev = dynResult.events[i];
                   const podId = ev.entityAId.startsWith('pod-veh-')
                     ? ev.entityAId
                     : ev.entityBId.startsWith('pod-veh-')
                       ? ev.entityBId
                       : null;
                   if (podId) {
-                    applyPrtPodCollisionImpact(prtPods, podId, ev.vehicleBrakeFactor ?? 0.55, 0.08);
+                    stepContactPodIds.add(podId);
+                    let struckPodSpeed = 0;
+                    for (let p = 0; p < prtPods.length; p++) {
+                      if (prtPods[p].id === podId) {
+                        struckPodSpeed = prtPods[p].speedMps;
+                        break;
+                      }
+                    }
+                    const isFresh = !activePrtContactIds.has(podId);
+                    if (isFresh || struckPodSpeed > 0.15) {
+                      applyPrtPodCollisionImpact(prtPods, podId, ev.vehicleBrakeFactor ?? 0.55, 0.05);
+                    }
                   }
                 }
+                for (const id of activePrtContactIds) {
+                  if (!stepContactPodIds.has(id)) activePrtContactIds.delete(id);
+                }
+                for (const id of stepContactPodIds) activePrtContactIds.add(id);
+              } else {
+                activePrtContactIds.clear();
               }
+            } else {
+              activePrtContactIds.clear();
             }
           }
           if (requestedJump && wasGroundedBeforeStep && !playerState.grounded && playerState.vy > 0) {
@@ -3628,11 +3886,11 @@ export default function SpatialWorldCanvas() {
         }
       } else {
         isFirstPersonEyeCamActive = false;
-        lastPrtNearbyIds = [];
+        lastPrtNearbyIds.length = 0;
         // First-/third-person calls stepPlayerPhysics, which advances these mechanisms
         // alongside capsule movement. Orbit mode has no player physics step, so it
         // advances the same mechanisms and PRT pods here instead (exactly once per fixed substep).
-        const transitContext = fixedStep.steps > 0 ? buildPrtPodStepContext() : undefined;
+        const transitContext = fixedStep.steps > 0 ? buildPrtPodStepContext(undefined, false) : undefined;
         for (let sub = 0; sub < fixedStep.steps; sub++) {
           stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, fixedStep.fixedDt);
           stepElevators(physicsWorld.elevators, fixedStep.fixedDt);
@@ -3675,8 +3933,17 @@ export default function SpatialWorldCanvas() {
       // Keep train simulation at frame precision and sync PRT pods on EVERY rendered frame
       // with fixed-step interpolation alpha regardless of quality profile to eliminate 30 Hz judder.
       stepMaglevTrains(maglevTrains, dt);
-      for (const pod of prtPods) {
-        if (pod.speedMps > 0.1) {
+      worldPerf.totalMaglevSteps += 1;
+      worldPerf.lastWorldUpdateMs = performance.now() - tickStartMs;
+      for (let p = 0; p < prtPods.length; p++) {
+        const pod = prtPods[p];
+        const yawDelta = Math.abs(Math.atan2(
+          Math.sin(pod.yaw - (pod.prevYaw ?? pod.yaw)),
+          Math.cos(pod.yaw - (pod.prevYaw ?? pod.yaw)),
+        ));
+        const posDelta =
+          Math.abs(pod.x - (pod.prevX ?? pod.x)) + Math.abs(pod.z - (pod.prevZ ?? pod.z));
+        if (pod.speedMps > 0.1 || posDelta > 1e-4 || yawDelta > 1e-4) {
           const dx = pod.x - camera.position.x;
           const dz = pod.z - camera.position.z;
           if (dx * dx + dz * dz <= 180 * 180) {
@@ -3686,7 +3953,9 @@ export default function SpatialWorldCanvas() {
         }
       }
       lastPrtInterpolationAlpha = Math.max(0, Math.min(1, fixedStep.alpha));
+      const renderSyncStartMs = performance.now();
       masterplan.syncTransit(maglevTrains, prtPods, shaderTime, lastPrtInterpolationAlpha);
+      worldPerf.lastRenderSyncMs = performance.now() - renderSyncStartMs;
       if (lastTransitRenderSyncAtMs > 0) {
         const frameGapMs = now - lastTransitRenderSyncAtMs;
         if (frameGapMs > 1 && frameGapMs < 500) {
@@ -4429,7 +4698,8 @@ export default function SpatialWorldCanvas() {
         cursorCurrentStrength += (inputState.cursorTargetStrength - cursorCurrentStrength) * Math.min(1, dt * 4.0);
         palette.setCursorWorld(cursorCurrentX, cursorCurrentZ, cursorCurrentStrength * motionScale);
         cursorLight.position.set(cursorCurrentX, 2.2, cursorCurrentZ);
-        cursorLight.intensity = themeRef.current === 'dark' ? 9 * cursorCurrentStrength * motionScale : 0;
+        cursorLight.color.setHex(settingsRef.current.timeOfDay === 'day' ? 0x5cc4f5 : 0x8b5cf6);
+        cursorLight.intensity = themeRef.current === 'dark' ? 6.5 * cursorCurrentStrength * motionScale : 0;
 
         scrollCurrent += (scrollTarget - scrollCurrent) * Math.min(1, dt * 4.5);
         const targetVel = moving ? Math.min(1, posDist / 24) : 0;
@@ -4620,6 +4890,13 @@ export default function SpatialWorldCanvas() {
         elevatorsMoving;
       const idleOnly = idleAnim && !activeMotion;
       const balancedIdleDelayMs = idleOnly && tierRef.current.tier === 'balanced' ? 1000 / 30 : 0;
+      const mainThreadMs = performance.now() - tickStartMs;
+      worldPerf.lastMainThreadUpdateMs = mainThreadMs;
+      worldPerf.mainThreadSampleCount += 1;
+      worldPerf.avgMainThreadUpdateMs =
+        worldPerf.mainThreadSampleCount <= 1
+          ? mainThreadMs
+          : worldPerf.avgMainThreadUpdateMs * 0.92 + mainThreadMs * 0.08;
       if (!isWorldSuppressed() && (activeMotion || idleAnim)) {
         afterDraw(tick, balancedIdleDelayMs);
       } else {
@@ -7293,6 +7570,10 @@ export default function SpatialWorldCanvas() {
       worldAudio.dispose();
       hoverVehicle.dispose();
       scene.remove(localAssetAnchorGroup);
+      for (let i = 0; i < neonSpillLights.length; i++) {
+        scene.remove(neonSpillLights[i]);
+        neonSpillLights[i].dispose();
+      }
       textureSetBinding.dispose();
       assetPipeline.dispose();
       envCache.dispose();

@@ -17,7 +17,7 @@
 
 import type { MasterplanDistrictId } from './nocturneMasterplan';
 import {
-  queryPhysicsWorldNearby,
+  queryPhysicsWorldSolids,
   type AABBCollider,
   type MovingWalkwayVolume,
   type PhysicsWorld,
@@ -166,6 +166,24 @@ export interface PrtPodStepContext {
   pedestrians?: readonly PrtPodObstacle[];
   vehicles?: readonly PrtPodObstacle[];
   world?: PhysicsWorld;
+  /** Optional per-simulation reusable scratch storage (auto-created per pod array if omitted). */
+  scratch?: PrtPodSimulationScratch;
+}
+
+export interface PrtPodPerfSnapshot {
+  simulatedPods: number;
+  totalFixedStepUpdates: number;
+  dynamicCandidatesBeforeBroadphase: number;
+  dynamicCandidatesAfterBroadphase: number;
+  pedestrianNarrowphaseChecks: number;
+  vehicleNarrowphaseChecks: number;
+  podToPodChecks: number;
+  staticQueryCount: number;
+  staticCandidatesReturned: number;
+  obstacleContacts: number;
+  lastStepMs: number;
+  avgStepMs: number;
+  maxStepMs: number;
 }
 
 export interface PrtPodDiagnosticEntry {
@@ -196,6 +214,7 @@ export interface PrtPodDiagnostics {
   interpolationEnabled: boolean;
   lastInterpolationAlpha: number;
   nearbyCollisionEntities: string[];
+  perf: PrtPodPerfSnapshot;
   blockedPods: Array<{
     id: string;
     routeId: string;
@@ -832,7 +851,12 @@ export const PRT_POD_ROUTES: readonly PrtPodRouteSpec[] = [
     colorHex: 0x60a5fa,
     waypoints: [
       { x: 32, y: 0.45, z: -488 },
+      { x: 38, y: 0.45, z: -478 },
+      { x: 48, y: 0.45, z: -478 },
       { x: 110, y: 0.45, z: -468 },
+      { x: 268, y: 0.45, z: -468 },
+      { x: 268, y: 0.45, z: -454 },
+      { x: 284, y: 0.45, z: -454 },
       { x: 284, y: 0.45, z: -468 },
     ],
   },
@@ -843,6 +867,7 @@ export const PRT_POD_ROUTES: readonly PrtPodRouteSpec[] = [
     colorHex: 0x38bdf8,
     waypoints: [
       { x: 188, y: 0.45, z: -22 },
+      { x: 188, y: 0.45, z: -98 },
       { x: 350, y: 0.45, z: -98 },
       { x: 480, y: 0.45, z: -98 },
       { x: 536, y: 0.45, z: -66 },
@@ -855,7 +880,8 @@ export const PRT_POD_ROUTES: readonly PrtPodRouteSpec[] = [
     colorHex: 0xf59e0b,
     waypoints: [
       { x: -218, y: 0.45, z: 290 },
-      { x: -130, y: 0.45, z: 242 },
+      { x: -130, y: 0.45, z: 256.3 },
+      { x: 48, y: 0.45, z: 256.3 },
       { x: 48, y: 0.45, z: 242 },
     ],
   },
@@ -1012,6 +1038,239 @@ function safeApproachSpeed(
   return Math.sqrt(2 * brakeMps2 * netGap);
 }
 
+const PRT_BROADPHASE_CELL_M = 16;
+const PRT_CELL_KEY_BIAS = 32768;
+const PRT_CELL_KEY_STRIDE = 65536;
+
+function packPrtCellKey(cx: number, cz: number): number {
+  return (cx + PRT_CELL_KEY_BIAS) * PRT_CELL_KEY_STRIDE + (cz + PRT_CELL_KEY_BIAS);
+}
+
+interface IndexedPrtObstacle {
+  kind: 0 | 1; // 0 = pedestrian, 1 = vehicle
+  obs: PrtPodObstacle;
+  stamp: number;
+}
+
+interface PrtPodSnapshot {
+  id: string;
+  routeId: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  fwdX: number;
+  fwdZ: number;
+  speedMps: number;
+  direction: 1 | -1;
+  distanceM: number;
+  dwellTimerSec: number;
+  blockedByKind: PrtPodObstacleKind;
+  blockedById: string | null;
+}
+
+/**
+ * Compact, reusable 2D uniform grid spatial index for PRT dynamic obstacles
+ * (exterior pedestrians and vehicles). Zero string keys, zero per-step Set/Map allocation.
+ */
+export interface PrtDynamicBroadphase {
+  grid: Map<number, IndexedPrtObstacle[]>;
+  touchedKeys: number[];
+  itemPool: IndexedPrtObstacle[];
+  itemCount: number;
+  queryStamp: number;
+  pedCount: number;
+  vehCount: number;
+}
+
+export interface PrtPodSimulationScratch {
+  broadphase: PrtDynamicBroadphase;
+  prevPositions: PrtPodSnapshot[];
+  pedCandidates: PrtPodObstacle[];
+  vehCandidates: PrtPodObstacle[];
+  perf: PrtPodPerfSnapshot;
+  stepSampleCount: number;
+}
+
+function nowPerfMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : 0;
+}
+
+export function createPrtDynamicBroadphase(): PrtDynamicBroadphase {
+  return {
+    grid: new Map<number, IndexedPrtObstacle[]>(),
+    touchedKeys: [],
+    itemPool: [],
+    itemCount: 0,
+    queryStamp: 1,
+    pedCount: 0,
+    vehCount: 0,
+  };
+}
+
+export function createPrtPodSimulationScratch(): PrtPodSimulationScratch {
+  return {
+    broadphase: createPrtDynamicBroadphase(),
+    prevPositions: [],
+    pedCandidates: [],
+    vehCandidates: [],
+    perf: {
+      simulatedPods: 0,
+      totalFixedStepUpdates: 0,
+      dynamicCandidatesBeforeBroadphase: 0,
+      dynamicCandidatesAfterBroadphase: 0,
+      pedestrianNarrowphaseChecks: 0,
+      vehicleNarrowphaseChecks: 0,
+      podToPodChecks: 0,
+      staticQueryCount: 0,
+      staticCandidatesReturned: 0,
+      obstacleContacts: 0,
+      lastStepMs: 0,
+      avgStepMs: 0,
+      maxStepMs: 0,
+    },
+    stepSampleCount: 0,
+  };
+}
+
+const defaultScratchByPods = new WeakMap<PrtPodState[], PrtPodSimulationScratch>();
+
+function getDefaultPrtScratch(pods: PrtPodState[]): PrtPodSimulationScratch {
+  let scratch = defaultScratchByPods.get(pods);
+  if (!scratch) {
+    scratch = createPrtPodSimulationScratch();
+    defaultScratchByPods.set(pods, scratch);
+  }
+  return scratch;
+}
+
+function resetPrtBroadphase(bp: PrtDynamicBroadphase): void {
+  for (let i = 0; i < bp.touchedKeys.length; i++) {
+    const bucket = bp.grid.get(bp.touchedKeys[i]);
+    if (bucket) bucket.length = 0;
+  }
+  bp.touchedKeys.length = 0;
+  bp.itemCount = 0;
+  bp.pedCount = 0;
+  bp.vehCount = 0;
+}
+
+function insertPrtBroadphaseItem(
+  bp: PrtDynamicBroadphase,
+  kind: 0 | 1,
+  obs: PrtPodObstacle,
+): void {
+  if (obs.roomScope && obs.roomScope !== 'exterior') return;
+  if (!Number.isFinite(obs.x) || !Number.isFinite(obs.y) || !Number.isFinite(obs.z)) return;
+  let item = bp.itemPool[bp.itemCount];
+  if (!item) {
+    item = { kind, obs, stamp: 0 };
+    bp.itemPool[bp.itemCount] = item;
+  } else {
+    item.kind = kind;
+    item.obs = obs;
+    item.stamp = 0;
+  }
+  bp.itemCount += 1;
+  if (kind === 0) bp.pedCount += 1;
+  else bp.vehCount += 1;
+
+  const extent =
+    kind === 0
+      ? Math.max(0.25, obs.radiusM)
+      : Math.max(0.5, obs.radiusM, obs.halfWidthM ?? 0.92, obs.halfLengthM ?? 1.68);
+  const minCx = Math.floor((obs.x - extent) / PRT_BROADPHASE_CELL_M);
+  const maxCx = Math.floor((obs.x + extent) / PRT_BROADPHASE_CELL_M);
+  const minCz = Math.floor((obs.z - extent) / PRT_BROADPHASE_CELL_M);
+  const maxCz = Math.floor((obs.z + extent) / PRT_BROADPHASE_CELL_M);
+  for (let cx = minCx; cx <= maxCx; cx++) {
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const key = packPrtCellKey(cx, cz);
+      let bucket = bp.grid.get(key);
+      if (!bucket) {
+        bucket = [];
+        bp.grid.set(key, bucket);
+      }
+      if (bucket.length === 0) bp.touchedKeys.push(key);
+      bucket.push(item);
+    }
+  }
+}
+
+/** Populate the reusable uniform grid once per fixed step with valid exterior obstacles. */
+export function populatePrtDynamicBroadphase(
+  bp: PrtDynamicBroadphase,
+  pedestrians: readonly PrtPodObstacle[],
+  vehicles: readonly PrtPodObstacle[],
+): void {
+  resetPrtBroadphase(bp);
+  for (let i = 0; i < pedestrians.length; i++) {
+    insertPrtBroadphaseItem(bp, 0, pedestrians[i]);
+  }
+  for (let i = 0; i < vehicles.length; i++) {
+    insertPrtBroadphaseItem(bp, 1, vehicles[i]);
+  }
+}
+
+/** Query only cells overlapping a pod's forward collision corridor into caller-owned arrays. */
+export function queryPrtDynamicCorridor(
+  bp: PrtDynamicBroadphase,
+  podX: number,
+  podZ: number,
+  fwdX: number,
+  fwdZ: number,
+  lookaheadM: number,
+  lateralHalfW: number,
+  outPeds: PrtPodObstacle[],
+  outVehs: PrtPodObstacle[],
+): number {
+  outPeds.length = 0;
+  outVehs.length = 0;
+  if (bp.itemCount === 0) return 0;
+
+  // Tight world-space AABB around the oriented forward braking corridor rectangle
+  // spanning from slightly behind pod rear bumper to lookahead ahead.
+  const backM = PRT_POD_HALF_LENGTH_M + 2.5;
+  const frontM = lookaheadM + PRT_POD_HALF_LENGTH_M + 2.5;
+  const rightX = fwdZ;
+  const rightZ = -fwdX;
+  const midOff = (frontM - backM) * 0.5;
+  const halfLen = (frontM + backM) * 0.5;
+  const cx = podX + fwdX * midOff;
+  const cz = podZ + fwdZ * midOff;
+  const extX = Math.abs(fwdX) * halfLen + Math.abs(rightX) * lateralHalfW;
+  const extZ = Math.abs(fwdZ) * halfLen + Math.abs(rightZ) * lateralHalfW;
+
+  const minCx = Math.floor((cx - extX) / PRT_BROADPHASE_CELL_M);
+  const maxCx = Math.floor((cx + extX) / PRT_BROADPHASE_CELL_M);
+  const minCz = Math.floor((cz - extZ) / PRT_BROADPHASE_CELL_M);
+  const maxCz = Math.floor((cz + extZ) / PRT_BROADPHASE_CELL_M);
+
+  bp.queryStamp += 1;
+  if (bp.queryStamp > 0x7ffffff0) {
+    bp.queryStamp = 1;
+    for (let i = 0; i < bp.itemCount; i++) bp.itemPool[i].stamp = 0;
+  }
+  const stamp = bp.queryStamp;
+
+  for (let gx = minCx; gx <= maxCx; gx++) {
+    for (let gz = minCz; gz <= maxCz; gz++) {
+      const bucket = bp.grid.get(packPrtCellKey(gx, gz));
+      if (!bucket || bucket.length === 0) continue;
+      for (let k = 0; k < bucket.length; k++) {
+        const entry = bucket[k];
+        if (entry.stamp === stamp) continue;
+        entry.stamp = stamp;
+        if (entry.kind === 0) outPeds.push(entry.obs);
+        else outVehs.push(entry.obs);
+      }
+    }
+  }
+  return outPeds.length + outVehs.length;
+}
+
 /**
  * Step existing PRT transit pods with real forward-lookahead braking, safe
  * following distance, pedestrian/player-vehicle yielding, pod-to-pod collision
@@ -1025,21 +1284,71 @@ export function stepPrtPods(
   const dt = Number.isFinite(dtRaw) ? Math.max(0, Math.min(0.1, dtRaw)) : 0;
   if (dt <= 0) return;
 
+  const tStart = nowPerfMs();
+  const scratch = context?.scratch ?? getDefaultPrtScratch(pods);
+  const bp = scratch.broadphase;
+  const prevPositions = scratch.prevPositions;
+  const pedCandidates = scratch.pedCandidates;
+  const vehCandidates = scratch.vehCandidates;
+  const perf = scratch.perf;
+
   const pedestrians = context?.pedestrians ?? [];
   const vehicles = context?.vehicles ?? [];
   const world = context?.world;
 
-  // Snapshot start-of-step positions for swept collision detection and pod-to-pod checks
-  const prevPositions = pods.map((pod) => ({
-    id: pod.id,
-    x: pod.x,
-    y: pod.y,
-    z: pod.z,
-    yaw: pod.yaw,
-    speedMps: pod.speedMps,
-    direction: pod.direction,
-    distanceM: pod.distanceM,
-  }));
+  // Build compact 2D dynamic broadphase grid ONCE per fixed step (only valid exterior entities).
+  populatePrtDynamicBroadphase(bp, pedestrians, vehicles);
+
+  let dynamicAfterBroadphase = 0;
+  let pedNarrowChecks = 0;
+  let vehNarrowChecks = 0;
+  let podToPodChecks = 0;
+  let staticQueryCount = 0;
+  let staticCandidatesReturned = 0;
+  let obstacleContacts = 0;
+
+  // Snapshot start-of-step positions in-place (zero allocation per fixed step)
+  prevPositions.length = pods.length;
+  for (let i = 0; i < pods.length; i++) {
+    const pod = pods[i];
+    const fwdX = Math.sin(pod.yaw);
+    const fwdZ = Math.cos(pod.yaw);
+    let snap = prevPositions[i];
+    if (!snap) {
+      snap = {
+        id: pod.id,
+        routeId: pod.routeId,
+        x: pod.x,
+        y: pod.y,
+        z: pod.z,
+        yaw: pod.yaw,
+        fwdX,
+        fwdZ,
+        speedMps: pod.speedMps,
+        direction: pod.direction,
+        distanceM: pod.distanceM,
+        dwellTimerSec: pod.dwellTimerSec,
+        blockedByKind: pod.blockedByKind ?? 'none',
+        blockedById: pod.blockedById ?? null,
+      };
+      prevPositions[i] = snap;
+    } else {
+      snap.id = pod.id;
+      snap.routeId = pod.routeId;
+      snap.x = pod.x;
+      snap.y = pod.y;
+      snap.z = pod.z;
+      snap.yaw = pod.yaw;
+      snap.fwdX = fwdX;
+      snap.fwdZ = fwdZ;
+      snap.speedMps = pod.speedMps;
+      snap.direction = pod.direction;
+      snap.distanceM = pod.distanceM;
+      snap.dwellTimerSec = pod.dwellTimerSec;
+      snap.blockedByKind = pod.blockedByKind ?? 'none';
+      snap.blockedById = pod.blockedById ?? null;
+    }
+  }
 
   for (let i = 0; i < pods.length; i++) {
     const pod = pods[i];
@@ -1070,13 +1379,23 @@ export function stepPrtPods(
       pod.stoppedByObstacle = false;
       pod.blockedByKind = 'station';
       pod.blockedById = pod.direction === 1 ? route.fromStopId : route.toStopId;
+      // Smoothly rotate toward the new departure direction across the dwell window (no 180 deg snap).
+      const smoothTrackYaw = sampleSmoothPolylineYaw(route.waypoints, pod.distanceM, 6.5);
+      const desiredYaw = normalizeYawAngle(pod.direction === 1 ? smoothTrackYaw : smoothTrackYaw + Math.PI);
+      const yawDiff = normalizeYawAngle(desiredYaw - pod.yaw);
+      const maxTurnRad = (Math.PI / 2.0) * dt;
+      if (Math.abs(yawDiff) <= maxTurnRad) {
+        pod.yaw = desiredYaw;
+      } else {
+        pod.yaw = normalizeYawAngle(pod.yaw + Math.sign(yawDiff) * maxTurnRad);
+      }
       continue;
     }
 
-    const fwdX = Math.sin(pod.yaw);
-    const fwdZ = Math.cos(pod.yaw);
-    const rightX = Math.cos(pod.yaw);
-    const rightZ = -Math.sin(pod.yaw);
+    const fwdX = prevPositions[i].fwdX;
+    const fwdZ = prevPositions[i].fwdZ;
+    const rightX = fwdZ;
+    const rightZ = -fwdX;
 
     // 1. Baseline cruise & terminal station deceleration envelope
     const distToEnd = pod.direction === 1 ? len - pod.distanceM : pod.distanceM;
@@ -1108,54 +1427,78 @@ export function stepPrtPods(
       }
     };
 
-    // 2. Pedestrian yielding & safe stopping
-    for (const ped of pedestrians) {
-      if (ped.roomScope && ped.roomScope !== 'exterior') continue;
-      if (!hasPrtVerticalOverlap(pod.y, ped.y, ped.heightM ?? 1.72)) continue;
-      const dx = ped.x - pod.x;
-      const dz = ped.z - pod.z;
-      const localX = dx * rightX + dz * rightZ;
-      const localZ = dx * fwdX + dz * fwdZ;
-      const pedR = Math.max(0.25, ped.radiusM);
-      const corridorHalfW = PRT_POD_HALF_WIDTH_M + pedR + PRT_POD_LATERAL_CORRIDOR_MARGIN_M;
-      if (Math.abs(localX) > corridorHalfW) continue;
-      const gapM = localZ - PRT_POD_HALF_LENGTH_M - pedR;
-      if (gapM < -PRT_POD_HALF_LENGTH_M || gapM > baseLookaheadM) continue;
-      const limit = safeApproachSpeed(gapM, PRT_POD_MIN_STOP_GAP_M, PRT_POD_COMFORT_BRAKE_MPS2);
-      considerLimit(limit, 'pedestrian', ped.id, gapM < PRT_POD_MIN_STOP_GAP_M + 2.5);
-    }
+    // Retrieve ONLY nearby exterior dynamic obstacles overlapping this pod's forward corridor
+    if (bp.itemCount > 0) {
+      const maxCorridorHalfW = PRT_POD_HALF_WIDTH_M + 2.4 + PRT_POD_LATERAL_CORRIDOR_MARGIN_M;
+      dynamicAfterBroadphase += queryPrtDynamicCorridor(
+        bp,
+        pod.x,
+        pod.z,
+        fwdX,
+        fwdZ,
+        baseLookaheadM + 2.0,
+        maxCorridorHalfW,
+        pedCandidates,
+        vehCandidates,
+      );
 
-    // 3. Player hover-vehicle yielding & safe stopping
-    for (const veh of vehicles) {
-      if (veh.roomScope && veh.roomScope !== 'exterior') continue;
-      if (!hasPrtVerticalOverlap(pod.y, veh.y, veh.heightM ?? 1.25)) continue;
-      const dx = veh.x - pod.x;
-      const dz = veh.z - pod.z;
-      const localX = dx * rightX + dz * rightZ;
-      const localZ = dx * fwdX + dz * fwdZ;
-      const vehExtent = Math.max(veh.radiusM, veh.halfWidthM ?? 0.92, veh.halfLengthM ?? 1.68);
-      const corridorHalfW = PRT_POD_HALF_WIDTH_M + Math.min(1.65, vehExtent) + 0.35;
-      if (Math.abs(localX) > corridorHalfW) continue;
-      const gapM = localZ - PRT_POD_HALF_LENGTH_M - Math.min(1.9, vehExtent);
-      if (gapM < -PRT_POD_HALF_LENGTH_M || gapM > baseLookaheadM + 2.0) continue;
-      const limit = safeApproachSpeed(gapM, PRT_POD_MIN_STOP_GAP_M + 0.6, PRT_POD_COMFORT_BRAKE_MPS2);
-      considerLimit(limit, 'vehicle', veh.id, gapM < PRT_POD_MIN_STOP_GAP_M + 3.0);
+      // 2. Pedestrian yielding & safe stopping (broadphase-filtered candidates only)
+      const pedMaxDistSq = (baseLookaheadM + PRT_POD_HALF_LENGTH_M + 2.0) * (baseLookaheadM + PRT_POD_HALF_LENGTH_M + 2.0);
+      for (let pi = 0; pi < pedCandidates.length; pi++) {
+        const ped = pedCandidates[pi];
+        const dx = ped.x - pod.x;
+        const dz = ped.z - pod.z;
+        if (dx * dx + dz * dz > pedMaxDistSq) continue;
+        if (!hasPrtVerticalOverlap(pod.y, ped.y, ped.heightM ?? 1.72)) continue;
+        pedNarrowChecks += 1;
+        const localX = dx * rightX + dz * rightZ;
+        const localZ = dx * fwdX + dz * fwdZ;
+        const pedR = Math.max(0.25, ped.radiusM);
+        const corridorHalfW = PRT_POD_HALF_WIDTH_M + pedR + PRT_POD_LATERAL_CORRIDOR_MARGIN_M;
+        if (Math.abs(localX) > corridorHalfW) continue;
+        const gapM = localZ - PRT_POD_HALF_LENGTH_M - pedR;
+        if (gapM < -PRT_POD_HALF_LENGTH_M || gapM > baseLookaheadM) continue;
+        const limit = safeApproachSpeed(gapM, PRT_POD_MIN_STOP_GAP_M, PRT_POD_COMFORT_BRAKE_MPS2);
+        considerLimit(limit, 'pedestrian', ped.id, gapM < PRT_POD_MIN_STOP_GAP_M + 2.5);
+      }
+
+      // 3. Player hover-vehicle yielding & safe stopping (broadphase-filtered candidates only)
+      const vehMaxDist = baseLookaheadM + PRT_POD_HALF_LENGTH_M + 4.5;
+      const vehMaxDistSq = vehMaxDist * vehMaxDist;
+      for (let vi = 0; vi < vehCandidates.length; vi++) {
+        const veh = vehCandidates[vi];
+        const dx = veh.x - pod.x;
+        const dz = veh.z - pod.z;
+        if (dx * dx + dz * dz > vehMaxDistSq) continue;
+        if (!hasPrtVerticalOverlap(pod.y, veh.y, veh.heightM ?? 1.25)) continue;
+        vehNarrowChecks += 1;
+        const localX = dx * rightX + dz * rightZ;
+        const localZ = dx * fwdX + dz * fwdZ;
+        const vehExtent = Math.max(veh.radiusM, veh.halfWidthM ?? 0.92, veh.halfLengthM ?? 1.68);
+        const corridorHalfW = PRT_POD_HALF_WIDTH_M + Math.min(1.65, vehExtent) + 0.35;
+        if (Math.abs(localX) > corridorHalfW) continue;
+        const gapM = localZ - PRT_POD_HALF_LENGTH_M - Math.min(1.9, vehExtent);
+        if (gapM < -PRT_POD_HALF_LENGTH_M || gapM > baseLookaheadM + 2.0) continue;
+        const limit = safeApproachSpeed(gapM, PRT_POD_MIN_STOP_GAP_M + 0.6, PRT_POD_COMFORT_BRAKE_MPS2);
+        considerLimit(limit, 'vehicle', veh.id, gapM < PRT_POD_MIN_STOP_GAP_M + 3.0);
+      }
     }
 
     // 4. Pod-to-pod following distance & intersecting/shared-stop conflict arbitration
+    const maxPodCheck = baseLookaheadM + PRT_POD_HALF_LENGTH_M * 2 + 8.0;
+    const maxPodCheckSq = maxPodCheck * maxPodCheck;
     for (let j = 0; j < prevPositions.length; j++) {
       if (i === j) continue;
       const other = prevPositions[j];
-      if (!hasPrtVerticalOverlap(pod.y, other.y, PRT_POD_HEIGHT_M)) continue;
       const dx = other.x - pod.x;
       const dz = other.z - pod.z;
-      const distSq = dx * dx + dz * dz;
-      const maxCheck = baseLookaheadM + PRT_POD_HALF_LENGTH_M * 2 + 8.0;
-      if (distSq > maxCheck * maxCheck) continue;
+      if (dx * dx + dz * dz > maxPodCheckSq) continue;
+      if (!hasPrtVerticalOverlap(pod.y, other.y, PRT_POD_HEIGHT_M)) continue;
+      podToPodChecks += 1;
       const localX = dx * rightX + dz * rightZ;
       const localZ = dx * fwdX + dz * fwdZ;
-      const otherFwdX = Math.sin(other.yaw);
-      const otherFwdZ = Math.cos(other.yaw);
+      const otherFwdX = other.fwdX;
+      const otherFwdZ = other.fwdZ;
       const headingDot = fwdX * otherFwdX + fwdZ * otherFwdZ;
 
       const sameCorridor =
@@ -1165,9 +1508,18 @@ export function stepPrtPods(
 
       if (sameCorridor) {
         const gapM = localZ - PRT_POD_HALF_LENGTH_M * 2;
-        // Head-on near a shared stop: deterministic ID tie-break prevents deadlock.
-        if (headingDot < -0.35 && pod.id < other.id && gapM > 1.0) {
-          considerLimit(Math.min(targetSpeed, 6.0), 'pod', other.id, false);
+        const mutuallyBlocked =
+          other.blockedByKind === 'pod' && other.blockedById === pod.id;
+        // Head-on or mutually blocked at a shared stop: deterministic ID tie-break lets
+        // the priority pod clear through cleanly instead of deadlocking forever.
+        if (other.routeId !== pod.routeId && (headingDot < -0.35 || mutuallyBlocked) && pod.id < other.id) {
+          if (other.dwellTimerSec > 0 && gapM > 0.5) {
+            const followStopGap = PRT_POD_MIN_STOP_GAP_M + 0.8;
+            const limit = safeApproachSpeed(gapM, followStopGap, PRT_POD_COMFORT_BRAKE_MPS2);
+            considerLimit(limit, 'pod', other.id, gapM < followStopGap + 1.5);
+          } else {
+            considerLimit(Math.min(targetSpeed, 6.0), 'pod', other.id, false);
+          }
           continue;
         }
         const followStopGap =
@@ -1198,34 +1550,67 @@ export function stepPrtPods(
       }
     }
 
-    // 5. Static world solid obstacle detection along forward guideway
+    // 5. Static world solid obstacle detection along the actual forward guideway route
+    // using the allocation-free solids-only cached spatial grid query.
     if (world) {
-      const probeDist = Math.min(14.0, Math.max(4.5, pod.speedMps * 0.65));
-      const probeX = pod.x + fwdX * (probeDist * 0.5);
-      const probeZ = pod.z + fwdZ * (probeDist * 0.5);
-      const nearby = queryPhysicsWorldNearby(world, probeX, probeZ, probeDist * 0.65 + PRT_POD_HALF_LENGTH_M);
-      for (const c of nearby.solids) {
-        if (c.active === false || c.category === 'floor' || c.category === 'ceiling' || c.category === 'curb' || c.category === 'water') {
-          continue;
+      const lookMaxM = Math.min(20.0, Math.max(6.0, baseLookaheadM));
+      const checkDistM = Math.max(0, Math.min(lookMaxM, distToEnd));
+      const sampleStepM = 2.0;
+      const nearbySolids = queryPhysicsWorldSolids(
+        world,
+        pod.x + fwdX * (Math.min(10, checkDistM) * 0.5),
+        pod.z + fwdZ * (Math.min(10, checkDistM) * 0.5),
+        checkDistM + PRT_POD_HALF_LENGTH_M + 2.5,
+      );
+      staticQueryCount += 1;
+      staticCandidatesReturned += nearbySolids.length;
+      if (nearbySolids.length > 0) {
+        for (let s = sampleStepM; s <= checkDistM + 0.01; s += sampleStepM) {
+          const sampleD = Math.max(0, Math.min(len, pod.distanceM + pod.direction * s));
+          const sp = samplePolyline(route.waypoints, sampleD);
+          const sYaw = normalizeYawAngle(pod.direction === 1 ? sp.yaw : sp.yaw + Math.PI);
+          const sFwdX = Math.sin(sYaw);
+          const sFwdZ = Math.cos(sYaw);
+          const sRightX = sFwdZ;
+          const sRightZ = -sFwdX;
+          let hit = false;
+          for (let ci = 0; ci < nearbySolids.length; ci++) {
+            const c = nearbySolids[ci];
+            if (
+              c.active === false ||
+              c.category === 'floor' ||
+              c.category === 'ceiling' ||
+              c.category === 'curb' ||
+              c.category === 'water'
+            ) {
+              continue;
+            }
+            if (c.maxY <= sp.y + 0.35 || c.minY >= sp.y + PRT_POD_HEIGHT_M - 0.1) continue;
+            const cx = (c.minX + c.maxX) * 0.5;
+            const cz = (c.minZ + c.maxZ) * 0.5;
+            const halfW = (c.maxX - c.minX) * 0.5;
+            const halfD = (c.maxZ - c.minZ) * 0.5;
+            const dx = cx - sp.x;
+            const dz = cz - sp.z;
+            const localX = dx * sRightX + dz * sRightZ;
+            const localZ = dx * sFwdX + dz * sFwdZ;
+            const projHalfW = halfW * Math.abs(sRightX) + halfD * Math.abs(sRightZ);
+            const projHalfL = halfW * Math.abs(sFwdX) + halfD * Math.abs(sFwdZ);
+            if (Math.abs(localX) > PRT_POD_HALF_WIDTH_M + projHalfW - 0.08) continue;
+            if (Math.abs(localZ) > PRT_POD_HALF_LENGTH_M + projHalfL) continue;
+            const gapM = Math.max(0, s - PRT_POD_HALF_LENGTH_M - projHalfL);
+            const limit = gapM <= 0.25 ? 0 : safeApproachSpeed(gapM, 1.4, PRT_POD_COMFORT_BRAKE_MPS2);
+            considerLimit(limit, 'world', c.id, gapM < 2.8);
+            hit = true;
+            break;
+          }
+          if (hit) break;
         }
-        // Only brake for solid structures overlapping the pod's hull height
-        if (c.maxY <= pod.y + 0.35 || c.minY >= pod.y + PRT_POD_HEIGHT_M - 0.1) continue;
-        const cx = (c.minX + c.maxX) * 0.5;
-        const cz = (c.minZ + c.maxZ) * 0.5;
-        const halfW = (c.maxX - c.minX) * 0.5;
-        const halfD = (c.maxZ - c.minZ) * 0.5;
-        const dx = cx - pod.x;
-        const dz = cz - pod.z;
-        const localX = dx * rightX + dz * rightZ;
-        const localZ = dx * fwdX + dz * fwdZ;
-        const projHalfW = halfW * Math.abs(rightX) + halfD * Math.abs(rightZ);
-        const projHalfL = halfW * Math.abs(fwdX) + halfD * Math.abs(fwdZ);
-        if (Math.abs(localX) > PRT_POD_HALF_WIDTH_M + projHalfW - 0.08) continue;
-        const gapM = localZ - PRT_POD_HALF_LENGTH_M - projHalfL;
-        if (gapM < -PRT_POD_HALF_LENGTH_M - projHalfL || gapM > baseLookaheadM) continue;
-        const limit = gapM <= 0.25 ? 0 : safeApproachSpeed(gapM, 1.4, PRT_POD_COMFORT_BRAKE_MPS2);
-        considerLimit(limit, 'world', c.id, gapM < 2.8);
       }
+    }
+
+    if (blockedByKind !== 'none') {
+      obstacleContacts += 1;
     }
 
     // Anti-oscillation hold after an obstacle clears or recent physical impact
@@ -1278,8 +1663,9 @@ export function stepPrtPods(
     const p = samplePolyline(route.waypoints, pod.distanceM);
     const smoothTrackYaw = sampleSmoothPolylineYaw(route.waypoints, pod.distanceM, 6.5);
     const desiredYaw = normalizeYawAngle(pod.direction === 1 ? smoothTrackYaw : smoothTrackYaw + Math.PI);
+    // Keep yaw continuous on endpoint reversal; the station dwell loop rotates smoothly toward departure heading.
     const yaw = reversedAtEndpoint
-      ? desiredYaw
+      ? pod.yaw
       : lerpAngleShortest(pod.yaw, desiredYaw, 1 - Math.exp(-10.0 * dt));
     pod.x = p.x;
     pod.y = p.y;
@@ -1290,19 +1676,37 @@ export function stepPrtPods(
   }
 
   // 6. Post-step pod-to-pod solid overlap separation (route-constrained so pods never leave guideway).
-  // Deterministic priority (lower ID departs, higher ID yields) guarantees shared stops never deadlock.
+  // Reject vertically separated and distant pairs via squared-distance before trig/sqrt.
+  const minSep = PRT_POD_HALF_LENGTH_M * 1.92;
+  const minSepSq = minSep * minSep;
   for (let i = 0; i < pods.length; i++) {
+    const first = pods[i];
     for (let j = i + 1; j < pods.length; j++) {
-      const first = pods[i];
       const second = pods[j];
-      const [priorityPod, yieldPod] = first.id <= second.id ? [first, second] : [second, first];
-      if (!hasPrtVerticalOverlap(priorityPod.y, yieldPod.y, PRT_POD_HEIGHT_M)) continue;
+      const rawDx = second.x - first.x;
+      const rawDz = second.z - first.z;
+      const distSq = rawDx * rawDx + rawDz * rawDz;
+      if (distSq >= minSepSq) continue;
+      if (!hasPrtVerticalOverlap(first.y, second.y, PRT_POD_HEIGHT_M)) continue;
+      const dist = Math.sqrt(distSq);
+
+      const fFwdX = Math.sin(first.yaw);
+      const fFwdZ = Math.cos(first.yaw);
+      const sFwdX = Math.sin(second.yaw);
+      const sFwdZ = Math.cos(second.yaw);
+      const headingDot = fFwdX * sFwdX + fFwdZ * sFwdZ;
+      const secondAlongFirst = rawDx * fFwdX + rawDz * fFwdZ;
+      let priorityPod: PrtPodState;
+      let yieldPod: PrtPodState;
+      if (headingDot > 0.3 && Math.abs(secondAlongFirst) > 0.5) {
+        // Same-direction following: the pod in front clears forward, the trailing pod yields.
+        [priorityPod, yieldPod] = secondAlongFirst > 0 ? [second, first] : [first, second];
+      } else {
+        [priorityPod, yieldPod] = first.id <= second.id ? [first, second] : [second, first];
+      }
+
       const dx = yieldPod.x - priorityPod.x;
       const dz = yieldPod.z - priorityPod.z;
-      const dist = Math.hypot(dx, dz);
-      const minSep = PRT_POD_HALF_LENGTH_M * 1.92;
-      if (dist >= minSep) continue;
-
       const nx = dist > 1e-4 ? dx / dist : Math.sin(priorityPod.yaw);
       const nz = dist > 1e-4 ? dz / dist : Math.cos(priorityPod.yaw);
       const relVx = (yieldPod.vx ?? 0) - (priorityPod.vx ?? 0);
@@ -1311,24 +1715,40 @@ export function stepPrtPods(
 
       const metaYield = getPrtRouteMeta(yieldPod.routeId);
       const overlap = minSep - Math.max(0.01, dist);
-      // Only push back the yielding pod, never the priority pod departing a terminal stop.
-      if (metaYield && yieldPod.distanceM > 0.05 && yieldPod.distanceM < metaYield.lengthM - 0.05) {
-        const backStep = Math.min(0.45, overlap * 0.5);
-        yieldPod.distanceM = Math.max(0, Math.min(metaYield.lengthM, yieldPod.distanceM - yieldPod.direction * backStep));
-        const py = samplePolyline(metaYield.spec.waypoints, yieldPod.distanceM);
-        const smoothYaw = sampleSmoothPolylineYaw(metaYield.spec.waypoints, yieldPod.distanceM, 6.5);
-        yieldPod.x = py.x;
-        yieldPod.y = py.y;
-        yieldPod.z = py.z;
-        yieldPod.yaw = lerpAngleShortest(
-          yieldPod.yaw,
-          normalizeYawAngle(yieldPod.direction === 1 ? smoothYaw : smoothYaw + Math.PI),
-          0.35,
-        );
+      // Separate strictly along the direction that INCREASES distance to priorityPod, capped smoothly at 0.08m/step.
+      if (metaYield && yieldPod.dwellTimerSec <= 0) {
+        const sepStep = Math.min(0.08, overlap * 0.5);
+        const dBack = Math.max(0, Math.min(metaYield.lengthM, yieldPod.distanceM - yieldPod.direction * sepStep));
+        const dFwd = Math.max(0, Math.min(metaYield.lengthM, yieldPod.distanceM + yieldPod.direction * sepStep));
+        const pBack = samplePolyline(metaYield.spec.waypoints, dBack);
+        const pFwd = samplePolyline(metaYield.spec.waypoints, dFwd);
+        const dBx = pBack.x - priorityPod.x;
+        const dBz = pBack.z - priorityPod.z;
+        const dFx = pFwd.x - priorityPod.x;
+        const dFz = pFwd.z - priorityPod.z;
+        const distBackSq = dBx * dBx + dBz * dBz;
+        const distFwdSq = dFx * dFx + dFz * dFz;
+        const thresholdSq = (dist + 1e-4) * (dist + 1e-4);
+        if (distBackSq > thresholdSq || distFwdSq > thresholdSq) {
+          const chosenD = distBackSq >= distFwdSq ? dBack : dFwd;
+          const py = distBackSq >= distFwdSq ? pBack : pFwd;
+          yieldPod.distanceM = chosenD;
+          yieldPod.x = py.x;
+          yieldPod.y = py.y;
+          yieldPod.z = py.z;
+          const smoothYaw = sampleSmoothPolylineYaw(metaYield.spec.waypoints, chosenD, 6.5);
+          yieldPod.yaw = lerpAngleShortest(
+            yieldPod.yaw,
+            normalizeYawAngle(yieldPod.direction === 1 ? smoothYaw : smoothYaw + Math.PI),
+            0.2,
+          );
+        }
       }
 
+      const wasAlreadyBlockedByPair =
+        yieldPod.blockedByKind === 'pod' && yieldPod.blockedById === priorityPod.id;
       if (yieldPod.speedMps > 0.25) {
-        yieldPod.speedMps = Math.max(0, yieldPod.speedMps * 0.35);
+        yieldPod.speedMps = Math.max(0, yieldPod.speedMps * 0.65);
       } else {
         yieldPod.speedMps = 0;
       }
@@ -1339,13 +1759,33 @@ export function stepPrtPods(
       yieldPod.blockedByKind = 'pod';
       yieldPod.blockedById = priorityPod.id;
       yieldPod.clearHoldSec = Math.max(yieldPod.clearHoldSec ?? 0, PRT_POD_RESUME_HOLD_SEC);
+      obstacleContacts += 1;
 
-      if (closingSpeed > 0.25) {
+      if (closingSpeed > 0.25 && !wasAlreadyBlockedByPair) {
         priorityPod.collisionCount = (priorityPod.collisionCount ?? 0) + 1;
         yieldPod.collisionCount = (yieldPod.collisionCount ?? 0) + 1;
       }
     }
   }
+
+  const elapsedMs = Math.max(0, nowPerfMs() - tStart);
+  perf.simulatedPods = pods.length;
+  perf.totalFixedStepUpdates += 1;
+  perf.dynamicCandidatesBeforeBroadphase = bp.itemCount;
+  perf.dynamicCandidatesAfterBroadphase = dynamicAfterBroadphase;
+  perf.pedestrianNarrowphaseChecks = pedNarrowChecks;
+  perf.vehicleNarrowphaseChecks = vehNarrowChecks;
+  perf.podToPodChecks = podToPodChecks;
+  perf.staticQueryCount = staticQueryCount;
+  perf.staticCandidatesReturned = staticCandidatesReturned;
+  perf.obstacleContacts = obstacleContacts;
+  perf.lastStepMs = elapsedMs;
+  scratch.stepSampleCount += 1;
+  perf.avgStepMs =
+    scratch.stepSampleCount === 1
+      ? elapsedMs
+      : perf.avgStepMs * 0.9 + elapsedMs * 0.1;
+  if (elapsedMs > perf.maxStepMs) perf.maxStepMs = elapsedMs;
 }
 
 /** Apply controlled collision feedback from dynamic solver without knocking a pod off its route. */
@@ -1353,7 +1793,7 @@ export function applyPrtPodCollisionImpact(
   pods: PrtPodState[],
   podId: string,
   brakeFactorRaw: number,
-  backupDistanceM = 0.08,
+  backupDistanceM = 0.05,
 ): boolean {
   const pod = pods.find((p) => p.id === podId);
   if (!pod) return false;
@@ -1370,7 +1810,7 @@ export function applyPrtPodCollisionImpact(
   if (wasMoving && backupDistanceM > 0) {
     const meta = getPrtRouteMeta(pod.routeId);
     if (meta) {
-      const clampedBack = Math.min(0.45, backupDistanceM);
+      const clampedBack = Math.min(0.05, backupDistanceM);
       pod.distanceM = Math.max(0, Math.min(meta.lengthM, pod.distanceM - pod.direction * clampedBack));
       const p = samplePolyline(meta.spec.waypoints, pod.distanceM);
       const smoothYaw = sampleSmoothPolylineYaw(meta.spec.waypoints, pod.distanceM, 6.5);
@@ -1380,7 +1820,7 @@ export function applyPrtPodCollisionImpact(
       pod.yaw = lerpAngleShortest(
         pod.yaw,
         normalizeYawAngle(pod.direction === 1 ? smoothYaw : smoothYaw + Math.PI),
-        0.35,
+        0.2,
       );
     }
   }
@@ -1395,17 +1835,20 @@ export function getPrtPodDynamicEntities(
   nearX?: number,
   nearZ?: number,
   radiusM = Infinity,
+  out?: DynamicEntity[],
 ): DynamicEntity[] {
-  const out: DynamicEntity[] = [];
+  const target = out ?? [];
+  target.length = 0;
   const checkDist = Number.isFinite(nearX) && Number.isFinite(nearZ) && Number.isFinite(radiusM);
   const rSq = radiusM * radiusM;
-  for (const pod of pods) {
+  for (let i = 0; i < pods.length; i++) {
+    const pod = pods[i];
     if (checkDist) {
       const dx = pod.x - (nearX as number);
       const dz = pod.z - (nearZ as number);
       if (dx * dx + dz * dz > rSq) continue;
     }
-    out.push(
+    target.push(
       createPrtPodEntity({
         id: pod.id,
         x: pod.x,
@@ -1422,16 +1865,17 @@ export function getPrtPodDynamicEntities(
       }),
     );
   }
-  return out;
+  return target;
 }
 
 export function getPrtPodDiagnostics(
-  pods: readonly PrtPodState[],
+  pods: PrtPodState[],
   runtimeMeta?: {
     simulationHz?: number;
     renderSyncHz?: number;
     interpolationAlpha?: number;
     nearbyCollisionEntities?: string[];
+    scratch?: PrtPodSimulationScratch;
   },
 ): PrtPodDiagnostics {
   let movingCount = 0;
@@ -1490,6 +1934,39 @@ export function getPrtPodDiagnostics(
       },
     });
   }
+  const activeScratch = runtimeMeta?.scratch ?? defaultScratchByPods.get(pods);
+  const perfSrc = activeScratch?.perf;
+  const perf: PrtPodPerfSnapshot = perfSrc
+    ? {
+        simulatedPods: perfSrc.simulatedPods,
+        totalFixedStepUpdates: perfSrc.totalFixedStepUpdates,
+        dynamicCandidatesBeforeBroadphase: perfSrc.dynamicCandidatesBeforeBroadphase,
+        dynamicCandidatesAfterBroadphase: perfSrc.dynamicCandidatesAfterBroadphase,
+        pedestrianNarrowphaseChecks: perfSrc.pedestrianNarrowphaseChecks,
+        vehicleNarrowphaseChecks: perfSrc.vehicleNarrowphaseChecks,
+        podToPodChecks: perfSrc.podToPodChecks,
+        staticQueryCount: perfSrc.staticQueryCount,
+        staticCandidatesReturned: perfSrc.staticCandidatesReturned,
+        obstacleContacts: perfSrc.obstacleContacts,
+        lastStepMs: Math.round(perfSrc.lastStepMs * 1000) / 1000,
+        avgStepMs: Math.round(perfSrc.avgStepMs * 1000) / 1000,
+        maxStepMs: Math.round(perfSrc.maxStepMs * 1000) / 1000,
+      }
+    : {
+        simulatedPods: pods.length,
+        totalFixedStepUpdates: 0,
+        dynamicCandidatesBeforeBroadphase: 0,
+        dynamicCandidatesAfterBroadphase: 0,
+        pedestrianNarrowphaseChecks: 0,
+        vehicleNarrowphaseChecks: 0,
+        podToPodChecks: 0,
+        staticQueryCount: 0,
+        staticCandidatesReturned: 0,
+        obstacleContacts: 0,
+        lastStepMs: 0,
+        avgStepMs: 0,
+        maxStepMs: 0,
+      };
   return {
     activeCount: pods.length,
     movingCount,
@@ -1501,6 +1978,7 @@ export function getPrtPodDiagnostics(
     interpolationEnabled: true,
     lastInterpolationAlpha: Math.round(alpha * 1000) / 1000,
     nearbyCollisionEntities: runtimeMeta?.nearbyCollisionEntities ?? [],
+    perf,
     blockedPods,
     pods: podEntries,
   };

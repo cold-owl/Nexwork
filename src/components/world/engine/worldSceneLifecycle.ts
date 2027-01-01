@@ -43,7 +43,7 @@ export function buildWorldEnvTarget(
     const room = new RoomEnvironment();
     envScene.add(room);
     envScene.background = new THREE.Color(
-      tod === 'day' ? 0x6ea0d4 : tod === 'evening' ? 0x2f355c : 0x0b1026,
+      tod === 'day' ? 0x6ea0d4 : tod === 'evening' ? 0x161233 : 0x060414,
     );
 
     const addPanel = (
@@ -80,26 +80,27 @@ export function buildWorldEnvTarget(
       // Cool slate ground bounce
       addPanel(32, 32, 0x31445f, 1.0, [0, -10, 0]);
     } else if (tod === 'evening') {
-      // Deep cobalt zenith + dramatic golden-amber low sun card + violet opposite bounce
-      addPanel(32, 32, 0x2a3b75, 1.6, [0, 14, 0]);
-      addPanel(18, 10, 0xffaa58, 6.4, [-14, 3.5, 8]);
-      addPanel(36, 7, 0xe88958, 2.8, [-12, 1.5, -10]);
-      addPanel(36, 6, 0x5d7ac4, 1.7, [15, 3, -6]);
-      addPanel(36, 5, 0x7a5ea8, 1.4, [8, 2, 15]);
-      // Architectural dusk city-window reflection ribbon
-      addPanel(28, 1.6, 0xffcb82, 2.4, [-12, 0.4, 12]);
-      addPanel(28, 1.6, 0x62a8f5, 1.6, [14, 1.2, 8]);
-      // Warm dusk plaza bounce + cool shadow base
-      addPanel(32, 32, 0x302844, 0.95, [0, -10, 0]);
+      // Deep indigo dusk zenith + muted amber low sun card + violet opposite bounce
+      addPanel(32, 32, 0x18133d, 1.15, [0, 14, 0]);
+      addPanel(18, 10, 0xe88a50, 4.2, [-14, 3.5, 8]);
+      addPanel(36, 7, 0xc26562, 1.8, [-12, 1.5, -10]);
+      addPanel(36, 6, 0x4b3f8f, 1.3, [15, 3, -6]);
+      addPanel(36, 5, 0x6d28d9, 1.45, [8, 2, 15]);
+      // Restrained dusk city-window reflection ribbon
+      addPanel(28, 1.4, 0xdca06c, 1.4, [-12, 0.4, 12]);
+      addPanel(28, 1.4, 0x8b5cf6, 1.5, [14, 1.2, 8]);
+      // Dark violet-indigo plaza bounce
+      addPanel(32, 32, 0x160f2b, 0.65, [0, -10, 0]);
     } else {
-      // Deep blue & violet midnight dome + silver lunar highlight + restrained city strip bounce
-      addPanel(32, 32, 0x161d4a, 1.4, [0, 14, 0]);
-      addPanel(12, 12, 0xc8deff, 4.8, [-8, 12, -8]);
-      addPanel(36, 4.5, 0x3b8ce0, 2.1, [0, 1.5, -16]);
-      addPanel(36, 4.5, 0x6f50c8, 1.75, [16, 1.5, 0]);
-      addPanel(36, 3.5, 0x45c4e8, 1.9, [-16, 1.2, 6]);
-      addPanel(14, 2.5, 0xffbe70, 2.4, [8, 0.5, 14]);
-      addPanel(32, 32, 0x141936, 0.85, [0, -10, 0]);
+      // Obsidian-indigo midnight dome + restrained lunar highlight + violet/ultraviolet neon bounce
+      addPanel(32, 32, 0x120a2c, 0.9, [0, 14, 0]);
+      addPanel(12, 12, 0x9b8fd4, 1.65, [-8, 12, -8]);
+      addPanel(36, 4.0, 0x7c3aed, 1.85, [0, 1.5, -16]);
+      addPanel(36, 4.0, 0x6d28d9, 1.65, [16, 1.5, 0]);
+      addPanel(36, 3.2, 0xa855f7, 1.35, [-16, 1.2, 6]);
+      addPanel(28, 2.2, 0x2f88b8, 0.72, [0, 0.9, 16]);
+      addPanel(14, 2.0, 0xc28148, 0.85, [8, 0.5, 14]);
+      addPanel(32, 32, 0x0b0818, 0.55, [0, -10, 0]);
     }
 
     return pmrem.fromScene(envScene, 0.045);

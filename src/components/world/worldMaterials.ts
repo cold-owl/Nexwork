@@ -687,14 +687,14 @@ function createNocturneSkyMaterial(isDark: boolean): THREE.ShaderMaterial {
         vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.34, midCurve));
         col = mix(col, uZenith, zenithCurve);
 
-        // Subtle deep blue-violet cosmic nebula veil exclusively at night
+        // Subtle deep indigo-violet cosmic nebula veil at night
         if (nightW > 0.01 && h > 0.02) {
           vec2 nebUv = dir.xz / (h + 0.65);
           float neb1 = fbm(nebUv * 1.15 + vec2(1.4, -0.7));
           float neb2 = fbm(nebUv * 2.1 - vec2(0.8, 2.3));
-          float nebMask = smoothstep(0.32, 0.78, neb1 * 0.65 + neb2 * 0.35) * smoothstep(0.04, 0.42, h);
-          vec3 nebCol = mix(vec3(0.09, 0.14, 0.34), vec3(0.24, 0.14, 0.44), neb2);
-          col += nebCol * nebMask * 0.38 * nightW;
+          float nebMask = smoothstep(0.30, 0.78, neb1 * 0.65 + neb2 * 0.35) * smoothstep(0.03, 0.44, h);
+          vec3 nebCol = mix(vec3(0.07, 0.05, 0.20), vec3(0.22, 0.08, 0.38), neb2);
+          col += nebCol * nebMask * 0.36 * nightW;
         }
 
         // Directional Mie forward-scattering solar/lunar aureole
@@ -703,10 +703,10 @@ function createNocturneSkyMaterial(isDark: boolean): THREE.ShaderMaterial {
         float tightScatter = pow(sunDot, 22.0);
         vec3 scatterCol =
           vec3(1.0, 0.94, 0.82) * dayW +
-          vec3(1.0, 0.60, 0.30) * eveningW +
-          vec3(0.55, 0.70, 1.0) * nightW;
-        col += scatterCol * wideScatter * (0.28 * dayW + 0.52 * eveningW + 0.14 * nightW);
-        col += scatterCol * tightScatter * (0.36 * dayW + 0.48 * eveningW + 0.18 * nightW);
+          vec3(0.95, 0.48, 0.38) * eveningW +
+          vec3(0.48, 0.36, 0.78) * nightW;
+        col += scatterCol * wideScatter * (0.28 * dayW + 0.38 * eveningW + 0.09 * nightW);
+        col += scatterCol * tightScatter * (0.36 * dayW + 0.34 * eveningW + 0.11 * nightW);
 
         // Crisp subtle twinkling high-altitude starfield (night + upper evening zenith)
         float starVis = clamp(nightW + eveningW * 0.25 * smoothstep(0.35, 0.78, h), 0.0, 1.0);
@@ -739,33 +739,33 @@ function createNocturneSkyMaterial(isDark: boolean): THREE.ShaderMaterial {
 
         vec3 cloudLit =
           vec3(0.98, 0.97, 0.96) * dayW +
-          vec3(1.0, 0.76, 0.56) * eveningW +
-          vec3(0.42, 0.48, 0.76) * nightW;
+          vec3(0.76, 0.48, 0.58) * eveningW +
+          vec3(0.28, 0.19, 0.46) * nightW;
         vec3 cloudShade =
           vec3(0.50, 0.64, 0.82) * dayW +
-          vec3(0.24, 0.22, 0.44) * eveningW +
-          vec3(0.09, 0.10, 0.24) * nightW;
+          vec3(0.16, 0.12, 0.30) * eveningW +
+          vec3(0.05, 0.04, 0.13) * nightW;
         vec3 cloudCol = mix(cloudShade, cloudLit, selfLight);
-        cloudCol += scatterCol * silverRim * (0.42 * dayW + 0.72 * eveningW + 0.28 * nightW);
+        cloudCol += scatterCol * silverRim * (0.42 * dayW + 0.48 * eveningW + 0.18 * nightW);
 
-        col = mix(col, cloudLit, wispy * (0.28 * dayW + 0.24 * eveningW + 0.12 * nightW));
-        col = mix(col, cloudCol, density * (0.76 * dayW + 0.68 * eveningW + 0.42 * nightW));
+        col = mix(col, cloudLit, wispy * (0.28 * dayW + 0.18 * eveningW + 0.08 * nightW));
+        col = mix(col, cloudCol, density * (0.76 * dayW + 0.62 * eveningW + 0.44 * nightW));
 
-        // Clean atmospheric Sun (day/evening) or cool Lunar (night) disc + soft aureole
+        // Clean atmospheric Sun (day/evening) or muted lavender-Lunar (night) disc + soft aureole
         float disc = smoothstep(0.9978, 0.9990, sunDot);
         float halo = smoothstep(0.986, 0.9985, sunDot);
         vec3 bodyColor =
           vec3(1.0, 0.97, 0.90) * dayW +
-          vec3(1.0, 0.84, 0.58) * eveningW +
-          vec3(0.88, 0.93, 1.0) * nightW;
+          vec3(0.96, 0.72, 0.58) * eveningW +
+          vec3(0.72, 0.68, 0.90) * nightW;
         float elevMask = smoothstep(0.0, 0.08, dir.y);
-        col = mix(col, mix(bodyColor, uHorizon, 0.3), halo * elevMask * (0.34 * dayW + 0.46 * eveningW + 0.26 * nightW));
-        col = mix(col, bodyColor, disc * elevMask * (0.95 * dayW + 0.92 * eveningW + 0.88 * nightW));
+        col = mix(col, mix(bodyColor, uHorizon, 0.35), halo * elevMask * (0.34 * dayW + 0.36 * eveningW + 0.16 * nightW));
+        col = mix(col, bodyColor, disc * elevMask * (0.95 * dayW + 0.82 * eveningW + 0.64 * nightW));
 
-        // Skyline atmospheric horizon haze matching scene FogExp2 seamlessly
-        float horizonWash = pow(1.0 - h, 4.4);
-        col = mix(col, uHorizon, horizonWash * (0.58 * dayW + 0.56 * eveningW + 0.48 * nightW));
-        col = mix(col, uMoodGlow, smoothstep(0.0, 0.16, h) * (1.0 - smoothstep(0.16, 0.44, h)) * (0.12 * dayW + 0.24 * eveningW + 0.18 * nightW));
+        // Layered skyline atmospheric violet-indigo haze matching scene FogExp2 seamlessly
+        float horizonWash = pow(1.0 - h, 3.8);
+        col = mix(col, uHorizon, horizonWash * (0.58 * dayW + 0.62 * eveningW + 0.64 * nightW));
+        col = mix(col, uMoodGlow, smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.18, 0.48, h)) * (0.12 * dayW + 0.24 * eveningW + 0.26 * nightW));
 
         // Below-horizon mirror bounce fades gently into horizon color
         col = mix(uHorizon, col, smoothstep(-0.06, 0.03, dir.y));
