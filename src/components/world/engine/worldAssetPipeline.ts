@@ -589,14 +589,37 @@ const MAX_CONCURRENCY_BY_PROFILE: Record<QualityProfileId, number> = {
  * Pure helper exposed for unit tests: orders queued tasks by priority rank
  * (critical before high before normal before background) and FIFO seq tiebreak.
  */
+function compareAssetQueueEntries(
+  a: { priority: AssetLoadPriority; seq: number },
+  b: { priority: AssetLoadPriority; seq: number },
+): number {
+  const priorityDelta = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+  return priorityDelta !== 0 ? priorityDelta : a.seq - b.seq;
+}
+
+/** Keep a live queue ordered without re-sorting every time a concurrency slot opens. */
+export function insertAssetQueueEntry<T extends { priority: AssetLoadPriority; seq: number }>(
+  entries: T[],
+  entry: T,
+): void {
+  let low = 0;
+  let high = entries.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (compareAssetQueueEntries(entry, entries[mid]) < 0) high = mid;
+    else low = mid + 1;
+  }
+  entries.splice(low, 0, entry);
+}
+
+/**
+ * Pure helper exposed for tests: orders queued tasks by priority rank
+ * (critical before high before normal before background) and FIFO seq tiebreak.
+ */
 export function sortAssetQueueEntries<T extends { priority: AssetLoadPriority; seq: number }>(
   entries: T[],
 ): T[] {
-  return entries.sort((a, b) => {
-    const pr = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
-    if (pr !== 0) return pr;
-    return a.seq - b.seq;
-  });
+  return entries.sort(compareAssetQueueEntries);
 }
 
 export function createWorldAssetPipeline(
@@ -658,7 +681,6 @@ export function createWorldAssetPipeline(
 
   const pumpQueue = () => {
     while (!disposed && activeSlotCount < getMaxConcurrency() && loadQueue.length > 0) {
-      sortAssetQueueEntries(loadQueue);
       const next = loadQueue.shift()!;
       queuedById.delete(next.id);
       activeSlotCount += 1;
@@ -1023,8 +1045,10 @@ export function createWorldAssetPipeline(
       }
       const queued = queuedById.get(id);
       if (queued && PRIORITY_RANK[priority] < PRIORITY_RANK[queued.priority]) {
+        const queuedIndex = loadQueue.indexOf(queued);
+        if (queuedIndex >= 0) loadQueue.splice(queuedIndex, 1);
         queued.priority = priority;
-        sortAssetQueueEntries(loadQueue);
+        if (queuedIndex >= 0) insertAssetQueueEntry(loadQueue, queued);
       }
       return pending;
     }
@@ -1150,7 +1174,7 @@ export function createWorldAssetPipeline(
         });
       },
     };
-    loadQueue.push(queuedEntry);
+    insertAssetQueueEntry(loadQueue, queuedEntry);
     queuedById.set(id, queuedEntry);
     pumpQueue();
 
