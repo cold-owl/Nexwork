@@ -97,6 +97,8 @@ const SpatialContext = createContext<SpatialContextValue | null>(null);
 const SpatialCapabilitiesContext = createContext<HardwareCapabilities | null>(null);
 type SpatialSettingsActionsContextValue = Pick<SpatialContextValue, 'updateRenderSettings'>;
 const SpatialSettingsActionsContext = createContext<SpatialSettingsActionsContextValue | null>(null);
+type SpatialPresentationContextValue = Pick<SpatialContextValue, 'renderSettings' | 'updateRenderSettings'>;
+const SpatialPresentationContext = createContext<SpatialPresentationContextValue | null>(null);
 
 function readSavedPreference(): QualityPreference {
   if (typeof window === 'undefined') return 'auto';
@@ -331,11 +333,17 @@ export function SpatialProvider({ children }: { children: ReactNode }) {
     () => ({ updateRenderSettings }),
     [updateRenderSettings],
   );
+  const presentationValue = useMemo<SpatialPresentationContextValue>(
+    () => ({ renderSettings, updateRenderSettings }),
+    [renderSettings, updateRenderSettings],
+  );
 
   return (
     <SpatialCapabilitiesContext.Provider value={capabilities}>
       <SpatialSettingsActionsContext.Provider value={settingsActionsValue}>
-        <SpatialContext.Provider value={value}>{children}</SpatialContext.Provider>
+        <SpatialPresentationContext.Provider value={presentationValue}>
+          <SpatialContext.Provider value={value}>{children}</SpatialContext.Provider>
+        </SpatialPresentationContext.Provider>
       </SpatialSettingsActionsContext.Provider>
     </SpatialCapabilitiesContext.Provider>
   );
@@ -345,6 +353,14 @@ export function useSpatialSettingsActions(): SpatialSettingsActionsContextValue 
   const ctx = useContext(SpatialSettingsActionsContext);
   if (!ctx) {
     throw new Error('useSpatialSettingsActions must be used within SpatialProvider');
+  }
+  return ctx;
+}
+
+export function useSpatialPresentation(): SpatialPresentationContextValue {
+  const ctx = useContext(SpatialPresentationContext);
+  if (!ctx) {
+    throw new Error('useSpatialPresentation must be used within SpatialProvider');
   }
   return ctx;
 }
