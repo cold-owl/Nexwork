@@ -67,7 +67,7 @@ export function normalizeAudioPrefs(input: AudioPrefsInput): NocturneAudioPrefs 
       : DEFAULT_AUDIO_PREFS.masterVolume;
 
   return {
-    enabled: prefs.enabled === true,
+    enabled: prefs.enabled === undefined ? DEFAULT_AUDIO_PREFS.enabled : prefs.enabled === true,
     masterVolume: volume,
     cityAmbience: prefs.cityAmbience !== false,
     movementSounds: prefs.movementSounds !== false,
