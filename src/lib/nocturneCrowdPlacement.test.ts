@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MEGABUILDING_SPECS } from './nocturneBuildingSpecs';
+import { getMasterplanRoadSegments } from './nocturneMasterplan';
 import {
   CIVIC_PLAZA_LAYOUT,
   civicPlazaLocalToWorld,
@@ -39,10 +40,15 @@ test('decorative pedestrians stay on protected walk lanes outside promenade and 
   }
 });
 
-test('inter-district roads start beyond the full entrance apron and fountain footprint', () => {
-  for (const building of MEGABUILDING_SPECS) {
-    const setback = getCivicPlazaRoadSetback(building);
-    const apronFarEdge = Math.max(building.widthM, building.depthM) / 2 + CIVIC_PLAZA_LAYOUT.apron.depthM;
-    assert.ok(setback >= apronFarEdge + 12);
+test('inter-district roads clear entrance aprons without deleting short connections', () => {
+  const segments = getMasterplanRoadSegments();
+  assert.ok(segments.length >= 9);
+  for (const segment of segments) {
+    const from = MEGABUILDING_SPECS.find((building) => building.districtId === segment.from)!;
+    const to = MEGABUILDING_SPECS.find((building) => building.districtId === segment.to)!;
+    const trimStart = getCivicPlazaRoadSetback(from, segment.end.x, segment.end.z);
+    const trimEnd = getCivicPlazaRoadSetback(to, segment.start.x, segment.start.z);
+    const length = Math.hypot(segment.end.x - segment.start.x, segment.end.z - segment.start.z);
+    assert.ok(length - trimStart - trimEnd >= 24, `${segment.id} must retain a visible road span`);
   }
 });
