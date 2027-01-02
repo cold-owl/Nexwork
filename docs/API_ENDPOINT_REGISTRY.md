@@ -9,7 +9,7 @@ Automated verification: `src/lib/apiEndpointRegistry.test.ts` and `workers/src/p
 | Runtime | Entry Point | Password Hashing | Session Cookie Mode | Ecosystem & Economy |
 | --- | --- | --- | --- | --- |
 | Express Preview | `npm run dev` (`tsx server.ts`) / `npm start` (`node server.js` compiled via `esbuild`) | Node `crypto.scrypt` (versioned) | `HttpOnly; SameSite=Lax` (HTTP) / `HttpOnly; Secure; SameSite=None; Partitioned` (HTTPS) | Real in-memory preview adapters sharing `src/lib/ecosystemPlatform.ts` & `src/lib/unifiedEconomy.ts` |
-| Cloudflare Workers + D1 | `workers/src/index.ts` | Web Crypto `PBKDF2-SHA256` (100k iterations, versioned) | `HttpOnly; Secure; SameSite=None; Partitioned` (or `lax` via `COOKIE_SAME_SITE`) | Persistent D1-backed domain handlers across migrations `0001`–`0033`; D1 batches are used for atomic multi-row writes |
+| Cloudflare Workers + D1 | `workers/src/index.ts` | Web Crypto `PBKDF2-SHA256` (100k iterations, versioned) | `HttpOnly; Secure; SameSite=None; Partitioned` (or `lax` via `COOKIE_SAME_SITE`) | Persistent D1-backed domain handlers across migrations `0001`–`0034`; D1 batches are used for atomic multi-row writes |
 | Cloudflare Pages Proxy | `functions/api/[[path]].ts` | Proxies upstream | Rewrites `draftwork_session` to first-party `HttpOnly; Secure; SameSite=Lax; Path=/` | Fail-closed: requires env `DRAFTWORK_API_ORIGIN` allowlisted in `ALLOWED_UPSTREAM_ORIGINS` (returns `503` otherwise) |
 
 ## Authentication Metadata
