@@ -87,7 +87,11 @@ test.describe('Draftwork Network UI-to-API flows', () => {
       const discoverable = page.getByLabel('Appear in People Discovery');
       await expect(discoverable).toBeVisible();
       const initialDiscoverable = await discoverable.isChecked();
-      await discoverable.setChecked(!initialDiscoverable);
+      if (initialDiscoverable) {
+        await discoverable.uncheck();
+      } else {
+        await discoverable.check();
+      }
       await page.getByRole('button', { name: /save networking preferences/i }).click();
       await expect(page.getByRole('status')).toContainText(/networking preferences saved/i);
       await expect(discoverable).toBeChecked({ checked: !initialDiscoverable });
