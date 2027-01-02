@@ -27,6 +27,7 @@ import {
 } from '../../lib/nocturnePhysics';
 import {
   getMasterplanLayout,
+  getTrimmedRoadSegments,
   type MasterplanLayoutData,
   type TreeSpecies,
 } from '../../lib/worldCollisionRegistry';
@@ -58,7 +59,6 @@ import {
   NOCTURNE_BUILDING_STANDARD,
   computeBridgeRampTransform,
   civicPlazaLocalToWorld,
-  getCivicPlazaRoadSetback,
   getCivicPlazaWaterSurfaceY,
 } from '../../lib/worldGeometryManifest';
 import {
@@ -2515,39 +2515,12 @@ export function buildNocturneMasterplan(
     root.add(arm);
   }
 
-  // Inter-district boulevards are clipped against each endpoint's actual
-  // oriented building + entrance-apron footprint, not a circular blanket radius.
-  const buildingSpecByDistrict = new Map<MasterplanDistrictId, MegabuildingSpec>(
-    MEGABUILDING_SPECS.map((building) => [building.districtId, building] as const),
-  );
-
-  for (const seg of roadSegments) {
-    const fullDx = seg.end.x - seg.start.x;
-    const fullDz = seg.end.z - seg.start.z;
-    const fullLen = Math.hypot(fullDx, fullDz);
-    if (fullLen < 1) continue;
-    const ux = fullDx / fullLen;
-    const uz = fullDz / fullLen;
-    const fromSpec = buildingSpecByDistrict.get(seg.from);
-    const toSpec = buildingSpecByDistrict.get(seg.to);
-    const corridorHalfWidthM = seg.widthM * 0.5 + 4.2; // asphalt half-width + 4.2m sidewalk outer projection
-    const trimStart = fromSpec
-      ? getCivicPlazaRoadSetback(fromSpec, seg.end.x, seg.end.z, corridorHalfWidthM)
-      : 72;
-    const trimEnd = toSpec
-      ? getCivicPlazaRoadSetback(toSpec, seg.start.x, seg.start.z, corridorHalfWidthM)
-      : 72;
-    const length = fullLen - trimStart - trimEnd;
-    if (length < 24) continue;
-
-    const sx = seg.start.x + ux * trimStart;
-    const sz = seg.start.z + uz * trimStart;
-    const ex = seg.end.x - ux * trimEnd;
-    const ez = seg.end.z - uz * trimEnd;
-    const angle = Math.atan2(fullDx, fullDz);
+  // Use the same exact trimmed road placements as physics. This keeps
+  // elevated decks, ramps, piers and visual asphalt on identical endpoints.
+  for (const tr of getTrimmedRoadSegments(roadSegments)) {
+    const { seg, sx, sz, ex, ez, ux, uz, length, angle } = tr;
     const mx = (sx + ex) * 0.5;
     const mz = (sz + ez) * 0.5;
-
     const isBridge = seg.kind === 'bridge';
     const roadGroup = new THREE.Group();
     roadGroup.position.set(mx, isBridge ? 6.0 : 0, mz);
@@ -2572,12 +2545,12 @@ export function buildNocturneMasterplan(
       addBox(
         roadGroup,
         unitBox,
-        4.2,
-        isBridge ? 0.42 : 1.12,
+        isBridge ? BRIDGE_DECK_STANDARD.sidewalkWidthM : 4.2,
+        isBridge ? BRIDGE_DECK_STANDARD.sidewalkThicknessM : 1.12,
         length,
         mats.sidewalkStone,
-        side * (seg.widthM * 0.5 + 2.1),
-        isBridge ? 0.92 : -0.4,
+        side * (seg.widthM * 0.5 + (isBridge ? BRIDGE_DECK_STANDARD.sidewalkCenterOffsetM : 2.1)),
+        isBridge ? BRIDGE_DECK_STANDARD.sidewalkCenterY : -0.4,
         0,
         false,
         true,
@@ -2662,7 +2635,7 @@ export function buildNocturneMasterplan(
         const ramp = addBox(
           roadGroup,
           unitBox,
-          seg.widthM + 4.2,
+          seg.widthM + BRIDGE_DECK_STANDARD.sidewalkOuterExtensionM * 2,
           rampSpec.thicknessM,
           rampSpec.lengthHypM,
           mats.roadAsphalt,
