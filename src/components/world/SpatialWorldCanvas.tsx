@@ -322,7 +322,17 @@ import {
   type LocalPlayerCharacterRig,
 } from './localPlayerCharacterMesh';
 import { createHoverVehicle } from './hoverVehicleMesh';
-import { NocturneAudioEngine, loadAudioPrefs, type NocturneAudioPrefs } from '../../lib/nocturneAudio';
+import {
+  NocturneAudioEngine,
+  loadAudioPrefs,
+  normalizeAudioPrefs,
+  type NocturneAudioPrefs,
+} from '../../lib/nocturneAudio';
+import {
+  createFootstepCadenceState,
+  stepFootstepCadence,
+} from '../../lib/nocturneAudioModel';
+import { EXISTING_COMMONS_PLAZA_FEATURES } from '../../lib/draftworkPark';
 import { computeEnvironmentState } from '../../lib/nocturneLivingCity';
 import {
   createInitialWorldTransformationState,
@@ -658,8 +668,8 @@ function SpatialWorldCanvas() {
 
     // Audio remains opt-in. Saved preferences are loaded here, but the AudioContext
     // is only resumed/created from a real user gesture or the explicit settings toggle.
-    const worldAudio = new NocturneAudioEngine();
     let worldAudioPrefs: NocturneAudioPrefs = loadAudioPrefs();
+    const worldAudio = new NocturneAudioEngine(worldAudioPrefs);
     let worldAudioStarted = false;
     const activateWorldAudioFromGesture = () => {
       if (!worldAudioPrefs.enabled) return;
@@ -674,9 +684,12 @@ function SpatialWorldCanvas() {
     const onAudioPrefs = (event: Event) => {
       const detail = (event as CustomEvent<NocturneAudioPrefs>).detail;
       if (!detail) return;
-      worldAudioPrefs = { ...detail };
-      worldAudioStarted = detail.enabled ? worldAudio.setPrefs(worldAudioPrefs) : false;
-      worldAudio.setWorldActive(detail.enabled && !document.hidden);
+      worldAudioPrefs = normalizeAudioPrefs(detail);
+      worldAudioStarted = worldAudioPrefs.enabled ? worldAudio.setPrefs(worldAudioPrefs) : false;
+      if (!worldAudioPrefs.enabled) {
+        worldAudio.setPrefs(worldAudioPrefs);
+      }
+      worldAudio.setWorldActive(worldAudioPrefs.enabled && !document.hidden);
     };
     window.addEventListener(NOCTURNE_AUDIO_PREFS_EVENT, onAudioPrefs);
     // Start/resume audio from the first real interaction anywhere in the world
@@ -695,6 +708,25 @@ function SpatialWorldCanvas() {
           ),
         )
       : [];
+    const audioVegetationPositions = commonsAudioBuilding
+      ? [
+          parkPlazaLocalToWorld(
+            commonsAudioBuilding.worldCenterX,
+            commonsAudioBuilding.worldCenterZ,
+            0,
+            26,
+          ),
+          ...EXISTING_COMMONS_PLAZA_FEATURES.planters.map((planter) =>
+            parkPlazaLocalToWorld(
+              commonsAudioBuilding.worldCenterX,
+              commonsAudioBuilding.worldCenterZ,
+              planter.x,
+              planter.z,
+            ),
+          ),
+        ]
+      : [];
+    const audioCameraForwardVec = new THREE.Vector3();
 
     const scene = new THREE.Scene();
     // Next-gen sci-fi atmospheric sky & perspective fog synced directly to canonical preset
@@ -1822,13 +1854,14 @@ function SpatialWorldCanvas() {
     window.addEventListener('nocturne:server-clock', onServerClock);
     window.addEventListener(NOCTURNE_PRESENCE_CORRECTION_EVENT, onPresenceCorrection);
     let characterAnim = createInitialCharacterAnimState();
-    let audioFootstepAccumulatorSec = 0;
+    const footstepCadenceState = createFootstepCadenceState();
     let audioPreviousGrounded = playerState.grounded;
+    let audioPreviousVy = 0;
+    let audioPreviousVehicleSpeedMps = 0;
     const elevatorsPreviouslyMoving = new Set<string>();
     let vehicleAudioAccumulatorSec = 0;
     let environmentAudioAccumulatorSec = 0;
     let previousVehicleAudioActive = false;
-    let previousVehicleBraking = false;
     let isFirstPersonEyeCamActive = false;
     let isThirdPersonActive = false;
     const cameraDoorMap = new Map<string, DoorState>();
@@ -2022,76 +2055,182 @@ function SpatialWorldCanvas() {
 
       // Keep the synthesized propulsion tone smooth at 10 Hz, and update
       // immediately when changing between character and vehicle forms.
+      const vehicleMoveVecForAudio = vehicleAudioActive
+        ? getEffectiveMovementVector(inputState, {
+            suspended: isWorldInputSuspended() || Boolean(worldFormState.transition),
+          })
+        : null;
+      const signedForwardSpeedForAudio =
+        safeRenderState.vx * forward.x + safeRenderState.vz * forward.z;
+      const vehicleBoostForAudio =
+        vehicleAudioActive &&
+        Boolean(
+          inputState.vehicleBoostActive ||
+            vehicleMoveVecForAudio?.holdingSprint ||
+            safeRenderState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
+        );
+      const vehicleBrakingForAudio =
+        vehicleAudioActive &&
+        Boolean(vehicleMoveVecForAudio && vehicleMoveVecForAudio.moveZ < -0.05 && signedForwardSpeedForAudio > 0.5);
+      const vehicleReversingForAudio =
+        vehicleAudioActive && signedForwardSpeedForAudio < -0.25;
+
       vehicleAudioAccumulatorSec += dtSec;
       if (
         worldAudioPrefs.enabled &&
         (vehicleAudioActive !== previousVehicleAudioActive || vehicleAudioAccumulatorSec >= 0.1)
       ) {
+        const audioDt = Math.max(0.016, vehicleAudioAccumulatorSec);
+        const accelMps2 = vehicleAudioActive
+          ? (safeRenderState.speedMps - audioPreviousVehicleSpeedMps) / audioDt
+          : 0;
+        audioPreviousVehicleSpeedMps = vehicleAudioActive ? safeRenderState.speedMps : 0;
         vehicleAudioAccumulatorSec %= 0.1;
         worldAudio.updateVehicleState({
           active: vehicleAudioActive,
           speedMps: safeRenderState.speedMps,
-          boost: safeRenderState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5,
+          signedForwardSpeedMps: signedForwardSpeedForAudio,
           lateralSpeedMps: lateralSpeed,
+          accelMps2,
+          boost: vehicleBoostForAudio,
+          braking: vehicleBrakingForAudio,
+          reversing: vehicleReversingForAudio,
+          reducedMotion: vehicleReducedMotionRef.current,
         });
       }
       previousVehicleAudioActive = vehicleAudioActive;
 
       if (!vehicleAudioActive && playerState.grounded && !audioPreviousGrounded) {
-        worldAudio.playCue('land');
+        worldAudio.playCue('land', {
+          impactSpeedMps: Math.abs(audioPreviousVy),
+        });
       }
       audioPreviousGrounded = playerState.grounded;
-      if (
-        !vehicleAudioActive &&
-        playerState.grounded &&
-        playerState.speedMps > 0.8 &&
-        playerState.dashRemainingSec <= 0
-      ) {
-        audioFootstepAccumulatorSec += dtSec;
-        const footstepInterval = Math.max(0.28, 0.62 - playerState.speedMps * 0.035);
-        if (audioFootstepAccumulatorSec >= footstepInterval) {
-          audioFootstepAccumulatorSec %= footstepInterval;
-          worldAudio.playCue('footstep', {
-            footstepClass: getSurfacePhysics(playerState.groundSurface).footstepClass,
-          });
-        }
-      } else {
-        audioFootstepAccumulatorSec = 0;
+      audioPreviousVy = playerState.vy;
+
+      const stepOut = stepFootstepCadence(footstepCadenceState, {
+        dtSec,
+        grounded: playerState.grounded,
+        speedMps: playerState.speedMps,
+        running: Boolean(playerState.isRunning && playerState.speedMps >= 5.2),
+        inVehicle: vehicleAudioActive,
+        transforming: Boolean(worldFormState.transition),
+        dashing: playerState.dashRemainingSec > 0,
+        ridingTransitOrElevator: Boolean(playerState.ridingElevatorId || activeTransitJourney),
+      });
+      if (stepOut.playStep) {
+        worldAudio.playCue('footstep', {
+          footstepClass: getSurfacePhysics(playerState.groundSurface).footstepClass,
+          running: Boolean(playerState.isRunning && playerState.speedMps >= 5.2),
+          speedMps: playerState.speedMps,
+          variation: stepOut.variation,
+          insideBuilding: Boolean(activeInteriorDistrictId),
+          districtId: activeInteriorDistrictId,
+        });
+      } else if (stepOut.playStop) {
+        worldAudio.playCue('footstep-stop');
       }
 
       // Spatial ambience changes slowly relative to physics. Four updates per
       // second are sufficient for distance attenuation and avoid scanning all
-      // stations/fountains on every animation frame.
+      // stations/fountains/pods on every animation frame.
       environmentAudioAccumulatorSec += dtSec;
       if (worldAudioPrefs.enabled && environmentAudioAccumulatorSec >= 0.25) {
         environmentAudioAccumulatorSec %= 0.25;
         const environmentDistrict = activeMasterplanDistrictId ?? 'central-nexus';
         const insideBuilding = Boolean(activeInteriorDistrictId);
+        camera.getWorldDirection(audioCameraForwardVec);
+        const listenerX = camera.position.x;
+        const listenerY = camera.position.y;
+        const listenerZ = camera.position.z;
+
         let nearestTransitDistM = Number.POSITIVE_INFINITY;
-        let nearestTransitPosition: { x: number; z: number } | null = null;
-        for (const station of MAGLEV_STATIONS) {
-          const distance = Math.hypot(station.x - playerState.x, station.z - playerState.z);
+        let nearestTransitPosition: {
+          x: number;
+          y?: number;
+          z: number;
+          speedMps?: number;
+          vx?: number;
+          vz?: number;
+        } | null = null;
+        for (const train of maglevTrains) {
+          const distance = Math.hypot(train.x - listenerX, train.z - listenerZ);
           if (distance < nearestTransitDistM) {
             nearestTransitDistM = distance;
-            nearestTransitPosition = { x: station.x, z: station.z };
+            nearestTransitPosition = {
+              x: train.x,
+              y: train.y,
+              z: train.z,
+              speedMps: train.speedMps,
+              vx: Math.sin(train.yaw) * train.speedMps,
+              vz: Math.cos(train.yaw) * train.speedMps,
+            };
+          }
+        }
+        for (const station of MAGLEV_STATIONS) {
+          const distance = Math.hypot(station.x - listenerX, station.z - listenerZ);
+          if (distance < nearestTransitDistM) {
+            nearestTransitDistM = distance;
+            nearestTransitPosition = { x: station.x, y: 6.5, z: station.z };
+          }
+        }
+
+        let nearestPodDistM = Number.POSITIVE_INFINITY;
+        let nearestPodPosition: {
+          x: number;
+          y?: number;
+          z: number;
+          speedMps?: number;
+          vx?: number;
+          vz?: number;
+        } | null = null;
+        for (const pod of prtPods) {
+          const distance = Math.hypot(pod.x - listenerX, pod.z - listenerZ);
+          if (distance < nearestPodDistM) {
+            nearestPodDistM = distance;
+            nearestPodPosition = {
+              x: pod.x,
+              y: pod.y + 1.2,
+              z: pod.z,
+              speedMps: pod.speedMps,
+              vx: pod.vx ?? Math.sin(pod.yaw) * pod.speedMps,
+              vz: pod.vz ?? Math.cos(pod.yaw) * pod.speedMps,
+            };
           }
         }
         for (const stop of PRT_POD_STOPS) {
-          const distance = Math.hypot(stop.x - playerState.x, stop.z - playerState.z);
+          const distance = Math.hypot(stop.x - listenerX, stop.z - listenerZ);
           if (distance < nearestTransitDistM) {
             nearestTransitDistM = distance;
-            nearestTransitPosition = { x: stop.x, z: stop.z };
           }
         }
+
         let nearestFountainDistM = Number.POSITIVE_INFINITY;
-        let nearestFountainPosition: { x: number; z: number } | null = null;
+        let nearestFountainPosition: { x: number; y?: number; z: number } | null = null;
         for (const poolWorld of audioFountainPositions) {
-          const distance = Math.hypot(poolWorld.x - playerState.x, poolWorld.z - playerState.z);
+          const distance = Math.hypot(poolWorld.x - listenerX, poolWorld.z - listenerZ);
           if (distance < nearestFountainDistM) {
             nearestFountainDistM = distance;
-            nearestFountainPosition = { x: poolWorld.x, z: poolWorld.z };
+            nearestFountainPosition = { x: poolWorld.x, y: 0.8, z: poolWorld.z };
           }
         }
+
+        let nearestVegDistM = Number.POSITIVE_INFINITY;
+        let nearestVegPosition: { x: number; y?: number; z: number } | null = null;
+        for (const vegWorld of audioVegetationPositions) {
+          const distance = Math.hypot(vegWorld.x - listenerX, vegWorld.z - listenerZ);
+          if (distance < nearestVegDistM) {
+            nearestVegDistM = distance;
+            nearestVegPosition = { x: vegWorld.x, y: 4.0, z: vegWorld.z };
+          }
+        }
+        const vegetationProximity = Number.isFinite(nearestVegDistM)
+          ? Math.max(0, Math.min(1, 1 - (nearestVegDistM - 14) / 86))
+          : 0;
+        const trafficProximity = Number.isFinite(nearestTransitDistM)
+          ? Math.max(0, Math.min(1, 1 - (nearestTransitDistM - 18) / 160))
+          : 0;
+
         worldAudio.updateEnvironment(
           computeEnvironmentState({
             timeOfDay: settingsRef.current.timeOfDay,
@@ -2104,31 +2243,32 @@ function SpatialWorldCanvas() {
           }),
           {
             listener: {
-              x: playerState.x,
-              y: playerState.y + 1.6,
-              z: playerState.z,
+              x: listenerX,
+              y: listenerY,
+              z: listenerZ,
               yaw: playerState.yaw,
+              forwardX: audioCameraForwardVec.x,
+              forwardY: audioCameraForwardVec.y,
+              forwardZ: audioCameraForwardVec.z,
             },
             nearestTransit: nearestTransitPosition,
             nearestWater: nearestFountainPosition,
+            nearestPod: nearestPodPosition,
+            nearestVegetation: nearestVegPosition,
+            vegetationProximity,
+            trafficProximity,
+            interiorDistrictId: activeInteriorDistrictId,
+            playerSpeedMps: playerState.speedMps,
           },
         );
       }
 
       if (vehicleVisualActive) {
-        const vehicleMoveVec = getEffectiveMovementVector(inputState, {
+        const vehicleMoveVec = vehicleMoveVecForAudio ?? getEffectiveMovementVector(inputState, {
           suspended: isWorldInputSuspended() || Boolean(worldFormState.transition),
         });
-        const vehicleBoostLive =
-          vehicleAudioActive &&
-          (inputState.vehicleBoostActive || vehicleMoveVec.holdingSprint || safeRenderState.speedMps > VEHICLE_MAX_SPEED_MPS + 0.5);
-        const signedForwardSpeed = safeRenderState.vx * forward.x + safeRenderState.vz * forward.z;
-        const vehicleBraking =
-          vehicleAudioActive && vehicleMoveVec.moveZ < -0.05 && signedForwardSpeed > 0.5;
-        if (vehicleBraking && !previousVehicleBraking) {
-          worldAudio.playCue('vehicle-brake');
-        }
-        previousVehicleBraking = vehicleBraking;
+        const vehicleBoostLive = vehicleBoostForAudio;
+        const signedForwardSpeed = signedForwardSpeedForAudio;
         // Align hover-car visual base to authoritative raised promenade/apron/road surface height (zero physics change).
         let vehicleVisualY = safeRenderState.y;
         if (safeRenderState.y < 0.08) {
@@ -2172,8 +2312,6 @@ function SpatialWorldCanvas() {
           reducedMotion: vehicleReducedMotionRef.current,
           speedEffectsEnabled: vehicleSpeedEffectsRef.current,
         });
-      } else {
-        previousVehicleBraking = false;
       }
     };
     if (isWalkingCameraMode(settingsRef.current.cameraMode) && viewModeRef.current !== 'overview' && !isSanctuaryRef.current) {
@@ -4949,6 +5087,11 @@ function SpatialWorldCanvas() {
       // Advance active Diegetic Workspace Portal Transition inside the single render loop
       const pSnap = portalTransitionController.getSnapshot();
       if (pSnap.state !== portalLastState || pSnap.transitionId !== portalActiveTxId) {
+        if (pSnap.state === 'expanding' && portalLastState !== 'expanding') {
+          worldAudio.playCue('portal-enter');
+        } else if (pSnap.state === 'collapsing' && portalLastState !== 'collapsing') {
+          worldAudio.playCue('portal-exit');
+        }
         portalLastState = pSnap.state;
         portalActiveTxId = pSnap.transitionId;
         portalPhaseElapsedSec = 0;
@@ -6121,7 +6264,7 @@ function SpatialWorldCanvas() {
         const door = physicsWorld.doors.find((d) => d.id === target.doorId);
         if (door) {
           door.manualOpen = !door.manualOpen;
-          worldAudio.playCue('door');
+          worldAudio.playCue(door.manualOpen ? 'door-open' : 'door-close');
         }
       } else if (target.kind === 'elevator-call' && target.elevatorId) {
         const el = physicsWorld.elevators.find((e) => e.id === target.elevatorId);
@@ -6136,6 +6279,7 @@ function SpatialWorldCanvas() {
           worldAudio.playCue('elevator-call');
         }
       } else if (target.kind === 'route-portal') {
+        worldAudio.playCue('nav-chime');
         if (target.roomId) {
           window.dispatchEvent(
             new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, {
@@ -6150,6 +6294,7 @@ function SpatialWorldCanvas() {
           );
         }
       } else if (target.kind === 'workstation' || target.kind === 'display') {
+        worldAudio.playCue('interact-confirm');
         const displayDef = atlasSelectedRoomId ? getWorldDisplayForRoom(atlasSelectedRoomId) : null;
         if (displayDef && target.kind === 'display') {
           worldDisplayController.selectDisplay(displayDef.id, {
@@ -6184,6 +6329,7 @@ function SpatialWorldCanvas() {
           );
         }
       } else if (target.kind === 'transit-terminal' && target.stationId) {
+        worldAudio.playCue('interact-confirm');
         window.dispatchEvent(new CustomEvent(NOCTURNE_OPEN_TERMINAL_EVENT, { detail: { stationId: target.stationId } }));
       } else if (target.kind === 'maglev-board' && target.stationId && maglevLineForTarget && maglevNextStationId) {
         // The preflight above verifies the next stop can form a real journey.

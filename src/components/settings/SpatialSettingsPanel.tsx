@@ -463,36 +463,66 @@ export function SpatialSettingsPanel() {
             <div className="min-w-0">
               <div className="text-xs font-medium text-ink">World audio</div>
               <div className="text-[11px] text-ink-muted">
-                Procedural city ambience, movement, transit, machinery and electric hover propulsion
+                Spatial city ambience, weather, birds, footsteps, transit, interiors and hover propulsion
               </div>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-label="World audio"
-              aria-checked={audioPrefs.enabled}
-              onClick={() => updateAudioPrefs({ enabled: !audioPrefs.enabled })}
-              className={`font-mono text-[10.5px] uppercase tracking-[0.12em] shrink-0 cursor-pointer ${audioPrefs.enabled ? 'text-accent' : 'text-ink-muted'}`}
-            >
-              {audioPrefs.enabled ? 'On' : 'Off'}
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              {audioPrefs.enabled ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Mute world audio"
+                  aria-checked={audioPrefs.muted}
+                  onClick={() => updateAudioPrefs({ muted: !audioPrefs.muted })}
+                  className={`font-mono text-[10.5px] uppercase tracking-[0.12em] border px-2 py-1 transition-colors cursor-pointer ${
+                    audioPrefs.muted
+                      ? 'border-accent/60 text-accent bg-accent/10'
+                      : 'border-line text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {audioPrefs.muted ? 'Muted' : 'Mute'}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                role="switch"
+                aria-label="World audio"
+                aria-checked={audioPrefs.enabled}
+                onClick={() => updateAudioPrefs({ enabled: !audioPrefs.enabled })}
+                className={`font-mono text-[10.5px] uppercase tracking-[0.12em] shrink-0 cursor-pointer ${audioPrefs.enabled ? 'text-accent' : 'text-ink-muted'}`}
+              >
+                {audioPrefs.enabled ? 'On' : 'Off'}
+              </button>
+            </div>
           </div>
           {audioPrefs.enabled ? (
-            <div className="mt-3 space-y-3">
-              <div className="flex items-center justify-between gap-4">
-                <label htmlFor="world-audio-volume" className="text-[11px] text-ink-muted">
-                  Master volume ({Math.round(audioPrefs.masterVolume * 100)}%)
-                </label>
-                <input
-                  id="world-audio-volume"
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={audioPrefs.masterVolume}
-                  onChange={(e) => updateAudioPrefs({ masterVolume: Number(e.target.value) })}
-                  className="w-36 accent-[var(--color-accent)] cursor-pointer"
-                />
+            <div className={`mt-3 space-y-3 ${audioPrefs.muted ? 'opacity-65' : ''}`}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+                {([
+                  { id: 'world-audio-volume', key: 'masterVolume', label: 'Master volume' },
+                  { id: 'world-audio-ambient', key: 'ambientVolume', label: 'Ambient volume' },
+                  { id: 'world-audio-sfx', key: 'sfxVolume', label: 'Sound effects volume' },
+                  { id: 'world-audio-vehicle', key: 'vehicleVolume', label: 'Vehicle volume' },
+                ] as const).map(({ id, key, label }) => {
+                  const value = audioPrefs[key];
+                  return (
+                    <div key={id} className="flex items-center justify-between gap-3">
+                      <label htmlFor={id} className="text-[11px] text-ink-muted whitespace-nowrap">
+                        {label} ({Math.round(value * 100)}%)
+                      </label>
+                      <input
+                        id={id}
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={value}
+                        onChange={(e) => updateAudioPrefs({ [key]: Number(e.target.value) })}
+                        className="w-32 sm:w-36 accent-[var(--color-accent)] cursor-pointer"
+                      />
+                    </div>
+                  );
+                })}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {AUDIO_CATEGORY_OPTIONS.map(({ key, label }) => {

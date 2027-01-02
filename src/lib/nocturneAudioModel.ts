@@ -8,6 +8,7 @@
  */
 
 import type { EnvironmentIntelligenceState } from './nocturneLivingCity';
+import type { MasterplanDistrictId } from './nocturneMasterplan';
 import type { FootstepSurfaceClass } from './nocturnePhysics';
 
 export const AUDIO_PREFS_STORAGE_KEY = 'nocturne:audio:v1';
@@ -23,6 +24,8 @@ export type NocturneAudioCategory =
 
 export type NocturneAudioCue =
   | 'door'
+  | 'door-open'
+  | 'door-close'
   | 'elevator-call'
   | 'elevator-arrive'
   | 'station-chime'
@@ -32,10 +35,19 @@ export type NocturneAudioCue =
   | 'land'
   | 'dash'
   | 'transform'
+  | 'vehicle-start'
+  | 'vehicle-stop'
   | 'vehicle-boost'
   | 'vehicle-boost-charge'
   | 'vehicle-boost-release'
   | 'vehicle-brake'
+  | 'portal-enter'
+  | 'portal-exit'
+  | 'interact-confirm'
+  | 'nav-chime'
+  | 'bird-call'
+  | 'traffic-pass'
+  | 'ambient-detail'
   | 'water-splash';
 
 export interface NocturneAudioPrefs {
@@ -144,6 +156,8 @@ export function getCueCategory(cue: NocturneAudioCue): NocturneAudioCategory {
     case 'land':
     case 'dash':
       return 'movementSounds';
+    case 'vehicle-start':
+    case 'vehicle-stop':
     case 'vehicle-boost':
     case 'vehicle-boost-charge':
     case 'vehicle-boost-release':
@@ -151,10 +165,20 @@ export function getCueCategory(cue: NocturneAudioCue): NocturneAudioCategory {
       return 'hoverVehicleSounds';
     case 'water-splash':
       return 'waterSounds';
+    case 'bird-call':
+    case 'traffic-pass':
+    case 'ambient-detail':
+      return 'cityAmbience';
     case 'door':
+    case 'door-open':
+    case 'door-close':
     case 'elevator-call':
     case 'elevator-arrive':
     case 'transform':
+    case 'portal-enter':
+    case 'portal-exit':
+    case 'interact-confirm':
+    case 'nav-chime':
       return 'mechanicalSounds';
   }
 }
@@ -844,3 +868,461 @@ export function computeAmbienceMixTargets(
     transitBedGain: env.transitAudioGain * 0.065 * transitOn,
   };
 }
+
+/* -------------------------------------------------------------------------- */
+/* Extended footstep resolution (wood / interior flooring)                    */
+/* -------------------------------------------------------------------------- */
+
+export type ExtendedFootstepSurface = FootstepSurfaceClass | 'wood';
+
+export const INTERIOR_WOOD_FOOTSTEP_PROFILE: Readonly<FootstepAcousticProfile> = {
+  bodyStartHz: 112,
+  bodyEndHz: 56,
+  bodyDurationSec: 0.095,
+  bodyGain: 0.088,
+  noiseFilterHz: 890,
+  noiseQ: 1.5,
+  noiseDurationSec: 0.052,
+  noiseGain: 0.044,
+  ringHz: 215,
+  ringDurationSec: 0.075,
+  ringGain: 0.024,
+  useBrownNoise: true,
+};
+
+/**
+ * Resolve a physical surface class (plus optional indoor/wood context) into
+ * its synthesized footstep profile. Supports wood interior flooring in warm
+ * civic/learning spaces without altering physics surface types.
+ */
+export function resolveFootstepAcousticProfile(
+  surface: ExtendedFootstepSurface,
+  options?: { insideBuilding?: boolean; districtId?: MasterplanDistrictId | null },
+): FootstepAcousticProfile {
+  if (surface === 'wood') return INTERIOR_WOOD_FOOTSTEP_PROFILE;
+  if (
+    surface === 'hard' &&
+    options?.insideBuilding &&
+    (options.districtId === 'archive' ||
+      options.districtId === 'commons' ||
+      options.districtId === 'the-academy')
+  ) {
+    return INTERIOR_WOOD_FOOTSTEP_PROFILE;
+  }
+  return FOOTSTEP_SURFACE_PROFILES[surface] ?? FOOTSTEP_SURFACE_PROFILES.hard;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Per-building / district interior acoustic identities                       */
+/* -------------------------------------------------------------------------- */
+
+export interface InteriorAcousticProfile {
+  districtId: MasterplanDistrictId;
+  label: string;
+  /** Narrow room tone filter center Hz and Q. */
+  roomToneHz: number;
+  roomToneQ: number;
+  roomToneGain: number;
+  /** Low-frequency building HVAC / air-handling cutoff Hz and gain. */
+  hvacCutoffHz: number;
+  hvacGain: number;
+  /** Subtle electrical/instrumentation harmonic bed Hz and gain (0 = silent). */
+  humHz: number;
+  humGain: number;
+  /** Distant interior activity/murmur bandpass Hz and scale relative to crowd ratio. */
+  activityHz: number;
+  activityScale: number;
+  /** Exterior low-pass occlusion cutoff Hz while inside this structure. */
+  exteriorOcclusionHz: number;
+  /** Exterior bleed multiplier (0.14 = heavily isolated library, 0.42 = airy atrium). */
+  exteriorBleed: number;
+}
+
+export const INTERIOR_ACOUSTIC_PROFILES: Readonly<Record<MasterplanDistrictId, InteriorAcousticProfile>> = {
+  'central-nexus': {
+    districtId: 'central-nexus',
+    label: 'Civic Transit Atrium',
+    roomToneHz: 145,
+    roomToneQ: 0.9,
+    roomToneGain: 0.24,
+    hvacCutoffHz: 390,
+    hvacGain: 0.032,
+    humHz: 60,
+    humGain: 0.009,
+    activityHz: 640,
+    activityScale: 0.55,
+    exteriorOcclusionHz: 640,
+    exteriorBleed: 0.36,
+  },
+  'project-district': {
+    districtId: 'project-district',
+    label: 'Creative Technology Campus',
+    roomToneHz: 165,
+    roomToneQ: 1.2,
+    roomToneGain: 0.19,
+    hvacCutoffHz: 340,
+    hvacGain: 0.028,
+    humHz: 120,
+    humGain: 0.008,
+    activityHz: 720,
+    activityScale: 0.42,
+    exteriorOcclusionHz: 520,
+    exteriorBleed: 0.26,
+  },
+  'task-court': {
+    districtId: 'task-court',
+    label: 'Tiered Operations Court',
+    roomToneHz: 128,
+    roomToneQ: 1.35,
+    roomToneGain: 0.2,
+    hvacCutoffHz: 310,
+    hvacGain: 0.026,
+    humHz: 96,
+    humGain: 0.007,
+    activityHz: 590,
+    activityScale: 0.36,
+    exteriorOcclusionHz: 460,
+    exteriorBleed: 0.22,
+  },
+  archive: {
+    districtId: 'archive',
+    label: 'Knowledge Archive Hall',
+    roomToneHz: 102,
+    roomToneQ: 1.9,
+    roomToneGain: 0.16,
+    hvacCutoffHz: 220,
+    hvacGain: 0.014,
+    humHz: 50,
+    humGain: 0.003,
+    activityHz: 480,
+    activityScale: 0.12,
+    exteriorOcclusionHz: 320,
+    exteriorBleed: 0.14,
+  },
+  observatory: {
+    districtId: 'observatory',
+    label: 'Resonant Observation Dome',
+    roomToneHz: 92,
+    roomToneQ: 2.3,
+    roomToneGain: 0.18,
+    hvacCutoffHz: 250,
+    hvacGain: 0.016,
+    humHz: 84,
+    humGain: 0.011,
+    activityHz: 520,
+    activityScale: 0.14,
+    exteriorOcclusionHz: 410,
+    exteriorBleed: 0.22,
+  },
+  commons: {
+    districtId: 'commons',
+    label: 'Warm Social Pavilion',
+    roomToneHz: 178,
+    roomToneQ: 0.85,
+    roomToneGain: 0.22,
+    hvacCutoffHz: 360,
+    hvacGain: 0.022,
+    humHz: 0,
+    humGain: 0,
+    activityHz: 760,
+    activityScale: 0.62,
+    exteriorOcclusionHz: 780,
+    exteriorBleed: 0.42,
+  },
+  frontier: {
+    districtId: 'frontier',
+    label: 'Experimental Arena',
+    roomToneHz: 118,
+    roomToneQ: 1.5,
+    roomToneGain: 0.21,
+    hvacCutoffHz: 410,
+    hvacGain: 0.032,
+    humHz: 72,
+    humGain: 0.014,
+    activityHz: 680,
+    activityScale: 0.38,
+    exteriorOcclusionHz: 490,
+    exteriorBleed: 0.25,
+  },
+  exchange: {
+    districtId: 'exchange',
+    label: 'Trade & Transit Concourse',
+    roomToneHz: 155,
+    roomToneQ: 1.0,
+    roomToneGain: 0.23,
+    hvacCutoffHz: 380,
+    hvacGain: 0.03,
+    humHz: 100,
+    humGain: 0.008,
+    activityHz: 710,
+    activityScale: 0.5,
+    exteriorOcclusionHz: 560,
+    exteriorBleed: 0.3,
+  },
+  'the-academy': {
+    districtId: 'the-academy',
+    label: 'Academy Learning Hall',
+    roomToneHz: 136,
+    roomToneQ: 1.4,
+    roomToneGain: 0.17,
+    hvacCutoffHz: 280,
+    hvacGain: 0.019,
+    humHz: 60,
+    humGain: 0.004,
+    activityHz: 610,
+    activityScale: 0.28,
+    exteriorOcclusionHz: 390,
+    exteriorBleed: 0.19,
+  },
+};
+
+export function getInteriorAcousticProfile(
+  districtId: MasterplanDistrictId | null | undefined,
+): InteriorAcousticProfile {
+  return (districtId && INTERIOR_ACOUSTIC_PROFILES[districtId]) || INTERIOR_ACOUSTIC_PROFILES['central-nexus'];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Time-of-day outdoor soundscape mix                                         */
+/* -------------------------------------------------------------------------- */
+
+export interface OutdoorSoundscapeInput {
+  /** 0 = day, ~0.5 = evening, 1 = night */
+  darknessFactor: number;
+  /** 0 = bare plaza/road, 1 = inside Commons park / lush planters */
+  vegetationProximity: number;
+  /** 0 = quiet park/courtyard, 1 = beside maglev corridor / busy transit plaza */
+  trafficProximity: number;
+  insideBuilding: boolean;
+  districtId?: MasterplanDistrictId | null;
+  playerSpeedMps?: number;
+  /** 0..1 gentle slow weather/gust envelope supplied by engine clock */
+  gustEnvelope?: number;
+}
+
+export interface OutdoorSoundscapeTargets {
+  windGain: number;
+  windFilterHz: number;
+  foliageGain: number;
+  foliageFilterHz: number;
+  cityTrafficGain: number;
+  cityTrafficFilterHz: number;
+  insectGain: number;
+  quietRoomToneGain: number;
+  birdSpawnRatePerMin: number;
+  passBySpawnRatePerMin: number;
+  exteriorOcclusionHz: number;
+  exteriorBleed: number;
+}
+
+/**
+ * Compute smooth, geographically relevant outdoor soundscape targets tied to
+ * world time-of-day (`darknessFactor`). All transitions crossfade cleanly
+ * without restarting continuous audio nodes.
+ */
+export function computeOutdoorSoundscapeTargets(
+  input: OutdoorSoundscapeInput,
+): OutdoorSoundscapeTargets {
+  const dark = clamp01(input.darknessFactor);
+  const veg = clamp01(input.vegetationProximity);
+  const traffic = clamp01(input.trafficProximity);
+  const speedLift = clamp01((input.playerSpeedMps ?? 0) / 18);
+  const gust = clamp01(input.gustEnvelope ?? 0.5);
+  const profile = getInteriorAcousticProfile(input.districtId);
+
+  const exteriorBleed = input.insideBuilding ? profile.exteriorBleed : 1;
+  const exteriorOcclusionHz = input.insideBuilding
+    ? profile.exteriorOcclusionHz
+    : 5600 - dark * 900;
+
+  // Wind picks up softly in open air and dusk/night corridors with organic gust modulation
+  const windBase = 0.065 + dark * 0.032 + gust * 0.045 + speedLift * (input.insideBuilding ? 0.008 : 0.052);
+  const windGain = windBase * exteriorBleed;
+  const windFilterHz = 260 + gust * 220 + speedLift * 460 + (input.insideBuilding ? -120 : 120);
+
+  // Foliage rustle lives strictly where vegetation exists
+  const foliageGain = veg * (0.048 + gust * 0.055) * (1 - dark * 0.12) * exteriorBleed;
+  const foliageFilterHz = 1850 + gust * 1150;
+
+  // Distant traffic wash fades gently at night and swells near transit/urban zones
+  const trafficTod = 1 - dark * 0.42;
+  const cityTrafficGain = (0.035 + traffic * 0.095) * trafficTod * exteriorBleed;
+  const cityTrafficFilterHz = 240 + traffic * 260 - dark * 55;
+
+  // Subtle nighttime insects (crickets/cicadas) emerge softly after dusk near greenery
+  const nightFactor = clamp01((dark - 0.32) / 0.55);
+  const insectGain = nightFactor * (0.18 + veg * 0.82) * 0.026 * (input.insideBuilding ? exteriorBleed * 0.4 : 1);
+
+  // Soft environmental room tone keeps quiet areas calm rather than dead digital silence
+  const quietFactor = clamp01(1 - traffic * 0.65);
+  const quietRoomToneGain = input.insideBuilding ? 0 : 0.022 * quietFactor;
+
+  // Birds: active in day, tapering gently at evening, silent at night; stronger near trees
+  const dayBirdActivity = clamp01(1 - dark * 1.18);
+  const birdSpawnRatePerMin = input.insideBuilding
+    ? 0
+    : dayBirdActivity * (1.2 + veg * 5.2);
+
+  // Occasional distant passing vehicles: busier during day/evening near corridors
+  const passBySpawnRatePerMin = input.insideBuilding
+    ? traffic * 0.8
+    : (0.7 + traffic * 2.4) * (1 - dark * 0.48);
+
+  return {
+    windGain,
+    windFilterHz,
+    foliageGain,
+    foliageFilterHz,
+    cityTrafficGain,
+    cityTrafficFilterHz,
+    insectGain,
+    quietRoomToneGain,
+    birdSpawnRatePerMin,
+    passBySpawnRatePerMin,
+    exteriorOcclusionHz,
+    exteriorBleed,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Voice limiter & per-category cooldown scheduler                            */
+/* -------------------------------------------------------------------------- */
+
+export interface VoiceLimiterConfig {
+  maxConcurrentVoices: number;
+  cooldownSecByCategory: Readonly<Record<string, number>>;
+}
+
+export const DEFAULT_VOICE_LIMITER_CONFIG: VoiceLimiterConfig = {
+  maxConcurrentVoices: 14,
+  cooldownSecByCategory: {
+    footstep: 0.14,
+    'footstep-stop': 0.25,
+    jump: 0.2,
+    land: 0.18,
+    dash: 0.28,
+    door: 0.2,
+    'door-open': 0.2,
+    'door-close': 0.2,
+    'elevator-call': 0.22,
+    'elevator-arrive': 0.5,
+    'station-chime': 0.8,
+    'portal-enter': 0.4,
+    'portal-exit': 0.4,
+    'interact-confirm': 0.14,
+    'nav-chime': 0.35,
+    'vehicle-start': 0.35,
+    'vehicle-stop': 0.35,
+    'vehicle-boost': 0.25,
+    'vehicle-brake': 0.35,
+    'water-splash': 0.22,
+    'bird-call': 2.2,
+    'traffic-pass': 3.5,
+    'ambient-detail': 3.0,
+  },
+};
+
+interface ActiveVoiceRecord {
+  id: number;
+  cue: string;
+  priority: number;
+  expiresAtSec: number;
+}
+
+/**
+ * Pure concurrency & cooldown guard so rapid triggers never stack oscillators
+ * and distant ambient details yield to player footsteps and interactions.
+ */
+export class AudioVoiceLimiter {
+  private readonly config: VoiceLimiterConfig;
+  private readonly lastPlayedAt = new Map<string, number>();
+  private readonly activeVoices: ActiveVoiceRecord[] = [];
+  private nextId = 1;
+
+  constructor(config: VoiceLimiterConfig = DEFAULT_VOICE_LIMITER_CONFIG) {
+    this.config = config;
+  }
+
+  private prune(nowSec: number): void {
+    for (let i = this.activeVoices.length - 1; i >= 0; i--) {
+      if (this.activeVoices[i]!.expiresAtSec <= nowSec) {
+        this.activeVoices.splice(i, 1);
+      }
+    }
+  }
+
+  tryAcquire(
+    cue: string,
+    nowSec: number,
+    durationSec: number,
+    priority = 5,
+  ): number | null {
+    this.prune(nowSec);
+    const cooldown = this.config.cooldownSecByCategory[cue] ?? 0.08;
+    const last = this.lastPlayedAt.get(cue);
+    if (last !== undefined && nowSec - last < cooldown) {
+      return null;
+    }
+
+    if (this.activeVoices.length >= this.config.maxConcurrentVoices) {
+      // Evict lowest-priority active voice only if incoming voice is higher priority.
+      let lowestIdx = -1;
+      let lowestPriority = priority;
+      for (let i = 0; i < this.activeVoices.length; i++) {
+        const v = this.activeVoices[i]!;
+        if (v.priority < lowestPriority) {
+          lowestPriority = v.priority;
+          lowestIdx = i;
+        }
+      }
+      if (lowestIdx === -1) return null;
+      this.activeVoices.splice(lowestIdx, 1);
+    }
+
+    const id = this.nextId++;
+    this.lastPlayedAt.set(cue, nowSec);
+    this.activeVoices.push({
+      id,
+      cue,
+      priority,
+      expiresAtSec: nowSec + Math.max(0.04, durationSec),
+    });
+    return id;
+  }
+
+  getActiveCount(nowSec?: number): number {
+    if (nowSec !== undefined) this.prune(nowSec);
+    return this.activeVoices.length;
+  }
+
+  reset(): void {
+    this.lastPlayedAt.clear();
+    this.activeVoices.length = 0;
+  }
+}
+
+/**
+ * Compute attenuated gain + occlusion cutoff for a world-space sound source
+ * relative to a listener, reusing the shared inverse + cosine taper curve.
+ */
+export function computeSpatialGainWithOcclusion(
+  listener: SpatialListenerState,
+  sourceX: number,
+  sourceY: number,
+  sourceZ: number,
+  refDistanceM: number,
+  maxDistanceM: number,
+  indoorBleed = 0.28,
+): { distanceM: number; gain: number; cutoffHz: number } {
+  const distanceM = Math.hypot(sourceX - listener.x, sourceY - listener.y, sourceZ - listener.z);
+  const atten = computeDistanceAttenuation(distanceM, refDistanceM, maxDistanceM);
+  const bleed = listener.insideBuilding ? clamp01(indoorBleed) : 1;
+  const distRatio = clamp01(distanceM / Math.max(1, maxDistanceM));
+  const baseCutoff = listener.insideBuilding ? 520 : 5400;
+  return {
+    distanceM,
+    gain: clamp01(atten * bleed),
+    cutoffHz: Math.max(220, baseCutoff * (1 - distRatio * 0.58)),
+  };
+}
+
