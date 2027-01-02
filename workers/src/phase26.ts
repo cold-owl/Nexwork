@@ -185,16 +185,16 @@ export async function handlePhase26WorkerRoute(
     const eventType = request.headers.get('x-github-event') ?? 'unknown';
     if (deliveryId) {
       try {
-        const existing = await env.DB.prepare(
-          'SELECT id FROM github_webhook_deliveries WHERE delivery_id = ?'
-        ).bind(deliveryId).first<{ id: string }>();
-        if (existing) {
-          return jsonResponse({ ok: true, deduplicated: true }, 200, request, env, { noStore: true });
-        }
-        await env.DB.prepare(
-          `INSERT INTO github_webhook_deliveries (id, delivery_id, event_type, signature_valid, status, received_at)
+        // Claim a delivery atomically. A separate SELECT followed by INSERT
+        // races when GitHub retries the same webhook concurrently: both requests
+        // can pass the SELECT and the loser would otherwise return a 500 on UNIQUE.
+        const claim = await env.DB.prepare(
+          `INSERT OR IGNORE INTO github_webhook_deliveries (id, delivery_id, event_type, signature_valid, status, received_at)
            VALUES (?, ?, ?, 1, 'received', ?)`
         ).bind(crypto.randomUUID(), deliveryId, eventType, new Date().toISOString()).run();
+        if (Number(claim.meta?.changes ?? 0) !== 1) {
+          return jsonResponse({ ok: true, deduplicated: true }, 200, request, env, { noStore: true });
+        }
       } catch (err) {
         if (isMissingTableError(err)) {
           return unappliedMigrationResponse(request, env, '0007_phase4_5_6_platform.sql');
