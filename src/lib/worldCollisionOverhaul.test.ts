@@ -71,6 +71,30 @@ describe('Complete World Collision Overhaul', () => {
     assert.ok(report.counts.convexVolumes > 40, 'Expected Grand Ring Canal convex barrier segments');
   });
 
+  it('still rejects undeclared elevated streetlights while allowing declared bridge-mounted fixtures', () => {
+    const { physicsWorld } = buildMasterPhysicsWorld();
+    const layout = getMasterplanLayout();
+    const groundLight = layout.streetLights.find((light) => light.baseY === 0);
+    assert.ok(groundLight, 'expected a ground-mounted boulevard streetlight');
+    const groundPlinth = (physicsWorld.cylinders ?? []).find((c) => c.id === groundLight!.id);
+    assert.ok(groundPlinth, 'expected its ground plinth collider');
+
+    const unexpectedId = 'streetlight:unapproved-floating-fixture';
+    physicsWorld.cylinders!.push({
+      ...groundPlinth!,
+      id: unexpectedId,
+      x: 5_700,
+      z: 5_700,
+      minY: 1,
+      maxY: 2,
+    });
+    const report = validateWorldPlacement(physicsWorld, layout);
+    assert.ok(
+      report.issues.some((issue) => issue.code === 'floating-solid' && issue.assetId === unexpectedId),
+      'an elevated streetlight not declared by the layout must remain a placement error',
+    );
+  });
+
   it('registers solid colliders for portico piers, bollards, colonnade posts, balustrades & holo monoliths across all 9 districts', () => {
     const { physicsWorld, interactables } = buildMasterPhysicsWorld();
     appendTransitPhysics(physicsWorld, interactables);
