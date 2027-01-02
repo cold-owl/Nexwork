@@ -12,6 +12,7 @@ interface WorldDebugSnapshot {
     position: { x: number; y: number; z: number };
     yaw: number;
   };
+  vehicle: { form: string; transitioning: boolean; speedMps: number };
   thirdPerson: {
     active: boolean;
     distanceM: number;
@@ -301,4 +302,70 @@ test.describe('Phase 6 — Camera and locomotion integration verification', () =
     expect(monitor.pageErrors, 'WebGL fallback must not throw unhandled exceptions').toEqual([]);
     monitor.detach();
   });
+
+  test('drives the hover vehicle with forward throttle and screen-right steering in third-person', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'Desktop hover-vehicle controls require the full 3D World');
+
+    const monitor = attachRuntimeMonitor(page);
+    await page.goto('/discover');
+    await page.waitForLoadState('networkidle');
+    await waitForWorldReady(page);
+
+    const hasWebGL = (await readWorldDebug(page)) !== null;
+    if (!hasWebGL) {
+      test.skip(true, 'WebGL is unavailable; vehicle driving is covered by the deterministic physics suite');
+      return;
+    }
+
+    await page.getByTestId('switch-to-world-button').click();
+    await expect(page.locator('[data-world-eligible]')).toHaveAttribute('data-experience-mode', 'world');
+    await setCameraModeViaSettings(page, 'Third-person');
+
+    const transform = page.getByTestId('hud-inline-form-toggle');
+    await expect(transform).toBeVisible();
+    await transform.click();
+    await expect.poll(async () => (await readWorldDebug(page))?.vehicle?.form).toBe('vehicle');
+    await expect.poll(async () => (await readWorldDebug(page))?.vehicle?.transitioning).toBe(false);
+
+    const start = await readWorldDebug(page);
+    expect(start).not.toBeNull();
+    const startPosition = start!.localCharacter.position;
+    const startYaw = start!.localCharacter.yaw;
+
+    await page.keyboard.down('KeyW');
+    await page.waitForTimeout(500);
+    await page.keyboard.up('KeyW');
+    await page.waitForTimeout(120);
+
+    const driven = await readWorldDebug(page);
+    expect(driven).not.toBeNull();
+    const forwardX = Math.sin(startYaw);
+    const forwardZ = Math.cos(startYaw);
+    const forwardDisplacement =
+      (driven!.localCharacter.position.x - startPosition.x) * forwardX +
+      (driven!.localCharacter.position.z - startPosition.z) * forwardZ;
+    expect(forwardDisplacement, 'W must propel the vehicle along its nose direction').toBeGreaterThan(0.2);
+    expect(driven!.vehicle.speedMps, 'vehicle must accelerate after forward throttle').toBeGreaterThan(0.5);
+
+    const yawBeforeRight = driven!.localCharacter.yaw;
+    await page.keyboard.down('KeyD');
+    await page.waitForTimeout(350);
+    await page.keyboard.up('KeyD');
+    const steered = await readWorldDebug(page);
+    expect(steered).not.toBeNull();
+    const rightYawDelta = Math.atan2(
+      Math.sin(steered!.localCharacter.yaw - yawBeforeRight),
+      Math.cos(steered!.localCharacter.yaw - yawBeforeRight),
+    );
+    expect(rightYawDelta, 'D must steer to screen-right instead of inverting left').toBeLessThan(-0.04);
+
+    await transform.click();
+    await expect.poll(async () => (await readWorldDebug(page))?.vehicle?.form).toBe('character');
+    await expect.poll(async () => (await readWorldDebug(page))?.vehicle?.transitioning).toBe(false);
+
+    expect(monitor.pageErrors, 'Unexpected page errors during vehicle driving').toEqual([]);
+    expect(monitor.apiServerErrors, 'Unexpected 5xx API errors during vehicle driving').toEqual([]);
+    monitor.detach();
+  });
+
 });
