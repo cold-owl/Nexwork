@@ -9,6 +9,11 @@
  * - Never fabricates GitHub account or repository metadata.
  */
 import { base64UrlEncode } from '../../src/lib/phase4.ts';
+import {
+  DEFAULT_MAX_RESPONSE_BODY_BYTES,
+  ResponseBodyTooLargeError,
+  fetchResponseWithTimeout,
+} from '../../src/lib/boundedFetch.ts';
 import type { D1Database } from './types.ts';
 
 export const GITHUB_OAUTH_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
@@ -249,102 +254,7 @@ function parseRetryAfterSeconds(headers: Headers): number | undefined {
   return undefined;
 }
 
-export const MAX_GITHUB_RESPONSE_BYTES = 5 * 1024 * 1024;
-
-class GithubResponseTooLargeError extends Error {
-  constructor() {
-    super('GitHub response exceeded the configured size limit.');
-    this.name = 'GithubResponseTooLargeError';
-  }
-}
-
-/**
- * Fetch and fully buffer a bounded response before clearing the deadline.
- * A timeout around fetch() alone only covers response headers, not JSON/text
- * consumption; a slow body could otherwise hang after the timer was cleared.
- */
-async function fetchWithTimeout(
-  fetchImpl: typeof fetch,
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-  maxResponseBytes = MAX_GITHUB_RESPONSE_BYTES,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  let onAbort: (() => void) | null = null;
-
-  try {
-    const response = await fetchImpl(url, { ...init, signal: controller.signal });
-    const declaredLength = response.headers.get('content-length');
-    if (declaredLength !== null) {
-      const length = Number(declaredLength);
-      if (!Number.isSafeInteger(length) || length < 0) {
-        await response.body?.cancel().catch(() => {});
-        throw new Error('GitHub returned an invalid Content-Length header.');
-      }
-      if (length > maxResponseBytes) {
-        await response.body?.cancel().catch(() => {});
-        throw new GithubResponseTooLargeError();
-      }
-    }
-
-    if (!response.body) {
-      return new Response(null, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: response.headers,
-      });
-    }
-
-    reader = response.body.getReader();
-    let rejectAbort!: (reason: Error) => void;
-    const aborted = new Promise<never>((_, reject) => {
-      rejectAbort = reject;
-    });
-    onAbort = () => rejectAbort(new DOMException('GitHub response body timed out.', 'AbortError'));
-    if (controller.signal.aborted) onAbort();
-    else controller.signal.addEventListener('abort', onAbort, { once: true });
-
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    while (true) {
-      const part = await Promise.race([reader.read(), aborted]);
-      if (part.done) break;
-      if (!part.value) continue;
-      totalBytes += part.value.byteLength;
-      if (totalBytes > maxResponseBytes) throw new GithubResponseTooLargeError();
-      chunks.push(part.value);
-    }
-
-    const bytes = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return new Response(totalBytes > 0 ? bytes : null, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-    });
-  } catch (error) {
-    await reader?.cancel().catch(() => {});
-    if (controller.signal.aborted && !(error instanceof Error && error.name === 'AbortError')) {
-      throw new DOMException('GitHub request timed out.', 'AbortError');
-    }
-    throw error;
-  } finally {
-    if (onAbort) controller.signal.removeEventListener('abort', onAbort);
-    try {
-      reader?.releaseLock();
-    } catch {
-      // A failed or cancelled body stream may already have released its reader.
-    }
-    clearTimeout(timer);
-  }
-}
+export const MAX_GITHUB_RESPONSE_BYTES = DEFAULT_MAX_RESPONSE_BODY_BYTES;
 
 /**
  * Exchanges a GitHub OAuth authorization code server-side using the official token endpoint.
@@ -373,7 +283,7 @@ export async function exchangeGithubOAuthCode(
 
   let response: Response;
   try {
-    response = await fetchWithTimeout(
+    response = await fetchResponseWithTimeout(
       fetchImpl,
       GITHUB_OAUTH_TOKEN_URL,
       {
@@ -385,11 +295,11 @@ export async function exchangeGithubOAuthCode(
         },
         body: body.toString(),
       },
-      timeoutMs,
+      { timeoutMs, maxResponseBytes: MAX_GITHUB_RESPONSE_BYTES },
     );
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
-    const isTooLarge = err instanceof Error && err.name === 'GithubResponseTooLargeError';
+    const isTooLarge = err instanceof ResponseBodyTooLargeError;
     return {
       ok: false,
       code: isAbort ? 'timeout' : 'token_exchange_failed',
@@ -480,7 +390,7 @@ export async function fetchGithubAuthenticatedUser(
 
   let response: Response;
   try {
-    response = await fetchWithTimeout(
+    response = await fetchResponseWithTimeout(
       fetchImpl,
       GITHUB_API_USER_URL,
       {
@@ -492,7 +402,7 @@ export async function fetchGithubAuthenticatedUser(
           'User-Agent': 'Draftwork-OAuth',
         },
       },
-      timeoutMs,
+      { timeoutMs, maxResponseBytes: MAX_GITHUB_RESPONSE_BYTES },
     );
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
@@ -790,7 +700,12 @@ export async function githubRestRequest<T = unknown>(
 
   let response: Response;
   try {
-    response = await fetchWithTimeout(fetchImpl, parsed.toString(), { method, headers, body }, timeoutMs);
+    response = await fetchResponseWithTimeout(
+      fetchImpl,
+      parsed.toString(),
+      { method, headers, body },
+      { timeoutMs, maxResponseBytes: MAX_GITHUB_RESPONSE_BYTES },
+    );
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
     const isTooLarge = err instanceof Error && err.name === 'GithubResponseTooLargeError';
