@@ -20,6 +20,10 @@ import {
   requestWorldFormToggle,
   stepWorldTransformation,
 } from './worldTransformation';
+import {
+  HOVER_VEHICLE_HALF_LENGTH_M,
+  HOVER_VEHICLE_HALF_WIDTH_M,
+} from './dynamicCollision';
 import { createHoverVehicle } from '../components/world/hoverVehicleMesh';
 
 function makeOpenWorld(): PhysicsWorld {
@@ -276,6 +280,33 @@ describe('Phase 3: Complete and visible futuristic hover vehicle system', () => 
             );
           }
         }
+      }
+
+      // The dynamic vehicle-vs-vehicle / vehicle-vs-pedestrian OBB must cover
+      // the same rendered chassis envelope as the static three-point world hull.
+      for (const name of [
+        'vehicle-main-hull',
+        'vehicle-lower-keel',
+        'vehicle-front-splitter',
+        'vehicle-front-lightbar',
+        'vehicle-left-pontoon',
+        'vehicle-right-pontoon',
+        'vehicle-left-side-channel-upper',
+        'vehicle-right-side-channel-upper',
+        'vehicle-left-stabilizer',
+        'vehicle-right-stabilizer',
+      ]) {
+        const part = rig.root.getObjectByName(name);
+        assert.ok(part, `missing dynamic collision envelope part ${name}`);
+        const bounds = new THREE.Box3().setFromObject(part!);
+        assert.ok(
+          Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x)) <= HOVER_VEHICLE_HALF_WIDTH_M + 0.025,
+          `${name} exceeds dynamic vehicle half-width ${HOVER_VEHICLE_HALF_WIDTH_M}m`,
+        );
+        assert.ok(
+          Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)) <= HOVER_VEHICLE_HALF_LENGTH_M + 0.025,
+          `${name} exceeds dynamic vehicle half-length ${HOVER_VEHICLE_HALF_LENGTH_M}m`,
+        );
       }
 
       // Third-person driving: exterior body + underglow visible, cockpit hidden.
