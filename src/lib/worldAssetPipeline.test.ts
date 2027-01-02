@@ -26,6 +26,7 @@ import {
   AssetCacheManager,
   resolveConcurrentAssetRetainCount,
 } from '../components/world/engine/assetLifecycle';
+import { awaitAbortableAssetLoad } from '../components/world/engine/abortableAssetLoad';
 import {
   applyTextureSetToMaterial,
   insertAssetQueueEntry,
@@ -47,6 +48,55 @@ import {
   getMasterplanCenterWorld,
   getMasterplanDistrictById,
 } from './nocturneMasterplan';
+
+test('abortable asset load rejects promptly and disposes a late Three.js result', async () => {
+  const controller = new AbortController();
+  let resolveLoad!: (value: { dispose: () => void }) => void;
+  let disposed = 0;
+  const underlying = new Promise<{ dispose: () => void }>((resolve) => {
+    resolveLoad = resolve;
+  });
+
+  const raced = awaitAbortableAssetLoad(underlying, controller.signal, (value) => value.dispose());
+  controller.abort();
+  await assert.rejects(raced, (error: unknown) =>
+    error instanceof Error && error.name === 'AbortError',
+  );
+
+  resolveLoad({ dispose: () => { disposed += 1; } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(disposed, 1, 'a loader result arriving after cancellation must be disposed');
+});
+
+test('abortable asset load does not dispose a result that completed before cancellation', async () => {
+  const controller = new AbortController();
+  let disposed = 0;
+  const value = { id: 'completed-before-abort' };
+  const result = await awaitAbortableAssetLoad(
+    Promise.resolve(value),
+    controller.signal,
+    () => { disposed += 1; },
+  );
+  controller.abort();
+  assert.equal(result, value);
+  assert.equal(disposed, 0);
+});
+
+test('abortable asset load disposes values when passed an already-aborted signal', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let disposed = 0;
+  const raced = awaitAbortableAssetLoad(
+    Promise.resolve({}),
+    controller.signal,
+    () => { disposed += 1; },
+  );
+  await assert.rejects(raced, (error: unknown) =>
+    error instanceof Error && error.name === 'AbortError',
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(disposed, 1);
+});
 
 test('WORLD_LOCAL_ASSETS has unique IDs, ownership, local paths, verified licenses, and fallbacks', () => {
   assert.ok(WORLD_LOCAL_ASSETS.length >= 12);
