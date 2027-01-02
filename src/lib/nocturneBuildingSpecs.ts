@@ -20,10 +20,9 @@
 import {
   MASTERPLAN_DISTRICTS,
   getMasterplanCenterWorld,
-  getMasterplanRoadSegments,
   type MasterplanDistrictId,
 } from './nocturneMasterplan';
-import { appendMasterplanPhysics } from './worldCollisionRegistry';
+import { appendMasterplanPhysics, getTrimmedRoadSegments } from './worldCollisionRegistry';
 import type {
   AABBCollider,
   DoorState,
@@ -60,6 +59,8 @@ import {
 } from './draftworkPark';
 import {
   BENCH_BACKREST_TOP_EXTENSION_M,
+  BRIDGE_DECK_STANDARD,
+  computeBridgeRampTransform,
   getBuildingEntranceCorridorBounds,
   intersectsLocalXZBounds,
   normalizeSpanOpenings,
@@ -1527,58 +1528,60 @@ export function buildMasterPhysicsWorld(): {
     }
   }
 
-  // 10. Walkable oriented decks & sloped approach ramps for elevated inter-district road bridges
-  // (matches nocturneMasterplanBuilder.ts deck elevation Y=6.9m and rampLen=28m / rampRise=6.0m).
+  // 10. Walkable oriented decks, raised sidewalks and approach ramps for
+  // inter-district road bridges. Consume the same exact road placements as
+  // the renderer and structural collision registry.
   const orientedDecks: OrientedDeckVolume[] = [];
-  const setbackByDistrict = new Map<MasterplanDistrictId, number>();
-  for (const bSpec of MEGABUILDING_SPECS) {
-    setbackByDistrict.set(bSpec.districtId, Math.max(bSpec.widthM, bSpec.depthM) * 0.5 + 32);
-  }
-  for (const seg of getMasterplanRoadSegments()) {
-    if (seg.kind !== 'bridge') continue;
-    const fullDx = seg.end.x - seg.start.x;
-    const fullDz = seg.end.z - seg.start.z;
-    const fullLen = Math.hypot(fullDx, fullDz);
-    if (fullLen < 1) continue;
-    const ux = fullDx / fullLen;
-    const uz = fullDz / fullLen;
-    const trimStart = setbackByDistrict.get(seg.from) ?? 72;
-    const trimEnd = setbackByDistrict.get(seg.to) ?? 72;
-    const length = fullLen - trimStart - trimEnd;
-    if (length < 24) continue;
-    const sx = seg.start.x + ux * trimStart;
-    const sz = seg.start.z + uz * trimStart;
-    const ex = seg.end.x - ux * trimEnd;
-    const ez = seg.end.z - uz * trimEnd;
-    const mx = (sx + ex) * 0.5;
-    const mz = (sz + ez) * 0.5;
-    const rotY = Math.atan2(fullDx, fullDz);
-    const deckTopY = 6.9;
-    const halfWidthM = seg.widthM * 0.5 + 4.2;
+  for (const tr of getTrimmedRoadSegments()) {
+    if (tr.seg.kind !== 'bridge') continue;
+    const { seg, length, angle: rotY } = tr;
+    const mx = (tr.sx + tr.ex) * 0.5;
+    const mz = (tr.sz + tr.ez) * 0.5;
+    const deckTopY = BRIDGE_DECK_STANDARD.deckTopY;
+    const sinR = Math.sin(rotY);
+    const cosR = Math.cos(rotY);
     orientedDecks.push({
       id: `${seg.id}:deck`,
       centerX: mx,
       centerZ: mz,
       rotY,
-      halfWidthM,
+      halfWidthM: seg.widthM * 0.5,
       halfLengthM: length * 0.5,
       startY: deckTopY,
       endY: deckTopY,
+      surface: 'concrete',
     });
-    const rampLen = 28;
-    const sinR = Math.sin(rotY);
-    const cosR = Math.cos(rotY);
-    for (const endDir of [-1, 1]) {
-      const localZ = endDir * (length * 0.5 + rampLen * 0.5 - 1.5);
+    for (const side of [-1, 1]) {
+      const sideOffset = side * (seg.widthM * 0.5 + BRIDGE_DECK_STANDARD.sidewalkCenterOffsetM);
+      const sidewalkTopY =
+        BRIDGE_DECK_STANDARD.deckGroupY +
+        BRIDGE_DECK_STANDARD.sidewalkCenterY +
+        BRIDGE_DECK_STANDARD.sidewalkThicknessM * 0.5;
+      orientedDecks.push({
+        id: `${seg.id}:sidewalk:${side < 0 ? 'l' : 'r'}`,
+        centerX: mx + sideOffset * cosR,
+        centerZ: mz - sideOffset * sinR,
+        rotY,
+        halfWidthM: BRIDGE_DECK_STANDARD.sidewalkWidthM * 0.5,
+        halfLengthM: length * 0.5,
+        startY: sidewalkTopY,
+        endY: sidewalkTopY,
+        surface: 'concrete',
+      });
+    }
+    for (const endDir of [-1, 1] as const) {
+      const ramp = computeBridgeRampTransform(length, endDir);
       orientedDecks.push({
         id: `${seg.id}:ramp:${endDir < 0 ? 'n' : 'p'}`,
-        centerX: mx + sinR * localZ,
-        centerZ: mz + cosR * localZ,
+        centerX: mx + sinR * ramp.localZ,
+        centerZ: mz + cosR * ramp.localZ,
         rotY,
-        halfWidthM: seg.widthM * 0.5 + 2.1,
-        halfLengthM: rampLen * 0.5,
+        halfWidthM:
+          (seg.widthM + BRIDGE_DECK_STANDARD.sidewalkOuterExtensionM * 2) * 0.5,
+        halfLengthM: BRIDGE_DECK_STANDARD.rampLengthM * 0.5,
         startY: endDir < 0 ? 0 : deckTopY,
         endY: endDir < 0 ? deckTopY : 0,
+        surface: 'concrete',
       });
     }
   }
