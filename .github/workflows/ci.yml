@@ -113,6 +113,9 @@ jobs:
       - name: Build frontend
         run: bun run build
 
+      - name: Validate local World asset manifest, checksums, formats, and budgets
+        run: bun run assets:validate
+
       - name: Verify Cloudflare Worker bundle
         run: npx esbuild workers/src/index.ts --bundle --format=esm --platform=browser --outfile=/tmp/draftwork-worker-check.mjs --external:cloudflare:*
 
