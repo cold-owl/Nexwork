@@ -80,6 +80,7 @@ import {
 import { SpatialSettingsPanel } from '../settings/SpatialSettingsPanel';
 import NocturneTransitTerminal from './NocturneTransitTerminal';
 import { IllustratedSketchEmblem } from './IllustratedSketchEmblem';
+import NocturneMiniMap from './NocturneMiniMap';
 
 /**
  * UNIFIED 2.5D ILLUSTRATED SPATIAL HUD.
@@ -853,6 +854,14 @@ export function IllustratedSpatialHud() {
           </Link>
         </nav>
       </header>
+
+      {(showExplorationChrome || showInteriorPanel) && !directoryOpen && !settingsOpen ? (
+        <NocturneMiniMap
+          orientation={orientation}
+          theme={theme}
+          onDistrictSelect={travelToPlaza}
+        />
+      ) : null}
 
       {/* ── UNBOXED WORLD-SPACE CITY ATLAS COMPOSITION WITH LIVE 3D WAYSTONE ── */}
       {viewMode === 'overview' && !homeRoam && (atlasState === 'CITY_ATLAS' || atlasState === 'BUILDING_HOVER') ? (() => {
