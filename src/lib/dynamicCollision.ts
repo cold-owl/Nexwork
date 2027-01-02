@@ -884,6 +884,15 @@ export function solveDynamicCollisions(
     localEntity.z = origLocalZ + localDeltaZ;
   }
 
+  // Multiple relaxation passes and simultaneous vehicle contacts can add
+  // several individually capped impulses. The returned local knockback is a
+  // single movement vector, so cap the aggregate as well.
+  const finalPedestrianKnockback = clampVecLength(
+    pedKnockX,
+    pedKnockZ,
+    MAX_PEDESTRIAN_KNOCKBACK_MPS,
+  );
+
   if (stats) {
     stats.totalSteps += 1;
     stats.totalCollisions += events.length;
@@ -906,8 +915,8 @@ export function solveDynamicCollisions(
     localDeltaZ,
     localVx: localEntity?.vx ?? 0,
     localVz: localEntity?.vz ?? 0,
-    pedestrianKnockbackVx: pedKnockX,
-    pedestrianKnockbackVz: pedKnockZ,
+    pedestrianKnockbackVx: finalPedestrianKnockback.x,
+    pedestrianKnockbackVz: finalPedestrianKnockback.z,
     vehicleBrakingFactor: vehBrakeFactor,
     vehicleImpactSpeedMps: vehImpactSpeed,
     events,
