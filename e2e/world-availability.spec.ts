@@ -134,8 +134,11 @@ test.describe('Adaptive Draftwork World across desktop, tablet, and mobile', () 
 
     const hadWebGlRenderer = initialCanvasCount === 1;
     let initialContextLossCount = 0;
+    let initialCanvasHandle: Awaited<ReturnType<typeof worldCanvas.elementHandle>> = null;
     if (hadWebGlRenderer) {
       await expect(worldCanvas).toBeVisible();
+      initialCanvasHandle = await worldCanvas.elementHandle();
+      expect(initialCanvasHandle, 'The authoritative renderer canvas must be attached').not.toBeNull();
       const initialDebug = await page.evaluate(() => {
         const debug = (window as unknown as {
           __draftworkWorldDebug?: () => {
@@ -182,6 +185,11 @@ test.describe('Adaptive Draftwork World across desktop, tablet, and mobile', () 
       expect(stableDebug!.contextLost).toBe(false);
       expect(stableDebug!.status).toBe('healthy');
       expect(stableDebug!.lossCount, 'WebGL must not lose its context while the World is idle').toBe(initialContextLossCount);
+      const sameCanvasAfterIdle = await initialCanvasHandle!.evaluate((initial) =>
+        initial.isConnected &&
+        document.querySelector('canvas[data-testid="draftwork-world-canvas"]') === initial,
+      );
+      expect(sameCanvasAfterIdle, 'The idle World must not silently replace its renderer canvas').toBe(true);
       await expect(worldCanvas).toHaveCount(1);
       await expect(worldCanvas).toBeVisible();
     } else {
@@ -214,6 +222,11 @@ test.describe('Adaptive Draftwork World across desktop, tablet, and mobile', () 
     if (hadWebGlRenderer) {
       await expect(worldCanvas, 'Route changes must preserve the authoritative renderer').toHaveCount(1);
       await expect(worldCanvas).toBeVisible();
+      const sameCanvasAfterRoute = await initialCanvasHandle!.evaluate((initial) =>
+        initial.isConnected &&
+        document.querySelector('canvas[data-testid="draftwork-world-canvas"]') === initial,
+      );
+      expect(sameCanvasAfterRoute, 'District navigation must preserve the same renderer canvas').toBe(true);
     } else {
       await expect(page.getByTestId('draftwork-world-fallback')).toBeVisible();
     }
