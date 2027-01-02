@@ -225,7 +225,7 @@ All **6 Phase 0 P0 blockers** remain fixed and regression-tested. Three previous
 ### Remaining Notes / Honest Limits
 - Headless SwiftShader executes with `profile: "performance"` and `shadowMapSize: 0`; real-GPU crisp shadow maps and high-tier HDR environments require hardware WebGL verification.
 - Using `Locations → Walk` sets `syncRoute: false`, so the bottom-left HUD card continues displaying the active route label (`Central Nexus · Grand Arrival Atrium`) while the 3D viewport relocates to the chosen district plaza.
-- Direct navigation to `/projects` returns the 404 chamber route; districts are navigated via `/` map buttons, `Locations` drawer, or `/world?district=...`.
+- `/projects` is now a legacy alias that redirects to `/discover` in `src/App.tsx`; the older statement that it returns a 404 is stale. Unmapped paths still resolve to the Not Found chamber.
 
 ---
 
