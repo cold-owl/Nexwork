@@ -443,13 +443,19 @@ export function compassBearingToCardinal(bearingDeg: number): string {
 /**
  * Automatically chooses the useful map scale from the real player location:
  * floor plan inside a building, district plan on its parcel/approach, otherwise city.
+ *
+ * Uses enter/exit hysteresis when `previousLevel` is provided so walking along a
+ * district boundary never flickers between `district` and `city`.
  */
 export function resolveAutomaticMiniMapLevel(params: {
   insideBuilding: boolean;
   districtId: MasterplanDistrictId;
   playerX: number;
   playerZ: number;
+  previousLevel?: MiniMapLevel;
   districtPaddingM?: number;
+  enterPaddingM?: number;
+  exitPaddingM?: number;
 }): MiniMapLevel {
   if (params.insideBuilding) return 'floor';
   if (!Number.isFinite(params.playerX) || !Number.isFinite(params.playerZ)) return 'city';
@@ -458,7 +464,9 @@ export function resolveAutomaticMiniMapLevel(params: {
   if (!district) return 'city';
 
   const center = getMasterplanCenterWorld(district);
-  const padding = Math.max(0, params.districtPaddingM ?? 24);
+  const enterPad = Math.max(0, params.enterPaddingM ?? params.districtPaddingM ?? 20);
+  const exitPad = Math.max(enterPad, params.exitPaddingM ?? (params.districtPaddingM !== undefined ? params.districtPaddingM + 20 : 44));
+  const padding = params.previousLevel === 'district' ? exitPad : enterPad;
   const withinDistrictX = Math.abs(params.playerX - center.x) <= district.widthM * 0.5 + padding;
   const withinDistrictZ = Math.abs(params.playerZ - center.z) <= district.depthM * 0.5 + padding;
   return withinDistrictX && withinDistrictZ ? 'district' : 'city';
@@ -1460,20 +1468,31 @@ function getFloorWalkabilityGrid(
   }
 
   const floor = spec.floors.find((f) => f.index === floorIndex) ?? spec.floors[0];
-  const cellSizeM = 1.6;
+  // 0.8m cell grid with accurate cell-center containment + 0.4m player clearance pad:
+  // guarantees even thin 0.3m partitions block >= 1 full cell (0.3 + 2*0.4 = 1.1m > 0.8m)
+  // while keeping real 3.1m doorway-to-elevator corridors fully open and navigable.
+  const cellSizeM = 0.8;
   const minX = -spec.widthM * 0.5;
   const minZ = -spec.depthM * 0.5;
   const cols = Math.ceil(spec.widthM / cellSizeM);
   const rows = Math.ceil(spec.depthM / cellSizeM);
   const blocked = new Uint8Array(cols * rows);
 
-  const markBoxBlocked = (bMinX: number, bMaxX: number, bMinZ: number, bMaxZ: number, pad = 0.25) => {
-    const c0 = clamp(Math.floor((bMinX - pad - minX) / cellSizeM), 0, cols - 1);
-    const c1 = clamp(Math.floor((bMaxX + pad - minX) / cellSizeM), 0, cols - 1);
-    const r0 = clamp(Math.floor((bMinZ - pad - minZ) / cellSizeM), 0, rows - 1);
-    const r1 = clamp(Math.floor((bMaxZ + pad - minZ) / cellSizeM), 0, rows - 1);
+  const markBoxBlocked = (bMinX: number, bMaxX: number, bMinZ: number, bMaxZ: number, pad = 0.4) => {
+    const x0 = bMinX - pad;
+    const x1 = bMaxX + pad;
+    const z0 = bMinZ - pad;
+    const z1 = bMaxZ + pad;
+    const c0 = clamp(Math.floor((x0 - minX) / cellSizeM), 0, cols - 1);
+    const c1 = clamp(Math.floor((x1 - minX) / cellSizeM), 0, cols - 1);
+    const r0 = clamp(Math.floor((z0 - minZ) / cellSizeM), 0, rows - 1);
+    const r1 = clamp(Math.floor((z1 - minZ) / cellSizeM), 0, rows - 1);
     for (let r = r0; r <= r1; r++) {
+      const wz = minZ + (r + 0.5) * cellSizeM;
+      if (wz < z0 || wz > z1) continue;
       for (let c = c0; c <= c1; c++) {
+        const wx = minX + (c + 0.5) * cellSizeM;
+        if (wx < x0 || wx > x1) continue;
         blocked[r * cols + c] = 1;
       }
     }
@@ -1483,7 +1502,7 @@ function getFloorWalkabilityGrid(
   for (const w of walls) {
     if (w.kind !== 'exterior' && w.kind !== 'partition' && w.kind !== 'railing' && w.kind !== 'pillar') continue;
     if (!wallIntersectsFloor(w, floor)) continue;
-    markBoxBlocked(w.x - w.w * 0.5, w.x + w.w * 0.5, w.z - w.d * 0.5, w.z + w.d * 0.5, 0.2);
+    markBoxBlocked(w.x - w.w * 0.5, w.x + w.w * 0.5, w.z - w.d * 0.5, w.z + w.d * 0.5, 0.4);
   }
 
   // Block solid elevator shaft interior (target endpoint snaps right outside its door side!)
@@ -1492,7 +1511,7 @@ function getFloorWalkabilityGrid(
     spec.elevator.localMaxX,
     spec.elevator.localMinZ,
     spec.elevator.localMaxZ,
-    0.15,
+    0.4,
   );
 
   // On upper floors, open atrium cutout is void — keep blocked except stair landing corridors
@@ -1583,8 +1602,62 @@ export function findFloorNavigationRoute(
   const cameFrom = new Int32Array(total);
   cameFrom.fill(-1);
   const closed = new Uint8Array(total);
-  const inOpen = new Uint8Array(total);
-  const open: number[] = [];
+  const heap: number[] = [];
+  const heapPos = new Int32Array(total);
+  heapPos.fill(-1);
+
+  const heapSwap = (a: number, b: number) => {
+    const tmp = heap[a];
+    heap[a] = heap[b];
+    heap[b] = tmp;
+    heapPos[heap[a]] = a;
+    heapPos[heap[b]] = b;
+  };
+  const heapSiftUp = (pos: number) => {
+    let i = pos;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (fScore[heap[i]] >= fScore[heap[parent]]) break;
+      heapSwap(i, parent);
+      i = parent;
+    }
+  };
+  const heapSiftDown = (pos: number) => {
+    let i = pos;
+    const n = heap.length;
+    while (true) {
+      const left = (i << 1) + 1;
+      const right = left + 1;
+      let smallest = i;
+      if (left < n && fScore[heap[left]] < fScore[heap[smallest]]) smallest = left;
+      if (right < n && fScore[heap[right]] < fScore[heap[smallest]]) smallest = right;
+      if (smallest === i) break;
+      heapSwap(i, smallest);
+      i = smallest;
+    }
+  };
+  const heapPushOrUpdate = (node: number) => {
+    const existing = heapPos[node];
+    if (existing !== -1) {
+      heapSiftUp(existing);
+      return;
+    }
+    const pos = heap.length;
+    heap.push(node);
+    heapPos[node] = pos;
+    heapSiftUp(pos);
+  };
+  const heapPop = (): number => {
+    const min = heap[0];
+    heapPos[min] = -1;
+    const last = heap.pop()!;
+    if (heap.length > 0) {
+      heap[0] = last;
+      heapPos[last] = 0;
+      heapSiftDown(0);
+    }
+    return min;
+  };
 
   const idx = (c: number, r: number) => r * grid.cols + c;
   const startIdx = idx(start.c, start.r);
@@ -1593,8 +1666,7 @@ export function findFloorNavigationRoute(
   const h = (c: number, r: number) => Math.hypot(goal.c - c, goal.r - r);
   gScore[startIdx] = 0;
   fScore[startIdx] = h(start.c, start.r);
-  open.push(startIdx);
-  inOpen[startIdx] = 1;
+  heapPushOrUpdate(startIdx);
 
   const dirs = [
     [1, 0, 1],
@@ -1608,17 +1680,8 @@ export function findFloorNavigationRoute(
   ] as const;
 
   let found = false;
-  while (open.length > 0) {
-    let bestPos = 0;
-    let bestF = fScore[open[0]];
-    for (let i = 1; i < open.length; i++) {
-      if (fScore[open[i]] < bestF) {
-        bestF = fScore[open[i]];
-        bestPos = i;
-      }
-    }
-    const current = open.splice(bestPos, 1)[0];
-    inOpen[current] = 0;
+  while (heap.length > 0) {
+    const current = heapPop();
     if (current === goalIdx) {
       found = true;
       break;
@@ -1642,10 +1705,7 @@ export function findFloorNavigationRoute(
         cameFrom[nIdx] = current;
         gScore[nIdx] = tentative;
         fScore[nIdx] = tentative + h(nc, nr);
-        if (!inOpen[nIdx]) {
-          open.push(nIdx);
-          inOpen[nIdx] = 1;
-        }
+        heapPushOrUpdate(nIdx);
       }
     }
   }

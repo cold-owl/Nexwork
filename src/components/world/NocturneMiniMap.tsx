@@ -2,7 +2,9 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent,
 } from 'react';
@@ -739,6 +741,8 @@ interface FloorStaticLayerProps {
   layers: MiniMapLayerVisibility;
   activeRoomId: string | null;
   destinationRoomId: string | null;
+  svgIdPrefix: string;
+  voidHatchId: string;
   onSelectRoom: (roomId: string) => void;
   onHover: (label: string | null) => void;
 }
@@ -749,6 +753,8 @@ const FloorStaticLayer = memo(function FloorStaticLayer({
   layers,
   activeRoomId,
   destinationRoomId,
+  svgIdPrefix,
+  voidHatchId,
   onSelectRoom,
   onHover,
 }: FloorStaticLayerProps) {
@@ -802,7 +808,7 @@ const FloorStaticLayer = memo(function FloorStaticLayer({
         y={layout.atriumBounds.y}
         width={layout.atriumBounds.width}
         height={layout.atriumBounds.height}
-        fill={layout.atriumBounds.isOpenVoid ? 'url(#nocturne-map-void-hatch)' : palette.paperInset}
+        fill={layout.atriumBounds.isOpenVoid ? `url(#${voidHatchId})` : palette.paperInset}
         stroke={palette.outlineSoft}
         strokeWidth="0.7"
         strokeDasharray={layout.atriumBounds.isOpenVoid ? '2.5 2' : undefined}
@@ -976,7 +982,7 @@ const FloorStaticLayer = memo(function FloorStaticLayer({
         <g pointerEvents="none">
           <defs>
             {layout.rooms.map((room) => (
-              <clipPath key={`clip-${room.roomId}`} id={`mm-room-clip-${room.roomId}`}>
+              <clipPath key={`clip-${room.roomId}`} id={`${svgIdPrefix}-room-${room.roomId}`}>
                 <rect
                   x={room.x + 1.5}
                   y={room.y + 1.5}
@@ -1011,7 +1017,7 @@ const FloorStaticLayer = memo(function FloorStaticLayer({
                 strokeWidth="2"
                 strokeLinejoin="round"
                 style={{ paintOrder: 'stroke' }}
-                clipPath={`url(#mm-room-clip-${room.roomId})`}
+                clipPath={`url(#${svgIdPrefix}-room-${room.roomId})`}
               >
                 {shortLabel(room.name, maxChars)}
               </text>
@@ -1062,6 +1068,13 @@ function NocturneMiniMap({
     setFocusedDistrictId(orientation.districtId);
   }, [orientation.insideBuilding, orientation.districtId, orientation.buildingId]);
 
+  const rawSvgId = useId();
+  const svgIdPrefix = rawSvgId.replace(/[:]/g, '');
+  const frameClipId = `${svgIdPrefix}-frame-clip`;
+  const paperGridId = `${svgIdPrefix}-paper-grid`;
+  const voidHatchId = `${svgIdPrefix}-void-hatch`;
+  const prevAutoLevelRef = useRef<MiniMapLevel>('city');
+
   const colors = useMiniMapColors(theme);
   const { palette } = colors;
   const atlasBuildings = useMemo(() => getAtlasBuildings(), []);
@@ -1072,7 +1085,11 @@ function NocturneMiniMap({
     districtId: orientation.districtId,
     playerX: orientation.playerX,
     playerZ: orientation.playerZ,
+    previousLevel: prevAutoLevelRef.current,
   });
+  useEffect(() => {
+    prevAutoLevelRef.current = automaticLevel;
+  }, [automaticLevel]);
   const activeLevel: MiniMapLevel = manualLevel ?? automaticLevel;
   const targetDistrictId: MasterplanDistrictId =
     manualLevel === 'district' && focusedDistrictId ? focusedDistrictId : orientation.districtId;
@@ -1406,10 +1423,10 @@ function NocturneMiniMap({
               style={{ maxHeight: `${dims.maxSvgHeightPx}px` }}
             >
               <defs>
-                <clipPath id="nocturne-map-frame-clip">
+                <clipPath id={frameClipId}>
                   <rect x="3" y="3" width="314" height="206" rx="1" />
                 </clipPath>
-                <pattern id="nocturne-map-paper-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+                <pattern id={paperGridId} width="16" height="16" patternUnits="userSpaceOnUse">
                   <path
                     d="M 16 0 L 0 0 0 16"
                     fill="none"
@@ -1418,16 +1435,16 @@ function NocturneMiniMap({
                     opacity="0.45"
                   />
                 </pattern>
-                <pattern id="nocturne-map-void-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <pattern id={voidHatchId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                   <line x1="0" y1="0" x2="0" y2="6" stroke={palette.outlineSoft} strokeWidth="0.7" opacity="0.55" />
                 </pattern>
               </defs>
 
               {/* Paper base + drafting grid */}
               <rect x="2" y="2" width="316" height="208" fill={palette.paperInset} />
-              <rect x="2" y="2" width="316" height="208" fill="url(#nocturne-map-paper-grid)" opacity="0.6" />
+              <rect x="2" y="2" width="316" height="208" fill={`url(#${paperGridId})`} opacity="0.6" />
 
-              <g clipPath="url(#nocturne-map-frame-clip)">
+              <g clipPath={`url(#${frameClipId})`}>
                 {activeLevel === 'city' ? (
                   <CityStaticLayer
                     layout={cityLayout}
@@ -1453,6 +1470,8 @@ function NocturneMiniMap({
                     layers={layers}
                     activeRoomId={activeRoomId}
                     destinationRoomId={destination?.roomId ?? null}
+                    svgIdPrefix={svgIdPrefix}
+                    voidHatchId={voidHatchId}
                     onSelectRoom={handleFloorRoomClick}
                     onHover={setHoverLabel}
                   />
@@ -1653,4 +1672,4 @@ function NocturneMiniMap({
   );
 }
 
-export default NocturneMiniMap;
+export default memo(NocturneMiniMap);

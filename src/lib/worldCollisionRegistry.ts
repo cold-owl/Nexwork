@@ -427,17 +427,54 @@ export function getTrimmedRoadSegments(
   return out;
 }
 
+interface PrecomputedOBB {
+  id: string;
+  x: number;
+  z: number;
+  cosR: number;
+  sinR: number;
+  halfW: number;
+  halfD: number;
+  boundHalfX: number;
+  boundHalfZ: number;
+}
+
+interface PrecomputedPark {
+  spec: InnerParkSpec;
+  cosR: number;
+  sinR: number;
+  invRx2: number;
+  invRz2: number;
+  maxR: number;
+}
+
+interface PrecomputedCircle {
+  id: string;
+  x: number;
+  z: number;
+  r: number;
+}
+
+const RADIAL_BOULEVARD_DIRS = [0, 1, 2, 3].map((i) => {
+  const a = (i / 4) * Math.PI * 2;
+  return { index: i, cosA: Math.cos(a), sinA: Math.sin(a) };
+});
+
 interface PlacementContext {
   trimmedRoads: TrimmedRoadSegment[];
   heroBoxes: ReturnType<typeof getHeroClearanceBoxes>;
   innerParks: InnerParkSpec[];
+  precomputedParks: PrecomputedPark[];
   aeroMasts: AeroObservatoryMastSpec[];
   transitRingPiers: TransitRingPierSpec[];
   transitRingHubPylons: TransitRingHubPylonSpec[];
+  precomputedHubPylons: PrecomputedOBB[];
   radialHyperPiers: RadialHyperPierSpec[];
   arcologies: ArcologyPlacementSpec[];
   cardinalGateways: CardinalGatewaySpec[];
+  gatewayTowers: PrecomputedCircle[];
   urbanBlocks: UrbanBlockSpec[];
+  precomputedUrbanBlocks: PrecomputedOBB[];
   maglevStations: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
   maglevSegments: Array<{ ax: number; az: number; bx: number; bz: number }>;
   podStopZones: Array<{ x: number; z: number; r: number }>;
@@ -519,17 +556,78 @@ function buildPlacementContext(
     maxZ: b.worldCenterZ + b.depthM * 0.5 + 12,
   }));
 
+  const precomputedParks: PrecomputedPark[] = innerParks.map((pk) => ({
+    spec: pk,
+    cosR: Math.cos(pk.rot),
+    sinR: Math.sin(pk.rot),
+    invRx2: 1 / (pk.rx * pk.rx),
+    invRz2: 1 / (pk.rz * pk.rz),
+    maxR: Math.max(pk.rx, pk.rz) * 1.05,
+  }));
+
+  const precomputedUrbanBlocks: PrecomputedOBB[] = urbanBlocks.map((blk) => {
+    const cosR = Math.cos(blk.yaw);
+    const sinR = Math.sin(blk.yaw);
+    const halfW = blk.w * 0.5;
+    const halfD = blk.d * 0.5;
+    return {
+      id: blk.id,
+      x: blk.x,
+      z: blk.z,
+      cosR,
+      sinR,
+      halfW,
+      halfD,
+      boundHalfX: Math.abs(cosR) * halfW + Math.abs(sinR) * halfD,
+      boundHalfZ: Math.abs(sinR) * halfW + Math.abs(cosR) * halfD,
+    };
+  });
+
+  const precomputedHubPylons: PrecomputedOBB[] = transitRingHubPylons.map((py) => {
+    const cosR = Math.cos(py.rotY);
+    const sinR = Math.sin(py.rotY);
+    return {
+      id: py.id,
+      x: py.x,
+      z: py.z,
+      cosR,
+      sinR,
+      halfW: py.halfWidthM,
+      halfD: py.halfDepthM,
+      boundHalfX: Math.abs(cosR) * py.halfWidthM + Math.abs(sinR) * py.halfDepthM,
+      boundHalfZ: Math.abs(sinR) * py.halfWidthM + Math.abs(cosR) * py.halfDepthM,
+    };
+  });
+
+  const gatewayTowers: PrecomputedCircle[] = [];
+  for (const gw of cardinalGateways) {
+    const cosR = Math.cos(gw.rotY);
+    const sinR = Math.sin(gw.rotY);
+    for (const sgn of [-1, 1]) {
+      gatewayTowers.push({
+        id: `${gw.id}:tower:${sgn < 0 ? 'l' : 'r'}`,
+        x: gw.centerX + sgn * gw.towerOffsetM * cosR,
+        z: gw.centerZ - sgn * gw.towerOffsetM * sinR,
+        r: gw.towerBaseRadiusM + 2.0,
+      });
+    }
+  }
+
   return {
     trimmedRoads,
     heroBoxes,
     innerParks,
+    precomputedParks,
     aeroMasts,
     transitRingPiers,
     transitRingHubPylons,
+    precomputedHubPylons,
     radialHyperPiers,
     arcologies,
     cardinalGateways,
+    gatewayTowers,
     urbanBlocks,
+    precomputedUrbanBlocks,
     maglevStations,
     maglevSegments,
     podStopZones,
@@ -540,23 +638,19 @@ function buildPlacementContext(
   };
 }
 
-function pointInOBB(
+function pointInPrecomputedOBB(
   px: number,
   pz: number,
-  cx: number,
-  cz: number,
-  rotY: number,
-  halfW: number,
-  halfD: number,
+  obb: PrecomputedOBB,
   padM: number,
 ): boolean {
-  const dx = px - cx;
-  const dz = pz - cz;
-  const cosR = Math.cos(rotY);
-  const sinR = Math.sin(rotY);
-  const localX = dx * cosR - dz * sinR;
-  const localZ = dx * sinR + dz * cosR;
-  return Math.abs(localX) < halfW + padM && Math.abs(localZ) < halfD + padM;
+  const dx = px - obb.x;
+  if (Math.abs(dx) >= obb.boundHalfX + padM) return false;
+  const dz = pz - obb.z;
+  if (Math.abs(dz) >= obb.boundHalfZ + padM) return false;
+  const localX = dx * obb.cosR - dz * obb.sinR;
+  const localZ = dx * obb.sinR + dz * obb.cosR;
+  return Math.abs(localX) < obb.halfW + padM && Math.abs(localZ) < obb.halfD + padM;
 }
 
 /**
@@ -580,16 +674,14 @@ function checkObstacleExclusion(
   }
 
   // 2. Four Radial Arterial Boulevards (road ±13m, sidewalks ±17.4m for dist 360..2220)
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    const cosA = Math.cos(a);
-    const sinA = Math.sin(a);
+  for (let i = 0; i < RADIAL_BOULEVARD_DIRS.length; i++) {
+    const { index, cosA, sinA } = RADIAL_BOULEVARD_DIRS[i];
     const along = x * cosA + z * sinA;
     if (along >= 348 && along <= 2230) {
       const perp = Math.abs(-x * sinA + z * cosA);
       const minClear = kind === 'tree' ? 18.8 + radiusM : 13.6 + radiusM;
       if (perp < minClear) {
-        return `radial-boulevard-${i}`;
+        return `radial-boulevard-${index}`;
       }
     }
   }
@@ -628,12 +720,16 @@ function checkObstacleExclusion(
   }
 
   // 5. Inner park cross-walkways, ponds, and aero-observatory support masts
-  for (const pk of ctx.innerParks) {
+  for (let i = 0; i < ctx.precomputedParks.length; i++) {
+    const pp = ctx.precomputedParks[i];
+    const pk = pp.spec;
     const dx = x - pk.x;
+    if (Math.abs(dx) > pp.maxR) continue;
     const dz = z - pk.z;
-    const lx = dx * Math.cos(pk.rot) - dz * Math.sin(pk.rot);
-    const lz = dx * Math.sin(pk.rot) + dz * Math.cos(pk.rot);
-    const insideOval = (lx * lx) / (pk.rx * pk.rx) + (lz * lz) / (pk.rz * pk.rz) <= 1.04;
+    if (Math.abs(dz) > pp.maxR) continue;
+    const lx = dx * pp.cosR - dz * pp.sinR;
+    const lz = dx * pp.sinR + dz * pp.cosR;
+    const insideOval = lx * lx * pp.invRx2 + lz * lz * pp.invRz2 <= 1.04;
     if (insideOval) {
       // Crosswise stone walkways (width 7.5m)
       if (Math.abs(lz) < 5.0 + radiusM || Math.abs(lx) < 5.0 + radiusM) {
@@ -686,38 +782,40 @@ function checkObstacleExclusion(
   }
 
   // 7. Layer-B urban blocks, Layer-C arcologies, gateways, and elevated transit piers/hub pylons
-  for (const blk of ctx.urbanBlocks) {
-    if (pointInOBB(x, z, blk.x, blk.z, blk.yaw, blk.w * 0.5, blk.d * 0.5, radiusM + (kind === 'tree' ? 2.5 : 1.0))) {
+  const blockPad = radiusM + (kind === 'tree' ? 2.5 : 1.0);
+  for (let i = 0; i < ctx.precomputedUrbanBlocks.length; i++) {
+    const blk = ctx.precomputedUrbanBlocks[i];
+    if (pointInPrecomputedOBB(x, z, blk, blockPad)) {
       return blk.id;
     }
   }
-  for (const arc of ctx.arcologies) {
+  for (let i = 0; i < ctx.arcologies.length; i++) {
+    const arc = ctx.arcologies[i];
     if (Math.hypot(x - arc.x, z - arc.z) < arc.baseRadiusM * 1.45 + radiusM) {
       return arc.id;
     }
   }
-  for (const gw of ctx.cardinalGateways) {
-    const cosR = Math.cos(gw.rotY);
-    const sinR = Math.sin(gw.rotY);
-    for (const sgn of [-1, 1]) {
-      const tx = gw.centerX + sgn * gw.towerOffsetM * cosR;
-      const tz = gw.centerZ - sgn * gw.towerOffsetM * sinR;
-      if (Math.hypot(x - tx, z - tz) < gw.towerBaseRadiusM + radiusM + 2.0) {
-        return `${gw.id}:tower:${sgn < 0 ? 'l' : 'r'}`;
-      }
+  for (let i = 0; i < ctx.gatewayTowers.length; i++) {
+    const tower = ctx.gatewayTowers[i];
+    if (Math.hypot(x - tower.x, z - tower.z) < tower.r + radiusM) {
+      return tower.id;
     }
   }
-  for (const p of ctx.transitRingPiers) {
+  for (let i = 0; i < ctx.transitRingPiers.length; i++) {
+    const p = ctx.transitRingPiers[i];
     if (Math.hypot(x - p.x, z - p.z) < p.radiusM + radiusM + 1.5) {
       return p.id;
     }
   }
-  for (const py of ctx.transitRingHubPylons) {
-    if (pointInOBB(x, z, py.x, py.z, py.rotY, py.halfWidthM, py.halfDepthM, radiusM + 1.5)) {
+  const pylonPad = radiusM + 1.5;
+  for (let i = 0; i < ctx.precomputedHubPylons.length; i++) {
+    const py = ctx.precomputedHubPylons[i];
+    if (pointInPrecomputedOBB(x, z, py, pylonPad)) {
       return py.id;
     }
   }
-  for (const hp of ctx.radialHyperPiers) {
+  for (let i = 0; i < ctx.radialHyperPiers.length; i++) {
+    const hp = ctx.radialHyperPiers[i];
     if (Math.hypot(x - hp.x, z - hp.z) < hp.radiusM + radiusM + 1.5) {
       return hp.id;
     }

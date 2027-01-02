@@ -140,6 +140,17 @@ const MIN_CELL_RESIDENCY_TICKS = 4;
 const EVICTION_COOLDOWN_TICKS = 6;
 /** Maximum predictive velocity lookahead horizon (meters) for fast hover travel */
 const MAX_LOOKAHEAD_M = 260;
+/**
+ * Relative resident GPU/RAM footprint by LOD band (mirrors actual LOD0→LOD3
+ * geometry/texture tier sizes so distant skyline landmarks do not evict warm cache).
+ */
+const BAND_MEMORY_WEIGHT: Record<Exclude<StreamingBand, 'unloaded'>, number> = {
+  immediate: 1.0,
+  high: 0.65,
+  medium: 0.35,
+  landmark: 0.12,
+};
+const CACHED_MEMORY_WEIGHT = 0.25;
 
 export function bandToLod(band: StreamingBand): LodLevel {
   switch (band) {
@@ -457,7 +468,7 @@ export class NocturneWorldStreamer {
         }
         if (cell.state === 'cached') {
           cachedCells += 1;
-          residentMb += cell.estimatedMemoryMb * 0.4;
+          residentMb += cell.estimatedMemoryMb * CACHED_MEMORY_WEIGHT;
         }
       } else {
         if (cell.state === 'cached') {
@@ -470,7 +481,7 @@ export class NocturneWorldStreamer {
         }
         cell.state = 'active';
         cell.lastTouchedTick = input.tick;
-        residentMb += cell.estimatedMemoryMb;
+        residentMb += cell.estimatedMemoryMb * BAND_MEMORY_WEIGHT[band];
         if (band === 'immediate') immediateCells += 1;
         else if (band === 'high') highCells += 1;
         else if (band === 'medium') mediumCells += 1;
@@ -507,7 +518,7 @@ export class NocturneWorldStreamer {
         evictedThisTick.push(cell.id);
         this.totalEvictions += 1;
         cachedCells = Math.max(0, cachedCells - 1);
-        residentMb -= cell.estimatedMemoryMb * 0.4;
+        residentMb -= cell.estimatedMemoryMb * CACHED_MEMORY_WEIGHT;
       }
       candidates.length = 0;
     }
