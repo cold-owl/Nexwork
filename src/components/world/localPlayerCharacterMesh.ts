@@ -146,6 +146,39 @@ function applyVerticalAoVertexColors(
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
+/**
+ * Repair vertex-colour buffers before a rig is attached to the renderer.
+ * A single malformed pooled geometry must not invalidate the whole player avatar.
+ * Missing values are white so the material's authored base colour is preserved.
+ */
+function ensureAvatarVertexColorAttributes(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    if (!materials.some((material) => material?.vertexColors)) return;
+
+    const position = mesh.geometry.getAttribute('position');
+    if (!position || position.count <= 0) return;
+    const current = mesh.geometry.getAttribute('color');
+    if (current && current.itemSize === 3 && current.count === position.count) return;
+
+    const colors = new Float32Array(position.count * 3);
+    for (let i = 0; i < position.count; i += 1) {
+      if (current && current.itemSize >= 3 && i < current.count) {
+        colors[i * 3] = current.getX(i);
+        colors[i * 3 + 1] = current.getY(i);
+        colors[i * 3 + 2] = current.getZ(i);
+      } else {
+        colors[i * 3] = 1;
+        colors[i * 3 + 1] = 1;
+        colors[i * 3 + 2] = 1;
+      }
+    }
+    mesh.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  });
+}
+
 function acquireSharedAvatarPool(): SharedAvatarAssetPool {
   if (sharedAvatarPool) {
     sharedAvatarPool.refCount += 1;
@@ -573,6 +606,7 @@ export function createLocalPlayerCharacter(
   };
 
   applyAppearanceState(currentAppearance);
+  ensureAvatarVertexColorAttributes(root);
 
   const setCoatColor = (hex: number): void => {
     if (disposed) return;

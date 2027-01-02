@@ -1582,10 +1582,15 @@ function SpatialWorldCanvas() {
         castShadow: renderer.shadowMap.enabled,
       });
       const stats = inspectRigMeshes(candidate.root);
-      if (stats.childMeshCount === 0 || stats.validGeometryCount === 0 || stats.missingVertexColorCount > 0) {
+      if (
+        stats.childMeshCount === 0 ||
+        stats.validGeometryCount === 0 ||
+        stats.visibleMeshCount === 0 ||
+        stats.missingVertexColorCount > 0
+      ) {
         candidate.dispose();
         throw new Error(
-          `Invalid full avatar rig (meshes=${stats.childMeshCount}, validGeo=${stats.validGeometryCount}, missingVertexColors=${stats.missingVertexColorCount})`,
+          `Invalid full avatar rig (meshes=${stats.childMeshCount}, visibleMeshes=${stats.visibleMeshCount}, validGeo=${stats.validGeometryCount}, missingVertexColors=${stats.missingVertexColorCount})`,
         );
       }
       localCharacter = candidate;

@@ -3180,7 +3180,9 @@ gl_FragColor.rgb = mix( gl_FragColor.rgb, uTerrainFogColor, clamp( terrainFogFac
     sidewalkStone,
   ];
   for (const mat of worldSpaceGroundMaterials) {
-    mat.customProgramCacheKey = () => GROUND_BAKED_SHADER_CACHE_KEY;
+    const neutralGraphiteGround = mat === obsidianMatte || mat === obsidianSatinReflective;
+    mat.customProgramCacheKey = () =>
+      neutralGraphiteGround ? `${GROUND_BAKED_SHADER_CACHE_KEY}:neutral-graphite-v2` : GROUND_BAKED_SHADER_CACHE_KEY;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uBakedGroundLightMap = groundBakedUniforms.uBakedGroundLightMap;
       shader.uniforms.uBakedGroundAoMap = groundBakedUniforms.uBakedGroundAoMap;
@@ -3238,12 +3240,26 @@ reflectedLight.indirectDiffuse *= noxBakedGroundAo;
 \treflectedLight.indirectSpecular *= computeSpecularOcclusion( noxDotNV, noxBakedGroundAo, material.roughness );
 #endif`,
       );
+      // The large obsidian plates cover most of the visible ground. Strip colour
+      // from direct, ambient, baked and environment lighting so violet sky presets
+      // cannot tint the graphite floor. Preserve luminance, texture and AO detail.
+      if (neutralGraphiteGround) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          'vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;',
+          `vec3 noxGraphiteLitColor = totalDiffuse + totalSpecular + totalEmissiveRadiance;
+float noxGraphiteLuminance = dot( noxGraphiteLitColor, vec3( 0.2126, 0.7152, 0.0722 ) );
+vec3 outgoingLight = vec3( noxGraphiteLuminance );`,
+        );
+      }
     };
     mat.userData.bakedGroundLighting = {
       mode: 'world-space-shader',
       sharedShaderKey: GROUND_BAKED_SHADER_CACHE_KEY,
       bounds: BAKED_GROUND_BOUNDS,
     };
+    if (neutralGraphiteGround) {
+      mat.userData.neutralGraphiteGroundLighting = true;
+    }
     mat.needsUpdate = true;
   }
 
@@ -3433,9 +3449,22 @@ reflectedLight.indirectDiffuse *= noxBakedGroundAo;
     arcologyCladding.emissive.setHex(p.cityWindowEmissiveHex);
     arcologyCladding.emissiveIntensity = p.arcologyEmissive;
     arcologyCladding.envMapIntensity = mode === 'day' ? 0.24 : mode === 'evening' ? 0.21 : 0.18;
-    obsidianMatte.color.setHex(mode === 'day' ? 0x2b2f38 : mode === 'evening' ? 0x201e2b : 0x161420);
-    obsidianSatinReflective.color.setHex(mode === 'day' ? 0x161a22 : mode === 'evening' ? 0x11101b : 0x0b0a14);
-    obsidianSatinReflective.envMapIntensity = mode === 'day' ? 0.42 : mode === 'evening' ? 0.42 : 0.44;
+    // Keep the large visible Mirrorfield ground slabs neutral graphite in every
+    // time-of-day preset. The violet palette remains on sky, glass and sparse inlays.
+    const graphiteGroundProfile =
+      mode === 'day'
+        ? { matte: 0x343434, satin: 0x1b1b1b, edge: 0x292929, reflection: 0.16 }
+        : mode === 'evening'
+          ? { matte: 0x252525, satin: 0x151515, edge: 0x202020, reflection: 0.12 }
+          : { matte: 0x191919, satin: 0x101010, edge: 0x171717, reflection: 0.08 };
+    obsidianMatte.color.setHex(graphiteGroundProfile.matte);
+    obsidianMatte.metalness = 0.0;
+    obsidianMatte.envMapIntensity = 0.0;
+    obsidianSatinReflective.color.setHex(graphiteGroundProfile.satin);
+    obsidianSatinReflective.envMapIntensity = graphiteGroundProfile.reflection;
+    obsidianEdgeTrim.color.setHex(graphiteGroundProfile.edge);
+    obsidianEdgeTrim.metalness = 0.04;
+    obsidianEdgeTrim.envMapIntensity = 0.04;
     obsidianGlassInset.envMapIntensity = mode === 'day' ? 0.38 : mode === 'evening' ? 0.40 : 0.42;
     obsidianInlayCyan.emissiveIntensity = mode === 'day' ? 0.16 : mode === 'evening' ? 0.32 : 0.48;
     obsidianInlayWarm.emissiveIntensity = mode === 'day' ? 0.12 : mode === 'evening' ? 0.24 : 0.36;

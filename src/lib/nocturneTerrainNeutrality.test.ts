@@ -186,3 +186,54 @@ test('terrainGround stays strictly neutral across TOD cycles, context restore, t
     }
   });
 });
+
+
+test('visible Obsidian Mirrorfield slabs remain neutral graphite under violet evening/night lighting', () => {
+  withMockCanvas(() => {
+    const lib = createNocturneMaterialLibrary(4);
+    try {
+      const expected: Array<[NocturneTimeOfDay, string, string, string]> = [
+        ['day', '343434', '1b1b1b', '292929'],
+        ['evening', '252525', '151515', '202020'],
+        ['night', '191919', '101010', '171717'],
+      ];
+      for (const [mode, matteHex, satinHex, edgeHex] of expected) {
+        lib.applyTimeOfDay(mode);
+        assert.equal(lib.obsidianMatte.color.getHexString(), matteHex);
+        assert.equal(lib.obsidianSatinReflective.color.getHexString(), satinHex);
+        assert.equal(lib.obsidianEdgeTrim.color.getHexString(), edgeHex);
+        assertNeutralHex(lib.obsidianMatte.color.getHex(), `${mode} visible matte ground`);
+        assertNeutralHex(lib.obsidianSatinReflective.color.getHex(), `${mode} visible satin ground`);
+        assertNeutralHex(lib.obsidianEdgeTrim.color.getHex(), `${mode} visible ground trim`);
+        assert.equal(lib.obsidianMatte.userData.neutralGraphiteGroundLighting, true);
+        assert.equal(lib.obsidianSatinReflective.userData.neutralGraphiteGroundLighting, true);
+      }
+
+      const materialCases = [
+        {
+          material: lib.obsidianMatte,
+          fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+        },
+        {
+          material: lib.obsidianSatinReflective,
+          fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+        },
+      ];
+      for (const entry of materialCases) {
+        const shader = {
+          uniforms: {} as Record<string, { value: unknown }>,
+          vertexShader: THREE.ShaderLib.standard.vertexShader,
+          fragmentShader: entry.fragmentShader,
+        };
+        entry.material.onBeforeCompile(
+          shader as unknown as THREE.WebGLProgramParametersWithUniforms,
+          {} as THREE.WebGLRenderer,
+        );
+        assert.match(shader.fragmentShader, /noxGraphiteLuminance/);
+        assert.match(shader.fragmentShader, /vec3 outgoingLight = vec3\( noxGraphiteLuminance \)/);
+      }
+    } finally {
+      lib.dispose();
+    }
+  });
+});

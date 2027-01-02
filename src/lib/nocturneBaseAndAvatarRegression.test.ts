@@ -261,6 +261,44 @@ test('5. default valid third-person spawn displays local avatar', () => {
   assert.deepEqual(res, { visible: true, presentationState: 'ready', reason: 'visible' });
 });
 
+test('full local avatar rig generates visible mesh geometry with valid vertex-colour buffers', () => {
+  const rig = createLocalPlayerCharacter();
+  try {
+    assert.equal(rig.isFallback, false);
+    assert.equal(rig.root.visible, true);
+    assert.ok(rig.partCount >= 16, `Expected a complete stylized avatar, got ${rig.partCount} parts`);
+
+    let meshCount = 0;
+    let visibleMeshCount = 0;
+    let missingVertexColorCount = 0;
+    rig.root.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      meshCount += 1;
+      if (mesh.visible) visibleMeshCount += 1;
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      if (materials.some((material) => material?.vertexColors)) {
+        const position = mesh.geometry.getAttribute('position');
+        const color = mesh.geometry.getAttribute('color');
+        if (!position || !color || color.itemSize !== 3 || color.count !== position.count) {
+          missingVertexColorCount += 1;
+        }
+      }
+    });
+    assert.ok(meshCount >= 16, `Expected complete avatar mesh hierarchy, got ${meshCount}`);
+    assert.ok(visibleMeshCount >= 10, `Avatar has too few visible mesh parts: ${visibleMeshCount}`);
+    assert.equal(missingVertexColorCount, 0);
+
+    rig.setVisible(true);
+    assert.equal(rig.isVisible(), true);
+    rig.setAppearance({ ...rig.getAppearance() });
+    assert.equal(rig.root.getObjectByName('player-head')?.visible, true);
+    assert.equal(rig.root.getObjectByName('player-coat-torso')?.visible, true);
+  } finally {
+    rig.dispose();
+  }
+});
+
 test('6. fallback avatar silhouette is displayed and attached after full-rig initialization failure', () => {
   const scene = new THREE.Scene();
   const fallback = createFallbackPlayerCharacter({ coatColorHex: 0x3b82f6 });
