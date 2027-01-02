@@ -1792,7 +1792,6 @@ interface SharedPlazaGeometries {
 function buildCivicEntrancePlaza(
   spec: MegabuildingSpec,
   mats: NocturneMaterialLibrary,
-  geos: THREE.BufferGeometry[],
   disposables: Array<{ dispose: () => void }>,
   sharedKit: ArchitectureKitResources,
   plazaBatcher: InteriorInstanceBatcher,
@@ -2350,7 +2349,7 @@ function buildMasterplanDistrictShell(
 } {
   const spec = MEGABUILDING_SPECS.find((s) => s.districtId === d.id)!;
   const shell = buildEnclosedMegabuildingShell(spec, mats, geos, disposables, sharedKit, sharedShellGeos);
-  const plaza = buildCivicEntrancePlaza(spec, mats, geos, disposables, sharedKit, plazaBatcher, sharedPlazaGeos);
+  const plaza = buildCivicEntrancePlaza(spec, mats, disposables, sharedKit, plazaBatcher, sharedPlazaGeos);
 
   return {
     handle: {
