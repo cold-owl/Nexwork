@@ -173,8 +173,8 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
     assert.ok(layout.streetLights.length > 0, 'expected registered boulevard streetlights');
 
     for (const light of layout.streetLights) {
-      const plinth = cylinders.find((c) => c.id === `${light.id}:plinth`);
-      const pole = cylinders.find((c) => c.id === light.id);
+      const plinth = cylinders.find((c) => c.id === light.id);
+      const pole = cylinders.find((c) => c.id === `streetlight-shaft:${light.id}`);
       assert.ok(plinth, `${light.id} missing ground plinth collider`);
       assert.ok(pole, `${light.id} missing pole-shaft collider`);
       assert.equal(plinth.x, light.x);
