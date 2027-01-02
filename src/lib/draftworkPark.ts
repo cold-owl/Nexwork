@@ -167,12 +167,12 @@ export const DRAFTWORK_PARK_PLANTERS: readonly ParkFixtureSpec[] = Object.freeze
 ]);
 
 export const DRAFTWORK_PARK_LANTERNS: readonly ParkFixtureSpec[] = Object.freeze([
-  { id: 'commons:park:lantern-1', kind: 'lantern', plazaX: -8.2, plazaZ: 12.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
-  { id: 'commons:park:lantern-2', kind: 'lantern', plazaX: 8.2, plazaZ: 12.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
-  { id: 'commons:park:lantern-3', kind: 'lantern', plazaX: -8.2, plazaZ: 27.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
-  { id: 'commons:park:lantern-4', kind: 'lantern', plazaX: 8.2, plazaZ: 27.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
-  { id: 'commons:park:lantern-5', kind: 'lantern', plazaX: -8.2, plazaZ: 42.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
-  { id: 'commons:park:lantern-6', kind: 'lantern', plazaX: 8.2, plazaZ: 42.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
+  { id: 'commons:park:lantern-1', kind: 'lantern', plazaX: -9.2, plazaZ: 12.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
+  { id: 'commons:park:lantern-2', kind: 'lantern', plazaX: 9.2, plazaZ: 12.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
+  { id: 'commons:park:lantern-3', kind: 'lantern', plazaX: -9.2, plazaZ: 27.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
+  { id: 'commons:park:lantern-4', kind: 'lantern', plazaX: 9.2, plazaZ: 27.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
+  { id: 'commons:park:lantern-5', kind: 'lantern', plazaX: -9.2, plazaZ: 42.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
+  { id: 'commons:park:lantern-6', kind: 'lantern', plazaX: 9.2, plazaZ: 42.0, w: 0.42, d: 0.42, h: 1.35, baseY: 0.1 },
 ]);
 
 export const DRAFTWORK_PARK_WAYFINDER: ParkFixtureSpec = Object.freeze({
