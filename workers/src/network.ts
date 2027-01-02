@@ -601,6 +601,145 @@ function serializeEvent(row: EventRow) {
   };
 }
 
+/** Filter event records through the visibility rules of every linked resource. */
+async function filterVisibleNetworkEvents(
+  db: D1Database,
+  events: EventRow[],
+  viewer: UserRow | null,
+): Promise<EventRow[]> {
+  if (events.length === 0) return [];
+
+  const channelIds = [...new Set(events.map((event) => event.channel_id).filter((id): id is string => Boolean(id)))];
+  const channelRows = channelIds.length > 0
+    ? await db.prepare(
+        `SELECT * FROM network_channels WHERE id IN (${channelIds.map(() => '?').join(', ')})`,
+      ).bind(...channelIds).all<ChannelRow>()
+    : { results: [] as ChannelRow[] };
+  const channelsById = new Map(channelRows.results.map((channel) => [channel.id, channel]));
+
+  const spaceIds = [...new Set([
+    ...events.map((event) => event.space_id).filter((id): id is string => Boolean(id)),
+    ...channelRows.results.map((channel) => channel.space_id),
+  ])];
+  const spaceRows = spaceIds.length > 0
+    ? await db.prepare(
+        `SELECT * FROM network_spaces WHERE id IN (${spaceIds.map(() => '?').join(', ')})`,
+      ).bind(...spaceIds).all<SpaceRow>()
+    : { results: [] as SpaceRow[] };
+  const spacesById = new Map(spaceRows.results.map((space) => [space.id, space]));
+
+  const spaceMemberships = viewer && spaceIds.length > 0
+    ? await db.prepare(
+        `SELECT * FROM network_space_members
+         WHERE user_id = ? AND status = 'active'
+           AND space_id IN (${spaceIds.map(() => '?').join(', ')})`,
+      ).bind(viewer.id, ...spaceIds).all<SpaceMemberRow>()
+    : { results: [] as SpaceMemberRow[] };
+  const membershipsBySpace = new Map(spaceMemberships.results.map((member) => [member.space_id, member]));
+
+  const projectIds = [...new Set(events.map((event) => event.project_id).filter((id): id is string => Boolean(id)))];
+  const projectRows = projectIds.length > 0
+    ? await db.prepare(
+        `SELECT id, owner_id, is_draft FROM projects WHERE id IN (${projectIds.map(() => '?').join(', ')})`,
+      ).bind(...projectIds).all<{ id: string; owner_id: string; is_draft: number }>()
+    : { results: [] as Array<{ id: string; owner_id: string; is_draft: number }> };
+  const projectsById = new Map(projectRows.results.map((project) => [project.id, project]));
+
+  const projectMemberships = viewer && projectIds.length > 0
+    ? await db.prepare(
+        `SELECT project_id FROM project_members
+         WHERE user_id = ? AND membership_status = 'active'
+           AND project_id IN (${projectIds.map(() => '?').join(', ')})`,
+      ).bind(viewer.id, ...projectIds).all<{ project_id: string }>()
+    : { results: [] as Array<{ project_id: string }> };
+  const activeProjectIds = new Set(projectMemberships.results.map((member) => member.project_id));
+  const isPrivileged = viewer?.platform_role === 'admin' || viewer?.platform_role === 'moderator';
+
+  return events.filter((event) => {
+    const channel = event.channel_id ? channelsById.get(event.channel_id) : null;
+    if (event.channel_id && !channel) return false;
+    if (channel && event.space_id && channel.space_id !== event.space_id) return false;
+
+    const linkedSpaceId = event.space_id ?? channel?.space_id ?? null;
+    if (linkedSpaceId) {
+      const space = spacesById.get(linkedSpaceId);
+      if (!space) return false;
+      const member = viewer ? membershipsBySpace.get(linkedSpaceId) ?? null : null;
+      if (space.visibility !== 'public' && !member) return false;
+      if (channel && !canAccessChannel(channel, space, member)) return false;
+    }
+
+    if (event.project_id) {
+      const project = projectsById.get(event.project_id);
+      if (!project) return false;
+      if (
+        project.is_draft === 1 &&
+        (!viewer || (!isPrivileged && project.owner_id !== viewer.id && !activeProjectIds.has(project.id)))
+      ) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+}
+
+/** Resource associations on an event are only valid for users who can access them. */
+async function validateNetworkEventAssociations(
+  db: D1Database,
+  user: UserRow,
+  spaceId: string | null,
+  channelId: string | null,
+  projectId: string | null,
+): Promise<{ ok: true } | { ok: false; status: 400 | 403 | 404; error: string }> {
+  let space: SpaceRow | null = null;
+  let channel: ChannelRow | null = null;
+
+  if (spaceId) {
+    space = await db.prepare('SELECT * FROM network_spaces WHERE id = ?').bind(spaceId).first<SpaceRow>();
+    if (!space) return { ok: false, status: 404, error: 'The linked Space was not found.' };
+    const member = await getSpaceMember(db, space.id, user.id);
+    if (!member || member.status !== 'active') {
+      return { ok: false, status: 403, error: 'Join the linked Space before creating an event there.' };
+    }
+  }
+
+  if (channelId) {
+    channel = await db.prepare('SELECT * FROM network_channels WHERE id = ?').bind(channelId).first<ChannelRow>();
+    if (!channel) return { ok: false, status: 404, error: 'The linked channel was not found.' };
+    if (spaceId && channel.space_id !== spaceId) {
+      return { ok: false, status: 400, error: 'The selected channel does not belong to the selected Space.' };
+    }
+    if (!space) {
+      space = await db.prepare('SELECT * FROM network_spaces WHERE id = ?').bind(channel.space_id).first<SpaceRow>();
+    }
+    if (!space) return { ok: false, status: 404, error: 'The channel Space was not found.' };
+    const member = await getSpaceMember(db, space.id, user.id);
+    if (!member || member.status !== 'active' || !canAccessChannel(channel, space, member)) {
+      return { ok: false, status: 403, error: 'You do not have permission to create an event in that channel.' };
+    }
+  }
+
+  if (projectId) {
+    const project = await db.prepare(
+      'SELECT id, owner_id, is_draft FROM projects WHERE id = ?',
+    ).bind(projectId).first<{ id: string; owner_id: string; is_draft: number }>();
+    if (!project) return { ok: false, status: 404, error: 'The linked project was not found.' };
+    const member = await db.prepare(
+      "SELECT 1 AS ok FROM project_members WHERE project_id = ? AND user_id = ? AND membership_status = 'active' LIMIT 1",
+    ).bind(projectId, user.id).first();
+    const privileged = user.platform_role === 'admin' || user.platform_role === 'moderator';
+    if (!privileged && project.owner_id !== user.id && !member) {
+      return { ok: false, status: 403, error: 'You must own or actively belong to the linked project.' };
+    }
+    if (space?.project_id && space.project_id !== projectId) {
+      return { ok: false, status: 400, error: 'The linked Space belongs to a different project.' };
+    }
+  }
+
+  return { ok: true };
+}
+
 function serializeReport(row: NetworkReportRow) {
   return {
     id: row.id,
