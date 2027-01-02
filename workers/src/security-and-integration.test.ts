@@ -329,6 +329,28 @@ test('Worker enforces identity spoofing protection, unauthorized guards, and D1 
     };
     assert.deepEqual(aliceDraftBody.attachments.map((attachment) => attachment.id), ['attachment-draft-private']);
 
+    // Signed-in non-members must not mutate draft-project onboarding, reactions, or watchers.
+    const draftMutationRoutes = [
+      '/api/projects/attachment-draft-project/onboarding/nonexistent-item/toggle',
+      '/api/projects/attachment-draft-project/discussions/nonexistent-discussion/react',
+      '/api/projects/attachment-draft-project/tasks/nonexistent-task/watch',
+    ];
+    for (const route of draftMutationRoutes) {
+      const response = await worker.fetch(
+        new Request(`https://api.preview.example${route}`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${bob.token}`,
+            'content-type': 'application/json',
+            'x-requested-with': 'Draftwork',
+          },
+          body: JSON.stringify({ reaction: 'helpful' }),
+        }),
+        env,
+      );
+      assert.equal(response.status, 404, route);
+    }
+
     // Public organization feeds must not reveal linked draft projects.
     db.prepare(
       `INSERT INTO organizations
