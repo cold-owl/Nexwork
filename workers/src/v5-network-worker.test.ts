@@ -556,7 +556,8 @@ test('Worker /api/network/* full D1 end-to-end: dual cookies, profiles, discover
       body: { maxUses: 1 },
     });
     assert.equal(oneUseInviteRes.status, 201);
-    const oneUseCode = String((oneUseInviteRes.json.invite as { code: string }).code);
+    const oneUseInvite = oneUseInviteRes.json.invite as { id: string; code: string };
+    const oneUseCode = String(oneUseInvite.code);
     const joinAttempts = await Promise.all([
       call(env, `/api/network/spaces/${inviteOnlySpace.slug}/join`, {
         method: 'POST',
@@ -572,7 +573,7 @@ test('Worker /api/network/* full D1 end-to-end: dual cookies, profiles, discover
     assert.deepEqual(joinAttempts.map((attempt) => attempt.status).sort(), [201, 403]);
     const inviteUsage = db.raw.prepare(
       'SELECT uses_count FROM network_space_invites WHERE id = ?',
-    ).get(oneUseInviteRes.json.invite.id) as { uses_count: number };
+    ).get(oneUseInvite.id) as { uses_count: number };
     assert.equal(inviteUsage.uses_count, 1);
     const inviteMembers = db.raw.prepare(
       "SELECT COUNT(*) AS cnt FROM network_space_members WHERE space_id = ? AND status = 'active' AND role = 'member'",
