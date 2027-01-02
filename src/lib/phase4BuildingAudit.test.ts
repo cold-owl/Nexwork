@@ -764,14 +764,14 @@ test('walking and hover vehicles can climb an inter-district bridge ramp onto it
   assert.equal(walker.grounded, true, 'Walker must remain grounded while climbing the ramp');
   assert.ok(
     walker.y >= BRIDGE_DECK_STANDARD.deckTopY - 0.18,
-    `Walker failed to reach the elevated bridge deck: y=${walker.y}`,
+    `Walker failed to reach the elevated bridge deck: x=${walker.x}, y=${walker.y}, z=${walker.z}, vx=${walker.vx}, vz=${walker.vz}, vy=${walker.vy}, grounded=${walker.grounded}, surface=${walker.groundSurface}`,
   );
 
   const vehicle = traverse(true);
   assert.equal(vehicle.grounded, true, 'Hover vehicle must remain supported while climbing the ramp');
   assert.ok(
     vehicle.y >= BRIDGE_DECK_STANDARD.deckTopY - 0.18,
-    `Hover vehicle failed to reach the elevated bridge deck: y=${vehicle.y}`,
+    `Hover vehicle failed to reach the elevated bridge deck: x=${vehicle.x}, y=${vehicle.y}, z=${vehicle.z}, vx=${vehicle.vx}, vz=${vehicle.vz}, vy=${vehicle.vy}, grounded=${vehicle.grounded}, surface=${vehicle.groundSurface}`,
   );
 });
 
