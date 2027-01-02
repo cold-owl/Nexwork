@@ -450,6 +450,47 @@ test('Worker enforces identity spoofing protection, unauthorized guards, and D1 
     );
     assert.equal(bobAsyncUpdates.status, 403);
 
+    const protectedProjectReadPaths = [
+      '/api/projects/attachment-public-project/discussions/reactions',
+      '/api/projects/attachment-public-project/onboarding',
+      '/api/projects/attachment-public-project/github',
+      '/api/projects/attachment-public-project/tasks/dependencies',
+    ];
+    for (const projectReadPath of protectedProjectReadPaths) {
+      const anonymousRead = await worker.fetch(
+        new Request(`https://api.preview.example${projectReadPath}`),
+        env,
+      );
+      assert.equal(anonymousRead.status, 401, projectReadPath);
+
+      const draftRead = await worker.fetch(
+        new Request(projectReadPath.replace('attachment-public-project', 'attachment-draft-project').replace(/^/, 'https://api.preview.example'), {
+          headers: { authorization: `Bearer ${bob.token}` },
+        }),
+        env,
+      );
+      assert.equal(draftRead.status, 404, projectReadPath);
+    }
+
+    const bobAttachmentValidation = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project/attachments/validate', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${bob.token}`,
+          'content-type': 'application/json',
+          'x-requested-with': 'Draftwork',
+          origin: 'https://preview.draftwork.example',
+        },
+        body: JSON.stringify({
+          fileName: 'attempted-upload.txt',
+          mimeType: 'text/plain',
+          sizeBytes: 100,
+        }),
+      }),
+      env,
+    );
+    assert.equal(bobAttachmentValidation.status, 403);
+
     for (const publicKnowledgePath of [
       '/api/projects/attachment-public-project/adrs',
       '/api/projects/attachment-public-project/changelog',
