@@ -71,7 +71,17 @@ export const VEHICLE_ACCEL_MPS2 = 30.0;
 export const VEHICLE_BRAKE_MPS2 = 42.0;
 export const VEHICLE_COAST_DECEL_MPS2 = 8.0;
 export const VEHICLE_TURN_RATE_RAD_S = 2.55;
-export const VEHICLE_COLLISION_RADIUS_M = 0.72;
+// Rounded three-point footprint aligned to the rendered chassis (+Z nose).
+// The centre and fore/aft samples cover the 0.93m side pods and 1.93m nose
+// without using one oversized bounding circle for the whole vehicle.
+export const VEHICLE_COLLISION_RADIUS_M = 1.05;
+export const VEHICLE_COLLISION_REAR_OFFSET_M = -0.8;
+export const VEHICLE_COLLISION_FRONT_OFFSET_M = 1.2;
+export const VEHICLE_COLLISION_SAMPLE_OFFSETS_M = [
+  VEHICLE_COLLISION_REAR_OFFSET_M,
+  0,
+  VEHICLE_COLLISION_FRONT_OFFSET_M,
+] as const;
 export const VEHICLE_COLLISION_HEIGHT_M = 1.12;
 /** Single authoritative hover-vehicle tuning table. */
 export const VEHICLE_MOVEMENT_CONFIG = {
@@ -83,6 +93,7 @@ export const VEHICLE_MOVEMENT_CONFIG = {
   coastDecelMps2: VEHICLE_COAST_DECEL_MPS2,
   turnRateRadS: VEHICLE_TURN_RATE_RAD_S,
   collisionRadiusM: VEHICLE_COLLISION_RADIUS_M,
+  collisionSampleOffsetsM: VEHICLE_COLLISION_SAMPLE_OFFSETS_M,
   collisionHeightM: VEHICLE_COLLISION_HEIGHT_M,
 } as const;
 export const MAX_STEP_HEIGHT_M = 0.42;
@@ -760,6 +771,7 @@ interface PhysicsStepScratch {
   nearbyCeilings: AABBCollider[];
   nearbyCeilingSet: Set<AABBCollider>;
   collisionResult: CirclePushResult;
+  footprintSampleResult: CirclePushResult;
   supportSample: SupportSample;
   activeTriggerIds: string[];
 }
@@ -785,6 +797,7 @@ function getPhysicsStepScratch(world: PhysicsWorld): PhysicsStepScratch {
       nearbyCeilings: [],
       nearbyCeilingSet: new Set<AABBCollider>(),
       collisionResult: { x: 0, z: 0, nx: 0, nz: 0, pen: 0, hit: false },
+      footprintSampleResult: { x: 0, z: 0, nx: 0, nz: 0, pen: 0, hit: false },
       supportSample: { supportY: 0, elevatorId: null, surface: 'futuristic-floor', normalY: 1 },
       activeTriggerIds: [],
     };
@@ -2009,6 +2022,102 @@ function sampleCeilingY(
  * - Door blocking when closed & clean passage when open
  * - Railing & furniture collision
  */
+type MovementFootprintCollisionKind = 'aabb' | 'cylinder' | 'orientedBox' | 'capsule' | 'convex';
+type MovementFootprintCollider =
+  | AABBCollider
+  | CylinderCollider
+  | OrientedBoxCollider
+  | CapsuleCollider
+  | ConvexPolygonCollider2D;
+
+/**
+ * Resolve a character circle or yaw-aligned rounded vehicle hull against one
+ * static collider. Three reusable circle samples track the visible hovercraft
+ * nose, centre and rear; each correction is applied to the body origin.
+ */
+function pushMovementFootprintOut(
+  kind: MovementFootprintCollisionKind,
+  collider: MovementFootprintCollider,
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  height: number,
+  yaw: number,
+  vehicleMode: boolean,
+  out: CirclePushResult,
+  sampleOut: CirclePushResult,
+): CirclePushResult {
+  const forwardX = Math.sin(yaw);
+  const forwardZ = Math.cos(yaw);
+  const sampleCount = vehicleMode ? VEHICLE_COLLISION_SAMPLE_OFFSETS_M.length : 1;
+  let resolvedX = x;
+  let resolvedZ = z;
+  let normalX = 0;
+  let normalZ = 0;
+  let lastNormalX = 0;
+  let lastNormalZ = 0;
+  let maxPenetration = 0;
+  let hit = false;
+
+  for (let i = 0; i < sampleCount; i++) {
+    const offset = vehicleMode ? VEHICLE_COLLISION_SAMPLE_OFFSETS_M[i] : 0;
+    const sampleX = resolvedX + forwardX * offset;
+    const sampleZ = resolvedZ + forwardZ * offset;
+    let sample: CirclePushResult;
+    switch (kind) {
+      case 'aabb':
+        sample = pushCircleOutOfAABBXZ(sampleX, sampleZ, radius, collider as AABBCollider, sampleOut);
+        break;
+      case 'cylinder':
+        sample = pushCircleOutOfCylinderXZ(sampleX, sampleZ, radius, collider as CylinderCollider, sampleOut);
+        break;
+      case 'orientedBox':
+        sample = pushCircleOutOfOBBXZ(sampleX, sampleZ, radius, collider as OrientedBoxCollider, sampleOut);
+        break;
+      case 'capsule':
+        sample = pushCapsuleOutOfCapsule3D(
+          sampleX,
+          y,
+          sampleZ,
+          radius,
+          height,
+          collider as CapsuleCollider,
+          sampleOut,
+        );
+        break;
+      case 'convex':
+        sample = pushCircleOutOfConvexPolygonXZ(
+          sampleX,
+          sampleZ,
+          radius,
+          collider as ConvexPolygonCollider2D,
+          sampleOut,
+        );
+        break;
+    }
+    if (!sample.hit) continue;
+    resolvedX += sample.x - sampleX;
+    resolvedZ += sample.z - sampleZ;
+    normalX += sample.nx;
+    normalZ += sample.nz;
+    lastNormalX = sample.nx;
+    lastNormalZ = sample.nz;
+    maxPenetration = Math.max(maxPenetration, sample.pen);
+    hit = true;
+  }
+
+  if (!hit) return clearPushResult(x, z, out);
+  const normalLength = Math.hypot(normalX, normalZ);
+  out.x = resolvedX;
+  out.z = resolvedZ;
+  out.nx = normalLength > 1e-6 ? normalX / normalLength : lastNormalX;
+  out.nz = normalLength > 1e-6 ? normalZ / normalLength : lastNormalZ;
+  out.pen = maxPenetration;
+  out.hit = true;
+  return out;
+}
+
 export function stepPlayerPhysics(
   state: PlayerPhysicsState,
   input: PlayerInput,
@@ -2169,6 +2278,7 @@ export function stepPlayerPhysics(
   const colliderCache = getColliderGroups(world);
   const stepScratch = getPhysicsStepScratch(world);
   const collisionResultScratch = stepScratch.collisionResult;
+  const footprintSampleResultScratch = stepScratch.footprintSampleResult;
   const supportSampleScratch = stepScratch.supportSample;
   const nearbySolidColliders = stepScratch.nearbySolidColliders;
   const nearbySolidColliderSet = stepScratch.nearbySolidColliderSet;
@@ -2280,9 +2390,11 @@ export function stepPlayerPhysics(
     z = Math.max(-halfExtent, Math.min(halfExtent, z));
     const movementRadius = vehicleMode ? VEHICLE_COLLISION_RADIUS_M : PLAYER_RADIUS_M;
 
-    // Query only static obstacle cells intersecting the swept player footprint.
-    // Scratch arrays/sets are reused for every substep, avoiding per-frame allocation.
-    const queryPad = movementRadius * 2 + 0.25;
+    // Query the full fore/aft vehicle sweep, not only the body-origin circle.
+    // The square pad is conservative across changing steering yaw.
+    const queryPad = vehicleMode
+      ? VEHICLE_COLLISION_FRONT_OFFSET_M + movementRadius + 0.25
+      : movementRadius * 2 + 0.25;
     const sweepMinX = Math.min(stepStartX, x) - queryPad;
     const sweepMaxX = Math.max(stepStartX, x) + queryPad;
     const sweepMinZ = Math.min(stepStartZ, z) - queryPad;
@@ -2379,7 +2491,7 @@ export function stepPlayerPhysics(
         if (!isColliderActive(c, doorMap)) continue;
         // Skip colliders completely above player head or below step threshold
         if (c.maxY <= feetCheckY || c.minY >= headCheckY) continue;
-        const res = pushCircleOutOfAABBXZ(x, z, movementRadius, c, collisionResultScratch);
+        const res = pushMovementFootprintOut('aabb', c, x, y, z, movementRadius, movementHeight, vehicleYaw, vehicleMode, collisionResultScratch, footprintSampleResultScratch);
         if (res.hit) {
           x = res.x;
           z = res.z;
@@ -2400,7 +2512,7 @@ export function stepPlayerPhysics(
         for (const cyl of nearbyCylinders) {
           if (!isColliderActive(cyl, doorMap)) continue;
           if (cyl.maxY <= feetCheckY || cyl.minY >= headCheckY) continue;
-          const res = pushCircleOutOfCylinderXZ(x, z, movementRadius, cyl, collisionResultScratch);
+          const res = pushMovementFootprintOut('cylinder', cyl, x, y, z, movementRadius, movementHeight, vehicleYaw, vehicleMode, collisionResultScratch, footprintSampleResultScratch);
           if (res.hit) {
             x = res.x;
             z = res.z;
@@ -2422,7 +2534,7 @@ export function stepPlayerPhysics(
         for (const box of nearbyOBBs) {
           if (!isColliderActive(box, doorMap)) continue;
           if (box.maxY <= feetCheckY || box.minY >= headCheckY) continue;
-          const res = pushCircleOutOfOBBXZ(x, z, movementRadius, box, collisionResultScratch);
+          const res = pushMovementFootprintOut('orientedBox', box, x, y, z, movementRadius, movementHeight, vehicleYaw, vehicleMode, collisionResultScratch, footprintSampleResultScratch);
           if (res.hit) {
             x = res.x;
             z = res.z;
@@ -2443,7 +2555,7 @@ export function stepPlayerPhysics(
       if (hasCapsules) {
         for (const cap of nearbyCapsules) {
           if (!isColliderActive(cap, doorMap)) continue;
-          const res = pushCapsuleOutOfCapsule3D(x, y, z, movementRadius, movementHeight, cap, collisionResultScratch);
+          const res = pushMovementFootprintOut('capsule', cap, x, y, z, movementRadius, movementHeight, vehicleYaw, vehicleMode, collisionResultScratch, footprintSampleResultScratch);
           if (res.hit) {
             x = res.x;
             z = res.z;
@@ -2465,7 +2577,7 @@ export function stepPlayerPhysics(
         for (const poly of nearbyConvex) {
           if (!isColliderActive(poly, doorMap)) continue;
           if (poly.maxY <= feetCheckY || poly.minY >= headCheckY) continue;
-          const res = pushCircleOutOfConvexPolygonXZ(x, z, movementRadius, poly, collisionResultScratch);
+          const res = pushMovementFootprintOut('convex', poly, x, y, z, movementRadius, movementHeight, vehicleYaw, vehicleMode, collisionResultScratch, footprintSampleResultScratch);
           if (res.hit) {
             x = res.x;
             z = res.z;
