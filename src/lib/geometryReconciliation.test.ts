@@ -211,6 +211,7 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
         const compareFootprint = (
           id: string,
           footprintM: number,
+          minY: number,
           maxY: number,
         ) => {
           const expected = civicPlazaLocalToWorldAABB(spec, {
@@ -221,7 +222,7 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
             plazaZ,
             w: footprintM,
             d: footprintM,
-            minY: 0,
+            minY,
             maxY,
           });
           const actual = physicsWorld.colliders.find(
@@ -238,26 +239,23 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
         compareFootprint(
           `${spec.districtId}:portico-pier:${sideLabel}`,
           CIVIC_PORTICO_GEOMETRY.pierBodyFootprintM,
+          0,
           porticoHeight + 0.08,
         );
         compareFootprint(
           `${spec.districtId}:portico-pier-base:${sideLabel}`,
           CIVIC_PORTICO_GEOMETRY.pierBaseFootprintM,
+          0,
           CIVIC_PORTICO_GEOMETRY.pierBaseHeightM,
         );
         const trimBottom = CIVIC_PORTICO_GEOMETRY.pierTrimCenterY - CIVIC_PORTICO_GEOMETRY.pierTrimHeightM * 0.5;
         const trimTop = CIVIC_PORTICO_GEOMETRY.pierTrimCenterY + CIVIC_PORTICO_GEOMETRY.pierTrimHeightM * 0.5;
-        const trim = physicsWorld.colliders.find(
-          (collider) => collider.id === `${spec.districtId}:portico-pier-trim:${sideLabel}`,
+        compareFootprint(
+          `${spec.districtId}:portico-pier-trim:${sideLabel}`,
+          CIVIC_PORTICO_GEOMETRY.pierTrimFootprintM,
+          trimBottom,
+          trimTop,
         );
-        assert.ok(trim, `${spec.districtId} missing ${sideLabel} portico trim collider`);
-        assert.ok(Math.abs(trim.minX - (civicPlazaLocalToWorldAABB(spec, {
-          id: 'trim-expected', category: 'pillar', role: 'solid', plazaX, plazaZ,
-          w: CIVIC_PORTICO_GEOMETRY.pierTrimFootprintM, d: CIVIC_PORTICO_GEOMETRY.pierTrimFootprintM,
-          minY: trimBottom, maxY: trimTop,
-        }).minX)) < 1e-6);
-        assert.ok(Math.abs(trim.minY - trimBottom) < 1e-6);
-        assert.ok(Math.abs(trim.maxY - trimTop) < 1e-6);
       }
     }
   });
