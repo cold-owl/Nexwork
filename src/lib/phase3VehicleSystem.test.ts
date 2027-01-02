@@ -21,8 +21,11 @@ import {
   stepWorldTransformation,
 } from './worldTransformation';
 import {
+  createPlayerPedEntity,
+  createPlayerVehicleEntity,
   HOVER_VEHICLE_HALF_LENGTH_M,
   HOVER_VEHICLE_HALF_WIDTH_M,
+  solveDynamicCollisions,
 } from './dynamicCollision';
 import { createHoverVehicle } from '../components/world/hoverVehicleMesh';
 
@@ -218,6 +221,39 @@ describe('Phase 3: Complete and visible futuristic hover vehicle system', () => 
       dt,
     );
     assert.ok(side.x < -0.04, `side pod must be kept clear of the obstacle, got x=${side.x}`);
+  });
+
+  it('dynamic vehicle-to-pedestrian contacts include the full rendered nose envelope', () => {
+    const vehicle = createPlayerVehicleEntity({
+      id: 'local-vehicle',
+      source: 'local',
+      x: 0,
+      y: 0,
+      z: 0,
+      yaw: 0,
+      roomScope: 'exterior',
+      districtId: 'central-nexus',
+    });
+    const pedestrian = createPlayerPedEntity({
+      id: 'remote-pedestrian',
+      source: 'remote',
+      x: 0,
+      y: 0,
+      z: 2.1,
+      yaw: Math.PI,
+      roomScope: 'exterior',
+      districtId: 'central-nexus',
+    });
+    const result = solveDynamicCollisions([vehicle, pedestrian], vehicle.id);
+    assert.ok(
+      result.events.some((event) =>
+        event.type === 'vehicle-pedestrian' &&
+        event.entityAId === 'local-vehicle' &&
+        event.entityBId === 'remote-pedestrian'
+      ),
+      'a pedestrian just beyond the old 1.68m OBB must still contact the rendered vehicle nose',
+    );
+    assert.ok(result.localDeltaZ < -0.01, 'the dynamic solver must separate the vehicle from the pedestrian');
   });
 
   it('builds a sculpted futuristic hover coupe with 4 repulsors, spoiler, lights, and visible first-person cockpit', () => {
