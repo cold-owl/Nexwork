@@ -2566,7 +2566,10 @@ export async function handleV3WorkerRoute(
                 o.availability_expectation, o.deadline_date, o.status, o.created_at
          FROM opportunities o
          LEFT JOIN projects p ON p.id = o.project_id
+         LEFT JOIN organizations org ON org.id = o.organization_id
          WHERE ${conditions.join(' AND ')}
+           AND (o.project_id IS NULL OR (p.is_draft = 0 AND p.archived_at IS NULL))
+           AND (o.organization_id IS NULL OR org.visibility = 'public')
          ORDER BY o.created_at DESC
          LIMIT 100`
       )
@@ -2674,17 +2677,19 @@ export async function handleV3WorkerRoute(
       let linkedProjectId: string | null = null;
       let validatedProjectSlug: string | null = null;
       if (typeof body.data?.projectSlug === 'string' && body.data.projectSlug.trim()) {
-        const proj = await env.DB.prepare('SELECT id, slug FROM projects WHERE slug = ?')
+        const proj = await env.DB.prepare('SELECT id, slug, owner_id FROM projects WHERE slug = ?')
           .bind(body.data.projectSlug.trim().toLowerCase())
-          .first<{ id: string; slug: string }>();
+          .first<{ id: string; slug: string; owner_id: string }>();
         if (!proj) {
           return jsonResponse({ error: 'Referenced project not found.' }, 404, request, env, { noStore: true });
         }
-        const member = await env.DB.prepare(
-          "SELECT role FROM project_members WHERE project_id = ? AND user_id = ? AND membership_status = 'active'"
-        )
-          .bind(proj.id, auth.user.id)
-          .first<{ role: string }>();
+        const member = proj.owner_id === auth.user.id
+          ? { role: 'owner' }
+          : await env.DB.prepare(
+              "SELECT role FROM project_members WHERE project_id = ? AND user_id = ? AND membership_status = 'active'"
+            )
+              .bind(proj.id, auth.user.id)
+              .first<{ role: string }>();
         if (member?.role !== 'owner' && member?.role !== 'maintainer' && !isAdminOrMod(auth.user)) {
           return jsonResponse(
             { error: 'Only project owners or maintainers can post opportunities linked to that project.' },
@@ -3219,8 +3224,30 @@ export async function handleV3WorkerRoute(
     if (!auth.user) return auth.response;
     const oppId = decodeURIComponent(oppApplyMatch[1]);
     try {
-      const opp = await env.DB.prepare('SELECT id, title, status FROM opportunities WHERE id = ?').bind(oppId).first<{ id: string; title: string; status: string }>();
-      if (!opp || opp.status !== 'published') {
+      const opp = await env.DB.prepare(
+        `SELECT o.id, o.title, o.status, o.organization_id, o.project_id,
+                p.is_draft AS project_is_draft, p.archived_at AS project_archived_at,
+                org.visibility AS organization_visibility
+         FROM opportunities o
+         LEFT JOIN projects p ON p.id = o.project_id
+         LEFT JOIN organizations org ON org.id = o.organization_id
+         WHERE o.id = ?`,
+      ).bind(oppId).first<{
+        id: string;
+        title: string;
+        status: string;
+        organization_id: string | null;
+        project_id: string | null;
+        project_is_draft: number | null;
+        project_archived_at: string | null;
+        organization_visibility: string | null;
+      }>();
+      if (
+        !opp ||
+        opp.status !== 'published' ||
+        (opp.project_id !== null && (opp.project_is_draft !== 0 || opp.project_archived_at !== null)) ||
+        (opp.organization_id !== null && opp.organization_visibility !== 'public')
+      ) {
         return jsonResponse({ error: 'Opportunity is not accepting applications.' }, 404, request, env);
       }
       const body = await readJsonBody<{ coverNote?: string; evidenceSummary?: string }>(request);
