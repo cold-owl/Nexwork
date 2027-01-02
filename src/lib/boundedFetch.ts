@@ -41,7 +41,13 @@ export async function fetchResponseWithTimeout(
   let removeAbortListener: (() => void) | null = null;
 
   try {
-    const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    const response = await fetchImpl(url, {
+      ...init,
+      // OAuth credentials and provider API tokens must never follow a redirect
+      // to an origin that was not explicitly configured.
+      redirect: init.redirect ?? 'manual',
+      signal: controller.signal,
+    });
     const lengthHeader = response.headers.get('content-length');
     if (lengthHeader !== null) {
       const declaredLength = Number(lengthHeader);
